@@ -887,6 +887,7 @@ def _clash_in(node: dict, owner: str, keys: list[str], where: str) -> SpellingCl
     return SpellingClash(owner, name or spellings[0].spelling, spellings, where)
 
 
+@cache
 def _fold_blocks(owner: str) -> frozenset[str]:
     """Return the keys of *owner* that hold a block a fold moved fields into."""
     names = _replay(owner, _LINEAGE[-1], True).names.values()
@@ -1014,14 +1015,24 @@ def find_spelling_clashes(document: object) -> tuple[SpellingClash, ...]:
     the place of the first of their keys, so a clash inside a nested block
     written before a sibling clash of the enclosing node comes first.
     """
-    order = _key_order(document)
-    found = []
-    for owner, where, node in nodes(document):
-        for keys in _fields_in(owner, node).values():
-            if len(keys) > 1:
-                place = min(_key_place(order, where, node, key) for key in keys)
-                found.append((place, _clash_in(node, owner, keys, where)))
-    return tuple(clash for _, clash in sorted(found, key=lambda item: item[0]))
+    found = [
+        (where, node, keys, _clash_in(node, owner, keys, where))
+        for owner, where, node in nodes(document)
+        for keys in _fields_in(owner, node).values()
+        if len(keys) > 1
+    ]
+    if len(found) < 2:
+        return tuple(clash for *_, clash in found)
+    order = _key_order(document)  # walked only when there is an order to give
+    return tuple(
+        clash
+        for *_, clash in sorted(
+            found,
+            key=lambda item: min(
+                _key_place(order, item[0], item[1], key) for key in item[2]
+            ),
+        )
+    )
 
 
 def node_clashes(node: dict, owner: str, where: str = "") -> tuple[SpellingClash, ...]:

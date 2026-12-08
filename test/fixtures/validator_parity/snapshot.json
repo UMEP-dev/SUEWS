@@ -691,7 +691,7 @@
     "updated_yaml": "<tmp>/updated_legacy_and_current.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "380f84996e",
+   "envelope_digest": "9f223b678d",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -715,7 +715,7 @@
     "warnings"
    ],
    "errors": [
-    "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics|6c96d1151a"
+    "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics|d9afb4af11"
    ],
    "exit_code": 1,
    "input_unchanged": true,
@@ -742,7 +742,7 @@
     "B|WARNING|LAND_COVER.BLDGS_FAIBLDG|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
-    "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics|||pydantic_model|needs_input|||6c96d1151a"
+    "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics|||pydantic_model|needs_input|||d9afb4af11"
    ],
    "phases_run": [
     "A",
@@ -755,8 +755,8 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_legacy_and_current.json": "832ca9aa08",
-    "report_legacy_and_current.txt": "f3b3e528ea",
+    "report_legacy_and_current.json": "ea8916d18b",
+    "report_legacy_and_current.txt": "14390e3e37",
     "updated_legacy_and_current.yml": "81f31cc30f"
    }
   },
@@ -771,7 +771,7 @@
     "updated_yaml": "<tmp>/updated_legacy_and_current.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "46fd4704c2",
+   "envelope_digest": "529f94990b",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -795,7 +795,7 @@
     "warnings"
    ],
    "errors": [
-    "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics|6c96d1151a"
+    "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics|d9afb4af11"
    ],
    "exit_code": 1,
    "input_unchanged": true,
@@ -822,7 +822,7 @@
     "B|WARNING|LAND_COVER.BLDGS_FAIBLDG|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
-    "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics|||pydantic_model|needs_input|||6c96d1151a"
+    "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics|||pydantic_model|needs_input|||d9afb4af11"
    ],
    "phases_run": [
     "A",
@@ -835,8 +835,8 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_legacy_and_current.json": "0e21d19587",
-    "report_legacy_and_current.txt": "adf79e6a9b",
+    "report_legacy_and_current.json": "c1a94df5f6",
+    "report_legacy_and_current.txt": "1d42eb684e",
     "updated_legacy_and_current.yml": "b011212b96"
    }
   },
@@ -865,14 +865,14 @@
     "B|WARNING|LAND_COVER.BLDGS_FAIBLDG|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
-    "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics|||pydantic_model|needs_input|||6c96d1151a"
+    "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics|||pydantic_model|needs_input|||d9afb4af11"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "412e524fad",
+   "report_digest": "2ede1f167c",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -901,14 +901,14 @@
     "B|WARNING|LAND_COVER.BLDGS_FAIBLDG|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
-    "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics|||pydantic_model|needs_input|||6c96d1151a"
+    "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics|||pydantic_model|needs_input|||d9afb4af11"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "0292370c2a",
+   "report_digest": "e33b339658",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -937,14 +937,14 @@
     "B|WARNING|LAND_COVER.BLDGS_FAIBLDG|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
-    "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics|||pydantic_model|needs_input|||6c96d1151a"
+    "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics|||pydantic_model|needs_input|||d9afb4af11"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "412e524fad",
+   "report_digest": "2ede1f167c",
    "verdict": "cannot_run",
    "written": {}
   }

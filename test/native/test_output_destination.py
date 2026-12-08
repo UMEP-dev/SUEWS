@@ -236,10 +236,15 @@ def test_actual_output_destinations(tmp_path, monkeypatch, destination, route):
 
 
 @pytest.mark.parametrize("destination", [None, "modern_results"])
-def test_source_output_block_takes_precedence_over_legacy_path(
+def test_output_block_beside_legacy_output_file_is_refused(
     tmp_path, monkeypatch, destination
 ):
-    """An output block selects the launch directory or its own configured path."""
+    """An output block beside the legacy ``output_file`` spells one field twice.
+
+    The run is refused before anything is written, naming both spellings.
+    Before #2718 the output block silently took precedence and the legacy
+    path was dropped (#2159); a document now spells each field one way.
+    """
     source, _ = _source(tmp_path, destination)
     data = yaml.safe_load(source.read_text(encoding="utf-8"))
     data["model"]["control"]["output_file"] = {"path": "legacy_results"}
@@ -251,12 +256,13 @@ def test_source_output_block_takes_precedence_over_legacy_path(
 
     result = CliRunner().invoke(cli, ["run", str(source)])
 
-    assert result.exit_code == 0, result.output
-    expected = caller if destination is None else source.parent / destination
-    written = [p for p in set(tmp_path.rglob("*")) - before if p.is_file()]
-    assert {p.parent for p in written} == {expected}
-    assert any(p.name.endswith(".txt") and p.stat().st_size for p in written)
-    assert not (source.parent / "legacy_results").exists()
+    assert result.exit_code != 0
+    assert (
+        "More than one spelling of a field at model.control: 'output' "
+        "(newer spelling) and 'output_file' (old spelling, replaced at schema "
+        "2026.5) name the same field (remove 'output_file')."
+    ) in result.output
+    assert set(tmp_path.rglob("*")) == before
 
 
 @pytest.mark.e2e

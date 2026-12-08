@@ -71,9 +71,16 @@ _NEWLY_HONOURED = {
 }
 
 
+_SAMPLE = yaml.safe_load(
+    files("supy")
+    .joinpath("sample_data", "sample_config.yml")
+    .read_text(encoding="utf-8")
+)
+
+
 def _sample() -> dict:
-    resource = files("supy").joinpath("sample_data", "sample_config.yml")
-    return yaml.safe_load(resource.read_text(encoding="utf-8"))
+    """Return a private copy of the sample configuration."""
+    return copy.deepcopy(_SAMPLE)
 
 
 def _renames(owner: str) -> bool:
@@ -109,7 +116,7 @@ def _cases():
     sample that writes the spelling's field under today's name.
     """
     seen = set()
-    for owner, where, node in fn.nodes(_sample()):
+    for owner, where, node in fn.nodes(_SAMPLE):
         if not _renames(owner):
             continue
         for old, new in fn.old_spellings(owner).items():
@@ -122,6 +129,8 @@ def _cases():
 
 
 _CASES = list(_cases())
+# The sample's nodes by (class, location); each test copies the one it needs.
+_NODES = {(owner, where): node for owner, where, node in fn.nodes(_SAMPLE)}
 
 
 def test_every_renaming_class_is_exercised():
@@ -136,7 +145,7 @@ def test_every_renaming_class_is_exercised():
 @pytest.mark.parametrize(("owner", "where", "old", "new"), _CASES)
 def test_each_old_spelling_builds_the_same_object(owner, where, old, new):
     """The class built from the old spelling equals the one built from today's."""
-    node = next(n for o, w, n in fn.nodes(_sample()) if (o, w) == (owner, where))
+    node = _NODES[owner, where]
     cls = fn._model_classes()[owner]
     reference = cls(**copy.deepcopy(node))
     renamed = copy.deepcopy(node)

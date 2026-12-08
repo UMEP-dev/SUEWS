@@ -350,10 +350,15 @@ SCHEMA_VERSIONS: dict[str, str] = {
         "storage_heat.ohm_inc_qf of 2026.5, the SPARTACUS direct fraction). "
         "A file labelled with an older schema_version is converted in memory "
         "by the converter, with a notice; an unlabelled file is read as "
-        "current. The converter gains two steps on the 2026.5 route (the "
-        "2026.5 nested storage_heat.ohm_inc_qf and the 2026.5 -> 2026.6.dev1 "
-        "SPARTACUS direct fraction move, both formerly done by the loader). "
-        "The (2026.6.dev24 -> 2026.6.dev25) migration changes no content."
+        "current; a label no release used, or a newer one, is refused. The "
+        "converter gains two steps on the 2026.5 route (the 2026.5 nested "
+        "storage_heat.ohm_inc_qf and the 2026.5 -> 2026.6.dev1 SPARTACUS "
+        "direct fraction move, both formerly done by the loader). The "
+        "(2026.6.dev24 -> 2026.6.dev25) migration applies exactly the repairs "
+        "the 2026.6.dev24 loader made silently: the per-class older spellings, "
+        "the flat or scalar STEBBS switches, the nested OHMIncQF, the "
+        "model.control forcing_file/output_file forms and the site SPARTACUS "
+        "direct fraction; a file already in dev24 spellings is unchanged."
     ),
 }
 

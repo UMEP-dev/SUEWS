@@ -196,11 +196,17 @@ the schema that shipped with it in the model-version registry,
    declare, and the loader no longer renames older spellings or moves older
    shapes; the converter alone does that. A file labelled with an older
    ``schema_version`` is converted in memory when loaded, with a notice; an
-   unlabelled file is read as current. Two steps move from the loader to the
-   converter's 2026.5 route: the 2026.5 ``storage_heat.ohm_inc_qf`` and the
+   unlabelled file is read as current; a label no release used, or a newer
+   one, is refused. Two steps move from the loader to the converter's 2026.5
+   route: the 2026.5 ``storage_heat.ohm_inc_qf`` and the
    ``sites[*].properties.spartacus.sw_dn_direct_frac`` copy into
-   ``model.physics``. The (2026.6.dev24 -> 2026.6.dev25) migration changes
-   no content. See :ref:`schema_dev25_strict_loader`.
+   ``model.physics``. The (2026.6.dev24 -> 2026.6.dev25) migration applies
+   exactly the repairs the 2026.6.dev24 loader made without saying so (the
+   per-class older spellings, flat or scalar STEBBS switches, the nested
+   OHMIncQF, the ``model.control`` ``forcing_file``/``output_file`` forms and
+   the site SPARTACUS direct fraction), so a dev24 file that relied on them
+   still loads; a file already in current spellings is unchanged. See
+   :ref:`schema_dev25_strict_loader`.
 
 **Schema 2026.6.dev24** (development)
 

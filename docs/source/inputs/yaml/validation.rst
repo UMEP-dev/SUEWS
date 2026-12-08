@@ -85,7 +85,10 @@ Basic Usage
 A dry run takes exactly one file and skips forcing checks unless
 ``--forcing on`` is passed, so its verdict is at most ``config_runnable``
 (see :ref:`api_command_line` for all ``suews validate`` flags and defaults).
-A dry run reads only current names: an outdated name (for example
+A file labelled with an older ``schema_version`` is checked after the same
+in-memory conversion that loading applies, with a warning; a label that no
+release used, or a newer one, is an error. A current or unlabelled file is
+read with current names only: an outdated name (for example
 ``soildepth`` for ``soil_depth``, or ``diagmethod`` and a thermal-layer
 ``cp``, the renames in the report excerpt below) gives a dry-run error,
 either as an unknown input or, with ``--science-fixes apply``, as a missing

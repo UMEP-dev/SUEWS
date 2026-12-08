@@ -327,9 +327,15 @@ Upgrading to Schema 2026.6.dev25
   ``schema_version`` that uses older names is refused; convert it once
   with the release that wrote it, as in
   :ref:`yaml_unsigned_release_configs`.
+- **Unreadable labels refused**: a ``schema_version`` that no release used,
+  or one newer than the installed SUEWS, is refused rather than guessed at.
+- **Site direct fraction**: ``sites[*].properties.spartacus.sw_dn_direct_frac``
+  is filled from ``model.physics``; a different site-level value is refused,
+  because the model never read it.
 
-Files already at ``2026.6.dev24`` need no content change; to update the
-label:
+A file labelled ``2026.6.dev24`` that still used older spellings the dev24
+loader accepted (for example ``netradiationmethod``) is converted on load as
+above. To save it with the current names and label:
 
 .. code-block:: bash
 

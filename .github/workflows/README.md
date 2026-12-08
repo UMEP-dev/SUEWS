@@ -42,9 +42,13 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
   without waiting for a wheel or MCP build (`unit` runs in 2 shards on PRs and
   in the merge queue). Each source-lane job runs its selection in two passes:
   everything but `serial` modules on four xdist workers, then the `serial`
-  modules without workers. Each pass writes its metrics under `$RUNNER_TEMP`,
-  and the merge writes the lane's one document under `ci-metrics/` only if it
-  succeeds (`scripts/suews/README.md`, "Merging a second, serial pass").
+  modules without workers. Each pass writes its metrics under `$RUNNER_TEMP`;
+  the merge (`scripts/suews/pytest_ci_metrics_merge.py`, given both raw pass
+  statuses) stages the lane's document and its summary table there, and only
+  when it exits 0 does the step move the document to `ci-metrics/` and append
+  the table to the step summary; otherwise the step appends one refusal line
+  and the lane publishes no document (`scripts/suews/README.md`, "Merging a
+  second, serial pass").
 - **Wheel-build jobs** run `physics` tests once per selected
   platform/architecture (`build-wheels-reusable.yml`). On Python/util/CI/test
   PRs outside the four full-physics triggers, `physics-core` runs inside the

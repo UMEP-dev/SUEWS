@@ -174,14 +174,22 @@ jobs:
           # selection is empty, and counts only when both are empty, as one
           # pass would. The step exits with the larger pytest status of the
           # passes that selected tests (5 when neither did), the status the
-          # merged metrics record; if that is 0, with the merge's status. Each
-          # pass writes its metrics under $RUNNER_TEMP, and the merge writes the
-          # lane's document under ci-metrics/ only if it succeeds, so a lane whose
-          # metrics cannot be merged uploads none and the guards downstream see
-          # it as missing rather than as a document of one pass. The merge also
-          # writes the one step-summary block.
+          # merged metrics record; if that is 0, with the merge's status.
+          # Each pass writes its metrics under $RUNNER_TEMP. The merge is a
+          # file-to-file step: given both raw pass statuses (5 included), it
+          # stages the lane's document and its summary table under
+          # $RUNNER_TEMP, and refuses if either document records a different
+          # status. Only when it exits 0 does this step append the staged
+          # table to the step summary and move the staged document to
+          # $SUEWS_CI_METRICS; otherwise, or if publishing fails, it appends
+          # one refusal line and publishes no lane document, so the guards
+          # downstream see the lane as missing rather than as a document of
+          # one pass. A publication failure counts as the merge's status does.
           PARALLEL_METRICS="$RUNNER_TEMP/ci-metrics-parallel-pass.json"
           SERIAL_METRICS="$RUNNER_TEMP/ci-metrics-serial-pass.json"
+          STAGED_METRICS="$RUNNER_TEMP/ci-metrics-merged.json"
+          STAGED_SUMMARY="$RUNNER_TEMP/ci-metrics-merged-summary.md"
+          STEP_SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/null}"
           parallel_status=0
           GITHUB_STEP_SUMMARY='' SUEWS_CI_METRICS="$PARALLEL_METRICS" \
             python -m pytest -p scripts.suews.pytest_ci_metrics test \
@@ -193,6 +201,23 @@ jobs:
             -m "($MARKER_EXPR) and serial" -v --tb=short --durations=25 -n 0 \
             "${SHARD_ARGS[@]}" || serial_status=$?
           echo "pytest exit status: parallel pass ${parallel_status}, serial pass ${serial_status}"
+          merge_status=0
+          python scripts/suews/pytest_ci_metrics_merge.py merge \
+            --output "$STAGED_METRICS" --summary-output "$STAGED_SUMMARY" \
+            --parallel-status "$parallel_status" --serial-status "$serial_status" \
+            "$PARALLEL_METRICS" "$SERIAL_METRICS" || merge_status=$?
+          publish_status=0
+          if (( merge_status == 0 )); then
+            { cat "$STAGED_SUMMARY" >> "$STEP_SUMMARY" \
+              && mkdir -p "$(dirname "$SUEWS_CI_METRICS")" \
+              && mv "$STAGED_METRICS" "$SUEWS_CI_METRICS"; } || publish_status=$?
+            if (( publish_status != 0 )); then
+              rm -f "$SUEWS_CI_METRICS" 2>/dev/null || true
+            fi
+          fi
+          if (( merge_status != 0 || publish_status != 0 )); then
+            echo "Pytest CI metrics not published (merge status ${merge_status}, publication status ${publish_status}); this lane uploads no metrics document." >> "$STEP_SUMMARY" || true
+          fi
           if (( parallel_status == 5 && serial_status == 5 )); then
             test_status=5
           else
@@ -200,12 +225,10 @@ jobs:
             if (( serial_status == 5 )); then serial_status=0; fi
             test_status=$(( parallel_status > serial_status ? parallel_status : serial_status ))
           fi
-          merge_status=0
-          python scripts/suews/pytest_ci_metrics.py merge --output "$SUEWS_CI_METRICS" \
-            "$PARALLEL_METRICS" "$SERIAL_METRICS" || merge_status=$?
-          echo "tests: ${test_status}; metrics merge: ${merge_status}"
+          echo "tests: ${test_status}; metrics merge: ${merge_status}; publication: ${publish_status}"
           if (( test_status != 0 )); then exit "$test_status"; fi
-          exit "$merge_status"
+          if (( merge_status != 0 )); then exit "$merge_status"; fi
+          exit "$publish_status"
 
       - name: Upload source-lane test metrics
         if: always()

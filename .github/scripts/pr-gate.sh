@@ -400,7 +400,11 @@ print(len(items))
     VALIDATION_PASSED=false
   elif [[ "${cells}" == "0" ]]; then
     if [[ "${status}" == "success" ]] || [[ "${status}" == "skipped" ]]; then
-      echo "[OK] os_compat: none scheduled (no non-Linux platform built)"
+      if [[ "${BUILT_PLATFORMS}" != "unset" ]]; then
+        echo "[OK] os_compat: none scheduled (no non-Linux platform built)"
+      else
+        echo "[OK] os_compat: none scheduled"
+      fi
     else
       echo "[X] Schema 2 lane 'os_compat' had no cell scheduled but its job finished with status '${status}'"
       VALIDATION_PASSED=false

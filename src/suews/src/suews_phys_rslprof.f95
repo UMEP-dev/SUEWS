@@ -506,9 +506,10 @@ CONTAINS
             dataoutLineTRSL = dataoutLineTRSL*TStar_RSL + Temp_C
             dataoutLineqRSL = (dataoutLineqRSL*qStar_RSL + qa_gkg/1000.)*1000.
 
-            ! output-only street-canyon temperature at 2 m, anchored at 2H on the
-            ! above-canopy part of the profile (the whole profile under MOST);
-            ! it reads the states above and changes none of them
+            ! output-only street-canyon temperature at 2 m, driven by UStar_RSL and
+            ! QH and anchored at 2H on the above-canopy part of the temperature
+            ! profile (the whole profile under MOST); it reads the states above
+            ! and changes none of them
             t2_canyon = CANYON_MISSING
             status_canyon = CANYON_MISSING
             b_canyon = CANYON_MISSING
@@ -517,9 +518,8 @@ CONTAINS
                iz_anchor_min = MERGE(nz_can, 1, flag_RSL)
                CALL canyon_temperature_from_profile( &
                   bldgPrm%height_building, sfr_surf(BldgSurf), roughnessState%fai_bldg_use, &
-                  zarray(iz_anchor_min:nz), dataoutLineURSL(iz_anchor_min:nz), &
-                  dataoutLineTRSL(iz_anchor_min:nz), &
-                  qh, avdens*avcp, 2.0D0, &
+                  zarray(iz_anchor_min:nz), dataoutLineTRSL(iz_anchor_min:nz), &
+                  UStar_RSL, qh, avdens*avcp, 2.0D0, &
                   t2_canyon, status_canyon_code, b_canyon, delta_t_canyon)
                status_canyon = REAL(status_canyon_code, KIND(1D0))
             END IF

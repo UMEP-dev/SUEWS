@@ -1717,11 +1717,12 @@ class ModelPhysics(DataModelBase):
         description=(
             "Output-only street-canyon air temperature 2 m above ground, from the "
             "heated street-canyon profile scheme fitted to large-eddy simulations "
-            "(RSL-scalar project) and driven by the sensible heat flux. When on, "
+            "(RSL-scalar project) and driven by the RSL friction velocity and the "
+            "sensible heat flux. When on, "
             "the RSL output group carries T2_canyon, status_canyon, B_canyon and "
             "dT_canyon; when off (the default) those columns hold the missing-value "
             "sentinel. The diagnostic reads the building height, plan fraction and "
-            "frontal area index and the RSL profile at twice the building height, "
+            "frontal area index and the RSL temperature at twice the building height, "
             "and never feeds back into the energy balance."
         ),
         json_schema_extra={"unit": None},

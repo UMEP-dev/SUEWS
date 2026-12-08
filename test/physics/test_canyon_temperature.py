@@ -10,6 +10,8 @@ street-canyon profile scheme of the RSL-scalar project. These tests
 * reach every status code, including those decided on the SUEWS side
   (geometry from the plan and frontal area indices, the 2H anchor on the
   RSL profile);
+* check that a full run feeds the kernel the RSL friction velocity, QH and
+  the RSL temperature at 2H;
 * run the model with the option off, on at the sample geometry and on at a
   supported geometry, and require every pre-existing output column to be
   bitwise identical across the three: the default is unchanged and the
@@ -102,8 +104,8 @@ def _evaluate_line(inputs):
         "height_building",
         "aspect_ratio",
         "qh",
+        "ustar",
         "temperature_anchor",
-        "wind_anchor",
         "rho_cp",
         "height_target",
     ]
@@ -154,27 +156,27 @@ def test_fixture_covers_aspect_ratios_off_the_sampled_nodes():
     assert len(ok) >= 6
 
 
-def _profile_lines(height, fraction, fai, z, u, t, qh=150.0, rho_cp=1206.0, target=2.0):
+def _profile_lines(
+    height, fraction, fai, z, t, ustar=0.4, qh=150.0, rho_cp=1206.0, target=2.0
+):
     return [
         "profile",
-        f"{height!r} {fraction!r} {fai!r} {len(z)} {qh!r} {rho_cp!r} {target!r}",
+        f"{height!r} {fraction!r} {fai!r} {len(z)} {ustar!r} {qh!r} {rho_cp!r} {target!r}",
         " ".join(map(repr, z)),
-        " ".join(map(repr, u)),
         " ".join(map(repr, t)),
     ]
 
 
 def test_profile_anchor_matches_direct_evaluation(probe):
-    """At 2H the profile route interpolates T and U and then equals the scheme."""
+    """At 2H the profile route interpolates T and then equals the scheme."""
     height, fraction, fai = 20.0, 0.25, 0.5  # W/H = 1.5 exactly
     z = [20.0, 30.0, 50.0, 60.0]
-    u = [1.0, 2.0, 3.0, 4.0]
     t = [25.0, 24.0, 22.0, 21.0]
-    # 2H = 40 m: U = 2.5, T = 23.0 by linear interpolation
+    # 2H = 40 m: T = 23.0 by linear interpolation
     results = probe([
-        *_profile_lines(height, fraction, fai, z, u, t),
+        *_profile_lines(height, fraction, fai, z, t),
         "evaluate",
-        f"{height!r} 1.5 150.0 23.0 2.5 1206.0 2.0",
+        f"{height!r} 1.5 150.0 0.4 23.0 1206.0 2.0",
     ])
     via_profile, direct = (_parse(r) for r in results)
     assert via_profile[0] == CODES["ok"]
@@ -204,24 +206,21 @@ def test_aspect_ratio_from_plan_and_frontal_area(probe, fraction, fai, expected)
 def test_every_status_code_is_reachable(probe):
     """Each code 0-9 from a minimal input; outputs missing where the code says so."""
     z = [20.0, 30.0, 50.0, 60.0]
-    u = [1.0, 2.0, 3.0, 4.0]
     t = [25.0, 24.0, 22.0, 21.0]
     requests = {
-        "ok": _profile_lines(20.0, 0.4, 0.4, z, u, t),
+        "ok": _profile_lines(20.0, 0.4, 0.4, z, t),
         "invalid_input": _profile_lines(
-            20.0, 0.4, 0.4, z, u, [25.0, float("nan"), 22.0, 21.0]
+            20.0, 0.4, 0.4, z, [25.0, float("nan"), 22.0, 21.0]
         ),
-        "invalid_geometry": _profile_lines(20.0, 0.4, 0.0, z, u, t),
-        "geometry_outside_support": _profile_lines(20.0, 0.38, 0.11, z, u, t),
-        "anchor_outside_profile": _profile_lines(40.0, 0.4, 0.4, z, u, t),
-        "nonpositive_wind": _profile_lines(20.0, 0.4, 0.4, z, [0.0, 0.0, 0.0, 0.0], t),
-        "nonpositive_flux": _profile_lines(20.0, 0.4, 0.4, z, u, t, qh=0.0),
-        "flux_below_support": _profile_lines(20.0, 0.4, 0.4, z, u, t, qh=1e-6),
-        "flux_above_support": _profile_lines(
-            20.0, 0.4, 0.4, z, [0.1, 0.1, 0.1, 0.1], t, qh=800.0
-        ),
+        "invalid_geometry": _profile_lines(20.0, 0.4, 0.0, z, t),
+        "geometry_outside_support": _profile_lines(20.0, 0.38, 0.11, z, t),
+        "anchor_outside_profile": _profile_lines(40.0, 0.4, 0.4, z, t),
+        "nonpositive_ustar": _profile_lines(20.0, 0.4, 0.4, z, t, ustar=0.0),
+        "nonpositive_flux": _profile_lines(20.0, 0.4, 0.4, z, t, qh=0.0),
+        "flux_below_support": _profile_lines(20.0, 0.4, 0.4, z, t, qh=1e-3),
+        "flux_above_support": _profile_lines(20.0, 0.4, 0.4, z, t, ustar=0.1, qh=800.0),
         "ok_with_unsupported_target_heights": _profile_lines(
-            20.0, 0.4, 0.4, z, u, t, target=70.0
+            20.0, 0.4, 0.4, z, t, target=70.0
         ),
     }
     names = list(requests)
@@ -262,6 +261,7 @@ def _set_option(cfg, on, geometry=None):
 # Supported geometry: W/H = (1 - 0.38)/0.4 = 1.55 and 2H = 30 m below the
 # 40 m forcing height. The sample itself has W/H = 5.6 and 2H = 44 m.
 SUPPORTED = {"bldgh": 15.0, "faibldg": 0.4}
+SUPPORTED_FRACTION = 0.38  # building plan fraction of the short sample
 
 
 @pytest.fixture(scope="module")
@@ -314,8 +314,32 @@ def test_sample_geometry_is_reported_outside_support(canyon_runs):
     assert rsl[["T2_canyon", "B_canyon", "dT_canyon"]].isna().all().all()
 
 
-def test_supported_geometry_is_anchored_on_the_rsl_profile(canyon_runs):
-    """Where the scheme runs, dT = B Ubar^2 T_a/(g H) with U and T read at 2H."""
+def _direct_evaluation_lines(rsl, qh):
+    """Probe requests for the steps whose kernel inputs the outputs determine.
+
+    Under the RSL branch with UStar_RSL >= 0.15 m s-1, UStar_heat equals
+    UStar_RSL and theta* = QH/(rho cp u*) = -TStar_RSL, so rho cp is recovered
+    from the outputs; T(2H) is read from the RSL temperature profile.
+    """
+    height = SUPPORTED["bldgh"]
+    aspect = (1.0 - SUPPORTED_FRACTION) / SUPPORTED["faibldg"]
+    z_anchor = FIXTURE["constants"]["z_over_h_anchor"] * height
+    checked = rsl["status_canyon"] == CODES["ok"]
+    checked &= (rsl["flag_RSL"] == 1) & (rsl["UStar_RSL"] >= 0.15)
+    checked &= rsl["UStar_heat"] == rsl["UStar_RSL"]
+    lines = []
+    for stamp, row in rsl[checked].iterrows():
+        z = [row[f"z_{i}"] for i in range(1, 31)]
+        t = [row[f"T_{i}"] for i in range(1, 31)]
+        rho_cp = qh.loc[stamp] / (-row["TStar_RSL"] * row["UStar_RSL"])
+        inputs = [height, aspect, qh.loc[stamp], row["UStar_RSL"]]
+        inputs += [np.interp(z_anchor, z, t), rho_cp, 2.0]
+        lines += ["evaluate", " ".join(repr(float(v)) for v in inputs)]
+    return rsl[checked], lines
+
+
+def test_supported_geometry_is_anchored_on_the_rsl_profile(canyon_runs, probe):
+    """Where the scheme runs, it equals the kernel fed the RSL u*, QH and T(2H)."""
     df = canyon_runs(True, True)
     rsl, qh = df["RSL"], df["SUEWS"]["QH"]
     status = rsl["status_canyon"]
@@ -328,17 +352,11 @@ def test_supported_geometry_is_anchored_on_the_rsl_profile(canyon_runs):
     # a non-positive QH is the only reason left once geometry and anchor pass
     assert (status[qh <= 0] == CODES["nonpositive_flux"]).all()
 
-    const = FIXTURE["constants"]
-    height = SUPPORTED["bldgh"]
-    z_anchor = const["z_over_h_anchor"] * height
-    for _, row in rsl[ok].iterrows():
-        z = np.array([row[f"z_{i}"] for i in range(1, 31)])
-        u = np.array([row[f"U_{i}"] for i in range(1, 31)])
-        t = np.array([row[f"T_{i}"] for i in range(1, 31)])
-        u_anchor = np.interp(z_anchor, z, u)
-        t_anchor = np.interp(z_anchor, z, t) + 273.15
-        u_volume = u_anchor / const["chi_anchor"]
-        expected = (
-            row["B_canyon"] * u_volume**2 * t_anchor / (const["gravity"] * height)
-        )
-        assert row["dT_canyon"] == pytest.approx(expected, rel=1e-9)
+    rows, lines = _direct_evaluation_lines(rsl, qh)
+    assert len(rows) > 0
+    for (_, row), fields in zip(rows.iterrows(), probe(lines)):
+        code, (temperature, buoyancy, delta) = _parse(fields)
+        assert code == CODES["ok"]
+        assert row["T2_canyon"] == pytest.approx(temperature, rel=1e-9)
+        assert row["B_canyon"] == pytest.approx(buoyancy, rel=1e-9)
+        assert row["dT_canyon"] == pytest.approx(delta, rel=1e-9)

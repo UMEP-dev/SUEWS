@@ -203,8 +203,9 @@ CANYON_VARS = [
         unit="degC",
         description=(
             "Street-canyon air temperature 2 m above ground from the heated "
-            "canyon profile scheme (LES fit, driven by QH and anchored at twice "
-            "the building height on the RSL profile); missing unless "
+            "canyon profile scheme (LES fit, driven by QH and the RSL friction "
+            "velocity, anchored at twice the building height on the RSL "
+            "profile); missing unless "
             "control_canyon_temperature is on and status_canyon is 0"
         ),
         aggregation=AggregationMethod.AVERAGE,
@@ -218,8 +219,8 @@ CANYON_VARS = [
             "Support status of the canyon temperature diagnostic: 0 ok; "
             "1 invalid input; 2 invalid geometry; 3 W/H outside 0.5-2; "
             "4 twice the building height outside the profile; 5 non-positive "
-            "wind; 6 non-positive QH; 7 flux number below and 8 above the "
-            "sampled range; 9 2 m outside the scheme's height range. Missing "
+            "friction velocity; 6 non-positive QH; 7 |H/L| below and 8 above "
+            "the sampled range; 9 2 m outside the scheme's height range. Missing "
             "when control_canyon_temperature is off. After resampling, the "
             "last value in the period"
         ),
@@ -232,7 +233,8 @@ CANYON_VARS = [
         unit="1",
         description=(
             "Canyon buoyancy number B of the canyon temperature diagnostic, "
-            "solved from the flux number g H (QH/(rho cp))/(T Ubar^3); "
+            "interpolated from the stability H/L = -kappa g H theta*/(T u*^2), "
+            "theta* = QH/(rho cp u*); "
             "missing when status_canyon is not 0 or 9"
         ),
         aggregation=AggregationMethod.AVERAGE,
@@ -244,8 +246,9 @@ CANYON_VARS = [
         units_metadata="temperature: difference",
         unit="K",
         description=(
-            "Temperature scale dT = B Ubar^2 T/(g H) of the canyon temperature "
-            "diagnostic; missing when status_canyon is not 0 or 9"
+            "Temperature scale dT = (dT/theta*) theta* of the canyon temperature "
+            "diagnostic, dT/theta* interpolated from H/L; missing when "
+            "status_canyon is not 0 or 9"
         ),
         aggregation=AggregationMethod.AVERAGE,
         group=OutputGroup.RSL,

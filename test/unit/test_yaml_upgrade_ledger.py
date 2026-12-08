@@ -110,12 +110,28 @@ def _renamed_in(path: Path, parent: tuple, key: str, old: str) -> dict:
 
 
 @pytest.mark.parametrize("sample", _release_samples(), ids=lambda p: p.name)
-def test_a_release_sample_writes_no_spelling_older_than_its_label(sample, tmp_path):
-    """Every shipped release sample passes the check and converts."""
-    cfg = yaml.safe_load(sample.read_text(encoding="utf-8"))
+def test_a_release_sample_passes_the_checks_and_converts_as_without_them(
+    sample, tmp_path, monkeypatch
+):
+    """Every shipped release sample passes, and the checks change no output.
 
+    The output is compared with the same conversion run with the three
+    entry checks replaced by no-ops (a plain ``yaml.safe_load`` read), so
+    any value the checks changed or dropped fails here. The version steps
+    are master's, unchanged.
+    """
+    cfg = yaml.safe_load(sample.read_text(encoding="utf-8"))
     assert field_names.find_old_spellings(cfg, _label(sample)) == ()
-    upgrade_yaml(sample, tmp_path / "out.yml", from_ver=_from_ver(sample))
+
+    checked = tmp_path / "checked.yml"
+    upgrade_yaml(sample, checked, from_ver=_from_ver(sample))
+    monkeypatch.setattr(yaml_upgrade, "_load_detached", yaml.safe_load)
+    monkeypatch.setattr(yaml_upgrade, "_refuse_spelling_clashes", lambda cfg: None)
+    monkeypatch.setattr(yaml_upgrade, "_refuse_old_spellings", lambda cfg, v: None)
+    plain = tmp_path / "plain.yml"
+    upgrade_yaml(sample, plain, from_ver=_from_ver(sample))
+
+    assert checked.read_text(encoding="utf-8") == plain.read_text(encoding="utf-8")
 
 
 # -- Older than the label: refused -------------------------------------------
@@ -154,8 +170,8 @@ def test_the_message_names_the_version_to_convert_from(sample_yaml_path, tmp_pat
         upgrade_yaml(source, tmp_path / "out.yml")
 
     [found] = caught.value.spellings
-    assert (found.replaced_at, found.belongs_to) == ("2026.1", "2025.12")
-    assert "belongs to schema 2025.12 or earlier" in str(caught.value)
+    assert (found.replaced_at, found.was_name_at) == ("2026.1", "2025.12")
+    assert "it was the field's name at schema 2025.12" in str(caught.value)
     assert "suews convert -f 2025.12" in str(caught.value)
 
 
@@ -166,10 +182,43 @@ def test_a_spelling_replaced_at_the_lineage_root_has_no_version_to_convert_from(
     [found] = field_names.find_old_spellings(document, CURRENT_SCHEMA_VERSION)
     message = str(OldSpellingError(CURRENT_SCHEMA_VERSION, (found,)))
 
-    assert found.belongs_to is None
-    assert "predates schema 2025.12" in message
+    assert found.was_name_at is None
+    assert "no schema the converter reads used it as the field's name" in message
     assert "suews convert -f" not in message
     assert "write today's name for it" in message
+
+
+def test_a_spelling_only_a_collapsed_cycle_used_has_no_version_to_convert_from():
+    """``control_daylight`` lived and was replaced inside the 2026.5 dev cycle.
+
+    No schema the converter reads (2026.4, or 2026.5 after the cycle) used
+    it as the name, so the message proposes no ``-f`` version.
+    """
+    document = {"sites": [{"properties": {"stebbs": {"control_daylight": 1}}}]}
+
+    [found] = field_names.find_old_spellings(document, CURRENT_SCHEMA_VERSION)
+    message = str(OldSpellingError(CURRENT_SCHEMA_VERSION, (found,)))
+
+    assert (found.replaced_at, found.was_name_at) == ("2026.5", None)
+    assert "suews convert -f" not in message
+
+
+def test_a_guarded_spelling_is_never_offered_as_a_rename():
+    """``soil_observation.depth`` (sensor depth, mm) is not today's ``layer_depth``.
+
+    The ledger records a guard on that move, so the message routes the user
+    to the conversion step that migrates the value instead of naming a key
+    to write.
+    """
+    document = {"sites": [{"properties": {"soil_observation": {"depth": 300}}}]}
+
+    [found] = field_names.find_old_spellings(document, CURRENT_SCHEMA_VERSION)
+    message = str(OldSpellingError(CURRENT_SCHEMA_VERSION, (found,)))
+
+    assert (found.guard, found.was_name_at) == ("soil_observed_contract", "2026.6.dev8")
+    assert "cannot be renamed by hand" in message
+    assert "today's name is" not in message
+    assert "suews convert -f 2026.6.dev8" in message
 
 
 def test_spellings_are_reported_in_file_order_with_the_oldest_version():
@@ -265,22 +314,25 @@ def test_a_spelling_newer_than_the_label_is_left_as_on_master():
     assert field_names.find_old_spellings(document, "2026.4") == ()
 
 
-def test_the_events_of_a_collapsed_cycle_do_not_count_against_its_label(tmp_path):
-    """Files written during the 2026.5 cycle all carry the plain label 2026.5.
+def test_a_name_replaced_in_the_2026_5_cycle_is_refused_in_a_2026_5_file(tmp_path):
+    """A file labelled 2026.5 holds every name of that release.
 
-    So a 2026.5 file may predate any event of that cycle, and the check does
-    not count those events against it: written with ``faimethod`` (renamed
-    in that cycle) the 2026.6.5 release sample passes and keeps the spelling
-    as written, as on master. In a file labelled after the cycle the same
-    spelling is refused.
+    The dev cycle's files carried ``2026.5.devN`` labels, which the converter
+    does not read, so a file labelled plain 2026.5 is refused when it writes
+    a name the cycle replaced (``faimethod`` in the 2026.6.5 release sample).
     """
     sample = RELEASES / "2026.6.5.yml"
     older = _renamed_in(sample, ("model", "physics"), "frontal_area_index", "faimethod")
 
-    assert field_names.find_old_spellings(older, "2026.5") == ()
-    assert "faimethod" in _converted(older, tmp_path)["model"]["physics"]
-    [found] = field_names.find_old_spellings(older, "2026.6.dev1")
-    assert (found.spelling, found.replaced_at) == ("faimethod", "2026.5")
+    with pytest.raises(YamlOldSpellingError) as caught:
+        _converted(older, tmp_path)
+
+    [found] = caught.value.spellings
+    assert (found.spelling, found.replaced_at, found.was_name_at) == (
+        "faimethod",
+        "2026.5",
+        "2026.4",
+    )
     with pytest.raises(field_names.LedgerError):
         field_names.find_old_spellings(older, "not-a-version")
 
@@ -531,6 +583,25 @@ def test_an_alias_bomb_is_refused(tmp_path):
 
     with pytest.raises(YamlUpgradeError, match="aliases expand to more than"):
         upgrade_yaml(source, tmp_path / "out.yml")
+
+
+def test_a_merge_key_chain_is_measured_before_it_is_built(tmp_path):
+    """Merge keys are expanded by the YAML constructor, so they are counted first."""
+    lines = ["schema_version: '2026.5'", "m0: &m0 {k0: 1}"]
+    lines += [f"m{i}: &m{i} {{<<: *m{i - 1}, k{i}: 1}}" for i in range(1, 3000)]
+    source = tmp_path / "merges.yml"
+    source.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    with pytest.raises(YamlUpgradeError, match="aliases expand to more than"):
+        upgrade_yaml(source, tmp_path / "out.yml")
+
+
+def test_loading_gives_each_alias_its_own_nodes():
+    loaded = yaml_upgrade._load_detached("x: &s {v: [1]}\ny: *s\nz: {<<: *s}\n")
+
+    assert loaded == {"x": {"v": [1]}, "y": {"v": [1]}, "z": {"v": [1]}}
+    assert loaded["x"] is not loaded["y"]
+    assert loaded["x"]["v"] is not loaded["z"]["v"]
 
 
 def test_detaching_keeps_order_values_and_unshared_nodes():

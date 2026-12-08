@@ -3712,10 +3712,12 @@ class YamlOldSpellingError(OldSpellingError, YamlUpgradeError):
 
     The ledger records when each field name was replaced; a file labelled
     later than that cannot have been written under the label with the old
-    name, so no version step for the label renames it and the converter does
-    not guess which era the value belongs to (Ting Sun, 8 Dec 2026). The
-    message names the spelling, the label, today's name and the oldest
-    schema the spellings belong to, for ``suews convert -f``.
+    name, so no version step for the label is meant to rename it, and the
+    converter does not guess which era the value belongs to (Ting Sun, 8 Dec
+    2026). The message states only what the ledger records: the spelling,
+    the label, today's name (or the guarded step that moves the value), and
+    the last schema that used the spelling as the name, for
+    ``suews convert -f``.
     """
 
 
@@ -3726,53 +3728,90 @@ def _refuse_old_spellings(cfg: dict, version: str) -> None:
         raise YamlOldSpellingError(version, found)
 
 
-# How many nodes YAML aliases may add when the document is detached. Sharing
-# a few blocks between sites stays far below it; an alias bomb (nested
-# aliases that each repeat the last level many times) passes it at once.
+# How many entries YAML aliases (and merge keys) may repeat when a document
+# is read. Sharing a few blocks between sites stays far below it; an alias
+# bomb (nested aliases that each repeat the last level many times) or a long
+# chain of merge keys passes it at once.
 _ALIAS_EXPANSION_LIMIT = 1_000_000
 
 
-def _detached(cfg: object) -> object:
-    """Return a copy of *cfg* in which no two places share a mapping or list.
+def _expanded_size(root: yaml.Node) -> tuple[int, int]:
+    """Return (entries once every alias is expanded, distinct entries) of a node graph.
 
-    ``yaml.safe_load`` gives every place a YAML alias names the same Python
-    object, so a step that edits one place in place (the frontal area index
-    selector, say) would also edit every other place the alias reaches. The
-    copy expands each alias into its own nodes. A recursive alias and an
-    alias expansion past :data:`_ALIAS_EXPANSION_LIMIT` nodes are refused.
+    Counted on the composed graph, before any Python object is built, so
+    the count bounds the work of construction (merge keys included) as well
+    as of :func:`_detached`. Each node is sized once, so the count costs one
+    pass over the graph however far the aliases would expand; a node an
+    alias names again adds its size again. A recursive alias raises
+    :class:`YamlUpgradeError`.
     """
-    seen: set[int] = set()
+    sizes: dict[int, int] = {}
     open_nodes: set[int] = set()
-    extra = 0
 
-    def copy(node: object) -> object:
-        nonlocal extra
-        if not isinstance(node, (dict, list)):
-            return node
+    def size(node: yaml.Node) -> int:
         key = id(node)
+        if key in sizes:
+            return sizes[key]
         if key in open_nodes:
             raise YamlUpgradeError(
                 "The YAML holds a recursive alias (a mapping or list that "
                 "contains itself); the converter cannot write it out."
             )
-        if key in seen:
-            extra += 1 + len(node)
-            if extra > _ALIAS_EXPANSION_LIMIT:
-                raise YamlUpgradeError(
-                    "The YAML's aliases expand to more than "
-                    f"{_ALIAS_EXPANSION_LIMIT:,} repeated entries; the "
-                    "converter refuses it rather than expand it."
-                )
-        seen.add(key)
         open_nodes.add(key)
-        try:
-            if isinstance(node, dict):
-                return {name: copy(value) for name, value in node.items()}
-            return [copy(value) for value in node]
-        finally:
-            open_nodes.discard(key)
+        if isinstance(node, yaml.MappingNode):
+            children = [part for pair in node.value for part in pair]
+        elif isinstance(node, yaml.SequenceNode):
+            children = node.value
+        else:
+            children = []
+        total = 1 + sum(size(child) for child in children)
+        open_nodes.discard(key)
+        sizes[key] = total
+        return total
 
-    return copy(cfg)
+    expanded = size(root)
+    return expanded, len(sizes)
+
+
+def _load_detached(text: str) -> object:
+    """Read YAML *text* into Python objects in which no two places share a node.
+
+    ``yaml.safe_load`` gives every place a YAML alias names the same Python
+    object, so a step that edits one place in place (the frontal area index
+    selector, say) would also edit every other place the alias reaches. The
+    document is composed first and its expanded size measured on the node
+    graph: more than :data:`_ALIAS_EXPANSION_LIMIT` repeated entries, or a
+    recursive alias, is refused before anything is built. The objects are
+    then built and copied so each alias gets nodes of its own.
+    """
+    loader = yaml.SafeLoader(text)
+    try:
+        root = loader.get_single_node()
+        if root is None:
+            return None
+        expanded, distinct = _expanded_size(root)
+        if expanded - distinct > _ALIAS_EXPANSION_LIMIT:
+            raise YamlUpgradeError(
+                "The YAML's aliases expand to more than "
+                f"{_ALIAS_EXPANSION_LIMIT:,} repeated entries; the converter "
+                "refuses it rather than expand it."
+            )
+        return _detached(loader.construct_document(root))
+    finally:
+        loader.dispose()
+
+
+def _detached(cfg: object) -> object:
+    """Return a copy of *cfg* in which no two places share a mapping or list.
+
+    The size of the copy is bounded by the caller (:func:`_load_detached`
+    measures the document before it is built).
+    """
+    if isinstance(cfg, dict):
+        return {name: _detached(value) for name, value in cfg.items()}
+    if isinstance(cfg, list):
+        return [_detached(value) for value in cfg]
+    return cfg
 
 
 def _detect_signature(cfg: dict) -> str | None:
@@ -3830,7 +3869,7 @@ def upgrade_yaml(
     output_path = Path(output_path)
 
     with input_path.open("r", encoding="utf-8") as f:
-        cfg = _detached(yaml.safe_load(f) or {})
+        cfg = _load_detached(f.read()) or {}
 
     signature = _detect_signature(cfg)
     _refuse_spelling_clashes(cfg)

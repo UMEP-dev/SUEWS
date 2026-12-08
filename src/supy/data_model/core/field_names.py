@@ -31,8 +31,9 @@ is the ledger's first reader, and it only checks; it renames nothing (Ting
 Sun, 8 Dec 2026). Before any version step it runs two checks on the document
 as read: :func:`find_spelling_clashes`, and :func:`find_old_spellings` with
 the file's label, which refuses a spelling the ledger records as replaced at
-or before that label (:class:`OldSpellingError`, naming the spelling, the
-label, today's name and the oldest schema the spelling belongs to, so the
+or before that label (:class:`OldSpellingError`, stating only what the
+ledger records: the spelling, the label, today's name or the guarded step
+that moves its value, and the last schema that used it as the name, so the
 user can convert from that version). Every rename is then done by the
 converter's own version steps, unchanged. A spelling newer than the label
 is left as written, as before. Whether a key holds a block is read from
@@ -1046,41 +1047,29 @@ def refuse_spelling_clashes(document: object) -> None:
         raise SpellingClashError(clashes[0].location, clashes)
 
 
-# Through the 2026.5 cycle the schema label was the plain ``2026.5`` (the
-# ``.devN`` points were collapsed into it at release), so a file labelled
-# 2026.5 may have been written before any event of that cycle; the events
-# dated at such a label are not counted against a file that carries it, and
-# its older spellings are left as written, as on master.
-CYCLE_LABELS: frozenset[str] = frozenset({"2026.5"})
-
-
 @dataclass(frozen=True)
 class OldSpelling:
-    """A spelling the ledger records as replaced before the document's label.
+    """A spelling the ledger records as replaced at or before the document's label.
 
     ``location`` is the mapping it sits in (``""`` for the root),
-    ``replaced_at`` the version of the event that replaced it,
-    ``belongs_to`` the last version where it was the field's own spelling
-    (``None`` when it was replaced at the lineage root, so no schema the
-    converter reads ever held it), and ``name_today`` the field's name today (dotted for a field a fold
-    moved into a block; ``None`` when the field was retired since).
+    ``replaced_at`` the version of the event that replaced it, and
+    ``name_today`` the field's name today (dotted for a field a fold moved
+    into a block; ``None`` when the field was retired since). ``was_name_at``
+    is the last schema of the lineage at which the spelling was the field's
+    own name, or ``None`` when no schema the converter reads used it as the
+    name (it was replaced at the lineage root, or inside a collapsed dev
+    cycle). ``guard`` names the value-dependent migration on the way from
+    the spelling to today, if any: such a spelling cannot be renamed by
+    hand, because its value changes meaning.
     """
 
     owner: str
     location: str
     spelling: str
     replaced_at: str
-    belongs_to: str | None
+    was_name_at: str | None
     name_today: str | None
-
-
-def _behind(label: str) -> str:
-    """Return the last version whose events a file labelled *label* already reflects."""
-    if label in CYCLE_LABELS:
-        index = _index(label)
-        return _LINEAGE[index - 1] if index else label
-    _index(label)  # refuses a label the lineage does not hold
-    return label
+    guard: str | None
 
 
 def _replaced(owner: str, spelling: str, version: str) -> Event | None:
@@ -1110,21 +1099,47 @@ def _replaced(owner: str, spelling: str, version: str) -> Event | None:
     return moved[0] if moved else None
 
 
+def _was_name_at(owner: str, spelling: str, replaced: Event) -> str | None:
+    """Return the last lineage schema, before *replaced*, at which *spelling* was the name."""
+    for index in range(_index(replaced.at) - 1, -1, -1):
+        version = _LINEAGE[index]
+        if _replay(owner, version, True).names.get(spelling) == spelling:
+            return version
+    return None
+
+
+def _guard_on_the_way(owner: str, replaced: Event) -> str | None:
+    """Return the guard of the first guarded event from *replaced* on to today."""
+    scope = _scope(owner)
+    events = _ordered()
+    current = replaced.old
+    for event in events[events.index(replaced) :]:
+        if event.owner not in scope or event.old != current:
+            continue
+        if event.kind in {"rename", "fold", "retire"}:
+            if event.guard:
+                return event.guard
+            if event.new is None:
+                return None
+            current = event.new
+    return None
+
+
 def find_old_spellings(document: object, label: str) -> tuple[OldSpelling, ...]:
-    """Return every spelling in *document* replaced before the file's *label*.
+    """Return every spelling in *document* replaced at or before the file's *label*.
 
     The check that a document labelled *label* writes no spelling the
     ledger shows was replaced at or before that label (Ting Sun, 8 Dec
     2026): such a file cannot have been written under that label, so no
-    version step for it renames the spelling, and a reader must not guess
-    the era of its value. Model nodes are read as :func:`find_spelling_clashes`
-    reads them, and only spellings the ledger records are judged; a key it
-    does not know, a spelling newer than *label* and a retired field are
-    left to the version steps and the loader. A label in
-    :data:`CYCLE_LABELS` does not count the events dated at it. Spellings
-    come in the order the file holds them.
+    version step for it is meant to rename the spelling, and a reader must
+    not guess the era of its value. Model nodes are read as
+    :func:`find_spelling_clashes` reads them, and only spellings the ledger
+    records are judged; a key it does not know, a spelling newer than
+    *label* and a retired field are left to the version steps and the
+    loader. Spellings come in the order the file holds them. An unknown
+    *label* raises :class:`LedgerError`.
     """
-    version = _behind(label)
+    _index(label)
     found = []
     for owner, where, node, _, place in _walk(document):
         today = _replay(owner, _LINEAGE[-1], True)
@@ -1132,10 +1147,9 @@ def find_old_spellings(document: object, label: str) -> tuple[OldSpelling, ...]:
             for spelling in _spellings_written(owner, key, value):
                 if today.fields.get(spelling) is None:
                     continue
-                event = _replaced(owner, spelling, version)
+                event = _replaced(owner, spelling, label)
                 if event is None:
                     continue
-                index = _index(event.at)
                 found.append((
                     _spelling_place(node, place, [spelling]),
                     OldSpelling(
@@ -1143,8 +1157,9 @@ def find_old_spellings(document: object, label: str) -> tuple[OldSpelling, ...]:
                         where,
                         spelling,
                         event.at,
-                        _LINEAGE[index - 1] if index else None,
+                        _was_name_at(owner, spelling, event),
                         today.names.get(spelling),
+                        _guard_on_the_way(owner, event),
                     ),
                 ))
     return tuple(old for _, old in sorted(found, key=lambda item: item[0]))
@@ -1152,50 +1167,63 @@ def find_old_spellings(document: object, label: str) -> tuple[OldSpelling, ...]:
 
 def _describe_old(old: OldSpelling) -> str:
     where = f"{old.location}.{old.spelling}" if old.location else old.spelling
-    today = (
-        f"today's name is '{old.name_today}'"
-        if old.name_today
-        else "the field has been retired since"
-    )
+    if old.guard:
+        today = (
+            f"a conversion step moves it to today's '{old.name_today}' and "
+            f"changes its value on the way ({old.guard}), so it cannot be "
+            "renamed by hand"
+        )
+    elif old.name_today:
+        today = f"today's name is '{old.name_today}'"
+    else:
+        today = "the field has been retired since"
     era = (
-        f"it belongs to schema {old.belongs_to} or earlier"
-        if old.belongs_to
-        else f"it predates schema {_LINEAGE[0]}, the oldest the converter reads"
+        f"it was the field's name at schema {old.was_name_at}"
+        if old.was_name_at
+        else "no schema the converter reads used it as the field's name"
     )
     return f"'{where}' was replaced at schema {old.replaced_at} ({today}; {era})"
 
 
 class OldSpellingError(LedgerError):
-    """A document writes spellings replaced before its own schema label.
+    """A document writes spellings replaced at or before its own schema label.
 
     ``label`` is the label the document was read under and ``spellings``
     holds one :class:`OldSpelling` per spelling, in document order. The
-    message names each spelling, where it sits, the version that replaced
-    it, today's name and the version it belongs to.
+    message states, for each spelling, only what the ledger records: where
+    it sits, the version that replaced it, today's name or the guarded
+    step that moves it, and the last schema that used it as the name.
     """
 
     def __init__(self, label: str, spellings: tuple[OldSpelling, ...]) -> None:
         self.label = label
         self.spellings = tuple(spellings)
-        eras = [old.belongs_to for old in self.spellings if old.belongs_to]
-        advice = "Write today's names"
+        eras = [old.was_name_at for old in self.spellings if old.was_name_at]
+        advice = []
         if eras:
-            advice += (
-                ", or, if the file was written for an older schema, convert it "
-                f"from that version (suews convert -f {min(eras, key=_index)} "
-                "for the oldest of these spellings)"
+            advice.append(
+                "If the file was written for an older schema, convert it from "
+                f"that version (suews convert -f {min(eras, key=_index)} for the "
+                "oldest schema named above)."
             )
-        if len(eras) < len(self.spellings):
-            advice += (
-                f"; a spelling older than schema {_LINEAGE[0]} has no version "
-                "to convert from, so write today's name for it"
+        if any(not old.was_name_at and not old.guard for old in self.spellings):
+            advice.append(
+                "A spelling no schema the converter reads used as the name has "
+                "no version to convert from: write today's name for it."
+            )
+        if any(not old.was_name_at and old.guard for old in self.spellings):
+            advice.append(
+                "A guarded spelling with no version to convert from needs its "
+                "value set under today's field by its meaning (see the "
+                "transition guide)."
             )
         super().__init__(
             f"The file is labelled schema {label} but writes "
             f"{len(self.spellings)} field name(s) replaced at or before that "
             "label: "
             + "; ".join(_describe_old(old) for old in self.spellings)
-            + f". {advice}."
+            + ". "
+            + " ".join(advice)
         )
 
 

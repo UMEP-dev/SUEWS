@@ -498,7 +498,7 @@ CO2Params	2026.6.dev3	rename	trafficrate	traffic_rate			#1688	schema 2026.6.dev3
 CO2Params	2026.6.dev3	rename	trafficunits	type_traffic_rate			#1688	schema 2026.6.dev3	
 CO2Params	2026.6.dev3	rename	traffprof_24hr	profile_traffic_24hr			#1688	schema 2026.6.dev3	
 OutputControl	2026.6.dev3	add		timestamp_reference				schema 2026.6.dev3	
-StebbsProperties	2026.6.dev4	add		destination_waste_heat			#1830	schema 2026.6.dev4	#1830 added these STEBBS shading and heating controls at 2026.6.dev4, spelled in snake_case in the schema; the (dev3 -> dev4) handler leaves documents unchanged. The loader also takes their PascalCase bridge column names (field_renames.STEBBSPROPERTIES_RENAMES from 6aae28c5c on), recorded as accepted spellings, which an upgrade past 2026.6.dev4 writes in snake_case.
+StebbsProperties	2026.6.dev4	add		destination_waste_heat			#1830	schema 2026.6.dev4	#1830 added these STEBBS shading and heating controls at 2026.6.dev4, spelled in snake_case in the schema; the (dev3 -> dev4) handler leaves documents unchanged. The loader also takes their PascalCase bridge column names (field_renames.STEBBSPROPERTIES_RENAMES from 6aae28c5c on), recorded as accepted spellings; the converter leaves them as written.
 StebbsProperties	2026.6.dev4	accept	DestinationWasteHeat	destination_waste_heat			#1830	table field_renames:STEBBSPROPERTIES_RENAMES 6aae28c5c	
 StebbsProperties	2026.6.dev4	add		fraction_convective_heating			#1830	schema 2026.6.dev4	
 StebbsProperties	2026.6.dev4	accept	FractionConvectiveHeating	fraction_convective_heating			#1830	table field_renames:STEBBSPROPERTIES_RENAMES 6aae28c5c	

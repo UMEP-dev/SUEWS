@@ -62,8 +62,8 @@ Schema Version Policy
 Schema labels use **CalVer** (``YYYY.M``, with ``.devN`` labels during
 development), aligned with the SUEWS release in which that shape first
 ships. The next label is chosen from the current month, not incremented
-as a floating-point number. Released labels so far run ``2025.12``,
-``2026.1``, ``2026.4``, ``2026.5``; between releases a ``.devN`` suffix
+as a floating-point number. Released labels so far run ``2025.10``,
+``2025.12``, ``2026.1``, ``2026.4``, ``2026.5``; between releases a ``.devN`` suffix
 counts the structural changes of the cycle (``2026.6.dev1``,
 ``2026.6.dev2``, ...), and the release PR collapses them into one plain
 label. The :ref:`version history <schema_version_history>` below lists
@@ -539,8 +539,8 @@ the schema that shipped with it in the model-version registry,
    also serves 2025.10.
 
 **Schema 2025.10** (shipped with 2025.10.15)
-   Initial formal YAML schema. Pre-#879 STEBBS layout: ``Wallx1`` /
-   ``Roofx1`` wall/roof compositions, ``DHWVesselEmissivity``,
+   Initial formal YAML schema. Pre-#879 STEBBS layout: ``Wallx1``
+   wall composition (``Roofx1`` arrived in 2025.12), ``DHWVesselEmissivity``,
    standalone appliance/occupant fields, explicit initial-state and
    runtime-state slots. The label was added retrospectively (gh#2733)
    so that each label names one shape. 2025.10.15 and 2025.11.20 wrote

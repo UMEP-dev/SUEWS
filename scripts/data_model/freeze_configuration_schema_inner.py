@@ -8,14 +8,16 @@ since 2025.10.15 (``supy.data_model.schema`` before the 2026.6 cycle,
 ``supy.data_model.configuration`` after it).
 
 It writes the release's closed schema as canonical bytes to ``--schema``
-and a small JSON record to ``--out``: the labels the release writes into
-``schema_version``, the export's opened defs, and the versions the export
-was made with.
+and a small JSON record to ``--out``: the labels the release itself assigns
+to ``schema_version``, the underscore-prefixed top-level keys it writes when
+it saves its own sample (``--sample``, loaded and saved on each save path),
+the export's opened defs, the versions the export was made with, and a hash
+probe that shows which ``PYTHONHASHSEED`` the process ran under.
 
 Usage (normally driven by ``freeze_configuration_schema.py``)::
 
-    python -I freeze_configuration_schema_inner.py --runtime frozen_schema.py \\
-        --schema SCHEMA.json --out RECORD.json
+    python -P -s freeze_configuration_schema_inner.py --runtime frozen_schema.py \\
+        --sample SAMPLE.yml --schema SCHEMA.json --out RECORD.json
 """
 
 from __future__ import annotations
@@ -60,13 +62,38 @@ def package_schema_version() -> str:
 
 
 def written_labels(config_cls) -> list[str]:
-    """Every schema_version the package writes: its label and the field default."""
+    """The schema_version labels the package itself assigns.
+
+    Its own ``CURRENT_SCHEMA_VERSION`` and the default of its
+    ``schema_version`` field. A label already in a loaded file is kept and
+    written back on save; such pass-through labels are not counted.
+    """
     found = {package_schema_version()}
     field = getattr(config_cls, "model_fields", {}).get("schema_version")
     default = getattr(field, "default", None)
     if isinstance(default, str):
         found.add(default)
     return sorted(found)
+
+
+SAVE_PATHS = ("from_yaml then to_yaml", "from_df_state then to_yaml")
+
+
+def saved_documents(config_cls, sample: Path, workdir: Path) -> dict[str, dict]:
+    """Load the release's own sample and save it on each save path."""
+    import yaml
+
+    loaded = config_cls.from_yaml(str(sample))
+    builders = {
+        SAVE_PATHS[0]: lambda: loaded,
+        SAVE_PATHS[1]: lambda: config_cls.from_df_state(loaded.to_df_state()),
+    }
+    documents = {}
+    for name, build in builders.items():
+        target = workdir / "saved.yml"
+        build().to_yaml(str(target))
+        documents[name] = yaml.safe_load(target.read_text(encoding="utf-8"))
+    return documents
 
 
 def load_runtime(path: Path):
@@ -79,6 +106,7 @@ def load_runtime(path: Path):
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--runtime", type=Path, required=True)
+    parser.add_argument("--sample", type=Path, required=True)
     parser.add_argument("--schema", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
@@ -88,7 +116,15 @@ def main(argv=None) -> int:
         warnings.simplefilter("ignore")
         config_cls = import_config_class()
         schema, opened = runtime.close_schema(config_cls.model_json_schema())
+        saved = saved_documents(config_cls, args.sample.resolve(), Path.cwd())
     args.schema.write_bytes(runtime.canonical_bytes(schema))
+    labels = written_labels(config_cls)
+    for name, document in saved.items():
+        if document.get("schema_version") not in labels:
+            raise SystemExit(
+                f"{name} wrote schema_version {document.get('schema_version')!r}, "
+                f"not one of {labels}"
+            )
 
     import pydantic
     import pydantic_core
@@ -97,7 +133,12 @@ def main(argv=None) -> int:
 
     record = {
         "label": package_schema_version(),
-        "written_labels": written_labels(config_cls),
+        "written_labels": labels,
+        "underscore_keys_written": {
+            name: sorted(k for k in document if str(k).startswith("_"))
+            for name, document in saved.items()
+        },
+        "hash_probe": hash("frozen configuration schema"),
         "opened_before_closing": opened,
         "package_version": getattr(supy, "__version__", None),
         "supy_file": getattr(supy, "__file__", None),

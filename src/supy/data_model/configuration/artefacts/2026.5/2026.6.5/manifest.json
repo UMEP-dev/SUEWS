@@ -19,6 +19,11 @@
  "pydantic_core": "2.46.4",
  "python": "3.12.12",
  "release": "2026.6.5",
+ "underscore_keys_sample": "test/fixtures/release_configs/2026.6.5.yml",
+ "underscore_keys_written": {
+  "from_df_state then to_yaml": [],
+  "from_yaml then to_yaml": []
+ },
  "written_label": "2026.5",
  "written_labels": [
   "2026.5"

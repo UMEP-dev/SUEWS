@@ -57,59 +57,85 @@ WRITTEN_LABELS = {
 # changes: regenerate it only to fix the generator, and say so in the PR.
 RELEASED_DIGESTS = {
     "2025.10": {
-        "2025.10.15": "sha256:5d83af8a4f24ab58c86a4455a29e0da49590e81846fffe93fe61de28d25d9ad4"
+        "2025.10.15": "sha256:a505447d9d4e766b511dd0154508045c8523560f6c91d7be9665aaf187846683"
     },
     "2025.12": {
-        "2025.11.20": "sha256:57ccf803c8dd88ae2ccb4224d266dda1b6edd31ef109b437de1b91223215963c"
+        "2025.11.20": "sha256:9c165acb06e6df2ed6557b8e35227c114679a89e8845639f8d069cbe77a1c76b"
     },
     "2026.1": {
-        "2026.1.28": "sha256:f2ab50fbda20ad6dd8a7aa34327aa168b9c9fa2391c3fea60ce168cdca591ecb"
+        "2026.1.28": "sha256:a34a78fc734c50844f5b46c10232c3c19695ed9350bdd536f2d505947e6f9a67"
     },
     "2026.4": {
-        "2026.4.3": "sha256:e85b0910ee23255c00132a4a86849c27d5f914d052b7536b0c94e845214c6e71"
+        "2026.4.3": "sha256:78cd834b90b7bf65e68f6100fc181dd0ffa34ad5fba2836df92986160e8551d3"
     },
     "2026.5": {
-        "2026.6.5": "sha256:cb823143a50747c15f2b61c81583e3d5601cbe9e3254f7582de1ec4feb7de46f"
+        "2026.6.5": "sha256:5ea77078962732874a3eca153729cd1b549a7fbf229a285bd47d965757f404c9"
     },
 }
 
 # Where each release's own sample does not fit its bare export, as
-# (path, JSON Schema keyword): the sample uses an input form there.
+# (path, JSON Schema keyword, what is there): the unexpected keys for
+# additionalProperties, otherwise the value in compact JSON. The sample uses
+# an input form at each place.
 SAMPLE_FORM_USES = {
     "2025.10.15": [
-        ("sites.0.initial_states.hdd_id", "type"),
+        (
+            "sites.0.initial_states.hdd_id",
+            "type",
+            "[13.5,13.5,13.5,13.5,13.5,13.5,13.5,13.5,13.5,13.5,13.5,13.5]",
+        ),
     ],
     "2025.11.20": [
-        ("sites.0.initial_states.hdd_id", "type"),
+        (
+            "sites.0.initial_states.hdd_id",
+            "type",
+            "[13.5,13.5,13.5,13.5,13.5,13.5,13.5,13.5,13.5,13.5,13.5,13.5]",
+        ),
     ],
     "2026.1.28": [
-        ("sites.0.initial_states.hdd_id", "type"),
+        (
+            "sites.0.initial_states.hdd_id",
+            "type",
+            "[13.5,13.5,13.5,13.5,13.5,13.5,13.5,13.5,13.5,13.5,13.5,13.5]",
+        ),
     ],
     "2026.4.3": [
-        ("sites.0.initial_states.hdd_id", "type"),
+        (
+            "sites.0.initial_states.hdd_id",
+            "type",
+            "[13.5,13.5,13.5,13.5,13.5,13.5,13.5,13.5,13.5,13.5,13.5,13.5]",
+        ),
     ],
     "2026.6.5": [
-        ("model.physics", "additionalProperties"),
-        ("model.physics.emissions", "anyOf"),
-        ("model.physics.frontal_area_index", "anyOf"),
-        ("model.physics.net_radiation", "anyOf"),
-        ("model.physics.roughness_length_heat", "anyOf"),
-        ("model.physics.roughness_length_momentum", "anyOf"),
-        ("model.physics.roughness_sublayer", "anyOf"),
-        ("model.physics.roughness_sublayer_level", "anyOf"),
-        ("model.physics.soil_moisture_deficit", "anyOf"),
-        ("model.physics.stability", "anyOf"),
-        ("model.physics.stebbs", "additionalProperties"),
-        ("model.physics.stebbs.capacitance", "anyOf"),
-        ("model.physics.stebbs.same_albedo_roof", "anyOf"),
-        ("model.physics.stebbs.same_albedo_wall", "anyOf"),
-        ("model.physics.stebbs.same_emissivity_roof", "anyOf"),
-        ("model.physics.stebbs.same_emissivity_wall", "anyOf"),
-        ("model.physics.stebbs.setpoint", "anyOf"),
-        ("model.physics.storage_heat", "anyOf"),
-        ("model.physics.surface_conductance", "anyOf"),
-        ("model.physics.water_use", "anyOf"),
-        ("sites.0.initial_states.hdd_id", "type"),
+        ("model.physics", "additionalProperties", "leaf_area_index,snow"),
+        (
+            "model.physics.emissions",
+            "anyOf",
+            '{"co2":{"anthropogenic":"none","biogenic":"none"},"heat":"J11"}',
+        ),
+        ("model.physics.frontal_area_index", "anyOf", '"observed"'),
+        ("model.physics.net_radiation", "anyOf", '{"narp":{"ldown":"air"}}'),
+        ("model.physics.roughness_length_heat", "anyOf", '"K09"'),
+        ("model.physics.roughness_length_momentum", "anyOf", '"fixed"'),
+        ("model.physics.roughness_sublayer", "anyOf", '"variable"'),
+        ("model.physics.roughness_sublayer_level", "anyOf", '"basic"'),
+        ("model.physics.soil_moisture_deficit", "anyOf", '"modelled"'),
+        ("model.physics.stability", "anyOf", '"CN98"'),
+        ("model.physics.stebbs", "additionalProperties", "parameter_source"),
+        ("model.physics.stebbs.capacitance", "anyOf", '"default"'),
+        ("model.physics.stebbs.same_albedo_roof", "anyOf", '"disabled"'),
+        ("model.physics.stebbs.same_albedo_wall", "anyOf", '"disabled"'),
+        ("model.physics.stebbs.same_emissivity_roof", "anyOf", '"disabled"'),
+        ("model.physics.stebbs.same_emissivity_wall", "anyOf", '"disabled"'),
+        ("model.physics.stebbs.setpoint", "anyOf", '"constant"'),
+        ("model.physics.storage_heat", "anyOf", '{"ohm":{"include_qf":false}}'),
+        ("model.physics.surface_conductance", "anyOf", '"W16"'),
+        ("model.physics.water_use", "anyOf", '"modelled"'),
+        (
+            "sites.0.initial_states.hdd_id",
+            "type",
+            "[13.5,13.5,13.5,13.5,13.5,13.5,13.5,13.5,13.5,13.5,13.5,13.5]",
+        ),
     ],
 }
 
@@ -193,15 +219,30 @@ def test_written_labels_resolve_to_candidates() -> None:
         frozen_schema.candidates("1999.1")
 
 
+def _form_uses(document, schema) -> list[tuple[str, str, str]]:
+    found = []
+    for error in Draft202012Validator(schema).iter_errors(document):
+        if error.validator == "additionalProperties":
+            named = set(error.schema.get("properties", {}))
+            detail = ",".join(sorted(k for k in error.instance if k not in named))
+        else:
+            detail = json.dumps(error.instance, sort_keys=True, separators=(",", ":"))
+        found.append((".".join(map(str, error.absolute_path)), error.validator, detail))
+    return sorted(found)
+
+
+def _valid_base() -> dict:
+    """The 2025.10.15 sample without its one form use (hdd_id as a list)."""
+    document = _yaml(RELEASE_SAMPLES / "2025.10.15.yml")
+    del document["sites"][0]["initial_states"]["hdd_id"]
+    return document
+
+
 @pytest.mark.parametrize("release", sorted(RELEASE_LINEAGE))
 def test_release_sample_fits_except_where_it_uses_a_form(release: str) -> None:
     document = frozen_schema.as_json_document(_yaml(RELEASE_SAMPLES / f"{release}.yml"))
     schema = frozen_schema.schema(RELEASE_LINEAGE[release], release)
-    found = sorted({
-        (".".join(map(str, error.absolute_path)), error.validator)
-        for error in Draft202012Validator(schema).iter_errors(document)
-    })
-    assert found == sorted(map(tuple, SAMPLE_FORM_USES[release]))
+    assert _form_uses(document, schema) == sorted(map(tuple, SAMPLE_FORM_USES[release]))
 
 
 @pytest.mark.parametrize("release", sorted(RELEASE_LINEAGE))
@@ -214,6 +255,47 @@ def test_unknown_key_is_refused_by_each_release(release: str) -> None:
     assert any("not_a_section" in message for message in errors)
 
 
+def test_fits_and_validate_find_the_release_of_a_valid_file() -> None:
+    document = _valid_base()
+    assert frozen_schema.validate(document, "2025.10", "2025.10.15") == []
+    assert frozen_schema.validate(document, "0.1") == []
+    assert ("2025.10", "2025.10.15") in frozen_schema.fits(document, "0.1")
+
+
+def test_ambiguous_label_reports_the_closest_candidate() -> None:
+    document = _valid_base()
+    document["model"]["control"]["not_a_key"] = 1
+    assert frozen_schema.fits(document, "0.1") == []
+    errors = frozen_schema.validate(document, "0.1")
+    assert errors
+    prefixes = {
+        f"[{lineage}/{release}]" for lineage, release in frozen_schema.candidates("0.1")
+    }
+    assert all(message.split(" ", 1)[0] in prefixes for message in errors)
+    assert any("not_a_key" in message for message in errors)
+
+
+@pytest.mark.parametrize("release", [None, "2025.10.15"])
+@pytest.mark.parametrize("limit", [0, -1])
+def test_validate_refuses_a_limit_below_one(release, limit) -> None:
+    document = {"bogus": 1}
+    label = "0.1" if release is None else "2025.10"
+    with pytest.raises(ValueError, match="limit"):
+        frozen_schema.validate(document, label, release, limit=limit)
+
+
+def test_returned_schemas_are_copies() -> None:
+    frozen_schema.live_schema().clear()
+    frozen_schema.schema("2025.10", "2025.10.15").clear()
+    document = _valid_base()
+    document["model"]["control"]["not_a_key"] = 1
+    assert frozen_schema.validate(document, "2025.10", "2025.10.15")
+    live = copy.deepcopy(_yaml(SOURCE_SAMPLE))
+    live["model"]["control"]["not_a_key"] = 1
+    errors = frozen_schema.validate(live, CURRENT_SCHEMA_VERSION, frozen_schema.LIVE)
+    assert any("not_a_key" in message for message in errors)
+
+
 def test_unknown_key_is_refused_by_the_live_schema() -> None:
     document = copy.deepcopy(_yaml(SOURCE_SAMPLE))
     document["model"]["control"]["not_a_key"] = 1
@@ -223,7 +305,58 @@ def test_unknown_key_is_refused_by_the_live_schema() -> None:
     assert any("not_a_key" in message for message in errors)
 
 
-def test_non_string_keys_are_reported_not_raised() -> None:
-    document = _yaml(RELEASE_SAMPLES / "2026.6.5.yml")
+def test_non_string_keys_are_read_as_json_strings() -> None:
+    document = _valid_base()
     document[1] = "x"
-    assert frozen_schema.validate(document, "2026.5", "2026.6.5")
+    errors = frozen_schema.validate(document, "2025.10", "2025.10.15")
+    assert any(m.startswith("<root>:") and "'1'" in m for m in errors), errors
+
+
+def test_keys_that_collide_as_strings_are_reported() -> None:
+    document = _valid_base()
+    document["model"]["control"][1] = "x"
+    document["model"]["control"]["1"] = "y"
+    errors = frozen_schema.validate(document, "2025.10", "2025.10.15")
+    assert len(errors) == 1
+    assert errors[0].startswith("model.control:") and "'1'" in errors[0]
+    with pytest.raises(frozen_schema.FrozenSchemaError, match="model.control"):
+        frozen_schema.fits(document, "0.1")
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["schema", "--version", "2025.10", "--format", "json"],
+        ["schema", "export", "--version", "2025.10"],
+    ],
+)
+def test_schema_cli_refuses_a_released_label(args) -> None:
+    from click.testing import CliRunner
+
+    from supy.cmd.suews_cli import cli
+
+    result = CliRunner().invoke(cli, args)
+    assert result.exit_code != 0
+    text = " ".join(result.output.split())
+    assert "frozen_schema.schema('2025.10')" in text
+
+
+def test_underscore_keys_written_are_recorded_and_refused() -> None:
+    """Releases up to 2026.4.3 write two bookkeeping keys on save.
+
+    The root stays closed to them (gh#2734 adds them as input forms), so a
+    file such a release saved does not fit its frozen schema yet.
+    """
+    for release, lineage in RELEASE_LINEAGE.items():
+        written = frozen_schema.load_leaf(lineage, release)["manifest"][
+            "underscore_keys_written"
+        ]
+        expected = (
+            [] if release == "2026.6.5" else ["_auto_generate_annotated", "_yaml_path"]
+        )
+        assert written["from_yaml then to_yaml"] == expected
+        assert written["from_df_state then to_yaml"] == []
+    document = _valid_base()
+    document["_yaml_path"] = "config.yml"
+    errors = frozen_schema.validate(document, "2025.10", "2025.10.15")
+    assert any(m.startswith("<root>:") and "_yaml_path" in m for m in errors)

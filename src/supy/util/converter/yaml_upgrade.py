@@ -676,10 +676,11 @@ def _migrate_2025_12_to_2026_1(cfg: dict) -> dict:
     surface-temperature runtime state, the split-profile precursors, and
     the physical-constant slots moved internal).
 
-    2025.10.15 YAMLs are a subset of 2025.11.20 YAMLs (only additive
-    differences between them), so both route through this handler and
-    pick up the same delta; rename/drop helpers no-op when the source
-    field is absent.
+    2025.10.15 YAMLs share the 2025.11.20 layout less the fields
+    2025.11.20 added (its other changes, an enum split, tighter bounds and
+    new defaults, leave the layout alone), so both route through this
+    handler and pick up the same delta; rename/drop helpers no-op when the
+    source field is absent.
     """
     cfg = _strip_internal_only_fields(cfg)
     for arch in _walk_site_container(cfg, "building_archetype"):

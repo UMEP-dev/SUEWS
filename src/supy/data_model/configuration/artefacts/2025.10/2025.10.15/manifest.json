@@ -19,6 +19,14 @@
  "pydantic_core": "2.41.4",
  "python": "3.12.12",
  "release": "2025.10.15",
+ "underscore_keys_sample": "test/fixtures/release_configs/2025.10.15.yml",
+ "underscore_keys_written": {
+  "from_df_state then to_yaml": [],
+  "from_yaml then to_yaml": [
+   "_auto_generate_annotated",
+   "_yaml_path"
+  ]
+ },
  "written_label": "0.1",
  "written_labels": [
   "0.1"

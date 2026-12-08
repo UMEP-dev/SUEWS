@@ -9,13 +9,17 @@ by the lineage label in ``version.SCHEMA_VERSIONS`` (one label, one shape):
 stored: for the current label it is exported on the fly (release
 ``LIVE``) until a release freezes it.
 
-A release also wrote labels of its own into its YAML: its own
-``CURRENT_SCHEMA_VERSION`` (``written_label`` in the manifest) and, on some
-save paths, the default of its ``schema_version`` field (both kept as
-``written_labels``). Those are ambiguous: ``0.1`` was written by every
-release from 2025.10.15 to 2026.4.3, ``2025.12`` by 2026.1.28 and 2026.4.3.
-``candidates(label)`` returns every release a file carrying ``label`` may
-have been written for.
+A release also assigned labels of its own when it wrote ``schema_version``
+into a YAML file: its own ``CURRENT_SCHEMA_VERSION`` (``written_label`` in
+the manifest) and, on some save paths, the default of its
+``schema_version`` field (both kept as ``written_labels``). Those are
+ambiguous: ``0.1`` was assigned by every release from 2025.10.15 to
+2026.4.3, ``2025.12`` by 2026.1.28 and 2026.4.3. ``candidates(label)``
+returns every release that assigns ``label``. A release also kept a label
+already in the file it loaded and wrote it back on save, so a file can
+carry a label its release never assigned (a 2026.4.3 save of a file
+labelled ``2026.5`` says ``2026.5``); such pass-through labels are not
+indexed.
 
 Each leaf holds:
 
@@ -24,7 +28,9 @@ Each leaf holds:
   properties, the root included; map schemas keep their value schema),
   written as canonical compact JSON (``canonical_bytes``);
 * ``manifest.json`` -- provenance (wheel, its sha256, the interpreter and
-  pydantic versions it was exported with) and the digest of ``schema.json``.
+  pydantic versions it was exported with), the digest of ``schema.json``,
+  and the underscore-prefixed top-level keys the release wrote when it
+  saved its own sample (``underscore_keys_written``, per save path).
 
 ``artefacts/index.json`` holds ``lineages`` (``lineage -> {release:
 digest}``, the digest being the sha256 of the leaf's ``manifest.json``) and
@@ -34,9 +40,11 @@ What this checks, and what it does not: the schemas are the exports alone.
 A release's loader accepted more than its export describes: key aliases,
 physics-name tokens, list forms of some fields, legacy blocks, and the
 underscore-prefixed bookkeeping keys (``_yaml_path``,
-``_auto_generate_annotated``) that releases up to 2026.4.3 write on save.
-Without those input forms, ``fits()`` and ``validate()`` may refuse an old
-file that its own release loaded. gh#2734 adds the forms.
+``_auto_generate_annotated``) that releases up to 2026.4.3 write on save
+(listed per release in ``underscore_keys_written``). The root stays closed
+to them. Without those input forms, ``fits()`` and ``validate()`` may
+refuse an old file that its own release loaded, including every file those
+releases saved themselves. gh#2734 adds the forms.
 """
 
 from __future__ import annotations
@@ -77,34 +85,61 @@ def digest_bytes(data: bytes) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
+# Keywords whose value is a schema, a list of schemas, or a map of name ->
+# schema (JSON Schema 2020-12 plus the draft-07 spellings pydantic may emit).
+_SCHEMA_KEYWORDS = (
+    "additionalItems",
+    "additionalProperties",
+    "contains",
+    "else",
+    "if",
+    "items",
+    "not",
+    "propertyNames",
+    "then",
+    "unevaluatedItems",
+    "unevaluatedProperties",
+)
+_SCHEMA_LIST_KEYWORDS = ("allOf", "anyOf", "oneOf", "prefixItems")
+_SCHEMA_MAP_KEYWORDS = (
+    "$defs",
+    "definitions",
+    "dependentSchemas",
+    "patternProperties",
+    "properties",
+)
+
+
 def close_schema(schema_doc: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """Return a copy of ``schema_doc`` with unknown keys closed, and what was opened.
 
-    Every object schema that lists ``properties`` gets
-    ``additionalProperties: false`` unless it already constrains extra keys
-    with a schema. ``opened`` lists the defs (``#`` for the root) the export
-    left explicitly open with ``additionalProperties: true``.
+    Every object schema that names ``properties`` gets
+    ``additionalProperties: false``, whatever it had before; a map schema
+    (no ``properties``) keeps its value schema. Only schema-bearing keywords
+    are walked, so literal data (``default``, ``examples``, ``const``,
+    ``enum``) is never rewritten. ``opened`` lists the defs (``#`` for the
+    root) whose objects the export left open to extra keys, either with
+    ``additionalProperties: true`` or with a value schema.
     """
     closed = copy.deepcopy(schema_doc)
     opened: set[str] = set()
 
     def close(node: Any, where: str) -> None:
-        if isinstance(node, dict):
-            if node.get("type") == "object" and "properties" in node:
-                current = node.get("additionalProperties")
-                if current is True:
-                    opened.add(where)
-                if current is None or current is True:
-                    node["additionalProperties"] = False
-            for key, value in node.items():
-                if key == "$defs":
-                    for name, sub in value.items():
-                        close(sub, name)
-                else:
-                    close(value, where)
-        elif isinstance(node, list):
-            for value in node:
-                close(value, where)
+        if not isinstance(node, dict):
+            return
+        if node.get("type") == "object" and "properties" in node:
+            if node.get("additionalProperties", False) is not False:
+                opened.add(where)
+            node["additionalProperties"] = False
+        for key in _SCHEMA_KEYWORDS:
+            if key in node:
+                close(node[key], where)
+        for key in _SCHEMA_LIST_KEYWORDS:
+            for item in node.get(key) or ():
+                close(item, where)
+        for key in _SCHEMA_MAP_KEYWORDS:
+            for name, sub in (node.get(key) or {}).items():
+                close(sub, name if key in ("$defs", "definitions") else where)
 
     close(closed, ROOT)
     return closed, sorted(opened)
@@ -231,8 +266,8 @@ def load_leaf(lineage: str, release: str) -> dict[str, Any]:
 _LIVE_SCHEMA: dict[str, Any] | None = None
 
 
-def live_schema() -> dict[str, Any]:
-    """Return the tree's own schema, exported now and closed like the artefacts."""
+def _live_schema() -> dict[str, Any]:
+    """The cached live schema; never handed to callers (see ``live_schema``)."""
     global _LIVE_SCHEMA
     if _LIVE_SCHEMA is None:
         config_cls = importlib.import_module("supy.data_model.core").SUEWSConfig
@@ -240,17 +275,31 @@ def live_schema() -> dict[str, Any]:
     return _LIVE_SCHEMA
 
 
+def live_schema() -> dict[str, Any]:
+    """Return the tree's own schema, exported now and closed like the artefacts.
+
+    The export is cached for the process; each call returns a fresh copy,
+    so a caller that changes it cannot change what later validation uses.
+    """
+    return copy.deepcopy(_live_schema())
+
+
 def schema(lineage: str, release: str | None = None) -> dict[str, Any]:
     """Return the closed schema of one release (or ``LIVE`` for the tree).
 
-    ``release`` may be omitted when the lineage holds a single release.
+    ``release`` may be omitted when the lineage holds a single release. The
+    result is the caller's own copy.
     """
+    return copy.deepcopy(_schema(lineage, release))
+
+
+def _schema(lineage: str, release: str | None) -> dict[str, Any]:
     if release == LIVE:
         if lineage != _current_label():
             raise FrozenSchemaError(
                 f"only the current label {_current_label()!r} has a live schema"
             )
-        return live_schema()
+        return _live_schema()
     if release is None:
         known = releases(lineage)
         if len(known) != 1:
@@ -272,17 +321,31 @@ def as_json_document(document: Any) -> Any:
     JSON Schema describes JSON, where every mapping key is a string, so
     non-string keys (YAML integers, booleans, null) are written as JSON
     would write them, and values JSON has no type for (dates, for example)
-    become strings.
+    become strings. Raises ``FrozenSchemaError`` naming the path when two
+    keys of one mapping become the same string (``1`` and ``"1"``), since
+    one would silently hide the other.
     """
-    if isinstance(document, dict):
-        return {
-            _json_key(key): as_json_document(value) for key, value in document.items()
-        }
-    if isinstance(document, (list, tuple)):
-        return [as_json_document(item) for item in document]
-    if document is None or isinstance(document, (str, bool, int, float)):
-        return document
-    return str(document)
+    return _as_json(document, ())
+
+
+def _as_json(node: Any, path: tuple) -> Any:
+    if isinstance(node, dict):
+        out: dict[str, Any] = {}
+        for key, value in node.items():
+            name = _json_key(key)
+            if name in out:
+                where = ".".join(map(str, path)) or "<root>"
+                raise FrozenSchemaError(
+                    f"{where}: key {name!r} appears more than once once keys are "
+                    "read as strings (for example 1 and '1')"
+                )
+            out[name] = _as_json(value, (*path, name))
+        return out
+    if isinstance(node, (list, tuple)):
+        return [_as_json(item, (*path, i)) for i, item in enumerate(node)]
+    if node is None or isinstance(node, (str, bool, int, float)):
+        return node
+    return str(node)
 
 
 def _json_key(key: Any) -> str:
@@ -300,7 +363,7 @@ def _check(
     from jsonschema import Draft202012Validator
 
     errors = sorted(
-        Draft202012Validator(schema_doc).iter_errors(as_json_document(document)),
+        Draft202012Validator(schema_doc).iter_errors(document),
         key=lambda e: list(map(str, e.absolute_path)),
     )
     messages = []
@@ -324,14 +387,23 @@ def validate(
     ``label`` is the document's ``schema_version`` and the document fits
     when it fits any of ``candidates(label)``; the errors returned are then
     those of the candidate with the fewest errors in all, each prefixed
-    ``[lineage/release]``. An empty list means it fits. Without the input
-    forms gh#2734 adds, this may refuse an old file its own release loaded.
+    ``[lineage/release]``. An empty list means it fits; ``limit`` (at least
+    1) caps the messages returned, never whether there are any. A document
+    whose keys collide once read as strings gets that one error. Without
+    the input forms gh#2734 adds, this may refuse an old file its own
+    release loaded.
     """
+    if limit < 1:
+        raise ValueError(f"limit must be at least 1, not {limit!r}")
+    try:
+        data = as_json_document(document)
+    except FrozenSchemaError as exc:
+        return [str(exc)]
     if release is not None:
-        return _check(schema(label, release), document, limit)[1]
+        return _check(_schema(label, release), data, limit)[1]
     best: tuple[int, list[str]] | None = None
     for lineage, name in candidates(label):
-        count, messages = _check(schema(lineage, name), document, limit)
+        count, messages = _check(_schema(lineage, name), data, limit)
         if count == 0:
             return []
         if best is None or count < best[0]:
@@ -342,13 +414,16 @@ def validate(
 def fits(document: Any, label: str) -> list[tuple[str, str]]:
     """Return the ``(lineage, release)`` candidates of ``label`` the document fits.
 
-    Without the input forms gh#2734 adds, this may leave out a release whose
-    own loader accepted the document.
+    Raises ``FrozenSchemaError`` naming the path when the document's keys
+    collide once read as strings. Without the input forms gh#2734 adds, this
+    may leave out a release whose own loader accepted the document, such as
+    any file a release up to 2026.4.3 saved itself (its underscore keys).
     """
+    data = as_json_document(document)
     return [
         (lineage, name)
         for lineage, name in candidates(label)
-        if _check(schema(lineage, name), document, 1)[0] == 0
+        if _check(_schema(lineage, name), data, 1)[0] == 0
     ]
 
 

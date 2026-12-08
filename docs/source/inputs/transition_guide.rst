@@ -1301,7 +1301,7 @@ Upgrading to Schema 2026.1 (SUEWS 2026.1.28)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Landed with the STEBBS clean-up. If you are moving from the
-``2025.12`` shape (2025.10.15 or 2025.11.20):
+``2025.10`` or ``2025.12`` shape (2025.10.15 or 2025.11.20):
 
 - Building archetype wall/roof fields: ``Wallx1`` ->
   ``WallOuterCapFrac`` and ``Roofx1`` -> ``RoofOuterCapFrac``.

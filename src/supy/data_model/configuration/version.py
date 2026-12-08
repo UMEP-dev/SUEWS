@@ -36,9 +36,9 @@ CURRENT_SCHEMA_VERSION = "2026.6.dev24"
 SCHEMA_VERSIONS: dict[str, str] = {
     "2025.10": (
         "2025.10.15 release shape, the first formal YAML schema (pre-#879 "
-        "STEBBS layout: Wallx1 / Roofx1, DHWVesselEmissivity, standalone "
-        "appliance/occupant fields, explicit initial-state and runtime-state "
-        "slots). Added retrospectively (gh#2733) so that each lineage label "
+        "STEBBS layout: Wallx1 (Roofx1 arrived in 2025.12), "
+        "DHWVesselEmissivity, standalone appliance/occupant fields, explicit "
+        "initial-state and runtime-state slots). Added retrospectively (gh#2733) so that each lineage label "
         "names exactly one shape; the release itself wrote schema_version "
         "0.1."
     ),

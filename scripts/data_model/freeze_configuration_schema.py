@@ -26,8 +26,10 @@ Usage
 A release environment is ``uv venv --python 3.12``; the release's wheel for
 that interpreter is downloaded, checked against PyPI's sha256 and installed
 with ``jsonschema``, ``pyyaml`` and dependencies resolved with
-``--exclude-newer <last wheel upload + 1 h>``. The export runs twice with
-different ``PYTHONHASHSEED`` values and must give the same bytes.
+``--exclude-newer <last wheel upload + 1 h>``. The export runs twice, in a
+clean environment with ``-P -s``, under ``PYTHONHASHSEED`` 0 and 1 (each run
+reports a hash probe, so a seed that did not apply fails the freeze), and
+must give the same bytes.
 
 Exit codes: 0 success, 1 a freeze or check failure, 2 usage error.
 """
@@ -56,6 +58,7 @@ VERSION_FILE = CONFIGURATION / "version.py"
 ARTEFACTS = CONFIGURATION / "artefacts"
 INDEX = ARTEFACTS / "index.json"
 REGISTRY = REPO / "src" / "supy" / "_model_registry" / "registry.yaml"
+RELEASE_SAMPLES = REPO / "test" / "fixtures" / "release_configs"
 PYTHON = "3.12"
 PYPI_JSON = "https://pypi.org/pypi/supy/{version}/json"
 
@@ -229,26 +232,42 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def export(python: Path) -> tuple[bytes, dict]:
-    """Export the closed schema twice (different hash seeds); return bytes, record."""
+def export(python: Path, sample: Path) -> tuple[bytes, dict]:
+    """Export the closed schema twice (different hash seeds); return bytes, record.
+
+    Each run gets a clean environment (``PATH``, a temporary ``HOME`` and
+    ``TMPDIR``, ``PYTHONHASHSEED``) and ``-P -s`` (no script or user site
+    directory on ``sys.path``). The inner script reports ``hash()`` of a
+    fixed string, so the two runs prove the seeds took effect.
+    """
     outputs = []
     with tempfile.TemporaryDirectory(prefix="freeze-out-") as tmp:
         for seed in ("0", "1"):
+            env = {
+                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                "HOME": tmp,
+                "TMPDIR": tmp,
+                "LC_ALL": "C.UTF-8",
+                "PYTHONHASHSEED": seed,
+            }
             schema_path = Path(tmp) / f"schema-{seed}.json"
             record_path = Path(tmp) / f"record-{seed}.json"
             proc = subprocess.run(
                 [
                     str(python),
-                    "-I",
+                    "-P",
+                    "-s",
                     str(INNER),
                     "--runtime",
                     str(RUNTIME),
+                    "--sample",
+                    str(sample),
                     "--schema",
                     str(schema_path),
                     "--out",
                     str(record_path),
                 ],
-                env={**os.environ, "PYTHONHASHSEED": seed},
+                env=env,
                 cwd=tmp,
                 capture_output=True,
                 text=True,
@@ -259,8 +278,13 @@ def export(python: Path) -> tuple[bytes, dict]:
                 schema_path.read_bytes(),
                 json.loads(record_path.read_text(encoding="utf-8")),
             ))
+    if outputs[0][1]["hash_probe"] == outputs[1][1]["hash_probe"]:
+        raise FreezeFailure("PYTHONHASHSEED did not take effect in the export")
     if outputs[0][0] != outputs[1][0]:
         raise FreezeFailure("the export differs between two hash seeds")
+    for key in ("written_labels", "underscore_keys_written"):
+        if outputs[0][1][key] != outputs[1][1][key]:
+            raise FreezeFailure(f"{key} differs between two hash seeds")
     return outputs[0]
 
 
@@ -294,7 +318,7 @@ def freeze_release(version: str, work: Path) -> None:
         )
     release = pypi_release(version)
     python, wheel = install_release(version, work, release)
-    schema_bytes, record = export(python)
+    schema_bytes, record = export(python, RELEASE_SAMPLES / f"{version}.yml")
     if record["package_version"] != version:
         raise FreezeFailure(f"environment has supy {record['package_version']}")
     if record["label"] != WRITTEN_LABELS[version]:
@@ -310,6 +334,8 @@ def freeze_release(version: str, work: Path) -> None:
         "files": {"schema.json": runtime.digest_bytes(schema_bytes)},
         "export": "SUEWSConfig.model_json_schema(), closed by frozen_schema.close_schema",
         "opened_before_closing": record["opened_before_closing"],
+        "underscore_keys_written": record["underscore_keys_written"],
+        "underscore_keys_sample": f"test/fixtures/release_configs/{version}.yml",
         "python": record["python"],
         "pydantic": record["pydantic"],
         "pydantic_core": record["pydantic_core"],
@@ -400,7 +426,7 @@ def main(argv: list[str] | None = None) -> int:
             print("frozen configuration schemas: OK")
             return 0
         with tempfile.TemporaryDirectory(prefix="freeze-env-") as tmp:
-            work = args.work_dir or Path(tmp)
+            work = (args.work_dir or Path(tmp)).resolve()
             work.mkdir(parents=True, exist_ok=True)
             for version in args.release:
                 freeze_release(version, work)

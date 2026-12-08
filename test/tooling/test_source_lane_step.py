@@ -11,12 +11,13 @@ that selected tests, 5 when neither did, and otherwise the merge's status.
 They also check what each call is given (the worker count of each pass, the
 shared shard, the metrics path of each pass under ``$RUNNER_TEMP``, the raw
 pass statuses and the staged outputs given to the merge) and what the step
-publishes: the lane document and the summary table after a merge that exits
-0, and otherwise no lane document and one refusal line in the step summary
-(on stderr as well when the summary cannot be written). A file left at the
-lane document's path before the step never survives a refusal, a directory
-there makes the publication fail, and the upload step uploads exactly that
-path.
+publishes: the lane document, the summary table and ``published=true`` in
+``GITHUB_OUTPUT`` after a merge that exits 0, and otherwise no lane document,
+no ``published`` output, and one refusal line, always on stderr and in the
+step summary when it can be written. A file left at the lane document's path
+before the step never survives a refusal, a directory there (empty or not)
+makes the publication fail, and the upload step uploads exactly that path,
+only when the step's ``published`` output is ``true``.
 Some tests hand the merge call to the real merge command, over documents the
 stub passes write, so a status mismatch is refused by the merge itself.
 """
@@ -125,6 +126,7 @@ def _run_step(
     occupy_lane_directory: bool = False,
     lane_file: str | None = None,
     lane_path_is_directory: bool = False,
+    lane_directory_entry: str | None = None,
     summary_is_directory: bool = False,
 ) -> tuple[subprocess.CompletedProcess[str], list[Call]]:
     """Run the step with stubbed statuses; return the result and the calls.
@@ -135,7 +137,9 @@ def _run_step(
     where the step must create ``ci-metrics/``, so publishing fails.
     ``lane_file`` is written at the lane document's path before the step
     runs, as if left by an earlier step; ``lane_path_is_directory`` makes
-    that path an empty directory instead. ``summary_is_directory`` makes
+    that path an empty directory instead, and ``lane_directory_entry`` names a
+    file written inside it. ``GITHUB_OUTPUT`` is a fresh file under
+    ``tmp_path``. ``summary_is_directory`` makes
     ``GITHUB_STEP_SUMMARY`` a directory, so the step summary cannot be
     written.
     """
@@ -145,6 +149,10 @@ def _run_step(
         _lane_document(tmp_path).parent.mkdir()
         if lane_path_is_directory:
             _lane_document(tmp_path).mkdir()
+            if lane_directory_entry is not None:
+                (_lane_document(tmp_path) / lane_directory_entry).write_text(
+                    "left by an earlier step\n", encoding="utf-8"
+                )
         else:
             _lane_document(tmp_path).write_text(lane_file, encoding="utf-8")
     if summary_is_directory:
@@ -172,6 +180,7 @@ def _run_step(
         "STUB_SERIAL": str(serial),
         "STUB_MERGE": str(merge),
         "GITHUB_STEP_SUMMARY": str(tmp_path / "step-summary.md"),
+        "GITHUB_OUTPUT": str(_step_output_path(tmp_path)),
     }
     if documents is not None:
         env.update({
@@ -213,6 +222,16 @@ def _lane_document(tmp_path: Path) -> Path:
 
 def _step_summary(tmp_path: Path) -> str:
     path = tmp_path / "step-summary.md"
+    return path.read_text(encoding="utf-8") if path.exists() else ""
+
+
+def _step_output_path(tmp_path: Path) -> Path:
+    return tmp_path / "github-output"
+
+
+def _step_output(tmp_path: Path) -> str:
+    """Return what the step wrote to ``GITHUB_OUTPUT`` (empty if nothing)."""
+    path = _step_output_path(tmp_path)
     return path.read_text(encoding="utf-8") if path.exists() else ""
 
 
@@ -335,6 +354,8 @@ def test_step_exits_with_the_larger_pytest_status(
         "stub": "merged document"
     }
     assert _step_summary(tmp_path) == "## stub merged table\n"
+    assert _step_output(tmp_path) == "published=true\n"
+    assert "Pytest CI metrics not published" not in result.stderr
 
 
 @pytest.mark.e2e
@@ -355,14 +376,19 @@ def test_a_failed_merge_publishes_no_lane_document_and_one_refusal_line(
 ) -> None:
     """Whatever the merge staged, a non-zero status publishes nothing."""
     result, _ = _run_step(tmp_path, 1, 0, merge=merge)
+    refusal = (
+        f"Pytest CI metrics not published (merge status {merge}, publication "
+        "status 0); this lane uploads no metrics document."
+    )
 
     assert result.returncode == 1, result.stdout + result.stderr
     assert not _lane_document(tmp_path).exists()
     assert not (tmp_path / "ci-metrics").exists()
-    assert _step_summary(tmp_path).splitlines() == [
-        f"Pytest CI metrics not published (merge status {merge}, publication "
-        "status 0); this lane uploads no metrics document."
-    ]
+    assert _step_summary(tmp_path).splitlines() == [refusal]
+    # The refusal goes to stderr every time, not only when the step summary
+    # cannot be written, and the upload step is not told to run.
+    assert result.stderr.splitlines().count(refusal) == 1
+    assert "published" not in _step_output(tmp_path)
 
 
 @pytest.mark.e2e
@@ -389,6 +415,8 @@ def test_a_failed_publication_publishes_nothing_and_fails_the_step(
     assert not refusal.startswith(
         "Pytest CI metrics not published (merge status 0, publication status 0)"
     )
+    assert refusal in result.stderr.splitlines()
+    assert "published" not in _step_output(tmp_path)
 
 
 @pytest.mark.e2e
@@ -417,6 +445,7 @@ def test_a_status_mismatch_publishes_no_lane_document(tmp_path: Path) -> None:
         "this lane uploads no metrics document."
     ]
     assert _step_summary(tmp_path).count("\n") == 1
+    assert "published" not in _step_output(tmp_path)
     runner_temp = tmp_path / "runner"
     assert not (runner_temp / "ci-metrics-merged.json").exists()
     assert not (runner_temp / "ci-metrics-merged-summary.md").exists()
@@ -445,6 +474,7 @@ def test_a_real_merge_publishes_the_lane_document_and_its_table(
     assert "| Serial pass tests | 1 |" in summary
     assert _refusal_lines(tmp_path) == []
     assert not (tmp_path / "runner" / "ci-metrics-merged.json").exists()
+    assert _step_output(tmp_path) == "published=true\n"
 
 
 @pytest.mark.e2e
@@ -522,32 +552,45 @@ def test_a_lane_file_from_before_the_step_is_never_uploaded(
     if merge:
         assert not _lane_document(tmp_path).exists()
         assert len(_refusal_lines(tmp_path)) == 1
+        assert "published" not in _step_output(tmp_path)
     else:
         assert json.loads(_lane_document(tmp_path).read_text(encoding="utf-8")) == {
             "stub": "merged document"
         }
         assert _refusal_lines(tmp_path) == []
+        assert _step_output(tmp_path) == "published=true\n"
 
 
 @pytest.mark.e2e
 @_BASH_SKIP
-def test_a_directory_at_the_lane_path_fails_the_publication(tmp_path: Path) -> None:
+@pytest.mark.parametrize("entry", [None, "stale.json"])
+def test_a_directory_at_the_lane_path_fails_the_publication(
+    tmp_path: Path, entry: str | None
+) -> None:
     """``mv -T`` refuses to put the staged document inside a directory there.
 
-    The directory is left as it was, empty, the staged document stays under
-    RUNNER_TEMP, and the step fails with the publication's status.
+    The directory is left as it was, empty or holding its one file, the
+    staged document stays under RUNNER_TEMP, the step fails with the
+    publication's status, and the upload step is not told to run, so the
+    directory's contents are not uploaded.
     """
-    result, _ = _run_step(tmp_path, 0, 0, lane_path_is_directory=True)
+    result, _ = _run_step(
+        tmp_path, 0, 0, lane_path_is_directory=True, lane_directory_entry=entry
+    )
 
     assert result.returncode != 0, result.stdout + result.stderr
     assert _lane_document(tmp_path).is_dir()
-    assert list(_lane_document(tmp_path).iterdir()) == []
+    assert sorted(path.name for path in _lane_document(tmp_path).iterdir()) == (
+        [] if entry is None else [entry]
+    )
     assert (tmp_path / "runner" / "ci-metrics-merged.json").is_file()
     (refusal,) = _refusal_lines(tmp_path)
     assert refusal.startswith(
         "Pytest CI metrics not published (merge status 0, publication status "
     )
     assert f"publication status {result.returncode})" in refusal
+    assert refusal in result.stderr.splitlines()
+    assert "published" not in _step_output(tmp_path)
 
 
 @pytest.mark.e2e
@@ -556,7 +599,7 @@ def test_a_directory_at_the_lane_path_fails_the_publication(tmp_path: Path) -> N
 def test_an_unwritable_step_summary_still_prints_the_refusal_on_stderr(
     tmp_path: Path, merge: int, publication: int
 ) -> None:
-    """With nowhere to append the refusal line, it goes to stderr.
+    """With nowhere to append the refusal line, it still goes to stderr.
 
     After a merge that exits 0, appending the table fails first, so the
     publication fails and no lane document is published; after a refused
@@ -570,10 +613,16 @@ def test_an_unwritable_step_summary_still_prints_the_refusal_on_stderr(
         f"Pytest CI metrics not published (merge status {merge}, publication "
         f"status {publication}); this lane uploads no metrics document."
     ) in result.stderr.splitlines()
+    assert "published" not in _step_output(tmp_path)
 
 
 def test_the_upload_step_uploads_exactly_the_published_lane_document() -> None:
-    """The upload's path is the step's SUEWS_CI_METRICS, and it still always runs."""
+    """The upload's path is the step's SUEWS_CI_METRICS, uploaded only once published.
+
+    The upload runs after a test failure too (``always()``), but only when the
+    step's ``published`` output is ``true``, so a stale file or a directory at
+    that path is never uploaded in place of a publication.
+    """
     workflow = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
     (steps,) = [
         job["steps"]
@@ -588,5 +637,9 @@ def test_the_upload_step_uploads_exactly_the_published_lane_document() -> None:
     ]
 
     assert upload["with"]["path"] == run_step["env"]["SUEWS_CI_METRICS"]
-    assert upload["if"] == "always()"
+    assert run_step["id"]
+    assert upload["if"] == (
+        f"always() && steps.{run_step['id']}.outputs.published == 'true'"
+    )
+    assert "printf 'published=true\\n' >> \"$GITHUB_OUTPUT\"" in run_step["run"]
     assert upload["with"]["if-no-files-found"] == "error"

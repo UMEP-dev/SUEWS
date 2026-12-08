@@ -55,6 +55,10 @@
 #   OS_COMPAT_BUILDPLAT          -- Schema 2: optional JSON list of scheduled os_compat
 #                                   cells (needs.determine_matrix.outputs.os_compat_buildplat);
 #                                   an empty list is reported as "none scheduled"
+#   BUILT_PLATFORMS              -- Schema 2: optional JSON list of the platforms built
+#                                   (needs.determine_matrix.outputs.buildplat); with
+#                                   OS_COMPAT_BUILDPLAT, every non-Linux entry must
+#                                   have an os_compat cell
 #   ABI3_SMOKE_RESULT            -- Schema 2: cross-CPython installed-wheel smoke result
 #   ABI3_SMOKE_PYTHON            -- Schema 2: optional trusted JSON list from
 #                                   determine_matrix (needs.determine_matrix.outputs.abi3_smoke_python);
@@ -128,6 +132,10 @@ if [[ "${AXIS_SCHEMA}" -eq 2 ]]; then
   # An empty value (determine_matrix did not report) falls back to the result alone.
   if [[ -z "${OS_COMPAT_BUILDPLAT}" ]]; then
     OS_COMPAT_BUILDPLAT="unset"
+  fi
+  BUILT_PLATFORMS="${BUILT_PLATFORMS-unset}"
+  if [[ -z "${BUILT_PLATFORMS}" ]]; then
+    BUILT_PLATFORMS="unset"
   fi
   ABI3_SMOKE_RESULT="${ABI3_SMOKE_RESULT-unset}"
   ABI3_SMOKE_PYTHON="${ABI3_SMOKE_PYTHON-unset}"
@@ -325,12 +333,45 @@ check_schema2_lane() {
 
 # os_compat cells run inside build_wheels, so OS_COMPAT_RESULT is that job's
 # result. With OS_COMPAT_BUILDPLAT (the scheduled cells as JSON) an empty list
-# is reported as "none scheduled" rather than a success no cell earned.
-# Without it the lane is judged on its result alone, as before.
+# is reported as "none scheduled" rather than a success no cell earned. With
+# BUILT_PLATFORMS as well, a non-Linux platform that was built but has no
+# os_compat cell fails, so a matrix that lost a cell cannot read as "none
+# scheduled". Without them the lane is judged on its result alone, as before.
 check_os_compat_lane() {
   local status="$1"
   local required="$2"
   local cells="unset"
+  if [[ "${OS_COMPAT_BUILDPLAT}" != "unset" ]] && [[ "${BUILT_PLATFORMS}" != "unset" ]]; then
+    local missing
+    missing="$(python3 -c '
+import json, sys
+try:
+    built = json.loads(sys.argv[1])
+    cells = json.loads(sys.argv[2])
+except Exception:
+    print("invalid")
+    sys.exit(0)
+if not isinstance(built, list) or not isinstance(cells, list):
+    print("invalid")
+    sys.exit(0)
+def key(p):
+    return json.dumps(p, sort_keys=True)
+scheduled = {key(p) for p in cells}
+lost = [p for p in built
+        if not (isinstance(p, list) and len(p) > 1 and p[1] == "manylinux")
+        and key(p) not in scheduled]
+print(json.dumps(lost) if lost else "")
+' "${BUILT_PLATFORMS}" "${OS_COMPAT_BUILDPLAT}")"
+    if [[ "${missing}" == "invalid" ]]; then
+      echo "[X] Schema 2 received invalid BUILT_PLATFORMS='${BUILT_PLATFORMS}' or OS_COMPAT_BUILDPLAT (expected JSON arrays)"
+      VALIDATION_PASSED=false
+      return
+    elif [[ -n "${missing}" ]]; then
+      echo "[X] Schema 2 lane 'os_compat' has no cell for non-Linux platform(s) built: ${missing}"
+      VALIDATION_PASSED=false
+      return
+    fi
+  fi
   if [[ "${OS_COMPAT_BUILDPLAT}" != "unset" ]]; then
     cells="$(python3 -c '
 import json, sys

@@ -166,11 +166,15 @@ print(json.dumps(out))
 # Schema 2 helper: drop the Linux (manylinux) entry from a platform JSON list.
 # The os_compat slice exists for behaviour that differs by operating system
 # (paths, encodings, permissions, process spawning). On Linux every os_compat
-# test already runs in its primary lane (tooling, unit or native) on the same
-# runner, so a Linux os_compat cell repeats about 1,100 tests and adds no
-# coverage. The installed-CLI protocol witness (test_protocol_handshake.py,
-# marked native and smoke_bridge) still runs against the Linux wheel in the
-# native and abi3_smoke lanes. Decision: Ting Sun, 8 Dec 2026.
+# test is already selected in its primary lane (tooling, unit or native) on
+# the same runner, so a Linux os_compat cell repeats about 1,100 test
+# selections. It is not a pure duplicate: there the unit tests ran against the
+# installed wheel, while the unit lane runs them from source. The checks that
+# differ are kept against the Linux wheel in the native lane (the MCP protocol
+# handshake, and `suews validate --forcing on` reaching run_ready, in process);
+# what is not kept is a fresh console-script `suews validate --forcing on` run
+# on Linux, which the unit lane still runs from source and os_compat still
+# runs installed on Windows and macOS. Decision: Ting Sun, 8 Dec 2026.
 drop_linux_platform() {
   python3 -c '
 import json, sys

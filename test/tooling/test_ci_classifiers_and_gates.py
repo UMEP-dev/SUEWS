@@ -2088,6 +2088,22 @@ def test_determine_matrix_schema2_draft_tag_dispatch_and_ci_tiers_parity(
         OS_COMPAT_BUILDPLAT='[["windows-2025", "win", "AMD64"]]', OS_COMPAT_RESULT="failure"
     ).returncode == 1
     assert _gate(OS_COMPAT_BUILDPLAT="not json").returncode == 1
+    # With the built platforms, "none scheduled" holds only when nothing
+    # non-Linux was built: a Linux + Windows build whose os_compat list came
+    # back empty (or without the Windows cell) fails.
+    linux_only = py312_matrix["buildplat"]
+    assert all(p[1] == "manylinux" for p in json.loads(linux_only))
+    assert _gate(OS_COMPAT_BUILDPLAT="[]", BUILT_PLATFORMS=linux_only).returncode == 0
+    windows = '["windows-2025", "win", "AMD64"]'
+    linux_windows = json.dumps(json.loads(linux_only) + [json.loads(windows)])
+    lost = _gate(OS_COMPAT_BUILDPLAT="[]", BUILT_PLATFORMS=linux_windows)
+    assert lost.returncode == 1, lost.stdout + lost.stderr
+    assert "has no cell for non-Linux platform(s) built" in lost.stdout
+    assert "none scheduled" not in lost.stdout
+    kept = _gate(OS_COMPAT_BUILDPLAT=f"[{windows}]", BUILT_PLATFORMS=linux_windows)
+    assert kept.returncode == 0, kept.stdout + kept.stderr
+    assert "[OK] os_compat: success" in kept.stdout
+    assert _gate(OS_COMPAT_BUILDPLAT="[]", BUILT_PLATFORMS="not json").returncode == 1
     # Without the list (an older caller, or no determine_matrix output) the
     # result alone decides, as before.
     assert _gate(OS_COMPAT_BUILDPLAT="").returncode == 0

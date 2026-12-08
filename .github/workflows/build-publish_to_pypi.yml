@@ -1672,6 +1672,8 @@ jobs:
           # The scheduled cells, so the gate reports an empty list as "none
           # scheduled" instead of a success no os_compat cell earned.
           OS_COMPAT_BUILDPLAT: ${{ needs.determine_matrix.outputs.os_compat_buildplat }}
+          # Every non-Linux platform built must have one of those cells.
+          BUILT_PLATFORMS: ${{ needs.determine_matrix.outputs.buildplat }}
           ABI3_SMOKE_RESULT: ${{ needs.determine_matrix.outputs.abi3_smoke_buildplat != '[]' && needs.build_wheels.result || 'skipped' }}
           ABI3_SMOKE_PYTHON: ${{ needs.determine_matrix.outputs.abi3_smoke_python || '[]' }}
           ABI3_SMOKE_REQUIRED: ${{ (needs.detect-changes.outputs.needs-build == 'true' || needs.determine_matrix.outputs.physics_change == 'true') && needs.determine_matrix.outputs.abi3_smoke_python != '[]' && 'true' || 'false' }}

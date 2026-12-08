@@ -357,17 +357,28 @@ if not isinstance(built, list) or not isinstance(cells, list):
 def key(p):
     return json.dumps(p, sort_keys=True)
 scheduled = {key(p) for p in cells}
+built_keys = {key(p) for p in built}
 lost = [p for p in built
         if not (isinstance(p, list) and len(p) > 1 and p[1] == "manylinux")
         and key(p) not in scheduled]
-print(json.dumps(lost) if lost else "")
+unbuilt = [p for p in cells if key(p) not in built_keys]
+if lost:
+    print("lost " + json.dumps(lost))
+elif unbuilt:
+    print("unbuilt " + json.dumps(unbuilt))
 ' "${BUILT_PLATFORMS}" "${OS_COMPAT_BUILDPLAT}")"
     if [[ "${missing}" == "invalid" ]]; then
       echo "[X] Schema 2 received invalid BUILT_PLATFORMS='${BUILT_PLATFORMS}' or OS_COMPAT_BUILDPLAT (expected JSON arrays)"
       VALIDATION_PASSED=false
       return
-    elif [[ -n "${missing}" ]]; then
-      echo "[X] Schema 2 lane 'os_compat' has no cell for non-Linux platform(s) built: ${missing}"
+    elif [[ "${missing}" == lost* ]]; then
+      echo "[X] Schema 2 lane 'os_compat' has no cell for non-Linux platform(s) built: ${missing#lost }"
+      VALIDATION_PASSED=false
+      return
+    elif [[ "${missing}" == unbuilt* ]]; then
+      # A cell for a platform that was never built cannot have run, so the
+      # build result would otherwise stand in for it.
+      echo "[X] Schema 2 lane 'os_compat' lists cell(s) for platform(s) not built: ${missing#unbuilt }"
       VALIDATION_PASSED=false
       return
     fi

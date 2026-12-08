@@ -172,9 +172,10 @@ print(json.dumps(out))
 # installed wheel, while the unit lane runs them from source. The checks that
 # differ are kept against the Linux wheel in the native lane (the MCP protocol
 # handshake, and `suews validate --forcing on` reaching run_ready, in process);
-# what is not kept is a fresh console-script `suews validate --forcing on` run
-# on Linux, which the unit lane still runs from source and os_compat still
-# runs installed on Windows and macOS. Decision: Ting Sun, 8 Dec 2026.
+# what is not kept on Linux are the installed `suews` and `suews-validate`
+# console-script runs in test/unit/test_validate_config.py (the unit lane still
+# runs them from source; os_compat still runs them installed on Windows and
+# macOS). Decision: software maintainer, 8 Dec 2026 (#2725).
 drop_linux_platform() {
   python3 -c '
 import json, sys

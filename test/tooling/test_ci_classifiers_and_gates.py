@@ -1835,6 +1835,56 @@ def test_determine_matrix_schema2_four_full_physics_triggers_and_physics_core(
     ]
 
 
+_OS_COMPAT_SCENARIOS = {
+    "pr-default": {"EVENT_NAME": "pull_request", "PYTHON_CHANGED": "true"},
+    "pr-fortran": {"EVENT_NAME": "pull_request", "FORTRAN_CHANGED": "true"},
+    "pr-full-matrix": {
+        "EVENT_NAME": "pull_request",
+        "PYTHON_CHANGED": "true",
+        "FULL_MATRIX": "true",
+    },
+    "merge-queue-python": {"EVENT_NAME": "merge_group", "PYTHON_CHANGED": "true"},
+    "merge-queue-ci": {"EVENT_NAME": "merge_group", "CI_CHANGED": "true"},
+    "merge-queue-tests": {"EVENT_NAME": "merge_group", "TESTS_CHANGED": "true"},
+    "merge-queue-label": {"EVENT_NAME": "merge_group", "PHYSICS_CHANGE": "true"},
+    "nightly": {"EVENT_NAME": "schedule"},
+    "dispatch-custom": {
+        "EVENT_NAME": "workflow_dispatch",
+        "INPUT_MATRIX_CONFIG": "custom",
+        "INPUT_PLAT_LINUX": "true",
+        "INPUT_PLAT_MACOS_INTEL": "false",
+        "INPUT_PLAT_MACOS_ARM": "true",
+        "INPUT_PLAT_WINDOWS": "true",
+        "INPUT_PY312": "true",
+        "INPUT_PY313": "false",
+        "INPUT_PY314": "false",
+        "INPUT_PY315": "false",
+        "INPUT_TEST_TIER": "physics-core",
+    },
+}
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or shutil.which("bash") is None,
+    reason="determine-matrix.sh runs under bash on Linux CI only",
+)
+@pytest.mark.parametrize("scenario", sorted(_OS_COMPAT_SCENARIOS))
+def test_determine_matrix_os_compat_cells_are_the_built_non_linux_platforms(
+    tmp_path: Path, scenario: str
+) -> None:
+    """Every event schedules os_compat on exactly the non-Linux platforms it builds.
+
+    The PR gate fails a built non-Linux platform with no cell and a cell for a
+    platform that was not built, so the matrix must emit neither.
+    """
+    out = _run_determine_matrix(
+        tmp_path, {"GATE_AXIS_SCHEMA": "2", **_OS_COMPAT_SCENARIOS[scenario]}
+    )
+    built = json.loads(out["buildplat"])
+    cells = json.loads(out["os_compat_buildplat"])
+    assert cells == [p for p in built if p[1] != "manylinux"], scenario
+
+
 @pytest.mark.skipif(
     sys.platform == "win32" or shutil.which("bash") is None,
     reason="determine-matrix.sh runs under bash on Linux CI only",
@@ -2103,6 +2153,12 @@ def test_determine_matrix_schema2_draft_tag_dispatch_and_ci_tiers_parity(
     kept = _gate(OS_COMPAT_BUILDPLAT=f"[{windows}]", BUILT_PLATFORMS=linux_windows)
     assert kept.returncode == 0, kept.stdout + kept.stderr
     assert "[OK] os_compat: success" in kept.stdout
+    # A cell for a platform that was not built (a stale list) fails too, so
+    # the build result cannot stand in for a cell that never ran.
+    stale = _gate(OS_COMPAT_BUILDPLAT=f"[{windows}]", BUILT_PLATFORMS=linux_only)
+    assert stale.returncode == 1, stale.stdout + stale.stderr
+    assert "lists cell(s) for platform(s) not built" in stale.stdout
+    assert "[OK] os_compat: success" not in stale.stdout
     assert _gate(OS_COMPAT_BUILDPLAT="[]", BUILT_PLATFORMS="not json").returncode == 1
     # Without the list (an older caller, or no determine_matrix output) the
     # result alone decides, as before.

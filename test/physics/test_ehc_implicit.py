@@ -648,7 +648,10 @@ def malformed_layer_error(
 # guard. Pairwise means every value of every axis appears, and every pair of
 # values from two axes appears in at least one case. A fault tied to one axis
 # or to two axes together (a property checked only at some layers, NaN
-# slipping past one property's check) still fails a case. The last two rows
+# slipping past one property's check) still leaves a case that the public API
+# accepts, so the case fails. Each case asserts rejection through the public
+# API (update_config or the run), not which of the two rejects it. The test
+# below checks the pairwise coverage against axis values written out there. The last two rows
 # go beyond pairwise: they put each whole-column absence sentinel (dz = -999,
 # rho_cp = 0) in the first layer, so a predicate that read only layer 1 would
 # mistake a column with one bad layer for an absent one and skip the check.
@@ -686,6 +689,36 @@ def test_implicit_rejects_malformed_layers(
     with pytest.raises((ValueError, RuntimeError), match="thermal layer"):
         if error is not None:
             raise error
+
+
+def test_malformed_layer_cases_cover_every_pair_of_axis_values():
+    """The reduced case list keeps every pair of values from any two axes.
+
+    The expected values are written out here, not read from the cases, so a
+    deleted row that was the only carrier of a pair fails this test.
+    """
+    expected = (
+        {_SLAB, _FACETS},
+        {"paved", "water"},
+        {_FIRST, _INTERIOR, _BOTTOM},
+        {"dz", "k", "rho_cp"},
+        {0.0, -1.0, -999.0, "nan"},
+    )
+
+    def norm(value):
+        return "nan" if isinstance(value, float) and np.isnan(value) else value
+
+    rows = [tuple(norm(v) for v in case.values) for case in _MALFORMED_LAYER_CASES]
+    assert len({case.id for case in _MALFORMED_LAYER_CASES}) == len(rows)
+    for i in range(len(expected)):
+        for j in range(i + 1, len(expected)):
+            seen = {(row[i], row[j]) for row in rows}
+            missing = {(a, b) for a in expected[i] for b in expected[j]} - seen
+            assert not missing, (i, j, sorted(map(str, missing)))
+    # The two rows beyond pairwise: each whole-column absence sentinel in the
+    # first layer.
+    assert (_FACETS, "water", _FIRST, "dz", -999.0) in rows
+    assert (_SLAB, "paved", _FIRST, "rho_cp", 0.0) in rows
 
 
 @pytest.fixture(scope="module")

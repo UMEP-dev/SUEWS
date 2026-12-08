@@ -330,6 +330,20 @@ excluded by outcome and not judged. An artefact whose per-test records carry a
 schema version this lint does not read stops the check with an error rather
 than being skipped, so a schema bump cannot read as no drift.
 
+A parametrised function is also judged as a whole: its cost is its case count
+times its median case (call-phase CPU seconds), and a non-`slow` function whose
+cost is at least `slow x band` (60 CPU-s) is a finding, like a drifted marker,
+even when every case is fast. A full Cartesian product of cheap cases costs
+every pull request as much as a test that belongs in the `slow` tier, so cut
+the cases rather than the threshold: one case per value of each axis, or a
+pairwise set in which every pair of values from any two axes appears once,
+instead of the full product; mark the function `slow` with a reason only when
+the full product is itself the point of the test. The functions already over
+the budget when this became a finding (8 December 2026) are listed with their
+case count in `KNOWN_PARAMETRISED_OVER_BUDGET` and block only if they gain
+cases; an entry is lowered or removed when its function is thinned, never
+raised. [decision: software maintainer, 2026-12-08] [fact: git grep -n "PARAMETRISE_BLOCK_CPU_SECONDS = SLOW_CPU_SECONDS \* BAND" scripts/lint/check_cost_markers.py && git grep -n "^KNOWN_PARAMETRISED_OVER_BUDGET" scripts/lint/check_cost_markers.py]
+
 How CI runs these checks (`cost_markers` on `schedule` / `workflow_dispatch`,
 plus `cost_markers_pr` and `test_duration_guard` on `pull_request` events),
 which tests a PR tier covers, and their current workflow wiring are specified in

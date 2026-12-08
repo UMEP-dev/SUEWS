@@ -111,6 +111,7 @@ def test_skipped():
             "xfailed": 0,
             "xpassed": 0,
         },
+        "repeated_nodes": [],
         "workers_lost": [],
     }
     assert metrics["inventory"] == {
@@ -872,6 +873,109 @@ def test_a_crashed_worker_is_recorded_and_never_certified(tmp_path: Path) -> Non
     )
 
 
+_TWICE_SOURCE = """\
+import pytest
+
+
+@pytest.mark.parametrize("case", range(2))
+def test_twice(case):
+    assert case >= 0
+"""
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("workers", ["0", "2"])
+def test_a_test_file_named_twice_is_never_certified(
+    tmp_path: Path, workers: str
+) -> None:
+    """A node collected twice runs twice, yet would read as one finished test.
+
+    pytest drops a path named twice on the command line unless
+    ``--keep-duplicates`` is given, so the run names the file twice with that
+    option. The inventory and the per-test records are keyed by node id and
+    still show two tests; only ``result.repeated_nodes`` shows the repeat.
+    """
+    (tmp_path / "test_twice.py").write_text(_TWICE_SOURCE, encoding="utf-8")
+    metrics_path = tmp_path / "metrics.json"
+
+    run = _run_plugin(
+        tmp_path,
+        metrics_path,
+        "--keep-duplicates",
+        "test_twice.py",
+        "test_twice.py",
+        "-n",
+        workers,
+    )
+
+    _assert_status(run, 0)
+    assert "4 passed" in run.stdout, run.stdout
+    document = _json(metrics_path)
+    assert document["inventory"]["node_count"] == 2
+    assert document["result"]["outcomes"]["passed"] == 2
+    detail = "collected 2 times; 2 setup reports; 2 call reports; 2 teardown reports"
+    nodes = [f"test_twice.py::test_twice[{case}]" for case in range(2)]
+    assert document["result"]["repeated_nodes"] == [
+        {"detail": detail, "node_id": node} for node in nodes
+    ]
+    assert document["certification"] == {
+        "complete": False,
+        "reasons": [
+            "nodes collected or reported more than once (2): "
+            f"{nodes[0]}: {detail}; {nodes[1]}: {detail}"
+        ],
+    }
+
+    serial_path = _write(tmp_path / "serial.json", _pass_document(["z.py::t9"]))
+    staged = tmp_path / "staged.json"
+    merge = _run_merge(
+        staged, metrics_path, serial_path, tmp_path / "summary.md", (0, 0)
+    )
+    line = _assert_one_error_line(merge)
+    assert line.startswith(
+        "metrics not merged: parallel pass: not certified complete (nodes "
+        "collected or reported more than once (2): "
+    ), line
+    assert not staged.exists()
+
+
+_SUBTESTS_SOURCE = """\
+import unittest
+
+
+class TestCases(unittest.TestCase):
+    def test_cases(self):
+        for case in range(3):
+            with self.subTest(case=case):
+                self.assertGreaterEqual(case, 0)
+
+
+def test_fixture_subtests(subtests):
+    for case in range(2):
+        with subtests.test(case=case):
+            assert case >= 0
+"""
+
+
+@pytest.mark.e2e
+@pytest.mark.skipif(
+    not hasattr(pytest, "SubtestReport"), reason="pytest 9 reports subtests"
+)
+@pytest.mark.parametrize("workers", ["0", "2"])
+def test_subtest_reports_are_not_repeated_phases(tmp_path: Path, workers: str) -> None:
+    """pytest 9 logs each subtest as an extra call report; that is no repeat."""
+    (tmp_path / "test_subtests.py").write_text(_SUBTESTS_SOURCE, encoding="utf-8")
+    metrics_path = tmp_path / "metrics.json"
+
+    run = _run_plugin(tmp_path, metrics_path, "test_subtests.py", "-n", workers)
+
+    _assert_status(run, 0)
+    assert "5 subtests passed" in run.stdout, run.stdout
+    document = _json(metrics_path)
+    assert document["result"]["repeated_nodes"] == []
+    assert document["certification"] == {"complete": True, "reasons": []}
+
+
 def test_a_complete_document_has_no_reasons() -> None:
     """The fixture builder makes what the plugin certifies, so it validates clean."""
     document = _pass_document(["a.py::t1", "b.py::t2"])
@@ -889,6 +993,17 @@ def _edited(edit: Any) -> dict[str, Any]:
 
 def _drop(mapping: dict[str, Any], key: str) -> None:
     del mapping[key]
+
+
+def _make_failed_beside_exit_zero(document: dict[str, Any]) -> None:
+    """Fail the document's first test while leaving its exit status at 0.
+
+    The per-test outcomes still add up to ``result.outcomes``, so only the
+    exit status contradicts them.
+    """
+    document["tests"][0]["outcome"] = "failed"
+    document["result"]["outcomes"]["passed"] -= 1
+    document["result"]["outcomes"]["failed"] += 1
 
 
 @pytest.mark.parametrize(
@@ -1014,6 +1129,23 @@ def test_counts_must_be_non_negative_ints(edit: Any, reason: str) -> None:
         ),
         (lambda d: _drop(d["result"], "workers_lost"), "missing result.workers_lost"),
         (
+            lambda d: d["result"]["repeated_nodes"].append({
+                "detail": "collected 2 times; 2 call reports",
+                "node_id": "a.py::t1",
+            }),
+            "nodes collected or reported more than once (1): a.py::t1: collected 2 "
+            "times; 2 call reports",
+        ),
+        (
+            lambda d: _drop(d["result"], "repeated_nodes"),
+            "missing result.repeated_nodes",
+        ),
+        (
+            lambda d: d["result"]["repeated_nodes"].append({"node_id": "a.py::t1"}),
+            "result.repeated_nodes is",
+        ),
+        (_make_failed_beside_exit_zero, "exit status 0 beside 1 failed tests"),
+        (
             lambda d: d["phases"].update(setup={"duration_seconds": 0.5}),
             "phases has keys ['collection', 'session', 'setup', 'tests']",
         ),
@@ -1049,6 +1181,10 @@ def test_counts_must_be_non_negative_ints(edit: Any, reason: str) -> None:
         "measurement-without-value",
         "worker-lost",
         "workers-lost-not-recorded",
+        "repeated-node-recorded",
+        "repeated-nodes-not-recorded",
+        "repeated-node-without-detail",
+        "exit-zero-with-a-failure",
         "extra-phase",
         "missing-phase",
         "sidecar-kind",
@@ -1178,7 +1314,8 @@ def _run_merge(
     """Run the merge command by its script path, as the workflow does.
 
     ``GITHUB_STEP_SUMMARY`` names a file beside ``summary`` that the merge
-    must never write (`_github_summary`).
+    must never write (`_github_summary`). Both streams are captured, unless
+    ``stdout`` is passed through ``kwargs``; then only stderr is.
     """
     env = os.environ.copy()
     env["GITHUB_STEP_SUMMARY"] = str(_github_summary(summary))
@@ -1200,8 +1337,12 @@ def _run_merge(
         ],
         env=env,
         check=False,
-        capture_output=True,
         text=True,
+        **(
+            {"stderr": subprocess.PIPE}
+            if "stdout" in kwargs
+            else {"capture_output": True}
+        ),
         **kwargs,
     )
 
@@ -1213,7 +1354,7 @@ def _github_summary(summary: Path) -> Path:
 
 def _assert_one_error_line(run: subprocess.CompletedProcess[str]) -> str:
     """Check a refused merge: status 1 and one plain line on stderr; return it."""
-    assert run.returncode == 1, run.stdout + run.stderr
+    assert run.returncode == 1, (run.stdout or "") + run.stderr
     lines = run.stderr.splitlines()
     assert len(lines) == 1, run.stderr
     assert lines[0].startswith("metrics not merged: "), lines[0]
@@ -1324,6 +1465,7 @@ def test_merged_serial_pass_matches_one_pass_over_the_same_selection(
                 "xfailed": 0,
                 "xpassed": 0,
             },
+            "repeated_nodes": [],
             "workers_lost": [],
         }
     )
@@ -1489,6 +1631,7 @@ def _pass_document(
                 "xfailed": 0,
                 "xpassed": 0,
             },
+            "repeated_nodes": [],
             "workers_lost": [],
         },
         "phases": {
@@ -1981,6 +2124,159 @@ def test_each_observed_status_must_equal_the_recorded_one(
         assert "serial pass: pytest exited" in _one_error_line(capsys)
 
 
+_HEALTHY_SPLIT_SOURCE = """\
+import pytest
+
+
+@pytest.mark.parametrize("case", range(3))
+def test_light(case):
+    assert case >= 0
+
+
+@pytest.mark.serial
+def test_heavy():
+    assert True
+"""
+
+
+@pytest.mark.e2e
+def test_swapped_inputs_are_refused(tmp_path: Path) -> None:
+    """Two genuine passes that both exited 0, given the wrong way round, are refused.
+
+    Each document records the status its pass exited with either way round,
+    so only the serial position's xdist record tells the order. Given the
+    right way round, the same two documents merge.
+    """
+    (tmp_path / "test_split.py").write_text(_HEALTHY_SPLIT_SOURCE, encoding="utf-8")
+    parallel = tmp_path / "parallel.json"
+    serial = tmp_path / "serial.json"
+    _assert_status(
+        _run_metrics_pass(
+            tmp_path, parallel, "-m", "not serial", "-n", "2", "--dist", "worksteal"
+        ),
+        0,
+    )
+    _assert_status(_run_metrics_pass(tmp_path, serial, "-m", "serial", "-n", "0"), 0)
+    for path in (parallel, serial):
+        assert _json(path)["certification"] == {"complete": True, "reasons": []}
+
+    swapped = _run_merge(
+        tmp_path / "swapped.json", serial, parallel, tmp_path / "swapped.md", (0, 0)
+    )
+
+    assert _assert_one_error_line(swapped) == (
+        "metrics not merged: serial pass: its document records a session with "
+        "xdist workers (2 workers), but the serial pass runs without workers; "
+        "are the two inputs swapped?"
+    )
+    assert not (tmp_path / "swapped.json").exists()
+    assert not (tmp_path / "swapped.md").exists()
+
+    merged = _run_merge(
+        tmp_path / "lane.json", parallel, serial, tmp_path / "lane.md", (0, 0)
+    )
+
+    _assert_status(merged, 0)
+    assert _json(tmp_path / "lane.json")["inventory"]["node_count"] == 4
+
+
+@pytest.mark.e2e
+def test_exit_zero_beside_a_failed_test_is_refused_by_the_merge_command(
+    tmp_path: Path,
+) -> None:
+    """A document stamped complete whose exit status hides a failure is refused."""
+    paths = _merge_paths(tmp_path)
+    parallel = copy.deepcopy(_PARALLEL)
+    _make_failed_beside_exit_zero(parallel)
+    assert parallel["certification"] == {"complete": True, "reasons": []}
+    _write(paths["parallel"], parallel)
+    _write(paths["serial"], _SERIAL)
+
+    result = _run_merge(
+        paths["output"], paths["parallel"], paths["serial"], paths["summary"], (0, 0)
+    )
+
+    assert _assert_one_error_line(result) == (
+        "metrics not merged: parallel pass: certified complete, but fails "
+        "revalidation (exit status 0 beside 1 failed tests)"
+    )
+    assert not paths["output"].exists()
+    assert not paths["summary"].exists()
+
+
+@pytest.mark.e2e
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
+def test_a_success_line_that_cannot_be_written_fails_the_merge(
+    tmp_path: Path,
+) -> None:
+    """stdout that refuses the success line fails the run and removes its files.
+
+    Writing to ``/dev/full`` fails with ENOSPC. The run exits 1 with one line
+    on stderr, and nothing is left buffered for the interpreter to fail on
+    again at exit (which would print a second line and exit 120).
+    """
+    paths = _merge_paths(tmp_path)
+    _write(paths["parallel"], _PARALLEL)
+    _write(paths["serial"], _SERIAL)
+
+    with open("/dev/full", "w", encoding="utf-8") as full:
+        result = _run_merge(
+            paths["output"],
+            paths["parallel"],
+            paths["serial"],
+            paths["summary"],
+            (0, 0),
+            stdout=full,
+        )
+
+    line = _assert_one_error_line(result)
+    assert line.startswith("metrics not merged: OSError: [Errno 28] "), line
+    assert not paths["output"].exists()
+    assert not paths["summary"].exists()
+
+
+class _UnflushableStream:
+    """A stdout that takes the line into its buffer and fails to flush it."""
+
+    @staticmethod
+    def write(text: str) -> int:
+        return len(text)
+
+    @staticmethod
+    def flush() -> None:
+        raise OSError(28, "No space left on device")
+
+
+@pytest.mark.parametrize(
+    ("stream", "reason"),
+    [
+        (None, "there is no stdout for the success line"),
+        (_UnflushableStream(), "OSError: [Errno 28] No space left on device"),
+    ],
+    ids=["no-stdout", "flush-fails"],
+)
+def test_a_success_line_that_is_not_written_counts_as_a_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    stream: Any,
+    reason: str,
+) -> None:
+    """The success line is part of success: without it the merge exits 1."""
+    paths = _merge_paths(tmp_path)
+    _write(paths["parallel"], _PARALLEL)
+    _write(paths["serial"], _SERIAL)
+
+    monkeypatch.setattr(sys, "stdout", stream)
+    status = _merge_in_process(paths)
+    monkeypatch.undo()
+
+    assert status == 1
+    assert _one_error_line(capsys) == f"metrics not merged: {reason}"
+    assert not paths["output"].exists()
+    assert not paths["summary"].exists()
+
+
 @pytest.mark.parametrize(
     ("parallel", "serial", "reason"),
     [
@@ -2249,15 +2545,47 @@ def test_a_pathological_document_fails_cleanly_through_the_cli(
     assert not paths["summary"].exists()
 
 
-def test_a_usage_error_is_one_line(capsys: pytest.CaptureFixture[str]) -> None:
-    """argparse's usage text is replaced by one plain line, with exit status 2."""
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [
+        (None, "the following arguments are required"),
+        ("x", "argument --parallel-status: not an exit status: 'x'"),
+        ("256", "argument --parallel-status: not an exit status: '256'"),
+    ],
+    ids=["missing-arguments", "status-not-a-number", "status-out-of-range"],
+)
+def test_a_usage_error_is_one_line_and_exits_2(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    status: str | None,
+    message: str,
+) -> None:
+    """argparse's usage text is replaced by one plain line; status 2, nothing written."""
+    paths = _merge_paths(tmp_path)
+    _write(paths["parallel"], _PARALLEL)
+    _write(paths["serial"], _SERIAL)
+    argv = ["merge", "--output", str(paths["output"])]
+    if status is not None:
+        argv += [
+            "--summary-output",
+            str(paths["summary"]),
+            "--parallel-status",
+            status,
+            "--serial-status",
+            "0",
+            str(paths["parallel"]),
+            str(paths["serial"]),
+        ]
+
     with pytest.raises(SystemExit) as stopped:
-        pytest_ci_metrics_merge.main(["merge", "--output", "x.json"])
+        pytest_ci_metrics_merge.main(argv)
 
     assert stopped.value.code == 2
     lines = capsys.readouterr().err.splitlines()
     assert len(lines) == 1, lines
-    assert "the following arguments are required" in lines[0]
+    assert message in lines[0], lines[0]
+    assert not paths["output"].exists()
+    assert not paths["summary"].exists()
 
 
 @pytest.mark.e2e
@@ -2316,6 +2644,9 @@ def test_the_merged_document_carries_only_fields_a_lane_document_owns(
 ) -> None:
     """Unknown keys stay behind, and both lint readers take the merged tests.
 
+    Unknown keys at the top level, in a section or in a record are dropped; a
+    key nested deeper (inside ``environment.hardware`` here) is copied.
+
     The staged document is moved to a name a source lane uses, as the workflow
     moves it, so each reader infers the lane and none skips the file.
     """
@@ -2323,6 +2654,7 @@ def test_the_merged_document_carries_only_fields_a_lane_document_owns(
     parallel["unknown_top_level"] = {"kept": False}
     parallel["execution"]["unknown_execution"] = 1
     parallel["tests"][0]["unknown_record"] = 1
+    parallel["environment"]["hardware"]["unknown_nested"] = 1
     parallel["certification"] = pytest_ci_metrics.certification(parallel)
     assert parallel["certification"]["complete"] is True
 
@@ -2343,6 +2675,8 @@ def test_the_merged_document_carries_only_fields_a_lane_document_owns(
     }
     assert "unknown_execution" not in merged["execution"]
     assert all("unknown_record" not in record for record in merged["tests"])
+    # Values nested below a record are copied as they are, not projected.
+    assert merged["environment"]["hardware"]["unknown_nested"] == 1
 
     lane_dir = tmp_path / "ci-metrics"
     lane_dir.mkdir()

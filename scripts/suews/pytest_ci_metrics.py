@@ -27,13 +27,21 @@ how much each kind of test slows down, not only in overall speed. Each value is
 
 The plugin also certifies what it wrote, additively to schema version 2. It
 records collection errors (``result.collection_errors``), xdist workers that
-went down with an error (``result.workers_lost``), whether the session was
-interrupted (``result.interrupted``) and, per test, whether pytest logged its
-teardown report (``teardown_finished``): a test counts as finished only then,
-since a session interrupted in a teardown has already logged the test's
-outcome. ``certification`` states ``complete`` and the ``reasons`` it is not,
-from ``validate_lane_document``, the one statement of what a complete lane
-document carries, field by field, for the consumers that read it.
+went down with an error (``result.workers_lost``), node ids that were
+collected more than once or got more than one report for one phase
+(``result.repeated_nodes``), whether the session was interrupted
+(``result.interrupted``) and, per test, whether pytest logged its teardown
+report (``teardown_finished``): a test counts as finished only then, since a
+session interrupted in a teardown has already logged the test's outcome.
+``certification`` states ``complete`` and the ``reasons`` it is not, from
+``validate_lane_document``, the one statement of what a complete lane document
+carries, field by field, for the consumers that read it.
+
+Certification guards against accidental incompleteness of the pytest passes
+the source-lane step runs in a fresh runner: a pass that fails, crashes, loses
+an xdist worker, misses or repeats a test, or is interrupted. It does not
+defend against documents made or edited by hand, hostile documents, or another
+process changing a document after the plugin wrote it.
 
 A lane that runs its ``serial`` modules in a second pytest invocation, without
 xdist workers, combines the two passes' documents with the separate command in
@@ -131,6 +139,7 @@ class _MetricsState:
     warning_samples: dict[tuple[str, str], str] = field(default_factory=dict)
     node_outcomes: dict[str, str] = field(default_factory=dict)
     teardown_logged: set[str] = field(default_factory=set)
+    phase_reports: Counter[tuple[str, str]] = field(default_factory=Counter)
     collection_errors: dict[str, str] = field(default_factory=dict)
     workers_lost: dict[str, str] = field(default_factory=dict)
     interrupted: bool = False
@@ -153,6 +162,7 @@ class _MetricsState:
         self.warning_samples.clear()
         self.node_outcomes.clear()
         self.teardown_logged.clear()
+        self.phase_reports.clear()
         self.collection_errors.clear()
         self.workers_lost.clear()
         self.interrupted = False
@@ -702,6 +712,29 @@ def _worker_lost_records() -> list[dict[str, str]]:
     ]
 
 
+def _repeated_node_records() -> list[dict[str, str]]:
+    """Return the node ids collected more than once or reported twice in a phase.
+
+    ``inventory_of`` and the per-test records are keyed by node id, so a node
+    collected twice (``--keep-duplicates`` with a path named twice, say) or
+    run twice would otherwise read as one finished test.
+    """
+    collected = Counter(_STATE.node_ids)
+    nodes = set(collected) | {node_id for node_id, _ in _STATE.phase_reports}
+    records = []
+    for node_id in sorted(nodes):
+        details = []
+        if collected[node_id] > 1:
+            details.append(f"collected {collected[node_id]} times")
+        for phase in TEST_PHASES:
+            count = _STATE.phase_reports[node_id, phase]
+            if count > 1:
+                details.append(f"{count} {phase} reports")
+        if details:
+            records.append({"detail": "; ".join(details), "node_id": node_id})
+    return records
+
+
 def _metrics(exit_code: int, session_seconds: float) -> dict[str, Any]:
     """Serialise the current controller measurements and certify them."""
 
@@ -726,6 +759,7 @@ def _metrics(exit_code: int, session_seconds: float) -> dict[str, Any]:
             "interrupted": _STATE.interrupted
             or exit_code == int(pytest.ExitCode.INTERRUPTED),
             "outcomes": _outcomes(),
+            "repeated_nodes": _repeated_node_records(),
             "workers_lost": _worker_lost_records(),
         },
         "phases": {
@@ -756,7 +790,9 @@ def create_new_file(path: Path) -> int:
     """Create ``path`` for writing, failing if anything exists there already.
 
     ``O_EXCL`` refuses an existing file, directory or symlink (a dangling one
-    included), so the caller knows it created the file and may remove it.
+    included), so the caller knows it created a file at ``path`` and may
+    remove that path later (it cannot tell whether another process replaced
+    the file meanwhile).
     The file is created with mode 0o666 less the process umask, as a plain
     ``open(path, "w")`` would create it; nothing changes its mode afterwards.
     Returns the open descriptor.
@@ -1136,8 +1172,19 @@ def _record_test(report: pytest.TestReport) -> None:
         }
 
 
+# pytest 9 logs each subtest (`subtests` fixture, unittest `subTest`) as an
+# extra call report for its test; earlier versions have no such class.
+_SUBTEST_REPORT = getattr(pytest, "SubtestReport", None)
+
+
 def pytest_runtest_logreport(report: pytest.TestReport) -> None:
-    """Record outcomes, per-test measurements and xdist assignments."""
+    """Record outcomes, per-test measurements and xdist assignments.
+
+    A subtest's report (``pytest.SubtestReport``, pytest 9) is one of several
+    call reports a test may log, so it is not counted as a repeated phase.
+    """
+    if _SUBTEST_REPORT is None or not isinstance(report, _SUBTEST_REPORT):
+        _STATE.phase_reports[report.nodeid, report.when] += 1
     _record_outcome(report)
     _record_test(report)
     worker_id = getattr(report, "worker_id", None)
@@ -1229,8 +1276,8 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
 # a document, and the merge (pytest_ci_metrics_merge.py) calls it again on each
 # input and on the merged document, revalidating structure and consistency at
 # merge time. Every field is listed with the consumer that reads it, so a
-# certified document never sends a consumer to a missing key or a value of the
-# wrong type. The consumers do not call it themselves; their own readers stay
+# certified document does not send those consumers, for the fields listed
+# here, to a missing key or a value of the wrong type. The consumers do not call it themselves; their own readers stay
 # as they are.
 
 # Exit statuses of a session that ran its whole selection: tests passed (0),
@@ -1380,7 +1427,7 @@ def _result_reasons(document: dict[str, Any], reasons: _Reasons) -> None:
     # outcomes: check_test_duration.py `_session_metadata` (non-negative ints);
     # the merge adds them; the exact key set is what
     # scripts/suews/compare_scheduler_runs.py `_validate_result` expects too.
-    reasons.field(
+    outcomes = reasons.field(
         document,
         "result.outcomes",
         lambda v: (
@@ -1390,6 +1437,12 @@ def _result_reasons(document: dict[str, Any], reasons: _Reasons) -> None:
         ),
         f"a non-negative int for each of {', '.join(OUTCOME_NAMES)}",
     )
+    # A session that exited 0 failed nothing: pytest exits 1 when a test fails
+    # (scripts/suews/compare_scheduler_runs.py `_validate_result` reads the two
+    # together the same way).
+    failed = outcomes.get("failed") if isinstance(outcomes, dict) else None
+    if exit_code == 0 and _is_count(failed) and failed > 0:
+        reasons.append(f"exit status 0 beside {failed} failed tests")
     # collection_errors, interrupted: the plugin's own record of how the
     # session ended (`pytest_collectreport`, `pytest_keyboard_interrupt`).
     collection_errors = reasons.field(
@@ -1434,6 +1487,32 @@ def _result_reasons(document: dict[str, Any], reasons: _Reasons) -> None:
             for entry in workers_lost[:REASON_EXAMPLE_LIMIT]
         )
         reasons.append(f"workers lost ({len(workers_lost)}): {shown}")
+    # repeated_nodes: the plugin's own record of node ids collected more than
+    # once or reported more than once for one phase (`_repeated_node_records`);
+    # the inventory and the per-test records are keyed by node id, so only
+    # this record shows a test that was collected or run twice.
+    repeated = reasons.field(
+        document,
+        "result.repeated_nodes",
+        lambda v: (
+            isinstance(v, list)
+            and all(
+                isinstance(entry, dict)
+                and _is_text(entry.get("node_id"))
+                and _is_text(entry.get("detail"))
+                for entry in v
+            )
+        ),
+        "a list of {node_id, detail}",
+    )
+    if repeated:
+        shown = "; ".join(
+            f"{entry['node_id']}: {entry['detail']}"
+            for entry in repeated[:REASON_EXAMPLE_LIMIT]
+        )
+        reasons.append(
+            f"nodes collected or reported more than once ({len(repeated)}): {shown}"
+        )
     if reasons.field(
         document, "result.interrupted", lambda v: isinstance(v, bool), "bool"
     ):
@@ -1614,8 +1693,9 @@ def validate_lane_document(document: Any) -> list[str]:
     -------
     list[str]
         One short reason per defect; empty when the document is complete. A
-        complete document comes from a session with no collection errors and
-        no lost xdist workers that was not interrupted and exited 0 or 1 (or
+        complete document comes from a session with no collection errors, no
+        lost xdist workers and no node collected or reported more than once,
+        that was not interrupted and exited 0 (with no failed tests) or 1 (or
         5, having collected nothing); has one per-test record per inventory
         node, each with a terminal outcome and a logged teardown; has outcome
         counts equal to ``result.outcomes``; has exactly the

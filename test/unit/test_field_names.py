@@ -474,13 +474,56 @@ def _code_move_names(source: str, old: str, new: str) -> bool:
     return False
 
 
+def _declared_at_dev3(harvest: dict, owner: str, old: str, new: str) -> bool:
+    """Whether the ``2026.5.dev3`` declaration supports *owner*'s rename *old* -> *new*.
+
+    *new* must be a key of *owner*'s ``_DEV3_`` table (the declared
+    spelling), and another rename table of *owner* must take *old* to the
+    spelling that table gives *new*, so the owner, both spellings and their
+    pairing all come from harvested tables.
+    """
+    prefix = f"field_renames:{owner.upper()}_"
+    pairs = [
+        (table, old_name, new_name)
+        for table, old_name, new_name, *_ in harvest["table_pairs"]
+        if table.startswith(prefix)
+    ]
+    later = {
+        old_name: new_name for table, old_name, new_name in pairs if "_DEV3_" in table
+    }
+    return new in later and any(
+        "_DEV3_" not in table and (old_name, new_name) == (old, later[new])
+        for table, old_name, new_name in pairs
+    )
+
+
+def test_a_dev3_row_must_pair_its_own_old_and_new_spellings():
+    """The declared spelling alone does not support a row: the pairing must hold.
+
+    ``dhw_vessel_density`` is a declared ``2026.5.dev3`` spelling, but it
+    continues ``DHWVesselDensity``, not ``DHWDensity``; and ``dhw_density``
+    is declared for ``StebbsProperties``, not ``ArchetypeProperties``.
+    """
+    harvest = _harvest()
+
+    assert _declared_at_dev3(harvest, "StebbsProperties", "DHWDensity", "dhw_density")
+    assert not _declared_at_dev3(
+        harvest, "StebbsProperties", "DHWDensity", "dhw_vessel_density"
+    )
+    assert not _declared_at_dev3(
+        harvest, "ArchetypeProperties", "DHWDensity", "dhw_density"
+    )
+
+
 def test_the_inventory_is_the_harvest_proposal_with_named_settlements():
     """Every row comes from the harvest, or from a source the harvest holds.
 
     Rows citing ``schema <point>`` are exactly what the script proposes for
     that point, apart from the proposals named in ``_REPLACED``; every other
     row cites a harvested table pair, a function that moves the key as code
-    (:func:`_code_move_names`), or the declared ``2026.5.dev3`` spelling.
+    (:func:`_code_move_names`), or the ``2026.5.dev3`` declaration with its
+    owner and both spellings paired through harvested tables
+    (:func:`_declared_at_dev3`).
     """
     harvest = _harvest()
     proposals = _script().propose(harvest)
@@ -498,7 +541,6 @@ def test_the_inventory_is_the_harvest_proposal_with_named_settlements():
     pairs = {
         (table, old, new, sha) for table, old, new, sha, *_ in harvest["table_pairs"]
     }
-    declared = {old for table, old, *_ in harvest["table_pairs"] if "_DEV3_" in table}
     unsupported = []
     for row in rows:
         source = row["source"]
@@ -510,7 +552,7 @@ def test_the_inventory_is_the_harvest_proposal_with_named_settlements():
         elif source.startswith("code move: "):
             ok = _code_move_names(source, row["old"], row["new"])
         elif source.startswith('SCHEMA_VERSIONS["2026.5.dev3"]'):
-            ok = row["new"] in declared
+            ok = _declared_at_dev3(harvest, row["owner"], row["old"], row["new"])
         else:
             ok = False
         if not ok:

@@ -24,6 +24,33 @@ product the firmware reports, so a duration consumer can compare a run with
 earlier runs on the same kind of hardware: hosted runners of one label differ in
 how much each kind of test slows down, not only in overall speed. Each value is
 ``None`` when the platform does not expose it.
+
+The plugin also certifies what it wrote, additively to schema version 2. It
+records collection errors (``result.collection_errors``), xdist workers that
+went down with an error (``result.workers_lost``), node ids that were
+collected more than once or got more than one report for one phase
+(``result.repeated_nodes``), whether the session was interrupted
+(``result.interrupted``) and, per test, whether pytest logged its teardown
+report (``teardown_finished``): a test counts as finished only then, since a
+session interrupted in a teardown has already logged the test's outcome.
+``certification`` states ``complete`` and the ``reasons`` it is not, from
+``validate_lane_document``, the one statement of what a complete lane document
+carries, field by field, for the consumers that read it.
+
+Certification guards against accidental incompleteness of the pytest passes
+the source-lane step runs in a fresh runner: a pass that fails, crashes, loses
+an xdist worker, repeats a test, or is interrupted, or a test it collected
+that did not finish. The inventory comes only from what the pass collected, so
+a test its selection left out is not detected; that a lane's marker
+expressions together select every test is the workflow's job. It does not
+defend against documents made or edited by hand, hostile documents, or another
+process changing a document after the plugin wrote it.
+
+A lane that runs its ``serial`` modules in a second pytest invocation, without
+xdist workers, combines the two passes' documents with the separate command in
+``pytest_ci_metrics_merge.py``, which imports ``validate_lane_document`` from
+here and revalidates both documents for structure and consistency at merge
+time.
 """
 
 from __future__ import annotations
@@ -35,10 +62,12 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
 import re
+import secrets
 from statistics import median
 import string
 import subprocess
@@ -62,6 +91,8 @@ HARDWARE_TEXT_LIMIT = 120
 SUMMARY_WARNING_LIMIT = 10
 OUTCOME_NAMES = ("passed", "failed", "skipped", "xfailed", "xpassed")
 TEST_PHASES = ("setup", "call", "teardown")
+# Longest collection-error reason kept; the traceback stays in the pytest log.
+COLLECTION_ERROR_REASON_LIMIT = 200
 CPU_METHOD = "os.times"
 # Attribute names on the phase TestReport that carry per-test measurements
 # from the executing process to the controller.
@@ -110,6 +141,12 @@ class _MetricsState:
     warning_counts: Counter[tuple[str, str]] = field(default_factory=Counter)
     warning_samples: dict[tuple[str, str], str] = field(default_factory=dict)
     node_outcomes: dict[str, str] = field(default_factory=dict)
+    teardown_logged: set[str] = field(default_factory=set)
+    subtest_failures: set[str] = field(default_factory=set)
+    phase_reports: Counter[tuple[str, str]] = field(default_factory=Counter)
+    collection_errors: dict[str, str] = field(default_factory=dict)
+    workers_lost: dict[str, str] = field(default_factory=dict)
+    interrupted: bool = False
     tests: dict[str, _TestMetrics] = field(default_factory=dict)
     workers: dict[str, _WorkerMetrics] = field(default_factory=dict)
     effective_worker_count: int = 1
@@ -128,6 +165,12 @@ class _MetricsState:
         self.warning_counts.clear()
         self.warning_samples.clear()
         self.node_outcomes.clear()
+        self.teardown_logged.clear()
+        self.subtest_failures.clear()
+        self.phase_reports.clear()
+        self.collection_errors.clear()
+        self.workers_lost.clear()
+        self.interrupted = False
         self.tests.clear()
         self.workers.clear()
         self.effective_worker_count = 1
@@ -536,7 +579,7 @@ def _normalise_node_ids(node_ids: list[str]) -> list[str]:
     return sorted(set(node_ids))
 
 
-def _inventory(node_ids: list[str]) -> dict[str, Any]:
+def inventory_of(node_ids: list[str]) -> dict[str, Any]:
     """Build the stable test-coverage fingerprint."""
     normalised = _normalise_node_ids(node_ids)
     digest = hashlib.sha256("\n".join(normalised).encode()).hexdigest()
@@ -606,7 +649,7 @@ def _worker_records() -> tuple[list[dict[str, Any]], float, float]:
     finishes = []
     for worker_id, worker in sorted(_STATE.workers.items()):
         node_ids = sorted(worker.node_ids)
-        inventory = _inventory(node_ids)
+        inventory = inventory_of(node_ids)
         finish = (
             None
             if worker.finished_at_seconds is None
@@ -652,20 +695,60 @@ def _test_records() -> list[dict[str, Any]]:
             "markers": sorted(test.markers),
             "node_id": node_id,
             "outcome": _STATE.node_outcomes.get(node_id),
+            "teardown_finished": node_id in _STATE.teardown_logged,
             "wall_seconds": _phase_seconds(test.wall_seconds),
         })
     return records
 
 
+def _collection_error_records() -> list[dict[str, str]]:
+    """Serialise the failed collection reports, sorted by node id."""
+    return [
+        {"node_id": node_id, "reason": reason}
+        for node_id, reason in sorted(_STATE.collection_errors.items())
+    ]
+
+
+def _worker_lost_records() -> list[dict[str, str]]:
+    """Serialise the xdist workers that went down with an error, by worker id."""
+    return [
+        {"error": error, "worker_id": worker_id}
+        for worker_id, error in sorted(_STATE.workers_lost.items())
+    ]
+
+
+def _repeated_node_records() -> list[dict[str, str]]:
+    """Return the node ids collected more than once or reported twice in a phase.
+
+    ``inventory_of`` and the per-test records are keyed by node id, so a node
+    collected twice (``--keep-duplicates`` with a path named twice, say) or
+    run twice would otherwise read as one finished test.
+    """
+    collected = Counter(_STATE.node_ids)
+    nodes = set(collected) | {node_id for node_id, _ in _STATE.phase_reports}
+    records = []
+    for node_id in sorted(nodes):
+        details = []
+        if collected[node_id] > 1:
+            details.append(f"collected {collected[node_id]} times")
+        for phase in TEST_PHASES:
+            count = _STATE.phase_reports[node_id, phase]
+            if count > 1:
+                details.append(f"{count} {phase} reports")
+        if details:
+            records.append({"detail": "; ".join(details), "node_id": node_id})
+    return records
+
+
 def _metrics(exit_code: int, session_seconds: float) -> dict[str, Any]:
-    """Serialise the current controller measurements."""
+    """Serialise the current controller measurements and certify them."""
 
     def duration(seconds: float) -> dict[str, float]:
         return {"duration_seconds": round(seconds, 6)}
 
     workers, finish_skew, tail_over_median = _worker_records()
     sampler = _STATE.resource_sampler or ProcfsSampler.from_environment()
-    return {
+    document = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         "environment": {
@@ -675,13 +758,21 @@ def _metrics(exit_code: int, session_seconds: float) -> dict[str, Any]:
             "runner_arch": os.environ.get("RUNNER_ARCH"),
             "runner_os": os.environ.get("RUNNER_OS"),
         },
-        "result": {"exit_code": exit_code, "outcomes": _outcomes()},
+        "result": {
+            "collection_errors": _collection_error_records(),
+            "exit_code": exit_code,
+            "interrupted": _STATE.interrupted
+            or exit_code == int(pytest.ExitCode.INTERRUPTED),
+            "outcomes": _outcomes(),
+            "repeated_nodes": _repeated_node_records(),
+            "workers_lost": _worker_lost_records(),
+        },
         "phases": {
             "collection": duration(_STATE.collection_seconds),
             "session": duration(session_seconds),
             "tests": duration(_STATE.tests_seconds),
         },
-        "inventory": _inventory(_STATE.node_ids),
+        "inventory": inventory_of(_STATE.node_ids),
         "execution": {
             "effective_worker_count": _STATE.effective_worker_count,
             "worker_finish_skew_seconds": finish_skew,
@@ -696,17 +787,77 @@ def _metrics(exit_code: int, session_seconds: float) -> dict[str, Any]:
         "tests": _test_records(),
         "warnings": _warning_records(),
     }
+    document["certification"] = certification(document)
+    return document
+
+
+def create_new_file(path: Path) -> int:
+    """Create ``path`` for writing, failing if anything exists there already.
+
+    ``O_EXCL`` refuses an existing file, directory or symlink (a dangling one
+    included), so the caller knows it created a file at ``path`` and may
+    remove that path later (it cannot tell whether another process replaced
+    the file meanwhile).
+    The file is created with mode 0o666 less the process umask, as a plain
+    ``open(path, "w")`` would create it; nothing changes its mode afterwards.
+    Returns the open descriptor.
+    """
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    return os.open(path, flags, 0o666)
+
+
+def _stage_json(path: Path, metrics: dict[str, Any]) -> Path:
+    """Write ``metrics`` to a new temporary file beside ``path`` and return it.
+
+    The temporary file gets a random name in the destination directory and is
+    created exclusively (`create_new_file`), so it never replaces another file
+    there and the later ``os.replace`` stays on one file system. A failed
+    write removes the temporary file; if that fails too, both errors are
+    reported.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    while True:
+        temporary = path.parent / f".{path.name}.{secrets.token_hex(8)}.tmp"
+        try:
+            descriptor = create_new_file(temporary)
+        except FileExistsError:
+            continue
+        break
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(
+                (json.dumps(metrics, indent=2, sort_keys=True) + "\n").encode("utf-8")
+            )
+    except OSError as error:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError as cleanup:
+            raise OSError(
+                f"{error}; the temporary file {temporary} could not be "
+                f"removed either ({cleanup})"
+            ) from error
+        raise
+    return temporary
+
+
+def _publish(temporary: Path, path: Path) -> None:
+    """Move a staged file into place, removing it if the move fails."""
+    try:
+        os.replace(temporary, path)
+    except OSError as error:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError as cleanup:
+            raise OSError(
+                f"{error}; the temporary file {temporary} could not be "
+                f"removed either ({cleanup})"
+            ) from error
+        raise
 
 
 def _write_json(path: Path, metrics: dict[str, Any]) -> None:
     """Write the artefact atomically so failed writes cannot leave partial JSON."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path = path.with_suffix(path.suffix + ".tmp")
-    temporary_path.write_text(
-        json.dumps(metrics, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    temporary_path.replace(path)
+    _publish(_stage_json(path, metrics), path)
 
 
 def _format_bytes(measurement: dict[str, Any]) -> str:
@@ -732,8 +883,38 @@ def _hardware_summary(environment: dict[str, Any]) -> str:
     return f"{model_text} ({logical_cpus} logical)"
 
 
-def _append_step_summary(path: Path, metrics: dict[str, Any]) -> None:
-    """Append a compact human view to the GitHub Actions step summary."""
+def _max_worker_peak(execution: dict[str, Any]) -> str:
+    """Render the largest worker peak RSS, or ``none`` without measured workers."""
+    worker_peaks = [
+        worker["peak_rss_bytes"]["value"]
+        for worker in execution["workers"]
+        if worker["peak_rss_bytes"]["available"]
+    ]
+    if not worker_peaks:
+        return "none"
+    return f"{max(worker_peaks) / (1024 * 1024):.1f} MiB"
+
+
+def _serial_pass_rows(execution: dict[str, Any]) -> tuple[str, list[str]]:
+    """Return the worker rows' scope label and the serial pass's own rows.
+
+    After a merge the worker rows describe the parallel pass only, while the
+    counts and phases cover both passes; the label says so, and two rows show
+    the second pass.
+    """
+    serial_pass = execution.get("serial_pass")
+    if not serial_pass:
+        return "", []
+    return " (parallel pass)", [
+        f"| Serial pass tests | {serial_pass['node_count']} |",
+        f"| Serial pass session | {serial_pass['session_seconds']:.3f} s |",
+    ]
+
+
+def summary_lines(
+    metrics: dict[str, Any], heading: str = "## Pytest CI metrics"
+) -> list[str]:
+    """Render a document as the step summary's table and grouped warnings."""
     phases = metrics["phases"]
     inventory = metrics["inventory"]
     execution = metrics["execution"]
@@ -742,32 +923,26 @@ def _append_step_summary(path: Path, metrics: dict[str, Any]) -> None:
     cpu = resources["process_tree_cpu_seconds"]
     rss = resources["process_tree_peak_rss_bytes"]
     cpu_value = f"{cpu['value']:.3f} s" if cpu["available"] else cpu["status"]
-    rss_value = _format_bytes(rss)
-    controller_value = _format_bytes(resources["controller_peak_rss_bytes"])
-    worker_peaks = [
-        worker["peak_rss_bytes"]["value"]
-        for worker in execution["workers"]
-        if worker["peak_rss_bytes"]["available"]
-    ]
-    worker_value = (
-        f"{max(worker_peaks) / (1024 * 1024):.1f} MiB" if worker_peaks else "none"
-    )
+    scope, serial_rows = _serial_pass_rows(execution)
     lines = [
-        "## Pytest CI metrics",
+        heading,
         "",
         "| Measurement | Value |",
         "|---|---:|",
         f"| Runner CPU | {_hardware_summary(metrics['environment'])} |",
         f"| Collected tests | {inventory['node_count']} |",
-        f"| Effective workers | {execution['effective_worker_count']} |",
+        f"| Effective workers{scope} | {execution['effective_worker_count']} |",
         f"| Collection | {phases['collection']['duration_seconds']:.3f} s |",
         f"| Tests | {phases['tests']['duration_seconds']:.3f} s |",
         f"| Session | {phases['session']['duration_seconds']:.3f} s |",
-        f"| Worker finish skew | {execution['worker_finish_skew_seconds']:.3f} s |",
+        f"| Worker finish skew{scope} | "
+        f"{execution['worker_finish_skew_seconds']:.3f} s |",
+        *serial_rows,
         f"| Process-tree CPU | {cpu_value} |",
-        f"| Process-tree peak RSS | {rss_value} |",
-        f"| Controller peak RSS | {controller_value} |",
-        f"| Max worker peak RSS | {worker_value} |",
+        f"| Process-tree peak RSS | {_format_bytes(rss)} |",
+        "| Controller peak RSS | "
+        f"{_format_bytes(resources['controller_peak_rss_bytes'])} |",
+        f"| Max worker peak RSS{scope} | {_max_worker_peak(execution)} |",
         "",
         f"Coverage fingerprint: `{inventory['node_id_sha256']}`",
         "",
@@ -792,10 +967,19 @@ def _append_step_summary(path: Path, metrics: dict[str, Any]) -> None:
     else:
         lines.append("No warnings recorded.")
     lines.append("")
+    return lines
 
+
+def _write_step_summary(path: Path, lines: list[str]) -> None:
+    """Append lines to the GitHub Actions step summary."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as summary:
         summary.write("\n".join(lines))
+
+
+def _append_step_summary(path: Path, metrics: dict[str, Any]) -> None:
+    """Append a compact human view to the GitHub Actions step summary."""
+    _write_step_summary(path, summary_lines(metrics))
 
 
 def pytest_sessionstart(session: pytest.Session) -> None:
@@ -819,6 +1003,41 @@ def pytest_collection_finish(session: pytest.Session) -> None:
         _STATE.node_ids = [item.nodeid for item in session.items]
 
 
+def one_line(text: str, limit: int = COLLECTION_ERROR_REASON_LIMIT) -> str:
+    """Collapse whitespace, keep printable ASCII and cap the length."""
+    text = " ".join(text.split())
+    text = "".join(char if " " <= char <= "~" else "?" for char in text)
+    return text[:limit] or "no detail"
+
+
+def _collection_error_reason(report: pytest.CollectReport) -> str:
+    """Return the last line of a failed collection report, short and ASCII."""
+    lines = [line.strip() for line in report.longreprtext.splitlines()]
+    reason = next((line for line in reversed(lines) if line), "collection failed")
+    if reason.startswith("E "):
+        reason = reason[2:].strip()
+    reason = "".join(char if " " <= char <= "~" else "?" for char in reason)
+    return reason[:COLLECTION_ERROR_REASON_LIMIT]
+
+
+def pytest_collectreport(report: pytest.CollectReport) -> None:
+    """Record a collector that failed, once per node id.
+
+    Without xdist pytest calls this for every collector; with xdist each
+    worker collects, and the controller receives the failed reports only
+    (``DSession.worker_collectreport``), one per distinct traceback.
+    """
+    if report.failed:
+        node_id = report.nodeid or "<session>"
+        _STATE.collection_errors.setdefault(node_id, _collection_error_reason(report))
+
+
+def pytest_keyboard_interrupt(excinfo: pytest.ExceptionInfo[BaseException]) -> None:
+    """Note an interrupted session (``KeyboardInterrupt`` or ``pytest.exit``)."""
+    del excinfo
+    _STATE.interrupted = True
+
+
 @pytest.hookimpl(optionalhook=True)
 def pytest_xdist_setupnodes(config: pytest.Config, specs: list[Any]) -> None:
     """Capture the resolved worker count, including ``-n auto`` runs."""
@@ -830,8 +1049,17 @@ def pytest_xdist_setupnodes(config: pytest.Config, specs: list[Any]) -> None:
 
 @pytest.hookimpl(optionalhook=True)
 def pytest_testnodedown(node: Any, error: object | None) -> None:
-    """Keep the peak RSS each worker reported in its final output."""
-    worker = _STATE.workers.setdefault(str(node.gateway.id), _WorkerMetrics())
+    """Keep each worker's reported peak RSS, and note a worker lost to an error.
+
+    xdist calls this with ``error`` set when a worker goes down without
+    finishing (``DSession.worker_errordown``, for example a crashed worker
+    process). Such a session never certifies: the tests the worker held may
+    be reported as failed by xdist, or not at all.
+    """
+    worker_id = str(node.gateway.id)
+    worker = _STATE.workers.setdefault(worker_id, _WorkerMetrics())
+    if error is not None:
+        _STATE.workers_lost.setdefault(worker_id, one_line(str(error)))
     output = getattr(node, "workeroutput", None)
     reported = (
         output.get(WORKER_OUTPUT_PEAK_RSS_KEY) if isinstance(output, dict) else None
@@ -944,11 +1172,33 @@ def _record_test(report: pytest.TestReport) -> None:
         test.markers = [str(marker) for marker in markers]
     reasons = getattr(report, REPORT_MARKER_REASONS_ATTR, None)
     if reasons:
-        test.marker_reasons = {str(name): str(text) for name, text in dict(reasons).items()}
+        test.marker_reasons = {
+            str(name): str(text) for name, text in dict(reasons).items()
+        }
+
+
+# pytest 9 logs each subtest (`subtests` fixture, unittest `subTest`) as an
+# extra call report for its test; earlier versions have no such class.
+_SUBTEST_REPORT = getattr(pytest, "SubtestReport", None)
 
 
 def pytest_runtest_logreport(report: pytest.TestReport) -> None:
-    """Record outcomes, per-test measurements and xdist assignments."""
+    """Record outcomes, per-test measurements and xdist assignments.
+
+    A subtest's report (``pytest.SubtestReport``, pytest 9) is one of several
+    call reports a test may log. It is not counted as a repeated phase, and
+    its timing is part of its test's call, so only a failure is taken from
+    it: the test is then recorded as failed (`_record_outcome`), as pytest
+    counts it and as its exit status says, even when the test's own call
+    passed (a unittest ``subTest`` that fails leaves the test's call passed).
+    """
+    if _SUBTEST_REPORT is not None and isinstance(report, _SUBTEST_REPORT):
+        if report.failed:
+            _STATE.subtest_failures.add(report.nodeid)
+            if report.nodeid in _STATE.node_outcomes:
+                _STATE.node_outcomes[report.nodeid] = "failed"
+        return
+    _STATE.phase_reports[report.nodeid, report.when] += 1
     _record_outcome(report)
     _record_test(report)
     worker_id = getattr(report, "worker_id", None)
@@ -965,7 +1215,15 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
 
 
 def _record_outcome(report: pytest.TestReport) -> None:
-    """Store one terminal outcome per node, allowing teardown failures to win."""
+    """Store one terminal outcome per node, allowing teardown failures to win.
+
+    A node counts as finished only once its teardown report is logged; pytest
+    logs one after a failed or skipped setup as well. An outcome alone does
+    not finish a node: a session interrupted in a test's teardown has already
+    logged that test's call outcome.
+    """
+    if report.when == "teardown":
+        _STATE.teardown_logged.add(report.nodeid)
     if report.when == "setup":
         if report.failed:
             _STATE.node_outcomes[report.nodeid] = "failed"
@@ -980,6 +1238,8 @@ def _record_outcome(report: pytest.TestReport) -> None:
             outcome = "xpassed"
         else:
             outcome = report.outcome
+        if report.nodeid in _STATE.subtest_failures:
+            outcome = "failed"
         _STATE.node_outcomes[report.nodeid] = outcome
     elif report.when == "teardown" and report.failed:
         _STATE.node_outcomes[report.nodeid] = "failed"
@@ -1023,3 +1283,478 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         _append_step_summary(Path(summary), metrics)
+
+
+# --- certifying a lane document ---------------------------------------------
+#
+# `validate_lane_document` is the one statement of what a complete lane
+# document carries. The plugin calls it to fill `certification` when it writes
+# a document, and the merge (pytest_ci_metrics_merge.py) calls it again on each
+# input and on the merged document, revalidating structure and consistency at
+# merge time. Every field is listed with the consumer that reads it, so a
+# certified document does not send those consumers, for the fields listed
+# here, to a missing key or a value of the wrong type. The consumers do not call it themselves; their own readers stay
+# as they are.
+
+# Exit statuses of a session that ran its whole selection: tests passed (0),
+# some failed (1), or none were selected (5, with nothing collected). 2 to 4
+# (interrupted, internal error, usage error) never certify.
+# The 0 and 1 mirror scripts/lint/check_test_duration.py `_COMPLETE_EXIT_CODES`
+# (read by `_check_session_completeness`).
+# Pytest's exit status when a run selected no tests.
+NO_TESTS_COLLECTED = int(pytest.ExitCode.NO_TESTS_COLLECTED)
+COMPLETE_EXIT_CODES = (0, 1, NO_TESTS_COLLECTED)
+# Per-test timing keys: scripts/lint/check_cost_markers.py `PHASES`, any of
+# which `--phase` selects (read by `load_tests` and `_parse_strict_baseline_record`,
+# and by scripts/lint/check_test_duration.py `load_artefacts`).
+RECORD_PHASES = (*TEST_PHASES, "total")
+# Session phases: `summary_lines` reads each, and the merge adds each. A lane
+# document carries exactly these, so the validator and the merge share one rule
+# and no phase is dropped or invented by a merge.
+SESSION_PHASES = ("collection", "session", "tests")
+# Examples named per kind of defect, so a reason stays one short line.
+REASON_EXAMPLE_LIMIT = 3
+
+
+def _is_count(value: Any) -> bool:
+    """Return whether ``value`` is a non-negative int; bool and float are refused."""
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _is_seconds(value: Any) -> bool:
+    """Return whether ``value`` is a finite, non-negative number other than bool.
+
+    An int too large for a float (``10**400``) is refused, not raised on.
+    """
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value) and value >= 0
+    except OverflowError:
+        return False
+
+
+def _is_text(value: Any) -> bool:
+    return isinstance(value, str)
+
+
+def _is_optional_text(value: Any) -> bool:
+    return value is None or isinstance(value, str)
+
+
+def _is_measurement(value: Any) -> bool:
+    """Return whether ``value`` is a resource measurement the summary can render.
+
+    `_format_bytes` and `summary_lines` read ``value`` when ``available`` and
+    ``status`` otherwise; the merge's `_combined_measurement` reads the same.
+    """
+    if not isinstance(value, dict) or not isinstance(value.get("available"), bool):
+        return False
+    if value["available"]:
+        return _is_seconds(value.get("value"))
+    return isinstance(value.get("status"), str)
+
+
+def _member(document: dict[str, Any], section: str, key: str) -> Any:
+    """Return ``document[section][key]``, or ``None`` if either is absent."""
+    value = document.get(section)
+    return value.get(key) if isinstance(value, dict) else None
+
+
+class _Reasons(list):
+    """Reasons a document is not a complete lane document."""
+
+    def field(self, document: Any, path: str, check: Any, expected: str) -> Any:
+        """Check the field at dotted ``path``; record a reason if it fails ``check``."""
+        value = document
+        keys = path.split(".")
+        for depth, key in enumerate(keys):
+            if not isinstance(value, dict) or key not in value:
+                self.append(f"missing {'.'.join(keys[: depth + 1])}")
+                return None
+            value = value[key]
+        if not check(value):
+            self.append(f"{path} is {value!r:.60}, expected {expected}")
+            return None
+        return value
+
+    def examples(self, description: str, node_ids: list[str]) -> None:
+        """Record one reason naming how many tests share a defect, with examples."""
+        if node_ids:
+            shown = ", ".join(node_ids[:REASON_EXAMPLE_LIMIT])
+            more = len(node_ids) - REASON_EXAMPLE_LIMIT
+            suffix = f" and {more} more" if more > 0 else ""
+            self.append(f"{description} ({len(node_ids)}): {shown}{suffix}")
+
+
+def _record_reasons(record: Any) -> list[str]:
+    """Return what one per-test record lacks, as short labels."""
+    if not isinstance(record, dict):
+        return ["not-object"]
+    labels = []
+    # node_id: scripts/suews/check_core_guard.py `load_lanes`,
+    # scripts/lint/check_cost_markers.py `load_tests`,
+    # scripts/lint/check_test_duration.py `load_artefacts`.
+    if not isinstance(record.get("node_id"), str) or not record["node_id"]:
+        labels.append("node_id")
+    # outcome: check_core_guard.py `load_lanes` (absent reads as "missing"),
+    # check_cost_markers.py `load_tests`, check_test_duration.py
+    # `_session_metadata` (counts outcomes it knows).
+    if record.get("outcome") not in OUTCOME_NAMES:
+        labels.append("outcome")
+    # cpu_seconds, wall_seconds: check_cost_markers.py `load_tests` (float of the
+    # `--phase` key), check_test_duration.py `load_artefacts` (`_parse_nonneg_finite`).
+    for name in ("cpu_seconds", "wall_seconds"):
+        phases = record.get(name)
+        if not isinstance(phases, dict) or not all(
+            _is_seconds(phases.get(phase)) for phase in RECORD_PHASES
+        ):
+            labels.append(name)
+    # markers: check_cost_markers.py `load_tests`, check_test_duration.py
+    # `load_artefacts` (a list of names).
+    markers = record.get("markers")
+    if not isinstance(markers, list) or not all(_is_text(m) for m in markers):
+        labels.append("markers")
+    # marker_reasons: check_cost_markers.py `load_tests`, check_test_duration.py
+    # `load_artefacts` (a mapping of marker name to reason).
+    reasons = record.get("marker_reasons")
+    if not isinstance(reasons, dict) or not all(
+        _is_text(key) and _is_text(text) for key, text in reasons.items()
+    ):
+        labels.append("marker_reasons")
+    return labels
+
+
+def _result_reasons(document: dict[str, Any], reasons: _Reasons) -> None:
+    """Check ``result``: how the session ended and its outcome counts."""
+    # exit_code: check_test_duration.py `_session_metadata` and
+    # `_check_session_completeness`; the merge's `_combined_exit_code`.
+    exit_code = reasons.field(
+        document,
+        "result.exit_code",
+        lambda v: _is_count(v) and v in COMPLETE_EXIT_CODES,
+        f"one of {COMPLETE_EXIT_CODES} (a session that ran its whole selection)",
+    )
+    node_count = _member(document, "inventory", "node_count")
+    if exit_code == NO_TESTS_COLLECTED and node_count:
+        reasons.append(
+            f"exit status 5 (no tests) beside {node_count!r} collected tests"
+        )
+    # outcomes: check_test_duration.py `_session_metadata` (non-negative ints);
+    # the merge adds them; the exact key set is what
+    # scripts/suews/compare_scheduler_runs.py `_validate_result` expects too.
+    outcomes = reasons.field(
+        document,
+        "result.outcomes",
+        lambda v: (
+            isinstance(v, dict)
+            and set(v) == set(OUTCOME_NAMES)
+            and all(_is_count(count) for count in v.values())
+        ),
+        f"a non-negative int for each of {', '.join(OUTCOME_NAMES)}",
+    )
+    # A session that exited 0 failed nothing: pytest exits 1 when a test fails
+    # (scripts/suews/compare_scheduler_runs.py `_validate_result` reads the two
+    # together the same way). Conversely a session that exited 1 failed a test
+    # or a collector; an error in setup or teardown counts as failed here
+    # (`_record_outcome`), so with neither recorded the document has missed
+    # what failed, and it is refused rather than published as passing.
+    failed = outcomes.get("failed") if isinstance(outcomes, dict) else None
+    if exit_code == 0 and _is_count(failed) and failed > 0:
+        reasons.append(f"exit status 0 beside {failed} failed tests")
+    errors = _member(document, "result", "collection_errors")
+    if exit_code == 1 and failed == 0 and errors == []:
+        reasons.append(
+            "exit status 1 with no failed test and no collection error recorded"
+        )
+    # collection_errors, interrupted: the plugin's own record of how the
+    # session ended (`pytest_collectreport`, `pytest_keyboard_interrupt`).
+    collection_errors = reasons.field(
+        document,
+        "result.collection_errors",
+        lambda v: (
+            isinstance(v, list)
+            and all(
+                isinstance(entry, dict)
+                and _is_text(entry.get("node_id"))
+                and _is_text(entry.get("reason"))
+                for entry in v
+            )
+        ),
+        "a list of {node_id, reason}",
+    )
+    if collection_errors:
+        shown = "; ".join(
+            f"{entry['node_id']}: {entry['reason']}"
+            for entry in collection_errors[:REASON_EXAMPLE_LIMIT]
+        )
+        reasons.append(f"collection errors ({len(collection_errors)}): {shown}")
+    # workers_lost: the plugin's own record of xdist workers that went down
+    # with an error (`pytest_testnodedown`).
+    workers_lost = reasons.field(
+        document,
+        "result.workers_lost",
+        lambda v: (
+            isinstance(v, list)
+            and all(
+                isinstance(entry, dict)
+                and _is_text(entry.get("worker_id"))
+                and _is_text(entry.get("error"))
+                for entry in v
+            )
+        ),
+        "a list of {worker_id, error}",
+    )
+    if workers_lost:
+        shown = "; ".join(
+            f"{entry['worker_id']}: {entry['error']}"
+            for entry in workers_lost[:REASON_EXAMPLE_LIMIT]
+        )
+        reasons.append(f"workers lost ({len(workers_lost)}): {shown}")
+    # repeated_nodes: the plugin's own record of node ids collected more than
+    # once or reported more than once for one phase (`_repeated_node_records`);
+    # the inventory and the per-test records are keyed by node id, so only
+    # this record shows a test that was collected or run twice.
+    repeated = reasons.field(
+        document,
+        "result.repeated_nodes",
+        lambda v: (
+            isinstance(v, list)
+            and all(
+                isinstance(entry, dict)
+                and _is_text(entry.get("node_id"))
+                and _is_text(entry.get("detail"))
+                for entry in v
+            )
+        ),
+        "a list of {node_id, detail}",
+    )
+    if repeated:
+        shown = "; ".join(
+            f"{entry['node_id']}: {entry['detail']}"
+            for entry in repeated[:REASON_EXAMPLE_LIMIT]
+        )
+        reasons.append(
+            f"nodes collected or reported more than once ({len(repeated)}): {shown}"
+        )
+    if reasons.field(
+        document, "result.interrupted", lambda v: isinstance(v, bool), "bool"
+    ):
+        reasons.append("the session was interrupted")
+
+
+def _summary_reasons(document: dict[str, Any], reasons: _Reasons) -> None:
+    """Check the session-level fields the step summary and the merge read."""
+    # phases: `summary_lines` (the step-summary renderer); the merge adds them.
+    # Exactly the SESSION_PHASES, so a merge neither drops nor invents one.
+    phases = reasons.field(
+        document, "phases", lambda v: isinstance(v, dict), "an object"
+    )
+    if isinstance(phases, dict) and set(phases) != set(SESSION_PHASES):
+        reasons.append(
+            f"phases has keys {sorted(phases)!r:.120}, expected exactly "
+            f"{', '.join(SESSION_PHASES)}"
+        )
+    for phase in SESSION_PHASES:
+        reasons.field(
+            document, f"phases.{phase}.duration_seconds", _is_seconds, "seconds"
+        )
+    # node_count: check_test_duration.py `_session_metadata`; `summary_lines`.
+    reasons.field(document, "inventory.node_count", _is_count, "a non-negative int")
+    # node_id_sha256: `summary_lines` (coverage fingerprint); the merge.
+    reasons.field(document, "inventory.node_id_sha256", _is_text, "str")
+    # effective_worker_count, worker_finish_skew_seconds, workers[].peak_rss_bytes:
+    # `summary_lines` and `_max_worker_peak`; xdist and the worker count: the
+    # merge's `serial_pass` summary.
+    reasons.field(
+        document, "execution.effective_worker_count", _is_count, "a non-negative int"
+    )
+    reasons.field(
+        document, "execution.worker_finish_skew_seconds", _is_seconds, "seconds"
+    )
+    reasons.field(document, "execution.xdist", lambda v: isinstance(v, bool), "bool")
+    reasons.field(
+        document,
+        "execution.workers",
+        lambda v: (
+            isinstance(v, list)
+            and all(
+                isinstance(worker, dict)
+                and _is_measurement(worker.get("peak_rss_bytes"))
+                for worker in v
+            )
+        ),
+        "a list of workers, each with a peak_rss_bytes measurement",
+    )
+    # serial_pass (a merged document only): `_serial_pass_rows`.
+    execution = document.get("execution")
+    if isinstance(execution, dict) and "serial_pass" in execution:
+        reasons.field(
+            document,
+            "execution.serial_pass.node_count",
+            _is_count,
+            "a non-negative int",
+        )
+        reasons.field(
+            document, "execution.serial_pass.session_seconds", _is_seconds, "seconds"
+        )
+    # sample_count: the merge adds it. The three measurements: `summary_lines`
+    # and `_format_bytes`; the merge's `_combined_measurement`.
+    reasons.field(document, "resources.sample_count", _is_count, "a non-negative int")
+    for name in (
+        "process_tree_cpu_seconds",
+        "process_tree_peak_rss_bytes",
+        "controller_peak_rss_bytes",
+    ):
+        reasons.field(
+            document,
+            f"resources.{name}",
+            _is_measurement,
+            "a measurement (available with a value, or a status)",
+        )
+    # environment.hardware: `_hardware_summary` (an absent hardware block reads
+    # as unknown, so only its present values are typed).
+    environment = reasons.field(
+        document, "environment", lambda v: isinstance(v, dict), "an object"
+    )
+    if isinstance(environment, dict) and environment.get("hardware") is not None:
+        reasons.field(
+            document, "environment.hardware.cpu_model", _is_optional_text, "str or null"
+        )
+        reasons.field(
+            document,
+            "environment.hardware.logical_cpus",
+            lambda v: v is None or _is_count(v),
+            "a non-negative int or null",
+        )
+    # warnings: `summary_lines` (count, category, message, fingerprint);
+    # the merge's `_merged_warnings` (category, normalised_message, count).
+    reasons.field(
+        document,
+        "warnings",
+        lambda v: isinstance(v, list) and all(_is_warning(record) for record in v),
+        "a list of warning records (count, category, fingerprint, message, "
+        "normalised_message)",
+    )
+
+
+def _is_warning(record: Any) -> bool:
+    """Return whether ``record`` is a grouped warning the summary can render."""
+    return (
+        isinstance(record, dict)
+        and _is_count(record.get("count"))
+        and all(
+            _is_text(record.get(key))
+            for key in ("category", "fingerprint", "message", "normalised_message")
+        )
+    )
+
+
+_DEFECT_TEXT = {
+    "not-object": "per-test records that are not JSON objects",
+    "outcome": "tests without a terminal outcome",
+    "teardown": "tests whose teardown report was never logged",
+}
+
+
+def _tests_reasons(document: dict[str, Any], reasons: _Reasons) -> None:
+    """Check the per-test records against each other, the outcomes and inventory."""
+    records = reasons.field(
+        document, "tests", lambda v: isinstance(v, list), "a list of per-test records"
+    )
+    if records is None:
+        return
+    defects: dict[str, list[str]] = {}
+    node_ids: list[str] = []
+    counted: Counter[str] = Counter()
+    for index, record in enumerate(records):
+        labels = _record_reasons(record)
+        if isinstance(record, dict):
+            # teardown_finished: the plugin's own record that pytest logged the
+            # test's teardown report (`_record_outcome`).
+            if record.get("teardown_finished") is not True:
+                labels.append("teardown")
+            if record.get("outcome") in OUTCOME_NAMES:
+                counted[record["outcome"]] += 1
+        valid_id = isinstance(record, dict) and "node_id" not in labels
+        node_id = record["node_id"] if valid_id else f"tests[{index}]"
+        node_ids.append(node_id)
+        for label in labels:
+            defects.setdefault(label, []).append(node_id)
+    for label, nodes in defects.items():
+        reasons.examples(
+            _DEFECT_TEXT.get(label, f"tests without a valid {label}"), nodes
+        )
+    repeated = sorted(node for node, count in Counter(node_ids).items() if count > 1)
+    reasons.examples("node ids repeated in the per-test records", repeated)
+    outcomes = _member(document, "result", "outcomes")
+    if isinstance(outcomes, dict):
+        recorded = {name: counted[name] for name in OUTCOME_NAMES}
+        if recorded != {name: outcomes.get(name) for name in OUTCOME_NAMES}:
+            reasons.append(
+                f"the per-test outcomes {recorded} do not add up to "
+                f"result.outcomes {outcomes}"
+            )
+    inventory = document.get("inventory")
+    if isinstance(inventory, dict) and inventory_of(node_ids) != {
+        key: inventory.get(key) for key in ("node_count", "node_id_sha256")
+    }:
+        reasons.append(
+            f"the per-test records ({len(set(node_ids))} tests) do not reproduce "
+            f"the inventory ({inventory.get('node_count')!r} collected)"
+        )
+
+
+def validate_lane_document(document: Any) -> list[str]:
+    """Return why ``document`` is not a complete lane document, or ``[]``.
+
+    Parameters
+    ----------
+    document : Any
+        A parsed metrics document, as the plugin or the merge writes it.
+
+    Returns
+    -------
+    list[str]
+        One short reason per defect; empty when the document is complete. A
+        complete document comes from a session with no collection errors, no
+        lost xdist workers and no node collected or reported more than once,
+        that was not interrupted and exited 0 (with no failed tests) or 1
+        (with a failed test or a collection error recorded) or 5 (having
+        collected nothing); has one per-test record per inventory
+        node, each with a terminal outcome and a logged teardown; has outcome
+        counts equal to ``result.outcomes``; has exactly the
+        ``SESSION_PHASES``; carries no top-level ``kind``; and carries every
+        field the lane's consumers read with the type they expect (each check
+        names its readers). ``certification`` itself is not read.
+    """
+    if not isinstance(document, dict):
+        return ["not a JSON object"]
+    reasons = _Reasons()
+    # A top-level `kind` marks a sidecar, not a pytest document: the lane's
+    # readers skip it (check_cost_markers.py `_pytest_payload` and
+    # `_is_known_ci_sidecar`, the latter also through check_test_duration.py
+    # `load_artefacts`), so a lane document must not carry one.
+    if "kind" in document:
+        reasons.append(
+            f"a top-level kind ({document['kind']!r:.60}) marks a sidecar the "
+            "lane's readers skip"
+        )
+    # schema_version: check_cost_markers.py `_pytest_payload` (raises on any
+    # other version), also through check_test_duration.py `load_artefacts`.
+    reasons.field(
+        document, "schema_version", lambda v: v == SCHEMA_VERSION, str(SCHEMA_VERSION)
+    )
+    _result_reasons(document, reasons)
+    _summary_reasons(document, reasons)
+    _tests_reasons(document, reasons)
+    return list(reasons)
+
+
+def certification(document: dict[str, Any]) -> dict[str, Any]:
+    """Return the ``certification`` block for ``document``.
+
+    ``complete`` is true exactly when `validate_lane_document` finds nothing.
+    """
+    reasons = validate_lane_document(document)
+    return {"complete": not reasons, "reasons": reasons}

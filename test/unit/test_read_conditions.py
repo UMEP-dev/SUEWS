@@ -76,9 +76,14 @@ reason. Engine answers at the listed source differences do not count, and a
 declaration used only there is not swept: the engine cannot confirm it, and
 its evidence is the source lines cited in the pull request.
 
-Cost: the settings are evaluated once, in a module fixture (about 100 CPU-s);
-each test body is under two seconds, so by the cost rule in
-``tests/patterns.md`` (the ``call`` phase) no cost marker applies.
+Cost: the settings are evaluated once, in a module fixture, measured at
+about 100 CPU-s on a local machine after #2707 and #2708 (a measurement, not
+a bound; hosted runners have taken longer). The cost rule in
+``tests/patterns.md`` reads the ``call`` phase, so the fixture sets no
+marker. The mutation sweep
+(``test_every_small_change_to_a_declaration_is_caught``) is the one test
+body above two seconds and carries ``medium``; the other test bodies stay
+under two seconds and need no cost marker.
 """
 
 from copy import deepcopy
@@ -123,6 +128,10 @@ pytestmark = [
     pytest.mark.unit,
     pytest.mark.cfg,
     pytest.mark.contract("C-VALID"),
+    # Beside three other xdist workers, the setup of the module fixture
+    # `evaluation` took 193 to 296 s on the source lane, against the 300 s
+    # faulthandler_timeout; the lane runs `serial` modules alone (gh#2705).
+    pytest.mark.serial,
 ]
 
 _STEP = 0.05

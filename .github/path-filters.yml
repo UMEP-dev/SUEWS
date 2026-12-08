@@ -93,6 +93,7 @@ ci:
   - '.github/workflows/ci-metrics-overhead.yml'
   - '.github/workflows/data-interface-version-audit.yml'
   - '.github/workflows/dependency-audit.yml'
+  - '.github/workflows/duration-baseline-reminder.yml'
   - '.github/workflows/encoding-audit.yml'
   - '.github/workflows/fortran-uninit.yml'
   - '.github/workflows/rust-capi-observer.yml'

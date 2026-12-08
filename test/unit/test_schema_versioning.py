@@ -332,6 +332,44 @@ class TestSchemaMigration:
         assert "DHWVesselEmissivity" not in stebbs
         assert migrated["schema_version"] == "2026.4"
 
+    def test_the_2025_10_label_takes_the_2025_12_routes(self):
+        """A file labelled 2025.10 upgrades by every route 2025.12 has (gh#2733)."""
+        migrator = SchemaMigrator()
+
+        assert migrator._find_migration_path("2025.10", "2026.4") == ["2026.4"]
+        assert migrator._find_migration_path(
+            "2025.10", CURRENT_SCHEMA_VERSION
+        ) == migrator._find_migration_path("2025.12", CURRENT_SCHEMA_VERSION)
+        assert migrator._find_migration_path("2025.10", "2025.12") is None
+
+    def test_a_2025_10_wallx1_goes_to_the_walls_only(self):
+        """2025.10.15 had one weighting, Wallx1, for walls and roof; the
+        2025.12 routes carry it to the wall field and write no roof field,
+        so the roof takes its default (gh#2742).
+        """
+        migrator = SchemaMigrator()
+        payload = {
+            "schema_version": "2025.10",
+            "sites": [
+                {
+                    "properties": {
+                        "building_archetype": {"Wallx1": {"value": 0.25}},
+                        "stebbs": {"DHWVesselEmissivity": {"value": 0.9}},
+                    }
+                }
+            ],
+        }
+
+        migrated = migrator.migrate(
+            payload, from_version="2025.10", to_version="2026.4"
+        )
+
+        arch = migrated["sites"][0]["properties"]["building_archetype"]
+        assert "Wallx1" not in arch
+        assert arch["WallOuterCapFrac"] == {"value": 0.25}
+        assert "RoofOuterCapFrac" not in arch
+        assert migrated["schema_version"] == "2026.4"
+
     def test_migrate_warns_when_target_version_older_than_current(self):
         """Explicitly targeting a schema older than CURRENT_SCHEMA_VERSION emits a UserWarning."""
         migrator = SchemaMigrator()

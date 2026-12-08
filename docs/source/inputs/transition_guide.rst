@@ -258,6 +258,11 @@ cannot be migrated to an older schema. If you need a configuration for an older
 release without a migration route, use that release's documentation and sample
 configuration.
 
+Write the label ``2025.10`` in quotes (``schema_version: "2025.10"``). Unquoted,
+YAML reads it as the number 2025.1, which names no schema, and the file is not
+upgraded. No SUEWS release wrote this label into a file, so this concerns only
+a label added by hand.
+
 .. note::
 
    Several sections below check a migrated file with ``suews validate -p C
@@ -1265,9 +1270,9 @@ the following deltas:
 - New daylight-control and lighting/metabolism fields are available
   as optional additions -- they default to sensible values if absent.
 
-For a file that carries ``schema_version: 2025.12`` or ``2026.1``, apply
-these changes and continue through to the current installed schema by
-omitting ``--target-version``:
+For a file that carries ``schema_version: "2025.10"``, ``2025.12`` or
+``2026.1``, apply these changes and continue through to the current installed
+schema by omitting ``--target-version``:
 
 .. code-block:: bash
 
@@ -1283,8 +1288,8 @@ Upgrade them by naming the release that produced the file, for example:
    suews convert -i your_config.yml -o your_config.migrated.yml --from 2026.1.28
 
 To stop at the historical ``2026.4`` schema (for example, to target SUEWS
-2026.4.3 from a file that carries ``schema_version: 2025.12`` or ``2026.1``),
-pass ``--target-version`` explicitly. There is no route to ``2026.4`` for a
+2026.4.3 from a file that carries ``schema_version: "2025.10"``, ``2025.12`` or
+``2026.1``), pass ``--target-version`` explicitly. There is no route to ``2026.4`` for a
 file without ``schema_version``; use the 2026.4.3 documentation and sample
 configuration instead.
 

@@ -22,6 +22,7 @@ on:
       - Enforce Interaction Limits
       - Workflow security
       - Recorded test debt
+      - Test duration baseline reminder
     types: [completed]
 
 permissions: {}

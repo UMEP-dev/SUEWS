@@ -2054,6 +2054,45 @@ def test_determine_matrix_schema2_draft_tag_dispatch_and_ci_tiers_parity(
     )
     assert gate_312_skip.returncode == 1, gate_312_skip.stdout + gate_312_skip.stderr
 
+    # os_compat: a default PR schedules no os_compat cell (Linux has none), so the
+    # gate reports "none scheduled" rather than an unearned success, and still
+    # fails a failed job; a scheduled cell is judged on its result as before.
+    py312_os_compat = py312_matrix["os_compat_buildplat"]
+    assert json.loads(py312_os_compat) == []
+
+    def _gate(**extra: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["bash", str(REPO_ROOT / ".github/scripts/pr-gate.sh")],
+            env={
+                **base_gate_env,
+                "TEST_TIER": py312_matrix["test_tier"],
+                "ABI3_SMOKE_PYTHON": py312_matrix["abi3_smoke_python"],
+                "ABI3_SMOKE_RESULT": "success",
+                "OS_COMPAT_REQUIRED": "true",
+                **extra,
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    none_scheduled = _gate(OS_COMPAT_BUILDPLAT=py312_os_compat)
+    assert none_scheduled.returncode == 0, none_scheduled.stdout + none_scheduled.stderr
+    assert "[OK] os_compat: none scheduled" in none_scheduled.stdout
+    assert "[OK] os_compat: success" not in none_scheduled.stdout
+    assert _gate(OS_COMPAT_BUILDPLAT="[]", OS_COMPAT_RESULT="failure").returncode == 1
+    scheduled = _gate(OS_COMPAT_BUILDPLAT='[["windows-2025", "win", "AMD64"]]')
+    assert scheduled.returncode == 0, scheduled.stdout + scheduled.stderr
+    assert "[OK] os_compat: success" in scheduled.stdout
+    assert _gate(
+        OS_COMPAT_BUILDPLAT='[["windows-2025", "win", "AMD64"]]', OS_COMPAT_RESULT="failure"
+    ).returncode == 1
+    assert _gate(OS_COMPAT_BUILDPLAT="not json").returncode == 1
+    # Without the list (an older caller, or no determine_matrix output) the
+    # result alone decides, as before.
+    assert _gate(OS_COMPAT_BUILDPLAT="").returncode == 0
+    assert "[OK] os_compat: success" in _gate().stdout
+
 
 def test_check_test_markers_wires_python_literals_ratchet() -> None:
     """check_test_markers runs check_python_literals.py as a PR/queue gate."""

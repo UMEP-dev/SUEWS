@@ -209,6 +209,7 @@ jobs:
                 test/e2e/test_tool_validate_cli.py \
                 test/e2e/test_real_cli_smoke.py \
                 test/e2e/test_boundary_paths_cli.py \
+                test/e2e/test_protocol_handshake.py \
                 test/native/test_cli_validation.py; do
                 if [[ ! -f "$witness" ]]; then
                   echo "::error::Installed-CLI witness not found: ${witness}" >&2

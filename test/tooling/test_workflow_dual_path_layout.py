@@ -302,10 +302,13 @@ def test_wheel_lane_witness_collection_targets_wave3_and_fails_closed(
     assert len(calls) == 1
     assert _WAVE3_WITNESS_FILES[6] in calls[0]
 
+    # The native lane collects every witness, the protocol handshake included:
+    # Linux has no os_compat cell, so native is where the handshake must be
+    # shown to collect on Linux.
     rc, calls, err = _run_collection(workdir, lane="native", tier="physics-core")
     assert rc == 0, err
-    assert len(calls) == 7
-    for expected in (*_WAVE3_WITNESS_FILES[:6], _WAVE3_WITNESS_FILES[7]):
+    assert len(calls) == 8
+    for expected in _WAVE3_WITNESS_FILES:
         assert any(expected in call for call in calls), (expected, calls)
 
     missing_dir = tmp_path / "missing"

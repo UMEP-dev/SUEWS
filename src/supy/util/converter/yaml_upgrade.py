@@ -1280,6 +1280,8 @@ def _migrate_2026_5_to_current(cfg: dict) -> dict:
     * 2026.5.dev8 -> 2026.5.dev9 (gh#1372): cumulative model.control
       restructure - forcing_file -> forcing.file, then output_file ->
       output (with inner path -> dir, legacy string form dropped).
+    * 2026.5 (release 2026.6.5): OHMIncQF written inside the storage heat
+      block moved to the flat ``model.physics.ohm_inc_qf``.
     * 2026.5 -> 2026.6.dev1 (#1570): the SPARTACUS direct fraction copied
       from ``sites[*].properties.spartacus`` to ``model.physics``.
     * 2026.6.dev2 -> 2026.6.dev3 (gh#1688): the omitted CO2Params fields
@@ -1317,6 +1319,7 @@ def _migrate_2026_5_to_current(cfg: dict) -> dict:
     _apply_stebbs_physics_fold(cfg)
     _apply_fai_alias_canonicalisation(cfg)
     _apply_co2params_renames(cfg)
+    _apply_legacy_nested_storage_heat_qf(cfg)
     cfg = _migrate_2026_5_to_2026_6_dev1(cfg)
     return _migrate_2026_6_dev3_to_current(cfg)
 
@@ -1421,6 +1424,39 @@ def _apply_spartacus_kdown_direct_fraction_move(cfg: dict) -> dict:
             "[yaml-upgrade] copied sites[*].properties.spartacus.sw_dn_direct_frac "
             "-> model.physics.sw_dn_direct_frac (#1570)"
         )
+    return cfg
+
+
+def _apply_legacy_nested_storage_heat_qf(cfg: dict) -> dict:
+    """Move the 2026.5 ``storage_heat.ohm_inc_qf`` to the flat field.
+
+    Release 2026.6.5 (schema 2026.5) read OHMIncQF written inside the
+    storage heat block (``storage_heat: {scheme: 1, ohm_inc_qf: 1}``, or
+    the ``value`` form, or the fused ``ohmincqf``). Today's forms are the
+    flat ``model.physics.ohm_inc_qf`` and ``storage_heat.ohm.include_qf``;
+    this writes the flat one, using the fold the loader applied.
+    """
+    from ...data_model.core.physics_orthogonal import (
+        fold_legacy_nested_storage_heat_qf,
+    )
+
+    model = cfg.get("model") if isinstance(cfg, dict) else None
+    physics = model.get("physics") if isinstance(model, dict) else None
+    if not isinstance(physics, dict):
+        return cfg
+    storage = physics.get("storage_heat")
+    if not isinstance(storage, Mapping) or not any(
+        key in storage for key in ("ohm_inc_qf", "ohmincqf")
+    ):
+        return cfg
+    try:
+        fold_legacy_nested_storage_heat_qf(physics, "ModelPhysics")
+    except ValueError as exc:
+        raise YamlUpgradeError(f"model.physics: {exc}") from exc
+    _log(
+        "[yaml-upgrade] moved model.physics.storage_heat.ohm_inc_qf "
+        "-> model.physics.ohm_inc_qf (2026.5 nested spelling)"
+    )
     return cfg
 
 

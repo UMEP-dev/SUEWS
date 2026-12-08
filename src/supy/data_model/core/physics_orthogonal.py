@@ -93,13 +93,18 @@ def _reject_foreign_keys(
         raise ValueError(f"'{context}' cannot be combined with sibling keys {foreign}.")
 
 
-def fold_storage_heat_ohm_inc_qf(values: dict, class_name: str) -> dict:
-    """Move ``storage_heat.ohm_inc_qf`` to the canonical flat field.
+def fold_storage_heat_ohm_inc_qf(
+    values: dict, class_name: str, *, legacy_nested: bool = True
+) -> dict:
+    """Move ``storage_heat.ohm.include_qf`` to the canonical flat field.
 
     ``OHMIncQF`` is a sub-choice of the storage heat calculation, but the
     stable internal and Fortran-facing surface still stores it as the flat
     ``ohm_inc_qf`` field. This fold lets YAML expose the semantic ownership
     without changing downstream state layout.
+
+    ``legacy_nested`` also folds the 2026.5 (release 2026.6.5) spelling
+    ``storage_heat.ohm_inc_qf`` / ``storage_heat.ohmincqf``.
     """
     storage = values.get("storage_heat")
     if not isinstance(storage, Mapping):
@@ -109,6 +114,17 @@ def fold_storage_heat_ohm_inc_qf(values: dict, class_name: str) -> dict:
         folded = _fold_storage_heat_ohm_block(storage, values, class_name)
         if folded:
             return values
+
+    if not legacy_nested:
+        return values
+    return fold_legacy_nested_storage_heat_qf(values, class_name)
+
+
+def fold_legacy_nested_storage_heat_qf(values: dict, class_name: str) -> dict:
+    """Move the 2026.5 ``storage_heat.ohm_inc_qf`` spelling to the flat field."""
+    storage = values.get("storage_heat")
+    if not isinstance(storage, Mapping):
+        return values
 
     qf_keys = [key for key in ("ohm_inc_qf", "ohmincqf") if key in storage]
     if not qf_keys:

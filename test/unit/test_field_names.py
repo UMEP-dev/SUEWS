@@ -347,6 +347,35 @@ def test_every_spelling_the_harvest_found_is_recorded_or_excluded():
     assert set(_NOT_YAML_SPELLINGS) <= set(found)
 
 
+def test_the_sample_harvest_sees_a_key_change_directly_in_a_list_item():
+    """A key of a list item has the item as its parent, which exists where the list does.
+
+    ``sites[].gridiv`` appearing is recorded like ``sites[].properties.lng``;
+    a key that arrives with its whole block (``stebbs.x``) is still left out.
+    """
+    script = _script()
+    texts = {
+        "before": "sites:\n  - name: a\n    properties: {lat: 1}\n",
+        "after": (
+            "sites:\n  - name: a\n    gridiv: 1\n"
+            "    properties: {lat: 1, lng: 2, stebbs: {x: 1}}\n"
+        ),
+    }
+    points = [("p1", "p1", "before"), ("p2", "p2", "after")]
+
+    rows = script._changes(
+        points,
+        lambda sha: {(path,) for path in script._sample_paths(texts[sha])},
+        script._outermost,
+    )
+
+    assert rows == [
+        ["p2", "p2", "new", "sites[].gridiv"],
+        ["p2", "p2", "new", "sites[].properties.lng"],
+        ["p2", "p2", "new", "sites[].properties.stebbs"],
+    ]
+
+
 # A model class that applies a rename table written for another class, and
 # so reads entries whose targets it never had: (owner, table) -> reason.
 _BORROWED_TABLES = {

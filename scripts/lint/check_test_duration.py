@@ -7,9 +7,11 @@ detect a +10% slowdown without flooding pull requests with false positives.
 
 This script scales each metrics artefact independently relative to unchanged
 reference tests in a committed baseline
-(``scripts/lint/test_duration_baseline.json``).  Both baseline schemas are
-supported: schema 1 (legacy ``api`` and ``physics`` lanes) and schema 2
-(multi-axis ``tooling``, ``unit``, ``native``, and ``physics`` lanes/cohorts).
+(``scripts/lint/test_duration_baseline.json``).  Three baseline schemas are
+supported: schema 1 (legacy ``api`` and ``physics`` lanes), schema 2
+(multi-axis ``tooling``, ``unit``, ``native``, and ``physics`` lanes/cohorts)
+and schema 3 (the schema 2 lanes plus, per lane, a cohort for each hardware
+kind the source runs ran on; see "Comparing with the same hardware" below).
 Scaling per artefact cancels bimodal runner speed differences across both
 unsharded and sharded lanes (2-way or 4-way SHA-256 sharding via
 ``scripts/suews/pytest_shard.py``) and reports cost relative to that reference
@@ -25,6 +27,24 @@ An artefact with too few heavy references scales its heavy tests by its
 overall median and loses that correction (see ``band_factors``).
 After scaling, shards of the same lane are
 aggregated so each test is judged once, whichever shard ran it.
+
+Comparing with the same hardware
+--------------------------------
+Hosted runners of one label differ in which kinds of test slow down, not only
+in speed: on one Azure CPU the JSON-contract tests of the tooling lane run a
+quarter to a half slower than its references, so no cost band absorbs it and
+the lane reads several per cent high with no code change (#2675).  A schema 3
+baseline therefore also stores, per lane and per hardware kind
+(``hardware_kind``, read from ``environment.hardware`` in each artefact), the
+reference costs and the lane total measured on that kind alone.  When every
+artefact of a lane ran on one kind that has at least ``--min-hardware-runs``
+source runs, the lane total is judged against that kind's cohort, each
+artefact scaled by the median ratio of its references to their cost on the
+same kind; any other lane (unknown or unseen hardware, too few source runs, or
+shards on different kinds) falls back to the two-band estimator above.  The
+summary names which comparison each lane used.  Cost markers are always judged
+on the two-band scaling, whose seconds are the unit the marker thresholds
+assume.
 
 Two conditions fail the check (exit 1), as does a lane that cannot be
 compared; on pull requests CI wires the job into ``pr-gate``, so either blocks
@@ -42,11 +62,12 @@ Regenerating the baseline
 Regenerate ``scripts/lint/test_duration_baseline.json`` after deliberate suite
 growth (e.g. a new test module) or after hotspot speed-ups land on ``master``
 so the reference stays close to current ``master`` behaviour.  Download the
-four Linux cp312 Schema 2 lane artefacts (using wildcards so sharded artefacts
-are placed in separate subdirectories) from 6 or more recent green
-``merge_group`` runs (for the PR/merge-queue cohort) and from recent green
-scheduled nightly runs (for the stratified ``all``-tier cohort), then pass them
-to ``--write-baseline --baseline-schema 2``::
+four Linux cp312 lane artefacts (using wildcards so sharded artefacts are
+placed in separate subdirectories) from 30 to 40 recent green ``merge_group``
+runs (for the PR/merge-queue cohort, enough for the common hardware kinds to
+reach ``--min-hardware-runs`` each) and from recent green scheduled nightly
+runs (for the stratified ``all``-tier cohort), then pass them to
+``--write-baseline --baseline-schema 3``::
 
     for id in <merge_queue_run_id_1> <merge_queue_run_id_2> ...; do
       for lane in tooling unit native physics; do
@@ -57,14 +78,14 @@ to ``--write-baseline --baseline-schema 2``::
       gh run download "$id" -p "ci-metrics-native-cp312-manylinux-x86_64*" -D ".context/runs/merge_group/$id/native"
       gh run download "$id" -p "ci-metrics-physics-cp312-manylinux-x86_64*" -D ".context/runs/merge_group/$id/physics"
     done
-    python scripts/lint/check_test_duration.py --write-baseline --baseline-schema 2 \
+    python scripts/lint/check_test_duration.py --write-baseline --baseline-schema 3 \
       .context/runs/merge_group/* --all-tier-runs .context/runs/nightly/*
 
 Usage::
 
     python scripts/lint/check_test_duration.py ci-metrics/ [--tier TIER] [--markdown SUMMARY] [--json out.json]
     python scripts/lint/check_test_duration.py ci-metrics/ --tier physics-core --test-file test/unit/test_x.py --annotations
-    python scripts/lint/check_test_duration.py --write-baseline --baseline-schema 2 run_dir_1 run_dir_2 ... [--all-tier-runs nightly/*]
+    python scripts/lint/check_test_duration.py --write-baseline --baseline-schema 3 run_dir_1 run_dir_2 ... [--all-tier-runs nightly/*]
 """
 
 from __future__ import annotations
@@ -92,10 +113,17 @@ except ImportError:
 
 BASELINE_SCHEMA_VERSION = 1
 MULTI_AXIS_BASELINE_SCHEMA_VERSION = 2
+HARDWARE_BASELINE_SCHEMA_VERSION = 3
 SUPPORTED_BASELINE_SCHEMA_VERSIONS = (
     BASELINE_SCHEMA_VERSION,
     MULTI_AXIS_BASELINE_SCHEMA_VERSION,
+    HARDWARE_BASELINE_SCHEMA_VERSION,
 )
+# Schemas with the tooling/unit/native/physics lanes and stratified tiers.
+MULTI_AXIS_SCHEMA_VERSIONS = frozenset({
+    MULTI_AXIS_BASELINE_SCHEMA_VERSION,
+    HARDWARE_BASELINE_SCHEMA_VERSION,
+})
 DEFAULT_BASELINE_PATH = Path("scripts") / "lint" / "test_duration_baseline.json"
 LEGACY_LANES = ("api", "physics")
 MULTI_AXIS_LANES = ("tooling", "unit", "native", "physics")
@@ -104,7 +132,15 @@ ALL_LANES = ("api", "tooling", "unit", "native", "physics")
 SCHEMA_REQUIRED_LANES: dict[int, tuple[str, ...]] = {
     BASELINE_SCHEMA_VERSION: LEGACY_LANES,
     MULTI_AXIS_BASELINE_SCHEMA_VERSION: MULTI_AXIS_LANES,
+    HARDWARE_BASELINE_SCHEMA_VERSION: MULTI_AXIS_LANES,
 }
+# Fewest source runs on one hardware kind before a lane is judged against that
+# kind alone; a kind seen less often falls back to the two-band estimator.
+DEFAULT_MIN_HARDWARE_RUNS = 5
+# Longest hardware-kind label kept; the processor strings are short in practice.
+MAX_HARDWARE_KIND_LENGTH = 160
+COMPARISON_HARDWARE = "hardware"
+COMPARISON_TWO_BAND = "two-band"
 SUPPORTED_TIERS = ("physics-full", "standard", "physics-core", "all")
 STRATIFIED_TIER_KEYS = ("all",)
 _PHYSICS_CORE_SKIPPED_LANES = frozenset({"physics"})
@@ -142,6 +178,22 @@ _VALID_OUTCOMES = frozenset({"passed", "failed", "skipped", "xfailed", "xpassed"
 
 
 @dataclass(frozen=True)
+class HardwareBaseline:
+    """Lane cohort measured on one hardware kind (schema 3).
+
+    ``reference_tests`` holds the median raw cost of each lane reference test
+    over the ``source_runs`` runs whose lane artefacts all ran on ``kind``, and
+    ``total_cpu_seconds`` the median lane total of those runs, each scaled by
+    the median ratio of its references to these costs.
+    """
+
+    kind: str
+    source_runs: int
+    total_cpu_seconds: float
+    reference_tests: dict[str, float]
+
+
+@dataclass(frozen=True)
 class LaneBaseline:
     """Committed duration baseline for one test lane."""
 
@@ -149,6 +201,7 @@ class LaneBaseline:
     total_cpu_seconds: float
     measured_test_count: int
     reference_tests: dict[str, float]
+    hardware: dict[str, HardwareBaseline] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -186,6 +239,7 @@ class ArtefactTests:
     recorded_outcome_count: int | None = None
     invalid_measurement_count: int = 0
     session_metadata_invalid: bool = False
+    hardware_kind: str | None = None
 
 
 @dataclass(frozen=True)
@@ -239,6 +293,24 @@ class LaneResult:
     reason: str | None = None
     reason_code: str | None = None
     reason_details: dict[str, Any] = field(default_factory=dict)
+    comparison: str | None = None
+    hardware_kind: str | None = None
+    comparison_note: str | None = None
+
+    def comparison_summary(self) -> str | None:
+        """Describe, in plain ASCII, which comparison judged the lane total."""
+        if self.comparison is None:
+            return None
+        parts = [
+            "same hardware"
+            if self.comparison == COMPARISON_HARDWARE
+            else "two-band estimator"
+        ]
+        if self.comparison_note:
+            parts.append(self.comparison_note)
+        if self.hardware_kind:
+            parts.append(f"hardware {self.hardware_kind}")
+        return " ".join(_sanitise_identifier("; ".join(parts)).split())
 
     def factor_summary(self) -> str:
         """Render the per-artefact runner speed factor(s) as a compact string."""
@@ -420,6 +492,9 @@ class DurationReport:
                     "reason": res.reason,
                     "reason_code": res.reason_code,
                     "reason_details": dict(res.reason_details),
+                    "comparison": res.comparison,
+                    "hardware_kind": res.hardware_kind,
+                    "comparison_note": res.comparison_note,
                 }
                 for lane, res in self.lanes.items()
             },
@@ -457,6 +532,9 @@ class DurationReport:
                     f"({_format_signed_pct(res.delta_ratio)}; raw {res.raw_total_seconds:.1f} s, "
                     f"runner {res.factor_summary()}, {res.measured_count} measured tests)"
                 )
+                comparison = res.comparison_summary()
+                if comparison is not None:
+                    lines.append(f"      compared with: {comparison}")
             else:
                 reason = _sanitise_identifier(res.reason or "unavailable")
                 lines.append(f"  [skip] {lane}: {res.status} ({reason})")
@@ -545,6 +623,8 @@ class DurationReport:
                     f"{res.raw_total_seconds:.1f} | n/a | {res.measured_count} |"
                 )
 
+        lines.extend(_comparison_markdown(self.lanes.values()))
+
         skipped_lanes = [res for res in self.lanes.values() if res.status == "skipped"]
         if self.incomplete_lanes or skipped_lanes:
             lines.append("")
@@ -623,12 +703,14 @@ class DurationReport:
         threshold_pct = self.max_regression * 100.0
         for res in self.regressed_lanes:
             assert res.scaled_total_seconds is not None and res.delta_ratio is not None
+            comparison = res.comparison_summary()
+            compared_with = f", compared with {comparison}" if comparison else ""
             msg = (
                 f"{res.lane} lane normalised call CPU-s is "
                 f"{_format_signed_pct(res.delta_ratio)} vs baseline "
                 f"({res.scaled_total_seconds:.1f} s vs {res.baseline_total_seconds:.1f} s, "
-                f"threshold +{threshold_pct:g}%, runner {res.factor_summary()}; "
-                "blocks merge, see job summary)."
+                f"threshold +{threshold_pct:g}%, runner {res.factor_summary()}"
+                f"{compared_with}; blocks merge, see job summary)."
             )
             commands.append(_format_warning_annotation("Test duration regression", msg))
         for warning in self.marker_warnings:
@@ -662,6 +744,27 @@ def _neutralise_html_comments(text: str) -> str:
         if updated == out:
             return out
         out = updated
+
+
+def _comparison_markdown(results: Iterable[LaneResult]) -> list[str]:
+    """List, as Markdown, which comparison judged each compared lane total."""
+    lines: list[str] = []
+    for res in results:
+        if not res.comparison:
+            continue
+        text = (
+            "same hardware"
+            if res.comparison == COMPARISON_HARDWARE
+            else "two-band estimator"
+        )
+        if res.comparison_note:
+            text = f"{text} ({_sanitise_markdown_prose(res.comparison_note)})"
+        if res.hardware_kind:
+            text = f"{text}, `{_sanitise_markdown_code(res.hardware_kind)}`"
+        lines.append(f"- `{res.lane}`: {text}")
+    if not lines:
+        return []
+    return ["", "Comparison used for each lane total:", "", *lines]
 
 
 def _sanitise_identifier(text: str) -> str:
@@ -855,6 +958,52 @@ def _session_metadata(
     if not invalid and recorded_count is None and collected_count is not None:
         recorded_count = sum(1 for test in tests if test.outcome in _VALID_OUTCOMES)
     return exit_code, collected_count, recorded_count, invalid
+
+
+def _hardware_text(value: Any) -> str | None:
+    """Return ``value`` as one line of printable ASCII, or ``None`` if blank."""
+    if not isinstance(value, str):
+        return None
+    text = "".join(ch if 0x20 <= ord(ch) <= 0x7E else "?" for ch in value)
+    return " ".join(text.split()) or None
+
+
+def hardware_kind(environment: Any) -> str | None:
+    """Name the hardware kind an artefact ran on, from ``environment.hardware``.
+
+    The kind is the processor model and logical CPU count, followed by the
+    machine vendor and product when the firmware reports them, for example
+    ``AMD EPYC 7763 64-Core Processor, 4 CPUs, Microsoft Corporation Virtual
+    Machine``. Returns ``None`` when the artefact predates the hardware record
+    or the platform hides the processor model or CPU count: an unknown kind is
+    never one group, so such a run is judged by the two-band estimator.
+    """
+    if not isinstance(environment, dict):
+        return None
+    hardware = environment.get("hardware")
+    if not isinstance(hardware, dict):
+        return None
+    cpu_model = _hardware_text(hardware.get("cpu_model"))
+    cpus = hardware.get("logical_cpus")
+    if (
+        cpu_model is None
+        or not isinstance(cpus, int)
+        or isinstance(cpus, bool)
+        or not 1 <= cpus <= MAX_MEASURED_TEST_COUNT
+    ):
+        return None
+    parts = [cpu_model, f"{cpus} CPUs"]
+    machine = " ".join(
+        text
+        for text in (
+            _hardware_text(hardware.get("machine_vendor")),
+            _hardware_text(hardware.get("machine_product")),
+        )
+        if text is not None
+    )
+    if machine:
+        parts.append(machine)
+    return ", ".join(parts)[:MAX_HARDWARE_KIND_LENGTH].rstrip(" ,")
 
 
 def _validate_allowed_lanes(
@@ -1078,6 +1227,7 @@ def load_artefacts(
                 recorded_outcome_count=recorded_count,
                 invalid_measurement_count=invalid_measurements,
                 session_metadata_invalid=meta_invalid,
+                hardware_kind=hardware_kind(metrics.get("environment")),
             )
         )
     return artefacts
@@ -1118,10 +1268,77 @@ def _extract_raw_baseline_lanes(
     return raw_lanes, expected_lanes
 
 
+def _parse_reference_tests(refs_raw: Any, context: str) -> dict[str, float]:
+    """Validate a non-empty ``reference_tests`` mapping of finite positive costs."""
+    if not isinstance(refs_raw, dict) or not refs_raw:
+        raise ValueError(f"{context} must define reference_tests")
+    refs: dict[str, float] = {}
+    for nid, val in refs_raw.items():
+        parsed = _parse_positive_finite(val)
+        if parsed is None:
+            raise ValueError(
+                f"{context} reference_tests must be finite positive numbers"
+            )
+        refs[str(nid)] = parsed
+    return refs
+
+
+def _parse_hardware_baselines(
+    raw_hardware: Any,
+    version: int,
+    context: str,
+) -> dict[str, HardwareBaseline]:
+    """Validate the optional per-hardware cohorts of one lane (schema 3 only)."""
+    if raw_hardware is None:
+        return {}
+    if version != HARDWARE_BASELINE_SCHEMA_VERSION:
+        raise ValueError(
+            f"{context}: baseline schema {version} does not support 'hardware' cohorts"
+        )
+    if not isinstance(raw_hardware, dict):
+        raise ValueError(f"{context}: 'hardware' must be an object")
+    cohorts: dict[str, HardwareBaseline] = {}
+    for kind, entry in raw_hardware.items():
+        if (
+            not isinstance(kind, str)
+            or _hardware_text(kind) != kind
+            or len(kind) > MAX_HARDWARE_KIND_LENGTH
+        ):
+            raise ValueError(
+                f"{context}: hardware kinds must be single-line printable ASCII "
+                f"of at most {MAX_HARDWARE_KIND_LENGTH} characters"
+            )
+        kind_ctx = f"{context} hardware {_sanitise_identifier(kind)!r}"
+        if not isinstance(entry, dict):
+            raise ValueError(f"{kind_ctx} must be an object")
+        runs = entry.get("source_runs")
+        if (
+            not isinstance(runs, int)
+            or isinstance(runs, bool)
+            or not 1 <= runs <= MAX_MEASURED_TEST_COUNT
+        ):
+            raise ValueError(f"{kind_ctx} source_runs must be a positive integer")
+        total = _parse_positive_finite(entry.get("total_cpu_seconds"))
+        if total is None:
+            raise ValueError(
+                f"{kind_ctx} total_cpu_seconds must be a finite positive number"
+            )
+        cohorts[kind] = HardwareBaseline(
+            kind=kind,
+            source_runs=runs,
+            total_cpu_seconds=total,
+            reference_tests=_parse_reference_tests(
+                entry.get("reference_tests"), kind_ctx
+            ),
+        )
+    return cohorts
+
+
 def _parse_lane_baselines(
     raw_lanes: dict[str, Any],
     expected_lanes: tuple[str, ...],
     safe_path: str,
+    version: int,
 ) -> dict[str, LaneBaseline]:
     """Validate and construct ``LaneBaseline`` entries for ``expected_lanes``."""
     lanes: dict[str, LaneBaseline] = {}
@@ -1145,24 +1362,17 @@ def _parse_lane_baselines(
                 f"{safe_path}: lane {lane_name!r} measured_test_count must be an integer "
                 f"in [0, {MAX_MEASURED_TEST_COUNT}]"
             )
-        refs_raw = lane_data.get("reference_tests")
-        if not isinstance(refs_raw, dict) or not refs_raw:
-            raise ValueError(
-                f"{safe_path}: lane {lane_name!r} must define reference_tests"
-            )
-        refs: dict[str, float] = {}
-        for nid, val in refs_raw.items():
-            parsed = _parse_positive_finite(val)
-            if parsed is None:
-                raise ValueError(
-                    f"{safe_path}: lane {lane_name!r} reference_tests must be finite positive numbers"
-                )
-            refs[str(nid)] = parsed
+        lane_ctx = f"{safe_path}: lane {lane_name!r}"
         lanes[str(lane_name)] = LaneBaseline(
             lane=str(lane_name),
             total_cpu_seconds=total,
             measured_test_count=raw_measured_count,
-            reference_tests=refs,
+            reference_tests=_parse_reference_tests(
+                lane_data.get("reference_tests"), lane_ctx
+            ),
+            hardware=_parse_hardware_baselines(
+                lane_data.get("hardware"), version, lane_ctx
+            ),
         )
     return lanes
 
@@ -1191,7 +1401,7 @@ def _parse_tiers(
     """Parse optional Schema 2 stratified ``tiers`` cohorts, failing closed on invalid input."""
     if "tiers" not in payload:
         return {}
-    if version != MULTI_AXIS_BASELINE_SCHEMA_VERSION:
+    if version not in MULTI_AXIS_SCHEMA_VERSIONS:
         raise ValueError(
             f"{safe_path}: baseline schema {version} does not support stratified 'tiers'"
         )
@@ -1211,7 +1421,9 @@ def _parse_tiers(
         raw_tier_lanes, expected_lanes = _extract_raw_baseline_lanes(
             tier_payload, version, tier_ctx
         )
-        tier_lanes = _parse_lane_baselines(raw_tier_lanes, expected_lanes, tier_ctx)
+        tier_lanes = _parse_lane_baselines(
+            raw_tier_lanes, expected_lanes, tier_ctx, version
+        )
         tier_runs = _parse_generated_from_runs(
             tier_payload.get("generated_from_runs"), tier_ctx
         )
@@ -1224,7 +1436,7 @@ def _parse_tiers(
 
 
 def load_baseline(path: Path) -> DurationBaseline:
-    """Read and validate a committed duration baseline JSON file (schema 1 or 2)."""
+    """Read and validate a committed duration baseline JSON file (schema 1, 2 or 3)."""
     safe_path = _sanitise_identifier(path.as_posix())
     payload = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(payload, dict):
@@ -1241,7 +1453,7 @@ def load_baseline(path: Path) -> DurationBaseline:
             f"(expected one of {supported})"
         )
     raw_lanes, expected_lanes = _extract_raw_baseline_lanes(payload, version, safe_path)
-    lanes = _parse_lane_baselines(raw_lanes, expected_lanes, safe_path)
+    lanes = _parse_lane_baselines(raw_lanes, expected_lanes, safe_path, version)
     tiers = _parse_tiers(payload, version, safe_path)
     min_ref = _parse_positive_finite(
         payload.get("min_reference_seconds", DEFAULT_MIN_REFERENCE_SECONDS)
@@ -1458,6 +1670,131 @@ def _check_artefact_and_shard_completeness(
     )
 
 
+def _scaled_run_total(
+    lane: str,
+    run_artefacts: Sequence[ArtefactTests],
+    lane_baseline: LaneBaseline,
+    *,
+    min_reference_matches: int,
+    hardware: HardwareBaseline | None = None,
+) -> tuple[float, int]:
+    """Return one source run's normalised lane total and measured test count.
+
+    Scales each artefact as the evaluation does (two-band, or one median
+    against ``hardware``) and judges each test once across shards; raises
+    ``ValueError`` when an artefact has too few references or the total is
+    not finite and positive.
+    """
+    references = (
+        lane_baseline.reference_tests if hardware is None else hardware.reference_tests
+    )
+    run_node_map = cost_markers.build_normalised_node_map(
+        (
+            test.node_id
+            for artefact in run_artefacts
+            for test in artefact.tests
+            if test.measured
+        ),
+        references.keys(),
+    )
+    scaled_run: list[ScaledTest] = []
+    for artefact in run_artefacts:
+        scale, scaled, _unmeasured = _scale_artefact(
+            artefact,
+            lane_baseline,
+            set(),
+            min_reference_matches=min_reference_matches,
+            node_map=run_node_map,
+            hardware=hardware,
+        )
+        if scale.runner_factor is None:
+            raise ValueError(
+                f"lane {lane!r}: too few reference matches in "
+                f"{_sanitise_filename(artefact.source)} "
+                f"({scale.matched_references}/{min_reference_matches})"
+            )
+        scaled_run.extend(scaled)
+    deduped_scaled = _dedupe_scaled(scaled_run)
+    run_total = sum(item.scaled_cpu_seconds for item in deduped_scaled)
+    if not _is_finite_positive(run_total):
+        raise ValueError(
+            f"lane {lane!r}: aggregated normalised CPU total is non-finite or non-positive"
+        )
+    return run_total, len(deduped_scaled)
+
+
+def _single_hardware_kind(lane_artefacts: Sequence[ArtefactTests]) -> str | None:
+    """Return the one hardware kind every artefact of a lane ran on, else ``None``."""
+    kinds = {artefact.hardware_kind for artefact in lane_artefacts}
+    if len(kinds) != 1:
+        return None
+    return next(iter(kinds))
+
+
+def _build_hardware_baselines(
+    lane: str,
+    run_artefacts_list: Sequence[Sequence[ArtefactTests]],
+    per_run_raw: Sequence[Mapping[str, float]],
+    pooled: LaneBaseline,
+    *,
+    min_hardware_runs: int,
+    min_reference_matches: int,
+) -> dict[str, HardwareBaseline]:
+    """Build a cohort for each hardware kind with ``min_hardware_runs`` source runs.
+
+    A source run belongs to a kind when every artefact of the lane ran on it,
+    so a sharded lane whose shards ran on different kinds adds to no cohort.
+    Each cohort keeps the lane's reference tests, at their median raw cost over
+    the cohort's runs (every reference is common to all source runs), and the
+    median of the cohort's lane totals scaled by one median against those
+    costs.
+    """
+    runs_by_kind: dict[str, list[int]] = {}
+    for index, run_artefacts in enumerate(run_artefacts_list):
+        kind = _single_hardware_kind(run_artefacts)
+        if kind is not None:
+            runs_by_kind.setdefault(kind, []).append(index)
+
+    cohorts: dict[str, HardwareBaseline] = {}
+    for kind, indices in sorted(runs_by_kind.items()):
+        if len(indices) < min_hardware_runs:
+            continue
+        references = {
+            node_id: round(
+                statistics.median(per_run_raw[index][node_id] for index in indices), 4
+            )
+            for node_id in pooled.reference_tests
+        }
+        if not all(_is_finite_positive(value) for value in references.values()):
+            raise ValueError(
+                f"lane {lane!r}: hardware {_sanitise_identifier(kind)!r} has "
+                "non-positive reference costs"
+            )
+        provisional = HardwareBaseline(
+            kind=kind,
+            source_runs=len(indices),
+            total_cpu_seconds=1.0,
+            reference_tests=references,
+        )
+        totals = [
+            _scaled_run_total(
+                lane,
+                run_artefacts_list[index],
+                pooled,
+                min_reference_matches=min_reference_matches,
+                hardware=provisional,
+            )[0]
+            for index in indices
+        ]
+        cohorts[kind] = HardwareBaseline(
+            kind=kind,
+            source_runs=len(indices),
+            total_cpu_seconds=round(statistics.median(totals), 2),
+            reference_tests=references,
+        )
+    return cohorts
+
+
 def _build_lane_baseline(
     lane: str,
     run_artefacts_list: list[list[ArtefactTests]],
@@ -1465,6 +1802,7 @@ def _build_lane_baseline(
     min_reference_seconds: float,
     max_references_per_lane: int,
     min_reference_matches: int = DEFAULT_MIN_REFERENCE_MATCHES,
+    min_hardware_runs: int | None = None,
 ) -> LaneBaseline:
     """Compute reference tests and median normalised total for one lane.
 
@@ -1472,7 +1810,8 @@ def _build_lane_baseline(
     before aggregating across shards, matching the evaluation estimator, so
     mixed-speed shards do not bias the committed lane total as long as each
     shard holds ``min_reference_matches`` references in each band
-    (``band_factors``).
+    (``band_factors``). With ``min_hardware_runs`` (schema 3) the lane also
+    gets a cohort per hardware kind (``_build_hardware_baselines``).
     """
     per_run_raw: list[dict[str, float]] = []
     for run_artefacts in run_artefacts_list:
@@ -1510,39 +1849,14 @@ def _build_lane_baseline(
     scaled_totals: list[float] = []
     measured_counts: list[int] = []
     for run_artefacts in run_artefacts_list:
-        run_node_map = cost_markers.build_normalised_node_map(
-            (
-                test.node_id
-                for artefact in run_artefacts
-                for test in artefact.tests
-                if test.measured
-            ),
-            provisional.reference_tests.keys(),
+        run_total, measured_count = _scaled_run_total(
+            lane,
+            run_artefacts,
+            provisional,
+            min_reference_matches=min_reference_matches,
         )
-        scaled_run: list[ScaledTest] = []
-        for artefact in run_artefacts:
-            scale, scaled, _unmeasured = _scale_artefact(
-                artefact,
-                provisional,
-                set(),
-                min_reference_matches=min_reference_matches,
-                node_map=run_node_map,
-            )
-            if scale.runner_factor is None:
-                raise ValueError(
-                    f"lane {lane!r}: too few reference matches in "
-                    f"{_sanitise_filename(artefact.source)} "
-                    f"({scale.matched_references}/{min_reference_matches})"
-                )
-            scaled_run.extend(scaled)
-        deduped_scaled = _dedupe_scaled(scaled_run)
-        run_total = sum(item.scaled_cpu_seconds for item in deduped_scaled)
-        if not _is_finite_positive(run_total):
-            raise ValueError(
-                f"lane {lane!r}: aggregated normalised CPU total is non-finite or non-positive"
-            )
         scaled_totals.append(run_total)
-        measured_counts.append(len(deduped_scaled))
+        measured_counts.append(measured_count)
 
     median_total = round(statistics.median(scaled_totals), 2)
     if not _is_finite_positive(median_total) or any(
@@ -1551,11 +1865,24 @@ def _build_lane_baseline(
         raise ValueError(
             f"lane {lane!r}: computed baseline contains non-finite or non-positive values"
         )
+    hardware = (
+        {}
+        if min_hardware_runs is None
+        else _build_hardware_baselines(
+            lane,
+            run_artefacts_list,
+            per_run_raw,
+            provisional,
+            min_hardware_runs=min_hardware_runs,
+            min_reference_matches=min_reference_matches,
+        )
+    )
     return LaneBaseline(
         lane=lane,
         total_cpu_seconds=median_total,
         measured_test_count=int(round(statistics.median(measured_counts))),
         reference_tests=reference_tests,
+        hardware=hardware,
     )
 
 
@@ -1567,6 +1894,7 @@ def _build_cohort_lanes(
     min_reference_seconds: float,
     max_references_per_lane: int,
     min_reference_matches: int,
+    min_hardware_runs: int | None = None,
 ) -> tuple[tuple[str, ...], dict[str, LaneBaseline]]:
     """Load run directories and build validated lane baselines for one cohort."""
     if not run_paths:
@@ -1606,6 +1934,7 @@ def _build_cohort_lanes(
             min_reference_seconds=min_reference_seconds,
             max_references_per_lane=max_references_per_lane,
             min_reference_matches=min_reference_matches,
+            min_hardware_runs=min_hardware_runs,
         )
         for lane in required_lanes
     }
@@ -1621,16 +1950,19 @@ def build_baseline(
     min_reference_matches: int = DEFAULT_MIN_REFERENCE_MATCHES,
     schema_version: int = BASELINE_SCHEMA_VERSION,
     tier_run_paths: Mapping[str, Sequence[Path]] | None = None,
+    min_hardware_runs: int = DEFAULT_MIN_HARDWARE_RUNS,
 ) -> DurationBaseline:
     """Build a duration baseline from one or more run artefact directories.
 
     Each entry in ``run_paths`` represents one CI run and must provide
     complete, measured artefacts for every lane required by ``schema_version``
-    (schema 1: ``api`` and ``physics``; schema 2: ``tooling``, ``unit``,
-    ``native``, and ``physics``). Optional ``tier_run_paths`` (schema 2 only)
-    builds stratified cohorts under ``tiers`` (such as nightly ``all``). Only
-    the basename of each directory is recorded in ``generated_from_runs`` so
-    local filesystem paths never enter the committed baseline.
+    (schema 1: ``api`` and ``physics``; schemas 2 and 3: ``tooling``,
+    ``unit``, ``native``, and ``physics``). Schema 3 also stores, per lane, a
+    cohort for each hardware kind with at least ``min_hardware_runs`` source
+    runs. Optional ``tier_run_paths`` (schemas 2 and 3) builds stratified
+    cohorts under ``tiers`` (such as nightly ``all``). Only the basename of
+    each directory is recorded in ``generated_from_runs`` so local filesystem
+    paths never enter the committed baseline.
     """
     if (
         not isinstance(schema_version, int)
@@ -1648,11 +1980,18 @@ def build_baseline(
         raise ValueError("max_references_per_lane must be at least 1")
     if min_reference_matches < 1:
         raise ValueError("min_reference_matches must be at least 1")
+    if min_hardware_runs < 1:
+        raise ValueError("min_hardware_runs must be at least 1")
+    hardware_runs = (
+        min_hardware_runs
+        if schema_version == HARDWARE_BASELINE_SCHEMA_VERSION
+        else None
+    )
     if tier_run_paths:
-        if schema_version != MULTI_AXIS_BASELINE_SCHEMA_VERSION:
+        if schema_version not in MULTI_AXIS_SCHEMA_VERSIONS:
             raise ValueError(
                 f"stratified tier_run_paths require baseline schema "
-                f"{MULTI_AXIS_BASELINE_SCHEMA_VERSION}"
+                f"{MULTI_AXIS_BASELINE_SCHEMA_VERSION} or {HARDWARE_BASELINE_SCHEMA_VERSION}"
             )
         for tier_name in sorted(tier_run_paths):
             if tier_name not in STRATIFIED_TIER_KEYS:
@@ -1673,6 +2012,7 @@ def build_baseline(
         min_reference_seconds=min_reference_seconds,
         max_references_per_lane=max_references_per_lane,
         min_reference_matches=min_reference_matches,
+        min_hardware_runs=hardware_runs,
     )
 
     tiers: dict[str, TierBaseline] = {}
@@ -1685,6 +2025,7 @@ def build_baseline(
                 min_reference_seconds=min_reference_seconds,
                 max_references_per_lane=max_references_per_lane,
                 min_reference_matches=min_reference_matches,
+                min_hardware_runs=hardware_runs,
             )
             tiers[tier_name] = TierBaseline(
                 tier=tier_name,
@@ -1703,16 +2044,32 @@ def build_baseline(
     )
 
 
-def _lanes_to_dict(lanes: Mapping[str, LaneBaseline]) -> dict[str, Any]:
-    """Serialise a mapping of ``LaneBaseline`` entries deterministically."""
-    return {
-        lane: {
+def _lanes_to_dict(
+    lanes: Mapping[str, LaneBaseline], schema_version: int
+) -> dict[str, Any]:
+    """Serialise a mapping of ``LaneBaseline`` entries deterministically.
+
+    Schema 3 lanes always carry ``hardware``, empty when no kind had enough
+    source runs, so the file shows which lanes have no per-hardware cohort.
+    """
+    payload: dict[str, Any] = {}
+    for lane, lane_base in lanes.items():
+        entry: dict[str, Any] = {
             "total_cpu_seconds": lane_base.total_cpu_seconds,
             "measured_test_count": lane_base.measured_test_count,
             "reference_tests": dict(sorted(lane_base.reference_tests.items())),
         }
-        for lane, lane_base in lanes.items()
-    }
+        if schema_version == HARDWARE_BASELINE_SCHEMA_VERSION:
+            entry["hardware"] = {
+                kind: {
+                    "source_runs": cohort.source_runs,
+                    "total_cpu_seconds": cohort.total_cpu_seconds,
+                    "reference_tests": dict(sorted(cohort.reference_tests.items())),
+                }
+                for kind, cohort in sorted(lane_base.hardware.items())
+            }
+        payload[lane] = entry
+    return payload
 
 
 def baseline_to_dict(baseline: DurationBaseline) -> dict[str, Any]:
@@ -1738,13 +2095,13 @@ def baseline_to_dict(baseline: DurationBaseline) -> dict[str, Any]:
         "min_reference_seconds": baseline.min_reference_seconds,
         "max_references_per_lane": baseline.max_references_per_lane,
         "generated_from_runs": list(baseline.generated_from_runs),
-        "lanes": _lanes_to_dict(baseline.lanes),
+        "lanes": _lanes_to_dict(baseline.lanes, baseline.schema_version),
     }
     if baseline.tiers:
         payload["tiers"] = {
             tier_name: {
                 "generated_from_runs": list(tier_base.generated_from_runs),
-                "lanes": _lanes_to_dict(tier_base.lanes),
+                "lanes": _lanes_to_dict(tier_base.lanes, baseline.schema_version),
             }
             for tier_name, tier_base in sorted(baseline.tiers.items())
         }
@@ -1861,25 +2218,30 @@ def _scale_artefact(
     *,
     min_reference_matches: int,
     node_map: Mapping[str, str] | None = None,
+    hardware: HardwareBaseline | None = None,
 ) -> tuple[ArtefactScale, list[ScaledTest], int]:
-    """Normalise one artefact against unchanged reference tests in ``lane_baseline``."""
+    """Normalise one artefact against unchanged reference tests in ``lane_baseline``.
+
+    With ``hardware`` the references are that cohort's costs on one hardware
+    kind and every test is scaled by the one median ratio, since the cohort
+    already carries how each kind of test runs on that hardware.
+    """
     measured = [test for test in artefact.tests if test.measured]
     unmeasured = len(artefact.tests) - len(measured)
+    references = (
+        lane_baseline.reference_tests if hardware is None else hardware.reference_tests
+    )
 
     if node_map is None:
         node_map = cost_markers.build_normalised_node_map(
             (test.node_id for test in measured),
-            lane_baseline.reference_tests.keys(),
+            references.keys(),
         )
 
     ratios: list[tuple[float, float]] = []
     for test in measured:
         base_key = node_map.get(test.node_id)
-        base_cpu = (
-            lane_baseline.reference_tests.get(base_key)
-            if base_key is not None
-            else None
-        )
+        base_cpu = references.get(base_key) if base_key is not None else None
         if not _is_finite_positive(base_cpu) or not _is_finite_positive(
             test.cpu_seconds
         ):
@@ -1900,9 +2262,13 @@ def _scale_artefact(
         )
         return scale, [], unmeasured
 
-    factor, light_factor, heavy_factor = band_factors(
-        ratios, min_reference_matches=min_reference_matches
-    )
+    if hardware is None:
+        factor, light_factor, heavy_factor = band_factors(
+            ratios, min_reference_matches=min_reference_matches
+        )
+    else:
+        factor = statistics.median(ratio for ratio, _ in ratios)
+        light_factor = heavy_factor = factor
     if not all(
         _is_finite_positive(value) for value in (factor, light_factor, heavy_factor)
     ):
@@ -1927,11 +2293,7 @@ def _scale_artefact(
             )
             return scale, [], unmeasured
         base_key = node_map.get(test.node_id)
-        reference_cpu = (
-            lane_baseline.reference_tests.get(base_key)
-            if base_key is not None
-            else None
-        )
+        reference_cpu = references.get(base_key) if base_key is not None else None
         test_factor = _test_factor(test, reference_cpu, light_factor, heavy_factor)
         scaled_cpu = test.cpu_seconds / test_factor
         if not _is_finite_nonneg(scaled_cpu):
@@ -2119,6 +2481,90 @@ def _check_lane_raw_and_completeness(
     )
 
 
+@dataclass(frozen=True)
+class _ComparisonChoice:
+    """Which comparison judges a lane total, with the scaling it needs."""
+
+    comparison: str
+    kind: str | None
+    note: str
+    cohort: HardwareBaseline | None = None
+    artefact_scales: tuple[ArtefactScale, ...] = ()
+    scaled: tuple[ScaledTest, ...] = ()
+
+
+def _choose_comparison(
+    lane_artefacts: Sequence[ArtefactTests],
+    lane_baseline: LaneBaseline,
+    changed_files: set[str],
+    *,
+    min_reference_matches: int,
+    min_hardware_runs: int,
+    node_map: Mapping[str, str],
+) -> _ComparisonChoice:
+    """Pick the same-hardware cohort for a lane if it qualifies, else two-band.
+
+    A lane qualifies when every artefact ran on one hardware kind, the baseline
+    has that kind's cohort from at least ``min_hardware_runs`` source runs, and
+    each artefact keeps ``min_reference_matches`` unchanged references; the
+    note says why a lane fell back.
+    """
+    kinds = {artefact.hardware_kind for artefact in lane_artefacts}
+    kind = _single_hardware_kind(lane_artefacts)
+    cohort = lane_baseline.hardware.get(kind) if kind is not None else None
+    cohort_runs = cohort.source_runs if cohort is not None else 0
+    # The first condition that holds names why the lane falls back.
+    fallbacks = (
+        (
+            not lane_baseline.hardware,
+            "the baseline has no per-hardware cohorts for this lane",
+        ),
+        (
+            None in kinds and len(kinds) > 1,
+            "not every metrics artefact records its hardware",
+        ),
+        (len(kinds) > 1, f"its artefacts ran on {len(kinds)} hardware kinds"),
+        (kind is None, "the metrics artefact does not record its hardware"),
+        (cohort is None, "the baseline has no cohort for this hardware"),
+        (
+            cohort_runs < min_hardware_runs,
+            f"only {cohort_runs} source runs on this hardware, "
+            f"fewer than {min_hardware_runs}",
+        ),
+    )
+    reason = next((note for applies, note in fallbacks if applies), None)
+    if cohort is None or reason is not None:
+        return _ComparisonChoice(COMPARISON_TWO_BAND, kind, reason or "")
+    scales: list[ArtefactScale] = []
+    scaled_all: list[ScaledTest] = []
+    for artefact in lane_artefacts:
+        scale, scaled, _unmeasured = _scale_artefact(
+            artefact,
+            lane_baseline,
+            changed_files,
+            min_reference_matches=min_reference_matches,
+            node_map=node_map,
+            hardware=cohort,
+        )
+        if scale.runner_factor is None:
+            return _ComparisonChoice(
+                COMPARISON_TWO_BAND,
+                kind,
+                "too few unchanged references against this hardware in "
+                f"{_sanitise_filename(artefact.source)}",
+            )
+        scales.append(scale)
+        scaled_all.extend(scaled)
+    return _ComparisonChoice(
+        COMPARISON_HARDWARE,
+        kind,
+        f"{cohort.source_runs} source runs",
+        cohort=cohort,
+        artefact_scales=tuple(scales),
+        scaled=tuple(_dedupe_scaled(scaled_all)),
+    )
+
+
 def _evaluate_lane(
     lane: str,
     lane_artefacts: list[ArtefactTests],
@@ -2128,8 +2574,14 @@ def _evaluate_lane(
     max_regression: float,
     min_reference_matches: int,
     min_coverage_ratio: float,
+    min_hardware_runs: int = DEFAULT_MIN_HARDWARE_RUNS,
 ) -> tuple[LaneResult, list[ScaledTest]]:
-    """Normalise every artefact in ``lane``, aggregate across shards, and judge total."""
+    """Normalise every artefact in ``lane``, aggregate across shards, and judge total.
+
+    The lane total is judged against the cohort of the hardware every artefact
+    ran on when the baseline has one with ``min_hardware_runs`` source runs
+    (``_choose_comparison``), and against the two-band estimate otherwise.
+    """
     precondition_failure = _check_lane_preconditions(
         lane, lane_artefacts, lane_baseline
     )
@@ -2242,13 +2694,30 @@ def _evaluate_lane(
         )
 
     deduped = _dedupe_scaled(scaled_all)
-    scaled_total = sum(item.scaled_cpu_seconds for item in deduped)
+    choice = _choose_comparison(
+        lane_artefacts,
+        lane_baseline,
+        changed_files,
+        min_reference_matches=min_reference_matches,
+        min_hardware_runs=min_hardware_runs,
+        node_map=lane_node_map,
+    )
+    if choice.cohort is not None:
+        judged = choice.scaled
+        baseline_total = choice.cohort.total_cpu_seconds
+        references = choice.cohort.reference_tests
+        artefact_scales = list(choice.artefact_scales)
+    else:
+        judged = deduped
+        baseline_total = lane_baseline.total_cpu_seconds
+        references = lane_baseline.reference_tests
+    scaled_total = sum(item.scaled_cpu_seconds for item in judged)
     if not _is_finite_nonneg(scaled_total):
         return (
             LaneResult(
                 lane=lane,
                 status="unavailable",
-                baseline_total_seconds=lane_baseline.total_cpu_seconds,
+                baseline_total_seconds=baseline_total,
                 raw_total_seconds=raw_total,
                 scaled_total_seconds=None,
                 delta_ratio=None,
@@ -2262,15 +2731,13 @@ def _evaluate_lane(
             ),
             [],
         )
-    delta_ratio = (
-        scaled_total - lane_baseline.total_cpu_seconds
-    ) / lane_baseline.total_cpu_seconds
+    delta_ratio = (scaled_total - baseline_total) / baseline_total
     if not (math.isfinite(delta_ratio) and math.isfinite(delta_ratio * 100.0)):
         return (
             LaneResult(
                 lane=lane,
                 status="unavailable",
-                baseline_total_seconds=lane_baseline.total_cpu_seconds,
+                baseline_total_seconds=baseline_total,
                 raw_total_seconds=raw_total,
                 scaled_total_seconds=None,
                 delta_ratio=None,
@@ -2287,13 +2754,11 @@ def _evaluate_lane(
     regressed = delta_ratio > max_regression
 
     changed_deltas: list[TestDelta] = []
-    for item in deduped:
+    for item in judged:
         if cost_markers.node_file(item.test.node_id) not in changed_files:
             continue
         base_key = lane_node_map.get(item.test.node_id)
-        base_cpu = (
-            lane_baseline.reference_tests[base_key] if base_key is not None else None
-        )
+        base_cpu = references.get(base_key) if base_key is not None else None
         changed_deltas.append(
             TestDelta(
                 node_id=item.test.node_id,
@@ -2308,11 +2773,11 @@ def _evaluate_lane(
     changed_deltas.sort(key=lambda td: (-td.scaled_cpu_seconds, td.node_id))
 
     ref_increases: list[TestDelta] = []
-    for item in deduped:
+    for item in judged:
         base_key = lane_node_map.get(item.test.node_id)
-        if base_key is None:
+        base_cpu = references.get(base_key) if base_key is not None else None
+        if base_cpu is None:
             continue
-        base_cpu = lane_baseline.reference_tests[base_key]
         if item.scaled_cpu_seconds > base_cpu:
             ref_increases.append(
                 TestDelta(
@@ -2330,17 +2795,22 @@ def _evaluate_lane(
     result = LaneResult(
         lane=lane,
         status="regressed" if regressed else "ok",
-        baseline_total_seconds=lane_baseline.total_cpu_seconds,
+        baseline_total_seconds=baseline_total,
         raw_total_seconds=raw_total,
         scaled_total_seconds=scaled_total,
         delta_ratio=delta_ratio,
         regressed=regressed,
-        measured_count=len(deduped),
+        measured_count=len(judged),
         unmeasured_count=unmeasured_total,
         artefacts=tuple(artefact_scales),
         top_changed_tests=tuple(changed_deltas[:TOP_CONTRIBUTORS_LIMIT]),
         top_reference_increases=tuple(ref_increases[:TOP_CONTRIBUTORS_LIMIT]),
+        comparison=choice.comparison,
+        hardware_kind=choice.kind,
+        comparison_note=choice.note,
     )
+    # Cost markers stay on the two-band scaling, whose seconds are the unit
+    # the marker thresholds assume, whichever comparison judged the total.
     return result, deduped
 
 
@@ -2357,11 +2827,12 @@ def _resolve_tier_evaluation(
         )
     if (
         tier in {"physics-core", "all"}
-        and baseline.schema_version != MULTI_AXIS_BASELINE_SCHEMA_VERSION
+        and baseline.schema_version not in MULTI_AXIS_SCHEMA_VERSIONS
     ):
         raise ValueError(
             f"tier {tier!r} requires baseline schema "
-            f"{MULTI_AXIS_BASELINE_SCHEMA_VERSION} "
+            f"{MULTI_AXIS_BASELINE_SCHEMA_VERSION} or "
+            f"{HARDWARE_BASELINE_SCHEMA_VERSION} "
             f"(loaded schema {baseline.schema_version})"
         )
     if tier == "physics-core":
@@ -2449,6 +2920,7 @@ def check_durations(
     min_reference_matches: int = DEFAULT_MIN_REFERENCE_MATCHES,
     min_coverage_ratio: float = DEFAULT_MIN_COVERAGE_RATIO,
     tier: str | None = None,
+    min_hardware_runs: int = DEFAULT_MIN_HARDWARE_RUNS,
 ) -> DurationReport:
     """Evaluate normalised lane totals and cost markers of changed tests.
 
@@ -2484,6 +2956,11 @@ def check_durations(
         ``tooling``/``unit``/``native`` and marks a valid ``physics`` witness
         artefact as ``skipped`` rather than incomplete; ``all`` selects the
         stratified nightly cohort in ``baseline.tiers["all"]``.
+    min_hardware_runs : int, optional
+        Fewest source runs a schema 3 hardware cohort needs before a lane whose
+        artefacts all ran on that hardware is judged against it alone, by
+        default ``DEFAULT_MIN_HARDWARE_RUNS``; other lanes use the two-band
+        estimator.
 
     Returns
     -------
@@ -2511,6 +2988,8 @@ def check_durations(
         raise ValueError("min_reference_matches must be at least 1")
     if not (_is_finite_nonneg(min_coverage_ratio) and min_coverage_ratio <= 1.0):
         raise ValueError("min_coverage_ratio must be a finite number in [0, 1]")
+    if min_hardware_runs < 1:
+        raise ValueError("min_hardware_runs must be at least 1")
 
     active_lanes, skipped_lanes = _resolve_tier_evaluation(baseline, tier)
 
@@ -2544,6 +3023,7 @@ def check_durations(
             max_regression=max_regression,
             min_reference_matches=min_reference_matches,
             min_coverage_ratio=min_coverage_ratio,
+            min_hardware_runs=min_hardware_runs,
         )
         lane_results[lane] = result
         all_scaled.extend(scaled_lane)
@@ -2641,8 +3121,20 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         default=BASELINE_SCHEMA_VERSION,
         help=(
             "baseline schema version when generating a baseline with "
-            "--write-baseline (1 = api/physics, 2 = tooling/unit/native/physics; "
+            "--write-baseline (1 = api/physics, 2 = tooling/unit/native/physics, "
+            "3 = schema 2 plus per-hardware cohorts; "
             f"default {BASELINE_SCHEMA_VERSION})"
+        ),
+    )
+    parser.add_argument(
+        "--min-hardware-runs",
+        type=int,
+        default=DEFAULT_MIN_HARDWARE_RUNS,
+        help=(
+            "fewest source runs on one hardware kind for a schema 3 cohort: "
+            "--write-baseline stores only cohorts with this many runs, and a "
+            "check judges a lane against its own hardware only with this many "
+            f"(default {DEFAULT_MIN_HARDWARE_RUNS})"
         ),
     )
     parser.add_argument(
@@ -2654,7 +3146,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         metavar="RUN_DIR",
         help=(
             "run directories (typically green scheduled nightly runs) used to "
-            "populate the stratified 'all'-tier cohort in a schema 2 baseline "
+            "populate the stratified 'all'-tier cohort in a schema 2 or 3 baseline "
             "when generating with --write-baseline"
         ),
     )
@@ -2834,13 +3326,21 @@ def _run_write_baseline(args: argparse.Namespace) -> int:
             min_reference_matches=args.min_reference_matches,
             schema_version=args.baseline_schema,
             tier_run_paths=tier_run_paths,
+            min_hardware_runs=args.min_hardware_runs,
         )
         write_baseline(baseline, args.baseline)
     except (OSError, ValueError, cost_markers.UnsupportedMetricsSchema) as exc:
         _emit_cli_error("", exc, emit_annotations=args.annotations)
         return 2
+
+    def _hardware_note(lane_base: LaneBaseline) -> str:
+        if baseline.schema_version != HARDWARE_BASELINE_SCHEMA_VERSION:
+            return ""
+        return f", {len(lane_base.hardware)} hardware cohort(s)"
+
     summary = ", ".join(
-        f"{lane}: {lb.total_cpu_seconds:.1f} s ({len(lb.reference_tests)} refs)"
+        f"{lane}: {lb.total_cpu_seconds:.1f} s ({len(lb.reference_tests)} refs"
+        f"{_hardware_note(lb)})"
         for lane, lb in baseline.lanes.items()
     )
     tier_note = ""
@@ -2911,6 +3411,7 @@ def main(argv: list[str] | None = None) -> int:
             min_reference_matches=args.min_reference_matches,
             min_coverage_ratio=args.min_coverage_ratio,
             tier=args.tier,
+            min_hardware_runs=args.min_hardware_runs,
         )
     except ValueError as exc:
         _emit_cli_error("", exc, emit_annotations=args.annotations)

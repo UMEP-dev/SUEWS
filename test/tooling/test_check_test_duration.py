@@ -2258,7 +2258,7 @@ def test_schema2_cohorts_alias_and_schema_validation_fail_closed(
     with pytest.raises(ValueError, match=r"unexpected lane.*tooling"):
         guard.load_baseline(bad_v1_extra)
 
-    for idx, bad_ver in enumerate((0, 3, True, [], {})):
+    for idx, bad_ver in enumerate((0, 4, True, [], {})):
         bad_ver_path = tmp_path / f"bad_ver_{idx}.json"
         bad_ver_path.write_text(
             json.dumps({**v1_dict, "schema_version": bad_ver}), encoding="utf-8"
@@ -2859,3 +2859,561 @@ def test_stratified_tiers_and_cli_options_fail_closed(
         ValueError, match="generated_from_runs must be a list of non-empty strings"
     ):
         guard.load_baseline(bad_runs)
+
+
+# Schema 3: judging each run against runs on the same hardware (#2675).
+
+_FAST_HARDWARE = {
+    "cpu_model": "AMD EPYC 7763 64-Core Processor",
+    "logical_cpus": 4,
+    "machine_vendor": "Microsoft Corporation",
+    "machine_product": "Virtual Machine",
+}
+_SLOW_HARDWARE = {
+    "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+    "logical_cpus": 4,
+    "machine_vendor": "Microsoft Corporation",
+    "machine_product": "Virtual Machine",
+}
+_FAST_KIND = (
+    "AMD EPYC 7763 64-Core Processor, 4 CPUs, Microsoft Corporation Virtual Machine"
+)
+_SLOW_KIND = (
+    "AMD EPYC 9V74 80-Core Processor, 4 CPUs, Microsoft Corporation Virtual Machine"
+)
+_CONTRACT_FILES = (
+    "test/tooling/test_contract_publication.py",
+    "test/tooling/test_pages_contracts_workflow.py",
+    "test/tooling/test_output_contract_artefacts.py",
+)
+# Fast-hardware tooling lane: 10 light references at 2 s, 5 heavy references
+# at 6 s, and 40 sub-second JSON-contract tests at 0.4 s (not references).
+_FAST_TOOLING_TOTAL = 10 * 2.0 + 5 * 6.0 + 40 * 0.4
+# On the slow hardware the references run 1.5x slower and the contract tests
+# 1.5 x 1.5 slower, which no band factor absorbs (the pattern in #2675).
+_SLOW_TOOLING_TOTAL = 10 * 3.0 + 5 * 9.0 + 40 * 0.9
+
+
+def _write_hardware_artefact(
+    path: Path, records: list[dict[str, Any]], hardware: dict[str, Any] | None
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload: dict[str, Any] = {"schema_version": 2, "tests": records}
+    if hardware is not None:
+        payload["environment"] = {"python": "3.12", "hardware": hardware}
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def _write_hardware_run(
+    root: Path,
+    hardware: dict[str, Any] | None,
+    *,
+    slow: bool = False,
+    contract_extra_seconds: float = 0.0,
+    unit_hardware: tuple[dict[str, Any] | None, dict[str, Any] | None] | None = None,
+) -> None:
+    """Write one complete schema 3 run whose artefacts all report ``hardware``.
+
+    ``contract_extra_seconds`` is spread over the contract tests, a slowdown
+    confined to one family of tests; ``unit_hardware`` overrides the hardware
+    each of the two unit shards reports.
+    """
+    ref = 1.5 if slow else 1.0
+    contract = 0.4 * ref * (1.5 if slow else 1.0)
+    tooling = [
+        _record(
+            f"test/tooling/test_tool_{i:02d}.py::test_light",
+            call=2.0 * ref,
+            markers=("tooling",),
+        )
+        for i in range(10)
+    ]
+    tooling += [
+        _record(
+            f"test/tooling/test_heavy_{i:02d}.py::test_heavy",
+            call=6.0 * ref,
+            markers=("tooling",),
+        )
+        for i in range(5)
+    ]
+    tooling += [
+        _record(
+            f"{_CONTRACT_FILES[i % 3]}::test_contract_{i:02d}",
+            call=contract + contract_extra_seconds / 40,
+            markers=("tooling",),
+        )
+        for i in range(40)
+    ]
+    _write_hardware_artefact(
+        root / "tooling" / "tooling-cp312-linux-x86_64.json", tooling, hardware
+    )
+    shard_hardware = unit_hardware or (hardware, hardware)
+    unit_nodes = [f"test/data_model/test_unit_{i:02d}.py::test_u" for i in range(30)]
+    for shard_idx, shard_hw in enumerate(shard_hardware, start=1):
+        _write_hardware_artefact(
+            root
+            / "unit"
+            / f"ci-metrics-unit-cp312-linux-x86_64-shard-{shard_idx}-of-2"
+            / f"unit-cp312-linux-x86_64-shard-{shard_idx}-of-2.json",
+            [
+                _record(nid, call=2.0 * ref, markers=("unit",))
+                for nid in unit_nodes
+                if _shard_of(nid, 2) == shard_idx
+            ],
+            shard_hw,
+        )
+    _write_hardware_artefact(
+        root / "native" / "native-cp312-manylinux-x86_64.json",
+        [
+            _record(
+                f"test/core/test_native_{i:02d}.py::test_n",
+                call=3.0 * ref,
+                markers=("native",),
+            )
+            for i in range(10)
+        ],
+        hardware,
+    )
+    _write_hardware_artefact(
+        root / "physics" / "physics-cp312-manylinux-x86_64-pytest.json",
+        [
+            _record(
+                f"test/physics/test_phys_{i:02d}.py::test_p",
+                call=4.0 * ref,
+                markers=("physics",),
+            )
+            for i in range(10)
+        ],
+        hardware,
+    )
+
+
+def _hardware_source_runs(tmp_path: Path) -> list[Path]:
+    """Seven runs on the fast hardware and five on the slow hardware."""
+    runs = []
+    for idx in range(12):
+        run = tmp_path / "runs" / f"{5001 + idx}"
+        slow = idx >= 7
+        _write_hardware_run(run, _SLOW_HARDWARE if slow else _FAST_HARDWARE, slow=slow)
+        runs.append(run)
+    return runs
+
+
+def _build_schema3_baseline_file(tmp_path: Path, *extra_args: str) -> Path:
+    baseline_path = tmp_path / "baseline_v3.json"
+    rc = guard.main([
+        "--write-baseline",
+        "--baseline-schema",
+        "3",
+        "--baseline",
+        str(baseline_path),
+        *(str(run) for run in _hardware_source_runs(tmp_path)),
+        *extra_args,
+    ])
+    assert rc == 0
+    return baseline_path
+
+
+def _evaluate_run(
+    run: Path, baseline: guard.DurationBaseline, **kwargs: Any
+) -> guard.DurationReport:
+    return guard.check_durations(
+        guard.load_artefacts([run], allowed_lanes=guard.MULTI_AXIS_LANES),
+        baseline,
+        changed_test_files=[],
+        **kwargs,
+    )
+
+
+def test_hardware_kind_names_processor_cpus_and_machine_and_leaves_gaps_unknown() -> (
+    None
+):
+    """The kind is model, CPU count and machine; a missing model or count is unknown."""
+    assert guard.hardware_kind({"hardware": _FAST_HARDWARE}) == _FAST_KIND
+    assert (
+        guard.hardware_kind({
+            "hardware": {"cpu_model": "Apple M1 Max", "logical_cpus": 10}
+        })
+        == "Apple M1 Max, 10 CPUs"
+    )
+    # Unknown, never one shared group: no record, no model, no or bad CPU count.
+    for environment in (
+        None,
+        {},
+        {"hardware": None},
+        {"hardware": {**_FAST_HARDWARE, "cpu_model": None}},
+        {"hardware": {**_FAST_HARDWARE, "cpu_model": "   "}},
+        {"hardware": {**_FAST_HARDWARE, "logical_cpus": None}},
+        {"hardware": {**_FAST_HARDWARE, "logical_cpus": True}},
+        {"hardware": {**_FAST_HARDWARE, "logical_cpus": 0}},
+        {"hardware": {**_FAST_HARDWARE, "logical_cpus": "4"}},
+    ):
+        assert guard.hardware_kind(environment) is None, environment
+    # Untrusted text becomes one line of printable ASCII, bounded in length.
+    forged = guard.hardware_kind({
+        "hardware": {
+            "cpu_model": "Evil\n::error::x\u00e9  CPU" + "x" * 300,
+            "logical_cpus": 2,
+        }
+    })
+    assert forged is not None
+    assert forged.startswith("Evil?::error::x? CPU")
+    assert len(forged) <= guard.MAX_HARDWARE_KIND_LENGTH
+    assert all(0x20 <= ord(ch) <= 0x7E for ch in forged)
+
+
+@pytest.mark.smoke
+@pytest.mark.core
+def test_schema3_stores_a_cohort_per_hardware_kind_and_round_trips(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Schema 3 keeps reference costs and the lane total per hardware kind."""
+    baseline_path = _build_schema3_baseline_file(tmp_path)
+    assert "2 hardware cohort(s)" in capsys.readouterr().out
+
+    raw = json.loads(baseline_path.read_text(encoding="utf-8"))
+    assert raw["schema_version"] == 3
+    assert "--baseline-schema 3" in raw["description"]
+    tooling = raw["lanes"]["tooling"]
+    # The pooled two-band lane stays as in schema 2.
+    assert tooling["total_cpu_seconds"] == pytest.approx(_FAST_TOOLING_TOTAL)
+    assert list(tooling["hardware"]) == sorted([_FAST_KIND, _SLOW_KIND])
+    fast, slow = tooling["hardware"][_FAST_KIND], tooling["hardware"][_SLOW_KIND]
+    assert (fast["source_runs"], slow["source_runs"]) == (7, 5)
+    assert fast["total_cpu_seconds"] == pytest.approx(_FAST_TOOLING_TOTAL)
+    assert slow["total_cpu_seconds"] == pytest.approx(_SLOW_TOOLING_TOTAL)
+    assert set(slow["reference_tests"]) == set(tooling["reference_tests"])
+    assert slow["reference_tests"][
+        "test/tooling/test_heavy_00.py::test_heavy"
+    ] == pytest.approx(9.0)
+    assert set(raw["lanes"]["unit"]["hardware"]) == {_FAST_KIND, _SLOW_KIND}
+
+    loaded = guard.load_baseline(baseline_path)
+    assert loaded.schema_version == 3
+    assert loaded.lanes["tooling"].hardware[_SLOW_KIND].source_runs == 5
+    roundtrip = tmp_path / "roundtrip.json"
+    guard.write_baseline(loaded, roundtrip)
+    assert roundtrip.read_bytes() == baseline_path.read_bytes()
+
+    # A kind with fewer source runs than --min-hardware-runs is not stored.
+    strict_path = tmp_path / "strict"
+    strict_path.mkdir()
+    strict = _build_schema3_baseline_file(strict_path, "--min-hardware-runs", "6")
+    strict_raw = json.loads(strict.read_text(encoding="utf-8"))
+    assert list(strict_raw["lanes"]["tooling"]["hardware"]) == [_FAST_KIND]
+
+    # Schema 2 output is unchanged: no hardware cohorts are written.
+    v2 = guard.build_baseline(_hardware_source_runs(tmp_path / "v2"), schema_version=2)
+    v2_raw = guard.baseline_to_dict(v2)
+    assert all("hardware" not in lane for lane in v2_raw["lanes"].values())
+
+
+@pytest.mark.smoke
+@pytest.mark.core
+def test_same_hardware_comparison_clears_a_kind_offset_two_band_reads_as_regression(
+    tmp_path: Path,
+) -> None:
+    """A slow kind whose contract tests lag its references is no regression on its own kind."""
+    baseline = guard.load_baseline(_build_schema3_baseline_file(tmp_path))
+    run = tmp_path / "eval_slow"
+    _write_hardware_run(run, _SLOW_HARDWARE, slow=True)
+
+    report = _evaluate_run(run, baseline)
+    tooling = report.lanes["tooling"]
+    assert tooling.comparison == guard.COMPARISON_HARDWARE
+    assert tooling.hardware_kind == _SLOW_KIND
+    assert tooling.baseline_total_seconds == pytest.approx(_SLOW_TOOLING_TOTAL)
+    assert tooling.delta_ratio == pytest.approx(0.0, abs=1e-9)
+    assert report.ok
+
+    # The two-band estimator alone (no cohort qualifies) reads the offset as +12%.
+    two_band = _evaluate_run(run, baseline, min_hardware_runs=6)
+    assert two_band.lanes["tooling"].comparison == guard.COMPARISON_TWO_BAND
+    assert two_band.lanes["tooling"].delta_ratio == pytest.approx(
+        (10 * 2.0 + 5 * 6.0 + 40 * 0.6) / _FAST_TOOLING_TOTAL - 1.0
+    )
+    assert two_band.lanes["tooling"].regressed
+
+    payload = report.to_dict()
+    assert payload["lanes"]["tooling"]["comparison"] == "hardware"
+    assert payload["lanes"]["tooling"]["hardware_kind"] == _SLOW_KIND
+    assert payload["lanes"]["tooling"]["comparison_note"] == "5 source runs"
+    message = report.message()
+    assert (
+        f"compared with: same hardware; 5 source runs; hardware {_SLOW_KIND}" in message
+    )
+    markdown = report.markdown()
+    assert "Comparison used for each lane total:" in markdown
+    assert f"- `tooling`: same hardware (5 source runs), `{_SLOW_KIND}`" in markdown
+
+
+@pytest.mark.smoke
+@pytest.mark.core
+@pytest.mark.parametrize(
+    ("hardware", "slow", "lane_total", "source_runs"),
+    [
+        (_FAST_HARDWARE, False, _FAST_TOOLING_TOTAL, 7),
+        (_SLOW_HARDWARE, True, _SLOW_TOOLING_TOTAL, 5),
+    ],
+)
+def test_same_hardware_comparison_reads_a_slowdown_confined_to_one_family_in_full(
+    tmp_path: Path,
+    hardware: dict[str, Any],
+    slow: bool,
+    lane_total: float,
+    source_runs: int,
+) -> None:
+    """A 12% lane slowdown confined to the contract tests reads as 12% and blocks."""
+    baseline = guard.load_baseline(_build_schema3_baseline_file(tmp_path))
+    run = tmp_path / "eval_family"
+    _write_hardware_run(
+        run, hardware, slow=slow, contract_extra_seconds=0.12 * lane_total
+    )
+    report = _evaluate_run(run, baseline)
+    tooling = report.lanes["tooling"]
+    assert tooling.comparison == guard.COMPARISON_HARDWARE
+    assert tooling.delta_ratio == pytest.approx(0.12)
+    assert tooling.regressed and not report.ok
+    annotations = "\n".join(report.annotations())
+    assert f"compared with same hardware; {source_runs} source runs" in annotations
+
+
+def test_lanes_fall_back_to_two_band_and_say_why(tmp_path: Path) -> None:
+    """Unknown, unseen, mixed or thin hardware falls back to the two-band estimator."""
+    baseline_path = _build_schema3_baseline_file(tmp_path)
+    baseline = guard.load_baseline(baseline_path)
+
+    def notes(run: Path, base: guard.DurationBaseline, **kwargs: Any) -> dict[str, Any]:
+        report = _evaluate_run(run, base, **kwargs)
+        assert report.complete
+        return {
+            lane: (res.comparison, res.comparison_note)
+            for lane, res in report.lanes.items()
+        }
+
+    unknown = tmp_path / "eval_unknown"
+    _write_hardware_run(unknown, None)
+    assert notes(unknown, baseline)["tooling"] == (
+        guard.COMPARISON_TWO_BAND,
+        "the metrics artefact does not record its hardware",
+    )
+
+    unseen = tmp_path / "eval_unseen"
+    _write_hardware_run(unseen, {**_FAST_HARDWARE, "logical_cpus": 8})
+    assert notes(unseen, baseline)["tooling"] == (
+        guard.COMPARISON_TWO_BAND,
+        "the baseline has no cohort for this hardware",
+    )
+
+    thin = tmp_path / "eval_thin"
+    _write_hardware_run(thin, _SLOW_HARDWARE, slow=True)
+    assert notes(thin, baseline, min_hardware_runs=6)["tooling"] == (
+        guard.COMPARISON_TWO_BAND,
+        "only 5 source runs on this hardware, fewer than 6",
+    )
+
+    mixed = tmp_path / "eval_mixed_shards"
+    _write_hardware_run(
+        mixed, _FAST_HARDWARE, unit_hardware=(_FAST_HARDWARE, _SLOW_HARDWARE)
+    )
+    mixed_notes = notes(mixed, baseline)
+    assert mixed_notes["unit"] == (
+        guard.COMPARISON_TWO_BAND,
+        "its artefacts ran on 2 hardware kinds",
+    )
+    assert mixed_notes["tooling"][0] == guard.COMPARISON_HARDWARE
+
+    partial = tmp_path / "eval_partial_shards"
+    _write_hardware_run(partial, _FAST_HARDWARE, unit_hardware=(_FAST_HARDWARE, None))
+    assert notes(partial, baseline)["unit"] == (
+        guard.COMPARISON_TWO_BAND,
+        "not every metrics artefact records its hardware",
+    )
+
+    # Schema 2 baselines carry no cohorts.
+    v2 = guard.build_baseline(_hardware_source_runs(tmp_path / "v2"), schema_version=2)
+    assert notes(unknown, v2)["tooling"] == (
+        guard.COMPARISON_TWO_BAND,
+        "the baseline has no per-hardware cohorts for this lane",
+    )
+
+
+def test_cohort_with_too_few_references_falls_back_to_two_band(tmp_path: Path) -> None:
+    """A cohort holding too few of the lane's references cannot judge the lane."""
+    baseline = guard.load_baseline(_build_schema3_baseline_file(tmp_path))
+    tooling = baseline.lanes["tooling"]
+    fast = tooling.hardware[_FAST_KIND]
+    few = dict(list(fast.reference_tests.items())[:3])
+    thin_refs = guard.DurationBaseline(
+        schema_version=3,
+        phase=baseline.phase,
+        min_reference_seconds=baseline.min_reference_seconds,
+        max_references_per_lane=baseline.max_references_per_lane,
+        generated_from_runs=baseline.generated_from_runs,
+        lanes={
+            **baseline.lanes,
+            "tooling": guard.LaneBaseline(
+                "tooling",
+                tooling.total_cpu_seconds,
+                tooling.measured_test_count,
+                tooling.reference_tests,
+                hardware={
+                    _FAST_KIND: guard.HardwareBaseline(
+                        _FAST_KIND, 7, fast.total_cpu_seconds, few
+                    )
+                },
+            ),
+        },
+    )
+    fast_run = tmp_path / "eval_fast"
+    _write_hardware_run(fast_run, _FAST_HARDWARE)
+    result = _evaluate_run(fast_run, thin_refs).lanes["tooling"]
+    assert result.comparison == guard.COMPARISON_TWO_BAND
+    source = guard._sanitise_filename("tooling-cp312-linux-x86_64.json")
+    assert result.comparison_note == (
+        f"too few unchanged references against this hardware in {source}"
+    )
+
+
+def test_forged_hardware_kind_cannot_break_reports_or_workflow_commands(
+    tmp_path: Path,
+) -> None:
+    """A hostile processor string stays inert in text, Markdown and annotations."""
+    forged = {
+        "cpu_model": "x`| <!-- hidden --> <b>bold</b>\n::error::forged %0A",
+        "logical_cpus": 4,
+    }
+    runs = []
+    for idx in range(5):
+        run = tmp_path / "runs" / f"{6001 + idx}"
+        _write_hardware_run(run, forged)
+        runs.append(run)
+    baseline = guard.build_baseline(runs, schema_version=3)
+    kind = guard.hardware_kind({"hardware": forged})
+    assert kind is not None and kind in baseline.lanes["tooling"].hardware
+
+    run = tmp_path / "eval_forged"
+    _write_hardware_run(run, forged, contract_extra_seconds=0.2 * _FAST_TOOLING_TOTAL)
+    report = _evaluate_run(run, baseline)
+    assert report.lanes["tooling"].comparison == guard.COMPARISON_HARDWARE
+    assert report.lanes["tooling"].regressed
+
+    markdown = report.markdown()
+    assert "<!-- hidden" not in markdown
+    comparison_lines = [
+        line for line in markdown.splitlines() if line.startswith("- `tooling`")
+    ]
+    assert len(comparison_lines) == 1
+    assert comparison_lines[0].count("`") % 2 == 0 and "|" not in comparison_lines[0]
+    for line in report.message().splitlines():
+        assert not line.lstrip().startswith("::")
+    annotations = report.annotations()
+    assert annotations
+    for command in annotations:
+        assert "\n" not in command and "\r" not in command
+        assert command.startswith("::warning title=")
+        assert "%0A" not in command.replace("%250A", "")
+
+
+def test_schema3_baselines_validate_cohorts_and_schema2_rejects_them(
+    tmp_path: Path,
+) -> None:
+    """Malformed hardware cohorts fail closed; schema 1 and 2 never carry them."""
+    raw = json.loads(_build_schema3_baseline_file(tmp_path).read_text(encoding="utf-8"))
+
+    def load(payload: dict[str, Any]) -> guard.DurationBaseline:
+        path = tmp_path / "candidate.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        return guard.load_baseline(path)
+
+    def with_tooling_hardware(hardware: Any) -> dict[str, Any]:
+        payload = json.loads(json.dumps(raw))
+        payload["lanes"]["tooling"]["hardware"] = hardware
+        return payload
+
+    cohort = raw["lanes"]["tooling"]["hardware"][_FAST_KIND]
+    assert load(with_tooling_hardware({})).lanes["tooling"].hardware == {}
+    without = json.loads(json.dumps(raw))
+    del without["lanes"]["tooling"]["hardware"]
+    assert load(without).lanes["tooling"].hardware == {}
+
+    cases = [
+        ([], "'hardware' must be an object"),
+        ({"bad\nkind": cohort}, "single-line printable ASCII"),
+        ({"x" * 161: cohort}, "single-line printable ASCII"),
+        ({" padded": cohort}, "single-line printable ASCII"),
+        ({_FAST_KIND: []}, "must be an object"),
+        (
+            {_FAST_KIND: {**cohort, "source_runs": 0}},
+            "source_runs must be a positive integer",
+        ),
+        (
+            {_FAST_KIND: {**cohort, "source_runs": True}},
+            "source_runs must be a positive integer",
+        ),
+        (
+            {_FAST_KIND: {**cohort, "total_cpu_seconds": 0}},
+            "total_cpu_seconds must be a finite positive",
+        ),
+        (
+            {_FAST_KIND: {**cohort, "reference_tests": {}}},
+            "must define reference_tests",
+        ),
+        (
+            {_FAST_KIND: {**cohort, "reference_tests": {"t.py::x": -1.0}}},
+            "reference_tests must be finite positive numbers",
+        ),
+    ]
+    for hardware, message in cases:
+        with pytest.raises(ValueError, match=message):
+            load(with_tooling_hardware(hardware))
+
+    v2 = with_tooling_hardware({_FAST_KIND: cohort})
+    v2["schema_version"] = 2
+    with pytest.raises(
+        ValueError, match="baseline schema 2 does not support 'hardware'"
+    ):
+        load(v2)
+
+
+@pytest.mark.parametrize("tier", ["physics-full", "physics-core", "standard", "all"])
+def test_schema3_baseline_serves_every_pr_and_nightly_tier(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], tier: str
+) -> None:
+    """Every --tier works on a schema 3 baseline, including the nightly `all` cohort."""
+    nightly = []
+    for idx in range(2):
+        run = tmp_path / "nightly" / f"{7001 + idx}"
+        _write_hardware_run(run, _FAST_HARDWARE)
+        nightly.append(str(run))
+    baseline_path = _build_schema3_baseline_file(tmp_path, "--all-tier-runs", *nightly)
+    loaded = guard.load_baseline(baseline_path)
+    assert loaded.tiers["all"].generated_from_runs == ("7001", "7002")
+    # Two nightly runs are below the default minimum, so `all` holds no cohort.
+    assert all(not lane.hardware for lane in loaded.tiers["all"].lanes.values())
+    capsys.readouterr()
+
+    run = tmp_path / "eval"
+    _write_hardware_run(run, _SLOW_HARDWARE, slow=True)
+    out_json = tmp_path / "out.json"
+    rc = guard.main([
+        str(run),
+        "--baseline",
+        str(baseline_path),
+        "--tier",
+        tier,
+        "--no-changed-test-files",
+        "--json",
+        str(out_json),
+    ])
+    capsys.readouterr()
+    payload = json.loads(out_json.read_text(encoding="utf-8"))
+    tooling = payload["lanes"]["tooling"]
+    if tier == "all":
+        # No cohort in the nightly tier: the two-band estimator judges, and the
+        # slow kind's lagging contract tests read as a regression there.
+        assert tooling["comparison"] == "two-band"
+        assert rc == 1
+    else:
+        assert tooling["comparison"] == "hardware"
+        assert rc == 0, payload

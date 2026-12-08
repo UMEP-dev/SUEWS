@@ -1691,7 +1691,9 @@ def test_determine_matrix_schema2_four_full_physics_triggers_and_physics_core(
         assert json.loads(out["source_lanes"]) == ["tooling", "unit"]
         assert json.loads(out["native_python"]) == ["cp312"]
         assert json.loads(out["abi3_smoke_python"]) == ["cp315"]
-        assert json.loads(out["os_compat_buildplat"]) == json.loads(out["buildplat"])
+        # os_compat never runs on Linux, where every os_compat test already runs
+        # in its primary lane; the default PR matrix is Linux only.
+        assert json.loads(out["os_compat_buildplat"]) == []
 
     # Trigger 2: PRs carrying 0-physics:change or 0-numerics:change -> physics-full.
     for extra in ({}, {"FORTRAN_CHANGED": "true"}, {"PYTHON_CHANGED": "true"}):
@@ -1733,8 +1735,8 @@ def test_determine_matrix_schema2_four_full_physics_triggers_and_physics_core(
         assert json.loads(out["abi3_smoke_python"]) == ["cp315"]
         assert [p[1] for p in json.loads(out["abi3_smoke_buildplat"])] == ["manylinux"]
 
-    # 0-ci:full-matrix widens native, abi3_smoke, and os_compat to Linux + macOS ARM + Windows,
-    # while source lanes (tooling/unit) remain Linux-only.
+    # 0-ci:full-matrix widens native and abi3_smoke to Linux + macOS ARM + Windows and
+    # os_compat to macOS ARM + Windows, while source lanes (tooling/unit) remain Linux-only.
     full_pr = _run_determine_matrix(
         tmp_path,
         {
@@ -1752,7 +1754,6 @@ def test_determine_matrix_schema2_four_full_physics_triggers_and_physics_core(
         "win",
     ]
     assert [p[1] for p in json.loads(full_pr["os_compat_buildplat"])] == [
-        "manylinux",
         "macosx",
         "win",
     ]
@@ -1763,7 +1764,8 @@ def test_determine_matrix_schema2_four_full_physics_triggers_and_physics_core(
     ]
 
     # Trigger 3: merge_group always runs full physics (physics-full, incl. slow), no abi3_smoke,
-    # and native + os_compat on built OSes (Linux + Windows for code/CI, Linux for tests-only).
+    # native on built OSes (Linux + Windows for code/CI, Linux for tests-only) and
+    # os_compat on the non-Linux ones (Windows for code/CI, none for tests-only).
     mq_py = _run_determine_matrix(
         tmp_path,
         {
@@ -1785,10 +1787,7 @@ def test_determine_matrix_schema2_four_full_physics_triggers_and_physics_core(
         "manylinux",
         "win",
     ]
-    assert [p[1] for p in json.loads(mq_py["os_compat_buildplat"])] == [
-        "manylinux",
-        "win",
-    ]
+    assert [p[1] for p in json.loads(mq_py["os_compat_buildplat"])] == ["win"]
 
     mq_tests = _run_determine_matrix(
         tmp_path,
@@ -1796,7 +1795,7 @@ def test_determine_matrix_schema2_four_full_physics_triggers_and_physics_core(
     )
     assert mq_tests["test_tier"] == "physics-full"
     assert [p[1] for p in json.loads(mq_tests["native_buildplat"])] == ["manylinux"]
-    assert [p[1] for p in json.loads(mq_tests["os_compat_buildplat"])] == ["manylinux"]
+    assert json.loads(mq_tests["os_compat_buildplat"]) == []
 
     mq_phys = _run_determine_matrix(
         tmp_path,
@@ -1823,7 +1822,11 @@ def test_determine_matrix_schema2_four_full_physics_triggers_and_physics_core(
     )
     assert len(json.loads(nightly["buildplat"])) == 4
     assert len(json.loads(nightly["native_buildplat"])) == 4
-    assert len(json.loads(nightly["os_compat_buildplat"])) == 4
+    assert [p[1] for p in json.loads(nightly["os_compat_buildplat"])] == [
+        "macosx",
+        "macosx",
+        "win",
+    ]
     assert json.loads(nightly["abi3_smoke_python"]) == ["cp313", "cp314", "cp315"]
     assert [p[1] for p in json.loads(nightly["abi3_smoke_buildplat"])] == [
         "manylinux",
@@ -1917,10 +1920,7 @@ def test_determine_matrix_schema2_draft_tag_dispatch_and_ci_tiers_parity(
     assert dispatch_core["full_physics"] == "false"
     assert json.loads(dispatch_core["abi3_smoke_python"]) == []
     assert json.loads(dispatch_core["abi3_smoke_buildplat"]) == []
-    assert [p[1] for p in json.loads(dispatch_core["os_compat_buildplat"])] == [
-        "manylinux",
-        "win",
-    ]
+    assert [p[1] for p in json.loads(dispatch_core["os_compat_buildplat"])] == ["win"]
 
     # Invalid dispatch tier or matrix config fails closed under Schema 2.
     bad_tier_proc, _ = _run_determine_matrix_raw(

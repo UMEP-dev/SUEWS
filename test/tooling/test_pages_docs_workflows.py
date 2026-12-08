@@ -66,6 +66,8 @@ def test_release_docs_archive_builds_banner_free_tarball_for_release_tag() -> No
     assert "-D latex_use_xindy=False" not in text
     assert 'uv pip install ".[${DOCS_EXTRA}]"' in text
     assert "SUEWS_DOCS_VERSION_REF" in text
+    assert "get_commit_info" in text
+    assert "commit/unknown" in text
     assert "texescape" in text
     assert "suews-docs-${RELEASE_TAG}.pdf" in text
     assert "suews-docs-${RELEASE_TAG}-${DOCS_REVISION}.pdf" in text

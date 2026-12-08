@@ -580,3 +580,32 @@ def test_inject_fallback_switcher_escapes_script_closing_sequences(tmp_path: Pat
     rendered = page.read_text(encoding="utf-8")
     assert "</script><script>alert(1)" not in rendered
     assert "\\u003c/script\\u003e" in rendered
+
+
+def test_assemble_docs_site_fallback_stable_with_missing_explicit_tag_injects_pdf_link(
+    tmp_path: Path,
+) -> None:
+    """When an explicit --stable-tag is unavailable and fallback mirrors latest/, stable/ keeps the PDF link."""
+    latest_dir = tmp_path / "latest_build"
+    latest_dir.mkdir()
+    (latest_dir / "index.html").write_text(
+        '<html><body><div class="version-switcher__container"></div><h1>latest</h1></body></html>',
+        encoding="utf-8",
+    )
+    latest_pdf = tmp_path / "SUEWS.pdf"
+    latest_pdf.write_bytes(b"%PDF-1.5 latest")
+
+    out_dir = tmp_path / "out"
+    summary = ads.assemble_docs_site(
+        path_latest=latest_dir,
+        path_out=out_dir,
+        base_url="https://suews.io/docs",
+        path_latest_pdf=latest_pdf,
+        stable_tag="2099.1.1",
+        fallback_stable_from_latest=True,
+    )
+    assert (out_dir / "stable" / "suews-docs-latest.pdf").read_bytes() == b"%PDF-1.5 latest"
+    assert "stable" in summary["pdfs_published"]
+    stable_html = (out_dir / "stable" / "index.html").read_text(encoding="utf-8")
+    assert "suews-docs-pdf-link" in stable_html
+    assert "https://suews.io/docs/stable/suews-docs-latest.pdf" in stable_html

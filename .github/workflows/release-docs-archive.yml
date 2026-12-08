@@ -146,22 +146,35 @@ jobs:
               )
               sys.exit(1)
 
-          # Historical tags (2025.10.15 through 2026.4.3) define a zero-arg
-          # get_version_from_git() that inspects HEAD, while newer tags accept
-          # an explicit git ref. Only call with `tag` when supported so
-          # historical backfills and docs_ref builds both validate cleanly.
+          # Historical tags (2025.10.15 through 2026.4.3) define zero-arg
+          # get_version_from_git() and get_commit_info() that inspect HEAD,
+          # while newer tags accept an explicit git ref. Only call with `tag`
+          # when supported so historical backfills validate cleanly, and require
+          # explicit-ref support when revising docs from a branch (docs_ref).
+          docs_ref = os.environ.get("DOCS_REF", "")
           try:
-              from get_ver_git import get_version_from_git
+              from get_ver_git import get_commit_info, get_version_from_git
 
-              params = list(inspect.signature(get_version_from_git).parameters.values())
-              accepts_ref = any(
-                  p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD, p.VAR_POSITIONAL)
-                  for p in params
-              )
+              def _accepts_ref(fn):
+                  return any(
+                      p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD, p.VAR_POSITIONAL)
+                      for p in inspect.signature(fn).parameters.values()
+                  )
+
+              accepts_ref = _accepts_ref(get_version_from_git) and _accepts_ref(get_commit_info)
           except Exception as exc:
               print(f"Note: skipping get_ver_git import ({exc}); validating git tag directly")
               get_version_from_git = None
               accepts_ref = False
+
+          if docs_ref and not accepts_ref:
+              print(
+                  f"::error::Checked-out get_ver_git.py on '{docs_ref}' does not accept "
+                  "an explicit ref argument in get_version_from_git/get_commit_info. "
+                  "Cherry-pick both the get_ver_git.py and docs/source/conf.py ref-aware "
+                  f"versioning support onto '{docs_ref}' first."
+              )
+              sys.exit(1)
 
           if get_version_from_git is not None and accepts_ref:
               ver = get_version_from_git(tag)
@@ -186,7 +199,7 @@ jobs:
           # and would leak a `.dev` version/banner into |git_version| and HTML.
           if [ -n "${DOCS_REF}" ]; then
             if ! grep -Fq "SUEWS_DOCS_VERSION_REF" docs/source/conf.py; then
-              echo "::error::Checked-out docs/source/conf.py on '${DOCS_REF}' does not support SUEWS_DOCS_VERSION_REF (required to suppress development banners and .dev substitutions on post-release docs branches). Cherry-pick the SUEWS_DOCS_VERSION_REF / SUEWS_DOCS_COMMIT_REF / SUEWS_DOCS_REVISION conf.py support onto '${DOCS_REF}' first."
+              echo "::error::Checked-out docs/source/conf.py on '${DOCS_REF}' does not support SUEWS_DOCS_VERSION_REF (required to suppress development banners and .dev substitutions on post-release docs branches). Cherry-pick both get_ver_git.py and the SUEWS_DOCS_VERSION_REF / SUEWS_DOCS_COMMIT_REF / SUEWS_DOCS_REVISION conf.py support onto '${DOCS_REF}' first."
               exit 1
             fi
             if [ -n "${DOCS_REVISION}" ] && ! grep -Fq "SUEWS_DOCS_REVISION" docs/source/conf.py; then
@@ -337,6 +350,14 @@ jobs:
             fi
             if grep -q "Development Version:" docs/build/html/index.html; then
               echo "::error::Release docs index.html still contains a Development Version banner."
+              exit 1
+            fi
+            if ! grep -Fq "${RELEASE_TAG}" docs/build/html/index.html; then
+              echo "::error::Release docs index.html does not contain expected release tag '${RELEASE_TAG}'."
+              exit 1
+            fi
+            if grep -qE "Version:[[:space:]]*unknown|commit/unknown" docs/build/html/index.html; then
+              echo "::error::Release docs index.html fell back to unknown version or commit metadata."
               exit 1
             fi
             ARCHIVE="suews-docs-${RELEASE_TAG}.tar.gz"

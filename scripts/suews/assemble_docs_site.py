@@ -741,12 +741,14 @@ def assemble_docs_site(
 
     sorted_tags = sort_version_tags(archived_tags)
     chosen_stable = stable_tag or (sorted_tags[0] if sorted_tags else None)
+    stable_from_latest = False
     if chosen_stable and (path_out / chosen_stable).is_dir():
         shutil.copytree(path_out / chosen_stable, path_out / "stable")
         if chosen_stable in local_pdf_names:
             pdfs_published.append("stable")
     elif fallback_stable_from_latest:
         shutil.copytree(path_out / "latest", path_out / "stable")
+        stable_from_latest = True
         if path_latest_pdf is not None:
             pdfs_published.append("stable")
     else:
@@ -775,12 +777,16 @@ def assemble_docs_site(
             pdf_url=tag_pdf_url,
         )
 
-    if chosen_stable and chosen_stable in local_pdf_names:
-        stable_pdf_url: str | None = f"{root_url}/stable/{local_pdf_names[chosen_stable]}"
+    if stable_from_latest:
+        stable_pdf_url: str | None = (
+            f"{root_url}/stable/suews-docs-latest.pdf"
+            if path_latest_pdf is not None
+            else None
+        )
+    elif chosen_stable and chosen_stable in local_pdf_names:
+        stable_pdf_url = f"{root_url}/stable/{local_pdf_names[chosen_stable]}"
     elif chosen_stable and chosen_stable in legacy_pdf_manuals:
         stable_pdf_url = legacy_pdf_manuals[chosen_stable]
-    elif not chosen_stable and path_latest_pdf is not None:
-        stable_pdf_url = f"{root_url}/stable/suews-docs-latest.pdf"
     else:
         stable_pdf_url = None
     fallback_injected += inject_fallback_switcher(

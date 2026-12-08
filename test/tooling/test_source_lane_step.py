@@ -12,7 +12,11 @@ They also check what each call is given (the worker count of each pass, the
 shared shard, the metrics path of each pass under ``$RUNNER_TEMP``, the raw
 pass statuses and the staged outputs given to the merge) and what the step
 publishes: the lane document and the summary table after a merge that exits
-0, and otherwise no lane document and one refusal line in the step summary.
+0, and otherwise no lane document and one refusal line in the step summary
+(on stderr as well when the summary cannot be written). A file left at the
+lane document's path before the step never survives a refusal, a directory
+there makes the publication fail, and the upload step uploads exactly that
+path.
 Some tests hand the merge call to the real merge command, over documents the
 stub passes write, so a status mismatch is refused by the merge itself.
 """
@@ -41,8 +45,9 @@ STEP_NAME = "Install pure-Python dependencies and run wheel-free source lane"
 
 _BASH = shutil.which("bash")
 _BASH_SKIP = pytest.mark.skipif(
-    sys.platform == "win32" or _BASH is None,
-    reason="the workflow step is a bash script; it runs on Linux CI runners",
+    not sys.platform.startswith("linux") or _BASH is None,
+    reason="the workflow step is a bash script using GNU mv -T; it runs on Linux "
+    "CI runners",
 )
 
 # Each call is logged as the metrics path it was given in SUEWS_CI_METRICS
@@ -118,6 +123,9 @@ def _run_step(
     *,
     documents: tuple[Path, Path] | None = None,
     occupy_lane_directory: bool = False,
+    lane_file: str | None = None,
+    lane_path_is_directory: bool = False,
+    summary_is_directory: bool = False,
 ) -> tuple[subprocess.CompletedProcess[str], list[Call]]:
     """Run the step with stubbed statuses; return the result and the calls.
 
@@ -125,9 +133,22 @@ def _run_step(
     With ``documents``, the passes write those metrics and the real merge
     command runs over them. ``occupy_lane_directory`` puts a regular file
     where the step must create ``ci-metrics/``, so publishing fails.
+    ``lane_file`` is written at the lane document's path before the step
+    runs, as if left by an earlier step; ``lane_path_is_directory`` makes
+    that path an empty directory instead. ``summary_is_directory`` makes
+    ``GITHUB_STEP_SUMMARY`` a directory, so the step summary cannot be
+    written.
     """
     if occupy_lane_directory:
         (tmp_path / "ci-metrics").write_text("not a directory\n", encoding="utf-8")
+    if lane_file is not None or lane_path_is_directory:
+        _lane_document(tmp_path).parent.mkdir()
+        if lane_path_is_directory:
+            _lane_document(tmp_path).mkdir()
+        else:
+            _lane_document(tmp_path).write_text(lane_file, encoding="utf-8")
+    if summary_is_directory:
+        (tmp_path / "step-summary.md").mkdir()
     stubs = tmp_path / "bin"
     stubs.mkdir()
     _write_stub(stubs, "python", _PYTHON_STUB)
@@ -229,6 +250,7 @@ def _document(tmp_path: Path, name: str, node_id: str, exit_code: int) -> Path:
                 "xfailed": 0,
                 "xpassed": 0,
             },
+            "repeated_nodes": [],
             "workers_lost": [],
         },
         "phases": {
@@ -478,3 +500,93 @@ def test_step_runs_the_passes_and_the_merge_with_the_right_arguments(
         serial_metrics,
     ]
     assert _lane_document(tmp_path).is_file()
+
+
+_STALE_LANE_DOCUMENT = '{"stale": "document from before this step"}\n'
+
+
+@pytest.mark.e2e
+@_BASH_SKIP
+@pytest.mark.parametrize("merge", [0, 1])
+def test_a_lane_file_from_before_the_step_is_never_uploaded(
+    tmp_path: Path, merge: int
+) -> None:
+    """A file already at the lane's path goes before the passes run.
+
+    After a refused merge no lane document remains for the upload step; after
+    a merge that exits 0 the staged document stands there instead.
+    """
+    result, _ = _run_step(tmp_path, 0, 0, merge=merge, lane_file=_STALE_LANE_DOCUMENT)
+
+    assert result.returncode == merge, result.stdout + result.stderr
+    if merge:
+        assert not _lane_document(tmp_path).exists()
+        assert len(_refusal_lines(tmp_path)) == 1
+    else:
+        assert json.loads(_lane_document(tmp_path).read_text(encoding="utf-8")) == {
+            "stub": "merged document"
+        }
+        assert _refusal_lines(tmp_path) == []
+
+
+@pytest.mark.e2e
+@_BASH_SKIP
+def test_a_directory_at_the_lane_path_fails_the_publication(tmp_path: Path) -> None:
+    """``mv -T`` refuses to put the staged document inside a directory there.
+
+    The directory is left as it was, empty, the staged document stays under
+    RUNNER_TEMP, and the step fails with the publication's status.
+    """
+    result, _ = _run_step(tmp_path, 0, 0, lane_path_is_directory=True)
+
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert _lane_document(tmp_path).is_dir()
+    assert list(_lane_document(tmp_path).iterdir()) == []
+    assert (tmp_path / "runner" / "ci-metrics-merged.json").is_file()
+    (refusal,) = _refusal_lines(tmp_path)
+    assert refusal.startswith(
+        "Pytest CI metrics not published (merge status 0, publication status "
+    )
+    assert f"publication status {result.returncode})" in refusal
+
+
+@pytest.mark.e2e
+@_BASH_SKIP
+@pytest.mark.parametrize(("merge", "publication"), [(0, 1), (1, 0)])
+def test_an_unwritable_step_summary_still_prints_the_refusal_on_stderr(
+    tmp_path: Path, merge: int, publication: int
+) -> None:
+    """With nowhere to append the refusal line, it goes to stderr.
+
+    After a merge that exits 0, appending the table fails first, so the
+    publication fails and no lane document is published; after a refused
+    merge nothing is published either.
+    """
+    result, _ = _run_step(tmp_path, 0, 0, merge=merge, summary_is_directory=True)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert not _lane_document(tmp_path).exists()
+    assert (
+        f"Pytest CI metrics not published (merge status {merge}, publication "
+        f"status {publication}); this lane uploads no metrics document."
+    ) in result.stderr.splitlines()
+
+
+def test_the_upload_step_uploads_exactly_the_published_lane_document() -> None:
+    """The upload's path is the step's SUEWS_CI_METRICS, and it still always runs."""
+    workflow = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
+    (steps,) = [
+        job["steps"]
+        for job in workflow["jobs"].values()
+        if any(step.get("name") == STEP_NAME for step in job.get("steps", []))
+    ]
+    (run_step,) = [step for step in steps if step.get("name") == STEP_NAME]
+    (upload,) = [
+        step
+        for step in steps
+        if str(step.get("uses", "")).startswith("actions/upload-artifact@")
+    ]
+
+    assert upload["with"]["path"] == run_step["env"]["SUEWS_CI_METRICS"]
+    assert upload["if"] == "always()"
+    assert upload["with"]["if-no-files-found"] == "error"

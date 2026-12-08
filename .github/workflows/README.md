@@ -45,9 +45,12 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
   modules without workers. Each pass writes its metrics under `$RUNNER_TEMP`;
   the merge (`scripts/suews/pytest_ci_metrics_merge.py`, given both raw pass
   statuses) stages the lane's document and its summary table there, and only
-  when it exits 0 does the step move the document to `ci-metrics/` and append
-  the table to the step summary; otherwise the step appends one refusal line
-  and the lane publishes no document (`scripts/suews/README.md`, "Merging a
+  when it exits 0 does the step move the document to its `ci-metrics/` path
+  (`mv -T`, never into a directory there) and append the table to the step
+  summary; otherwise the step appends one refusal line (also printed on stderr
+  if the step summary cannot be written) and the lane publishes no document.
+  Any file already at that path is removed before the passes run, and the
+  upload step uploads only that path (`scripts/suews/README.md`, "Merging a
   second, serial pass").
 - **Wheel-build jobs** run `physics` tests once per selected
   platform/architecture (`build-wheels-reusable.yml`). On Python/util/CI/test

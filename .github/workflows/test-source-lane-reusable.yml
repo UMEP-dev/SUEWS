@@ -181,10 +181,20 @@ jobs:
           # $RUNNER_TEMP, and refuses if either document records a different
           # status. Only when it exits 0 does this step append the staged
           # table to the step summary and move the staged document to
-          # $SUEWS_CI_METRICS; otherwise, or if publishing fails, it appends
-          # one refusal line and publishes no lane document, so the guards
-          # downstream see the lane as missing rather than as a document of
-          # one pass. A publication failure counts as the merge's status does.
+          # $SUEWS_CI_METRICS with `mv -T`, which never moves it into a
+          # directory standing at that path; otherwise, or if publishing
+          # fails, it appends one refusal line (printed on stderr as well if
+          # the step summary cannot be written) and publishes no lane
+          # document, so the guards downstream see the lane as missing rather
+          # than as a document of one pass. A publication failure counts as
+          # the merge's status does. A file already at $SUEWS_CI_METRICS (in a
+          # fresh runner there is none) is removed before the passes run, so a
+          # refusal does not leave an older document there for the upload
+          # step, which uploads that one path; if the removal fails, the step
+          # stops before the passes run.
+          if [[ ! -d "$SUEWS_CI_METRICS" || -L "$SUEWS_CI_METRICS" ]]; then
+            rm -f -- "$SUEWS_CI_METRICS"
+          fi
           PARALLEL_METRICS="$RUNNER_TEMP/ci-metrics-parallel-pass.json"
           SERIAL_METRICS="$RUNNER_TEMP/ci-metrics-serial-pass.json"
           STAGED_METRICS="$RUNNER_TEMP/ci-metrics-merged.json"
@@ -210,13 +220,16 @@ jobs:
           if (( merge_status == 0 )); then
             { cat "$STAGED_SUMMARY" >> "$STEP_SUMMARY" \
               && mkdir -p "$(dirname "$SUEWS_CI_METRICS")" \
-              && mv "$STAGED_METRICS" "$SUEWS_CI_METRICS"; } || publish_status=$?
+              && mv -T -- "$STAGED_METRICS" "$SUEWS_CI_METRICS"; } || publish_status=$?
             if (( publish_status != 0 )); then
               rm -f "$SUEWS_CI_METRICS" 2>/dev/null || true
             fi
           fi
           if (( merge_status != 0 || publish_status != 0 )); then
-            echo "Pytest CI metrics not published (merge status ${merge_status}, publication status ${publish_status}); this lane uploads no metrics document." >> "$STEP_SUMMARY" || true
+            refusal="Pytest CI metrics not published (merge status ${merge_status}, publication status ${publish_status}); this lane uploads no metrics document."
+            if ! { printf '%s\n' "$refusal" >> "$STEP_SUMMARY"; } 2>/dev/null; then
+              printf '%s\n' "$refusal" >&2
+            fi
           fi
           if (( parallel_status == 5 && serial_status == 5 )); then
             test_status=5
@@ -235,6 +248,9 @@ jobs:
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7
         with:
           name: ci-metrics-${{ inputs.lane }}-${{ matrix.cell.python_version }}-manylinux-x86_64${{ matrix.cell.shard && format('-shard-{0}', matrix.cell.shard) || '' }}
-          path: ci-metrics/*.json
+          # The one lane document the step above publishes, by the same path
+          # as its SUEWS_CI_METRICS, so no other file under ci-metrics/ is
+          # uploaded in its place.
+          path: ci-metrics/${{ inputs.lane }}-${{ matrix.cell.python_version }}-manylinux-x86_64${{ matrix.cell.shard && format('-shard-{0}', matrix.cell.shard) || '' }}.json
           if-no-files-found: error
           retention-days: 14

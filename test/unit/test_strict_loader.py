@@ -10,7 +10,7 @@ notice, an unlabelled file is read as current, and a dict is read as current.
 from __future__ import annotations
 
 import copy
-from importlib.resources import files
+from importlib.resources import as_file, files
 import logging
 from pathlib import Path
 
@@ -31,12 +31,12 @@ pytestmark = [
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RELEASE_DIR = REPO_ROOT / "test" / "fixtures" / "release_configs"
-SAMPLE = Path(str(files("supy") / "sample_data" / "sample_config.yml"))
+SAMPLE_RESOURCE = files("supy") / "sample_data" / "sample_config.yml"
 PROBE_KEY = "zz_probe_unknown_key"
 
 
 def _sample() -> dict:
-    return yaml.safe_load(SAMPLE.read_text(encoding="utf-8"))
+    return yaml.safe_load(SAMPLE_RESOURCE.read_text(encoding="utf-8"))
 
 
 def _write(path: Path, data: dict) -> Path:
@@ -69,7 +69,8 @@ def _dump(config: SUEWSConfig) -> dict:
 
 def test_current_sample_loads_through_every_route(tmp_path):
     """The shipped sample loads from a file and as a dict, with equal results."""
-    from_file = SUEWSConfig.from_yaml(str(SAMPLE))
+    with as_file(SAMPLE_RESOURCE) as sample_path:
+        from_file = SUEWSConfig.from_yaml(str(sample_path))
     from_dict = SUEWSConfig.from_dict(_sample())
 
     assert from_file.schema_version == CURRENT_SCHEMA_VERSION

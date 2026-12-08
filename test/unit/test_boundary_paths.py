@@ -297,7 +297,12 @@ def built(monkeypatch):
 
     The recorder returns an empty mapping rather than failing, so a failure
     report never renders the composed node (an alias bomb's repr expands it).
+    The modules the preflight and its error envelope import lazily are
+    imported first, since importing supy reads YAML of its own.
     """
+    import supy.cmd.json_envelope  # noqa: F401
+    import supy.util.converter.yaml_upgrade  # noqa: F401
+
     calls = []
 
     def record(self, node):

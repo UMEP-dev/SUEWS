@@ -304,59 +304,6 @@ the run period.
 If your file does have a ``schema_version`` line, ``suews schema migrate``
 applies, as shown in the sections below.
 
-.. _schema_dev25_field_name_ledger:
-
-Upgrading to Schema 2026.6.dev25
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-``2026.6.dev25`` changes how a configuration's old field names are read, not
-the configuration's shape. The loader now takes every old spelling of a field
-from one record of field names, so:
-
-- **One spelling per field**: a configuration that names one field twice,
-  under two of its spellings (for example ``netradiationmethod`` beside
-  ``net_radiation``, or ``model.control.forcing_file`` beside
-  ``model.control.forcing.file``, or ``model.control.output_file`` beside a
-  ``model.control.output`` block), is refused before validation. The message
-  names each spelling and says which one is old; remove the old one. Before,
-  some of these pairs were refused and others loaded with one value silently
-  dropped.
-- **Seven old names load again**: these now load their value with a
-  deprecation warning naming today's field, instead of being refused as
-  unknown keys:
-
-  - ``Wallx1`` -> ``fraction_heat_capacity_wall_external`` and ``Roofx1`` ->
-    ``fraction_heat_capacity_roof_external`` (building archetype);
-  - ``DeepSoilTemperature`` -> ``temperature_air_annual_mean``,
-    ``IndoorAirStartTemperature`` -> ``temperature_air_indoor_initial`` and
-    ``OutdoorAirStartTemperature`` -> ``temperature_air_outdoor_initial``
-    (STEBBS);
-  - ``diagmethod`` -> ``roughness_sublayer`` and ``localclimatemethod`` ->
-    ``roughness_sublayer_level`` (model physics).
-
-  ``suews validate`` still asks for ``roughness_sublayer`` and
-  ``roughness_sublayer_level`` by today's names: a file that spells them
-  ``diagmethod`` or ``localclimatemethod`` is reported as missing a required
-  physics parameter, so rename those two.
-- **One warning per old name**: loading the configuration in Python, for
-  example with ``supy.SUEWSSimulation("site.yml")``, issues one
-  ``DeprecationWarning`` for each old field name that is renamed in place
-  (for example ``netradiationmethod``), naming the field's current name, even
-  where the field was renamed more than once. The command line hides
-  deprecation warnings unless Python is told to show them
-  (``PYTHONWARNINGS=always::DeprecationWarning``), and ``suews validate``
-  loads the file more than once, so it can then show the same warning more
-  than once. An old spelling that moves into a block, such as
-  ``model.control.forcing_file``, is still moved without a warning.
-
-``suews schema migrate`` moves no key for this step: it updates the
-``schema_version`` line and runs the same checks and normalisations as any
-migration to the current schema:
-
-.. code-block:: bash
-
-   suews schema migrate site.yml
-
 .. _schema_dev24_day_night_profile_scale:
 
 Upgrading to Schema 2026.6.dev24

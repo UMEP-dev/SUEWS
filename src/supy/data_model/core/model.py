@@ -24,8 +24,11 @@ import yaml
 from ..._env import _user_warning_stacklevel
 from ...constants import SEC_PER_DAY
 from ..output.contract import PROVISIONAL_OUTPUT_GROUPS
-from .field_names import rename_old_spellings
 from .field_renames import (
+    MODELPHYSICS_RENAMES,
+    MODELPHYSICS_SUFFIX_RENAMES,
+    MODELPHYSICS_SOIL_RENAMES,
+    apply_field_renames,
     fold_stebbs_physics,
 )
 from .physics_families import (
@@ -1438,7 +1441,11 @@ class ModelPhysics(DataModelBase):
             # Cat 1 first (fused -> snake_case with suffix), then Cat 2 + 3
             # (suffix drop + abbreviation expansion). Chaining lets a single
             # YAML carrying either legacy shape land on the final name.
-            values = rename_old_spellings(values, cls.__name__)
+            values = apply_field_renames(values, MODELPHYSICS_RENAMES, cls.__name__)
+            values = apply_field_renames(
+                values, MODELPHYSICS_SUFFIX_RENAMES, cls.__name__
+            )
+            values = apply_field_renames(values, MODELPHYSICS_SOIL_RENAMES, cls.__name__)
             # gh#1483: expose OHMIncQF under the storage_heat selector while
             # preserving the flat field used by the internal/Fortran state.
             values = fold_storage_heat_ohm_inc_qf(values, cls.__name__)

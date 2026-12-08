@@ -14,7 +14,6 @@ from pydantic import BaseModel
 import yaml
 
 from ...core._yaml_io import safe_load_yaml
-from ...core.field_names import SpellingClashError
 from ...core.field_renames import (
     STEBBS_PHYSICS_LEAF_RENAMES,
     fold_stebbs_physics,
@@ -31,7 +30,6 @@ from ..rules.hard_invariants import check_land_cover_fraction_sum
 from .document import (
     format_pydantic_loc,
     is_ref_only,
-    parse_path_tokens,
     site_gridid_map,
     unwrap_entry,
 )
@@ -537,16 +535,14 @@ def validate_phase_c(
         )
     except ValueError as exc:
         # Deliberate input-validation rejections raised during _prepare_raw_input()
-        # (such as prohibited radiation-memory fields, soil-contract conflicts or
-        # a field spelt two ways) are completed user-input errors, not validator
-        # execution failures. A spelling clash says where it sits.
+        # (such as prohibited radiation-memory fields or soil-contract conflicts)
+        # are completed user-input errors, not validator execution failures.
         issues.append(
             Issue(
                 phase="C",
                 severity=SEVERITY_ERROR,
                 code="C.PYDANTIC.VALUE_ERROR",
                 message=str(exc),
-                yaml_path=_clash_path(exc, gridid_map),
                 category="CONFIG_CONSISTENCY",
                 verdict="needs_input",
                 rule_id="pydantic_model",
@@ -1256,10 +1252,3 @@ def generate_fallback_report(
 """
 
     REPORT_WRITER.write(output_report_file, error_report)
-
-
-def _clash_path(exc: ValueError, gridid_map: Mapping[int, Any]) -> str | None:
-    """Return where a field spelt two ways sits, as the report writes paths."""
-    if not isinstance(exc, SpellingClashError) or exc.location == "<root>":
-        return None
-    return format_pydantic_loc(parse_path_tokens(exc.location), gridid_map)

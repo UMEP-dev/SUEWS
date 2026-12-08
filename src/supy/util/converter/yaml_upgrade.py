@@ -3676,29 +3676,6 @@ _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = (
     )
 )
 
-def _with_ledger_loader_delta(handler):
-    """Return *handler* unchanged: ``2026.6.dev25`` changes nothing in a file.
-
-    The bump records a loader change (#2690, #2718): the loader now reads old
-    spellings from the field-name ledger and refuses a configuration that
-    spells one field two ways. Neither moves, adds or removes a key, so the
-    upgrade step has nothing to do; the refusal happens when the upgraded
-    file is loaded.
-    """
-    return handler
-
-
-for (_source, _target), _handler in list(_HANDLERS.items()):
-    if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
-        _HANDLERS[_source, "2026.6.dev24"] = _handler
-        _HANDLERS[_source, _target] = _with_ledger_loader_delta(_handler)
-_HANDLERS["2026.6.dev24", "2026.6.dev24"] = _HANDLERS[
-    CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
-]
-_HANDLERS["2026.6.dev24", CURRENT_SCHEMA_VERSION] = _with_ledger_loader_delta(
-    _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
-)
-
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------

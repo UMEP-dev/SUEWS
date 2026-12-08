@@ -147,14 +147,7 @@ def test_scientific_check_reports_ambiguous_stebbs(pipeline: str) -> None:
     if "C" in pipeline:
         expected.append("C.PYDANTIC.VALUE_ERROR")
     assert [i.code for i in errors] == expected
-    assert _AMBIGUOUS_STEBBS in errors[0].message
-    # The model check refuses it at the loader's entry, naming both spellings
-    # of the one field and which is old (#2718).
-    for issue in errors[1:]:
-        assert issue.yaml_path == "model.physics"
-        assert "'stebbs.setpoint' (newer spelling) and 'setpoint' (old spelling" in (
-            issue.message
-        )
+    assert all(_AMBIGUOUS_STEBBS in i.message for i in errors)
 
 
 @pytest.mark.parametrize("args", [["-p", "B"], ["-p", "BC"], ["--dry-run"]])

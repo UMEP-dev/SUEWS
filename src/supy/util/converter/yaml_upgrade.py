@@ -1298,9 +1298,8 @@ def _migrate_2026_5_to_current(cfg: dict) -> dict:
 
     Each rename flows through ``_rename_field`` so a dedicated log line
     is emitted per field - ``TestNoSilentFieldDrops`` enforces that. The
-    Pydantic backward-compat shim still accepts legacy names at load
-    time, but YAMLs that round-trip through the migrator come out in the
-    new spellings and no longer emit deprecation warnings.
+    loader reads only the current spellings, so this migrator is the one
+    place older names are brought to today's.
 
     Under the dev-label convention
     (``.claude/rules/python/schema-versioning.md``) the release PR will
@@ -1794,8 +1793,9 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
         # Validate all sites against the current schema using a throwaway copy
         # stripped of legacy radiation, continuation-state placeholders,
         # pre-dev16 non-finite sdd_id values, pre-dev17 non-integer DOYs,
-        # pre-dev20 non-canonical 10-minute profile keys, pre-dev22 vertical
-        # optical keys, and pre-dev24 out-of-scale day/night profiles; the
+        # pre-dev20 non-canonical 10-minute profile keys, 10-minute profile
+        # alias names, pre-dev22 vertical optical keys, and pre-dev24
+        # out-of-scale day/night profiles; the
         # returned dev9 mapping stays intact for later deltas and single-pass
         # logging.
         from ...data_model.core.config import SUEWSConfig
@@ -1804,6 +1804,7 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
         _clear_nonfinite_sdd_for_dev9_candidate(candidate)
         _clear_noninteger_doy_for_dev9_candidate(candidate)
         _clear_noncanonical_ten_minute_keys_for_dev9_candidate(candidate)
+        _canonicalise_ten_minute_profile_names_for_dev9_candidate(candidate)
         candidate = _clear_non_owning_vertical_layer_optical_keys_for_dev9_candidate(
             candidate
         )
@@ -3039,6 +3040,33 @@ def _clear_noncanonical_ten_minute_keys_for_dev9_candidate(candidate: dict) -> N
                         profile[day_type] = sanitised
 
 
+def _canonicalise_ten_minute_profile_names_for_dev9_candidate(candidate: dict) -> None:
+    """Give 10-minute STEBBS profiles their current field names on the dev9 throwaway copy.
+
+    The current loader reads only the current names, while a dev9..dev24 file
+    may still use an alias from ``TEN_MINUTE_PROFILE_ALIAS_GROUPS`` (for
+    example ``MetabolismProfile``). Only the copy validated by the dev8 ->
+    dev9 observed-soil migration is renamed; the migrated mapping keeps the
+    name the file used. A section naming one profile twice is left as it is.
+    """
+    sites = candidate.get("sites")
+    if not isinstance(sites, list):
+        return
+    for site in sites:
+        props = site.get("properties") if isinstance(site, dict) else None
+        if not isinstance(props, dict):
+            continue
+        for section_name, canonical_field, candidate_names in (
+            _TEN_MINUTE_PROFILE_ALIAS_GROUPS
+        ):
+            section = props.get(section_name)
+            if not isinstance(section, dict):
+                continue
+            present = [name for name in candidate_names if name in section]
+            if len(present) == 1 and present[0] != canonical_field:
+                section[canonical_field] = section.pop(present[0])
+
+
 def _check_and_normalise_ten_minute_profile_keys(cfg: dict) -> dict:
     """Normalise valid 10-minute STEBBS profile keys and reject malformed/colliding keys."""
     cfg = deepcopy(cfg)
@@ -3818,6 +3846,19 @@ _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = (
         )
     )
 )
+
+# 2026.6.dev25 (#2690): the loader reads only the current schema; documents
+# do not change. Routes to dev24 stay registered for callers pinning dev24, and
+# a dev24 document gets the same clean-up as a current one.
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+        _HANDLERS[_source, "2026.6.dev24"] = _handler
+_HANDLERS["2026.6.dev24", "2026.6.dev24"] = _HANDLERS[
+    CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
+]
+_HANDLERS["2026.6.dev24", CURRENT_SCHEMA_VERSION] = _HANDLERS[
+    CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
+]
 
 # ---------------------------------------------------------------------------
 # Public API

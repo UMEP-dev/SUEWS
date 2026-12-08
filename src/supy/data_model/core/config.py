@@ -321,23 +321,96 @@ def _assign_trusted(model_obj, field, value):
 _MISSING = object()
 
 
-def _raw_refvalue(value):
-    """Unwrap a YAML RefValue-shaped mapping without normalising nested blocks."""
-    if isinstance(value, dict) and "value" in value:
-        return value["value"]
-    return value
+def _source_schema_for_label(label: str) -> str:
+    """Map a ``schema_version`` label to the schema its converter route starts from.
 
+    Two kinds of label have no route of their own (known limits until labels
+    are read from content, gh#2734): ``0.1``, the label releases 2025.10.15 and
+    2025.11.20 wrote, starts from the oldest release schema; ``2026.5.devN``,
+    the collapsed development cycle, starts from the released ``2026.5``.
+    """
+    from packaging.version import InvalidVersion, Version
 
-def _normalise_legacy_kdown_direct_fraction(value):
-    """Return a comparable key for raw legacy direct-fraction values."""
+    from ...util.converter.yaml_upgrade import (
+        _PACKAGE_TO_SCHEMA,
+        _resolve_package_to_schema,
+    )
+
+    if label == "0.1":
+        return min(set(_PACKAGE_TO_SCHEMA.values()), key=Version)
     try:
-        return float(value)
-    except (TypeError, ValueError):
-        try:
-            hash(value)
-        except TypeError:
-            return repr(value)
-        return value
+        version = Version(label)
+    except InvalidVersion:
+        return label
+    if version.release[:2] == (2026, 5) and version.is_devrelease:
+        return "2026.5"
+    return _resolve_package_to_schema(label)
+
+
+def _unlabelled_yaml_to_current(config_data: dict) -> dict:
+    """Decide what an unlabelled YAML is: here, current, and loaded strictly.
+
+    Kept as one function so the alternative (convert from the oldest release
+    schema) can replace it. An older spelling is then refused, and the
+    refusal suggests ``suews-convert -f <release-tag>``.
+    """
+    return config_data
+
+
+def _yaml_to_current_schema(config_data: Any, yaml_path: Optional[str]) -> Any:
+    """Bring a YAML mapping read from a file to the current schema, in memory.
+
+    The loader reads only the current schema. A file labelled with an older
+    ``schema_version`` is converted with the converter's own steps (their
+    per-step log is held back) and a one-line notice names the label; an
+    unlabelled file is left to ``_unlabelled_yaml_to_current``. A current,
+    newer or unknown label is returned unchanged for the strict load.
+    """
+    import contextlib
+    import io
+
+    from ..configuration import CURRENT_SCHEMA_VERSION
+
+    if not isinstance(config_data, dict):
+        return config_data
+    if "schema_version" not in config_data:
+        return _unlabelled_yaml_to_current(config_data)
+    label = str(config_data["schema_version"])
+    if label == CURRENT_SCHEMA_VERSION:
+        return config_data
+    source = _source_schema_for_label(label)
+    if source == CURRENT_SCHEMA_VERSION:
+        return config_data
+    sites = config_data.get("sites")
+    if sites is not None and not isinstance(sites, list):
+        # Malformed: let the strict load report it at ``sites``.
+        return config_data
+
+    from ...util.converter.yaml_upgrade import (
+        _HANDLERS,
+        YamlUpgradeError,
+        apply_migration_handler,
+    )
+
+    handler = _HANDLERS.get((source, CURRENT_SCHEMA_VERSION))
+    if handler is None:
+        return config_data
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            converted = apply_migration_handler(handler, deepcopy(config_data))
+    except YamlUpgradeError as exc:
+        raise ValueError(
+            f"{yaml_path or 'YAML'}: cannot convert schema {label} to "
+            f"{CURRENT_SCHEMA_VERSION}: {exc}"
+        ) from exc
+    converted["schema_version"] = CURRENT_SCHEMA_VERSION
+    # Private bookkeeping: lets a later refusal name the label the file had.
+    converted["_source_schema_version"] = label
+    logger_supy.warning(
+        f"{yaml_path or 'YAML'} is labelled schema {label}; converted in memory "
+        f"to {CURRENT_SCHEMA_VERSION}. Run `suews convert` to save the converted file."
+    )
+    return converted
 
 
 def _legacy_yaml_key_suggestion(key: object) -> Optional[str]:
@@ -528,48 +601,6 @@ def _prefixed_line_errors(error: ValidationError, prefix: tuple) -> list[dict]:
         line_error["loc"] = (*prefix, *item["loc"])
         line_errors.append(line_error)
     return line_errors
-
-
-def _find_legacy_spartacus_kdown_direct_fractions(values):
-    """Return legacy SPARTACUS direct-fraction values in raw YAML."""
-    fractions = []
-    sites = values.get("sites") if isinstance(values, dict) else None
-    if not isinstance(sites, list):
-        return fractions
-    for site in sites:
-        if not isinstance(site, dict):
-            continue
-        spartacus = (
-            site.get("properties", {})
-            .get("spartacus", {})
-            if isinstance(site.get("properties"), dict)
-            else {}
-        )
-        if isinstance(spartacus, dict) and "sw_dn_direct_frac" in spartacus:
-            fractions.append(_raw_refvalue(spartacus["sw_dn_direct_frac"]))
-    return fractions
-
-
-def _raw_physics_has_kdown_direct_fraction(physics):
-    """Detect new direct-fraction spellings in a raw ``model.physics`` dict."""
-    if not isinstance(physics, dict):
-        return False
-    if any(
-        key in physics
-        for key in (
-            "kdown_split_constant_direct_fraction",
-            "sw_dn_direct_frac",
-        )
-    ):
-        return True
-    split = physics.get("kdown_split_method")
-    if not isinstance(split, dict):
-        return False
-    constant = split.get("constant")
-    return isinstance(constant, dict) and any(
-        key in constant
-        for key in ("sw_dn_direct_frac",)
-    )
 
 
 _ANTHRO_HEAT_COMMON_DAY_PROFILES: tuple[str, ...] = (
@@ -1113,7 +1144,8 @@ class SUEWSConfig(DataModelBase):
         would be kept as an inert extra attribute and the user's data
         silently ignored. Underscore-prefixed keys are the reserved internal
         bookkeeping namespace (``_yaml_path``, ``_auto_generate_annotated``,
-        ``_yaml_raw``, ``_validation_summary``) and round-trip freely.
+        ``_yaml_raw``, ``_validation_summary``, ``_source_schema_version``)
+        and round-trip freely.
         """
         if isinstance(values, dict):
             unknown = [
@@ -1130,83 +1162,54 @@ class SUEWSConfig(DataModelBase):
                 )
         return values
 
-    @model_validator(mode="before")
     @classmethod
-    def _migrate_legacy_spartacus_kdown_direct_fraction(cls, values):
-        """Accept legacy ``properties.spartacus.sw_dn_direct_frac`` YAML input."""
-        if not isinstance(values, dict):
-            return values
-        model = values.setdefault("model", {})
-        if not isinstance(model, dict):
-            return values
-        physics = model.setdefault("physics", {})
-        if not isinstance(physics, dict) or _raw_physics_has_kdown_direct_fraction(
-            physics
-        ):
-            return values
+    def _older_file_refusal(cls, values: dict, exc: ValueError) -> ValueError:
+        """Add the conversion hint to a refusal when the file is not labelled current.
 
-        legacy_fractions = _find_legacy_spartacus_kdown_direct_fractions(values)
-        if legacy_fractions:
-            distinct_fractions = {
-                _normalise_legacy_kdown_direct_fraction(fraction)
-                for fraction in legacy_fractions
-            }
-            if len(distinct_fractions) > 1:
-                raise ValueError(
-                    "Legacy sites[*].properties.spartacus.sw_dn_direct_frac "
-                    "contains multiple distinct values. Set the shared "
-                    "model.physics.kdown_split_method.constant.sw_dn_direct_frac "
-                    "value explicitly before migrating."
-                )
-            physics["sw_dn_direct_frac"] = legacy_fractions[0]
-        return values
+        Radiation memory and continuation-state placeholders are what older
+        releases wrote, so in an unlabelled or older-labelled mapping the
+        refusal also says how to convert the file.
+        """
+        from ..configuration import CURRENT_SCHEMA_VERSION
+
+        label = values.get("schema_version")
+        if label is not None and str(label) == CURRENT_SCHEMA_VERSION:
+            return exc
+        hint = cls._drift_hint(values, had_signature=label is not None)
+        return ValueError(f"{exc}\n\n{hint}")
 
     @model_validator(mode="before")
     @classmethod
     def _prepare_radiation_memory_input(cls, values):
-        """Migrate only legacy zero placeholders; never discard supplied memory."""
+        """Refuse fresh-run radiation memory; older labels are converted first."""
         if not isinstance(values, dict):
             return values
-        from packaging.version import InvalidVersion, Version
-
-        try:
-            legacy = Version(str(values.get("schema_version"))) < Version("2026.6.dev13")
-        except InvalidVersion:
-            legacy = False
-        if legacy:
-            from ...util.converter.yaml_upgrade import _migrate_2026_6_dev12_to_2026_6_dev13
-
-            return _migrate_2026_6_dev12_to_2026_6_dev13(values)
         sites = values.get("sites")
         if not isinstance(sites, list):
             return values
         for site in sites:
             if isinstance(site, dict):
-                InitialStates.reject_radiation_memory_input(site.get("initial_states"))
+                try:
+                    InitialStates.reject_radiation_memory_input(site.get("initial_states"))
+                except ValueError as exc:
+                    raise cls._older_file_refusal(values, exc) from exc
         return values
 
     @model_validator(mode="before")
     @classmethod
     def _prepare_continuation_state_input(cls, values):
-        """Migrate legacy continuation-state placeholders; reject fresh-run inputs."""
+        """Refuse fresh-run continuation state; older labels are converted first."""
         if not isinstance(values, dict):
             return values
-        from packaging.version import InvalidVersion, Version
-
-        try:
-            legacy = Version(str(values.get("schema_version"))) < Version("2026.6.dev14")
-        except InvalidVersion:
-            legacy = False
-        if legacy:
-            from ...util.converter.yaml_upgrade import _migrate_2026_6_dev13_to_2026_6_dev14
-
-            return _migrate_2026_6_dev13_to_2026_6_dev14(values)
         sites = values.get("sites")
         if not isinstance(sites, list):
             return values
         for site in sites:
             if isinstance(site, dict):
-                InitialStates.reject_continuation_state_input(site.get("initial_states"))
+                try:
+                    InitialStates.reject_continuation_state_input(site.get("initial_states"))
+                except ValueError as exc:
+                    raise cls._older_file_refusal(values, exc) from exc
         return values
 
     name: str = Field(
@@ -8667,48 +8670,6 @@ class SUEWSConfig(DataModelBase):
 
         return self
 
-    @model_validator(mode="before")
-    @classmethod
-    def convert_legacy_hdd_formats(cls, data):
-        """Convert legacy HDD_ID list formats across all sites.
-
-        This handles backward compatibility for HDD_ID data that may be provided
-        as lists instead of dictionaries. Migrated from InitialStates class
-        to ensure consistent handling across all sites in configuration.
-        """
-        if isinstance(data, dict) and "sites" in data:
-            sites = data["sites"]
-            if isinstance(sites, list):
-                for site in sites:
-                    if isinstance(site, dict) and "initial_states" in site:
-                        initial_states = site["initial_states"]
-                        if (
-                            isinstance(initial_states, dict)
-                            and "hdd_id" in initial_states
-                        ):
-                            hdd_value = initial_states["hdd_id"]
-                            if isinstance(hdd_value, list):
-                                # Convert from legacy list format to HDD_ID object
-                                if len(hdd_value) >= 12:
-                                    initial_states["hdd_id"] = {
-                                        "hdd_accum": hdd_value[0],
-                                        "cdd_accum": hdd_value[1],
-                                        "temp_accum": hdd_value[2],
-                                        "temp_5day_accum": hdd_value[3],
-                                        "precip_accum": hdd_value[4],
-                                        "days_since_rain_accum": hdd_value[5],
-                                        "hdd_daily": hdd_value[6],
-                                        "cdd_daily": hdd_value[7],
-                                        "temp_daily_mean": hdd_value[8],
-                                        "temp_5day_mean": hdd_value[9],
-                                        "precip_daily_total": hdd_value[10],
-                                        "days_since_rain": hdd_value[11],
-                                    }
-                                # A shorter list is left for ``HDD_ID`` to
-                                # refuse with its path: replacing it with
-                                # defaults zeroed every slot (gh#2309).
-        return data
-
     def _validate_land_cover_surfaces(self, *, set_surface_types: bool) -> None:
         """Validate every site's surface water distributions.
 
@@ -9292,8 +9253,7 @@ class SUEWSConfig(DataModelBase):
         """Validate user-controlled config subtrees with strict extra keys."""
         config_data = cls._prepare_radiation_memory_input(config_data)
         config_data = cls._prepare_continuation_state_input(config_data)
-        prepared = cls.convert_legacy_hdd_formats(config_data)
-        prepared = cls._migrate_legacy_spartacus_kdown_direct_fraction(prepared)
+        prepared = config_data
         line_errors = []
 
         raw_model = prepared.get("model")
@@ -9468,10 +9428,13 @@ class SUEWSConfig(DataModelBase):
         soil_conflicts = _soil_contract_conflicts(raw)
 
         if had_signature:
-            try:
-                detected = SchemaMigrator().auto_detect_version(config_data)
-            except Exception:  # noqa: BLE001 - detection is best-effort
-                detected = "unspecified"
+            # A file converted in memory on load names the label it was written with.
+            detected = config_data.get("_source_schema_version")
+            if detected is None:
+                try:
+                    detected = SchemaMigrator().auto_detect_version(config_data)
+                except Exception:  # noqa: BLE001 - detection is best-effort
+                    detected = "unspecified"
             if (
                 unknown_fields
                 and not soil_conflicts
@@ -9493,9 +9456,7 @@ class SUEWSConfig(DataModelBase):
                 "  No schema_version field in YAML "
                 "(predates schema versioning).\n"
             )
-            upgrade_cmd = (
-                "suews-convert -i <old.yml> -o <new.yml> -f <release-tag>"
-            )
+            upgrade_cmd = "suews-convert -i <old.yml> -o <new.yml> -f <release-tag>"
 
         if soil_conflicts:
             # The coordinated converter refuses a mix too; name what to remove.
@@ -9589,6 +9550,7 @@ class SUEWSConfig(DataModelBase):
 
         with open(path, "r", encoding="utf-8") as file:
             config_data = safe_load_yaml(file)
+        config_data = _yaml_to_current_schema(config_data, str(path))
 
         return cls._from_dict_impl(
             config_data,
@@ -10501,7 +10463,12 @@ class SUEWSConfig(DataModelBase):
                                 facet_dict["temperature"] = _null_ref_yaml_entry(raw_t)
 
         # Strip private implementation fields
-        for key in ("_yaml_path", "_auto_generate_annotated", "_yaml_raw"):
+        for key in (
+            "_yaml_path",
+            "_auto_generate_annotated",
+            "_yaml_raw",
+            "_source_schema_version",
+        ):
             config_dict.pop(key, None)
 
         # `strict_initial_state_bounds` is a converter-set legacy-compatibility

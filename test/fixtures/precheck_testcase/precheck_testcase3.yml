@@ -840,11 +840,11 @@ sites:
           value: 0.332
         emis:
           value: 0.95
-        chanohm:
+        ch_anohm:
           value: 4.0
-        cpanohm:
+        rho_cp_anohm:
           value: 20000000.0
-        kkanohm:
+        k_anohm:
           value: 1.2
         ohm_threshold_summer_winter:
           value: 10.0
@@ -950,11 +950,11 @@ sites:
           value: 0.18
         emis:
           value: 0.91
-        chanohm:
+        ch_anohm:
           value: 4.0
-        cpanohm:
+        rho_cp_anohm:
           value: 20000000.0
-        kkanohm:
+        k_anohm:
           value: 1.2
         ohm_threshold_summer_winter:
           value: 10.0
@@ -1064,11 +1064,11 @@ sites:
           value: 0.027
         emis:
           value: 0.98
-        chanohm:
+        ch_anohm:
           value: 4.0
-        cpanohm:
+        rho_cp_anohm:
           value: 100000.0
-        kkanohm:
+        k_anohm:
           value: 1.2
         ohm_threshold_summer_winter:
           value: 10.0
@@ -1234,11 +1234,11 @@ sites:
           value: 0.007
         emis:
           value: 0.98
-        chanohm:
+        ch_anohm:
           value: 4.0
-        cpanohm:
+        rho_cp_anohm:
           value: 100000.0
-        kkanohm:
+        k_anohm:
           value: 1.2
         ohm_threshold_summer_winter:
           value: 10.0
@@ -1396,11 +1396,11 @@ sites:
           value: 0.451
         emis:
           value: 0.93
-        chanohm:
+        ch_anohm:
           value: 4.0
-        cpanohm:
+        rho_cp_anohm:
           value: 100000.0
-        kkanohm:
+        k_anohm:
           value: 1.2
         ohm_threshold_summer_winter:
           value: 10.0
@@ -1554,11 +1554,11 @@ sites:
           value: 0.003
         emis:
           value: 0.94
-        chanohm:
+        ch_anohm:
           value: 4.0
-        cpanohm:
+        rho_cp_anohm:
           value: 20000000.0
-        kkanohm:
+        k_anohm:
           value: 1.2
         ohm_threshold_summer_winter:
           value: 10.0
@@ -1664,11 +1664,11 @@ sites:
           value: 0.000
         emis:
           value: 0.95
-        chanohm:
+        ch_anohm:
           value: 4.0
-        cpanohm:
+        rho_cp_anohm:
           value: 100000.0
-        kkanohm:
+        k_anohm:
           value: 1.2
         ohm_threshold_summer_winter:
           value: 10.0

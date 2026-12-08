@@ -304,6 +304,37 @@ the run period.
 If your file does have a ``schema_version`` line, ``suews schema migrate``
 applies, as shown in the sections below.
 
+.. _schema_dev25_strict_loader:
+
+Upgrading to Schema 2026.6.dev25
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``2026.6.dev25`` makes the loader read only the current schema:
+
+- **Unknown keys refused everywhere**: every block of the configuration,
+  including ``ref`` blocks, ``waterdist`` and the hourly and ten-minute
+  profiles, now refuses a key it does not declare instead of ignoring it.
+- **Older spellings refused**: ``SUEWSConfig.from_yaml`` and
+  ``SUEWSConfig.from_dict`` no longer rename older field names or move
+  older shapes (for example ``netradiationmethod``, flat STEBBS switches,
+  ``model.control.forcing_file``, ``model.control.output_file``). The
+  refusal names the key and its path.
+- **Labelled older files still load**: a file whose ``schema_version`` is
+  older than the installed schema is converted in memory with the
+  converter's steps when it is loaded, and a one-line notice suggests
+  ``suews convert`` to save the converted file.
+- **Unlabelled files are read as current**: a file without
+  ``schema_version`` that uses older names is refused; convert it once
+  with the release that wrote it, as in
+  :ref:`yaml_unsigned_release_configs`.
+
+Files already at ``2026.6.dev24`` need no content change; to update the
+label:
+
+.. code-block:: bash
+
+   suews schema migrate site.yml
+
 .. _schema_dev24_day_night_profile_scale:
 
 Upgrading to Schema 2026.6.dev24

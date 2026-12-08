@@ -2949,9 +2949,14 @@ def create_analysis_report(
                     report_lines.append(
                         f"   You selected --mode public. Consider to either remove these names or switch to --mode dev"
                     )
-                else:
+                elif allowed_sections:
                     report_lines.append(
                         f"   Suggested fix: Remove parameter, change code in data_model to allow extra parameters in this location, \n or move to an allowed nested section ({allowed_sections})"
+                    )
+                else:
+                    # Every configuration block refuses undeclared keys.
+                    report_lines.append(
+                        "   Suggested fix: Remove parameter, or change code in data_model to allow extra parameters in this location"
                     )
 
         report_lines.append("")

@@ -85,14 +85,15 @@ Basic Usage
 A dry run takes exactly one file and skips forcing checks unless
 ``--forcing on`` is passed, so its verdict is at most ``config_runnable``
 (see :ref:`api_command_line` for all ``suews validate`` flags and defaults).
-A dry run accepts outdated names that the data model itself maps to current
-ones (for example ``soildepth`` for ``soil_depth``), but not every rename
-the full run applies: ``diagmethod`` and a thermal-layer ``cp`` (the renames
-in the report excerpt below) still give a dry-run error, either as an
-unknown input or, with ``--science-fixes apply``, as a missing current
-parameter, whereas
+A dry run reads only current names: an outdated name (for example
+``soildepth`` for ``soil_depth``, or ``diagmethod`` and a thermal-layer
+``cp``, the renames in the report excerpt below) gives a dry-run error,
+either as an unknown input or, with ``--science-fixes apply``, as a missing
+current parameter, whereas
 ``suews validate`` without ``--dry-run`` renames them and writes the result
-to the updated YAML. If a dry run of an older file reports unknown or
+to the updated YAML. One older form still passes a dry run with
+``--science-fixes apply``: the flat STEBBS switches of schema 2026.5, which
+the science fixes fold into the nested ``stebbs`` block. If a dry run of an older file reports unknown or
 missing parameters, run ``suews validate`` once without ``--dry-run`` and
 check the updated YAML.
 

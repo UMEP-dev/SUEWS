@@ -887,10 +887,10 @@ def test_dry_run_surfaces_skipped_seasonal_checks_warning(tmp_path: Path) -> Non
     "ignore:ModelPhysics.*flat STEBBS.*:DeprecationWarning"
 )
 @pytest.mark.parametrize("science_fixes", ["suggest", "off", "apply"])
-def test_dry_run_accepts_legacy_flat_stebbs_across_all_science_fix_modes(
+def test_dry_run_legacy_flat_stebbs_by_science_fix_mode(
     tmp_path: Path, science_fixes: str
 ) -> None:
-    """Legacy flat STEBBS representation is accepted consistently across suggest, off, and apply dry-run."""
+    """A dry run reads only the nested STEBBS block: the legacy flat form is refused, unless fixes are applied."""
     data = _load_sample_dict()
     physics = data["model"]["physics"]
     nested_stebbs = physics.pop("stebbs")
@@ -921,10 +921,15 @@ def test_dry_run_accepts_legacy_flat_stebbs_across_all_science_fix_modes(
             str(flat_path),
         ],
     )
-    assert res.exit_code == 0, res.output
     env = json.loads(res.stdout)
-    assert env["data"]["is_valid"] is True
-    assert env["errors"] == []
+    if science_fixes == "apply":
+        assert res.exit_code == 0, res.output
+        assert env["data"]["is_valid"] is True
+        assert env["errors"] == []
+    else:
+        assert res.exit_code != 0, res.output
+        assert env["data"]["is_valid"] is False
+        assert "capacitance" in res.output
 
 
 def test_suews_config_child_edits_repair_omitted_stebbs_block() -> None:

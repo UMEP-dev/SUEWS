@@ -2191,16 +2191,14 @@ def test_is_physics_explicitly_configured_false_for_empty_physics_mapping():
     assert cfg._needs_rsl_validation() is False
 
 
-def test_is_physics_explicitly_configured_recognises_legacy_alias():
-    """Legacy physics key names (rslmethod) still mark canonical options configured."""
+def test_legacy_physics_key_refused_not_read_as_configured():
+    """A legacy physics key name (rslmethod) is refused, not read as the current option."""
     data = _load_sample_config_dict()
     data["model"]["physics"].pop("roughness_sublayer", None)
     data["model"]["physics"]["rslmethod"] = {"value": 2}
 
-    with pytest.warns(DeprecationWarning, match="rslmethod"):
-        cfg = SUEWSConfig.from_dict(data)
-    assert cfg._is_physics_explicitly_configured("roughness_sublayer") is True
-    assert cfg._needs_rsl_validation() is True
+    with pytest.raises(ValueError, match="rslmethod"):
+        SUEWSConfig.from_dict(data)
 
 
 def test_is_physics_explicitly_configured_false_for_unknown_option():

@@ -104,7 +104,8 @@ def fold_storage_heat_ohm_inc_qf(
     without changing downstream state layout.
 
     ``legacy_nested`` also folds the 2026.5 (release 2026.6.5) spelling
-    ``storage_heat.ohm_inc_qf`` / ``storage_heat.ohmincqf``.
+    ``storage_heat.ohm_inc_qf`` / ``storage_heat.ohmincqf``; the strict
+    loader passes ``False`` because the converter owns that spelling.
     """
     storage = values.get("storage_heat")
     if not isinstance(storage, Mapping):

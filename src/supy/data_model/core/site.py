@@ -124,25 +124,10 @@ from .surface import (
 )
 from .ohm import OHMCoefficients, OHM_Coefficient_season_wetness
 from .field_renames import (
-    LAIPARAMS_RENAMES,
-    VEGETATEDSURFACEPROPERTIES_RENAMES,
-    EVETRPROPERTIES_RENAMES,
-    DECTRPROPERTIES_RENAMES,
-    ARCHETYPEPROPERTIES_DEV3_RENAMES,
-    ARCHETYPEPROPERTIES_DEV6_RENAMES,
-    ARCHETYPEPROPERTIES_DEV7_RENAMES,
-    ARCHETYPEPROPERTIES_DEV12_RENAMES,
     ARCHETYPEPROPERTIES_DEV7_TO_PASCAL,
     ARCHETYPEPROPERTIES_RENAMES,
-    ARCHETYPEPROPERTIES_PASCAL_RENAMES,
-    STEBBSPROPERTIES_DEV3_RENAMES,
-    STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC,
-    STEBBSPROPERTIES_DEV12_RENAMES,
     STEBBSPROPERTIES_DEV9_TO_PASCAL,
     STEBBSPROPERTIES_RENAMES,
-    SNOWPARAMS_RENAMES,
-    SNOWPARAMS_INTERMEDIATE_RENAMES,
-    apply_field_renames,
 )
 from .human_activity import (
     AnthropogenicEmissions,
@@ -413,7 +398,9 @@ class Conductance(DataModelBase):
         },
     )
 
-    ref: Optional[Reference] = Reference(ref="Test ref", DOI="test doi", ID="test id")
+    # ``Reference`` has no ``ref`` field; the ``ref="Test ref"`` this default
+    # once passed was dropped, so the default keeps the two fields it had.
+    ref: Optional[Reference] = Reference(DOI="test doi", ID="test id")
 
     def _to_df_state_cols(self, grid_id: int) -> dict:
         scalar_params = {
@@ -760,13 +747,6 @@ class LAIParams(DataModelBase):
             )
         return value
 
-    @model_validator(mode="before")
-    @classmethod
-    def _rename_lai_fields(cls, values):
-        if isinstance(values, dict):
-            return apply_field_renames(values, LAIPARAMS_RENAMES, cls.__name__)
-        return values
-
     def _to_df_state_cols(self, grid_id: int, surf_idx: int) -> dict:
         veg_idx = surf_idx - 2
         lai_params = {
@@ -1042,15 +1022,6 @@ class VegetatedSurfaceProperties(SurfaceProperties):
 
     ref: Optional[Reference] = None
 
-    @model_validator(mode="before")
-    @classmethod
-    def _rename_vegetation_fields(cls, values):
-        if isinstance(values, dict):
-            return apply_field_renames(
-                values, VEGETATEDSURFACEPROPERTIES_RENAMES, cls.__name__
-            )
-        return values
-
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
         items = super()._to_df_state_items(grid_id)
         surf_idx = self.get_surface_index()
@@ -1173,13 +1144,6 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
 
     ref: Optional[Reference] = None
 
-    @model_validator(mode="before")
-    @classmethod
-    def _rename_evetr_fields(cls, values):
-        if isinstance(values, dict):
-            return apply_field_renames(values, EVETRPROPERTIES_RENAMES, cls.__name__)
-        return values
-
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
         updates: dict[tuple[str, str], object] = {}
         for attr, col_name in (
@@ -1298,13 +1262,6 @@ class DectrProperties(VegetatedSurfaceProperties):
     )
 
     ref: Optional[Reference] = None
-
-    @model_validator(mode="before")
-    @classmethod
-    def _rename_dectr_fields(cls, values):
-        if isinstance(values, dict):
-            return apply_field_renames(values, DECTRPROPERTIES_RENAMES, cls.__name__)
-        return values
 
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
         updates: dict[tuple[str, str], object] = {}
@@ -1720,10 +1677,7 @@ class SnowParams(DataModelBase):
             object.__setattr__(inst, "_snow_profile_validation_active", True)
             return inst
 
-        renamed = apply_field_renames(dict(data), SNOWPARAMS_RENAMES, cls.__name__)
-        renamed = apply_field_renames(
-            renamed, SNOWPARAMS_INTERMEDIATE_RENAMES, cls.__name__
-        )
+        renamed = dict(data)
         stashed: dict[str, Any] = {}
         stripped: dict[str, Any] = {}
         from .human_activity import _normalise_inactive_hourly_profile
@@ -1755,16 +1709,6 @@ class SnowParams(DataModelBase):
             active=scalars_active, profile_active=profile_active
         )
         return inst
-
-    @model_validator(mode="before")
-    @classmethod
-    def _rename_snow_fields(cls, values):
-        if isinstance(values, dict):
-            values = apply_field_renames(values, SNOWPARAMS_RENAMES, cls.__name__)
-            values = apply_field_renames(
-                values, SNOWPARAMS_INTERMEDIATE_RENAMES, cls.__name__
-            )
-        return values
 
     @model_validator(mode="after")
     def _reject_non_finite_snow_scalars(self) -> "SnowParams":
@@ -2151,30 +2095,6 @@ class ArchetypeProperties(DataModelBase):
     """Urban morphology and archetype properties."""
 
     model_config = ConfigDict(title="Archetype Properties")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _rename_archetype_fields(cls, values):
-        if isinstance(values, dict):
-            values = apply_field_renames(
-                values, ARCHETYPEPROPERTIES_RENAMES, cls.__name__
-            )
-            values = apply_field_renames(
-                values, ARCHETYPEPROPERTIES_PASCAL_RENAMES, cls.__name__
-            )
-            values = apply_field_renames(
-                values, ARCHETYPEPROPERTIES_DEV3_RENAMES, cls.__name__
-            )
-            values = apply_field_renames(
-                values, ARCHETYPEPROPERTIES_DEV6_RENAMES, cls.__name__
-            )
-            values = apply_field_renames(
-                values, ARCHETYPEPROPERTIES_DEV7_RENAMES, cls.__name__
-            )
-            values = apply_field_renames(
-                values, ARCHETYPEPROPERTIES_DEV12_RENAMES, cls.__name__
-            )
-        return values
 
     # Not used in STEBBS - DAVE only
     # BuildingCode='1'
@@ -2831,24 +2751,7 @@ class ArchetypeProperties(DataModelBase):
             inst._sync_stebbs_validation_state(active=True)
             return inst
 
-        renamed = apply_field_renames(
-            dict(data), ARCHETYPEPROPERTIES_RENAMES, cls.__name__
-        )
-        renamed = apply_field_renames(
-            renamed, ARCHETYPEPROPERTIES_PASCAL_RENAMES, cls.__name__
-        )
-        renamed = apply_field_renames(
-            renamed, ARCHETYPEPROPERTIES_DEV3_RENAMES, cls.__name__
-        )
-        renamed = apply_field_renames(
-            renamed, ARCHETYPEPROPERTIES_DEV6_RENAMES, cls.__name__
-        )
-        renamed = apply_field_renames(
-            renamed, ARCHETYPEPROPERTIES_DEV7_RENAMES, cls.__name__
-        )
-        renamed = apply_field_renames(
-            renamed, ARCHETYPEPROPERTIES_DEV12_RENAMES, cls.__name__
-        )
+        renamed = dict(data)
         stashed: dict[str, Any] = {}
         stripped: dict[str, Any] = {}
         for key, val in renamed.items():
@@ -3222,22 +3125,6 @@ class StebbsProperties(DataModelBase):
         **{new: old for old, new in STEBBSPROPERTIES_RENAMES.items()},
         **STEBBSPROPERTIES_DEV9_TO_PASCAL,
     }
-
-    @model_validator(mode="before")
-    @classmethod
-    def _rename_stebbs_fields(cls, values):
-        if isinstance(values, dict):
-            values = apply_field_renames(values, STEBBSPROPERTIES_RENAMES, cls.__name__)
-            values = apply_field_renames(
-                values, STEBBSPROPERTIES_DEV3_RENAMES, cls.__name__
-            )
-            values = apply_field_renames(
-                values, STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC, cls.__name__
-            )
-            values = apply_field_renames(
-                values, STEBBSPROPERTIES_DEV12_RENAMES, cls.__name__
-            )
-        return values
 
     convection_coefficient_wall_internal: Optional[FlexibleRefValue(float)] = Field(
         default=7.69,  # Default value calculated from the CIBSE GUIDE A, Table 3.47, Page 176
@@ -3825,18 +3712,7 @@ class StebbsProperties(DataModelBase):
 
         stebbs_active = _STEBBS_ACTIVE_CONTEXT.get()
         if stebbs_active is False and isinstance(data, Mapping):
-            renamed = apply_field_renames(
-                dict(data), STEBBSPROPERTIES_RENAMES, cls.__name__
-            )
-            renamed = apply_field_renames(
-                renamed, STEBBSPROPERTIES_DEV3_RENAMES, cls.__name__
-            )
-            renamed = apply_field_renames(
-                renamed, STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC, cls.__name__
-            )
-            renamed = apply_field_renames(
-                renamed, STEBBSPROPERTIES_DEV12_RENAMES, cls.__name__
-            )
+            renamed = dict(data)
             shared_active = _STEBBS_SHARED_ACTIVE_FIELDS.get()
             stashed: dict[str, Any] = {}
             stripped: dict[str, Any] = {}
@@ -4513,6 +4389,7 @@ class SoilObservationConfig(DataModelBase):
     """
 
     model_config = ConfigDict(title="Soil Observation Configuration", extra="forbid")
+    _json_schema_closed: ClassVar[bool] = True
 
     layer_depth: FlexibleRefValue(float) = Field(
         gt=0,
@@ -4858,6 +4735,7 @@ class SiteProperties(DataModelBase):
         validate_assignment=True,  # This will validate fields on assignment
         validate_default=True,  # This will validate default values
     )
+    _json_schema_closed: ClassVar[bool] = True
 
     lat: FlexibleRefValue(float) = Field(
         ge=-90,

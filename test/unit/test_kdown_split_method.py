@@ -1,3 +1,5 @@
+from copy import deepcopy
+
 from pydantic import ValidationError
 import pytest
 import yaml
@@ -104,8 +106,17 @@ def test_shortwave_split_roundtrips_via_mapping_and_yaml(
         assert restored.model["physics"]["kdown_split_method"] == selector
 
 
-def test_config_migrates_legacy_spartacus_fraction_to_model_physics():
-    cfg = SUEWSConfig.model_validate(
+def _load_moved(data):
+    """Load after the converter step that moves the old SPARTACUS fraction (2026.5 -> 2026.6.dev1)."""
+    from supy.util.converter.yaml_upgrade import (
+        _apply_spartacus_kdown_direct_fraction_move,
+    )
+
+    return SUEWSConfig.model_validate(_apply_spartacus_kdown_direct_fraction_move(deepcopy(data)))
+
+
+def test_converter_moves_legacy_spartacus_fraction_to_model_physics():
+    cfg = _load_moved(
         {
             "model": {"physics": {"kdown_split_method": "constant"}},
             "sites": [
@@ -125,8 +136,8 @@ def test_config_migrates_legacy_spartacus_fraction_to_model_physics():
     assert state.loc[1, ("sw_dn_direct_frac", "0")] == 0.33
 
 
-def test_config_migrates_matching_legacy_spartacus_fractions():
-    cfg = SUEWSConfig.model_validate(
+def test_converter_moves_matching_legacy_spartacus_fractions():
+    cfg = _load_moved(
         {
             "model": {"physics": {"kdown_split_method": "constant"}},
             "sites": [
@@ -154,9 +165,11 @@ def test_config_migrates_matching_legacy_spartacus_fractions():
     assert state.loc[2, ("sw_dn_direct_frac", "0")] == 0.33
 
 
-def test_config_rejects_mixed_legacy_spartacus_fractions():
-    with pytest.raises(ValidationError, match="multiple distinct values"):
-        SUEWSConfig.model_validate(
+def test_converter_rejects_mixed_legacy_spartacus_fractions():
+    from supy.util.converter.yaml_upgrade import YamlUpgradeError
+
+    with pytest.raises(YamlUpgradeError, match="multiple distinct values"):
+        _load_moved(
             {
                 "model": {"physics": {"kdown_split_method": "constant"}},
                 "sites": [

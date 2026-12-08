@@ -3,9 +3,17 @@
 
 Writes ``src/supy/data_model/configuration/artefacts/<lineage>/<release>/``
 (``schema.json``, ``manifest.json``) and the index ``artefacts/index.json``
-(``lineages``: ``lineage -> {release: manifest digest}``). A leaf is keyed by
-its lineage label in ``version.SCHEMA_VERSIONS``. Only formal releases are
-frozen.
+(``lineages``: ``lineage -> {release: manifest digest}``; ``pending``: the
+release tags not frozen yet). A leaf is keyed by its lineage label in
+``version.SCHEMA_VERSIONS``. Only formal releases are frozen.
+
+Freezing is a post-publication step, because it installs the release's
+published wheel. The release PR adds the new tag to ``RELEASE_LINEAGE``,
+``CURRENT_SCHEMA_VERSIONS`` and the index's ``pending`` list; once the wheel
+is on PyPI, a follow-up PR runs ``--release <tag>``, which writes the leaf
+and drops the tag from ``pending``. ``--check`` fails if a formal release has
+neither an artefact nor a pending entry, if ``pending`` holds anything but
+the newest formal release, or if a pending release already has an artefact.
 
 The export runs inside each release's own environment, in
 ``freeze_configuration_schema_inner.py``, which also holds the closing rule
@@ -18,7 +26,8 @@ Usage
     # a release: install its wheel from PyPI, verified by digest, and freeze it
     python scripts/data_model/freeze_configuration_schema.py --release 2026.6.5
 
-    # integrity: index against leaves, digests, canonical bytes, closure, mapping
+    # integrity: index against leaves, pending rule, digests, canonical bytes,
+    # closure, mapping
     python scripts/data_model/freeze_configuration_schema.py --check
 
 A release environment is ``uv venv --python 3.12``; the release's wheel for
@@ -41,6 +50,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -76,6 +86,7 @@ CURRENT_SCHEMA_VERSIONS: dict[str, str] = {
 }
 
 LEAF_FILES = ("schema.json", "manifest.json")
+RELEASE_TAG = re.compile(r"\d+\.\d+\.\d+(\.\d+)?")
 
 
 class FreezeFailure(RuntimeError):
@@ -113,6 +124,16 @@ def _version_constant(name: str):
             if isinstance(target, ast.Name) and target.id == name:
                 return ast.literal_eval(node.value)
     raise FreezeFailure(f"{name} not found in version.py")
+
+
+def release_key(tag: str) -> tuple[int, ...]:
+    """Sort key for a CalVer release tag (``YYYY.M.D`` or ``YYYY.M.D.PATCH``)."""
+    return tuple(int(part) for part in tag.split("."))
+
+
+def newest_release() -> str:
+    """Return the newest formal release in ``RELEASE_LINEAGE``."""
+    return max(RELEASE_LINEAGE, key=release_key)
 
 
 def lineage_labels() -> list[str]:
@@ -282,14 +303,22 @@ def export(python: Path) -> tuple[bytes, dict]:
 # ---------------------------------------------------------------------------
 
 
-def build_index() -> dict[str, dict]:
+def read_pending() -> list[str]:
+    """Return the ``pending`` list of the committed index (empty if none)."""
+    if not INDEX.is_file():
+        return []
+    return list(json.loads(INDEX.read_text(encoding="utf-8")).get("pending", []))
+
+
+def build_index(pending: list[str]) -> dict:
+    """Return the index for the leaves on disk and the given pending tags."""
     lineages: dict[str, dict[str, str]] = {}
     for manifest_path in sorted(ARTEFACTS.glob("*/*/manifest.json")):
         release, lineage = manifest_path.parent.name, manifest_path.parent.parent.name
         lineages.setdefault(lineage, {})[release] = digest_bytes(
             manifest_path.read_bytes()
         )
-    return {"lineages": lineages}
+    return {"lineages": lineages, "pending": sorted(set(pending), key=release_key)}
 
 
 def freeze_release(version: str, work: Path) -> None:
@@ -337,8 +366,53 @@ def freeze_release(version: str, work: Path) -> None:
     leaf.mkdir(parents=True, exist_ok=True)
     (leaf / "schema.json").write_bytes(schema_bytes)
     (leaf / "manifest.json").write_bytes(dump_json(manifest))
-    INDEX.write_bytes(dump_json(build_index()))
+    pending = [tag for tag in read_pending() if tag != version]
+    INDEX.write_bytes(dump_json(build_index(pending)))
     print(f"froze {version} as {lineage}/{version}: {len(schema_bytes)} bytes")
+
+
+def _read_pending_entries(index: dict, problems: list[str]) -> list[str]:
+    """Return the index's well-formed pending tags, reporting any others."""
+    pending = index.get("pending")
+    if not isinstance(pending, list):
+        problems.append("artefacts/index.json: pending must be a list of release tags")
+        return []
+    malformed = [
+        tag
+        for tag in pending
+        if not (isinstance(tag, str) and RELEASE_TAG.fullmatch(tag))
+    ]
+    if malformed:
+        problems.append(
+            "artefacts/index.json: pending holds entries that are not release tags: "
+            f"{malformed!r}"
+        )
+    return [tag for tag in pending if tag not in malformed]
+
+
+def _pending_problems(
+    pending: list[str],
+    expected: set[tuple[str, str]],
+    on_disk: set[tuple[str, str]],
+) -> list[str]:
+    """Apply the pending rule to the formal releases and the leaves on disk."""
+    problems = [
+        f"release {release} has neither an artefact under {lineage}/ "
+        "nor a pending entry"
+        for lineage, release in sorted(expected - on_disk)
+        if release not in pending
+    ]
+    newest = newest_release()
+    frozen = {release for _, release in on_disk}
+    for tag in pending:
+        if tag != newest:
+            problems.append(
+                f"pending holds {tag}, which is not the newest formal release "
+                f"({newest})"
+            )
+        if tag in frozen:
+            problems.append(f"release {tag} is pending but already has an artefact")
+    return problems
 
 
 def check() -> list[str]:
@@ -347,7 +421,8 @@ def check() -> list[str]:
         return ["artefacts/index.json is missing"]
     problems: list[str] = []
     index = json.loads(INDEX.read_text(encoding="utf-8"))
-    if index != build_index():
+    pending = _read_pending_entries(index, problems)
+    if index != build_index(pending):
         problems.append("artefacts/index.json does not match the leaves on disk")
     if INDEX.read_bytes() != dump_json(index):
         problems.append("artefacts/index.json is not in canonical form")
@@ -362,8 +437,7 @@ def check() -> list[str]:
     on_disk = {(p.parent.name, p.name) for p in ARTEFACTS.glob("*/*") if p.is_dir()}
     for lineage, release in sorted(on_disk - expected):
         problems.append(f"{lineage}/{release} is not a release in RELEASE_LINEAGE")
-    for lineage, release in sorted(expected - on_disk):
-        problems.append(f"release {release} has no artefact under {lineage}/")
+    problems += _pending_problems(pending, expected, on_disk)
     for lineage, release in sorted(on_disk & expected):
         leaf = ARTEFACTS / lineage / release
         if lineage not in known:

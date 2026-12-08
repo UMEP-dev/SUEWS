@@ -6,9 +6,12 @@ These checks read the committed artefacts under
 a change to any of them fails until the pin is changed with it.
 
 The artefacts are the releases' exports alone, without the input forms
-their loaders also accepted (gh#2734 adds those). Each release's own sample
-uses some of those forms, so it does not fit its bare export: the places
-where it does not are pinned below, checked with ``jsonschema`` directly.
+their loaders also accepted (gh#2734 adds those). The errors that
+``jsonschema`` reports when each release's own sample is checked against its
+bare export are pinned below as a snapshot, so that any change to the
+artefacts or the samples shows. The snapshot says nothing about whether a
+release's loader accepted its sample; gh#2734 checks the samples against the
+accepted forms.
 """
 
 from __future__ import annotations
@@ -50,29 +53,31 @@ CURRENT_SCHEMA_VERSIONS = {
 
 # Manifest digests of the released leaves. A released artefact never
 # changes: regenerate it only to fix the generator, and say so in the PR.
+# Moved by gh#2738 when opened_before_closing began to count objects with no
+# additionalProperties as open; no schema.json byte changed.
 RELEASED_DIGESTS = {
     "2025.10": {
-        "2025.10.15": "sha256:7fd6f7d04274d0ed6461e3c9d0e6563e4b8e27a8c090482bfea8ad445ccef49f"
+        "2025.10.15": "sha256:ee64adea7eedb9ea5b0127c3f3ab951f67b83b2e68d444304c19582d2b39f9ff"
     },
     "2025.12": {
-        "2025.11.20": "sha256:ffa1e4a1d02ead9e3a6ac1a685e5f12e32de4cd42a4f5dc19bf248525d15ddae"
+        "2025.11.20": "sha256:345d65ca891b0fcafe8ff01282055e65eec1488fab2045ca87bc77609c011c6d"
     },
     "2026.1": {
-        "2026.1.28": "sha256:69d75ffd463bc4ace4c4b3f49340fc8099916206443492c9dd9a54df97092bcc"
+        "2026.1.28": "sha256:a9c55acc7e2d6656d8b2751a37746551902727005b240de9188e9fc1e09d2d89"
     },
     "2026.4": {
-        "2026.4.3": "sha256:0c6de6e68905532b9c5e82e0addd9a85b0f7cd33492a6c783aaa0a67ddeb23cb"
+        "2026.4.3": "sha256:707f1913464a43ab943e30d3c207d1895d3e8f4f964329af9955cba87e3eaa71"
     },
     "2026.5": {
-        "2026.6.5": "sha256:27a1a1fbc7c158dfb96f53cdaa0f3a363c92c529170e6584a3f9d8816700fbe9"
+        "2026.6.5": "sha256:b195cd2b2f278ee3e7781f37ca79dfe37156ae6a7ba3e8332aca62e686da4b0f"
     },
 }
 
-# Where each release's own sample does not fit its bare export, as
-# (path, JSON Schema keyword, what is there): the unexpected keys for
-# additionalProperties, otherwise the value in compact JSON. The sample uses
-# an input form at each place.
-SAMPLE_FORM_USES = {
+# Snapshot of the errors jsonschema reports for each release's own sample
+# against its bare export, as (path, JSON Schema keyword, what is there):
+# the unexpected keys for additionalProperties, otherwise the value in
+# compact JSON. A snapshot only: it makes no claim about loader acceptance.
+SAMPLE_BARE_SCHEMA_ERRORS = {
     "2025.10.15": [
         (
             "sites.0.initial_states.hdd_id",
@@ -160,7 +165,12 @@ def test_index_matches_leaves_and_digests() -> None:
             assert manifest["release"] == leaf.name
             schema_bytes = (leaf / "schema.json").read_bytes()
             assert _digest(schema_bytes) == manifest["files"]["schema.json"]
-    assert _index() == {"lineages": on_disk}
+    index = _index()
+    assert set(index) == {"lineages", "pending"}
+    assert index["lineages"] == on_disk
+    # A release PR adds its tag here before the wheel exists (the freezer's
+    # --check holds the pending rule), so only the type is pinned.
+    assert isinstance(index["pending"], list)
 
 
 def test_release_mapping_is_pinned() -> None:
@@ -202,6 +212,19 @@ def test_schema_refuses_unknown_labels(label: str) -> None:
         frozen_schema.schema(label)
 
 
+def test_schema_refuses_a_pending_release(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    copied = tmp_path / "artefacts"
+    shutil.copytree(ARTEFACTS, copied)
+    index = json.loads((copied / "index.json").read_text(encoding="utf-8"))
+    index["pending"] = ["2026.12.1"]
+    (copied / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    monkeypatch.setattr(frozen_schema, "_artefacts_root", lambda: copied)
+    with pytest.raises(frozen_schema.FrozenSchemaError, match="no frozen"):
+        frozen_schema.schema("2026.12.1")
+
+
 @pytest.mark.parametrize("target", ["schema.json", "manifest.json"])
 def test_schema_refuses_an_artefact_that_does_not_verify(
     target: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -215,7 +238,7 @@ def test_schema_refuses_an_artefact_that_does_not_verify(
         frozen_schema.schema("2025.12")
 
 
-def _form_uses(document, schema) -> list[tuple[str, str, str]]:
+def _bare_schema_errors(document, schema) -> list[tuple[str, str, str]]:
     found = []
     for error in Draft202012Validator(schema).iter_errors(document):
         if error.validator == "additionalProperties":
@@ -228,10 +251,12 @@ def _form_uses(document, schema) -> list[tuple[str, str, str]]:
 
 
 @pytest.mark.parametrize("release", sorted(RELEASE_LINEAGE))
-def test_release_sample_fits_except_where_it_uses_a_form(release: str) -> None:
+def test_release_sample_bare_schema_errors_snapshot(release: str) -> None:
     document = _yaml(RELEASE_SAMPLES / f"{release}.yml")
     schema = frozen_schema.schema(release)
-    assert _form_uses(document, schema) == sorted(map(tuple, SAMPLE_FORM_USES[release]))
+    assert _bare_schema_errors(document, schema) == sorted(
+        map(tuple, SAMPLE_BARE_SCHEMA_ERRORS[release])
+    )
 
 
 @pytest.mark.parametrize("release", sorted(RELEASE_LINEAGE))
@@ -239,6 +264,6 @@ def test_unknown_key_is_refused_by_each_release(release: str) -> None:
     document = _yaml(RELEASE_SAMPLES / f"{release}.yml")
     document["model"]["control"]["not_a_key"] = 1
     document["not_a_section"] = {}
-    uses = _form_uses(document, frozen_schema.schema(release))
-    assert ("model.control", "additionalProperties", "not_a_key") in uses
-    assert ("", "additionalProperties", "not_a_section") in uses
+    errors = _bare_schema_errors(document, frozen_schema.schema(release))
+    assert ("model.control", "additionalProperties", "not_a_key") in errors
+    assert ("", "additionalProperties", "not_a_section") in errors

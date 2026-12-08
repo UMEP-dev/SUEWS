@@ -14,10 +14,12 @@ from supy._model_registry import (
 # API-surface tests (read-only registry loader); see .claude/rules/tests/patterns.md.
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-SCHEMA")]
 
-# The release-tag -> schema mapping that yaml_upgrade._PACKAGE_TO_SCHEMA
-# shipped before the registry existed. The registry must reproduce it
-# exactly for these keys.
-HISTORICAL_PACKAGE_TO_SCHEMA = {
+# The approved retrospective release-tag -> schema mapping. It is the
+# mapping yaml_upgrade._PACKAGE_TO_SCHEMA shipped before the registry
+# existed, except that 2025.10.15 now has its own label, 2025.10, where it
+# used to share 2025.12 with 2025.11.20 (gh#2733). The registry must
+# reproduce it exactly for these keys.
+RETROSPECTIVE_PACKAGE_TO_SCHEMA = {
     "2025.10.15": "2025.10",
     "2025.11.20": "2025.12",
     "2026.1.28": "2026.1",
@@ -51,8 +53,8 @@ def test_enums_are_constrained():
         assert v.reproducibility in _ALLOWED_REPRO, v.tag
 
 
-def test_schema_for_matches_historical_literal():
-    for tag, schema in HISTORICAL_PACKAGE_TO_SCHEMA.items():
+def test_schema_for_matches_the_retrospective_mapping():
+    for tag, schema in RETROSPECTIVE_PACKAGE_TO_SCHEMA.items():
         assert schema_for(tag) == schema
 
 

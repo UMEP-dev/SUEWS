@@ -28,6 +28,7 @@ Never push commits directly to `master`. Prepare every release on a `release/YYY
    - Fold the per-PR fragments first: `python scripts/suews/fold_changelog.py` (see `changes/README.md`). The GitHub Release notes are cut from `CHANGELOG.md`, so an unfolded fragment is missing from them.
    - Update `CHANGELOG.md` (`### DD Mon YYYY` + `- [category][status] ...`), `src/supy/_model_registry/registry.yaml`, and `.github/releases/YYYY.M.D.md` (filtering out `[experimental]` and `[internal]` items; feeds both GitHub Releases and `https://suews.io/releases/`).
    - Export the JSON Schema to a scratch path (no copy is committed) and run the stray-`.dev` schema checks in `.claude/rules/docs/release-docs-sanity.md`.
+   - Mark the release's configuration schema as pending freeze: add `YYYY.M.D` to `RELEASE_LINEAGE` (with its schema label, as in `registry.yaml`) and `CURRENT_SCHEMA_VERSIONS` in `scripts/data_model/freeze_configuration_schema.py`, and to `pending` in `src/supy/data_model/configuration/artefacts/index.json`. The schema cannot be frozen yet, because freezing installs the published wheel; `python scripts/data_model/freeze_configuration_schema.py --check` passes with the newest release pending and fails if any formal release has neither an artefact nor a pending entry.
 5. **Merge Release PR via Merge Queue**: Open `Release YYYY.M.D` PR, wait for `pr-gate`, and enqueue via `/queue-pr` / `gh pr merge --auto`.
 6. **Tag the Merge Commit on `master`**:
    ```bash
@@ -37,14 +38,20 @@ Never push commits directly to `master`. Prepare every release on a `release/YYY
    git push origin "YYYY.M.D"
    ```
 7. **Verify PyPI, GitHub Release & Zenodo**: `build-publish_to_pypi.yml` builds all platform wheels (`FULL_PLATFORMS`), runs the `all` test tier across `cp312..cp315`, uploads to PyPI, creates the GitHub Release, and triggers Zenodo DOI minting.
-8. **Publish Banner-Free `stable` Docs (`release-docs-archive.yml` + `pages-deploy.yml`)**: Because `build-publish_to_pypi.yml` creates the GitHub Release with `${{ github.token }}` (whose `release: published` event does not trigger other workflows), dispatch `release-docs-archive.yml` explicitly, wait for `suews-docs-YYYY.M.D.tar.gz` to upload, then dispatch `pages-deploy.yml`:
+8. **Freeze the Release's Configuration Schema (follow-up PR)**: Once the wheel is on PyPI, open a follow-up PR from `origin/master` that runs, on Linux:
+   ```bash
+   python scripts/data_model/freeze_configuration_schema.py --release YYYY.M.D
+   python scripts/data_model/freeze_configuration_schema.py --check
+   ```
+   `--release` installs the published wheel (verified against PyPI's sha256), exports the schema twice and writes `src/supy/data_model/configuration/artefacts/<lineage>/YYYY.M.D/` (`schema.json`, `manifest.json`), and drops the tag from `pending` in `artefacts/index.json`. In the same PR, add the release to `RELEASE_LINEAGE`, `CURRENT_SCHEMA_VERSIONS`, `RELEASED_DIGESTS` (the new manifest digest from `index.json`) and `SAMPLE_BARE_SCHEMA_ERRORS` in `test/unit/test_frozen_configuration_schema.py`. `--check` fails while an older release is still pending, so freeze each release before the next one is tagged.
+9. **Publish Banner-Free `stable` Docs (`release-docs-archive.yml` + `pages-deploy.yml`)**: Because `build-publish_to_pypi.yml` creates the GitHub Release with `${{ github.token }}` (whose `release: published` event does not trigger other workflows), dispatch `release-docs-archive.yml` explicitly, wait for `suews-docs-YYYY.M.D.tar.gz` to upload, then dispatch `pages-deploy.yml`:
    ```bash
    gh workflow run release-docs-archive.yml --ref master -f release_tag=YYYY.M.D --repo UMEP-dev/SUEWS
    # Once suews-docs-YYYY.M.D.tar.gz is attached to the GitHub Release:
    gh workflow run pages-deploy.yml --ref master --repo UMEP-dev/SUEWS
    ```
    Verify `https://docs.suews.io/stable/inputs/forcing-data.html` contains zero occurrences of `built from a development version`, and confirm the new entry appears on `https://suews.io/releases/`.
-9. **Post-Release Follow-Through**: Record the released version in `benchmark/results/index.json` + `site/benchmark/`, open a PR to `UMEP-dev/umep-reqs` bumping `supy` to `YYYY.M.D` (standard version, no `rc1`), and optionally announce on the [SUEWS Community Forum (Discourse)](https://community.suews.io).
+10. **Post-Release Follow-Through**: Record the released version in `benchmark/results/index.json` + `site/benchmark/`, open a PR to `UMEP-dev/umep-reqs` bumping `supy` to `YYYY.M.D` (standard version, no `rc1`), and optionally announce on the [SUEWS Community Forum (Discourse)](https://community.suews.io).
 
 ---
 
@@ -87,8 +94,9 @@ flowchart TD
     PrepDocs --> OpenPR["5. Open Release PR & merge via GitHub Merge Queue"]
     OpenPR --> TagMaster["6. Tag merge commit YYYY.M.D on origin/master & push tag"]
     TagMaster --> Actions["7. CI builds FULL_PLATFORMS wheels -> PyPI + GitHub Release + Zenodo DOI"]
-    Actions --> Archive["8. Dispatch release-docs-archive.yml (tarball), then dispatch pages-deploy.yml"]
-    Archive --> PostSteps["9. Verify Pages stable banner-free & /releases/, record benchmark index, PR to umep-reqs, announce on Discourse"]
+    Actions --> Freeze["8. Follow-up PR: freeze_configuration_schema.py --release YYYY.M.D (writes the leaf, drops the tag from pending)"]
+    Freeze --> Archive["9. Dispatch release-docs-archive.yml (tarball), then dispatch pages-deploy.yml"]
+    Archive --> PostSteps["10. Verify Pages stable banner-free & /releases/, record benchmark index, PR to umep-reqs, announce on Discourse"]
 ```
 
 ---
@@ -217,8 +225,10 @@ Zenodo. https://doi.org/10.5281/zenodo.XXXXXXX
 - [ ] Knowledge pack freshness verified via `python scripts/lint/check_knowledge_pack_freshness.py --base <last-release-tag>` (built into wheel by Meson; untracked in git)
 - [ ] Pre-release **Benchmark gate** passed and recorded on the `2-meta:release` issue
 - [ ] `changes/` fragments folded into `CHANGELOG.md`; `CHANGELOG.md`, `src/supy/_model_registry/registry.yaml`, and `.github/releases/YYYY.M.D.md` prepared (`[experimental]`/`[internal]` filtered out of public notes)
+- [ ] Release tag added to `RELEASE_LINEAGE` and `CURRENT_SCHEMA_VERSIONS` in `scripts/data_model/freeze_configuration_schema.py` and to `pending` in `artefacts/index.json`; `freeze_configuration_schema.py --check` passes
 - [ ] Release PR merged to `master` through the GitHub merge queue
 - [ ] Annotated tag `YYYY.M.D` created on the merge commit and pushed to `origin`
 - [ ] PyPI (`https://pypi.org/project/supy/`), GitHub Release, and Zenodo DOI verified
+- [ ] Follow-up PR merged: `freeze_configuration_schema.py --release YYYY.M.D` wrote the leaf and dropped the tag from `pending`; the unit test's release maps and `RELEASED_DIGESTS` moved with it
 - [ ] `release-docs-archive.yml --ref master -f release_tag=YYYY.M.D` dispatched and `suews-docs-YYYY.M.D.tar.gz` uploaded; `pages-deploy.yml --ref master` dispatched and `https://docs.suews.io/stable/` verified free of `built from a development version` and `https://suews.io/releases/` updated
 - [ ] Benchmark result recorded in `benchmark/results/index.json` + `site/benchmark/`; `UMEP-dev/umep-reqs` PR opened with `supy==YYYY.M.D`; optional announcement posted on [https://community.suews.io](https://community.suews.io)

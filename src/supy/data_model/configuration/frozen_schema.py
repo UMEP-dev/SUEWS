@@ -19,7 +19,9 @@ Each leaf holds:
   export, and the release's ``CURRENT_SCHEMA_VERSION`` constant.
 
 ``artefacts/index.json`` maps each lineage to ``{release: digest}``, the
-digest being the sha256 of the leaf's ``manifest.json``.
+digest being the sha256 of the leaf's ``manifest.json``, and lists in
+``pending`` the newest release when it is tagged but not frozen yet; a
+pending release has no schema here until the follow-up PR freezes it.
 
 ``schema(label)`` returns one release's schema, verifying the digest chain
 (index, then manifest, then schema). It does not say which release a YAML

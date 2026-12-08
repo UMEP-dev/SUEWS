@@ -94,7 +94,9 @@ MODELPHYSICS_SUFFIX_RENAMES = {
 #   shape (both pre-#879 STEBBS layout). 2025.11.20 added fields and
 #   removed none, and its other changes (an enum split, tighter bounds,
 #   new defaults) leave the layout alone, so every `2025.12` route also
-#   serves `2025.10` (gh#2733 gave each release its own label).
+#   serves `2025.10` (gh#2733 gave each release its own label). One
+#   meaning differs: a 2025.10 `Wallx1` weights walls and roof, and these
+#   routes carry it to the walls only (gh#2742).
 # * `2026.1` covers the 2026.1.28 shape (post-#879 STEBBS clean-up; still
 #   pre-#1261 setpoint split, still carries DeepSoilTemperature and the
 #   DHW volume bounds).

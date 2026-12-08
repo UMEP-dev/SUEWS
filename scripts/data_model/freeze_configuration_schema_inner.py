@@ -97,14 +97,15 @@ def close_schema(schema_doc: dict[str, Any]) -> tuple[dict[str, Any], list[str]]
     Every schema with ``type: "object"`` that names ``properties`` gets
     ``additionalProperties: false``, whatever it had before; a map schema
     (no ``properties``) keeps its value schema. ``opened`` lists the defs
-    (``#`` for the root) holding such an object that the export left open,
-    with ``additionalProperties: true`` or a value schema.
+    (``#`` for the root) holding such an object that the export left open:
+    with no ``additionalProperties`` (open by default in JSON Schema),
+    ``additionalProperties: true`` or a value schema.
     """
     closed = copy.deepcopy(schema_doc)
     opened: set[str] = set()
     for node, pointer in list(_walk(closed, ROOT)):
         if node.get("type") == "object" and "properties" in node:
-            if node.get("additionalProperties", False) is not False:
+            if node.get("additionalProperties", True) is not False:
                 opened.add(_def_name(pointer))
             node["additionalProperties"] = False
     return closed, sorted(opened)

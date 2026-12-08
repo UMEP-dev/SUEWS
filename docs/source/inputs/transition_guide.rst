@@ -329,8 +329,9 @@ from one record of field names, so:
 - **One warning per old name**: each old spelling raises one
   ``DeprecationWarning`` naming the field's current name.
 
-``suews schema migrate`` only updates the ``schema_version`` line for this
-step:
+``suews schema migrate`` moves no key for this step: it updates the
+``schema_version`` line and runs the same checks and normalisations as any
+migration to the current schema:
 
 .. code-block:: bash
 

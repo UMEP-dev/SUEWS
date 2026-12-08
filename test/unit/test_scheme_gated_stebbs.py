@@ -111,8 +111,10 @@ _RELAXED_SWITCH_VALUES = (
     -999,
     {"value": 99},
 )
+# The ids pytest gave each value under the former stacked parametrisation, so
+# the per-switch cases keep their recorded node ids ("<value>-<switch>").
 _RELAXED_VALUE_IDS = (
-    "null", "wrapped-null", "tbd", "wrapped-tbd", "empty", "neg999", "wrapped-99",
+    "None", "relaxed_value1", "TBD", "relaxed_value3", "", "-999", "relaxed_value6",
 )
 # Each case runs the loader, engine export and both round trips (about 2 CPU
 # seconds). Relaxing every switch at once with each value covers every
@@ -122,15 +124,40 @@ _RELAXED_VALUE_IDS = (
 # after it checks each switch's lone null forms by YAML round trip alone.
 _STEBBS_RELAX_CASES = [
     pytest.param(tuple(REQUIRED_STEBBS_SWITCHES), value, id=f"all-{value_id}")
-    for value, value_id in zip(_RELAXED_SWITCH_VALUES, _RELAXED_VALUE_IDS, strict=True)
+    for value, value_id in zip(
+        _RELAXED_SWITCH_VALUES,
+        ("null", "wrapped-null", "tbd", "wrapped-tbd", "empty", "neg999", "wrapped-99"),
+        strict=True,
+    )
 ] + [
     pytest.param(
         (switch_name,),
         _RELAXED_SWITCH_VALUES[i % len(_RELAXED_SWITCH_VALUES)],
-        id=f"{switch_name}-{_RELAXED_VALUE_IDS[i % len(_RELAXED_VALUE_IDS)]}",
+        id=f"{_RELAXED_VALUE_IDS[i % len(_RELAXED_VALUE_IDS)]}-{switch_name}",
     )
     for i, switch_name in enumerate(REQUIRED_STEBBS_SWITCHES)
 ]
+
+
+def test_stebbs_relax_cases_cover_every_switch_value_pair_and_lone_switch():
+    """The 13 cases still relax every switch with every value, and each switch alone once."""
+    pairs = set()
+    lone = set()
+    for case in _STEBBS_RELAX_CASES:
+        switch_names, value = case.values
+        value_index = _RELAXED_SWITCH_VALUES.index(value)
+        pairs.update((name, value_index) for name in switch_names)
+        if len(switch_names) == 1:
+            lone.add(switch_names[0])
+    assert pairs == {
+        (name, i)
+        for name in REQUIRED_STEBBS_SWITCHES
+        for i in range(len(_RELAXED_SWITCH_VALUES))
+    }
+    assert lone == set(REQUIRED_STEBBS_SWITCHES)
+    assert len(_STEBBS_RELAX_CASES) == len(_RELAXED_SWITCH_VALUES) + len(
+        REQUIRED_STEBBS_SWITCHES
+    )
 
 
 @pytest.mark.parametrize("switch_names,relaxed_value", _STEBBS_RELAX_CASES)

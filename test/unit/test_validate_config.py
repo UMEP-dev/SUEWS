@@ -332,7 +332,9 @@ _LONGITUDE_CASES = [
 @pytest.mark.parametrize(
     "entry,mode,spelling",
     _LONGITUDE_CASES,
-    ids=["-".join(case) for case in _LONGITUDE_CASES],
+    # Same order as the ids of the former stacked parametrisation (spelling,
+    # mode, entry), so recorded durations still match the surviving cases.
+    ids=[f"{spelling}-{mode}-{entry}" for entry, mode, spelling in _LONGITUDE_CASES],
 )
 def test_site_longitude_normal_pipeline(
     tmp_path, monkeypatch, capsys, entry, mode, spelling
@@ -664,7 +666,12 @@ def test_reduced_pipeline_case_lists_keep_pairwise_coverage():
 @pytest.mark.parametrize(
     "mode,pipeline,spelling,form,canonical,alias",
     _SOIL_ALIAS_CASES,
-    ids=["-".join(case[:5]) for case in _SOIL_ALIAS_CASES],
+    # Same order as the ids of the former stacked parametrisation, so recorded
+    # durations still match the surviving cases.
+    ids=[
+        f"{canonical}-{alias}-{form}-{spelling}-{pipeline}-{mode}"
+        for mode, pipeline, spelling, form, canonical, alias in _SOIL_ALIAS_CASES
+    ],
 )
 def test_supported_soil_aliases_preserve_required_null_rejection(
     tmp_path, mode, pipeline, spelling, form, canonical, alias

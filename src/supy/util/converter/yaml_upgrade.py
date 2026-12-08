@@ -90,9 +90,13 @@ MODELPHYSICS_SUFFIX_RENAMES = {
 # changes (gh#1304) and how the retrospective audit settled on these
 # labels.
 #
-# * `2025.12` covers the 2025.10.15 / 2025.11.20 shape (pre-#879 STEBBS
-#   layout). 2025.10.15 lacks a few fields present in 2025.11.20, but
-#   those are additive so both tags share the schema.
+# * `2025.10` covers the 2025.10.15 shape and `2025.12` the 2025.11.20
+#   shape (both pre-#879 STEBBS layout). 2025.11.20 added fields and
+#   removed none, and its other changes (an enum split, tighter bounds,
+#   new defaults) leave the layout alone, so every `2025.12` route also
+#   serves `2025.10` (gh#2733 gave each release its own label). One
+#   meaning differs: a 2025.10 `Wallx1` weights walls and roof, and these
+#   routes carry it to the walls only (gh#2742).
 # * `2026.1` covers the 2026.1.28 shape (post-#879 STEBBS clean-up; still
 #   pre-#1261 setpoint split, still carries DeepSoilTemperature and the
 #   DHW volume bounds).
@@ -102,7 +106,7 @@ MODELPHYSICS_SUFFIX_RENAMES = {
 # DERIVED from src/supy/_model_registry/registry.yaml so the lineage has a
 # single source of truth; this fallback must stay equal to the derived map.
 _PACKAGE_TO_SCHEMA_FALLBACK: dict[str, str] = {
-    "2025.10.15": "2025.12",
+    "2025.10.15": "2025.10",
     "2025.11.20": "2025.12",
     "2026.1.28": "2026.1",
     "2026.4.3": "2026.4",
@@ -674,10 +678,11 @@ def _migrate_2025_12_to_2026_1(cfg: dict) -> dict:
     surface-temperature runtime state, the split-profile precursors, and
     the physical-constant slots moved internal).
 
-    2025.10.15 YAMLs are a subset of 2025.11.20 YAMLs (only additive
-    differences between them), so both route through this handler and
-    pick up the same delta; rename/drop helpers no-op when the source
-    field is absent.
+    2025.10.15 YAMLs share the 2025.11.20 layout less the fields
+    2025.11.20 added (its other changes, an enum split, tighter bounds and
+    new defaults, leave the layout alone), so both route through this
+    handler and pick up the same delta; rename/drop helpers no-op when the
+    source field is absent.
     """
     cfg = _strip_internal_only_fields(cfg)
     for arch in _walk_site_container(cfg, "building_archetype"):
@@ -3675,6 +3680,12 @@ _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = (
         )
     )
 )
+
+# 2025.10 (the 2025.10.15 shape) has the 2025.12 layout less the fields
+# 2025.11.20 added, so it takes every 2025.12 route.
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _source == "2025.12":
+        _HANDLERS.setdefault(("2025.10", _target), _handler)
 
 # ---------------------------------------------------------------------------
 # Public API

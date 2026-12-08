@@ -1,4 +1,5 @@
-"""The package->schema map must be derived from the registry and unchanged."""
+"""The package->schema map must be derived from the registry and match the
+approved retrospective mapping."""
 
 import pytest
 
@@ -13,8 +14,11 @@ from supy.util.converter.yaml_upgrade import (
 # gh#1300: every test file must carry a nature marker (api | physics).
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-SCHEMA")]
 
-HISTORICAL = {
-    "2025.10.15": "2025.12",
+# The approved retrospective mapping: what the map held before the registry
+# existed, except that 2025.10.15 now has its own label, 2025.10, where it
+# used to share 2025.12 with 2025.11.20 (gh#2733).
+RETROSPECTIVE = {
+    "2025.10.15": "2025.10",
     "2025.11.20": "2025.12",
     "2026.1.28": "2026.1",
     "2026.4.3": "2026.4",
@@ -22,12 +26,12 @@ HISTORICAL = {
 }
 
 
-def test_derived_map_equals_historical_literal():
-    assert _PACKAGE_TO_SCHEMA == HISTORICAL
+def test_derived_map_equals_the_retrospective_mapping():
+    assert _PACKAGE_TO_SCHEMA == RETROSPECTIVE
 
 
-def test_fallback_equals_historical_literal():
-    assert _PACKAGE_TO_SCHEMA_FALLBACK == HISTORICAL
+def test_fallback_equals_the_retrospective_mapping():
+    assert _PACKAGE_TO_SCHEMA_FALLBACK == RETROSPECTIVE
 
 
 def test_resolve_still_works():
@@ -39,7 +43,7 @@ def test_build_degrades_to_fallback_on_broken_registry(monkeypatch):
 
     registry.yaml is read lazily on the first call to list_model_versions(),
     so the failure surfaces inside _build_package_to_schema()'s comprehension,
-    not at the import guard. The build must still return the historical map.
+    not at the import guard. The build must still return the literal fallback.
     """
 
     def _raise():

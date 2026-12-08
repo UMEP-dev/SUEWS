@@ -253,15 +253,28 @@ def test_schema_refuses_a_pending_release(
     copied = tmp_path / "artefacts"
     shutil.copytree(ARTEFACTS, copied)
     index = json.loads((copied / "index.json").read_text(encoding="utf-8"))
+    monkeypatch.setattr(frozen_schema, "_artefacts_root", lambda: copied)
+    # Unknown, then pending: the answer changes only because of the index.
+    with pytest.raises(frozen_schema.FrozenSchemaError, match="no frozen"):
+        frozen_schema.schema("9999.1.1")
     index["pending"] = ["9999.1.1"]
     (copied / "index.json").write_text(json.dumps(index), encoding="utf-8")
-    monkeypatch.setattr(frozen_schema, "_artefacts_root", lambda: copied)
-    with pytest.raises(frozen_schema.FrozenSchemaError, match="no frozen"):
+    with pytest.raises(
+        frozen_schema.FrozenSchemaError,
+        match=r"'9999\.1\.1' is tagged but its configuration schema is not frozen",
+    ):
         frozen_schema.schema("9999.1.1")
 
 
 @pytest.mark.parametrize(
-    "index_bytes", [b"{}", b'{"lineages": [', b"[]", b'{"lineages": {"2025.10": 1}}']
+    "index_bytes",
+    [
+        b"{}",
+        b'{"lineages": [',
+        b"[]",
+        b'{"lineages": {"2025.10": 1}}',
+        b'{"lineages": {}, "pending": "2026.12.1"}',
+    ],
 )
 def test_schema_reports_a_damaged_index_as_its_own_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, index_bytes: bytes

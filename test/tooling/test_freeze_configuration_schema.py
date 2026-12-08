@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -381,6 +382,131 @@ def test_publish_rolls_back_when_interrupted_between_renames(
             freezer.INDEX: b"{}\n",
         })
     assert _snapshot(isolated) == before
+
+
+def test_publish_restores_the_old_bytes_of_a_replaced_file(
+    isolated: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A file that existed is replaced, then the index rename fails: the file
+    # gets its old bytes back (the other branch of the rollback removes a
+    # file that did not exist).
+    lineage, release = _newest_frozen(isolated)
+    target = isolated / lineage / release / "manifest.json"
+    before = _snapshot(isolated)
+    real_replace = os.replace
+
+    def replace(src, dst):
+        if Path(dst) == freezer.INDEX:
+            assert target.read_bytes() == b"replacement"
+            raise OSError("simulated failure renaming the index")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(freezer.os, "replace", replace)
+    with pytest.raises(freezer.FreezeFailure, match="artefacts left as they were"):
+        freezer._publish_files({target: b"replacement", freezer.INDEX: b"{}\n"})
+    assert _snapshot(isolated) == before
+
+
+def test_install_refuses_a_wheel_whose_sha256_differs_from_pypi(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # PyPI lists one digest, the download has another: refused before install.
+    work = tmp_path / "work"
+    python = work / f"venv-{NEW_RELEASE}" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text("", encoding="utf-8")
+    wheel = f"supy-{NEW_RELEASE}-cp312-abi3-manylinux_2_28_x86_64.whl"
+    installs = []
+
+    def run(command, **kwargs):
+        if "install" in command:
+            installs.append(command)
+        stdout = "cp312-abi3-manylinux_2_28_x86_64\n"
+        return freezer.subprocess.CompletedProcess(command, 0, stdout=stdout)
+
+    class Download:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return b"not the published wheel"
+
+    monkeypatch.setattr(freezer.subprocess, "run", run)
+    monkeypatch.setattr(freezer.urllib.request, "urlopen", lambda url, timeout: Download())
+    release = {
+        "files": [
+            {
+                "filename": wheel,
+                "sha256": hashlib.sha256(b"the published wheel").hexdigest(),
+                "upload_time": "2026-12-01T00:00:00Z",
+                "url": f"https://files.example/{wheel}",
+            }
+        ],
+        "exclude_newer": "2026-12-01T01:00:00Z",
+    }
+    with pytest.raises(freezer.FreezeFailure, match="sha256 does not match PyPI"):
+        freezer.install_release(NEW_RELEASE, work, release)
+    # Only the packaging helper was installed, never the wheel.
+    assert all(str(work / "wheels" / wheel) not in c for c in installs)
+
+
+def test_export_refuses_two_runs_that_differ(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = []
+
+    def run(command, **kwargs):
+        runs.append(command)
+        schema = Path(command[command.index("--schema") + 1])
+        out = Path(command[command.index("--out") + 1])
+        schema.write_bytes(b'{"run":%d}\n' % len(runs))
+        out.write_text("{}", encoding="utf-8")
+        return freezer.subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(freezer.subprocess, "run", run)
+    with pytest.raises(freezer.FreezeFailure, match="gave different bytes"):
+        freezer.export(tmp_path / "python")
+    assert len(runs) == 2
+
+
+@pytest.mark.parametrize(
+    ("record", "message"),
+    [
+        (
+            {"package_version": "9999.1.0", "current_schema_version": NEW_LINEAGE},
+            "environment has supy 9999.1.0",
+        ),
+        (
+            {"package_version": NEW_RELEASE, "current_schema_version": "0.1"},
+            f"supy {NEW_RELEASE} carries CURRENT_SCHEMA_VERSION '0.1', "
+            f"expected '{NEW_LINEAGE}'",
+        ),
+    ],
+    ids=["package version", "CURRENT_SCHEMA_VERSION"],
+)
+def test_prepare_refuses_an_environment_that_is_not_the_release(
+    isolated: Path, tmp_path: Path, monkeypatch, record: dict, message: str
+) -> None:
+    _add_release()
+    monkeypatch.setattr(
+        freezer,
+        "pypi_release",
+        lambda version: {"files": [], "exclude_newer": "2026-12-01T00:00:00Z"},
+    )
+    monkeypatch.setattr(
+        freezer,
+        "install_release",
+        lambda version, work, release: (
+            tmp_path / "python",
+            {"filename": "supy-fake.whl", "sha256": "0" * 64},
+        ),
+    )
+    monkeypatch.setattr(freezer, "export", lambda python: (b"{}\n", record))
+    with pytest.raises(freezer.FreezeFailure, match=re.escape(message)):
+        freezer.prepare_release(NEW_RELEASE, tmp_path / "work")
 
 
 def test_check_fails_when_pending_holds_an_older_release(isolated: Path) -> None:

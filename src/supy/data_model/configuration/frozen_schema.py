@@ -73,8 +73,12 @@ def _digest(data: bytes) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
-def _lineages() -> dict[str, dict[str, str]]:
-    """Return the index's ``lineages`` map, refusing an index that is not one."""
+def _read_index() -> tuple[dict[str, dict[str, str]], list[str]]:
+    """Return the index's ``lineages`` map and ``pending`` tags.
+
+    An index whose ``lineages`` is not a ``{lineage: {release: digest}}`` map,
+    or whose ``pending`` is not a list of strings, is refused.
+    """
     try:
         index = json.loads(_read(INDEX_FILENAME).decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -82,6 +86,7 @@ def _lineages() -> dict[str, dict[str, str]]:
             f"{INDEX_FILENAME} is not readable JSON: {exc}"
         ) from exc
     lineages = index.get("lineages") if isinstance(index, dict) else None
+    pending = index.get("pending", []) if isinstance(index, dict) else None
     if not isinstance(lineages, dict) or not all(
         isinstance(releases, dict)
         and all(
@@ -93,7 +98,9 @@ def _lineages() -> dict[str, dict[str, str]]:
         raise FrozenSchemaError(
             f"{INDEX_FILENAME} does not map each lineage to {{release: digest}}"
         )
-    return lineages
+    if not isinstance(pending, list) or not all(isinstance(t, str) for t in pending):
+        raise FrozenSchemaError(f"{INDEX_FILENAME}: pending is not a list of tags")
+    return lineages, pending
 
 
 def _manifest(
@@ -109,7 +116,7 @@ def _manifest(
 
 
 def _resolve(
-    label: str, lineages: dict[str, dict[str, str]]
+    label: str, lineages: dict[str, dict[str, str]], pending: list[str]
 ) -> tuple[str, str, dict[str, Any]]:
     """Return ``(lineage, release, manifest)`` for a lineage label or a release tag."""
     if label in lineages:
@@ -127,6 +134,11 @@ def _resolve(
     for lineage, releases in lineages.items():
         if label in releases:
             return lineage, label, _manifest(lineages, lineage, label)
+    if label in pending:
+        raise FrozenSchemaError(
+            f"release {label!r} is tagged but its configuration schema is not "
+            f"frozen yet (pending in {INDEX_FILENAME})"
+        )
     known = [f"{lineage} ({', '.join(r)})" for lineage, r in lineages.items()]
     raise FrozenSchemaError(
         f"no frozen configuration schema for {label!r}; known lineage labels "
@@ -140,12 +152,13 @@ def schema(label: str) -> dict[str, Any]:
     ``label`` is a lineage label (``"2025.12"``) or a release tag
     (``"2025.11.20"``). A lineage label that holds several releases with
     different schemas is refused; name the release instead. Raises
-    ``FrozenSchemaError`` for any other label, including a release's
+    ``FrozenSchemaError`` for a release that is tagged but not frozen yet
+    (pending), for any other label, including a release's
     ``CURRENT_SCHEMA_VERSION`` when it is not a lineage label (such as
     ``"0.1"``), and when the artefact does not verify against its digests.
     """
-    lineages = _lineages()
-    lineage, release, manifest = _resolve(str(label), lineages)
+    lineages, pending = _read_index()
+    lineage, release, manifest = _resolve(str(label), lineages, pending)
     data = _read(lineage, release, SCHEMA_FILENAME)
     if _digest(data) != manifest["files"][SCHEMA_FILENAME]:
         raise FrozenSchemaError(

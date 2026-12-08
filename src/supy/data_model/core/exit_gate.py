@@ -158,9 +158,20 @@ def provenance_include(value: Any) -> Any:
 
 
 def provenance_dump(model: BaseModel) -> dict[str, Any]:
-    """Dump ``model`` as the loader would have received it, keeping what was given."""
+    """Dump ``model`` as the loader would have received it, keeping what was given.
+
+    Serialiser warnings are not built (``warnings=False``). :func:`revalidate`
+    discarded them already, and the loader still refuses an invalid snapshot
+    under the gate's own rules; the flag only saves the cost of building
+    them. That cost is large on Pydantic 2.12, where a dump with an
+    ``include`` tree warns about partly selected ``Reference`` and
+    ``RefValue`` fields and spells out each value with a full ``repr``
+    (1006 warnings and 0.4 s per dump of the sample configuration).
+    """
     include = provenance_include(model) or {}
-    return model.model_dump(mode="python", round_trip=True, include=include)
+    return model.model_dump(
+        mode="python", round_trip=True, include=include, warnings=False
+    )
 
 
 _PLAIN_TYPES = (str, int, float, bool, type(None))

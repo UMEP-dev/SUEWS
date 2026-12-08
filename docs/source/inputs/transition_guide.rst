@@ -334,10 +334,16 @@ from one record of field names, so:
   - ``diagmethod`` -> ``roughness_sublayer`` and ``localclimatemethod`` ->
     ``roughness_sublayer_level`` (model physics).
 
+  ``suews validate`` still asks for ``roughness_sublayer`` and
+  ``roughness_sublayer_level`` by today's names: a file that spells them
+  ``diagmethod`` or ``localclimatemethod`` is reported as missing a required
+  physics parameter, so rename those two.
 - **One warning per old name**: an old field name that is renamed in place
   (for example ``netradiationmethod``) raises one ``DeprecationWarning``
-  naming the field's current name, even where the field was renamed more than
-  once. An old spelling that moves into a block, such as
+  naming the field's current name each time the configuration is loaded,
+  even where the field was renamed more than once. ``suews validate`` loads
+  the file more than once, so it can show the same warning more than once.
+  An old spelling that moves into a block, such as
   ``model.control.forcing_file``, is still moved without a warning.
 
 ``suews schema migrate`` moves no key for this step: it updates the

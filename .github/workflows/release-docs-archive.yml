@@ -334,7 +334,7 @@ jobs:
               )
           tex_path.write_text(text, encoding="utf-8")
           PY
-          make -C docs/build/latex all-pdf
+          make -C docs/build/latex all-pdf LATEXMKOPTS="-interaction=nonstopmode"
 
       - name: Verify banner-free output and package archive
         env:
@@ -363,27 +363,27 @@ jobs:
             ARCHIVE="suews-docs-${RELEASE_TAG}.tar.gz"
             tar -czf "${ARCHIVE}" -C docs/build/html .
             .venv/bin/python - <<'PY'
-            import os
-            from pathlib import Path
-            import sys
-            import tarfile
-            import tempfile
+          import os
+          from pathlib import Path
+          import sys
+          import tarfile
+          import tempfile
 
-            archive = Path(f"suews-docs-{os.environ['RELEASE_TAG']}.tar.gz")
-            if Path("scripts/suews/assemble_docs_site.py").is_file():
-                sys.path.insert(0, "scripts/suews")
-                import assemble_docs_site as ads
+          archive = Path(f"suews-docs-{os.environ['RELEASE_TAG']}.tar.gz")
+          if Path("scripts/suews/assemble_docs_site.py").is_file():
+              sys.path.insert(0, "scripts/suews")
+              import assemble_docs_site as ads
 
-                with tempfile.TemporaryDirectory() as tmp:
-                    dest = Path(tmp) / "verify"
-                    ads.extract_archive_safely(archive, dest)
-                    assert (dest / "index.html").is_file(), "index.html missing after safe extract"
-            else:
-                with tarfile.open(archive, mode="r:gz") as tar:
-                    names = {m.name.lstrip("./") for m in tar.getmembers()}
-                    assert "index.html" in names, "index.html missing in archive"
-            print(f"[ok] Verified archive {archive.name} ({archive.stat().st_size:,} bytes)")
-            PY
+              with tempfile.TemporaryDirectory() as tmp:
+                  dest = Path(tmp) / "verify"
+                  ads.extract_archive_safely(archive, dest)
+                  assert (dest / "index.html").is_file(), "index.html missing after safe extract"
+          else:
+              with tarfile.open(archive, mode="r:gz") as tar:
+                  names = {m.name.lstrip("./") for m in tar.getmembers()}
+                  assert "index.html" in names, "index.html missing in archive"
+          print(f"[ok] Verified archive {archive.name} ({archive.stat().st_size:,} bytes)")
+          PY
           fi
 
           PDF_SRC="docs/build/latex/SUEWS.pdf"
@@ -399,24 +399,24 @@ jobs:
           cp "${PDF_SRC}" "${PDF_OUT}"
           if [ -n "${DOCS_REVISION}" ]; then
             .venv/bin/python - <<'PY'
-            import os
-            from pathlib import Path
-            import sys
+          import os
+          from pathlib import Path
+          import sys
 
-            from sphinx.util import texescape
+          from sphinx.util import texescape
 
-            texescape.init()
-            rev = os.environ["DOCS_REVISION"]
-            tex = Path("docs/build/latex/SUEWS.tex").read_text(encoding="utf-8")
-            raw_marker = f"docs {rev}"
-            escaped_marker = texescape.escape(raw_marker)
-            if escaped_marker not in tex and raw_marker not in tex:
-                print(
-                    f"::error::Expected revision marker {escaped_marker!r} "
-                    f"(or {raw_marker!r}) not found in SUEWS.tex."
-                )
-                sys.exit(1)
-            PY
+          texescape.init()
+          rev = os.environ["DOCS_REVISION"]
+          tex = Path("docs/build/latex/SUEWS.tex").read_text(encoding="utf-8")
+          raw_marker = f"docs {rev}"
+          escaped_marker = texescape.escape(raw_marker)
+          if escaped_marker not in tex and raw_marker not in tex:
+              print(
+                  f"::error::Expected revision marker {escaped_marker!r} "
+                  f"(or {raw_marker!r}) not found in SUEWS.tex."
+              )
+              sys.exit(1)
+          PY
             cp "${PDF_SRC}" "suews-docs-${RELEASE_TAG}-${DOCS_REVISION}.pdf"
           fi
           echo "[ok] Verified PDF ${PDF_OUT} ($(wc -c < "${PDF_OUT}") bytes)"

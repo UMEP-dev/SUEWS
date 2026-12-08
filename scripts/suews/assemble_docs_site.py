@@ -623,25 +623,38 @@ def assemble_docs_site(
 
     archived_tags: list[str] = []
     local_pdf_names: dict[str, str] = {}
+    out_resolved = path_out.resolve()
     if dir_archives and dir_archives.is_dir():
         for archive_path in sorted(dir_archives.glob("suews-docs-*.tar.gz")):
             match = ARCHIVE_NAME_RE.match(archive_path.name)
             if not match:
                 continue
             tag = match.group("tag")
-            extract_archive_safely(archive_path, path_out / tag)
+            if tag in {".", ".."} or ".." in tag:
+                raise ValueError(f"Unsafe archive version tag: {tag!r}")
+            target_dir = (out_resolved / tag).resolve()
+            if not target_dir.is_relative_to(out_resolved):
+                raise ValueError(f"Archive tag escapes destination: {tag!r}")
+            extract_archive_safely(archive_path, target_dir)
             archived_tags.append(tag)
 
+        archived_tag_set = set(archived_tags)
         for pdf_path in sorted(dir_archives.glob("suews-docs-*.pdf")):
             match = PDF_NAME_RE.match(pdf_path.name)
             if not match:
                 continue
             tag = match.group("tag")
-            if (path_out / tag).is_dir():
-                dest_name = f"suews-docs-{tag}.pdf"
-                shutil.copy2(pdf_path, path_out / tag / dest_name)
-                local_pdf_names[tag] = dest_name
-                pdfs_published.append(tag)
+            if tag in {".", ".."} or ".." in tag:
+                raise ValueError(f"Unsafe PDF version tag: {tag!r}")
+            if tag not in archived_tag_set:
+                continue
+            dest_name = f"suews-docs-{tag}.pdf"
+            dest_pdf = (out_resolved / tag / dest_name).resolve()
+            if not dest_pdf.is_relative_to(out_resolved):
+                raise ValueError(f"PDF destination escapes output root: {tag!r}")
+            shutil.copy2(pdf_path, dest_pdf)
+            local_pdf_names[tag] = dest_name
+            pdfs_published.append(tag)
 
     sorted_tags = sort_version_tags(archived_tags)
     chosen_stable = stable_tag or (sorted_tags[0] if sorted_tags else None)

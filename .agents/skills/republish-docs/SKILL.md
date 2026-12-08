@@ -22,7 +22,7 @@ schema-label sanity rules.
 
 1. Create a docs backport branch from the release tag (`git checkout -b docs/<X.Y.Z> <X.Y.Z>`) and commit or cherry-pick the doc changes there so auto-generated YAML/API reference pages still match the released `supy==<X.Y.Z>` code. (Passing `docs_ref=master` is only appropriate when no code or schema changes have landed since `<X.Y.Z>`.)
 2. Dispatch `release-docs-archive.yml` with `-f release_tag=<X.Y.Z> -f docs_ref=docs/<X.Y.Z> -f docs_revision=doc1` (incrementing `doc1`, `doc2`, ... on subsequent revisions).
-3. This keeps the software version clean (`<X.Y.Z>`, banner-free), stamps `<X.Y.Z> (docs doc1)` in the HTML footer and PDF cover, refreshes `suews-docs-<X.Y.Z>.tar.gz` and `suews-docs-<X.Y.Z>.pdf` on the existing GitHub Release, and archives `suews-docs-<X.Y.Z>-doc1.pdf` as an immutable revision snapshot on that same release.
+3. This keeps the software version clean (`<X.Y.Z>`, banner-free), stamps `<X.Y.Z> (docs doc1)` on the PDF cover (and in the HTML footer + revision commit link on releases whose `conf.py` supports `SUEWS_DOCS_REVISION`), refreshes `suews-docs-<X.Y.Z>.tar.gz` and `suews-docs-<X.Y.Z>.pdf` on the existing GitHub Release, and archives `suews-docs-<X.Y.Z>-doc1.pdf` without overwriting any previously published revision snapshot.
 
 ## Procedure
 

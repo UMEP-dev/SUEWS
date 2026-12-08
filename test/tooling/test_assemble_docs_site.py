@@ -470,3 +470,39 @@ def test_assemble_docs_site_rejects_missing_latest_pdf(tmp_path: Path) -> None:
             path_latest_pdf=tmp_path / "missing.pdf",
             fallback_stable_from_latest=True,
         )
+
+
+def test_assemble_docs_site_rejects_traversal_pdf_and_archive_tags(tmp_path: Path) -> None:
+    """Dot-dot tags in archive or PDF filenames cannot write outside path_out."""
+    latest_dir = tmp_path / "latest_build"
+    latest_dir.mkdir()
+    (latest_dir / "index.html").write_text("<h1>latest</h1>", encoding="utf-8")
+
+    archives_dir = tmp_path / "archives"
+    archives_dir.mkdir()
+    (archives_dir / "suews-docs-...pdf").write_bytes(b"%PDF-1.5 evil")
+
+    with pytest.raises(ValueError, match="Unsafe PDF version tag"):
+        ads.assemble_docs_site(
+            path_latest=latest_dir,
+            path_out=tmp_path / "out_pdf",
+            base_url="https://suews.io/docs",
+            dir_archives=archives_dir,
+            fallback_stable_from_latest=True,
+        )
+    assert not (tmp_path / "suews-docs-...pdf").exists()
+
+    tar_archives_dir = tmp_path / "tar_archives"
+    tar_archives_dir.mkdir()
+    _make_docs_tarball(
+        tar_archives_dir / "suews-docs-...tar.gz",
+        {"index.html": b"<h1>evil</h1>"},
+    )
+    with pytest.raises(ValueError, match="Unsafe archive version tag"):
+        ads.assemble_docs_site(
+            path_latest=latest_dir,
+            path_out=tmp_path / "out_tar",
+            base_url="https://suews.io/docs",
+            dir_archives=tar_archives_dir,
+            fallback_stable_from_latest=True,
+        )

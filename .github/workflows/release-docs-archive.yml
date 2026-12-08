@@ -121,6 +121,9 @@ jobs:
       - name: Assert tag resolves to a clean release version
         env:
           RELEASE_TAG: ${{ steps.tag.outputs.value }}
+          DOCS_REVISION: ${{ steps.tag.outputs.docs_revision }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           if ! git rev-parse -q --verify "refs/tags/${RELEASE_TAG}^{commit}" >/dev/null; then
@@ -128,14 +131,47 @@ jobs:
             exit 1
           fi
           python3 - <<'PY'
+          import inspect
           import os
+          import re
+          import subprocess
           import sys
 
-          from get_ver_git import get_version_from_git
-
           tag = os.environ["RELEASE_TAG"]
-          ver = get_version_from_git(tag)
-          print(f"get_version_from_git({tag!r}) -> {ver}")
+          if ".dev" in tag or re.search(r"dev\d*$", tag, re.IGNORECASE):
+              print(
+                  f"::error::Tag {tag!r} looks like a development version; "
+                  "refusing to archive development docs as a release."
+              )
+              sys.exit(1)
+
+          # Historical tags (2025.10.15 through 2026.4.3) define a zero-arg
+          # get_version_from_git() that inspects HEAD, while newer tags accept
+          # an explicit git ref. Only call with `tag` when supported so
+          # historical backfills and docs_ref builds both validate cleanly.
+          try:
+              from get_ver_git import get_version_from_git
+
+              params = list(inspect.signature(get_version_from_git).parameters.values())
+              accepts_ref = any(
+                  p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD, p.VAR_POSITIONAL)
+                  for p in params
+              )
+          except Exception as exc:
+              print(f"Note: skipping get_ver_git import ({exc}); validating git tag directly")
+              get_version_from_git = None
+              accepts_ref = False
+
+          if get_version_from_git is not None and accepts_ref:
+              ver = get_version_from_git(tag)
+              print(f"get_version_from_git({tag!r}) -> {ver}")
+          else:
+              ver = subprocess.check_output(
+                  ["git", "describe", "--tags", "--exact-match", f"refs/tags/{tag}"],
+                  text=True,
+              ).strip()
+              print(f"Verified exact git tag -> {ver}")
+
           if ".dev" in ver:
               print(
                   f"::error::Tag {tag} resolves to a development version ({ver}); "
@@ -143,6 +179,17 @@ jobs:
               )
               sys.exit(1)
           PY
+
+          # Fail fast before building or clobbering canonical assets if an
+          # immutable revision snapshot PDF already exists on the GitHub Release.
+          if [ -n "${DOCS_REVISION}" ]; then
+            SNAP="suews-docs-${RELEASE_TAG}-${DOCS_REVISION}.pdf"
+            EXISTING=$(gh release view "${RELEASE_TAG}" --repo "${GH_REPO}" --json assets --jq '.assets[].name')
+            if printf '%s\n' "${EXISTING}" | grep -Fxq "${SNAP}"; then
+              echo "::error::Revision snapshot '${SNAP}' already exists on release '${RELEASE_TAG}'. Pick a new docs_revision (e.g. increment doc1 -> doc2)."
+              exit 1
+            fi
+          fi
 
       - name: Set up Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
@@ -171,6 +218,8 @@ jobs:
       - name: Build release documentation
         env:
           CI: "true"
+          RELEASE_TAG: ${{ steps.tag.outputs.value }}
+          DOCS_REVISION: ${{ steps.tag.outputs.docs_revision }}
           SUEWS_DOCS_BASE_URL: "https://suews.io/docs"
           SUEWS_DOCS_VERSION_MATCH: ${{ steps.tag.outputs.value }}
           SUEWS_DOCS_VERSION_REF: ${{ steps.tag.outputs.value }}
@@ -186,16 +235,28 @@ jobs:
           if [ -f scripts/security/remove_legacy_namespace_pth.py ]; then
             python scripts/security/remove_legacy_namespace_pth.py
           fi
+          REV_ARGS=()
+          if [ -n "${DOCS_REVISION}" ]; then
+            # Pass release via -D so even backport branches cut from older tags
+            # whose conf.py predates SUEWS_DOCS_REVISION still stamp the PDF
+            # cover and Sphinx release metadata with the docs revision.
+            REV_ARGS=(-D "version=${RELEASE_TAG}" -D "release=${RELEASE_TAG} (docs ${DOCS_REVISION})")
+          fi
           if [ "${PDF_ONLY}" != "true" ]; then
-            make docs
+            make -C docs generate-rst
+            sphinx-build -M html docs/source docs/build "${REV_ARGS[@]}"
           else
             make -C docs generate-rst
           fi
+          # Use 0 (not False) for boolean -D overrides so both Sphinx 7 and 8
+          # disable xindy cleanly (Sphinx 8 rejects "False"; Sphinx 7 treats
+          # any non-empty string other than "0" as True).
           sphinx-build -M latex docs/source docs/build \
             -D latex_engine=xelatex \
             -D latex_table_style=booktabs \
-            -D latex_use_xindy=False \
-            -D latex_elements.maxlistdepth=10
+            -D latex_use_xindy=0 \
+            -D latex_elements.maxlistdepth=10 \
+            "${REV_ARGS[@]}"
           python3 - <<'PY'
           from pathlib import Path
           import re
@@ -280,6 +341,10 @@ jobs:
           }
           cp "${PDF_SRC}" "${PDF_OUT}"
           if [ -n "${DOCS_REVISION}" ]; then
+            if ! grep -Fq "docs ${DOCS_REVISION}" docs/build/latex/SUEWS.tex; then
+              echo "::error::Expected revision marker 'docs ${DOCS_REVISION}' not found in SUEWS.tex."
+              exit 1
+            fi
             cp "${PDF_SRC}" "suews-docs-${RELEASE_TAG}-${DOCS_REVISION}.pdf"
           fi
           echo "[ok] Verified PDF ${PDF_OUT} ($(wc -c < "${PDF_OUT}") bytes)"
@@ -293,11 +358,13 @@ jobs:
           PDF_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.pdf_only && 'true' || 'false' }}
         run: |
           set -euo pipefail
-          ASSETS=("suews-docs-${RELEASE_TAG}.pdf")
-          if [ "${PDF_ONLY}" != "true" ]; then
-            ASSETS=("suews-docs-${RELEASE_TAG}.tar.gz" "${ASSETS[@]}")
-          fi
+          # Upload any revision snapshot PDF first WITHOUT --clobber so existing
+          # immutable snapshots are never overwritten silently.
           if [ -n "${DOCS_REVISION}" ]; then
-            ASSETS+=("suews-docs-${RELEASE_TAG}-${DOCS_REVISION}.pdf")
+            gh release upload "${RELEASE_TAG}" "suews-docs-${RELEASE_TAG}-${DOCS_REVISION}.pdf" --repo "${GH_REPO}"
           fi
-          gh release upload "${RELEASE_TAG}" "${ASSETS[@]}" --repo "${GH_REPO}" --clobber
+          CANONICAL_ASSETS=("suews-docs-${RELEASE_TAG}.pdf")
+          if [ "${PDF_ONLY}" != "true" ]; then
+            CANONICAL_ASSETS=("suews-docs-${RELEASE_TAG}.tar.gz" "${CANONICAL_ASSETS[@]}")
+          fi
+          gh release upload "${RELEASE_TAG}" "${CANONICAL_ASSETS[@]}" --repo "${GH_REPO}" --clobber

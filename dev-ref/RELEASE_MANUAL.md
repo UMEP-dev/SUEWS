@@ -141,7 +141,7 @@ gh workflow run pages-deploy.yml --ref master --repo UMEP-dev/SUEWS
   # Once uploaded, republish GitHub Pages:
   gh workflow run pages-deploy.yml --ref master --repo UMEP-dev/SUEWS
   ```
-  This keeps the software version clean (`YYYY.M.D`, banner-free), displays `YYYY.M.D (docs doc1)` in the HTML footer and PDF cover, refreshes `suews-docs-YYYY.M.D.tar.gz` and `suews-docs-YYYY.M.D.pdf` in place on the existing GitHub Release, and also preserves `suews-docs-YYYY.M.D-doc1.pdf` as an archived revision snapshot on that release.
+  This keeps the software version clean (`YYYY.M.D`, banner-free), stamps `YYYY.M.D (docs doc1)` on the PDF cover (and in the HTML footer + revision commit link on releases whose `conf.py` supports `SUEWS_DOCS_REVISION`), refreshes `suews-docs-YYYY.M.D.tar.gz` and `suews-docs-YYYY.M.D.pdf` in place on the existing GitHub Release, and archives `suews-docs-YYYY.M.D-doc1.pdf` without overwriting any previously published revision snapshot.
 
 ---
 

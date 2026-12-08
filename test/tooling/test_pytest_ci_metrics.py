@@ -816,6 +816,65 @@ def test_an_interruption_in_the_last_teardown_is_never_certified(
     )
 
 
+_SETUP_OUTCOMES_SOURCE = """\
+import pytest
+
+
+@pytest.fixture
+def broken():
+    raise RuntimeError("setup fails")
+
+
+def test_setup_fails(broken):
+    pass
+
+
+@pytest.mark.skip(reason="skipped at setup")
+def test_skipped_at_setup():
+    pass
+
+
+def test_fine():
+    pass
+"""
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("workers", ["0", "2"])
+def test_a_failed_or_skipped_setup_still_finishes_its_test(
+    tmp_path: Path, workers: str
+) -> None:
+    """Pytest logs a teardown after a setup that failed or was skipped.
+
+    Both tests therefore count as finished, and a run whose only problems are
+    such tests is certified complete.
+    """
+    (tmp_path / "test_setup.py").write_text(_SETUP_OUTCOMES_SOURCE, encoding="utf-8")
+    metrics_path = tmp_path / "metrics.json"
+
+    run = _run_plugin(tmp_path, metrics_path, "-n", workers)
+
+    _assert_status(run, 1)
+    document = json.loads(metrics_path.read_text(encoding="utf-8"))
+    records = {
+        record["node_id"]: (record["outcome"], record["teardown_finished"])
+        for record in document["tests"]
+    }
+    assert records == {
+        "test_setup.py::test_fine": ("passed", True),
+        "test_setup.py::test_setup_fails": ("failed", True),
+        "test_setup.py::test_skipped_at_setup": ("skipped", True),
+    }
+    assert document["result"]["outcomes"] == {
+        "failed": 1,
+        "passed": 1,
+        "skipped": 1,
+        "xfailed": 0,
+        "xpassed": 0,
+    }
+    assert document["certification"] == {"complete": True, "reasons": []}
+
+
 def test_a_complete_document_has_no_reasons() -> None:
     """The fixture builder makes what the plugin certifies, so it validates clean."""
     document = _pass_document(["a.py::t1", "b.py::t2"])

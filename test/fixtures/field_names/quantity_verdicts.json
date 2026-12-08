@@ -76,12 +76,18 @@
   }
  ],
  "verdict_counts": {
-  "NEEDS GUARD": 19,
+  "NEEDS GUARD": 7,
   "NOT DETECTABLE FROM THE SCHEMA": 11,
   "NOT FOUND": 27,
-  "SAME": 338
+  "SAME": 338,
+  "SAME (accepted)": 12
  },
  "same_with_a_unit_unrecorded": 11,
+ "accepted": {
+  "file": "scripts/data_model/quantity_accepted.json",
+  "sha256": "7ea93b90f307cedac0671247623ddf0bb1be3fe8c9fd93d213f50b2995331ba9",
+  "stale": []
+ },
  "field_table": [
   {
    "from": "2025.10.15",
@@ -10447,7 +10453,17 @@
     ],
     "differs_at_the_event": false
    },
-   "verdict": "NEEDS GUARD"
+   "verdict": "SAME (accepted)",
+   "computed": "NEEDS GUARD",
+   "accepted": {
+    "line": 127,
+    "disposition": "same quantity",
+    "reason": "metadata_correction",
+    "evidence": [
+     "schemas: alpha_bioco2 records \"dimensionless\" in 2025.10.15 and 2025.11.20 only, and \"umol CO2 / umol photons\" from 2026.1.28; the new name records the same unit (\"umol umol-1\" in the source tree)"
+    ],
+    "notes": []
+   }
   },
   {
    "line": 128,
@@ -10606,7 +10622,17 @@
     ],
     "differs_at_the_event": false
    },
-   "verdict": "NEEDS GUARD"
+   "verdict": "SAME (accepted)",
+   "computed": "NEEDS GUARD",
+   "accepted": {
+    "line": 128,
+    "disposition": "same quantity",
+    "reason": "metadata_correction",
+    "evidence": [
+     "schemas: beta_bioco2 records \"dimensionless\" in 2025.10.15 and 2025.11.20 only, and \"umol m^-2 s^-1\" from 2026.1.28; the new name records the same unit (\"umol m-2 s-1\" in the source tree)"
+    ],
+    "notes": []
+   }
   },
   {
    "line": 129,
@@ -11630,7 +11656,21 @@
     ],
     "differs_at_the_event": true
    },
-   "verdict": "NEEDS GUARD"
+   "verdict": "SAME (accepted)",
+   "computed": "NEEDS GUARD",
+   "accepted": {
+    "line": 147,
+    "disposition": "same quantity",
+    "reason": "enum_superset",
+    "evidence": [
+     "schemas: the enumeration is 0 to 5 in 2025.10.15 to 2026.4.3, the 31 Fortran codes (0 to 6, 11 to 16, 21 to 26, 31 to 36, 41 to 46) in 2026.6.5, and adds 7 in the source tree; every earlier value is kept",
+     "QF dispatch in src/suews/src/suews_phys_anthro.f95 identical for codes 0 to 6 at 2025.10.15 and master: IF (EmissionsMethod == 1 .OR. EmissionsMethod == 4 .OR. ...), ELSEIF (EmissionsMethod == 2 .OR. EmissionsMethod == 5 .OR. ...), ELSEIF (EmissionsMethod == 3 .OR. EmissionsMethod == 6 .OR. ...), then IF (EmissionsMethod >= 1 .AND. EmissionsMethod <= 3 .OR. ...) and ELSEIF (EmissionsMethod >= 4 .AND. EmissionsMethod <= 6 .OR. ...)",
+     "CO2 outputs the same for codes 0 to 6: suews_ctrl_driver.f95 sets Fc_anthro, Fc_metab, Fc_traff, Fc_build and Fc_point to 0 under IF (EmissionsMethod >= 0 .AND. EmissionsMethod <= 6) after the call, at 2025.10.15 and on master"
+    ],
+    "notes": [
+     "inside AnthropogenicEmissions the CO2 components for codes 1 to 6 were computed at 2025.10.15 and are set to 0 on master (calc_co2 = (EmissionsMethod >= 11)); the driver zeroes them afterwards at both points, so the outputs do not change"
+    ]
+   }
   },
   {
    "line": 148,
@@ -12500,7 +12540,21 @@
     ],
     "differs_at_the_event": false
    },
-   "verdict": "NEEDS GUARD"
+   "verdict": "SAME (accepted)",
+   "computed": "NEEDS GUARD",
+   "accepted": {
+    "line": 161,
+    "disposition": "same quantity",
+    "reason": "enum_superset_with_value_notes",
+    "evidence": [
+     "schemas: the enumeration is {0, 1, 3, 4, 5, 6} in 2025.10.15, adds 7 in 2025.11.20 and 8 in the source tree; every earlier value is kept",
+     "codes 0, 1, 5 and 6 run the same Fortran branches at 2025.10.15 and master: IF (StorageHeatMethod == 0) observed QS; ELSEIF (StorageHeatMethod == 1 .OR. StorageHeatMethod == 6) OHM at 2025.10.15, ELSEIF (StorageHeatMethod == SHM_OHM .OR. StorageHeatMethod == SHM_DYOHM .OR. ...) on master; code 5 \"Calling extended ESTM...\" in both; 5 and 6 are renamed in Python only (ESTM_EXTENDED to EHC, OHM_ENHANCED to DyOHM)"
+    ],
+    "notes": [
+     "code 3 (AnOHM) is commented out in the 2025.10.15 dispatch (! ELSEIF (StorageHeatMethod == 3)) and runs AnOHM on master (ELSEIF (StorageHeatMethod == SHM_ANOHM) ... CALL AnOHM): a value-level change for that code",
+     "code 4 (ESTM) ran ESTM at 2025.10.15 (ELSEIF (StorageHeatMethod == 4 .OR. StorageHeatMethod == 14) ... CALL ESTM) and is refused at validation on master (model.py _reject_estm, gh#1785: \"storage_heat=4 (ESTM) is not available\"): a value-level change for that code"
+    ]
+   }
   },
   {
    "line": 162,
@@ -13248,7 +13302,21 @@
     ],
     "differs_at_the_event": true
    },
-   "verdict": "NEEDS GUARD"
+   "verdict": "SAME (accepted)",
+   "computed": "NEEDS GUARD",
+   "accepted": {
+    "line": 177,
+    "disposition": "same quantity",
+    "reason": "enum_superset",
+    "evidence": [
+     "schemas: the enumeration is 0 to 5 in 2025.10.15 to 2026.4.3, the 31 Fortran codes (0 to 6, 11 to 16, 21 to 26, 31 to 36, 41 to 46) in 2026.6.5, and adds 7 in the source tree; every earlier value is kept",
+     "QF dispatch in src/suews/src/suews_phys_anthro.f95 identical for codes 0 to 6 at 2025.10.15 and master: IF (EmissionsMethod == 1 .OR. EmissionsMethod == 4 .OR. ...), ELSEIF (EmissionsMethod == 2 .OR. EmissionsMethod == 5 .OR. ...), ELSEIF (EmissionsMethod == 3 .OR. EmissionsMethod == 6 .OR. ...), then IF (EmissionsMethod >= 1 .AND. EmissionsMethod <= 3 .OR. ...) and ELSEIF (EmissionsMethod >= 4 .AND. EmissionsMethod <= 6 .OR. ...)",
+     "CO2 outputs the same for codes 0 to 6: suews_ctrl_driver.f95 sets Fc_anthro, Fc_metab, Fc_traff, Fc_build and Fc_point to 0 under IF (EmissionsMethod >= 0 .AND. EmissionsMethod <= 6) after the call, at 2025.10.15 and on master"
+    ],
+    "notes": [
+     "inside AnthropogenicEmissions the CO2 components for codes 1 to 6 were computed at 2025.10.15 and are set to 0 on master (calc_co2 = (EmissionsMethod >= 11)); the driver zeroes them afterwards at both points, so the outputs do not change"
+    ]
+   }
   },
   {
    "line": 178,
@@ -13972,7 +14040,21 @@
     ],
     "differs_at_the_event": false
    },
-   "verdict": "NEEDS GUARD"
+   "verdict": "SAME (accepted)",
+   "computed": "NEEDS GUARD",
+   "accepted": {
+    "line": 190,
+    "disposition": "same quantity",
+    "reason": "enum_superset_with_value_notes",
+    "evidence": [
+     "schemas: the enumeration is {0, 1, 3, 4, 5, 6} in 2025.10.15, adds 7 in 2025.11.20 and 8 in the source tree; every earlier value is kept",
+     "codes 0, 1, 5 and 6 run the same Fortran branches at 2025.10.15 and master: IF (StorageHeatMethod == 0) observed QS; ELSEIF (StorageHeatMethod == 1 .OR. StorageHeatMethod == 6) OHM at 2025.10.15, ELSEIF (StorageHeatMethod == SHM_OHM .OR. StorageHeatMethod == SHM_DYOHM .OR. ...) on master; code 5 \"Calling extended ESTM...\" in both; 5 and 6 are renamed in Python only (ESTM_EXTENDED to EHC, OHM_ENHANCED to DyOHM)"
+    ],
+    "notes": [
+     "code 3 (AnOHM) is commented out in the 2025.10.15 dispatch (! ELSEIF (StorageHeatMethod == 3)) and runs AnOHM on master (ELSEIF (StorageHeatMethod == SHM_ANOHM) ... CALL AnOHM): a value-level change for that code",
+     "code 4 (ESTM) ran ESTM at 2025.10.15 (ELSEIF (StorageHeatMethod == 4 .OR. StorageHeatMethod == 14) ... CALL ESTM) and is refused at validation on master (model.py _reject_estm, gh#1785: \"storage_heat=4 (ESTM) is not available\"): a value-level change for that code"
+    ]
+   }
   },
   {
    "line": 191,
@@ -26254,7 +26336,20 @@
     ],
     "differs_at_the_event": true
    },
-   "verdict": "NEEDS GUARD"
+   "verdict": "SAME (accepted)",
+   "computed": "NEEDS GUARD",
+   "accepted": {
+    "line": 486,
+    "disposition": "same quantity",
+    "reason": "metadata_correction",
+    "evidence": [
+     "unit metadata changed in the renaming commit 1f162bbc96 (#1703): co2pointsource recorded \"kg m^-2 s^-1\", emission_co2_point_source recorded \"kg C day^-1\"",
+     "formula line identical at 2025.10.15 and master: Fc_point = CO2PointSource*1E3*1E6/(12*60*60*24*SurfaceArea), commented \"CO2 point source [kg C day-1]\""
+    ],
+    "notes": [
+     "the file is not otherwise unchanged: master gates the CO2 components on EmissionsMethod >= 11 (calc_co2), the detailed traffic split on sub-methods 4 to 6 (use_detailed_qf), and adds an ErrorHint(73) branch for unsupported codes; none of these touches the formula lines above"
+    ]
+   }
   },
   {
    "line": 487,
@@ -26723,7 +26818,20 @@
     ],
     "differs_at_the_event": true
    },
-   "verdict": "NEEDS GUARD"
+   "verdict": "SAME (accepted)",
+   "computed": "NEEDS GUARD",
+   "accepted": {
+    "line": 493,
+    "disposition": "same quantity",
+    "reason": "metadata_correction",
+    "evidence": [
+     "unit metadata changed in the renaming commit 1f162bbc96 (#1703): maxfcmetab recorded \"umol m^-2 s^-1\", emission_co2_metabolism_max recorded \"umol cap^-1 s^-1\"",
+     "formula lines identical at 2025.10.15 and master (git diff -w 2025.10.15 origin/master -- src/suews/src/suews_phys_anthro.f95 touches none of them): QF_metab = (PopDensNighttime*MinQFMetab*((2 - ActDorNorT) + (2 - PopDorNorT))/2 + PopDensDaytime(iu)*MaxQFMetab*((ActDorNorT - 1) + (PopDorNorT - 1))/2)/10000 !W m-2; Fc_metab is the same form with MinFCMetab and MaxFCMetab !umol m-2 s-1; population density is per hectare, so the metabolism values are per capita"
+    ],
+    "notes": [
+     "the file is not otherwise unchanged: master gates the CO2 components on EmissionsMethod >= 11 (calc_co2), the detailed traffic split on sub-methods 4 to 6 (use_detailed_qf), and adds an ErrorHint(73) branch for unsupported codes; none of these touches the formula lines above"
+    ]
+   }
   },
   {
    "line": 494,
@@ -26841,7 +26949,20 @@
     ],
     "differs_at_the_event": true
    },
-   "verdict": "NEEDS GUARD"
+   "verdict": "SAME (accepted)",
+   "computed": "NEEDS GUARD",
+   "accepted": {
+    "line": 494,
+    "disposition": "same quantity",
+    "reason": "metadata_correction",
+    "evidence": [
+     "unit metadata changed in the renaming commit 1f162bbc96 (#1703): maxqfmetab recorded \"W m^-2\", emission_heat_metabolism_max recorded \"W cap^-1\"",
+     "formula lines identical at 2025.10.15 and master (git diff -w 2025.10.15 origin/master -- src/suews/src/suews_phys_anthro.f95 touches none of them): QF_metab = (PopDensNighttime*MinQFMetab*((2 - ActDorNorT) + (2 - PopDorNorT))/2 + PopDensDaytime(iu)*MaxQFMetab*((ActDorNorT - 1) + (PopDorNorT - 1))/2)/10000 !W m-2; Fc_metab is the same form with MinFCMetab and MaxFCMetab !umol m-2 s-1; population density is per hectare, so the metabolism values are per capita"
+    ],
+    "notes": [
+     "the file is not otherwise unchanged: master gates the CO2 components on EmissionsMethod >= 11 (calc_co2), the detailed traffic split on sub-methods 4 to 6 (use_detailed_qf), and adds an ErrorHint(73) branch for unsupported codes; none of these touches the formula lines above"
+    ]
+   }
   },
   {
    "line": 495,
@@ -26959,7 +27080,20 @@
     ],
     "differs_at_the_event": true
    },
-   "verdict": "NEEDS GUARD"
+   "verdict": "SAME (accepted)",
+   "computed": "NEEDS GUARD",
+   "accepted": {
+    "line": 495,
+    "disposition": "same quantity",
+    "reason": "metadata_correction",
+    "evidence": [
+     "unit metadata changed in the renaming commit 1f162bbc96 (#1703): minfcmetab recorded \"umol m^-2 s^-1\", emission_co2_metabolism_min recorded \"umol cap^-1 s^-1\"",
+     "formula lines identical at 2025.10.15 and master (git diff -w 2025.10.15 origin/master -- src/suews/src/suews_phys_anthro.f95 touches none of them): QF_metab = (PopDensNighttime*MinQFMetab*((2 - ActDorNorT) + (2 - PopDorNorT))/2 + PopDensDaytime(iu)*MaxQFMetab*((ActDorNorT - 1) + (PopDorNorT - 1))/2)/10000 !W m-2; Fc_metab is the same form with MinFCMetab and MaxFCMetab !umol m-2 s-1; population density is per hectare, so the metabolism values are per capita"
+    ],
+    "notes": [
+     "the file is not otherwise unchanged: master gates the CO2 components on EmissionsMethod >= 11 (calc_co2), the detailed traffic split on sub-methods 4 to 6 (use_detailed_qf), and adds an ErrorHint(73) branch for unsupported codes; none of these touches the formula lines above"
+    ]
+   }
   },
   {
    "line": 496,
@@ -27077,7 +27211,20 @@
     ],
     "differs_at_the_event": true
    },
-   "verdict": "NEEDS GUARD"
+   "verdict": "SAME (accepted)",
+   "computed": "NEEDS GUARD",
+   "accepted": {
+    "line": 496,
+    "disposition": "same quantity",
+    "reason": "metadata_correction",
+    "evidence": [
+     "unit metadata changed in the renaming commit 1f162bbc96 (#1703): minqfmetab recorded \"W m^-2\", emission_heat_metabolism_min recorded \"W cap^-1\"",
+     "formula lines identical at 2025.10.15 and master (git diff -w 2025.10.15 origin/master -- src/suews/src/suews_phys_anthro.f95 touches none of them): QF_metab = (PopDensNighttime*MinQFMetab*((2 - ActDorNorT) + (2 - PopDorNorT))/2 + PopDensDaytime(iu)*MaxQFMetab*((ActDorNorT - 1) + (PopDorNorT - 1))/2)/10000 !W m-2; Fc_metab is the same form with MinFCMetab and MaxFCMetab !umol m-2 s-1; population density is per hectare, so the metabolism values are per capita"
+    ],
+    "notes": [
+     "the file is not otherwise unchanged: master gates the CO2 components on EmissionsMethod >= 11 (calc_co2), the detailed traffic split on sub-methods 4 to 6 (use_detailed_qf), and adds an ErrorHint(73) branch for unsupported codes; none of these touches the formula lines above"
+    ]
+   }
   },
   {
    "line": 497,
@@ -27171,7 +27318,20 @@
     ],
     "differs_at_the_event": true
    },
-   "verdict": "NEEDS GUARD"
+   "verdict": "SAME (accepted)",
+   "computed": "NEEDS GUARD",
+   "accepted": {
+    "line": 497,
+    "disposition": "same quantity",
+    "reason": "metadata_correction",
+    "evidence": [
+     "unit metadata changed in the renaming commit 1f162bbc96 (#1703): trafficrate recorded \"vehicle km ha^-1\", traffic_rate recorded \"vehicle km m^-2 day^-1 (type 1) or vehicle km cap^-1 day^-1 (type 2)\"",
+     "formula lines identical at 2025.10.15 and master: QF_traff = TrafficRate(iu)/(60*60*24)*EnEF_v_Jkm*TraffDorNorT and Fc_traff = TrafficRate(iu)/(60*60*24)*FcEF_v_kgkm(iu)*1E3*1E6/44*TraffDorNorT (TrafficUnits 1, veh km m-2 day-1; TrafficUnits 2 multiplies by DP_x_RhoPop_traff, veh km cap-1 day-1)"
+    ],
+    "notes": [
+     "the file is not otherwise unchanged: master gates the CO2 components on EmissionsMethod >= 11 (calc_co2), the detailed traffic split on sub-methods 4 to 6 (use_detailed_qf), and adds an ErrorHint(73) branch for unsupported codes; none of these touches the formula lines above"
+    ]
+   }
   },
   {
    "line": 498,

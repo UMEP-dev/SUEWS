@@ -7,10 +7,14 @@ of every such event in the configuration schemas of the releases and the
 source tree and records a verdict in
 ``test/fixtures/field_names/quantity_verdicts.json``. A ``NEEDS GUARD``
 verdict means the released schemas show the two sides differ in value type,
-enumeration set or recorded unit; such an event must carry a guard.
+enumeration set or recorded unit; such an event must carry a guard, or be
+listed with its evidence in ``scripts/data_model/quantity_accepted.json`` as
+judged one quantity (verdict ``SAME (accepted)``). An accepted entry that no
+longer matches an unguarded ``NEEDS GUARD`` row fails here.
 """
 
 from collections import Counter
+import hashlib
 import json
 from pathlib import Path
 
@@ -22,6 +26,9 @@ pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-MIGRATE
 
 _VERDICTS = (
     Path(__file__).parents[1] / "fixtures" / "field_names" / "quantity_verdicts.json"
+)
+_ACCEPTED = (
+    Path(__file__).parents[2] / "scripts" / "data_model" / "quantity_accepted.json"
 )
 _JOINS = ("rename", "alias", "accept", "fold")
 _REGENERATE = (
@@ -102,3 +109,48 @@ def test_no_unguarded_join_changes_type_unit_or_enumeration():
         if edge["verdict"] == "NEEDS GUARD" and not ledger[_key(edge)].guard
     ]
     assert unguarded == []
+
+
+def _accepted():
+    return json.loads(_ACCEPTED.read_text(encoding="ascii"))["entries"]
+
+
+def test_the_table_was_built_with_todays_accepted_list():
+    """A changed accepted list needs a rebuilt table."""
+    recorded = _table()["accepted"]
+    assert recorded["sha256"] == hashlib.sha256(_ACCEPTED.read_bytes()).hexdigest(), (
+        _REGENERATE
+    )
+
+
+def test_no_accepted_entry_is_stale():
+    """Each accepted entry is an unguarded row that still computes NEEDS GUARD."""
+    assert _table()["accepted"]["stale"] == []
+    ledger = _ledger()
+    lines = {
+        (row[0], row[1], row[2], row[3] or None, row[4] or None): number
+        for number, row in enumerate(
+            (
+                line.split("\t")
+                for line in fn.INVENTORY.read_text(encoding="utf-8").splitlines()
+            ),
+            start=1,
+        )
+        if number > 1
+    }
+    edges = {_key(edge): edge for edge in _table()["edges"]}
+    stale = []
+    for entry in _accepted():
+        key = _key(entry)
+        edge = edges.get(key) or {}
+        event = ledger.get(key)
+        checks = (
+            event is not None and not event.guard,
+            lines.get(key) == entry["line"],
+            edge.get("verdict") == "SAME (accepted)",
+            edge.get("computed") == "NEEDS GUARD",
+            bool(entry["evidence"]),
+        )
+        if not all(checks):
+            stale.append(key)
+    assert stale == []

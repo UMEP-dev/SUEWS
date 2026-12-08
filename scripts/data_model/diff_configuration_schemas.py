@@ -85,6 +85,11 @@ the difference holds at the event itself (``differs_at_the_event``: the
 last snapshot with ``old`` against the first with ``new``) or only in an
 earlier snapshot of ``old``; ``NOT FOUND`` when either side, chain
 included, is in no snapshot, with the owners' defs and snapshots searched.
+A ``NEEDS GUARD`` row listed in ``scripts/data_model/quantity_accepted.json``
+(judged one quantity by the maintainer, with evidence from the Fortran
+consumer or the metadata history) becomes ``SAME (accepted)``; the computed
+verdict and evidence stay with it, and an entry that no longer matches an
+unguarded ``NEEDS GUARD`` row is recorded as stale.
 A unit absent on one side is "not recorded", not a difference.
 
 Limits
@@ -128,6 +133,8 @@ VERSIONS = Path("src/supy/data_model/configuration/version.py")
 CONVERTER = Path("src/supy/util/converter/yaml_upgrade.py")
 JOINS = ("rename", "alias", "accept", "fold")
 NOT_DETECTABLE = "NOT DETECTABLE FROM THE SCHEMA"
+ACCEPTED = Path("scripts/data_model/quantity_accepted.json")
+SAME_ACCEPTED = "SAME (accepted)"
 ROOT_DEF = "SUEWSConfig"
 
 RECIPE = (
@@ -692,6 +699,42 @@ def verdict(rows, row, snapshots, mentions, lineage) -> dict:  # noqa: PLR0912, 
     return edge
 
 
+def _edge_key(item: dict) -> tuple:
+    return (item["owner"], item["at"], item["kind"], item["old"], item["new"])
+
+
+def accept(edges: list[dict], path: Path) -> list[dict]:
+    """Mark the accepted ``NEEDS GUARD`` edges; return the stale entries.
+
+    An entry of *path* (``quantity_accepted.json``) names an unguarded join
+    the maintainer judged to be one quantity despite the schemas. Its edge
+    keeps the computed evidence, takes the verdict ``SAME (accepted)`` and
+    carries the entry. An entry is stale, and returned, when its row is gone,
+    carries a guard, or no longer computes ``NEEDS GUARD``.
+    """
+    entries = json.loads(path.read_text(encoding="ascii"))["entries"]
+    by_key = {_edge_key(edge): edge for edge in edges}
+    stale = []
+    for entry in entries:
+        edge = by_key.get(_edge_key(entry))
+        problem = None
+        if edge is None:
+            problem = "no such join in the ledger"
+        elif edge["guard"]:
+            problem = f"the row carries the guard {edge['guard']!r}"
+        elif edge["verdict"] != "NEEDS GUARD":
+            problem = f"the row computes {edge['verdict']}"
+        if problem:
+            stale.append({"entry": list(_edge_key(entry)), "problem": problem})
+            continue
+        edge["computed"] = edge["verdict"]
+        edge["verdict"] = SAME_ACCEPTED
+        edge["accepted"] = {
+            k: entry[k] for k in ("line", "disposition", "reason", "evidence", "notes")
+        }
+    return stale
+
+
 # -- build ----------------------------------------------------------------------
 
 
@@ -728,6 +771,7 @@ def build(pairs: list[str], out: Path, cutoffs: list[str], commits: list[str]) -
         for row in rows
         if row["kind"] in JOINS
     ]
+    stale = accept(edges, ACCEPTED)
     tally: dict[str, int] = {}
     for edge in edges:
         tally[edge["verdict"]] = tally.get(edge["verdict"], 0) + 1
@@ -759,6 +803,11 @@ def build(pairs: list[str], out: Path, cutoffs: list[str], commits: list[str]) -
             for edge in edges
             if edge["verdict"] == "SAME" and "unit_not_recorded_in" in edge["evidence"]
         ),
+        "accepted": {
+            "file": ACCEPTED.as_posix(),
+            "sha256": hashlib.sha256(ACCEPTED.read_bytes()).hexdigest(),
+            "stale": stale,
+        },
         "field_table": table,
         "edges": edges,
     }
@@ -766,6 +815,8 @@ def build(pairs: list[str], out: Path, cutoffs: list[str], commits: list[str]) -
     out.write_text(text + "\n", encoding="ascii")
     print("fields per snapshot:", {s.release: len(s.fields) for s in snapshots})
     print("verdicts:", document["verdict_counts"])
+    if stale:
+        print("stale accepted entries:", stale)
 
 
 def main(argv: list[str] | None = None) -> int:

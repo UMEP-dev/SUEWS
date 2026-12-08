@@ -4477,16 +4477,15 @@ def _expanded_size(root: yaml.Node) -> tuple[int, int]:
     return expanded, len(sizes)
 
 
-def _load_detached(text: str) -> object:
-    """Read YAML *text* into Python objects in which no two places share a node.
+def load_yaml_bounded(text: str) -> object:
+    """Read YAML *text* as ``yaml.safe_load`` does, refusing an alias bomb first.
 
-    ``yaml.safe_load`` gives every place a YAML alias names the same Python
-    object, so a step that edits one place in place (the frontal area index
-    selector, say) would also edit every other place the alias reaches. The
-    document is composed first and its expanded size measured on the node
-    graph: more than :data:`_ALIAS_EXPANSION_LIMIT` repeated entries, or a
-    recursive alias, is refused before anything is built. The objects are
-    then built and copied so each alias gets nodes of its own.
+    The document is composed and its expanded size measured on the node
+    graph before any Python object is built: more than
+    :data:`_ALIAS_EXPANSION_LIMIT` repeated entries (aliases and merge keys
+    included), or a recursive alias, raises :class:`YamlUpgradeError`.
+    Malformed YAML raises ``yaml.YAMLError`` as ``yaml.safe_load`` does.
+    Places an alias names still share one Python object.
     """
     loader = yaml.SafeLoader(text)
     try:
@@ -4500,15 +4499,28 @@ def _load_detached(text: str) -> object:
                 f"{_ALIAS_EXPANSION_LIMIT:,} repeated entries; the converter "
                 "refuses it rather than expand it."
             )
-        return _detached(loader.construct_document(root))
+        return loader.construct_document(root)
     finally:
         loader.dispose()
+
+
+def _load_detached(text: str) -> object:
+    """Read YAML *text* into Python objects in which no two places share a node.
+
+    ``yaml.safe_load`` gives every place a YAML alias names the same Python
+    object, so a step that edits one place in place (the frontal area index
+    selector, say) would also edit every other place the alias reaches. The
+    document is read by :func:`load_yaml_bounded`, which refuses an alias
+    bomb or a recursive alias before anything is built, then copied so each
+    alias gets nodes of its own.
+    """
+    return _detached(load_yaml_bounded(text))
 
 
 def _detached(cfg: object) -> object:
     """Return a copy of *cfg* in which no two places share a mapping or list.
 
-    The size of the copy is bounded by the caller (:func:`_load_detached`
+    The size of the copy is bounded by the caller (:func:`load_yaml_bounded`
     measures the document before it is built).
     """
     if isinstance(cfg, dict):
@@ -4738,6 +4750,7 @@ __all__ = [
     "SoilMigrationContext",
     "YamlSpellingClashError",
     "YamlUpgradeError",
+    "load_yaml_bounded",
     "upgrade_yaml",
     "upgrade_soil_observation",
 ]

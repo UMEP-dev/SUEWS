@@ -337,6 +337,26 @@ def test_nothing_inside_the_stebbs_block_is_read(key, other):
     assert field_names.find_spelling_clashes(document) == ()
 
 
+def test_the_exclusion_is_model_physics_stebbs_only():
+    """A site's ``properties.stebbs`` block is checked like any other node.
+
+    Only ``model.physics.stebbs`` (the old switch, now the STEBBS block) is
+    left out; the same two spellings of one STEBBS property are a clash in
+    a site's block and are not read in the physics block.
+    """
+    node = {"DHWDensity": 1, "hot_water_density": 2}
+    in_site = {"sites": [{"properties": {"stebbs": dict(node)}}]}
+    in_physics = {"model": {"physics": {"stebbs": dict(node)}}}
+
+    clashes = field_names.find_spelling_clashes(in_site)
+
+    assert [(clash.owner, clash.location) for clash in clashes] == [
+        ("StebbsProperties", "sites[0].properties.stebbs")
+    ]
+    assert {spelling.spelling for spelling in clashes[0].spellings} == set(node)
+    assert field_names.find_spelling_clashes(in_physics) == ()
+
+
 # -- YAML aliases -------------------------------------------------------------
 
 

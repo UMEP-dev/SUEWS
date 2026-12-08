@@ -3710,8 +3710,10 @@ def _rename_to_today(cfg: dict) -> dict:
     the steps for the file's label do not rename (an old name in a file
     labelled later than the rename, or one no step covers). The ledger's
     :func:`field_names.rename_to_today` does the work with the field
-    identity the entry check uses, needs no label, never overwrites, and
-    leaves guarded spellings (whose move changes the value; see
+    identity the entry check uses, needs no label, never overwrites, renames
+    keys only (a spelling of a field a fold moved into a block stays as
+    written, for the steps and the loader), and leaves guarded spellings
+    (whose move changes the value; see
     :func:`field_names.guarded_spellings`) as written. A second spelling
     that a version step brought beside the first is refused as a
     :class:`YamlSpellingClashError`.

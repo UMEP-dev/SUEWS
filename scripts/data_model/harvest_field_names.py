@@ -13,9 +13,10 @@ checked against (``test/unit/test_field_names.py``):
    cycle) and at the last commit of every schema version from ``2026.5.dev1``;
    each field that appears or disappears in a class between two consecutive
    points is recorded with the version that changed it.
-3. Sample spellings. The release fixtures and the sample configuration at the
-   last commit of each schema version are walked key by key; each key that
-   appears or disappears is recorded the same way.
+3. Sample spellings. The sample configuration (``sample_config.yml``) at
+   each point above (each release tag, and the last commit of each schema
+   version) is walked key by key; each key that appears or disappears is
+   recorded the same way. The release fixtures under ``test/`` are not read.
 
 Needs full git history (``git fetch --unshallow``) and PyYAML. Run from the
 repository root::
@@ -23,7 +24,8 @@ repository root::
     python scripts/data_model/harvest_field_names.py --revision REV > test/fixtures/field_names/harvest.json
 
 Everything is read from the history up to ``REV`` (default ``HEAD``), never
-from the working tree, and the file records it as ``revision``: the last
+from the working tree, and the file records it as ``revision``. A release
+tag is read only when its commit is no newer than ``REV``'s. The last
 point of the schema history is the newest commit there that touched the
 data model, so the same ``REV`` reproduces the file byte for byte and a
 later one moves that point.
@@ -318,9 +320,25 @@ def _sample_paths(text: str) -> set[str]:
     return walk(yaml.safe_load(text), "") if text else set()
 
 
+def _tags_by(revision: str, tags) -> list[tuple[str, str, str]]:
+    """Return (tag, schema version, sha) for each tag committed no later than *revision*.
+
+    Release tags sit on release branches, so most are not ancestors of
+    *revision*; a tag counts when its commit is no newer than *revision*'s,
+    so an older ``--revision`` never reads a release made after it.
+    """
+    limit = int(_git("log", "-1", "--format=%ct", revision).strip())
+    found = []
+    for tag, at in tags:
+        sha = _git("rev-list", "-n1", tag).strip()
+        if int(_git("log", "-1", "--format=%ct", sha).strip()) <= limit:
+            found.append((tag, at, sha))
+    return found
+
+
 def _points(revision: str) -> list[tuple[str, str, str]]:
     """Return (label, schema version, sha): release tags, then each version's last commit."""
-    points = [(tag, at, _git("rev-list", "-n1", tag).strip()) for tag, at in RELEASES]
+    points = _tags_by(revision, RELEASES)
     last: dict[str, str] = {}
     log = _git(
         "log",
@@ -352,8 +370,8 @@ def _points(revision: str) -> list[tuple[str, str, str]]:
             if version.startswith(prefix):
                 at = label
         points.append((version, at, last[version]))
-    for tag, at in CYCLE_RELEASES:
-        point = (tag, at, _git("rev-list", "-n1", tag).strip())
+    for point in _tags_by(revision, CYCLE_RELEASES):
+        at = point[1]
         labels = [label for label, _, _ in points]
         if at in labels:
             points.insert(labels.index(at), point)

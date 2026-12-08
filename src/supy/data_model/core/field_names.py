@@ -30,12 +30,17 @@ The YAML converter (``upgrade_yaml`` in ``util/converter/yaml_upgrade.py``)
 is the ledger's first reader. It runs the check once on the document as read,
 before any version step; after its version steps (which still read their own
 tables), it calls :func:`rename_to_today`, which names each key by the same
-field identity the check uses (folds included) and moves every old spelling
-left in place to its name today, never overwriting or dropping a second
-spelling. It leaves as written any spelling whose way to today crosses a
-guarded event (:func:`guarded_spellings`) and any value whose outer shape
-today's field does not admit (:func:`fits_today`); whether a key holds a
-block is read from today's model too (:func:`holds_block`). The loader,
+field identity the check uses (folds included) and renames in place every
+old flat spelling left whose field has another flat name today, never
+overwriting or dropping a second spelling. It renames keys only: a
+spelling of a field a fold moved into a block (flat, or as an old leaf
+inside the block) is left as written for the version steps and the loader,
+since one key (``stebbs``, the old switch and today's block) cannot be read
+without the file's label. It also leaves as written any spelling whose way
+to today crosses a guarded event (:func:`guarded_spellings`) and any value
+whose outer shape today's field does not admit (:func:`fits_today`);
+whether a key holds a block is read from today's model
+(:func:`holds_block`). The loader,
 the key pre-check (``validation/pipeline/phase_a.py``),
 ``physics_families.py`` and the bridge column maps still read their own
 tables until later steps of #2690. This module imports nothing from them.
@@ -504,8 +509,8 @@ def guarded_spellings(owner: str) -> frozenset[str]:
 
     A ``rename`` or ``fold`` recorded with a ``guard`` changes the value as
     well as the key (``output_file`` as a string, the soil ``depth``
-    contract, the STEBBS master toggle, the setpoint profile split), so only
-    its handler code may move it. A spelling is guarded when following its
+    contract, the STEBBS master toggle), so only its handler code may move
+    it. A spelling is guarded when following its
     events from that spelling to today's name (renames, folds, accepted and
     public spellings, in ledger order) meets such an event: ``smdmethod``
     reaches ``soil_moisture`` through the guarded
@@ -984,22 +989,24 @@ def holds_block(owner: str, key: object, value: object) -> bool:
 
 
 def _shapes(annotation: object) -> frozenset[str]:
-    """Return the outer shapes *annotation* admits: mapping, list, wrapped, scalar.
+    """Return the outer shapes *annotation* admits: mapping, list, wrapped, scalar, null.
 
     Read from the annotation itself: a data-model class admits a mapping, a
     value wrapper (``RefValue``) a wrapped value ``{value: ..., ref: ...}``,
-    a dict type a mapping, a list or tuple type a list, ``Any`` everything,
-    and any other type (a number, a string, an enum, a ``Literal``) a
-    scalar. ``Optional``, ``Union`` and ``Annotated`` are looked through.
+    a dict type a mapping, a list or tuple type a list, ``None`` (the
+    ``Optional`` part) a null, ``Any`` everything, and any other type (a
+    number, a string, an enum, a ``Literal``) a scalar. ``Union`` and
+    ``Annotated`` are looked through.
     """
     origin = typing.get_origin(annotation)
     if origin is typing.Annotated:
         return _shapes(typing.get_args(annotation)[0])
     if origin is typing.Union or origin is types.UnionType:
-        args = [arg for arg in typing.get_args(annotation) if arg is not NoneType]
-        return frozenset().union(*(_shapes(arg) for arg in args))
-    if annotation is typing.Any:
-        shapes = {"mapping", "list", "wrapped", "scalar"}
+        return frozenset().union(*(_shapes(arg) for arg in typing.get_args(annotation)))
+    if annotation is NoneType or annotation is None:
+        shapes = {"null"}
+    elif annotation is typing.Any:
+        shapes = {"mapping", "list", "wrapped", "scalar", "null"}
     elif isinstance(annotation, type) and issubclass(annotation, BaseModel):
         shapes = {"wrapped" if annotation.__module__ == _VALUE_WRAPPERS else "mapping"}
     elif annotation is dict or origin is dict:
@@ -1013,6 +1020,8 @@ def _shapes(annotation: object) -> frozenset[str]:
 
 def _shape_of(value: object) -> str:
     """Return the outer shape of *value* as written in a document."""
+    if value is None:
+        return "null"
     if isinstance(value, list):
         return "list"
     if isinstance(value, dict):
@@ -1226,47 +1235,37 @@ def drop_key(node: dict, owner: str, spelling: str, where: str = "") -> bool:
 
 
 def _renames_in(owner: str, node: dict) -> list[tuple[str, str]]:
-    """Return ``(spelling, name today)`` for each old spelling in *node*.
+    """Return ``(spelling, name today)`` for each flat old spelling in *node*.
 
-    *node* is a mapping of *owner*. Spellings are read exactly as
-    :func:`find_spelling_clashes` reads them (:func:`_spellings_written`,
-    :func:`_field_named`): a key, or ``block.leaf`` for a key inside a block
-    a fold moved fields into. A spelling is listed when it names a field
-    that is still live under another name today; retired fields, live public
-    aliases (the physics families read them), guarded spellings
-    (:func:`guarded_spellings`) and values that do not fit today's field
-    (:func:`fits_today`) are left as written.
+    *node* is a mapping of *owner*. A key is listed when, by the field
+    identity :func:`find_spelling_clashes` uses (:func:`_field_named`), it
+    names a field still live under another flat name of *owner* today, its
+    value fits today's field (:func:`fits_today`), and the rename would
+    happen (today's name does not hold a block a fold moved fields into).
+    Renames only: a spelling whose field a fold moved into a block
+    (``rc_method`` -> ``stebbs.capacitance``), any key inside such a block
+    read through its parent (``stebbs.rcmethod``), retired fields, live
+    public aliases (the physics families read them) and guarded spellings
+    (:func:`guarded_spellings`) are left as written.
     """
     replayed = _replay(owner, _LINEAGE[-1], True)
     leave = replayed.public | guarded_spellings(owner)
     found = []
     for key, value in node.items():
-        for spelling in _spellings_written(owner, key, value):
-            if _field_named(owner, replayed, spelling) is None:
-                continue
-            recorded = _as_recorded(owner, spelling)
-            today = replayed.names.get(recorded)
-            if today is None or today == spelling or recorded in leave:
-                continue
-            held = value if spelling == key else value[spelling.split(".", 1)[1]]
-            if not fits_today(owner, today, held):
-                continue
-            found.append((spelling, today))
+        if not isinstance(key, str) or "." in key or holds_block(owner, key, value):
+            continue
+        if _field_named(owner, replayed, key) is None:
+            continue
+        recorded = _as_recorded(owner, key)
+        today = replayed.names.get(recorded)
+        if today is None or today == key or "." in today or recorded in leave:
+            continue
+        if today in node and holds_block(owner, today, node[today]):
+            continue
+        if not fits_today(owner, today, value):
+            continue
+        found.append((key, today))
     return found
-
-
-def _replace_key(mapping: dict, old: str, new: str, value: object) -> None:
-    """Put *value* under *new* in *mapping*, in the place *old* held."""
-    items = list(mapping.items())
-    mapping.clear()
-    mapping.update((new, value) if key == old else (key, held) for key, held in items)
-
-
-def _replace_key(mapping: dict, old: str, new: str, value: object) -> None:
-    """Put *value* under *new* in *mapping*, in the place *old* held."""
-    items = list(mapping.items())
-    mapping.clear()
-    mapping.update((new, value) if key == old else (key, held) for key, held in items)
 
 
 def _own(holder: list, steps: Steps, fresh: set[int]) -> object:
@@ -1291,70 +1290,26 @@ def _own(holder: list, steps: Steps, fresh: set[int]) -> object:
     raise AssertionError("unreachable")
 
 
-def _rename_spelling(
-    node: dict,
-    owner: str,
-    spelling: str,
-    today: str,
-    where: str,
-    own: typing.Callable[[str], dict],
-) -> bool:
-    """Move *spelling* in *node* to *today*, its field's name; return whether it moved.
-
-    Three moves, all keeping the field's single value: a flat key renamed
-    in place (:func:`rename_key`); a leaf inside a fold's block renamed in
-    place (``stebbs.rcmethod`` -> ``stebbs.capacitance``); a flat key moved
-    into its fold's block (``rc_method`` -> ``stebbs.capacitance``), the
-    block created at the key's place when absent. A flat key whose block
-    key holds something other than a mapping is left as written. Before any
-    move, a second spelling of the field in *node* raises
-    :class:`SpellingClashError`. *node* is already a copy of its own;
-    *own(key)* gives the block under *key* as one.
-    """
-    if "." in spelling:
-        block, leaf = spelling.split(".", 1)
-        target_block, target_leaf = today.split(".", 1) if "." in today else ("", "")
-        if target_block != block:
-            return False
-        _guard(node, owner, spelling, spelling, where)
-        inner = own(block)
-        _replace_key(inner, leaf, target_leaf, inner[leaf])
-        return True
-    if "." not in today:
-        return rename_key(node, owner, spelling, today, where)
-    block, leaf = today.split(".", 1)
-    if block in node and not holds_block(owner, block, node[block]):
-        return False
-    _guard(node, owner, spelling, spelling, where)
-    value = node[spelling]
-    if block in node:
-        own(block)[leaf] = value
-        del node[spelling]
-    else:
-        _replace_key(node, spelling, block, {leaf: value})
-    return True
-
-
 def rename_to_today(
     document: object,
 ) -> tuple[object, tuple[tuple[str, str, str], ...]]:
-    """Rename every old spelling in *document* to its field's name today.
+    """Rename every old flat spelling in *document* to its field's name today.
 
     The one rename step a reader applies with no schema label, after its
     version steps, when the document claims today's schema: each model node
     is read with the field identity :func:`find_spelling_clashes` uses, and
-    each old spelling (:func:`_renames_in`) whose value fits today's field is
-    moved by :func:`_rename_spelling`, which never overwrites or drops a
-    value. Guarded spellings, retired fields, live public aliases and values
-    that do not fit are left as written. Only the mappings on the path to a
-    change are copied (:func:`_own`); the input document is not changed.
+    each old spelling :func:`_renames_in` lists is renamed in place by
+    :func:`rename_key`, which never overwrites or drops a value. Renames
+    only: no value is moved into or out of a block a fold made, so a
+    spelling of a folded field is left as written for the version steps
+    and the loader. Only the mappings on the path to a rename are copied
+    (:func:`_own`): the input document is not changed, and when nothing is
+    renamed the same object is returned.
 
     Returns
     -------
     tuple
-        The document (the same object when nothing was renamed) and
-        ``(location, old, new)`` for each move, ``old`` and ``new`` written as
-        in the node (``stebbs.rcmethod``).
+        The document and ``(location, old, new)`` for each rename.
     """
     holder = [document]
     fresh: set[int] = set()
@@ -1392,11 +1347,8 @@ def _rename_in(
             if renames:
                 node = _own(holder, steps, fresh)
 
-                def own(key: str, node_steps: Steps = steps) -> dict:
-                    return _own(holder, (*node_steps, key), fresh)
-
                 for spelling, today in renames:
-                    if _rename_spelling(node, owner, spelling, today, where, own):
+                    if rename_key(node, owner, spelling, today, where):
                         moved.append((where, spelling, today))
         for key in list(node):
             for step in (_field_step(owner, key), "{}"):

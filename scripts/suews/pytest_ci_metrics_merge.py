@@ -30,16 +30,25 @@ line from argparse on stderr and nothing read or written. The success line is
 part of success: if it cannot be written to stdout (a write or flush error, or
 no stdout at all), the run counts as failed and exits 1, so a caller that
 publishes only after exit status 0 (the source-lane step) does not publish the
-files of a run that did not report success. On any failure it
-removes the paths it created in this run, and only those; it cannot tell
-whether another process replaced one of them in the meantime.
+files of a run that did not report success.
+
+Cleanup covers any ``Exception`` raised after the arguments parse: the run
+removes the paths it created, and only those; it cannot tell whether another
+process replaced one of them in the meantime. It does not cover an
+interruption such as ``KeyboardInterrupt`` or ``SystemExit`` raised from
+outside, and if an unlink itself fails the leftover path is named on stderr
+rather than removed. Because the caller publishes only after exit status 0, a
+leftover staging file is never published.
 
 Scope: these checks guard against accidental incompleteness of the two pytest
 passes the source-lane step runs in a fresh runner: a pass that fails,
-crashes, loses an xdist worker, misses or repeats a test, or is interrupted.
-They do not defend against documents made or edited by hand, hostile
-documents, or another process changing the staging files while the merge
-runs.
+crashes, loses an xdist worker, repeats a test, or is interrupted, or a test
+it collected that did not finish. The merged inventory comes only from the two
+observed passes, so a test that neither pass's selection collected is not
+detected; that the two marker expressions are complements is the workflow's
+job, checked by the step tests that come with the workflow change. These
+checks do not defend against documents made or edited by hand, hostile
+documents, or another process changing the staging files while the merge runs.
 """
 
 from __future__ import annotations
@@ -535,9 +544,10 @@ def _print_success(args: argparse.Namespace, merged: dict[str, Any]) -> None:
 def _merge_command(args: argparse.Namespace) -> int:
     """Merge two passes' documents into two new files; see the module docstring.
 
-    Every exception is caught here, at the command boundary, printing the
+    Every ``Exception`` is caught here, at the command boundary, printing the
     success line included: the files this run created are removed and one
-    plain line goes to stderr.
+    plain line goes to stderr. An interruption such as ``KeyboardInterrupt``
+    or ``SystemExit`` is not caught.
     """
     created: list[Path] = []
     try:

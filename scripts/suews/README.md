@@ -44,8 +44,9 @@ no failed tests) or 1 (with a failed test or a collection error recorded) or 5
 (having collected nothing); every inventory node has a record with a terminal outcome
 and a logged teardown; the records' outcomes add up to `result.outcomes`;
 `phases` holds exactly `collection`, `session` and `tests`; there is no
-top-level `kind` (the lint readers skip a document that carries one, as a
-sidecar); and every field that `check_core_guard.py`, `check_cost_markers.py`,
+top-level `kind` (the lint readers skip a document whose top-level `kind` is
+one of the sidecar values they recognise; the validator refuses any `kind`);
+and every field that `check_core_guard.py`, `check_cost_markers.py`,
 `check_test_duration.py` and the step summary read is present with the type
 they expect, counts being non-negative integers (never `true` or `1.0`) and
 durations finite numbers. Each check in `validate_lane_document` names the
@@ -53,10 +54,14 @@ consumer function that reads its field.
 
 Certification and the merge below guard against accidental incompleteness of
 the two pytest passes the source-lane step runs in a fresh runner: a pass that
-fails, crashes, loses an xdist worker, misses or repeats a test, or is
-interrupted. They do not defend against documents made or edited by hand,
-hostile documents, or another process changing the staging files while the
-merge runs.
+fails, crashes, loses an xdist worker, repeats a test, or is interrupted, or a
+test it collected that did not finish. The merged inventory comes only from
+the two observed passes, so a test that neither pass's selection collected is
+not detected; that the two marker expressions are complements is the
+workflow's job, checked by the step tests that come with the workflow change.
+They do not defend against documents made or edited by hand, hostile
+documents, or another process changing the staging files while the merge
+runs.
 
 The plugin writes its document through a temporary file created exclusively
 beside it and then renamed into place; the file is created with mode 0o666
@@ -84,8 +89,10 @@ python scripts/suews/pytest_ci_metrics_merge.py merge \
 `N` and `M` are pytest's raw exit statuses for the two passes, as the caller
 observed them, 5 (nothing selected) included. On success it writes two new
 files, the merged document at `STAGED_DOCUMENT` and its step-summary table at
-`STAGED_SUMMARY`, and the caller publishes them (the source lane moves the
-document into `ci-metrics/` and appends the table to `GITHUB_STEP_SUMMARY`).
+`STAGED_SUMMARY`. Publishing them is the caller's job: for the source lane it
+is done by the follow-up workflow change, which moves the document into
+`ci-metrics/` and appends the table to `GITHUB_STEP_SUMMARY`; this command
+alone publishes nothing.
 The merged document keeps only the keys a lane document owns at the top
 level, in each section, and in each per-test, per-worker, warning and
 resource-measurement record. Values nested deeper are copied as they are, not
@@ -130,12 +137,15 @@ stdout. The success line is part of success: if it cannot be written (a write
 or flush error, or no stdout at all), the run counts as failed. On any failure
 after the arguments parse (an input missing, unreadable, not JSON, not
 certified complete or failing revalidation, a status mismatch, swapped inputs,
-a refused merge, a failed write, the success line, or any other exception) it
-removes the paths it created in this run, and only those, prints one plain
-line on stderr naming the reason (and anything it could not remove) and exits
-1. Cleanup cannot tell whether another process replaced a file it created. A
-usage error (a missing or malformed argument) exits 2 with one line from
-argparse on stderr, before anything is read or written.
+a refused merge, a failed write, the success line, or any other `Exception`)
+it removes the paths it created in this run, and only those, prints one plain
+line on stderr naming the reason (and any path it could not remove, which is
+left in place) and exits 1. Cleanup cannot tell whether another process
+replaced a file it created, and it does not cover an interruption such as
+`KeyboardInterrupt` or `SystemExit` raised from outside. Because the caller
+publishes only after exit status 0, a leftover staging file is never
+published. A usage error (a missing or malformed argument) exits 2 with one
+line from argparse on stderr, before anything is read or written.
 
 ### Pytest schema version 2
 

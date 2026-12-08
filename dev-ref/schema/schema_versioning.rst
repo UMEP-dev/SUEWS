@@ -8,7 +8,9 @@ YAML Configuration Schema Versioning
 .. note::
    Schema versioning tracks changes to the YAML configuration
    *structure* independently of model code releases. The first released
-   schema, ``2025.12``, shipped with SUEWS 2025.10.15. The concrete version labels use SUEWS' CalVer convention
+   schema, ``2025.10``, shipped with SUEWS 2025.10.15 (a label added
+   retrospectively; the release itself carried ``CURRENT_SCHEMA_VERSION``
+   ``0.1``). The concrete version labels use SUEWS' CalVer convention
    (``YYYY.M``), aligned with the release that first shipped each
    shape.
 
@@ -61,8 +63,8 @@ Schema Version Policy
 Schema labels use **CalVer** (``YYYY.M``, with ``.devN`` labels during
 development), aligned with the SUEWS release in which that shape first
 ships. The next label is chosen from the current month, not incremented
-as a floating-point number. Released labels so far run ``2025.12``,
-``2026.1``, ``2026.4``, ``2026.5``; between releases a ``.devN`` suffix
+as a floating-point number. Released labels so far run ``2025.10``,
+``2025.12``, ``2026.1``, ``2026.4``, ``2026.5``; between releases a ``.devN`` suffix
 counts the structural changes of the cycle (``2026.6.dev1``,
 ``2026.6.dev2``, ...), and the release PR collapses them into one plain
 label. The :ref:`version history <schema_version_history>` below lists
@@ -528,11 +530,28 @@ the schema that shipped with it in the model-version registry,
    occupants and hot water (#1038). ``DeepSoilTemperature`` and DHW
    volume bounds still present.
 
-**Schema 2025.12** (shipped with 2025.10.15 and 2025.11.20)
-   Initial formal YAML schema. Pre-#879 STEBBS layout: ``Wallx1`` /
-   ``Roofx1`` wall/roof compositions, ``DHWVesselEmissivity``,
+**Schema 2025.12** (shipped with 2025.11.20)
+   The 2025.10 shape with 26 fields added and none removed. 2025.11.20
+   also split ``RoughnessMethod`` into ``HeatRoughnessMethod`` and
+   ``MomentumRoughnessMethod``, narrowed ``Wallx1`` from walls and roof
+   to walls only and added ``Roofx1`` for the roof, tightened some bounds
+   (for example ``popdensnighttime`` must be non-negative, which the
+   2025.12 schema states as ``minimum: 0`` and the 2025.10 schema does
+   not) and changed some defaults, so a 2025.10 file can hold values
+   2025.12 refuses. The layout is unchanged, so every 2025.12 migration
+   route also serves 2025.10, but those routes carry a 2025.10 ``Wallx1``
+   to the walls only and leave the roof at its default (gh#2742).
+
+**Schema 2025.10** (shipped with 2025.10.15)
+   Initial formal YAML schema. Pre-#879 STEBBS layout: ``Wallx1``, one
+   heat-capacity weighting for walls and roof (2025.12 narrowed it to
+   walls and added ``Roofx1``), ``DHWVesselEmissivity``,
    standalone appliance/occupant fields, explicit initial-state and
-   runtime-state slots.
+   runtime-state slots. The label was added retrospectively (gh#2733)
+   so that each label names one shape. 2025.10.15 and 2025.11.20 both
+   carried ``CURRENT_SCHEMA_VERSION`` ``0.1``, and 2026.1.28 and 2026.4.3
+   both carried ``2025.12``, so neither ``0.1`` nor ``2025.12`` in a file
+   names one release on its own.
 
 For developer-side guidance on when a bump is required and which docs
 must move with it, see :doc:`schema-developer`; the full contributor rule
@@ -562,9 +581,9 @@ FAQ
 
 **Q: How often do schema versions change?**
    A released schema label changes at most once per SUEWS release, and
-   sometimes less often -- 2025.10.15 and 2025.11.20 share schema
-   ``2025.12`` because no breaking changes landed between them. Between
-   releases the ``.devN`` label moves with every structural change.
+   sometimes less often, when a release changes nothing structural.
+   Every release since 2025.10.15 has its own label. Between releases
+   the ``.devN`` label moves with every structural change.
 
 **Q: What if I pin a schema that this SUEWS does not know about?**
    If the label is *older* and a migration handler is registered, the

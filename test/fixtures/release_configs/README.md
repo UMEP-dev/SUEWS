@@ -7,7 +7,7 @@ releases - see [#1301](https://github.com/UMEP-dev/SUEWS/issues/1301) and
 
 ## Contents
 
-One fixture per formal supy release tag, vendored verbatim via
+One fixture per formal supy release tag, byte-identical to
 `git show <tag>:src/supy/sample_data/sample_config.yml`.
 `test_release_compat.py` asserts each fixture either parses directly
 under the current validator (identity path) or upgrades cleanly via the
@@ -39,10 +39,17 @@ registered handler in `src/supy/util/converter/yaml_upgrade.py`.
 ## Policy
 
 - Do **not** hand-edit these files.
-- To refresh for a new formal release, run
-  `git show <new-tag>:src/supy/sample_data/sample_config.yml
-   > test/fixtures/release_configs/<new-tag>.yml`
-  as part of the `prep-release` workflow, with a justifying commit message.
+- To add the fixture for a new formal release, copy the release branch's
+  schema-collapsed sample in the release PR, before the tag exists:
+  `cp src/supy/sample_data/sample_config.yml
+   test/fixtures/release_configs/<new-tag>.yml`
+  (`dev-ref/RELEASE_MANUAL.md`, step 4), with a justifying commit message.
+- After tagging, check the fixture against the tag byte for byte:
+  `cmp <(git show <new-tag>:src/supy/sample_data/sample_config.yml)
+       <(git show <new-tag>:test/fixtures/release_configs/<new-tag>.yml)`
+  (`dev-ref/RELEASE_MANUAL.md`, step 6). If they differ, re-vendor from the
+  tag with `git show <new-tag>:src/supy/sample_data/sample_config.yml
+   > test/fixtures/release_configs/<new-tag>.yml` in a follow-up PR.
 - If a PR on master breaks parsing of any vendored fixture, the PR must either
   (a) add a matching handler in `src/supy/util/converter/yaml_upgrade.py`
   (see [#1304](https://github.com/UMEP-dev/SUEWS/issues/1304)) or

@@ -1,0 +1,737 @@
+#!/usr/bin/env python3
+"""Freeze one configuration schema per release (gh#2733).
+
+Writes ``src/supy/data_model/configuration/artefacts/<lineage>/<release>/``
+(``schema.json``, ``manifest.json``) and the index ``artefacts/index.json``
+(``lineages``: ``lineage -> {release: manifest digest}``; ``pending``: the
+release tags not frozen yet). A leaf is keyed by its lineage label in
+``version.SCHEMA_VERSIONS``. Only formal releases are frozen.
+
+Freezing is a post-publication step, because it installs the release's
+published wheel. The release PR adds the new tag to ``RELEASE_LINEAGE``,
+``CURRENT_SCHEMA_VERSIONS`` and the index's ``pending`` list; once the wheel
+is on PyPI, a follow-up PR runs ``--release <tag>``, which writes the leaf
+and drops the tag from ``pending``. Every registry entry outside
+``PRE_SCHEMA_RELEASES`` is a formal release of the YAML-schema era.
+``--check`` fails if such a release has no ``schema_version`` in the
+registry, if the release maps here disagree with the registry or with each
+other, if a formal release has neither an artefact nor a pending entry, if
+``pending`` holds anything but the newest formal release or a tag missing
+from either map, or if a pending release already has an artefact.
+
+``--release`` reads and validates the index before it installs anything,
+prepares every file it will write, and then publishes them together:
+temporary files renamed into place, the index last. If any step fails, the
+artefact tree is left as it was.
+
+The export runs inside each release's own environment, in
+``freeze_configuration_schema_inner.py``, which also holds the closing rule
+and the canonical byte form. The closing rule is applied at export time,
+and the export fails if any object schema with named properties is left
+open to other keys.
+
+Usage
+-----
+    # a release: install its wheel from PyPI, verified by digest, and freeze it
+    python scripts/data_model/freeze_configuration_schema.py --release 2026.6.5
+
+    # integrity: index against leaves, pending rule, digests, canonical bytes,
+    # closure, mapping
+    python scripts/data_model/freeze_configuration_schema.py --check
+
+A release environment is ``uv venv --python 3.12``; the release's wheel for
+that interpreter is downloaded, checked against PyPI's sha256 and installed
+with ``jsonschema``, ``pyyaml`` and dependencies resolved with
+``--exclude-newer <last wheel upload + 1 h>``. The export runs in two
+separate processes, each in a clean environment with ``-P -s``, and the two
+must give the same bytes.
+
+Exit codes: 0 success, 1 a freeze or check failure, 2 usage error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import datetime as dt
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import urllib.request
+
+REPO = Path(__file__).resolve().parents[2]
+HERE = Path(__file__).resolve().parent
+INNER = HERE / "freeze_configuration_schema_inner.py"
+CONFIGURATION = REPO / "src" / "supy" / "data_model" / "configuration"
+VERSION_FILE = CONFIGURATION / "version.py"
+ARTEFACTS = CONFIGURATION / "artefacts"
+INDEX = ARTEFACTS / "index.json"
+REGISTRY = REPO / "src" / "supy" / "_model_registry" / "registry.yaml"
+PYTHON = "3.12"
+PYPI_JSON = "https://pypi.org/pypi/supy/{version}/json"
+
+# Release tag -> its lineage label in version.SCHEMA_VERSIONS (the leaf key).
+RELEASE_LINEAGE: dict[str, str] = {
+    "2025.10.15": "2025.10",
+    "2025.11.20": "2025.12",
+    "2026.1.28": "2026.1",
+    "2026.4.3": "2026.4",
+    "2026.6.5": "2026.5",
+}
+
+# Release tag -> the CURRENT_SCHEMA_VERSION constant its own package carries.
+CURRENT_SCHEMA_VERSIONS: dict[str, str] = {
+    "2025.10.15": "0.1",
+    "2025.11.20": "0.1",
+    "2026.1.28": "2025.12",
+    "2026.4.3": "2025.12",
+    "2026.6.5": "2026.5",
+}
+
+# Registry tags before the YAML-schema era: they have no configuration
+# schema to freeze. This is the one list of exceptions; every other
+# registry entry is a formal release that needs a frozen schema or a
+# pending entry.
+PRE_SCHEMA_RELEASES: frozenset[str] = frozenset({
+    "2016a",
+    "2017a",
+    "2017b",
+    "2018a",
+    "2018b",
+    "2018c",
+    "2019a",
+    "2020a",
+    "2021a",
+    "2025.7.6",
+})
+
+LEAF_FILES = ("schema.json", "manifest.json")
+RELEASE_TAG = re.compile(r"\d+\.\d+\.\d+(\.\d+)?")
+RELEASE_LABEL = re.compile(r"\d{4}\.\d{1,2}")
+
+
+class FreezeFailure(RuntimeError):
+    """A release could not be frozen, or a check failed."""
+
+
+def _load_inner():
+    spec = importlib.util.spec_from_file_location("freeze_schema_inner", INNER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+inner = _load_inner()
+
+
+def digest_bytes(data: bytes) -> str:
+    """Return the ``sha256:<hex>`` digest used by the index and manifests."""
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def dump_json(obj) -> bytes:
+    """Readable manifest and index bytes: sorted keys, ASCII, trailing newline."""
+    text = json.dumps(obj, indent=1, sort_keys=True, ensure_ascii=True)
+    return (text + "\n").encode("ascii")
+
+
+def _version_constant(name: str):
+    tree = ast.parse(VERSION_FILE.read_text(encoding="utf-8"))
+    for node in tree.body:
+        targets = node.targets if isinstance(node, ast.Assign) else []
+        if isinstance(node, ast.AnnAssign):
+            targets = [node.target]
+        for target in targets:
+            if isinstance(target, ast.Name) and target.id == name:
+                return ast.literal_eval(node.value)
+    raise FreezeFailure(f"{name} not found in version.py")
+
+
+def release_key(tag: str) -> tuple[int, ...]:
+    """Sort key for a CalVer release tag (``YYYY.M.D`` or ``YYYY.M.D.PATCH``)."""
+    return tuple(int(part) for part in tag.split("."))
+
+
+def newest_release() -> str:
+    """Return the newest formal release in ``RELEASE_LINEAGE``."""
+    return max(
+        (tag for tag in RELEASE_LINEAGE if RELEASE_TAG.fullmatch(tag)),
+        key=release_key,
+    )
+
+
+def lineage_labels() -> list[str]:
+    """Return the keys of ``SCHEMA_VERSIONS`` from the tree without importing it."""
+    return list(_version_constant("SCHEMA_VERSIONS"))
+
+
+def registry_entries() -> dict[str, str | None]:
+    """Release tag -> schema_version (``None`` when absent) for every registry entry."""
+    import yaml
+
+    data = yaml.safe_load(REGISTRY.read_text(encoding="utf-8"))
+    return {
+        str(entry["tag"]): (
+            None
+            if entry.get("schema_version") is None
+            else str(entry["schema_version"])
+        )
+        for entry in data.get("versions", [])
+    }
+
+
+def registry_lineages() -> dict[str, str]:
+    """Release tag -> schema_version for every formal release in the registry."""
+    return {
+        tag: version
+        for tag, version in registry_entries().items()
+        if version is not None and tag not in PRE_SCHEMA_RELEASES
+    }
+
+
+# ---------------------------------------------------------------------------
+# Release environments
+# ---------------------------------------------------------------------------
+
+
+def pypi_release(version: str) -> dict:
+    """Return the release's files and the --exclude-newer cut-off."""
+    with urllib.request.urlopen(PYPI_JSON.format(version=version), timeout=60) as resp:  # noqa: S310
+        data = json.load(resp)
+    files = [
+        {
+            "filename": item["filename"],
+            "sha256": item["digests"]["sha256"],
+            "upload_time": item["upload_time_iso_8601"],
+            "url": item["url"],
+        }
+        for item in data["urls"]
+    ]
+    if not files:
+        raise FreezeFailure(f"supy {version} has no files on PyPI")
+    last = max(
+        dt.datetime.fromisoformat(f["upload_time"].replace("Z", "+00:00"))
+        for f in files
+    )
+    cutoff = (last + dt.timedelta(hours=1)).replace(microsecond=0)
+    return {"files": files, "exclude_newer": cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
+def _uv_install(python: Path, exclude_newer: str, *requirements, reinstall=()):
+    command = ["uv", "pip", "install", "--quiet", "--python", str(python)]
+    command += ["--exclude-newer", exclude_newer]
+    for name in reinstall:
+        command += ["--reinstall-package", name]
+    subprocess.run([*command, *requirements], check=True)
+
+
+def _wheel_tags(filename: str) -> set[str]:
+    pythons, abis, platforms = filename[:-4].split("-")[-3:]
+    return {
+        f"{p}-{a}-{pl}"
+        for p in pythons.split(".")
+        for a in abis.split(".")
+        for pl in platforms.split(".")
+    }
+
+
+def install_release(version: str, work: Path, release: dict) -> tuple[Path, dict]:
+    """Install the release's own wheel, verified by digest; return (python, wheel)."""
+    python = work / f"venv-{version}" / "bin" / "python"
+    if not python.exists():
+        subprocess.run(
+            ["uv", "venv", "--quiet", "--python", PYTHON, str(python.parents[1])],
+            check=True,
+        )
+    _uv_install(python, release["exclude_newer"], "packaging")
+    out = subprocess.run(
+        [
+            str(python),
+            "-I",
+            "-c",
+            "from packaging import tags; print('\\n'.join(map(str, tags.sys_tags())))",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    wheels = [f for f in release["files"] if f["filename"].endswith(".whl")]
+    chosen = next(
+        (
+            wheel
+            for tag in out.stdout.split()
+            for wheel in wheels
+            if tag in _wheel_tags(wheel["filename"])
+        ),
+        None,
+    )
+    if chosen is None:
+        raise FreezeFailure(f"supy {version} has no wheel for this interpreter")
+    path = work / "wheels" / chosen["filename"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.is_file() or _sha256(path) != chosen["sha256"]:
+        with urllib.request.urlopen(chosen["url"], timeout=300) as resp:  # noqa: S310
+            path.write_bytes(resp.read())
+    if _sha256(path) != chosen["sha256"]:
+        raise FreezeFailure(f"{chosen['filename']}: sha256 does not match PyPI")
+    _uv_install(
+        python,
+        release["exclude_newer"],
+        str(path),
+        "jsonschema",
+        "pyyaml",
+        reinstall=("supy",),
+    )
+    return python, chosen
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def export(python: Path) -> tuple[bytes, dict]:
+    """Export the closed schema in two separate processes; return bytes, record.
+
+    Each run gets a clean environment (``PATH``, a temporary ``HOME`` and
+    ``TMPDIR``) and ``-P -s`` (no script or user site directory on
+    ``sys.path``). The two runs must write the same bytes.
+    """
+    outputs = []
+    with tempfile.TemporaryDirectory(prefix="freeze-out-") as tmp:
+        for run in ("1", "2"):
+            env = {
+                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                "HOME": tmp,
+                "TMPDIR": tmp,
+                "LC_ALL": "C.UTF-8",
+            }
+            schema_path = Path(tmp) / f"schema-{run}.json"
+            record_path = Path(tmp) / f"record-{run}.json"
+            proc = subprocess.run(
+                [
+                    str(python),
+                    "-P",
+                    "-s",
+                    str(INNER),
+                    "--schema",
+                    str(schema_path),
+                    "--out",
+                    str(record_path),
+                ],
+                env=env,
+                cwd=tmp,
+                capture_output=True,
+                text=True,
+            )
+            if proc.returncode != 0:
+                raise FreezeFailure(proc.stderr.strip()[-4000:] or "export failed")
+            outputs.append((
+                schema_path.read_bytes(),
+                json.loads(record_path.read_text(encoding="utf-8")),
+            ))
+    if outputs[0][0] != outputs[1][0]:
+        raise FreezeFailure("two exports of the same release gave different bytes")
+    return outputs[0]
+
+
+# ---------------------------------------------------------------------------
+# Leaves and the index
+# ---------------------------------------------------------------------------
+
+
+def read_pending() -> list[str]:
+    """Return the committed index's ``pending`` tags, refusing a malformed index."""
+    if not INDEX.is_file():
+        return []
+    problems: list[str] = []
+    pending = _read_pending_entries(
+        json.loads(INDEX.read_text(encoding="utf-8")), problems
+    )
+    if problems:
+        raise FreezeFailure("; ".join(problems))
+    return pending
+
+
+def build_index(
+    pending: list[str], extra: dict[tuple[str, str], bytes] | None = None
+) -> dict:
+    """Return the index for the leaves on disk, plus ``extra`` leaves not written yet.
+
+    ``extra`` maps ``(lineage, release)`` to that leaf's manifest bytes.
+    """
+    lineages: dict[str, dict[str, str]] = {}
+    for manifest_path in sorted(ARTEFACTS.glob("*/*/manifest.json")):
+        release, lineage = manifest_path.parent.name, manifest_path.parent.parent.name
+        lineages.setdefault(lineage, {})[release] = digest_bytes(
+            manifest_path.read_bytes()
+        )
+    for (lineage, release), manifest_bytes in (extra or {}).items():
+        lineages.setdefault(lineage, {})[release] = digest_bytes(manifest_bytes)
+    lineages = {
+        lineage: dict(sorted(releases.items()))
+        for lineage, releases in sorted(lineages.items())
+    }
+    return {"lineages": lineages, "pending": sorted(set(pending), key=release_key)}
+
+
+def is_release_label(label: str) -> bool:
+    """True for a released lineage label (``YYYY.M``), false for a dev label."""
+    return RELEASE_LABEL.fullmatch(label) is not None
+
+
+def release_lineage(version: str) -> str:
+    """Return the lineage of a release to freeze, refusing one the maps do not hold."""
+    lineage = RELEASE_LINEAGE.get(version)
+    if lineage is None:
+        raise FreezeFailure(f"{version} is not a release in RELEASE_LINEAGE")
+    if not is_release_label(lineage):
+        raise FreezeFailure(
+            f"lineage {lineage!r} of {version} is not a released label (YYYY.M); "
+            "development labels are not frozen"
+        )
+    if version not in CURRENT_SCHEMA_VERSIONS:
+        raise FreezeFailure(f"{version} is not a release in CURRENT_SCHEMA_VERSIONS")
+    if lineage not in lineage_labels():
+        raise FreezeFailure(
+            f"lineage {lineage!r} of {version} is not in SCHEMA_VERSIONS"
+        )
+    return lineage
+
+
+def prepare_release(version: str, work: Path) -> tuple[str, bytes, bytes]:
+    """Export one release; return its lineage, schema bytes and manifest bytes.
+
+    Nothing under ``ARTEFACTS`` is written here.
+    """
+    lineage = release_lineage(version)
+    release = pypi_release(version)
+    python, wheel = install_release(version, work, release)
+    schema_bytes, record = export(python)
+    if record["package_version"] != version:
+        raise FreezeFailure(f"environment has supy {record['package_version']}")
+    expected = CURRENT_SCHEMA_VERSIONS[version]
+    if record["current_schema_version"] != expected:
+        raise FreezeFailure(
+            f"supy {version} carries CURRENT_SCHEMA_VERSION "
+            f"{record['current_schema_version']!r}, expected {expected!r}"
+        )
+    manifest = {
+        "label": lineage,
+        "release": version,
+        "current_schema_version": record["current_schema_version"],
+        "files": {"schema.json": digest_bytes(schema_bytes)},
+        "export": (
+            "SUEWSConfig.model_json_schema(), closed by "
+            "freeze_configuration_schema_inner.close_schema"
+        ),
+        "opened_before_closing": record["opened_before_closing"],
+        "python": record["python"],
+        "pydantic": record["pydantic"],
+        "pydantic_core": record["pydantic_core"],
+        "package": {
+            "name": "supy",
+            "version": version,
+            "wheel": wheel["filename"],
+            "wheel_sha256": wheel["sha256"],
+            "exclude_newer": release["exclude_newer"],
+        },
+        "generator": "scripts/data_model/freeze_configuration_schema.py",
+    }
+    return lineage, schema_bytes, dump_json(manifest)
+
+
+def _publish_files(files: dict[Path, bytes]) -> None:
+    """Write ``files`` together, or not at all.
+
+    Every file is first written to a temporary file beside its target; the
+    temporary files are then renamed into place in order. If any step
+    fails, the targets already replaced get their old bytes back (or are
+    removed if they did not exist), the directories made here are removed,
+    and ``FreezeFailure`` is raised.
+    """
+    originals = {path: path.read_bytes() if path.is_file() else None for path in files}
+    made: list[Path] = []
+    temps: dict[Path, Path] = {}
+    replaced: list[Path] = []
+    try:
+        for path, data in files.items():
+            temps[path] = _stage(path, data, made)
+        for path, temp in temps.items():
+            os.replace(temp, path)
+            replaced.append(path)
+    except OSError as exc:
+        _roll_back(originals, replaced, made)
+        raise FreezeFailure(
+            f"publishing failed, artefacts left as they were: {exc}"
+        ) from exc
+    finally:
+        for temp in temps.values():
+            temp.unlink(missing_ok=True)
+
+
+def _stage(path: Path, data: bytes, made: list[Path]) -> Path:
+    """Write ``data`` to a temporary file beside ``path``; record directories made."""
+    missing = []
+    parent = path.parent
+    while not parent.exists():
+        missing.append(parent)
+        parent = parent.parent
+    for directory in reversed(missing):
+        directory.mkdir()
+        made.append(directory)
+    handle, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(data)
+    except BaseException:
+        Path(name).unlink(missing_ok=True)
+        raise
+    return Path(name)
+
+
+def _roll_back(
+    originals: dict[Path, bytes | None], replaced: list[Path], made: list[Path]
+) -> None:
+    """Give replaced targets their old bytes back and remove what was made."""
+    for path in reversed(replaced):
+        if originals[path] is None:
+            path.unlink()
+        else:
+            path.write_bytes(originals[path])
+    for directory in reversed(made):
+        for leftover in directory.iterdir():
+            leftover.unlink()
+        directory.rmdir()
+
+
+def freeze_releases(versions: list[str], work: Path) -> None:
+    """Freeze ``versions``: validate, prepare every leaf, then publish them together.
+
+    The committed artefacts must pass ``check()`` first, so a damaged index or
+    leaf is reported before any wheel is fetched and is never rewritten.
+    """
+    problems = check()
+    if problems:
+        raise FreezeFailure(
+            "the committed artefacts do not pass --check; fix them before "
+            "freezing: " + "; ".join(problems)
+        )
+    pending = read_pending()
+    for version in versions:
+        release_lineage(version)
+    prepared = {version: prepare_release(version, work) for version in versions}
+    files: dict[Path, bytes] = {}
+    extra: dict[tuple[str, str], bytes] = {}
+    for version, (lineage, schema_bytes, manifest_bytes) in prepared.items():
+        leaf = ARTEFACTS / lineage / version
+        files[leaf / "schema.json"] = schema_bytes
+        files[leaf / "manifest.json"] = manifest_bytes
+        extra[lineage, version] = manifest_bytes
+    index = build_index([tag for tag in pending if tag not in prepared], extra)
+    files[INDEX] = dump_json(index)
+    _publish_files(files)
+    for version, (lineage, schema_bytes, _) in prepared.items():
+        print(f"froze {version} as {lineage}/{version}: {len(schema_bytes)} bytes")
+
+
+def _read_pending_entries(index: dict, problems: list[str]) -> list[str]:
+    """Return the index's well-formed pending tags, reporting any others."""
+    pending = index.get("pending")
+    if not isinstance(pending, list):
+        problems.append("artefacts/index.json: pending must be a list of release tags")
+        return []
+    malformed = [
+        tag
+        for tag in pending
+        if not (isinstance(tag, str) and RELEASE_TAG.fullmatch(tag))
+    ]
+    if malformed:
+        problems.append(
+            "artefacts/index.json: pending holds entries that are not release tags: "
+            f"{malformed!r}"
+        )
+    return [tag for tag in pending if tag not in malformed]
+
+
+def _map_problems(entries: dict[str, str | None], known: list[str]) -> list[str]:
+    """Check the release maps against the registry, each other and SCHEMA_VERSIONS."""
+    problems = [
+        f"pre-schema release {tag} (PRE_SCHEMA_RELEASES) is not in registry.yaml"
+        for tag in sorted(PRE_SCHEMA_RELEASES - set(entries))
+    ]
+    for tag, version in sorted(entries.items()):
+        if tag in PRE_SCHEMA_RELEASES:
+            if version is not None:
+                problems.append(
+                    f"pre-schema release {tag} has schema_version {version!r} "
+                    "in registry.yaml"
+                )
+        elif version is None:
+            problems.append(
+                f"release {tag} has no schema_version in registry.yaml; give it "
+                "one, or list it in PRE_SCHEMA_RELEASES"
+            )
+        elif not RELEASE_TAG.fullmatch(tag):
+            problems.append(f"release {tag} in registry.yaml is not a CalVer tag")
+    registry = registry_lineages()
+    if registry != RELEASE_LINEAGE:
+        problems.append(
+            "RELEASE_LINEAGE does not match the schema_version entries of "
+            f"registry.yaml: {sorted(set(registry.items()) ^ set(RELEASE_LINEAGE.items()))}"
+        )
+    if set(CURRENT_SCHEMA_VERSIONS) != set(RELEASE_LINEAGE):
+        problems.append(
+            "RELEASE_LINEAGE and CURRENT_SCHEMA_VERSIONS name different releases: "
+            f"{sorted(set(CURRENT_SCHEMA_VERSIONS) ^ set(RELEASE_LINEAGE))}"
+        )
+    problems += [
+        f"release {release}: lineage label {lineage!r} is not in SCHEMA_VERSIONS"
+        for release, lineage in sorted(RELEASE_LINEAGE.items())
+        if lineage not in known
+    ]
+    problems += [
+        f"release {release}: lineage label {lineage!r} is a development label, "
+        "not a released one (YYYY.M)"
+        for release, lineage in sorted(RELEASE_LINEAGE.items())
+        if not is_release_label(lineage)
+    ]
+    return problems
+
+
+def _pending_problems(
+    pending: list[str],
+    expected: set[tuple[str, str]],
+    on_disk: set[tuple[str, str]],
+) -> list[str]:
+    """Apply the pending rule to the formal releases and the leaves on disk."""
+    problems = [
+        f"release {release} has neither an artefact under {lineage}/ "
+        "nor a pending entry"
+        for lineage, release in sorted(expected - on_disk)
+        if release not in pending
+    ]
+    newest = newest_release() if RELEASE_LINEAGE else None
+    frozen = {release for _, release in on_disk}
+    for tag in pending:
+        missing = [
+            name
+            for name, release_map in (
+                ("RELEASE_LINEAGE", RELEASE_LINEAGE),
+                ("CURRENT_SCHEMA_VERSIONS", CURRENT_SCHEMA_VERSIONS),
+            )
+            if tag not in release_map
+        ]
+        if missing:
+            problems.append(f"pending release {tag} is not in {' or '.join(missing)}")
+        if tag != newest:
+            problems.append(
+                f"pending holds {tag}, which is not the newest formal release "
+                f"({newest})"
+            )
+        if tag in frozen:
+            problems.append(f"release {tag} is pending but already has an artefact")
+    return problems
+
+
+def _leaf_problems(lineage: str, release: str) -> list[str]:
+    """Check one leaf: files, canonical bytes, digests, closure, schema version."""
+    leaf = ARTEFACTS / lineage / release
+    missing = [name for name in LEAF_FILES if not (leaf / name).is_file()]
+    if missing:
+        return [f"{lineage}/{release}: missing {', '.join(missing)}"]
+    problems = []
+    manifest_bytes = (leaf / "manifest.json").read_bytes()
+    manifest = json.loads(manifest_bytes)
+    if manifest_bytes != dump_json(manifest):
+        problems.append(f"{lineage}/{release}/manifest.json is not canonical")
+    data = (leaf / "schema.json").read_bytes()
+    if digest_bytes(data) != manifest["files"]["schema.json"]:
+        problems.append(f"{lineage}/{release}/schema.json: digest mismatch")
+    schema = json.loads(data)
+    if data != inner.canonical_bytes(schema):
+        problems.append(f"{lineage}/{release}/schema.json is not canonical")
+    try:
+        left_open = inner.unclosed_objects(schema)
+    except inner.UnhandledSchemaForm as exc:
+        problems.append(f"{lineage}/{release}/schema.json: {exc}")
+        left_open = []
+    if left_open:
+        problems.append(
+            f"{lineage}/{release}/schema.json leaves {len(left_open)} object "
+            f"schemas open, first {left_open[0]}"
+        )
+    expected = CURRENT_SCHEMA_VERSIONS.get(release)
+    if expected is not None and manifest.get("current_schema_version") != expected:
+        problems.append(
+            f"{lineage}/{release}: current_schema_version "
+            f"{manifest.get('current_schema_version')!r} is not {expected!r}"
+        )
+    return problems
+
+
+def check() -> list[str]:
+    """Return integrity problems (empty when the artefacts are consistent)."""
+    if not INDEX.is_file():
+        return ["artefacts/index.json is missing"]
+    problems: list[str] = []
+    try:
+        index = json.loads(INDEX.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return [f"artefacts/index.json is not readable JSON: {exc}"]
+    if not isinstance(index, dict):
+        return ["artefacts/index.json is not a JSON object"]
+    pending = _read_pending_entries(index, problems)
+    if index != build_index(pending):
+        problems.append("artefacts/index.json does not match the leaves on disk")
+    if INDEX.read_bytes() != dump_json(index):
+        problems.append("artefacts/index.json is not in canonical form")
+    problems += _map_problems(registry_entries(), lineage_labels())
+    expected = {(lineage, release) for release, lineage in RELEASE_LINEAGE.items()}
+    on_disk = {(p.parent.name, p.name) for p in ARTEFACTS.glob("*/*") if p.is_dir()}
+    for lineage, release in sorted(on_disk - expected):
+        problems.append(f"{lineage}/{release} is not a release in RELEASE_LINEAGE")
+    problems += _pending_problems(pending, expected, on_disk)
+    for lineage, release in sorted(on_disk & expected):
+        problems += _leaf_problems(lineage, release)
+    return problems
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--release", action="append", default=[], help="release tag")
+    parser.add_argument("--check", action="store_true", help="check the artefacts")
+    parser.add_argument(
+        "--work-dir",
+        type=Path,
+        help="where release environments are built and reused (default: temporary)",
+    )
+    args = parser.parse_args(argv)
+    if bool(args.release) == args.check:
+        parser.error("give --release or --check")
+    try:
+        if args.check:
+            problems = check()
+            for problem in problems:
+                print(f"FAIL {problem}", file=sys.stderr)
+            if problems:
+                return 1
+            print("frozen configuration schemas: OK")
+            return 0
+        with tempfile.TemporaryDirectory(prefix="freeze-env-") as tmp:
+            work = (args.work_dir or Path(tmp)).resolve()
+            work.mkdir(parents=True, exist_ok=True)
+            freeze_releases(args.release, work)
+    except FreezeFailure as exc:
+        print(f"FAIL {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

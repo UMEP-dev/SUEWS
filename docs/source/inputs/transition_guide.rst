@@ -248,7 +248,7 @@ Omit ``--target-version`` so the migrator targets the current installed schema
 (writing ``site.migrated.yml`` beside the original without modifying it; pass
 ``--dry-run`` first to preview changes). Among CalVer schemas, explicit
 ``--target-version`` values are supported only for ``2026.4`` (from
-``2025.12`` or ``2026.1``), ``2026.6.dev8`` and later (from any older schema),
+``2025.10``, ``2025.12`` or ``2026.1``), ``2026.6.dev8`` and later (from any older schema),
 and the current schema. Pinning ``--target-version`` to an older schema emits a
 warning and writes a historical schema file that may fail current validation or
 engine load; use it only when you deliberately need an archived schema shape.
@@ -1301,10 +1301,14 @@ Upgrading to Schema 2026.1 (SUEWS 2026.1.28)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Landed with the STEBBS clean-up. If you are moving from the
-``2025.12`` shape (2025.10.15 or 2025.11.20):
+``2025.10`` or ``2025.12`` shape (2025.10.15 or 2025.11.20):
 
 - Building archetype wall/roof fields: ``Wallx1`` ->
-  ``WallOuterCapFrac`` and ``Roofx1`` -> ``RoofOuterCapFrac``.
+  ``WallOuterCapFrac`` and ``Roofx1`` -> ``RoofOuterCapFrac``. In a
+  2025.10.15 file, ``Wallx1`` is one weighting for walls and roof, and
+  there is no ``Roofx1``. The upgrade carries ``Wallx1`` to the wall field
+  only, so the roof field takes its default. Set the roof value yourself
+  after upgrading if you need it to match the wall.
 - Initial temperature fields renamed: ``IndoorAirStartTemperature`` ->
   ``InitialIndoorTemperature``; ``OutdoorAirStartTemperature`` ->
   ``InitialOutdoorTemperature``.

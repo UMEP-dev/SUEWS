@@ -146,6 +146,7 @@ py.install_sources(
             'data_model/configuration/publisher.py',
             'data_model/configuration/exporter.py',
             'data_model/configuration/registry.py',
+            'data_model/configuration/frozen_schema.py',
             'data_model/schema/__init__.py',
             'data_model/schema/version.py',
             'data_model/schema/migration.py',
@@ -228,6 +229,11 @@ install_subdir(
 install_subdir(
   'data_model/forcing/artefacts',
   install_dir: py.get_install_dir() / 'supy/data_model/forcing',
+)
+
+install_subdir(
+  'data_model/configuration/artefacts',
+  install_dir: py.get_install_dir() / 'supy/data_model/configuration',
 )
 
 install_subdir(

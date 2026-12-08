@@ -1,0 +1,157 @@
+"""Frozen configuration schemas, one per release (gh#2733).
+
+Each formal release has a frozen copy of its configuration schema under
+``artefacts/<lineage>/<release>/``, exported from that release's own wheel
+by ``scripts/data_model/freeze_configuration_schema.py``. Leaves are keyed
+by the lineage label in ``version.SCHEMA_VERSIONS``: 2025.10.15 is
+``2025.10``, 2025.11.20 ``2025.12``, 2026.1.28 ``2026.1``, 2026.4.3
+``2026.4`` and 2026.6.5 ``2026.5``. A lineage may hold several releases,
+such as a hotfix that keeps its release's schema. Only formal releases are
+frozen; the tree's own schema is not stored.
+
+Each leaf holds:
+
+* ``schema.json`` -- the release's ``SUEWSConfig.model_json_schema()`` with
+  unknown keys closed (``additionalProperties: false`` on every object
+  schema that names properties, the root included), as canonical compact
+  JSON;
+* ``manifest.json`` -- the digest of ``schema.json`` and provenance: the
+  wheel and its sha256, the interpreter and pydantic versions of the
+  export, and the release's ``CURRENT_SCHEMA_VERSION`` constant.
+
+``artefacts/index.json`` maps each lineage to ``{release: digest}``, the
+digest being the sha256 of the leaf's ``manifest.json``, and lists in
+``pending`` the newest release when it is tagged but not frozen yet; a
+pending release has no schema here until the follow-up PR freezes it.
+
+``schema(label)`` returns one release's schema, verifying the digest chain
+(index, then manifest, then schema). A lineage label that holds several
+releases returns their schema when every one of them has the same
+``schema.json`` digest, and is refused, naming the releases, when they
+differ. It does not say which release a YAML
+file belongs to, and the schemas are the exports alone, without the input
+forms each release's loader also accepted; gh#2734 adds both.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.resources
+import json
+from pathlib import Path
+import sys
+from typing import Any
+
+INDEX_FILENAME = "index.json"
+SCHEMA_FILENAME = "schema.json"
+MANIFEST_FILENAME = "manifest.json"
+
+
+class FrozenSchemaError(LookupError):
+    """Raised for an unknown label, or an artefact that is missing or does not verify."""
+
+
+def _artefacts_root():
+    """Return the packaged ``artefacts`` directory (resource or path)."""
+    package = __package__ or "supy.data_model.configuration"
+    pkg = sys.modules.get(package)
+    if pkg is not None and getattr(pkg, "__spec__", None) is None:
+        paths = list(getattr(pkg, "__path__", ()))
+        if paths:
+            return Path(paths[0]) / "artefacts"
+    return importlib.resources.files(package).joinpath("artefacts")
+
+
+def _read(*parts: str) -> bytes:
+    resource = _artefacts_root().joinpath(*parts)
+    if not resource.is_file():
+        raise FrozenSchemaError(f"frozen artefact missing: {'/'.join(parts)}")
+    return resource.read_bytes()
+
+
+def _digest(data: bytes) -> str:
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def _lineages() -> dict[str, dict[str, str]]:
+    """Return the index's ``lineages`` map, refusing an index that is not one."""
+    try:
+        index = json.loads(_read(INDEX_FILENAME).decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise FrozenSchemaError(
+            f"{INDEX_FILENAME} is not readable JSON: {exc}"
+        ) from exc
+    lineages = index.get("lineages") if isinstance(index, dict) else None
+    if not isinstance(lineages, dict) or not all(
+        isinstance(releases, dict)
+        and all(
+            isinstance(release, str) and isinstance(digest, str)
+            for release, digest in releases.items()
+        )
+        for releases in lineages.values()
+    ):
+        raise FrozenSchemaError(
+            f"{INDEX_FILENAME} does not map each lineage to {{release: digest}}"
+        )
+    return lineages
+
+
+def _manifest(
+    lineages: dict[str, dict[str, str]], lineage: str, release: str
+) -> dict[str, Any]:
+    """Return a leaf's manifest, verified against the index."""
+    manifest_bytes = _read(lineage, release, MANIFEST_FILENAME)
+    if _digest(manifest_bytes) != lineages[lineage][release]:
+        raise FrozenSchemaError(
+            f"{lineage}/{release}: manifest digest does not match the index"
+        )
+    return json.loads(manifest_bytes.decode("utf-8"))
+
+
+def _resolve(
+    label: str, lineages: dict[str, dict[str, str]]
+) -> tuple[str, str, dict[str, Any]]:
+    """Return ``(lineage, release, manifest)`` for a lineage label or a release tag."""
+    if label in lineages:
+        manifests = {
+            release: _manifest(lineages, label, release) for release in lineages[label]
+        }
+        digests = {m["files"][SCHEMA_FILENAME] for m in manifests.values()}
+        if len(digests) != 1:
+            raise FrozenSchemaError(
+                f"lineage {label!r} holds releases with different schemas "
+                f"({', '.join(sorted(manifests))}); name the release"
+            )
+        release = sorted(manifests)[0]
+        return label, release, manifests[release]
+    for lineage, releases in lineages.items():
+        if label in releases:
+            return lineage, label, _manifest(lineages, lineage, label)
+    known = [f"{lineage} ({', '.join(r)})" for lineage, r in lineages.items()]
+    raise FrozenSchemaError(
+        f"no frozen configuration schema for {label!r}; known lineage labels "
+        f"(releases): {'; '.join(known)}"
+    )
+
+
+def schema(label: str) -> dict[str, Any]:
+    """Return the frozen schema of one release, as the caller's own copy.
+
+    ``label`` is a lineage label (``"2025.12"``) or a release tag
+    (``"2025.11.20"``). A lineage label that holds several releases with
+    different schemas is refused; name the release instead. Raises
+    ``FrozenSchemaError`` for any other label, including a release's
+    ``CURRENT_SCHEMA_VERSION`` when it is not a lineage label (such as
+    ``"0.1"``), and when the artefact does not verify against its digests.
+    """
+    lineages = _lineages()
+    lineage, release, manifest = _resolve(str(label), lineages)
+    data = _read(lineage, release, SCHEMA_FILENAME)
+    if _digest(data) != manifest["files"][SCHEMA_FILENAME]:
+        raise FrozenSchemaError(
+            f"{lineage}/{release}/{SCHEMA_FILENAME}: digest does not match the manifest"
+        )
+    return json.loads(data.decode("utf-8"))
+
+
+__all__ = ["FrozenSchemaError", "schema"]

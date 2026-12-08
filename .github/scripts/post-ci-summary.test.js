@@ -577,7 +577,8 @@ test('Schema 2 buildBody renders 4+1 axis configuration and physics-core rationa
       NATIVE_BUILDPLAT_JSON: MINIMAL,
       ABI3_SMOKE_PYTHON_JSON: '["cp315"]',
       ABI3_SMOKE_BUILDPLAT_JSON: MINIMAL,
-      OS_COMPAT_BUILDPLAT_JSON: MINIMAL,
+      // determine-matrix never schedules os_compat on Linux.
+      OS_COMPAT_BUILDPLAT_JSON: '[]',
       PHYSICS_FULL_TRIGGER: 'none',
     }),
     ctx,
@@ -586,7 +587,7 @@ test('Schema 2 buildBody renders 4+1 axis configuration and physics-core rationa
   assert.match(pyPr, /\| \*\*Source lanes \(t=0\)\*\* \| tooling, unit \(Linux x86_64, 3\.12\) \|/);
   assert.match(pyPr, /\| \*\*Native lane\*\* \| 3\.12 on Linux x86_64 \|/);
   assert.match(pyPr, /\| \*\*abi3 smoke\*\* \| 3\.15 on Linux x86_64 \|/);
-  assert.match(pyPr, /\| \*\*os_compat\*\* \| Linux x86_64 \|/);
+  assert.match(pyPr, /\| \*\*os_compat\*\* \| skipped \(none scheduled\) \|/);
   assert.match(pyPr, /\| \*\*Physics lane\*\* \| physics-core \(smoke \+ exact sample-output witness\) \|/);
   assert.match(pyPr, /No Fortran\/Rust\/build or physics-label trigger -> physics-core/);
 
@@ -600,13 +601,13 @@ test('Schema 2 buildBody renders 4+1 axis configuration and physics-core rationa
       PYTHON_JSON: '["cp312"]',
       ABI3_SMOKE_PYTHON_JSON: '[]',
       ABI3_SMOKE_BUILDPLAT_JSON: '[]',
-      OS_COMPAT_BUILDPLAT_JSON: PR,
+      OS_COMPAT_BUILDPLAT_JSON: '[["macos-15", "macosx", "arm64"], ["windows-2025", "win", "AMD64"]]',
       PHYSICS_FULL_TRIGGER: 'compiled_or_build_change',
     }),
     ctx,
   );
   assert.match(fortranPr, /\| \*\*abi3 smoke\*\* \| skipped \(none scheduled\) \|/);
-  assert.match(fortranPr, /\| \*\*os_compat\*\* \| Linux x86_64, macOS ARM64, Windows x64 \|/);
+  assert.match(fortranPr, /\| \*\*os_compat\*\* \| macOS ARM64, Windows x64 \|/);
   assert.match(fortranPr, /\| \*\*Physics lane\*\* \| full physics incl\. slow \(trigger: compiled\\_or\\_build\\_change\) \|/);
   assert.match(fortranPr, /Fortran\/Rust\/build changed -> full physics tier \(incl\. slow\) triggered/);
   assert.doesNotMatch(fortranPr, /0-physics:change or 0-numerics:change label/);

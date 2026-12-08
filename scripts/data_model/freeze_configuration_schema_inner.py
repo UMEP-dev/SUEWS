@@ -1,0 +1,266 @@
+"""Inner half of the configuration-schema freezer (gh#2733).
+
+Runs inside the Python environment of the release being frozen. At import
+it needs only the standard library, so the outer script can load it too; at
+run time it imports that release's own ``supy`` and ``pydantic``, and it
+tolerates the module layout of every release since 2025.10.15
+(``supy.data_model.schema`` before the 2026.6 cycle,
+``supy.data_model.configuration`` after it).
+
+It closes the release's schema to unknown keys, refuses to write it if any
+object schema with named properties is left open or if a schema keyword
+holds a form the walker does not handle (``SCHEMA_FORMS``), writes it as canonical
+bytes to ``--schema`` and writes a small JSON record to ``--out``: the
+package's ``CURRENT_SCHEMA_VERSION``, the defs the export left open before
+closing, and the versions the export was made with.
+
+Usage (normally driven by ``freeze_configuration_schema.py``)::
+
+    python -P -s freeze_configuration_schema_inner.py \\
+        --schema SCHEMA.json --out RECORD.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import importlib
+import json
+import logging
+from pathlib import Path
+import sys
+from typing import Any
+import warnings
+
+ROOT = "#"
+
+# Every JSON Schema keyword whose value holds schemas, in draft-07 and
+# 2020-12 (with 2019-09's contentSchema), and the forms its value may take:
+#   schema       one schema (an object or a boolean);
+#   list         an array of schemas;
+#   map          an object of name -> schema;
+#   schema|list  items: one schema, or draft-07's array of schemas;
+#   dependencies draft-07: name -> a schema, or an array of property names.
+# The walker follows these keywords only, so literal data (default,
+# examples, const, enum) and the exports' own annotations (unit,
+# display_name, ...) are never read as schemas. A keyword of this table
+# whose value takes any other form is refused, not skipped.
+SCHEMA_FORMS: dict[str, str] = {
+    "additionalItems": "schema",
+    "additionalProperties": "schema",
+    "allOf": "list",
+    "anyOf": "list",
+    "contains": "schema",
+    "contentSchema": "schema",
+    "definitions": "map",
+    "$defs": "map",
+    "dependencies": "dependencies",
+    "dependentSchemas": "map",
+    "else": "schema",
+    "if": "schema",
+    "items": "schema|list",
+    "not": "schema",
+    "oneOf": "list",
+    "patternProperties": "map",
+    "prefixItems": "list",
+    "properties": "map",
+    "propertyNames": "schema",
+    "then": "schema",
+    "unevaluatedItems": "schema",
+    "unevaluatedProperties": "schema",
+}
+
+
+class UnhandledSchemaForm(ValueError):
+    """A schema keyword holds a value of a form the walker does not handle."""
+
+
+def canonical_bytes(obj: Any) -> bytes:
+    """Return compact canonical JSON: sorted keys, no spaces, ASCII, newline."""
+    text = json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return (text + "\n").encode("ascii")
+
+
+def _is_schema(value: Any) -> bool:
+    return isinstance(value, (dict, bool))
+
+
+def _children(node: dict[str, Any], path: str):
+    """Yield ``(subschema, pointer)`` for the schemas directly under ``node``."""
+    for key, form in SCHEMA_FORMS.items():
+        if key not in node:
+            continue
+        value, where = node[key], f"{path}/{key}"
+        if _is_schema(value) and form in {"schema", "schema|list"}:
+            yield value, where
+        elif isinstance(value, list) and form in {"list", "schema|list"}:
+            if not all(_is_schema(item) for item in value):
+                raise UnhandledSchemaForm(
+                    f"{where} holds an array item that is not a schema"
+                )
+            yield from ((item, f"{where}/{i}") for i, item in enumerate(value))
+        elif isinstance(value, dict) and form == "map":
+            for name, sub in value.items():
+                if not _is_schema(sub):
+                    raise UnhandledSchemaForm(f"{where}/{name} is not a schema")
+                yield sub, f"{where}/{name}"
+        elif isinstance(value, dict) and form == "dependencies":
+            for name, sub in value.items():
+                if _is_schema(sub):
+                    yield sub, f"{where}/{name}"
+                elif not (
+                    isinstance(sub, list) and all(isinstance(n, str) for n in sub)
+                ):
+                    raise UnhandledSchemaForm(
+                        f"{where}/{name} is neither a schema nor a list of names"
+                    )
+        else:
+            raise UnhandledSchemaForm(
+                f"{where} has a form the walker does not handle "
+                f"({type(value).__name__}; expected {form})"
+            )
+
+
+def _walk(node: Any, path: str):
+    """Yield ``(schema, pointer)`` for ``node`` and every schema below it.
+
+    Raises ``UnhandledSchemaForm`` for a keyword of ``SCHEMA_FORMS`` whose
+    value is not of a form listed there.
+    """
+    if not isinstance(node, dict):
+        return
+    yield node, path
+    for child, pointer in list(_children(node, path)):
+        yield from _walk(child, pointer)
+
+
+def _def_name(pointer: str) -> str:
+    """The def a pointer lies in (``#`` for the root)."""
+    parts = pointer.split("/")
+    for i in range(len(parts) - 2, 0, -1):
+        if parts[i] in ("$defs", "definitions"):
+            return parts[i + 1]
+    return ROOT
+
+
+def close_schema(schema_doc: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Return a copy with unknown keys closed, and the defs that were open.
+
+    Every schema with ``type: "object"`` that names ``properties`` gets
+    ``additionalProperties: false``, whatever it had before; a map schema
+    (no ``properties``) keeps its value schema. ``opened`` lists the defs
+    (``#`` for the root) holding such an object that the export left open:
+    with no ``additionalProperties`` (open by default in JSON Schema),
+    ``additionalProperties: true`` or a value schema.
+    """
+    closed = copy.deepcopy(schema_doc)
+    opened: set[str] = set()
+    for node, pointer in list(_walk(closed, ROOT)):
+        if node.get("type") == "object" and "properties" in node:
+            if node.get("additionalProperties", True) is not False:
+                opened.add(_def_name(pointer))
+            node["additionalProperties"] = False
+    return closed, sorted(opened)
+
+
+def _object_applicable(node: dict[str, Any]) -> bool:
+    kind = node.get("type")
+    if kind is None:
+        return True
+    if isinstance(kind, list):
+        return "object" in kind
+    return kind == "object"
+
+
+def unclosed_objects(schema_doc: dict[str, Any]) -> list[str]:
+    """Return pointers to schemas that name properties yet accept other keys.
+
+    That is any schema with ``properties`` that can apply to an object (no
+    ``type``, ``type: "object"``, or a type list containing ``"object"``)
+    and whose ``additionalProperties`` is not ``false``.
+    """
+    return [
+        pointer
+        for node, pointer in _walk(schema_doc, ROOT)
+        if "properties" in node
+        and _object_applicable(node)
+        and node.get("additionalProperties", True) is not False
+    ]
+
+
+def require_closed(schema_doc: dict[str, Any]) -> None:
+    """Raise ``ValueError`` naming every object schema left open."""
+    left_open = unclosed_objects(schema_doc)
+    if left_open:
+        raise ValueError(
+            "object schemas with named properties are still open to other "
+            "keys after closing: " + ", ".join(left_open)
+        )
+
+
+def import_config_class():
+    """Return ``SUEWSConfig`` from the package under freeze."""
+    for name in ("supy.data_model.core", "supy.data_model"):
+        try:
+            module = importlib.import_module(name)
+        except ImportError:
+            continue
+        cls = getattr(module, "SUEWSConfig", None)
+        if cls is not None:
+            return cls
+    raise SystemExit("SUEWSConfig is not importable from supy.data_model")
+
+
+def package_schema_version() -> str:
+    """Return the package's own ``CURRENT_SCHEMA_VERSION`` constant."""
+    for name in (
+        "supy.data_model.configuration.version",
+        "supy.data_model.schema.version",
+    ):
+        try:
+            module = importlib.import_module(name)
+        except ImportError:
+            continue
+        version = getattr(module, "CURRENT_SCHEMA_VERSION", None)
+        if version is not None:
+            return str(version)
+    raise SystemExit("CURRENT_SCHEMA_VERSION is not importable")
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--schema", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args(argv)
+    logging.disable(logging.CRITICAL)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        config_cls = import_config_class()
+        export = config_cls.model_json_schema()
+    try:
+        schema, opened = close_schema(export)
+        require_closed(schema)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    args.schema.write_bytes(canonical_bytes(schema))
+
+    import pydantic
+    import pydantic_core
+
+    import supy
+
+    record = {
+        "current_schema_version": package_schema_version(),
+        "opened_before_closing": opened,
+        "package_version": getattr(supy, "__version__", None),
+        "supy_file": getattr(supy, "__file__", None),
+        "python": ".".join(map(str, sys.version_info[:3])),
+        "pydantic": pydantic.VERSION,
+        "pydantic_core": pydantic_core.__version__,
+    }
+    args.out.write_text(json.dumps(record, sort_keys=True), encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -465,8 +465,11 @@ def test_layout_job_fails_when_a_planned_os_compat_cell_is_dropped(
         "inputs.run_os_compat && needs.layout.outputs.os_compat_cells != '[]'"
     )
 
-    def run_layout_job(workdir: Path, plan: list, run_os_compat: str):
-        gh_out = workdir / "layout_out.txt"
+    def run_layout_job(workdir: Path, plan: list, run_os_compat: str, run_name: str):
+        # GITHUB_OUTPUT goes under this case's tmp_path, never under workdir:
+        # the real-layout runs share REPO_ROOT as their working directory, and
+        # the tooling lane runs these cases on parallel workers.
+        gh_out = tmp_path / f"{run_name}_github_output.txt"
         gh_out.write_text("", encoding="utf-8")
         # The Windows merge_group call: smoke physics in the wheel job, the
         # ready tier for the wheel-backed lanes.
@@ -511,9 +514,9 @@ def test_layout_job_fails_when_a_planned_os_compat_cell_is_dropped(
 
     # The real layout gives the planned Windows call its cell, and a Linux
     # call, which plans none, passes with none.
-    real = run_layout_job(REPO_ROOT, [WINDOWS], "true")
+    real = run_layout_job(REPO_ROOT, [WINDOWS], "true", "real")
     assert real.returncode == 0, real.stdout + real.stderr
-    linux = run_layout_job(REPO_ROOT, [LINUX], "false")
+    linux = run_layout_job(REPO_ROOT, [LINUX], "false", "linux")
     assert linux.returncode == 0, linux.stdout + linux.stderr
 
     # A layout that loses the cell is caught by the job that emitted it.
@@ -525,7 +528,7 @@ def test_layout_job_fails_when_a_planned_os_compat_cell_is_dropped(
         REPO_ROOT / "scripts/suews/check_os_compat_cells.py",
         broken / "scripts/suews/check_os_compat_cells.py",
     )
-    dropped = run_layout_job(broken, [WINDOWS], "true")
+    dropped = run_layout_job(broken, [WINDOWS], "true", "dropped")
     assert dropped.returncode == 1, dropped.stdout + dropped.stderr
     assert "win AMD64 (windows-2025)" in dropped.stdout
     assert "no os_compat cell" in dropped.stdout

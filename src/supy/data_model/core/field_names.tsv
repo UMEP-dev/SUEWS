@@ -31,8 +31,6 @@ StebbsProperties	2025.12	add		RoofExternalConvectionCoefficient				schema 2025.1
 StebbsProperties	2025.12	add		RoofIndoorSurfaceTemperature				schema 2025.11.20	
 StebbsProperties	2025.12	add		RoofInternalConvectionCoefficient				schema 2025.11.20	
 StebbsProperties	2025.12	add		RoofOutdoorSurfaceTemperature				schema 2025.11.20	
-SUEWSConfig	2025.12	accept	version	schema_version			#2718	code move: yaml_upgrade._detect_signature (signature keys)	The converter reads a file's schema label from schema_version, version or config_version, taking the first present (yaml_upgrade._detect_signature); version and config_version are the fields of the dual-version scheme that schema_version replaced, still read as labels. Recorded as accepted spellings of schema_version so a file that writes two of them is refused rather than read by key order (#2718), and an upgrade writes schema_version. Dated at the lineage root: both predate the YAML releases.
-SUEWSConfig	2025.12	accept	config_version	schema_version			#2718	code move: yaml_upgrade._detect_signature (signature keys)	
 ArchetypeProperties	2026.1	rename	Roofx1	RoofOuterCapFrac			#879	schema 2026.1.28	Source: yaml_upgrade._migrate_2025_12_to_2026_1 and SCHEMA_VERSIONS["2026.1"]; release fixtures 2025.11.20 (Wallx1) and 2026.1.28 (WallOuterCapFrac).
 ArchetypeProperties	2026.1	rename	Wallx1	WallOuterCapFrac			#879	schema 2026.1.28	
 VegetatedSurfaceProperties	2026.1	retire	alb			replaced by alb_min/alb_max and initial-state alb_id		schema 2026.1.28	Vegetated surfaces (evetr, dectr, grass) lost `alb` in the same handler. No issue or pull request is recorded for it.
@@ -208,14 +206,14 @@ StebbsProperties	2026.5	rename	DHWVesselWallEmissivity	dhw_vessel_wall_emissivit
 ArchetypeProperties	2026.5	rename	BuildingCount	building_count			#1334	schema 2026.5.dev4	
 ArchetypeProperties	2026.5	rename	BuildingName	building_name			#1334	schema 2026.5.dev4	
 ArchetypeProperties	2026.5	rename	BuildingType	building_type			#1334	schema 2026.5.dev4	
-ArchetypeProperties	2026.5	rename	CoolingSetpointTemperature	cooling_setpoint_temperature	setpoint_profile_split		#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	CoolingSetpointTemperature	cooling_setpoint_temperature			#1334	schema 2026.5.dev4	
 ArchetypeProperties	2026.5	rename	CoolingSetpointTemperatureProfile	cooling_setpoint_temperature_profile			#1334	schema 2026.5.dev4	
 ArchetypeProperties	2026.5	rename	FloorThickness	ground_floor_thickness			#1334	schema 2026.5.dev4	
 ArchetypeProperties	2026.5	rename	FootprintArea	footprint_area			#1334	schema 2026.5.dev4	
 ArchetypeProperties	2026.5	rename	GroundFloorCp	ground_floor_specific_heat_capacity			#1334	schema 2026.5.dev4	
 ArchetypeProperties	2026.5	rename	GroundFloorDensity	ground_floor_density			#1334	schema 2026.5.dev4	
 ArchetypeProperties	2026.5	rename	GroundFloorEffectiveConductivity	ground_floor_effective_conductivity			#1334	schema 2026.5.dev4	
-ArchetypeProperties	2026.5	rename	HeatingSetpointTemperature	heating_setpoint_temperature	setpoint_profile_split		#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	HeatingSetpointTemperature	heating_setpoint_temperature			#1334	schema 2026.5.dev4	
 ArchetypeProperties	2026.5	rename	HeatingSetpointTemperatureProfile	heating_setpoint_temperature_profile			#1334	schema 2026.5.dev4	
 ArchetypeProperties	2026.5	rename	InternalMassArea	internal_mass_area			#1334	schema 2026.5.dev4	
 ArchetypeProperties	2026.5	rename	InternalMassCp	internal_mass_specific_heat_capacity			#1334	schema 2026.5.dev4	

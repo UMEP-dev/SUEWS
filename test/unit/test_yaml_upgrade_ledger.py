@@ -316,67 +316,79 @@ def test_a_flat_folded_field_without_a_block_gets_one_in_its_place(
     assert out["stebbs"] == {"capacitance": value}
 
 
-def test_a_flat_folded_field_beside_the_old_master_toggle_is_left(
+def test_a_flat_folded_field_moves_into_an_empty_block(sample_yaml_path, tmp_path):
+    """``forcing: {}`` is today's (empty) forcing block: the model says so, not its keys."""
+    cfg = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    control = cfg["model"]["control"]
+    path = control["forcing"].pop("file")
+    control["forcing"] = {}
+    control["forcing_file"] = path
+
+    out = _converted(cfg, tmp_path)["model"]["control"]
+
+    assert "forcing_file" not in out
+    assert out["forcing"] == {"file": path}
+
+
+def test_an_old_stebbs_switch_written_twice_is_refused_by_its_own_step(
     sample_yaml_path, tmp_path
 ):
-    """``stebbs: 1`` is the switch the fold replaced, which only its handler splits."""
+    """The one key whose shape changed: ``stebbs`` was the 0/1/2 switch, now the block.
+
+    Without the file's label the ledger cannot tell ``stebbs: {value: 1}``
+    from a block, so the entry check reads it as the block and does not
+    see the switch spelt twice; the converter's STEBBS step, which runs by
+    the label, refuses it as on master.
+    """
     cfg = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
     physics = cfg["model"]["physics"]
-    value = physics["stebbs"]["capacitance"]
     physics["stebbs"] = {"value": 1}
-    physics["capacitance"] = value
+    physics["stebbs_method"] = {"value": 1}
+    cfg.pop("schema_version", None)
+    assert field_names.find_spelling_clashes(cfg) == ()
 
-    out = _converted(cfg, tmp_path)["model"]["physics"]
+    with pytest.raises(
+        YamlUpgradeError, match="Multiple legacy STEBBS master aliases"
+    ) as caught:
+        upgrade_yaml(_write(cfg, tmp_path), tmp_path / "out.yml", from_ver="2026.4.3")
+    assert not isinstance(caught.value, SpellingClashError)
 
-    assert out["stebbs"] == {"value": 1}
-    assert out["capacitance"] == value
 
-
-def test_a_setpoint_profile_under_its_old_name_is_left_for_its_handler(
-    sample_yaml_path, tmp_path
-):
+def test_a_setpoint_profile_under_its_old_name_is_left(sample_yaml_path, tmp_path):
     """``HeatingSetpointTemperature`` once held a day profile; today's field holds a number.
 
-    That rename is guarded (the profile split moves the value), so a file
-    labelled past it keeps the old key and value rather than gain a
-    mapping under a scalar field.
+    A day profile does not fit today's field (pydantic refuses it), so a
+    file labelled past the rename keeps the old key and value rather than
+    gain a mapping under a scalar field; the loader reports it.
     """
-    assert "HeatingSetpointTemperature" in field_names.guarded_spellings(
-        "ArchetypeProperties"
-    )
+    profile = {"working_day": 20.0, "holiday": 18.0}
+    today = "setpoint_temperature_heating_air"
+    assert not field_names.fits_today("ArchetypeProperties", today, profile)
     cfg = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
     archetype = cfg["sites"][0]["properties"]["building_archetype"]
-    archetype.pop("setpoint_temperature_heating_air")
-    archetype["HeatingSetpointTemperature"] = {"working_day": 20.0, "holiday": 18.0}
+    archetype.pop(today)
+    archetype["HeatingSetpointTemperature"] = profile
 
     out = _converted(cfg, tmp_path)["sites"][0]["properties"]["building_archetype"]
 
-    assert out["HeatingSetpointTemperature"] == {"working_day": 20.0, "holiday": 18.0}
-    assert "setpoint_temperature_heating_air" not in out
+    assert out["HeatingSetpointTemperature"] == profile
+    assert today not in out
 
 
-@pytest.mark.parametrize("second", ["version", "config_version"])
-def test_two_schema_labels_are_refused(second, sample_yaml_path, tmp_path):
-    """``version`` and ``config_version`` are read as the label too; one file holds one."""
+def test_a_setpoint_number_under_its_old_name_is_renamed(sample_yaml_path, tmp_path):
     cfg = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
-    cfg[second] = "2026.4"
-    target = tmp_path / "out.yml"
+    archetype = cfg["sites"][0]["properties"]["building_archetype"]
+    today = "setpoint_temperature_heating_air"
+    value = archetype[today]
+    cfg["sites"][0]["properties"]["building_archetype"] = {
+        ("HeatingSetpointTemperature" if key == today else key): held
+        for key, held in archetype.items()
+    }
 
-    with pytest.raises(YamlSpellingClashError, match=second):
-        upgrade_yaml(_write(cfg, tmp_path), target)
-    assert not target.exists()
+    out = _converted(cfg, tmp_path)["sites"][0]["properties"]["building_archetype"]
 
-
-def test_an_old_label_key_is_written_as_schema_version(sample_yaml_path, tmp_path):
-    cfg = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
-    label = cfg.pop("schema_version")
-    cfg = {"version": label, **cfg}
-
-    out = _converted(cfg, tmp_path)
-
-    assert "version" not in out
-    assert next(iter(out)) == "schema_version"
-    assert out["schema_version"] == label
+    assert out[today] == value
+    assert "HeatingSetpointTemperature" not in out
 
 
 def test_a_rename_inside_a_yaml_alias_renames_each_place_alone():
@@ -409,6 +421,50 @@ def test_a_recursive_yaml_alias_is_walked_to_an_end():
     out, moved = field_names.rename_to_today(document)
 
     assert out["model"]["physics"] == {"roughness_sublayer": 1}
-    assert out["model"]["self"] is out["model"]
+    assert out["model"]["self"] is document["model"]  # untouched: the input's own
+    assert document["model"]["physics"] == {"diagmethod": 1}
     assert moved == (("model.physics", "diagmethod", "roughness_sublayer"),)
     assert field_names.find_spelling_clashes(document) == ()
+
+
+def test_only_the_path_to_a_change_is_copied():
+    """Copy on write: an untouched place is the input's own object, however shared."""
+    shared = {"x": 1}
+    document = {
+        "model": {"physics": {"diagmethod": 1}, "control": shared},
+        "sites": [shared, shared],
+    }
+
+    out, _ = field_names.rename_to_today(document)
+
+    assert out is not document
+    assert out["model"]["physics"] == {"roughness_sublayer": 1}
+    assert out["model"]["control"] is shared
+    assert out["sites"] is document["sites"]
+    assert document["model"]["physics"] == {"diagmethod": 1}
+
+
+def test_nothing_to_rename_returns_the_same_document():
+    document = {"model": {"physics": {"roughness_sublayer": 1}}}
+
+    out, moved = field_names.rename_to_today(document)
+
+    assert out is document
+    assert moved == ()
+
+
+def test_a_root_clash_keeps_its_location():
+    """A clash at the root is reported at the root even when another comes first."""
+    spellings = field_names.spellings_by_age(
+        "ModelPhysics", ["diagmethod", "roughness_sublayer"]
+    )
+    error = SpellingClashError(
+        "model.physics",
+        (
+            field_names.SpellingClash("ModelPhysics", "f", spellings, "model.physics"),
+            field_names.SpellingClash("ModelPhysics", "f", spellings, ""),
+        ),
+    )
+
+    assert [clash.location for clash in error.clashes] == ["model.physics", ""]
+    assert "at <root>:" in str(error)

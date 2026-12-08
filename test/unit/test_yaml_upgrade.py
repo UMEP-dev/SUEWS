@@ -468,7 +468,7 @@ class TestYamlUpgradeModule:
 
         with pytest.raises(
             YamlUpgradeError,
-            match=r"^More than one spelling of a field",
+            match=r"Multiple legacy STEBBS master aliases|Both '\w+' \(deprecated\)",
         ):
             upgrade_yaml(input_path=source, output_path=target)
 

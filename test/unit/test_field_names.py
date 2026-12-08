@@ -1138,62 +1138,6 @@ def test_drop_key_removes_one_spelling_and_refuses_two():
     assert node == {"BuildingType": 1, "building_type": 2}
 
 
-def _harvested_shapes(harvest: dict, owner: str, field: str) -> set[str] | None:
-    """Every shape *field* of *owner* admitted at a harvested point, or ``None``."""
-    history = harvest["shapes"].get(f"{owner}.{field}")
-    if not history:
-        return None
-    return set().union(*(set(shape.split("+")) for _, shape in history)) - {""}
-
-
-def _shapes_today(harvest: dict, owner: str, name: str) -> set[str] | None:
-    """The shapes today's field *name* of *owner* admits (a fold's leaf in its class)."""
-    if "." in name:
-        last = harvest["points"][-1][0]
-        classes = harvest["classes"][last]
-        classes = harvest["classes"][classes] if isinstance(classes, str) else classes
-        held = {field: cls for cls, field in classes[owner][1].items()}
-        block, name = name.split(".", 1)
-        owner = held.get(block)
-        if owner is None:
-            return None
-    history = harvest["shapes"].get(f"{owner}.{name}")
-    return set(history[-1][1].split("+")) - {""} if history else None
-
-
-def test_no_unguarded_rename_changes_the_shape_of_a_value():
-    """A key-only rename never puts a value of one shape under a field of another.
-
-    The converter renames by key every spelling that names a live field
-    under another name today (:func:`fn.rename_to_today`), except the
-    guarded ones (:func:`fn.guarded_spellings`). For each such spelling the
-    shapes its annotation admitted at any harvested point (mapping, list,
-    scalar; the harvest's ``shapes``) must be among those today's field
-    admits; a rename that changes the shape needs code that moves the value,
-    so it must carry a guard. Spellings that never named a field in a
-    harvested class (accepted bridge spellings, aliases) carry no shape of
-    their own and are counted, not judged.
-    """
-    harvest = _harvest()
-    changed, judged, unjudged = [], 0, 0
-    for owner in fn.owners():
-        replayed = fn._replay(owner, fn._LINEAGE[-1], True)
-        guarded = fn.guarded_spellings(owner)
-        for spelling, name in sorted(replayed.names.items()):
-            if name is None or name == spelling or spelling in replayed.public:
-                continue
-            was = _harvested_shapes(harvest, owner, spelling)
-            now = _shapes_today(harvest, owner, name)
-            if not was or not now:
-                unjudged += 1
-                continue
-            judged += 1
-            if not was <= now and spelling not in guarded:
-                changed.append((owner, spelling, name, sorted(was), sorted(now)))
-    assert changed == []
-    assert judged > unjudged  # the harvest's shapes cover most renamed spellings
-
-
 def test_every_shipped_release_is_a_harvested_point():
     """Each release with a fixture is read at its own tag, not at a nearby commit.
 

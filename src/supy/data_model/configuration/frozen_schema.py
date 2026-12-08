@@ -36,10 +36,7 @@ forms each release's loader also accepted; gh#2734 adds both.
 from __future__ import annotations
 
 import hashlib
-import importlib.resources
 import json
-from pathlib import Path
-import sys
 from typing import Any
 
 INDEX_FILENAME = "index.json"
@@ -53,13 +50,12 @@ class FrozenSchemaError(LookupError):
 
 def _artefacts_root():
     """Return the packaged ``artefacts`` directory (resource or path)."""
+    # Imported here, not at module level: the contracts module loads the
+    # forcing and output registries, which a schema lookup does not need.
+    from ..contracts import _package_resource_root
+
     package = __package__ or "supy.data_model.configuration"
-    pkg = sys.modules.get(package)
-    if pkg is not None and getattr(pkg, "__spec__", None) is None:
-        paths = list(getattr(pkg, "__path__", ()))
-        if paths:
-            return Path(paths[0]) / "artefacts"
-    return importlib.resources.files(package).joinpath("artefacts")
+    return _package_resource_root(package).joinpath("artefacts")
 
 
 def _read(*parts: str) -> bytes:

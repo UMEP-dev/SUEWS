@@ -78,36 +78,15 @@ def test_skipped():
     )
     metrics_path = tmp_path / "ci-metrics.json"
     summary_path = tmp_path / "step-summary.md"
-    env = os.environ.copy()
-    env.update({
-        "GITHUB_STEP_SUMMARY": str(summary_path),
-        "PYTHONPATH": os.pathsep.join(
-            part for part in (str(PROJECT_ROOT), env.get("PYTHONPATH", "")) if part
-        ),
-        "SUEWS_CI_METRICS": str(metrics_path),
-    })
-
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "--confcutdir",
-            str(tmp_path),
-            "-p",
-            "scripts.suews.pytest_ci_metrics",
-            str(test_file),
-            "-q",
-            # The temporary tree has no ini file, so register the marker the
-            # sample uses; an unknown mark would add a warning record.
-            "-o",
-            "markers=slow",
-        ],
-        cwd=tmp_path,
-        env=env,
-        check=False,
-        capture_output=True,
-        text=True,
+    result = _run_plugin(
+        tmp_path,
+        metrics_path,
+        str(test_file),
+        # The temporary tree has no ini file, so register the marker the
+        # sample uses; an unknown mark would add a warning record.
+        "-o",
+        "markers=slow",
+        summary=summary_path,
     )
 
     assert result.returncode == 0, result.stdout + result.stderr
@@ -401,35 +380,9 @@ def test_parallel(case):
         encoding="utf-8",
     )
     metrics_path = tmp_path / "ci-metrics-xdist.json"
-    env = os.environ.copy()
-    env.update({
-        "PYTHONPATH": os.pathsep.join(
-            part for part in (str(PROJECT_ROOT), env.get("PYTHONPATH", "")) if part
-        ),
-        "SUEWS_CI_METRICS": str(metrics_path),
-    })
 
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "--confcutdir",
-            str(tmp_path),
-            "-p",
-            "scripts.suews.pytest_ci_metrics",
-            str(test_file),
-            "-q",
-            "-n",
-            "2",
-            "--dist",
-            "worksteal",
-        ],
-        cwd=tmp_path,
-        env=env,
-        check=False,
-        capture_output=True,
-        text=True,
+    result = _run_plugin(
+        tmp_path, metrics_path, str(test_file), "-n", "2", "--dist", "worksteal"
     )
 
     assert result.returncode == 0, result.stdout + result.stderr
@@ -526,32 +479,8 @@ def test_warning_fingerprint_normalises_only_volatile_components(
     test_file = tmp_path / "test_warnings.py"
     test_file.write_text(_warning_test_source(tempfile.gettempdir()), encoding="utf-8")
     metrics_path = tmp_path / "warning-metrics.json"
-    env = os.environ.copy()
-    env.update({
-        "PYTHONPATH": os.pathsep.join(
-            part for part in (str(PROJECT_ROOT), env.get("PYTHONPATH", "")) if part
-        ),
-        "SUEWS_CI_METRICS": str(metrics_path),
-    })
 
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "--confcutdir",
-            str(tmp_path),
-            "-p",
-            "scripts.suews.pytest_ci_metrics",
-            str(test_file),
-            "-q",
-        ],
-        cwd=tmp_path,
-        env=env,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    result = _run_plugin(tmp_path, metrics_path, str(test_file))
 
     assert result.returncode == 0, result.stdout + result.stderr
     warnings = json.loads(metrics_path.read_text(encoding="utf-8"))["warnings"]
@@ -1198,15 +1127,27 @@ def _run_metrics_pass(
 def _run_plugin(
     tmp_path: Path, metrics_path: Path, *pytest_args: str, summary: Path | None = None
 ) -> subprocess.CompletedProcess[str]:
-    """Run pytest in ``tmp_path`` under the metrics plugin with ``pytest_args``."""
+    """Run pytest in ``tmp_path`` under the metrics plugin with ``pytest_args``.
+
+    The inner session loads only what it needs: plugin autoload is off
+    (``PYTEST_DISABLE_PLUGIN_AUTOLOAD``), so installed plugins such as
+    hypothesis or pytest-timeout are not imported; the cache provider is off;
+    and xdist is loaded explicitly (``-p xdist.plugin``) only when the run
+    names ``-n``. Most of these tests' CPU is the inner interpreters' start-up,
+    which the outer per-test CPU clock counts.
+    """
     env = os.environ.copy()
     env.update({
         "PYTHONPATH": os.pathsep.join(
             part for part in (str(PROJECT_ROOT), env.get("PYTHONPATH", "")) if part
         ),
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
         "SUEWS_CI_METRICS": str(metrics_path),
         "GITHUB_STEP_SUMMARY": str(summary) if summary else "",
     })
+    plugins = ["-p", "no:cacheprovider", "-p", "scripts.suews.pytest_ci_metrics"]
+    if "-n" in pytest_args:
+        plugins += ["-p", "xdist.plugin"]
     return subprocess.run(
         [
             sys.executable,
@@ -1214,8 +1155,7 @@ def _run_plugin(
             "pytest",
             "--confcutdir",
             str(tmp_path),
-            "-p",
-            "scripts.suews.pytest_ci_metrics",
+            *plugins,
             "-q",
             *pytest_args,
         ],
@@ -1280,13 +1220,62 @@ def _assert_one_error_line(run: subprocess.CompletedProcess[str]) -> str:
     return lines[0]
 
 
-def _run_both_passes(
-    tmp_path: Path, parallel_path: Path, serial_path: Path
-) -> tuple[int, int]:
-    """Run the parallel then the serial pass; return their raw exit statuses."""
-    parallel = _run_metrics_pass(tmp_path, parallel_path, "-m", "not serial", "-n", "2")
-    serial = _run_metrics_pass(tmp_path, serial_path, "-m", "serial", "-n", "0")
-    return parallel.returncode, serial.returncode
+_LANE_NAME = "unit-cp312-manylinux-x86_64.json"
+
+
+@pytest.fixture(scope="module")
+def split_runs(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> dict[str, Any]:
+    """Run the split sample once per module, as the source lane would, and merge.
+
+    Every inner pytest configuration the merge tests read runs here once: one
+    pass over the whole selection (``single``), the parallel pass
+    (``-m "not serial" -n 2 --dist worksteal``), the serial pass
+    (``-m serial -n 0``) and a serial pass that selects nothing (``empty``).
+    The parallel and serial passes are merged into a lane-named document in
+    ``ci-metrics/`` (``merge``), and the parallel and empty passes into
+    ``empty-lane.json`` (``empty_merge``), each given the raw exit statuses.
+    The tests only read what this returns.
+    """
+    root = tmp_path_factory.mktemp("split")
+    (root / "test_split.py").write_text(_SPLIT_SOURCE, encoding="utf-8")
+    lane_dir = root / "ci-metrics"
+    lane_dir.mkdir()
+    paths = {
+        "single": root / "single.json",
+        "parallel": root / "parallel.json",
+        "serial": root / "serial.json",
+        "empty": root / "empty-serial.json",
+        "lane": lane_dir / _LANE_NAME,
+        "summary": root / "summary.md",
+        "empty_lane": root / "empty-lane.json",
+        "empty_summary": root / "empty-summary.md",
+    }
+    runs: dict[str, Any] = {"root": root, "lane_dir": lane_dir, "paths": paths}
+    for name, arguments in (
+        ("single", ("-n", "2")),
+        ("parallel", ("-m", "not serial", "-n", "2", "--dist", "worksteal")),
+        ("serial", ("-m", "serial", "-n", "0")),
+        ("empty", ("-m", "serial and not serial", "-n", "0")),
+    ):
+        runs[name] = _run_metrics_pass(root, paths[name], *arguments)
+    for name, serial, output, summary in (
+        ("merge", "serial", "lane", "summary"),
+        ("empty_merge", "empty", "empty_lane", "empty_summary"),
+    ):
+        runs[name] = _run_merge(
+            paths[output],
+            paths["parallel"],
+            paths[serial],
+            paths[summary],
+            (runs["parallel"].returncode, runs[serial].returncode),
+        )
+    return runs
+
+
+def _json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def _assert_status(run: subprocess.CompletedProcess[str], expected: int) -> None:
@@ -1305,39 +1294,18 @@ def _session_and_tests_seconds(path: Path) -> dict[str, float]:
 
 @pytest.mark.e2e
 def test_merged_serial_pass_matches_one_pass_over_the_same_selection(
-    tmp_path: Path,
+    split_runs: dict[str, Any],
 ) -> None:
     """Parallel pass plus merged serial pass report what one pass would."""
-    (tmp_path / "test_split.py").write_text(_SPLIT_SOURCE, encoding="utf-8")
-    single_path = tmp_path / "single.json"
-    lane_path = tmp_path / "ci-metrics" / "unit.json"
-    parallel_path = tmp_path / "parallel.json"
-    serial_path = tmp_path / "serial.json"
-    summary_path = tmp_path / "summary.md"
-    lane_path.parent.mkdir()
-
-    _assert_status(_run_metrics_pass(tmp_path, single_path, "-n", "2"), 1)
-    _assert_status(
-        _run_metrics_pass(
-            tmp_path,
-            parallel_path,
-            "-m",
-            "not serial",
-            "-n",
-            "2",
-            "--dist",
-            "worksteal",
-        ),
-        1,
-    )
-    _assert_status(
-        _run_metrics_pass(tmp_path, serial_path, "-m", "serial", "-n", "0"), 0
-    )
-    _assert_status(
-        _run_merge(lane_path, parallel_path, serial_path, summary_path, (1, 0)), 0
-    )
-    one_pass = json.loads(single_path.read_text(encoding="utf-8"))
-    merged = json.loads(lane_path.read_text(encoding="utf-8"))
+    paths = split_runs["paths"]
+    serial_path = paths["serial"]
+    summary_path = paths["summary"]
+    _assert_status(split_runs["single"], 1)
+    _assert_status(split_runs["parallel"], 1)
+    _assert_status(split_runs["serial"], 0)
+    _assert_status(split_runs["merge"], 0)
+    one_pass = _json(paths["single"])
+    merged = _json(paths["lane"])
 
     assert merged["schema_version"] == 2
     assert merged["inventory"] == one_pass["inventory"]
@@ -1402,7 +1370,7 @@ def test_merged_serial_pass_matches_one_pass_over_the_same_selection(
 
 @pytest.mark.e2e
 def test_a_merged_lane_document_reads_cleanly_in_its_consumers(
-    tmp_path: Path,
+    split_runs: dict[str, Any],
 ) -> None:
     """The lane's real readers take every record of a certified merged document.
 
@@ -1410,21 +1378,10 @@ def test_a_merged_lane_document_reads_cleanly_in_its_consumers(
     lane and none skips it; each reader then accounts for every collected test
     without an invalid measurement.
     """
-    (tmp_path / "test_split.py").write_text(_SPLIT_SOURCE, encoding="utf-8")
-    parallel_path = tmp_path / "parallel.json"
-    serial_path = tmp_path / "serial.json"
-    lane_dir = tmp_path / "ci-metrics"
-    lane_path = lane_dir / "unit-cp312-manylinux-x86_64.json"
-    lane_dir.mkdir()
-    merge = _run_merge(
-        lane_path,
-        parallel_path,
-        serial_path,
-        tmp_path / "summary.md",
-        _run_both_passes(tmp_path, parallel_path, serial_path),
-    )
-    _assert_status(merge, 0)
-    merged = json.loads(lane_path.read_text(encoding="utf-8"))
+    lane_dir = split_runs["lane_dir"]
+    lane_path = split_runs["paths"]["lane"]
+    _assert_status(split_runs["merge"], 0)
+    merged = _json(lane_path)
     assert merged["certification"] == {"complete": True, "reasons": []}
     outcomes = {record["node_id"]: record["outcome"] for record in merged["tests"]}
     assert len(outcomes) == merged["inventory"]["node_count"] == 7
@@ -1456,28 +1413,17 @@ def test_a_merged_lane_document_reads_cleanly_in_its_consumers(
 
 @pytest.mark.e2e
 def test_a_serial_pass_that_selects_nothing_adds_only_its_overhead(
-    tmp_path: Path,
+    split_runs: dict[str, Any],
 ) -> None:
     """Exit status 5 from the serial pass adds no tests but still counts its run."""
-    (tmp_path / "test_split.py").write_text(_SPLIT_SOURCE, encoding="utf-8")
-    lane_path = tmp_path / "unit.json"
-    parallel_path = tmp_path / "parallel.json"
-    serial_path = tmp_path / "serial.json"
-    summary_path = tmp_path / "summary.md"
-
-    parallel = _run_metrics_pass(tmp_path, parallel_path, "-m", "not serial", "-n", "2")
-    serial = _run_metrics_pass(
-        tmp_path, serial_path, "-m", "serial and not serial", "-n", "0"
-    )
-    before = json.loads(parallel_path.read_text(encoding="utf-8"))
-    serial_doc = json.loads(serial_path.read_text(encoding="utf-8"))
-    merged_run = _run_merge(
-        lane_path,
-        parallel_path,
-        serial_path,
-        summary_path,
-        (parallel.returncode, serial.returncode),
-    )
+    paths = split_runs["paths"]
+    lane_path = paths["empty_lane"]
+    summary_path = paths["empty_summary"]
+    parallel = split_runs["parallel"]
+    serial = split_runs["empty"]
+    before = _json(paths["parallel"])
+    serial_doc = _json(paths["empty"])
+    merged_run = split_runs["empty_merge"]
 
     assert parallel.returncode == 1, parallel.stdout + parallel.stderr
     assert serial.returncode == 5, serial.stdout + serial.stderr

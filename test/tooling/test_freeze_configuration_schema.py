@@ -435,6 +435,37 @@ def test_check_reports_an_unhandled_form_in_a_leaf(isolated: Path) -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    "manifest_bytes",
+    [b"not json\n", b'{\n "label": "2026.5"\n}\n', b'{\n "files": []\n}\n'],
+    ids=["not JSON", "no files", "files not an object"],
+)
+def test_check_reports_a_damaged_manifest_as_a_fail_line(
+    isolated: Path, capsys, manifest_bytes: bytes
+) -> None:
+    lineage, release = _newest_frozen(isolated)
+    (isolated / lineage / release / "manifest.json").write_bytes(manifest_bytes)
+    _write_index([])
+    problem = (
+        f"{lineage}/{release}/manifest.json is not a JSON object with a "
+        "schema.json digest under files"
+    )
+    assert freezer.check() == [problem]
+    assert freezer.main(["--check"]) == 1
+    assert capsys.readouterr().err == f"FAIL {problem}\n"
+
+
+def test_check_reports_a_schema_that_is_not_json(isolated: Path) -> None:
+    lineage, release = _newest_frozen(isolated)
+    leaf = isolated / lineage / release
+    (leaf / "schema.json").write_bytes(b"{\n")
+    manifest = json.loads((leaf / "manifest.json").read_bytes())
+    manifest["files"]["schema.json"] = freezer.digest_bytes(b"{\n")
+    (leaf / "manifest.json").write_bytes(freezer.dump_json(manifest))
+    _write_index([])
+    assert freezer.check() == [f"{lineage}/{release}/schema.json is not a JSON object"]
+
+
 def test_check_fails_on_an_open_but_self_consistent_leaf(isolated: Path) -> None:
     leaf = isolated / "2026.5" / "2026.6.5"
     schema = json.loads((leaf / "schema.json").read_bytes())
@@ -497,7 +528,7 @@ def _fake_release(tmp_path: Path, monkeypatch, loose: dict) -> None:
     paths = sysconfig.get_paths()
     search = ":".join(dict.fromkeys([str(site), paths["purelib"], paths["platlib"]]))
     python = tmp_path / "bin" / "python"
-    python.parent.mkdir()
+    python.parent.mkdir(exist_ok=True)
     python.write_text(
         f"#!/bin/sh\nPYTHONPATH='{search}' exec '{sys.executable}' -S \"$@\"\n",
         encoding="utf-8",
@@ -634,3 +665,43 @@ def test_main_writes_the_leaf_and_drops_the_tag_from_pending(
     assert manifest["opened_before_closing"] == ["#", "Loose"]
     assert freezer.read_pending() == []
     assert freezer.check() == []
+
+
+@posix_only
+@pytest.mark.os_compat
+def test_release_refuses_to_change_a_frozen_release_without_force(
+    isolated: Path, tmp_path: Path, monkeypatch, capsys
+) -> None:
+    _add_release()
+    _write_index([NEW_RELEASE])
+    _fake_release(tmp_path, monkeypatch, CLOSABLE)
+    argv = ["--release", NEW_RELEASE, "--work-dir", str(tmp_path / "work")]
+    assert freezer.main(argv) == 0
+    frozen = _snapshot(isolated)
+    capsys.readouterr()
+
+    # The same export again: success, nothing written.
+    assert freezer.main(argv) == 0
+    assert f"unchanged {NEW_RELEASE}" in capsys.readouterr().out
+    assert _snapshot(isolated) == frozen
+
+    # A different export: refused, naming the files, unless --force.
+    _fake_release(tmp_path, monkeypatch, {**CLOSABLE, "title": "changed"})
+    assert freezer.main(argv) == 1
+    err = capsys.readouterr().err
+    assert "is already frozen and the new export differs in schema.json, " in err
+    assert "manifest.json" in err
+    assert _snapshot(isolated) == frozen
+    assert freezer.main([*argv, "--force"]) == 0
+    schema = json.loads(
+        (isolated / NEW_LINEAGE / NEW_RELEASE / "schema.json").read_bytes()
+    )
+    assert schema["$defs"]["Loose"]["title"] == "changed"
+    assert freezer.check() == []
+
+
+def test_force_needs_release(capsys) -> None:
+    with pytest.raises(SystemExit) as caught:
+        freezer.main(["--check", "--force"])
+    assert caught.value.code == 2
+    assert "--force applies to --release only" in capsys.readouterr().err

@@ -22,7 +22,10 @@ from either map, or if a pending release already has an artefact.
 ``--release`` reads and validates the index before it installs anything,
 prepares every file it will write, and then publishes them together:
 temporary files renamed into place, the index last. If any step fails, the
-artefact tree is left as it was.
+artefact tree is left as it was. A released artefact never changes: for a
+release that already has a leaf, ``--release`` succeeds without writing when
+the new export gives the same bytes, and otherwise refuses, naming the files
+that differ, unless ``--force`` is given (to fix the generator only).
 
 The export runs inside each release's own environment, in
 ``freeze_configuration_schema_inner.py``, which also holds the closing rule
@@ -510,11 +513,24 @@ def _roll_back(
         directory.rmdir()
 
 
-def freeze_releases(versions: list[str], work: Path) -> None:
+def _changed_files(leaf: Path, new: dict[str, bytes]) -> list[str]:
+    """Return the names of ``new``'s files whose bytes differ from ``leaf``'s."""
+    return [
+        name
+        for name, data in new.items()
+        if not (leaf / name).is_file() or (leaf / name).read_bytes() != data
+    ]
+
+
+def freeze_releases(versions: list[str], work: Path, force: bool = False) -> None:
     """Freeze ``versions``: validate, prepare every leaf, then publish them together.
 
     The committed artefacts must pass ``check()`` first, so a damaged index or
     leaf is reported before any wheel is fetched and is never rewritten.
+
+    A released artefact never changes: a release that already has a leaf is
+    left as it is when the new export gives the same bytes, and is refused,
+    naming the files that differ, unless ``force`` is given.
     """
     problems = check()
     if problems:
@@ -528,8 +544,21 @@ def freeze_releases(versions: list[str], work: Path) -> None:
     prepared = {version: prepare_release(version, work) for version in versions}
     files: dict[Path, bytes] = {}
     extra: dict[tuple[str, str], bytes] = {}
+    unchanged: list[str] = []
     for version, (lineage, schema_bytes, manifest_bytes) in prepared.items():
         leaf = ARTEFACTS / lineage / version
+        new = {"schema.json": schema_bytes, "manifest.json": manifest_bytes}
+        if leaf.is_dir():
+            changed = _changed_files(leaf, new)
+            if not changed:
+                unchanged.append(version)
+                continue
+            if not force:
+                raise FreezeFailure(
+                    f"{lineage}/{version} is already frozen and the new export "
+                    f"differs in {', '.join(changed)}; a released artefact never "
+                    "changes, so give --force only to fix the generator"
+                )
         files[leaf / "schema.json"] = schema_bytes
         files[leaf / "manifest.json"] = manifest_bytes
         extra[lineage, version] = manifest_bytes
@@ -537,7 +566,8 @@ def freeze_releases(versions: list[str], work: Path) -> None:
     files[INDEX] = dump_json(index)
     _publish_files(files)
     for version, (lineage, schema_bytes, _) in prepared.items():
-        print(f"froze {version} as {lineage}/{version}: {len(schema_bytes)} bytes")
+        state = "unchanged" if version in unchanged else "froze"
+        print(f"{state} {version} as {lineage}/{version}: {len(schema_bytes)} bytes")
 
 
 def _read_pending_entries(index: dict, problems: list[str]) -> list[str]:
@@ -639,6 +669,14 @@ def _pending_problems(
     return problems
 
 
+def _read_json(data: bytes):
+    """Return the JSON value in ``data``, or ``None`` if it is not readable JSON."""
+    try:
+        return json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+
+
 def _leaf_problems(lineage: str, release: str) -> list[str]:
     """Check one leaf: files, canonical bytes, digests, closure, schema version."""
     leaf = ARTEFACTS / lineage / release
@@ -647,13 +685,23 @@ def _leaf_problems(lineage: str, release: str) -> list[str]:
         return [f"{lineage}/{release}: missing {', '.join(missing)}"]
     problems = []
     manifest_bytes = (leaf / "manifest.json").read_bytes()
-    manifest = json.loads(manifest_bytes)
+    manifest = _read_json(manifest_bytes)
+    schema_digest = None
+    if isinstance(manifest, dict) and isinstance(manifest.get("files"), dict):
+        schema_digest = manifest["files"].get("schema.json")
+    if not isinstance(schema_digest, str):
+        return [
+            f"{lineage}/{release}/manifest.json is not a JSON object with a "
+            "schema.json digest under files"
+        ]
     if manifest_bytes != dump_json(manifest):
         problems.append(f"{lineage}/{release}/manifest.json is not canonical")
     data = (leaf / "schema.json").read_bytes()
-    if digest_bytes(data) != manifest["files"]["schema.json"]:
+    if digest_bytes(data) != schema_digest:
         problems.append(f"{lineage}/{release}/schema.json: digest mismatch")
-    schema = json.loads(data)
+    schema = _read_json(data)
+    if not isinstance(schema, dict):
+        return [*problems, f"{lineage}/{release}/schema.json is not a JSON object"]
     if data != inner.canonical_bytes(schema):
         problems.append(f"{lineage}/{release}/schema.json is not canonical")
     try:
@@ -711,9 +759,16 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="where release environments are built and reused (default: temporary)",
     )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="with --release: replace an already-frozen release whose export differs",
+    )
     args = parser.parse_args(argv)
     if bool(args.release) == args.check:
         parser.error("give --release or --check")
+    if args.force and not args.release:
+        parser.error("--force applies to --release only")
     try:
         if args.check:
             problems = check()
@@ -726,7 +781,7 @@ def main(argv: list[str] | None = None) -> int:
         with tempfile.TemporaryDirectory(prefix="freeze-env-") as tmp:
             work = (args.work_dir or Path(tmp)).resolve()
             work.mkdir(parents=True, exist_ok=True)
-            freeze_releases(args.release, work)
+            freeze_releases(args.release, work, force=args.force)
     except FreezeFailure as exc:
         print(f"FAIL {exc}", file=sys.stderr)
         return 1

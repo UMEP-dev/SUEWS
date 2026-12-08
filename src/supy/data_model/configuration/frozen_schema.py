@@ -33,6 +33,11 @@ releases returns their schema when every one of them has the same
 differ. It does not say which release a YAML
 file belongs to, and the schemas are the exports alone, without the input
 forms each release's loader also accepted; gh#2734 adds both.
+
+Nothing user-facing reads these files yet: ``suews schema --version``,
+``suews schema export`` and ``suews schema validate``, and the MCP
+``suews://schema/{version}`` resource, still build the schema from the
+current models, whatever version they are asked for.
 """
 
 from __future__ import annotations

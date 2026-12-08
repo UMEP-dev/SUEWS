@@ -102,6 +102,44 @@ definitive checklist is in
    matching ``.github/releases/<release>.md`` release notes (which
    feed both GitHub Releases and ``https://suews.io/releases/``).
 
+Freezing a Release's Schema
+---------------------------
+
+Each formal release keeps a frozen copy of its configuration schema,
+exported from its own published wheel, under
+``src/supy/data_model/configuration/artefacts/<lineage>/<release>/``
+(``schema.json`` and ``manifest.json``, indexed by
+``artefacts/index.json``). The lineage label is the release's
+``schema_version`` in ``registry.yaml``. Freezing installs the published
+wheel, so it happens after the release, in two PRs; the release manual
+(``dev-ref/RELEASE_MANUAL.md``, steps 4 and 8) holds the authoritative
+steps and checklist:
+
+1. In the release PR, add the registry entry (step 5 above), add the tag
+   to ``CURRENT_SCHEMA_VERSIONS`` in
+   ``scripts/data_model/freeze_configuration_schema.py``, and run
+   ``python scripts/data_model/freeze_configuration_schema.py
+   --mark-pending <tag>``, which adds the tag to ``pending`` in
+   ``index.json`` and runs ``--check``.
+2. Once the wheel is on PyPI, in a follow-up PR run
+   ``python scripts/data_model/freeze_configuration_schema.py --release
+   <tag>``, which installs the wheel in its own environment, exports the
+   schema twice, writes the leaf and drops the tag from ``pending``; then
+   add the release's pins in
+   ``test/unit/test_frozen_configuration_schema.py`` as the manual says.
+
+``python scripts/data_model/freeze_configuration_schema.py --check``
+verifies the tree without installing anything: the digest chain, the
+canonical bytes, the closure of every object schema, the pending rule and
+agreement with ``registry.yaml``. A released leaf never changes; ``--release``
+refuses to rewrite one whose export differs unless ``--force`` is given,
+which is meant only for fixing the generator.
+
+Nothing user-facing reads the frozen schemas yet: ``suews schema
+--version``, ``suews schema export`` and ``suews schema validate``, and
+the MCP ``suews://schema/{version}`` resource, still build the schema from
+the current models.
+
 Audit Gates
 -----------
 
@@ -197,6 +235,13 @@ Implementation Map
   and the ``release-tag -> schema`` mapping derived from the registry.
 - ``src/supy/_model_registry/registry.yaml`` -- the model-version
   registry: every release tag with the schema label it shipped.
+- ``src/supy/data_model/configuration/frozen_schema.py`` and
+  ``src/supy/data_model/configuration/artefacts/`` -- the frozen
+  configuration schema of each formal release and its reader,
+  ``schema(label)``.
+- ``scripts/data_model/freeze_configuration_schema.py`` (with
+  ``freeze_configuration_schema_inner.py``, which runs inside each
+  release's environment) -- writes and checks the frozen schemas.
 - ``src/supy/util/converter/`` -- the converters behind
   ``suews convert`` (CLI in ``src/supy/cmd/table_converter.py``),
   covering legacy table conversion and cross-release YAML upgrades.

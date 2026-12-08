@@ -157,7 +157,7 @@ field metadata, and ``output.units.metadata`` exposes them in memory:
 
    with open("KCL1_2012_SUEWS_60.txt.units.json", encoding="utf-8") as f:
        meta = json.load(f)
-   meta["output_contract_version"]           # "3.1.0"
+   meta["output_contract_version"]           # "3.1.1"
    meta["columns"]["Rain"]["units"]          # "kg m-2 s-1"
    meta["columns"]["Rain"]["cell_methods"]   # "time: mean (interval: 1 hour)"
 

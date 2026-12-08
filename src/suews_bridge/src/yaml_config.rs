@@ -3833,6 +3833,32 @@ fn apply_config_overrides(
             }
         };
     }
+    // Output-only street-canyon temperature diagnostic: off unless given. The
+    // kernel reads the flag only to fill the four RSL canyon columns, so an
+    // omitted value reproduces runs made before the option existed.
+    let canyon_path = &["model", "physics", "control_canyon_temperature"];
+    if get_path(root, canyon_path).and_then(given_value).is_some() {
+        let scalar = require_value(root, canyon_path, "")?;
+        config.control_canyon_temperature = match scalar {
+            Value::Bool(b) => *b,
+            Value::Number(n) => match n.as_f64() {
+                Some(0.0) => false,
+                Some(1.0) => true,
+                _ => {
+                    return Err(
+                        "`model.physics.control_canyon_temperature` must be a boolean (or 0/1)"
+                            .to_string(),
+                    );
+                }
+            },
+            _ => {
+                return Err(
+                    "`model.physics.control_canyon_temperature` must be a boolean (or 0/1)"
+                        .to_string(),
+                );
+            }
+        };
+    }
     let r_roof_path = &["model", "physics", "resistance_ehc_indoor_roof"];
     if ehc_implicit || get_path(root, r_roof_path).and_then(given_value).is_some() {
         let v = require_numeric(root, r_roof_path, "").map_err(|e| {
@@ -5799,6 +5825,40 @@ mod tests {
                 let run_cfg = load_run_config_from_value(&mut root).unwrap();
                 assert_eq!(run_cfg.config.control_ehc_stability, code);
             }
+        }
+    }
+
+    #[test]
+    fn parses_canyon_temperature_control() {
+        for (selector, expected) in [
+            ("true", true),
+            ("false", false),
+            ("1", true),
+            ("0", false),
+            ("{value: true}", true),
+        ] {
+            let mut root: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
+            root["model"]["physics"]["control_canyon_temperature"] =
+                serde_yaml::from_str(selector).unwrap();
+            let run_cfg = load_run_config_from_value(&mut root).unwrap();
+            assert_eq!(run_cfg.config.control_canyon_temperature, expected);
+        }
+        let mut root: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
+        root["model"]["physics"]
+            .as_mapping_mut()
+            .unwrap()
+            .remove(Value::String("control_canyon_temperature".into()));
+        let omitted = load_run_config_from_value(&mut root).unwrap();
+        assert!(!omitted.config.control_canyon_temperature);
+        for bad in ["2", "0.5", "yes_please", "[true]"] {
+            let mut root: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
+            root["model"]["physics"]["control_canyon_temperature"] =
+                serde_yaml::from_str(bad).unwrap();
+            let err = load_run_config_from_value(&mut root).unwrap_err();
+            assert!(
+                err.contains("model.physics.control_canyon_temperature"),
+                "invalid canyon control should name its path: {err}"
+            );
         }
     }
 

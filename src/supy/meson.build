@@ -279,6 +279,8 @@ src_f95_all = [
   'suews_phys_atmmoiststab.f95',
   'suews_phys_beers.f95',
   'suews_phys_biogenco2.f95',
+  'suews_phys_canyon_temperature.f95',
+  'suews_phys_canyon_temperature_data.f95',
   'suews_phys_dailystate.f95',
   'suews_phys_ehc.f95',
   'suews_phys_evap.f95',

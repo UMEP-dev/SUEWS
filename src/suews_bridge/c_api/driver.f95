@@ -1361,6 +1361,7 @@ subroutine unpack_config(flat, n_flat, config, err)
    config%resistance_ehc_indoor_roof = flat(27)
    config%resistance_ehc_indoor_wall = flat(28)
    config%control_ehc_stability = int(nint(flat(29)))
+   config%control_canyon_temperature = flat(30)>=0.5_c_double
 
    err = SUEWS_CAPI_OK
 

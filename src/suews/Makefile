@@ -207,6 +207,8 @@ PHYS =	\
 	suews_phys_anohm.o \
 	suews_phys_lumps.o \
 	suews_phys_anthro.o \
+	suews_phys_canyon_temperature_data.o \
+	suews_phys_canyon_temperature.o \
     suews_phys_rslprof.o \
 	suews_phys_biogenco2.o \
 	suews_phys_stebbs.o

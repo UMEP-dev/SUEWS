@@ -92,6 +92,17 @@ SUEWS_ABSENT_UNDER_OBSERVED_SMD: tuple[str, ...] = (
 # src/suews/src/suews_phys_rslprof.f95:521-525).
 RSL_ABSENT_UNDER_MOST: tuple[str, ...] = ("Lc", "beta", "elm", "Scc", "f")
 
+# Output-only street-canyon diagnostic (model.physics.control_canyon_temperature):
+# all missing when the option is off; when on, status_canyon is always set and
+# the other three are missing exactly where the status says the scheme does not
+# apply (T2_canyon needs status 0; B_canyon and dT_canyon need status 0 or 9).
+RSL_CANYON_COLUMNS: tuple[str, ...] = (
+    "T2_canyon",
+    "status_canyon",
+    "B_canyon",
+    "dT_canyon",
+)
+
 # Non-SUEWS, non-DailyState groups populated at every kernel timestep in full
 # combined SUEWS output (matching assert_active_output_finiteness).
 ALWAYS_ACTIVE_NON_SUEWS_GROUPS: tuple[str, ...] = ("BEERS", "RSL", "debug")
@@ -362,10 +373,48 @@ def _assert_beers_finiteness(grid_df: pd.DataFrame, *, has_buildings: bool) -> N
     )
 
 
+def _assert_rsl_canyon_consistency(rsl: pd.DataFrame) -> None:
+    """Check the conditional canyon columns against ``status_canyon``."""
+    missing = sorted(set(RSL_CANYON_COLUMNS) - set(rsl.columns))
+    assert not missing, f"RSL: missing canyon diagnostic columns: {missing}"
+    status = rsl["status_canyon"]
+    if status.isna().all():
+        populated = [c for c in RSL_CANYON_COLUMNS if not rsl[c].isna().all()]
+        assert not populated, (
+            f"RSL: canyon diagnostic off (status_canyon missing) but populated: "
+            f"{populated}"
+        )
+        return
+    status_arr = status.to_numpy(dtype=float)
+    assert bool(np.isfinite(status_arr).all()), (
+        "RSL: status_canyon must be set on every step when the diagnostic is on"
+    )
+    assert bool(np.isin(status_arr, np.arange(10.0)).all()), (
+        f"RSL: status_canyon outside codes 0-9: {sorted(set(status_arr) - set(range(10)))}"
+    )
+    for col, codes in (
+        ("T2_canyon", (0.0,)),
+        ("B_canyon", (0.0, 9.0)),
+        ("dT_canyon", (0.0, 9.0)),
+    ):
+        values = rsl[col].to_numpy(dtype=float)
+        expect_value = np.isin(status_arr, codes)
+        assert bool(np.isfinite(values[expect_value]).all()), (
+            f"RSL: {col} not finite where status_canyon is in {codes}"
+        )
+        assert bool(np.isnan(values[~expect_value]).all()), (
+            f"RSL: {col} populated where status_canyon is not in {codes}"
+        )
+
+
 def _assert_rsl_finiteness(grid_df: pd.DataFrame) -> None:
     """Verify RSL finiteness, accounting for MOST-only absent canopy diagnostics."""
-    rsl = _extract_required_group(grid_df, "RSL")
-    rsl_cols = expected_group_columns("RSL")
+    rsl_full = _extract_required_group(grid_df, "RSL")
+    _assert_rsl_canyon_consistency(rsl_full)
+    rsl = rsl_full.drop(columns=list(RSL_CANYON_COLUMNS))
+    rsl_cols = tuple(
+        c for c in expected_group_columns("RSL") if c not in RSL_CANYON_COLUMNS
+    )
     flag_rsl = strict_finite_array(rsl["flag_RSL"], label="RSL.flag_RSL")
     rsl_mask = np.equal(flag_rsl, 1.0)
     most_mask = np.equal(flag_rsl, 0.0)

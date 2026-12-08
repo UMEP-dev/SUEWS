@@ -14,8 +14,8 @@ MODULE module_c_api_config
    PUBLIC :: SUEWS_CAPI_BAD_BUFFER
    PUBLIC :: SUEWS_CAPI_BAD_STATE
 
-   INTEGER(c_int), PARAMETER, PUBLIC :: SUEWS_CAPI_CONFIG_LEN = 29_c_int
-   INTEGER(c_int), PARAMETER, PUBLIC :: SUEWS_CAPI_CONFIG_SCHEMA_VERSION = 5_c_int
+   INTEGER(c_int), PARAMETER, PUBLIC :: SUEWS_CAPI_CONFIG_LEN = 30_c_int
+   INTEGER(c_int), PARAMETER, PUBLIC :: SUEWS_CAPI_CONFIG_SCHEMA_VERSION = 6_c_int
 
    TYPE :: suews_config_shadow
       INTEGER :: rsl_method = 0
@@ -47,6 +47,7 @@ MODULE module_c_api_config
       REAL(c_double) :: resistance_ehc_indoor_roof = 0.10_c_double
       REAL(c_double) :: resistance_ehc_indoor_wall = 0.13_c_double
       INTEGER :: control_ehc_stability = 0
+      LOGICAL :: control_canyon_temperature = .FALSE.
    END TYPE suews_config_shadow
 
    PUBLIC :: suews_config_len
@@ -135,6 +136,7 @@ CONTAINS
       flat(27) = state%resistance_ehc_indoor_roof
       flat(28) = state%resistance_ehc_indoor_wall
       flat(29) = REAL(state%control_ehc_stability, c_double)
+      flat(30) = MERGE(1.0_c_double, 0.0_c_double, state%control_canyon_temperature)
 
       err = SUEWS_CAPI_OK
 

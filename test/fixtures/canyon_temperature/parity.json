@@ -1,0 +1,392 @@
+{
+  "description": "Outputs of the RSL-scalar flux-driven SUEWS adapter at fixed inputs; anchor at 2H, target 2 m above ground. null marks a missing value.",
+  "generator": "scripts/suews/gen_canyon_temperature.py",
+  "source_repository": "UrbanClimateRisk-UCL/RSL-scalar",
+  "source_commit": "eff0875bf9654b078ba4bf6bf30c793f02407d50",
+  "source_sha256": {
+    "results/generic-paper/microhh-full-range-20260811/full_range_heated_model.npz": "1944c32c67b399bd7a55922f5280bfe34c00b0de0f3b25518d9db9cfb67ad26f",
+    "results/generic-paper/microhh-full-range-20260811/signed_case_diagnostics.csv": "7373e9079ffbd1ed9e6ff3826179ef489fed4fcac822d0ab23fedc8af3293c26",
+    "results/generic-paper/suews-pilot-20260905/heated_wind_mapping.json": "0281cddce61ef1a5a2b125b004ef9f04cd2666b3d3a11f3921349c99274b7007",
+    "analysis/20261208-flux-driven-suews-adapter.py": "6caf667104be77c8fa3ac90c2db36c90bd1d12ee8f3c6ddac9ad8cfe7eae1c5e",
+    "analysis/20260905-suews-profile-diagnostic.py": "6647555c827e724310577a05c3472a906df38c00051df420d147b824308a3351"
+  },
+  "status_codes": {
+    "ok": 0,
+    "invalid_input": 1,
+    "invalid_geometry": 2,
+    "geometry_outside_support": 3,
+    "anchor_outside_profile": 4,
+    "nonpositive_wind": 5,
+    "nonpositive_flux": 6,
+    "flux_below_support": 7,
+    "flux_above_support": 8,
+    "ok_with_unsupported_target_heights": 9
+  },
+  "constants": {
+    "gravity": 9.81,
+    "chi_anchor": 1.0355457944202207,
+    "z_over_h_anchor": 2.0
+  },
+  "cases": [
+    {
+      "inputs": {
+        "height_building": 20.0,
+        "aspect_ratio": 1.0,
+        "qh": 150.0,
+        "temperature_anchor": 22.3,
+        "wind_anchor": 3.1,
+        "rho_cp": 1195.474,
+        "height_target": 2.0
+      },
+      "expected": {
+        "status": "ok",
+        "status_code": 0,
+        "temperature_target": 24.71537810324118,
+        "buoyancy": 0.40175465950990663,
+        "delta_temperature": 5.421640075253722
+      }
+    },
+    {
+      "inputs": {
+        "height_building": 12.5,
+        "aspect_ratio": 0.73,
+        "qh": 60.0,
+        "temperature_anchor": 15.0,
+        "wind_anchor": 2.2,
+        "rho_cp": 1220.0,
+        "height_target": 2.0
+      },
+      "expected": {
+        "status": "ok",
+        "status_code": 0,
+        "temperature_target": 16.7595289643178,
+        "buoyancy": 0.33344351763422403,
+        "delta_temperature": 3.536458984583391
+      }
+    },
+    {
+      "inputs": {
+        "height_building": 35.0,
+        "aspect_ratio": 1.37,
+        "qh": 300.0,
+        "temperature_anchor": 30.0,
+        "wind_anchor": 4.5,
+        "rho_cp": 1150.0,
+        "height_target": 2.0
+      },
+      "expected": {
+        "status": "ok",
+        "status_code": 0,
+        "temperature_target": 32.93231227635219,
+        "buoyancy": 0.4312712423767794,
+        "delta_temperature": 7.190472502425113
+      }
+    },
+    {
+      "inputs": {
+        "height_building": 8.0,
+        "aspect_ratio": 1.9,
+        "qh": 25.0,
+        "temperature_anchor": 5.0,
+        "wind_anchor": 1.5,
+        "rho_cp": 1280.0,
+        "height_target": 2.0
+      },
+      "expected": {
+        "status": "ok",
+        "status_code": 0,
+        "temperature_target": 5.6065372094318295,
+        "buoyancy": 0.2779465712629299,
+        "delta_temperature": 2.0669277237745622
+      }
+    },
+    {
+      "inputs": {
+        "height_building": 50.0,
+        "aspect_ratio": 0.5,
+        "qh": 400.0,
+        "temperature_anchor": 28.0,
+        "wind_anchor": 6.0,
+        "rho_cp": 1180.0,
+        "height_target": 2.0
+      },
+      "expected": {
+        "status": "ok",
+        "status_code": 0,
+        "temperature_target": 32.65734760530437,
+        "buoyancy": 0.4134613247025456,
+        "delta_temperature": 8.522021584213741
+      }
+    },
+    {
+      "inputs": {
+        "height_building": 15.0,
+        "aspect_ratio": 2.0,
+        "qh": 5.0,
+        "temperature_anchor": 10.0,
+        "wind_anchor": 0.8,
+        "rho_cp": 1250.0,
+        "height_target": 2.0
+      },
+      "expected": {
+        "status": "ok",
+        "status_code": 0,
+        "temperature_target": 10.152038302026314,
+        "buoyancy": 0.5222162071591522,
+        "delta_temperature": 0.5997192665784702
+      }
+    },
+    {
+      "inputs": {
+        "height_building": 25.0,
+        "aspect_ratio": 1.25,
+        "qh": 200.0,
+        "temperature_anchor": 18.0,
+        "wind_anchor": 2.0,
+        "rho_cp": 1200.0,
+        "height_target": 2.0
+      },
+      "expected": {
+        "status": "ok",
+        "status_code": 0,
+        "temperature_target": 19.979467447262618,
+        "buoyancy": 1.3427406931179664,
+        "delta_temperature": 5.945950673946233
+      }
+    },
+    {
+      "inputs": {
+        "height_building": 10.0,
+        "aspect_ratio": 0.61,
+        "qh": 90.0,
+        "temperature_anchor": 12.0,
+        "wind_anchor": 0.9,
+        "rho_cp": 1230.0,
+        "height_target": 2.0
+      },
+      "expected": {
+        "status": "ok",
+        "status_code": 0,
+        "temperature_target": 13.959571117429281,
+        "buoyancy": 2.2658654580708695,
+        "delta_temperature": 4.974906098239211
+      }
+    },
+    {
+      "inputs": {
+        "height_building": 30.0,
+        "aspect_ratio": 1.73,
+        "qh": 40.0,
+        "temperature_anchor": 3.0,
+        "wind_anchor": 5.0,
+        "rho_cp": 1270.0,
+        "height_target": 2.0
+      },
+      "expected": {
+        "status": "ok",
+        "status_code": 0,
+        "temperature_target": 3.6464332096396035,
+        "buoyancy": 0.07268341454968379,
+        "delta_temperature": 1.589979398703888
+      }
+    },
+    {
+      "inputs": {
+        "height_building": 20.0,
+        "aspect_ratio": 1.0,
+        "qh": null,
+        "temperature_anchor": 20.0,
+        "wind_anchor": 3.0,
+        "rho_cp": 1206.0,
+        "height_target": 2.0
+      },
+      "expected": {
+        "status": "invalid_input",
+        "status_code": 1,
+        "temperature_target": null,
+        "buoyancy": null,
+        "delta_temperature": null
+      }
+    },
+    {
+      "inputs": {
+        "height_building": 0.0,
+        "aspect_ratio": 1.0,
+        "qh": 100.0,
+        "temperature_anchor": 20.0,
+        "wind_anchor": 3.0,
+        "rho_cp": 1206.0,
+        "height_target": 2.0
+      },
+      "expected": {
+        "status": "invalid_geometry",
+        "status_code": 2,
+        "temperature_target": null,
+        "buoyancy": null,
+        "delta_temperature": null
+      }
+    },
+    {
+      "inputs": {
+        "height_building": 20.0,
+        "aspect_ratio": 2.5,
+        "qh": 100.0,
+        "temperature_anchor": 20.0,
+        "wind_anchor": 3.0,
+        "rho_cp": 1206.0,
+        "height_target": 2.0
+      },
+      "expected": {
+        "status": "geometry_outside_support",
+        "status_code": 3,
+        "temperature_target": null,
+        "buoyancy": null,
+        "delta_temperature": null
+      }
+    },
+    {
+      "inputs": {
+        "height_building": 20.0,
+        "aspect_ratio": 0.4,
+        "qh": 100.0,
+        "temperature_anchor": 20.0,
+        "wind_anchor": 3.0,
+        "rho_cp": 1206.0,
+        "height_target": 2.0
+      },
+      "expected": {
+        "status": "geometry_outside_support",
+        "status_code": 3,
+        "temperature_target": null,
+        "buoyancy": null,
+        "delta_temperature": null
+      }
+    },
+    {
+      "inputs": {
+        "height_building": 20.0,
+        "aspect_ratio": 1.0,
+        "qh": 100.0,
+        "temperature_anchor": 20.0,
+        "wind_anchor": 0.0,
+        "rho_cp": 1206.0,
+        "height_target": 2.0
+      },
+      "expected": {
+        "status": "nonpositive_wind",
+        "status_code": 5,
+        "temperature_target": null,
+        "buoyancy": null,
+        "delta_temperature": null
+      }
+    },
+    {
+      "inputs": {
+        "height_building": 20.0,
+        "aspect_ratio": 1.0,
+        "qh": -5.0,
+        "temperature_anchor": 20.0,
+        "wind_anchor": 3.0,
+        "rho_cp": 1206.0,
+        "height_target": 2.0
+      },
+      "expected": {
+        "status": "nonpositive_flux",
+        "status_code": 6,
+        "temperature_target": null,
+        "buoyancy": null,
+        "delta_temperature": null
+      }
+    },
+    {
+      "inputs": {
+        "height_building": 20.0,
+        "aspect_ratio": 1.0,
+        "qh": 0.0,
+        "temperature_anchor": 20.0,
+        "wind_anchor": 3.0,
+        "rho_cp": 1206.0,
+        "height_target": 2.0
+      },
+      "expected": {
+        "status": "nonpositive_flux",
+        "status_code": 6,
+        "temperature_target": null,
+        "buoyancy": null,
+        "delta_temperature": null
+      }
+    },
+    {
+      "inputs": {
+        "height_building": 40.0,
+        "aspect_ratio": 1.0,
+        "qh": 1e-06,
+        "temperature_anchor": 20.0,
+        "wind_anchor": 3.0,
+        "rho_cp": 1206.0,
+        "height_target": 2.0
+      },
+      "expected": {
+        "status": "flux_below_support",
+        "status_code": 7,
+        "temperature_target": null,
+        "buoyancy": null,
+        "delta_temperature": null
+      }
+    },
+    {
+      "inputs": {
+        "height_building": 40.0,
+        "aspect_ratio": 1.0,
+        "qh": 5000.0,
+        "temperature_anchor": 20.0,
+        "wind_anchor": 0.3,
+        "rho_cp": 1206.0,
+        "height_target": 2.0
+      },
+      "expected": {
+        "status": "flux_above_support",
+        "status_code": 8,
+        "temperature_target": null,
+        "buoyancy": null,
+        "delta_temperature": null
+      }
+    },
+    {
+      "inputs": {
+        "height_building": 500.0,
+        "aspect_ratio": 1.0,
+        "qh": 300.0,
+        "temperature_anchor": 20.0,
+        "wind_anchor": 8.0,
+        "rho_cp": 1206.0,
+        "height_target": 2.0
+      },
+      "expected": {
+        "status": "ok_with_unsupported_target_heights",
+        "status_code": 9,
+        "temperature_target": null,
+        "buoyancy": 0.8251333197529075,
+        "delta_temperature": 2.9431769056938246
+      }
+    },
+    {
+      "inputs": {
+        "height_building": 0.5,
+        "aspect_ratio": 1.0,
+        "qh": 100.0,
+        "temperature_anchor": 20.0,
+        "wind_anchor": 3.0,
+        "rho_cp": 1206.0,
+        "height_target": 2.0
+      },
+      "expected": {
+        "status": "ok_with_unsupported_target_heights",
+        "status_code": 9,
+        "temperature_target": null,
+        "buoyancy": 0.01928391228201093,
+        "delta_temperature": 9.67274915024347
+      }
+    }
+  ]
+}

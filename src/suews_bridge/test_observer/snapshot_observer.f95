@@ -16,7 +16,7 @@ CONTAINS
          unpack_site_members, unpack_state_members
       IMPLICIT NONE
 
-      REAL(c_double), INTENT(IN) :: config_flat(29), timer_flat(8), scalars(24)
+      REAL(c_double), INTENT(IN) :: config_flat(30), timer_flat(8), scalars(24)
       INTEGER(c_int), VALUE :: site_len, state_len, nlayer, ndepth_in
       REAL(c_double), INTENT(IN) :: site_flat(site_len), state_flat(state_len)
       INTEGER(c_int), INTENT(IN) :: site_toc(36), state_toc(26)
@@ -49,7 +49,7 @@ CONTAINS
       END IF
 
       CALL reset_supy_error()
-      CALL unpack_config(config_flat, 29_c_int, config, err)
+      CALL unpack_config(config_flat, 30_c_int, config, err)
       IF (err /= 0_c_int) RETURN
       CALL unpack_timer(timer_flat, 8_c_int, timer, err)
       IF (err /= 0_c_int) RETURN
@@ -231,7 +231,7 @@ CONTAINS
       USE module_c_api_driver, ONLY: unpack_config, unpack_timer
       IMPLICIT NONE
 
-      REAL(c_double), INTENT(IN) :: config_flat(29), timer_flat(8), scalars(24)
+      REAL(c_double), INTENT(IN) :: config_flat(30), timer_flat(8), scalars(24)
       INTEGER(c_int), VALUE :: site_len, state_len, nlayer, ndepth_in
       REAL(c_double), INTENT(IN) :: site_flat(site_len), state_flat(state_len)
       INTEGER(c_int), INTENT(IN) :: site_toc(36), state_toc(26)
@@ -270,7 +270,7 @@ CONTAINS
       END IF
 
       CALL reset_supy_error()
-      CALL unpack_config(config_flat, 29_c_int, config, err)
+      CALL unpack_config(config_flat, 30_c_int, config, err)
       IF (err /= 0_c_int) RETURN
       CALL unpack_timer(timer_flat, 8_c_int, timer, err)
       IF (err /= 0_c_int) RETURN
@@ -452,7 +452,7 @@ CONTAINS
       USE module_c_api_driver, ONLY: unpack_config, unpack_timer
       IMPLICIT NONE
 
-      REAL(c_double), INTENT(IN) :: config_flat(29), timer_flat(8), scalars(24)
+      REAL(c_double), INTENT(IN) :: config_flat(30), timer_flat(8), scalars(24)
       INTEGER(c_int), VALUE :: site_len, state_len, nlayer, ndepth_in
       REAL(c_double), INTENT(IN) :: site_flat(site_len), state_flat(state_len)
       INTEGER(c_int), INTENT(IN) :: site_toc(36), state_toc(26)
@@ -496,7 +496,7 @@ CONTAINS
       END IF
 
       CALL reset_supy_error()
-      CALL unpack_config(config_flat, 29_c_int, cfg_base, err)
+      CALL unpack_config(config_flat, 30_c_int, cfg_base, err)
       IF (err /= 0_c_int) RETURN
       CALL unpack_timer(timer_flat, 8_c_int, tmr_base, err)
       IF (err /= 0_c_int) RETURN

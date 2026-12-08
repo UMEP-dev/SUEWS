@@ -124,7 +124,7 @@ def test_only_qec_bldg_description_changes_from_3_1_0():
     """3.1.1 says QEC_bldg_FA holds sensible metabolism only; nothing else changes (gh#1881)."""
     artefacts = importlib.resources.files("supy.data_model.output").joinpath("artefacts")
     v310 = json.loads(artefacts.joinpath("3.1.0/catalogue.json").read_text(encoding="utf-8"))
-    current = get_output_contract_catalogue().model_dump(mode="json")
+    current = json.loads(artefacts.joinpath("3.1.1/catalogue.json").read_text(encoding="utf-8"))
     assert [(v["group"], v["name"]) for v in current["variables"]] == [
         (v["group"], v["name"]) for v in v310["variables"]
     ]
@@ -151,6 +151,23 @@ def test_only_qec_bldg_description_changes_from_3_1_0():
         if (variable["group"], variable["name"]) == ("STEBBS", "QEC_bldg_FA"):
             variable["description"] = old_description
     assert restored == v310
+
+
+def test_only_canyon_diagnostic_columns_are_appended_in_3_2_0():
+    """3.2.0 appends the four street-canyon diagnostics to RSL; nothing else changes."""
+    artefacts = importlib.resources.files("supy.data_model.output").joinpath("artefacts")
+    v311 = json.loads(artefacts.joinpath("3.1.1/catalogue.json").read_text(encoding="utf-8"))
+    current = get_output_contract_catalogue().model_dump(mode="json")
+    canyon = ["T2_canyon", "status_canyon", "B_canyon", "dT_canyon"]
+    added = [v for v in current["variables"] if (v["group"], v["name"]) not in
+             {(w["group"], w["name"]) for w in v311["variables"]}]
+    assert [(v["group"], v["name"]) for v in added] == [("RSL", name) for name in canyon]
+    # Appended after every 3.1.1 RSL column, so existing RSL ordinals hold.
+    rsl_names = [v["name"] for v in current["variables"] if v["group"] == "RSL"]
+    assert rsl_names[-4:] == canyon
+    restored = json.loads(json.dumps(current))
+    restored["variables"] = [v for v in restored["variables"] if v not in added]
+    assert restored == v311
 
 
 @pytest.mark.parametrize("name", ["Tg", "Tw"])

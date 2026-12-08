@@ -1712,6 +1712,21 @@ class ModelPhysics(DataModelBase):
         },
     )
 
+    control_canyon_temperature: FlexibleRefValue(bool) = Field(
+        default=False,
+        description=(
+            "Output-only street-canyon air temperature 2 m above ground, from the "
+            "heated street-canyon profile scheme fitted to large-eddy simulations "
+            "(RSL-scalar project) and driven by the sensible heat flux. When on, "
+            "the RSL output group carries T2_canyon, status_canyon, B_canyon and "
+            "dT_canyon; when off (the default) those columns hold the missing-value "
+            "sentinel. The diagnostic reads the building height, plan fraction and "
+            "frontal area index and the RSL profile at twice the building height, "
+            "and never feeds back into the energy balance."
+        ),
+        json_schema_extra={"unit": None},
+    )
+
     @field_validator(
         "resistance_ehc_indoor_roof", "resistance_ehc_indoor_wall", mode="before"
     )
@@ -1719,6 +1734,24 @@ class ModelPhysics(DataModelBase):
     def _reject_bool_ehc_resistance(cls, value, info):
         """Refuse booleans, which Pydantic would coerce to float resistances."""
         return reject_bool_input(value, f"model.physics.{info.field_name}")
+
+    @field_validator("control_canyon_temperature", mode="before")
+    @classmethod
+    def _strict_bool_canyon_temperature(cls, value):
+        """Accept a boolean or 0/1 only, as the Rust bridge does."""
+        inner = value
+        if isinstance(value, RefValue):
+            inner = value.value
+        elif isinstance(value, Mapping) and "value" in value:
+            inner = value["value"]
+        if isinstance(inner, bool) or (
+            isinstance(inner, (int, float)) and not isinstance(inner, bool) and inner in (0, 1)
+        ):
+            return value
+        raise ValueError(
+            "model.physics.control_canyon_temperature must be a boolean (or 0/1), "
+            f"got {inner!r}"
+        )
 
     @field_validator("resistance_ehc_indoor_roof", "resistance_ehc_indoor_wall")
     @classmethod
@@ -1990,6 +2023,7 @@ class ModelPhysics(DataModelBase):
         ("ehc_surface_coupling", "ehc_surface_coupling"),
         ("control_ehc_stability", "control_ehc_stability"),
         ("control_ehc_initial_profile", "control_ehc_initial_profile"),
+        ("control_canyon_temperature", "control_canyon_temperature"),
         ("roughness_length_momentum", "roughlenmommethod"),
         ("roughness_length_heat", "roughlenheatmethod"),
         ("stability", "stabilitymethod"),
@@ -2151,6 +2185,7 @@ class ModelPhysics(DataModelBase):
             ("ehc_surface_coupling", "ehc_surface_coupling"): EHCSurfaceCoupling.IMPLICIT,
             ("control_ehc_stability", "control_ehc_stability"): EHCStabilityControl.OFF,
             ("control_ehc_initial_profile", "control_ehc_initial_profile"): True,
+            ("control_canyon_temperature", "control_canyon_temperature"): False,
         }
         optional_float_attrs_with_defaults = {
             "sw_dn_direct_frac": (("sw_dn_direct_frac",), 0.5),

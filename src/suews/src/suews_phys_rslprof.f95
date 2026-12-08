@@ -9,6 +9,7 @@ MODULE module_phys_rslprof
    USE module_ctrl_error_state, ONLY: set_supy_error, supy_error_flag
    USE module_ctrl_type, ONLY: error_state
    USE module_ctrl_error, ONLY: ErrorHint
+   USE module_phys_canyon_temperature, ONLY: canyon_temperature_from_profile, CANYON_MISSING
    USE, INTRINSIC :: ieee_arithmetic, ONLY: IEEE_IS_NAN, ieee_is_finite
    IMPLICIT NONE
 
@@ -213,6 +214,14 @@ CONTAINS
       INTEGER :: nz_above ! number of heights above canyon
 
       LOGICAL :: flag_RSL ! whether RSL correction is used
+
+      ! output-only street-canyon temperature diagnostic (control_canyon_temperature)
+      REAL(KIND(1D0)) :: t2_canyon ! air temperature 2 m above ground in the canyon [degC]
+      REAL(KIND(1D0)) :: status_canyon ! support status code of the diagnostic [-]
+      REAL(KIND(1D0)) :: b_canyon ! canyon buoyancy number [-]
+      REAL(KIND(1D0)) :: delta_t_canyon ! canyon temperature scale [K]
+      INTEGER :: status_canyon_code ! [-]
+      INTEGER :: iz_anchor_min ! lowest profile level accepted for the 2H anchor [-]
 
       ! Step 0: Calculate grid-cell dependent constants and Beta (crucial for H&F method)
       ! Step 1: determine if RSL should be used
@@ -497,6 +506,24 @@ CONTAINS
             dataoutLineTRSL = dataoutLineTRSL*TStar_RSL + Temp_C
             dataoutLineqRSL = (dataoutLineqRSL*qStar_RSL + qa_gkg/1000.)*1000.
 
+            ! output-only street-canyon temperature at 2 m, anchored at 2H on the
+            ! above-canopy part of the profile (the whole profile under MOST);
+            ! it reads the states above and changes none of them
+            t2_canyon = CANYON_MISSING
+            status_canyon = CANYON_MISSING
+            b_canyon = CANYON_MISSING
+            delta_t_canyon = CANYON_MISSING
+            IF (config%control_canyon_temperature) THEN
+               iz_anchor_min = MERGE(nz_can, 1, flag_RSL)
+               CALL canyon_temperature_from_profile( &
+                  bldgPrm%height_building, sfr_surf(BldgSurf), roughnessState%fai_bldg_use, &
+                  zarray(iz_anchor_min:nz), dataoutLineURSL(iz_anchor_min:nz), &
+                  dataoutLineTRSL(iz_anchor_min:nz), &
+                  qh, avdens*avcp, 2.0D0, &
+                  t2_canyon, status_canyon_code, b_canyon, delta_t_canyon)
+               status_canyon = REAL(status_canyon_code, KIND(1D0))
+            END IF
+
             ! construct output line for output file
             dataoutLineRSL = [zarray, dataoutLineURSL, dataoutLineTRSL, dataoutLineqRSL, &
                               !information for debugging
@@ -506,7 +533,8 @@ CONTAINS
                               ! Lc_stab, Lc_unstab,
                               Lc, &
                               beta, zd_RSL, z0_RSL, elm, Scc, fx, &
-                              UStar_RSL, UStar_heat, TStar_RSL, FAI, PAI, MERGE(1.D0, 0.D0, flag_RSL) &
+                              UStar_RSL, UStar_heat, TStar_RSL, FAI, PAI, MERGE(1.D0, 0.D0, flag_RSL), &
+                              t2_canyon, status_canyon, b_canyon, delta_t_canyon &
                               ]
 
             !

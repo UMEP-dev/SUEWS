@@ -194,6 +194,65 @@ RSL_DIAG_VARS = [
     ),
 ]
 
+# Output-only street-canyon temperature diagnostic, written when
+# model.physics.control_canyon_temperature is on (kernel module
+# module_phys_canyon_temperature); the missing-value sentinel otherwise.
+CANYON_VARS = [
+    OutputVariable(
+        name="T2_canyon",
+        unit="degC",
+        description=(
+            "Street-canyon air temperature 2 m above ground from the heated "
+            "canyon profile scheme (LES fit, driven by QH and anchored at twice "
+            "the building height on the RSL profile); missing unless "
+            "control_canyon_temperature is on and status_canyon is 0"
+        ),
+        aggregation=AggregationMethod.AVERAGE,
+        group=OutputGroup.RSL,
+        level=OutputLevel.DEFAULT,
+    ),
+    OutputVariable(
+        name="status_canyon",
+        unit="1",
+        description=(
+            "Support status of the canyon temperature diagnostic: 0 ok; "
+            "1 invalid input; 2 invalid geometry; 3 W/H outside 0.5-2; "
+            "4 twice the building height outside the profile; 5 non-positive "
+            "wind; 6 non-positive QH; 7 flux number below and 8 above the "
+            "sampled range; 9 2 m outside the scheme's height range. Missing "
+            "when control_canyon_temperature is off. After resampling, the "
+            "last value in the period"
+        ),
+        aggregation=AggregationMethod.LAST,
+        group=OutputGroup.RSL,
+        level=OutputLevel.DEFAULT,
+    ),
+    OutputVariable(
+        name="B_canyon",
+        unit="1",
+        description=(
+            "Canyon buoyancy number B of the canyon temperature diagnostic, "
+            "solved from the flux number g H (QH/(rho cp))/(T Ubar^3); "
+            "missing when status_canyon is not 0 or 9"
+        ),
+        aggregation=AggregationMethod.AVERAGE,
+        group=OutputGroup.RSL,
+        level=OutputLevel.DEFAULT,
+    ),
+    OutputVariable(
+        name="dT_canyon",
+        units_metadata="temperature: difference",
+        unit="K",
+        description=(
+            "Temperature scale dT = B Ubar^2 T/(g H) of the canyon temperature "
+            "diagnostic; missing when status_canyon is not 0 or 9"
+        ),
+        aggregation=AggregationMethod.AVERAGE,
+        group=OutputGroup.RSL,
+        level=OutputLevel.DEFAULT,
+    ),
+]
 
-# Combine all RSL variables (Fortran outputs exactly 135 cols)
-RSL_VARIABLES = Z_VARS + U_VARS + T_VARS + Q_VARS + RSL_DIAG_VARS
+
+# Combine all RSL variables (Fortran outputs exactly 139 cols)
+RSL_VARIABLES = Z_VARS + U_VARS + T_VARS + Q_VARS + RSL_DIAG_VARS + CANYON_VARS

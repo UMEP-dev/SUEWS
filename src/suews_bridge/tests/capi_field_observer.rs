@@ -2646,11 +2646,12 @@ fn observe_suews_config() {
         ehc_surface_coupling,
         control_ehc_stability,
         control_ehc_initial_profile,
+        control_canyon_temperature,
     ) in [
-        (false, false, 0, 0, false),
-        (false, true, 1, 1, true),
-        (true, false, 0, 2, true),
-        (true, true, 1, 0, false),
+        (false, false, 0, 0, false, true),
+        (false, true, 1, 1, true, false),
+        (true, false, 0, 2, true, false),
+        (true, true, 1, 0, false, true),
     ] {
         let mut exp = ExpectedStruct::new();
         let cfg = SuewsConfig {
@@ -2686,6 +2687,10 @@ fn observe_suews_config() {
             resistance_ehc_indoor_roof: exp.real("resistance_ehc_indoor_roof"),
             resistance_ehc_indoor_wall: exp.real("resistance_ehc_indoor_wall"),
             control_ehc_stability: exp.int_enum("control_ehc_stability", control_ehc_stability),
+            control_canyon_temperature: exp.logical(
+                "control_canyon_temperature",
+                control_canyon_temperature,
+            ),
         };
         let flat = cfg.to_flat();
         assert_eq!(SuewsConfig::from_flat(&flat).unwrap(), cfg);

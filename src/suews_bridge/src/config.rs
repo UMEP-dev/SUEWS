@@ -6,8 +6,8 @@ use crate::error::BridgeError;
 use crate::ffi;
 use std::collections::BTreeMap;
 
-pub const SUEWS_CONFIG_FLAT_LEN: usize = 29;
-pub const SUEWS_CONFIG_SCHEMA_VERSION: u32 = 5;
+pub const SUEWS_CONFIG_FLAT_LEN: usize = 30;
+pub const SUEWS_CONFIG_SCHEMA_VERSION: u32 = 6;
 
 pub type SuewsConfigValuesPayload = ValuesPayload;
 
@@ -42,6 +42,7 @@ pub struct SuewsConfig {
     pub resistance_ehc_indoor_roof: f64,
     pub resistance_ehc_indoor_wall: f64,
     pub control_ehc_stability: i32,
+    pub control_canyon_temperature: bool,
 }
 
 impl Default for SuewsConfig {
@@ -76,6 +77,7 @@ impl Default for SuewsConfig {
             resistance_ehc_indoor_roof: 0.10,
             resistance_ehc_indoor_wall: 0.13,
             control_ehc_stability: 0,
+            control_canyon_temperature: false,
         }
     }
 }
@@ -110,6 +112,9 @@ impl SuewsConfig {
         if !(0..=2).contains(&control_ehc_stability) {
             return Err(BridgeError::BadState);
         }
+        if flat[29] != 0.0 && flat[29] != 1.0 {
+            return Err(BridgeError::BadState);
+        }
 
         Ok(Self {
             rsl_method: decode_int(flat[0])?,
@@ -141,6 +146,7 @@ impl SuewsConfig {
             resistance_ehc_indoor_roof: flat[26],
             resistance_ehc_indoor_wall: flat[27],
             control_ehc_stability,
+            control_canyon_temperature: flat[29] == 1.0,
         })
     }
 
@@ -179,6 +185,11 @@ impl SuewsConfig {
             self.resistance_ehc_indoor_roof,
             self.resistance_ehc_indoor_wall,
             self.control_ehc_stability as f64,
+            if self.control_canyon_temperature {
+                1.0
+            } else {
+                0.0
+            },
         ]
     }
 }
@@ -248,6 +259,7 @@ pub fn suews_config_field_names() -> Vec<String> {
         "resistance_ehc_indoor_roof".to_string(),
         "resistance_ehc_indoor_wall".to_string(),
         "control_ehc_stability".to_string(),
+        "control_canyon_temperature".to_string(),
     ]
 }
 
@@ -348,6 +360,7 @@ mod tests {
         mapped.insert("resistance_ehc_indoor_roof".to_string(), 0.25);
         mapped.insert("resistance_ehc_indoor_wall".to_string(), 0.30);
         mapped.insert("control_ehc_stability".to_string(), 2.0);
+        mapped.insert("control_canyon_temperature".to_string(), 1.0);
 
         let updated = suews_config_from_map(&mapped).expect("map to state should succeed");
         assert_eq!(updated.water_use_method, 2);
@@ -357,6 +370,29 @@ mod tests {
         assert_eq!(updated.resistance_ehc_indoor_roof, 0.25);
         assert_eq!(updated.resistance_ehc_indoor_wall, 0.30);
         assert_eq!(updated.control_ehc_stability, 2);
+        assert!(updated.control_canyon_temperature);
+    }
+
+    #[test]
+    fn canyon_temperature_control_rejects_invalid_flat_values() {
+        for value in [-999.0, -1.0, 2.0, 0.5, f64::NAN, f64::INFINITY] {
+            let mut flat = SuewsConfig::default().to_flat();
+            flat[29] = value;
+            assert_eq!(
+                SuewsConfig::from_flat(&flat).unwrap_err(),
+                BridgeError::BadState
+            );
+        }
+        for (value, expected) in [(0.0, false), (1.0, true)] {
+            let mut flat = SuewsConfig::default().to_flat();
+            flat[29] = value;
+            assert_eq!(
+                SuewsConfig::from_flat(&flat)
+                    .unwrap()
+                    .control_canyon_temperature,
+                expected
+            );
+        }
     }
 
     #[test]

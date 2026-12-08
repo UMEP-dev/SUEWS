@@ -166,6 +166,7 @@ list_var_input_multitsteps = [
     "kmax",
     "kdown_split_method",
     "ehc_surface_coupling",
+    "control_canyon_temperature",
     "control_ehc_initial_profile",
     "control_ehc_stability",
     "resistance_ehc_indoor_roof",

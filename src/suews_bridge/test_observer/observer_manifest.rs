@@ -14129,6 +14129,16 @@ pub const OBS_FIELDS_SUEWS_CONFIG: &[ObsFieldDescriptor] = &[
     },
     ObsFieldDescriptor {
         id: 28,
+        path: "control_canyon_temperature",
+        kind: ObsKind::Logical,
+        rank: 0,
+        allocatable: false,
+        fixed_bounds: &[],
+        bridged: true,
+        unbridged_reason: None,
+    },
+    ObsFieldDescriptor {
+        id: 29,
         path: "resistance_ehc_indoor_roof",
         kind: ObsKind::Real,
         rank: 0,
@@ -14138,7 +14148,7 @@ pub const OBS_FIELDS_SUEWS_CONFIG: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 29,
+        id: 30,
         path: "resistance_ehc_indoor_wall",
         kind: ObsKind::Real,
         rank: 0,

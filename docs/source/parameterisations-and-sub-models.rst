@@ -488,6 +488,20 @@ Common near-surface diagnostics:
 
 are calculated by the :ref:`RSL scheme <rsl_mod>` by interpolating the profiles to their reference heights, which differ between the two schemes.
 
+.. _canyon_temperature_diagnostic:
+
+Street-canyon temperature diagnostic
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Setting ``model.physics.control_canyon_temperature`` to ``true`` (it is ``false`` by default) adds an output-only estimate of the air temperature 2 m above ground inside a street canyon.
+It evaluates a heated street-canyon profile scheme fitted to large-eddy simulations of idealised canyons (the RSL-scalar project), driven by the sensible heat flux rather than by a facet temperature.
+The canyon aspect ratio is :math:`W/H = (1 - \lambda_p)/\lambda_f` from the building plan fraction and the building frontal area index, :math:`H` is the building height, and the scheme is anchored at :math:`z_a = 2H` on the RSL profile (its above-canopy part under RST, the whole profile under MOST).
+With :math:`\chi` the large-eddy-simulation ratio of the wind at :math:`2H` to the volume-mean wind, :math:`\bar U = U(z_a)/\chi`, the flux number :math:`B_F = g H\,(Q_H/\rho c_p)/(T_a \bar U^3)` gives the buoyancy number :math:`B` by interpolating the simulated relation :math:`B_F = B\,\mathrm{St}(B; W/H)`, and the profile is :math:`T(z) = T_\infty + \Delta T f(z/H)` with :math:`\Delta T = B \bar U^2 T_a/(g H)` and :math:`T(z_a) = T_a`.
+
+The RSL output group carries the result in ``T2_canyon`` with ``status_canyon``, ``B_canyon`` and ``dT_canyon``.
+Nothing is extrapolated: outside the simulated support (:math:`W/H` outside 0.5 to 2, :math:`Q_H \le 0`, a flux number outside the simulated range, non-positive wind, or :math:`2H` above the forcing height) the temperature holds the missing value and ``status_canyon`` gives the reason.
+The diagnostic never feeds back into the energy balance; with the option off every other output is unchanged.
+
 .. _rsl_diag_heights:
 
 .. important::

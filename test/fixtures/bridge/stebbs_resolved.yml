@@ -38,6 +38,7 @@ model:
     control_ehc_initial_profile: true
     resistance_ehc_indoor_roof: 0.1
     resistance_ehc_indoor_wall: 0.13
+    control_canyon_temperature: false
     roughness_length_momentum:
       value: 1
     roughness_length_heat:

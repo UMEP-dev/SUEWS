@@ -64,7 +64,12 @@ their descriptions; existing columns, ordinals, levels and values are
 unchanged. Output contract `3.1.1` describes the STEBBS `QEC_bldg_FA` column as
 the energy consumption plus sensible occupant metabolism, with latent
 metabolism not included, as the kernel computes it; every name, unit, group,
-ordinal, level and value is unchanged. A group is covered when that group is
+ordinal, level and value is unchanged. Output contract `3.2.0` appends four
+columns to the end of the RSL group for the opt-in street-canyon temperature
+diagnostic (`T2_canyon`, `status_canyon`, `B_canyon`, `dT_canyon`); they hold
+the missing-value sentinel unless `model.physics.control_canyon_temperature`
+is on, and every existing column, ordinal, unit, level and value is
+unchanged. A group is covered when that group is
 present; the contract does not promise that every optional group is emitted by
 every run.
 

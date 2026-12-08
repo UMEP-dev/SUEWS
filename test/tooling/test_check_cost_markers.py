@@ -639,7 +639,10 @@ def test_loader_names_unusable_records_or_raises_without_a_list(tmp_path: Path) 
     assert [test.node_id for test in tests] == ["t/a.py::test_ok"]
     assert unusable == [
         checker.UnusableRecord(
-            "t/a.py::test_bool", "unit.json", "call-phase cpu_seconds is a boolean (False)"
+            "t/a.py::test_bool",
+            "unit.json",
+            "call-phase cpu_seconds is a boolean (False)",
+            axis="unit",
         )
     ]
     report = checker.check_costs(tests, unusable=unusable)
@@ -650,13 +653,14 @@ def test_loader_names_unusable_records_or_raises_without_a_list(tmp_path: Path) 
         checker.load_tests([artefact])
 
 
-def test_a_required_axis_left_unmeasured_by_unusable_records_names_them(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A lane whose every record is unusable is a missing axis (exit 2) and is named."""
+def _lanes_with_an_unusable_physics_lane(tmp_path: Path) -> tuple[Path, Path]:
+    """A unit lane with one mis-marked test, and a physics lane whose only record is unusable."""
     unit = _artefact(
         tmp_path / "unit-cp312-manylinux-x86_64.json",
-        [_record("test/core/test_x.py::test_fast", call=0.1)],
+        [
+            _record("test/core/test_x.py::test_fast", call=0.1),
+            _record("test/core/test_x.py::test_heavy", call=25.0),
+        ],
     )
     physics = _artefact(
         tmp_path / "physics-cp312-manylinux-x86_64.json",
@@ -668,6 +672,69 @@ def test_a_required_axis_left_unmeasured_by_unusable_records_names_them(
             )
         ],
     )
+    return unit, physics
+
+
+def test_a_required_axis_left_unmeasured_by_unusable_records_fails_and_the_rest_is_judged(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A required lane whose every record is unusable fails the check (exit 1) (#2730).
+
+    The other lanes are still judged: the unit lane's mis-marked test, the
+    unusable physics record and the lane left without a usable measurement are
+    all named in the plain-text, JSON and Markdown outputs.
+    """
+    unit, physics = _lanes_with_an_unusable_physics_lane(tmp_path)
+    out_json = tmp_path / "cost-markers.json"
+    summary = tmp_path / "summary.md"
+
+    rc = checker.main([
+        str(unit), str(physics),
+        "--require-axis", "unit",
+        "--require-axis", "physics",
+        "--json", str(out_json),
+        "--markdown", str(summary),
+    ])
+
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert "[OK]" not in out
+    assert "[X] missing measured metrics for required axis/axes: physics" in out
+    assert "[X] 1 marker(s) disagree with the measurement:" in out
+    assert "test/core/test_x.py::test_heavy: 25.0 CPU-s (no cost marker -> medium" in out
+    assert "[X] 1 per-test record(s) have no usable call-phase time and were not judged:" in out
+    assert "test/physics/test_y.py::test_inf: call-phase cpu_seconds is not finite (inf)" in out
+
+    payload = json.loads(out_json.read_text(encoding="utf-8"))
+    assert (payload["ok"], payload["flagged"], payload["measured"], payload["unusable"]) == (
+        False, 1, 2, 1
+    )
+    assert payload["unmeasured_required_axes"] == ["physics"]
+    assert [f["node_id"] for f in payload["findings"]] == ["test/core/test_x.py::test_heavy"]
+    assert [r["node_id"] for r in payload["unusable_records"]] == [
+        "test/physics/test_y.py::test_inf"
+    ]
+
+    written = summary.read_text(encoding="utf-8")
+    assert "No drift" not in written
+    assert "Missing measured metrics for required axis/axes: `physics`" in written
+    assert "| `test/core/test_x.py::test_heavy` | 25.0 |" in written
+    assert "### Unusable timing records" in written
+    assert "`test/physics/test_y.py::test_inf`" in written
+
+
+def test_required_axes_with_only_unusable_records_never_read_as_clean(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Every lane unusable, or the unusable records outside --test-file, still fails (#2730)."""
+    unit = _artefact(
+        tmp_path / "unit-cp312-manylinux-x86_64.json",
+        [_with_time(_record("test/core/test_x.py::test_null", call=0.0), "cpu_seconds", None)],
+    )
+    physics = _artefact(
+        tmp_path / "physics-cp312-manylinux-x86_64.json",
+        [_with_time(_record("test/physics/test_y.py::test_text", call=0.0), "wall_seconds", "x")],
+    )
     out_json = tmp_path / "cost-markers.json"
 
     rc = checker.main([
@@ -677,10 +744,55 @@ def test_a_required_axis_left_unmeasured_by_unusable_records_names_them(
         "--json", str(out_json),
     ])
 
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert "[OK]" not in out
+    assert "[X] missing measured metrics for required axis/axes: unit, physics" in out
+    payload = json.loads(out_json.read_text(encoding="utf-8"))
+    assert (payload["ok"], payload["measured"], payload["unusable"]) == (False, 0, 2)
+    assert payload["unmeasured_required_axes"] == ["unit", "physics"]
+
+    # The unusable physics record lies outside the checked file, but the
+    # required lane it leaves unmeasured still fails the check.
+    usable_unit = _artefact(
+        tmp_path / "unit-cp312-manylinux-x86_64.json",
+        [_record("test/core/test_x.py::test_fast", call=0.1)],
+    )
+    rc = checker.main([
+        str(usable_unit), str(physics),
+        "--require-axis", "physics",
+        "--test-file", "test/core/test_x.py",
+        "--json", str(out_json),
+    ])
+
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert "[OK]" not in out
+    assert "[X] missing measured metrics for required axis/axes: physics" in out
+    payload = json.loads(out_json.read_text(encoding="utf-8"))
+    assert (payload["ok"], payload["flagged"], payload["unusable"]) == (False, 0, 0)
+    assert payload["unmeasured_required_axes"] == ["physics"]
+
+
+def test_a_required_axis_with_no_records_still_stops_the_check(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A required lane with no record at all is missing input (exit 2), unusable records or not."""
+    unit, physics = _lanes_with_an_unusable_physics_lane(tmp_path)
+    out_json = tmp_path / "cost-markers.json"
+
+    rc = checker.main([
+        str(unit), str(physics),
+        "--require-axis", "unit",
+        "--require-axis", "native",
+        "--require-axis", "physics",
+        "--json", str(out_json),
+    ])
+
     assert rc == 2
     assert not out_json.exists()
     out = capsys.readouterr().out
-    assert "missing measured metrics for required axis/axes: physics" in out
+    assert "[X] missing measured metrics for required axis/axes: native, physics" in out
     assert "[X] 1 per-test record(s) have no usable call-phase time and were not judged:" in out
     assert "test/physics/test_y.py::test_inf: call-phase cpu_seconds is not finite (inf)" in out
 

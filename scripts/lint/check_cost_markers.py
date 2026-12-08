@@ -49,9 +49,17 @@ every output, and the other records are judged as usual. Such a record is a
 fault in the metrics artefact, so it makes the check fail; a malformed
 artefact never reads as clean, even when every record in it is unusable.
 
-The exit code is 1 when any test is flagged or any record is unusable, so a
-local run is useful on its own; the nightly step that runs it carries
-`continue-on-error`, so drift is reported and never reddens the run.
+`--require-axis` names a lane that must contribute measured tests. A required
+lane with neither a measured test nor an unusable record (no records, or only
+skipped ones) is missing input: the check stops with exit 2 and writes no
+report. A required lane with no measured test but at least one unusable
+record is named as missing in every output instead, the other lanes are judged
+as usual, and it fails the check.
+
+The exit code is 1 when any test is flagged, any record is unusable, or a
+required lane is left unmeasured by unusable records, so a local run is useful
+on its own; the nightly step that runs it carries `continue-on-error`, so drift
+is reported and never reddens the run.
 
 `--test-file` restricts the check to the tests in the named test files (the
 part of a node id before `::`), which is how a pull-request run judges only the
@@ -217,6 +225,10 @@ class UnusableRecord:
     node_id: str
     source: str
     reason: str
+    # The lane axis of the artefact the record came from (see `source_axis`),
+    # so a required axis left unmeasured by unusable records can be told apart
+    # from one with no usable or unusable records.
+    axis: str | None = None
 
     def line(self) -> str:
         """Render a single plain-text line naming the record and why it is unusable."""
@@ -327,6 +339,10 @@ class Report:
     # not judged, and they fail the check so a malformed artefact never reads
     # as clean.
     unusable: list[UnusableRecord] = field(default_factory=list)
+    # Required axes (`--require-axis`) with no measured test but at least one
+    # unusable record: those lanes were not judged at all, so they fail the
+    # check even when their records lie outside `restricted_to`.
+    unmeasured_required_axes: tuple[str, ...] = ()
     # Strictly warn-only dynamic CPU budget fields (never affect `ok` or exit code).
     explosion_threshold_seconds: float = PARAMETRISE_EXPLOSION_CPU_SECONDS
     explosion_warnings: list[FunctionExplosionWarning] = field(default_factory=list)
@@ -336,7 +352,11 @@ class Report:
 
     @property
     def ok(self) -> bool:
-        return not self.findings and not self.unusable
+        return (
+            not self.findings
+            and not self.unusable
+            and not self.unmeasured_required_axes
+        )
 
     def by_kind(self) -> dict[str, list[Finding]]:
         grouped: dict[str, list[Finding]] = {kind: [] for kind in FINDING_KINDS}
@@ -360,6 +380,18 @@ class Report:
 
     def _unusable_header(self) -> str:
         return _unusable_header(len(self.unusable), self.phase)
+
+    def _unmeasured_axes_text(self, *, code: bool) -> str:
+        """Name the required axes left unmeasured by unusable records (after "missing")."""
+        axes = ", ".join(
+            f"`{_sanitise_diagnostic(axis)}`" if code else _sanitise_diagnostic(axis)
+            for axis in self.unmeasured_required_axes
+        )
+        return (
+            f"measured metrics for required axis/axes: {axes} (no record on them has "
+            f"a usable {self.phase}-phase time from a test that ran, so they were not "
+            "judged)"
+        )
 
     def _unusable_markdown(self) -> list[str]:
         """Markdown section naming each unusable record, for the step summary."""
@@ -455,6 +487,7 @@ class Report:
                 }
                 for record in self.unusable
             ],
+            "unmeasured_required_axes": list(self.unmeasured_required_axes),
             "axis_cpu_summary": [
                 {
                     "axis": row.axis,
@@ -484,6 +517,8 @@ class Report:
     def message(self) -> str:
         """Plain-text report: header, findings, and warn-only CPU budget diagnostics."""
         lines = [f"Cost markers against measured CPU seconds: {self._scope()}"]
+        if self.unmeasured_required_axes:
+            lines.append(f"[X] missing {self._unmeasured_axes_text(code=False)}.")
         if self.ok:
             lines.append("[OK] every medium and slow marker agrees with its measured cost.")
         if self.findings:
@@ -537,6 +572,8 @@ class Report:
     def markdown(self) -> str:
         """Markdown for a GitHub step summary."""
         lines = ["## Cost-marker drift", "", self._scope(), ""]
+        if self.unmeasured_required_axes:
+            lines.extend([f"Missing {self._unmeasured_axes_text(code=True)}.", ""])
         if self.ok:
             lines.append("No drift: every `medium` and `slow` marker agrees with its measured cost.")
         if self.findings:
@@ -905,7 +942,7 @@ def load_tests(
                         f"{_sanitise_diagnostic(path.name)}: "
                         f"{_sanitise_diagnostic(node_id)}: {problem}"
                     )
-                unusable.append(UnusableRecord(node_id, path.name, problem))
+                unusable.append(UnusableRecord(node_id, path.name, problem, axis))
                 continue
             reasons = record.get("marker_reasons") or {}
             cpu_map = record["cpu_seconds"]
@@ -1886,7 +1923,10 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         choices=AXES,
         help=(
             "require at least one measured test from this lane axis "
-            f"({', '.join(AXES)}); repeat to require multiple axes before reporting clean"
+            f"({', '.join(AXES)}); repeat to require multiple axes before reporting clean. "
+            "An axis with neither a measured test nor an unusable record stops the "
+            "check (exit 2); one with no measured test but an unusable record is "
+            "reported and fails it (exit 1)"
         ),
     )
     parser.add_argument(
@@ -2196,9 +2236,13 @@ def main(argv: list[str] | None = None) -> int:
     if not tests and not unusable:
         print("[X] no per-test records found; pass ci-metrics-*-cp312-manylinux-x86_64 artefacts")
         return 2
+    unmeasured_axes: list[str] = []
     if args.require_axes:
         missing = missing_required_axes(tests, args.require_axes)
-        if missing:
+        unusable_axes = {record.axis for record in unusable}
+        if any(axis not in unusable_axes for axis in missing):
+            # A required axis with neither a measured test nor an unusable
+            # record (no records, or only skipped ones) is missing input: stop.
             present = sorted({t.axis for t in tests if t.measured and t.axis is not None})
             found_str = ", ".join(present) if present else "none"
             print(
@@ -2207,6 +2251,9 @@ def main(argv: list[str] | None = None) -> int:
             )
             _print_unusable(unusable, phase=args.phase, test_files=args.test_files)
             return 2
+        # Every missing axis has an unusable record: judge the other records and
+        # report the unmeasured axes, which fail the check (exit 1).
+        unmeasured_axes = missing
     baseline_tests, budget_warn_arg, extra_advisory_errors = (
         _resolve_baseline_and_budget_args(args)
     )
@@ -2228,6 +2275,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[X] {exc}")
         return 2
     report.advisory_errors.extend(extra_advisory_errors)
+    report.unmeasured_required_axes = tuple(unmeasured_axes)
     serialized_json: str | None = None
     if args.json_path:
         try:

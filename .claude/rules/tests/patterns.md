@@ -334,17 +334,20 @@ A parametrised function is also judged as a whole. Its cost is the number of
 its distinct measured, non-`slow` cases times their median call-phase CPU
 seconds, for a function with at least two such cases, and a non-`slow`
 function whose cost is at least `slow x band` (60 CPU-s) is a finding, like a
-drifted marker, even when every case is fast. A full Cartesian product of cheap
-cases costs every pull request as much as a test that belongs in the `slow`
-tier, so cut the cases rather than the threshold: one case per value of each
-axis, or a pairwise set in which every pair of values from any two axes appears
-at least once, instead of the full product; mark the function `slow` with a
-reason only when the full product is itself the point of the test. The
-functions already over the budget when this became a finding (8 December 2026)
-are listed with their case count in `KNOWN_PARAMETRISED_OVER_BUDGET` and block
-only if they gain cases; an entry is lowered or removed in the pull request
-that thins its function, never raised, and the lint reports an entry left above
-the measured count. [decision: software maintainer, 2026-12-08] [fact: git grep -n "return self.slow_seconds \* self.band" scripts/lint/check_cost_markers.py && git grep -n "^KNOWN_PARAMETRISED_OVER_BUDGET" scripts/lint/check_cost_markers.py]
+drifted marker, even when every case is fast. A full Cartesian product can
+exceed that budget although each of its cases is cheap, so cut the cases rather
+than the threshold: a reduced set that covers every value of each axis at least
+once, or, where values of two axes interact, a pairwise set in which every pair
+of values from any two axes appears at least once (with only two axes that is
+the full product); mark the function `slow` with a reason only when the full
+product is itself the point of the test. The budget is on cost, not on the
+number of cases: the functions already over it when this became a finding
+(8 December 2026) are listed with their case count in
+`KNOWN_PARAMETRISED_OVER_BUDGET`, and such a function blocks only while it is
+over the budget with more cases than recorded. An entry is lowered or removed
+in the pull request that thins its function, never raised; the lint warns when
+an entry is above the measured count, but a skipped or unmeasured case lowers
+that count too, so the warning is confirmed before a cap is lowered. [decision: software maintainer, 2026-12-08] [fact: git grep -n "return self.slow_seconds \* self.band" scripts/lint/check_cost_markers.py && git grep -n "^KNOWN_PARAMETRISED_OVER_BUDGET" scripts/lint/check_cost_markers.py]
 
 How CI runs these checks (`cost_markers` on `schedule` / `workflow_dispatch`,
 plus `cost_markers_pr` and `test_duration_guard` on `pull_request` events),

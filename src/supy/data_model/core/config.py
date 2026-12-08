@@ -331,6 +331,33 @@ def _unlabelled_yaml_to_current(config_data: dict) -> dict:
     return config_data
 
 
+def _conversion_refusal(where: str, config_data: dict, exc: Exception) -> str:
+    """Say why a labelled document cannot be converted on load, and what to do.
+
+    Observed soil moisture is converted together with its forcing, which a
+    load cannot do: name a mix of legacy and canonical soil inputs, or give
+    the coordinated command, instead of the converter's file-oriented wording.
+    """
+    from ...util.converter.yaml_upgrade import SOIL_MIGRATION_MESSAGE
+
+    label = config_data.get("schema_version")
+    conflicts = _soil_contract_conflicts(config_data)
+    if conflicts:
+        return (
+            f"{where} is labelled schema {label} and cannot be converted on load. "
+            + _soil_contract_conflict_message(conflicts)
+        )
+    if str(exc) == SOIL_MIGRATION_MESSAGE:
+        from ...util._forcing import SOIL_CONVERT_HINT
+
+        return (
+            f"{where} is labelled schema {label} and uses legacy observed soil "
+            "moisture, which is converted together with its xsmd forcing, not on "
+            f"load. {SOIL_CONVERT_HINT}"
+        )
+    return f"{where}: {exc}"
+
+
 def _mapping_to_current_schema(config_data: Any, yaml_path: Optional[str]) -> Any:
     """Bring a configuration mapping to the current schema before the strict load.
 
@@ -351,7 +378,7 @@ def _mapping_to_current_schema(config_data: Any, yaml_path: Optional[str]) -> An
     try:
         result = to_current_schema(config_data)
     except YamlUpgradeError as exc:
-        raise ValueError(f"{where}: {exc}") from exc
+        raise ValueError(_conversion_refusal(where, config_data, exc)) from exc
     if result.source_label is None:
         return config_data
     converted = result.document

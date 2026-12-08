@@ -1,8 +1,12 @@
 """Central registry of deprecated field name mappings.
 
 Each dict maps old (fused) field names to new (snake_case) names.
-Used by ``@model_validator(mode='before')`` on affected Pydantic models,
-the Phase A validation pipeline, and raw-dict compatibility helpers.
+Used by the converter (including its 2026.6.dev24 -> 2026.6.dev25 step,
+which applies, class by class, the tables the loader's own validators
+applied up to schema 2026.6.dev24), the validator's pre-check, and raw-dict
+compatibility helpers. The loader itself no longer renames (gh#2690); the
+comments below that speak of a "Pydantic shim" on a class describe where
+that class's tables were applied up to 2026.6.dev24.
 """
 
 from __future__ import annotations

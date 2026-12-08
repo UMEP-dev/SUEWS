@@ -1183,11 +1183,13 @@ surface with default-backed controls:
 
   This value moved from the per-site
   ``sites[*].properties.spartacus.sw_dn_direct_frac`` location to the
-  model-global ``model.physics`` selector. Legacy input is still accepted
-  when the new field is absent: matching per-site values are copied into the
-  model-owned value, while distinct per-site values raise a ``multiple
-  distinct values`` error and must be reconciled to one shared value before
-  upgrading.
+  model-global ``model.physics`` selector. Converting a file labelled with
+  an older schema (``suews convert``, or loading it, which converts in
+  memory) copies matching per-site values into the model-owned value when
+  the new field is absent, while distinct per-site values raise a
+  ``multiple distinct values`` error and must be reconciled to one shared
+  value before upgrading. In a current or unlabelled file the per-site slot
+  only mirrors ``model.physics``; a value given there is not used.
 - ``sites[*].properties.spartacus`` gains forest-column stream and
   vegetation-region settings:
   ``n_stream_lw_forest``, ``n_stream_sw_forest`` and
@@ -1275,10 +1277,11 @@ to the current schema and stamps the output with that version.
 
 The handler logs every field rename and drop via
 ``[yaml-upgrade]   renamed 'old' -> 'new'`` (and a human-readable
-reason on each drop), so you can audit and reconstruct intent. Legacy
-spellings continue to load through the Pydantic backward-compat shims
-under a ``DeprecationWarning``; YAMLs that round-trip through the
-migrator come out in the new spellings and no longer warn. Bridge
+reason on each drop), so you can audit and reconstruct intent. A file
+labelled with an older schema loads by being converted in memory with a
+notice; from schema ``2026.6.dev25`` the loader itself no longer accepts
+the legacy spellings (see :ref:`schema_dev25_strict_loader`), so YAMLs that
+round-trip through the migrator come out in the new spellings. Bridge
 DataFrame / Fortran column names are unchanged, so there is **no
 model-output change** versus ``2026.4.3``.
 

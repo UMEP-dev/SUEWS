@@ -6,10 +6,10 @@ invariants), against the released sample configurations (each consecutive
 pair of release fixtures must agree with the ledger's names) and against
 named cases from the schema history.
 
-The YAML converter's upgrade step is the first reader of the views; its
-output is checked against the previous converter's in
-``test_field_names_converter.py``. Readers that still keep their own rename
-tables are not compared here: each is checked when it switches to the views.
+The YAML converter is the first reader of the views; its contract is
+checked in ``test_yaml_upgrade_ledger.py``. Readers that still keep their
+own rename tables are not compared here: each is checked when it switches to
+the views.
 """
 
 import ast

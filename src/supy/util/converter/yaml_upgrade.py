@@ -3703,23 +3703,23 @@ def _refuse_spelling_clashes(cfg: dict) -> None:
         raise YamlSpellingClashError(clashes[0].location, clashes)
 
 
-def _rename_to_today(cfg: dict) -> dict:
-    """Rename every old spelling still left in *cfg* to its name today.
+def _rename_to_label(cfg: dict, version: str) -> dict:
+    """Rename every old spelling in *cfg* to its name at the file's label *version*.
 
-    Runs after the version steps, so it meets only what they left: spellings
-    the steps for the file's label do not rename (an old name in a file
-    labelled later than the rename, or one no step covers). The ledger's
-    :func:`field_names.rename_to_today` does the work with the field
-    identity the entry check uses, needs no label, never overwrites, renames
-    keys only (a spelling of a field a fold moved into a block stays as
-    written, for the steps and the loader), and leaves guarded spellings
-    (whose move changes the value; see
-    :func:`field_names.guarded_spellings`) as written. A second spelling
-    that a version step brought beside the first is refused as a
-    :class:`YamlSpellingClashError`.
+    Runs before the version steps, so each old spelling (an old name in a
+    file labelled later than its rename, or one no step covers) becomes the
+    name the steps for that label expect, and the steps then carry key and
+    value to today, value migrations included. The ledger's
+    :func:`field_names.rename_to_version` does the work with the field
+    identity the entry check uses, never overwrites, renames keys only (a
+    spelling of a field a fold moved into a block stays as written, for the
+    steps and the loader), and leaves spellings newer than the label and
+    guarded spellings (whose move changes the value; see
+    :func:`field_names.guarded_spellings`) as written. A second spelling is
+    refused as a :class:`YamlSpellingClashError`.
     """
     try:
-        cfg, renamed = field_names.rename_to_today(cfg)
+        cfg, renamed = field_names.rename_to_version(cfg, version)
     except SpellingClashError as err:
         raise YamlSpellingClashError(err.location, err.clashes) from None
     for where, old, new in renamed:
@@ -3820,13 +3820,12 @@ def upgrade_yaml(
             f"{output_path}."
         )
 
-    for (from_s, to_s), handler in _resolve_handler_chain(
-        source_schema, target_schema
-    ):
+    chain = list(_resolve_handler_chain(source_schema, target_schema))
+    cfg = _rename_to_label(cfg, source_schema)
+
+    for (from_s, to_s), handler in chain:
         _log(f"[yaml-upgrade] Applying handler {from_s} -> {to_s}: {handler.__name__}")
         cfg = apply_migration_handler(handler, cfg, migration_context=migration_context)
-
-    cfg = _rename_to_today(cfg)
 
     cfg["schema_version"] = target_schema
 

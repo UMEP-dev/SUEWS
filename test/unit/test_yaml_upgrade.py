@@ -369,7 +369,7 @@ class TestYamlUpgradeModule:
         # the ambiguous input rather than silently resolving it.
         with pytest.raises(
             YamlUpgradeError,
-            match=r"^More than one spelling of a field",
+            match=r"Multiple nested STEBBS|Both '\w+' \(deprecated\)",
         ):
             upgrade_yaml(input_path=source, output_path=target)
 

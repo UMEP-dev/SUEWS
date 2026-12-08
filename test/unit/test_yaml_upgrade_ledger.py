@@ -1,10 +1,10 @@
 """The YAML converter reads the field-name ledger (#2690).
 
-Two steps join master's version steps in ``upgrade_yaml``: before any step,
-a file that spells one field more than one way is refused; after the steps,
-any old spelling they left is renamed to its name today by the ledger. The
-version steps themselves are unchanged, so for every release sample the
-rename meets nothing.
+Two steps run before master's version steps in ``upgrade_yaml``: a file that
+spells one field more than one way is refused, then each old flat spelling
+is renamed by the ledger to its name at the file's label, for the version
+steps to carry on to today. The version steps themselves are unchanged, so
+for every release sample the rename meets nothing.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ import yaml
 
 from supy.cmd.table_converter import convert_table_cmd
 from supy.data_model.core import field_names
+from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.field_names import SpellingClashError
 from supy.util.converter.yaml_upgrade import (
     YamlSpellingClashError,
@@ -80,9 +81,9 @@ def _keys(node):
 
 @pytest.mark.parametrize("sample", _release_samples(), ids=lambda p: p.name)
 def test_the_ledger_rename_meets_nothing_in_a_release_sample(sample, tmp_path, capsys):
-    """Master's version steps already rename every old spelling of a release.
+    """A release sample writes the names of its own label.
 
-    The output equals master's by construction only if the rename after the
+    The output equals master's by construction only if the rename before the
     steps finds nothing to do; the converter logs every rename it makes, so
     an empty log pins that for every release sample.
     """
@@ -341,7 +342,7 @@ def test_a_spelling_of_a_folded_field_is_left_as_written(
     path, node = _folded_cases(cfg)[case]
     cfg[path[0]][path[1]] = node
 
-    out, moved = field_names.rename_to_today(cfg)
+    out, moved = field_names.rename_to_version(cfg)
     converted = _converted(cfg, tmp_path)
 
     assert out is cfg
@@ -422,7 +423,7 @@ def test_a_rename_inside_a_yaml_alias_renames_each_place_alone():
         "sites": [{"properties": {"building_archetype": shared}, "note": shared}]
     }
 
-    out, moved = field_names.rename_to_today(document)
+    out, moved = field_names.rename_to_version(document)
 
     site = out["sites"][0]
     assert site["properties"]["building_archetype"] == {SEVEN["Wallx1"]: 0.5}
@@ -437,7 +438,7 @@ def test_a_recursive_yaml_alias_is_walked_to_an_end():
     """A document that refers back to itself still converts and is checked."""
     document = yaml.safe_load("model: &m\n  physics:\n    diagmethod: 1\n  self: *m\n")
 
-    out, moved = field_names.rename_to_today(document)
+    out, moved = field_names.rename_to_version(document)
 
     assert out["model"]["physics"] == {"roughness_sublayer": 1}
     assert out["model"]["self"] is document["model"]  # untouched: the input's own
@@ -454,7 +455,7 @@ def test_only_the_path_to_a_change_is_copied():
         "sites": [shared, shared],
     }
 
-    out, _ = field_names.rename_to_today(document)
+    out, _ = field_names.rename_to_version(document)
 
     assert out is not document
     assert out["model"]["physics"] == {"roughness_sublayer": 1}
@@ -466,7 +467,7 @@ def test_only_the_path_to_a_change_is_copied():
 def test_nothing_to_rename_returns_the_same_document():
     document = {"model": {"physics": {"roughness_sublayer": 1}}}
 
-    out, moved = field_names.rename_to_today(document)
+    out, moved = field_names.rename_to_version(document)
 
     assert out is document
     assert moved == ()
@@ -493,7 +494,7 @@ def test_a_null_optional_value_is_renamed():
     """``null`` fits an optional field, so its old spelling is renamed like any value."""
     document = {"sites": [{"properties": {"stebbs": {"ApplianceProfile": None}}}]}
 
-    out, moved = field_names.rename_to_today(document)
+    out, moved = field_names.rename_to_version(document)
 
     assert out["sites"][0]["properties"]["stebbs"] == {"profile_appliance": None}
     assert moved == (
@@ -505,7 +506,7 @@ def test_a_declined_move_returns_the_same_document():
     """``forcing: 0`` is no block, and the pass moves nothing into one: nothing is copied."""
     document = {"model": {"control": {"forcing": 0, "forcing_file": "a.txt"}}}
 
-    out, moved = field_names.rename_to_today(document)
+    out, moved = field_names.rename_to_version(document)
 
     assert out is document
     assert moved == ()
@@ -557,3 +558,145 @@ def test_suews_convert_refuses_a_folded_field_written_twice(
     assert result.exit_code != 0
     assert "More than one spelling" in result.output
     assert not target.exists()
+
+
+def _renamed_in(path: Path, parent: tuple, key: str, old: str) -> dict:
+    """The release sample at *path* with *key* under *parent* spelt *old*, in place."""
+    cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+    node = _at(cfg, parent[:-1])
+    node[parent[-1]] = {
+        (old if name == key else name): held for name, held in node[parent[-1]].items()
+    }
+    return cfg
+
+
+def _upgraded(cfg: dict, tmp_path: Path, name: str, from_ver=None) -> dict:
+    target = tmp_path / f"{name}.out.yml"
+    upgrade_yaml(_write(cfg, tmp_path, f"{name}.yml"), target, from_ver=from_ver)
+    return yaml.safe_load(target.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize(
+    ("key", "old"),
+    [
+        ("frontal_area_index", "faimethod"),
+        ("roughness_sublayer", "diagmethod"),
+        ("roughness_sublayer_level", "localclimatemethod"),
+        ("soil_moisture_deficit", "smdmethod"),
+    ],
+)
+def test_an_old_name_in_a_labelled_file_converts_as_the_label_s_name(
+    key, old, tmp_path
+):
+    """The ledger renames to the name at the file's label, before the steps.
+
+    The 2026.6.5 release sample is labelled 2026.5. Written under an older
+    spelling, a field converts exactly as it does under its 2026.5 name: the
+    version steps then carry the key and migrate the value
+    (``faimethod: provided`` reaches ``frontal_area_index: observed``).
+    """
+    sample = RELEASES / "2026.6.5.yml"
+    as_released = _upgraded(
+        yaml.safe_load(sample.read_text(encoding="utf-8")), tmp_path, "released"
+    )
+    older = _upgraded(
+        _renamed_in(sample, ("model", "physics"), key, old), tmp_path, "older"
+    )
+
+    assert older == as_released
+
+
+def test_an_old_value_under_an_old_name_is_migrated_by_its_step(tmp_path):
+    cfg = _renamed_in(
+        RELEASES / "2026.6.5.yml",
+        ("model", "physics"),
+        "frontal_area_index",
+        "faimethod",
+    )
+    cfg["model"]["physics"]["faimethod"] = "provided"
+
+    physics = _upgraded(cfg, tmp_path, "provided")["model"]["physics"]
+
+    assert physics["frontal_area_index"] == "observed"
+    assert "faimethod" not in physics
+
+
+def test_the_rename_targets_the_name_at_the_label_not_today():
+    """At label 2026.4, ``diagmethod`` is ``rslmethod``; the 2026.4 steps rename it on."""
+    document = {"model": {"physics": {"diagmethod": 1}}}
+
+    out, moved = field_names.rename_to_version(document, "2026.4")
+
+    assert out["model"]["physics"] == {"rslmethod": 1}
+    assert moved == (("model.physics", "diagmethod", "rslmethod"),)
+
+
+def test_a_spelling_newer_than_the_label_is_left_for_the_steps():
+    """``frontal_area_index`` is a 2026.5 name; in a 2026.4 file the steps own it."""
+    document = {"model": {"physics": {"frontal_area_index": "observed"}}}
+
+    out, moved = field_names.rename_to_version(document, "2026.4")
+
+    assert out is document
+    assert moved == ()
+
+
+def test_an_older_spelling_in_an_older_release_converts_as_the_release_name(
+    tmp_path,
+):
+    """2026.4.3 writes ``rslmethod``; written as ``diagmethod`` it converts the same."""
+    sample = RELEASES / "2026.4.3.yml"
+    as_released = _upgraded(
+        yaml.safe_load(sample.read_text(encoding="utf-8")),
+        tmp_path,
+        "released",
+        from_ver="2026.4.3",
+    )
+    older = _upgraded(
+        _renamed_in(sample, ("model", "physics"), "rslmethod", "diagmethod"),
+        tmp_path,
+        "older",
+        from_ver="2026.4.3",
+    )
+
+    assert older == as_released
+
+
+def test_an_unknown_key_inside_a_block_is_no_spelling(sample_yaml_path, tmp_path):
+    """Identity comes only from recorded spellings, never from a key's prefix.
+
+    ``forcing: {forcing_file: ...}`` is no spelling of ``forcing.file``, so
+    the flat ``forcing_file`` beside it is not reported as a second spelling
+    to remove; both reach the loader as written, which reports the unknown
+    key.
+    """
+    cfg = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    control = cfg["model"]["control"]
+    control["forcing"] = {"forcing_file": "b.txt"}
+    control["forcing_file"] = "a.txt"
+
+    assert field_names.find_spelling_clashes(cfg) == ()
+    out = _converted(cfg, tmp_path)["model"]["control"]
+    assert out["forcing"] == {"forcing_file": "b.txt"}
+    assert out["forcing_file"] == "a.txt"
+
+
+def test_a_nested_physics_family_form_beside_its_flat_switch_is_left_to_the_loader(
+    sample_yaml_path, tmp_path
+):
+    """The ledger records folds, not the physics families' nested forms.
+
+    ``ohm_inc_qf`` beside ``storage_heat.ohm.include_qf`` is not seen by the
+    clash check and is converted as written; the loader refuses the pair.
+    """
+    cfg = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    physics = cfg["model"]["physics"]
+    assert "ohm" in physics["storage_heat"]
+    physics["ohm_inc_qf"] = 1
+
+    assert field_names.find_spelling_clashes(cfg) == ()
+    converted = _converted(cfg, tmp_path)
+    assert converted["model"]["physics"]["ohm_inc_qf"] == 1
+
+    with pytest.raises(ValueError, match="both flat 'ohm_inc_qf' and nested"):
+        SUEWSConfig(**converted)

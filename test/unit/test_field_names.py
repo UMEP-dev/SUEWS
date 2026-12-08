@@ -721,7 +721,7 @@ def _release_pairs():
 
 def test_release_pairs_cover_the_released_schemas():
     released = {schema_for(b) for _, b in _release_pairs()}
-    assert released == {"2026.1", "2026.4", "2026.5"}
+    assert released == {"2025.12", "2026.1", "2026.4", "2026.5"}
 
 
 @pytest.mark.parametrize(("older", "newer"), _release_pairs())

@@ -58,7 +58,7 @@ VERSION_MODULES = (
 MODEL_DIR = "src/supy/data_model/core/"
 SAMPLE = "src/supy/sample_data/sample_config.yml"
 RELEASES = (
-    ("2025.10.15", "2025.12"),
+    ("2025.10.15", "2025.10"),
     ("2025.11.20", "2025.12"),
     ("2026.1.28", "2026.1"),
     ("2026.4.3", "2026.4"),

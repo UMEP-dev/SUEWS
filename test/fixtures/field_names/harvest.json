@@ -178,7 +178,7 @@
   "WeeklyProfile": ["friday", "monday", "ref", "saturday", "sunday", "thursday", "tuesday", "wednesday"]
 },
 "points": [
-  ["2025.10.15", "2025.12", "ea7c5d531"],
+  ["2025.10.15", "2025.10", "ea7c5d531"],
   ["2025.11.20", "2025.12", "c4f28cb0a"],
   ["2026.1.28", "2026.1", "dea6041c8"],
   ["2026.4.3", "2026.4", "7af268799"],
@@ -220,9 +220,9 @@
   ["2026.6.dev21", "2026.6.dev21", "5df121a71"],
   ["2026.6.dev22", "2026.6.dev22", "e0a90f7c7"],
   ["2026.6.dev23", "2026.6.dev23", "4e1df7ab2"],
-  ["2026.6.dev24", "2026.6.dev24", "bb569ce56"]
+  ["2026.6.dev24", "2026.6.dev24", "124ebb952"]
 ],
-"revision": "bb569ce56f6b7842066a222081382a37fce32a4f",
+"revision": "a6bc6179a980ed5f451ac7ec0860bb23504b5351",
 "sample_changes": [
   ["2025.12", "2025.11.20", "new", "model.physics.rcmethod"],
   ["2026.1", "2026.1.28", "gone", "sites[].properties.building_archetype.Wallx1"],
@@ -3199,7 +3199,8 @@
   ["yaml_upgrade:_PACKAGE_TO_SCHEMA", "2026.5.dev8", "2026.5.dev8", "bfd2cfffe", "2026.5.dev9", false],
   ["yaml_upgrade:_PACKAGE_TO_SCHEMA", "2026.5.dev9", "2026.5.dev9", "bfd2cfffe", "2026.5.dev9", false],
   ["yaml_upgrade:_PACKAGE_TO_SCHEMA", "2026.6.5", "2026.5", "011ac3ac7", "2026.5", false],
-  ["yaml_upgrade:_PACKAGE_TO_SCHEMA_FALLBACK", "2025.10.15", "2025.12", "c73a644d7", "2026.5", true],
+  ["yaml_upgrade:_PACKAGE_TO_SCHEMA_FALLBACK", "2025.10.15", "2025.10", "86fc03136", "2026.6.dev24", true],
+  ["yaml_upgrade:_PACKAGE_TO_SCHEMA_FALLBACK", "2025.10.15", "2025.12", "c73a644d7", "2026.5", false],
   ["yaml_upgrade:_PACKAGE_TO_SCHEMA_FALLBACK", "2025.11.20", "2025.12", "c73a644d7", "2026.5", true],
   ["yaml_upgrade:_PACKAGE_TO_SCHEMA_FALLBACK", "2026.1.28", "2026.1", "c73a644d7", "2026.5", true],
   ["yaml_upgrade:_PACKAGE_TO_SCHEMA_FALLBACK", "2026.4.3", "2026.4", "c73a644d7", "2026.5", true],

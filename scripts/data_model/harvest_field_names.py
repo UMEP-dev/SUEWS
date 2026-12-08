@@ -11,8 +11,9 @@ checked against (``test/unit/test_field_names.py``):
 2. Schema history. The data-model classes are parsed at each formal release
    tag (including 2026.6.5, cut from a release branch after the 2026.5 dev
    cycle) and at the last first-parent commit that carried each later label:
-   ``2026.5`` (the label throughout that dev cycle) and every
-   ``2026.6.devN``. Schemas before 2026.5 have their release tags only. Each
+   every dev label (``2026.5.devN``, ``2026.6.devN``) and ``2026.5``, the
+   label that cycle was collapsed into. Schemas before 2026.5 have their
+   release tags only. Each
    field that appears or disappears in a class between two consecutive
    points is recorded with the version that changed it.
 3. Sample spellings. The sample configuration (``sample_config.yml``) at

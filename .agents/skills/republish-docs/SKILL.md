@@ -1,6 +1,6 @@
 ---
 name: republish-docs
-description: Rebuild and republish the GitHub Pages documentation archive for an ALREADY-RELEASED SUEWS tag without cutting a new code release. Use when /docs/stable/ or /docs/X.Y.Z/ needs a fresh build of its tagged release archive via release-docs-archive.yml and pages-deploy.yml; note that revising doc content requires a separate release or docs-source backport mechanism because release-docs-archive.yml checks out refs/tags/<release_tag>.
+description: Rebuild or revise and republish the GitHub Pages documentation archive (HTML and PDF) for an ALREADY-RELEASED SUEWS tag without cutting a new code release. Use when /docs/stable/ or /docs/X.Y.Z/ needs a fresh build of its tagged release archive, a PDF backfill (`pdf_only=true`), or a post-release documentation revision (`docs_ref` + `docs_revision`) via release-docs-archive.yml and pages-deploy.yml.
 ---
 
 # Republish released docs
@@ -16,15 +16,13 @@ Release with `${{ github.token }}`). Read
 `.claude/rules/docs/release-docs-sanity.md` first for the banner and
 schema-label sanity rules.
 
-## Scope limit: rebuilding vs revising content
+## Scope: rebuilding vs revising content
 
-`release-docs-archive.yml` always checks out `refs/tags/<X.Y.Z>` (an immutable
-release tag). Running this workflow rebuilds the tagged sources as they existed
-at `<X.Y.Z>` -- it does **not** incorporate documentation edits merged later to
-`master`. If an already-released version requires content changes (for example,
-fixing a stray `.dev` label inside the tagged source), either cut a new release
-or add an explicit docs-source override/backport mechanism to
-`release-docs-archive.yml` first.
+`release-docs-archive.yml` defaults to `refs/tags/<X.Y.Z>` (the immutable release tag). To **revise** documentation for an already-released software version without cutting a new code release, PyPI upload, or Zenodo DOI:
+
+1. Create a docs backport branch from the release tag (`git checkout -b docs/<X.Y.Z> <X.Y.Z>`) and commit or cherry-pick the doc changes there so auto-generated YAML/API reference pages still match the released `supy==<X.Y.Z>` code. (Passing `docs_ref=master` is only appropriate when no code or schema changes have landed since `<X.Y.Z>`.)
+2. Dispatch `release-docs-archive.yml` with `-f release_tag=<X.Y.Z> -f docs_ref=docs/<X.Y.Z> -f docs_revision=doc1` (incrementing `doc1`, `doc2`, ... on subsequent revisions).
+3. This keeps the software version clean (`<X.Y.Z>`, banner-free), stamps `<X.Y.Z> (docs doc1)` in the HTML footer and PDF cover, refreshes `suews-docs-<X.Y.Z>.tar.gz` and `suews-docs-<X.Y.Z>.pdf` on the existing GitHub Release, and archives `suews-docs-<X.Y.Z>-doc1.pdf` as an immutable revision snapshot on that same release.
 
 ## Procedure
 
@@ -39,17 +37,26 @@ git grep -nE 'schema 20[0-9]{2}\.[0-9]*\.dev|v20[0-9]{2}\.[0-9]*\.dev[0-9]|"vers
   | grep -viE 'collapsing|development cycle|dev1\.\.|dev1.*dev14'   # want no output
 ```
 
-### 2. Rebuild and re-upload the release docs archive
+### 2. Rebuild, backfill PDF, or revise the release docs archive
 
 ```bash
+# Standard rebuild (HTML + PDF from refs/tags/<X.Y.Z>):
 gh workflow run release-docs-archive.yml --ref master -f release_tag=<X.Y.Z> --repo UMEP-dev/SUEWS
+
+# PDF backfill only (preserves existing HTML tarball):
+gh workflow run release-docs-archive.yml --ref master -f release_tag=<X.Y.Z> -f pdf_only=true --repo UMEP-dev/SUEWS
+
+# Post-release docs revision from a docs/<X.Y.Z> branch:
+gh workflow run release-docs-archive.yml --ref master -f release_tag=<X.Y.Z> -f docs_ref=docs/<X.Y.Z> -f docs_revision=doc1 --repo UMEP-dev/SUEWS
 ```
 
-This checks out `refs/tags/<X.Y.Z>`, asserts `get_version_from_git("<X.Y.Z>")`
-has no `.dev` suffix, runs a clean Sphinx build with
+This checks out `docs_ref` (or `refs/tags/<X.Y.Z>`), asserts `get_version_from_git("<X.Y.Z>")`
+has no `.dev` suffix, runs a clean Sphinx HTML + XeLaTeX PDF build with
 `SUEWS_DOCS_BASE_URL=https://suews.io/docs` and
-`SUEWS_DOCS_VERSION_MATCH=<X.Y.Z>`, verifies the development banner is absent,
-and uploads `suews-docs-<X.Y.Z>.tar.gz` to the GitHub Release with `--clobber`.
+`SUEWS_DOCS_VERSION_MATCH=<X.Y.Z>`, verifies the development banner is absent and
+the PDF is valid, and uploads `suews-docs-<X.Y.Z>.tar.gz` and `suews-docs-<X.Y.Z>.pdf`
+(plus `suews-docs-<X.Y.Z>-<docs_revision>.pdf` when `docs_revision` is set) to the
+GitHub Release with `--clobber`.
 
 ### 3. Redeploy GitHub Pages
 

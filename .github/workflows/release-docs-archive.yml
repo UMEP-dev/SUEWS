@@ -6,6 +6,9 @@ name: Build release docs archive
 #
 # Pass `pdf_only=true` via `workflow_dispatch` to backfill `suews-docs-<tag>.pdf`
 # onto an already-archived release without regenerating its HTML tarball.
+# Pass `docs_ref` (and optional `docs_revision`, e.g. `doc1`) via
+# `workflow_dispatch` to publish revised docs for a frozen software release
+# without cutting a new software tag or re-triggering PyPI/Zenodo.
 #
 # Once uploaded, run `pages-deploy.yml` (or merge the next docs/site PR) to
 # promote the newest CalVer archive to `/docs/stable/`, refresh
@@ -29,6 +32,16 @@ on:
         type: boolean
         required: false
         default: false
+      docs_ref:
+        description: "Optional git ref (e.g. docs/2026.6.5) to build revised docs from while keeping release_tag as the published version"
+        type: string
+        required: false
+        default: ""
+      docs_revision:
+        description: "Optional post-release docs revision label (e.g. doc1, r1); shown in footer/PDF cover and also archived as suews-docs-<tag>-<rev>.pdf"
+        type: string
+        required: false
+        default: ""
 
 concurrency:
   group: release-docs-archive
@@ -47,11 +60,13 @@ jobs:
       contents: write
 
     steps:
-      - name: Resolve release tag
+      - name: Resolve release tag and docs ref
         id: tag
         env:
           INPUT_TAG: ${{ github.event.inputs.release_tag || '' }}
           EVENT_TAG: ${{ github.event.release.tag_name || '' }}
+          INPUT_DOCS_REF: ${{ github.event.inputs.docs_ref || '' }}
+          INPUT_DOCS_REVISION: ${{ github.event.inputs.docs_revision || '' }}
         run: |
           set -euo pipefail
           TAG="${INPUT_TAG:-${EVENT_TAG}}"
@@ -60,17 +75,45 @@ jobs:
             exit 1
           fi
           case "${TAG}" in
-            *[!A-Za-z0-9._-]*)
+            *[!A-Za-z0-9._-]*|*..*)
               echo "::error::Unsafe release tag: ${TAG}"
               exit 1
               ;;
           esac
-          echo "value=${TAG}" >> "${GITHUB_OUTPUT}"
-          echo "Resolved release tag: ${TAG}"
+          DOCS_REF="${INPUT_DOCS_REF}"
+          if [ -n "${DOCS_REF}" ]; then
+            case "${DOCS_REF}" in
+              -*|*[!A-Za-z0-9._/-]*|*..*)
+                echo "::error::Unsafe docs_ref: ${DOCS_REF}"
+                exit 1
+                ;;
+            esac
+            CHECKOUT_REF="${DOCS_REF}"
+            COMMIT_REF="HEAD"
+          else
+            CHECKOUT_REF="refs/tags/${TAG}"
+            COMMIT_REF="${TAG}"
+          fi
+          DOCS_REV="${INPUT_DOCS_REVISION}"
+          if [ -n "${DOCS_REV}" ]; then
+            case "${DOCS_REV}" in
+              -*|*[!A-Za-z0-9._-]*|*..*)
+                echo "::error::Unsafe docs_revision: ${DOCS_REV}"
+                exit 1
+                ;;
+            esac
+          fi
+          {
+            echo "value=${TAG}"
+            echo "checkout_ref=${CHECKOUT_REF}"
+            echo "commit_ref=${COMMIT_REF}"
+            echo "docs_revision=${DOCS_REV}"
+          } >> "${GITHUB_OUTPUT}"
+          echo "Resolved release tag: ${TAG} (checkout_ref=${CHECKOUT_REF}, docs_revision=${DOCS_REV:-none})"
 
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
-          ref: refs/tags/${{ steps.tag.outputs.value }}
+          ref: ${{ steps.tag.outputs.checkout_ref }}
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
@@ -80,6 +123,10 @@ jobs:
           RELEASE_TAG: ${{ steps.tag.outputs.value }}
         run: |
           set -euo pipefail
+          if ! git rev-parse -q --verify "refs/tags/${RELEASE_TAG}^{commit}" >/dev/null; then
+            echo "::error::Release tag '${RELEASE_TAG}' does not exist in this repository."
+            exit 1
+          fi
           python3 - <<'PY'
           import os
           import sys
@@ -127,6 +174,8 @@ jobs:
           SUEWS_DOCS_BASE_URL: "https://suews.io/docs"
           SUEWS_DOCS_VERSION_MATCH: ${{ steps.tag.outputs.value }}
           SUEWS_DOCS_VERSION_REF: ${{ steps.tag.outputs.value }}
+          SUEWS_DOCS_COMMIT_REF: ${{ steps.tag.outputs.commit_ref }}
+          SUEWS_DOCS_REVISION: ${{ steps.tag.outputs.docs_revision }}
           SUEWS_DOCS_PDF_FILENAME: "suews-docs-${{ steps.tag.outputs.value }}.pdf"
           PDF_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.pdf_only && 'true' || 'false' }}
         run: |
@@ -180,6 +229,7 @@ jobs:
       - name: Verify banner-free output and package archive
         env:
           RELEASE_TAG: ${{ steps.tag.outputs.value }}
+          DOCS_REVISION: ${{ steps.tag.outputs.docs_revision }}
           PDF_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.pdf_only && 'true' || 'false' }}
         run: |
           set -euo pipefail
@@ -229,6 +279,9 @@ jobs:
             exit 1
           }
           cp "${PDF_SRC}" "${PDF_OUT}"
+          if [ -n "${DOCS_REVISION}" ]; then
+            cp "${PDF_SRC}" "suews-docs-${RELEASE_TAG}-${DOCS_REVISION}.pdf"
+          fi
           echo "[ok] Verified PDF ${PDF_OUT} ($(wc -c < "${PDF_OUT}") bytes)"
 
       - name: Upload archive to GitHub Release
@@ -236,13 +289,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ steps.tag.outputs.value }}
+          DOCS_REVISION: ${{ steps.tag.outputs.docs_revision }}
           PDF_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.pdf_only && 'true' || 'false' }}
         run: |
           set -euo pipefail
-          PDF_OUT="suews-docs-${RELEASE_TAG}.pdf"
-          if [ "${PDF_ONLY}" = "true" ]; then
-            gh release upload "${RELEASE_TAG}" "${PDF_OUT}" --repo "${GH_REPO}" --clobber
-          else
-            ARCHIVE="suews-docs-${RELEASE_TAG}.tar.gz"
-            gh release upload "${RELEASE_TAG}" "${ARCHIVE}" "${PDF_OUT}" --repo "${GH_REPO}" --clobber
+          ASSETS=("suews-docs-${RELEASE_TAG}.pdf")
+          if [ "${PDF_ONLY}" != "true" ]; then
+            ASSETS=("suews-docs-${RELEASE_TAG}.tar.gz" "${ASSETS[@]}")
           fi
+          if [ -n "${DOCS_REVISION}" ]; then
+            ASSETS+=("suews-docs-${RELEASE_TAG}-${DOCS_REVISION}.pdf")
+          fi
+          gh release upload "${RELEASE_TAG}" "${ASSETS[@]}" --repo "${GH_REPO}" --clobber

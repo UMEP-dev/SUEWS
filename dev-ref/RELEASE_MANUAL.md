@@ -131,7 +131,17 @@ gh workflow run pages-deploy.yml --ref master --repo UMEP-dev/SUEWS
   curl -fsSL https://docs.suews.io/YYYY.M.D/inputs/forcing-data.html \
     | grep -c "built from a development version"   # must print 0
   ```
-- **Revising content after a tag is cut**: `release-docs-archive.yml` always checks out `refs/tags/<release_tag>`, so merging a doc fix onto `master` and rerunning it does **not** pull `master` changes into an existing release archive. Publishing revised doc content for an already-released version requires either cutting a new release or adding an explicit docs-source override/backport mechanism to `release-docs-archive.yml` (which the current workflow does not provide).
+- **Revising content after a tag is cut**: `release-docs-archive.yml` defaults to `refs/tags/<release_tag>`, so merging a doc fix onto `master` does not silently alter existing releases. To publish revised documentation for a frozen software release `YYYY.M.D` without cutting a new code release or touching PyPI/Zenodo, branch from the release tag (`git checkout -b docs/YYYY.M.D YYYY.M.D`), commit or cherry-pick the doc changes so generated API/parameter docs still match the released code, push the branch, and dispatch `release-docs-archive.yml` with `docs_ref` and an optional `docs_revision` label (for example `doc1`):
+  ```bash
+  gh workflow run release-docs-archive.yml --ref master \
+    -f release_tag=YYYY.M.D \
+    -f docs_ref=docs/YYYY.M.D \
+    -f docs_revision=doc1 \
+    --repo UMEP-dev/SUEWS
+  # Once uploaded, republish GitHub Pages:
+  gh workflow run pages-deploy.yml --ref master --repo UMEP-dev/SUEWS
+  ```
+  This keeps the software version clean (`YYYY.M.D`, banner-free), displays `YYYY.M.D (docs doc1)` in the HTML footer and PDF cover, refreshes `suews-docs-YYYY.M.D.tar.gz` and `suews-docs-YYYY.M.D.pdf` in place on the existing GitHub Release, and also preserves `suews-docs-YYYY.M.D-doc1.pdf` as an archived revision snapshot on that release.
 
 ---
 

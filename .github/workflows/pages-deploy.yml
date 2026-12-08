@@ -132,12 +132,10 @@ jobs:
           import json
           import os
           from pathlib import Path
-          import re
           import subprocess
 
           repo = os.environ["GH_REPO"]
           out_dir = Path(os.environ["DOCS_ARCHIVES_DIR"])
-          asset_re = re.compile(r"^suews-docs-[A-Za-z0-9._-]+\.(?:tar\.gz|pdf)$")
 
           raw = subprocess.check_output(
               ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/releases"],
@@ -149,9 +147,13 @@ jobs:
               if rel.get("draft"):
                   continue
               tag = rel.get("tag_name", "")
+              # Fetch only the canonical tarball and canonical PDF for this tag;
+              # archived revision snapshots (suews-docs-<tag>-<rev>.pdf) stay on
+              # the GitHub Release without duplicating bytes on GitHub Pages.
+              wanted = {f"suews-docs-{tag}.tar.gz", f"suews-docs-{tag}.pdf"}
               for asset in rel.get("assets", []):
                   name = asset.get("name", "")
-                  if not asset_re.match(name):
+                  if name not in wanted:
                       continue
                   subprocess.check_call(
                       [

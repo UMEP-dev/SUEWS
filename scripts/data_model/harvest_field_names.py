@@ -9,7 +9,8 @@ checked against (``test/unit/test_field_names.py``):
    carried it, and whether today's tree still has it. Keys the converter
    pops as code (``props.pop("soil_observation")``) are recorded the same way.
 2. Schema history. The data-model classes are parsed at each formal release
-   tag and at the last commit of every schema version from ``2026.5.dev1``;
+   tag (including 2026.6.5, cut from a release branch after the 2026.5 dev
+   cycle) and at the last commit of every schema version from ``2026.5.dev1``;
    each field that appears or disappears in a class between two consecutive
    points is recorded with the version that changed it.
 3. Sample spellings. The release fixtures and the sample configuration at the
@@ -60,6 +61,10 @@ RELEASES = (
 )
 # The 2026.5.devN cycle was collapsed into 2026.5 when 2026.6.5 shipped it.
 COLLAPSED = {"2026.5.dev": "2026.5"}
+# Releases cut from a release branch after their dev cycle was collapsed: the
+# tag is read as its own point, after the cycle's last dev point and before
+# master's last commit under the collapsed label (which can hold later work).
+CYCLE_RELEASES = (("2026.6.5", "2026.5"),)
 _WRAPPER = frozenset({"value", "ref", "desc", "DOI", "ID"})
 
 
@@ -260,7 +265,7 @@ def _ancestors(
 
 
 def model_fields(sources: dict[str, str]) -> dict:
-    """Return {class: (names, ancestors, {held class: field}, {name: declaring class})}.
+    """Return {class: (names, ancestors, {held class: field}, {name: declaring class}, {name: shape})}.
 
     *sources* maps a path to the text of a data-model module. A class's names
     include those it inherits from data-model bases, so a field that moves up
@@ -291,8 +296,41 @@ def model_fields(sources: dict[str, str]) -> dict:
             for field, used in refs[owner].items():
                 for cls in sorted(used & models):
                     held.setdefault(cls, field)
-        classes[name] = (frozenset(declared), chain, held, declared)
+        shapes = {
+            field: value_shape(refs[declared[field]][field], models)
+            for field in declared
+        }
+        classes[name] = (frozenset(declared), chain, held, declared, shapes)
     return classes
+
+
+# Names in an annotation that say nothing about the value's shape.
+_TYPING = frozenset({"Optional", "Union", "Annotated", "Field", "None", "Any"})
+# Containers, by the shape they give the value.
+_MAPPINGS = frozenset({"Dict", "dict", "Mapping"})
+_LISTS = frozenset({"List", "list", "Sequence", "Tuple", "tuple"})
+# The model class that wraps one value (``{value: x, ref: ...}``): a scalar.
+_VALUE_WRAPPERS = frozenset({"RefValue"})
+
+
+def value_shape(used: set[str], models: set[str]) -> str:
+    """Return the shapes a field's annotation admits, as ``mapping+scalar`` and so on.
+
+    *used* is the set of names the annotation uses. A Pydantic class other
+    than a value wrapper, or a dict type, admits a mapping; a list type
+    admits a list; any other name (``float``, an enum, ``FlexibleRefValue``,
+    ``Literal``) admits a scalar. A rename that keeps the key but not the
+    shape needs code that moves the value, so the ledger test compares these.
+    """
+    kinds = set()
+    for name in used - _TYPING:
+        if name in _MAPPINGS or (name in models and name not in _VALUE_WRAPPERS):
+            kinds.add("mapping")
+        elif name in _LISTS:
+            kinds.add("list")
+        else:
+            kinds.add("scalar")
+    return "+".join(sorted(kinds))
 
 
 def _sample_paths(text: str) -> set[str]:
@@ -347,6 +385,14 @@ def _points(revision: str) -> list[tuple[str, str, str]]:
             if version.startswith(prefix):
                 at = label
         points.append((version, at, last[version]))
+    for tag, at in CYCLE_RELEASES:
+        point = (tag, at, _git("rev-list", "-n1", tag).strip())
+        labels = [label for label, _, _ in points]
+        if at in labels:
+            points.insert(labels.index(at), point)
+        else:
+            cycle = [i for i, (_, a, _) in enumerate(points) if a == at]
+            points.insert(cycle[-1] + 1 if cycle else len(points), point)
     return points
 
 
@@ -461,9 +507,11 @@ def main(argv: list[str] | None = None) -> None:
     )
     moves = _first_seen(CODE_MOVES, lambda src, where: code_moves(src), revision)
     points = _points(revision)
+    label_of = {sha: label for label, _, sha in points}
 
     chains: dict[tuple[str, str], str] = {}
     classes: dict[str, dict[str, list]] = {}
+    shapes: dict[str, list[list[str]]] = {}
     first: dict[str, list[str]] = {}
     last: dict[str, list[str]] = {}
 
@@ -476,13 +524,17 @@ def main(argv: list[str] | None = None) -> None:
         last.update({cls: sorted(names) for cls, (names, *_) in fields.items()})
         classes[sha[:9]] = {
             cls: ["|".join(chain), held]
-            for cls, (_, chain, held, _) in sorted(fields.items())
+            for cls, (_, chain, held, _, _) in sorted(fields.items())
         }
-        for cls, (names, chain, _, declared) in fields.items():
+        label = label_of[sha]
+        for cls, (names, chain, _, declared, shape) in fields.items():
             for name in names:
                 found.add((cls, name))
                 chains[sha, cls] = "|".join(chain)
                 chains[sha, cls, name] = declared[name]
+                series = shapes.setdefault(f"{cls}.{name}", [])
+                if not series or series[-1][1] != shape[name]:
+                    series.append([label, shape[name]])
         return found
 
     def sample(sha: str) -> set[tuple[str]]:
@@ -506,6 +558,7 @@ def main(argv: list[str] | None = None) -> None:
         ]),
         "first_fields": first,
         "last_fields": last,
+        "shapes": shapes,
     }
     sys.stdout.write(_dumps(out))
 

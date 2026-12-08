@@ -118,6 +118,50 @@ test('cost-marker section lists each disagreement and says it blocks merge', () 
   assert.match(section, /patterns\.md/);
 });
 
+// Per-test records with no usable selected-phase time (#2730).
+const UNUSABLE = [
+  { node_id: 'test/core/test_stream_chunk.py::test_null', source: 'unit.json', reason: 'call-phase cpu_seconds is null' },
+  { node_id: 'test/core/test_stream_chunk.py::test_text`x`', source: 'unit.json', reason: "call-phase wall_seconds is not a number ('<!-- x -->')" },
+];
+
+test('cost-marker section names unusable records, says they block merge, and never reads as clean', () => {
+  const report = costReport({ ok: false, measured: 3, phase: 'call', unusable: 2, unusable_records: UNUSABLE });
+  const section = costMarkerSection(report, { testTier: 'standard' });
+  assert.match(section, /\*\*Cost markers\*\* \(blocks merge\): 2 per-test records in 1 changed test file have no usable call-phase time and were not judged \(Linux cp312, `standard` tier/);
+  assert.match(section, /- `test\/core\/test_stream_chunk\.py::test_null`: call-phase cpu\\_seconds is null/);
+  // Node ids stay in one code span; reasons cannot open an HTML comment.
+  assert.match(section, /- `test\/core\/test_stream_chunk\.py::test_text'x'`: call-phase wall\\_seconds is not a number/);
+  assert.doesNotMatch(section, /<!--/);
+  assert.match(section, /No marker among the 3 measured tests in 1 changed test file disagrees with its measured CPU seconds\./);
+  assert.match(section, /pytest_ci_metrics\.py/);
+  assert.doesNotMatch(section, /agree with their measured CPU seconds/);
+  assert.doesNotMatch(section, /carry a cost marker that disagrees/);
+  // Singular wording.
+  const one = costMarkerSection(costReport({ ok: false, measured: 1, unusable: 1, unusable_records: UNUSABLE.slice(0, 1) }));
+  assert.match(one, /1 per-test record in 1 changed test file has no usable call-phase time and was not judged/);
+});
+
+test('cost-marker section is not empty when every record in the changed files is unusable', () => {
+  const report = costReport({ ok: false, measured: 0, phase: 'call', unusable: 2, unusable_records: UNUSABLE });
+  const section = costMarkerSection(report, { testTier: 'standard' });
+  assert.notEqual(section, '');
+  assert.match(section, /\(blocks merge\): 2 per-test records in 1 changed test file have no usable call-phase time/);
+  assert.match(section, /No test in 1 changed test file was judged\./);
+  assert.doesNotMatch(section, /agree/);
+});
+
+test('cost-marker section lists drift first, then unusable records, and caps each list', () => {
+  const both = costMarkerSection({ ...DRIFT, unusable: 2, unusable_records: UNUSABLE }, { testTier: 'standard' });
+  assert.ok(both.indexOf('carry a cost marker that disagrees') < both.indexOf('have no usable call-phase time'));
+  // The scope note is stated once, with the drift list.
+  assert.equal((both.match(/tests the tier does not run are not measured/g) || []).length, 1);
+  assert.doesNotMatch(both, /No marker among/);
+  const many = Array.from({ length: 20 }, (_, i) => ({ node_id: `t.py::t${i}`, source: 'unit.json', reason: 'call-phase cpu_seconds is null' }));
+  const capped = costMarkerSection(costReport({ ok: false, measured: 0, unusable: 20, unusable_records: many }));
+  assert.equal((capped.match(/^- `/gm) || []).length, 15);
+  assert.match(capped, /\.\.\.and 5 more/);
+});
+
 test('cost-marker list is capped', () => {
   const findings = Array.from({ length: 20 }, (_, i) => ({ node_id: `t.py::t${i}`, cpu_seconds: 40, current: null, wanted: 'medium' }));
   const section = costMarkerSection(costReport({ flagged: 20, measured: 20, findings }));
@@ -195,6 +239,15 @@ test('postCostMarkers updates only the github-actions[bot] summary comment, and 
   const none = fakeGithub([]);
   await postCostMarkers({ github: none, context: fakeContext, core: fakeCore, report: DRIFT });
   assert.equal(none.calls.length, 0);
+});
+
+test('postCostMarkers writes the block when every record in the changed files is unusable', async () => {
+  const body = buildBody(envFor({ TESTS_CHANGED: 'true' }), ctx);
+  const gh = fakeGithub([{ id: 2, user: { type: 'Bot', login: 'github-actions[bot]' }, body }]);
+  const report = costReport({ ok: false, measured: 0, phase: 'call', unusable: 1, unusable_records: UNUSABLE.slice(0, 1) });
+  await postCostMarkers({ github: gh, context: fakeContext, core: fakeCore, report, testTier: 'standard' });
+  assert.equal(gh.calls.length, 1);
+  assert.match(gh.calls[0].body, /cost-markers:start[\s\S]*test_null[\s\S]*cost-markers:end/);
 });
 
 // ---- Test duration guard section (postDurationGuard) ----

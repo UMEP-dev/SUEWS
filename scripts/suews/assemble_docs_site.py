@@ -19,6 +19,7 @@ from typing import Any
 import yaml
 
 ARCHIVE_NAME_RE = re.compile(r"^suews-docs-(?P<tag>[A-Za-z0-9._-]+)\.tar\.gz$")
+PDF_NAME_RE = re.compile(r"^suews-docs-(?P<tag>[A-Za-z0-9._-]+)\.pdf$")
 CALVER_RE = re.compile(r"^(?P<year>\d{4})\.(?P<month>\d+)\.(?P<day>\d+)$")
 SITE_HOME_URL = "https://suews.io/"
 _NAVBAR_LOGO_RE = re.compile(r'<a class="navbar-brand logo" href="[^"]*">')
@@ -286,11 +287,13 @@ def _render_fallback_switcher_snippet(
     switcher_url: str,
     current_version: str,
     is_stable: bool,
+    pdf_url: str | None = None,
 ) -> str:
     """Return a self-contained switcher pill snippet for legacy archived HTML."""
     switcher_js = json.dumps(switcher_url)
     version_js = json.dumps(current_version)
     stable_js = "true" if is_stable else "false"
+    pdf_js = json.dumps(pdf_url) if pdf_url else "null"
     return (
         "\n<!-- suews-docs-fallback-switcher -->\n"
         "<style>"
@@ -310,6 +313,12 @@ def _render_fallback_switcher_snippet(
         "color:var(--pst-color-text-base,#f3f4f6);"
         "border:1px solid var(--pst-color-border,rgba(255,255,255,.22));"
         "border-radius:4px;padding:2px 6px;font-size:13px;}"
+        ".suews-ver-pill a.suews-ver-pdf{"
+        "color:var(--pst-color-primary,#F7B538);font-weight:600;"
+        "text-decoration:none;white-space:nowrap;padding:2px 6px;"
+        "border:1px solid var(--pst-color-border,rgba(255,255,255,.22));"
+        "border-radius:4px;font-size:12px;}"
+        ".suews-ver-pill a.suews-ver-pdf:hover{text-decoration:underline;}"
         'html[data-theme="light"] .suews-ver-pill{'
         "background:var(--pst-color-surface,#f8f9fa);"
         "color:var(--pst-color-text-base,#1f2328);"
@@ -321,6 +330,9 @@ def _render_fallback_switcher_snippet(
         "background:var(--pst-color-background,#ffffff);"
         "color:var(--pst-color-text-base,#1f2328);"
         "border-color:var(--pst-color-border,#d0d7de);}"
+        'html[data-theme="light"] .suews-ver-pill a.suews-ver-pdf{'
+        "color:var(--pst-color-primary,#0077B6);"
+        "border-color:var(--pst-color-border,#d0d7de);}"
         'html[data-theme="dark"] .suews-ver-pill{'
         "background:var(--pst-color-surface,#1A1D2E);"
         "color:var(--pst-color-text-base,#f3f4f6);"
@@ -331,9 +343,12 @@ def _render_fallback_switcher_snippet(
         "background:var(--pst-color-background,#0F1119);"
         "color:var(--pst-color-text-base,#f3f4f6);"
         "border-color:var(--pst-color-border,rgba(255,255,255,.22));}"
+        'html[data-theme="dark"] .suews-ver-pill a.suews-ver-pdf{'
+        "color:var(--pst-color-primary,#F7B538);"
+        "border-color:var(--pst-color-border,rgba(255,255,255,.22));}"
         "</style>\n"
         "<script>(function(){"
-        f"var url={switcher_js},cur={version_js},isStable={stable_js};"
+        f"var url={switcher_js},cur={version_js},isStable={stable_js},pdfUrl={pdf_js};"
         "fetch(url).then(function(r){return r.ok?r.json():[];}).then(function(items){"
         "if(!Array.isArray(items)||!items.length)return;"
         "var box=document.createElement('div');box.className='suews-ver-pill';"
@@ -345,7 +360,11 @@ def _render_fallback_switcher_snippet(
         "if(it.version===cur||(isStable&&it.version==='stable'))o.selected=true;"
         "sel.appendChild(o);});"
         "sel.addEventListener('change',function(){window.location.href=sel.value;});"
-        "box.appendChild(lbl);box.appendChild(sel);document.body.appendChild(box);"
+        "box.appendChild(lbl);box.appendChild(sel);"
+        "if(pdfUrl){var a=document.createElement('a');a.className='suews-ver-pdf';"
+        "a.href=pdfUrl;a.textContent='PDF';a.title='Download PDF manual';"
+        "box.appendChild(a);}"
+        "document.body.appendChild(box);"
         "}).catch(function(){});"
         "})();</script>\n"
     )
@@ -357,6 +376,7 @@ def inject_fallback_switcher(
     switcher_url: str,
     current_version: str,
     is_stable: bool,
+    pdf_url: str | None = None,
 ) -> int:
     """Inject a lightweight version switcher into legacy HTML lacking Sphinx's own.
 
@@ -374,6 +394,9 @@ def inject_fallback_switcher(
         Version identifier represented by ``path_version_dir``.
     is_stable : bool
         Whether ``path_version_dir`` is the ``stable/`` alias.
+    pdf_url : str | None, optional
+        Optional public URL to the version's PDF manual, rendered beside the
+        version selector inside the switcher pill.
 
     Returns
     -------
@@ -384,6 +407,7 @@ def inject_fallback_switcher(
         switcher_url=switcher_url,
         current_version=current_version,
         is_stable=is_stable,
+        pdf_url=pdf_url,
     )
     updated = 0
     for html_path in sorted(path_version_dir.rglob("*.html")):
@@ -535,6 +559,7 @@ def assemble_docs_site(
     path_latest: Path,
     path_out: Path,
     base_url: str,
+    path_latest_pdf: Path | None = None,
     dir_archives: Path | None = None,
     stable_tag: str | None = None,
     path_redirects: Path | None = None,
@@ -552,8 +577,12 @@ def assemble_docs_site(
         Destination directory (for example ``_site/docs-test``).
     base_url : str
         Public URL base corresponding to ``path_out``.
+    path_latest_pdf : Path | None, optional
+        Freshly built PDF manual for ``latest/`` (copied to
+        ``latest/suews-docs-latest.pdf``), by default ``None``.
     dir_archives : Path | None, optional
-        Directory holding ``suews-docs-<tag>.tar.gz`` archives, by default ``None``.
+        Directory holding ``suews-docs-<tag>.tar.gz`` archives and optional
+        ``suews-docs-<tag>.pdf`` manuals, by default ``None``.
     stable_tag : str | None, optional
         Explicit release tag to mirror into ``stable/``. When ``None``, the
         newest archived tag is chosen automatically.
@@ -573,11 +602,13 @@ def assemble_docs_site(
     -------
     dict[str, Any]
         Summary dictionary with ``stable_tag``, ``versions``, ``pdf_versions``,
-        ``redirects_written``, ``fallback_switcher_pages``, and
-        ``brand_theme_pages``.
+        ``pdfs_published``, ``redirects_written``, ``fallback_switcher_pages``,
+        ``logo_links_rewritten``, and ``brand_theme_pages``.
     """
     if not path_latest.is_dir():
         raise FileNotFoundError(f"Latest docs directory not found: {path_latest}")
+    if path_latest_pdf is not None and not path_latest_pdf.is_file():
+        raise FileNotFoundError(f"Latest PDF manual not found: {path_latest_pdf}")
 
     if path_out.exists():
         shutil.rmtree(path_out)
@@ -585,7 +616,13 @@ def assemble_docs_site(
 
     shutil.copytree(path_latest, path_out / "latest")
 
+    pdfs_published: list[str] = []
+    if path_latest_pdf is not None:
+        shutil.copy2(path_latest_pdf, path_out / "latest" / "suews-docs-latest.pdf")
+        pdfs_published.append("latest")
+
     archived_tags: list[str] = []
+    local_pdf_names: dict[str, str] = {}
     if dir_archives and dir_archives.is_dir():
         for archive_path in sorted(dir_archives.glob("suews-docs-*.tar.gz")):
             match = ARCHIVE_NAME_RE.match(archive_path.name)
@@ -595,32 +632,67 @@ def assemble_docs_site(
             extract_archive_safely(archive_path, path_out / tag)
             archived_tags.append(tag)
 
+        for pdf_path in sorted(dir_archives.glob("suews-docs-*.pdf")):
+            match = PDF_NAME_RE.match(pdf_path.name)
+            if not match:
+                continue
+            tag = match.group("tag")
+            if (path_out / tag).is_dir():
+                dest_name = f"suews-docs-{tag}.pdf"
+                shutil.copy2(pdf_path, path_out / tag / dest_name)
+                local_pdf_names[tag] = dest_name
+                pdfs_published.append(tag)
+
     sorted_tags = sort_version_tags(archived_tags)
     chosen_stable = stable_tag or (sorted_tags[0] if sorted_tags else None)
     if chosen_stable and (path_out / chosen_stable).is_dir():
         shutil.copytree(path_out / chosen_stable, path_out / "stable")
+        if chosen_stable in local_pdf_names:
+            pdfs_published.append("stable")
     elif fallback_stable_from_latest:
-        shutil.copytree(path_latest, path_out / "stable")
+        shutil.copytree(path_out / "latest", path_out / "stable")
+        if path_latest_pdf is not None:
+            pdfs_published.append("stable")
     else:
         raise ValueError(
             "No archived stable version available; pass --archives-dir with at least "
             "one suews-docs-<tag>.tar.gz archive or --fallback-stable-from-latest."
         )
 
-    switcher_url = f"{base_url.rstrip('/')}/switcher.json"
+    legacy_pdf_manuals: dict[str, str] = {}
+    if path_archive and path_archive.is_file():
+        legacy_pdf_manuals = load_legacy_pdf_manuals(path_archive)
+
+    root_url = base_url.rstrip("/")
+    switcher_url = f"{root_url}/switcher.json"
     fallback_injected = 0
     for tag in sorted_tags:
+        if tag in local_pdf_names:
+            tag_pdf_url: str | None = f"{root_url}/{tag}/{local_pdf_names[tag]}"
+        else:
+            tag_pdf_url = legacy_pdf_manuals.get(tag)
         fallback_injected += inject_fallback_switcher(
             path_out / tag,
             switcher_url=switcher_url,
             current_version=tag,
             is_stable=False,
+            pdf_url=tag_pdf_url,
         )
+
+    if chosen_stable and chosen_stable in local_pdf_names:
+        stable_pdf_url: str | None = f"{root_url}/stable/{local_pdf_names[chosen_stable]}"
+    elif chosen_stable and chosen_stable in legacy_pdf_manuals:
+        stable_pdf_url = legacy_pdf_manuals[chosen_stable]
+    elif not chosen_stable and path_latest_pdf is not None:
+        stable_pdf_url = f"{root_url}/stable/suews-docs-latest.pdf"
+    else:
+        stable_pdf_url = None
     fallback_injected += inject_fallback_switcher(
         path_out / "stable",
         switcher_url=switcher_url,
         current_version="stable",
         is_stable=True,
+        pdf_url=stable_pdf_url,
     )
 
     logo_links_rewritten = 0
@@ -648,11 +720,10 @@ def assemble_docs_site(
         redirects_written += write_redirect_stubs(path_out / "stable", path_redirects)
 
     pdf_tags: list[str] = []
-    if path_archive and path_archive.is_file():
-        pdf_manuals = load_legacy_pdf_manuals(path_archive)
+    if legacy_pdf_manuals:
         html_tag_set = set(sorted_tags)
         pdf_only = {
-            tag: url for tag, url in pdf_manuals.items() if tag not in html_tag_set
+            tag: url for tag, url in legacy_pdf_manuals.items() if tag not in html_tag_set
         }
         pdf_tags = sort_version_tags(list(pdf_only))
         for tag in pdf_tags:
@@ -682,6 +753,7 @@ def assemble_docs_site(
         "stable_tag": chosen_stable,
         "versions": sorted_tags,
         "pdf_versions": pdf_tags,
+        "pdfs_published": pdfs_published,
         "redirects_written": redirects_written,
         "fallback_switcher_pages": fallback_injected,
         "logo_links_rewritten": logo_links_rewritten,
@@ -712,6 +784,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Path to the freshly built Sphinx HTML directory.",
     )
     parser.add_argument(
+        "--latest-pdf",
+        type=Path,
+        default=None,
+        help="Optional path to the freshly built PDF manual for latest/.",
+    )
+    parser.add_argument(
         "--out-dir",
         type=Path,
         required=True,
@@ -726,7 +804,7 @@ def main(argv: list[str] | None = None) -> int:
         "--archives-dir",
         type=Path,
         default=None,
-        help="Optional directory of suews-docs-<tag>.tar.gz historical archives.",
+        help="Optional directory of suews-docs-<tag>.tar.gz and suews-docs-<tag>.pdf historical archives.",
     )
     parser.add_argument(
         "--stable-tag",
@@ -761,6 +839,7 @@ def main(argv: list[str] | None = None) -> int:
         path_latest=args.latest_dir,
         path_out=args.out_dir,
         base_url=args.base_url,
+        path_latest_pdf=args.latest_pdf,
         dir_archives=args.archives_dir,
         stable_tag=args.stable_tag,
         path_redirects=args.redirects_file,
@@ -772,6 +851,7 @@ def main(argv: list[str] | None = None) -> int:
         f"Assembled docs at {args.out_dir} "
         f"(stable={summary['stable_tag'] or 'latest-fallback'}, "
         f"archived={len(summary['versions'])}, "
+        f"pdfs_published={len(summary['pdfs_published'])}, "
         f"pdf_versions={len(summary['pdf_versions'])}, "
         f"redirects={summary['redirects_written']})"
     )

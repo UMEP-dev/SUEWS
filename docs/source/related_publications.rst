@@ -35,3 +35,7 @@ This page lists core SUEWS publications from the development team. For publicati
    :all:
    :list: bullet
 
+.. raw:: latex
+
+	\endgroup
+

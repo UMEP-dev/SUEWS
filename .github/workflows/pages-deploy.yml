@@ -79,8 +79,20 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a # v4
 
-      - name: Install pandoc
-        run: sudo apt-get update && sudo apt-get install -y pandoc
+      - name: Install documentation build tools
+        if: github.event_name != 'pull_request'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pandoc \
+            latexmk \
+            texlive-xetex \
+            texlive-latex-recommended \
+            texlive-latex-extra \
+            texlive-fonts-recommended \
+            texlive-plain-generic \
+            fonts-freefont-otf \
+            lmodern
 
       - name: Build documentation
         if: github.event_name != 'pull_request'
@@ -88,6 +100,7 @@ jobs:
           CI: "true"  # Enable reduced computation in sphinx-gallery examples
           SUEWS_DOCS_BASE_URL: "https://suews.io/docs"
           SUEWS_DOCS_VERSION_MATCH: "latest"
+          SUEWS_DOCS_PDF_FILENAME: "suews-docs-latest.pdf"
         run: |
           uv venv
           source .venv/bin/activate
@@ -95,6 +108,15 @@ jobs:
           uv pip install ".[docs]"
           python scripts/security/remove_legacy_namespace_pth.py
           make docs
+          make docs-pdf
+          if [ ! -s docs/build/latex/SUEWS.pdf ]; then
+            echo "::error::docs/build/latex/SUEWS.pdf was not generated."
+            exit 1
+          fi
+          head -c 5 docs/build/latex/SUEWS.pdf | grep -q '^%PDF-' || {
+            echo "::error::docs/build/latex/SUEWS.pdf is not a valid PDF file."
+            exit 1
+          }
 
       - name: Download archived release docs
         if: github.event_name != 'pull_request'
@@ -115,7 +137,7 @@ jobs:
 
           repo = os.environ["GH_REPO"]
           out_dir = Path(os.environ["DOCS_ARCHIVES_DIR"])
-          asset_re = re.compile(r"^suews-docs-[A-Za-z0-9._-]+\.tar\.gz$")
+          asset_re = re.compile(r"^suews-docs-[A-Za-z0-9._-]+\.(?:tar\.gz|pdf)$")
 
           raw = subprocess.check_output(
               ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/releases"],
@@ -147,7 +169,7 @@ jobs:
                       ]
                   )
                   downloaded += 1
-          print(f"[docs] Downloaded {downloaded} archived docs tarballs into {out_dir}")
+          print(f"[docs] Downloaded {downloaded} archived docs assets into {out_dir}")
           PY
 
       - name: Build site
@@ -224,6 +246,7 @@ jobs:
           set -euo pipefail
           .venv/bin/python scripts/suews/assemble_docs_site.py \
             --latest-dir docs/build/html \
+            --latest-pdf docs/build/latex/SUEWS.pdf \
             --archives-dir "${DOCS_ARCHIVES_DIR}" \
             --out-dir "_site/${DOCS_SUBPATH}" \
             --base-url "${DOCS_BASE_URL}" \
@@ -232,6 +255,7 @@ jobs:
             --fallback-stable-from-latest
           .venv/bin/python scripts/suews/build_releases_page.py \
             --docs-base-url "${DOCS_BASE_URL}" \
+            --docs-dir "_site/${DOCS_SUBPATH}" \
             --output _site/releases/index.html
           rm -rf "${DOCS_ARCHIVES_DIR}"
 

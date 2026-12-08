@@ -33,14 +33,19 @@ def test_pages_deploy_publishes_production_docs_and_releases() -> None:
     assert "workflow_run" not in triggers
     assert "https://suews.io/docs-test" not in text
     assert 'SUEWS_DOCS_BASE_URL: "https://suews.io/docs"' in text
+    assert 'SUEWS_DOCS_PDF_FILENAME: "suews-docs-latest.pdf"' in text
     assert "DOCS_SUBPATH: docs" in text
     assert "DOCS_BASE_URL: https://suews.io/docs" in text
+    assert "make docs-pdf" in text
+    assert "texlive-xetex" in text
+    assert "--latest-pdf docs/build/latex/SUEWS.pdf" in text
+    assert '--docs-dir "_site/${DOCS_SUBPATH}"' in text
     assert "scripts/suews/assemble_docs_site.py" in text
     assert "scripts/suews/build_releases_page.py" in text
 
 
 def test_release_docs_archive_builds_banner_free_tarball_for_release_tag() -> None:
-    """release-docs-archive.yml archives tagged release HTML without moving tags."""
+    """release-docs-archive.yml archives tagged release HTML and PDF without moving tags."""
     text = RELEASE_ARCHIVE.read_text(encoding="utf-8")
     data = _load_yaml(RELEASE_ARCHIVE)
     triggers = data[True] if True in data else data["on"]
@@ -48,7 +53,11 @@ def test_release_docs_archive_builds_banner_free_tarball_for_release_tag() -> No
     assert data["name"] == "Build release docs archive"
     assert "published" in triggers["release"]["types"]
     assert "release_tag" in triggers["workflow_dispatch"]["inputs"]
+    assert "pdf_only" in triggers["workflow_dispatch"]["inputs"]
     assert 'SUEWS_DOCS_BASE_URL: "https://suews.io/docs"' in text
+    assert "SUEWS_DOCS_PDF_FILENAME:" in text
+    assert "texlive-xetex" in text
+    assert "suews-docs-${RELEASE_TAG}.pdf" in text
     assert "Development Version:" in text
     assert "gh release upload" in text
     non_comment = "\n".join(

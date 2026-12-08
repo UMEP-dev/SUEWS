@@ -428,11 +428,14 @@ html_theme_options = dict(
 )
 
 # Optional multi-version switcher and staged base URL (used by GitHub Pages
-# builds; left unset on Read the Docs so RTD behaviour remains unchanged).
+# builds; left unset on local builds unless explicitly configured).
 docs_base_url = os.environ.get("SUEWS_DOCS_BASE_URL", "").strip().rstrip("/")
 switcher_json_url = os.environ.get("SUEWS_DOCS_SWITCHER_URL", "").strip() or (
     f"{docs_base_url}/switcher.json" if docs_base_url else ""
 )
+docs_pdf_filename = os.environ.get("SUEWS_DOCS_PDF_FILENAME", "").strip()
+if docs_pdf_filename:
+    html_context["suews_docs_pdf_filename"] = docs_pdf_filename
 if switcher_json_url:
     version_match = os.environ.get("SUEWS_DOCS_VERSION_MATCH", "").strip() or (
         "latest" if is_dev_version else git_version_string
@@ -443,7 +446,12 @@ if switcher_json_url:
     }
     html_theme_options["check_switcher"] = False
     html_theme_options["show_version_warning_banner"] = True
-    html_theme_options["primary_sidebar_end"] = ["version-switcher"]
+    sidebar_end = ["version-switcher"]
+    if docs_pdf_filename:
+        sidebar_end.append("pdf-download")
+    html_theme_options["primary_sidebar_end"] = sidebar_end
+elif docs_pdf_filename:
+    html_theme_options["primary_sidebar_end"] = ["pdf-download"]
 
 stable_docs_url = (
     f"{docs_base_url}/stable/" if docs_base_url else "https://docs.suews.io/stable/"
@@ -523,11 +531,17 @@ htmlhelp_basename = "SUEWSdoc"
 
 
 # -- Options for LaTeX output ------------------------------------------------
-# this can be one of ['pdflatex', 'xelatex', 'lualatex', 'platex']
-if platform.system() == "Darwin":
-    latex_engine = "lualatex"
-else:
-    latex_engine = "pdflatex"
+# Use XeLaTeX on all platforms so UTF-8 symbols (Greek letters, dashes, accented
+# author names in bibliographies) render cleanly without pdflatex inputenc gaps.
+latex_engine = "xelatex"
+
+# Use booktabs without colorrows to avoid colortbl/array \everycr recursion
+# under modern TeX Live with Sphinx 8.
+latex_table_style = ["booktabs"]
+
+# Use standard makeindex rather than xindy so PDF builds work across Ubuntu CI,
+# macOS, and minimal TeX Live installations without requiring clisp/xindy.
+latex_use_xindy = False
 
 latex_elements = {
     # The paper size ('letterpaper' or 'a4paper').
@@ -536,9 +550,14 @@ latex_elements = {
     # The font size ('10pt', '11pt' or '12pt').
     #
     # 'pointsize': '10pt',
+    # Support deeply nested API/option descriptions without hitting LaTeX's
+    # default four-level list limit.
+    "maxlistdepth": "10",
     # Additional stuff for the LaTeX preamble.
     #
     "preamble": r"""
+\usepackage{etoolbox}
+\robustify\hyperlink
 \usepackage[titles]{tocloft}
 \usepackage{ragged2e}
 \addto\captionsenglish{\renewcommand{\bibname}{References}}
@@ -546,7 +565,6 @@ latex_elements = {
 \setlength{\cftchapnumwidth}{0.75cm}
 \setlength{\cftsecindent}{\cftchapnumwidth}
 \setlength{\cftsecnumwidth}{1.25cm}
-\newcolumntype{T}{L}
 \setlength{\tymin}{40pt}
 """,
     # Latex figure (float) alignment

@@ -397,3 +397,76 @@ def test_assemble_docs_site_syncs_brand_theme_into_stable_and_archives(
     assert "Instrument+Sans" in (out_dir / "stable" / "index.html").read_text(encoding="utf-8")
     assert "Instrument+Sans" in (out_dir / "2026.6.5" / "index.html").read_text(encoding="utf-8")
     assert "Instrument+Sans" not in (out_dir / "2020a" / "index.html").read_text(encoding="utf-8")
+
+
+def test_assemble_docs_site_copies_pdfs_and_wires_fallback_links(tmp_path: Path) -> None:
+    """Latest, archived, stable, and legacy HTML versions receive PDF manuals and links."""
+    latest_dir = tmp_path / "latest_build"
+    latest_dir.mkdir()
+    (latest_dir / "index.html").write_text(
+        '<html><body><div class="version-switcher__container"></div></body></html>',
+        encoding="utf-8",
+    )
+    latest_pdf = tmp_path / "SUEWS.pdf"
+    latest_pdf.write_bytes(b"%PDF-1.5 latest")
+
+    archives_dir = tmp_path / "archives"
+    archives_dir.mkdir()
+    _make_docs_tarball(
+        archives_dir / "suews-docs-2026.6.5.tar.gz",
+        {"index.html": b"<html><body><h1>2026.6.5</h1></body></html>"},
+    )
+    (archives_dir / "suews-docs-2026.6.5.pdf").write_bytes(b"%PDF-1.5 2026.6.5")
+    _make_docs_tarball(
+        archives_dir / "suews-docs-2020a.tar.gz",
+        {"index.html": b"<html><body><h1>2020a</h1></body></html>"},
+    )
+    # Orphan PDF without a matching HTML tarball is ignored safely.
+    (archives_dir / "suews-docs-9999.1.1.pdf").write_bytes(b"%PDF-1.5 orphan")
+
+    archive_yaml = tmp_path / "archive.yaml"
+    archive_yaml.write_text(
+        "legacy:\n"
+        '  - tag: "2020a"\n'
+        '    manual_pdf: "https://github.com/UMEP-dev/SUEWS/releases/download/2020a/SUEWS_V2020a_Manual.pdf"\n',
+        encoding="utf-8",
+    )
+
+    out_dir = tmp_path / "out"
+    summary = ads.assemble_docs_site(
+        path_latest=latest_dir,
+        path_out=out_dir,
+        base_url="https://suews.io/docs",
+        path_latest_pdf=latest_pdf,
+        dir_archives=archives_dir,
+        path_archive=archive_yaml,
+    )
+
+    assert (out_dir / "latest" / "suews-docs-latest.pdf").read_bytes() == b"%PDF-1.5 latest"
+    assert (out_dir / "2026.6.5" / "suews-docs-2026.6.5.pdf").read_bytes() == b"%PDF-1.5 2026.6.5"
+    assert (out_dir / "stable" / "suews-docs-2026.6.5.pdf").read_bytes() == b"%PDF-1.5 2026.6.5"
+    assert not (out_dir / "9999.1.1").exists()
+    assert summary["pdfs_published"] == ["latest", "2026.6.5", "stable"]
+
+    html_2026 = (out_dir / "2026.6.5" / "index.html").read_text(encoding="utf-8")
+    assert "https://suews.io/docs/2026.6.5/suews-docs-2026.6.5.pdf" in html_2026
+    html_stable = (out_dir / "stable" / "index.html").read_text(encoding="utf-8")
+    assert "https://suews.io/docs/stable/suews-docs-2026.6.5.pdf" in html_stable
+    html_2020a = (out_dir / "2020a" / "index.html").read_text(encoding="utf-8")
+    assert "SUEWS_V2020a_Manual.pdf" in html_2020a
+
+
+def test_assemble_docs_site_rejects_missing_latest_pdf(tmp_path: Path) -> None:
+    """Passing a missing --latest-pdf fails loudly instead of silently skipping."""
+    latest_dir = tmp_path / "latest_build"
+    latest_dir.mkdir()
+    (latest_dir / "index.html").write_text("<h1>latest</h1>", encoding="utf-8")
+
+    with pytest.raises(FileNotFoundError, match="Latest PDF manual not found"):
+        ads.assemble_docs_site(
+            path_latest=latest_dir,
+            path_out=tmp_path / "out",
+            base_url="https://suews.io/docs",
+            path_latest_pdf=tmp_path / "missing.pdf",
+            fallback_stable_from_latest=True,
+        )

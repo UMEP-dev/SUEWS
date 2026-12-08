@@ -13,7 +13,7 @@ SUEWS uses a **CalVer rolling release model** (`YYYY.M.D`) that supports continu
 - **Nightly and `.dev` builds (`YYYY.M.D.dev`)** publish pre-release wheels to **TestPyPI** (`deploy_testpypi`).
 - **Formal tagged releases (`YYYY.M.D`)** publish production `cp312-abi3` wheels to **PyPI** (`deploy_pypi`), create a GitHub Release, and mint a **Zenodo DOI**.
 - **Single wheel per platform**: One `cp312-abi3` wheel per `(OS, arch)` installs on CPython 3.12+ and NumPy 1.22+ (covering QGIS 3 LTR, QGIS 4, and standalone Python; the pre-2026-04 `rc1` NumPy-1.x dual-tag variant is retired).
-- **Clean release documentation**: `.github/workflows/release-docs-archive.yml` builds a banner-free HTML archive (`suews-docs-YYYY.M.D.tar.gz`) for a tagged release, and `.github/workflows/pages-deploy.yml` publishes `/docs/stable/`, `/docs/YYYY.M.D/`, `/docs/latest/`, and `/releases/` to GitHub Pages (`https://suews.io/docs/`, with `https://docs.suews.io` redirecting via Cloudflare 301).
+- **Clean release documentation**: `.github/workflows/release-docs-archive.yml` builds a banner-free HTML archive (`suews-docs-YYYY.M.D.tar.gz`) and PDF manual (`suews-docs-YYYY.M.D.pdf`) for a tagged release, and `.github/workflows/pages-deploy.yml` publishes `/docs/stable/`, `/docs/YYYY.M.D/`, `/docs/latest/` (HTML and PDF), and `/releases/` to GitHub Pages (`https://suews.io/docs/`, with `https://docs.suews.io` redirecting via Cloudflare 301).
 
 ---
 
@@ -98,8 +98,8 @@ flowchart TD
 Documentation is hosted on GitHub Pages at `https://suews.io/docs/` (with `https://docs.suews.io` redirecting via Cloudflare 301), and the editorial release timeline is served at `https://suews.io/releases/`. See [`.claude/rules/docs/release-docs-sanity.md`](../.claude/rules/docs/release-docs-sanity.md) and `/republish-docs` for full details.
 
 ### How `latest`, `stable`, and Numbered Versions Work
-- **`latest`**: `.github/workflows/pages-deploy.yml` builds Sphinx HTML from `master` with `SUEWS_DOCS_VERSION_MATCH=latest`. Because `master` resolves to a `.dev` version, `docs/source/conf.py` intentionally emits the `"Development Version"` announcement banner on `latest`.
-- **`stable` and numbered `/YYYY.M.D/` versions**: Must **not** show the `"Development Version"` banner or stray `.dev` schema versions. Each published release is archived as `suews-docs-YYYY.M.D.tar.gz` on its GitHub Release by `release-docs-archive.yml`, and `pages-deploy.yml` unpacks all release archives into `/docs/<tag>/`, aliases the newest CalVer release to `/docs/stable/`, refreshes `/docs/switcher.json`, and regenerates `/releases/`.
+- **`latest`**: `.github/workflows/pages-deploy.yml` builds Sphinx HTML and PDF (`suews-docs-latest.pdf`) from `master` with `SUEWS_DOCS_VERSION_MATCH=latest`. Because `master` resolves to a `.dev` version, `docs/source/conf.py` intentionally emits the `"Development Version"` announcement banner on `latest`.
+- **`stable` and numbered `/YYYY.M.D/` versions**: Must **not** show the `"Development Version"` banner or stray `.dev` schema versions. Each published release is archived as `suews-docs-YYYY.M.D.tar.gz` and `suews-docs-YYYY.M.D.pdf` on its GitHub Release by `release-docs-archive.yml`, and `pages-deploy.yml` unpacks all release archives and PDFs into `/docs/<tag>/`, aliases the newest CalVer release to `/docs/stable/`, refreshes `/docs/switcher.json`, and regenerates `/releases/`.
 
 ### Release Docs Archive (`release-docs-archive.yml`)
 Because `build-publish_to_pypi.yml` creates the formal `YYYY.M.D` GitHub Release using `${{ github.token }}`, GitHub Actions recursion protection prevents that event from triggering `release-docs-archive.yml` automatically (`release: published` fires only for releases published manually or with a separate token). Dispatch the workflow explicitly once the GitHub Release exists:
@@ -112,7 +112,7 @@ What `release-docs-archive.yml` does:
 1. Checks out `refs/tags/YYYY.M.D` and verifies `get_version_from_git("YYYY.M.D")` has no `.dev` suffix.
 2. Runs a clean Sphinx build with `SUEWS_DOCS_BASE_URL=https://suews.io/docs` and `SUEWS_DOCS_VERSION_MATCH=YYYY.M.D`.
 3. Asserts that the development banner does **not** appear in the rendered HTML.
-4. Uploads `suews-docs-YYYY.M.D.tar.gz` to the GitHub Release (`--clobber`) without touching git tags.
+4. Uploads `suews-docs-YYYY.M.D.tar.gz` and `suews-docs-YYYY.M.D.pdf` to the GitHub Release (`--clobber`) without touching git tags (pass `-f pdf_only=true` when backfilling a PDF manual onto an already-archived release without regenerating its HTML tarball).
 
 Once the archive is attached, dispatch `pages-deploy.yml` so `/docs/stable/`, `/docs/YYYY.M.D/`, `/docs/switcher.json`, and `/releases/` publish the new release:
 

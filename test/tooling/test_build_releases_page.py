@@ -60,3 +60,25 @@ def test_build_releases_page_from_repo_sources(tmp_path: Path) -> None:
     assert "SUEWS_V2017b_Manual.pdf" in content
     assert ".release-version a:hover {\n            color: var(--accent-highlight);\n            border-bottom-color: var(--accent-highlight);" in content
     assert ".release-links a:hover,\n        .legacy-links a:hover {\n            border-bottom-color: var(--accent-highlight);\n            text-decoration: none;" in content
+
+
+def test_build_releases_page_links_modern_pdfs_when_present(tmp_path: Path) -> None:
+    """Modern CalVer cards render a PDF manual link only when the PDF exists in dir_docs."""
+    docs_dir = tmp_path / "docs"
+    (docs_dir / "2026.6.5").mkdir(parents=True)
+    (docs_dir / "2026.6.5" / "suews-docs-2026.6.5.pdf").write_bytes(b"%PDF-1.5")
+    (docs_dir / "2026.4.3").mkdir(parents=True)
+
+    output_html = tmp_path / "releases" / "index.html"
+    brp.build_releases_page(
+        path_registry=REPO_ROOT / "src/supy/_model_registry/registry.yaml",
+        dir_releases_md=REPO_ROOT / ".github/releases",
+        path_archive=REPO_ROOT / "site/releases/archive.yaml",
+        path_output=output_html,
+        docs_base_url="https://suews.io/docs",
+        dir_docs=docs_dir,
+    )
+
+    content = output_html.read_text(encoding="utf-8")
+    assert "https://suews.io/docs/2026.6.5/suews-docs-2026.6.5.pdf" in content
+    assert "https://suews.io/docs/2026.4.3/suews-docs-2026.4.3.pdf" not in content

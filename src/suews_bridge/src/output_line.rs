@@ -8,7 +8,7 @@
 //! arrays only; canonical variable names and units live in Python's output
 //! registry (`src/supy/data_model/output/`).
 
-use crate::codec::{validate_flat_len, StateCodec, TypeSchema};
+use crate::codec::validate_flat_len;
 use crate::error::BridgeError;
 use crate::ffi;
 
@@ -159,44 +159,6 @@ impl OutputLine {
             data_out_line_nhood,
         })
     }
-
-    pub fn to_flat(&self) -> Vec<f64> {
-        let mut flat = Vec::with_capacity(OUTPUT_LINE_FLAT_LEN);
-
-        flat.extend_from_slice(&self.datetime_line);
-        flat.extend_from_slice(&self.data_out_line_suews);
-        flat.extend_from_slice(&self.data_out_line_snow);
-        flat.extend_from_slice(&self.data_out_line_estm);
-        flat.extend_from_slice(&self.data_out_line_ehc);
-        flat.extend_from_slice(&self.data_out_line_rsl);
-        flat.extend_from_slice(&self.data_out_line_beers);
-        flat.extend_from_slice(&self.data_out_line_debug);
-        flat.extend_from_slice(&self.data_out_line_spartacus);
-        flat.extend_from_slice(&self.data_out_line_daily_state);
-        flat.extend_from_slice(&self.data_out_line_stebbs);
-        flat.extend_from_slice(&self.data_out_line_nhood);
-
-        flat
-    }
-}
-
-impl StateCodec for OutputLine {
-    fn schema() -> TypeSchema {
-        TypeSchema {
-            type_name: "output_line".to_string(),
-            schema_version: OUTPUT_LINE_SCHEMA_VERSION,
-            flat_len: OUTPUT_LINE_FLAT_LEN,
-            field_names: output_line_field_names(),
-        }
-    }
-
-    fn from_flat(flat: &[f64]) -> Result<Self, BridgeError> {
-        OutputLine::from_flat(flat)
-    }
-
-    fn to_flat(&self) -> Vec<f64> {
-        OutputLine::to_flat(self)
-    }
 }
 
 pub fn output_line_schema() -> Result<usize, BridgeError> {
@@ -302,21 +264,18 @@ mod tests {
 
     #[test]
     fn default_is_missing_value_sentinel() {
-        let flat = OutputLine::default().to_flat();
-        assert_eq!(flat.len(), OUTPUT_LINE_FLAT_LEN);
-        assert!(flat.iter().all(|value| *value == -999.0));
+        let flat = vec![-999.0; OUTPUT_LINE_FLAT_LEN];
+        let decoded = OutputLine::from_flat(&flat).expect("flat decode should succeed");
+        assert_eq!(decoded, OutputLine::default());
     }
 
     #[test]
     fn field_names_address_the_matching_members() {
-        let mut state = OutputLine::default();
-        state.datetime_line[2] = 2026.0;
-        state.data_out_line_suews[11] = 42.0;
-        state.data_out_line_nhood[5] = 1.0;
-
         let names = output_line_field_names();
-        let flat = state.to_flat();
-        assert_eq!(names.len(), flat.len());
+        assert_eq!(names.len(), OUTPUT_LINE_FLAT_LEN);
+        let flat: Vec<f64> = (0..OUTPUT_LINE_FLAT_LEN).map(|i| i as f64).collect();
+        let decoded = OutputLine::from_flat(&flat).expect("flat decode should succeed");
+
         let value_of = |name: &str| {
             let idx = names
                 .iter()
@@ -324,11 +283,18 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing field name {name}"));
             flat[idx]
         };
-        assert_eq!(value_of("datetime_line.3"), 2026.0);
-        assert_eq!(value_of("data_out_line_suews.12"), 42.0);
-        assert_eq!(value_of("data_out_line_nhood.6"), 1.0);
-
-        let decoded = OutputLine::from_flat(&flat).expect("flat decode should succeed");
-        assert_eq!(decoded, state);
+        assert_eq!(value_of("datetime_line.3"), decoded.datetime_line[2]);
+        assert_eq!(
+            value_of("data_out_line_suews.12"),
+            decoded.data_out_line_suews[11]
+        );
+        assert_eq!(
+            value_of("data_out_line_nhood.6"),
+            decoded.data_out_line_nhood[5]
+        );
+        assert_eq!(
+            value_of(&format!("data_out_line_stebbs.{OUTPUT_LINE_STEBBS_LEN}")),
+            decoded.data_out_line_stebbs[OUTPUT_LINE_STEBBS_LEN - 1]
+        );
     }
 }

@@ -27,7 +27,7 @@ use crate::atm::{
     atm_state_default_from_fortran, atm_state_from_values_payload, atm_state_schema_version,
     atm_state_schema_version_runtime, atm_state_to_values_payload, AtmState,
 };
-use crate::codec::{CompositeCodec, PayloadDims, ValuesPayload, ValuesPayloadWithDims};
+use crate::codec::{PayloadDims, ValuesPayload, ValuesPayloadWithDims};
 use crate::core::{
     ohm_state_default_from_fortran, ohm_state_from_values_payload, ohm_state_schema_version,
     ohm_state_schema_version_runtime, ohm_state_to_values_payload, OhmState,
@@ -589,16 +589,6 @@ fn payload_from_nested_value(value: &Value) -> Result<SuewsStateValuesPayload, B
         schema_version,
         members,
     })
-}
-
-impl CompositeCodec for SuewsState {
-    fn to_nested_payload(&self) -> Value {
-        suews_state_to_nested_payload(self)
-    }
-
-    fn from_nested_payload(payload: &Value) -> Result<Self, BridgeError> {
-        suews_state_from_nested_payload(payload)
-    }
 }
 
 pub fn suews_state_schema_version() -> u32 {

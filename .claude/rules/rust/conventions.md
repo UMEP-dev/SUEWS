@@ -27,7 +27,7 @@ The Rust bridge (`src/suews_bridge/`) replaced f90wrap as the Fortran-Python int
 - `ffi.rs` -- unsafe extern declarations for Fortran C API functions
 - `codec.rs` -- `StateCodec` / `CompositeCodec` traits for flat-array <-> typed-struct conversion
 - `lib.rs` -- module re-exports + PyO3 Python module definition
-- `main.rs` -- standalone CLI application (JSON I/O subcommands)
+- `main.rs` -- the `suews-engine` developer binary (see "Building" below) [fact: git grep -n -A1 'name = "suews-engine"' src/suews_bridge/Cargo.toml]
 - `sim.rs` -- multi-timestep simulation orchestration
 - `yaml_config.rs` -- YAML run configuration parsing
 - `build.rs` -- compiles Fortran C API sources via gfortran, generates `output_cols.rs`
@@ -250,7 +250,6 @@ cargo test --manifest-path src/suews_bridge/Cargo.toml --features physics,capi-o
   `#[cfg(feature = "physics")]`. Shared schema/default facades also serve the
   non-physics mode and need their own complete native source closure (BR-09).
 - **build.rs source list** -- when adding Fortran C API files to `c_api/`, also add them to the compilation list in `build.rs`
-- **Test via CLI** -- the `main.rs` CLI with JSON I/O is the fastest way to test bridge changes without Python: `cargo run -- qs --help`
 - **Standard Rust style** -- `cargo fmt` applies. `cargo clippy` is gated in CI
   (see "Clippy CI gate"); the only project-specific overrides are the justified
   crate-level allowances at the top of `lib.rs`

@@ -8,8 +8,10 @@ tolerates the module layout of every release since 2025.10.15
 ``supy.data_model.configuration`` after it).
 
 It closes the release's schema to unknown keys, refuses to write it if any
-object schema with named properties is left open or if a schema keyword
-holds a form the walker does not handle (``SCHEMA_FORMS``), writes it as canonical
+object schema with named properties is left open, lies below a keyword
+where closing would change what the schema accepts (``NOT_CLOSABLE_UNDER``),
+or if a schema keyword holds a form the walker does not handle
+(``SCHEMA_FORMS``), writes it as canonical
 bytes to ``--schema`` and writes a small JSON record to ``--out``: the
 package's ``CURRENT_SCHEMA_VERSION``, the defs the export left open before
 closing, the base models of each configuration model (``model_bases``) and
@@ -144,6 +146,31 @@ def _def_name(pointer: str) -> str:
     return ROOT
 
 
+# Keywords whose subschemas test an instance rather than constrain it to a
+# shape: closing an object below ``not`` makes the outer schema accept more,
+# and below ``if``, ``contains`` or ``propertyNames`` it changes what the test
+# selects. close_schema refuses an object with named properties anywhere
+# below one of them instead of closing it.
+NOT_CLOSABLE_UNDER = ("contains", "if", "not", "propertyNames")
+
+
+def _walk_with_context(node: Any, path: str, under: str | None = None):
+    """Yield ``(schema, pointer, keyword)`` like ``_walk``.
+
+    ``keyword`` is the outermost ``NOT_CLOSABLE_UNDER`` keyword the schema
+    lies below, or ``None``.
+    """
+    if not isinstance(node, dict):
+        return
+    yield node, path, under
+    for child, pointer in list(_children(node, path)):
+        keyword = pointer[len(path) + 1 :].split("/", 1)[0]
+        if under is None and keyword in NOT_CLOSABLE_UNDER:
+            yield from _walk_with_context(child, pointer, keyword)
+        else:
+            yield from _walk_with_context(child, pointer, under)
+
+
 def close_schema(schema_doc: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """Return a copy with unknown keys closed, and the defs that were open.
 
@@ -153,11 +180,20 @@ def close_schema(schema_doc: dict[str, Any]) -> tuple[dict[str, Any], list[str]]
     (``#`` for the root) holding such an object that the export left open:
     with no ``additionalProperties`` (open by default in JSON Schema),
     ``additionalProperties: true`` or a value schema.
+
+    Such an object anywhere below a ``NOT_CLOSABLE_UNDER`` keyword raises
+    ``UnhandledSchemaForm`` naming the keyword, closed already or not.
     """
     closed = copy.deepcopy(schema_doc)
     opened: set[str] = set()
-    for node, pointer in list(_walk(closed, ROOT)):
+    for node, pointer, under in list(_walk_with_context(closed, ROOT)):
         if node.get("type") == "object" and "properties" in node:
+            if under is not None:
+                raise UnhandledSchemaForm(
+                    f"{pointer} is an object schema with named properties under "
+                    f"{under}, where closing it would change what the schema "
+                    "accepts; the freezer does not close it"
+                )
             if node.get("additionalProperties", True) is not False:
                 opened.add(_def_name(pointer))
             node["additionalProperties"] = False

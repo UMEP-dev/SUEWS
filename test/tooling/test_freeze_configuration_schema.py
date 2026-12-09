@@ -190,9 +190,57 @@ def test_guard_finds_and_closes_an_open_object_in_every_form(
     export = {**EXPORT, "$defs": {**EXPORT["$defs"], "Node": node}}
     pointer = f"#/$defs/Node/{keyword}{suffix}"
     assert pointer in freezer.inner.unclosed_objects(export)
+    if keyword in freezer.inner.NOT_CLOSABLE_UNDER:
+        # Found, but refused rather than closed: see the tests below.
+        refused = freezer.inner.UnhandledSchemaForm
+        with pytest.raises(refused, match=f"under {keyword},"):
+            freezer.inner.close_schema(export)
+        return
     closed, opened = freezer.inner.close_schema(export)
     assert freezer.inner._def_name(pointer) in opened
     assert freezer.inner.unclosed_objects(closed) == []
+
+
+@pytest.mark.parametrize(
+    ("node", "pointer", "keyword"),
+    [
+        ({"not": OPEN}, "#/$defs/Node/not", "not"),
+        ({"if": OPEN, "then": {}}, "#/$defs/Node/if", "if"),
+        ({"contains": OPEN}, "#/$defs/Node/contains", "contains"),
+        ({"propertyNames": OPEN}, "#/$defs/Node/propertyNames", "propertyNames"),
+        # Anywhere below the keyword, not only directly under it.
+        (
+            {"not": {"anyOf": [{"type": "null"}, OPEN]}},
+            "#/$defs/Node/not/anyOf/1",
+            "not",
+        ),
+        ({"if": {"properties": {"x": OPEN}}}, "#/$defs/Node/if/properties/x", "if"),
+        # Closed already: refused all the same.
+        (
+            {"not": {**OPEN, "additionalProperties": False}},
+            "#/$defs/Node/not",
+            "not",
+        ),
+    ],
+)
+def test_close_schema_refuses_an_object_below_a_testing_keyword(
+    node, pointer: str, keyword: str
+) -> None:
+    # Closing it would make `not` accept more, or change what `if`,
+    # `contains` or `propertyNames` selects.
+    export = {**EXPORT, "$defs": {**EXPORT["$defs"], "Node": node}}
+    message = f"{pointer} is an object schema with named properties under {keyword},"
+    with pytest.raises(freezer.inner.UnhandledSchemaForm, match=re.escape(message)):
+        freezer.inner.close_schema(export)
+
+
+def test_close_schema_closes_properties_named_like_testing_keywords() -> None:
+    node = {"type": "object", "properties": {"not": OPEN, "if": OPEN}}
+    export = {**EXPORT, "$defs": {**EXPORT["$defs"], "Node": node}}
+    closed, _ = freezer.inner.close_schema(export)
+    properties = closed["$defs"]["Node"]["properties"]
+    for name in ("not", "if"):
+        assert properties[name]["additionalProperties"] is False
 
 
 @pytest.mark.parametrize(

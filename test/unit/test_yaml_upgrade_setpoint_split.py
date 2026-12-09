@@ -73,9 +73,7 @@ def test_existing_destination_profile_stops_conversion(field: str, tmp_path: Pat
 
 
 @pytest.mark.parametrize("method", [0, 1])
-def test_non_scheduled_setpoint_method_stops_conversion(
-    method: int, tmp_path: Path
-):
+def test_non_scheduled_setpoint_method_stops_conversion(method: int, tmp_path: Path):
     """A setpoint method other than scheduled is never replaced by 2."""
     # ARRANGE
     cfg = _pre_split_config()

@@ -572,8 +572,8 @@ the schema that shipped with it in the model-version registry,
 
 **Schema 2025.10** (shipped with 2025.10.15)
    Initial formal YAML schema. Pre-#879 STEBBS layout, in which the
-   ``Wall*`` construction properties each describe walls and roof
-   together and there are no ``Roof*`` fields: ``WallThickness``,
+   ``Wall*`` construction properties and initial surface temperatures
+   each describe walls and roof together and there are no ``Roof*`` fields: ``WallThickness``,
    ``WallEffectiveConductivity``, ``WallDensity``, ``WallCp``,
    ``Wallx1``, ``WallExternalEmissivity``, ``WallInternalEmissivity``,
    ``WallTransmissivity``, ``WallAbsorbtivity``, ``WallReflectivity``,

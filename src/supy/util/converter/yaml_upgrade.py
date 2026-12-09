@@ -124,7 +124,7 @@ _PACKAGE_TO_SCHEMA_FALLBACK: dict[str, str] = {
 def _build_package_to_schema() -> dict[str, str]:
     """Derive the release-tag -> schema map from the shipped registry.
 
-    Falls back to the historical literal if the registry cannot be imported
+    Falls back to the retrospective literal if the registry cannot be imported
     (e.g. a partial install), so the upgrader never loses this mapping.
     """
     try:
@@ -4203,7 +4203,9 @@ _HANDLERS["2026.6.dev24", "2026.6.dev24"] = _HANDLERS[
 _HANDLERS["2026.6.dev24", CURRENT_SCHEMA_VERSION] = _migrate_2026_6_dev24_to_2026_6_dev25
 
 # 2025.10 (the 2025.10.15 shape) has the 2025.12 layout less the fields
-# 2025.11.20 added, so it takes every 2025.12 route.
+# 2025.11.20 added, so it takes every 2025.12 route. Keep this the last
+# registration in the module: a later block that rewraps the routes to the
+# current schema would otherwise reach 2025.12 and not 2025.10.
 for (_source, _target), _handler in list(_HANDLERS.items()):
     if _source == "2025.12":
         _HANDLERS.setdefault(("2025.10", _target), _handler)

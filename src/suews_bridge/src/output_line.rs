@@ -8,7 +8,7 @@
 //! arrays only; canonical variable names and units live in Python's output
 //! registry (`src/supy/data_model/output/`).
 
-use crate::codec::validate_flat_len;
+use crate::codec::{validate_flat_len, StateCodec, TypeSchema};
 use crate::error::BridgeError;
 use crate::ffi;
 
@@ -177,6 +177,25 @@ impl OutputLine {
         flat.extend_from_slice(&self.data_out_line_nhood);
 
         flat
+    }
+}
+
+impl StateCodec for OutputLine {
+    fn schema() -> TypeSchema {
+        TypeSchema {
+            type_name: "output_line".to_string(),
+            schema_version: OUTPUT_LINE_SCHEMA_VERSION,
+            flat_len: OUTPUT_LINE_FLAT_LEN,
+            field_names: output_line_field_names(),
+        }
+    }
+
+    fn from_flat(flat: &[f64]) -> Result<Self, BridgeError> {
+        OutputLine::from_flat(flat)
+    }
+
+    fn to_flat(&self) -> Vec<f64> {
+        OutputLine::to_flat(self)
     }
 }
 

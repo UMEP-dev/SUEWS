@@ -113,7 +113,7 @@
       "hardware_kinds": {
         "AMD EPYC 7763 64-Core Processor": {
           "source_run_count": 11,
-          "total_cpu_seconds": 385.0,
+          "total_cpu_seconds": 408.65,
           "generated_from_runs": [
             "47639435176",
             "47688414305",
@@ -197,7 +197,7 @@
         },
         "AMD EPYC 9V74 80-Core Processor": {
           "source_run_count": 8,
-          "total_cpu_seconds": 295.13,
+          "total_cpu_seconds": 311.5,
           "generated_from_runs": [
             "47645931809",
             "47667755185",

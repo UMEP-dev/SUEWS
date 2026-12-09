@@ -451,6 +451,36 @@ def test_publish_rolls_back_when_interrupted_between_renames(
     assert _snapshot(isolated) == before
 
 
+@pytest.mark.parametrize(
+    "when", ["after the rename", "before the rename"], ids=["after", "before"]
+)
+def test_publish_rolls_back_an_interrupt_at_either_side_of_a_rename(
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    # An interrupt arrives during a rename, just after the file is in place
+    # or just before: either way the tree is left as it was. After: a file
+    # that existed must get its old bytes back. Before: a file that did not
+    # exist must not be looked for. Both sit in directories that exist, so
+    # removing new directories cannot tidy up for the rollback.
+    before = _snapshot(isolated)
+    lineage, release = _newest_frozen(isolated)
+    leaf = isolated / lineage / release
+    target = leaf / ("manifest.json" if when == "after the rename" else "new.json")
+    real_replace = os.replace
+
+    def replace(src, dst):
+        if Path(dst) == target:
+            if when == "after the rename":
+                real_replace(src, dst)
+            raise KeyboardInterrupt
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(freezer.os, "replace", replace)
+    with pytest.raises(KeyboardInterrupt):
+        freezer._publish_files({target: b"{}\n", freezer.INDEX: b"{}\n"})
+    assert _snapshot(isolated) == before
+
+
 def test_publish_restores_the_old_bytes_of_a_replaced_file(
     isolated: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

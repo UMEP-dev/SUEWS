@@ -519,8 +519,10 @@ def _publish_files(files: dict[Path, bytes]) -> None:
         for path, data in files.items():
             temps[path] = _stage(path, data, made)
         for path, temp in temps.items():
-            os.replace(temp, path)
+            # Recorded first, so an interrupt between the rename and the
+            # record cannot leave a replaced target out of the rollback.
             replaced.append(path)
+            os.replace(temp, path)
     except BaseException as exc:
         # An interrupt between two renames would otherwise leave a leaf with
         # no index entry; it is rolled back too, then re-raised as it was.
@@ -558,10 +560,14 @@ def _stage(path: Path, data: bytes, made: list[Path]) -> Path:
 def _roll_back(
     originals: dict[Path, bytes | None], replaced: list[Path], made: list[Path]
 ) -> None:
-    """Give replaced targets their old bytes back and remove what was made."""
+    """Give replaced targets their old bytes back and remove what was made.
+
+    ``replaced`` may name a target whose rename never happened; a new one
+    is then simply absent, and an existing one gets its own bytes again.
+    """
     for path in reversed(replaced):
         if originals[path] is None:
-            path.unlink()
+            path.unlink(missing_ok=True)
         else:
             path.write_bytes(originals[path])
     for directory in reversed(made):

@@ -296,7 +296,7 @@ FAKE_SOURCE = {"commit": "a" * 40, "evidence": "wheel-commit-hash"}
 
 
 def _stub_release_source(
-    wheel, source_commit=None, committed=None, force=False, base_ref=None
+    wheel, source_commit=None, committed=None, force=False, base_ref=None, **_
 ):
     """Stand in for release_source: the committed record, else FAKE_SOURCE."""
     return dict(committed or FAKE_SOURCE)
@@ -1715,7 +1715,7 @@ def _side_branch_merge(root: Path, base: str) -> tuple[str, str]:
 
 @pytest.mark.parametrize("commit_hash", [None, "unknown"])
 def test_release_source_infers_the_build_commit_from_the_build_time(
-    repo, tmp_path, commit_hash: str | None
+    repo, tmp_path, capsys, commit_hash: str | None
 ) -> None:
     # A wheel with no usable commit hash (none, or a build without git): the
     # newest first-parent commit at or before its build time, not the newer
@@ -1731,9 +1731,118 @@ def test_release_source_infers_the_build_commit_from_the_build_time(
         "commit": commit,
         "evidence": "wheel-build-time",
     }
+    assert "warning" not in capsys.readouterr().err
     # At or before: a commit made at the build time itself is the build commit.
+    # It is the tip of the base, so the base may be stale: a warning only.
     at_merge = _wheel(tmp_path / "m.whl", None, {}, built=(2026, 1, 2, 0, 0, 0))
     assert freezer.wheel_build_commit(at_merge, "HEAD") == merge
+    assert capsys.readouterr().err == (
+        "warning: the build commit inferred for m.whl is the tip of HEAD; "
+        "fetch HEAD if it may be stale\n"
+    )
+
+
+def _pypi_file(name: str, path: Path) -> dict:
+    """A PyPI file entry for the wheel at ``path``, served by the fake _fetch."""
+    return {
+        "filename": name,
+        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "upload_time": "2026-01-01T13:00:00Z",
+        "url": f"https://pypi.invalid/{name}",
+    }
+
+
+LINUX = "manylinux2014_x86_64.manylinux_2_17_x86_64"
+
+
+@pytest.mark.parametrize(
+    ("names", "chosen"),
+    [
+        (
+            [
+                "supy-1-cp312-cp312-macosx_11_0_arm64.whl",
+                "supy-1-cp312-cp312-win_amd64.whl",
+                "supy-1-cp312-cp312-manylinux2014_aarch64.whl",
+                f"supy-1-cp311-cp311-{LINUX}.whl",
+                f"supy-1-cp312-cp312-{LINUX}.whl",
+                "supy-1.tar.gz",
+            ],
+            f"supy-1-cp312-cp312-{LINUX}.whl",
+        ),
+        (
+            ["supy-1-cp39-abi3-macosx_11_0_arm64.whl", f"supy-1-cp39-abi3-{LINUX}.whl"],
+            f"supy-1-cp39-abi3-{LINUX}.whl",
+        ),
+        (["supy-1-cp312-cp312-macosx_11_0_arm64.whl"], None),
+    ],
+    ids=["cp312", "abi3", "none"],
+)
+def test_reference_wheel_file_is_the_manylinux_x86_64_wheel(names, chosen) -> None:
+    release = {"files": [{"filename": name} for name in names]}
+    if chosen is None:
+        with pytest.raises(
+            freezer.FreezeFailure,
+            match="has no cp312 or abi3 manylinux x86_64 wheel on PyPI",
+        ):
+            freezer.reference_wheel_file("1", release)
+    else:
+        assert freezer.reference_wheel_file("1", release)["filename"] == chosen
+
+
+def test_prepare_infers_the_build_commit_from_the_manylinux_wheel(
+    repo, tmp_path, monkeypatch
+) -> None:
+    # The installed wheel is a macOS one, whose files carry several
+    # timestamps; the build commit still comes from the cp312 manylinux
+    # x86_64 wheel on PyPI, not from it nor from the cp311 one.
+    _, commit = repo
+    pypi = tmp_path / "pypi"
+    pypi.mkdir()
+    mac = "supy-2026.1.1-cp312-cp312-macosx_11_0_arm64.whl"
+    old = f"supy-2026.1.1-cp311-cp311-{LINUX}.whl"
+    linux = f"supy-2026.1.1-cp312-cp312-{LINUX}.whl"
+    _wheel(
+        pypi / mac, None, WHEEL_FILES, stamps={"supy/a.json": (2026, 1, 1, 12, 0, 2)}
+    )
+    _wheel(pypi / old, None, WHEEL_FILES, built=(2025, 12, 31, 0, 0, 0))
+    _wheel(pypi / linux, None, WHEEL_FILES)
+    files = [_pypi_file(name, pypi / name) for name in (mac, old, linux)]
+    work = tmp_path / "work"
+
+    def install(version, work, release):
+        (work / "wheels").mkdir(parents=True, exist_ok=True)
+        shutil.copy(pypi / mac, work / "wheels" / mac)
+        return tmp_path / "python", files[0]
+
+    def stop(python):
+        raise freezer.FreezeFailure("stopped after the source record")
+
+    seen = []
+    real_release_source = freezer.release_source
+    monkeypatch.setattr(
+        freezer,
+        "release_source",
+        lambda *a, **k: seen.append(real_release_source(*a, **k)) or seen[-1],
+    )
+    monkeypatch.setattr(
+        freezer,
+        "pypi_release",
+        lambda version: {"files": files, "exclude_newer": "2026-01-01T14:00:00Z"},
+    )
+    monkeypatch.setattr(freezer, "install_release", install)
+    monkeypatch.setattr(
+        freezer,
+        "_fetch",
+        lambda url, what, timeout: (pypi / url.rsplit("/", 1)[1]).read_bytes(),
+    )
+    monkeypatch.setattr(freezer, "release_lineage", lambda version: "2026.1")
+    monkeypatch.setattr(freezer, "_committed_source", lambda lineage, version: None)
+    monkeypatch.setattr(freezer, "export", stop)
+    with pytest.raises(freezer.FreezeFailure, match="stopped after the source record"):
+        freezer.prepare_release("2026.1.1", work, base_ref="HEAD")
+    assert seen == [{"commit": commit, "evidence": "wheel-build-time"}]
+    assert (work / "wheels" / linux).is_file()
+    assert not (work / "wheels" / old).exists()
 
 
 @pytest.mark.parametrize(

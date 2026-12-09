@@ -44,23 +44,35 @@ open to other keys.
 
 The manifest also records, under ``source``, a commit to export the
 release's schema from and the evidence for it (``SOURCE_EVIDENCE``).
-``wheel-commit-hash``, ``release-build-run`` and ``wheel-build-time`` name
-the commit the release was built from. ``--release`` reads it from the
+``wheel-commit-hash`` and ``release-build-run`` name the commit the
+release was built from; ``wheel-build-time`` names a build commit inferred
+from the wheel's build time. ``--release`` reads the commit from the
 wheel's ``supy/_version_scm.py`` (``__commit_hash__``, evidence
-``wheel-commit-hash``) and resolves it to a full SHA with git. A wheel that
-records no commit hash has its build commit inferred from its build time
-(evidence ``wheel-build-time``): every file in a published wheel carries
-one zip timestamp, the build time on the runner's UTC clock, and the build
-commit is the newest first-parent commit of ``--base-ref`` committed at or
-before it. That rule gives the recorded build commit of both releases with
-a direct record (2026.4.3 and 2026.6.5). The inferred commit is accepted
-only when every source file in the wheel equals the file at that commit,
-apart from the files generated at build time (``GENERATED_IN_WHEEL``); a
-wheel whose files carry more than one timestamp is refused.
+``wheel-commit-hash``) and resolves it to a full SHA with git. For a wheel
+that records no commit hash it infers one (evidence ``wheel-build-time``)
+from the release's manylinux x86_64 wheel on PyPI (``reference_wheel``),
+whatever the platform the freezer runs on: the files of a manylinux wheel
+carry one zip timestamp, the build time on the runner's UTC clock, while
+macOS and Windows wheels carry several. The inferred commit is the newest
+first-parent commit of ``--base-ref`` committed at or before that time,
+found by walking first-parent history from the tip (``git rev-list
+--first-parent --min-age -n 1``), not by sorting on date. The timestamp
+rule carries the inference: it was checked against the two releases with a
+direct record of their build commit (2026.4.3 and 2026.6.5, on their
+manylinux wheels), and is not proven. It names the wrong commit if a
+commit that leaves the packaged sources unchanged landed between the
+build's checkout and the packing of the wheel, or if the base ref was not
+fetched before the freeze. The inferred commit is accepted only when every
+source file in that wheel equals the file at that commit, apart from the
+files generated at build time (``GENERATED_IN_WHEEL``); that check only
+guards against a commit with different sources, since several consecutive
+commits match each wheel. A manylinux wheel whose files carry more than one
+timestamp is refused.
 ``--source-commit <full sha>`` overrides the inference, under the same
-source check; a commit other than the inferred one is recorded as
-``sources-match-wheel``, which is not necessarily the build commit (several
-commits can match, and the schema export is the same from any of them).
+source check against the same wheel; a commit other than the inferred one
+is recorded as ``sources-match-wheel``, which is not necessarily the build
+commit (several commits can match, and the schema export is the same from
+any of them).
 The comparison runs from the wheel to the commit only: a commit may hold
 package files the wheel does not ship (build helpers, and modules left out
 of the install list), as the recorded commits do. ``release-build-run`` is
@@ -122,6 +134,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+from collections.abc import Callable
 import datetime as dt
 import hashlib
 import importlib.util
@@ -194,13 +207,20 @@ DEFAULT_BASE_REF = "origin/master"
 #   release-build-run    the build commit: the release workflow's run on the
 #                        tag built from it (recorded by hand, with the run
 #                        named in the PR that recorded it);
-#   wheel-build-time     the build commit inferred from the wheel's build
-#                        time (the one zip timestamp of all its files, read
-#                        as UTC): the newest first-parent commit of the base
-#                        ref committed at or before it, whose sources must
-#                        match the wheel (wheel_build_commit). The rule gives
-#                        the recorded build commit of both releases that have
-#                        a direct record (2026.4.3 and 2026.6.5);
+#   wheel-build-time     a build commit inferred, not proven: the newest
+#                        first-parent commit of the base ref committed at or
+#                        before the build time of the release's manylinux
+#                        x86_64 wheel (its one zip timestamp, read as UTC),
+#                        found by walking first-parent history from the tip,
+#                        not by a date sort (wheel_build_commit). It names
+#                        the wrong commit if a commit leaving the packaged
+#                        sources unchanged landed between the build's
+#                        checkout and packing, or if the base ref was not
+#                        fetched. The wheel's sources must match it, which
+#                        guards only against a commit with different
+#                        sources. The rule was checked against the two
+#                        releases with a direct record (2026.4.3 and
+#                        2026.6.5, on their manylinux wheels);
 #   sources-match-wheel  not necessarily the build commit: a commit given with
 #                        --source-commit, other than the build-time one, whose
 #                        sources match the wheel. Several commits can match,
@@ -388,6 +408,51 @@ def _wheel_tags(filename: str) -> set[str]:
     }
 
 
+def _download_wheel(work: Path, chosen: dict) -> Path:
+    """Download ``chosen`` (a PyPI file) to ``work/wheels``, verified by digest."""
+    path = work / "wheels" / chosen["filename"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.is_file() or _sha256(path) != chosen["sha256"]:
+        path.write_bytes(_fetch(chosen["url"], chosen["filename"], 300))
+    if _sha256(path) != chosen["sha256"]:
+        raise FreezeFailure(f"{chosen['filename']}: sha256 does not match PyPI")
+    return path
+
+
+def reference_wheel_file(version: str, release: dict) -> dict:
+    """Return the PyPI file the build commit is inferred from, whatever the platform.
+
+    The release's manylinux x86_64 wheel for cp312, else its abi3 manylinux
+    x86_64 wheel (the first by file name if several): manylinux wheels carry
+    one zip timestamp, the build time, and other platforms' wheels do not.
+    """
+    linux = sorted(
+        (
+            f
+            for f in release["files"]
+            if f["filename"].endswith(".whl")
+            and any(
+                tag.split("-")[2].startswith("manylinux") and tag.endswith("_x86_64")
+                for tag in _wheel_tags(f["filename"])
+            )
+        ),
+        key=lambda f: f["filename"],
+    )
+    for wanted in ("cp312-cp312-", "-abi3-"):
+        for f in linux:
+            if any(wanted in tag for tag in _wheel_tags(f["filename"])):
+                return f
+    raise FreezeFailure(
+        f"supy {version} has no cp312 or abi3 manylinux x86_64 wheel on PyPI, "
+        "the wheel its build commit is inferred from"
+    )
+
+
+def reference_wheel(version: str, release: dict, work: Path) -> Path:
+    """Download and verify ``reference_wheel_file``; return its path."""
+    return _download_wheel(work, reference_wheel_file(version, release))
+
+
 def install_release(version: str, work: Path, release: dict) -> tuple[Path, dict]:
     """Install the release's own wheel, verified by digest; return (python, wheel)."""
     python = work / f"venv-{version}" / "bin" / "python"
@@ -416,12 +481,7 @@ def install_release(version: str, work: Path, release: dict) -> tuple[Path, dict
     )
     if chosen is None:
         raise FreezeFailure(f"supy {version} has no wheel for this interpreter")
-    path = work / "wheels" / chosen["filename"]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if not path.is_file() or _sha256(path) != chosen["sha256"]:
-        path.write_bytes(_fetch(chosen["url"], chosen["filename"], 300))
-    if _sha256(path) != chosen["sha256"]:
-        raise FreezeFailure(f"{chosen['filename']}: sha256 does not match PyPI")
+    path = _download_wheel(work, chosen)
     _uv_install(
         python,
         release["exclude_newer"],
@@ -671,9 +731,11 @@ def wheel_source_differences(wheel: Path, source: Path) -> list[str]:
 def wheel_build_time(wheel: Path) -> dt.datetime:
     """Return the wheel's build time: the one timestamp all its zip entries carry.
 
-    The timestamp is read as UTC (wheels are built on runners whose clock is
-    UTC). A wheel whose entries carry more than one timestamp is refused,
-    because which of them is the build time cannot be told.
+    Meant for a manylinux wheel (``reference_wheel``), whose files carry one
+    zip timestamp, the build time; macOS and Windows wheels carry several.
+    The timestamp is read as UTC (the runners' clock). A wheel whose entries
+    carry more than one timestamp is refused, because which of them is the
+    build time cannot be told.
     """
     try:
         with zipfile.ZipFile(wheel) as archive:
@@ -683,7 +745,7 @@ def wheel_build_time(wheel: Path) -> dt.datetime:
     if len(stamps) != 1:
         raise FreezeFailure(
             f"{wheel.name}: its files carry {len(stamps)} different timestamps, "
-            "so its build time cannot be read; pass --source-commit"
+            "so its build time cannot be read"
         )
     return dt.datetime(*stamps.pop(), tzinfo=dt.UTC)
 
@@ -692,7 +754,10 @@ def wheel_build_commit(wheel: Path, base_ref: str) -> str:
     """Return the build commit inferred from the wheel's build time.
 
     The newest first-parent commit of ``base_ref`` whose committer date is
-    at or before ``wheel_build_time``; refused when there is none.
+    at or before ``wheel_build_time``: the first such commit met walking
+    first-parent history from the tip, not a date sort. Refused when there
+    is none; a warning, not a failure, when it is the tip of ``base_ref``,
+    which may then be stale.
     """
     built = wheel_build_time(wheel)
     if resolve_commit(base_ref) is None:
@@ -715,6 +780,12 @@ def wheel_build_commit(wheel: Path, base_ref: str) -> str:
             f"no first-parent commit of {base_ref} was made at or before "
             f"{built:%Y-%m-%dT%H:%M:%SZ}, when {wheel.name} was built"
             + _history_hint(base_ref)
+        )
+    if commit == resolve_commit(base_ref):
+        print(
+            f"warning: the build commit inferred for {wheel.name} is the tip of "
+            f"{base_ref}; fetch {base_ref} if it may be stale",
+            file=sys.stderr,
         )
     return commit
 
@@ -739,6 +810,7 @@ def release_source(
     committed: dict | None = None,
     force: bool = False,
     base_ref: str = DEFAULT_BASE_REF,
+    reference: Callable[[], Path] | None = None,
 ) -> dict:
     """Return the manifest's ``source`` record for the release built as ``wheel``.
 
@@ -749,11 +821,13 @@ def release_source(
 
     Otherwise the commit the wheel names is used when there is one
     (``wheel-commit-hash``), and ``source_commit`` must then agree with it.
-    For a wheel that names none, the build commit is inferred from its build
-    time (``wheel_build_commit`` on ``base_ref``) and accepted when the
+    For a wheel that names none, the build commit is inferred from the build
+    time of the reference wheel (``reference()``, the release's manylinux
+    wheel; ``wheel`` itself when ``reference`` is None) with
+    ``wheel_build_commit`` on ``base_ref``, and accepted when the reference
     wheel's sources match it (``wheel-build-time``). ``source_commit``, a
     full SHA already in this clone, overrides that inference when its
-    sources match the wheel; it is recorded as ``wheel-build-time`` when it
+    sources match the reference wheel; it is recorded as ``wheel-build-time`` when it
     is the inferred commit and as ``sources-match-wheel`` otherwise. Nothing
     is guessed or fetched: a commit that git cannot resolve, or resolves
     ambiguously, is refused.
@@ -783,18 +857,19 @@ def release_source(
                 f"{wheel.name} records"
             )
         return {"commit": full, "evidence": "wheel-commit-hash"}
+    built = wheel if reference is None else reference()
     if source_commit is None:
-        commit = wheel_build_commit(wheel, base_ref)
-        _require_matching_sources(wheel, commit, base_ref)
+        commit = wheel_build_commit(built, base_ref)
+        _require_matching_sources(built, commit, base_ref)
         return {"commit": commit, "evidence": "wheel-build-time"}
     if not FULL_SHA.fullmatch(source_commit):
         raise FreezeFailure(
             f"--source-commit {source_commit!r} is not a full 40-character commit "
             "SHA (see git rev-parse)"
         )
-    _require_matching_sources(wheel, source_commit, base_ref)
+    _require_matching_sources(built, source_commit, base_ref)
     try:
-        inferred = wheel_build_commit(wheel, base_ref)
+        inferred = wheel_build_commit(built, base_ref)
     except FreezeFailure:
         inferred = None
     evidence = (
@@ -888,7 +963,8 @@ def prepare_release(
 
     Nothing under ``ARTEFACTS`` is written here. The ``source`` record comes
     from ``release_source``: the committed one for a release already frozen
-    (replaced only with ``force``), otherwise the wheel's commit or
+    (replaced only with ``force``), otherwise the wheel's commit, or the
+    build commit inferred from the release's manylinux wheel, or
     ``source_commit``.
     """
     lineage = release_lineage(version)
@@ -900,6 +976,7 @@ def prepare_release(
         committed=_committed_source(lineage, version),
         force=force,
         base_ref=base_ref,
+        reference=lambda: reference_wheel(version, release, work),
     )
     schema_bytes, record = export(python)
     if record["package_version"] != version:

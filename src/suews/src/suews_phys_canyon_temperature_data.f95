@@ -1,14 +1,16 @@
 ! GENERATED FILE - DO NOT EDIT.
 ! Written by scripts/suews/gen_canyon_temperature.py from
 ! UrbanClimateRisk-UCL/RSL-scalar at commit
-!    67fc5ac5a5aeefbff992b22973b1ad65db2d547f
+!    efae287358802108e7d179828e949fbb1e62765c
 ! Source files and their SHA-256:
 !    results/generic-paper/microhh-full-range-20260811/full_range_heated_model.npz
 !       1944c32c67b399bd7a55922f5280bfe34c00b0de0f3b25518d9db9cfb67ad26f
 !    results/generic-paper/roof-ustar-20261208/case_summary.csv
 !       d357439488f9546c06019cd824f9913f19a481ff9d7307da05c63001f094957f
+!    results/generic-paper/span-convergence-20261209/case_summary.csv
+!       5bf0d67c0a30056ebc850e0cf2b2329d3b6669cad0cafc205b2f59ec91bb3c99
 !    analysis/20261208-ustar-driven-suews-adapter.py
-!       a841d19729607e963a78e0308384bbb6ffe27c78744d59bc11f4b723ac375a0b
+!       cbb8a469e6b192de6655b6aadb5a399c0782181ab209b264896bfbe3fcaeb15f
 !    analysis/20260905-suews-profile-diagnostic.py
 !       6647555c827e724310577a05c3472a906df38c00051df420d147b824308a3351
 !
@@ -19,6 +21,9 @@
 ! dT_over_theta_star_roof of case_summary.csv over the
 ! 56 heated cases of the frozen model, averaged per (W/H, B);
 ! stored as ln|H/L|, ln B and dT/theta_* per sampled W/H, B increasing.
+! Span factors: 8H/1H ratio of the roof-to-2H step in theta_* units
+! (column fH_minus_f2H_scaled) at W/H 1, against ln B; applied at every W/H
+! to the above-roof part of the profile only.
 MODULE module_phys_canyon_temperature_data
    IMPLICIT NONE
 
@@ -26,15 +31,18 @@ MODULE module_phys_canyon_temperature_data
    PUBLIC :: NZ_CANYON, NW_CANYON, NB_CANYON, Z_OVER_H_CANYON, MEAN_PROFILE_CANYON, &
              EOF_MODES_CANYON, SCORE_REGRESSION_CANYON, ASPECT_RATIO_CANYON, &
              LN_STABILITY_CANYON, LN_BUOYANCY_CANYON, DT_OVER_THETA_STAR_CANYON, &
-             Z_OVER_H_ANCHOR_CANYON, GRAVITY_CANYON, KAPPA_CANYON
+             Z_OVER_H_ANCHOR_CANYON, Z_OVER_H_ROOF_CANYON, GRAVITY_CANYON, KAPPA_CANYON, &
+             NS_CANYON, SPAN_LN_BUOYANCY_CANYON, SPAN_FACTOR_CANYON
 
    INTEGER, PARAMETER :: NZ_CANYON = 109 ! profile levels [-]
    INTEGER, PARAMETER :: NW_CANYON = 4 ! sampled aspect ratios [-]
    INTEGER, PARAMETER :: NB_CANYON = 10 ! sampled buoyancy levels per aspect ratio [-]
+   INTEGER, PARAMETER :: NS_CANYON = 3 ! span-correction points [-]
 
    REAL(KIND(1D0)), PARAMETER :: GRAVITY_CANYON = 9.81000000000000050D+00 ! [m s-2]
    REAL(KIND(1D0)), PARAMETER :: KAPPA_CANYON = 4.00000000000000022D-01 ! [-]
    REAL(KIND(1D0)), PARAMETER :: Z_OVER_H_ANCHOR_CANYON = 2.00000000000000000D+00 ! [-]
+   REAL(KIND(1D0)), PARAMETER :: Z_OVER_H_ROOF_CANYON = 1.00000000000000000D+00 ! [-]
 
    REAL(KIND(1D0)), PARAMETER, DIMENSION(109) :: Z_OVER_H_CANYON = [ & ! [-]
       4.99999999999999750D-03, 2.50000000000000014D-02, 4.50000000000000053D-02, &
@@ -247,5 +255,11 @@ MODULE module_phys_canyon_temperature_data
       1.39806999999999988D+01, 1.14178999999999995D+01, 8.74613000000000085D+00, &
       6.20361999999999991D+00 &
       ], [10, 4])
+   REAL(KIND(1D0)), PARAMETER, DIMENSION(3) :: SPAN_LN_BUOYANCY_CANYON = [ & ! ln B [-]
+      -2.44970901838662813D+00, -1.06341407801814469D+00, 3.22880283101745935D-01 &
+      ]
+   REAL(KIND(1D0)), PARAMETER, DIMENSION(3) :: SPAN_FACTOR_CANYON = [ & ! [-]
+      8.32192731245017914D-01, 8.50725401631389877D-01, 8.91456685280892058D-01 &
+      ]
 
 END MODULE module_phys_canyon_temperature_data

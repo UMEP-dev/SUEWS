@@ -8,8 +8,8 @@ typed by hand: this script reads them from an RSL-scalar checkout and writes
 * ``src/suews/src/suews_phys_canyon_temperature_data.f95``: the profile model
   (109 levels, mean profile, two EOF modes, 5 x 2 score regression) and the
   roof-level similarity table, ln|H/L| and dT/theta_* against B per sampled
-  W/H, with the SHA-256 of every source file and the source commit in its
-  header;
+  W/H, and the 8H/1H span factors of the roof-to-2H step, with the SHA-256
+  of every source file and the source commit in its header;
 * ``test/fixtures/canyon_temperature/parity.json``: outputs of the Python
   reference (``analysis/20261208-ustar-driven-suews-adapter.py``) at fixed
   inputs, used by ``test/physics/test_canyon_temperature.py``.
@@ -44,6 +44,9 @@ MODEL_REL = (
     "results/generic-paper/microhh-full-range-20260811/full_range_heated_model.npz"
 )
 TABLE_REL = "results/generic-paper/roof-ustar-20261208/case_summary.csv"
+SPAN_REL = "results/generic-paper/span-convergence-20261209/case_summary.csv"
+SPAN_TARGET = "_span8H"
+N_SPAN_CASES = 3
 ADAPTER_REL = "analysis/20261208-ustar-driven-suews-adapter.py"
 BASE_REL = "analysis/20260905-suews-profile-diagnostic.py"
 
@@ -54,6 +57,7 @@ G_REFERENCE = 9.81
 # von Karman constant of the LES Obukhov lengths and of the reference adapter
 KAPPA_REFERENCE = 0.4
 ANCHOR_Z_OVER_H = 2.0
+ROOF_Z_OVER_H = 1.0
 
 N_HEATED_CASES = 56
 
@@ -138,6 +142,28 @@ def similarity_table(path: Path, case_names: set[str]) -> pd.DataFrame:
     )
 
 
+def span_table(span_path: Path, table_path: Path) -> pd.DataFrame:
+    """Mirror ``span_correction_table`` of the reference adapter, with its checks."""
+    span = pd.read_csv(span_path)
+    span = span[span.case.str.endswith(SPAN_TARGET) & (span.B > 0)]
+    base = pd.read_csv(table_path).set_index("case")
+    rows = []
+    for _, r in span.iterrows():
+        ref = r.case[: -len(SPAN_TARGET)]
+        if ref not in base.index:
+            raise SystemExit(f"no 1H reference for {r.case}")
+        b = base.loc[ref]
+        same = b.W == r.W and np.isclose(b.B, r.B, rtol=1e-9)
+        if not (same and np.isclose(b.U, r.U, rtol=1e-9)):
+            raise SystemExit(f"1H reference {ref} does not match {r.case}")
+        factor = r.fH_minus_f2H_scaled / b.fH_minus_f2H_scaled
+        rows.append({"B": r.B, "factor": factor})
+    table = pd.DataFrame(rows).sort_values("B").reset_index(drop=True)
+    if len(table) != N_SPAN_CASES or not np.all(np.diff(table.B) > 0):
+        raise SystemExit(f"expected {N_SPAN_CASES} distinct 8H span cases")
+    return table
+
+
 def load_sources(root: Path) -> dict:
     """Read and check the frozen model and the roof-level similarity table."""
     paths = {
@@ -145,6 +171,7 @@ def load_sources(root: Path) -> dict:
         for name, rel in [
             ("model", MODEL_REL),
             ("table", TABLE_REL),
+            ("span", SPAN_REL),
             ("adapter", ADAPTER_REL),
             ("base", BASE_REL),
         ]
@@ -184,6 +211,7 @@ def load_sources(root: Path) -> dict:
         ln_zeta.append(x)
         ln_b.append(np.log(group.B.to_numpy()))
         ratio.append(group.R.to_numpy())
+    span = span_table(paths["span"], paths["table"])
     return {
         "paths": paths,
         "commit": source_commit(root),
@@ -193,6 +221,8 @@ def load_sources(root: Path) -> dict:
         "ln_zeta": np.array(ln_zeta).T,  # (levels, aspects)
         "ln_b": np.array(ln_b).T,
         "ratio": np.array(ratio).T,
+        "span_ln_b": np.log(span.B.to_numpy()),
+        "span_factor": span.factor.to_numpy(),
     }
 
 
@@ -230,6 +260,7 @@ def render_fortran(src: dict) -> str:
     rel = {
         "model": MODEL_REL,
         "table": TABLE_REL,
+        "span": SPAN_REL,
         "adapter": ADAPTER_REL,
         "base": BASE_REL,
     }
@@ -241,7 +272,7 @@ def render_fortran(src: dict) -> str:
         f"!    {src['commit']}",
         "! Source files and their SHA-256:",
     ]
-    for name in ["model", "table", "adapter", "base"]:
+    for name in ["model", "table", "span", "adapter", "base"]:
         lines.append(f"!    {rel[name]}")
         lines.append(f"!       {h[name]}")
     lines += [
@@ -253,6 +284,9 @@ def render_fortran(src: dict) -> str:
         "! dT_over_theta_star_roof of case_summary.csv over the",
         f"! {N_HEATED_CASES} heated cases of the frozen model, averaged per (W/H, B);",
         "! stored as ln|H/L|, ln B and dT/theta_* per sampled W/H, B increasing.",
+        "! Span factors: 8H/1H ratio of the roof-to-2H step in theta_* units",
+        "! (column fH_minus_f2H_scaled) at W/H 1, against ln B; applied at every W/H",
+        "! to the above-roof part of the profile only.",
         "MODULE module_phys_canyon_temperature_data",
         "   IMPLICIT NONE",
         "",
@@ -260,15 +294,18 @@ def render_fortran(src: dict) -> str:
         "   PUBLIC :: NZ_CANYON, NW_CANYON, NB_CANYON, Z_OVER_H_CANYON, MEAN_PROFILE_CANYON, &",
         "             EOF_MODES_CANYON, SCORE_REGRESSION_CANYON, ASPECT_RATIO_CANYON, &",
         "             LN_STABILITY_CANYON, LN_BUOYANCY_CANYON, DT_OVER_THETA_STAR_CANYON, &",
-        "             Z_OVER_H_ANCHOR_CANYON, GRAVITY_CANYON, KAPPA_CANYON",
+        "             Z_OVER_H_ANCHOR_CANYON, Z_OVER_H_ROOF_CANYON, GRAVITY_CANYON, KAPPA_CANYON, &",
+        "             NS_CANYON, SPAN_LN_BUOYANCY_CANYON, SPAN_FACTOR_CANYON",
         "",
         f"   INTEGER, PARAMETER :: NZ_CANYON = {len(m['z_over_H'])} ! profile levels [-]",
         f"   INTEGER, PARAMETER :: NW_CANYON = {n_aspects} ! sampled aspect ratios [-]",
         f"   INTEGER, PARAMETER :: NB_CANYON = {n_levels} ! sampled buoyancy levels per aspect ratio [-]",
+        f"   INTEGER, PARAMETER :: NS_CANYON = {len(src['span_factor'])} ! span-correction points [-]",
         "",
         f"   REAL(KIND(1D0)), PARAMETER :: GRAVITY_CANYON = {fortran_real(G_REFERENCE)} ! [m s-2]",
         f"   REAL(KIND(1D0)), PARAMETER :: KAPPA_CANYON = {fortran_real(KAPPA_REFERENCE)} ! [-]",
         f"   REAL(KIND(1D0)), PARAMETER :: Z_OVER_H_ANCHOR_CANYON = {fortran_real(ANCHOR_Z_OVER_H)} ! [-]",
+        f"   REAL(KIND(1D0)), PARAMETER :: Z_OVER_H_ROOF_CANYON = {fortran_real(ROOF_Z_OVER_H)} ! [-]",
         "",
     ]
     lines += fortran_array("Z_OVER_H_CANYON", m["z_over_H"], (109,), "[-]")
@@ -292,6 +329,11 @@ def render_fortran(src: dict) -> str:
         (n_levels, n_aspects),
         "dT/theta_* [-]",
     )
+    n_span = len(src["span_factor"])
+    lines += fortran_array(
+        "SPAN_LN_BUOYANCY_CANYON", src["span_ln_b"], (n_span,), "ln B [-]"
+    )
+    lines += fortran_array("SPAN_FACTOR_CANYON", src["span_factor"], (n_span,), "[-]")
     lines += ["", "END MODULE module_phys_canyon_temperature_data", ""]
     text = "\n".join(lines)
     if any(len(line) > 132 for line in lines):
@@ -370,6 +412,7 @@ def render_fixture(src: dict, root: Path) -> str:
             for name, rel in [
                 ("model", MODEL_REL),
                 ("table", TABLE_REL),
+                ("span", SPAN_REL),
                 ("adapter", ADAPTER_REL),
                 ("base", BASE_REL),
             ]
@@ -379,6 +422,9 @@ def render_fixture(src: dict, root: Path) -> str:
             "gravity": G_REFERENCE,
             "kappa": KAPPA_REFERENCE,
             "z_over_h_anchor": ANCHOR_Z_OVER_H,
+            "z_over_h_roof": ROOF_Z_OVER_H,
+            "span_buoyancy": [float(math.exp(v)) for v in src["span_ln_b"]],
+            "span_factor": [float(v) for v in src["span_factor"]],
         },
         "cases": rows,
     }

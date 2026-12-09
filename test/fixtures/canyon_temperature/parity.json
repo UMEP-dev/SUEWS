@@ -2,11 +2,12 @@
   "description": "Outputs of the RSL-scalar friction-velocity-driven SUEWS adapter at fixed inputs; anchor at 2H, target 2 m above ground. null marks a missing value.",
   "generator": "scripts/suews/gen_canyon_temperature.py",
   "source_repository": "UrbanClimateRisk-UCL/RSL-scalar",
-  "source_commit": "67fc5ac5a5aeefbff992b22973b1ad65db2d547f",
+  "source_commit": "efae287358802108e7d179828e949fbb1e62765c",
   "source_sha256": {
     "results/generic-paper/microhh-full-range-20260811/full_range_heated_model.npz": "1944c32c67b399bd7a55922f5280bfe34c00b0de0f3b25518d9db9cfb67ad26f",
     "results/generic-paper/roof-ustar-20261208/case_summary.csv": "d357439488f9546c06019cd824f9913f19a481ff9d7307da05c63001f094957f",
-    "analysis/20261208-ustar-driven-suews-adapter.py": "a841d19729607e963a78e0308384bbb6ffe27c78744d59bc11f4b723ac375a0b",
+    "results/generic-paper/span-convergence-20261209/case_summary.csv": "5bf0d67c0a30056ebc850e0cf2b2329d3b6669cad0cafc205b2f59ec91bb3c99",
+    "analysis/20261208-ustar-driven-suews-adapter.py": "cbb8a469e6b192de6655b6aadb5a399c0782181ab209b264896bfbe3fcaeb15f",
     "analysis/20260905-suews-profile-diagnostic.py": "6647555c827e724310577a05c3472a906df38c00051df420d147b824308a3351"
   },
   "status_codes": {
@@ -24,7 +25,18 @@
   "constants": {
     "gravity": 9.81,
     "kappa": 0.4,
-    "z_over_h_anchor": 2.0
+    "z_over_h_anchor": 2.0,
+    "z_over_h_roof": 1.0,
+    "span_buoyancy": [
+      0.08631870000000001,
+      0.345275,
+      1.3811
+    ],
+    "span_factor": [
+      0.8321927312450179,
+      0.8507254016313899,
+      0.8914566852808921
+    ]
   },
   "cases": [
     {
@@ -40,7 +52,7 @@
       "expected": {
         "status": "ok",
         "status_code": 0,
-        "temperature_target": 24.93372833014095,
+        "temperature_target": 24.55968868468414,
         "buoyancy": 0.14744878235963532,
         "delta_temperature": 5.4361370751172595
       }
@@ -58,7 +70,7 @@
       "expected": {
         "status": "ok",
         "status_code": 0,
-        "temperature_target": 16.797331225116476,
+        "temperature_target": 16.528112772384272,
         "buoyancy": 0.07851267561129724,
         "delta_temperature": 3.354027163140726
       }
@@ -76,7 +88,7 @@
       "expected": {
         "status": "ok",
         "status_code": 0,
-        "temperature_target": 33.16343767494925,
+        "temperature_target": 32.753611851894114,
         "buoyancy": 0.2168412125206115,
         "delta_temperature": 7.236483950736262
       }
@@ -94,7 +106,7 @@
       "expected": {
         "status": "ok",
         "status_code": 0,
-        "temperature_target": 5.633155139823353,
+        "temperature_target": 5.532392137911829,
         "buoyancy": 0.09672866106802644,
         "delta_temperature": 1.9081720520533272
       }
@@ -112,7 +124,7 @@
       "expected": {
         "status": "ok",
         "status_code": 0,
-        "temperature_target": 32.81311718555252,
+        "temperature_target": 32.18200341246735,
         "buoyancy": 0.25499167534864076,
         "delta_temperature": 8.57481639866601
       }
@@ -130,7 +142,7 @@
       "expected": {
         "status": "ok",
         "status_code": 0,
-        "temperature_target": 10.177207605549329,
+        "temperature_target": 10.149759232640749,
         "buoyancy": 0.08978973079508652,
         "delta_temperature": 0.5361611369185705
       }
@@ -148,7 +160,7 @@
       "expected": {
         "status": "ok",
         "status_code": 0,
-        "temperature_target": 20.059086443854515,
+        "temperature_target": 19.860791981505972,
         "buoyancy": 1.1457331009477998,
         "delta_temperature": 5.972083861147263
       }
@@ -166,7 +178,7 @@
       "expected": {
         "status": "ok",
         "status_code": 0,
-        "temperature_target": 14.359931502494973,
+        "temperature_target": 14.110149381632114,
         "buoyancy": 0.8732891516340181,
         "delta_temperature": 5.061815823361503
       }
@@ -184,7 +196,7 @@
       "expected": {
         "status": "ok",
         "status_code": 0,
-        "temperature_target": 3.4919922572583872,
+        "temperature_target": 3.4211457509375607,
         "buoyancy": 0.020767417905196747,
         "delta_temperature": 1.187682215672657
       }

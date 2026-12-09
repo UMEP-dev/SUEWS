@@ -12,7 +12,14 @@
 !    B, R    from ln B and dT/theta_* against ln|zeta| per sampled W/H,
 !            then linearly in W/H (LES roof-level similarity table)
 !    dT      = R theta_*
-!    T(z)    = T_a + dT (f(z/H) - f(z_a/H))
+!    c       = span factor of the roof-to-2H step against ln B (8H/1H LES)
+!    F(z)    = c f(max(z, H)/H) + f(z/H) - f(max(z, H)/H)
+!    T(z)    = T_a + dT (F(z) - F(z_a))
+!
+! The span factor (0.83 to 0.89, RSL-scalar commit 92ab259) corrects the
+! above-roof step of the 1H-span LES archive to an 8H span; it was measured
+! at W/H 1 only and is applied at every W/H. The canyon part below the roof
+! is left as fitted.
 !
 ! No wind speed is read: the LES bulk velocity and Stanton number carry a
 ! twofold dependence on the LES domain that roof-level u_* scaling removes.
@@ -25,7 +32,8 @@ MODULE module_phys_canyon_temperature
       NZ_CANYON, NW_CANYON, NB_CANYON, Z_OVER_H_CANYON, MEAN_PROFILE_CANYON, &
       EOF_MODES_CANYON, SCORE_REGRESSION_CANYON, ASPECT_RATIO_CANYON, &
       LN_STABILITY_CANYON, LN_BUOYANCY_CANYON, DT_OVER_THETA_STAR_CANYON, &
-      Z_OVER_H_ANCHOR_CANYON, GRAVITY_CANYON, KAPPA_CANYON
+      Z_OVER_H_ANCHOR_CANYON, Z_OVER_H_ROOF_CANYON, GRAVITY_CANYON, KAPPA_CANYON, &
+      SPAN_LN_BUOYANCY_CANYON, SPAN_FACTOR_CANYON
    USE, INTRINSIC :: ieee_arithmetic, ONLY: ieee_is_finite, ieee_value, ieee_quiet_nan
 
    IMPLICIT NONE
@@ -139,7 +147,7 @@ CONTAINS
 
       REAL(KIND(1D0)), DIMENSION(NZ_CANYON) :: shape
       REAL(KIND(1D0)) :: temperature_k, theta_star, ln_stability, ratio
-      REAL(KIND(1D0)) :: ln_low, ln_high, background, z_target
+      REAL(KIND(1D0)) :: ln_low, ln_high, background, z_target, span_factor
       INTEGER :: i_low, i_high
 
       temperature_target = CANYON_MISSING
@@ -196,9 +204,11 @@ CONTAINS
          status = CANYON_STATUS_TARGET_OUTSIDE_PROFILE
          RETURN
       END IF
+      span_factor = interp_linear(LOG(buoyancy), SPAN_LN_BUOYANCY_CANYON, SPAN_FACTOR_CANYON)
       ! background chosen so that the profile passes through T(z_a)
-      background = temperature_anchor - delta_temperature*interp_linear(Z_OVER_H_ANCHOR_CANYON, Z_OVER_H_CANYON, shape)
-      temperature_target = background + delta_temperature*interp_linear(z_target, Z_OVER_H_CANYON, shape)
+      background = temperature_anchor &
+                   - delta_temperature*span_corrected(Z_OVER_H_ANCHOR_CANYON, shape, span_factor)
+      temperature_target = background + delta_temperature*span_corrected(z_target, shape, span_factor)
       status = CANYON_STATUS_OK
    END SUBROUTINE canyon_temperature_evaluate
 
@@ -278,9 +288,23 @@ CONTAINS
       shape = MEAN_PROFILE_CANYON + EOF_MODES_CANYON(:, 1)*score(1) + EOF_MODES_CANYON(:, 2)*score(2)
    END FUNCTION profile_shape
 
+   FUNCTION span_corrected(z_over_h, shape, span_factor) RESULT(value)
+      ! F(z) = c f(max(z, H)) + f(z) - f(max(z, H)): the span factor scales the
+      ! profile above the roof only.
+      REAL(KIND(1D0)), INTENT(IN) :: z_over_h ! z/H [-]
+      REAL(KIND(1D0)), DIMENSION(NZ_CANYON), INTENT(IN) :: shape ! f(z/H) [-]
+      REAL(KIND(1D0)), INTENT(IN) :: span_factor ! c [-]
+      REAL(KIND(1D0)) :: value ! [-]
+      REAL(KIND(1D0)) :: above
+
+      above = interp_linear(MAX(z_over_h, Z_OVER_H_ROOF_CANYON), Z_OVER_H_CANYON, shape)
+      value = span_factor*above + interp_linear(z_over_h, Z_OVER_H_CANYON, shape) - above
+   END FUNCTION span_corrected
+
    FUNCTION interp_linear(x, xp, fp) RESULT(f)
-      ! Piecewise-linear interpolation on increasing xp, as numpy.interp; the
-      ! callers check that x lies inside [xp(1), xp(n)] (up to TOL_CANYON for ln|H/L|).
+      ! Piecewise-linear interpolation on increasing xp, as numpy.interp, held at
+      ! the end values outside [xp(1), xp(n)]; the callers check that x lies inside
+      ! (up to TOL_CANYON for ln|H/L|) except for the span factor, which is held.
       REAL(KIND(1D0)), INTENT(IN) :: x
       REAL(KIND(1D0)), DIMENSION(:), INTENT(IN) :: xp, fp
       REAL(KIND(1D0)) :: f

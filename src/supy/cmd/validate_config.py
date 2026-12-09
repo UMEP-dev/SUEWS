@@ -1054,6 +1054,16 @@ def _append_dry_run_engine_errors(
         if issue.code.endswith(".PIPELINE.SCHEMA_VERSION") and errors:
             # The file check above already refused the unreadable label.
             continue
+        if issue.code.endswith(".PIPELINE.SPELLING_CLASH") and any(
+            issue.message in message
+            for message in (
+                *existing_global_messages,
+                *(message for _, message in existing_site_messages),
+            )
+        ):
+            # The file check above met the same clash in the loader, whose
+            # message wraps the clash's own.
+            continue
         field_key = issue.yaml_path or f"phase_{issue.phase.lower()}"
         if issue.site_index is not None:
             site_key = (issue.site_index, field_key, issue.message)

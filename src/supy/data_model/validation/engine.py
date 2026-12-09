@@ -1086,15 +1086,22 @@ def _convert_source_to_current(
     return document, source_label, entry_issues, None
 
 
-def _spelling_clash_issues(document: Any, *, first_phase: str) -> list[Issue]:
-    """One error for each field the document writes under both spellings.
+def _spelling_clashes(document: Any) -> list[tuple[str, SpellingClashError]]:
+    """Every field *document* writes under both spellings, with its path."""
+    from ..core.physics_families import find_public_alias_clashes  # noqa: PLC0415
+
+    return find_public_alias_clashes(document)
+
+
+def _spelling_clash_issues(
+    clashes: list[tuple[str, SpellingClashError]], *, first_phase: str
+) -> list[Issue]:
+    """One error for each pair in *clashes* (from :func:`_spelling_clashes`).
 
     The entry reports every pair here, once (gh#2671). The science and model
     checks cannot read such a document and are not run; the structure check
-    stays silent about a pair listed here (:func:`_is_listed_clash`).
+    stays silent about a pair reported here (:func:`_is_listed_clash`).
     """
-    from ..core.physics_families import find_public_alias_clashes  # noqa: PLC0415
-
     return [
         Issue(
             phase=first_phase,
@@ -1105,21 +1112,17 @@ def _spelling_clash_issues(document: Any, *, first_phase: str) -> list[Issue]:
             category="PIPELINE",
             verdict="needs_input",
         )
-        for path, clash in find_public_alias_clashes(document)
+        for path, clash in clashes
     ]
 
 
-def _is_listed_clash(exc: Exception, document: Any) -> bool:
-    """Whether *exc* is a spelling clash the entry lists for *document*.
+def _is_listed_clash(exc: Exception, listed: frozenset[tuple[str, str, str]]) -> bool:
+    """Whether *exc* is a spelling clash the entry reported (*listed* keys).
 
     Only such a clash is left unreported by a later check; any other error,
     including a clash the entry's scan does not list, is reported as before.
     """
-    from ..core.physics_families import find_public_alias_clashes  # noqa: PLC0415
-
-    return isinstance(exc, SpellingClashError) and exc.key in {
-        clash.key for _, clash in find_public_alias_clashes(document)
-    }
+    return isinstance(exc, SpellingClashError) and exc.key in listed
 
 
 def _phase_a_forcing_check(
@@ -1209,11 +1212,14 @@ def _run_phase_a_in_memory(
     source_path: Path | None,
     forcing: str,
     findings_out: dict[str, Any] | None = None,
+    listed_clashes: frozenset[tuple[str, str, str]] = frozenset(),
 ) -> tuple[Any, PhaseReport]:
     """Run Phase A structural checks in memory without writing any files.
 
     When *findings_out* is given and the checks run to the end, it receives
     what :func:`_render_structure_document` needs to build the updated YAML.
+    *listed_clashes* are the spelling-clash pairs the entry reported; the
+    structure check does not report those again.
     """
     from ..core.config import (  # noqa: PLC0415
         _soil_contract_conflict_message,
@@ -1272,7 +1278,7 @@ def _run_phase_a_in_memory(
                     # A spelling clash was reported once, at the entry.
                     *(
                         []
-                        if _is_listed_clash(exc, working)
+                        if _is_listed_clash(exc, listed_clashes)
                         else [
                             Issue(
                                 phase="A",
@@ -1955,13 +1961,19 @@ class ValidationEngine:
                 phases=[
                     PhaseReport(
                         phase=pipeline_norm[0],
-                        # The run stops here, so the conversion notice and
-                        # any spelling clash are reported with the policy
-                        # errors, as in memory.
+                        # The run stops here, so the conversion notice and,
+                        # on the unified run, any spelling clash are reported
+                        # with the policy errors, as in memory. The legacy
+                        # staged selectors report a clash in their own checks.
                         issues=[
                             *conversion_notices,
-                            *_spelling_clash_issues(
-                                raw_for_policy, first_phase=pipeline_norm[0]
+                            *(
+                                _spelling_clash_issues(
+                                    _spelling_clashes(raw_for_policy),
+                                    first_phase=pipeline_norm[0],
+                                )
+                                if pipeline_norm == "ABC"
+                                else []
                             ),
                             *policy_issues,
                         ],
@@ -2160,7 +2172,8 @@ class ValidationEngine:
         # not a policy stop: the structure check still runs (its forcing
         # check reads no physics key). The science and model checks cannot
         # read the physics block, so they are not run (gh#2671).
-        clash_issues = _spelling_clash_issues(raw_data, first_phase=first_phase)
+        clashes = _spelling_clashes(raw_data)
+        clash_issues = _spelling_clash_issues(clashes, first_phase=first_phase)
         has_policy_errors = any(
             issue.severity == SEVERITY_ERROR
             for issue in (*conversion_issues, *feature_issues)
@@ -2197,6 +2210,7 @@ class ValidationEngine:
                 source_path=source_path,
                 forcing=forcing_norm,
                 findings_out=findings,
+                listed_clashes=frozenset(clash.key for _, clash in clashes),
             )
             phases.append(phase_a_report)
             if want_document:

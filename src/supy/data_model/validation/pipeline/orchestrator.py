@@ -258,9 +258,7 @@ def detect_pydantic_defaults(
     return critical_nulls, normal_defaults
 
 
-def validate_input_file(
-    user_yaml_file: str, text_out: list[str] | None = None
-) -> str:
+def validate_input_file(user_yaml_file: str, text_out: list[str] | None = None) -> str:
     """Validate input YAML file exists and is readable.
 
     When *text_out* is given, the whole file is read here and its text

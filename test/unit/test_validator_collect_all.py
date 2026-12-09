@@ -302,7 +302,9 @@ def _assert_each_clash_once_beside_the_forcing_fault(report, pairs) -> None:
 _PAIR_IDS = [f"{new}-{old}" for _, new, old in _CLASH_PAIRS]
 
 
-@pytest.mark.parametrize(("block_path", "current", "other"), _CLASH_PAIRS, ids=_PAIR_IDS)
+@pytest.mark.parametrize(
+    ("block_path", "current", "other"), _CLASH_PAIRS, ids=_PAIR_IDS
+)
 @pytest.mark.parametrize("continue_on_error", [True, False])
 def test_a_spelling_clash_is_reported_once_beside_a_missing_forcing_file_by_the_library(
     tmp_path, block_path: str, current: str, other: str, continue_on_error: bool
@@ -341,20 +343,18 @@ def test_a_stebbs_clash_beside_a_value_key_is_still_reported(
     path = _clash_file(tmp_path, pair, stebbs_value=True)
 
     report = (
-        validate_config(path, pipeline=pipeline)
-        if pipeline
-        else validate_config(path)
+        validate_config(path, pipeline=pipeline) if pipeline else validate_config(path)
     )
 
-    clashes = [
-        i for i in report.errors if _mentions_clash(i.message, *pair[1:])
-    ]
+    clashes = [i for i in report.errors if _mentions_clash(i.message, *pair[1:])]
     first = (pipeline or "A")[0]
     assert [i.code for i in clashes] == [f"{first}.PIPELINE.SPELLING_CLASH"]
     assert report.verdict == "cannot_run"
 
 
-@pytest.mark.parametrize(("block_path", "current", "other"), _CLASH_PAIRS, ids=_PAIR_IDS)
+@pytest.mark.parametrize(
+    ("block_path", "current", "other"), _CLASH_PAIRS, ids=_PAIR_IDS
+)
 @pytest.mark.parametrize(
     "extra",
     [(), ("--dry-run",), ("--dry-run", "--science-fixes", "apply")],
@@ -394,6 +394,87 @@ def test_every_clash_in_one_file_is_named_once_by_the_command(tmp_path) -> None:
         clashes = [e for e in errors if _mentions_clash(json.dumps(e), current, other)]
         assert [e.get("code") for e in clashes] == ["A.PIPELINE.SPELLING_CLASH"]
     assert "A.FORCING" in {e.get("code") for e in errors}
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [(), ("--dry-run",), ("--dry-run", "--science-fixes", "apply")],
+    ids=["run", "dry-run", "dry-run-apply"],
+)
+def test_a_stebbs_clash_beside_a_value_key_is_reported_once_by_the_command(
+    tmp_path, extra: tuple[str, ...]
+) -> None:
+    """The dry run's file check meets this clash in the loader's own words."""
+    pair = ("model.physics.stebbs", "parameter_source", "parameters")
+    path = _clash_file(tmp_path, pair, stebbs_value=True)
+
+    result = CliRunner().invoke(
+        cli, ["validate", str(path), "--forcing", "on", "--format", "json", *extra]
+    )
+
+    assert result.exit_code != 0
+    errors = json.loads(result.output).get("errors", [])
+    clashes = [e for e in errors if _mentions_clash(json.dumps(e), *pair[1:])]
+    assert len(clashes) == 1, errors
+
+
+def _restricted_clash_file(tmp_path):
+    """A clash beside a feature public mode refuses (STEBBS switched on)."""
+    path = _clash_file(tmp_path, _CLASH_PAIRS[0])
+    cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+    cfg["model"]["physics"]["stebbs"]["enabled"] = True
+    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("write_outputs", [False, True])
+def test_a_policy_stop_lists_the_clash_beside_the_policy_error(
+    tmp_path, write_outputs: bool
+) -> None:
+    """Stopped by the public-mode gate, the run still names the clash once."""
+    path = _restricted_clash_file(tmp_path)
+    _, current, other = _CLASH_PAIRS[0]
+
+    report = validate_config(
+        path, continue_on_error=False, write_outputs=write_outputs
+    )
+
+    codes = [issue.code for issue in report.errors]
+    assert "MODE.PUBLIC.RESTRICTED_FEATURE" in codes
+    clashes = [i for i in report.errors if _mentions_clash(i.message, current, other)]
+    assert [i.code for i in clashes] == ["A.PIPELINE.SPELLING_CLASH"]
+
+
+def test_a_staged_selector_stopped_by_the_policy_reports_the_clash_as_before(
+    tmp_path,
+) -> None:
+    """The legacy staged selectors are left as they were."""
+    path = _restricted_clash_file(tmp_path)
+
+    with pytest.warns(DeprecationWarning):
+        report = validate_config(
+            path, pipeline="A", continue_on_error=False, write_outputs=True
+        )
+
+    codes = [issue.code for issue in report.errors]
+    assert "MODE.PUBLIC.RESTRICTED_FEATURE" in codes
+    assert not [c for c in codes if c.endswith(".PIPELINE.SPELLING_CLASH")]
+
+
+def test_a_clash_the_entry_does_not_list_is_still_reported(
+    tmp_path, monkeypatch
+) -> None:
+    """Only a pair the entry reported is left unreported by the structure check."""
+    from supy.data_model.core import physics_families  # noqa: PLC0415
+
+    monkeypatch.setattr(physics_families, "find_public_alias_clashes", lambda _: [])
+    path = _clash_file(tmp_path, _CLASH_PAIRS[0])
+
+    report = validate_config(path, forcing="on")
+
+    codes = [issue.code for issue in report.errors]
+    assert "A.PIPELINE.NORMALISATION_ERROR" in codes
+    assert not [c for c in codes if c.endswith(".PIPELINE.SPELLING_CLASH")]
 
 
 def test_a_checkpoint_does_not_hide_the_engine_contract(tmp_path) -> None:

@@ -346,6 +346,9 @@ class SpellingClashError(ValueError):
             f"present. Use only '{public_name}'."
         )
 
+    def __reduce__(self):
+        return (type(self), self.key)
+
     @property
     def key(self) -> tuple[str, str, str]:
         """``(class_name, public_name, canonical_name)``: which pair clashed."""
@@ -398,9 +401,7 @@ def find_public_alias_clashes(
         return []
     found = [
         (f"model.physics.{clash.canonical_name}", clash)
-        for clash in _alias_clashes(
-            physics, PHYSICS_PUBLIC_KEY_ALIASES, "ModelPhysics"
-        )
+        for clash in _alias_clashes(physics, PHYSICS_PUBLIC_KEY_ALIASES, "ModelPhysics")
     ]
     stebbs = physics.get("stebbs")
     if isinstance(stebbs, Mapping):

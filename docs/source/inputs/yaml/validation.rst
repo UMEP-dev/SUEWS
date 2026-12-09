@@ -94,9 +94,13 @@ read with current names only: an outdated name (for example
 either as an unknown input or, with ``--science-fixes apply``, as a missing
 current parameter, whereas
 ``suews validate`` without ``--dry-run`` renames them and writes the result
-to the updated YAML. One older form still passes a dry run with
-``--science-fixes apply``: the flat STEBBS switches of schema 2026.5, which
-the science fixes fold into the nested ``stebbs`` block. If a dry run of an older file reports unknown or
+to the updated YAML. Three older forms still pass a dry run with
+``--science-fixes apply`` in a current or unlabelled file, because the
+science fixes rewrite them before the file is loaded: the flat STEBBS
+switches of schema 2026.5, which are folded into the nested ``stebbs``
+block, and ``model.control.forcing_file`` and ``model.control.output_file``,
+which are moved to ``forcing.file`` and ``output``. Loading the same file
+refuses them. If a dry run of an older file reports unknown or
 missing parameters, run ``suews validate`` once without ``--dry-run`` and
 check the updated YAML.
 

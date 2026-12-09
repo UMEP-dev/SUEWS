@@ -1193,8 +1193,8 @@ surface with default-backed controls:
   memory) copies matching per-site values into the model-owned value when
   the new field is absent, while distinct per-site values raise a
   ``multiple distinct values`` error and must be reconciled to one shared
-  value before upgrading. In a current or unlabelled file the per-site slot
-  only mirrors ``model.physics``; a value given there is not used.
+  value before upgrading. From ``2026.6.dev25`` a per-site value in a
+  current or unlabelled file is refused; give it under ``model.physics``.
 - ``sites[*].properties.spartacus`` gains forest-column stream and
   vegetation-region settings:
   ``n_stream_lw_forest``, ``n_stream_sw_forest`` and

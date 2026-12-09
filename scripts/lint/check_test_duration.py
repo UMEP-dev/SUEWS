@@ -1922,6 +1922,29 @@ def _kind_lane_total(
     return total, scales, ""
 
 
+def _newest_suite_total(
+    scaled_runs: Sequence[Mapping[str, float]],
+    stamps: Sequence[datetime],
+    labels: Sequence[str],
+) -> float:
+    """Return the median of the runs' kind-scaled totals over the newest suite.
+
+    The newest run is the one with the latest stamp, ties going to the
+    greater run label.  Each run's total is summed over the newest run's
+    tests; a test the run did not have counts at its median kind-scaled cost
+    over the runs that did, and a test the newest run no longer has is left
+    out.
+    """
+    newest_index = max(range(len(scaled_runs)), key=lambda i: (stamps[i], labels[i]))
+    newest = scaled_runs[newest_index]
+    fill = {
+        node: statistics.median(run[node] for run in scaled_runs if node in run)
+        for node in newest
+    }
+    totals = [sum(run.get(node, fill[node]) for node in newest) for run in scaled_runs]
+    return round(statistics.median(totals), 2)
+
+
 def _build_kind_baselines(
     lane: str,
     lane_baseline: LaneBaseline,
@@ -1936,13 +1959,12 @@ def _build_kind_baselines(
     A run counts towards a kind only when every artefact of the lane reported
     that kind (``_lane_kind``).  The kind's reference costs are the median raw
     costs of the lane's reference tests over those runs.  Its lane total
-    follows the suite as it stands in the newest of those runs (by
-    ``generated_at``; a run without one fails the build): each run's
-    kind-scaled total is taken over the newest run's tests, a test the run did
-    not have counting at its median kind-scaled cost over the runs that did,
-    and the kind total is the median of those totals.  A total over each run's
-    own tests would sit on the suite of the middle of the window and read a
-    grown suite as a slowdown (#2675).
+    follows the suite as it stands in the newest of those runs
+    (``_newest_suite_total``).  A run's time is the latest ``generated_at``
+    among its artefacts of the lane; the build fails only when none of a
+    source run's artefacts carries a valid one.  A total over each run's own
+    tests would sit on the suite of the middle of the window and read a grown
+    suite as a slowdown (#2675).
     """
     groups: dict[str, list[int]] = {}
     for index, run_artefacts in enumerate(run_artefacts_list):
@@ -1988,7 +2010,8 @@ def _build_kind_baselines(
         if any(stamp is None for stamp in stamps):
             raise ValueError(
                 f"lane {lane!r}, hardware kind {safe_kind!r}: a source run has "
-                "no valid generated_at, so the newest run cannot be found"
+                "no artefact with a valid generated_at, so the newest run cannot "
+                "be found"
             )
         scaled_runs: list[dict[str, float]] = []
         for index in members:
@@ -2014,13 +2037,9 @@ def _build_kind_baselines(
                     f"lane {lane!r}, hardware kind {safe_kind!r}: {problem}"
                 )
             scaled_runs.append(best)
-        newest = scaled_runs[max(range(len(members)), key=stamps.__getitem__)]
-        fill = {
-            node: statistics.median(run[node] for run in scaled_runs if node in run)
-            for node in newest
-        }
-        totals = [sum(run.get(node, fill[node]) for node in newest) for run in scaled_runs]
-        kind_total = round(statistics.median(totals), 2)
+        kind_total = _newest_suite_total(
+            scaled_runs, stamps, [run_labels[index] for index in members]
+        )
         if not _is_finite_positive(kind_total):
             raise ValueError(
                 f"lane {lane!r}, hardware kind {safe_kind!r}: lane total is not "

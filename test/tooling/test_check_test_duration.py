@@ -9,6 +9,7 @@ matching marker and (b) normalised lane totals more than 10% above baseline.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 import hashlib
 import json
 from pathlib import Path
@@ -3381,6 +3382,15 @@ def test_schema3_kind_total_follows_the_newest_suite(
     assert payload["lanes"]["tooling"]["delta_percent"] == pytest.approx(0.0, abs=0.01)
 
 
+def test_schema3_newest_run_ties_go_to_the_greater_run_label() -> None:
+    """Runs stamped at the same time are ordered by run label."""
+    stamp = datetime(2026, 12, 9, tzinfo=UTC)
+    older = {"test/a.py::t": 1.0}
+    newer = {"test/a.py::t": 1.0, "test/b.py::t": 2.0}
+    assert guard._newest_suite_total([newer, older], [stamp, stamp], ["5002", "5001"]) == 3.0
+    assert guard._newest_suite_total([older, newer], [stamp, stamp], ["5002", "5001"]) == 1.0
+
+
 def test_schema3_kind_runs_without_generated_at_fail_the_build(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -3396,7 +3406,7 @@ def test_schema3_kind_runs_without_generated_at_fail_the_build(
     ])
     assert rc == 2
     captured = capsys.readouterr()
-    assert "no valid generated_at" in captured.out + captured.err
+    assert "no artefact with a valid generated_at" in captured.out + captured.err
     assert not (tmp_path / "baseline.json").exists()
 
 

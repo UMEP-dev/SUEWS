@@ -39,10 +39,13 @@ source runs is compared with its own kind: each artefact is scaled by one
 median ratio of its unchanged references to the kind's reference costs, and
 the summed total is judged against the kind's lane total.  Any other lane
 (no hardware recorded, shards on different kinds, a kind missing from the
-baseline or with fewer source runs, or too few unchanged kind references)
-falls back to the two-band estimator above, unchanged.  Per-test cost-marker
-checks always use the two-band scaling, and the summary names the comparison
-each lane used.
+baseline or with fewer source runs) falls back to the two-band estimator
+above, unchanged.  So does a lane with too few unchanged kind references, a
+state only a baseline whose kind holds fewer references than its lane can
+reach: a baseline this script writes gives every kind the lane's references,
+so there the two-band estimator runs short of unchanged references first and
+the lane cannot be compared at all.  Per-test cost-marker checks always use
+the two-band scaling, and the summary names the comparison each lane used.
 
 Two conditions fail the check (exit 1), as does a lane that cannot be
 compared; on pull requests CI wires the job into ``pr-gate``, so either blocks

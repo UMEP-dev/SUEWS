@@ -3242,6 +3242,50 @@ def test_schema3_shards_on_different_kinds_fall_back_to_two_band() -> None:
     assert mixed.delta_ratio == pytest.approx(0.0)
 
 
+def test_schema3_kind_with_fewer_references_than_its_lane_falls_back() -> None:
+    """Too few unchanged kind references falls back to two-band, not to unavailable.
+
+    A baseline the writer makes gives each kind every lane reference, so the
+    state needs a kind holding fewer references than its lane.
+    """
+    refs = {f"test/tooling/test_t{i:02d}.py::test_t": 2.0 for i in range(20)}
+    kind_refs = dict.fromkeys(sorted(refs)[:4], 2.4)
+    lane = guard.LaneBaseline(
+        "tooling",
+        40.0,
+        20,
+        refs,
+        hardware_kinds={
+            _SLOW_KIND: guard.KindBaseline(
+                _SLOW_KIND, 48.0, kind_refs, tuple(str(i) for i in range(5))
+            )
+        },
+    )
+    baseline = guard.DurationBaseline(
+        schema_version=3,
+        phase="call",
+        min_reference_seconds=1.0,
+        max_references_per_lane=200,
+        generated_from_runs=tuple(str(i) for i in range(5)),
+        lanes={"tooling": lane},
+    )
+    art = _artefact_from_costs(
+        "tooling.json", "tooling", [(node, 2.4, ("tooling",)) for node in sorted(refs)]
+    )
+    artefact = guard.ArtefactTests(
+        source=art.source, lane="tooling", tests=art.tests, hardware_kind=_SLOW_KIND
+    )
+    result = guard.check_durations([artefact], baseline, changed_test_files=[]).lanes[
+        "tooling"
+    ]
+    assert result.status == "ok"
+    assert result.comparison == "two-band"
+    assert result.comparison_reason == (
+        "too few unchanged kind references in tooling.json (4/5)"
+    )
+    assert result.delta_ratio == pytest.approx(0.0)
+
+
 def test_schema3_write_baseline_round_trips_and_all_schemas_load(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

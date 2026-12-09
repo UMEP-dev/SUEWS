@@ -31,9 +31,6 @@ _VERDICTS = (
 _ACCEPTED = (
     Path(__file__).parents[2] / "scripts" / "data_model" / "quantity_accepted.json"
 )
-_LINEAGE = (
-    Path(__file__).parents[2] / "scripts" / "data_model" / "release_model_lineage.json"
-)
 _ARTEFACTS = (
     Path(__file__).parents[2]
     / "src"
@@ -82,19 +79,21 @@ def test_the_table_was_built_with_todays_guards():
     assert stale == [], _REGENERATE
 
 
-def _frozen():
-    """Return ``{release: (lineage label, schema digest)}`` from the artefacts."""
+def _manifests():
+    """Yield ``(lineage label, release, manifest)`` for every frozen release."""
     index = json.loads((_ARTEFACTS / "index.json").read_text(encoding="utf-8"))
-    found = {}
     for label, releases in index["lineages"].items():
         for release in releases:
-            manifest = json.loads(
-                (_ARTEFACTS / label / release / "manifest.json").read_text(
-                    encoding="utf-8"
-                )
-            )
-            found[release] = (label, manifest["files"]["schema.json"])
-    return found
+            path = _ARTEFACTS / label / release / "manifest.json"
+            yield label, release, json.loads(path.read_text(encoding="utf-8"))
+
+
+def _frozen():
+    """Return ``{release: (lineage label, schema digest)}`` from the artefacts."""
+    return {
+        release: (label, manifest["files"]["schema.json"])
+        for label, release, manifest in _manifests()
+    }
 
 
 def test_the_table_was_built_from_the_frozen_schemas():
@@ -116,11 +115,13 @@ def test_the_table_was_built_from_the_frozen_schemas():
 
 
 def test_every_frozen_release_has_its_model_lineage():
-    """A release frozen without its model lineage cannot be read by the build."""
-    recorded = json.loads(_LINEAGE.read_text(encoding="ascii"))["releases"]
-    assert {release: entry["schema"] for release, entry in recorded.items()} == {
-        release: digest for release, (_, digest) in _frozen().items()
-    }
+    """A release frozen without a ``bases`` map cannot be read by the build."""
+    missing = [
+        release
+        for _, release, manifest in _manifests()
+        if not isinstance(manifest.get("bases"), dict)
+    ]
+    assert missing == []
 
 
 def test_no_unguarded_join_changes_type_unit_or_enumeration():

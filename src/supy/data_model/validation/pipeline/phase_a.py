@@ -458,7 +458,7 @@ def _pad_sparse_ten_minute_profiles_in_raw_config(config_data: object) -> object
 def _normalise_phase_a_compatibility(
     config_data: object,
 ) -> tuple[object, list[tuple[str, str]]]:
-    """Apply compatibility folds Phase A must share with the runtime loader."""
+    """Apply the current readable forms the loader's validators also accept."""
     normalised, replacements = _normalise_model_control_subobjects(config_data)
     normalised, stebbs_replacements = _normalise_model_physics_stebbs(normalised)
     replacements.extend(stebbs_replacements)

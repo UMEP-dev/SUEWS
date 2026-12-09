@@ -538,8 +538,6 @@ class TestConfigFromDict:
         tstep = sim.config.model.control.tstep
         assert int(tstep.value if hasattr(tstep, "value") else tstep) == 600
 
-    # Subject is the legacy field name itself, so the deprecation is expected.
-    @pytest.mark.filterwarnings("default::DeprecationWarning:supy")
     @pytest.mark.parametrize(
         "update, old_key",
         [

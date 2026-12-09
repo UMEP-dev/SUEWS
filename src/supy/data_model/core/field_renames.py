@@ -1346,51 +1346,6 @@ _REVERSE_MODELPHYSICS_RENAMES: Dict[str, str] = {
 _MISSING = object()
 
 
-def apply_field_renames(
-    values: dict, renames: Dict[str, str], class_name: str
-) -> dict:
-    """Replace deprecated field names in *values* with their new equivalents.
-
-    Called from ``@model_validator(mode='before')`` on each affected model.
-
-    Parameters
-    ----------
-    values : dict
-        Raw input dict (YAML or kwargs).
-    renames : dict
-        ``{old_name: new_name}`` mapping for this model class.
-    class_name : str
-        Model class name, used in warning messages.
-
-    Returns
-    -------
-    dict
-        Updated dict with old keys replaced by new keys.
-
-    Raises
-    ------
-    ValueError
-        If both old and new names are present for the same field.
-    """
-    for old_name, new_name in renames.items():
-        if old_name in values:
-            if new_name in values:
-                raise ValueError(
-                    f"{class_name}: both '{old_name}' (deprecated) and "
-                    f"'{new_name}' are present. Use only '{new_name}'."
-                )
-            values[new_name] = values.pop(old_name)
-            from ..._env import _user_warning_stacklevel
-
-            warnings.warn(
-                f"{class_name}: field '{old_name}' is deprecated, "
-                f"use '{new_name}' instead.",
-                DeprecationWarning,
-                stacklevel=_user_warning_stacklevel(),
-            )
-    return values
-
-
 # gh#1456: STEBBS flat -> nested fold.
 #
 # The six STEBBS-scoped switches used to sit flat on `model.physics`. They now

@@ -489,6 +489,7 @@ def test_retired_veg_water_use_rejected_at_python_and_native_boundaries(
         SUEWSSimulation(path)
 
 
+@pytest.mark.medium
 def test_legacy_dev13_continuation_state_migration_and_refusal(
     short_sample, tmp_path, capsys, monkeypatch
 ):

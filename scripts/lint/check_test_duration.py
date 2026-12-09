@@ -152,8 +152,8 @@ DEFAULT_MAX_REFERENCES_PER_LANE = 200
 DEFAULT_MIN_REFERENCE_MATCHES = 5
 DEFAULT_MIN_COVERAGE_RATIO = 0.90
 # Fewest baseline source runs a hardware kind needs before a lane is compared
-# with it rather than with the two-band estimator (decision: software
-# maintainer, #2675).
+# with it rather than with the two-band estimator [decision: software
+# maintainer, 2026-12-09].
 DEFAULT_MIN_KIND_RUNS = 5
 # Longest hardware kind kept; pytest_ci_metrics.py caps the text at 120.
 MAX_HARDWARE_KIND_LENGTH = 200
@@ -191,8 +191,11 @@ class KindBaseline:
 
     ``reference_tests`` holds the median raw cost of each lane reference test
     over ``generated_from_runs``, the source runs whose every artefact of the
-    lane reported this kind; ``total_cpu_seconds`` is the median of their lane
-    totals, each scaled by one median reference ratio (``_kind_factor``).
+    lane reported this kind.  ``total_cpu_seconds`` follows the suite of the
+    newest of those runs: each run's tests are scaled by one median reference
+    ratio (``_kind_factor``) and summed over the newest run's tests, a test
+    the run lacked counting at its median scaled cost over the runs that had
+    it, and the total is the median of those sums (``_newest_suite_total``).
     """
 
     kind: str

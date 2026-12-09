@@ -2024,6 +2024,11 @@ def _build_cohort_lanes(
 
     for run_path in run_paths:
         run_label = _sanitise_filename(run_path.name)
+        if run_path.name in run_labels:
+            raise ValueError(
+                f"two run directories are both named {run_label!r}; each run is "
+                "recorded by its directory name, so the names must be unique"
+            )
         run_labels.append(run_path.name)
         artefacts = load_artefacts(
             [run_path], phase=phase, allowed_lanes=required_lanes

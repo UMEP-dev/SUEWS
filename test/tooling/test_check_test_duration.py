@@ -3286,6 +3286,18 @@ def test_schema3_kind_with_fewer_references_than_its_lane_falls_back() -> None:
     assert result.delta_ratio == pytest.approx(0.0)
 
 
+@pytest.mark.parametrize("schema", [2, 3])
+def test_write_baseline_rejects_run_directories_sharing_a_name(
+    tmp_path: Path, schema: int
+) -> None:
+    """Runs are recorded by directory name, so two runs with one name are refused."""
+    runs = [
+        _write_kind_run(tmp_path / f"batch{i}" / "5000", _SLOW_KIND) for i in range(5)
+    ]
+    with pytest.raises(ValueError, match="two run directories are both named '5000'"):
+        guard.build_baseline(runs, schema_version=schema)
+
+
 def test_schema3_write_baseline_round_trips_and_all_schemas_load(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

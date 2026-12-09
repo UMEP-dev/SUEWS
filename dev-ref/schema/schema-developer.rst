@@ -132,7 +132,9 @@ steps and checklist:
 verifies the tree without installing anything: the digest chain, the
 canonical bytes, the closure of every object schema, the pending rule and
 agreement with ``registry.yaml``. A released leaf never changes; ``--release``
-refuses to rewrite one whose export differs unless ``--force`` is given,
+refuses to rewrite one whose ``schema.json`` or manifest differs, apart
+from the manifest's record of the freezing environment (which is kept as
+committed), unless ``--force`` is given,
 which is meant only for fixing the generator.
 
 Nothing user-facing reads the frozen schemas yet: ``suews schema

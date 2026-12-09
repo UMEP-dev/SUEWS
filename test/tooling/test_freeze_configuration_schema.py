@@ -897,6 +897,76 @@ def test_release_refuses_to_change_a_frozen_release_without_force(
     assert freezer.check() == []
 
 
+@posix_only
+@pytest.mark.os_compat
+@pytest.mark.parametrize("force", [False, True], ids=["plain", "force"])
+def test_release_keeps_a_leaf_whose_environment_record_alone_differs(
+    isolated: Path, tmp_path: Path, monkeypatch, capsys, force: bool
+) -> None:
+    # Another machine freezes the same release: same schema, but another
+    # wheel for its platform, another digest and another cut-off. The leaf is
+    # kept as committed and the run succeeds, with --force too.
+    _add_release()
+    _write_index([NEW_RELEASE])
+    _fake_release(tmp_path, monkeypatch, CLOSABLE)
+    argv = ["--release", NEW_RELEASE, "--work-dir", str(tmp_path / "work")]
+    assert freezer.main(argv) == 0
+    frozen = _snapshot(isolated)
+    capsys.readouterr()
+    python = tmp_path / "bin" / "python"
+    monkeypatch.setattr(
+        freezer,
+        "pypi_release",
+        lambda version: {"files": [], "exclude_newer": "2026-12-02T00:00:00Z"},
+    )
+    monkeypatch.setattr(
+        freezer,
+        "install_release",
+        lambda version, work, release: (
+            python,
+            {"filename": "supy-other-platform.whl", "sha256": "1" * 64},
+        ),
+    )
+    assert freezer.main([*argv, "--force"] if force else argv) == 0
+    out = capsys.readouterr().out
+    assert (
+        f"unchanged {NEW_RELEASE} as {NEW_LINEAGE}/{NEW_RELEASE}: " in out
+        and "the environment record in manifest.json differs and the committed "
+        "one was kept"
+        in out
+    )
+    assert _snapshot(isolated) == frozen
+
+
+@posix_only
+@pytest.mark.os_compat
+def test_release_refuses_a_leaf_whose_manifest_differs_outside_the_environment(
+    isolated: Path, tmp_path: Path, monkeypatch, capsys
+) -> None:
+    # Same schema.json, but the committed manifest's bases differ from the
+    # new export's: a field of the release, so it is refused, naming it.
+    _add_release()
+    _write_index([NEW_RELEASE])
+    _fake_release(tmp_path, monkeypatch, CLOSABLE)
+    argv = ["--release", NEW_RELEASE, "--work-dir", str(tmp_path / "work")]
+    assert freezer.main(argv) == 0
+    path = isolated / NEW_LINEAGE / NEW_RELEASE / "manifest.json"
+    manifest = json.loads(path.read_bytes())
+    manifest["bases"] = {"Loose": ["Other"]}
+    path.write_bytes(freezer.dump_json(manifest))
+    _write_index([])
+    assert freezer.check() == []
+    frozen = _snapshot(isolated)
+    capsys.readouterr()
+    assert freezer.main(argv) == 1
+    err = capsys.readouterr().err
+    assert (
+        "is already frozen and the new export differs in manifest.json (bases);" in err
+    )
+    assert "schema.json," not in err
+    assert _snapshot(isolated) == frozen
+
+
 def test_mark_pending_writes_the_canonical_index(isolated: Path, capsys) -> None:
     _add_release()
     assert freezer.main(["--mark-pending", NEW_RELEASE]) == 0

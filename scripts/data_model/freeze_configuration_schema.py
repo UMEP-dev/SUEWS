@@ -27,8 +27,12 @@ prepares every file it will write, and then publishes them together:
 temporary files renamed into place, the index last. If any step fails, the
 artefact tree is left as it was. A released artefact never changes: for a
 release that already has a leaf, ``--release`` succeeds without writing when
-the new export gives the same bytes, and otherwise refuses, naming the files
-that differ, unless ``--force`` is given (to fix the generator only).
+the new export gives the same ``schema.json`` and the same manifest apart
+from the record of the freezing environment (``ENVIRONMENT_FIELDS``: the
+interpreter and pydantic versions, the wheel and its sha256, the dependency
+cut-off), saying so when that record differs, and otherwise refuses,
+naming what differs, unless ``--force`` is given (to fix the generator
+only).
 
 The export runs inside each release's own environment, in
 ``freeze_configuration_schema_inner.py``, which also holds the closing rule
@@ -558,13 +562,52 @@ def _roll_back(
         directory.rmdir()
 
 
-def _changed_files(leaf: Path, new: dict[str, bytes]) -> list[str]:
-    """Return the names of ``new``'s files whose bytes differ from ``leaf``'s."""
-    return [
-        name
-        for name, data in new.items()
-        if not (leaf / name).is_file() or (leaf / name).read_bytes() != data
-    ]
+# Manifest fields that record the environment a release was frozen in rather
+# than the release itself: the interpreter, the resolved pydantic versions,
+# the wheel picked for the interpreter's platform and its digest, and the
+# dependency cut-off. They can differ between two machines that export the
+# same schema; every other field describes the release.
+ENVIRONMENT_FIELDS: tuple[tuple[str, ...], ...] = (
+    ("python",),
+    ("pydantic",),
+    ("pydantic_core",),
+    ("package", "wheel"),
+    ("package", "wheel_sha256"),
+    ("package", "exclude_newer"),
+)
+
+
+def _release_fields(manifest: dict) -> dict:
+    """Return ``manifest`` without its ``ENVIRONMENT_FIELDS``."""
+    kept = json.loads(json.dumps(manifest))
+    for path in ENVIRONMENT_FIELDS:
+        holder = kept
+        for key in path[:-1]:
+            holder = holder.get(key) if isinstance(holder, dict) else None
+        if isinstance(holder, dict):
+            holder.pop(path[-1], None)
+    return kept
+
+
+def _leaf_differences(leaf: Path, schema_bytes: bytes, manifest_bytes: bytes):
+    """Compare a new export with a frozen leaf.
+
+    Returns ``(release, environment)``: what differs in the release itself
+    (``schema.json``, or ``manifest.json`` with the names of the differing
+    fields outside ``ENVIRONMENT_FIELDS``), and whether the environment
+    record alone differs. Both empty means the bytes are identical.
+    """
+    old_schema = (leaf / "schema.json").read_bytes()
+    old_manifest_bytes = (leaf / "manifest.json").read_bytes()
+    release = [] if old_schema == schema_bytes else ["schema.json"]
+    if old_manifest_bytes == manifest_bytes:
+        return release, False
+    old = _release_fields(json.loads(old_manifest_bytes.decode("utf-8")))
+    new = _release_fields(json.loads(manifest_bytes.decode("utf-8")))
+    fields = sorted(key for key in set(old) | set(new) if old.get(key) != new.get(key))
+    if fields:
+        release.append(f"manifest.json ({', '.join(fields)})")
+    return release, not fields
 
 
 def freeze_releases(versions: list[str], work: Path, force: bool = False) -> None:
@@ -574,8 +617,11 @@ def freeze_releases(versions: list[str], work: Path, force: bool = False) -> Non
     leaf is reported before any wheel is fetched and is never rewritten.
 
     A released artefact never changes: a release that already has a leaf is
-    left as it is when the new export gives the same bytes, and is refused,
-    naming the files that differ, unless ``force`` is given.
+    left as it is when the new export gives the same ``schema.json`` and the
+    same manifest outside ``ENVIRONMENT_FIELDS`` (a different environment
+    record is reported and the committed one kept, with or without
+    ``force``), and is refused, naming what differs, unless ``force`` is
+    given.
     """
     problems = check()
     if problems:
@@ -589,14 +635,18 @@ def freeze_releases(versions: list[str], work: Path, force: bool = False) -> Non
     prepared = {version: prepare_release(version, work) for version in versions}
     files: dict[Path, bytes] = {}
     extra: dict[tuple[str, str], bytes] = {}
-    unchanged: list[str] = []
+    unchanged: dict[str, str] = {}
     for version, (lineage, schema_bytes, manifest_bytes) in prepared.items():
         leaf = ARTEFACTS / lineage / version
-        new = {"schema.json": schema_bytes, "manifest.json": manifest_bytes}
         if leaf.is_dir():
-            changed = _changed_files(leaf, new)
+            changed, environment = _leaf_differences(leaf, schema_bytes, manifest_bytes)
             if not changed:
-                unchanged.append(version)
+                unchanged[version] = (
+                    "; the environment record in manifest.json differs and the "
+                    "committed one was kept"
+                    if environment
+                    else ""
+                )
                 continue
             if not force:
                 raise FreezeFailure(
@@ -612,7 +662,10 @@ def freeze_releases(versions: list[str], work: Path, force: bool = False) -> Non
     _publish_files(files)
     for version, (lineage, schema_bytes, _) in prepared.items():
         state = "unchanged" if version in unchanged else "froze"
-        print(f"{state} {version} as {lineage}/{version}: {len(schema_bytes)} bytes")
+        print(
+            f"{state} {version} as {lineage}/{version}: {len(schema_bytes)} bytes"
+            f"{unchanged.get(version, '')}"
+        )
 
 
 def mark_pending(tag: str) -> None:

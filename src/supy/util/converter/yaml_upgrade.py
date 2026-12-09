@@ -103,7 +103,8 @@ MODELPHYSICS_SUFFIX_RENAMES = {
 #   pre-#1261 setpoint split, still carries DeepSoilTemperature and the
 #   DHW volume bounds).
 # * `2026.4` is the current schema (post-#1240 / #1242 / #1261).
-# Historical literal kept as a fallback (and regression anchor) in case the
+# Literal kept as a fallback (and regression anchor; `2025.10` is a
+# retrospective label, not what 2025.10.15 carried) in case the
 # shipped registry is unavailable for any reason. The live mapping below is
 # DERIVED from src/supy/_model_registry/registry.yaml so the lineage has a
 # single source of truth; this fallback must stay equal to the derived map.

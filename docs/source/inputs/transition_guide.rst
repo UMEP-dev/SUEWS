@@ -1273,7 +1273,7 @@ the following deltas:
   as optional additions -- they default to sensible values if absent.
 
 For a file that carries ``schema_version: "2025.10"``, ``"2025.12"`` or
-``2026.1``, apply these changes and continue through to the current installed
+``"2026.1"``, apply these changes and continue through to the current installed
 schema by omitting ``--target-version``:
 
 .. code-block:: bash
@@ -1291,7 +1291,7 @@ Upgrade them by naming the release that produced the file, for example:
 
 To stop at the historical ``2026.4`` schema (for example, to target SUEWS
 2026.4.3 from a file that carries ``schema_version: "2025.10"``, ``"2025.12"`` or
-``2026.1``), pass ``--target-version`` explicitly. There is no route to ``2026.4`` for a
+``"2026.1"``), pass ``--target-version`` explicitly. There is no route to ``2026.4`` for a
 file without ``schema_version``; use the 2026.4.3 documentation and sample
 configuration instead.
 

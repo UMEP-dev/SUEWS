@@ -617,18 +617,20 @@ ALL_LEGACY_TEN_MINUTE_PROFILE_ALIASES: tuple[tuple[str, str, str], ...] = tuple(
 )
 
 
-@pytest.mark.filterwarnings("default::DeprecationWarning:supy")
 @pytest.mark.parametrize(
     ("section", "canonical_field", "alias"),
     ALL_LEGACY_TEN_MINUTE_PROFILE_ALIASES,
 )
-def test_phase_c_standalone_normalises_all_accepted_ten_minute_profile_aliases(
+def test_standalone_model_check_refuses_legacy_ten_minute_profile_aliases(
     tmp_path: Path,
     section: str,
     canonical_field: str,
     alias: str,
 ) -> None:
-    """Standalone Phase C normalises zero-padded 10-minute keys under every accepted legacy field alias."""
+    """The model check run on its own reads only current names: every legacy 10-minute profile field alias is refused.
+
+    The full pipeline renames the alias in its first stage before this check.
+    """
     raw = _load_sample_config_dict()
     sec_dict = raw["sites"][0]["properties"][section]
     orig_prof = sec_dict.pop(canonical_field)
@@ -648,10 +650,9 @@ def test_phase_c_standalone_normalises_all_accepted_ten_minute_profile_aliases(
         mode="public",
         silent=True,
     )
-    assert not report_c.has_errors, report_c.issues
-    out_wd = _load_yaml(out_yaml.read_text(encoding="utf-8"))["sites"][0][
-        "properties"
-    ][section][alias]["working_day"]
-    assert tuple(out_wd.keys()) == CANONICAL_TEN_MINUTE_KEYS
-    assert "01" not in out_wd
-    assert out_wd["1"] == pytest.approx(val_1)
+    assert report_c.has_errors
+    assert any(
+        issue.code == "C.PYDANTIC.EXTRA_FORBIDDEN"
+        and alias in f"{issue.message} {issue.yaml_path}"
+        for issue in report_c.issues
+    ), report_c.issues

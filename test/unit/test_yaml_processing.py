@@ -2218,17 +2218,9 @@ class TestPhaseAUptoDateYaml(TestProcessorFixtures):
         # Should be sorted for consistency
         assert allowed_sections == sorted(allowed_sections)
 
-        # Should include known sections that allow extra parameters (actual BaseModel fields)
-        expected_sections = [
-            "stebbs",
-            "irrigation",
-            "snow",
-        ]  # lai is a Dict, not a BaseModel
-        for section in expected_sections:
-            assert section in allowed_sections, f"Missing expected section: {section}"
-
-        # Should not be empty (there are known nested sections)
-        assert len(allowed_sections) > 0
+        # Every configuration block refuses undeclared keys, so no nested
+        # section of the site properties allows extra parameters.
+        assert allowed_sections == []
 
     def test_extract_nested_model_type(self):
         """Test extraction of nested BaseModel types from field annotations."""
@@ -2316,27 +2308,15 @@ class TestPhaseAUptoDateYaml(TestProcessorFixtures):
         assert uptodate_yaml._allows_extra_parameters(NoConfigModel) == True
 
     def test_dynamic_vs_static_consistency(self):
-        """Test that dynamic introspection finds at least the known static sections."""
-        # Get dynamic result
+        """Introspection agrees with the strict data model: no section allows extras."""
+        from supy.data_model.core.config import SUEWSConfig
+        from supy.data_model.core.site import SiteProperties
+
         dynamic_sections = uptodate_yaml.get_allowed_nested_sections_in_properties()
 
-        # Known sections that are actual BaseModel fields (not Dict types)
-        known_static_sections = [
-            "stebbs",
-            "irrigation",
-            "snow",
-        ]  # lai is a Dict, not a BaseModel
-
-        # Dynamic should include all static sections
-        for section in known_static_sections:
-            assert section in dynamic_sections, (
-                f"Dynamic introspection missing known section: {section}"
-            )
-
-        # Dynamic should find additional sections (based on our investigation)
-        assert len(dynamic_sections) >= len(known_static_sections), (
-            "Dynamic introspection should find at least as many sections as the static list"
-        )
+        assert dynamic_sections == []
+        assert not uptodate_yaml._allows_extra_parameters(SiteProperties)
+        assert uptodate_yaml._allows_extra_parameters(SUEWSConfig)
 
     def test_nested_sections_are_valid_model_fields(self):
         """Test that all returned nested sections correspond to actual model fields."""
@@ -3022,8 +3002,6 @@ class TestPhaseCPydanticValidation(TestProcessorFixtures):
             "roughness_sublayer_level",
             "surface_conductance",
             "snow_use",
-            "stebbs",
-            "capacitance",
         }
 
         complete_config = {
@@ -3045,6 +3023,13 @@ class TestPhaseCPydanticValidation(TestProcessorFixtures):
                         )
                     }
                     for param in physics_options
+                }
+                | {
+                    "stebbs": {
+                        "enabled": {"value": True},
+                        "parameter_source": {"value": "default"},
+                        "capacitance": {"value": 1},
+                    }
                 },
             },
             "sites": [

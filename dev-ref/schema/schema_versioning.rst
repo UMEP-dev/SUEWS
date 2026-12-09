@@ -32,7 +32,7 @@ the structure and format of the configuration file:
   compatibility matrix.
 
 Schema version is distinct from the SUEWS model version. A line such as
-``schema_version: "2026.6.dev24"`` describes the shape of the configuration
+``schema_version: "2026.6.dev25"`` describes the shape of the configuration
 file, while the SUEWS version you installed (for example
 ``2026.4.3``) describes the model code. One schema may validate many
 model releases.
@@ -45,7 +45,7 @@ Add the ``schema_version`` field to the top level of your configuration:
 .. code-block:: yaml
 
    name: my_urban_config
-   schema_version: "2026.6.dev24"
+   schema_version: "2026.6.dev25"
    description: Urban climate simulation for central London
    model:
      # ... model configuration ...
@@ -191,7 +191,31 @@ the schema that shipped with it in the model-version registry,
 ``src/supy/_model_registry/registry.yaml`` (queryable with
 ``supy.schema_for``; see :ref:`benchmark_drift`).
 
-**Schema 2026.6.dev24** (current development version)
+**Schema 2026.6.dev25** (current development version)
+
+   The loader reads only the current schema. Every configuration node,
+   ``ref`` blocks and profile blocks included, refuses keys it does not
+   declare, and the loader no longer renames older spellings or moves older
+   shapes; the converter alone does that. A file labelled with an older
+   ``schema_version`` is converted in memory when loaded, with a notice; an
+   unlabelled file is read as current; a label no release used, or a newer
+   one, is refused. Two steps move from the loader to the converter's 2026.5
+   route: the 2026.5 ``storage_heat.ohm_inc_qf`` and the
+   ``sites[*].properties.spartacus.sw_dn_direct_frac`` copy into
+   ``model.physics``. The (2026.6.dev24 -> 2026.6.dev25) migration applies
+   exactly the repairs the 2026.6.dev24 loader made without saying so (the
+   per-class older spellings, flat or scalar STEBBS switches, the nested
+   OHMIncQF, the ``model.control`` ``forcing_file``/``output_file`` forms and
+   the site SPARTACUS direct fraction), so a dev24 file that relied on them
+   still loads; a file already in current spellings is unchanged.
+   ``sites[*].properties.spartacus.sw_dn_direct_frac`` is retired: the
+   direct fraction is written once, under ``model.physics``. The dev24
+   loader overwrote the site value with the ``model.physics`` one, so the
+   migration removes the site copy (moving it to ``model.physics`` first
+   when ``model.physics`` had none) and runs use the same value. See
+   :ref:`schema_dev25_strict_loader`.
+
+**Schema 2026.6.dev24** (development)
 
    Aligns population (``popprof_24hr``) and human-activity
    (``profile_human_activity_24hr``) 24-hour profiles with the kernel's raw
@@ -506,8 +530,9 @@ the schema that shipped with it in the model-version registry,
      ``observed`` / ``modelled``; the ``provided``, ``use_provided``
      and ``simple_scheme`` aliases are retired.
 
-   Legacy YAMLs continue to load through the Pydantic backward-compat
-   shims with a ``DeprecationWarning``; bridge DataFrame / Fortran
+   Legacy YAMLs loaded through the Pydantic backward-compat shims with a
+   ``DeprecationWarning`` until 2026.6.dev25, when the shims moved to the
+   converter (see ``2026.6.dev25`` above); bridge DataFrame / Fortran
    column names are unchanged, so there is no model-output change
    versus ``2026.4`` (shipped with 2026.4.3).
 
@@ -533,19 +558,30 @@ the schema that shipped with it in the model-version registry,
 **Schema 2025.12** (shipped with 2025.11.20)
    The 2025.10 shape with 26 fields added and none removed. 2025.11.20
    also split ``RoughnessMethod`` into ``HeatRoughnessMethod`` and
-   ``MomentumRoughnessMethod``, narrowed ``Wallx1`` from walls and roof
-   to walls only and added ``Roofx1`` for the roof, tightened some bounds
-   (for example ``popdensnighttime`` must be non-negative, which the
-   2025.12 schema states as ``minimum: 0`` and the 2025.10 schema does
-   not) and changed some defaults, so a 2025.10 file can hold values
-   2025.12 refuses. The layout is unchanged, so every 2025.12 migration
-   route also serves 2025.10, but those routes carry a 2025.10 ``Wallx1``
-   to the walls only and leave the roof at its default (gh#2742).
+   ``MomentumRoughnessMethod``, narrowed the ``Wall*`` construction
+   properties (listed under 2025.10 below) from walls and roof to walls
+   only and added a ``Roof*`` field for each, tightened some bounds
+   (for example ``popdensnighttime`` must be non-negative from
+   2025.11.20, where 2025.10.15 set no lower bound) and changed some
+   defaults, so a 2025.10 file can hold values 2025.12 refuses. No
+   field moved or was removed, so every 2025.12 migration route also
+   serves 2025.10, but those routes carry a 2025.10 ``Wall*`` value to
+   the walls only and leave the roof field at its default (gh#2742); the
+   two initial surface temperatures are dropped as runtime state on the
+   way to 2026.1.
 
 **Schema 2025.10** (shipped with 2025.10.15)
-   Initial formal YAML schema. Pre-#879 STEBBS layout: ``Wallx1``, one
-   heat-capacity weighting for walls and roof (2025.12 narrowed it to
-   walls and added ``Roofx1``), ``DHWVesselEmissivity``,
+   Initial formal YAML schema. Pre-#879 STEBBS layout, in which the
+   ``Wall*`` construction properties and initial surface temperatures
+   each describe walls and roof together and there are no ``Roof*`` fields: ``WallThickness``,
+   ``WallEffectiveConductivity``, ``WallDensity``, ``WallCp``,
+   ``Wallx1``, ``WallExternalEmissivity``, ``WallInternalEmissivity``,
+   ``WallTransmissivity``, ``WallAbsorbtivity``, ``WallReflectivity``,
+   ``WallInternalConvectionCoefficient``,
+   ``WallExternalConvectionCoefficient``,
+   ``WallIndoorSurfaceTemperature`` and
+   ``WallOutdoorSurfaceTemperature`` (2025.12 narrowed them to walls
+   and added the ``Roof*`` fields). Also ``DHWVesselEmissivity``,
    standalone appliance/occupant fields, explicit initial-state and
    runtime-state slots. The label was added retrospectively (gh#2733)
    so that each label names one shape. 2025.10.15 and 2025.11.20 both
@@ -580,9 +616,10 @@ FAQ
    anything you intend to keep or share, add it.
 
 **Q: How often do schema versions change?**
-   A released schema label changes at most once per SUEWS release, and
-   sometimes less often, when a release changes nothing structural.
-   Every release since 2025.10.15 has its own label. Between releases
+   A released schema label changes at most once per SUEWS release; a
+   release that changes nothing structural would keep its
+   predecessor's label. So far every release since 2025.10.15 has its
+   own label. Between releases
    the ``.devN`` label moves with every structural change.
 
 **Q: What if I pin a schema that this SUEWS does not know about?**

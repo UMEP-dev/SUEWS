@@ -23,7 +23,7 @@ import warnings
 # between releases bumps the dev counter instead of consuming a new
 # CalVer label. The 2026.5 cycle (dev1..dev14) was collapsed to the
 # plain `2026.5` label in the 2026.6.5 release PR.
-CURRENT_SCHEMA_VERSION = "2026.6.dev24"
+CURRENT_SCHEMA_VERSION = "2026.6.dev25"
 
 # Schema version history and descriptions.
 #
@@ -36,8 +36,10 @@ CURRENT_SCHEMA_VERSION = "2026.6.dev24"
 SCHEMA_VERSIONS: dict[str, str] = {
     "2025.10": (
         "2025.10.15 release shape, the first formal YAML schema (pre-#879 "
-        "STEBBS layout: Wallx1, one heat-capacity weighting for walls and "
-        "roof, DHWVesselEmissivity, standalone appliance/occupant fields, explicit "
+        "STEBBS layout: the Wall* construction properties, Wallx1 among "
+        "them, each describe walls and roof together and there are no "
+        "Roof* fields; DHWVesselEmissivity, standalone "
+        "appliance/occupant fields, explicit "
         "initial-state and runtime-state slots). Added retrospectively "
         "(gh#2733) so that each lineage label names exactly one shape; the "
         "release itself carried CURRENT_SCHEMA_VERSION 0.1."
@@ -45,12 +47,15 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "2025.12": (
         "2025.11.20 release shape: the 2025.10 shape with 26 fields added "
         "and none removed, RoughnessMethod split into HeatRoughnessMethod "
-        "and MomentumRoughnessMethod, Wallx1 narrowed to walls with the "
-        "new Roofx1 for the roof, some bounds tightened and some defaults "
-        "changed. The layout is unchanged, so the 2025.12 migration routes "
-        "also serve 2025.10, but a 2025.10 file can hold values 2025.12 "
-        "refuses, and those routes carry a 2025.10 Wallx1 to the walls only "
-        "(gh#2742). The release itself carried CURRENT_SCHEMA_VERSION 0.1."
+        "and MomentumRoughnessMethod, the Wall* construction properties "
+        "narrowed to walls with new Roof* fields for the roof, some bounds "
+        "tightened and some defaults changed. No field moved or was "
+        "removed, so the 2025.12 migration routes also serve 2025.10, but "
+        "a 2025.10 file can hold values 2025.12 refuses, and those routes "
+        "carry a 2025.10 Wall* value to the walls only, leaving the roof "
+        "at its default (gh#2742; the two initial surface temperatures "
+        "are dropped as runtime state). The release itself carried "
+        "CURRENT_SCHEMA_VERSION 0.1."
     ),
     "2026.1": (
         "2026.1.28 release shape: #879 STEBBS clean-up landed "
@@ -352,6 +357,30 @@ SCHEMA_VERSIONS: dict[str, str] = {
         "661/662 profiles with 801/802 and 55663/55664 with explicit logs, "
         "and raises YamlUpgradeError for custom out-of-range profiles so "
         "users rescale them explicitly."
+    ),
+    "2026.6.dev25": (
+        "Strict loader (#2690): SUEWSConfig reads only the current schema. "
+        "Every configuration node, Reference and profile blocks included, "
+        "refuses keys it does not declare, and the loader no longer renames "
+        "older spellings or moves older shapes (field renames, flat STEBBS "
+        "switches, model.control.forcing_file/output_file, the nested "
+        "storage_heat.ohm_inc_qf of 2026.5, the SPARTACUS direct fraction). "
+        "A file labelled with an older schema_version is converted in memory "
+        "by the converter, with a notice; an unlabelled file is read as "
+        "current; a label no release used, or a newer one, is refused. The "
+        "converter gains two steps on the 2026.5 route (the 2026.5 nested "
+        "storage_heat.ohm_inc_qf and the 2026.5 -> 2026.6.dev1 SPARTACUS "
+        "direct fraction move, both formerly done by the loader). The "
+        "(2026.6.dev24 -> 2026.6.dev25) migration applies exactly the repairs "
+        "the 2026.6.dev24 loader made silently: the per-class older spellings, "
+        "the flat or scalar STEBBS switches, the nested OHMIncQF, the "
+        "model.control forcing_file/output_file forms and the site SPARTACUS "
+        "direct fraction; a file already in dev24 spellings is unchanged. "
+        "sites[*].properties.spartacus.sw_dn_direct_frac is retired: the "
+        "direct fraction is written once, under model.physics. The dev24 "
+        "loader overwrote the site value with the model.physics one, so the "
+        "migration removes the site copy (after moving it to model.physics "
+        "when model.physics had none) and runs use the same value."
     ),
 }
 

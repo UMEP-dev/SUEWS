@@ -248,7 +248,7 @@ Omit ``--target-version`` so the migrator targets the current installed schema
 (writing ``site.migrated.yml`` beside the original without modifying it; pass
 ``--dry-run`` first to preview changes). Among CalVer schemas, explicit
 ``--target-version`` values are supported only for ``2026.4`` (from
-``2025.10``, ``2025.12`` or ``2026.1``), ``2026.6.dev8`` and later (from any older schema),
+``2025.12`` or ``2026.1``), ``2026.6.dev8`` and later (from any older schema),
 and the current schema. Pinning ``--target-version`` to an older schema emits a
 warning and writes a historical schema file that may fail current validation or
 engine load; use it only when you deliberately need an archived schema shape.
@@ -257,11 +257,6 @@ Earlier historical labels such as ``2026.1``, ``2026.5`` and ``2026.6.dev1`` to
 cannot be migrated to an older schema. If you need a configuration for an older
 release without a migration route, use that release's documentation and sample
 configuration.
-
-Write the label ``2025.10`` in quotes (``schema_version: "2025.10"``). Unquoted,
-YAML reads it as the number 2025.1, which names no schema, and the file is not
-upgraded. No SUEWS release wrote this label into a file, so this concerns only
-a label added by hand.
 
 .. note::
 
@@ -308,6 +303,48 @@ the run period.
 
 If your file does have a ``schema_version`` line, ``suews schema migrate``
 applies, as shown in the sections below.
+
+.. _schema_dev25_strict_loader:
+
+Upgrading to Schema 2026.6.dev25
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``2026.6.dev25`` makes the loader read only the current schema:
+
+- **Unknown keys refused everywhere**: every block of the configuration,
+  including ``ref`` blocks, ``waterdist`` and the hourly and ten-minute
+  profiles, now refuses a key it does not declare instead of ignoring it.
+- **Older spellings refused**: ``SUEWSConfig.from_yaml`` and
+  ``SUEWSConfig.from_dict`` no longer rename older field names or move
+  older shapes (for example ``netradiationmethod``, flat STEBBS switches,
+  ``model.control.forcing_file``, ``model.control.output_file``). The
+  refusal names the key and its path.
+- **Labelled older files still load**: a file whose ``schema_version`` is
+  older than the installed schema is converted in memory with the
+  converter's steps when it is loaded, and a one-line notice suggests
+  ``suews convert`` to save the converted file.
+- **Unlabelled files are read as current**: a file without
+  ``schema_version`` that uses older names is refused; convert it once
+  with the release that wrote it, as in
+  :ref:`yaml_unsigned_release_configs`.
+- **Unreadable labels refused**: a ``schema_version`` that no release used,
+  or one newer than the installed SUEWS, is refused rather than guessed at.
+- **Direct fraction written once**:
+  ``sites[*].properties.spartacus.sw_dn_direct_frac`` is no longer accepted;
+  give the direct shortwave fraction once, as
+  ``model.physics.kdown_split_method.constant.sw_dn_direct_frac``. Earlier
+  releases replaced the site value with the ``model.physics`` one whenever
+  ``model.physics`` had a value, so converting an older file removes the site
+  copy (moving it to ``model.physics`` first if that had none) and the run
+  uses the same value as before.
+
+A file labelled ``2026.6.dev24`` that still used older spellings the dev24
+loader accepted (for example ``netradiationmethod``) is converted on load as
+above. To save it with the current names and label:
+
+.. code-block:: bash
+
+   suews schema migrate site.yml
 
 .. _schema_dev24_day_night_profile_scale:
 
@@ -1151,11 +1188,13 @@ surface with default-backed controls:
 
   This value moved from the per-site
   ``sites[*].properties.spartacus.sw_dn_direct_frac`` location to the
-  model-global ``model.physics`` selector. Legacy input is still accepted
-  when the new field is absent: matching per-site values are copied into the
-  model-owned value, while distinct per-site values raise a ``multiple
-  distinct values`` error and must be reconciled to one shared value before
-  upgrading.
+  model-global ``model.physics`` selector. Converting a file labelled with
+  an older schema (``suews convert``, or loading it, which converts in
+  memory) copies matching per-site values into the model-owned value when
+  the new field is absent, while distinct per-site values raise a
+  ``multiple distinct values`` error and must be reconciled to one shared
+  value before upgrading. From ``2026.6.dev25`` a per-site value in a
+  current or unlabelled file is refused; give it under ``model.physics``.
 - ``sites[*].properties.spartacus`` gains forest-column stream and
   vegetation-region settings:
   ``n_stream_lw_forest``, ``n_stream_sw_forest`` and
@@ -1243,10 +1282,11 @@ to the current schema and stamps the output with that version.
 
 The handler logs every field rename and drop via
 ``[yaml-upgrade]   renamed 'old' -> 'new'`` (and a human-readable
-reason on each drop), so you can audit and reconstruct intent. Legacy
-spellings continue to load through the Pydantic backward-compat shims
-under a ``DeprecationWarning``; YAMLs that round-trip through the
-migrator come out in the new spellings and no longer warn. Bridge
+reason on each drop), so you can audit and reconstruct intent. A file
+labelled with an older schema loads by being converted in memory with a
+notice; from schema ``2026.6.dev25`` the loader itself no longer accepts
+the legacy spellings (see :ref:`schema_dev25_strict_loader`), so YAMLs that
+round-trip through the migrator come out in the new spellings. Bridge
 DataFrame / Fortran column names are unchanged, so there is **no
 model-output change** versus ``2026.4.3``.
 
@@ -1270,9 +1310,9 @@ the following deltas:
 - New daylight-control and lighting/metabolism fields are available
   as optional additions -- they default to sensible values if absent.
 
-For a file that carries ``schema_version: "2025.10"``, ``2025.12`` or
-``2026.1``, apply these changes and continue through to the current installed
-schema by omitting ``--target-version``:
+For a file that carries ``schema_version: 2025.12`` or ``2026.1``, apply
+these changes and continue through to the current installed schema by
+omitting ``--target-version``:
 
 .. code-block:: bash
 
@@ -1288,8 +1328,8 @@ Upgrade them by naming the release that produced the file, for example:
    suews convert -i your_config.yml -o your_config.migrated.yml --from 2026.1.28
 
 To stop at the historical ``2026.4`` schema (for example, to target SUEWS
-2026.4.3 from a file that carries ``schema_version: "2025.10"``, ``2025.12`` or
-``2026.1``), pass ``--target-version`` explicitly. There is no route to ``2026.4`` for a
+2026.4.3 from a file that carries ``schema_version: 2025.12`` or ``2026.1``),
+pass ``--target-version`` explicitly. There is no route to ``2026.4`` for a
 file without ``schema_version``; use the 2026.4.3 documentation and sample
 configuration instead.
 
@@ -1306,14 +1346,10 @@ Upgrading to Schema 2026.1 (SUEWS 2026.1.28)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Landed with the STEBBS clean-up. If you are moving from the
-``2025.10`` or ``2025.12`` shape (2025.10.15 or 2025.11.20):
+``2025.12`` shape (2025.10.15 or 2025.11.20):
 
 - Building archetype wall/roof fields: ``Wallx1`` ->
-  ``WallOuterCapFrac`` and ``Roofx1`` -> ``RoofOuterCapFrac``. In a
-  2025.10.15 file, ``Wallx1`` is one weighting for walls and roof, and
-  there is no ``Roofx1``. The upgrade carries ``Wallx1`` to the wall field
-  only, so the roof field takes its default. Set the roof value yourself
-  after upgrading if you need it to match the wall.
+  ``WallOuterCapFrac`` and ``Roofx1`` -> ``RoofOuterCapFrac``.
 - Initial temperature fields renamed: ``IndoorAirStartTemperature`` ->
   ``InitialIndoorTemperature``; ``OutdoorAirStartTemperature`` ->
   ``InitialOutdoorTemperature``.

@@ -182,9 +182,8 @@ class TestSchemaVersioning:
             assert len(w) > 0
             assert "schema" in str(w[0].message).lower()
 
-    def test_from_yaml_with_schema_version(self):
-        """Test loading YAML with schema version."""
-        # Create a temporary YAML file
+    def test_from_yaml_refuses_unknown_schema_version(self):
+        """A label no release used is refused, never read as the current schema."""
         with tempfile.NamedTemporaryFile(encoding="utf-8", mode="w", suffix=".yml", delete=False) as f:
             yaml_content = {
                 "name": "test_config",
@@ -197,16 +196,8 @@ class TestSchemaVersioning:
             yaml_path = f.name
 
         try:
-            # Mock the logger to capture log messages
-            with patch("supy.data_model.core.config.logger_supy") as mock_logger:
-                config = SUEWSConfig.from_yaml(yaml_path)
-
-                # Check that schema version was logged
-                mock_logger.info.assert_any_call(
-                    "Loading config with schema version: 1.0"
-                )
-
-                assert config.schema_version == "1.0"
+            with pytest.raises(ValueError, match=r"'1\.0' is not one this SUEWS can read"):
+                SUEWSConfig.from_yaml(yaml_path)
         finally:
             Path(yaml_path).unlink()
 
@@ -341,6 +332,18 @@ class TestSchemaMigration:
             "2025.10", CURRENT_SCHEMA_VERSION
         ) == migrator._find_migration_path("2025.12", CURRENT_SCHEMA_VERSION)
         assert migrator._find_migration_path("2025.10", "2025.12") is None
+
+    def test_the_2025_10_label_has_every_2025_12_handler(self):
+        """Each upgrade handler registered for 2025.12 serves 2025.10 too (gh#2733)."""
+        from supy.util.converter import yaml_upgrade as upgrade
+
+        routes = {
+            source: {t: h for (s, t), h in upgrade._HANDLERS.items() if s == source}
+            for source in ("2025.10", "2025.12")
+        }
+
+        assert routes["2025.12"]
+        assert routes["2025.10"] == routes["2025.12"]
 
     def test_a_2025_10_wallx1_goes_to_the_walls_only(self):
         """2025.10.15 had one weighting, Wallx1, for walls and roof; the

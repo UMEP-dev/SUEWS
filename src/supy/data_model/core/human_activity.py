@@ -25,7 +25,6 @@ from ..validation.core.utils import (
     validate_only_when_complete,
     warn_missing_params,
 )
-from .field_renames import CO2PARAMS_RENAMES, apply_field_renames
 from .read_when import (
     EMISSIONS,
     IRRIGATION_WEEKDAYS,
@@ -706,7 +705,9 @@ class IrrigationParams(
         stashed: dict[str, Any] = {}
         stripped: dict[str, Any] = {}
         for key, val in data.items():
-            if key in {"ie_start", "ie_end"}:
+            if key in {"ie_start", "ie_end"} and not (
+                isinstance(val, Mapping) and not set(val) <= {"value", "ref"}
+            ):
                 stashed[key] = _normalise_inactive_irrigation_doy(val, key)
             elif key == "faut":
                 ok, normalised = normalise_inactive_float_value(
@@ -1651,7 +1652,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             inst._sync_emissions_validation_state(active=True)
             return inst
 
-        renamed = apply_field_renames(dict(data), CO2PARAMS_RENAMES, cls.__name__)
+        renamed = dict(data)
         stashed: dict[str, Any] = {}
         stripped: dict[str, Any] = {}
         for key, val in renamed.items():
@@ -1746,13 +1747,6 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
                     self.model_fields_set.add(name)
                     return
         super().__setattr__(name, value)
-
-    @model_validator(mode="before")
-    @classmethod
-    def _rename_co2_fields(cls, values):
-        if isinstance(values, dict):
-            return apply_field_renames(values, CO2PARAMS_RENAMES, cls.__name__)
-        return values
 
     # Sample/range metadata values below are derived from:
     # - test/fixtures/benchmark1/benchmark1.yml (Ward et al. 2016 benchmark setup)

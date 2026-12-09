@@ -145,20 +145,27 @@ committed), unless ``--force`` is given,
 which is meant only for fixing the generator.
 
 Each manifest records ``source``, the commit the schema is exported from
-(a full SHA), and the evidence for it. ``wheel-commit-hash`` (the wheel's
-``supy/_version_scm.py`` names it) and ``release-build-run`` (the release
-workflow's run on the tag built from it) name the build commit.
-``sources-match-wheel`` names a commit whose package sources match the
-published wheel, apart from files generated at build time; it need not be
-the build commit, since several commits can match. The one recorded is
-chosen (for the existing leaves, the newest matching commit of master
-before the upload), and the schema export is the same from any matching
-commit. The comparison runs from the wheel to the commit only: a commit
+(a full SHA), and the evidence for it. Three kinds name the build commit:
+``wheel-commit-hash`` (the wheel's ``supy/_version_scm.py`` names it),
+``release-build-run`` (the release workflow's run on the tag built from it)
+and ``wheel-build-time``, the build commit inferred from the wheel's build
+timestamp. Every file in a published wheel carries one zip timestamp, the
+build time on the runner's UTC clock, and the build commit is taken as the
+newest first-parent commit of ``origin/master`` (or ``--base-ref``)
+committed at or before it; that rule gives the recorded build commit of
+both releases with a direct record (2026.4.3 and 2026.6.5). The inferred
+commit is accepted only when the wheel's package sources match it, apart
+from files generated at build time. ``sources-match-wheel`` names a commit
+given with ``--source-commit`` whose sources match the wheel but which is
+not the build-time commit, so it is not necessarily the build commit;
+several commits can match, and the schema export is the same from any of
+them. The comparison runs from the wheel to the commit only: a commit
 holds package files the wheel does not ship. ``--release`` records
-``wheel-commit-hash``, or ``sources-match-wheel`` when given
-``--source-commit <sha>`` for a wheel that names no commit hash; for a
-release already frozen it carries the committed ``source`` forward and
-refuses another commit unless ``--force`` is given.
+``wheel-commit-hash`` when the wheel names a commit and ``wheel-build-time``
+otherwise, refusing a wheel whose files carry more than one timestamp;
+``--source-commit <sha>`` overrides the inference. For a release already
+frozen it carries the committed ``source`` forward and refuses another
+commit unless ``--force`` is given.
 ``--reexport [<tag> ...]`` fails closed: the commit must already be in the
 clone (nothing is fetched by SHA) and an ancestor of ``origin/master``, or
 of ``--base-ref``, or none of its code is imported. It then rebuilds the

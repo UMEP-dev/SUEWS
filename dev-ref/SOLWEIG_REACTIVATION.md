@@ -50,8 +50,8 @@ remaining code depends on the removed file.
 
 ## What was deliberately kept
 
-- Error code 40 (`SOLWEIG file problem - opening`): its `ErrorHint` branch was
-  later removed with the other uncalled codes (#2752), but the number stays
+- The number of error code 40 (`SOLWEIG file problem - opening`). Its `ErrorHint`
+  branch was later removed with the other uncalled codes (#2752), but the number stays
   reserved with that message in the retired-codes table in
   `suews_ctrl_error.f95`. A restored SOLWEIG may restore the branch with that
   message, taking its value format from git history.

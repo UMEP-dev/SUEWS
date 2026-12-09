@@ -2258,7 +2258,7 @@ def test_schema2_cohorts_alias_and_schema_validation_fail_closed(
     with pytest.raises(ValueError, match=r"unexpected lane.*tooling"):
         guard.load_baseline(bad_v1_extra)
 
-    for idx, bad_ver in enumerate((0, 3, True, [], {})):
+    for idx, bad_ver in enumerate((0, 4, True, [], {})):
         bad_ver_path = tmp_path / f"bad_ver_{idx}.json"
         bad_ver_path.write_text(
             json.dumps({**v1_dict, "schema_version": bad_ver}), encoding="utf-8"
@@ -2859,3 +2859,425 @@ def test_stratified_tiers_and_cli_options_fail_closed(
         ValueError, match="generated_from_runs must be a list of non-empty strings"
     ):
         guard.load_baseline(bad_runs)
+
+
+# --- schema 3: hardware-kind baselines (#2675) --------------------------------
+
+_SLOW_KIND = "Example Slow CPU 7700"
+_FAST_KIND = "Example Fast CPU 9900"
+_FAMILY_FILE = "test/tooling/test_contract_family.py"
+
+
+def _write_tooling_kind_artefact(
+    path: Path,
+    *,
+    speed: float,
+    family_lag: float = 1.0,
+    light_slowdown: float = 1.0,
+    family_slowdown: float = 1.0,
+) -> None:
+    """Write a tooling artefact: 10 references, a 4-test family and 20 light tests.
+
+    ``speed`` slows every test; ``family_lag`` slows only the family, as the
+    slow hardware kind of #2675 does; the two ``*_slowdown`` factors inject a
+    code slowdown into the light tests or the family.
+    """
+    records = [
+        _record(
+            f"test/tooling/test_ref_{i:02d}.py::test_r", call=2.0 * speed,
+            markers=("tooling",),
+        )
+        for i in range(10)
+    ]
+    records += [
+        _record(
+            f"{_FAMILY_FILE}::test_f{i}",
+            call=3.0 * speed * family_lag * family_slowdown,
+            markers=("tooling",),
+        )
+        for i in range(4)
+    ]
+    records += [
+        _record(
+            f"test/tooling/test_light_{i:02d}.py::test_l",
+            call=0.2 * speed * light_slowdown,
+            markers=("tooling",),
+        )
+        for i in range(20)
+    ]
+    _write_artefact(path, records)
+
+
+def _set_hardware(root: Path, kinds: dict[str, str | None] | str | None) -> None:
+    """Record ``environment.hardware`` in every artefact under ``root``.
+
+    ``kinds`` is one CPU model for every artefact, ``None`` for no hardware
+    block, or a mapping from artefact file name to CPU model.
+    """
+    for path in sorted(root.rglob("*.json")):
+        kind = kinds.get(path.name) if isinstance(kinds, dict) else kinds
+        if kind is None:
+            continue
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload["environment"] = {
+            "hardware": {
+                "cpu_model": kind,
+                "logical_cpus": 4,
+                "machine_product": "Virtual Machine",
+                "machine_vendor": "Example Cloud",
+            }
+        }
+        path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def _write_kind_run(
+    root: Path,
+    kind: str | None,
+    *,
+    unit_kinds: tuple[str | None, str | None] | None = None,
+    **tooling: float,
+) -> Path:
+    """Write a complete schema 2/3 run whose tooling lane ran on ``kind``.
+
+    The slow kind runs every test 1.2x and the family a further 1.8x; the
+    fast kind runs every test 0.9x.  The two unit shards run on ``kind`` and
+    on a third kind unless ``unit_kinds`` names theirs, so unit has no kind.
+    """
+    speed = 1.2 if kind == _SLOW_KIND else 0.9
+    family_lag = 1.8 if kind == _SLOW_KIND else 1.0
+    _write_multi_axis_run(
+        root,
+        factors={"tooling": 1.0, "native": 1.0, "physics": 1.0},
+        unit_shard_factors=(1.0, 1.0),
+        include_tooling=False,
+    )
+    _write_tooling_kind_artefact(
+        root / "tooling" / "tooling-cp312-manylinux-x86_64.json",
+        speed=speed,
+        family_lag=family_lag,
+        **tooling,
+    )
+    _set_hardware(root, kind)
+    if unit_kinds is None and kind is not None:
+        unit_kinds = (kind, "Example Other CPU 1100")
+    if unit_kinds is not None:
+        _set_hardware(
+            root / "unit",
+            {
+                f"unit-cp312-linux-x86_64-shard-{index}-of-2.json": unit_kind
+                for index, unit_kind in enumerate(unit_kinds, start=1)
+            },
+        )
+    return root
+
+
+def _write_kind_baseline(
+    tmp_path: Path,
+    *,
+    slow_runs: int = 5,
+    fast_runs: int = 5,
+    schema: int = 3,
+    extra_args: tuple[str, ...] = (),
+) -> Path:
+    """Build a baseline from ``slow_runs`` slow-kind and ``fast_runs`` fast-kind runs."""
+    runs = [
+        _write_kind_run(tmp_path / "runs" / f"{5000 + i}", _SLOW_KIND)
+        for i in range(slow_runs)
+    ] + [
+        _write_kind_run(tmp_path / "runs" / f"{6000 + i}", _FAST_KIND)
+        for i in range(fast_runs)
+    ]
+    baseline_path = tmp_path / f"baseline_v{schema}_{slow_runs}_{fast_runs}.json"
+    rc = guard.main([
+        "--write-baseline",
+        "--baseline-schema",
+        str(schema),
+        "--baseline",
+        str(baseline_path),
+        *extra_args,
+        *(str(run) for run in runs),
+    ])
+    assert rc == 0
+    return baseline_path
+
+
+def _judge(
+    run: Path, baseline_path: Path, *extra: str
+) -> tuple[int, dict[str, Any], str]:
+    """Run the CLI on ``run`` and return its exit code, JSON report and Markdown."""
+    out_json = run.parent / f"{run.name}-{baseline_path.stem}.json"
+    out_md = run.parent / f"{run.name}-{baseline_path.stem}.md"
+    out_md.unlink(missing_ok=True)
+    rc = guard.main([
+        str(run),
+        "--baseline",
+        str(baseline_path),
+        "--json",
+        str(out_json),
+        "--markdown",
+        str(out_md),
+        *(extra or ("--no-changed-test-files",)),
+    ])
+    payload = json.loads(out_json.read_text(encoding="utf-8"))
+    return rc, payload, out_md.read_text(encoding="utf-8")
+
+
+def test_schema3_matched_kind_reads_a_family_lagging_runner_at_zero(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A slow kind whose test family lags is a false failure under two-band, not under its kind."""
+    v3 = _write_kind_baseline(tmp_path)
+    v2 = _write_kind_baseline(tmp_path / "v2", schema=2)
+    capsys.readouterr()
+    run = _write_kind_run(tmp_path / "eval" / "7001", _SLOW_KIND)
+
+    rc2, two_band, _ = _judge(run, v2)
+    assert rc2 == 1
+    assert two_band["lanes"]["tooling"]["regressed"] is True
+    assert two_band["lanes"]["tooling"]["comparison"] == "two-band"
+
+    rc3, matched, markdown = _judge(run, v3)
+    stdout = capsys.readouterr().out
+    assert rc3 == 0
+    tooling = matched["lanes"]["tooling"]
+    assert tooling["comparison"] == "hardware-kind"
+    assert tooling["hardware_kind"] == _SLOW_KIND
+    assert tooling["kind_source_runs"] == 5
+    assert tooling["delta_percent"] == pytest.approx(0.0, abs=0.01)
+    assert tooling["two_band_delta_percent"] == pytest.approx(
+        two_band["lanes"]["tooling"]["delta_percent"]
+    )
+    assert tooling["two_band_delta_percent"] > 10.0
+    assert tooling["artefacts"][0]["runner_factor"] == pytest.approx(1.0)
+    # The summary names the comparison on every surface.
+    assert "| Compared with |" in markdown
+    assert f"hardware kind '{_SLOW_KIND}' (5 baseline runs; two-band reads +" in markdown
+    assert f"compared with hardware kind '{_SLOW_KIND}'" in stdout
+    # Sharded lanes whose shards share no kind stay on the two-band estimator.
+    assert matched["lanes"]["unit"]["comparison"] == "two-band"
+
+
+def test_schema3_matched_kind_detects_lane_and_family_slowdowns(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A +15% lane slowdown, spread or confined to one family, fails under the kind comparison."""
+    v3 = _write_kind_baseline(tmp_path)
+    capsys.readouterr()
+    kind_total = guard.load_baseline(v3).lanes["tooling"].hardware_kinds[
+        _SLOW_KIND
+    ].total_cpu_seconds
+    # Light tests cost 20 x 0.2 x 1.2 = 4.8 s raw on the slow kind, whose
+    # references read 1.0x against the kind, so raw seconds are kind seconds.
+    light = _write_kind_run(
+        tmp_path / "eval" / "7101",
+        _SLOW_KIND,
+        light_slowdown=1.0 + 0.15 * kind_total / 4.8,
+    )
+    rc, payload, _ = _judge(light, v3)
+    assert rc == 1
+    assert payload["lanes"]["tooling"]["comparison"] == "hardware-kind"
+    assert payload["lanes"]["tooling"]["delta_percent"] == pytest.approx(15.0, abs=0.1)
+
+    # The family costs 4 x 3.0 x 1.2 x 1.8 = 25.92 s raw; a PR that changes
+    # the family's file leaves its references out of the factor.
+    family = _write_kind_run(
+        tmp_path / "eval" / "7102",
+        _SLOW_KIND,
+        family_slowdown=1.0 + 0.15 * kind_total / 25.92,
+    )
+    rc, payload, _ = _judge(family, v3, "--test-file", _FAMILY_FILE)
+    capsys.readouterr()
+    assert rc == 1
+    tooling = payload["lanes"]["tooling"]
+    assert tooling["comparison"] == "hardware-kind"
+    assert tooling["regressed"] is True
+    assert tooling["delta_percent"] == pytest.approx(15.0, abs=0.1)
+
+
+def test_schema3_kind_with_fewer_than_five_runs_falls_back(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A kind needs five source runs; below that the lane is judged by two-band and says why."""
+    not_stored = _write_kind_baseline(tmp_path / "a", slow_runs=4)
+    stored_low = _write_kind_baseline(
+        tmp_path / "b", slow_runs=4, extra_args=("--min-kind-runs", "3")
+    )
+    two_band = _write_kind_baseline(tmp_path / "c", slow_runs=4, schema=2)
+    capsys.readouterr()
+    assert _SLOW_KIND not in guard.load_baseline(not_stored).lanes[
+        "tooling"
+    ].hardware_kinds
+    assert guard.load_baseline(stored_low).lanes["tooling"].hardware_kinds[
+        _SLOW_KIND
+    ].source_run_count == 4
+
+    run = _write_kind_run(tmp_path / "eval" / "7201", _SLOW_KIND)
+    _rc, reference, _ = _judge(run, two_band)
+    for path, reason in (
+        (not_stored, f"hardware kind '{_SLOW_KIND}' is not in the baseline"),
+        (stored_low, f"hardware kind '{_SLOW_KIND}' has 4 baseline runs, fewer than 5"),
+    ):
+        _rc, payload, markdown = _judge(run, path)
+        tooling = payload["lanes"]["tooling"]
+        assert tooling["comparison"] == "two-band"
+        assert tooling["comparison_reason"] == reason
+        assert tooling["delta_percent"] == reference["lanes"]["tooling"]["delta_percent"]
+        assert f"two-band fallback ({reason})" in markdown
+    # The fast kind, with five runs, is matched by the same baseline.
+    fast = _write_kind_run(tmp_path / "eval" / "7202", _FAST_KIND)
+    _rc, payload, _ = _judge(fast, not_stored)
+    capsys.readouterr()
+    assert payload["lanes"]["tooling"]["comparison"] == "hardware-kind"
+    assert payload["lanes"]["tooling"]["kind_source_runs"] == 5
+
+
+def test_schema3_artefact_without_hardware_judges_exactly_as_schema2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With no hardware recorded a schema 3 baseline judges every lane as schema 2 does."""
+    v3 = _write_kind_baseline(tmp_path)
+    v2 = _write_kind_baseline(tmp_path / "v2", schema=2)
+    capsys.readouterr()
+    run = _write_kind_run(tmp_path / "eval" / "7301", None)
+    rc3, matched, _ = _judge(run, v3)
+    rc2, two_band, _ = _judge(run, v2)
+    capsys.readouterr()
+    assert rc3 == rc2
+    for lane in ("tooling", "unit", "native", "physics"):
+        # Unit shards never shared a kind, so only unit has no kinds stored.
+        assert matched["lanes"][lane].pop("comparison_reason") == (
+            "baseline has no hardware kinds for this lane"
+            if lane == "unit"
+            else "an artefact records no hardware kind"
+        )
+        assert two_band["lanes"][lane].pop("comparison_reason") == (
+            "baseline has no hardware kinds for this lane"
+        )
+    assert matched["lanes"] == two_band["lanes"]
+    assert matched["marker_warnings"] == two_band["marker_warnings"]
+
+
+def test_schema3_shards_on_different_kinds_fall_back_to_two_band() -> None:
+    """A sharded lane has a kind only when every shard ran on it."""
+    refs = {f"test/unit/test_u{i:02d}.py::test_u": 2.0 for i in range(20)}
+    kind_refs = dict.fromkeys(refs, 2.4)
+    lane = guard.LaneBaseline(
+        "unit",
+        40.0,
+        20,
+        refs,
+        hardware_kinds={
+            _SLOW_KIND: guard.KindBaseline(
+                _SLOW_KIND, 40.0, kind_refs, tuple(str(i) for i in range(5))
+            )
+        },
+    )
+    baseline = guard.DurationBaseline(
+        schema_version=3,
+        phase="call",
+        min_reference_seconds=1.0,
+        max_references_per_lane=200,
+        generated_from_runs=("1",),
+        lanes={"unit": lane},
+    )
+    nodes = sorted(refs)
+
+    def shard(index: int, kind: str | None) -> guard.ArtefactTests:
+        art = _artefact_from_costs(
+            f"unit-shard-{index}-of-2.json",
+            "unit",
+            [(node, 2.4, ("unit",)) for node in nodes[(index - 1) * 10 : index * 10]],
+        )
+        return guard.ArtefactTests(
+            source=art.source,
+            lane="unit",
+            tests=art.tests,
+            shard=(index, 2),
+            hardware_kind=kind,
+        )
+
+    same = guard.check_durations(
+        [shard(1, _SLOW_KIND), shard(2, _SLOW_KIND)], baseline, changed_test_files=[]
+    ).lanes["unit"]
+    assert same.comparison == "hardware-kind"
+    assert same.delta_ratio == pytest.approx(0.2)
+    mixed = guard.check_durations(
+        [shard(1, _SLOW_KIND), shard(2, _FAST_KIND)], baseline, changed_test_files=[]
+    ).lanes["unit"]
+    assert mixed.comparison == "two-band"
+    assert mixed.comparison_reason == "its artefacts ran on 2 different hardware kinds"
+    assert mixed.delta_ratio == pytest.approx(0.0)
+
+
+def test_schema3_write_baseline_round_trips_and_all_schemas_load(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Schema 3 writes per-lane kinds that round-trip; schemas 1 and 2 still load."""
+    v3 = _write_kind_baseline(tmp_path, slow_runs=6)
+    out = capsys.readouterr().out
+    assert "tooling: " in out and "2 hardware kind(s)" in out
+    raw = json.loads(v3.read_text(encoding="utf-8"))
+    assert raw["schema_version"] == 3
+    assert "--baseline-schema 3" in raw["description"]
+    kinds = raw["lanes"]["tooling"]["hardware_kinds"]
+    assert list(kinds) == [_FAST_KIND, _SLOW_KIND]
+    slow = kinds[_SLOW_KIND]
+    assert slow["source_run_count"] == 6
+    assert slow["generated_from_runs"] == [str(5000 + i) for i in range(6)]
+    # 10 x 2.0 x 1.2 + 4 x 3.0 x 1.2 x 1.8 + 20 x 0.2 x 1.2, scaled by 1.0.
+    assert slow["total_cpu_seconds"] == pytest.approx(54.72)
+    assert set(slow["reference_tests"]) == set(raw["lanes"]["tooling"]["reference_tests"])
+    # Every unit run splits its shards over no kind, so unit has none.
+    assert raw["lanes"]["unit"]["hardware_kinds"] == {}
+
+    loaded = guard.load_baseline(v3)
+    assert loaded.schema_version == 3
+    roundtrip = tmp_path / "roundtrip_v3.json"
+    guard.write_baseline(loaded, roundtrip)
+    assert roundtrip.read_bytes() == v3.read_bytes()
+
+    v2 = _write_kind_baseline(tmp_path / "v2", schema=2)
+    capsys.readouterr()
+    v2_raw = json.loads(v2.read_text(encoding="utf-8"))
+    assert "hardware_kinds" not in v2_raw["lanes"]["tooling"]
+    assert guard.load_baseline(v2).lanes["tooling"].hardware_kinds == {}
+    # A schema 2 file is read as before even if it carries a kinds block.
+    v2_with_kinds = tmp_path / "v2_with_kinds.json"
+    v2_raw["lanes"]["tooling"]["hardware_kinds"] = kinds
+    v2_with_kinds.write_text(json.dumps(v2_raw), encoding="utf-8")
+    assert guard.load_baseline(v2_with_kinds).lanes["tooling"].hardware_kinds == {}
+    v1 = guard.load_baseline(_write_v1_baseline(tmp_path / "v1.json"))
+    assert v1.schema_version == 1
+    assert set(v1.lanes) == {"api", "physics"}
+
+
+def _write_v1_baseline(path: Path) -> Path:
+    guard.write_baseline(_synthetic_baseline(), path)
+    return path
+
+
+@pytest.mark.parametrize(
+    ("mutate", "message"),
+    [
+        (lambda kind: kind.update(source_run_count=7), "source_run_count must equal"),
+        (lambda kind: kind.update(total_cpu_seconds=0), "total_cpu_seconds must be"),
+        (lambda kind: kind.update(reference_tests={}), "must define reference_tests"),
+        (lambda kind: kind.pop("generated_from_runs"), "source_run_count must equal"),
+    ],
+    ids=["count-mismatch", "zero-total", "no-references", "no-runs"],
+)
+def test_schema3_malformed_hardware_kinds_fail_closed(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    mutate: Any,
+    message: str,
+) -> None:
+    """A malformed kind entry makes the schema 3 baseline unloadable."""
+    v3 = _write_kind_baseline(tmp_path)
+    capsys.readouterr()
+    raw = json.loads(v3.read_text(encoding="utf-8"))
+    mutate(raw["lanes"]["tooling"]["hardware_kinds"][_SLOW_KIND])
+    bad = tmp_path / "bad_v3.json"
+    bad.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match=message):
+        guard.load_baseline(bad)

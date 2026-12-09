@@ -97,7 +97,9 @@ CALL ErrorHint(15, 'In compute_bar, input at lower bound', value, value2, notUse
 - `modState` is OPTIONAL -- pass it where available (it enables the
   thread-safe per-grid warning channel introduced in GH#1042).
 - Codes 1-99 map to hard-coded text in `src/suews/src/suews_ctrl_error.f95::ErrorHint`. [fact: git grep -n -i "SUBROUTINE ErrorHint" src/suews/src/suews_ctrl_error.f95]
-  Add a new code only with an accompanying change in that file.
+  Add a new code only with an accompanying change in that file, and give it the
+  next number after the highest code that is live or retired (see "Retire
+  unused `ErrorHint` codes" below), never a gap in the range. [decision: software maintainer, 2026-12-09]
 - For non-fatal warnings without a numbered code, report through the
   per-grid state so the message survives the timestep and reaches the user
   (GH#1737):
@@ -115,6 +117,18 @@ CALL ErrorHint(15, 'In compute_bar, input at lower bound', value, value2, notUse
   entry with the current timestep, and SuPy surfaces the log as
   `SUEWSSimulation.kernel_warnings`. Do not add a module-level warning
   buffer: it is shared between parallel grid workers.
+
+---
+
+## Retire unused `ErrorHint` codes
+
+[decision: software maintainer, 2026-12-09] [procedure: Principle 1]
+Recognised from the diff when a change removes the last `CALL ErrorHint(<code>, ...)` for a code, or removes a branch of `ErrorHint` (origin: #2640, which left codes 34 and 40 without callers; #2752, which found 54 of 74 codes uncalled; BLUEWS removal, `dev-ref/BLUEWS_REACTIVATION.md`, which left codes 22-25).
+
+- A code in 1-99 that no `CALL ErrorHint` in `src/suews` or `src/suews_bridge` passes is retired: its branch in `ErrorHint` is removed, and its number, message and severity (warning or fatal) are added to the retired-codes comment table inside `ErrorHint`.
+- A retired number is never given a different message, so a code quoted in an old log or forum post keeps a single meaning. Restoring the module that raised it may restore the code with its recorded message.
+- A change that retires a code states in its PR how the caller scan was run (every numeric first argument of `CALL ErrorHint`, including calls continued across lines) and that no call passes the code as a variable.
+- Fatal codes `100+` (`set_supy_error`) are not covered here; their registry is the header described in "Register new error codes".
 
 ---
 

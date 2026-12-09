@@ -1853,9 +1853,14 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
         finally:
             _LOG_SINK.reset(token)
         candidate["schema_version"] = CURRENT_SCHEMA_VERSION
+        from pydantic import ValidationError
+
         try:
             SUEWSConfig.model_validate(candidate)
-        except ValueError as exc:  # pydantic.ValidationError is a ValueError
+        except ValidationError:
+            # The soil command words field errors for the user (as before).
+            raise
+        except ValueError as exc:
             raise YamlUpgradeError(
                 "The converted configuration does not load under the current "
                 f"schema, so no soil conversion was written: {exc}"
@@ -4272,10 +4277,13 @@ def to_current_schema(document) -> CurrentSchemaDocument:
             f"schema_version {label!r} is not one this SUEWS can read ({reason}). "
             f"The current schema is {CURRENT_SCHEMA_VERSION}."
         )
+    # A ``sites`` value that is not a list is not converted: validation
+    # reports it as on any other route (the conversion steps assume a list).
+    # A list whose items are not mappings cannot be converted either.
     sites = document.get("sites")
-    if sites is not None and (
-        not isinstance(sites, list) or not all(isinstance(s, dict) for s in sites)
-    ):
+    if sites is not None and not isinstance(sites, list):
+        return CurrentSchemaDocument(document, source_label=label)
+    if isinstance(sites, list) and not all(isinstance(s, dict) for s in sites):
         raise YamlUpgradeError(
             "sites must be a list of mappings before the document can be "
             f"converted from schema {label}"

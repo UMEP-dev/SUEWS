@@ -132,17 +132,39 @@ def test_current_zero_and_null_memory_are_not_user_inputs(short_sample, name):
             )
 
 
-def test_legacy_zero_migration_and_nonzero_refusal(short_sample, tmp_path, capsys):
+def _load_dict_notice(raw, monkeypatch):
+    """Load a dict and return the conversion notice the loader logged.
+
+    Reads the warning at the loader's logger rather than through caplog or
+    stderr, whose capture depends on which tests ran earlier in the worker.
+    """
+    from supy.data_model.core import config as config_module
+
+    messages = []
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            config_module.logger_supy,
+            "warning",
+            lambda message, *args, **kwargs: messages.append(str(message)),
+        )
+        loaded = SUEWSConfig.from_dict(deepcopy(raw))
+    return loaded, "\n".join(messages)
+
+
+def test_legacy_zero_migration_and_nonzero_refusal(
+    short_sample, tmp_path, capsys, monkeypatch
+):
     raw = short_sample.raw()
     raw["schema_version"] = "2026.6.dev12"
     for name in ("qn_surfs", "dqndt_surf"):
         raw["sites"][0]["initial_states"][name] = [0.0] * 7
-    # A dict counts as current: the old placeholders are refused, naming the label.
-    with pytest.raises(
-        ValueError, match=r"(?s)qn_surfs.*Detected schema version: 2026\.6\.dev12"
-    ):
-        SUEWSConfig.from_dict(deepcopy(raw))
-    # A labelled file is converted on load, which drops the zero placeholders.
+    # A labelled dict or file is converted on load, which drops the zero
+    # placeholders.
+    from_dict, notice = _load_dict_notice(raw, monkeypatch)
+    assert "legacy zero placeholder" in notice
+    assert "qn_surfs" in notice and "dqndt_surf" in notice
+    for name in ("qn_surfs", "dqndt_surf"):
+        assert name not in from_dict.sites[0].initial_states.model_dump()
     src = tmp_path / "legacy.yml"
     dst = tmp_path / "current.yml"
     src.write_text(yaml.safe_dump(raw), encoding="utf-8")
@@ -468,7 +490,7 @@ def test_retired_veg_water_use_rejected_at_python_and_native_boundaries(
 
 
 def test_legacy_dev13_continuation_state_migration_and_refusal(
-    short_sample, tmp_path, capsys
+    short_sample, tmp_path, capsys, monkeypatch
 ):
     raw = short_sample.raw()
     raw["schema_version"] = "2026.6.dev13"
@@ -484,12 +506,13 @@ def test_legacy_dev13_continuation_state_migration_and_refusal(
             "wu_auto": {"value": 0.0},
             "wu_manual": {"value": 0.0},
         }
-    # A dict counts as current: the old placeholders are refused, naming the label.
-    with pytest.raises(
-        ValueError, match=r"(?s)dt_since_start.*Detected schema version: 2026\.6\.dev13"
-    ):
-        SUEWSConfig.from_dict(deepcopy(raw))
-    # A labelled file is converted on load, which drops the cold-start placeholders.
+    # A labelled dict or file is converted on load, which drops the cold-start
+    # placeholders.
+    from_dict, notice = _load_dict_notice(raw, monkeypatch)
+    assert "sites[0].initial_states.evetr.wu" in notice
+    assert "sites[0].initial_states.tair_av" in notice
+    assert "sites[0].initial_states.tstep_prev" in notice
+    assert "dt_since_start" not in from_dict.sites[0].initial_states.model_dump()
     src = tmp_path / "legacy_dev13.yml"
     dst = tmp_path / "current_dev14.yml"
     src.write_text(yaml.safe_dump(raw), encoding="utf-8")

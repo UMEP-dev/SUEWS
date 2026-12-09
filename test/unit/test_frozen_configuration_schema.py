@@ -68,22 +68,24 @@ CURRENT_SCHEMA_VERSIONS = {
 # changes: regenerate it only to fix the generator, and say so in the PR.
 # Moved by gh#2738, with no schema.json byte changed: once when
 # opened_before_closing began to count objects with no additionalProperties
-# as open, and again when the manifests gained the bases map.
+# as open, and again when the manifests gained the bases map; moved once
+# more by gh#2733, with no schema.json byte changed, when the manifests
+# gained the source record (the commit each release was built from).
 RELEASED_DIGESTS = {
     "2025.10": {
-        "2025.10.15": "sha256:4da8ff1e54c2e41dd3a6c5ecccdd84c11ba5ef3d6256d2fd428eedf785a60729"
+        "2025.10.15": "sha256:626e79201cb43fe983a566a3d468988e3917b04f6224b2451d96dae07c2f3166"
     },
     "2025.12": {
-        "2025.11.20": "sha256:d61f4062c9345e4ac50d82aa5e436e94a5384f14f5870898045f45a4bab7fb98"
+        "2025.11.20": "sha256:c0fd275329cdd4852f8f4ca9c46aa1fcbf03b8dd6f714900d6902f93723b8356"
     },
     "2026.1": {
-        "2026.1.28": "sha256:43f2ae30e2de547c694132a5bed68a3157b54030db85f13f59f105d52c9f3e4d"
+        "2026.1.28": "sha256:31691a9b77e9d459fef2e71f7291d023e8b3e7f41340245db8ce007d964101ab"
     },
     "2026.4": {
-        "2026.4.3": "sha256:283da3523e185be1b85ce57e57b195ccfe9fb144611e68f0b286a68db8476236"
+        "2026.4.3": "sha256:dbe8f61d4dfbe6625c73483b9fd907c4c2792ef71d37577d2a8120b545b92cef"
     },
     "2026.5": {
-        "2026.6.5": "sha256:41b2807b6afccc5b4d3260872599187f4b68435a6f2c52b34a0d299bcf9fda12"
+        "2026.6.5": "sha256:1a49a13388aa60034077e7aa51c2ed72ee08700733aa843e31f30e501952b8b8"
     },
 }
 

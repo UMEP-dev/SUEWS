@@ -380,6 +380,7 @@ def validate_phase_c(
     *,
     raw_data: dict[str, Any] | None = None,
     check_missing_critical_physics: bool = False,
+    source_label: str | None = None,
 ) -> PhaseCResult:
     """Run a single-pass Phase C Pydantic validation and collect structured issues.
 
@@ -387,6 +388,10 @@ def validate_phase_c(
     once so site-completeness checks (``_yaml_raw``) and structured
     ``ValidationError.errors()`` are both preserved without running Pydantic twice
     or loading ``sample_config.yml``.
+
+    *source_label* is the label the validator's entry converted the input
+    from (gh#2671). The model check then sees it as the loader does after its
+    own conversion, so a refusal names the label the user wrote.
     """
     issues: list[Issue] = []
 
@@ -467,9 +472,14 @@ def validate_phase_c(
 
     prepared: dict[str, Any] | None = None
     had_signature = "schema_version" in loaded
+    model_input = loaded
+    if source_label is not None and "_source_schema_version" not in loaded:
+        # As the loader records it after converting (core/config.py); the
+        # input is copied, so the published document stays without the key.
+        model_input = {**loaded, "_source_schema_version": source_label}
     try:
         prepared, had_signature = SUEWSConfig._prepare_raw_input(
-            loaded, yaml_path=input_yaml_file
+            model_input, yaml_path=input_yaml_file
         )
         config = SUEWSConfig._validate_raw_mapping(prepared)
     except ValidationError as exc:

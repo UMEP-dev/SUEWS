@@ -442,33 +442,26 @@ def test_direct_phase_a_missing_file_returns_file_not_found(tmp_path: Path) -> N
 # ---------------------------------------------------------------------------
 
 
-def test_cli_phase_a_preserves_legacy_observed_soil_and_reports_migration(
+def test_cli_phase_a_refuses_older_labelled_observed_soil_at_the_entry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Legacy observed soil YAML is reported for migration and never renamed."""
+    """Older-labelled observed soil stops at the entry, as the loader stops it.
+
+    The converter converts observed soil moisture only together with its
+    forcing, so the staged route reports the converter's refusal once and
+    checks nothing else (gh#2671); the source file is left as written.
+    """
     legacy_text = (_SOIL_FIXTURES / "legacy_method1.yml").read_text(encoding="utf-8")
     source = (tmp_path / "legacy_soil.yml").resolve()
     source.write_text(legacy_text, encoding="utf-8")
 
     exit_code, envelope = _invoke_phase_a_cli(tmp_path, monkeypatch, source)
     assert exit_code == 1, envelope
-    codes = {
-        issue["code"]
-        for issue in envelope["data"]["validation_report"]["phases"][0]["issues"]
-    }
-    assert "A.LEGACY_SOIL_MIGRATION" in codes
-
-    report_text = Path(envelope["data"]["report_file"]).read_text(encoding="utf-8")
-    assert "Legacy observed soil moisture" in report_text
-    assert "soil_moisture_deficit changed to soil_moisture" not in report_text
-
-    updated = yaml.load(
-        Path(envelope["data"]["updated_yaml"]).read_text(encoding="utf-8"),
-        Loader=yaml.SafeLoader,
-    )
-    assert "soil_moisture_deficit" in updated["model"]["physics"]
-    assert "soil_moisture" not in updated["model"]["physics"]
-    assert "depth" in updated["sites"][0]["properties"]["soil_observation"]
+    issues = envelope["data"]["validation_report"]["phases"][0]["issues"]
+    assert [issue["code"] for issue in issues] == ["A.PIPELINE.SCHEMA_VERSION"]
+    assert "converted together with its xsmd forcing" in issues[0]["message"]
+    assert "suews convert" in issues[0]["message"]
+    assert source.read_text(encoding="utf-8") == legacy_text
 
 
 def test_cli_phase_a_reports_mixed_legacy_and_canonical_soil_contracts(
@@ -553,10 +546,15 @@ def test_legacy_key_beside_its_current_spelling_is_not_renamed_onto_it(
     assert physics["roughness_sublayer"] == "variable"
 
 
-def test_duplicate_legacy_stebbs_aliases_rejected_in_public_mode(
+def test_older_stebbs_master_spellings_are_extra_keys_not_restricted_features(
     sample_yaml_dict: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Duplicate legacy STEBBS master aliases are rejected by the public gate."""
+    """Older STEBBS master spellings in a current file are not read as the switch.
+
+    Nothing after the entry renames a field (gh#2671), so the public gate does
+    not treat ``stebbsmethod`` or ``stebbs_method`` as the STEBBS switch; the
+    pre-check reports them as keys the schema does not hold.
+    """
     payload = copy.deepcopy(sample_yaml_dict)
     physics = payload["model"]["physics"]
     physics.pop("stebbs", None)
@@ -569,12 +567,19 @@ def test_duplicate_legacy_stebbs_aliases_rejected_in_public_mode(
         encoding="utf-8",
     )
 
-    exit_code, envelope = _invoke_phase_a_cli(
+    _exit_code, envelope = _invoke_phase_a_cli(
         tmp_path, monkeypatch, source, extra=("--stop-on-error",)
     )
-    assert exit_code == 1, envelope
-    assert envelope["status"] == "error"
-    assert envelope["errors"][0]["code"] == "experimental_features_restricted"
+    assert all(
+        error.get("code") != "experimental_features_restricted"
+        for error in envelope.get("errors", [])
+    ), envelope
+    issues = envelope["data"]["validation_report"]["phases"][0]["issues"]
+    extra_paths = {
+        issue["yaml_path"] for issue in issues if issue["code"] == "A.EXTRA_PARAM"
+    }
+    assert any(path.endswith("stebbsmethod") for path in extra_paths), issues
+    assert any(path.endswith("stebbs_method") for path in extra_paths), issues
 
 
 # ---------------------------------------------------------------------------

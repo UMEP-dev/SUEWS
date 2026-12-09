@@ -2766,12 +2766,18 @@ def annotate_missing_parameters(
     *,
     detect_nlayer: bool = False,
     _preloaded_user_data=_MISSING,
+    _preloaded_user_text=_MISSING,
 ):
     del standard_file  # Retained for signature compatibility; schema introspection is canonical.
     nlayer_per_site = False
     try:
-        with open(user_file, "r", encoding="utf-8") as f:
-            original_yaml_content = f.read()
+        if _preloaded_user_text is _MISSING:
+            with open(user_file, "r", encoding="utf-8") as f:
+                original_yaml_content = f.read()
+        else:
+            # The staged pipeline converted an older label at its entry; the
+            # converted text stands in for the file (gh#2671).
+            original_yaml_content = _preloaded_user_text
         from ...core.config import (
             _soil_contract_conflict_message,
             _soil_contract_conflicts,

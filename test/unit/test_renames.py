@@ -668,7 +668,8 @@ class TestRawDictCompatibility:
 
     def test_raw_yaml_stebbs_straggler_renames_reach_current_names(self):
         """dev11 -> dev12 STEBBS straggler reorder must resolve in the raw-YAML
-        precheck path (Phase A / RENAMED_PARAMS), not only the Pydantic shim.
+        precheck path, not only the Pydantic shim. (Since gh#2671 the pre-check renames
+        nothing; the raw-YAML table is the converter's.)
 
         Regression for the gap where STEBBSPROPERTIES_DEV12_RENAMES was wired
         into the model_validator and the migrator but omitted from
@@ -705,7 +706,7 @@ class TestRawDictCompatibility:
 
     def test_raw_yaml_column_d_renames_reach_current_names(self):
         """dev11 -> dev12 Column D alignment must resolve in the raw-YAML
-        precheck path (Phase A / RENAMED_PARAMS) for BOTH the stebbs and
+        precheck path for BOTH the stebbs and
         building_archetype containers.
 
         Regression for the gap where a DEV12 rename dict was wired into the

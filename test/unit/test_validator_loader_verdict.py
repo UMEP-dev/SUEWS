@@ -71,6 +71,27 @@ def _flat_stebbs_toggle(cfg: dict) -> None:
     cfg["model"]["physics"]["stebbs"] = 0
 
 
+def _flat_stebbs_toggle_unreadable(cfg: dict) -> None:
+    # The older scalar master toggle with a value no release accepted.
+    cfg["model"]["physics"]["stebbs"] = {"value": 9}
+
+
+def _stebbsmethod_beside_stebbs(cfg: dict) -> None:
+    # An older master-toggle spelling beside the current nested block.
+    cfg["model"]["physics"]["stebbsmethod"] = {"value": 0}
+
+
+def _flat_leaf_beside_stebbs(cfg: dict) -> None:
+    # An older flat STEBBS switch beside the current nested block.
+    cfg["model"]["physics"]["setpoint"] = "variable"
+
+
+def _older_leaf_inside_stebbs(cfg: dict) -> None:
+    # An older leaf spelling inside the nested block.
+    stebbs = cfg["model"]["physics"]["stebbs"]
+    stebbs["outer_cap_fraction"] = stebbs.pop("capacitance")
+
+
 def _unchanged(cfg: dict) -> None:
     return None
 
@@ -84,6 +105,10 @@ _CASES: list[tuple[str, Callable[[dict], None], str | None]] = [
     ("forcing_file_current", _forcing_file, "keep"),
     ("nested_ohm_inc_qf_unlabelled", _nested_ohm_inc_qf, None),
     ("flat_stebbs_toggle_unlabelled", _flat_stebbs_toggle, None),
+    ("flat_stebbs_toggle_unreadable_current", _flat_stebbs_toggle_unreadable, "keep"),
+    ("stebbsmethod_beside_stebbs_current", _stebbsmethod_beside_stebbs, "keep"),
+    ("flat_leaf_beside_stebbs_current", _flat_leaf_beside_stebbs, "keep"),
+    ("older_leaf_inside_stebbs_current", _older_leaf_inside_stebbs, "keep"),
     # Controls: these load.
     ("sample_unchanged", _unchanged, "keep"),
     ("forcing_file_labelled_2026_5", _forcing_file, "2026.5"),
@@ -151,3 +176,157 @@ def test_route_gives_the_loader_verdict(
     # (or a control that stops loading) fails here rather than passing.
     assert refused == (case not in _LOADS)
     assert _route_refuses(route, path) == refused
+
+
+# ---------------------------------------------------------------------------
+# The entry conversion itself: one notice, one error, every route.
+# ---------------------------------------------------------------------------
+
+_CONVERTED = ".PIPELINE.SCHEMA_CONVERTED"
+_UNREADABLE = ".PIPELINE.SCHEMA_VERSION"
+_STAGED = ("A", "B", "C", "AB", "AC", "BC")
+
+
+def _cli_json(path: Path, *extra: str) -> tuple[int, dict]:
+    import json  # noqa: PLC0415
+
+    result = CliRunner().invoke(
+        cli,
+        ["validate", str(path), "--forcing", "off", "--format", "json", *extra],
+    )
+    if result.exception is not None and not isinstance(result.exception, SystemExit):
+        raise result.exception
+    return result.exit_code, json.loads(result.stdout)
+
+
+def _report_codes(envelope: dict) -> list[str]:
+    report = envelope["data"]["validation_report"]
+    return [issue["code"] for phase in report["phases"] for issue in phase["issues"]]
+
+
+def test_library_reports_one_notice_for_an_older_label(tmp_path: Path) -> None:
+    path = _write(tmp_path, _forcing_file, "2026.5")
+    report = validate_config(path)
+    codes = [issue.code for issue in report.warnings]
+    assert sum(code.endswith(_CONVERTED) for code in codes) == 1, codes
+    assert report.verdict != "cannot_run"
+
+
+def test_mapping_input_is_converted_and_left_unchanged(tmp_path: Path) -> None:
+    cfg = copy.deepcopy(_BASE)
+    _forcing_file(cfg)
+    cfg["schema_version"] = "2026.5"
+    before = copy.deepcopy(cfg)
+    report = validate_config(cfg)
+    assert cfg == before
+    assert sum(i.code.endswith(_CONVERTED) for i in report.warnings) == 1
+    assert report.verdict != "cannot_run"
+
+
+@pytest.mark.parametrize("extra", [[], ["--mode", "dev"]], ids=["public", "dev"])
+def test_command_reports_one_notice_for_an_older_label(
+    tmp_path: Path, extra: list[str]
+) -> None:
+    path = _write(tmp_path, _forcing_file, "2026.5")
+    exit_code, envelope = _cli_json(path, *extra)
+    codes = _report_codes(envelope)
+    assert sum(code.endswith(_CONVERTED) for code in codes) == 1, codes
+    assert exit_code == 0, envelope["errors"]
+
+
+@pytest.mark.parametrize(
+    "extra", [["--dry-run"], ["--dry-run", "--science-fixes", "apply"]]
+)
+def test_dry_run_reports_the_conversion_once(tmp_path: Path, extra: list[str]) -> None:
+    path = _write(tmp_path, _forcing_file, "2026.5")
+    exit_code, envelope = _cli_json(path, *extra)
+    messages = [
+        w if isinstance(w, str) else w.get("message", "") for w in envelope["warnings"]
+    ]
+    assert sum("labelled schema 2026.5" in m for m in messages) == 1, messages
+    assert exit_code == 0, envelope["errors"]
+
+
+@pytest.mark.parametrize("pipeline", _STAGED)
+def test_staged_routes_convert_an_older_label_at_the_entry(
+    tmp_path: Path, pipeline: str
+) -> None:
+    """The legacy ``-p`` routes read the converted document, not the file."""
+    path = _write(tmp_path, _soildepth, "2026.5")
+    _exit_code, envelope = _cli_json(path, "-p", pipeline, "--mode", "dev")
+    codes = _report_codes(envelope)
+    assert sum(code.endswith(_CONVERTED) for code in codes) == 1, codes
+    assert not any("EXTRA_PARAM" in code for code in codes), codes
+    updated = yaml.safe_load(
+        Path(envelope["data"]["updated_yaml"]).read_text(encoding="utf-8")
+    )
+    paved = updated["sites"][0]["properties"]["land_cover"]["paved"]
+    assert "soil_depth" in paved
+    assert "soildepth" not in paved
+
+
+def test_library_staged_route_converts_like_the_in_memory_route(
+    tmp_path: Path,
+) -> None:
+    path = _write(tmp_path, _soildepth, "2026.5")
+    with pytest.warns(DeprecationWarning):
+        staged = validate_config(path, pipeline="A", write_outputs=True)
+    with pytest.warns(DeprecationWarning):
+        in_memory = validate_config(path, pipeline="A")
+    for report in (staged, in_memory):
+        codes = [issue.code for issue in report.warnings]
+        assert sum(code.endswith(_CONVERTED) for code in codes) == 1, codes
+        assert not any("EXTRA_PARAM" in issue.code for issue in report.issues)
+
+
+def test_unreadable_label_is_one_error_on_the_library(tmp_path: Path) -> None:
+    path = _write(tmp_path, _unchanged, "2099.1")
+    report = validate_config(path)
+    assert report.verdict == "cannot_run"
+    assert [issue.code for issue in report.errors] == ["A.PIPELINE.SCHEMA_VERSION"]
+
+
+@pytest.mark.parametrize("extra", [[], *(["-p", p] for p in _STAGED)])
+def test_unreadable_label_is_one_error_on_the_command(
+    tmp_path: Path, extra: list[str]
+) -> None:
+    path = _write(tmp_path, _unchanged, "2099.1")
+    exit_code, envelope = _cli_json(path, "--mode", "dev", *extra)
+    codes = _report_codes(envelope)
+    assert exit_code == 1
+    assert len(codes) == 1 and codes[0].endswith(_UNREADABLE), codes
+
+
+def _unknown_site_key(cfg: dict) -> None:
+    cfg["sites"][0]["properties"]["unexpected_drifted_key"] = 123
+
+
+_LABEL_HINT = "labelled 2026.1 and was converted in memory"
+
+
+def test_library_refusal_names_the_label_the_user_wrote(tmp_path: Path) -> None:
+    """The model check sees the entry's source label, as the loader does."""
+    path = _write(tmp_path, _unknown_site_key, "2026.1")
+    report = validate_config(path)
+    hints = [i.message for i in report.issues if i.code == "C.SCHEMA_DRIFT_HINT"]
+    assert len(hints) == 1, hints
+    assert _LABEL_HINT in hints[0]
+
+
+@pytest.mark.parametrize("extra", [[], ["-p", "C"], ["-p", "BC"]])
+def test_command_refusal_names_the_label_the_user_wrote(
+    tmp_path: Path, extra: list[str]
+) -> None:
+    path = _write(tmp_path, _unknown_site_key, "2026.1")
+    exit_code, envelope = _cli_json(path, *extra)
+    assert exit_code == 1
+    phases = envelope["data"]["validation_report"]["phases"]
+    hints = [
+        issue["message"]
+        for phase in phases
+        for issue in phase["issues"]
+        if issue["code"] == "C.SCHEMA_DRIFT_HINT"
+    ]
+    assert len(hints) == 1, hints
+    assert _LABEL_HINT in hints[0]
+    assert "already declares the current schema version" not in hints[0]

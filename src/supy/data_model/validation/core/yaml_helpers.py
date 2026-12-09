@@ -206,36 +206,16 @@ _STEBBS_BOOL_TRUE = frozenset({"1", "true", "t", "yes", "y", "on"})
 _STEBBS_BOOL_FALSE = frozenset({"0", "false", "f", "no", "n", "off"})
 
 
-def _stebbs_master_aliases(physics):
-    """Return legacy master-toggle aliases present beside ``stebbs``."""
-    if not isinstance(physics, Mapping):
-        return []
-    return sorted(
-        old_key
-        for old_key, new_key in RAW_YAML_FIELD_RENAMES.items()
-        if old_key != "stebbs" and new_key == "stebbs" and old_key in physics
-    )
-
-
 def _read_raw_stebbs_entry(physics):
-    """Read ``stebbs`` while rejecting ambiguous master-toggle aliases."""
-    aliases = _stebbs_master_aliases(physics)
-    if len(aliases) > 1:
-        raise ValueError(
-            "Multiple legacy STEBBS master aliases "
-            f"({', '.join(aliases)}) are present. Use only one spelling."
-        )
-    if isinstance(physics, Mapping) and "stebbs" in physics and aliases:
-        raise ValueError(
-            "Both 'stebbs' and legacy STEBBS master aliases "
-            f"({', '.join(aliases)}) are present. Use only 'stebbs'."
-        )
-    return read_renamed_key(
-        physics,
-        "stebbs",
-        renames=RAW_YAML_FIELD_RENAMES,
-        default=_STEBBS_MISSING,
-    )
+    """Read ``model.physics.stebbs`` as written.
+
+    gh#2671: older master-toggle spellings (``stebbsmethod``,
+    ``stebbs_method``) are not looked up; in a current document they are keys
+    the model check refuses.
+    """
+    if not isinstance(physics, Mapping):
+        return _STEBBS_MISSING
+    return physics.get("stebbs", _STEBBS_MISSING)
 
 
 def _is_stebbs_refvalue_scalar(entry):
@@ -266,16 +246,23 @@ def _unwrap_enum_scalar(raw):
 
 
 def _legacy_stebbs_master_value(entry):
-    """Compose the legacy tri-state ``stebbsmethod`` from a raw scalar."""
-    entry = coerce_nested_to_flat("stebbs", entry)
-    if isinstance(entry, Mapping) and "value" not in entry:
-        raise ValueError(
-            "Legacy 'stebbs' mappings must use a 'value' key; use "
-            "'stebbs.enabled' / 'stebbs.parameters' for the nested form."
-        )
-    raw = _unwrap_enum_scalar(
-        entry["value"] if isinstance(entry, Mapping) and "value" in entry else entry
-    )
+    """Read the older scalar ``stebbs`` tri-state, or ``None``.
+
+    The scalar master toggle predates the nested block; in a current document
+    the model check refuses it. It is still read when its value is a plain
+    0, 1 or 2, so rules see the switch the user meant, but an unreadable value
+    is treated as absent rather than raised (gh#2671): the model check, not a
+    crashing rule, gives the verdict.
+    """
+    try:
+        entry = coerce_nested_to_flat("stebbs", entry)
+    except ValueError:
+        return None
+    if isinstance(entry, Mapping):
+        if "value" not in entry:
+            return None
+        entry = entry["value"]
+    raw = _unwrap_enum_scalar(entry)
     if isinstance(raw, bool):
         code = int(raw)
     elif isinstance(raw, int):
@@ -283,16 +270,8 @@ def _legacy_stebbs_master_value(entry):
     elif isinstance(raw, float) and raw.is_integer():
         code = int(raw)
     else:
-        raise ValueError(
-            "Legacy 'stebbs' master toggle expects integer 0, 1, or 2."
-        )
-    if code == 0:
-        return 0
-    if code == 1:
-        return 1
-    if code == 2:
-        return 2
-    raise ValueError("Legacy 'stebbs' master toggle expects integer 0, 1, or 2.")
+        return None
+    return code if code in (0, 1, 2) else None
 
 
 def _parse_stebbs_enabled_value(raw):
@@ -361,10 +340,12 @@ def get_stebbs_block(physics):
 def get_stebbsmethod_value(physics):
     """Return the composed legacy ``stebbsmethod`` integer from physics.
 
-    Accepts both the new nested shape (``model.physics.stebbs.enabled`` +
-    ``.parameters``, composing to ``0`` / ``int(parameters)``) and the legacy
-    flat ``stebbs`` tri-state integer. Returns ``None`` when neither is
-    present.
+    Reads the nested shape (``model.physics.stebbs.enabled`` +
+    ``.parameters``, composing to ``0`` / ``int(parameters)``) and the older
+    scalar ``stebbs`` tri-state when its value is 0, 1 or 2. Older spellings
+    of the master toggle (``stebbsmethod``, ``stebbs_method``) are not looked
+    up and an unreadable scalar is treated as absent (gh#2671): the model
+    check refuses both. Returns ``None`` when no master toggle is read.
 
     Parameters
     ----------

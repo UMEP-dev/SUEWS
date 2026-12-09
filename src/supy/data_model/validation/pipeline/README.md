@@ -15,7 +15,7 @@ User YAML -> Phase A -> Phase B -> Phase C -> Valid YAML
 ### Phase A: Configuration Structure Check (`phase_a.py`)
 
 - Detects missing parameters against the sample configuration.
-- Renames outdated keys to current snake_case names.
+- Reports keys not in the current schema; outdated names are not renamed (gh#2671).
 - Identifies non-standard parameters.
 - Validates forcing data by default.
 - Writes structural updates and null placeholders.

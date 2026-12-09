@@ -943,6 +943,10 @@ def _append_dry_run_engine_errors(
         for warn_issue in engine_report.warnings:
             if warn_issue.code in _DRY_RUN_SUPPRESSED_ADVISORY_CODES:
                 continue
+            if warn_issue.code.endswith(".PIPELINE.SCHEMA_CONVERTED"):
+                # The file check above already reported the conversion and its
+                # advisories; the engine's own notice would repeat them.
+                continue
             warn_key = (warn_issue.site_index, warn_issue.message)
             if warn_key in seen_warn_keys:
                 continue
@@ -1046,6 +1050,9 @@ def _append_dry_run_engine_errors(
             "C.PIPELINE.YAML_PARSE_ERROR",
             "C.PIPELINE.YAML_NOT_MAPPING",
         } and errors:
+            continue
+        if issue.code.endswith(".PIPELINE.SCHEMA_VERSION") and errors:
+            # The file check above already refused the unreadable label.
             continue
         field_key = issue.yaml_path or f"phase_{issue.phase.lower()}"
         if issue.site_index is not None:

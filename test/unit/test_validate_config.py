@@ -418,11 +418,6 @@ def test_site_longitude_normal_pipeline(
     assert [phase["phase"] for phase in phases if phase["status"] == "FAILED"] == (
         [failed_phase] if rejected else []
     )
-    issues = [issue for phase in phases for issue in phase["issues"]]
-    assert not any(
-        issue["code"] == "A.RENAMED_PARAM" and "lon" in issue["message"]
-        for issue in issues
-    )
     assert "sites[0].properties.lon changed to sites[0].properties.lng" not in report
     assert "A.INPUT.AMBIGUOUS_LONGITUDE" not in report
     assert "A.PIPELINE.EXCEPTION" not in report
@@ -1686,88 +1681,33 @@ def test_public_mode_restriction_honours_nested_stebbs_bool_strings(
     assert read_error is None
 
 
-@pytest.mark.parametrize("legacy_key", ["stebbsmethod", "stebbs_method"])
-def test_public_mode_restriction_honours_legacy_stebbs_aliases(
+@pytest.mark.parametrize(
+    "physics",
+    [
+        {"stebbsmethod": {"value": 1}},
+        {"stebbs_method": {"value": 1}},
+        {"stebbs": {"enabled": {"value": False}}, "stebbsmethod": {"value": 1}},
+        {"stebbsmethod": {"value": 0}, "stebbs_method": {"value": 1}},
+    ],
+    ids=["stebbsmethod", "stebbs_method", "beside_stebbs", "both_aliases"],
+)
+def test_public_mode_restriction_does_not_read_older_stebbs_master_spellings(
     tmp_path: Path,
-    legacy_key: str,
+    physics: dict,
 ) -> None:
+    """gh#2671: older spellings of the master toggle are keys the model check
+    refuses; the public gate neither reads them nor fails on them."""
     from supy.cmd.validate_config import _experimental_features_restriction
 
-    payload = {"model": {"physics": {legacy_key: {"value": 1}}}}
     config_path = tmp_path / "public-legacy.yml"
-    _write_yaml(config_path, payload)
+    _write_yaml(config_path, {"model": {"physics": physics}})
 
-    ok, restrictions, read_error = _experimental_features_restriction(
-        str(config_path), "public"
-    )
-
-    assert ok is False
-    assert "STEBBS is enabled" in restrictions[0]
-    assert read_error is None
-
-    payload["model"]["physics"][legacy_key]["value"] = 0
-    _write_yaml(config_path, payload)
     ok, restrictions, read_error = _experimental_features_restriction(
         str(config_path), "public"
     )
 
     assert ok is True
     assert restrictions == []
-    assert read_error is None
-
-
-@pytest.mark.parametrize("legacy_key", ["stebbsmethod", "stebbs_method"])
-def test_public_mode_restriction_rejects_mixed_stebbs_master_aliases(
-    tmp_path: Path,
-    legacy_key: str,
-) -> None:
-    from supy.cmd.validate_config import _experimental_features_restriction
-
-    payload = {
-        "model": {
-            "physics": {
-                "stebbs": {"enabled": {"value": False}},
-                legacy_key: {"value": 1},
-            }
-        }
-    }
-    config_path = tmp_path / "public-mixed-master.yml"
-    _write_yaml(config_path, payload)
-
-    ok, restrictions, read_error = _experimental_features_restriction(
-        str(config_path), "public"
-    )
-
-    assert ok is False
-    assert "Invalid STEBBS physics configuration" in restrictions[0]
-    assert legacy_key in restrictions[0]
-    assert read_error is None
-
-
-def test_public_mode_restriction_rejects_duplicate_legacy_stebbs_aliases(
-    tmp_path: Path,
-) -> None:
-    from supy.cmd.validate_config import _experimental_features_restriction
-
-    payload = {
-        "model": {
-            "physics": {
-                "stebbsmethod": {"value": 0},
-                "stebbs_method": {"value": 1},
-            }
-        }
-    }
-    config_path = tmp_path / "public-duplicate-master.yml"
-    _write_yaml(config_path, payload)
-
-    ok, restrictions, read_error = _experimental_features_restriction(
-        str(config_path), "public"
-    )
-
-    assert ok is False
-    assert "Invalid STEBBS physics configuration" in restrictions[0]
-    assert "stebbsmethod" in restrictions[0]
-    assert "stebbs_method" in restrictions[0]
     assert read_error is None
 
 

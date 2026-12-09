@@ -5349,35 +5349,24 @@ class TestPhaseBRenameAwareLookups:
         )
 
     @pytest.mark.parametrize("legacy_key", ["stebbsmethod", "stebbs_method"])
-    def test_stebbsmethod_helper_reads_legacy_master_aliases(self, legacy_key):
+    def test_stebbsmethod_helper_does_not_read_older_master_spellings(self, legacy_key):
         from supy.data_model.validation.core.yaml_helpers import get_stebbsmethod_value
 
-        assert get_stebbsmethod_value({legacy_key: {"value": 1}}) == 1
-        assert get_stebbsmethod_value({legacy_key: {"value": 2}}) == 2
-        assert get_stebbsmethod_value({legacy_key: {"value": 0}}) == 0
-
-    @pytest.mark.parametrize("legacy_key", ["stebbsmethod", "stebbs_method"])
-    def test_stebbsmethod_helper_rejects_mixed_master_aliases(self, legacy_key):
-        from supy.data_model.validation.core.yaml_helpers import get_stebbsmethod_value
-
-        with pytest.raises(ValueError, match="legacy STEBBS master aliases"):
+        # gh#2671: older spellings of the master toggle are keys the model
+        # check refuses; the reader neither looks them up nor raises on them.
+        assert get_stebbsmethod_value({legacy_key: {"value": 1}}) is None
+        assert (
             get_stebbsmethod_value(
-                {
-                    "stebbs": {"enabled": {"value": False}},
-                    legacy_key: {"value": 1},
-                }
+                {"stebbs": {"enabled": {"value": False}}, legacy_key: {"value": 1}}
             )
-
-    def test_stebbsmethod_helper_rejects_duplicate_legacy_master_aliases(self):
-        from supy.data_model.validation.core.yaml_helpers import get_stebbsmethod_value
-
-        with pytest.raises(ValueError, match="Multiple legacy STEBBS master aliases"):
+            == 0
+        )
+        assert (
             get_stebbsmethod_value(
-                {
-                    "stebbsmethod": {"value": 0},
-                    "stebbs_method": {"value": 1},
-                }
+                {"stebbsmethod": {"value": 0}, "stebbs_method": {"value": 1}}
             )
+            is None
+        )
 
     @pytest.mark.parametrize(
         "flat_key",
@@ -5444,8 +5433,12 @@ class TestPhaseBRenameAwareLookups:
         assert get_stebbsmethod_value({"stebbs": {"enabled": {"value": "yes"}}}) == 1
         assert get_stebbsmethod_value({"stebbs": {"enabled": {"value": "off"}}}) == 0
 
-    def test_stebbsmethod_helper_rejects_malformed_legacy_stebbs_mapping(self):
+    def test_stebbsmethod_helper_treats_unreadable_scalar_toggle_as_absent(self):
         from supy.data_model.validation.core.yaml_helpers import get_stebbsmethod_value
 
-        with pytest.raises(ValueError, match="Legacy 'stebbs' mappings"):
-            get_stebbsmethod_value({"stebbs": {"foo": 1}})
+        # gh#2671: the older scalar toggle is read only when it is 0, 1 or 2;
+        # anything else is left to the model check instead of raising.
+        assert get_stebbsmethod_value({"stebbs": {"foo": 1}}) is None
+        assert get_stebbsmethod_value({"stebbs": {"value": 9}}) is None
+        assert get_stebbsmethod_value({"stebbs": "on"}) is None
+        assert get_stebbsmethod_value({"stebbs": {"value": 2}}) == 2

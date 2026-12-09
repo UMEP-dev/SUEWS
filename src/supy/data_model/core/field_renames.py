@@ -19,7 +19,6 @@ from .physics_families import (
     PHYSICS_PUBLIC_KEY_ALIASES,
     STEBBS_PUBLIC_KEY_ALIASES,
     coerce_nested_to_flat,
-    flatten_physics_in_config,
 )
 from .physics_orthogonal import (
     coerce_orthogonal_to_flat,
@@ -1646,7 +1645,8 @@ def read_physics_key(
                 if alias in physics:
                     physics["storage_heat"] = physics[alias]
                     break
-        fold_storage_heat_ohm_inc_qf(physics, "ModelPhysics")
+        # Current spellings only, as the loader reads them (gh#2671).
+        fold_storage_heat_ohm_inc_qf(physics, "ModelPhysics", legacy_nested=False)
     if new_name == "kdown_split_method" and isinstance(physics, Mapping):
         physics = dict(physics)
         fold_kdown_split_constant_direct_fraction(
@@ -1804,44 +1804,6 @@ def rename_keys_recursive(
         ]
 
     return data
-
-
-def normalise_yaml_renames(data: Any) -> Any:
-    """Rewrite legacy field spellings in a loaded YAML mapping to current names.
-
-    ``SUEWSConfig.from_yaml`` normalises old->new before validation, so the
-    normal load path already sees current names. The standalone Phase B/C
-    validation path (``suews validate`` in BC / C / AC modes) inspects the raw
-    user YAML without going through ``from_yaml``, so a still-compatible config
-    written with a legacy spelling would otherwise be looked up by the current
-    name and silently missed (gh#1457). Normalising once at each phase's load
-    chokepoint lets every rule match either spelling.
-
-    If both a legacy and its current spelling are present (ambiguous), the data
-    is returned unchanged so the downstream validation path reports the
-    conflict, rather than this normalisation step raising. This guarantees the
-    helper can only resolve rename-blindness, never introduce a new failure.
-    """
-    if not isinstance(data, dict):
-        return data
-    try:
-        normalised = rename_keys_recursive(data, RAW_YAML_FIELD_RENAMES)
-    except ValueError:
-        return data
-
-    model = normalised.get("model")
-    if isinstance(model, dict):
-        physics = model.get("physics")
-        if isinstance(physics, dict):
-            physics = fold_stebbs_physics(
-                physics,
-                "ModelPhysics",
-                warn=False,
-            )
-            model["physics"] = physics
-            flatten_physics_in_config(normalised)
-
-    return normalised
 
 
 def reverse_field_renames(data: dict) -> dict:

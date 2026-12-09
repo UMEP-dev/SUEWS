@@ -29,7 +29,7 @@ Phase A implements a systematic comparison algorithm that:
 1. **Recursively traverses** both user and standard YAML structures
 2. **Identifies missing parameters** at all nesting levels
 3. **Classifies parameters** by importance (critical vs optional)
-4. **Handles outdated names** with automatic renaming
+4. **Leaves names alone**: outdated names are the converter's job (see below)
 5. **Preserves user parameter customisations** not in standard
 
 ## Technical Implementation
@@ -38,7 +38,6 @@ Phase A implements a systematic comparison algorithm that:
 
 - `find_missing_parameters()`: Recursive parameter detection
 - `find_missing_parameters_in_lists()`: Missing parameter detection in list structures
-- `handle_renamed_parameters()`: Outdated parameter renaming
 - `find_extra_parameters()`: NOT IN STANDARD detection
 - `find_extra_parameters_in_lists()`: Extra parameter detection in list structures
 - `categorise_extra_parameters()`: Classify extra parameters by Pydantic location constraints
@@ -64,16 +63,6 @@ PHYSICS_OPTIONS = {
     'gsmodel', 'snowuse', 'stebbsmethod', 'rcmethod',
     'same_albedo_wall', 'same_albedo_roof', 'same_emissivity_wall',
     'same_emissivity_roof', 'setpointmethod'
-}
-
-# Outdated parameter mappings
-RENAMED_PARAMS = {
-    'cp': 'rho_cp',
-    'diagmethod': 'rslmethod',
-    'localclimatemethod': 'rsllevel',
-    'chanohm': 'ch_anohm',
-    'cpanohm': 'rho_cp_anohm',
-    'kkanohm': 'k_anohm'
 }
 ```
 
@@ -342,41 +331,13 @@ def validate_forcing_data(user_yaml_file: str) -> tuple:
 
 ## Outdated Parameter Handling
 
-### Automatic Renaming Process
-
-1. **Detection Phase:**
-   - Scans YAML content line by line
-   - Matches parameter names against `RENAMED_PARAMS` keys
-   - Preserves original indentation and values
-
-2. **Renaming Phase:**
-   - Replaces old parameter name with new name
-   - Adds temporary inline comment during processing
-   - Maintains original parameter value
-
-3. **Clean-up Phase:**
-   - Removes temporary inline comments for clean output
-   - Final YAML contains no processing markers
-
-4. **Documentation Phase:**
-   - Records all renamings in analysis report
-   - Provides old→new mapping for user verification
-
-### Example Renaming
-
-```yaml
-# Before Phase A processing (user file with outdated parameter names)
-model:
-  physics:
-    diagmethod:
-      value: 2
-
-# After Phase A processing (clean YAML output with updated names)
-model:
-  physics:
-    rslmethod:
-      value: 2
-```
+The structure check does not rename outdated parameters (gh#2671). A file
+labelled with an older `schema_version` is converted to the current schema
+once, at the validator's entry, by the converter (`to_current_schema`), and a
+notice says so. An outdated name in a current or unlabelled file is not
+rewritten: the model check refuses it as `SUEWSConfig.from_yaml` does, so
+`suews validate` gives the loader's verdict. `suews convert` brings such a
+file to current names.
 
 ## Not In Standard Parameter Handling
 
@@ -707,7 +668,7 @@ def check_file_differs_from_master(file_path: str) -> bool:
 
 1. **Use dev mode** when working with experimental features
 2. **Update PHYSICS_OPTIONS** when adding new physics parameters
-3. **Add RENAMED_PARAMS entries** when deprecating parameters
+3. **Record renames in the converter**, not here, when deprecating parameters
 4. **Test both modes** to ensure consistent behaviour
 5. **Update allowed nested sections** when extending Pydantic model
 

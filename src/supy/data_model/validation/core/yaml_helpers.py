@@ -17,7 +17,6 @@ from ....constants import SEC_PER_HOUR
 from ...core.field_renames import (
     RAW_YAML_FIELD_RENAMES,
     STEBBS_PHYSICS_LEAF_RENAMES,
-    normalise_yaml_renames,
     read_renamed_key,
 )
 from ...core.physics_families import coerce_nested_to_flat
@@ -100,24 +99,20 @@ except ImportError:
 
 
 def load_user_yaml_normalised(path: str) -> Any:
-    """Load a user YAML file and normalise legacy field spellings to current names.
+    """Load a user YAML file with canonical profile keys.
 
-    The single load chokepoint for the standalone validation pipeline (gh#1457).
-    Routing every raw user-YAML read through this helper means a new load site
-    cannot silently forget to normalise: ``SUEWSConfig.from_yaml`` normalises
-    before validation, but the standalone Phase B/C path does not, so rules that
-    look up the current name would otherwise miss a legacy spelling.
+    Older field spellings are not renamed: the validator reads a document at
+    the current schema, and the loader refuses older spellings in it, so the
+    checks report them as the loader does (gh#2671).
 
     Args:
         path: Path to the user YAML file.
 
     Returns:
-        The parsed YAML with legacy field spellings rewritten to current names
-        (or untouched if both a legacy and current spelling are present; see
-        ``normalise_yaml_renames``).
+        The parsed YAML with hourly and ten-minute profile keys made canonical.
     """
     with open(path, "r", encoding="utf-8") as f:
-        data = normalise_yaml_renames(yaml.safe_load(f))
+        data = yaml.safe_load(f)
     data, _ = normalise_hourly_profile_keys_in_raw_config(data)
     data, _ = normalise_ten_minute_profile_keys_in_raw_config(data)
     return data

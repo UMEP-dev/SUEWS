@@ -137,17 +137,17 @@ _SPARTACUS_ONLY_VL_FIELDS = frozenset(
 
 
 def _normalise_config_for_current_schema(config: object) -> object:
-    """Normalise accepted legacy physics/rename forms and numeric-string ``sfr`` on a copy.
+    """Fold current readable physics forms and numeric-string ``sfr`` on a copy.
 
     Matches ``ValidationEngine``, ``SUEWSConfig.from_yaml``, and
-    ``coerce_land_cover_fraction`` so dry-run accepts supported legacy
-    representations (such as flat ``stebbs: 0`` plus flat STEBBS switches) and
-    valid numeric-string ``sfr`` scalars consistently under ``suggest``,
-    ``off``, and ``apply``, while invalid strings and booleans stay untouched.
+    ``coerce_land_cover_fraction`` so dry-run accepts the current readable
+    forms and valid numeric-string ``sfr`` scalars consistently under
+    ``suggest``, ``off``, and ``apply``, while invalid strings and booleans
+    stay untouched. Older spellings and forms are not rewritten: the loader
+    refuses them in a current file, and so does the dry run (gh#2671).
     """
     if not isinstance(config, dict):
         return config
-    from ..data_model.core.field_renames import fold_stebbs_physics
     from ..data_model.core.type import (
         is_anthropogenic_emissions_active,
         site_any_veg_active,
@@ -167,11 +167,6 @@ def _normalise_config_for_current_schema(config: object) -> object:
 
     schema_cfg = normalise_config(config).data
     model = schema_cfg.get("model")
-    if isinstance(model, dict) and isinstance(model.get("physics"), dict):
-        model["physics"] = fold_stebbs_physics(
-            model["physics"], "model.physics", warn=False
-        )
-        flatten_physics_in_config(schema_cfg)
     # Strip inactive scheme-gated fields on the schema copy so current JSON
     # Schema matches the conditional SUEWSConfig contract (gh#2363) without
     # modifying schema.json; active fields remain strictly validated by both

@@ -115,8 +115,8 @@ class TestSiteLongitudeInput:
             self._load(sample_config_dict, tmp_path, entry)
         assert "extra_forbidden" in str(exc.value)
 
-    def test_validation_folds_only_site_properties(self, tmp_path):
-        """The supported soil alias is folded; longitude-like metadata stays intact."""
+    def test_validation_reader_renames_nothing(self, tmp_path):
+        """The validator's reader renames no older spelling (gh#2671); metadata stays intact."""
         from supy.data_model.validation.core.yaml_helpers import load_user_yaml_normalised
 
         data = {
@@ -133,8 +133,6 @@ class TestSiteLongitudeInput:
             ],
         }
         expected = deepcopy(data)
-        paved = expected["sites"][0]["properties"]["land_cover"]["paved"]
-        paved["soil_depth"] = paved.pop("soildepth")
         path = _write_yaml(tmp_path, data)
         original_bytes = path.read_bytes()
         assert load_user_yaml_normalised(str(path)) == expected
@@ -181,8 +179,8 @@ class TestSiteLongitudeInput:
         assert normalised == original
         assert data == original
 
-    def test_unchecked_input_folds_spelling_without_resolving_defaults(self, sample_config_dict, tmp_path):
-        """After supported raw renames, unchecked data still needs full validation."""
+    def test_unchecked_input_keeps_spelling_without_resolving_defaults(self, sample_config_dict, tmp_path):
+        """The reader keeps older spellings (gh#2671); unchecked data still needs full validation."""
         from supy.data_model.validation.core.yaml_helpers import load_user_yaml_normalised
 
         props = sample_config_dict["sites"][0]["properties"]
@@ -194,8 +192,8 @@ class TestSiteLongitudeInput:
         prepared = load_user_yaml_normalised(str(path))
         unchecked = SUEWSConfig.from_dict(prepared, use_conditional_validation=False)
         raw = unchecked.sites[0]["properties"]
-        assert raw["land_cover"]["paved"]["soil_depth"] == value
-        assert "soildepth" not in raw["land_cover"]["paved"]
+        assert raw["land_cover"]["paved"]["soildepth"] == value
+        assert "soil_depth" not in raw["land_cover"]["paved"]
         assert raw["lon"] == props["lon"]
         assert "lng" not in raw
         with pytest.raises(ValueError, match=r"sites\[gridiv=1\]\.properties\.lon"):

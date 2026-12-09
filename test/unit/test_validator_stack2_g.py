@@ -166,13 +166,13 @@ def test_style_ledger_preserves_style_across_delete_reinsert_rename_and_dump() -
         "sites:\n"
         "  - gridiv: 1\n"
         "    properties:\n"
-        "      soildepth: {value: 350.0, ref: {desc: 'legacy depth'}}\n"
+        "      soil_depth: {value: 350.0, ref: {desc: 'legacy depth'}}\n"
         "      snowalb: 0.5\n"
         "      dz: [0.2, 0.1, 0.5]\n"
     )
     doc = ConfigDocument.from_text(raw_yaml, normalise=True)
 
-    # Rename normalised soildepth -> soil_depth while carrying style and ref.
+    # Normalising keeps the wrapped soil_depth's style and ref.
     assert doc.read("sites[0].properties.soil_depth") == pytest.approx(350.0)
     assert (
         doc.style_ledger.wrapper_style("sites[0].properties.soil_depth") == "ref_value"
@@ -1878,9 +1878,16 @@ def test_astra_r1_ledger_immutability_relocations_profile_order_and_null_ref() -
     ref_view.shape = (2, 1)
     assert ledger_arr.ref_metadata("a")["samples"].shape == (2,)  # type: ignore[index]
 
-    # Minor 6: STEBBS flat physics relocation preserves ledger provenance on canonical path.
+    # Minor 6: a nested STEBBS switch keeps its ledger provenance. (The flat
+    # rcmethod spelling is no longer relocated by normalising: gh#2671.)
     stebbs_doc = ConfigDocument.from_dict(
-        {"model": {"physics": {"rcmethod": {"value": 0, "ref": {"ID": "src-rc"}}}}},
+        {
+            "model": {
+                "physics": {
+                    "stebbs": {"capacitance": {"value": 0, "ref": {"ID": "src-rc"}}}
+                }
+            }
+        },
         normalise=True,
     )
     canon_rc = "model.physics.stebbs.capacitance"
@@ -2276,32 +2283,9 @@ def test_r10_r1_provenance_replay_physics_selector_ledger_numeric_noops_and_sing
         "value": 1,
         "ref": {"ID": "kdown-src"},
     }
-    # Also verify scheme + wrapped ohm_inc_qf form refreshes both selector and relocated sub-option provenance.
-    sh_scheme_doc = ConfigDocument.from_dict(
-        {
-            "model": {
-                "physics": {
-                    "storage_heat": {
-                        "scheme": "ohm",
-                        "ohm_inc_qf": {"value": 1, "ref": {"ID": "qf-src"}},
-                        "ref": {"ID": "scheme-src"},
-                    }
-                }
-            }
-        },
-        normalise=True,
-    )
-    assert sh_scheme_doc.style_ledger.ref_metadata(sh_path) == {"ID": "scheme-src"}
-    assert sh_scheme_doc.style_ledger.ref_metadata("model.physics.ohm_inc_qf") == {
-        "ID": "qf-src"
-    }
-    assert sh_scheme_doc.apply_patches([
-        ConfigPatch(sh_path, "delete"),
-        ConfigPatch(sh_path, "set", 4),
-    ]).data["model"]["physics"]["storage_heat"] == {
-        "value": 4,
-        "ref": {"ID": "scheme-src"},
-    }
+    # The scheme + nested ``storage_heat.ohm_inc_qf`` sub-case was removed:
+    # that is the 2026.5 spelling, which the converter owns and normalising no
+    # longer moves (gh#2671).
 
     # Minor 1: numeric type and signed-zero changes are NOT dropped as no-ops.
     num_base = {
@@ -2452,30 +2436,17 @@ def test_r10_r2_stebbs_master_ledger_complex_nan_arrays_property_enum_and_numpy_
     None
 ):
     """STEBBS master->section refreshes ledger, complex-NaN arrays are not no-ops, properties/serializers isolate enums, and NumPy dtypes detach."""
-    # Major 1: STEBBS master toggle decomposition refreshes model.physics.stebbs to a bare container
-    # while keeping provenance on model.physics.stebbs.enabled.
+    # Major 1 (STEBBS master toggle decomposition) was removed with the
+    # decomposition itself: normalising no longer folds the flat master
+    # toggle; the converter owns that form (gh#2671).
     stebbs_master_doc = ConfigDocument.from_dict(
         {"model": {"physics": {"stebbs": {"value": 1, "ref": {"ID": "src"}}}}},
         normalise=True,
     )
-    assert (
-        stebbs_master_doc.style_ledger.wrapper_style("model.physics.stebbs") == "bare"
-    )
-    assert (
-        stebbs_master_doc.style_ledger.get("model.physics.stebbs").is_container is True
-    )  # type: ignore[union-attr]
-    assert stebbs_master_doc.style_ledger.ref_metadata("model.physics.stebbs") is None
-    assert stebbs_master_doc.style_ledger.ref_metadata(
-        "model.physics.stebbs.enabled"
-    ) == {"ID": "src"}
-    saved_block = stebbs_master_doc.read("model.physics.stebbs")
-    rebuilt_stebbs = stebbs_master_doc.apply_patches([
-        ConfigPatch("model.physics.stebbs", "delete"),
-        ConfigPatch("model.physics.stebbs", "set", saved_block, default_wrapped=False),
-    ])
-    assert rebuilt_stebbs.data["model"]["physics"]["stebbs"] == saved_block
-    assert "enabled" in rebuilt_stebbs.data["model"]["physics"]["stebbs"]
-    assert "value" not in rebuilt_stebbs.data["model"]["physics"]["stebbs"]
+    assert stebbs_master_doc.data["model"]["physics"]["stebbs"] == {
+        "value": 1,
+        "ref": {"ID": "src"},
+    }
 
     # Major 2: complex NumPy arrays with NaN in one component and differing other component are NOT no-ops.
     c_base = {

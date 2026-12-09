@@ -60,7 +60,9 @@ def _all_glass_config(key: str, value) -> dict:
 
 
 def _suggestions(key: str, value) -> list:
-    return collect_science_suggestions(_all_glass_config(key, value), "2012-01-01", 2012)
+    return collect_science_suggestions(
+        _all_glass_config(key, value), "2012-01-01", 2012
+    )
 
 
 @pytest.mark.parametrize("form", sorted(_PROVIDED_FORMS))
@@ -88,15 +90,15 @@ def test_stebbsmethod_reader_reads_the_public_key():
     """The composed STEBBS method follows ``parameter_source`` like ``parameters``."""
     enabled = {"value": True}
     assert (
-        get_stebbsmethod_value(
-            {"stebbs": {"enabled": enabled, "parameter_source": "provided"}}
-        )
+        get_stebbsmethod_value({
+            "stebbs": {"enabled": enabled, "parameter_source": "provided"}
+        })
         == 2
     )
     assert (
-        get_stebbsmethod_value(
-            {"stebbs": {"enabled": enabled, "parameter_source": {"value": "default"}}}
-        )
+        get_stebbsmethod_value({
+            "stebbs": {"enabled": enabled, "parameter_source": {"value": "default"}}
+        })
         == 1
     )
     # A block holding only the public key is the nested block, switched off.

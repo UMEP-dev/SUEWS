@@ -42,17 +42,46 @@ release's own installed package in that environment. The closing rule is applied
 and the export fails if any object schema with named properties is left
 open to other keys.
 
+The manifest also records, under ``source``, the commit the release was
+built from and the evidence for it (``SOURCE_EVIDENCE``). ``--release``
+reads the commit from the wheel's ``supy/_version_scm.py``
+(``__commit_hash__``, evidence ``wheel-commit-hash``) and resolves it to a
+full SHA with git; a wheel that records none is refused unless
+``--source-commit <full sha>`` is given, and that commit is accepted
+(evidence ``sources-match-wheel``) only when every source file of the wheel
+equals the file at that commit, apart from the files generated at build
+time (``GENERATED_IN_WHEEL``). ``release-build-run`` is recorded by hand,
+for a commit identified from the release workflow's run on the tag.
+
+``--reexport`` rebuilds each frozen release's dependency environment (the
+release's wheel installed with the manifest's dependency cut-off, then
+supy itself removed), exports the schema from ``git archive`` of the
+recorded commit, which must be an ancestor of ``--base-ref``, and fails
+unless the export reproduces the stored ``schema.json`` digest; a pydantic
+or pydantic_core version other than the manifest's is a problem of its own.
+It needs the network and ``uv``. ``--append-only BASE_REF`` fails if a file
+of a leaf present at ``BASE_REF`` has changed or gone (a manifest may only
+gain ``source`` where it had none), or if ``index.json`` lost a leaf or
+dropped a pending release whose leaf was not added.
+
 Usage
 -----
     # a release: install its wheel from PyPI, verified by digest, and freeze it
     python scripts/data_model/freeze_configuration_schema.py --release 2026.6.5
 
     # integrity: index against leaves, pending rule, digests, canonical bytes,
-    # closure, mapping
+    # closure, mapping, source record
     python scripts/data_model/freeze_configuration_schema.py --check
 
     # a release PR: add the new tag to the index's pending list, then --check
     python scripts/data_model/freeze_configuration_schema.py --mark-pending 2026.12.1
+
+    # reproduce each stored schema from the commit its release was built from
+    python scripts/data_model/freeze_configuration_schema.py --reexport
+    python scripts/data_model/freeze_configuration_schema.py --reexport 2026.6.5
+
+    # released artefacts unchanged against a base
+    python scripts/data_model/freeze_configuration_schema.py --append-only origin/master
 
 A release environment is ``uv venv --python 3.12``; the release's wheel for
 that interpreter is downloaded, checked against PyPI's sha256 and installed
@@ -82,9 +111,11 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 import urllib.error
 import urllib.request
+import zipfile
 
 REPO = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
@@ -132,6 +163,33 @@ PRE_SCHEMA_RELEASES: frozenset[str] = frozenset({
 LEAF_FILES = ("schema.json", "manifest.json")
 RELEASE_TAG = re.compile(r"\d+\.\d+\.\d+(\.\d+)?")
 RELEASE_LABEL = re.compile(r"\d{4}\.\d{1,2}")
+FULL_SHA = re.compile(r"[0-9a-f]{40}")
+SHORT_SHA = re.compile(r"[0-9a-f]{7,40}")
+DEFAULT_BASE_REF = "origin/master"
+
+# How a manifest's source commit is known to be the one the release was built
+# from:
+#   wheel-commit-hash    the wheel's supy/_version_scm.py names the commit
+#                        (__commit_hash__), resolved to a full SHA with git;
+#   release-build-run    the release workflow's run on the tag built it from
+#                        this commit (recorded by hand, with the run named in
+#                        the PR that recorded it);
+#   sources-match-wheel  every source file of the wheel equals the file at
+#                        this commit, apart from GENERATED_IN_WHEEL.
+SOURCE_EVIDENCE = ("wheel-commit-hash", "release-build-run", "sources-match-wheel")
+
+# Files of a wheel's supy/ package that are written at build time, not taken
+# from git, so they are left out when a wheel's sources are compared with a
+# commit (a prefix ending in "/" names a directory). Every other source file
+# must be in the commit with the same bytes.
+GENERATED_IN_WHEEL = (
+    "supy/_version_scm.py",
+    "supy/supy_driver.py",
+    "supy/_vendor/f90wrap/",
+    "supy/knowledge/pack/current/manifest.json",
+)
+# The files of a wheel that count as its sources in that comparison.
+WHEEL_SOURCE_SUFFIXES = (".py", ".json", ".yml", ".yaml")
 
 
 class FreezeFailure(RuntimeError):
@@ -345,13 +403,42 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def export(python: Path) -> tuple[bytes, dict]:
+# Runs the inner script against a release's source tree rather than an
+# installed supy: a ``supy`` package object whose search path is the tree is
+# put in ``sys.modules`` first, so ``import supy.data_model`` reads the tree
+# and nothing runs ``supy/__init__.py`` (which needs the compiled driver).
+# Arguments: the tree's ``supy`` directory, the release tag, the inner
+# script, then the inner script's own arguments.
+SOURCE_LAUNCHER = """\
+import importlib.machinery, runpy, sys, types
+root, version, inner = sys.argv[1:4]
+spec = importlib.machinery.ModuleSpec("supy", None, is_package=True)
+spec.submodule_search_locations = [root]
+package = types.ModuleType("supy")
+package.__path__ = [root]
+package.__spec__ = spec
+package.__version__ = version
+package.__file__ = root + "/__init__.py"
+sys.modules["supy"] = package
+sys.argv = [inner, *sys.argv[4:]]
+runpy.run_path(inner, run_name="__main__")
+"""
+
+
+def export(python: Path, source: tuple[Path, str] | None = None) -> tuple[bytes, dict]:
     """Export the closed schema in two separate processes; return bytes, record.
 
     Each run gets a clean environment (``PATH``, a temporary ``HOME`` and
     ``TMPDIR``) and ``-P -s`` (no script or user site directory on
     ``sys.path``). The two runs must write the same bytes.
+
+    With ``source`` (the ``supy`` directory of a source tree and the release
+    tag), the package is read from that tree through ``SOURCE_LAUNCHER``
+    instead of the environment's installed supy.
     """
+    launcher = (
+        [] if source is None else ["-c", SOURCE_LAUNCHER, str(source[0]), source[1]]
+    )
     outputs = []
     with tempfile.TemporaryDirectory(prefix="freeze-out-") as tmp:
         for run in ("1", "2"):
@@ -368,6 +455,7 @@ def export(python: Path) -> tuple[bytes, dict]:
                     str(python),
                     "-P",
                     "-s",
+                    *launcher,
                     str(INNER),
                     "--schema",
                     str(schema_path),
@@ -390,6 +478,188 @@ def export(python: Path) -> tuple[bytes, dict]:
     if outputs[0][1].get("bases") != outputs[1][1].get("bases"):
         raise FreezeFailure("two exports of the same release gave different bases")
     return outputs[0]
+
+
+# ---------------------------------------------------------------------------
+# Source commits
+# ---------------------------------------------------------------------------
+
+
+def _git(*args: str, data: bool = False) -> subprocess.CompletedProcess:
+    """Run ``git -C REPO args``; the result is returned whatever its status."""
+    try:
+        return subprocess.run(
+            ["git", "-C", str(REPO), *args],
+            check=False,
+            capture_output=True,
+            text=not data,
+        )
+    except FileNotFoundError as exc:
+        raise FreezeFailure("git is not on PATH") from exc
+
+
+def resolve_commit(name: str) -> str | None:
+    """Return the full SHA of commit ``name`` in this clone, or ``None``.
+
+    ``None`` too when ``name`` is ambiguous; nothing is fetched.
+    """
+    proc = _git("rev-parse", "--verify", "--quiet", f"{name}^{{commit}}")
+    sha = proc.stdout.strip() if proc.returncode == 0 else ""
+    return sha if FULL_SHA.fullmatch(sha) else None
+
+
+def ensure_commit(sha: str) -> str | None:
+    """Make commit ``sha`` available, fetching it from ``origin`` if need be.
+
+    Returns ``None`` when it is available, otherwise the problem.
+    """
+    if _git("cat-file", "-e", f"{sha}^{{commit}}").returncode == 0:
+        return None
+    fetched = _git("fetch", "--quiet", "origin", sha)
+    if fetched.returncode == 0 and (
+        _git("cat-file", "-e", f"{sha}^{{commit}}").returncode == 0
+    ):
+        return None
+    detail = fetched.stderr.strip().splitlines()[-1:] if fetched.stderr else []
+    return f"commit {sha} is not in this clone and could not be fetched from origin" + (
+        f" ({detail[0]})" if detail else ""
+    )
+
+
+def ancestry_problem(sha: str, base_ref: str) -> str | None:
+    """Return why ``sha`` is not an ancestor of ``base_ref``, or ``None``."""
+    if resolve_commit(base_ref) is None:
+        return f"base ref {base_ref} is not a commit in this clone"
+    proc = _git("merge-base", "--is-ancestor", sha, base_ref)
+    if proc.returncode == 0:
+        return None
+    if proc.returncode == 1:
+        return f"commit {sha} is not an ancestor of {base_ref}"
+    return (
+        f"git merge-base --is-ancestor {sha} {base_ref} failed: {proc.stderr.strip()}"
+    )
+
+
+def archive_source(sha: str, dest: Path) -> Path:
+    """Extract ``src/supy`` at commit ``sha`` under ``dest``; return its ``supy``."""
+    archive = dest / "source.tar"
+    proc = _git("archive", "--format=tar", "-o", str(archive), sha, "src/supy")
+    if proc.returncode != 0:
+        raise FreezeFailure(f"git archive {sha} src/supy failed: {proc.stderr.strip()}")
+    tree = dest / "tree"
+    with tarfile.open(archive) as tar:
+        tar.extractall(tree, filter="data")
+    archive.unlink()
+    return tree / "src" / "supy"
+
+
+def wheel_commit_hash(wheel: Path) -> str | None:
+    """Return ``__commit_hash__`` of the wheel's ``supy/_version_scm.py``, if any."""
+    try:
+        with zipfile.ZipFile(wheel) as archive:
+            text = archive.read("supy/_version_scm.py").decode("utf-8")
+    except KeyError:
+        return None
+    except (OSError, zipfile.BadZipFile, UnicodeDecodeError) as exc:
+        raise FreezeFailure(
+            f"{wheel.name}: cannot read supy/_version_scm.py: {exc}"
+        ) from exc
+    for node in ast.parse(text).body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == "__commit_hash__"
+            for target in node.targets
+        ):
+            value = ast.literal_eval(node.value)
+            return str(value) if value else None
+    return None
+
+
+def _is_generated(name: str) -> bool:
+    return any(
+        name.startswith(entry) if entry.endswith("/") else name == entry
+        for entry in GENERATED_IN_WHEEL
+    )
+
+
+def wheel_source_differences(wheel: Path, source: Path) -> list[str]:
+    """Return the wheel's source files that differ from the tree at ``source``.
+
+    ``source`` is a ``src/supy`` directory, as ``archive_source`` returns.
+    A source file is any ``WHEEL_SOURCE_SUFFIXES`` file under ``supy/``
+    outside ``GENERATED_IN_WHEEL``; one missing from the tree is reported
+    with ``(absent at the commit)``.
+    """
+    differing = []
+    with zipfile.ZipFile(wheel) as archive:
+        for name in sorted(archive.namelist()):
+            if not (
+                name.startswith("supy/")
+                and name.endswith(WHEEL_SOURCE_SUFFIXES)
+                and not _is_generated(name)
+            ):
+                continue
+            path = source.parent / name
+            if not path.is_file():
+                differing.append(f"{name} (absent at the commit)")
+            elif path.read_bytes() != archive.read(name):
+                differing.append(name)
+    return differing
+
+
+def release_source(wheel: Path, source_commit: str | None = None) -> dict:
+    """Return the manifest's ``source`` record for the release built as ``wheel``.
+
+    The commit named by the wheel itself is used when there is one
+    (``wheel-commit-hash``); ``source_commit`` must then agree with it. A
+    wheel that names none needs ``source_commit``, a full SHA, which is
+    accepted only when the wheel's sources match it
+    (``sources-match-wheel``). Nothing is guessed: a commit that git cannot
+    resolve, or resolves ambiguously, is refused.
+    """
+    short = wheel_commit_hash(wheel)
+    if short is not None:
+        if not SHORT_SHA.fullmatch(short):
+            raise FreezeFailure(
+                f"{wheel.name} records __commit_hash__ {short!r}, which is not a "
+                "commit hash"
+            )
+        full = resolve_commit(short)
+        if full is None or not full.startswith(short):
+            raise FreezeFailure(
+                f"{wheel.name} was built from commit {short}, which git cannot "
+                "resolve to one commit in this clone; fetch origin and retry"
+            )
+        if source_commit is not None and source_commit != full:
+            raise FreezeFailure(
+                f"--source-commit {source_commit} is not the commit {full} that "
+                f"{wheel.name} records"
+            )
+        return {"commit": full, "evidence": "wheel-commit-hash"}
+    if source_commit is None:
+        raise FreezeFailure(
+            f"{wheel.name} records no commit (no __commit_hash__ in "
+            "supy/_version_scm.py); pass --source-commit <full sha> of the commit "
+            "it was built from, and the freezer will check that the wheel's "
+            "sources match that commit"
+        )
+    if not FULL_SHA.fullmatch(source_commit):
+        raise FreezeFailure(
+            f"--source-commit {source_commit!r} is not a full 40-character commit "
+            "SHA (see git rev-parse)"
+        )
+    problem = ensure_commit(source_commit)
+    if problem is not None:
+        raise FreezeFailure(problem)
+    with tempfile.TemporaryDirectory(prefix="freeze-source-") as tmp:
+        differing = wheel_source_differences(
+            wheel, archive_source(source_commit, Path(tmp))
+        )
+    if differing:
+        raise FreezeFailure(
+            f"the sources in {wheel.name} do not match commit {source_commit}: "
+            f"{len(differing)} files differ, first {', '.join(differing[:5])}"
+        )
+    return {"commit": source_commit, "evidence": "sources-match-wheel"}
 
 
 # ---------------------------------------------------------------------------
@@ -458,14 +728,18 @@ def release_lineage(version: str) -> str:
     return lineage
 
 
-def prepare_release(version: str, work: Path) -> tuple[str, bytes, bytes]:
+def prepare_release(
+    version: str, work: Path, source_commit: str | None = None
+) -> tuple[str, bytes, bytes]:
     """Export one release; return its lineage, schema bytes and manifest bytes.
 
-    Nothing under ``ARTEFACTS`` is written here.
+    Nothing under ``ARTEFACTS`` is written here. ``source_commit`` is passed
+    to ``release_source`` for a wheel that records no commit.
     """
     lineage = release_lineage(version)
     release = pypi_release(version)
     python, wheel = install_release(version, work, release)
+    source = release_source(work / "wheels" / wheel["filename"], source_commit)
     schema_bytes, record = export(python)
     if record["package_version"] != version:
         raise FreezeFailure(f"environment has supy {record['package_version']}")
@@ -497,6 +771,7 @@ def prepare_release(version: str, work: Path) -> tuple[str, bytes, bytes]:
             "exclude_newer": release["exclude_newer"],
         },
         "generator": "scripts/data_model/freeze_configuration_schema.py",
+        "source": source,
     }
     return lineage, schema_bytes, dump_json(manifest)
 
@@ -580,7 +855,10 @@ def _roll_back(
 # than the release itself: the interpreter, the resolved pydantic versions,
 # the wheel picked for the interpreter's platform and its digest, and the
 # dependency cut-off. They can differ between two machines that export the
-# same schema; every other field describes the release.
+# same schema; every other field describes the release. ``source`` is one of
+# those: it names the commit ``--reexport`` reproduces the schema from, so a
+# new export naming another commit is a change to the release, refused
+# without ``--force``, not an environment record kept quietly.
 ENVIRONMENT_FIELDS: tuple[tuple[str, ...], ...] = (
     ("python",),
     ("pydantic",),
@@ -624,7 +902,12 @@ def _leaf_differences(leaf: Path, schema_bytes: bytes, manifest_bytes: bytes):
     return release, not fields
 
 
-def freeze_releases(versions: list[str], work: Path, force: bool = False) -> None:
+def freeze_releases(
+    versions: list[str],
+    work: Path,
+    force: bool = False,
+    source_commit: str | None = None,
+) -> None:
     """Freeze ``versions``: validate, prepare every leaf, then publish them together.
 
     The committed artefacts must pass ``check()`` first, so a damaged index or
@@ -646,7 +929,11 @@ def freeze_releases(versions: list[str], work: Path, force: bool = False) -> Non
     pending = read_pending()
     for version in versions:
         release_lineage(version)
-    prepared = {version: prepare_release(version, work) for version in versions}
+    if source_commit is not None and len(versions) != 1:
+        raise FreezeFailure("--source-commit applies to one --release only")
+    prepared = {
+        version: prepare_release(version, work, source_commit) for version in versions
+    }
     files: dict[Path, bytes] = {}
     extra: dict[tuple[str, str], bytes] = {}
     unchanged: dict[str, str] = {}
@@ -815,6 +1102,24 @@ def _read_json(data: bytes):
         return None
 
 
+def source_problems(source) -> list[str]:
+    """Check a manifest's ``source`` record: a full commit SHA and its evidence."""
+    if source is None:
+        return ["no source (the commit the release was built from)"]
+    if not (isinstance(source, dict) and set(source) == {"commit", "evidence"}):
+        return ["source is not an object with exactly commit and evidence"]
+    problems = []
+    commit = source["commit"]
+    if not (isinstance(commit, str) and FULL_SHA.fullmatch(commit)):
+        problems.append(f"source commit {commit!r} is not a full 40-character SHA")
+    if source["evidence"] not in SOURCE_EVIDENCE:
+        problems.append(
+            f"source evidence {source['evidence']!r} is not one of "
+            f"{', '.join(SOURCE_EVIDENCE)}"
+        )
+    return problems
+
+
 def _leaf_problems(lineage: str, release: str) -> list[str]:
     """Check one leaf: files, canonical bytes, path, digests, closure, versions."""
     leaf = ARTEFACTS / lineage / release
@@ -870,6 +1175,10 @@ def _leaf_problems(lineage: str, release: str) -> list[str]:
             f"{lineage}/{release}/manifest.json: bases is not a map of model "
             "name -> [base model names]"
         )
+    problems += [
+        f"{lineage}/{release}/manifest.json: {problem}"
+        for problem in source_problems(manifest.get("source"))
+    ]
     expected = CURRENT_SCHEMA_VERSIONS.get(release)
     if expected is not None and manifest.get("current_schema_version") != expected:
         problems.append(
@@ -909,6 +1218,245 @@ def check() -> list[str]:
     return problems
 
 
+# ---------------------------------------------------------------------------
+# Re-export from the source commit
+# ---------------------------------------------------------------------------
+
+
+def frozen_leaves() -> dict[str, str]:
+    """Release tag -> lineage of every leaf on disk."""
+    return {
+        leaf.name: leaf.parent.name
+        for leaf in sorted(ARTEFACTS.glob("*/*"), key=lambda p: p.name)
+        if leaf.is_dir()
+    }
+
+
+def reexport_environment(release: str, manifest: dict, work: Path) -> Path:
+    """Build the release's dependency environment; return its interpreter.
+
+    The release's own wheel is installed as ``--release`` installs it, with
+    the manifest's dependency cut-off, and then supy itself is removed, so
+    the export can read the package only from the source tree.
+    """
+    found = pypi_release(release)
+    found["exclude_newer"] = manifest["package"]["exclude_newer"]
+    python, _ = install_release(release, work, found)
+    _run(["uv", "pip", "uninstall", "--quiet", "--python", str(python), "supy"])
+    return python
+
+
+def environment_versions(python: Path) -> dict[str, str]:
+    """Return the pydantic and pydantic_core versions ``python`` imports."""
+    code = (
+        "import json, pydantic, pydantic_core; print(json.dumps({'pydantic': "
+        "pydantic.VERSION, 'pydantic_core': pydantic_core.__version__}))"
+    )
+    out = _run([str(python), "-I", "-c", code], capture_output=True, text=True)
+    return json.loads(out.stdout)
+
+
+def reexport_problems(
+    label: str,
+    manifest: dict,
+    versions: dict[str, str],
+    schema_bytes: bytes,
+    record: dict,
+) -> list[str]:
+    """Compare a re-export with the manifest of its leaf; return the problems.
+
+    The environment's pydantic versions, the ``schema.json`` digest and the
+    record of the release itself (``current_schema_version``, ``bases``,
+    ``opened_before_closing``) are each reported on their own line.
+    """
+    problems = [
+        f"{label}: the environment has {name} {versions.get(name)}, the manifest "
+        f"records {manifest.get(name)}"
+        for name in ("pydantic", "pydantic_core")
+        if versions.get(name) != manifest.get(name)
+    ]
+    commit = manifest["source"]["commit"]
+    digest = digest_bytes(schema_bytes)
+    stored = manifest["files"]["schema.json"]
+    if digest != stored:
+        problems.append(
+            f"{label}: schema.json digest mismatch: the re-export from {commit} "
+            f"gives {digest}, the manifest records {stored}"
+        )
+    problems += [
+        f"{label}: {key} of the re-export from {commit} differs from the manifest"
+        for key in ("current_schema_version", "bases", "opened_before_closing")
+        if record.get(key) != manifest.get(key)
+    ]
+    return problems
+
+
+def reexport_release(
+    lineage: str, release: str, work: Path, base_ref: str
+) -> list[str]:
+    """Re-export one frozen release from its source commit; return the problems.
+
+    The commit must be available (fetched from ``origin`` if need be) and an
+    ancestor of ``base_ref``; a commit that is not is reported, and the
+    export still runs, so its digest is reported too.
+    """
+    label = f"{lineage}/{release}"
+    manifest = _read_json(
+        (ARTEFACTS / lineage / release / "manifest.json").read_bytes()
+    )
+    if not isinstance(manifest, dict):
+        return [f"{label}/manifest.json is not a JSON object"]
+    problems = [
+        f"{label}/manifest.json: {p}" for p in source_problems(manifest.get("source"))
+    ]
+    if problems:
+        return problems
+    commit = manifest["source"]["commit"]
+    missing = ensure_commit(commit)
+    if missing is not None:
+        return [f"{label}: {missing}"]
+    not_ancestor = ancestry_problem(commit, base_ref)
+    if not_ancestor is not None:
+        problems.append(f"{label}: {not_ancestor}")
+    python = reexport_environment(release, manifest, work)
+    versions = environment_versions(python)
+    with tempfile.TemporaryDirectory(prefix="freeze-reexport-") as tmp:
+        root = archive_source(commit, Path(tmp))
+        schema_bytes, record = export(python, source=(root, release))
+    return problems + reexport_problems(label, manifest, versions, schema_bytes, record)
+
+
+def reexport(releases: list[str], work: Path, base_ref: str) -> list[str]:
+    """Re-export ``releases`` (every frozen one when empty); return the problems."""
+    leaves = frozen_leaves()
+    chosen = releases or sorted(leaves, key=release_key)
+    problems = []
+    for release in chosen:
+        if release not in leaves:
+            problems.append(f"{release} has no frozen artefact")
+            continue
+        try:
+            found = reexport_release(leaves[release], release, work, base_ref)
+        except FreezeFailure as exc:
+            found = [f"{leaves[release]}/{release}: {exc}"]
+        problems += found
+        if not found:
+            print(f"re-export of {leaves[release]}/{release} reproduces schema.json")
+    return problems
+
+
+# ---------------------------------------------------------------------------
+# Append-only against a base
+# ---------------------------------------------------------------------------
+
+
+def _only_gains_source(old_bytes: bytes, new_bytes: bytes) -> bool:
+    """Tell whether the new manifest is the old one plus a ``source`` it lacked."""
+    old, new = _read_json(old_bytes), _read_json(new_bytes)
+    if not (isinstance(old, dict) and isinstance(new, dict)):
+        return False
+    if "source" in old or "source" not in new:
+        return False
+    return {key: value for key, value in new.items() if key != "source"} == old
+
+
+def _index_leaves(index) -> set[tuple[str, str]]:
+    lineages = index.get("lineages") if isinstance(index, dict) else None
+    if not isinstance(lineages, dict):
+        return set()
+    return {
+        (lineage, release)
+        for lineage, releases in lineages.items()
+        if isinstance(releases, dict)
+        for release in releases
+    }
+
+
+def _index_pending(index) -> set[str]:
+    pending = index.get("pending") if isinstance(index, dict) else None
+    return (
+        {tag for tag in pending if isinstance(tag, str)}
+        if isinstance(pending, list)
+        else set()
+    )
+
+
+def index_append_problems(old_bytes: bytes, base_ref: str) -> list[str]:
+    """Compare ``index.json`` with its bytes at the base, by meaning.
+
+    Every leaf the base lists must still be listed (its digest is tied to
+    the leaf by ``--check``); a release may leave ``pending`` only when its
+    leaf is added. Added leaves and added pending tags (``--mark-pending``)
+    are allowed.
+    """
+    old = _read_json(old_bytes)
+    new = _read_json(INDEX.read_bytes()) if INDEX.is_file() else None
+    if not isinstance(new, dict):
+        return [f"index.json is missing or not a JSON object (it is one at {base_ref})"]
+    old_leaves, new_leaves = _index_leaves(old), _index_leaves(new)
+    problems = [
+        f"index.json no longer lists {lineage}/{release}, which it lists at {base_ref}"
+        for lineage, release in sorted(old_leaves - new_leaves)
+    ]
+    added = {release for _, release in new_leaves - old_leaves}
+    problems += [
+        f"index.json drops {tag} from pending, but no leaf for {tag} is added"
+        for tag in sorted(_index_pending(old) - _index_pending(new), key=release_key)
+        if tag not in added
+    ]
+    return problems
+
+
+def append_only_problems(base_ref: str) -> list[str]:
+    """Return how the artefacts change what ``base_ref`` holds, beyond additions.
+
+    Every file under ``ARTEFACTS`` at ``base_ref`` must be on disk with the
+    same bytes, except ``index.json`` (``index_append_problems``) and a
+    ``manifest.json`` that only gains a ``source`` record it lacked at the
+    base (the one-time addition of ``source`` to the leaves frozen before it
+    was recorded); a ``source`` present at the base never changes.
+    """
+    if resolve_commit(base_ref) is None:
+        return [f"base ref {base_ref} is not a commit in this clone"]
+    rel = ARTEFACTS.relative_to(REPO).as_posix()
+    listing = _git("ls-tree", "-r", "-z", "--name-only", base_ref, "--", rel)
+    if listing.returncode != 0:
+        return [f"git ls-tree {base_ref} -- {rel} failed: {listing.stderr.strip()}"]
+    problems = []
+    for name in sorted(n for n in listing.stdout.split("\0") if n):
+        sub = name[len(rel) + 1 :]
+        shown = _git("show", f"{base_ref}:{name}", data=True)
+        if shown.returncode != 0:
+            problems.append(f"{sub}: cannot be read at {base_ref}")
+            continue
+        old = shown.stdout
+        if sub == "index.json":
+            problems += index_append_problems(old, base_ref)
+            continue
+        path = ARTEFACTS / sub
+        if not path.is_file():
+            problems.append(f"{sub} is at {base_ref} but is gone")
+            continue
+        new = path.read_bytes()
+        if new == old or (
+            path.name == "manifest.json" and _only_gains_source(old, new)
+        ):
+            continue
+        problems.append(
+            f"{sub} differs from {base_ref}; a released artefact never changes"
+        )
+    return problems
+
+
+def _report(problems: list[str], ok: str) -> int:
+    for problem in problems:
+        print(f"FAIL {problem}", file=sys.stderr)
+    if problems:
+        return 1
+    print(ok)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--release", action="append", default=[], help="release tag")
@@ -917,6 +1465,20 @@ def main(argv: list[str] | None = None) -> int:
         "--mark-pending",
         metavar="TAG",
         help="add a newly tagged release to the index's pending list, then check",
+    )
+    parser.add_argument(
+        "--reexport",
+        nargs="*",
+        metavar="RELEASE",
+        help=(
+            "re-export frozen releases (default: all) from the commit each was "
+            "built from and compare with the stored digest; needs network and uv"
+        ),
+    )
+    parser.add_argument(
+        "--append-only",
+        metavar="BASE_REF",
+        help="fail if a released artefact present at BASE_REF changed or vanished",
     )
     parser.add_argument(
         "--work-dir",
@@ -928,26 +1490,65 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="with --release: replace an already-frozen release whose export differs",
     )
+    parser.add_argument(
+        "--source-commit",
+        metavar="SHA",
+        help=(
+            "with one --release whose wheel records no commit: the full SHA it "
+            "was built from, accepted only if the wheel's sources match it"
+        ),
+    )
+    parser.add_argument(
+        "--base-ref",
+        default=DEFAULT_BASE_REF,
+        help=(
+            "with --reexport: each source commit must be an ancestor of this "
+            f"ref (default: {DEFAULT_BASE_REF})"
+        ),
+    )
     args = parser.parse_args(argv)
-    if [bool(args.release), args.check, bool(args.mark_pending)].count(True) != 1:
-        parser.error("give one of --release, --check or --mark-pending")
+    modes = [
+        bool(args.release),
+        args.check,
+        bool(args.mark_pending),
+        args.reexport is not None,
+        bool(args.append_only),
+    ]
+    if modes.count(True) != 1:
+        parser.error(
+            "give one of --release, --check, --mark-pending, --reexport or "
+            "--append-only"
+        )
     if args.force and not args.release:
         parser.error("--force applies to --release only")
+    if args.source_commit is not None and len(args.release) != 1:
+        parser.error("--source-commit applies to one --release only")
+    if args.base_ref != DEFAULT_BASE_REF and args.reexport is None:
+        parser.error("--base-ref applies to --reexport only")
     try:
         if args.mark_pending:
             mark_pending(args.mark_pending)
         if args.check or args.mark_pending:
-            problems = check()
-            for problem in problems:
-                print(f"FAIL {problem}", file=sys.stderr)
-            if problems:
-                return 1
-            print("frozen configuration schemas: OK")
-            return 0
+            return _report(check(), "frozen configuration schemas: OK")
+        if args.append_only:
+            return _report(
+                append_only_problems(args.append_only),
+                f"released configuration schemas unchanged since {args.append_only}: OK",
+            )
         with tempfile.TemporaryDirectory(prefix="freeze-env-") as tmp:
             work = (args.work_dir or Path(tmp)).resolve()
             work.mkdir(parents=True, exist_ok=True)
-            freeze_releases(args.release, work, force=args.force)
+            if args.reexport is not None:
+                return _report(
+                    reexport(args.reexport, work, args.base_ref),
+                    "re-exported configuration schemas: OK",
+                )
+            freeze_releases(
+                args.release,
+                work,
+                force=args.force,
+                source_commit=args.source_commit,
+            )
     except FreezeFailure as exc:
         print(f"FAIL {exc}", file=sys.stderr)
         return 1

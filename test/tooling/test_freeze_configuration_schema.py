@@ -290,6 +290,11 @@ NEW_LINEAGE = "9999.1"
 # .devN labels, so the tests cannot rely on finding one there.
 DEV_LINEAGE = "9999.1.dev1"
 
+# The source record the fake releases are frozen with; release_source itself
+# is tested against a temporary git repository at the end.
+FAKE_SOURCE = {"commit": "a" * 40, "evidence": "wheel-commit-hash"}
+
+
 # The registry the isolated freezer reads: tag -> schema_version or None.
 REGISTRY: dict[str, str | None] = {}
 
@@ -604,6 +609,9 @@ def test_prepare_refuses_an_environment_that_is_not_the_release(
             tmp_path / "python",
             {"filename": "supy-fake.whl", "sha256": "0" * 64},
         ),
+    )
+    monkeypatch.setattr(
+        freezer, "release_source", lambda wheel, source_commit=None: dict(FAKE_SOURCE)
     )
     monkeypatch.setattr(freezer, "export", lambda python: (b"{}\n", record))
     with pytest.raises(freezer.FreezeFailure, match=re.escape(message)):
@@ -969,7 +977,13 @@ def _fake_package(tmp_path: Path, loose: dict) -> Path:
 
 
 def _fake_install(monkeypatch, python: Path) -> None:
-    """Make main() --release take ``python`` as the release's environment."""
+    """Make main() --release take ``python`` as the release's environment.
+
+    The fake wheel is not a file, so its source record is given too.
+    """
+    monkeypatch.setattr(
+        freezer, "release_source", lambda wheel, source_commit=None: dict(FAKE_SOURCE)
+    )
     monkeypatch.setattr(
         freezer,
         "pypi_release",
@@ -1135,6 +1149,7 @@ def test_main_writes_the_leaf_and_drops_the_tag_from_pending(
     # Reached through Optional and list annotations; Plain has no base model
     # other than BaseModel, so it is left out.
     assert manifest["bases"] == {"Loose": ["Section"], "SUEWSConfig": ["Section"]}
+    assert manifest["source"] == FAKE_SOURCE
     assert freezer.read_pending() == []
     assert freezer.check() == []
 
@@ -1360,3 +1375,388 @@ def test_force_needs_release(capsys) -> None:
         freezer.main(["--check", "--force"])
     assert caught.value.code == 2
     assert "--force applies to --release only" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------------------
+# The source record, --reexport and --append-only
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("source", "problem"),
+    [
+        (None, "no source (the commit the release was built from)"),
+        (
+            {"commit": "a" * 40},
+            "source is not an object with exactly commit and evidence",
+        ),
+        (
+            {"commit": "a" * 12, "evidence": "wheel-commit-hash"},
+            f"source commit {'a' * 12!r} is not a full 40-character SHA",
+        ),
+        (
+            {"commit": "A" * 40, "evidence": "wheel-commit-hash"},
+            f"source commit {'A' * 40!r} is not a full 40-character SHA",
+        ),
+        (
+            {"commit": "a" * 40, "evidence": "tag"},
+            "source evidence 'tag' is not one of wheel-commit-hash, "
+            "release-build-run, sources-match-wheel",
+        ),
+    ],
+    ids=["missing", "no evidence", "short", "upper case", "unknown evidence"],
+)
+def test_check_reports_a_bad_source_record(isolated: Path, source, problem) -> None:
+    lineage, release, leaf = _newest_leaf(isolated)
+    manifest = json.loads((leaf / "manifest.json").read_bytes())
+    if source is None:
+        del manifest["source"]
+    else:
+        manifest["source"] = source
+    (leaf / "manifest.json").write_bytes(freezer.dump_json(manifest))
+    _write_index([])
+    assert freezer.check() == [f"{lineage}/{release}/manifest.json: {problem}"]
+
+
+def _git(repo: Path, *args: str) -> str:
+    """Run git in ``repo`` free of the caller's repository and identity."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    command = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+    command += ["-c", "commit.gpgsign=false", *args]
+    return freezer.subprocess.run(
+        command, check=True, capture_output=True, text=True, env=env
+    ).stdout.strip()
+
+
+def _commit(repo: Path, message: str) -> str:
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", message)
+    return _git(repo, "rev-parse", "HEAD")
+
+
+# A frozen leaf at the base of the append-only tests, and the source tree
+# the release-source and re-export tests archive.
+BASE_MANIFEST = {"files": {"schema.json": "sha256:0"}, "release": "2026.1.1"}
+SOURCE_FILES = {"src/supy/data_model/model.py": b"X = 1\n", "src/supy/a.json": b"{}\n"}
+
+
+@pytest.fixture
+def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
+    """A git repository holding one leaf and a source tree; return it and its commit.
+
+    The freezer's ``REPO``, ``ARTEFACTS`` and ``INDEX`` point into it. The
+    index lists the leaf and has ``2026.2.1`` pending.
+    """
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        monkeypatch.delenv(name, raising=False)
+    root = tmp_path / "repo"
+    _git(tmp_path, "init", "-q", str(root))
+    artefacts = root / "art"
+    leaf = artefacts / "2026.1" / "2026.1.1"
+    leaf.mkdir(parents=True)
+    (leaf / "schema.json").write_bytes(b"{}\n")
+    (leaf / "manifest.json").write_bytes(freezer.dump_json(BASE_MANIFEST))
+    index = {"lineages": {"2026.1": {"2026.1.1": "sha256:0"}}, "pending": ["2026.2.1"]}
+    (artefacts / "index.json").write_bytes(freezer.dump_json(index))
+    for name, data in SOURCE_FILES.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_bytes(data)
+    commit = _commit(root, "base")
+    monkeypatch.setattr(freezer, "REPO", root)
+    monkeypatch.setattr(freezer, "ARTEFACTS", artefacts)
+    monkeypatch.setattr(freezer, "INDEX", artefacts / "index.json")
+    return root, commit
+
+
+def _edit_json(path: Path, edit) -> None:
+    data = json.loads(path.read_bytes())
+    edit(data)
+    path.write_bytes(freezer.dump_json(data))
+
+
+def _freeze_new_leaf(artefacts: Path) -> None:
+    """Add the pending release's leaf and move it from pending to the index."""
+    leaf = artefacts / "2026.2" / "2026.2.1"
+    leaf.mkdir(parents=True)
+    (leaf / "schema.json").write_bytes(b"{}\n")
+    (leaf / "manifest.json").write_bytes(b"{}\n")
+
+    def edit(index):
+        index["lineages"]["2026.2"] = {"2026.2.1": "sha256:1"}
+        index["pending"].remove("2026.2.1")
+
+    _edit_json(artefacts / "index.json", edit)
+
+
+def test_append_only_accepts_additions_and_a_first_source(repo, capsys) -> None:
+    _, base = repo
+    artefacts = freezer.ARTEFACTS
+    assert freezer.append_only_problems(base) == []
+    # A release PR marks a newer tag pending; the freeze PR adds its leaf and
+    # drops it from pending; a leaf frozen before source was recorded gains it.
+    _edit_json(artefacts / "index.json", lambda i: i["pending"].append("2026.3.1"))
+    _freeze_new_leaf(artefacts)
+    _edit_json(
+        artefacts / "2026.1" / "2026.1.1" / "manifest.json",
+        lambda m: m.update(source=FAKE_SOURCE),
+    )
+    assert freezer.main(["--append-only", base]) == 0
+    assert "unchanged since" in capsys.readouterr().out
+
+
+def _change_schema(artefacts: Path) -> None:
+    (artefacts / "2026.1" / "2026.1.1" / "schema.json").write_bytes(b"{ }\n")
+
+
+def _remove_manifest(artefacts: Path) -> None:
+    (artefacts / "2026.1" / "2026.1.1" / "manifest.json").unlink()
+
+
+def _source_and_more(artefacts: Path) -> None:
+    _edit_json(
+        artefacts / "2026.1" / "2026.1.1" / "manifest.json",
+        lambda m: m.update(source=FAKE_SOURCE, release="2026.1.2"),
+    )
+
+
+def _drop_leaf_from_index(artefacts: Path) -> None:
+    _edit_json(artefacts / "index.json", lambda i: i["lineages"].pop("2026.1"))
+
+
+def _drop_pending(artefacts: Path) -> None:
+    _edit_json(artefacts / "index.json", lambda i: i.update(pending=[]))
+
+
+@pytest.mark.parametrize(
+    ("edit", "problem"),
+    [
+        (_change_schema, "2026.1/2026.1.1/schema.json differs from {base}"),
+        (_remove_manifest, "2026.1/2026.1.1/manifest.json is at {base} but is gone"),
+        (_source_and_more, "2026.1/2026.1.1/manifest.json differs from {base}"),
+        (
+            _drop_leaf_from_index,
+            "index.json no longer lists 2026.1/2026.1.1, which it lists at {base}",
+        ),
+        (
+            _drop_pending,
+            "index.json drops 2026.2.1 from pending, but no leaf for 2026.2.1 is added",
+        ),
+    ],
+    ids=["schema", "vanished", "more than source", "index leaf", "pending"],
+)
+def test_append_only_refuses_a_change_to_the_base(repo, edit, problem) -> None:
+    _, base = repo
+    edit(freezer.ARTEFACTS)
+    problems = freezer.append_only_problems(base)
+    assert len(problems) == 1
+    assert problems[0].startswith(problem.format(base=base))
+
+
+def test_append_only_refuses_a_changed_source(repo) -> None:
+    root, _ = repo
+    manifest = freezer.ARTEFACTS / "2026.1" / "2026.1.1" / "manifest.json"
+    _edit_json(manifest, lambda m: m.update(source=FAKE_SOURCE))
+    base = _commit(root, "record source")
+    other = {**FAKE_SOURCE, "commit": "b" * 40}
+    _edit_json(manifest, lambda m: m.update(source=other))
+    assert freezer.append_only_problems(base) == [
+        f"2026.1/2026.1.1/manifest.json differs from {base}; a released artefact "
+        "never changes"
+    ]
+
+
+def test_append_only_reports_an_unknown_base(repo, capsys) -> None:
+    assert freezer.main(["--append-only", "no-such-ref"]) == 1
+    assert capsys.readouterr().err == (
+        "FAIL base ref no-such-ref is not a commit in this clone\n"
+    )
+
+
+def _wheel(path: Path, commit_hash: str | None, files: dict[str, bytes]) -> Path:
+    """Write a wheel with ``files`` and a _version_scm.py naming ``commit_hash``."""
+    version = "__version__ = version = '2026.1.1'\n"
+    if commit_hash is not None:
+        version += f"__commit_hash__ = commit_hash = '{commit_hash}'\n"
+    with freezer.zipfile.ZipFile(path, "w") as wheel:
+        wheel.writestr("supy/_version_scm.py", version)
+        for name, data in files.items():
+            wheel.writestr(name, data)
+    return path
+
+
+# The wheel's view of SOURCE_FILES, plus files written at build time.
+WHEEL_FILES = {
+    **{name.removeprefix("src/"): data for name, data in SOURCE_FILES.items()},
+    "supy/supy_driver.py": b"generated\n",
+    "supy/_vendor/f90wrap/runtime.py": b"vendored\n",
+    "supy/_supy_driver.so": b"binary",
+}
+
+
+def test_release_source_resolves_the_commit_the_wheel_names(repo, tmp_path) -> None:
+    _, commit = repo
+    wheel = _wheel(tmp_path / "w.whl", commit[:7], {})
+    assert freezer.release_source(wheel) == {
+        "commit": commit,
+        "evidence": "wheel-commit-hash",
+    }
+    assert freezer.release_source(wheel, commit)["commit"] == commit
+
+
+def test_release_source_accepts_a_commit_whose_sources_match(repo, tmp_path) -> None:
+    _, commit = repo
+    wheel = _wheel(tmp_path / "w.whl", None, WHEEL_FILES)
+    assert freezer.release_source(wheel, commit) == {
+        "commit": commit,
+        "evidence": "sources-match-wheel",
+    }
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["no commit", "abbreviated", "sources differ", "absent", "disagrees", "unknown"],
+)
+def test_release_source_refuses(repo, tmp_path, case: str) -> None:
+    _, commit = repo
+    files, commit_hash, given = dict(WHEEL_FILES), None, commit
+    if case == "no commit":
+        given, message = None, "records no commit (no __commit_hash__ in "
+    elif case == "abbreviated":
+        given, message = commit[:12], "is not a full 40-character commit SHA"
+    elif case == "sources differ":
+        files["supy/a.json"] = b"[]\n"
+        message = "1 files differ, first supy/a.json"
+    elif case == "absent":
+        files["supy/extra.py"] = b""
+        message = "first supy/extra.py (absent at the commit)"
+    elif case == "disagrees":
+        commit_hash, given = commit[:7], "b" * 40
+        message = f"is not the commit {commit} that"
+    else:
+        commit_hash, given = "abcdef0", None
+        message = "which git cannot resolve to one commit"
+    wheel = _wheel(tmp_path / "w.whl", commit_hash, files)
+    with pytest.raises(freezer.FreezeFailure, match=re.escape(message)):
+        freezer.release_source(wheel, given)
+
+
+def test_source_commit_needs_exactly_one_release(capsys) -> None:
+    with pytest.raises(SystemExit) as caught:
+        freezer.main(["--check", "--source-commit", "a" * 40])
+    assert caught.value.code == 2
+    assert "--source-commit applies to one --release only" in capsys.readouterr().err
+
+
+def _reexport_leaf(source: dict, schema_bytes: bytes) -> None:
+    """Freeze ``schema_bytes`` as the repo's leaf, built from ``source``."""
+    leaf = freezer.ARTEFACTS / "2026.1" / "2026.1.1"
+    manifest = {
+        "bases": {"A": ["B"]},
+        "current_schema_version": "2026.1",
+        "files": {"schema.json": freezer.digest_bytes(schema_bytes)},
+        "opened_before_closing": ["#"],
+        "package": {"exclude_newer": "2026-01-01T00:00:00Z"},
+        "pydantic": "2.0.0",
+        "pydantic_core": "2.1.0",
+        "source": source,
+    }
+    (leaf / "manifest.json").write_bytes(freezer.dump_json(manifest))
+
+
+RECORD = {"bases": {"A": ["B"]}, "current_schema_version": "2026.1"}
+RECORD["opened_before_closing"] = ["#"]
+VERSIONS = {"pydantic": "2.0.0", "pydantic_core": "2.1.0"}
+
+
+def _fake_reexport(monkeypatch, exported: bytes, seen: list) -> None:
+    """Replace the environment and the export of --reexport (no network, no uv)."""
+    monkeypatch.setattr(
+        freezer, "reexport_environment", lambda release, manifest, work: Path("py")
+    )
+    monkeypatch.setattr(freezer, "environment_versions", lambda python: dict(VERSIONS))
+
+    def export(python, source=None):
+        root, version = source
+        seen.append((version, (root / "data_model" / "model.py").read_bytes()))
+        return exported, dict(RECORD)
+
+    monkeypatch.setattr(freezer, "export", export)
+
+
+def test_reexport_reproduces_the_stored_digest(repo, tmp_path, monkeypatch, capsys):
+    _, commit = repo
+    _reexport_leaf({"commit": commit, "evidence": "wheel-commit-hash"}, b"{}\n")
+    seen: list = []
+    _fake_reexport(monkeypatch, b"{}\n", seen)
+    argv = ["--reexport", "--base-ref", commit, "--work-dir", str(tmp_path / "w")]
+    assert freezer.main(argv) == 0
+    # The export read the release's own tree, archived from its commit.
+    assert seen == [("2026.1.1", SOURCE_FILES["src/supy/data_model/model.py"])]
+    out = capsys.readouterr().out
+    assert "re-export of 2026.1/2026.1.1 reproduces schema.json" in out
+
+
+def test_reexport_reports_each_problem_on_its_own_line(
+    repo, tmp_path, monkeypatch, capsys
+):
+    root, first = repo
+    (root / "later.txt").write_text("x", encoding="utf-8")
+    later = _commit(root, "later")
+    # Built from a commit that is not an ancestor of the base, frozen with
+    # other bytes, in an environment with another pydantic_core.
+    _reexport_leaf({"commit": later, "evidence": "wheel-commit-hash"}, b"[]\n")
+    _fake_reexport(monkeypatch, b"{}\n", [])
+    monkeypatch.setattr(
+        freezer,
+        "environment_versions",
+        lambda python: {**VERSIONS, "pydantic_core": "2.9.9"},
+    )
+    argv = ["--reexport", "2026.1.1", "--base-ref", first, "--work-dir", str(tmp_path)]
+    assert freezer.main(argv) == 1
+    exported, stored = freezer.digest_bytes(b"{}\n"), freezer.digest_bytes(b"[]\n")
+    assert capsys.readouterr().err.splitlines() == [
+        f"FAIL 2026.1/2026.1.1: commit {later} is not an ancestor of {first}",
+        "FAIL 2026.1/2026.1.1: the environment has pydantic_core 2.9.9, the "
+        "manifest records 2.1.0",
+        f"FAIL 2026.1/2026.1.1: schema.json digest mismatch: the re-export from "
+        f"{later} gives {exported}, the manifest records {stored}",
+    ]
+
+
+def test_reexport_reports_an_unknown_release_and_a_missing_source(
+    repo, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setattr(
+        freezer,
+        "reexport_environment",
+        lambda *args: pytest.fail("nothing may be installed without a source"),
+    )
+    argv = ["--reexport", "2026.1.1", "2099.1.1", "--work-dir", str(tmp_path)]
+    assert freezer.main(argv) == 1
+    assert capsys.readouterr().err.splitlines() == [
+        "FAIL 2026.1/2026.1.1/manifest.json: no source (the commit the release "
+        "was built from)",
+        "FAIL 2099.1.1 has no frozen artefact",
+    ]
+
+
+@posix_only
+@pytest.mark.os_compat
+def test_export_from_a_source_tree_reads_the_tree(tmp_path: Path) -> None:
+    # The interpreter sees pydantic but no supy; the launcher supplies the
+    # release's package from the tree, without running its __init__.py.
+    tree = _fake_package(tmp_path / "tree", CLOSABLE).parents[1] / "fake-site"
+    (tree / "supy" / "__init__.py").write_text("raise ImportError\n", encoding="utf-8")
+    paths = sysconfig.get_paths()
+    search = ":".join(dict.fromkeys([paths["purelib"], paths["platlib"]]))
+    python = tmp_path / "python"
+    python.write_text(
+        f"#!/bin/sh\nPYTHONPATH='{search}' exec '{sys.executable}' -S \"$@\"\n",
+        encoding="utf-8",
+    )
+    python.chmod(0o755)
+    schema_bytes, record = freezer.export(python, source=(tree / "supy", NEW_RELEASE))
+    assert json.loads(schema_bytes)["$defs"]["Loose"]["additionalProperties"] is False
+    assert record["package_version"] == NEW_RELEASE
+    assert record["supy_file"] == str(tree / "supy" / "__init__.py")

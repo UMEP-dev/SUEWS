@@ -9,6 +9,7 @@ suite has to be mis-marked to prove the check trips.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 import sys
 from typing import Any
@@ -643,6 +644,279 @@ def test_require_axis_supports_schema2_multi_axis_lanes_and_fails_closed(
 # =============================================================================
 # Warn-only dynamic CPU budget reporting (gh#2349 W1-8)
 # =============================================================================
+
+
+@pytest.mark.smoke
+@pytest.mark.core
+def test_parametrised_function_over_slow_threshold_blocks(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A non-slow parametrised function costing >= slow * band as a whole fails the check."""
+    # 12 cases x 5.0 s = 60.0 = slow * band: at the boundary, so it blocks (>=).
+    at_limit = [
+        _record(f"test/unit/test_grid.py::test_product[{i}]", call=5.0)
+        for i in range(12)
+    ]
+    # 11 cases x 5.0 s = 55.0: over the 20 s warning, under the 60 s block.
+    under = [
+        _record(f"test/unit/test_grid.py::test_nearly[{i}]", call=5.0)
+        for i in range(11)
+    ]
+    # A slow-marked product is in the slow tier already: never judged here.
+    slow_product = [
+        _record(f"test/unit/test_grid.py::test_slow_product[{i}]", call=35.0, markers=("slow",))
+        for i in range(4)
+    ]
+    # Same cost in another file: outside a --test-file restriction.
+    elsewhere = [
+        _record(f"test/unit/test_other.py::test_product[{i}]", call=6.0)
+        for i in range(20)
+    ]
+    unit_dir = tmp_path / "unit"
+    unit_dir.mkdir()
+    artefact = _artefact(
+        unit_dir / "unit-cp312-linux-x86_64.json",
+        at_limit + under + slow_product + elsewhere,
+    )
+    out_json = tmp_path / "out.json"
+    summary_md = tmp_path / "summary.md"
+
+    rc = checker.main([
+        str(artefact),
+        "--test-file",
+        "test/unit/test_grid.py",
+        "--json",
+        str(out_json),
+        "--markdown",
+        str(summary_md),
+    ])
+    assert rc == 1
+    out = capsys.readouterr().out
+    # The markers themselves agree; only the function as a whole fails.
+    assert "[OK] every medium and slow marker agrees" in out
+    assert "[X] 1 parametrised non-slow function(s) cost at least 60 CPU-s" in out
+    assert "test/unit/test_grid.py::test_product: 12 nodes x 5.00 median = 60.0 CPU-s >= 60 CPU-s" in out
+    assert "blocks)" in out
+    assert "pairwise" in out
+
+    payload = json.loads(out_json.read_text(encoding="utf-8"))
+    assert payload["ok"] is False
+    assert payload["flagged"] == 0
+    assert payload["parametrised_function_block_seconds"] == pytest.approx(60.0)
+    assert payload["parametrised_function_findings"] == [
+        {
+            "function_id": "test/unit/test_grid.py::test_product",
+            "node_count": 12,
+            "median_node_cpu": 5.0,
+            "estimated_cpu_seconds": 60.0,
+            "total_call_cpu": 60.0,
+            "axis": "unit",
+        }
+    ]
+    # The warn-only list still carries both functions over 20 s.
+    assert [w["function_id"] for w in payload["parametrize_explosion_warnings"]] == [
+        "test/unit/test_grid.py::test_product",
+        "test/unit/test_grid.py::test_nearly",
+    ]
+    md = summary_md.read_text(encoding="utf-8")
+    assert "### Parametrised functions over the slow threshold (blocking)" in md
+    assert "| `test/unit/test_grid.py::test_product` | 12 |" in md
+
+
+def test_parametrised_function_block_follows_slow_and_band() -> None:
+    """The block budget is slow * band, so it moves with the CLI thresholds."""
+    tests = [_cost(f"t/a.py::test_p[{i}]", 4.0) for i in range(10)]  # 40 CPU-s: under 30 * 1.5, over 20 * 1.5
+    default = _check(tests)
+    assert default.function_block_seconds == pytest.approx(SLOW * BAND)
+    assert default.function_findings == []
+    assert default.ok
+    tighter = checker.check_costs(tests, medium_seconds=MEDIUM, slow_seconds=20.0, band=BAND)
+    assert tighter.function_block_seconds == pytest.approx(20.0 * BAND)
+    assert [item.function_id for item in tighter.function_findings] == ["t/a.py::test_p"]
+    assert tighter.function_findings[0].blocking is True
+    assert not tighter.ok
+
+
+def test_known_over_budget_function_blocks_only_when_it_grows() -> None:
+    """A recorded function may keep its case count; one more case blocks."""
+    known = {"t/a.py::test_known": 12}
+    same = [_cost(f"t/a.py::test_known[{i}]", 6.0) for i in range(12)]  # 72 CPU-s
+    report = checker.check_costs(
+        same, medium_seconds=MEDIUM, slow_seconds=SLOW, band=BAND, known_over_budget=known
+    )
+    assert report.function_findings == []
+    assert report.ok
+    # Still reported as a warning, so the cost stays visible.
+    assert [w.function_id for w in report.explosion_warnings] == ["t/a.py::test_known"]
+    grown = same + [_cost("t/a.py::test_known[12]", 6.0)]
+    report = checker.check_costs(
+        grown, medium_seconds=MEDIUM, slow_seconds=SLOW, band=BAND, known_over_budget=known
+    )
+    assert [(f.function_id, f.node_count) for f in report.function_findings] == [
+        ("t/a.py::test_known", 13)
+    ]
+    assert not report.ok
+
+
+def test_one_unusable_call_time_does_not_switch_off_the_function_block(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A record without a usable call CPU time is named and left out; the rest are judged."""
+    product = [
+        _record(f"test/unit/test_grid.py::test_product[{i}]", call=5.0)
+        for i in range(12)
+    ]  # 60 CPU-s: blocks
+    broken = _record("test/unit/test_other.py::test_null_call", call=0.0)
+    broken["cpu_seconds"]["call"] = None
+    unit_dir = tmp_path / "unit"
+    unit_dir.mkdir()
+    artefact = _artefact(unit_dir / "unit-cp312-linux-x86_64.json", product + [broken])
+    out_json = tmp_path / "out.json"
+
+    rc = checker.main([str(artefact), "--phase", "setup", "--json", str(out_json)])
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert "test/unit/test_grid.py::test_product: 12 nodes" in out
+    assert (
+        "1 node(s) without a usable call-phase CPU time left out of the "
+        "parametrised-function budget check: test/unit/test_other.py::test_null_call"
+    ) in out
+    payload = json.loads(out_json.read_text(encoding="utf-8"))
+    assert [f["function_id"] for f in payload["parametrised_function_findings"]] == [
+        "test/unit/test_grid.py::test_product"
+    ]
+
+
+def test_known_over_budget_cap_above_measured_count_is_reported() -> None:
+    """A cap left above the cut case count is reported, so it can be lowered with the cut."""
+    known = {"t/a.py::test_known": 12}
+    cut = [_cost(f"t/a.py::test_known[{i}]", 6.0) for i in range(8)]
+    report = checker.check_costs(
+        cut, medium_seconds=MEDIUM, slow_seconds=SLOW, band=BAND, known_over_budget=known
+    )
+    assert report.stale_caps == [("t/a.py::test_known", 12, 8)]
+    assert report.ok  # warn-only
+    assert report.to_dict()["known_over_budget_stale_caps"] == [
+        {"function_id": "t/a.py::test_known", "cap": 12, "measured": 8}
+    ]
+    assert "t/a.py::test_known: cap 12, measured 8" in report.message()
+    # A run restricted to other files says nothing about it, nor does a
+    # restricted run in which its lane measured no case.
+    for files in (["t/b.py"], ["t/a.py"]):
+        tests = cut if files == ["t/b.py"] else []
+        restricted = checker.check_costs(
+            tests,
+            medium_seconds=MEDIUM,
+            slow_seconds=SLOW,
+            band=BAND,
+            known_over_budget=known,
+            test_files=files,
+        )
+        assert restricted.stale_caps == []
+    # At the cap it is not stale.
+    full = [_cost(f"t/a.py::test_known[{i}]", 6.0) for i in range(12)]
+    report = checker.check_costs(
+        full, medium_seconds=MEDIUM, slow_seconds=SLOW, band=BAND, known_over_budget=known
+    )
+    assert report.stale_caps == []
+
+
+def test_known_over_budget_baseline_names_existing_parametrised_functions() -> None:
+    """Every entry in the baseline file still names a function, so a removed one leaves it."""
+    repo = Path(__file__).resolve().parents[2]
+    caps = checker.load_known_over_budget()
+    assert checker.KNOWN_OVER_BUDGET_PATH == (
+        repo / "scripts" / "lint" / "known_parametrised_over_budget.json"
+    )
+    assert caps
+    for function_id, cases in caps.items():
+        file_part, _, func = function_id.rpartition("::")
+        path = repo / file_part.split("::")[0]
+        assert path.is_file(), function_id
+        assert f"def {func}(" in path.read_text(encoding="utf-8"), function_id
+        assert cases >= 2, function_id
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (None, "unreadable"),
+        ("{not json", "is not valid JSON"),
+        ('{"description": "x"}', "has no `functions` object"),
+        ('{"functions": {"t/a.py::test_p[1]": 3}}', "is not a function id"),
+        ('{"functions": {"test_p": 3}}', "is not a function id"),
+        ('{"functions": {"t/a.py::test_p": true}}', "must be a whole number of at least 2"),
+        ('{"functions": {"t/a.py::test_p": 1}}', "must be a whole number of at least 2"),
+        ('{"functions": {"t/a.py::test_p": 2.5}}', "must be a whole number of at least 2"),
+    ],
+    ids=["missing", "not-json", "no-functions", "case-id", "no-file", "bool", "below-2", "float"],
+)
+def test_damaged_known_over_budget_baseline_stops_the_check(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    content: str | None,
+    message: str,
+) -> None:
+    """A missing or malformed baseline exits 2 instead of lifting every cap."""
+    baseline = tmp_path / "known.json"
+    if content is not None:
+        baseline.write_text(content, encoding="utf-8")
+    unit_dir = tmp_path / "unit"
+    unit_dir.mkdir()
+    artefact = _artefact(
+        unit_dir / "unit-cp312-linux-x86_64.json",
+        [_record("test/unit/test_grid.py::test_one", call=0.5)],
+    )
+    with pytest.raises(checker.KnownOverBudgetError, match=re.escape(message)):
+        checker.load_known_over_budget(baseline)
+    assert checker.main([str(artefact), "--known-over-budget", str(baseline)]) == 2
+    assert message in capsys.readouterr().out
+
+
+def test_known_over_budget_baseline_caps_apply_through_the_command(tmp_path: Path) -> None:
+    """The command reads the caps from the baseline file it is given."""
+    unit_dir = tmp_path / "unit"
+    unit_dir.mkdir()
+    product = [
+        _record(f"test/unit/test_grid.py::test_product[{i}]", call=6.0)
+        for i in range(12)
+    ]  # 72 CPU-s: over the 60 s budget
+    artefact = _artefact(unit_dir / "unit-cp312-linux-x86_64.json", product)
+    baseline = tmp_path / "known.json"
+    baseline.write_text(
+        json.dumps({"functions": {"test/unit/test_grid.py::test_product": 12}}),
+        encoding="utf-8",
+    )
+    assert checker.main([str(artefact), "--known-over-budget", str(baseline)]) == 0
+    baseline.write_text(
+        json.dumps({"functions": {"test/unit/test_grid.py::test_product": 11}}),
+        encoding="utf-8",
+    )
+    assert checker.main([str(artefact), "--known-over-budget", str(baseline)]) == 1
+
+
+def test_cost_marker_jobs_check_out_the_known_over_budget_baseline() -> None:
+    """Every workflow job that runs the check sparse-checks out the baseline beside it."""
+    yaml = pytest.importorskip("yaml")
+    repo = Path(__file__).resolve().parents[2]
+    jobs_checked = 0
+    for workflow in sorted((repo / ".github" / "workflows").glob("*.yml")):
+        jobs = (yaml.safe_load(workflow.read_text(encoding="utf-8")) or {}).get("jobs") or {}
+        for name, job in jobs.items():
+            steps = job.get("steps") or []
+            runs = "\n".join(str(step.get("run", "")) for step in steps)
+            if "python scripts/lint/check_cost_markers.py" not in runs:
+                continue
+            jobs_checked += 1
+            sparse = "\n".join(
+                str((step.get("with") or {}).get("sparse-checkout", ""))
+                for step in steps
+                if str(step.get("uses", "")).startswith("actions/checkout@")
+            )
+            assert "scripts/lint/known_parametrised_over_budget.json" in sparse, (
+                f"{workflow.name}:{name}"
+            )
+    assert jobs_checked >= 2
 
 
 def test_base_function_id_strips_param_suffix_and_normalises_paths() -> None:
@@ -1953,7 +2227,13 @@ def test_python_api_setup_phase_omitted_call_fields_and_huge_int_advisory_thresh
     assert report_setup.axis_summary == []
     assert report_setup.explosion_warnings == []
     assert report_setup.budget_delta is None
-    assert len(report_setup.advisory_errors) == 3
+    # Three advisory diagnostics are unavailable, and the blocking per-function
+    # check names the two nodes it had to leave out.
+    assert len(report_setup.advisory_errors) == 4
+    assert any(
+        err.startswith("2 node(s) without a usable call-phase CPU time left out")
+        for err in report_setup.advisory_errors
+    )
 
     # 2) Huge integer (exceeding Python 3.12 int_max_str_digits) and broken __repr__
     #    objects must not raise while formatting advisory error diagnostics.

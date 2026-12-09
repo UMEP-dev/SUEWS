@@ -850,10 +850,13 @@ jobs:
     outputs:
       status: ${{ steps.outcome.outputs.status }}
       flagged: ${{ steps.outcome.outputs.flagged }}
+      functions: ${{ steps.outcome.outputs.functions }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
-          sparse-checkout: scripts/lint/check_cost_markers.py
+          sparse-checkout: |
+            scripts/lint/check_cost_markers.py
+            scripts/lint/known_parametrised_over_budget.json
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -911,16 +914,23 @@ jobs:
         run: |
           if [ -f cost-markers.json ]; then
             flagged="$(jq -r '.flagged' cost-markers.json)"
-            if [ "$flagged" -gt 0 ]; then status=drift; else status=clean; fi
+            functions="$(jq -r '(.parametrised_function_findings // []) | length' cost-markers.json)"
+            ok="$(jq -r '.ok' cost-markers.json)"
+            if [ "$ok" = true ]; then status=clean; else status=drift; fi
           else
             flagged=0
+            functions=0
             status=unavailable
           fi
           echo "status=${status}" >> "$GITHUB_OUTPUT"
           echo "flagged=${flagged}" >> "$GITHUB_OUTPUT"
-          echo "Cost-marker drift: ${status} (${flagged} flagged)"
-          if [ "$status" = drift ]; then
+          echo "functions=${functions}" >> "$GITHUB_OUTPUT"
+          echo "Cost-marker drift: ${status} (${flagged} marker(s) flagged, ${functions} parametrised function(s) over budget)"
+          if [ "$flagged" -gt 0 ]; then
             echo "::warning title=Cost-marker drift::${flagged} test(s) carry a cost marker that disagrees with their measured CPU seconds; see the Cost-marker drift job summary"
+          fi
+          if [ "$functions" -gt 0 ]; then
+            echo "::warning title=Parametrised functions over budget::${functions} non-slow parametrised function(s) cost at least the slow budget as a whole; see the Cost-marker drift job summary"
           fi
 
   # Pull requests: blocking Gate G6 cost-marker check (#2366, #2536) restricted
@@ -966,6 +976,7 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           sparse-checkout: |
             scripts/lint/check_cost_markers.py
+            scripts/lint/known_parametrised_over_budget.json
             .github/scripts
           sparse-checkout-cone-mode: false
           persist-credentials: false
@@ -1817,8 +1828,8 @@ jobs:
             const needs = JSON.parse(process.env.NEEDS_JSON);
             const cost = (needs.cost_markers && needs.cost_markers.outputs) || {};
             const costNote = {
-              drift: `${cost.flagged} test(s) carry a cost marker that disagrees with their measured CPU seconds; see the "Cost-marker drift" job summary`,
-              clean: 'none; every medium and slow marker agrees with its measured CPU seconds',
+              drift: `${cost.flagged} test(s) carry a cost marker that disagrees with their measured CPU seconds, and ${cost.functions || 0} non-slow parametrised function(s) cost at least the slow budget as a whole; see the "Cost-marker drift" job summary`,
+              clean: 'none; every medium and slow marker agrees with its measured CPU seconds, and no non-slow parametrised function is over the slow budget as a whole',
               unavailable: 'not checked; the job could not read its metrics artefacts',
             }[cost.status] || 'not checked; the job did not run';
             try {

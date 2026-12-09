@@ -27,7 +27,7 @@ The Rust bridge (`src/suews_bridge/`) replaced f90wrap as the Fortran-Python int
 - `ffi.rs` -- unsafe extern declarations for Fortran C API functions
 - `codec.rs` -- `StateCodec` / `CompositeCodec` traits for flat-array <-> typed-struct conversion
 - `lib.rs` -- module re-exports + PyO3 Python module definition
-- `main.rs` -- the `suews-engine` developer binary (see "Building" below)
+- `main.rs` -- the `suews-engine` developer binary (see "Building" below) [fact: git grep -n -A1 'name = "suews-engine"' src/suews_bridge/Cargo.toml]
 - `sim.rs` -- multi-timestep simulation orchestration
 - `yaml_config.rs` -- YAML run configuration parsing
 - `build.rs` -- compiles Fortran C API sources via gfortran, generates `output_cols.rs`

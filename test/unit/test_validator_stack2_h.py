@@ -481,7 +481,7 @@ def test_physics_and_destructive_fixes_require_consent_and_respect_science_fixes
     assert adj.requires_consent is True
     assert float(adj.new_value) == pytest.approx(75.0)
 
-    # In-range dry soilstore (10.0 mm lower bound) and water soilstore are never overwritten.
+    # In-range soilstore (10.0 mm) and water soilstore are never overwritten.
     data_dry = deepcopy(data)
     data_dry["sites"][0]["initial_states"]["paved"]["soilstore"] = {"value": 10.0}
     data_dry["sites"][0]["initial_states"]["water"]["soilstore"] = {"value": None}
@@ -3304,16 +3304,15 @@ def test_soilstore_numeric_string_parity_across_mapping_model_planner_and_cli(
     assert len(omitted_patches) == 1
     assert omitted_patches[0].new_value == pytest.approx(100.0)
 
-    # 3. String capacity "100" with string soilstore "200.0" clamps to 100; "5.0" raises to 50.
+    # 3. String capacity "100" with string soilstore "200.0" clamps to 100; "5.0"
+    #    lies within [0, 100] and is kept (a dry start is advisory, gh#2697).
     cfg_str["sites"][0]["initial_states"]["paved"]["soilstore"] = {"value": "200.0"}
     over_patches = _paved_patches(cfg_str)
     assert len(over_patches) == 1
     assert over_patches[0].new_value == pytest.approx(100.0)
 
     cfg_str["sites"][0]["initial_states"]["paved"]["soilstore"] = {"value": "5.0"}
-    under_patches = _paved_patches(cfg_str)
-    assert len(under_patches) == 1
-    assert under_patches[0].new_value == pytest.approx(50.0)
+    assert _paved_patches(cfg_str) == []
 
     # 4. Booleans are rejected rather than coerced to 1.0 in both checker and planner.
     cfg_bool = _load_sample_dict()
@@ -3326,6 +3325,5 @@ def test_soilstore_numeric_string_parity_across_mapping_model_planner_and_cli(
         cfg_bool, pipeline="B", mode="public", forcing="off", science_fixes="off"
     )
     assert not any(
-        "soil_store_capacity" in str(e.message) and "lower bound" in str(e.message)
-        for e in bool_rep.errors
+        "paved.soilstore" in str(e.yaml_path or "") for e in bool_rep.errors
     )

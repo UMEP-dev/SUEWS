@@ -3,6 +3,7 @@ from .rules_core import (
     ValidationResult,
 )
 from ..document import is_ref_only, is_ref_wrapper, unwrap_entry
+from ....core.state import SOILSTORE_DRY_START_MM, SurfaceInitialState
 from ....core.type import (
     is_biogenic_co2_active,
     is_ohm_active_for_storage_heat,
@@ -299,6 +300,12 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
       error.
     - Parameters under a surface with ``sfr == 0`` are not validated; a
       warning notes that they are present but unused.
+    - On an active non-water surface, an initial ``soilstore`` from zero to
+      ``soil_store_capacity`` is valid. A supplied value below 10 mm on a
+      positive capacity is kept and reported as a dry start (warning). When
+      the capacity is below 10 mm, zero included, a null value or one above
+      the capacity (including the 150 mm default of an omitted value) is an
+      error that needs user input.
     """
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
@@ -450,72 +457,12 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                         )
                     )
 
-                # Check soilstore lower-bound (10.0 mm) compatibility with positive soil_store_capacity.
-                # Evaluate both explicit values and the SurfaceInitialState default (150.0 mm)
-                # when soilstore is omitted so YAML and materialised model inputs agree.
                 if surface_type != "water":
-                    cap_entry = (
-                        surface_props.get("soil_store_capacity")
-                        if "soil_store_capacity" in surface_props
-                        else surface_props.get("soilstorecap")
+                    results.extend(
+                        _check_initial_soilstore(
+                            site, surface_type, surface_props, site_idx, site_gridid
+                        )
                     )
-                    cap_val = _as_float(cap_entry)
-                    if cap_val is not None and 0.0 < cap_val < 10.0:
-                        surf_state = (
-                            site.initial_states.get(surface_type)
-                            if isinstance(site.initial_states, Mapping)
-                            else None
-                        )
-                        if isinstance(surf_state, Mapping) and "soilstore" in surf_state:
-                            state_key = "soilstore"
-                            cur_entry = surf_state.get(state_key)
-                            cur_raw = unwrap_entry(cur_entry)
-                            omitted = False
-                        elif (
-                            isinstance(surf_state, Mapping)
-                            and "soilstore_id" in surf_state
-                        ):
-                            state_key = "soilstore_id"
-                            cur_entry = surf_state.get(state_key)
-                            cur_raw = unwrap_entry(cur_entry)
-                            omitted = False
-                        else:
-                            state_key = "soilstore"
-                            cur_entry = 150.0
-                            cur_raw = 150.0
-                            omitted = True
-                        cur_val = _as_float(cur_entry)
-                        needs_repair = cur_raw is None or (
-                            cur_val is not None
-                            and (cur_val < 10.0 or cur_val > cap_val)
-                        )
-                        if needs_repair:
-                            provenance_note = (
-                                f" (omitted {state_key} defaults to 150 mm)"
-                                if omitted
-                                else ""
-                            )
-                            results.append(
-                                ValidationResult(
-                                    status="ERROR",
-                                    category="INITIAL_STATES",
-                                    parameter=f"initial_states.{surface_type}.{state_key}",
-                                    site_index=site_idx,
-                                    site_gridid=site_gridid,
-                                    message=(
-                                        f"Surface '{surface_type}' has soil_store_capacity="
-                                        f"{cap_val:g} mm below the minimum valid soilstore "
-                                        f"lower bound (10.0 mm){provenance_note}; cannot "
-                                        f"automatically initialise or clamp {state_key} "
-                                        "without user input."
-                                    ),
-                                    suggested_value=(
-                                        "Set soil_store_capacity >= 10.0 mm (or 0.0 mm if no "
-                                        "soil store is modelled) and a compatible soilstore."
-                                    ),
-                                    verdict="needs_input",
-                                )
-                            )
 
         zero_sfr_surfaces = [surf for surf, sfr in surface_types if sfr == 0]
         if zero_sfr_surfaces:
@@ -1151,3 +1098,114 @@ def check_missing_vegetation_albedo(context) -> List[ValidationResult]:
             )
 
     return results
+
+
+#: Initial ``soilstore`` a non-water surface takes when the YAML omits it.
+SOILSTORE_OMITTED_DEFAULT_MM = float(
+    SurfaceInitialState.model_fields["soilstore"].default
+)
+
+
+def _check_initial_soilstore(
+    site, surface_type: str, surface_props: Mapping, site_idx: int, site_gridid
+) -> list[ValidationResult]:
+    """Check one active non-water surface's initial ``soilstore`` against capacity.
+
+    Any initial ``soilstore`` from zero to ``soil_store_capacity`` is valid
+    (gh#2697). Below 10 mm on a positive capacity, an explicit value is kept
+    and reported as a dry start (``WARNING``). When the capacity is below
+    10 mm (zero included), a null value or one above the capacity, including
+    the 150 mm default of an omitted value, cannot be repaired automatically
+    and is reported as ``needs_input``; capacities of at least 10 mm are left
+    to the ``soilstore_initialisation`` planner. The omitted default is
+    evaluated so YAML and materialised model inputs agree.
+    """
+    cap_entry = (
+        surface_props.get("soil_store_capacity")
+        if "soil_store_capacity" in surface_props
+        else surface_props.get("soilstorecap")
+    )
+    cap_val = _as_float(cap_entry)
+    if cap_val is None or cap_val < 0.0:
+        return []
+    surf_state = (
+        site.initial_states.get(surface_type)
+        if isinstance(site.initial_states, Mapping)
+        else None
+    )
+    if isinstance(surf_state, Mapping) and "soilstore" in surf_state:
+        state_key = "soilstore"
+        cur_entry = surf_state.get(state_key)
+        omitted = False
+    elif isinstance(surf_state, Mapping) and "soilstore_id" in surf_state:
+        state_key = "soilstore_id"
+        cur_entry = surf_state.get(state_key)
+        omitted = False
+    else:
+        state_key = "soilstore"
+        cur_entry = SOILSTORE_OMITTED_DEFAULT_MM
+        omitted = True
+    cur_raw = unwrap_entry(cur_entry) if not omitted else cur_entry
+    cur_val = _as_float(cur_entry)
+    parameter = f"initial_states.{surface_type}.{state_key}"
+
+    if cap_val < SOILSTORE_DRY_START_MM and (
+        cur_raw is None or (cur_val is not None and cur_val > cap_val)
+    ):
+        provenance_note = (
+            f" (omitted {state_key} defaults to "
+            f"{SOILSTORE_OMITTED_DEFAULT_MM:g} mm)"
+            if omitted
+            else ""
+        )
+        current = "null" if cur_raw is None else f"{cur_val:g} mm"
+        return [
+            ValidationResult(
+                status="ERROR",
+                category="INITIAL_STATES",
+                parameter=parameter,
+                site_index=site_idx,
+                site_gridid=site_gridid,
+                message=(
+                    f"Surface '{surface_type}' has initial {state_key} "
+                    f"{current}{provenance_note} outside [0, {cap_val:g}] mm "
+                    f"set by soil_store_capacity={cap_val:g} mm; cannot "
+                    f"automatically initialise or clamp {state_key} without "
+                    "user input."
+                ),
+                suggested_value=(
+                    f"Set {state_key} to a value from 0 to {cap_val:g} mm "
+                    "(0 when no soil store is modelled), or set "
+                    "soil_store_capacity to cover it."
+                ),
+                verdict="needs_input",
+            )
+        ]
+
+    if (
+        not omitted
+        and cur_val is not None
+        and 0.0 < cap_val
+        and cur_val < SOILSTORE_DRY_START_MM
+        and cur_val <= cap_val
+    ):
+        return [
+            ValidationResult(
+                status="WARNING",
+                category="INITIAL_STATES",
+                parameter=parameter,
+                site_index=site_idx,
+                site_gridid=site_gridid,
+                message=(
+                    f"Surface '{surface_type}' starts with {state_key}="
+                    f"{cur_val:g} mm, below {SOILSTORE_DRY_START_MM:g} mm, so "
+                    f"its soil starts dry (soil_store_capacity={cap_val:g} mm). "
+                    "The supplied value is kept."
+                ),
+                suggested_value=(
+                    "No change needed if a dry start is intended; otherwise "
+                    f"raise {state_key} towards soil_store_capacity."
+                ),
+            )
+        ]
+    return []

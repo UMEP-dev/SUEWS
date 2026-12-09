@@ -672,16 +672,33 @@ def _split_profile_fields(building_archetype: dict) -> bool:
     `setpointmethod` silently replaces the user's constant setpoints with the
     off-default profiles baked into `HeatingSetpointProfile` /
     `CoolingSetpointProfile` (heating 0 C, cooling 100 C).
+
+    gh#2711: when the `*Profile` destination is already set, the split would
+    replace one profile the user wrote with another, so it stops with
+    `YamlUpgradeError` naming both values instead. Every pair is checked
+    before anything is moved.
     """
     if not isinstance(building_archetype, dict):
         return False
-    split_any = False
+    to_split: list[tuple[str, float, dict]] = []
     for name, default_scalar in _PROFILE_RENAME_PAIRS:
         old = building_archetype.get(name)
         if not isinstance(old, dict):
             continue
         if "working_day" not in old and "holiday" not in old:
             continue
+        destination = name + "Profile"
+        if building_archetype.get(destination) is not None:
+            raise YamlUpgradeError(
+                f"building_archetype: {name!r} holds a day profile, which the "
+                f"conversion moves to {destination!r}, but {destination!r} is "
+                f"already set. {name}: {old!r}; {destination}: "
+                f"{building_archetype[destination]!r}. Keep only one of the two "
+                "profiles and convert again."
+            )
+        to_split.append((name, default_scalar, old))
+    split_any = False
+    for name, default_scalar, old in to_split:
         building_archetype[name + "Profile"] = old
         scalar = default_scalar
         working_day = old.get("working_day")
@@ -696,6 +713,49 @@ def _split_profile_fields(building_archetype: dict) -> bool:
         )
         split_any = True
     return split_any
+
+
+_SETPOINT_METHOD_SCHEDULED = 2
+
+
+def _select_scheduled_setpoint_method(cfg: dict) -> None:
+    """Select the scheduled setpoint method after a profile split (gh#2711).
+
+    A split setpoint profile is only used when `model.physics.setpointmethod`
+    is 2 (scheduled). When the file does not set the method, it is set to 2.
+    When the file already sets it to 2, the entry (value and any `ref`) is
+    kept as written. Any other value the user wrote is not replaced: the
+    conversion stops with `YamlUpgradeError` naming both values.
+    """
+    physics = cfg.setdefault("model", {}).setdefault("physics", {})
+    existing = physics.get("setpointmethod")
+    raw = existing.get("value") if isinstance(existing, dict) else existing
+    if raw is None:
+        if isinstance(existing, dict):
+            existing["value"] = _SETPOINT_METHOD_SCHEDULED
+        else:
+            physics["setpointmethod"] = {"value": _SETPOINT_METHOD_SCHEDULED}
+        _log(
+            "[yaml-upgrade]   set 'model.physics.setpointmethod' to "
+            f"{_SETPOINT_METHOD_SCHEDULED} (scheduled) for the split setpoint "
+            "profile"
+        )
+        return
+    if (
+        isinstance(raw, (int, float))
+        and not isinstance(raw, bool)
+        and raw == _SETPOINT_METHOD_SCHEDULED
+    ):
+        return
+    raise YamlUpgradeError(
+        f"model.physics.setpointmethod is {raw!r}, but the heating or cooling "
+        "setpoint in building_archetype holds a day profile, which the "
+        f"conversion moves to a '*Profile' field that is only used with "
+        f"setpointmethod {_SETPOINT_METHOD_SCHEDULED} (scheduled). Keep one: "
+        f"set setpointmethod to {_SETPOINT_METHOD_SCHEDULED} to use the "
+        f"profile, or give the setpoint a single value to keep setpointmethod "
+        f"{raw!r}; then convert again."
+    )
 
 
 def _migrate_2025_12_to_2026_1(cfg: dict) -> dict:
@@ -1912,8 +1972,7 @@ def _migrate_2026_1_to_2026_4(cfg: dict) -> dict:
         for name, reason in _STEBBS_DROPS_2026_1_TO_CURRENT:
             _drop_obsolete_field(stebbs, name, reason)
     if any_profile_split:
-        physics = cfg.setdefault("model", {}).setdefault("physics", {})
-        physics["setpointmethod"] = {"value": 2}
+        _select_scheduled_setpoint_method(cfg)
     return cfg
 
 

@@ -20,6 +20,133 @@ SUEWS_CI_METRICS=ci-metrics.json \
 
 When `GITHUB_STEP_SUMMARY` is set, the plugin also appends a Markdown summary.
 
+### Certification
+
+Each document the plugin writes says whether it is complete. The plugin
+records, additively to schema version 2, the collectors that failed
+(`result.collection_errors`, node id and a short reason, with or without
+xdist workers), the xdist workers that went down with an error
+(`result.workers_lost`, worker id and the error xdist reported, for example a
+crashed worker process), the node ids collected more than once or reported
+more than once for one phase (`result.repeated_nodes`, node id and what
+repeated; a subtest's report, `pytest.SubtestReport`, is not counted there,
+but a failed subtest records its test as failed even when the test's own call
+passed, as a unittest `subTest` leaves it), whether
+the session was interrupted
+(`result.interrupted`), and per test whether pytest logged its teardown
+report (`tests[].teardown_finished`): a test counts as finished only then,
+since a session interrupted in a teardown has already logged that test's
+outcome. `certification` holds `complete` and the `reasons` it is not, from
+`validate_lane_document`, the one statement of what a complete lane document
+carries. A complete document comes from a session with no collection errors,
+no lost workers and no repeated nodes, not interrupted, that exited 0 (with
+no failed tests) or 1 (with a failed test or a collection error recorded) or 5
+(having collected nothing); every inventory node has a record with a terminal outcome
+and a logged teardown; the records' outcomes add up to `result.outcomes`;
+`phases` holds exactly `collection`, `session` and `tests`; there is no
+top-level `kind` (the lint readers skip a document whose top-level `kind` is
+one of the sidecar values they recognise; the validator refuses any `kind`);
+and every field that `check_core_guard.py`, `check_cost_markers.py`,
+`check_test_duration.py` and the step summary read is present with the type
+they expect, counts being non-negative integers (never `true` or `1.0`) and
+durations finite numbers. Each check in `validate_lane_document` names the
+consumer function that reads its field.
+
+Certification and the merge below guard against accidental incompleteness of
+the two pytest passes the source-lane step runs in a fresh runner: a pass that
+fails, crashes, loses an xdist worker, repeats a test, or is interrupted, or a
+test it collected that did not finish. The merged inventory comes only from
+the two observed passes, so a test that neither pass's selection collected is
+not detected; that the two marker expressions are complements is the
+workflow's job, checked by the step tests that come with the workflow change.
+They do not defend against documents made or edited by hand, hostile
+documents, or another process changing the staging files while the merge
+runs.
+
+The plugin writes its document through a temporary file created exclusively
+beside it and then renamed into place; the file is created with mode 0o666
+less the process umask, and its mode is never changed afterwards.
+
+### Merging a second, serial pass
+
+**Script**: `pytest_ci_metrics_merge.py`
+
+A lane may run part of its selection in a second pytest invocation without
+xdist workers (for example `-m "(<lane expression>) and serial" -n 0` after
+`-m "(<lane expression>) and not serial"`, with the same shard option), so
+that a module whose fixtures are heavy does not share the runner's CPUs with
+other workers (gh#2705). The consumers of a lane's metrics expect one
+document per lane and shard, so both passes write their documents outside
+`ci-metrics/` and the merge combines them. It is a pure file-to-file step:
+
+```bash
+python scripts/suews/pytest_ci_metrics_merge.py merge \
+  --output STAGED_DOCUMENT --summary-output STAGED_SUMMARY \
+  --parallel-status N --serial-status M \
+  PARALLEL_DOCUMENT SERIAL_DOCUMENT
+```
+
+`N` and `M` are pytest's raw exit statuses for the two passes, as the caller
+observed them, 5 (nothing selected) included. On success it writes two new
+files, the merged document at `STAGED_DOCUMENT` and its step-summary table at
+`STAGED_SUMMARY`. Publishing them is the caller's job: for the source lane it
+is done by the follow-up workflow change, which moves the document into
+`ci-metrics/` and appends the table to `GITHUB_STEP_SUMMARY`; this command
+alone publishes nothing.
+The merged document keeps only the keys a lane document owns at the top
+level, in each section, and in each per-test, per-worker, warning and
+resource-measurement record. Values nested deeper are copied as they are, not
+projected: `environment.hardware`, a worker's `peak_rss_bytes`, a test's
+`cpu_seconds`, `wall_seconds` and `marker_reasons`, and the entries of
+`result.collection_errors`, `result.workers_lost` and `result.repeated_nodes`.
+The validator revalidates the fields of them that consumers read, but an extra
+key inside one of them passes through.
+
+- `tests`, `result.outcomes` and `inventory` cover both passes;
+  `result.exit_code` is the larger status of the passes that selected tests,
+  or 5 when neither did.
+- `phases` (exactly `collection`, `session` and `tests`, the rule the
+  validator applies), process-tree CPU seconds and `resources.sample_count`
+  add, since the passes run one after the other; each peak RSS field takes
+  the larger of the two passes' values; warnings with the same category and
+  normalised message add their counts.
+- `execution` keeps describing the first (xdist) pass and gains
+  `execution.serial_pass`: its exit status, node count, session and test
+  durations, worker count and xdist flag.
+- A second pass that selected nothing (exit status 5) adds no tests or
+  outcomes and leaves the exit status to the first, but its collection time
+  and resource use still count.
+
+At merge time each input is revalidated for structure and consistency: its
+`certification.complete` must be true and it must still pass
+`validate_lane_document`, imported from `pytest_ci_metrics.py` so that the
+plugin and the merge share one validator. The merge also refuses a document
+whose recorded `result.exit_code` differs from the status observed for its
+pass, a serial-pass document whose session ran xdist workers (the serial pass
+runs with `-n 0`, so such a document means the inputs were swapped), a node id
+that ran in both passes, and a merged document that fails the same validator.
+
+It refuses to start when either output path exists already (a dangling
+symlink included) or when any two of the four paths name one file, by
+resolved path or, for files that exist, by `os.path.samefile`. It never
+writes `GITHUB_STEP_SUMMARY`. Both staged files are created exclusively with
+mode 0o666 less the process umask.
+
+It exits 0 once both files are written and its success line is printed on
+stdout. The success line is part of success: if it cannot be written (a write
+or flush error, or no stdout at all), the run counts as failed. On any failure
+after the arguments parse (an input missing, unreadable, not JSON, not
+certified complete or failing revalidation, a status mismatch, swapped inputs,
+a refused merge, a failed write, the success line, or any other `Exception`)
+it removes the paths it created in this run, and only those, prints one plain
+line on stderr naming the reason (and any path it could not remove, which is
+left in place) and exits 1. Cleanup cannot tell whether another process
+replaced a file it created, and it does not cover an interruption such as
+`KeyboardInterrupt` or `SystemExit` raised from outside. Because the caller
+publishes only after exit status 0, a leftover staging file is never
+published. A usage error (a missing or malformed argument) exits 2 with one
+line from argparse on stderr, before anything is read or written.
+
 ### Pytest schema version 2
 
 Schema version 2 retains the version 1 top-level fields and adds execution,

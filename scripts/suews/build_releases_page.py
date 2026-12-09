@@ -250,11 +250,24 @@ def load_release_entries(
     return modern_entries, legacy_entries
 
 
+def _discover_published_pdf_tags(dir_docs: Path | None) -> set[str]:
+    """Return release tags that have a published ``suews-docs-<tag>.pdf``."""
+    if dir_docs is None or not dir_docs.is_dir():
+        return set()
+    tags: set[str] = set()
+    for pdf_path in dir_docs.glob("*/suews-docs-*.pdf"):
+        tag = pdf_path.parent.name
+        if pdf_path.is_file() and pdf_path.name == f"suews-docs-{tag}.pdf":
+            tags.add(tag)
+    return tags
+
+
 def _render_modern_entry(
     entry: ReleaseEntry,
     *,
     is_latest: bool,
     docs_base_url: str,
+    has_pdf: bool = False,
 ) -> str:
     """Render one modern CalVer release card as editorial HTML."""
     tag_esc = html.escape(entry.tag)
@@ -277,6 +290,9 @@ def _render_modern_entry(
         f'<a href="{PYPI_URL}/{tag_esc}/" target="_blank" rel="noopener noreferrer">PyPI</a>',
         f'<a href="{html.escape(docs_url, quote=True)}">Documentation</a>',
     ]
+    if has_pdf:
+        pdf_url = f"{docs_base_url.rstrip('/')}/{tag_esc}/suews-docs-{tag_esc}.pdf"
+        links.append(f'<a href="{html.escape(pdf_url, quote=True)}">PDF manual</a>')
     if entry.reproducibility == "benchmarked":
         links.append('<a href="/benchmark/">Benchmark</a>')
 
@@ -379,6 +395,7 @@ def render_releases_html(
     legacy_entries: list[ReleaseEntry],
     *,
     docs_base_url: str = "https://docs.suews.io",
+    pdf_tags: set[str] | None = None,
 ) -> str:
     """Render the complete standalone HTML for ``site/releases/index.html``.
 
@@ -391,17 +408,22 @@ def render_releases_html(
     docs_base_url : str, optional
         Base documentation URL for per-version docs links, by default
         ``"https://docs.suews.io"``.
+    pdf_tags : set[str] | None, optional
+        Set of modern release tags that have a published PDF manual under
+        ``<docs_base_url>/<tag>/suews-docs-<tag>.pdf``.
 
     Returns
     -------
     str
         Complete UTF-8 HTML document matching the ``suews.io`` subpage system.
     """
+    available_pdfs = pdf_tags or set()
     modern_html = "\n\n".join(
         _render_modern_entry(
             entry,
             is_latest=(idx == 0),
             docs_base_url=docs_base_url,
+            has_pdf=(entry.tag in available_pdfs),
         )
         for idx, entry in enumerate(modern_entries)
     )
@@ -884,6 +906,7 @@ def build_releases_page(
     path_archive: Path,
     path_output: Path,
     docs_base_url: str = "https://docs.suews.io",
+    dir_docs: Path | None = None,
 ) -> Path:
     """Build and write ``site/releases/index.html``.
 
@@ -900,6 +923,9 @@ def build_releases_page(
     docs_base_url : str, optional
         Base URL for per-version documentation links, by default
         ``"https://docs.suews.io"``.
+    dir_docs : Path | None, optional
+        Assembled multi-version docs directory (for example ``_site/docs``)
+        scanned for published ``<tag>/suews-docs-<tag>.pdf`` manuals.
 
     Returns
     -------
@@ -915,6 +941,7 @@ def build_releases_page(
         modern_entries,
         legacy_entries,
         docs_base_url=docs_base_url,
+        pdf_tags=_discover_published_pdf_tags(dir_docs),
     )
     path_output.parent.mkdir(parents=True, exist_ok=True)
     path_output.write_text(rendered, encoding="utf-8")
@@ -966,6 +993,12 @@ def main(argv: list[str] | None = None) -> int:
         default="https://docs.suews.io",
         help="Base URL for per-version documentation links.",
     )
+    parser.add_argument(
+        "--docs-dir",
+        type=Path,
+        default=None,
+        help="Optional assembled multi-version docs directory scanned for published PDF manuals.",
+    )
     args = parser.parse_args(argv)
     out = build_releases_page(
         path_registry=args.registry,
@@ -973,6 +1006,7 @@ def main(argv: list[str] | None = None) -> int:
         path_archive=args.archive,
         path_output=args.output,
         docs_base_url=args.docs_base_url,
+        dir_docs=args.docs_dir,
     )
     print(f"Wrote {out}")
     return 0

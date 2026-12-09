@@ -72,7 +72,8 @@ site); *Runs after* lists the rules whose results it depends on.
 These fields state each rule's declared policy in the catalogue. Checks
 in Phases A and C and the scientific fix planners set the verdict of
 their own findings, which can differ for an individual finding; for
-example, a renamed parameter is reported as an applied update. The
+example, a scientific fix that was applied is reported as an applied
+update. The
 description of each rule says what it reports.
 
 Rule summary
@@ -304,9 +305,9 @@ is a blocking error in the ``public`` profile and a non-blocking warning in the
 Compares the configuration with the ``SUEWSConfig`` schema, skipping parameters
 of inactive schemes. Missing physics options are blocking errors; other missing
 fields without a default, and keys that are not in the schema, are warnings.
-Legacy parameter names are renamed to their current names and reported as
-applied updates. Observed soil moisture set the legacy way is a blocking error
-until the configuration is converted.
+Outdated parameter names are not renamed: they are keys not in the schema, and
+the model check refuses them as the loader does. Observed soil moisture set the
+legacy way is a blocking error until the configuration is converted.
 
 :Category: ``STRUCTURE``
 :Blocking class: ``invariant``

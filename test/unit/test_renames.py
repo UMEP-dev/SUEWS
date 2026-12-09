@@ -19,6 +19,7 @@ One file for both halves of the rename surface:
 
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 import re
 import warnings
@@ -75,11 +76,11 @@ from supy.data_model.core.field_renames import (
     SURFACEPROPERTIES_RENAMES,
     VEGETATEDSURFACEPROPERTIES_RENAMES,
     WATERDIST_RENAMES,
-    normalise_yaml_renames,
     read_physics_key,
     rename_keys_recursive,
 )
 from supy.data_model import SUEWSConfig
+from supy.data_model.core.physics_families import flatten_physics_in_config
 from supy.data_model.core.model import ModelPhysics, StebbsPhysics
 from supy.data_model.core.human_activity import CO2Params
 from supy.data_model.core.site import (
@@ -606,15 +607,25 @@ class TestRawDictCompatibility:
 
         assert read_physics_key(physics, "net_radiation") == 3
 
-    @pytest.mark.parametrize(
-        "storage_key",
-        ["storage_heat", "storage_heat_method", "storageheatmethod"],
-    )
-    def test_read_physics_key_accepts_storage_heat_owned_qf_axis(self, storage_key):
-        physics = {storage_key: {"ohm": {"include_qf": False}}}
+    def test_read_physics_key_accepts_storage_heat_owned_qf_axis(self):
+        physics = {"storage_heat": {"ohm": {"include_qf": False}}}
 
         assert read_physics_key(physics, "storage_heat") == 1
         assert read_physics_key(physics, "ohm_inc_qf") == 0
+
+    @pytest.mark.parametrize("storage_key", ["storage_heat_method", "storageheatmethod"])
+    def test_read_physics_key_does_not_fold_a_family_under_an_older_name(
+        self, storage_key
+    ):
+        """An older selector spelling is not renamed to ``storage_heat`` (gh#2671).
+
+        Its family form is not a value the fallback can read, so it counts as
+        absent; the model check refuses the older spelling itself.
+        """
+        physics = {storage_key: {"ohm": {"include_qf": False}}}
+
+        assert read_physics_key(physics, "storage_heat") is None
+        assert read_physics_key(physics, "ohm_inc_qf") is None
 
     def test_read_physics_key_rejects_storage_value_plus_nested_qf(self):
         physics = {"storage_heat": {"ohm": {"value": 1, "include_qf": False}}}
@@ -655,7 +666,8 @@ class TestRawDictCompatibility:
             "sites": [{"properties": {"snow": {"initially": {"value": 0}}}}],
         }
 
-        normalised = normalise_yaml_renames(payload)
+        # The current readable aliases are folded as the loader folds them.
+        normalised = flatten_physics_in_config(copy.deepcopy(payload))
 
         physics = normalised["model"]["physics"]
         assert physics["laimethod"]["value"] == 1
@@ -666,7 +678,8 @@ class TestRawDictCompatibility:
 
     def test_raw_yaml_stebbs_straggler_renames_reach_current_names(self):
         """dev11 -> dev12 STEBBS straggler reorder must resolve in the raw-YAML
-        precheck path (Phase A / RENAMED_PARAMS), not only the Pydantic shim.
+        precheck path, not only the Pydantic shim. (Since gh#2671 the pre-check renames
+        nothing; the raw-YAML table is the converter's.)
 
         Regression for the gap where STEBBSPROPERTIES_DEV12_RENAMES was wired
         into the model_validator and the migrator but omitted from
@@ -703,7 +716,7 @@ class TestRawDictCompatibility:
 
     def test_raw_yaml_column_d_renames_reach_current_names(self):
         """dev11 -> dev12 Column D alignment must resolve in the raw-YAML
-        precheck path (Phase A / RENAMED_PARAMS) for BOTH the stebbs and
+        precheck path for BOTH the stebbs and
         building_archetype containers.
 
         Regression for the gap where a DEV12 rename dict was wired into the
@@ -866,13 +879,6 @@ class TestLegacyAnohmNames:
     def test_dict_path_refuses_legacy_names(self):
         with pytest.raises(ValueError, match="kkanohm"):
             SUEWSConfig(**_sample_config_with_legacy_anohm())
-
-    def test_raw_yaml_normalisation_renames_legacy_names(self):
-        normalised = normalise_yaml_renames(_sample_config_with_legacy_anohm())
-        paved = normalised["sites"][0]["properties"]["land_cover"]["paved"]
-
-        assert set(_ANOHM_FIELDS) <= set(paved)
-        assert not {"chanohm", "cpanohm", "kkanohm"} & set(paved)
 
     def test_both_spellings_conflict(self):
         with pytest.raises(ValueError, match="chanohm"):

@@ -196,12 +196,25 @@ into that band's factor), and fails when:
 - a lane's cohort-normalised `call`-phase CPU total exceeds the committed
   baseline by more than 10%.
 
+The baseline is schema 3, which also stores, per lane and per hardware kind
+(the `environment.hardware.cpu_model` each metrics artefact records), the
+reference costs and lane total measured on that kind (#2675). A lane whose
+artefacts all report one kind that the baseline holds with at least five source
+runs is compared with its own kind instead: each artefact is scaled by one
+median ratio of its unchanged reference tests to the kind's reference costs,
+and the total is judged against the kind's lane total, which is taken over the
+suite as it stood in the kind's newest source run. Every other lane (no
+hardware recorded, shards on different kinds, a kind the baseline lacks or
+holds with fewer runs) keeps the two-band estimator above. The 10% threshold
+is the same either way, the cost-marker check always uses the two-band
+scaling, and the job summary names the comparison each lane used.
+
 Regenerate `scripts/lint/test_duration_baseline.json` after deliberate suite
 growth (such as a new test module) or after test-hotspot speed-ups land on
 `master`, following "Regenerating the baseline" in the module docstring of
-`scripts/lint/check_test_duration.py` (Schema 2: the `tooling`, `unit`,
-`native` and `physics` lane artefacts of recent green `merge_group` runs, plus
-scheduled nightly runs for the `all` tier).
+`scripts/lint/check_test_duration.py` (schema 3: the `tooling`, `unit`,
+`native` and `physics` lane artefacts of the 30 to 40 most recent green
+`merge_group` runs, plus scheduled nightly runs for the `all` tier).
 
 For xdist, each `execution.workers` record contains the assigned node IDs,
 their count/hash, `busy_duration_seconds`, `finished_at_seconds` and

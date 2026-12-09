@@ -11,20 +11,25 @@ behaviour.
 
 from __future__ import annotations
 
+import ast
 import copy
 from functools import lru_cache
 from importlib.resources import files
+import inspect
 import json
 from typing import Any
 
 from click.testing import CliRunner
+from pydantic import ValidationError as PydanticValidationError
 import pytest
 import yaml
 
 from supy.cmd.suews_cli import cli
+from supy.data_model.core import SUEWSConfig, physics_families, physics_orthogonal
 from supy.data_model.core.physics_families import (
     PHYSICS_PUBLIC_KEY_ALIASES,
     STEBBS_PUBLIC_KEY_ALIASES,
+    SpellingClashError,
 )
 from supy.data_model.validation import validate_config
 from supy.data_model.validation.pipeline.phase_b_rules.rules_core import (
@@ -245,32 +250,114 @@ def test_an_unrelated_error_does_not_hide_the_engine_contract(tmp_path) -> None:
 
 
 # Every field with a second public spelling: (block path, current, other).
-_CLASH_PAIRS = [
-    *(("model.physics", new, old) for new, old in PHYSICS_PUBLIC_KEY_ALIASES.items()),
+# Every place a value can be written twice, as (place to keep, place to
+# remove): the two spellings of each aliased field, and the two forms of the
+# values a fold moves (OHMIncQF, the constant kdown direct fraction). These
+# are the forms the loader's folds refuse (``fold_physics_spellings`` and the
+# STEBBS alias fold); ``test_each_case_is_refused_by_the_loader_as_listed``
+# ties each row to the loader's own refusal.
+_OHM = "model.physics.storage_heat.ohm.include_qf"
+_CLASH_CASES = [
     *(
-        ("model.physics.stebbs", new, old)
+        (f"model.physics.{new}", f"model.physics.{old}")
+        for new, old in PHYSICS_PUBLIC_KEY_ALIASES.items()
+    ),
+    *(
+        (f"model.physics.stebbs.{new}", f"model.physics.stebbs.{old}")
         for new, old in STEBBS_PUBLIC_KEY_ALIASES.items()
     ),
+    *((_OHM, f"model.physics.{flat}") for flat in ("ohm_inc_qf", "ohmincqf")),
+    *(
+        (_OHM, f"model.physics.storage_heat.ohm.{inner}")
+        for inner in ("ohm_inc_qf", "ohmincqf")
+    ),
+    (
+        "model.physics.kdown_split_method.constant.sw_dn_direct_frac",
+        "model.physics.sw_dn_direct_frac",
+    ),
 ]
+_CASE_IDS = [remove.removeprefix("model.physics.") for _, remove in _CLASH_CASES]
+_STEBBS_CASE = (
+    "model.physics.stebbs.parameter_source",
+    "model.physics.stebbs.parameters",
+)
 
 
-def _clash_file(tmp_path, *pairs: tuple[str, str, str], stebbs_value: bool = False):
-    """The sample with each pair's *current* also written as *other*, no forcing file."""
+def _parent(cfg: dict[str, Any], dotted: str) -> tuple[dict[str, Any], str]:
+    *parents, leaf = dotted.split(".")
+    for key in parents:
+        cfg = cfg[key]
+    return cfg, leaf
+
+
+def _clash_config(*cases: tuple[str, str], stebbs_value: bool = False) -> dict:
+    """The sample with each case's kept value also written at its other place."""
     cfg = _config()
-    for block_path, current, other in pairs:
-        block: Any = cfg
-        for key in block_path.split("."):
-            block = block[key]
-        block[other] = copy.deepcopy(block[current])
+    for keep, remove in cases:
+        block, leaf = _parent(cfg, keep)
+        target, other = _parent(cfg, remove)
+        target[other] = copy.deepcopy(block[leaf])
     if stebbs_value:
         cfg["model"]["physics"]["stebbs"]["value"] = 1
+    return cfg
+
+
+def _clash_file(tmp_path, *cases: tuple[str, str], stebbs_value: bool = False):
+    """:func:`_clash_config` written to a file; no forcing file beside it."""
     path = tmp_path / "config.yml"
+    cfg = _clash_config(*cases, stebbs_value=stebbs_value)
     path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
     return path
 
 
-def _mentions_clash(text: str, current: str, other: str) -> bool:
-    return f"'{current}'" in text and f"'{other}'" in text
+def _loader_refusal(cfg: dict[str, Any]) -> SpellingClashError:
+    """The clash the loader itself refuses *cfg* with."""
+    with pytest.raises(PydanticValidationError) as caught:
+        SUEWSConfig.model_validate(cfg)
+    refused = [
+        err["ctx"]["error"]
+        for err in caught.value.errors()
+        if isinstance(err.get("ctx", {}).get("error"), SpellingClashError)
+    ]
+    assert len(refused) == 1, caught.value.errors()
+    return refused[0]
+
+
+@pytest.mark.parametrize(("keep", "remove"), _CLASH_CASES, ids=_CASE_IDS)
+def test_each_case_is_refused_by_the_loader_as_listed(keep: str, remove: str) -> None:
+    """Each row is a clash the loader refuses, naming the same place to remove."""
+    refusal = _loader_refusal(_clash_config((keep, remove)))
+
+    block = "model.physics.stebbs." if ".stebbs." in remove else "model.physics."
+    assert block + refusal.remove == remove
+    assert block + refusal.keep == keep
+
+
+def test_no_fold_refuses_two_places_with_a_plain_value_error() -> None:
+    """A fold that refuses a value written twice raises the shared clash type.
+
+    The entry's scan recognises only :class:`SpellingClashError`, so a new
+    two-place refusal written as a plain ``ValueError`` would be reported by
+    the later checks instead, and more than once.
+    """
+    plain = []
+    for module in (physics_families, physics_orthogonal):
+        tree = ast.parse(inspect.getsource(module))
+        for node in ast.walk(tree):
+            if not (
+                isinstance(node, ast.Raise)
+                and isinstance(node.exc, ast.Call)
+                and getattr(node.exc.func, "id", None) == "ValueError"
+            ):
+                continue
+            text = " ".join(
+                part.value
+                for part in ast.walk(node.exc)
+                if isinstance(part, ast.Constant) and isinstance(part.value, str)
+            )
+            if "are present" in text or "spellings" in text:
+                plain.append(f"{module.__name__}:{node.lineno}")
+    assert plain == []
 
 
 # The codes each check used to repeat a clash under.
@@ -281,14 +368,17 @@ _REPEATS = {
 }
 
 
-def _assert_each_clash_once_beside_the_forcing_fault(report, pairs) -> None:
-    for block_path, current, other in pairs:
-        clashes = [
-            i for i in report.errors if _mentions_clash(i.message, current, other)
-        ]
-        assert [i.code for i in clashes] == ["A.PIPELINE.SPELLING_CLASH"], clashes
-        # The path names the spelling to remove.
-        assert clashes[0].yaml_path == f"{block_path}.{other}"
+def _clash_issues(report) -> list:
+    return [i for i in report.errors if i.code.endswith(".PIPELINE.SPELLING_CLASH")]
+
+
+def _assert_each_clash_once_beside_the_forcing_fault(report, cases) -> None:
+    clashes = _clash_issues(report)
+    # One issue per case, at the place to remove.
+    assert sorted(i.yaml_path for i in clashes) == sorted(r for _, r in cases)
+    assert {i.code for i in clashes} == {"A.PIPELINE.SPELLING_CLASH"}
+    for clash in clashes:
+        assert [i for i in report.errors if clash.message in i.message] == [clash]
     codes = [issue.code for issue in report.errors]
     assert "A.FORCING" in codes
     assert not _REPEATS & set(codes), codes
@@ -299,39 +389,37 @@ def _assert_each_clash_once_beside_the_forcing_fault(report, pairs) -> None:
     assert report.verdict == "cannot_run"
 
 
-_PAIR_IDS = [f"{new}-{old}" for _, new, old in _CLASH_PAIRS]
-
-
-@pytest.mark.parametrize(
-    ("block_path", "current", "other"), _CLASH_PAIRS, ids=_PAIR_IDS
-)
+@pytest.mark.parametrize(("keep", "remove"), _CLASH_CASES, ids=_CASE_IDS)
 @pytest.mark.parametrize("continue_on_error", [True, False])
 def test_a_spelling_clash_is_reported_once_beside_a_missing_forcing_file_by_the_library(
-    tmp_path, block_path: str, current: str, other: str, continue_on_error: bool
+    tmp_path, keep: str, remove: str, continue_on_error: bool
 ) -> None:
     """Both faults are reported, and the clash only once (gh#2671).
 
-    The clash is found at the entry; the structure check still reads the
-    forcing entry, so the missing forcing file is reported too.
+    The clash is found at the entry, in the loader's own words; the structure
+    check still reads the forcing entry, so the missing forcing file is
+    reported too.
     """
-    pair = (block_path, current, other)
-    path = _clash_file(tmp_path, pair)
+    case = (keep, remove)
+    path = _clash_file(tmp_path, case)
 
     report = validate_config(path, forcing="on", continue_on_error=continue_on_error)
 
-    _assert_each_clash_once_beside_the_forcing_fault(report, [pair])
+    _assert_each_clash_once_beside_the_forcing_fault(report, [case])
+    [clash] = _clash_issues(report)
+    assert clash.message == str(_loader_refusal(_clash_config(case)))
 
 
 @pytest.mark.parametrize("continue_on_error", [True, False])
 def test_every_clash_in_one_file_is_named_once_by_the_library(
     tmp_path, continue_on_error: bool
 ) -> None:
-    """All three pairs in one file: each is named, once."""
-    path = _clash_file(tmp_path, *_CLASH_PAIRS)
+    """Every case in one file: the loader stops at the first; the entry names all."""
+    path = _clash_file(tmp_path, *_CLASH_CASES)
 
     report = validate_config(path, forcing="on", continue_on_error=continue_on_error)
 
-    _assert_each_clash_once_beside_the_forcing_fault(report, _CLASH_PAIRS)
+    _assert_each_clash_once_beside_the_forcing_fault(report, _CLASH_CASES)
 
 
 @pytest.mark.parametrize("pipeline", [None, "B", "C", "BC"])
@@ -339,88 +427,98 @@ def test_a_stebbs_clash_beside_a_value_key_is_still_reported(
     tmp_path, pipeline: str | None
 ) -> None:
     """The entry's scan reads the STEBBS block as the loader's fold does."""
-    pair = ("model.physics.stebbs", "parameter_source", "parameters")
-    path = _clash_file(tmp_path, pair, stebbs_value=True)
+    path = _clash_file(tmp_path, _STEBBS_CASE, stebbs_value=True)
 
     report = (
         validate_config(path, pipeline=pipeline) if pipeline else validate_config(path)
     )
 
-    clashes = [i for i in report.errors if _mentions_clash(i.message, *pair[1:])]
     first = (pipeline or "A")[0]
-    assert [i.code for i in clashes] == [f"{first}.PIPELINE.SPELLING_CLASH"]
+    clashes = _clash_issues(report)
+    assert [(i.code, i.yaml_path) for i in clashes] == [
+        (f"{first}.PIPELINE.SPELLING_CLASH", _STEBBS_CASE[1])
+    ]
     assert report.verdict == "cannot_run"
 
 
-@pytest.mark.parametrize(
-    ("block_path", "current", "other"), _CLASH_PAIRS, ids=_PAIR_IDS
-)
-@pytest.mark.parametrize(
+_COMMAND_ROUTES = pytest.mark.parametrize(
     "extra",
     [(), ("--dry-run",), ("--dry-run", "--science-fixes", "apply")],
     ids=["run", "dry-run", "dry-run-apply"],
 )
-def test_a_spelling_clash_is_reported_once_beside_a_missing_forcing_file_by_the_command(
-    tmp_path, block_path: str, current: str, other: str, extra: tuple[str, ...]
-) -> None:
-    """The command reports the same two faults, the clash once (gh#2671)."""
-    path = _clash_file(tmp_path, (block_path, current, other))
 
+
+def _command_errors(path, extra: tuple[str, ...]) -> list[dict[str, Any]]:
     result = CliRunner().invoke(
         cli, ["validate", str(path), "--forcing", "on", "--format", "json", *extra]
     )
-
     assert result.exit_code != 0
-    errors = json.loads(result.output).get("errors", [])
-    clashes = [e for e in errors if _mentions_clash(json.dumps(e), current, other)]
-    assert len(clashes) == 1, errors
+    return json.loads(result.output).get("errors", [])
+
+
+def _assert_each_message_once(errors: list[dict[str, Any]], messages) -> None:
+    for message in messages:
+        named = [e for e in errors if message in e.get("message", "")]
+        assert len(named) == 1, (message, errors)
     assert any("Forcing file not found" in e.get("message", "") for e in errors)
+
+
+@pytest.mark.parametrize(("keep", "remove"), _CLASH_CASES, ids=_CASE_IDS)
+@_COMMAND_ROUTES
+def test_a_spelling_clash_is_reported_once_beside_a_missing_forcing_file_by_the_command(
+    tmp_path, keep: str, remove: str, extra: tuple[str, ...]
+) -> None:
+    """The command reports the same two faults, the clash once (gh#2671)."""
+    case = (keep, remove)
+    path = _clash_file(tmp_path, case)
+    message = str(_loader_refusal(_clash_config(case)))
+
+    errors = _command_errors(path, extra)
+
+    _assert_each_message_once(errors, [message])
     if not extra:
-        assert clashes[0].get("code") == "A.PIPELINE.SPELLING_CLASH"
+        [clash] = [e for e in errors if message in e.get("message", "")]
+        assert (clash.get("code"), clash.get("yaml_path")) == (
+            "A.PIPELINE.SPELLING_CLASH",
+            remove,
+        )
         assert not _REPEATS & {e.get("code") for e in errors}
 
 
-def test_every_clash_in_one_file_is_named_once_by_the_command(tmp_path) -> None:
-    """All three pairs in one file: the command names each, once."""
-    path = _clash_file(tmp_path, *_CLASH_PAIRS)
+@_COMMAND_ROUTES
+def test_every_clash_in_one_file_is_named_once_by_the_command(
+    tmp_path, extra: tuple[str, ...]
+) -> None:
+    """Every case in one file: each command route names each clash once."""
+    path = _clash_file(tmp_path, *_CLASH_CASES)
+    messages = [i.message for i in _clash_issues(validate_config(path))]
+    assert len(messages) == len(_CLASH_CASES)
 
-    result = CliRunner().invoke(
-        cli, ["validate", str(path), "--forcing", "on", "--format", "json"]
-    )
+    errors = _command_errors(path, extra)
 
-    assert result.exit_code != 0
-    errors = json.loads(result.output).get("errors", [])
-    for _, current, other in _CLASH_PAIRS:
-        clashes = [e for e in errors if _mentions_clash(json.dumps(e), current, other)]
-        assert [e.get("code") for e in clashes] == ["A.PIPELINE.SPELLING_CLASH"]
-    assert "A.FORCING" in {e.get("code") for e in errors}
+    _assert_each_message_once(errors, messages)
+    if not extra:
+        assert sorted(
+            e.get("yaml_path")
+            for e in errors
+            if e.get("code") == "A.PIPELINE.SPELLING_CLASH"
+        ) == sorted(remove for _, remove in _CLASH_CASES)
 
 
-@pytest.mark.parametrize(
-    "extra",
-    [(), ("--dry-run",), ("--dry-run", "--science-fixes", "apply")],
-    ids=["run", "dry-run", "dry-run-apply"],
-)
+@_COMMAND_ROUTES
 def test_a_stebbs_clash_beside_a_value_key_is_reported_once_by_the_command(
     tmp_path, extra: tuple[str, ...]
 ) -> None:
     """The dry run's file check meets this clash in the loader's own words."""
-    pair = ("model.physics.stebbs", "parameter_source", "parameters")
-    path = _clash_file(tmp_path, pair, stebbs_value=True)
+    path = _clash_file(tmp_path, _STEBBS_CASE, stebbs_value=True)
+    message = str(_loader_refusal(_clash_config(_STEBBS_CASE, stebbs_value=True)))
 
-    result = CliRunner().invoke(
-        cli, ["validate", str(path), "--forcing", "on", "--format", "json", *extra]
-    )
-
-    assert result.exit_code != 0
-    errors = json.loads(result.output).get("errors", [])
-    clashes = [e for e in errors if _mentions_clash(json.dumps(e), *pair[1:])]
-    assert len(clashes) == 1, errors
+    _assert_each_message_once(_command_errors(path, extra), [message])
 
 
 def _restricted_clash_file(tmp_path):
     """A clash beside a feature public mode refuses (STEBBS switched on)."""
-    path = _clash_file(tmp_path, _CLASH_PAIRS[0])
+    path = _clash_file(tmp_path, _CLASH_CASES[0])
     cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
     cfg["model"]["physics"]["stebbs"]["enabled"] = True
     path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
@@ -433,16 +531,14 @@ def test_a_policy_stop_lists_the_clash_beside_the_policy_error(
 ) -> None:
     """Stopped by the public-mode gate, the run still names the clash once."""
     path = _restricted_clash_file(tmp_path)
-    _, current, other = _CLASH_PAIRS[0]
 
-    report = validate_config(
-        path, continue_on_error=False, write_outputs=write_outputs
-    )
+    report = validate_config(path, continue_on_error=False, write_outputs=write_outputs)
 
     codes = [issue.code for issue in report.errors]
     assert "MODE.PUBLIC.RESTRICTED_FEATURE" in codes
-    clashes = [i for i in report.errors if _mentions_clash(i.message, current, other)]
-    assert [i.code for i in clashes] == ["A.PIPELINE.SPELLING_CLASH"]
+    assert [(i.code, i.yaml_path) for i in _clash_issues(report)] == [
+        ("A.PIPELINE.SPELLING_CLASH", _CLASH_CASES[0][1])
+    ]
 
 
 def test_a_staged_selector_stopped_by_the_policy_reports_the_clash_as_before(
@@ -458,23 +554,23 @@ def test_a_staged_selector_stopped_by_the_policy_reports_the_clash_as_before(
 
     codes = [issue.code for issue in report.errors]
     assert "MODE.PUBLIC.RESTRICTED_FEATURE" in codes
-    assert not [c for c in codes if c.endswith(".PIPELINE.SPELLING_CLASH")]
+    assert not _clash_issues(report)
 
 
+@pytest.mark.parametrize(("keep", "remove"), _CLASH_CASES, ids=_CASE_IDS)
 def test_a_clash_the_entry_does_not_list_is_still_reported(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, keep: str, remove: str
 ) -> None:
-    """Only a pair the entry reported is left unreported by the structure check."""
-    from supy.data_model.core import physics_families  # noqa: PLC0415
-
-    monkeypatch.setattr(physics_families, "find_public_alias_clashes", lambda _: [])
-    path = _clash_file(tmp_path, _CLASH_PAIRS[0])
+    """Only a clash the entry reported is left unreported by the structure check."""
+    monkeypatch.setattr(physics_families, "find_spelling_clashes", lambda _: [])
+    case = (keep, remove)
+    path = _clash_file(tmp_path, case)
+    message = str(_loader_refusal(_clash_config(case)))
 
     report = validate_config(path, forcing="on")
 
-    codes = [issue.code for issue in report.errors]
-    assert "A.PIPELINE.NORMALISATION_ERROR" in codes
-    assert not [c for c in codes if c.endswith(".PIPELINE.SPELLING_CLASH")]
+    assert not _clash_issues(report)
+    assert any(message in issue.message for issue in report.errors)
 
 
 def test_a_checkpoint_does_not_hide_the_engine_contract(tmp_path) -> None:

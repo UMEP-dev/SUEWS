@@ -28,14 +28,10 @@ from .physics_families import (
     MODEL_PHYSICS_ENUM_FIELDS,
     STEBBS_PHYSICS_ENUM_FIELDS,
     coerce_nested_to_flat,
-    fold_public_physics_key_aliases,
+    fold_physics_spellings,
     fold_stebbs_public_key_aliases,
 )
-from .physics_orthogonal import (
-    coerce_orthogonal_to_flat,
-    fold_kdown_split_constant_direct_fraction,
-    fold_storage_heat_ohm_inc_qf,
-)
+from .physics_orthogonal import coerce_orthogonal_to_flat
 from .read_when import (
     EHC_SURFACE_COUPLING,
     STEBBS_ENABLED,
@@ -1430,15 +1426,8 @@ class ModelPhysics(DataModelBase):
     def _rename_physics_fields(cls, values):
         _MODEL_PHYSICS_INACTIVE_STASH.set(None)
         if isinstance(values, dict):
-            values = fold_public_physics_key_aliases(values, cls.__name__)
-            # Only current forms are read here; older spellings are the
-            # converter's job (src/supy/util/converter/yaml_upgrade.py).
-            # gh#1483: expose OHMIncQF under storage_heat.ohm.include_qf while
-            # preserving the flat field used by the internal/Fortran state.
-            values = fold_storage_heat_ohm_inc_qf(
-                values, cls.__name__, legacy_nested=False
-            )
-            values = fold_kdown_split_constant_direct_fraction(values, cls.__name__)
+            # One sequence, shared with the validator's entry scan (gh#2671).
+            values = fold_physics_spellings(values, cls.__name__)
 
             # Relax inactive OHM/EHC fields inside SUEWSConfig.
             ohm_ctx = _OHM_ACTIVE_CONTEXT.get()

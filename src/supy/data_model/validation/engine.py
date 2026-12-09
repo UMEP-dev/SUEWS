@@ -1087,20 +1087,20 @@ def _convert_source_to_current(
 
 
 def _spelling_clashes(document: Any) -> list[tuple[str, SpellingClashError]]:
-    """Every field *document* writes under both spellings, with its path."""
-    from ..core.physics_families import find_public_alias_clashes  # noqa: PLC0415
+    """Every value *document* writes in two places, with its path."""
+    from ..core.physics_families import find_spelling_clashes  # noqa: PLC0415
 
-    return find_public_alias_clashes(document)
+    return find_spelling_clashes(document)
 
 
 def _spelling_clash_issues(
     clashes: list[tuple[str, SpellingClashError]], *, first_phase: str
 ) -> list[Issue]:
-    """One error for each pair in *clashes* (from :func:`_spelling_clashes`).
+    """One error for each clash in *clashes* (from :func:`_spelling_clashes`).
 
-    The entry reports every pair here, once (gh#2671). The science and model
+    The entry reports every clash here, once (gh#2671). The science and model
     checks cannot read such a document and are not run; the structure check
-    stays silent about a pair reported here (:func:`_is_listed_clash`).
+    stays silent about a clash reported here (:func:`_is_listed_clash`).
     """
     return [
         Issue(

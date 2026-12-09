@@ -3480,6 +3480,14 @@ def _add_kind_to_tier(raw: dict[str, Any]) -> None:
     raw["tiers"] = {"all": {"generated_from_runs": ["9001"], "lanes": tier_lanes}}
 
 
+def _list_run_under_two_kinds(raw: dict[str, Any]) -> None:
+    """List one of the slow kind's runs under the fast kind of the same lane as well."""
+    kinds = raw["lanes"]["tooling"]["hardware_kinds"]
+    kinds[_FAST_KIND]["generated_from_runs"][0] = kinds[_SLOW_KIND][
+        "generated_from_runs"
+    ][0]
+
+
 @pytest.mark.parametrize(
     ("mutate", "message"),
     [
@@ -3511,6 +3519,11 @@ def _add_kind_to_tier(raw: dict[str, Any]) -> None:
             _add_kind_to_tier,
             "is a tier lane and cannot hold hardware_kinds",
             id="tier-lane-with-hardware-kinds",
+        ),
+        pytest.param(
+            _list_run_under_two_kinds,
+            "under two hardware kinds",
+            id="run-under-two-kinds",
         ),
     ],
 )

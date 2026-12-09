@@ -1283,8 +1283,10 @@ def _parse_hardware_kinds(
 ) -> dict[str, KindBaseline]:
     """Validate a schema 3 lane's ``hardware_kinds`` mapping, failing closed.
 
-    The mapping is required (empty when the lane has no kind), and each
-    kind's references must be references of its lane.
+    The mapping is required (empty when the lane has no kind), each kind's
+    references must be references of its lane, and no run may be listed
+    under two kinds, since a run counts towards a kind only when every
+    artefact of the lane ran on it.
     """
     if not isinstance(raw, dict):
         raise ValueError(
@@ -1292,6 +1294,7 @@ def _parse_hardware_kinds(
             "no hardware kind)"
         )
     kinds: dict[str, KindBaseline] = {}
+    run_kinds: dict[str, str] = {}
     for kind, entry in raw.items():
         if (
             not isinstance(kind, str)
@@ -1321,6 +1324,13 @@ def _parse_hardware_kinds(
                 f"{kind_ctx} source_run_count must equal the number of distinct "
                 "generated_from_runs"
             )
+        for run in runs:
+            if run in run_kinds:
+                raise ValueError(
+                    f"{context} lists run {_sanitise_filename(run)!r} under two "
+                    "hardware kinds"
+                )
+            run_kinds[run] = kind
         kind_refs = _parse_reference_tests(entry.get("reference_tests"), kind_ctx)
         if not set(kind_refs) <= set(lane_refs):
             raise ValueError(

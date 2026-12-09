@@ -32,7 +32,7 @@ the structure and format of the configuration file:
   compatibility matrix.
 
 Schema version is distinct from the SUEWS model version. A line such as
-``schema_version: "2026.6.dev24"`` describes the shape of the configuration
+``schema_version: "2026.6.dev25"`` describes the shape of the configuration
 file, while the SUEWS version you installed (for example
 ``2026.4.3``) describes the model code. One schema may validate many
 model releases.
@@ -45,7 +45,7 @@ Add the ``schema_version`` field to the top level of your configuration:
 .. code-block:: yaml
 
    name: my_urban_config
-   schema_version: "2026.6.dev24"
+   schema_version: "2026.6.dev25"
    description: Urban climate simulation for central London
    model:
      # ... model configuration ...
@@ -191,7 +191,31 @@ the schema that shipped with it in the model-version registry,
 ``src/supy/_model_registry/registry.yaml`` (queryable with
 ``supy.schema_for``; see :ref:`benchmark_drift`).
 
-**Schema 2026.6.dev24** (current development version)
+**Schema 2026.6.dev25** (current development version)
+
+   The loader reads only the current schema. Every configuration node,
+   ``ref`` blocks and profile blocks included, refuses keys it does not
+   declare, and the loader no longer renames older spellings or moves older
+   shapes; the converter alone does that. A file labelled with an older
+   ``schema_version`` is converted in memory when loaded, with a notice; an
+   unlabelled file is read as current; a label no release used, or a newer
+   one, is refused. Two steps move from the loader to the converter's 2026.5
+   route: the 2026.5 ``storage_heat.ohm_inc_qf`` and the
+   ``sites[*].properties.spartacus.sw_dn_direct_frac`` copy into
+   ``model.physics``. The (2026.6.dev24 -> 2026.6.dev25) migration applies
+   exactly the repairs the 2026.6.dev24 loader made without saying so (the
+   per-class older spellings, flat or scalar STEBBS switches, the nested
+   OHMIncQF, the ``model.control`` ``forcing_file``/``output_file`` forms and
+   the site SPARTACUS direct fraction), so a dev24 file that relied on them
+   still loads; a file already in current spellings is unchanged.
+   ``sites[*].properties.spartacus.sw_dn_direct_frac`` is retired: the
+   direct fraction is written once, under ``model.physics``. The dev24
+   loader overwrote the site value with the ``model.physics`` one, so the
+   migration removes the site copy (moving it to ``model.physics`` first
+   when ``model.physics`` had none) and runs use the same value. See
+   :ref:`schema_dev25_strict_loader`.
+
+**Schema 2026.6.dev24** (development)
 
    Aligns population (``popprof_24hr``) and human-activity
    (``profile_human_activity_24hr``) 24-hour profiles with the kernel's raw
@@ -506,8 +530,9 @@ the schema that shipped with it in the model-version registry,
      ``observed`` / ``modelled``; the ``provided``, ``use_provided``
      and ``simple_scheme`` aliases are retired.
 
-   Legacy YAMLs continue to load through the Pydantic backward-compat
-   shims with a ``DeprecationWarning``; bridge DataFrame / Fortran
+   Legacy YAMLs loaded through the Pydantic backward-compat shims with a
+   ``DeprecationWarning`` until 2026.6.dev25, when the shims moved to the
+   converter (see ``2026.6.dev25`` above); bridge DataFrame / Fortran
    column names are unchanged, so there is no model-output change
    versus ``2026.4`` (shipped with 2026.4.3).
 

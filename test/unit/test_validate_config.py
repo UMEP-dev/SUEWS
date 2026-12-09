@@ -491,14 +491,6 @@ def test_site_longitude_normal_pipeline(
     } == original
 
 
-def _soil_input_warning(key, canonical):
-    """The validated model warns when it receives the authored legacy key."""
-    if key == canonical:
-        return nullcontext()
-    message = f"PavedProperties: field '{key}' is deprecated, use '{canonical}' instead."
-    return pytest.warns(DeprecationWarning, match=re.escape(message))
-
-
 @pytest.mark.medium
 @pytest.mark.parametrize("entry", ["cli-ABC", "standalone-ABC", "orchestrator-ABC"])
 @pytest.mark.parametrize("mode", ["public", "dev"])
@@ -516,8 +508,8 @@ def test_supported_alias_atomic_report_repeats_once_per_section(
     paved = data["sites"][0]["properties"]["land_cover"]["paved"]
     value = paved.pop("soil_depth")
     paved["soildepth"] = value
-    # The input loader accepts the alias and names its replacement.
-    with _soil_input_warning("soildepth", "soil_depth"):
+    # The input loader reads only current names; the pipeline's first stage renames.
+    with pytest.raises(ValueError, match="soildepth"):
         SUEWSConfig.from_dict(data)
     _write_yaml(path, data)
     original = {p: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()}
@@ -676,7 +668,11 @@ def test_reduced_pipeline_case_lists_keep_pairwise_coverage():
 def test_supported_soil_aliases_preserve_required_null_rejection(
     tmp_path, mode, pipeline, spelling, form, canonical, alias
 ):
-    """Documented soil aliases still work; neither spelling hides explicit nulls."""
+    """The full pipeline renames documented soil aliases; neither spelling hides explicit nulls.
+
+    The loader reads only current names, so it refuses an alias, and a
+    standalone C run, which receives the original spelling, refuses it too.
+    """
     from supy.cmd.suews_cli import cli
     from supy.data_model.core.config import SUEWSConfig
 
@@ -686,18 +682,19 @@ def test_supported_soil_aliases_preserve_required_null_rejection(
     key = canonical if spelling == "canonical" else alias
     value = paved.pop(canonical)
     paved[key] = value if form == "valid" else (None if form == "null" else {"value": None})
-    rejected = form != "valid"
-    required_value = pytest.raises(ValueError, match=canonical) if rejected else nullcontext()
-    with _soil_input_warning(key, canonical), required_value:
+    alias_refused = spelling == "alias" and pipeline == "C"
+    rejected = form != "valid" or alias_refused
+    required_value = pytest.raises(ValueError, match=canonical) if form != "valid" else nullcontext()
+    loader_outcome = pytest.raises(ValueError, match=alias) if key == alias else required_value
+    with loader_outcome:
         SUEWSConfig.from_dict(data)
     _write_yaml(path, data)
     original = {p: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()}
     output_key = canonical if pipeline == "ABC" else key
     # Phase A migrates the alias. Standalone C receives the original spelling.
-    with _soil_input_warning(output_key, canonical):
-        result = CliRunner().invoke(cli, [
-            "validate", str(path), "--pipeline", pipeline, "--mode", mode, "--format", "json",
-        ])
+    result = CliRunner().invoke(cli, [
+        "validate", str(path), "--pipeline", pipeline, "--mode", mode, "--format", "json",
+    ])
     assert result.exit_code == int(rejected), result.output
     assert "Traceback" not in result.output
     envelope = json.loads(result.stdout)
@@ -712,13 +709,17 @@ def test_supported_soil_aliases_preserve_required_null_rejection(
         for phase in sidecar["phases"]
         for issue in phase["issues"]
     )
-    required_value = pytest.raises(ValueError, match=canonical) if rejected else nullcontext()
-    with _soil_input_warning(output_key, canonical), required_value:
+    loader_outcome = (
+        pytest.raises(ValueError, match=alias) if output_key == alias else required_value
+    )
+    with loader_outcome:
         SUEWSConfig.from_yaml(str(updated))
     if rejected:
         # These existing soil completeness diagnostics intentionally use the
-        # canonical field name, independently of the longitude unknown-key rule.
-        assert canonical in report_path.read_text(encoding="utf-8")
+        # canonical field name, independently of the longitude unknown-key rule;
+        # an alias reaching the loader is refused under its own name.
+        named = alias if alias_refused else canonical
+        assert named in report_path.read_text(encoding="utf-8")
         assert sidecar["overall_status"] == "FAILED"
     else:
         block = _load_yaml(updated.read_text(encoding="utf-8"))["sites"][0]["properties"]["land_cover"]["paved"]
@@ -1407,8 +1408,7 @@ def _minimal_paved_only_config(schema_version: str) -> Dict[str, Any]:
         "model": {
             "control": {
                 "tstep": 300,
-                "forcing_file": "forcing.txt",
-                "output_file": "out.txt",
+                "forcing": {"file": "forcing.txt"},
                 "start_time": "2020-01-01",
                 "end_time": "2020-01-31",
             },

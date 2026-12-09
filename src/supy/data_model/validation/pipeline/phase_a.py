@@ -152,10 +152,10 @@ def _normalise_model_control_subobjects(
     been consumed so the report writer can surface the migration in
     ``renamed_replacements``. The note is recorded both when legacy values
     are migrated into the modern block and when a current modern block
-    already exists and the legacy duplicate is dropped — mirroring the
-    ``DeprecationWarning`` that ``ModelControl._coerce_legacy_*`` emits at
-    runtime, so the user sees the same migration breadcrumb in
-    ``report_config.txt``.
+    already exists and the legacy duplicate is dropped, so the user sees the
+    migration in ``report_config.txt``. The loader no longer accepts these
+    keys; the converter's (2026.6.dev24 -> 2026.6.dev25) step makes the same
+    move for older-labelled files.
     """
     if not isinstance(config_data, dict):
         return config_data, []
@@ -190,7 +190,7 @@ def _normalise_model_control_subobjects(
             forcing["file"] = legacy_forcing
         # else: current forcing.file is set -- a real path, or an explicit
         # null meaning forcing is supplied at runtime (gh#1722) -- and wins,
-        # matching ModelControl._coerce_legacy_forcing_file. The legacy value
+        # as in the converter's dev24 -> dev25 step. The legacy value
         # is dropped, but we still record the key migration so the user sees it.
         replacements.append(("forcing_file", "forcing.file"))
 
@@ -214,8 +214,8 @@ def _normalise_model_control_subobjects(
                 control.pop("output", None)
         # Always record the migration: either we lifted legacy values into
         # the modern block, or a real current `output` block already exists
-        # and the legacy duplicate has been dropped (current wins, matching
-        # ModelControl._coerce_legacy_output_file).
+        # and the legacy duplicate has been dropped (current wins, as in the
+        # converter's dev24 -> dev25 step).
         replacements.append(("output_file", "output"))
 
     return normalised, replacements
@@ -458,7 +458,7 @@ def _pad_sparse_ten_minute_profiles_in_raw_config(config_data: object) -> object
 def _normalise_phase_a_compatibility(
     config_data: object,
 ) -> tuple[object, list[tuple[str, str]]]:
-    """Apply compatibility folds Phase A must share with the runtime loader."""
+    """Apply the current readable forms the loader's validators also accept."""
     normalised, replacements = _normalise_model_control_subobjects(config_data)
     normalised, stebbs_replacements = _normalise_model_physics_stebbs(normalised)
     replacements.extend(stebbs_replacements)
@@ -2335,7 +2335,7 @@ def _resolve_forcing_file_entry(control: object) -> tuple[bool, object]:
 
     Prefers the ``forcing.file`` shape (schema 2026.5.dev7+) and falls back to
     legacy ``forcing_file``. An explicit ``forcing.file`` key wins even when it
-    is null, mirroring ``ModelControl._coerce_legacy_forcing_file`` and the Rust
+    is null, as the converter's dev24 -> dev25 step does, and as the Rust
     raw-YAML reader (``yaml_config.rs::forcing_file_entry``). ``present`` is
     False only when neither key exists, so callers can tell an explicit null
     (forcing supplied at runtime, gh#1722) from an omitted entry.
@@ -2949,9 +2949,14 @@ def create_analysis_report(
                     report_lines.append(
                         f"   You selected --mode public. Consider to either remove these names or switch to --mode dev"
                     )
-                else:
+                elif allowed_sections:
                     report_lines.append(
                         f"   Suggested fix: Remove parameter, change code in data_model to allow extra parameters in this location, \n or move to an allowed nested section ({allowed_sections})"
+                    )
+                else:
+                    # Every configuration block refuses undeclared keys.
+                    report_lines.append(
+                        "   Suggested fix: Remove parameter, or change code in data_model to allow extra parameters in this location"
                     )
 
         report_lines.append("")

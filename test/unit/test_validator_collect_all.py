@@ -535,9 +535,10 @@ def test_dry_run_apply_stop_on_error_waits_for_the_structural_check(tmp_path) ->
 def test_dry_run_stop_on_error_stops_at_the_file_check(tmp_path) -> None:
     """A failed file check is the first failing stage under ``--stop-on-error``.
 
-    The older schema version fails the file check, so neither the structural
-    nor the scientific check runs; collecting every issue still reports the
-    surface fractions too.
+    A schema version this SUEWS cannot read fails the file check, so neither
+    the structural nor the scientific check runs; collecting every issue still
+    reports the surface fractions too. (An older readable label is converted
+    in memory instead, gh#2690, so it no longer fails the file check.)
     """
     import json
 
@@ -547,7 +548,7 @@ def test_dry_run_stop_on_error_stops_at_the_file_check(tmp_path) -> None:
     from supy.cmd.validate_config import ErrorCode
 
     cfg = _config(sfr_off=True)
-    cfg["schema_version"] = "2025.12"
+    cfg["schema_version"] = "2099.1"
     path = tmp_path / "config.yml"
     path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
     args = [

@@ -86,17 +86,18 @@ def test_inactive_stebbs_relaxed_config_matches_baseline_bit_identically(
     nested_out = _run_variant(relaxed_nested, df_forcing)
     pd.testing.assert_frame_equal(nested_out, baseline_out, check_exact=True)
 
-    # Case 2: Null STEBBS & building_archetype blocks under flat legacy stebbsmethod=0.
+    # Case 2: Null STEBBS & building_archetype blocks under a disabled nested stebbs
+    # block with placeholder switches (the loader no longer reads the flat
+    # stebbsmethod/rcmethod/setpointmethod spellings; ``suews convert`` folds them).
     # When properties.stebbs is absent (or temperature_air_annual_mean is non-numeric),
     # deep_soil_temperature falls back to the Fortran/Rust default (0.0 degC), which affects
     # only the diagnostic Ts_*_dyohm columns; every other column remains bit-identical.
     relaxed_flat = copy.deepcopy(base_dict)
-    relaxed_flat["model"]["physics"].pop("stebbs", None)
-    relaxed_flat["model"]["physics"].update(
-        stebbsmethod=0,
-        rcmethod="TBD",
-        setpointmethod=None,
-    )
+    relaxed_flat["model"]["physics"]["stebbs"] = {
+        "enabled": False,
+        "capacitance": "TBD",
+        "setpoint": None,
+    }
     relaxed_flat["sites"][0]["properties"]["stebbs"] = None
     relaxed_flat["sites"][0]["properties"]["building_archetype"] = None
     flat_out = _run_variant(relaxed_flat, df_forcing)

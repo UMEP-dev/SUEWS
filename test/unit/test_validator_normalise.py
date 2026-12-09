@@ -142,12 +142,12 @@ def test_scientific_check_reports_ambiguous_stebbs(pipeline: str) -> None:
     errors = [i for i in report.issues if str(i.severity).lower().endswith("error")]
     assert report.verdict == "cannot_run"
     # With every check collected, BC also reaches the model check, which
-    # rejects the same ambiguity in its own terms.
+    # reads only the nested block and refuses the flat leaf by name.
     expected = ["INITIALIZATION.MODEL_CONTROL"]
     if "C" in pipeline:
-        expected.append("C.PYDANTIC.VALUE_ERROR")
+        expected.append("C.PYDANTIC.EXTRA_FORBIDDEN")
     assert [i.code for i in errors] == expected
-    assert all(_AMBIGUOUS_STEBBS in i.message for i in errors)
+    assert _AMBIGUOUS_STEBBS in errors[0].message
 
 
 @pytest.mark.parametrize("args", [["-p", "B"], ["-p", "BC"], ["--dry-run"]])

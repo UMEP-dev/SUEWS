@@ -90,10 +90,7 @@ from .type import SurfaceType
 from .hydro import WaterDistribution, StorageDrainParams
 from .field_renames import (
     ROOF_LAYER_DEPRECATED_CROSS_FACET_KEYS,
-    SURFACEPROPERTIES_ANOHM_RENAMES,
-    SURFACEPROPERTIES_RENAMES,
     WALL_LAYER_DEPRECATED_CROSS_FACET_KEYS,
-    apply_field_renames,
     strip_cross_facet_building_layer_keys,
 )
 
@@ -414,18 +411,6 @@ class SurfaceProperties(DataModelBase):
         object.__setattr__(inst, "soil_field_capacity", normalised)
         inst.model_fields_set.add("soil_field_capacity")
         return inst
-
-    @model_validator(mode="before")
-    @classmethod
-    def _rename_surface_fields(cls, values):
-        if isinstance(values, dict):
-            values = apply_field_renames(
-                values, SURFACEPROPERTIES_RENAMES, cls.__name__
-            )
-            return apply_field_renames(
-                values, SURFACEPROPERTIES_ANOHM_RENAMES, cls.__name__
-            )
-        return values
 
     @field_validator("sfr", mode="before")
     @classmethod
@@ -1192,9 +1177,7 @@ class BuildingLayer(
                 cls.__name__,
                 cls._deprecated_cross_facet_keys,
             )
-            values = apply_field_renames(
-                dict(values), SURFACEPROPERTIES_RENAMES, cls.__name__
-            )
+            values = dict(values)
             spartacus_ctx = _SPARTACUS_ACTIVE_CONTEXT.get()
             ehc_ctx = _EHC_ACTIVE_CONTEXT.get()
             if spartacus_ctx is False or ehc_ctx is False:

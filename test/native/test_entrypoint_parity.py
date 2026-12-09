@@ -351,7 +351,6 @@ def _model_and_site_scalar_mappings() -> list[dict[str, Any]]:
                 "n_stream_sw_forest",
                 "n_vegetation_region_urban",
                 "n_vegetation_region_forest",
-                "sw_dn_direct_frac",
                 "use_sw_direct_albedo",
                 "veg_contact_fraction_const",
                 "veg_fsd_const",

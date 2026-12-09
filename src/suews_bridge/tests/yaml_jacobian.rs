@@ -114,7 +114,6 @@ const BATCH_RING_PHASE: f64 = 0.003498;
 const KNOWN_DEAD_KEYS: &[&str] = &[
     // Intentional precedence overrides (verified alive when the winner is
     // removed in `precedence_fallbacks_and_spartacus_facet_isolation`).
-    "sites[0].properties.spartacus.sw_dn_direct_frac",
     "sites[0].properties.stebbs.temperature_air_annual_mean",
 ];
 
@@ -3650,12 +3649,25 @@ fn precedence_fallbacks_and_spartacus_facet_isolation() {
 
     // 1. Removing `model.physics.sw_dn_direct_frac` hands ownership of
     //    `site.spartacus.sw_dn_direct_frac` back to
-    //    `sites[0].properties.spartacus.sw_dn_direct_frac`.
+    //    `sites[0].properties.spartacus.sw_dn_direct_frac`. supy no longer
+    //    writes the site copy (#2690), so a hand-written one is added here;
+    //    the engine's own YAML reader still accepts it.
     let mut no_phys_sw = orig_sample.clone();
     assert!(remove_mapping_key(
         &mut no_phys_sw,
         &[Step::Key("model".into()), Step::Key("physics".into())],
         "sw_dn_direct_frac",
+    ));
+    assert!(set_or_insert_mapping_key(
+        &mut no_phys_sw,
+        &[
+            Step::Key("sites".into()),
+            Step::Idx(0),
+            Step::Key("properties".into()),
+            Step::Key("spartacus".into()),
+        ],
+        "sw_dn_direct_frac",
+        serde_yaml::to_value(0.45_f64).unwrap(),
     ));
     let mut base_no_phys = no_phys_sw.clone();
     let base_rc = load_run_config_from_value(&mut base_no_phys).expect("load without physics sw");

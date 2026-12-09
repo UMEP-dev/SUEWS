@@ -128,7 +128,7 @@ class TestSUEWSConfig(unittest.TestCase):
     def test_setpoint_profiles_survive_trimmed_df_state_roundtrip(self):
         """Test scheduled STEBBS setpoint fields persist through trimmed df_state roundtrip."""
         config = SUEWSConfig(
-            model={"physics": {"setpoint": 2}},
+            model={"physics": {"stebbs": {"setpoint": 2}}},
             sites=[
                 {
                     "properties": {
@@ -867,11 +867,11 @@ class TestForcingFileRefValue:
     """Test forcing_file with RefValue functionality"""
 
     def test_model_control_forcing_file_with_refvalue_list(self):
-        """Test ModelControl accepts RefValue containing a list for forcing_file"""
+        """Test ModelControl accepts RefValue containing a list for forcing.file"""
         yaml_format = {"value": ["forcing_2020.txt", "forcing_2021.txt"]}
         expected_list = ["forcing_2020.txt", "forcing_2021.txt"]
 
-        control = ModelControl(forcing_file=yaml_format)
+        control = ModelControl(forcing={"file": yaml_format})
 
         # Check that the forcing_file is stored as RefValue
         assert isinstance(control.forcing_file, RefValue)
@@ -885,7 +885,7 @@ class TestForcingFileRefValue:
         """Test ModelControl works with RefValue containing a single string"""
         yaml_format = {"value": "forcing.txt"}
 
-        control = ModelControl(forcing_file=yaml_format)
+        control = ModelControl(forcing={"file": yaml_format})
 
         assert isinstance(control.forcing_file, RefValue)
         assert control.forcing_file.value == "forcing.txt"
@@ -916,7 +916,7 @@ class TestSUEWSSimulationRefValue:
         ref_forcing = RefValue(forcing_list)
 
         # Modify config to use RefValue list
-        original_data["model"]["control"]["forcing_file"] = {"value": forcing_list}
+        original_data["model"]["control"]["forcing"]["file"] = {"value": forcing_list}
 
         # Create simulation
         config = SUEWSConfig(**original_data)
@@ -950,7 +950,7 @@ class TestSUEWSSimulationRefValue:
         ref_forcing = RefValue(str(sample_forcing))
 
         # Modify config to use RefValue string
-        original_data["model"]["control"]["forcing_file"] = {
+        original_data["model"]["control"]["forcing"]["file"] = {
             "value": str(sample_forcing)
         }
 
@@ -1065,14 +1065,15 @@ def test_submodel_to_df_state_and_multisite_column_contracts():
     assert list(df_lc.columns.names) == [None, None]
 
     df_props = site.properties.to_df_state(1)
-    assert df_props.shape == (1, 2754)
+    # sw_dn_direct_frac is written by model.physics only (#2690), not by the site.
+    assert df_props.shape == (1, 2753)
     assert df_props.index.name is None
     assert list(df_props.columns.names) == [None, None]
 
     df_site = site.to_df_state(1)
     # gh#243: nine wuday_id placeholders became three seven-slot wu_day_*
-    # arrays (2858 - 9 + 21).
-    assert df_site.shape == (1, 2870)
+    # arrays (2858 - 9 + 21); sw_dn_direct_frac comes from model.physics (#2690).
+    assert df_site.shape == (1, 2869)
     assert df_site.index.name is None
     assert list(df_site.columns.names) == [None, None]
 

@@ -22,7 +22,11 @@ from supy.data_model.validation.pipeline.patches import (
     plan_soilstore_initialisation_patches,
 )
 
-pytestmark = pytest.mark.unit
+pytestmark = [
+    pytest.mark.unit,
+    pytest.mark.cfg,
+    pytest.mark.contract("C-VALID", "C-ROUNDTRIP"),
+]
 
 _SAMPLE_CONFIG = trv_supy_module / "sample_data" / "sample_config.yml"
 _SOILSTORE_PATH = "initial_states.paved.soilstore"

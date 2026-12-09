@@ -248,7 +248,7 @@ Omit ``--target-version`` so the migrator targets the current installed schema
 (writing ``site.migrated.yml`` beside the original without modifying it; pass
 ``--dry-run`` first to preview changes). Among CalVer schemas, explicit
 ``--target-version`` values are supported only for ``2026.4`` (from
-``2025.10``, ``2025.12`` or ``2026.1``), ``2026.6.dev8`` and later (from any older schema),
+``"2025.10"``, ``"2025.12"`` or ``"2026.1"``), ``2026.6.dev8`` and later (from any older schema),
 and the current schema. Pinning ``--target-version`` to an older schema emits a
 warning and writes a historical schema file that may fail current validation or
 engine load; use it only when you deliberately need an archived schema shape.
@@ -259,9 +259,10 @@ release without a migration route, use that release's documentation and sample
 configuration.
 
 Write a schema label in quotes, as the sample configurations do
-(``schema_version: "2025.10"``). YAML reads an unquoted label as a number, so
-``2025.10`` becomes 2025.1, which names no schema, and the file is not upgraded;
-``suews schema migrate`` stops on any unquoted label. No SUEWS release wrote
+(``schema_version: "2025.10"``). YAML reads an unquoted release label such as
+``2025.10``, ``2025.12`` or ``2026.1`` as a number, so ``2025.10`` becomes 2025.1,
+which names no schema, and the file is not upgraded; ``suews schema migrate``
+stops on any label it receives as a number. No SUEWS release wrote
 ``2025.10`` into a file, so that label is only ever added by hand.
 
 .. note::
@@ -1271,7 +1272,7 @@ the following deltas:
 - New daylight-control and lighting/metabolism fields are available
   as optional additions -- they default to sensible values if absent.
 
-For a file that carries ``schema_version: "2025.10"``, ``2025.12`` or
+For a file that carries ``schema_version: "2025.10"``, ``"2025.12"`` or
 ``2026.1``, apply these changes and continue through to the current installed
 schema by omitting ``--target-version``:
 
@@ -1289,7 +1290,7 @@ Upgrade them by naming the release that produced the file, for example:
    suews convert -i your_config.yml -o your_config.migrated.yml --from 2026.1.28
 
 To stop at the historical ``2026.4`` schema (for example, to target SUEWS
-2026.4.3 from a file that carries ``schema_version: "2025.10"``, ``2025.12`` or
+2026.4.3 from a file that carries ``schema_version: "2025.10"``, ``"2025.12"`` or
 ``2026.1``), pass ``--target-version`` explicitly. There is no route to ``2026.4`` for a
 file without ``schema_version``; use the 2026.4.3 documentation and sample
 configuration instead.
@@ -1317,8 +1318,9 @@ Landed with the STEBBS clean-up. If you are moving from the
   reflectivity, convection coefficients and initial surface
   temperatures) each describe walls and roof together. The upgrade
   carries each to its wall field only, so the roof fields take their
-  defaults. Set the roof values yourself after upgrading if you need
-  them to match the walls.
+  defaults; the two initial surface temperatures are removed with the
+  other runtime-state slots below. Set the roof values yourself after
+  upgrading if you need them to match the walls.
 - Initial temperature fields renamed: ``IndoorAirStartTemperature`` ->
   ``InitialIndoorTemperature``; ``OutdoorAirStartTemperature`` ->
   ``InitialOutdoorTemperature``.
@@ -1330,7 +1332,7 @@ Landed with the STEBBS clean-up. If you are moving from the
   hot water. Existing configs that omit them continue to
   work; the profiles default to previous scalar behaviour.
 
-For a file that carries ``schema_version: "2025.10"`` or ``2025.12``, apply
+For a file that carries ``schema_version: "2025.10"`` or ``"2025.12"``, apply
 these changes together with the later schema updates in one pass by running the migrator
 without ``--target-version``:
 

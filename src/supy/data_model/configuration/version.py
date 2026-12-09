@@ -53,7 +53,8 @@ SCHEMA_VERSIONS: dict[str, str] = {
         "removed, so the 2025.12 migration routes also serve 2025.10, but "
         "a 2025.10 file can hold values 2025.12 refuses, and those routes "
         "carry a 2025.10 Wall* value to the walls only, leaving the roof "
-        "at its default (gh#2742). The release itself carried "
+        "at its default (gh#2742; the two initial surface temperatures "
+        "are dropped as runtime state). The release itself carried "
         "CURRENT_SCHEMA_VERSION 0.1."
     ),
     "2026.1": (

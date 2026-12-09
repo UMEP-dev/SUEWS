@@ -342,6 +342,18 @@ class TestSchemaMigration:
         ) == migrator._find_migration_path("2025.12", CURRENT_SCHEMA_VERSION)
         assert migrator._find_migration_path("2025.10", "2025.12") is None
 
+    def test_the_2025_10_label_has_every_2025_12_handler(self):
+        """Each upgrade handler registered for 2025.12 serves 2025.10 too (gh#2733)."""
+        from supy.util.converter import yaml_upgrade as upgrade
+
+        routes = {
+            source: {t: h for (s, t), h in upgrade._HANDLERS.items() if s == source}
+            for source in ("2025.10", "2025.12")
+        }
+
+        assert routes["2025.12"]
+        assert routes["2025.10"] == routes["2025.12"]
+
     def test_a_2025_10_wallx1_goes_to_the_walls_only(self):
         """2025.10.15 had one weighting, Wallx1, for walls and roof; the
         2025.12 routes carry it to the wall field and write no roof field,

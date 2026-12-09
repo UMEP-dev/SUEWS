@@ -97,7 +97,8 @@ MODELPHYSICS_SUFFIX_RENAMES = {
 #   serves `2025.10` (gh#2733 gave each release its own label). One
 #   meaning differs: a 2025.10 `Wall*` construction property (`Wallx1`,
 #   `WallThickness`, `WallDensity` and the rest) describes walls and
-#   roof together, and these routes carry it to the walls only (gh#2742).
+#   roof together, and these routes carry it to the walls only (gh#2742;
+#   the two initial surface temperatures are dropped as runtime state).
 # * `2026.1` covers the 2026.1.28 shape (post-#879 STEBBS clean-up; still
 #   pre-#1261 setpoint split, still carries DeepSoilTemperature and the
 #   DHW volume bounds).

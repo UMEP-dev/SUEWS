@@ -541,7 +541,9 @@ the schema that shipped with it in the model-version registry,
    defaults, so a 2025.10 file can hold values 2025.12 refuses. No
    field moved or was removed, so every 2025.12 migration route also
    serves 2025.10, but those routes carry a 2025.10 ``Wall*`` value to
-   the walls only and leave the roof field at its default (gh#2742).
+   the walls only and leave the roof field at its default (gh#2742); the
+   two initial surface temperatures are dropped as runtime state on the
+   way to 2026.1.
 
 **Schema 2025.10** (shipped with 2025.10.15)
    Initial formal YAML schema. Pre-#879 STEBBS layout, in which the

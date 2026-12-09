@@ -66,7 +66,6 @@ def _load(data: dict) -> tuple[SUEWSConfig, list[str]]:
 def _validate(data: dict):
     return validate_config(
         deepcopy(data),
-        pipeline="ABC",
         mode="public",
         forcing="off",
         science_fixes="suggest",

@@ -248,18 +248,22 @@ REGISTRY: dict[str, str | None] = {}
 
 @pytest.fixture
 def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Point the freezer at a copy of the artefacts and its own release maps.
+    """Point the freezer at a one-leaf copy of the artefacts and its own maps.
 
-    ``ARTEFACTS`` and ``INDEX`` are both patched (``INDEX`` is derived from
-    ``ARTEFACTS`` at import), and so are ``CURRENT_SCHEMA_VERSIONS``, the
-    registry lookup (from which the release lineages derive) and the lineage
-    labels, so nothing reads or writes the tree. The map and the registry
-    hold the frozen releases (and the pre-schema exceptions) only and
-    ``pending`` starts empty, so a release PR's own entries in the tree do
-    not leak in.
+    The copy holds the newest frozen leaf only: every ``check()`` walks each
+    leaf's schema, and the tests here exercise the rules around the leaves,
+    not each release's content, which ``test_artefacts_are_consistent``
+    checks on the real tree. ``ARTEFACTS`` and ``INDEX`` are both patched
+    (``INDEX`` is derived from ``ARTEFACTS`` at import), and so are
+    ``CURRENT_SCHEMA_VERSIONS``, the registry lookup (from which the release
+    lineages derive) and the lineage labels, so nothing reads or writes the
+    tree. The map and the registry hold the copied release (and the
+    pre-schema exceptions) only and ``pending`` starts empty, so a release
+    PR's own entries in the tree do not leak in.
     """
     copied = tmp_path / "artefacts"
-    shutil.copytree(freezer.ARTEFACTS, copied)
+    lineage, release = _newest_frozen(freezer.ARTEFACTS)
+    shutil.copytree(freezer.ARTEFACTS / lineage / release, copied / lineage / release)
     release_lineage = {
         leaf.name: leaf.parent.name for leaf in copied.glob("*/*") if leaf.is_dir()
     }
@@ -276,6 +280,7 @@ def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(freezer, "registry_entries", lambda: dict(REGISTRY))
     monkeypatch.setattr(freezer, "lineage_labels", lambda: list(labels))
     _write_index([])
+    assert release_lineage == {release: lineage}
     return copied
 
 
@@ -604,7 +609,8 @@ def test_check_fails_for_stale_pre_schema_exceptions(isolated: Path) -> None:
 
 
 def test_check_reports_an_unhandled_form_in_a_leaf(isolated: Path) -> None:
-    leaf = isolated / "2026.5" / "2026.6.5"
+    lineage, release = _newest_frozen(isolated)
+    leaf = isolated / lineage / release
     schema = json.loads((leaf / "schema.json").read_bytes())
     schema["not"] = 3
     data = freezer.inner.canonical_bytes(schema)
@@ -614,7 +620,7 @@ def test_check_reports_an_unhandled_form_in_a_leaf(isolated: Path) -> None:
     (leaf / "manifest.json").write_bytes(freezer.dump_json(manifest))
     _write_index([])
     assert freezer.check() == [
-        "2026.5/2026.6.5/schema.json: #/not has a form the walker does not "
+        f"{lineage}/{release}/schema.json: #/not has a form the walker does not "
         "handle (int; expected schema)"
     ]
 
@@ -634,7 +640,7 @@ def test_check_reports_a_damaged_manifest_as_a_fail_line(
         f"{lineage}/{release}/manifest.json is not a JSON object with a "
         "schema.json digest under files"
     )
-    assert freezer.check() == [problem]
+    # main() prints check()'s problems one per line, so this pins both.
     assert freezer.main(["--check"]) == 1
     assert capsys.readouterr().err == f"FAIL {problem}\n"
 
@@ -728,7 +734,8 @@ def test_check_reports_a_manifest_that_names_another_leaf(
 
 
 def test_check_fails_on_an_open_but_self_consistent_leaf(isolated: Path) -> None:
-    leaf = isolated / "2026.5" / "2026.6.5"
+    lineage, release = _newest_frozen(isolated)
+    leaf = isolated / lineage / release
     schema = json.loads((leaf / "schema.json").read_bytes())
     del schema["additionalProperties"]
     data = freezer.inner.canonical_bytes(schema)
@@ -738,7 +745,7 @@ def test_check_fails_on_an_open_but_self_consistent_leaf(isolated: Path) -> None
     (leaf / "manifest.json").write_bytes(freezer.dump_json(manifest))
     _write_index([])
     assert freezer.check() == [
-        "2026.5/2026.6.5/schema.json leaves 1 object schemas open, first #"
+        f"{lineage}/{release}/schema.json leaves 1 object schemas open, first #"
     ]
 
 
@@ -774,8 +781,8 @@ CLOSABLE = {"type": "object", "properties": {"x": {"type": "number"}}}
 UNCLOSABLE = {"properties": {"x": {"type": "number"}}}
 
 
-def _fake_release(tmp_path: Path, monkeypatch, loose: dict) -> None:
-    """Make main() --release install a fake package whose export is given.
+def _fake_package(tmp_path: Path, loose: dict) -> Path:
+    """Write a fake release package whose export is given; return its interpreter.
 
     The stand-in interpreter runs with ``-S``, so no ``.pth`` file is read
     and an editable install of the real supy (whose import hook would
@@ -804,6 +811,11 @@ def _fake_release(tmp_path: Path, monkeypatch, loose: dict) -> None:
         encoding="utf-8",
     )
     python.chmod(0o755)
+    return python
+
+
+def _fake_install(monkeypatch, python: Path) -> None:
+    """Make main() --release take ``python`` as the release's environment."""
     monkeypatch.setattr(
         freezer,
         "pypi_release",
@@ -816,6 +828,39 @@ def _fake_release(tmp_path: Path, monkeypatch, loose: dict) -> None:
             python,
             {"filename": "supy-fake.whl", "sha256": "0" * 64},
         ),
+    )
+
+
+def _fake_release(tmp_path: Path, monkeypatch, loose: dict) -> None:
+    """Make main() --release install and export a fake package (real subprocesses)."""
+    _fake_install(monkeypatch, _fake_package(tmp_path, loose))
+
+
+CHANGED = {**CLOSABLE, "title": "changed"}
+
+
+@pytest.fixture(scope="module")
+def exports(tmp_path_factory: pytest.TempPathFactory) -> dict[str, tuple]:
+    """The real ``export()`` of the fake package, once per module and export.
+
+    Each export spawns the inner script twice. The tests that use this
+    fixture check what --release does with an export (comparison with a
+    frozen leaf, publishing), not the export itself, which
+    ``test_main_writes_the_leaf_and_drops_the_tag_from_pending`` and
+    ``test_main_refuses_an_export_before_writing`` run for real.
+    """
+    return {
+        name: freezer.export(_fake_package(tmp_path_factory.mktemp(name), loose))
+        for name, loose in (("closable", CLOSABLE), ("changed", CHANGED))
+    }
+
+
+def _exported_release(tmp_path: Path, monkeypatch, result: tuple) -> None:
+    """Make main() --release take ``result`` as the export of the fake package."""
+    _fake_install(monkeypatch, tmp_path / "bin" / "python")
+    schema_bytes, record = result
+    monkeypatch.setattr(
+        freezer, "export", lambda python: (schema_bytes, json.loads(json.dumps(record)))
     )
 
 
@@ -895,14 +940,14 @@ def test_main_refuses_an_export_before_writing(
 @posix_only
 @pytest.mark.os_compat
 def test_main_leaves_the_tree_unchanged_when_publishing_fails(
-    isolated: Path, tmp_path: Path, monkeypatch, capsys
+    isolated: Path, tmp_path: Path, monkeypatch, capsys, exports
 ) -> None:
     # The two leaf files are renamed into place, then the index rename fails:
     # the leaf must go again, with the directories it needed.
     _add_release()
     _write_index([NEW_RELEASE])
     before = _snapshot(isolated)
-    _fake_release(tmp_path, monkeypatch, CLOSABLE)
+    _exported_release(tmp_path, monkeypatch, exports["closable"])
     real_replace = os.replace
 
     def replace(src, dst):
@@ -943,11 +988,11 @@ def test_main_writes_the_leaf_and_drops_the_tag_from_pending(
 @posix_only
 @pytest.mark.os_compat
 def test_release_refuses_to_change_a_frozen_release_without_force(
-    isolated: Path, tmp_path: Path, monkeypatch, capsys
+    isolated: Path, tmp_path: Path, monkeypatch, capsys, exports
 ) -> None:
     _add_release()
     _write_index([NEW_RELEASE])
-    _fake_release(tmp_path, monkeypatch, CLOSABLE)
+    _exported_release(tmp_path, monkeypatch, exports["closable"])
     argv = ["--release", NEW_RELEASE, "--work-dir", str(tmp_path / "work")]
     assert freezer.main(argv) == 0
     frozen = _snapshot(isolated)
@@ -959,7 +1004,7 @@ def test_release_refuses_to_change_a_frozen_release_without_force(
     assert _snapshot(isolated) == frozen
 
     # A different export: refused, naming the files, unless --force.
-    _fake_release(tmp_path, monkeypatch, {**CLOSABLE, "title": "changed"})
+    _exported_release(tmp_path, monkeypatch, exports["changed"])
     assert freezer.main(argv) == 1
     err = capsys.readouterr().err
     assert "is already frozen and the new export differs in schema.json, " in err
@@ -977,14 +1022,14 @@ def test_release_refuses_to_change_a_frozen_release_without_force(
 @pytest.mark.os_compat
 @pytest.mark.parametrize("force", [False, True], ids=["plain", "force"])
 def test_release_keeps_a_leaf_whose_environment_record_alone_differs(
-    isolated: Path, tmp_path: Path, monkeypatch, capsys, force: bool
+    isolated: Path, tmp_path: Path, monkeypatch, capsys, exports, force: bool
 ) -> None:
     # Another machine freezes the same release: same schema, but another
     # wheel for its platform, another digest and another cut-off. The leaf is
     # kept as committed and the run succeeds, with --force too.
     _add_release()
     _write_index([NEW_RELEASE])
-    _fake_release(tmp_path, monkeypatch, CLOSABLE)
+    _exported_release(tmp_path, monkeypatch, exports["closable"])
     argv = ["--release", NEW_RELEASE, "--work-dir", str(tmp_path / "work")]
     assert freezer.main(argv) == 0
     frozen = _snapshot(isolated)
@@ -1017,13 +1062,13 @@ def test_release_keeps_a_leaf_whose_environment_record_alone_differs(
 @posix_only
 @pytest.mark.os_compat
 def test_release_refuses_a_leaf_whose_manifest_differs_outside_the_environment(
-    isolated: Path, tmp_path: Path, monkeypatch, capsys
+    isolated: Path, tmp_path: Path, monkeypatch, capsys, exports
 ) -> None:
     # Same schema.json, but the committed manifest's bases differ from the
     # new export's: a field of the release, so it is refused, naming it.
     _add_release()
     _write_index([NEW_RELEASE])
-    _fake_release(tmp_path, monkeypatch, CLOSABLE)
+    _exported_release(tmp_path, monkeypatch, exports["closable"])
     argv = ["--release", NEW_RELEASE, "--work-dir", str(tmp_path / "work")]
     assert freezer.main(argv) == 0
     path = isolated / NEW_LINEAGE / NEW_RELEASE / "manifest.json"

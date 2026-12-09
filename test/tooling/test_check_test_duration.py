@@ -3198,6 +3198,43 @@ def test_same_hardware_comparison_reads_a_slowdown_confined_to_one_family_in_ful
     assert f"compared with same hardware; {source_runs} source runs" in annotations
 
 
+@pytest.mark.parametrize(
+    ("hardware", "slow", "lane_total"),
+    [
+        (_FAST_HARDWARE, False, _FAST_TOOLING_TOTAL),
+        (_SLOW_HARDWARE, True, _SLOW_TOOLING_TOTAL),
+    ],
+)
+def test_same_hardware_comparison_reads_a_ten_percent_family_slowdown_at_full_size(
+    tmp_path: Path, hardware: dict[str, Any], slow: bool, lane_total: float
+) -> None:
+    """A 10% lane slowdown confined to the contract tests reads as +10% (#2675).
+
+    The added seconds reach the scaled lane total in full instead of the
+    runner factor. Whether a run read at exactly the threshold blocks is the
+    strict ``--max-regression`` comparison, which this change leaves as it was,
+    so only the reading is asserted here.
+    """
+    baseline = guard.load_baseline(_build_schema3_baseline_file(tmp_path))
+    clean = tmp_path / "eval_clean"
+    _write_hardware_run(clean, hardware, slow=slow)
+    slowed = tmp_path / "eval_family_10"
+    _write_hardware_run(
+        slowed, hardware, slow=slow, contract_extra_seconds=0.10 * lane_total
+    )
+    clean_result = _evaluate_run(clean, baseline).lanes["tooling"]
+    slowed_result = _evaluate_run(slowed, baseline).lanes["tooling"]
+    assert clean_result.comparison == guard.COMPARISON_HARDWARE
+    assert slowed_result.comparison == guard.COMPARISON_HARDWARE
+    assert clean_result.delta_ratio == pytest.approx(0.0, abs=1e-9)
+    assert slowed_result.delta_ratio == pytest.approx(0.10)
+    assert clean_result.scaled_total_seconds is not None
+    assert slowed_result.scaled_total_seconds is not None
+    assert (
+        slowed_result.scaled_total_seconds - clean_result.scaled_total_seconds
+    ) == pytest.approx(0.10 * lane_total)
+
+
 def test_lanes_fall_back_to_two_band_and_say_why(tmp_path: Path) -> None:
     """Unknown, unseen, mixed or thin hardware falls back to the two-band estimator."""
     baseline_path = _build_schema3_baseline_file(tmp_path)

@@ -20,7 +20,7 @@ using the standard sample_config.yml as the reference configuration.
 
 Tests cover:
 - Missing parameter detection (URGENT physics and optional parameters)
-- Renamed parameter handling (OUTDATED → RENAMED IN STANDARD)
+- Outdated names reported as keys not in the standard (nothing is renamed)
 - NOT IN STANDARD parameter detection
 - Clean YAML generation with null placeholders
 - Analysis report generation
@@ -29,7 +29,6 @@ Tests cover:
 
 import os
 from pathlib import Path
-import re
 import tempfile
 import unittest
 from copy import deepcopy
@@ -58,7 +57,6 @@ from supy.data_model.validation.pipeline.phase_a import (
     find_extra_parameters,
     find_missing_parameters,
     get_null_placeholder,
-    handle_renamed_parameters,
     is_physics_option,
 )
 
@@ -355,271 +353,79 @@ sites:
                 is_physics, "Optional parameters should not be marked as physics"
             )
 
-    def test_renamed_parameter_handling(self):
-        """Test handling of renamed parameters."""
-        updated_content, replacements = handle_renamed_parameters(
-            self.renamed_yaml_content
-        )
+    def test_older_spellings_are_extra_and_not_renamed(self):
+        """The pre-check reports older spellings as keys not in the schema.
 
-        # Should find the renamed parameters
-        replacement_dict = dict(replacements)
-        self.assertIn("diagmethod", replacement_dict)
-        self.assertIn("cp", replacement_dict)
-        self.assertEqual(replacement_dict["diagmethod"], "roughness_sublayer")
-        self.assertEqual(replacement_dict["cp"], "rho_cp")
+        gh#2671: a document reaches the checks in the current schema, so an
+        older spelling such as ``diagmethod`` is not renamed to
+        ``roughness_sublayer``; it is an extra key and its current spelling is
+        missing, as the loader sees it.
+        """
+        data = deepcopy(self.standard_data)
+        physics = data["model"]["physics"]
+        physics["diagmethod"] = physics.pop("roughness_sublayer")
 
-        # Updated content should contain new names
-        self.assertIn("roughness_sublayer:", updated_content)
-        self.assertIn("rho_cp:", updated_content)
-        self.assertIn("#RENAMED IN STANDARD", updated_content)
-
-        # Old names must no longer appear as YAML keys (may appear in comments)
-        yaml_keys = re.findall(r"^\s*(\w+):", updated_content, re.MULTILINE)
-        self.assertNotIn("diagmethod", yaml_keys)
-        self.assertNotIn("cp", yaml_keys)
-
-    def test_nested_renamed_parameter_handling(self):
-        """Nested legacy keys should be rewritten before missing/extra checks."""
-        legacy_data = deepcopy(self.standard_data)
-
-        evetr_lai = legacy_data["sites"][0]["properties"]["land_cover"]["evetr"]["lai"]
-        evetr_lai["laimin"] = evetr_lai.pop("lai_min")
-
-        paved = legacy_data["sites"][0]["properties"]["land_cover"]["paved"]
-        paved["soildepth"] = paved.pop("soil_depth")
-
-        snow = legacy_data["sites"][0]["properties"]["snow"]
-        snow["crwmax"] = snow.pop("water_holding_capacity_max")
-
-        updated_content, replacements = handle_renamed_parameters(
-            yaml.safe_dump(legacy_data, sort_keys=False)
-        )
-        replacement_dict = dict(replacements)
-
-        self.assertEqual(replacement_dict["laimin"], "lai_min")
-        self.assertEqual(replacement_dict["soildepth"], "soil_depth")
-        self.assertEqual(replacement_dict["crwmax"], "water_holding_capacity_max")
-
-        updated_data = yaml.safe_load(updated_content)
+        extra_paths = set(find_extra_parameters(data, self.standard_data))
         missing_paths = {
-            path for path, _, _ in find_missing_parameters(updated_data, self.standard_data)
+            path for path, _, _ in find_missing_parameters(data, self.standard_data)
         }
-        extra_paths = set(find_extra_parameters(updated_data, self.standard_data))
+        self.assertIn("model.physics.diagmethod", extra_paths)
+        self.assertIn("model.physics.roughness_sublayer", missing_paths)
 
-        self.assertNotIn(
-            "sites[0].properties.land_cover.evetr.lai.lai_min",
-            missing_paths,
-        )
-        self.assertNotIn(
-            "sites[0].properties.land_cover.evetr.lai.laimin",
-            extra_paths,
-        )
-        self.assertNotIn(
-            "sites[0].properties.land_cover.paved.soil_depth",
-            missing_paths,
-        )
-        self.assertNotIn(
-            "sites[0].properties.land_cover.paved.soildepth",
-            extra_paths,
-        )
-        self.assertNotIn(
-            "sites[0].properties.snow.water_holding_capacity_max",
-            missing_paths,
-        )
-        self.assertNotIn(
-            "sites[0].properties.snow.crwmax",
-            extra_paths,
-        )
+        normalised = _normalise_phase_a_compatibility(data)
+        self.assertIn("diagmethod", normalised["model"]["physics"])
 
-    def test_intermediate_modelphysics_names_are_rewritten_before_structure_checks(self):
-        """Schema 2026.5 intermediate physics names should survive Phase A unchanged in meaning."""
-        legacy_data = deepcopy(self.standard_data)
-        physics = legacy_data["model"]["physics"]
-
-        physics["net_radiation_method"] = physics.pop("net_radiation")
-        physics["rsl_method"] = physics.pop("roughness_sublayer")
-        physics["gs_model"] = physics.pop("surface_conductance")
-
-        updated_content, replacements = handle_renamed_parameters(
-            yaml.safe_dump(legacy_data, sort_keys=False)
-        )
-        replacement_dict = dict(replacements)
-
-        self.assertEqual(replacement_dict["net_radiation_method"], "net_radiation")
-        self.assertEqual(replacement_dict["rsl_method"], "roughness_sublayer")
-        self.assertEqual(replacement_dict["gs_model"], "surface_conductance")
-
-        updated_data = yaml.safe_load(updated_content)
-        missing_paths = {
-            path for path, _, _ in find_missing_parameters(updated_data, self.standard_data)
-        }
-        extra_paths = set(find_extra_parameters(updated_data, self.standard_data))
-
-        self.assertNotIn("model.physics.net_radiation", missing_paths)
-        self.assertNotIn("model.physics.roughness_sublayer", missing_paths)
-        self.assertNotIn("model.physics.surface_conductance", missing_paths)
-        self.assertNotIn("model.physics.net_radiation_method", extra_paths)
-        self.assertNotIn("model.physics.rsl_method", extra_paths)
-        self.assertNotIn("model.physics.gs_model", extra_paths)
-
-    def test_legacy_key_beside_its_current_spelling_is_left_in_place(self):
-        """A legacy key is not renamed onto a sibling that already has the new name."""
-        content = (
-            "model:\n"
-            "  physics:\n"
-            "    net_radiation:\n"
-            "      value: 3\n"
-            "    netradiationmethod:\n"
-            "      value: 1\n"
-            "sites:\n"
-            "- name: a\n"
-            "  properties:\n"
-            "    lat: 1\n"
-            "- netradiationmethod: 2\n"
-            "  other: 0\n"
-        )
-        updated_content, replacements = handle_renamed_parameters(content)
-
-        self.assertEqual(replacements, [])
-        self.assertEqual(updated_content, content)
-
-        renamed, replacements = handle_renamed_parameters(
-            content.replace("    net_radiation:\n      value: 3\n", "")
-        )
-        self.assertEqual(replacements, [("netradiationmethod", "net_radiation")])
-        self.assertEqual(
-            yaml.safe_load(renamed)["model"]["physics"]["net_radiation"]["value"], 1
-        )
-
-    def test_quoted_current_key_blocks_the_rename_in_either_order(self):
-        """A quoted current key counts as present, before or after the legacy key."""
-        current = '    "net_radiation":\n      value: 3\n'
-        legacy = "    netradiationmethod:\n      value: 1\n"
-        escaped = '    "net\\u005fradiation":\n      value: 3\n'
-        for body in (
-            current + legacy,
-            legacy + current,
-            current.replace('"', "'") + legacy,
-            escaped + legacy,
-        ):
-            content = "model:\n  physics:\n" + body
-            updated_content, replacements = handle_renamed_parameters(content)
-            self.assertEqual(replacements, [], body)
-            self.assertEqual(updated_content, content)
-
-    def test_current_key_merged_in_blocks_the_rename(self):
-        """A current key supplied through a YAML merge counts as present."""
-        content = (
-            "defaults: &defaults\n"
-            "  net_radiation:\n"
-            "    value: 3\n"
-            "model:\n"
-            "  physics:\n"
-            "    <<: *defaults\n"
-            "    netradiationmethod:\n"
-            "      value: 1\n"
-        )
-        updated_content, replacements = handle_renamed_parameters(content)
-
-        self.assertEqual(replacements, [])
-        self.assertEqual(updated_content, content)
-
-    def test_legacy_key_merged_in_beside_current_key_is_left_in_place(self):
-        """A legacy key supplied through a YAML merge is not renamed in its source."""
-        content = (
-            "model:\n"
-            "  physics:\n"
-            "    <<: &legacy\n"
-            "      netradiationmethod:\n"
-            "        value: 1\n"
-            "    net_radiation:\n"
-            "      value: 3\n"
-        )
-        updated_content, replacements = handle_renamed_parameters(content)
-
-        self.assertEqual(replacements, [])
-        self.assertEqual(updated_content, content)
-
-    def test_self_referencing_merge_does_not_recurse(self):
-        """A mapping that merges itself is read once, not followed forever."""
-        content = (
-            "model: &model\n"
-            "  <<: *model\n"
-            "  physics:\n"
-            "    netradiationmethod:\n"
-            "      value: 1\n"
-        )
-        _, replacements = handle_renamed_parameters(content)
-
-        self.assertEqual(replacements, [("netradiationmethod", "net_radiation")])
-
-    def test_gh1417_legacy_control_blocks_do_not_gain_null_current_blocks(self):
-        """Legacy control keys should migrate before Phase A structure checks."""
-        legacy_data = deepcopy(self.standard_data)
-        control = legacy_data["model"]["control"]
-
-        legacy_forcing = control.pop("forcing")["file"]
-        legacy_output = deepcopy(control.pop("output"))
-        legacy_output_file = deepcopy(legacy_output)
-        legacy_output_file["path"] = legacy_output_file.pop("dir", None)
-        control["forcing_file"] = legacy_forcing
-        control["output_file"] = legacy_output_file
-
-        missing_paths = {
-            path for path, _, _ in find_missing_parameters(legacy_data, self.standard_data)
-        }
-        extra_paths = set(find_extra_parameters(legacy_data, self.standard_data))
-
-        self.assertNotIn("model.control.forcing", missing_paths)
-        self.assertNotIn("model.control.forcing.file", missing_paths)
-        self.assertNotIn("model.control.output", missing_paths)
-        self.assertNotIn("model.control.output.format", missing_paths)
-        self.assertNotIn("model.control.forcing_file", extra_paths)
-        self.assertNotIn("model.control.output_file", extra_paths)
-
+    def _annotate(self, data: dict, *, mode: str = "dev") -> tuple[dict, str]:
+        """Run the pre-check on ``data`` against the in-class standard."""
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp_path = Path(tmpdir)
-            user_file = tmp_path / "legacy.yml"
+            user_file = tmp_path / "user.yml"
             standard_file = tmp_path / "standard.yml"
             updated_file = tmp_path / "updated.yml"
             report_file = tmp_path / "report.txt"
-
-            user_file.write_text(
-                yaml.safe_dump(legacy_data, sort_keys=False),
-                encoding="utf-8",
-            )
+            user_file.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
             standard_file.write_text(
-                yaml.safe_dump(self.standard_data, sort_keys=False),
-                encoding="utf-8",
+                yaml.safe_dump(self.standard_data, sort_keys=False), encoding="utf-8"
             )
-
             annotate_missing_parameters(
                 user_file=str(user_file),
                 standard_file=str(standard_file),
                 uptodate_file=str(updated_file),
                 report_file=str(report_file),
-                mode="dev",
+                mode=mode,
                 phase="A",
                 forcing="off",
             )
+            updated = yaml.safe_load(updated_file.read_text(encoding="utf-8"))
+            return updated, report_file.read_text(encoding="utf-8")
 
-            updated_data = yaml.safe_load(updated_file.read_text(encoding="utf-8"))
-            updated_control = updated_data["model"]["control"]
-            self.assertNotIn("forcing_file", updated_control)
-            self.assertNotIn("output_file", updated_control)
-            self.assertEqual(updated_control["forcing"]["file"], legacy_forcing)
-            self.assertEqual(updated_control["output"]["format"], "txt")
-            self.assertEqual(updated_control["output"]["dir"], legacy_output["dir"])
-            self.assertNotIn("path", updated_control["output"])
+    def test_older_control_keys_are_extra_and_kept_as_written(self):
+        """``forcing_file``/``output_file`` are older forms, not current ones.
 
-            report_content = report_file.read_text(encoding="utf-8")
-            self.assertNotIn("model.control.forcing added", report_content)
-            self.assertNotIn("model.control.output added", report_content)
-            self.assertNotIn("forcing_file at level", report_content)
-            self.assertNotIn("output_file at level", report_content)
+        gh#2671: the pre-check does not fold them into ``forcing``/``output``;
+        they are keys not in the schema and the published YAML keeps the
+        user's keys.
+        """
+        data = deepcopy(self.standard_data)
+        control = data["model"]["control"]
+        legacy_forcing = control.pop("forcing")["file"]
+        legacy_output = deepcopy(control.pop("output"))
+        legacy_output["path"] = legacy_output.pop("dir", None)
+        control["forcing_file"] = legacy_forcing
+        control["output_file"] = legacy_output
 
-    def test_gh1417_current_control_blocks_win_over_legacy_duplicates(self):
-        """Current control blocks should win and legacy duplicates should be dropped."""
+        extra_paths = set(find_extra_parameters(data, self.standard_data))
+        self.assertIn("model.control.forcing_file", extra_paths)
+        self.assertIn("model.control.output_file", extra_paths)
+
+        updated, report = self._annotate(data)
+        updated_control = updated["model"]["control"]
+        self.assertEqual(updated_control["forcing_file"], legacy_forcing)
+        self.assertEqual(updated_control["output_file"], legacy_output)
+        self.assertNotIn("changed to", report)
+
+    def test_older_control_keys_beside_current_blocks_are_kept(self):
+        """Current blocks are not overwritten and older keys are not dropped."""
         data = deepcopy(self.standard_data)
         control = data["model"]["control"]
         control["forcing_file"] = {"value": "legacy_forcing.txt"}
@@ -630,141 +436,46 @@ sites:
         }
 
         extra_paths = set(find_extra_parameters(data, self.standard_data))
-        self.assertNotIn("model.control.forcing_file", extra_paths)
-        self.assertNotIn("model.control.output_file", extra_paths)
+        self.assertIn("model.control.forcing_file", extra_paths)
+        self.assertIn("model.control.output_file", extra_paths)
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmp_path = Path(tmpdir)
-            user_file = tmp_path / "duplicate.yml"
-            standard_file = tmp_path / "standard.yml"
-            updated_file = tmp_path / "updated.yml"
-            report_file = tmp_path / "report.txt"
+        updated, report = self._annotate(data)
+        updated_control = updated["model"]["control"]
+        standard_control = self.standard_data["model"]["control"]
+        self.assertEqual(updated_control["forcing"], standard_control["forcing"])
+        self.assertEqual(updated_control["output"], standard_control["output"])
+        self.assertEqual(updated_control["forcing_file"], {"value": "legacy_forcing.txt"})
+        self.assertIn("output_file", updated_control)
+        self.assertNotIn("changed to", report)
 
-            user_file.write_text(
-                yaml.safe_dump(data, sort_keys=False),
-                encoding="utf-8",
-            )
-            standard_file.write_text(
-                yaml.safe_dump(self.standard_data, sort_keys=False),
-                encoding="utf-8",
-            )
+    def test_older_flat_stebbs_switches_are_extra_and_not_folded(self):
+        """Flat STEBBS switches and a ``stebbs.value`` master are older forms.
 
-            annotate_missing_parameters(
-                user_file=str(user_file),
-                standard_file=str(standard_file),
-                uptodate_file=str(updated_file),
-                report_file=str(report_file),
-                mode="dev",
-                phase="A",
-                forcing="off",
-            )
-
-            updated_data = yaml.safe_load(updated_file.read_text(encoding="utf-8"))
-            updated_control = updated_data["model"]["control"]
-            self.assertNotIn("forcing_file", updated_control)
-            self.assertNotIn("output_file", updated_control)
-            self.assertEqual(
-                updated_control["forcing"], self.standard_data["model"]["control"]["forcing"]
-            )
-            self.assertEqual(
-                updated_control["output"], self.standard_data["model"]["control"]["output"]
-            )
-
-            # Even though current `forcing`/`output` win on duplicates,
-            # Phase A must still surface the legacy-key migration in the
-            # report so the user knows their `forcing_file`/`output_file`
-            # blocks were dropped (matching the DeprecationWarning that
-            # ModelControl._coerce_legacy_* emits at runtime).
-            report_content = report_file.read_text(encoding="utf-8")
-            self.assertIn("forcing_file changed to forcing.file", report_content)
-            self.assertIn("output_file changed to output", report_content)
-
-    def test_gh1497_flat_stebbs_physics_is_folded_before_phase_a_output(self):
-        """Legacy flat STEBBS switches should not survive in updated YAML."""
+        gh#2671: the pre-check reports them as keys not in the schema and
+        leaves them where the user wrote them.
+        """
         data = deepcopy(self.standard_data)
         physics = data["model"]["physics"]
-        physics["stebbs"] = {
-            "value": 0,
-            "capacitance": {"value": None},
-            "setpoint": {"value": None},
-            "same_albedo_wall": {"value": None},
-            "same_albedo_roof": {"value": None},
-            "same_emissivity_wall": {"value": None},
-            "same_emissivity_roof": {"value": None},
-        }
+        physics["stebbs"] = {"value": 0}
         physics["outer_cap_fraction"] = {"value": 2}
         physics["setpoint"] = {"value": 1}
         physics["same_albedo_wall"] = {"value": 0}
-        physics["same_albedo_roof"] = {"value": 1}
-        physics["same_emissivity_wall"] = {"value": 0}
-        physics["same_emissivity_roof"] = {"value": 1}
 
-        missing_paths = {
-            path for path, _, _ in find_missing_parameters(data, self.standard_data)
-        }
         extra_paths = set(find_extra_parameters(data, self.standard_data))
-
-        for leaf in (
-            "capacitance",
-            "setpoint",
-            "same_albedo_wall",
-            "same_albedo_roof",
-            "same_emissivity_wall",
-            "same_emissivity_roof",
+        for path in (
+            "model.physics.outer_cap_fraction",
+            "model.physics.setpoint",
+            "model.physics.same_albedo_wall",
+            "model.physics.stebbs.value",
         ):
-            self.assertNotIn(f"model.physics.stebbs.{leaf}", missing_paths)
-            self.assertNotIn(f"model.physics.{leaf}", extra_paths)
-        self.assertNotIn("model.physics.outer_cap_fraction", extra_paths)
-        self.assertNotIn("model.physics.stebbs.value", extra_paths)
+            self.assertIn(path, extra_paths)
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmp_path = Path(tmpdir)
-            user_file = tmp_path / "legacy-stebbs.yml"
-            standard_file = tmp_path / "standard.yml"
-            updated_file = tmp_path / "updated.yml"
-            report_file = tmp_path / "report.txt"
-
-            user_file.write_text(
-                yaml.safe_dump(data, sort_keys=False),
-                encoding="utf-8",
-            )
-            standard_file.write_text(
-                yaml.safe_dump(self.standard_data, sort_keys=False),
-                encoding="utf-8",
-            )
-
-            annotate_missing_parameters(
-                user_file=str(user_file),
-                standard_file=str(standard_file),
-                uptodate_file=str(updated_file),
-                report_file=str(report_file),
-                mode="public",
-                phase="A",
-                forcing="off",
-            )
-
-            updated_data = yaml.safe_load(updated_file.read_text(encoding="utf-8"))
-            updated_physics = updated_data["model"]["physics"]
-            updated_stebbs = updated_physics["stebbs"]
-
-            self.assertNotIn("value", updated_stebbs)
-            self.assertNotIn("capacitance", updated_physics)
-            self.assertNotIn("outer_cap_fraction", updated_physics)
-            self.assertNotIn("setpoint", updated_physics)
-            self.assertNotIn("same_albedo_wall", updated_physics)
-            self.assertEqual(updated_stebbs["enabled"], {"value": False})
-            self.assertEqual(updated_stebbs["parameters"], {"value": 1})
-            self.assertEqual(updated_stebbs["capacitance"], {"value": 2})
-            self.assertEqual(updated_stebbs["setpoint"], {"value": 1})
-            self.assertEqual(updated_stebbs["same_albedo_wall"], {"value": 0})
-            self.assertEqual(updated_stebbs["same_albedo_roof"], {"value": 1})
-            self.assertEqual(updated_stebbs["same_emissivity_wall"], {"value": 0})
-            self.assertEqual(updated_stebbs["same_emissivity_roof"], {"value": 1})
-
-            report_content = report_file.read_text(encoding="utf-8")
-            self.assertNotIn("model.physics.stebbs.value", report_content)
-            self.assertNotIn("model.physics.capacitance", report_content)
-            self.assertNotIn("model.physics.same_albedo_wall", report_content)
+        updated, report = self._annotate(data, mode="public")
+        updated_physics = updated["model"]["physics"]
+        self.assertEqual(updated_physics["outer_cap_fraction"], {"value": 2})
+        self.assertEqual(updated_physics["setpoint"], {"value": 1})
+        self.assertEqual(updated_physics["stebbs"]["value"], 0)
+        self.assertNotIn("changed to", report)
 
     def _run_phase_a_on(self, data: dict) -> tuple[dict, str]:
         """Run Phase A on ``data``; return the updated YAML and the report text."""
@@ -820,36 +531,22 @@ sites:
         self.assertEqual(updated_stebbs["parameters"], "default")
         self.assertNotIn("parameter_source", updated_stebbs)
 
-    def test_legacy_stebbs_master_with_public_key_keeps_one_spelling(self):
-        """A legacy master toggle beside the public key still folds to one key."""
-        data = deepcopy(self.standard_data)
-        stebbs = data["model"]["physics"]["stebbs"]
-        stebbs["value"] = 1
-
-        normalised, replacements = _normalise_phase_a_compatibility(data)
-        normalised_stebbs = normalised["model"]["physics"]["stebbs"]
-
-        self.assertNotIn("value", normalised_stebbs)
-        self.assertNotIn("parameter_source", normalised_stebbs)
-        self.assertIn("parameters", normalised_stebbs)
-        self.assertIn(("stebbs.value", "stebbs.enabled/parameters"), replacements)
-
-    def test_gh1497_malformed_stebbs_value_is_not_silently_dropped(self):
-        """Phase A cleanup must not hide an invalid legacy master toggle."""
+    def test_older_stebbs_shapes_are_not_repaired(self):
+        """Neither an older master value nor an older flat leaf is repaired."""
         data = deepcopy(self.standard_data)
         physics = data["model"]["physics"]
-        physics["stebbs"] = {"value": 9}
+        physics["stebbs"]["value"] = 1
         physics["outer_cap_fraction"] = {"value": 0}
 
-        normalised, _ = _normalise_phase_a_compatibility(data)
+        normalised = _normalise_phase_a_compatibility(data)
         normalised_physics = normalised["model"]["physics"]
-        normalised_stebbs = normalised_physics["stebbs"]
 
-        self.assertEqual(normalised_stebbs["value"], 9)
-        self.assertEqual(normalised_stebbs["capacitance"], {"value": 0})
-        self.assertNotIn("outer_cap_fraction", normalised_physics)
+        self.assertEqual(normalised_physics["stebbs"]["value"], 1)
+        self.assertIn("parameter_source", normalised_physics["stebbs"])
+        self.assertEqual(normalised_physics["outer_cap_fraction"], {"value": 0})
+        self.assertEqual(normalised_physics["stebbs"]["capacitance"], "default")
 
-    def test_gh1417_empty_current_output_wins_over_legacy_duplicate(self):
+    def test_gh1417_empty_current_output_is_kept_beside_older_key(self):
         """An empty current output block is valid and should not be overwritten."""
         data = deepcopy(self.standard_data)
         control = data["model"]["control"]
@@ -889,9 +586,10 @@ sites:
             updated_data = yaml.safe_load(updated_file.read_text(encoding="utf-8"))
             updated_control = updated_data["model"]["control"]
             self.assertEqual(updated_control["output"], {})
-            self.assertNotIn("output_file", updated_control)
+            # gh#2671: the older key is kept for the model check to refuse.
+            self.assertIn("output_file", updated_control)
 
-    def test_gh1417_invalid_current_output_is_not_replaced_by_legacy(self):
+    def test_gh1417_invalid_current_output_is_kept_beside_older_key(self):
         """Invalid current output values should survive for Phase C validation."""
         data = deepcopy(self.standard_data)
         control = data["model"]["control"]
@@ -931,7 +629,8 @@ sites:
             updated_data = yaml.safe_load(updated_file.read_text(encoding="utf-8"))
             updated_control = updated_data["model"]["control"]
             self.assertEqual(updated_control["output"], "bad")
-            self.assertNotIn("output_file", updated_control)
+            # gh#2671: the older key is kept for the model check to refuse.
+            self.assertIn("output_file", updated_control)
 
     def test_extra_parameter_detection(self):
         """Test detection of NOT IN STANDARD parameters."""
@@ -997,17 +696,16 @@ sites:
             ("model.physics.net_radiation", {"value": 3}, True),  # URGENT
             ("sites[0].properties.irrigation.holiday", {"1": -999}, False),  # Optional
         ]
-        renamed_params = [("diagmethod", "roughness_sublayer")]
         extra_params = ["model.control.custom_param"]
 
-        report = create_analysis_report(missing_params, renamed_params, extra_params)
+        report = create_analysis_report(missing_params, extra_params)
 
         # Should contain all sections
         self.assertIn("# SUEWS Validation Report", report)
         self.assertIn("## ACTION NEEDED", report)
         self.assertIn("critical missing parameter", report)
-        # The report uses "Updated (1) renamed parameter(s):" format
-        self.assertIn("renamed parameter", report)
+        # gh#2671: the pre-check renames nothing, so no rename section.
+        self.assertNotIn("renamed parameter", report)
         # The report uses "not allowed extra parameter name(s):" format
         self.assertIn("not allowed extra parameter", report)
         # Report uses ## ACTION NEEDED and ## NO ACTION NEEDED sections
@@ -1017,9 +715,6 @@ sites:
         # In public mode uses "critical" not "URGENT"
         self.assertIn("critical", report)
         self.assertIn("net_radiation", report)
-
-        # Should contain renamed parameter info
-        self.assertIn("diagmethod changed to roughness_sublayer", report)
 
         # Should contain extra parameter info
         self.assertIn("custom_param", report)
@@ -1211,21 +906,12 @@ sites:
             self.assertIn("Updated YAML", uptodate_content)
             self.assertIn("Updated YAML", uptodate_content)
 
-            # Should have RENAMED parameters updated (no old names)
-            # Note: The YAML may contain "cp:" in other contexts like "rho_cp:"
-            # So we check for the specific old parameter in the physics section
+            # gh#2671: older names are not renamed; they stay as written and
+            # are reported as keys not in the schema.
             uptodate_yaml = yaml.safe_load(uptodate_content)
-            # Old parameters should not exist in their original locations
-            self.assertNotIn(
-                "diagmethod", uptodate_yaml.get("model", {}).get("physics", {})
-            )
-            self.assertNotIn("cp", uptodate_yaml.get("model", {}).get("physics", {}))
-            self.assertIn(
-                "roughness_sublayer:", uptodate_content, "New parameter name should be present"
-            )
-            self.assertIn(
-                "rho_cp:", uptodate_content, "New parameter name should be present"
-            )
+            uptodate_physics = uptodate_yaml.get("model", {}).get("physics", {})
+            self.assertIn("diagmethod", uptodate_physics)
+            self.assertIn("cp", uptodate_physics)
 
             # Should have MISSING parameters added with null values
             self.assertIn(
@@ -1283,8 +969,8 @@ sites:
             self.assertIn("## ACTION NEEDED", report_content)
             # The report uses "critical missing parameter(s):" format
             self.assertIn("critical missing parameter", report_content)
-            # The report uses "Updated (X) renamed parameter(s):" format
-            self.assertIn("renamed parameter", report_content)
+            # gh#2671: the pre-check renames nothing.
+            self.assertNotIn("renamed parameter", report_content)
             # The report uses "not allowed extra parameter name(s):" format
             self.assertIn("not allowed extra parameter", report_content)
             # Report uses ## ACTION NEEDED and ## NO ACTION NEEDED sections
@@ -1306,16 +992,9 @@ sites:
                 "Suggested fix:", report_content, "Should provide fix suggestions"
             )
 
-            # Should list renamed parameters with old -> new mapping
-            # Report uses "diagmethod changed to roughness_sublayer" format
-            self.assertIn(
-                "diagmethod changed to roughness_sublayer",
-                report_content,
-                "Should show parameter renaming",
-            )
-            self.assertIn(
-                "cp changed to rho_cp", report_content, "Should show parameter renaming"
-            )
+            # Older names are listed as keys not in the schema, not renamed.
+            self.assertNotIn("changed to", report_content)
+            self.assertIn("diagmethod", report_content)
 
             # Should list NOT IN STANDARD parameters
             self.assertIn(
@@ -1371,31 +1050,11 @@ sites:
                 original_data["model"]["physics"]["custom_physics_param"],
             )
 
-            # RENAMED parameters should be updated
-            self.assertNotIn(
-                "diagmethod",
-                updated_data["model"]["physics"],
-                "Old parameter should be removed",
-            )
-            self.assertNotIn(
-                "cp",
-                updated_data["model"]["physics"],
-                "Old parameter should be removed",
-            )
-            self.assertIn(
-                "roughness_sublayer",
-                updated_data["model"]["physics"],
-                "New parameter should be added",
-            )
-            self.assertIn(
-                "rho_cp",
-                updated_data["model"]["physics"],
-                "New parameter should be added",
-            )
-
-            # Values should be preserved during renaming
-            self.assertEqual(updated_data["model"]["physics"]["roughness_sublayer"]["value"], 2)
-            self.assertEqual(updated_data["model"]["physics"]["rho_cp"]["value"], 1005)
+            # gh#2671: older names stay as written (keys not in the schema);
+            # their current spellings are only annotated as missing.
+            self.assertEqual(updated_data["model"]["physics"]["diagmethod"], {"value": 2})
+            self.assertEqual(updated_data["model"]["physics"]["cp"], {"value": 1005})
+            self.assertIsNone(updated_data["model"]["physics"]["roughness_sublayer"]["value"])
 
             # MISSING parameters should be added with null values
             self.assertIn(
@@ -1419,10 +1078,10 @@ sites:
                 report_content,
                 "Should count missing parameters",
             )
-            self.assertIn(
+            self.assertNotIn(
                 "renamed parameter",
                 report_content,
-                "Should count renamed parameters",
+                "The pre-check renames nothing (gh#2671)",
             )
             self.assertIn(
                 "not allowed extra parameter",
@@ -1517,7 +1176,6 @@ sites:
 # Helper, Biogenic Nullification, CRU Temperature, and RefValue Tests
 # ============================================================================
 import copy
-from copy import deepcopy
 from datetime import datetime
 
 import pytest
@@ -2494,22 +2152,6 @@ class TestPhaseAUptoDateYaml(TestProcessorFixtures):
 
         # Should match the synchronized list from Phase A and B
         assert uptodate_yaml.PHYSICS_OPTIONS == expected_physics
-
-    def test_renamed_params_completeness(self):
-        """Test that RENAMED_PARAMS contains expected legacy mappings."""
-        expected_renames = {
-            "cp": "rho_cp",
-            "diagmethod": "roughness_sublayer",
-            "localclimatemethod": "roughness_sublayer_level",
-        }
-
-        for old_name, new_name in expected_renames.items():
-            assert old_name in uptodate_yaml.RENAMED_PARAMS
-            assert uptodate_yaml.RENAMED_PARAMS[old_name] == new_name
-
-        # Every registered rename must actually change the name.
-        for old_name, new_name in uptodate_yaml.RENAMED_PARAMS.items():
-            assert old_name != new_name
 
 
 class TestPhaseBScienceCheck(TestProcessorFixtures):

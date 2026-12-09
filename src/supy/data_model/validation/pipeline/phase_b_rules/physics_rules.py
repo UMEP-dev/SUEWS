@@ -148,12 +148,11 @@ def validate_physics_parameters(context) -> List[ValidationResult]:
             for param in REQUIRED_STEBBS_SWITCHES
         )
 
-    # Resolve each required key rename-aware. In Phase-B-standalone / BC mode the
-    # input YAML is not Phase-A-normalised, so a still-compatible config may use a
-    # legacy spelling (e.g. `outer_cap_fraction` for `capacitance`, or the
-    # long-renamed `netradiationmethod` for `net_radiation`). get_value_safe
-    # accepts both spellings; the _MISSING sentinel distinguishes an absent key
-    # from one present with a null value (so the two checks below stay distinct).
+    # Resolve each required key. get_value_safe still falls back to an older
+    # spelling when the current one is absent (reading, not renaming: the model
+    # check refuses the older spelling, gh#2671); the _MISSING sentinel
+    # distinguishes an absent key from one present with a null value (so the
+    # two checks below stay distinct).
     _MISSING = object()
     _present = {
         path: get_value_safe(container, key, _MISSING)

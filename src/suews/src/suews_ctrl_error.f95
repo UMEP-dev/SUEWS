@@ -202,11 +202,14 @@ SUBROUTINE ErrorHint(errh, ProblemFile, VALUE, value2, valueI, modState)
    !  v1 -v7 are different possibilities for what numbers will be written out
    !  flag_continue_on_error is true if the model run can continue. (Comment modified by HCW 17/10/2014)
    !
-   ! Retired codes (GH#2752): no call passes these numbers any more, so their
-   ! branches were removed. A retired number keeps the meaning listed here and
-   ! is never given a different message (.claude/rules/fortran/error-reporting.md,
-   ! "Retire unused ErrorHint codes"); the next new code is 78. A call that
-   ! still passes a retired code gets the 'unknown problem' text and is fatal.
+   ! Retired codes (GH#2752): no uncommented call passes these numbers any
+   ! more, so their branches were removed; the full branches, including which
+   ! values each printed, are in git history before that change. A retired
+   ! number keeps the meaning listed here and is never given a different
+   ! message (.claude/rules/fortran/error-reporting.md, "Retire unused
+   ! ErrorHint codes"). 5, 12 and 16 have no recorded meaning and are not to be
+   ! used either; the next new code is 78. A call that still passes a retired
+   ! code gets the 'unknown problem' text and is fatal.
    ! W = warning (the run continued), F = fatal.
    !
    !  1 F Check value in SUEWS_SiteSelect.txt.
@@ -266,6 +269,7 @@ SUBROUTINE ErrorHint(errh, ProblemFile, VALUE, value2, valueI, modState)
    ! 70 F Specify profile values between 1 (night) and 2 (day).
    ! 72 F RunControl.nml: ResolutionFilesOut must be an integer multiple of
    !      TSTEP
+   ! 74 F Iteration loop stopped for too unstable conditions.
    ! 76 F erroneous T2 by RSL!
    ! 77 F CFL failure in ESTM_ext! dz/k should be < 0.1; current value dz/k for
    !      facet i of surf j in group k is
@@ -334,10 +338,6 @@ SUBROUTINE ErrorHint(errh, ProblemFile, VALUE, value2, valueI, modState)
       v3 = .TRUE.
    ELSEIF (errh == 73) THEN
       text1 = 'Iteration loop stopped for too stable conditions.'
-      ! returnTrue=.TRUE.
-      v2 = .TRUE.
-   ELSEIF (errh == 74) THEN
-      text1 = 'Iteration loop stopped for too unstable conditions.'
       ! returnTrue=.TRUE.
       v2 = .TRUE.
    ELSEIF (errh == 75) THEN

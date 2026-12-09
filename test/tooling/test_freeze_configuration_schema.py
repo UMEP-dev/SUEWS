@@ -704,6 +704,82 @@ def test_check_reports_a_schema_that_is_not_json(isolated: Path) -> None:
     assert freezer.check() == [f"{lineage}/{release}/schema.json is not a JSON object"]
 
 
+def _newest_leaf(root: Path) -> tuple[str, str, Path]:
+    lineage, release = _newest_frozen(root)
+    return lineage, release, root / lineage / release
+
+
+def test_check_reports_a_schema_whose_digest_differs_from_its_manifest(
+    isolated: Path,
+) -> None:
+    lineage, release, leaf = _newest_leaf(isolated)
+    schema = json.loads((leaf / "schema.json").read_bytes())
+    schema["title"] = "edited after freezing"
+    (leaf / "schema.json").write_bytes(freezer.inner.canonical_bytes(schema))
+    assert freezer.check() == [f"{lineage}/{release}/schema.json: digest mismatch"]
+
+
+@pytest.mark.parametrize("target", ["schema.json", "manifest.json", "index.json"])
+def test_check_reports_a_file_that_is_not_canonical(
+    isolated: Path, target: str
+) -> None:
+    # Same content, other bytes, every digest consistent with them.
+    lineage, release, leaf = _newest_leaf(isolated)
+    if target == "index.json":
+        index = json.loads(freezer.INDEX.read_bytes())
+        freezer.INDEX.write_bytes(json.dumps(index).encode("ascii"))
+        expected = "artefacts/index.json is not in canonical form"
+    else:
+        manifest = json.loads((leaf / "manifest.json").read_bytes())
+        if target == "schema.json":
+            schema = json.loads((leaf / "schema.json").read_bytes())
+            data = json.dumps(schema, indent=1, sort_keys=True).encode("ascii")
+            (leaf / "schema.json").write_bytes(data)
+            manifest["files"]["schema.json"] = freezer.digest_bytes(data)
+            manifest_bytes = freezer.dump_json(manifest)
+        else:
+            manifest_bytes = json.dumps(manifest, sort_keys=True).encode("ascii")
+        (leaf / "manifest.json").write_bytes(manifest_bytes)
+        _write_index([])
+        expected = f"{lineage}/{release}/{target} is not canonical"
+    assert freezer.check() == [expected]
+
+
+def test_check_reports_a_manifest_with_another_current_schema_version(
+    isolated: Path,
+) -> None:
+    lineage, release, leaf = _newest_leaf(isolated)
+    manifest = json.loads((leaf / "manifest.json").read_bytes())
+    manifest["current_schema_version"] = "0.1"
+    (leaf / "manifest.json").write_bytes(freezer.dump_json(manifest))
+    _write_index([])
+    expected = freezer.CURRENT_SCHEMA_VERSIONS[release]
+    assert expected != "0.1"
+    assert freezer.check() == [
+        f"{lineage}/{release}: current_schema_version '0.1' is not {expected!r}"
+    ]
+
+
+@pytest.mark.parametrize("name", freezer.LEAF_FILES)
+def test_check_reports_a_leaf_with_a_file_missing(isolated: Path, name: str) -> None:
+    lineage, release, leaf = _newest_leaf(isolated)
+    (leaf / name).unlink()
+    _write_index([])
+    assert freezer.check() == [f"{lineage}/{release}: missing {name}"]
+
+
+def test_check_reports_a_leaf_for_a_release_not_in_the_registry(
+    isolated: Path,
+) -> None:
+    _, _, leaf = _newest_leaf(isolated)
+    shutil.copytree(leaf, isolated / NEW_LINEAGE / NEW_RELEASE)
+    _write_index([])
+    assert freezer.check() == [
+        f"{NEW_LINEAGE}/{NEW_RELEASE} is not a formal release with that "
+        "schema_version in registry.yaml"
+    ]
+
+
 def test_model_bases_keys_generic_parametrisations_by_class_name() -> None:
     pydantic = pytest.importorskip(
         "pydantic", reason="model_bases walks pydantic models"
@@ -1069,12 +1145,14 @@ def test_release_refuses_to_change_a_frozen_release_without_force(
 @posix_only
 @pytest.mark.os_compat
 @pytest.mark.parametrize("force", [False, True], ids=["plain", "force"])
+@pytest.mark.parametrize("field", ["package", "python", "pydantic", "pydantic_core"])
 def test_release_keeps_a_leaf_whose_environment_record_alone_differs(
-    isolated: Path, tmp_path: Path, monkeypatch, capsys, exports, force: bool
+    isolated: Path, tmp_path: Path, monkeypatch, capsys, exports, field, force
 ) -> None:
     # Another machine freezes the same release: same schema, but another
-    # wheel for its platform, another digest and another cut-off. The leaf is
-    # kept as committed and the run succeeds, with --force too.
+    # interpreter or pydantic, or another wheel for its platform with another
+    # digest and cut-off. The leaf is kept as committed and the run
+    # succeeds, with --force too.
     _add_release()
     _write_index([NEW_RELEASE])
     _exported_release(tmp_path, monkeypatch, exports["closable"])
@@ -1082,20 +1160,26 @@ def test_release_keeps_a_leaf_whose_environment_record_alone_differs(
     assert freezer.main(argv) == 0
     frozen = _snapshot(isolated)
     capsys.readouterr()
-    python = tmp_path / "bin" / "python"
-    monkeypatch.setattr(
-        freezer,
-        "pypi_release",
-        lambda version: {"files": [], "exclude_newer": "2026-12-02T00:00:00Z"},
-    )
-    monkeypatch.setattr(
-        freezer,
-        "install_release",
-        lambda version, work, release: (
-            python,
-            {"filename": "supy-other-platform.whl", "sha256": "1" * 64},
-        ),
-    )
+    if field == "package":
+        python = tmp_path / "bin" / "python"
+        monkeypatch.setattr(
+            freezer,
+            "pypi_release",
+            lambda version: {"files": [], "exclude_newer": "2026-12-02T00:00:00Z"},
+        )
+        monkeypatch.setattr(
+            freezer,
+            "install_release",
+            lambda version, work, release: (
+                python,
+                {"filename": "supy-other-platform.whl", "sha256": "1" * 64},
+            ),
+        )
+    else:
+        schema_bytes, record = exports["closable"]
+        assert record[field] != "0.0.0"
+        other = (schema_bytes, {**record, field: "0.0.0"})
+        _exported_release(tmp_path, monkeypatch, other)
     assert freezer.main([*argv, "--force"] if force else argv) == 0
     out = capsys.readouterr().out
     assert (

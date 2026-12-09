@@ -32,7 +32,10 @@ releases returns their schema when every one of them has the same
 ``schema.json`` digest, and is refused, naming the releases, when they
 differ. It does not say which release a YAML
 file belongs to, and the schemas are the exports alone, without the input
-forms each release's loader also accepted; gh#2734 adds both.
+forms each release's loader also accepted; gh#2734 adds both. A file's own
+``schema_version`` is not a safe key either: releases 2026.1.28 and
+2026.4.3 themselves carried ``CURRENT_SCHEMA_VERSION`` ``"2025.12"``, but
+``schema("2025.12")`` is the 2025.11.20 shape.
 
 Nothing user-facing reads these files yet: ``suews schema --version``,
 ``suews schema export`` and ``suews schema validate``, and the MCP
@@ -160,6 +163,10 @@ def schema(label: str) -> dict[str, Any]:
     (pending), for any other label, including a release's
     ``CURRENT_SCHEMA_VERSION`` when it is not a lineage label (such as
     ``"0.1"``), and when the artefact does not verify against its digests.
+
+    Do not pass a YAML file's own ``schema_version`` as ``label``: releases
+    2026.1.28 and 2026.4.3 carried ``CURRENT_SCHEMA_VERSION`` ``"2025.12"``,
+    yet ``schema("2025.12")`` is the 2025.11.20 shape.
     """
     lineages, pending = _read_index()
     lineage, release, manifest = _resolve(str(label), lineages, pending)

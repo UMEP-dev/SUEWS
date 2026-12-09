@@ -50,6 +50,7 @@ Check each of:
 ## Step 4 -- Non-fatal and numbered paths
 
 - Continuable conditions or numbered registry messages (codes 1-99) use `ErrorHint(code, msg, ...)`; pass the OPTIONAL `modState` argument wherever `modState` is in scope so warnings are recorded on the per-grid `modState%errorstate` log rather than dropped.
+- A new numbered `ErrorHint` code takes the next number after the highest live or retired code; a number in the retired-codes table inside `ErrorHint` is never given a different message. When the diff removes a `CALL ErrorHint(<code>, ...)`, grep `src/suews` and `src/suews_bridge` for other uncommented calls of that code; if none is left, the same diff must retire the code into that table ([major] if it does not; reusing a retired number is also [major]) (`.claude/rules/fortran/error-reporting.md`, "Retire unused `ErrorHint` codes").
 - Unnumbered per-grid non-fatal warnings use `CALL modState%errorstate%report(message=..., location='subroutine_name', is_fatal=.FALSE.)` (`src/suews/src/suews_ctrl_type.f95::error_state`). Never propose the removed module-global `add_supy_warning` helper.
 
 ## Step 5 -- New error codes are registered
@@ -59,7 +60,6 @@ If the diff introduces a new `set_supy_error` call site with a fatal code (100+)
 - Confirm the code is added to the `Error Codes (GH#1035):` registry block at the top of `src/suews/src/suews_ctrl_error.f95`, with a one-line scope description and issue/PR reference.
 - Confirm the integer is the next free code in `src/suews/src/suews_ctrl_error.f95` and does not collide with an existing code (read the file header directly; never guess the ceiling).
 - A new numbered `ErrorHint` message (1-99) requires a matching message branch in `src/suews/src/suews_ctrl_error.f95`.
-- A new numbered `ErrorHint` code takes the next number after the highest live or retired code; a number in the retired-codes table inside `ErrorHint` is never given a different message. A diff that removes the last uncommented call of a code, or removes a branch, retires the code into that table (`.claude/rules/fortran/error-reporting.md`, "Retire unused `ErrorHint` codes").
 
 ## Output -- emit this block verbatim, then a short rationale
 

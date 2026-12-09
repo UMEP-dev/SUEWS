@@ -329,9 +329,14 @@ Upgrading to Schema 2026.6.dev25
   :ref:`yaml_unsigned_release_configs`.
 - **Unreadable labels refused**: a ``schema_version`` that no release used,
   or one newer than the installed SUEWS, is refused rather than guessed at.
-- **Site direct fraction**: ``sites[*].properties.spartacus.sw_dn_direct_frac``
-  is filled from ``model.physics`` in a current or unlabelled file; a value
-  given at the site is not used.
+- **Direct fraction written once**:
+  ``sites[*].properties.spartacus.sw_dn_direct_frac`` is no longer accepted;
+  give the direct shortwave fraction once, as
+  ``model.physics.kdown_split_method.constant.sw_dn_direct_frac``. Earlier
+  releases replaced the site value with the ``model.physics`` one whenever
+  ``model.physics`` had a value, so converting an older file removes the site
+  copy (moving it to ``model.physics`` first if that had none) and the run
+  uses the same value as before.
 
 A file labelled ``2026.6.dev24`` that still used older spellings the dev24
 loader accepted (for example ``netradiationmethod``) is converted on load as

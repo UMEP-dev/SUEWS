@@ -205,7 +205,12 @@ the schema that shipped with it in the model-version registry,
    per-class older spellings, flat or scalar STEBBS switches, the nested
    OHMIncQF, the ``model.control`` ``forcing_file``/``output_file`` forms and
    the site SPARTACUS direct fraction), so a dev24 file that relied on them
-   still loads; a file already in current spellings is unchanged. See
+   still loads; a file already in current spellings is unchanged.
+   ``sites[*].properties.spartacus.sw_dn_direct_frac`` is retired: the
+   direct fraction is written once, under ``model.physics``. The dev24
+   loader overwrote the site value with the ``model.physics`` one, so the
+   migration removes the site copy (moving it to ``model.physics`` first
+   when ``model.physics`` had none) and runs use the same value. See
    :ref:`schema_dev25_strict_loader`.
 
 **Schema 2026.6.dev24** (development)
@@ -523,8 +528,9 @@ the schema that shipped with it in the model-version registry,
      ``observed`` / ``modelled``; the ``provided``, ``use_provided``
      and ``simple_scheme`` aliases are retired.
 
-   Legacy YAMLs continue to load through the Pydantic backward-compat
-   shims with a ``DeprecationWarning``; bridge DataFrame / Fortran
+   Legacy YAMLs loaded through the Pydantic backward-compat shims with a
+   ``DeprecationWarning`` until 2026.6.dev25, when the shims moved to the
+   converter (see ``2026.6.dev25`` above); bridge DataFrame / Fortran
    column names are unchanged, so there is no model-output change
    versus ``2026.4`` (shipped with 2026.4.3).
 

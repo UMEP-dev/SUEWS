@@ -2880,13 +2880,15 @@ def _write_tooling_kind_artefact(
     light_slowdown: float = 1.0,
     family_slowdown: float = 1.0,
     new_tests: int = 0,
+    extra_tests: dict[str, float] | None = None,
 ) -> None:
     """Write a tooling artefact: 10 references, a 4-test family and 20 light tests.
 
     ``speed`` slows every test; ``family_lag`` slows only the family, as the
     slow hardware kind of #2675 does; the two ``*_slowdown`` factors inject a
     code slowdown into the light tests or the family; ``new_tests`` adds that
-    many further light tests, as a grown suite would.
+    many further light tests, as a grown suite would; ``extra_tests`` adds
+    named tests at the given cost, scaled by ``speed``.
     """
     records = [
         _record(
@@ -2918,6 +2920,10 @@ def _write_tooling_kind_artefact(
             markers=("tooling",),
         )
         for i in range(new_tests)
+    ]
+    records += [
+        _record(node_id, call=cost * speed, markers=("tooling",))
+        for node_id, cost in (extra_tests or {}).items()
     ]
     _write_artefact(path, records)
 
@@ -2960,17 +2966,19 @@ def _write_kind_run(
     *,
     unit_kinds: tuple[str | None, str | None] | None = None,
     day: int = 1,
-    **tooling: float,
+    speed_scale: float = 1.0,
+    **tooling: Any,
 ) -> Path:
     """Write a complete schema 2/3 run whose tooling lane ran on ``kind``.
 
     The slow kind runs every test 1.2x and the family a further 1.8x; the
-    fast kind runs every test 0.9x.  The two unit shards run on ``kind`` and
+    fast kind runs every test 0.9x; ``speed_scale`` slows the whole tooling
+    lane further, as a busier machine of the same kind would.  The two unit shards run on ``kind`` and
     on a third kind unless ``unit_kinds`` names theirs, so unit has no kind.
     Every artefact is stamped ``generated_at`` on 2026-12-``day``, at the
     run directory's number of seconds past midnight when it is numeric.
     """
-    speed = 1.2 if kind == _SLOW_KIND else 0.9
+    speed = (1.2 if kind == _SLOW_KIND else 0.9) * speed_scale
     family_lag = 1.8 if kind == _SLOW_KIND else 1.0
     _write_multi_axis_run(
         root,
@@ -3355,15 +3363,29 @@ def _write_v1_baseline(path: Path) -> Path:
 def test_schema3_kind_total_follows_the_newest_suite(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The kind total is taken over the newest run's tests, newest by generated_at."""
-    runs = [
-        _write_kind_run(tmp_path / "runs" / f"{5000 + i}", _SLOW_KIND, day=2 + i)
-        for i in range(4)
+    """The kind total is taken over the newest run's tests, at kind-scaled cost.
+
+    The source runs differ in speed.  ``two`` is in only the two slowest
+    runs, the newest among them; ``old`` is only in the three older runs, so
+    the suite no longer has it.  A fill at raw cost, a total keeping ``old``
+    and a median of each run's own total each give a different kind total.
+    """
+    two = "test/tooling/test_two_runs.py::test_t"
+    old = "test/tooling/test_removed.py::test_o"
+    plan = [  # (run, day, speed_scale, extra tests at base cost)
+        ("5000", 2, 1.0, {old: 3.0}),
+        ("5001", 3, 1.0, {old: 3.0}),
+        ("5002", 4, 1.0, {old: 3.0}),
+        ("5003", 5, 1.5, {two: 2.5}),
+        ("4999", 9, 2.0, {two: 2.5}),  # the newest run
     ]
-    # The lowest-numbered run is the newest and has ten more tests.
-    runs.append(
-        _write_kind_run(tmp_path / "runs" / "4999", _SLOW_KIND, day=9, new_tests=10)
-    )
+    runs = [
+        _write_kind_run(
+            tmp_path / "runs" / run, _SLOW_KIND, day=day, speed_scale=scale,
+            extra_tests=extra,
+        )
+        for run, day, scale, extra in plan
+    ]
     baseline_path = tmp_path / "baseline.json"
     assert guard.main([
         "--write-baseline", "--baseline-schema", "3", "--baseline",
@@ -3373,11 +3395,17 @@ def test_schema3_kind_total_follows_the_newest_suite(
     kind = guard.load_baseline(baseline_path).lanes["tooling"].hardware_kinds[
         _SLOW_KIND
     ]
-    # 54.72 s for the old suite plus ten new light tests at 0.2 x 1.2 s; a
-    # median over each run's own tests would have stayed at 54.72.
-    assert kind.total_cpu_seconds == pytest.approx(57.12)
-    grown = _write_kind_run(tmp_path / "eval" / "7301", _SLOW_KIND, new_tests=10)
-    _rc, payload, _ = _judge(grown, baseline_path)
+    assert two not in kind.reference_tests
+    assert old not in kind.reference_tests
+    # 54.72 s for the shared suite plus ``two`` at 2.5 x 1.2 s once scaled to
+    # the kind.  Filling ``two`` at its raw median (4.5 and 6.0 s) gives
+    # 59.97; also keeping ``old`` (3.0 x 1.2 s) gives 61.32; the median of
+    # each run's own total gives 58.32.
+    assert kind.total_cpu_seconds == pytest.approx(57.72)
+    current = _write_kind_run(
+        tmp_path / "eval" / "7301", _SLOW_KIND, extra_tests={two: 2.5}
+    )
+    _rc, payload, _ = _judge(current, baseline_path)
     assert payload["lanes"]["tooling"]["comparison"] == "hardware-kind"
     assert payload["lanes"]["tooling"]["delta_percent"] == pytest.approx(0.0, abs=0.01)
 

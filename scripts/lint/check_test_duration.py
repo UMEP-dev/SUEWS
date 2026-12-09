@@ -1267,12 +1267,19 @@ def _parse_reference_tests(raw: Any, context: str) -> dict[str, float]:
     return refs
 
 
-def _parse_hardware_kinds(raw: Any, context: str) -> dict[str, KindBaseline]:
-    """Validate a schema 3 lane's ``hardware_kinds`` mapping, failing closed."""
-    if raw is None:
-        return {}
+def _parse_hardware_kinds(
+    raw: Any, context: str, lane_refs: Mapping[str, float]
+) -> dict[str, KindBaseline]:
+    """Validate a schema 3 lane's ``hardware_kinds`` mapping, failing closed.
+
+    The mapping is required (empty when the lane has no kind), and each
+    kind's references must be references of its lane.
+    """
     if not isinstance(raw, dict):
-        raise ValueError(f"{context} hardware_kinds must be an object")
+        raise ValueError(
+            f"{context} hardware_kinds must be an object (empty when the lane has "
+            "no hardware kind)"
+        )
     kinds: dict[str, KindBaseline] = {}
     for kind, entry in raw.items():
         if (
@@ -1303,12 +1310,15 @@ def _parse_hardware_kinds(raw: Any, context: str) -> dict[str, KindBaseline]:
                 f"{kind_ctx} source_run_count must equal the number of distinct "
                 "generated_from_runs"
             )
+        kind_refs = _parse_reference_tests(entry.get("reference_tests"), kind_ctx)
+        if not set(kind_refs) <= set(lane_refs):
+            raise ValueError(
+                f"{kind_ctx} reference_tests must be reference tests of its lane"
+            )
         kinds[kind] = KindBaseline(
             kind=kind,
             total_cpu_seconds=total,
-            reference_tests=_parse_reference_tests(
-                entry.get("reference_tests"), kind_ctx
-            ),
+            reference_tests=kind_refs,
             generated_from_runs=runs,
         )
     return kinds
@@ -1320,11 +1330,13 @@ def _parse_lane_baselines(
     safe_path: str,
     *,
     with_kinds: bool = False,
+    forbid_kinds: bool = False,
 ) -> dict[str, LaneBaseline]:
     """Validate and construct ``LaneBaseline`` entries for ``expected_lanes``.
 
-    ``hardware_kinds`` is read only when ``with_kinds`` is set (schema 3);
-    older schemas ignore the key, so they judge exactly as before.
+    ``hardware_kinds`` is required and read only when ``with_kinds`` is set
+    (schema 3 lanes), and refused when ``forbid_kinds`` is set (schema 3 tier
+    lanes); older schemas ignore the key, so they judge exactly as before.
     """
     lanes: dict[str, LaneBaseline] = {}
     for lane_name in expected_lanes:
@@ -1349,8 +1361,10 @@ def _parse_lane_baselines(
             )
         lane_ctx = f"{safe_path}: lane {lane_name!r}"
         refs = _parse_reference_tests(lane_data.get("reference_tests"), lane_ctx)
+        if forbid_kinds and "hardware_kinds" in lane_data:
+            raise ValueError(f"{lane_ctx} is a tier lane and cannot hold hardware_kinds")
         kinds = (
-            _parse_hardware_kinds(lane_data.get("hardware_kinds"), lane_ctx)
+            _parse_hardware_kinds(lane_data.get("hardware_kinds"), lane_ctx, refs)
             if with_kinds
             else {}
         )
@@ -1408,7 +1422,12 @@ def _parse_tiers(
         raw_tier_lanes, expected_lanes = _extract_raw_baseline_lanes(
             tier_payload, version, tier_ctx
         )
-        tier_lanes = _parse_lane_baselines(raw_tier_lanes, expected_lanes, tier_ctx)
+        tier_lanes = _parse_lane_baselines(
+            raw_tier_lanes,
+            expected_lanes,
+            tier_ctx,
+            forbid_kinds=version == HARDWARE_KIND_BASELINE_SCHEMA_VERSION,
+        )
         tier_runs = _parse_generated_from_runs(
             tier_payload.get("generated_from_runs"), tier_ctx
         )
@@ -1460,6 +1479,14 @@ def load_baseline(path: Path) -> DurationBaseline:
     generated_from_runs = _parse_generated_from_runs(
         payload.get("generated_from_runs"), safe_path
     )
+    for lane in lanes.values():
+        for kind in lane.hardware_kinds.values():
+            if not set(kind.generated_from_runs) <= set(generated_from_runs):
+                raise ValueError(
+                    f"{safe_path}: lane {lane.lane!r} hardware kind "
+                    f"{_sanitise_filename(kind.kind)!r} lists runs missing from "
+                    "the baseline's generated_from_runs"
+                )
     return DurationBaseline(
         schema_version=version,
         phase=str(payload.get("phase", cost_markers.DEFAULT_PHASE)),

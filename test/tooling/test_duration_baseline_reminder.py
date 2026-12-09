@@ -76,10 +76,16 @@ def _write_baseline(
         for lane in totals
     }
     lanes_key = "cohorts" if use_cohorts else "lanes"
+    # Schema 3 requires hardware_kinds on each top-level lane, and none on tiers.
+    top_block = (
+        {lane: {**data, "hardware_kinds": {}} for lane, data in lanes_block.items()}
+        if schema_version == 3
+        else lanes_block
+    )
     payload = {
         "schema_version": schema_version,
         "generated_from_runs": list(generated_from_runs),
-        lanes_key: lanes_block,
+        lanes_key: top_block,
         "tiers": {
             "all": {
                 "generated_from_runs": list(all_tier_runs),

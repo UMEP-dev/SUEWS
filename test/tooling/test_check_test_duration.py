@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 from typing import Any
 
@@ -3418,4 +3419,71 @@ def test_schema3_malformed_hardware_kinds_fail_closed(
     bad = tmp_path / "bad_v3.json"
     bad.write_text(json.dumps(raw), encoding="utf-8")
     with pytest.raises(ValueError, match=message):
+        guard.load_baseline(bad)
+
+
+def _strip_kinds(lanes: dict[str, Any]) -> dict[str, Any]:
+    """Return a copy of schema 3 ``lanes`` without their ``hardware_kinds``."""
+    return {
+        name: {key: value for key, value in lane.items() if key != "hardware_kinds"}
+        for name, lane in lanes.items()
+    }
+
+
+def _add_kind_to_tier(raw: dict[str, Any]) -> None:
+    """Give the baseline an ``all`` tier whose tooling lane holds a hardware kind."""
+    tier_lanes = _strip_kinds(raw["lanes"])
+    tier_lanes["tooling"]["hardware_kinds"] = raw["lanes"]["tooling"]["hardware_kinds"]
+    raw["tiers"] = {"all": {"generated_from_runs": ["9001"], "lanes": tier_lanes}}
+
+
+@pytest.mark.parametrize(
+    ("mutate", "message"),
+    [
+        pytest.param(
+            lambda raw: raw["lanes"]["unit"].pop("hardware_kinds"),
+            "lane 'unit' hardware_kinds must be an object",
+            id="lane-without-hardware-kinds",
+        ),
+        pytest.param(
+            lambda raw: raw["lanes"]["tooling"].update(hardware_kinds=None),
+            "lane 'tooling' hardware_kinds must be an object",
+            id="null-hardware-kinds",
+        ),
+        pytest.param(
+            lambda raw: raw["lanes"]["tooling"]["hardware_kinds"][_SLOW_KIND][
+                "generated_from_runs"
+            ].__setitem__(0, "9999"),
+            "lists runs missing from the baseline's generated_from_runs",
+            id="kind-run-outside-baseline-runs",
+        ),
+        pytest.param(
+            lambda raw: raw["lanes"]["tooling"]["hardware_kinds"][_SLOW_KIND][
+                "reference_tests"
+            ].update({"test/tooling/test_other.py::test_o": 1.0}),
+            "reference_tests must be reference tests of its lane",
+            id="kind-reference-outside-lane",
+        ),
+        pytest.param(
+            _add_kind_to_tier,
+            "is a tier lane and cannot hold hardware_kinds",
+            id="tier-lane-with-hardware-kinds",
+        ),
+    ],
+)
+def test_schema3_baseline_structure_fails_closed(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    mutate: Any,
+    message: str,
+) -> None:
+    """Schema 3 requires hardware_kinds on every lane, consistent with the lane and runs."""
+    v3 = _write_kind_baseline(tmp_path)
+    capsys.readouterr()
+    raw = json.loads(v3.read_text(encoding="utf-8"))
+    guard.load_baseline(v3)
+    mutate(raw)
+    bad = tmp_path / "bad_v3.json"
+    bad.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match=re.escape(message)):
         guard.load_baseline(bad)

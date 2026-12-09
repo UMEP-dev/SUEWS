@@ -137,6 +137,14 @@ from the manifest's record of the freezing environment (which is kept as
 committed), unless ``--force`` is given,
 which is meant only for fixing the generator.
 
+Each manifest also records ``bases``, a map from every configuration model
+of the release to its base models, taken from the release's own installed
+package. It is keyed by class ``__name__``, not by the ``$defs`` keys of
+``schema.json``: a generic parametrisation is a model of its own, such as
+``RefValue[EmissionsMethod]`` with base ``RefValue``. The export refuses a
+release in which two different models share a class name, because the map
+could not tell them apart.
+
 Nothing user-facing reads the frozen schemas yet: ``suews schema
 --version``, ``suews schema export`` and ``suews schema validate``, and
 the MCP ``suews://schema/{version}`` resource, still build the schema from

@@ -219,7 +219,10 @@ def model_bases(config_cls) -> dict[str, list[str]]:
     through field annotations (``typing.get_args`` followed recursively).
     Each model's bases are the pydantic models in its MRO after itself,
     ``BaseModel`` excluded, in MRO order; a model with no such base is left
-    out. Models are keyed by class name.
+    out. Models are keyed by class ``__name__`` (a generic parametrisation
+    is its own model, such as ``RefValue[float]``), not by ``$defs`` key;
+    two different reachable classes with the same name raise ``ValueError``,
+    because one would silently replace the other in the map.
     """
     import typing
 
@@ -243,6 +246,17 @@ def model_bases(config_cls) -> dict[str, list[str]]:
                     walk(item)
 
     walk(config_cls)
+    by_name: dict[str, list[str]] = {}
+    for cls in seen:
+        by_name.setdefault(cls.__name__, []).append(
+            f"{cls.__module__}.{cls.__qualname__}"
+        )
+    clashes = {name: where for name, where in by_name.items() if len(where) > 1}
+    if clashes:
+        raise ValueError(
+            "configuration models share a class name, so bases cannot key them "
+            f"by name: {dict(sorted(clashes.items()))}"
+        )
     lineage = {
         cls.__name__: [
             base.__name__

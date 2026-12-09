@@ -11,6 +11,7 @@ import re
 import shutil
 import sys
 import sysconfig
+import typing
 
 from jsonschema import Draft7Validator
 import pytest
@@ -636,6 +637,50 @@ def test_check_reports_a_schema_that_is_not_json(isolated: Path) -> None:
     (leaf / "manifest.json").write_bytes(freezer.dump_json(manifest))
     _write_index([])
     assert freezer.check() == [f"{lineage}/{release}/schema.json is not a JSON object"]
+
+
+def test_model_bases_keys_generic_parametrisations_by_class_name() -> None:
+    pydantic = pytest.importorskip(
+        "pydantic", reason="model_bases walks pydantic models"
+    )
+    T = typing.TypeVar("T")
+
+    class Ref(pydantic.BaseModel, typing.Generic[T]):
+        value: T
+
+    class Section(pydantic.BaseModel):
+        pass
+
+    class Config(Section):
+        a: Ref[float]
+        b: list[Ref[int]] = []
+
+    assert freezer.inner.model_bases(Config) == {
+        "Config": ["Section"],
+        "Ref[float]": ["Ref"],
+        "Ref[int]": ["Ref"],
+    }
+
+
+def test_model_bases_refuses_two_models_with_one_class_name() -> None:
+    pydantic = pytest.importorskip(
+        "pydantic", reason="model_bases walks pydantic models"
+    )
+
+    def make():
+        class Twin(pydantic.BaseModel):
+            x: int = 0
+
+        return Twin
+
+    first, second = make(), make()
+
+    class Config(pydantic.BaseModel):
+        a: first | None = None
+        b: list[second] = []
+
+    with pytest.raises(ValueError, match="share a class name.*'Twin'"):
+        freezer.inner.model_bases(Config)
 
 
 def test_check_reports_a_malformed_bases_map(isolated: Path) -> None:

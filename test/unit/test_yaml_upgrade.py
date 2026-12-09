@@ -26,6 +26,7 @@ from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.field_renames import CO2PARAMS_RENAMES
 from supy.util.converter.yaml_upgrade import (
     YamlUpgradeError,
+    to_current_schema,
     upgrade_soil_observation,
     upgrade_yaml,
 )
@@ -2399,3 +2400,47 @@ class TestDaylightControlRenameLogging:
         for block in self._stebbs_blocks(migrated):
             assert block["daylight_control"] == {"value": 1}
             assert "control_daylight" not in block
+
+
+# --- The 2025.10 label (gh#2733) at the public entry points -----------------
+
+RELEASE_CONFIGS = REPO_ROOT / "test" / "fixtures" / "release_configs"
+
+
+def test_label_2025_10_converts_in_memory_to_current():
+    """A 2025.10.15 file labelled ``"2025.10"`` converts through ``to_current_schema``."""
+    data = yaml.safe_load(
+        (RELEASE_CONFIGS / "2025.10.15.yml").read_text(encoding="utf-8")
+    )
+    data["schema_version"] = "2025.10"
+
+    result = to_current_schema(data)
+
+    assert result.source_label == "2025.10"
+    assert result.document["schema_version"] == CURRENT_SCHEMA_VERSION
+
+
+def test_unquoted_label_2025_10_is_refused_not_misread():
+    """Unquoted YAML reads ``2025.10`` as 2025.1, which names no schema: refused."""
+    data = yaml.safe_load("schema_version: 2025.10\nsites: []\n")
+    assert data["schema_version"] == 2025.1
+
+    with pytest.raises(YamlUpgradeError, match="no SUEWS release used that schema"):
+        to_current_schema(data)
+
+
+@pytest.mark.parametrize("release_tag", ["2025.10.15", "2025.11.20"])
+def test_label_0_1_agrees_with_either_release_that_wrote_it(
+    release_tag, tmp_path, capsys
+):
+    """``--from`` naming either release that wrote ``0.1`` raises no disagreement warning."""
+    data = yaml.safe_load(
+        (RELEASE_CONFIGS / f"{release_tag}.yml").read_text(encoding="utf-8")
+    )
+    data["schema_version"] = "0.1"
+    labelled = tmp_path / "labelled.yml"
+    labelled.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+    upgrade_yaml(labelled, tmp_path / "out.yml", from_ver=release_tag)
+
+    assert "disagrees with file signature" not in capsys.readouterr().err

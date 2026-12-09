@@ -177,6 +177,23 @@ def _schema_sort_key(label: str):
         return (0, _PkgVersion("0"))
 
 
+# The releases that wrote ``schema_version: 0.1`` into a saved file.
+_LABEL_0_1_RELEASES = ("2025.10.15", "2025.11.20")
+
+
+def _signature_agrees(signature: str, source_schema: str) -> bool:
+    """Say whether a file's label is consistent with the schema of ``--from``.
+
+    ``0.1`` was written by two releases with different schemas, so it agrees
+    with the schema of either; any other label agrees with its own schema.
+    """
+    if signature == "0.1":
+        return source_schema in {
+            _PACKAGE_TO_SCHEMA.get(release) for release in _LABEL_0_1_RELEASES
+        }
+    return _resolve_package_to_schema(signature) == source_schema
+
+
 # ---------------------------------------------------------------------------
 # Logging helper (used by handlers; defined before handler module-level
 # constants so any import-time wiring stays self-contained).
@@ -4204,8 +4221,9 @@ _HANDLERS["2026.6.dev24", CURRENT_SCHEMA_VERSION] = _migrate_2026_6_dev24_to_202
 
 # 2025.10 (the 2025.10.15 shape) has the 2025.12 layout less the fields
 # 2025.11.20 added, so it takes every 2025.12 route. Keep this the last
-# registration in the module: a later block that rewraps the routes to the
-# current schema would otherwise reach 2025.12 and not 2025.10.
+# registration in the module: a route registered for 2025.12 after it would
+# not reach 2025.10, and a later block that rewraps the routes to the current
+# schema would give the two labels separate wrappers of the same handler.
 for (_source, _target), _handler in list(_HANDLERS.items()):
     if _source == "2025.12":
         _HANDLERS.setdefault(("2025.10", _target), _handler)
@@ -4374,7 +4392,7 @@ def upgrade_yaml(
         _log(f"[yaml-upgrade] Detected schema version from file: {signature}")
     else:
         source_schema = _resolve_package_to_schema(from_ver)
-        if signature is not None and _resolve_package_to_schema(signature) != source_schema:
+        if signature is not None and not _signature_agrees(signature, source_schema):
             _log(
                 f"[yaml-upgrade] WARNING: user-supplied --from={from_ver} "
                 f"(schema {source_schema}) disagrees with file signature "

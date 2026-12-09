@@ -258,10 +258,11 @@ cannot be migrated to an older schema. If you need a configuration for an older
 release without a migration route, use that release's documentation and sample
 configuration.
 
-Write the label ``2025.10`` in quotes (``schema_version: "2025.10"``). Unquoted,
-YAML reads it as the number 2025.1, which names no schema, and the file is not
-upgraded. No SUEWS release wrote this label into a file, so this concerns only
-a label added by hand.
+Write a schema label in quotes, as the sample configurations do
+(``schema_version: "2025.10"``). YAML reads an unquoted label as a number, so
+``2025.10`` becomes 2025.1, which names no schema, and the file is not upgraded;
+``suews schema migrate`` stops on any unquoted label. No SUEWS release wrote
+``2025.10`` into a file, so that label is only ever added by hand.
 
 .. note::
 
@@ -1310,10 +1311,14 @@ Landed with the STEBBS clean-up. If you are moving from the
 
 - Building archetype wall/roof fields: ``Wallx1`` ->
   ``WallOuterCapFrac`` and ``Roofx1`` -> ``RoofOuterCapFrac``. In a
-  2025.10.15 file, ``Wallx1`` is one weighting for walls and roof, and
-  there is no ``Roofx1``. The upgrade carries ``Wallx1`` to the wall field
-  only, so the roof field takes its default. Set the roof value yourself
-  after upgrading if you need it to match the wall.
+  2025.10.15 file there are no ``Roof*`` fields: ``Wallx1`` and the other
+  ``Wall*`` construction properties (thickness, conductivity, density,
+  heat capacity, emissivities, transmissivity, absorptivity,
+  reflectivity, convection coefficients and initial surface
+  temperatures) each describe walls and roof together. The upgrade
+  carries each to its wall field only, so the roof fields take their
+  defaults. Set the roof values yourself after upgrading if you need
+  them to match the walls.
 - Initial temperature fields renamed: ``IndoorAirStartTemperature`` ->
   ``InitialIndoorTemperature``; ``OutdoorAirStartTemperature`` ->
   ``InitialOutdoorTemperature``.
@@ -1325,8 +1330,8 @@ Landed with the STEBBS clean-up. If you are moving from the
   hot water. Existing configs that omit them continue to
   work; the profiles default to previous scalar behaviour.
 
-For a file that carries ``schema_version: 2025.12``, apply these changes
-together with the later schema updates in one pass by running the migrator
+For a file that carries ``schema_version: "2025.10"`` or ``2025.12``, apply
+these changes together with the later schema updates in one pass by running the migrator
 without ``--target-version``:
 
 .. code-block:: bash

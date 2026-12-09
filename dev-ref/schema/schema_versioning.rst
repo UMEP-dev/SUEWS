@@ -533,19 +533,28 @@ the schema that shipped with it in the model-version registry,
 **Schema 2025.12** (shipped with 2025.11.20)
    The 2025.10 shape with 26 fields added and none removed. 2025.11.20
    also split ``RoughnessMethod`` into ``HeatRoughnessMethod`` and
-   ``MomentumRoughnessMethod``, narrowed ``Wallx1`` from walls and roof
-   to walls only and added ``Roofx1`` for the roof, tightened some bounds
-   (for example ``popdensnighttime`` must be non-negative, which the
-   2025.12 schema states as ``minimum: 0`` and the 2025.10 schema does
-   not) and changed some defaults, so a 2025.10 file can hold values
-   2025.12 refuses. The layout is unchanged, so every 2025.12 migration
-   route also serves 2025.10, but those routes carry a 2025.10 ``Wallx1``
-   to the walls only and leave the roof at its default (gh#2742).
+   ``MomentumRoughnessMethod``, narrowed the ``Wall*`` construction
+   properties (listed under 2025.10 below) from walls and roof to walls
+   only and added a ``Roof*`` field for each, tightened some bounds
+   (for example ``popdensnighttime`` must be non-negative from
+   2025.11.20, where 2025.10.15 set no lower bound) and changed some
+   defaults, so a 2025.10 file can hold values 2025.12 refuses. No
+   field moved or was removed, so every 2025.12 migration route also
+   serves 2025.10, but those routes carry a 2025.10 ``Wall*`` value to
+   the walls only and leave the roof field at its default (gh#2742).
 
 **Schema 2025.10** (shipped with 2025.10.15)
-   Initial formal YAML schema. Pre-#879 STEBBS layout: ``Wallx1``, one
-   heat-capacity weighting for walls and roof (2025.12 narrowed it to
-   walls and added ``Roofx1``), ``DHWVesselEmissivity``,
+   Initial formal YAML schema. Pre-#879 STEBBS layout, in which the
+   ``Wall*`` construction properties each describe walls and roof
+   together and there are no ``Roof*`` fields: ``WallThickness``,
+   ``WallEffectiveConductivity``, ``WallDensity``, ``WallCp``,
+   ``Wallx1``, ``WallExternalEmissivity``, ``WallInternalEmissivity``,
+   ``WallTransmissivity``, ``WallAbsorbtivity``, ``WallReflectivity``,
+   ``WallInternalConvectionCoefficient``,
+   ``WallExternalConvectionCoefficient``,
+   ``WallIndoorSurfaceTemperature`` and
+   ``WallOutdoorSurfaceTemperature`` (2025.12 narrowed them to walls
+   and added the ``Roof*`` fields). Also ``DHWVesselEmissivity``,
    standalone appliance/occupant fields, explicit initial-state and
    runtime-state slots. The label was added retrospectively (gh#2733)
    so that each label names one shape. 2025.10.15 and 2025.11.20 both
@@ -580,9 +589,10 @@ FAQ
    anything you intend to keep or share, add it.
 
 **Q: How often do schema versions change?**
-   A released schema label changes at most once per SUEWS release, and
-   sometimes less often, when a release changes nothing structural.
-   Every release since 2025.10.15 has its own label. Between releases
+   A released schema label changes at most once per SUEWS release; a
+   release that changes nothing structural would keep its
+   predecessor's label. So far every release since 2025.10.15 has its
+   own label. Between releases
    the ``.devN`` label moves with every structural change.
 
 **Q: What if I pin a schema that this SUEWS does not know about?**

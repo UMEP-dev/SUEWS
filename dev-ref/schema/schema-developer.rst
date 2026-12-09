@@ -145,24 +145,36 @@ committed), unless ``--force`` is given,
 which is meant only for fixing the generator.
 
 Each manifest records ``source``, the commit the schema is exported from
-(a full SHA), and the evidence for it. Three kinds name the build commit:
-``wheel-commit-hash`` (the wheel's ``supy/_version_scm.py`` names it),
-``release-build-run`` (the release workflow's run on the tag built from it)
-and ``wheel-build-time``, the build commit inferred from the wheel's build
-timestamp. Every file in a published wheel carries one zip timestamp, the
-build time on the runner's UTC clock, and the build commit is taken as the
-newest first-parent commit of ``origin/master`` (or ``--base-ref``)
-committed at or before it; that rule gives the recorded build commit of
-both releases with a direct record (2026.4.3 and 2026.6.5). The inferred
-commit is accepted only when the wheel's package sources match it, apart
-from files generated at build time. ``sources-match-wheel`` names a commit
+(a full SHA), and the evidence for it. ``wheel-commit-hash`` (the wheel's
+``supy/_version_scm.py`` names it) and ``release-build-run`` (the release
+workflow's run on the tag built from it) name the build commit.
+``wheel-build-time`` names a build commit inferred, not proven, from the
+build time of the release's manylinux x86_64 wheel on PyPI (the cp312
+wheel, or the abi3 one), whatever platform the freezer runs on: the files
+of a manylinux wheel carry one zip timestamp, the build time on the
+runner's UTC clock, while macOS and Windows wheels carry several. The
+inferred commit is the newest first-parent commit of ``origin/master`` (or
+``--base-ref``) committed at or before that time, the first such commit met
+walking first-parent history from the tip (``git rev-list --first-parent
+--min-age -n 1``), not a date sort. The timestamp rule carries the
+inference: it was checked against the two releases with a direct record of
+their build commit, 2026.4.3 and 2026.6.5, on their manylinux wheels. It
+would name the wrong commit if a commit leaving the packaged sources
+unchanged landed between the build's checkout and the packing of the
+wheel, or if the base ref was not fetched before the freeze (the freezer
+warns when the inferred commit is the tip of the base ref). The inferred
+commit is also required to match the manylinux wheel's package sources,
+apart from files generated at build time, but that check only guards
+against a commit with different sources: several consecutive commits match
+each wheel. ``sources-match-wheel`` names a commit
 given with ``--source-commit`` whose sources match the wheel but which is
 not the build-time commit, so it is not necessarily the build commit;
 several commits can match, and the schema export is the same from any of
 them. The comparison runs from the wheel to the commit only: a commit
 holds package files the wheel does not ship. ``--release`` records
 ``wheel-commit-hash`` when the wheel names a commit and ``wheel-build-time``
-otherwise, refusing a wheel whose files carry more than one timestamp;
+otherwise, refusing a manylinux wheel whose files carry more than one
+timestamp;
 ``--source-commit <sha>`` overrides the inference. For a release already
 frozen it carries the committed ``source`` forward and refuses another
 commit unless ``--force`` is given.

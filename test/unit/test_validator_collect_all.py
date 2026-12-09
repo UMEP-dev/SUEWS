@@ -254,13 +254,16 @@ _CLASH_PAIRS = [
 ]
 
 
-def _clash_file(tmp_path, block_path: str, current: str, other: str):
-    """The sample with *current* also written as *other*, and no forcing file."""
+def _clash_file(tmp_path, *pairs: tuple[str, str, str], stebbs_value: bool = False):
+    """The sample with each pair's *current* also written as *other*, no forcing file."""
     cfg = _config()
-    block: Any = cfg
-    for key in block_path.split("."):
-        block = block[key]
-    block[other] = copy.deepcopy(block[current])
+    for block_path, current, other in pairs:
+        block: Any = cfg
+        for key in block_path.split("."):
+            block = block[key]
+        block[other] = copy.deepcopy(block[current])
+    if stebbs_value:
+        cfg["model"]["physics"]["stebbs"]["value"] = 1
     path = tmp_path / "config.yml"
     path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
     return path
@@ -270,11 +273,36 @@ def _mentions_clash(text: str, current: str, other: str) -> bool:
     return f"'{current}'" in text and f"'{other}'" in text
 
 
-@pytest.mark.parametrize(
-    ("block_path", "current", "other"),
-    _CLASH_PAIRS,
-    ids=[f"{new}-{old}" for _, new, old in _CLASH_PAIRS],
-)
+# The codes each check used to repeat a clash under.
+_REPEATS = {
+    "A.PIPELINE.NORMALISATION_ERROR",
+    "INITIALIZATION.MODEL_CONTROL",
+    "C.PYDANTIC.VALUE_ERROR",
+}
+
+
+def _assert_each_clash_once_beside_the_forcing_fault(report, pairs) -> None:
+    for block_path, current, other in pairs:
+        clashes = [
+            i for i in report.errors if _mentions_clash(i.message, current, other)
+        ]
+        assert [i.code for i in clashes] == ["A.PIPELINE.SPELLING_CLASH"], clashes
+        # The path names the spelling to remove.
+        assert clashes[0].yaml_path == f"{block_path}.{other}"
+    codes = [issue.code for issue in report.errors]
+    assert "A.FORCING" in codes
+    assert not _REPEATS & set(codes), codes
+    forcing = [r for r in _records(report) if r["rule_id"] == "forcing_data"]
+    assert forcing and forcing[0]["status"] == "completed"
+    # The science and model checks cannot read the physics block: not run.
+    assert [phase.phase for phase in report.phases] == ["A"]
+    assert report.verdict == "cannot_run"
+
+
+_PAIR_IDS = [f"{new}-{old}" for _, new, old in _CLASH_PAIRS]
+
+
+@pytest.mark.parametrize(("block_path", "current", "other"), _CLASH_PAIRS, ids=_PAIR_IDS)
 @pytest.mark.parametrize("continue_on_error", [True, False])
 def test_a_spelling_clash_is_reported_once_beside_a_missing_forcing_file_by_the_library(
     tmp_path, block_path: str, current: str, other: str, continue_on_error: bool
@@ -284,25 +312,49 @@ def test_a_spelling_clash_is_reported_once_beside_a_missing_forcing_file_by_the_
     The clash is found at the entry; the structure check still reads the
     forcing entry, so the missing forcing file is reported too.
     """
-    path = _clash_file(tmp_path, block_path, current, other)
+    pair = (block_path, current, other)
+    path = _clash_file(tmp_path, pair)
 
     report = validate_config(path, forcing="on", continue_on_error=continue_on_error)
 
-    clashes = [i for i in report.errors if _mentions_clash(i.message, current, other)]
-    assert [i.code for i in clashes] == ["A.PIPELINE.SPELLING_CLASH"]
-    # The path names the spelling to remove.
-    assert clashes[0].yaml_path == f"{block_path}.{other}"
-    codes = [issue.code for issue in report.errors]
-    assert "A.FORCING" in codes
-    assert "A.PIPELINE.NORMALISATION_ERROR" not in codes
+    _assert_each_clash_once_beside_the_forcing_fault(report, [pair])
+
+
+@pytest.mark.parametrize("continue_on_error", [True, False])
+def test_every_clash_in_one_file_is_named_once_by_the_library(
+    tmp_path, continue_on_error: bool
+) -> None:
+    """All three pairs in one file: each is named, once."""
+    path = _clash_file(tmp_path, *_CLASH_PAIRS)
+
+    report = validate_config(path, forcing="on", continue_on_error=continue_on_error)
+
+    _assert_each_clash_once_beside_the_forcing_fault(report, _CLASH_PAIRS)
+
+
+@pytest.mark.parametrize("pipeline", [None, "B", "C", "BC"])
+def test_a_stebbs_clash_beside_a_value_key_is_still_reported(
+    tmp_path, pipeline: str | None
+) -> None:
+    """The entry's scan reads the STEBBS block as the loader's fold does."""
+    pair = ("model.physics.stebbs", "parameter_source", "parameters")
+    path = _clash_file(tmp_path, pair, stebbs_value=True)
+
+    report = (
+        validate_config(path, pipeline=pipeline)
+        if pipeline
+        else validate_config(path)
+    )
+
+    clashes = [
+        i for i in report.errors if _mentions_clash(i.message, *pair[1:])
+    ]
+    first = (pipeline or "A")[0]
+    assert [i.code for i in clashes] == [f"{first}.PIPELINE.SPELLING_CLASH"]
     assert report.verdict == "cannot_run"
 
 
-@pytest.mark.parametrize(
-    ("block_path", "current", "other"),
-    _CLASH_PAIRS,
-    ids=[f"{new}-{old}" for _, new, old in _CLASH_PAIRS],
-)
+@pytest.mark.parametrize(("block_path", "current", "other"), _CLASH_PAIRS, ids=_PAIR_IDS)
 @pytest.mark.parametrize(
     "extra",
     [(), ("--dry-run",), ("--dry-run", "--science-fixes", "apply")],
@@ -312,7 +364,7 @@ def test_a_spelling_clash_is_reported_once_beside_a_missing_forcing_file_by_the_
     tmp_path, block_path: str, current: str, other: str, extra: tuple[str, ...]
 ) -> None:
     """The command reports the same two faults, the clash once (gh#2671)."""
-    path = _clash_file(tmp_path, block_path, current, other)
+    path = _clash_file(tmp_path, (block_path, current, other))
 
     result = CliRunner().invoke(
         cli, ["validate", str(path), "--forcing", "on", "--format", "json", *extra]
@@ -325,6 +377,23 @@ def test_a_spelling_clash_is_reported_once_beside_a_missing_forcing_file_by_the_
     assert any("Forcing file not found" in e.get("message", "") for e in errors)
     if not extra:
         assert clashes[0].get("code") == "A.PIPELINE.SPELLING_CLASH"
+        assert not _REPEATS & {e.get("code") for e in errors}
+
+
+def test_every_clash_in_one_file_is_named_once_by_the_command(tmp_path) -> None:
+    """All three pairs in one file: the command names each, once."""
+    path = _clash_file(tmp_path, *_CLASH_PAIRS)
+
+    result = CliRunner().invoke(
+        cli, ["validate", str(path), "--forcing", "on", "--format", "json"]
+    )
+
+    assert result.exit_code != 0
+    errors = json.loads(result.output).get("errors", [])
+    for _, current, other in _CLASH_PAIRS:
+        clashes = [e for e in errors if _mentions_clash(json.dumps(e), current, other)]
+        assert [e.get("code") for e in clashes] == ["A.PIPELINE.SPELLING_CLASH"]
+    assert "A.FORCING" in {e.get("code") for e in errors}
 
 
 def test_a_checkpoint_does_not_hide_the_engine_contract(tmp_path) -> None:

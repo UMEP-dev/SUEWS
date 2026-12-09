@@ -206,9 +206,32 @@ def test_every_extra_open_names_its_issue() -> None:
             assert re.fullmatch(r"#[1-9][0-9]*: .+", reason), reason
 
 
-@pytest.mark.parametrize(
-    "route", ("library", "library_write_outputs", "command", "command_dev")
-)
-def test_the_library_and_the_command_open_the_file_once(route: str) -> None:
-    """gh#2671: these routes carry no extra open at all."""
-    assert EXTRA_OPENS[route] == ()
+@pytest.mark.parametrize("extra", [(), ("--mode", "dev")], ids=["public", "dev"])
+def test_the_command_refuses_a_file_that_is_not_utf8_at_its_one_read(
+    tmp_path: Path, extra: tuple[str, ...]
+) -> None:
+    """The input check reads the whole file once and refuses bad bytes there.
+
+    Reading one character refused such a file only when the bad byte fell in
+    the first block read; the whole read refuses it wherever it is, before
+    anything is written.
+    """
+    import json  # noqa: PLC0415
+
+    path = tmp_path / "bad.yml"
+    path.write_bytes(b"name: x\n" + b"a: b\n" * 4000 + b"foo: \xff\xfe\n")
+    opens = _Opens(path)
+    _ACTIVE.append(opens)
+    try:
+        result = CliRunner().invoke(
+            cli, ["validate", str(path), "--format", "json", *extra]
+        )
+    finally:
+        _ACTIVE.remove(opens)
+
+    assert result.exit_code != 0
+    errors = json.loads(result.output)["errors"]
+    assert [e.get("code") for e in errors] == ["invalid_input_file"]
+    assert "utf-8" in errors[0]["message"]
+    assert len(opens.sites) == 1, opens.sites
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["bad.yml"]

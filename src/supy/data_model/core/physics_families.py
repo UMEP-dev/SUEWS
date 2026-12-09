@@ -346,6 +346,11 @@ class SpellingClashError(ValueError):
             f"present. Use only '{public_name}'."
         )
 
+    @property
+    def key(self) -> tuple[str, str, str]:
+        """``(class_name, public_name, canonical_name)``: which pair clashed."""
+        return (self.class_name, self.public_name, self.canonical_name)
+
 
 def _alias_clashes(
     values: Mapping, aliases: Mapping[str, str], class_name: str
@@ -377,12 +382,15 @@ def fold_stebbs_public_key_aliases(values: dict, class_name: str) -> dict:
     return _fold_aliases(values, STEBBS_PUBLIC_KEY_ALIASES, class_name)
 
 
-def find_public_alias_clashes(document: Any) -> list[tuple[str, SpellingClashError]]:
+def find_public_alias_clashes(
+    document: Any,
+) -> list[tuple[str, SpellingClashError]]:
     """Every field of *document* written under both its spellings, with its path.
 
-    Reads the two blocks the alias folds read, ``model.physics`` and its
-    nested ``stebbs`` block, and names each pair by the path of the internal
-    spelling, the one to remove. The messages are the loader's own.
+    Reads the two blocks the loader's alias folds read, ``model.physics``
+    and its nested ``stebbs`` block (whatever else that block holds, as the
+    loader's STEBBS fold does), and names each pair by the path of the
+    internal spelling, the one to remove. The messages are the loader's own.
     """
     model = document.get("model") if isinstance(document, Mapping) else None
     physics = model.get("physics") if isinstance(model, Mapping) else None
@@ -395,7 +403,7 @@ def find_public_alias_clashes(document: Any) -> list[tuple[str, SpellingClashErr
         )
     ]
     stebbs = physics.get("stebbs")
-    if isinstance(stebbs, Mapping) and "value" not in stebbs:
+    if isinstance(stebbs, Mapping):
         found += [
             (f"model.physics.stebbs.{clash.canonical_name}", clash)
             for clash in _alias_clashes(

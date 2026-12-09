@@ -1083,15 +1083,15 @@ def _convert_source_to_current(
             )
         ]
     )
-    entry_issues += _spelling_clash_issues(document, first_phase=first_phase)
     return document, source_label, entry_issues, None
 
 
 def _spelling_clash_issues(document: Any, *, first_phase: str) -> list[Issue]:
     """One error for each field the document writes under both spellings.
 
-    The entry reports every pair here, once (gh#2671); the checks after it
-    recognise :class:`SpellingClashError` and do not report a pair again.
+    The entry reports every pair here, once (gh#2671). The science and model
+    checks cannot read such a document and are not run; the structure check
+    stays silent about a pair listed here (:func:`_is_listed_clash`).
     """
     from ..core.physics_families import find_public_alias_clashes  # noqa: PLC0415
 
@@ -1109,9 +1109,17 @@ def _spelling_clash_issues(document: Any, *, first_phase: str) -> list[Issue]:
     ]
 
 
-def _is_spelling_clash(issue: Issue) -> bool:
-    """Whether *issue* is an entry spelling-clash error."""
-    return issue.code.endswith(".PIPELINE.SPELLING_CLASH")
+def _is_listed_clash(exc: Exception, document: Any) -> bool:
+    """Whether *exc* is a spelling clash the entry lists for *document*.
+
+    Only such a clash is left unreported by a later check; any other error,
+    including a clash the entry's scan does not list, is reported as before.
+    """
+    from ..core.physics_families import find_public_alias_clashes  # noqa: PLC0415
+
+    return isinstance(exc, SpellingClashError) and exc.key in {
+        clash.key for _, clash in find_public_alias_clashes(document)
+    }
 
 
 def _phase_a_forcing_check(
@@ -1264,7 +1272,7 @@ def _run_phase_a_in_memory(
                     # A spelling clash was reported once, at the entry.
                     *(
                         []
-                        if isinstance(exc, SpellingClashError)
+                        if _is_listed_clash(exc, working)
                         else [
                             Issue(
                                 phase="A",
@@ -1604,17 +1612,6 @@ def _run_phase_b_in_memory(
                 profile=mode
             )
         validation_results = bound_notes + rule_results
-    except SpellingClashError:
-        # Reported once, at the entry; the science check cannot read the
-        # physics block until one spelling is removed.
-        return (
-            working_data,
-            PhaseReport(
-                phase="B",
-                issues=[],
-                yaml_in=str(source_path) if source_path is not None else None,
-            ),
-        )
     except (ValueError, KeyError, FileNotFoundError, TypeError) as exc:
         error_message = str(exc)
         parts = error_message.split("; ") if ";" in error_message else [error_message]
@@ -1747,7 +1744,6 @@ def _run_phase_c_in_memory(
         else working_data,
         check_missing_critical_physics=check_missing_critical_physics,
         source_label=source_label,
-        clashes_reported=True,
     )
     return PhaseReport(
         phase="C",
@@ -1959,9 +1955,16 @@ class ValidationEngine:
                 phases=[
                     PhaseReport(
                         phase=pipeline_norm[0],
-                        # The run stops here, so the conversion notice is
-                        # reported with the policy errors, as in memory.
-                        issues=[*conversion_notices, *policy_issues],
+                        # The run stops here, so the conversion notice and
+                        # any spelling clash are reported with the policy
+                        # errors, as in memory.
+                        issues=[
+                            *conversion_notices,
+                            *_spelling_clash_issues(
+                                raw_for_policy, first_phase=pipeline_norm[0]
+                            ),
+                            *policy_issues,
+                        ],
                         yaml_in=path_str,
                         extra={"rule_evaluations": [policy_record.to_dict()]},
                     )
@@ -2153,15 +2156,16 @@ class ValidationEngine:
         policy_record = build_experimental_feature_record(
             feature_issues, mode=mode_norm
         )
-        policy_issues = conversion_issues + feature_issues
-        # A spelling clash is reported at entry but does not stop the run
-        # there: the structure check still runs (its forcing check reads no
-        # physics key), and the later checks stay silent about the clash.
-        has_clash = any(_is_spelling_clash(issue) for issue in conversion_issues)
+        # A field written under both spellings is reported once, here. It is
+        # not a policy stop: the structure check still runs (its forcing
+        # check reads no physics key). The science and model checks cannot
+        # read the physics block, so they are not run (gh#2671).
+        clash_issues = _spelling_clash_issues(raw_data, first_phase=first_phase)
         has_policy_errors = any(
-            issue.severity == SEVERITY_ERROR and not _is_spelling_clash(issue)
-            for issue in policy_issues
+            issue.severity == SEVERITY_ERROR
+            for issue in (*conversion_issues, *feature_issues)
         )
+        policy_issues = conversion_issues + clash_issues + feature_issues
         if has_policy_errors and not continue_on_error:
             return (
                 ValidationReport(
@@ -2184,7 +2188,7 @@ class ValidationEngine:
         document: str | None = None
         document_phases: list[str] = []
         working_data = raw_data
-        has_errors = has_policy_errors or has_clash
+        has_errors = has_policy_errors or bool(clash_issues)
 
         if "A" in pipeline_norm:
             findings: dict[str, Any] = {}
@@ -2216,7 +2220,11 @@ class ValidationEngine:
             if isinstance(yaml_path_attr, (str, Path)) and str(yaml_path_attr).strip():
                 bound_base_dir = Path(yaml_path_attr).resolve().parent
 
-        if "B" in pipeline_norm and (not has_errors or continue_on_error):
+        if (
+            "B" in pipeline_norm
+            and not clash_issues
+            and (not has_errors or continue_on_error)
+        ):
             phase_b_typed_source: BaseModel | ReadOnlyModelProxy | None = (
                 source
                 if isinstance(source, ReadOnlyModelProxy)
@@ -2245,7 +2253,11 @@ class ValidationEngine:
                     document_phases.append("B")
             has_errors = has_errors or phase_b_report.has_errors
 
-        if "C" in pipeline_norm and (not has_errors or continue_on_error):
+        if (
+            "C" in pipeline_norm
+            and not clash_issues
+            and (not has_errors or continue_on_error)
+        ):
             phase_c_report = _run_phase_c_in_memory(
                 working_data,
                 source_path=source_path,

@@ -375,35 +375,12 @@ def _phase_c_skipped_records() -> list[RuleEvaluationRecord]:
     ]
 
 
-def _skipped_for_clashes(loaded: Any) -> list[RuleEvaluationRecord]:
-    """Return the model check's records when its only finding was a reported clash.
-
-    The model check cannot judge a document that writes a field under both
-    spellings; the entry has reported each pair, so the check is recorded as
-    skipped because of those fields rather than as a blocking result with
-    nothing to show (gh#2671).
-    """
-    from supy.data_model.core.physics_families import (  # noqa: PLC0415
-        find_public_alias_clashes,
-    )
-
-    paths = tuple(path for path, _ in find_public_alias_clashes(loaded))
-    return [
-        RuleEvaluationRecord(
-            rule_id="pydantic_model", status="skipped", blocked_by=paths
-        ),
-        RuleEvaluationRecord(rule_id="critical_physics_nulls", status="skipped"),
-        RuleEvaluationRecord(rule_id="land_cover_sum_kernel", status="skipped"),
-    ]
-
-
 def validate_phase_c(
     input_yaml_file: str | None = None,
     *,
     raw_data: dict[str, Any] | None = None,
     check_missing_critical_physics: bool = False,
     source_label: str | None = None,
-    clashes_reported: bool = False,
 ) -> PhaseCResult:
     """Run a single-pass Phase C Pydantic validation and collect structured issues.
 
@@ -415,13 +392,7 @@ def validate_phase_c(
     *source_label* is the label the validator's entry converted the input
     from (gh#2671). The model check then sees it as the loader does after its
     own conversion, so a refusal names the label the user wrote.
-
-    With *clashes_reported*, a field written under both its spellings is not
-    reported here: the validator's entry reported every such pair once
-    (gh#2671), and this check would repeat the first of them.
     """
-    from supy.data_model.core.physics_families import SpellingClashError
-
     issues: list[Issue] = []
 
     try:
@@ -514,13 +485,7 @@ def validate_phase_c(
     except ValidationError as exc:
         has_extra_forbidden = False
         pydantic_err_count = 0
-        clashes_skipped = False
         for err in exc.errors():
-            if clashes_reported and isinstance(
-                (err.get("ctx") or {}).get("error"), SpellingClashError
-            ):
-                clashes_skipped = True
-                continue
             loc_tuple = err.get("loc", ())
             gridid_path = format_pydantic_loc(loc_tuple, gridid_map)
             err_type = err.get("type", "value_error")
@@ -567,68 +532,50 @@ def validate_phase_c(
             raw_data=loaded,
             had_signature=had_signature,
             exception=exc,
-            rule_evaluations=(
-                _skipped_for_clashes(loaded)
-                if clashes_skipped and not issues
-                else [
-                    RuleEvaluationRecord(
-                        rule_id="pydantic_model",
-                        status="completed",
-                        verdict="needs_input",
-                        blocks=True,
-                        issue_count=pydantic_err_count,
-                    ),
-                    RuleEvaluationRecord(
-                        rule_id="critical_physics_nulls", status="skipped"
-                    ),
-                    RuleEvaluationRecord(
-                        rule_id="land_cover_sum_kernel", status="skipped"
-                    ),
-                ]
-            ),
+            rule_evaluations=[
+                RuleEvaluationRecord(
+                    rule_id="pydantic_model",
+                    status="completed",
+                    verdict="needs_input",
+                    blocks=True,
+                    issue_count=pydantic_err_count,
+                ),
+                RuleEvaluationRecord(rule_id="critical_physics_nulls", status="skipped"),
+                RuleEvaluationRecord(rule_id="land_cover_sum_kernel", status="skipped"),
+            ],
         )
     except ValueError as exc:
         # Deliberate input-validation rejections raised during _prepare_raw_input()
         # (such as prohibited radiation-memory fields or soil-contract conflicts)
         # are completed user-input errors, not validator execution failures.
-        repeated = clashes_reported and isinstance(exc, SpellingClashError)
-        if not repeated:
-            issues.append(
-                Issue(
-                    phase="C",
-                    severity=SEVERITY_ERROR,
-                    code="C.PYDANTIC.VALUE_ERROR",
-                    message=str(exc),
-                    category="CONFIG_CONSISTENCY",
-                    verdict="needs_input",
-                    rule_id="pydantic_model",
-                )
+        issues.append(
+            Issue(
+                phase="C",
+                severity=SEVERITY_ERROR,
+                code="C.PYDANTIC.VALUE_ERROR",
+                message=str(exc),
+                category="CONFIG_CONSISTENCY",
+                verdict="needs_input",
+                rule_id="pydantic_model",
             )
+        )
         return PhaseCResult(
             config=None,
             issues=issues,
             raw_data=loaded,
             had_signature=had_signature,
             exception=exc,
-            rule_evaluations=(
-                _skipped_for_clashes(loaded)
-                if repeated
-                else [
-                    RuleEvaluationRecord(
-                        rule_id="pydantic_model",
-                        status="completed",
-                        verdict="needs_input",
-                        blocks=True,
-                        issue_count=1,
-                    ),
-                    RuleEvaluationRecord(
-                        rule_id="critical_physics_nulls", status="skipped"
-                    ),
-                    RuleEvaluationRecord(
-                        rule_id="land_cover_sum_kernel", status="skipped"
-                    ),
-                ]
-            ),
+            rule_evaluations=[
+                RuleEvaluationRecord(
+                    rule_id="pydantic_model",
+                    status="completed",
+                    verdict="needs_input",
+                    blocks=True,
+                    issue_count=1,
+                ),
+                RuleEvaluationRecord(rule_id="critical_physics_nulls", status="skipped"),
+                RuleEvaluationRecord(rule_id="land_cover_sum_kernel", status="skipped"),
+            ],
         )
     except (TypeError, AttributeError) as exc:
         drift_exc = (

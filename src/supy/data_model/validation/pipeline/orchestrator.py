@@ -23,7 +23,7 @@ import importlib.resources
 import shutil
 import tempfile
 import io
-from contextlib import contextmanager, redirect_stdout, redirect_stderr, suppress
+from contextlib import contextmanager, redirect_stdout, redirect_stderr
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -265,7 +265,9 @@ def validate_input_file(
 
     When *text_out* is given, the whole file is read here and its text
     appended to it, so the caller reads the file once (gh#2671). A file
-    that is not valid UTF-8 appends nothing; the later read reports it.
+    that is not valid UTF-8 is then refused here, wherever the bad byte is
+    (``UnicodeDecodeError``); reading one character refused it only when the
+    bad byte was in the first block read.
     """
     yaml_path = Path(user_yaml_file)
     if not yaml_path.exists():
@@ -281,8 +283,7 @@ def validate_input_file(
             if text_out is None:
                 f.read(1)
             else:
-                with suppress(UnicodeDecodeError):
-                    text_out.append(f.read())
+                text_out.append(f.read())
     except PermissionError:
         raise PermissionError(f"Cannot read input file: {user_yaml_file}")
 
@@ -957,12 +958,8 @@ def _convert_staged_input(
     )
     if error is not None:
         return _StagedConversion(error=error)
-    if source_label is None:
-        # Nothing converted. A spelling clash is left to the staged checks,
-        # which report it themselves (the legacy ``-p`` routes are outside
-        # the one-entry contract).
+    if not notices:
         return _StagedConversion()
-    notices = [i for i in notices if not i.code.endswith(".PIPELINE.SPELLING_CLASH")]
     return _StagedConversion(
         document=document,
         text=_dump_yaml_text(document),

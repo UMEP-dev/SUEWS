@@ -70,16 +70,20 @@ CURRENT_SCHEMA_VERSIONS = {
 # opened_before_closing began to count objects with no additionalProperties
 # as open, and again when the manifests gained the bases map; moved once
 # more by gh#2733, with no schema.json byte changed, when the manifests
-# gained the source record (the commit each release was built from).
+# gained the source record (the commit each release was built from), and
+# for 2025.10.15, 2025.11.20 and 2026.1.28 again in the same change, when
+# the software maintainer decided (9 Dec 2026) to record their build commit
+# as inferred from the wheel's build time (evidence wheel-build-time); for
+# 2025.10.15 that also replaced a commit made after the wheel was built.
 RELEASED_DIGESTS = {
     "2025.10": {
-        "2025.10.15": "sha256:626e79201cb43fe983a566a3d468988e3917b04f6224b2451d96dae07c2f3166"
+        "2025.10.15": "sha256:690a8dfe8933eb43378404cbefd928e692e8cb53e19cdffed76d433799b2f132"
     },
     "2025.12": {
-        "2025.11.20": "sha256:c0fd275329cdd4852f8f4ca9c46aa1fcbf03b8dd6f714900d6902f93723b8356"
+        "2025.11.20": "sha256:2a30b87c58e7c10e03a3b044a83a7b0e2c5de00e923cc4e49d7144ababe7f6ff"
     },
     "2026.1": {
-        "2026.1.28": "sha256:31691a9b77e9d459fef2e71f7291d023e8b3e7f41340245db8ce007d964101ab"
+        "2026.1.28": "sha256:b2ce76713f8f39400368db28a1b42dcc43be6af082794f269a298c6c66e1d72d"
     },
     "2026.4": {
         "2026.4.3": "sha256:dbe8f61d4dfbe6625c73483b9fd907c4c2792ef71d37577d2a8120b545b92cef"

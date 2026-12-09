@@ -222,6 +222,6 @@
  "release": "2025.11.20",
  "source": {
   "commit": "c4f28cb0a1335506fc960fb58483b8f293774272",
-  "evidence": "sources-match-wheel"
+  "evidence": "wheel-build-time"
  }
 }

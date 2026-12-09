@@ -213,7 +213,7 @@
  "python": "3.12.12",
  "release": "2025.10.15",
  "source": {
-  "commit": "cbcfe6fd9b49b4a64cfc84131f8ca5ebb795d9a5",
-  "evidence": "sources-match-wheel"
+  "commit": "24ea4f73a1cc044c5b6057d9cc651d56dbecb70e",
+  "evidence": "wheel-build-time"
  }
 }

@@ -607,29 +607,33 @@ def test_runner_hardware_macos_probe_never_raises(
 
 
 @pytest.mark.parametrize(
-    ("hardware", "expected"),
+    ("environment", "expected"),
     [
         (
             {
-                "cpu_model": "Intel(R) Xeon(R) [x](https://e.org) <br> a|b",
-                "logical_cpus": 4,
+                "hardware": {
+                    "cpu_model": "Intel(R) Xeon(R) [x](https://e.org) <br> a|b",
+                    "logical_cpus": 4,
+                }
             },
             "Intel\\(R\\) Xeon\\(R\\) \\[x\\]\\(https\\:\\/\\/e\\.org\\) "
             "\\<br\\> a\\|b (4 logical)",
         ),
         (
-            {"cpu_model": None, "logical_cpus": None},
+            {"hardware": {"cpu_model": None, "logical_cpus": None}},
             "unknown (logical CPU count unknown)",
         ),
-        ({}, "unknown (logical CPU count unknown)"),
+        ({"hardware": {}}, "unknown (logical CPU count unknown)"),
+        # A document written before #2677 has no ``hardware`` key at all.
+        ({"python": "3.12.16"}, "unknown (logical CPU count unknown)"),
     ],
-    ids=["markup-escaped", "nothing-known", "no-hardware-block"],
+    ids=["markup-escaped", "nothing-known", "no-hardware-block", "no-hardware-key"],
 )
 def test_hardware_summary_renders_literal_text(
-    hardware: dict[str, Any], expected: str
+    environment: dict[str, Any], expected: str
 ) -> None:
     """The step-summary cell shows the recorded text literally, never as markup."""
-    assert pytest_ci_metrics._hardware_summary({"hardware": hardware}) == expected
+    assert pytest_ci_metrics._hardware_summary(environment) == expected
 
 
 @pytest.mark.parametrize("count", [2, None])

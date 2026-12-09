@@ -59,10 +59,15 @@ found by walking first-parent history from the tip (``git rev-list
 --first-parent --min-age -n 1``), not by sorting on date. The timestamp
 rule carries the inference: it was checked against the two releases with a
 direct record of their build commit (2026.4.3 and 2026.6.5, on their
-manylinux wheels), and is not proven. It names the wrong commit if a
-commit that leaves the packaged sources unchanged landed between the
-build's checkout and the packing of the wheel, or if the base ref was not
-fetched before the freeze. The inferred commit is accepted only when every
+manylinux wheels), and is not proven. It rests on two premises: that the
+release was built from the first-parent tip of the base ref, and that
+committer dates order commits as they landed (merge-queue commits are
+dated when queued). It names the wrong commit if either fails, for
+example when a commit that leaves the packaged sources unchanged is
+dated at or before the build time but landed after the checkout, or when
+the release was built from a commit behind the tip; it also needs the
+base ref fetched before the freeze. A workflow run record or a commit
+hash in the wheel would settle it. The inferred commit is accepted only when every
 source file in that wheel equals the file at that commit, apart from the
 files generated at build time (``GENERATED_IN_WHEEL``); that check only
 guards against a commit with different sources, since several consecutive
@@ -212,11 +217,12 @@ DEFAULT_BASE_REF = "origin/master"
 #                        before the build time of the release's manylinux
 #                        x86_64 wheel (its one zip timestamp, read as UTC),
 #                        found by walking first-parent history from the tip,
-#                        not by a date sort (wheel_build_commit). It names
-#                        the wrong commit if a commit leaving the packaged
-#                        sources unchanged landed between the build's
-#                        checkout and packing, or if the base ref was not
-#                        fetched. The wheel's sources must match it, which
+#                        not by a date sort (wheel_build_commit). It assumes
+#                        the release was built from the first-parent tip and
+#                        that committer dates order commits as they landed
+#                        (merge-queue commits are dated when queued); either
+#                        failing, or an unfetched base ref, can name the
+#                        wrong commit. The wheel's sources must match it, which
 #                        guards only against a commit with different
 #                        sources. The rule was checked against the two
 #                        releases with a direct record (2026.4.3 and
@@ -1732,8 +1738,9 @@ def main(argv: list[str] | None = None) -> int:
         nargs="*",
         metavar="RELEASE",
         help=(
-            "re-export frozen releases (default: all) from the commit each was "
-            "built from and compare with the stored digest; needs network and uv"
+            "re-export frozen releases (default: all) from the commit each "
+            "manifest records and compare with the stored digest; needs network "
+            "and uv"
         ),
     )
     parser.add_argument(

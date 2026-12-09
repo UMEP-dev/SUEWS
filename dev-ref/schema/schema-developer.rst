@@ -159,10 +159,15 @@ walking first-parent history from the tip (``git rev-list --first-parent
 --min-age -n 1``), not a date sort. The timestamp rule carries the
 inference: it was checked against the two releases with a direct record of
 their build commit, 2026.4.3 and 2026.6.5, on their manylinux wheels. It
-would name the wrong commit if a commit leaving the packaged sources
-unchanged landed between the build's checkout and the packing of the
-wheel, or if the base ref was not fetched before the freeze (the freezer
-warns when the inferred commit is the tip of the base ref). The inferred
+rests on two premises: that the release was built from the first-parent
+tip of the base ref, and that committer dates order commits as they
+landed (merge-queue commits are dated when queued, not when they land).
+It names the wrong commit if either fails, for example when a commit that
+leaves the packaged sources unchanged is dated at or before the build
+time but landed after the checkout, or when the release was built from a
+commit behind the tip; it also needs the base ref fetched before the
+freeze (the freezer warns when the inferred commit is the tip of the base
+ref). A workflow run record or a commit hash in the wheel would settle it. The inferred
 commit is also required to match the manylinux wheel's package sources,
 apart from files generated at build time, but that check only guards
 against a commit with different sources: several consecutive commits match

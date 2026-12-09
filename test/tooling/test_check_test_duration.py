@@ -2879,12 +2879,14 @@ def _write_tooling_kind_artefact(
     family_lag: float = 1.0,
     light_slowdown: float = 1.0,
     family_slowdown: float = 1.0,
+    new_tests: int = 0,
 ) -> None:
     """Write a tooling artefact: 10 references, a 4-test family and 20 light tests.
 
     ``speed`` slows every test; ``family_lag`` slows only the family, as the
     slow hardware kind of #2675 does; the two ``*_slowdown`` factors inject a
-    code slowdown into the light tests or the family.
+    code slowdown into the light tests or the family; ``new_tests`` adds that
+    many further light tests, as a grown suite would.
     """
     records = [
         _record(
@@ -2908,6 +2910,14 @@ def _write_tooling_kind_artefact(
             markers=("tooling",),
         )
         for i in range(20)
+    ]
+    records += [
+        _record(
+            f"test/tooling/test_new_{i:02d}.py::test_n",
+            call=0.2 * speed,
+            markers=("tooling",),
+        )
+        for i in range(new_tests)
     ]
     _write_artefact(path, records)
 
@@ -2934,11 +2944,22 @@ def _set_hardware(root: Path, kinds: dict[str, str | None] | str | None) -> None
         path.write_text(json.dumps(payload), encoding="utf-8")
 
 
+def _set_generated_at(root: Path, stamp: str | None) -> None:
+    """Set (or, with ``None``, remove) ``generated_at`` in every artefact under ``root``."""
+    for path in sorted(root.rglob("*.json")):
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload.pop("generated_at", None)
+        if stamp is not None:
+            payload["generated_at"] = stamp
+        path.write_text(json.dumps(payload), encoding="utf-8")
+
+
 def _write_kind_run(
     root: Path,
     kind: str | None,
     *,
     unit_kinds: tuple[str | None, str | None] | None = None,
+    day: int = 1,
     **tooling: float,
 ) -> Path:
     """Write a complete schema 2/3 run whose tooling lane ran on ``kind``.
@@ -2946,6 +2967,8 @@ def _write_kind_run(
     The slow kind runs every test 1.2x and the family a further 1.8x; the
     fast kind runs every test 0.9x.  The two unit shards run on ``kind`` and
     on a third kind unless ``unit_kinds`` names theirs, so unit has no kind.
+    Every artefact is stamped ``generated_at`` on 2026-12-``day``, at the
+    run directory's number of seconds past midnight when it is numeric.
     """
     speed = 1.2 if kind == _SLOW_KIND else 0.9
     family_lag = 1.8 if kind == _SLOW_KIND else 1.0
@@ -2972,6 +2995,12 @@ def _write_kind_run(
                 for index, unit_kind in enumerate(unit_kinds, start=1)
             },
         )
+    seconds = int(root.name) % 86400 if root.name.isdigit() else 0
+    _set_generated_at(
+        root,
+        f"2026-12-{day:02d}T{seconds // 3600:02d}:{seconds // 60 % 60:02d}:"
+        f"{seconds % 60:02d}Z",
+    )
     return root
 
 
@@ -3258,6 +3287,55 @@ def test_schema3_write_baseline_round_trips_and_all_schemas_load(
 def _write_v1_baseline(path: Path) -> Path:
     guard.write_baseline(_synthetic_baseline(), path)
     return path
+
+
+def test_schema3_kind_total_follows_the_newest_suite(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The kind total is taken over the newest run's tests, newest by generated_at."""
+    runs = [
+        _write_kind_run(tmp_path / "runs" / f"{5000 + i}", _SLOW_KIND, day=2 + i)
+        for i in range(4)
+    ]
+    # The lowest-numbered run is the newest and has ten more tests.
+    runs.append(
+        _write_kind_run(tmp_path / "runs" / "4999", _SLOW_KIND, day=9, new_tests=10)
+    )
+    baseline_path = tmp_path / "baseline.json"
+    assert guard.main([
+        "--write-baseline", "--baseline-schema", "3", "--baseline",
+        str(baseline_path), "--min-kind-runs", "5", *(str(run) for run in runs),
+    ]) == 0
+    capsys.readouterr()
+    kind = guard.load_baseline(baseline_path).lanes["tooling"].hardware_kinds[
+        _SLOW_KIND
+    ]
+    # 54.72 s for the old suite plus ten new light tests at 0.2 x 1.2 s; a
+    # median over each run's own tests would have stayed at 54.72.
+    assert kind.total_cpu_seconds == pytest.approx(57.12)
+    grown = _write_kind_run(tmp_path / "eval" / "7301", _SLOW_KIND, new_tests=10)
+    _rc, payload, _ = _judge(grown, baseline_path)
+    assert payload["lanes"]["tooling"]["comparison"] == "hardware-kind"
+    assert payload["lanes"]["tooling"]["delta_percent"] == pytest.approx(0.0, abs=0.01)
+
+
+def test_schema3_kind_runs_without_generated_at_fail_the_build(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Without generated_at the newest run of a kind is unknown, so the build fails."""
+    runs = [
+        _write_kind_run(tmp_path / "runs" / f"{5000 + i}", _SLOW_KIND)
+        for i in range(5)
+    ]
+    _set_generated_at(runs[2] / "tooling", "not a time")
+    rc = guard.main([
+        "--write-baseline", "--baseline-schema", "3", "--baseline",
+        str(tmp_path / "baseline.json"), *(str(run) for run in runs),
+    ])
+    assert rc == 2
+    captured = capsys.readouterr()
+    assert "no valid generated_at" in captured.out + captured.err
+    assert not (tmp_path / "baseline.json").exists()
 
 
 @pytest.mark.parametrize(

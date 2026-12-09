@@ -96,6 +96,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 import hashlib
 import json
 import math
@@ -249,6 +250,7 @@ class ArtefactTests:
     invalid_measurement_count: int = 0
     session_metadata_invalid: bool = False
     hardware_kind: str | None = None
+    generated_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -1093,6 +1095,18 @@ def _hardware_kind(metrics: Mapping[str, Any]) -> str | None:
     return kind
 
 
+def _generated_at(metrics: Mapping[str, Any]) -> datetime | None:
+    """Return the artefact's timezone-aware ``generated_at`` time, or ``None``."""
+    raw = metrics.get("generated_at")
+    if not isinstance(raw, str):
+        return None
+    try:
+        stamp = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return stamp if stamp.tzinfo is not None else None
+
+
 def load_artefacts(
     paths: Iterable[Path],
     *,
@@ -1194,6 +1208,7 @@ def load_artefacts(
                 invalid_measurement_count=invalid_measurements,
                 session_metadata_invalid=meta_invalid,
                 hardware_kind=_hardware_kind(metrics),
+                generated_at=_generated_at(metrics),
             )
         )
     return artefacts
@@ -1793,18 +1808,18 @@ def _kind_factor(
     return (factor if _is_finite_positive(factor) else None), len(ratios)
 
 
-def _kind_lane_total(
+def _kind_scaled_tests(
     lane_artefacts: Sequence[ArtefactTests],
     kind_refs: Mapping[str, float],
     changed_files: set[str],
     *,
     min_reference_matches: int,
     node_map: Mapping[str, str],
-) -> tuple[float | None, tuple[ArtefactScale, ...], str]:
-    """Scale each artefact by its kind factor and sum the lane once per test.
+) -> tuple[dict[str, float] | None, tuple[ArtefactScale, ...], str]:
+    """Scale each artefact by its kind factor, keeping the largest cost per test.
 
-    Returns the total (``None`` when an artefact has no factor or the sum is
-    not finite), the per-artefact factors, and the reason for a ``None``.
+    Returns the kind-scaled cost per test (``None`` when an artefact has no
+    factor), the per-artefact factors, and the reason for a ``None``.
     """
     scales: list[ArtefactScale] = []
     best: dict[str, float] = {}
@@ -1838,10 +1853,35 @@ def _kind_lane_total(
             scaled = test.cpu_seconds / factor
             if scaled > best.get(test.node_id, -1.0):
                 best[test.node_id] = scaled
+    return best, tuple(scales), ""
+
+
+def _kind_lane_total(
+    lane_artefacts: Sequence[ArtefactTests],
+    kind_refs: Mapping[str, float],
+    changed_files: set[str],
+    *,
+    min_reference_matches: int,
+    node_map: Mapping[str, str],
+) -> tuple[float | None, tuple[ArtefactScale, ...], str]:
+    """Return the kind-scaled lane total, counting each test once.
+
+    Returns the total (``None`` when an artefact has no factor or the sum is
+    not finite), the per-artefact factors, and the reason for a ``None``.
+    """
+    best, scales, problem = _kind_scaled_tests(
+        lane_artefacts,
+        kind_refs,
+        changed_files,
+        min_reference_matches=min_reference_matches,
+        node_map=node_map,
+    )
+    if best is None:
+        return None, scales, problem
     total = sum(best.values())
     if not _is_finite_positive(total):
-        return None, tuple(scales), "kind-scaled lane total is not finite and positive"
-    return total, tuple(scales), ""
+        return None, scales, "kind-scaled lane total is not finite and positive"
+    return total, scales, ""
 
 
 def _build_kind_baselines(
@@ -1857,8 +1897,14 @@ def _build_kind_baselines(
 
     A run counts towards a kind only when every artefact of the lane reported
     that kind (``_lane_kind``).  The kind's reference costs are the median raw
-    costs of the lane's reference tests over those runs; its lane total is the
-    median of their totals scaled by ``_kind_lane_total``.
+    costs of the lane's reference tests over those runs.  Its lane total
+    follows the suite as it stands in the newest of those runs (by
+    ``generated_at``; a run without one fails the build): each run's
+    kind-scaled total is taken over the newest run's tests, a test the run did
+    not have counting at its median kind-scaled cost over the runs that did,
+    and the kind total is the median of those totals.  A total over each run's
+    own tests would sit on the suite of the middle of the window and read a
+    grown suite as a slowdown (#2675).
     """
     groups: dict[str, list[int]] = {}
     for index, run_artefacts in enumerate(run_artefacts_list):
@@ -1896,7 +1942,17 @@ def _build_kind_baselines(
                 f"lane {lane!r}, hardware kind {safe_kind!r}: no reference test "
                 "has a positive cost in every source run"
             )
-        totals: list[float] = []
+        stamps = [
+            max((a.generated_at for a in run_artefacts_list[index] if a.generated_at),
+                default=None)
+            for index in members
+        ]
+        if any(stamp is None for stamp in stamps):
+            raise ValueError(
+                f"lane {lane!r}, hardware kind {safe_kind!r}: a source run has "
+                "no valid generated_at, so the newest run cannot be found"
+            )
+        scaled_runs: list[dict[str, float]] = []
         for index in members:
             run_artefacts = run_artefacts_list[index]
             node_map = cost_markers.build_normalised_node_map(
@@ -1908,18 +1964,24 @@ def _build_kind_baselines(
                 ),
                 refs.keys(),
             )
-            total, _scales, problem = _kind_lane_total(
+            best, _scales, problem = _kind_scaled_tests(
                 run_artefacts,
                 refs,
                 set(),
                 min_reference_matches=min_reference_matches,
                 node_map=node_map,
             )
-            if total is None:
+            if best is None:
                 raise ValueError(
                     f"lane {lane!r}, hardware kind {safe_kind!r}: {problem}"
                 )
-            totals.append(total)
+            scaled_runs.append(best)
+        newest = scaled_runs[max(range(len(members)), key=stamps.__getitem__)]
+        fill = {
+            node: statistics.median(run[node] for run in scaled_runs if node in run)
+            for node in newest
+        }
+        totals = [sum(run.get(node, fill[node]) for node in newest) for run in scaled_runs]
         kind_total = round(statistics.median(totals), 2)
         if not _is_finite_positive(kind_total):
             raise ValueError(

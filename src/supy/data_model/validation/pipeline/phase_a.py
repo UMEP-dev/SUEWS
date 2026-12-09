@@ -19,7 +19,6 @@ from ...core.field_renames import (
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
 from ...core.type import (
     NULL_REJECTED_FIELDS,
-    is_anthropogenic_emissions_active,
     is_biogenic_co2_active,
     is_lambda_c_active,
     is_narp_trans_site_active,
@@ -37,10 +36,6 @@ from ...core.type import (
     resolve_stebbs_method_code,
     resolve_stebbs_shared_temp_fields,
     resolve_storage_heat_code,
-    site_any_veg_active,
-    site_non_water_active,
-    site_rsl_may_run,
-    site_runoff_to_water_active,
 )
 from ...core.physics_families import (
     STEBBS_PUBLIC_KEY_ALIASES,
@@ -157,10 +152,10 @@ def _normalise_model_control_subobjects(
     been consumed so the report writer can surface the migration in
     ``renamed_replacements``. The note is recorded both when legacy values
     are migrated into the modern block and when a current modern block
-    already exists and the legacy duplicate is dropped — mirroring the
-    ``DeprecationWarning`` that ``ModelControl._coerce_legacy_*`` emits at
-    runtime, so the user sees the same migration breadcrumb in
-    ``report_config.txt``.
+    already exists and the legacy duplicate is dropped, so the user sees the
+    migration in ``report_config.txt``. The loader no longer accepts these
+    keys; the converter's (2026.6.dev24 -> 2026.6.dev25) step makes the same
+    move for older-labelled files.
     """
     if not isinstance(config_data, dict):
         return config_data, []
@@ -195,7 +190,7 @@ def _normalise_model_control_subobjects(
             forcing["file"] = legacy_forcing
         # else: current forcing.file is set -- a real path, or an explicit
         # null meaning forcing is supplied at runtime (gh#1722) -- and wins,
-        # matching ModelControl._coerce_legacy_forcing_file. The legacy value
+        # as in the converter's dev24 -> dev25 step. The legacy value
         # is dropped, but we still record the key migration so the user sees it.
         replacements.append(("forcing_file", "forcing.file"))
 
@@ -219,8 +214,8 @@ def _normalise_model_control_subobjects(
                 control.pop("output", None)
         # Always record the migration: either we lifted legacy values into
         # the modern block, or a real current `output` block already exists
-        # and the legacy duplicate has been dropped (current wins, matching
-        # ModelControl._coerce_legacy_output_file).
+        # and the legacy duplicate has been dropped (current wins, as in the
+        # converter's dev24 -> dev25 step).
         replacements.append(("output_file", "output"))
 
     return normalised, replacements
@@ -463,7 +458,7 @@ def _pad_sparse_ten_minute_profiles_in_raw_config(config_data: object) -> object
 def _normalise_phase_a_compatibility(
     config_data: object,
 ) -> tuple[object, list[tuple[str, str]]]:
-    """Apply compatibility folds Phase A must share with the runtime loader."""
+    """Apply the current readable forms the loader's validators also accept."""
     normalised, replacements = _normalise_model_control_subobjects(config_data)
     normalised, stebbs_replacements = _normalise_model_physics_stebbs(normalised)
     replacements.extend(stebbs_replacements)
@@ -877,18 +872,6 @@ _SCHEMA_SKIP_OPTIONAL_FIELDS = frozenset(
 # incomplete top-level YAML document (even though Pydantic supplies factories).
 _REQUIRED_STRUCTURAL_ROOT_KEYS = frozenset({"model", "sites"})
 
-# Critical STEBBS leaf keys that must be declared explicitly when stebbs is
-# omitted from ``model.physics``. ``enabled`` and ``parameters`` are omitted
-# because they are default-backed toggles (gh#1456).
-_STEBBS_CRITICAL_PLACEHOLDER = {
-    "capacitance": {"value": None},
-    "setpoint": {"value": None},
-    "same_albedo_wall": {"value": None},
-    "same_albedo_roof": {"value": None},
-    "same_emissivity_wall": {"value": None},
-    "same_emissivity_roof": {"value": None},
-}
-
 
 def _is_refvalue_model(model_cls) -> bool:
     """Return True when *model_cls* is ``RefValue`` or a parametrised ``RefValue[T]``."""
@@ -939,10 +922,8 @@ def _field_has_non_none_default(field_info) -> bool:
     return val is not None
 
 
-def _critical_physics_placeholder(full_path: str, field_info):
+def _critical_physics_placeholder(field_info):
     """Build the null placeholder structure written for a missing critical physics key."""
-    if full_path == "model.physics.stebbs":
-        return deepcopy(_STEBBS_CRITICAL_PLACEHOLDER)
     nested = _extract_nested_model_type(field_info.annotation)
     if _is_refvalue_model(nested):
         return {"value": None}
@@ -961,39 +942,6 @@ def find_extra_parameters_from_schema(user_data, *, _normalised: bool = False) -
     if not isinstance(user_data, dict):
         return []
     return _undeclared_schema_paths(user_data, SUEWSConfig, "")
-
-
-_EHC_IMPLICIT_PHYSICS_FIELDS = frozenset(
-    {
-        "control_ehc_stability",
-        "control_ehc_initial_profile",
-        "resistance_ehc_indoor_roof",
-        "resistance_ehc_indoor_wall",
-    }
-)
-_BIOGENIC_CO2_SURFACE_FIELDS = frozenset(
-    {
-        "alpha_bio_co2",
-        "beta_bio_co2",
-        "beta_enh_bio_co2",
-        "alpha_enh_bio_co2",
-        "resp_a",
-        "resp_b",
-        "min_res_bio_co2",
-        "theta_bio_co2",
-    }
-)
-_OHM_SURFACE_FIELDS = frozenset(
-    {
-        "ohm_coef",
-        "ohm_threshsw",
-        "ohm_threshwd",
-        "ohm_threshold_summer_winter",
-        "ohm_threshold_wet_dry",
-    }
-)
-_SNOW_SURFACE_FIELDS = frozenset({"snowpacklimit", "snowpack_limit"})
-_SITE_INDEX_RE = re.compile(r"^sites\[(\d+)\](?:\.|$)")
 
 
 def _safe_resolve_selector(resolver, value, *, default=None):
@@ -1051,11 +999,6 @@ def _resolve_phase_a_physics_context(user_data: object) -> dict:
     }
 
 
-_SPARTACUS_ONLY_VL_FIELDS = frozenset(
-    {"veg_frac", "veg_scale", "veg_ext", "roofs", "walls"}
-)
-
-
 def _surface_thermal_layer_contract(
     sh_code: int | None, surface_type: str
 ) -> tuple[bool, bool]:
@@ -1072,14 +1015,6 @@ def _surface_thermal_layer_contract(
     ):
         return (False, False)
     return (False, True)
-
-
-def _is_surface_thermal_layers_active(
-    sh_code: int | None, surface_type: str
-) -> bool:
-    """Return True when all ``thermal_layers`` fields are required for *surface_type*."""
-    require_all, _ = _surface_thermal_layer_contract(sh_code, surface_type)
-    return require_all
 
 
 def _vertical_layers_active_in_phase_a(user_data: object) -> bool:
@@ -1117,142 +1052,65 @@ def _spartacus_active_in_phase_a(user_data: object) -> bool:
     return _resolve_phase_a_physics_context(user_data)["spartacus_active"]
 
 
-def _site_land_cover_for_path(full_path: str, ctx: dict) -> dict | None:
-    """Return the site's ``properties.land_cover`` dict for a ``sites[i]...`` path."""
-    match = _SITE_INDEX_RE.match(full_path)
-    if not match:
-        return None
+# Lists of models indexed by layer: the model reads positions below the
+# site's ``nlayer`` only (a known limit of the read conditions, which carry no
+# index bound), so the pre-check asks only about those positions.
+_NLAYER_MODEL_LIST_RE = re.compile(
+    r"^sites\[(\d+)\]\.(?:properties\.vertical_layers|initial_states)\.(?:roofs|walls)$"
+)
+
+
+def _phase_a_read_view(user_data: object) -> object:
+    """Return *user_data* with every read-condition source as the model reads it.
+
+    The sources (physics switches, ``stebbs.enabled``, land-cover fractions,
+    irrigation days, soil stores) and each site's ``nlayer`` take one of
+    three states, decided by the model: its default where omitted, its value
+    where accepted, unknown where refused (:mod:`..source_values`). Nothing
+    else is changed, and *user_data* is not changed in place.
+    """
+    from ..source_values import source_view  # ruff: ignore[import-outside-top-level]
+
+    return source_view(user_data)
+
+
+def _phase_a_field_unread(view: object, full_path: str) -> bool:
+    """Return True when the schema says the model does not read *full_path*.
+
+    *view* is the document from :func:`_phase_a_read_view`. Only a definite
+    "not read" skips a field: when a switch it depends on is malformed, the
+    answer is unknown and the field is treated as read.
+    """
+    from ..read_conditions import compile_activation_graph, pattern_of  # ruff: ignore[import-outside-top-level]
+
+    graph = compile_activation_graph()
+    if pattern_of(full_path) not in graph.nodes:
+        return False  # not a field position (a ``value`` leaf, an unknown key)
+    return graph.is_read(view, full_path) is False
+
+
+def _read_positions(full_path: str, view: object, length: int) -> int:
+    """Return how many leading positions of the list at *full_path* the model reads.
+
+    *view* is the document from :func:`_phase_a_read_view`, where each site's
+    ``nlayer`` is the model's value. A count the model refuses bounds nothing,
+    so no position is skipped on its account and the refusal is reported
+    where it is checked.
+    """
+    match = _NLAYER_MODEL_LIST_RE.match(full_path)
+    if not match or not isinstance(view, dict):
+        return length
+    sites = view.get("sites")
     idx = int(match.group(1))
-    sites = ctx["sites"]
-    if not (0 <= idx < len(sites)):
-        return None
+    if not isinstance(sites, list) or idx >= len(sites):
+        return length
     site = sites[idx]
-    if not isinstance(site, dict):
-        return None
-    props = site.get("properties")
-    if not isinstance(props, dict):
-        return None
-    lc = props.get("land_cover")
-    return lc if isinstance(lc, dict) else None
-
-
-def _is_phase_a_field_inactive(full_path: str, field_name: str, ctx: dict) -> bool:
-    """Return True when *full_path* belongs to an inactive physical scheme (gh#2363)."""
-    if full_path == "model.physics.ohm_inc_qf":
-        return not ctx["ohm_active"]
-    if full_path == "model.physics.stebbs" or full_path.startswith(
-        "model.physics.stebbs."
-    ):
-        return ctx["stebbs_code"] == 0
-    if full_path == "model.physics.ehc_surface_coupling":
-        return ctx["sh_code"] is not None and ctx["sh_code"] != 5
-    if full_path.startswith("model.physics.") and field_name in _EHC_IMPLICIT_PHYSICS_FIELDS:
-        return (ctx["sh_code"] is not None and ctx["sh_code"] != 5) or (
-            ctx["ehc_coupling_code"] == 0
-        )
-
-    # Site-level blocks and scalars
-    if ".properties." in full_path or ".initial_states." in full_path:
-        if field_name == "spartacus" and not ctx["spartacus_active"]:
-            return True
-        if field_name == "vertical_layers" and not ctx["vl_active"]:
-            return True
-        if (
-            ".properties.vertical_layers." in full_path
-            and field_name in _SPARTACUS_ONLY_VL_FIELDS
-            and not ctx["spartacus_active"]
-        ):
-            return True
-        if (
-            (
-                ".properties.vertical_layers.roofs" in full_path
-                or ".properties.vertical_layers.walls" in full_path
-            )
-            and field_name == "thermal_layers"
-            and ctx["sh_code"] is not None
-            and ctx["sh_code"] != 5
-        ):
-            return True
-        if ".properties.irrigation." in full_path and field_name in (
-            "ie_start",
-            "ie_end",
-            "faut",
-            "wuprofa_24hr",
-            "wuprofm_24hr",
-        ):
-            match = _SITE_INDEX_RE.match(full_path)
-            if match:
-                idx = int(match.group(1))
-                sites = ctx["sites"]
-                if 0 <= idx < len(sites) and isinstance(sites[idx], dict):
-                    s_props = sites[idx].get("properties")
-                    irr = s_props.get("irrigation") if isinstance(s_props, dict) else None
-                    if isinstance(irr, dict):
-                        from ..rules.hard_invariants import (  # ruff: ignore[import-outside-top-level]
-                            is_modelled_irrigation_active,
-                        )
-
-                        wu_raw = ctx["physics"].get("water_use", 0)
-                        if not is_modelled_irrigation_active(wu_raw, irr):
-                            return True
-        if ".initial_states." in full_path and field_name in ("roofs", "walls"):
-            return not ctx["spartacus_active"]
-        if field_name == "snow" and ctx["snow_code"] == 0:
-            return True
-        if field_name == "snow_profile_24hr":
-            if ctx["snow_code"] == 0:
-                return True
-            lc = _site_land_cover_for_path(full_path, ctx)
-            if lc is not None and not site_non_water_active(lc):
-                return True
-        if field_name == "building_archetype" and ctx["stebbs_code"] == 0:
-            return True
-        if field_name == "stebbs" and ".properties." in full_path:
-            return ctx["stebbs_code"] == 0 and not ctx["shared_stebbs_temps"]
-        if ".properties.stebbs." in full_path and ctx["stebbs_code"] == 0:
-            return field_name not in ctx["shared_stebbs_temps"]
-        if field_name == "soil_observation" and ctx["smd_code"] is not None and ctx["smd_code"] != 1:
-            return True
-        if ".properties.anthropogenic_emissions." in full_path and field_name in ("co2", "heat"):
-            return not is_anthropogenic_emissions_active(ctx["em_code"])
-        if field_name in ("z0m_in", "zdm_in") and not ctx["roughness_in_active"]:
-            return True
-        if field_name == "narp_trans_site" and not ctx["narp_active"]:
-            return True
-        if field_name == "lambda_c" and not ctx["lambda_c_active"]:
-            return True
-        if field_name in ("pipecapacity", "runofftowater", "n_buildings", "h_std"):
-            lc = _site_land_cover_for_path(full_path, ctx)
-            if lc is not None:
-                if field_name == "pipecapacity" and not site_non_water_active(lc):
-                    return True
-                if field_name == "runofftowater" and not site_runoff_to_water_active(lc):
-                    return True
-                if field_name in ("n_buildings", "h_std") and not site_rsl_may_run(
-                    ctx["rsl_code"], lc
-                ):
-                    return True
-        if ".land_cover." in full_path:
-            if field_name == "soil_field_capacity" and ctx["smd_code"] is not None and ctx["smd_code"] != 1:
-                return True
-            if field_name in _SNOW_SURFACE_FIELDS and ctx["snow_code"] == 0:
-                return True
-            if field_name in _OHM_SURFACE_FIELDS and not ctx["ohm_active"]:
-                return True
-            if field_name in _BIOGENIC_CO2_SURFACE_FIELDS and not ctx["bioco2_active"]:
-                return True
-            if field_name == "thermal_layers":
-                lc_tail = full_path.split(".land_cover.", 1)[1]
-                surface_type = lc_tail.split(".", 1)[0]
-                if not _is_surface_thermal_layers_active(
-                    ctx["sh_code"], surface_type
-                ):
-                    return True
-            if field_name == "lai" and not site_any_veg_active(
-                _site_land_cover_for_path(full_path, ctx)
-            ):
-                return True
-    return False
+    properties = site.get("properties") if isinstance(site, dict) else None
+    layers = properties.get("vertical_layers") if isinstance(properties, dict) else None
+    nlayer = layers.get("nlayer") if isinstance(layers, dict) else None
+    if not isinstance(nlayer, int) or isinstance(nlayer, bool):
+        return length
+    return min(length, nlayer)
 
 
 def find_missing_parameters_from_schema(
@@ -1280,7 +1138,7 @@ def find_missing_parameters_from_schema(
             ("sites", None, False),
         ]
 
-    physics_ctx = _resolve_phase_a_physics_context(user_data)
+    read_view = _phase_a_read_view(user_data)
     missing: list = []
 
     def _walk(node: dict, model_cls, path: str) -> None:
@@ -1295,7 +1153,7 @@ def find_missing_parameters_from_schema(
             full_path = f"{path}.{field_name}" if path else field_name
             if _is_default_backed_control_path(full_path):
                 continue
-            if _is_phase_a_field_inactive(full_path, field_name, physics_ctx):
+            if _phase_a_field_unread(read_view, full_path):
                 continue
             is_physics = is_physics_option(full_path)
             if not is_physics and (
@@ -1323,7 +1181,13 @@ def find_missing_parameters_from_schema(
                     missing.append((full_path, None, False))
                     _walk({}, nested_model, full_path)
                     continue
-                if full_path == "model.physics" and nested_is_model:
+                if (
+                    full_path in ("model.physics", "model.physics.stebbs")
+                    and nested_is_model
+                ):
+                    # The model builds an omitted block from its defaults, so
+                    # each field in it is judged on its own: the STEBBS block
+                    # is reported only through a field it holds that is read.
                     _walk({}, nested_model, full_path)
                     continue
                 is_structural_root = (
@@ -1333,7 +1197,7 @@ def find_missing_parameters_from_schema(
                     missing.append(
                         (
                             full_path,
-                            _critical_physics_placeholder(full_path, field_info),
+                            _critical_physics_placeholder(field_info),
                             True,
                         )
                     )
@@ -1343,7 +1207,8 @@ def find_missing_parameters_from_schema(
 
             child = node[field_name]
             if isinstance(child, list) and nested_is_model:
-                for index, item in enumerate(child):
+                read = _read_positions(full_path, read_view, len(child))
+                for index, item in enumerate(child[:read]):
                     if isinstance(item, dict):
                         _walk(item, nested_model, f"{full_path}[{index}]")
             elif isinstance(child, dict) and nested_is_model:
@@ -1502,7 +1367,7 @@ def find_missing_parameters(
     current_path="",
     *,
     _normalised: bool = False,
-    _physics_ctx: dict | None = None,
+    _read_view: object = None,
 ):
     missing_params = []
     if current_path == "" and not _normalised:
@@ -1510,10 +1375,8 @@ def find_missing_parameters(
         standard_data, _ = _normalise_phase_a_compatibility(standard_data)
         flatten_physics_in_config(user_data)
         flatten_physics_in_config(standard_data)
-    if current_path == "" and _physics_ctx is None and isinstance(user_data, dict):
-        model_node = user_data.get("model")
-        if isinstance(model_node, dict) and isinstance(model_node.get("physics"), dict):
-            _physics_ctx = _resolve_phase_a_physics_context(user_data)
+    if current_path == "" and _read_view is None and isinstance(user_data, dict):
+        _read_view = _phase_a_read_view(user_data)
 
     if isinstance(standard_data, dict):
         user_dict = user_data if isinstance(user_data, dict) else {}
@@ -1521,9 +1384,7 @@ def find_missing_parameters(
             full_path = f"{current_path}.{key}" if current_path else key
             if _is_default_backed_control_path(full_path):
                 continue
-            if _physics_ctx is not None and _is_phase_a_field_inactive(
-                full_path, key, _physics_ctx
-            ):
+            if _read_view is not None and _phase_a_field_unread(_read_view, full_path):
                 continue
             is_physics = is_physics_option(full_path)
             # Omitting a defaulted null-rejecting field gives its model default,
@@ -1552,7 +1413,7 @@ def find_missing_parameters(
                     user_dict[key],
                     standard_value,
                     full_path,
-                    _physics_ctx=_physics_ctx,
+                    _read_view=_read_view,
                 )
                 missing_params.extend(nested_missing)
             elif isinstance(standard_value, list) and isinstance(
@@ -1562,35 +1423,36 @@ def find_missing_parameters(
                     user_dict[key],
                     standard_value,
                     full_path,
-                    _physics_ctx=_physics_ctx,
+                    _read_view=_read_view,
                 )
                 missing_params.extend(nested_missing)
     elif isinstance(standard_data, list):
         user_list = user_data if isinstance(user_data, list) else []
         nested_missing = find_missing_parameters_in_lists(
-            user_list, standard_data, current_path, _physics_ctx=_physics_ctx
+            user_list, standard_data, current_path, _read_view=_read_view
         )
         missing_params.extend(nested_missing)
     return missing_params
 
 
 def find_missing_parameters_in_lists(
-    user_list, standard_list, current_path="", *, _physics_ctx: dict | None = None
+    user_list, standard_list, current_path="", *, _read_view: object = None
 ):
     missing_params = []
 
     # Arrays whose length follows the user's nlayer: compare only elements
     # present in both, never the lengths (any site index).
     if _NLAYER_DEPENDENT_ARRAY_RE.match(current_path):
+        read = _read_positions(current_path, _read_view, len(user_list))
         for i, standard_item in enumerate(standard_list):
-            if i < len(user_list):
+            if i < read:
                 item_path = f"{current_path}[{i}]" if current_path else f"[{i}]"
                 user_item = user_list[i]
                 nested_missing = find_missing_parameters(
                     user_item,
                     standard_item,
                     item_path,
-                    _physics_ctx=_physics_ctx,
+                    _read_view=_read_view,
                 )
                 missing_params.extend(nested_missing)
         return missing_params
@@ -1601,7 +1463,7 @@ def find_missing_parameters_in_lists(
         if i < len(user_list):
             user_item = user_list[i]
             nested_missing = find_missing_parameters(
-                user_item, standard_item, item_path, _physics_ctx=_physics_ctx
+                user_item, standard_item, item_path, _read_view=_read_view
             )
             missing_params.extend(nested_missing)
         else:
@@ -1620,7 +1482,7 @@ def find_missing_parameters_in_lists(
         item_path = f"{current_path}[{i}]" if current_path else f"[{i}]"
         missing_params.extend(
             find_missing_parameters(
-                user_list[i], standard_item, item_path, _physics_ctx=_physics_ctx
+                user_list[i], standard_item, item_path, _read_view=_read_view
             )
         )
     return missing_params
@@ -2473,7 +2335,7 @@ def _resolve_forcing_file_entry(control: object) -> tuple[bool, object]:
 
     Prefers the ``forcing.file`` shape (schema 2026.5.dev7+) and falls back to
     legacy ``forcing_file``. An explicit ``forcing.file`` key wins even when it
-    is null, mirroring ``ModelControl._coerce_legacy_forcing_file`` and the Rust
+    is null, as the converter's dev24 -> dev25 step does, and as the Rust
     raw-YAML reader (``yaml_config.rs::forcing_file_entry``). ``present`` is
     False only when neither key exists, so callers can tell an explicit null
     (forcing supplied at runtime, gh#1722) from an omitted entry.
@@ -3087,9 +2949,14 @@ def create_analysis_report(
                     report_lines.append(
                         f"   You selected --mode public. Consider to either remove these names or switch to --mode dev"
                     )
-                else:
+                elif allowed_sections:
                     report_lines.append(
                         f"   Suggested fix: Remove parameter, change code in data_model to allow extra parameters in this location, \n or move to an allowed nested section ({allowed_sections})"
+                    )
+                else:
+                    # Every configuration block refuses undeclared keys.
+                    report_lines.append(
+                        "   Suggested fix: Remove parameter, or change code in data_model to allow extra parameters in this location"
                     )
 
         report_lines.append("")

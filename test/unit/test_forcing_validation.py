@@ -49,9 +49,18 @@ def test_model_control_holds_forcing_subobject():
     assert control.forcing_file == control.forcing.file
 
 
-def test_model_control_accepts_legacy_forcing_file():
-    """Legacy forcing_file input is moved under forcing.file."""
-    control = ModelControl(forcing_file={"value": "legacy.txt"})
+def test_model_control_refuses_legacy_forcing_file():
+    """The loader reads only ``forcing.file``; the old ``forcing_file`` key is refused."""
+    with pytest.raises(ValueError, match="forcing_file"):
+        ModelControl(forcing_file={"value": "legacy.txt"})
+
+
+def test_converter_moves_legacy_forcing_file():
+    """``suews convert`` moves ``forcing_file`` (here a ``{value: ...}`` mapping) under ``forcing.file``."""
+    from supy.util.converter.yaml_upgrade import _apply_forcing_subobject_restructure
+
+    cfg = {"model": {"control": {"forcing_file": {"value": "legacy.txt"}}}}
+    control = ModelControl(**_apply_forcing_subobject_restructure(cfg)["model"]["control"])
     assert control.forcing.file.value == "legacy.txt"
     assert control.forcing_file.value == "legacy.txt"
 

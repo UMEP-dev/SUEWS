@@ -492,6 +492,22 @@ mod tests {
     }
 
     #[test]
+    fn to_map_keys_every_field_under_its_member() {
+        let mut site = suews_site_default_from_fortran().expect("default site should be available");
+        site.lumps.drainrt = 0.25;
+        site.lumps.veg_type = 3;
+        let map = suews_site_to_map(&site);
+        let names = suews_site_field_names().expect("field names should be available");
+        assert_eq!(map.keys().cloned().collect::<Vec<_>>(), {
+            let mut sorted = names.clone();
+            sorted.sort();
+            sorted
+        });
+        assert_eq!(map.get("lumps.drainrt"), Some(&0.25));
+        assert_eq!(map.get("lumps.veg_type"), Some(&3.0));
+    }
+
+    #[test]
     fn field_names_are_prefixed_and_deterministic() {
         let names = suews_site_field_names().expect("field names should be available");
         assert!(!names.is_empty());

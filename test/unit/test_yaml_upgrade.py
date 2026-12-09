@@ -2038,7 +2038,6 @@ def test_dev21_to_dev22_migrates_and_phase_a_normalises_cross_facet_keys(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """gh#2085: dev22 migration logs and drops cross-facet keys while preserving dev21."""
-    import warnings
 
     from supy.data_model.configuration.migration import SchemaMigrator
     from supy.data_model.core import SUEWSConfig
@@ -2057,14 +2056,16 @@ def test_dev21_to_dev22_migrates_and_phase_a_normalises_cross_facet_keys(
 
     assert not find_extra_parameters(deepcopy(legacy_cfg), deepcopy(standard_cfg))
 
-    with warnings.catch_warnings(record=True) as caught_cfg:
-        warnings.simplefilter("always", DeprecationWarning)
-        loaded = SUEWSConfig.from_dict(deepcopy(legacy_cfg))
+    # A dict labelled dev21 is converted on load (gh#2690); the converter's
+    # dev22 step drops the keys and says so in the load notice.
+    from supy.util.converter.yaml_upgrade import to_current_schema
+
+    advisories = to_current_schema(deepcopy(legacy_cfg)).advisories
     assert any(
-        issubclass(w.category, DeprecationWarning)
-        and ("wall_specular_frac" in str(w.message) or "roof_albedo_dir_mult_fact" in str(w.message))
-        for w in caught_cfg
+        "wall_specular_frac" in message or "roof_albedo_dir_mult_fact" in message
+        for message in advisories
     )
+    loaded = SUEWSConfig.from_dict(deepcopy(legacy_cfg))
     dumped = loaded.model_dump(exclude_none=True, mode="json")
     assert "wall_specular_frac" not in dumped["sites"][0]["properties"]["vertical_layers"]["roofs"][0]
     assert "roof_albedo_dir_mult_fact" not in dumped["sites"][0]["properties"]["vertical_layers"]["walls"][1]

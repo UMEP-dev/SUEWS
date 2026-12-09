@@ -78,22 +78,30 @@ Basic Usage
     # Read-only validation including the forcing-file checks
     suews validate --dry-run --forcing on config.yml
 
-    # Continue running downstream read-only stages after an upstream failure
-    suews validate --continue-on-error config.yml
+    # Stop once a stage (structural, scientific or model check) reports a
+    # blocking error (by default every stage runs, so one report lists every issue)
+    suews validate --stop-on-error config.yml
 
 A dry run takes exactly one file and skips forcing checks unless
 ``--forcing on`` is passed, so its verdict is at most ``config_runnable``
 (see :ref:`api_command_line` for all ``suews validate`` flags and defaults).
-A dry run accepts outdated names that the data model itself maps to current
-ones (for example ``soildepth`` for ``soil_depth``), but not every rename
-the full run applies: ``diagmethod`` and a thermal-layer ``cp`` (the renames
-in the report excerpt below) still give a dry-run error, either as an
-unknown input or, with ``--science-fixes apply``, as a missing current
-parameter, whereas
-``suews validate`` without ``--dry-run`` renames them and writes the result
-to the updated YAML. If a dry run of an older file reports unknown or
-missing parameters, run ``suews validate`` once without ``--dry-run`` and
-check the updated YAML.
+A file labelled with an older ``schema_version`` is checked after the same
+in-memory conversion that loading applies, with a warning; a label that no
+release used, or a newer one, is an error. A current or unlabelled file is
+read with current names only: an outdated name (for example
+``soildepth`` for ``soil_depth``, or ``diagmethod`` and a thermal-layer
+``cp``, the renames in the report excerpt below) gives a dry-run error as an
+unknown input, whereas ``suews validate`` without ``--dry-run`` renames them
+and writes the result to the updated YAML. With ``--science-fixes apply`` a
+dry run does not catch outdated names in a current or unlabelled file: the
+science fixes rename them before the file is loaded, and also move three
+older forms (the flat STEBBS switches of schema 2026.5, folded into the
+nested ``stebbs`` block, and ``model.control.forcing_file`` and
+``model.control.output_file``, moved to ``forcing.file`` and ``output``), so
+the dry run passes while loading the same file refuses it. Keys the current
+schema does not know at all are still reported. If a dry run of an older file
+reports unknown or missing parameters, run ``suews validate`` once without
+``--dry-run`` and check the updated YAML.
 
 .. note::
 
@@ -247,7 +255,8 @@ For scripting and CI/CD:
   suggestions
 - ``1`` - blocking validation errors were found, or validation could not
   start on the input (for example unreadable YAML, experimental features in
-  public mode or, for a run that writes files, a file without a ``.yml`` or
+  public mode with ``--stop-on-error`` or, for a run that writes files, a
+  file without a ``.yml`` or
   ``.yaml`` extension; ``--dry-run`` reads the file whatever its extension)
 - ``2`` - command usage errors, such as a path that does not exist, an
   unknown option, or more than one file
@@ -270,7 +279,9 @@ parseable. The content of ``data`` depends on the run:
 - Without ``--dry-run``, when validation cannot start or stops before it can
   return a report (for example a file without a ``.yml`` or ``.yaml``
   extension, YAML that cannot be read under ``--mode public``, a
-  restricted experimental feature, or a failure to write the output files;
+  restricted experimental feature with ``--stop-on-error``, or a failure to
+  write the output files; without ``--stop-on-error`` a restricted feature
+  is one finding in a full report;
   under ``--mode dev`` unreadable YAML instead returns a full report):
   ``status`` is ``error``, the reason and an error ``code`` are in
   ``errors``, and ``data`` holds only ``verdict`` (``cannot_run`` or

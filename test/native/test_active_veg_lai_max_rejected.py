@@ -273,7 +273,11 @@ def test_legacy_laimax_key_zero_rejected_with_canonical_path(
     tmp_path: Path,
     surface: str,
 ) -> None:
-    """Legacy fused ``laimax: 0`` on an active vegetated surface fails cleanly."""
+    """Legacy fused ``laimax: 0`` on an active vegetated surface fails cleanly.
+
+    The loader reads only current names, so the old key is refused under its
+    own name before the LAI range check is reached.
+    """
     data = _with_veg_lai_max(
         sample_dict, surface, {"value": 0.0}, active=True, legacy_key=True
     )
@@ -283,7 +287,8 @@ def test_legacy_laimax_key_zero_rejected_with_canonical_path(
         warnings.simplefilter("ignore", (DeprecationWarning, FutureWarning))
         with pytest.raises(ValueError) as exc_info:
             SUEWSConfig.from_yaml(str(yaml_path))
-    _assert_active_lai_max_error(str(exc_info.value), surface)
+    assert "laimax" in str(exc_info.value)
+    assert surface in str(exc_info.value)
 
 
 @pytest.mark.parametrize("surface", VEG_SURFACES)

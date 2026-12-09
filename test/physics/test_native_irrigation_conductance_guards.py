@@ -323,13 +323,13 @@ def test_observed_water_use_gates_modelled_irrigation_but_requires_internalwater
 
 @pytest.mark.e2e
 @pytest.mark.core
-def test_surface_conductance_selector_required_in_engine_and_cli(
+def test_conductance_selector_and_daywat_required_in_engine_and_cli(
     cli_runner,
     tmp_path: Path,
     suews_engine_bin: Path,
     _conductance_irrigation_base: dict,
 ) -> None:
-    """Missing/malformed model.physics.surface_conductance fails in engine and suews run."""
+    """Invalid conductance selectors and weekday flags fail at both CLI boundaries."""
     doc, _ = _stage_doc(_conductance_irrigation_base, tmp_path)
 
     missing = deepcopy(doc)
@@ -354,6 +354,38 @@ def test_surface_conductance_selector_required_in_engine_and_cli(
     cli_res = run_cli_command(cli_runner, suews_cli, ["run", str(cfg_bad)], check=False)
     assert cli_res.returncode != 0
     assert "surface_conductance" in f"{cli_res.stdout}\n{cli_res.stderr}".lower()
+
+    # A fractional flag must not silently disable irrigation on either CLI.
+    doc, out_dir = _stage_doc(_conductance_irrigation_base, tmp_path)
+    _enable_active_irrigation(doc)
+    doc["sites"][0]["properties"]["irrigation"]["daywat"]["wednesday"] = 0.5
+    cfg_path = tmp_path / "fractional_daywat.yml"
+    cfg_path.write_text(_dump_yaml(doc), encoding="utf-8")
+
+    # Direct native YAML execution also reaches the shared loader.
+    rust = _run_rust._load_rust_module()
+    with pytest.raises(RuntimeError, match=r"irrigation\.daywat\.wednesday.*must be 0"):
+        rust.run_suews(
+            _dump_yaml(doc),
+            _conductance_irrigation_base["forcing_flat_12h"],
+            _conductance_irrigation_base["n_steps_12h"],
+        )
+
+    engine = subprocess.run(
+        [str(suews_engine_bin), "run", str(cfg_path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert engine.returncode != 0
+    assert "irrigation.daywat.wednesday" in f"{engine.stdout}\n{engine.stderr}"
+    assert "must be 0" in f"{engine.stdout}\n{engine.stderr}"
+    assert not (out_dir / "suews_output.arrow").exists()
+
+    public = run_cli_command(cli_runner, suews_cli, ["run", str(cfg_path)], check=False)
+    assert public.returncode != 0
+    assert "wednesday=0.5" in f"{public.stdout}\n{public.stderr}"
 
 
 @pytest.mark.core
@@ -410,7 +442,9 @@ def test_non_default_irrigation_affects_simulation_outputs(
     forcing_2d["rain"] = 0.0
     base_sites = [site.model_dump() for site in sample_config_loaded.sites]
 
-    def _run_active_irrigation(internalwateruse_h: float):
+    def _run_active_irrigation(
+        internalwateruse_h: float, *, flag: float = 1.0, percent: float = 1.0
+    ):
         sim = SUEWSSimulation()
         sim.update_config(
             sample_config_loaded.model_copy(deep=True), auto_load_forcing=False
@@ -424,8 +458,8 @@ def test_non_default_irrigation_affects_simulation_outputs(
         irr["ie_end"] = {"value": 366.0}
         irr["internalwateruse_h"] = {"value": internalwateruse_h}
         for day in _DAYS:
-            irr["daywat"][day] = 1.0
-            irr["daywatper"][day] = 1.0
+            irr["daywat"][day] = flag
+            irr["daywatper"][day] = percent
         for profile_key in ("wuprofa_24hr", "wuprofm_24hr"):
             irr[profile_key]["working_day"] = dict(uniform_24h)
             irr[profile_key]["holiday"] = dict(uniform_24h)
@@ -462,3 +496,13 @@ def test_non_default_irrigation_affects_simulation_outputs(
     assert float(np.sum(irr_split)) < float(np.sum(irr_ext)), (
         "positive internalwateruse_h must reduce external irrigation Irr"
     )
+
+    df_off = _run_active_irrigation(0.0, flag=0.0)
+    np.testing.assert_array_equal(df_off.loc[1, ("SUEWS", "Irr")], 0.0)
+    df_half = _run_active_irrigation(0.0, percent=0.5)
+    np.testing.assert_allclose(
+        df_half.loc[1, ("SUEWS", "Irr")], irr_ext * 0.5, rtol=1e-14, atol=0.0
+    )
+    # daywatper is a fraction; the weekday flag itself is not.
+    with pytest.raises(ValueError, match=r"irrigation\.daywat flags must be 0"):
+        _run_active_irrigation(0.0, flag=0.5)

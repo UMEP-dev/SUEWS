@@ -638,6 +638,29 @@ def resolve_water_use_code(water_use: Any) -> int | None:
     return None
 
 
+def daywat_flag_is_valid(value: float) -> bool:
+    """Return True iff *value* is a usable ``irrigation.daywat`` flag: 0 or 1.
+
+    The kernel holds each weekday flag as a real but reads it as an on/off
+    switch (gh#517), so under modelled water use any other value has no
+    defined meaning.
+    """
+    return value in {0.0, 1.0}
+
+
+def daywat_flag_message(bad: list[str]) -> str:
+    """Return the refusal message for ``irrigation.daywat`` flags other than 0 or 1.
+
+    *bad* lists the offending flags as ``"<day>=<value>"``.
+    """
+    return (
+        "irrigation.daywat flags must be 0 (no irrigation) or 1 (irrigation "
+        f"allowed) for each weekday where modelled water use reads them; got "
+        f"{', '.join(bad)}. Use irrigation.daywatper for the fraction of "
+        "properties irrigating on a given day."
+    )
+
+
 def _irrigation_has_active_daywat(irrigation: Any) -> bool:
     """Return True iff at least one weekday flag in ``irrigation.daywat`` equals ``1.0``."""
     if irrigation is None:

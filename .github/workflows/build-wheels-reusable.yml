@@ -362,7 +362,7 @@ jobs:
           retention-days: 14
 
   # Schema 2 wheel-backed lanes: native (cp312 per built OS), os_compat (cp312
-  # per built OS), and abi3_smoke (non-floor CPythons on built OSes). Each
+  # per built non-Linux OS), and abi3_smoke (non-floor CPythons on built OSes). Each
   # starts as soon as this call's platform wheel is uploaded.
   native_tests:
     name: Native tests

@@ -1,0 +1,10 @@
+{% if suews_docs_pdf_filename %}
+<div class="suews-pdf-download">
+  <a class="suews-pdf-download__link" href="{{ pathto('', 1) }}{{ suews_docs_pdf_filename }}" download="{{ suews_docs_pdf_filename }}" title="Download this documentation version as a PDF manual">
+    <svg class="suews-pdf-download__icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+      <path fill="currentColor" d="M8 1a.75.75 0 0 1 .75.75v6.69l2.22-2.22a.75.75 0 1 1 1.06 1.06l-3.5 3.5a.75.75 0 0 1-1.06 0l-3.5-3.5a.75.75 0 1 1 1.06-1.06l2.22 2.22V1.75A.75.75 0 0 1 8 1ZM2.75 13.5a.75.75 0 0 0 0 1.5h10.5a.75.75 0 0 0 0-1.5H2.75Z"/>
+    </svg>
+    <span>Download PDF</span>
+  </a>
+</div>
+{% endif %}

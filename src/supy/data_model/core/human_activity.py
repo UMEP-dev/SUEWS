@@ -25,7 +25,14 @@ from ..validation.core.utils import (
     validate_only_when_complete,
     warn_missing_params,
 )
-from .field_renames import CO2PARAMS_RENAMES, apply_field_renames
+from .read_when import (
+    EMISSIONS,
+    IRRIGATION_WEEKDAYS,
+    WATER_USE,
+    is_in,
+    not_in,
+    read_when,
+)
 from .profile import (
     CANONICAL_HOUR_KEYS,
     DAY_NIGHT_PROFILE_MAX,
@@ -556,6 +563,16 @@ def _hourly_profile_from_df_state_inactive_aware(
     )
 
 
+def _modelled_irrigation_read_when() -> dict:
+    """Read condition of the irrigation settings: modelled water use, some day on."""
+    return read_when(
+        *(
+            [is_in(WATER_USE, "modelled"), is_in(f".daywat.{day}", 1.0)]
+            for day in IRRIGATION_WEEKDAYS
+        )
+    )
+
+
 class IrrigationParams(
     DataModelBase
 ):  # TODO: May need to add RefValue to the profiles here
@@ -636,6 +653,7 @@ class IrrigationParams(
         json_schema_extra={
             "unit": "1",
             "display_name": "Automatic Fraction",
+            "read_when": _modelled_irrigation_read_when(),
         },
         ge=0.0,
         le=1.0,
@@ -645,14 +663,22 @@ class IrrigationParams(
         ge=1,
         le=366,
         description="Integer day of year (1-366) when irrigation starts",
-        json_schema_extra={"unit": "1", "display_name": "Irrigation Start Day"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Irrigation Start Day",
+            "read_when": _modelled_irrigation_read_when(),
+        },
     )
     ie_end: Optional[FlexibleRefValue(int)] = Field(
         default=None,
         ge=1,
         le=366,
         description="Integer day of year (1-366) when irrigation ends",
-        json_schema_extra={"unit": "1", "display_name": "Irrigation End Day"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Irrigation End Day",
+            "read_when": _modelled_irrigation_read_when(),
+        },
     )
 
     @model_validator(mode="wrap")
@@ -679,7 +705,9 @@ class IrrigationParams(
         stashed: dict[str, Any] = {}
         stripped: dict[str, Any] = {}
         for key, val in data.items():
-            if key in {"ie_start", "ie_end"}:
+            if key in {"ie_start", "ie_end"} and not (
+                isinstance(val, Mapping) and not set(val) <= {"value", "ref"}
+            ):
                 stashed[key] = _normalise_inactive_irrigation_doy(val, key)
             elif key == "faut":
                 ok, normalised = normalise_inactive_float_value(
@@ -709,6 +737,51 @@ class IrrigationParams(
             active=False, water_use_modelled=bool(water_use_ctx)
         )
         return inst
+
+    @field_validator("daywat", mode="after")
+    @classmethod
+    def _validate_daywat_flags(cls, v: WeeklyProfile) -> WeeklyProfile:
+        """Refuse non-finite ``daywat`` weekday flags, and other non-0/1 ones on their own (gh#517).
+
+        The kernel stores these flags as reals but treats them as on/off
+        switches. Whether a flag other than 0 or 1 is refused depends on the
+        water-use method, which belongs to the configuration, so inside a
+        configuration that rule is checked once the configuration is built
+        (``SUEWSConfig._iter_daywat_flag_issues``), from the method it holds.
+        Here only a non-finite flag is refused, since no method reads it as a
+        placeholder. Built on its own, outside a configuration, the component
+        has no water-use method to consult and is checked as if the flags
+        were read. ``None`` is accepted here; under modelled water use an
+        explicit null flag is refused by the configuration's null check
+        (``SUEWSConfig._iter_active_day_profile_null_issues``), while an
+        omitted day takes its default.
+        """
+        from ..validation.rules.hard_invariants import (
+            _IRRIGATION_WEEKDAYS,
+            daywat_flag_is_valid,
+            daywat_flag_message,
+        )
+
+        standalone = _IRRIGATION_MODELLED_CONTEXT.get() is None
+
+        def _refused(value: float) -> bool:
+            if not math.isfinite(value):
+                return True
+            return standalone and not daywat_flag_is_valid(value)
+
+        bad = [
+            f"{day}={value!r}"
+            for day in _IRRIGATION_WEEKDAYS
+            if (value := getattr(v, day, None)) is not None and _refused(value)
+        ]
+        if not bad:
+            return v
+        if standalone:
+            raise ValueError(daywat_flag_message(bad))
+        raise ValueError(
+            "irrigation.daywat flags must be finite numbers or null; got "
+            f"{', '.join(bad)}."
+        )
 
     @field_validator("ie_start", "ie_end", mode="before")
     @classmethod
@@ -860,6 +933,7 @@ class IrrigationParams(
         json_schema_extra={
             "unit": "1",
             "display_name": "Water Use Profile Automatic (24hr)",
+            "read_when": _modelled_irrigation_read_when(),
         },
     )
     wuprofm_24hr: HourlyProfile = Field(
@@ -868,6 +942,7 @@ class IrrigationParams(
         json_schema_extra={
             "unit": "1",
             "display_name": "Water Use Profile Manual (24hr)",
+            "read_when": _modelled_irrigation_read_when(),
         },
     )
 
@@ -958,9 +1033,22 @@ class IrrigationParams(
 
         # Extract WeeklyProfile attributes
         daywatper = WeeklyProfile.from_df_state(df, grid_id, "daywatper")
-        daywat = WeeklyProfile.from_df_state(df, grid_id, "daywat")
-
         water_use_ctx = _IRRIGATION_MODELLED_CONTEXT.get()
+        # A df_state holds an unset weekday flag as a missing cell: NaN in a
+        # float column (a multi-grid frame where another grid has 0), None in
+        # an object column, pd.NA in a nullable one. Where modelled water use
+        # reads the flags, it becomes NaN, which the 0/1 check refuses, rather
+        # than letting a later export drop the day. Otherwise it reads back as
+        # unset, as the constructor accepts: observed water use leaves the
+        # flags unread, and a component read on its own has no water-use
+        # method to say whether they are read.
+        daywat = WeeklyProfile.from_df_state(
+            df,
+            grid_id,
+            "daywat",
+            missing=float("nan") if water_use_ctx else None,
+        )
+
         from ..validation.rules.hard_invariants import is_modelled_irrigation_active
 
         irr_inactive = water_use_ctx is not None and not (
@@ -1564,7 +1652,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             inst._sync_emissions_validation_state(active=True)
             return inst
 
-        renamed = apply_field_renames(dict(data), CO2PARAMS_RENAMES, cls.__name__)
+        renamed = dict(data)
         stashed: dict[str, Any] = {}
         stripped: dict[str, Any] = {}
         for key, val in renamed.items():
@@ -1659,13 +1747,6 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
                     self.model_fields_set.add(name)
                     return
         super().__setattr__(name, value)
-
-    @model_validator(mode="before")
-    @classmethod
-    def _rename_co2_fields(cls, values):
-        if isinstance(values, dict):
-            return apply_field_renames(values, CO2PARAMS_RENAMES, cls.__name__)
-        return values
 
     # Sample/range metadata values below are derived from:
     # - test/fixtures/benchmark1/benchmark1.yml (Ward et al. 2016 benchmark setup)
@@ -2204,12 +2285,18 @@ class AnthropogenicEmissions(DataModelBase):
     heat: AnthropogenicHeat = Field(
         description="Anthropogenic heat emission parameters",
         default_factory=AnthropogenicHeat,
-        json_schema_extra={"display_name": "Heat"},
+        json_schema_extra={
+            "display_name": "Heat",
+            "read_when": read_when(not_in(EMISSIONS, "observed", "stebbs")),
+        },
     )
     co2: CO2Params = Field(
         description="CO2 emission parameters",
         default_factory=CO2Params,
-        json_schema_extra={"display_name": "CO2"},
+        json_schema_extra={
+            "display_name": "CO2",
+            "read_when": read_when(not_in(EMISSIONS, "observed", "stebbs")),
+        },
     )
 
     ref: Optional[Reference] = None

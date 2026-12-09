@@ -71,11 +71,16 @@ def test_dev7_upgrade_drops_null_snowalb(sample_dict, tmp_path, given, expected)
 
 
 def test_null_snowalb_without_upgrade_is_rejected(sample_dict):
+    """A current mapping needs a number; a dev7-labelled one is converted first."""
     data = copy.deepcopy(sample_dict)
-    data["schema_version"] = "2026.6.dev7"
+    data["schema_version"] = CURRENT_SCHEMA_VERSION
     data["sites"][0]["initial_states"]["snowalb"] = {"value": None}
     with pytest.raises(ValueError, match="snowalb needs a number"):
-        SUEWSConfig.from_dict(data)
+        SUEWSConfig.from_dict(copy.deepcopy(data))
+    # Labelled 2026.6.dev7, the mapping is converted on load like a file
+    # (#2690): the dev7 -> dev8 step drops the null, so the default applies.
+    data["schema_version"] = "2026.6.dev7"
+    assert _snowalb(SUEWSConfig.from_dict(data)) == 0.5
 
 
 def test_dev6_upgrade_chains_through_dev8(sample_dict, tmp_path):

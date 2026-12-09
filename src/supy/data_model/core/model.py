@@ -24,13 +24,6 @@ import yaml
 from ..._env import _user_warning_stacklevel
 from ...constants import SEC_PER_DAY
 from ..output.contract import PROVISIONAL_OUTPUT_GROUPS
-from .field_renames import (
-    MODELPHYSICS_RENAMES,
-    MODELPHYSICS_SUFFIX_RENAMES,
-    MODELPHYSICS_SOIL_RENAMES,
-    apply_field_renames,
-    fold_stebbs_physics,
-)
 from .physics_families import (
     MODEL_PHYSICS_ENUM_FIELDS,
     STEBBS_PHYSICS_ENUM_FIELDS,
@@ -42,6 +35,16 @@ from .physics_orthogonal import (
     coerce_orthogonal_to_flat,
     fold_kdown_split_constant_direct_fraction,
     fold_storage_heat_ohm_inc_qf,
+)
+from .read_when import (
+    EHC_SURFACE_COUPLING,
+    STEBBS_ENABLED,
+    STORAGE_HEAT,
+    always,
+    is_in,
+    never,
+    not_in,
+    read_when,
 )
 from .type import (
     DataModelBase,
@@ -857,6 +860,13 @@ for enum_class in [
     yaml.add_representer(enum_class, yaml_equivalent_of_default)
 
 
+def _implicit_ehc_read_when() -> dict:
+    """Read condition of the implicit-EHC controls: EHC storage heat, implicit coupling."""
+    return read_when(
+        [is_in(STORAGE_HEAT, "ehc"), not_in(EHC_SURFACE_COUPLING, "explicit")]
+    )
+
+
 class StebbsPhysics(DataModelBase):
     """
     STEBBS (Surface Temperature Energy Balance Based Scheme) physics switches.
@@ -869,7 +879,13 @@ class StebbsPhysics(DataModelBase):
     DataFrame / Fortran column names are unchanged.
     """
 
-    model_config = ConfigDict(title="STEBBS Physics Methods")
+    # Every STEBBS switch is read only when STEBBS is enabled, except the
+    # toggle itself, the parameter source and the four "same" switches,
+    # which declare their own.
+    model_config = ConfigDict(
+        title="STEBBS Physics Methods",
+        json_schema_extra={"read_when": read_when(is_in(STEBBS_ENABLED, True))},
+    )
 
     enabled: FlexibleRefValue(bool) = Field(
         default=False,
@@ -879,6 +895,7 @@ class StebbsPhysics(DataModelBase):
         ),
         json_schema_extra={
             "unit": None,
+            "read_when": always(),
             "provides_to": ["stebbs.capacitance"],
             "note": "Enables the STEBBS branch; capacitance/RC options are only meaningful when STEBBS is enabled.",
         },
@@ -886,14 +903,14 @@ class StebbsPhysics(DataModelBase):
     parameters: FlexibleRefValue(StebbsParameterSource) = Field(
         default=StebbsParameterSource.DEFAULT,
         description=_enum_description(StebbsParameterSource),
-        json_schema_extra={"unit": None},
+        # Not read: with STEBBS on, the model runs the same for either value.
+        json_schema_extra={"unit": None, "read_when": never()},
     )
     capacitance: FlexibleRefValue(RCMethod) = Field(
         default=RCMethod.DEFAULT,
         description=_enum_description(RCMethod),
         json_schema_extra={
             "unit": None,
-            "depends_on": ["stebbs.enabled"],
             "note": "Only meaningful when STEBBS is enabled; controls building-envelope heat-capacity splitting.",
         },
     )
@@ -905,22 +922,26 @@ class StebbsPhysics(DataModelBase):
     same_albedo_wall: FlexibleRefValue(SameAlbedoWall) = Field(
         default=SameAlbedoWall.DISABLED,
         description=_enum_description(SameAlbedoWall),
-        json_schema_extra={"unit": None},
+        # Not read: the model has no consumer for it.
+        json_schema_extra={"unit": None, "read_when": never()},
     )
     same_albedo_roof: FlexibleRefValue(SameAlbedoRoof) = Field(
         default=SameAlbedoRoof.DISABLED,
         description=_enum_description(SameAlbedoRoof),
-        json_schema_extra={"unit": None},
+        # Not read: the model has no consumer for it.
+        json_schema_extra={"unit": None, "read_when": never()},
     )
     same_emissivity_wall: FlexibleRefValue(SameEmissivityWall) = Field(
         default=SameEmissivityWall.DISABLED,
         description=_enum_description(SameEmissivityWall),
-        json_schema_extra={"unit": None},
+        # Not read: the model has no consumer for it.
+        json_schema_extra={"unit": None, "read_when": never()},
     )
     same_emissivity_roof: FlexibleRefValue(SameEmissivityRoof) = Field(
         default=SameEmissivityRoof.DISABLED,
         description=_enum_description(SameEmissivityRoof),
-        json_schema_extra={"unit": None},
+        # Not read: the model has no consumer for it.
+        json_schema_extra={"unit": None, "read_when": never()},
     )
 
     ref: Optional[Reference] = None
@@ -1410,28 +1431,16 @@ class ModelPhysics(DataModelBase):
         _MODEL_PHYSICS_INACTIVE_STASH.set(None)
         if isinstance(values, dict):
             values = fold_public_physics_key_aliases(values, cls.__name__)
-            # Cat 1 first (fused -> snake_case with suffix), then Cat 2 + 3
-            # (suffix drop + abbreviation expansion). Chaining lets a single
-            # YAML carrying either legacy shape land on the final name.
-            values = apply_field_renames(values, MODELPHYSICS_RENAMES, cls.__name__)
-            values = apply_field_renames(
-                values, MODELPHYSICS_SUFFIX_RENAMES, cls.__name__
-            )
-            values = apply_field_renames(values, MODELPHYSICS_SOIL_RENAMES, cls.__name__)
-            # gh#1483: expose OHMIncQF under the storage_heat selector while
+            # Only current forms are read here; older spellings are the
+            # converter's job (src/supy/util/converter/yaml_upgrade.py).
+            # gh#1483: expose OHMIncQF under storage_heat.ohm.include_qf while
             # preserving the flat field used by the internal/Fortran state.
-            values = fold_storage_heat_ohm_inc_qf(values, cls.__name__)
+            values = fold_storage_heat_ohm_inc_qf(
+                values, cls.__name__, legacy_nested=False
+            )
             values = fold_kdown_split_constant_direct_fraction(values, cls.__name__)
-            # gh#1456: fold the legacy flat STEBBS switches into the nested
-            # `stebbs` object. Runs after the key renames so a YAML carrying
-            # either fused or snake_case legacy spellings lands here. The fold
-            # subsumes the dev12 `outer_cap_fraction`/`rcmethod` -> `capacitance`
-            # Column D rename by relocating it to `stebbs.capacitance`.
-            values = fold_stebbs_physics(values, cls.__name__)
 
-            # Relax inactive OHM/EHC fields inside SUEWSConfig without adding
-            # a wrapper stack frame above fold_stebbs_physics (preserving
-            # stacklevel=4 deprecation warning attribution).
+            # Relax inactive OHM/EHC fields inside SUEWSConfig.
             ohm_ctx = _OHM_ACTIVE_CONTEXT.get()
             ehc_ctx = _EHC_ACTIVE_CONTEXT.get()
             ehc_imp_ctx = _EHC_IMPLICIT_CONTEXT.get()
@@ -1615,7 +1624,8 @@ class ModelPhysics(DataModelBase):
         description=_enum_description(OhmIncQf),
         json_schema_extra={
             "unit": None,
-            "depends_on": ["emissions", "storage_heat"],
+            "read_when": read_when(not_in(STORAGE_HEAT, "observed", "ehc")),
+            "depends_on": ["emissions"],
             "provides_to": ["storage_heat"],
             "note": "Controls whether QF from emissions is added to Q* in OHM-based storage heat calculations.",
         },
@@ -1625,7 +1635,7 @@ class ModelPhysics(DataModelBase):
         description=_enum_description(EHCSurfaceCoupling),
         json_schema_extra={
             "unit": None,
-            "depends_on": ["storage_heat"],
+            "read_when": read_when(is_in(STORAGE_HEAT, "ehc")),
             "note": "Only used when storage_heat is EHC (5). Implicit is the default; "
             "select explicit to retain the legacy surface coupling and boundary treatment.",
         },
@@ -1635,7 +1645,7 @@ class ModelPhysics(DataModelBase):
         description=_enum_description(EHCStabilityControl),
         json_schema_extra={
             "unit": None,
-            "depends_on": ["ehc_surface_coupling"],
+            "read_when": _implicit_ehc_read_when(),
             "note": "Implicit EHC only. A repaired solution must pass an undamped verification pass. "
             "The heat ledger, stability functions and convergence tolerances are unchanged.",
         },
@@ -1650,7 +1660,7 @@ class ModelPhysics(DataModelBase):
             "saved model states are preserved. Ignored by explicit coupling and "
             "by the shared plan-area slab, which has no separate envelope columns."
         ),
-        json_schema_extra={"unit": None, "depends_on": ["ehc_surface_coupling"]},
+        json_schema_extra={"unit": None, "read_when": _implicit_ehc_read_when()},
     )
     resistance_ehc_indoor_roof: FlexibleRefValue(float) = Field(
         default=0.10,
@@ -1662,7 +1672,10 @@ class ModelPhysics(DataModelBase):
             "0.10 m2 K W-1 (h_in = 10 W m-2 K-1). Zero recovers the bare "
             "Dirichlet boundary; explicit coupling ignores this value."
         ),
-        json_schema_extra={"unit": "m2 K W-1", "depends_on": ["ehc_surface_coupling"]},
+        json_schema_extra={
+            "unit": "m2 K W-1",
+            "read_when": _implicit_ehc_read_when(),
+        },
     )
     resistance_ehc_indoor_wall: FlexibleRefValue(float) = Field(
         default=0.13,
@@ -1674,7 +1687,10 @@ class ModelPhysics(DataModelBase):
             "7.7 W m-2 K-1). Zero recovers the bare Dirichlet boundary; "
             "explicit coupling ignores this value."
         ),
-        json_schema_extra={"unit": "m2 K W-1", "depends_on": ["ehc_surface_coupling"]},
+        json_schema_extra={
+            "unit": "m2 K W-1",
+            "read_when": _implicit_ehc_read_when(),
+        },
     )
 
     @field_validator(
@@ -2613,82 +2629,6 @@ class ForcingControl(DataModelBase):
 
 class ModelControl(DataModelBase):
     model_config = ConfigDict(title="Model Control", validate_assignment=True)
-
-    @model_validator(mode="before")
-    @classmethod
-    def _coerce_legacy_forcing_file(cls, values):
-        """Accept legacy ``forcing_file`` input by moving it under ``forcing.file``."""
-        if not isinstance(values, dict) or "forcing_file" not in values:
-            return values
-
-        values = values.copy()
-        legacy_forcing_file = values.pop("forcing_file")
-        forcing = values.get("forcing")
-
-        if isinstance(forcing, dict):
-            forcing = forcing.copy()
-            forcing.setdefault("file", legacy_forcing_file)
-        else:
-            forcing = {"file": legacy_forcing_file}
-        values["forcing"] = forcing
-        return values
-
-    @model_validator(mode="before")
-    @classmethod
-    def _coerce_legacy_output_file(cls, values):
-        """Accept legacy ``output_file`` input by lifting it under ``output``.
-
-        Three input shapes are handled:
-
-        * dict form ``output_file: {...}`` is moved to ``output: {...}`` and
-          its inner ``path`` field is renamed to ``dir``;
-        * string form ``output_file: 'name.txt'`` is dropped (the string form
-          has been silently ignored since 2025.10.15);
-        * if both ``output_file`` and ``output`` are present, ``output`` wins
-          and the legacy key is dropped.
-
-        A one-shot ``DeprecationWarning`` fires whenever ``output_file`` is
-        encountered so users see their migration target.
-        """
-        import warnings
-
-        if not isinstance(values, dict) or "output_file" not in values:
-            return values
-
-        values = values.copy()
-        legacy = values.pop("output_file")
-
-        if "output" in values:
-            warnings.warn(
-                "Both `output_file` and `output` were supplied; the legacy "
-                "`output_file` value is ignored.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            return values
-
-        if isinstance(legacy, dict):
-            migrated = {k: v for k, v in legacy.items() if k != "path"}
-            if "path" in legacy and "dir" not in migrated:
-                migrated["dir"] = legacy["path"]
-            values["output"] = migrated
-            warnings.warn(
-                "`model.control.output_file` is deprecated; lifted under "
-                "`model.control.output` (path -> dir).",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            return values
-
-        # Legacy string form: silently dropped at runtime since 2025.10.15;
-        # we now warn explicitly.
-        warnings.warn(
-            "`model.control.output_file` string form is ignored; use the "
-            "`output:` sub-object instead.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return values
 
     tstep: FlexibleRefValue(int) = Field(
         default=300, description="Time step in seconds for model calculations"

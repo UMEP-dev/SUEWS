@@ -2190,5 +2190,4 @@ mod tests {
         };
         assert_eq!(state.to_flat_checked(), Err(BridgeError::BadState));
     }
-
 }

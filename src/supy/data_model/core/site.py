@@ -81,6 +81,30 @@ from .profile import (
     CoolingSetpointProfile,
 )
 from .timezone_enum import TimezoneOffset
+from .read_when import (
+    EMISSIONS,
+    EHC_SURFACE_COUPLING,
+    NET_RADIATION,
+    NON_WATER_SURFACES,
+    ROUGHNESS_LENGTH_MOMENTUM,
+    ROUGHNESS_SUBLAYER,
+    SNOW_USE,
+    SOIL_MOISTURE,
+    SPARTACUS_NET_RADIATION,
+    STEBBS_ENABLED,
+    STORAGE_HEAT,
+    always,
+    emissions_family,
+    f32,
+    gt,
+    is_in,
+    land_cover_sfr,
+    lt,
+    never,
+    not_in,
+    read_when,
+    surface_present,
+)
 from ..._env import logger_supy
 from ...constants import C2K
 from ..validation.core.utils import (
@@ -100,25 +124,10 @@ from .surface import (
 )
 from .ohm import OHMCoefficients, OHM_Coefficient_season_wetness
 from .field_renames import (
-    LAIPARAMS_RENAMES,
-    VEGETATEDSURFACEPROPERTIES_RENAMES,
-    EVETRPROPERTIES_RENAMES,
-    DECTRPROPERTIES_RENAMES,
-    ARCHETYPEPROPERTIES_DEV3_RENAMES,
-    ARCHETYPEPROPERTIES_DEV6_RENAMES,
-    ARCHETYPEPROPERTIES_DEV7_RENAMES,
-    ARCHETYPEPROPERTIES_DEV12_RENAMES,
     ARCHETYPEPROPERTIES_DEV7_TO_PASCAL,
     ARCHETYPEPROPERTIES_RENAMES,
-    ARCHETYPEPROPERTIES_PASCAL_RENAMES,
-    STEBBSPROPERTIES_DEV3_RENAMES,
-    STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC,
-    STEBBSPROPERTIES_DEV12_RENAMES,
     STEBBSPROPERTIES_DEV9_TO_PASCAL,
     STEBBSPROPERTIES_RENAMES,
-    SNOWPARAMS_RENAMES,
-    SNOWPARAMS_INTERMEDIATE_RENAMES,
-    apply_field_renames,
 )
 from .human_activity import (
     AnthropogenicEmissions,
@@ -389,7 +398,9 @@ class Conductance(DataModelBase):
         },
     )
 
-    ref: Optional[Reference] = Reference(ref="Test ref", DOI="test doi", ID="test id")
+    # ``Reference`` has no ``ref`` field; the ``ref="Test ref"`` this default
+    # once passed was dropped, so the default keeps the two fields it had.
+    ref: Optional[Reference] = Reference(DOI="test doi", ID="test id")
 
     def _to_df_state_cols(self, grid_id: int) -> dict:
         scalar_params = {
@@ -736,13 +747,6 @@ class LAIParams(DataModelBase):
             )
         return value
 
-    @model_validator(mode="before")
-    @classmethod
-    def _rename_lai_fields(cls, values):
-        if isinstance(values, dict):
-            return apply_field_renames(values, LAIPARAMS_RENAMES, cls.__name__)
-        return values
-
     def _to_df_state_cols(self, grid_id: int, surf_idx: int) -> dict:
         veg_idx = surf_idx - 2
         lai_params = {
@@ -861,6 +865,65 @@ class LAIParams(DataModelBase):
         return cls(**lai_params, lai_power=lai_power)
 
 
+# Biogenic CO2 (emissions methods 11 and above). The family is the code's
+# tens digit: 1 rectangular hyperbola, 2 and 3 Bellucco (local, general),
+# 4 conductance. Light-response parameters are read per present surface in
+# families 1 and 2, on every vegetated surface once any vegetation is present
+# in family 3; respiration wherever vegetation and the surface pass the
+# kernel's single-precision thresholds.
+_VEG_SFR_SUM = tuple(land_cover_sfr(s) for s in ("evetr", "dectr", "grass"))
+
+
+def _bioco2_read_when(*alternatives: str) -> dict:
+    """Read condition of a biogenic CO2 parameter from named alternatives."""
+    terms = {
+        "rect_present": [is_in(EMISSIONS, *emissions_family(1)), gt(".sfr", 0.0)],
+        "rect_bellucco_present": [
+            is_in(EMISSIONS, *emissions_family(1, 2)),
+            gt(".sfr", 0.0),
+        ],
+        "local_present": [is_in(EMISSIONS, *emissions_family(2)), gt(".sfr", 0.0)],
+        "general_any_veg": [
+            is_in(EMISSIONS, *emissions_family(3)),
+            gt(_VEG_SFR_SUM, 0.0),
+        ],
+        "conductance": [is_in(EMISSIONS, *emissions_family(4))],
+        "respiration": [
+            is_in(EMISSIONS, *emissions_family(1, 2, 3, 4)),
+            gt(_VEG_SFR_SUM, f32(0.01)),
+            gt(".sfr", f32(0.005)),
+        ],
+    }
+    return read_when(*(terms[name] for name in alternatives))
+
+
+# The kernel's fallback for a site with evergreen trees absent takes the
+# enhanced light-response pair from the first present vegetated surface
+# (``iv_first`` in ``suews_phys_biogenco2.f95``), so on deciduous trees and
+# grass it is read when every vegetated surface before it is absent. The
+# kernel skips that fallback when every coefficient on the absent surfaces is
+# a valid number; a read condition over switches and fractions cannot see
+# that, so it says read for both cases.
+_ENHANCED_BIOCO2 = ("alpha_enh_bioco2", "beta_enh_bioco2")
+
+
+def _enhanced_bioco2_fallback(*absent_before: str, surface: str) -> dict:
+    """Per-child entries for the enhanced pair on a non-evergreen surface."""
+    condition = read_when([
+        *(is_in(land_cover_sfr(s), 0.0) for s in absent_before),
+        gt(land_cover_sfr(surface), 0.0),
+    ])
+    return {"read_when_fields": dict.fromkeys(_ENHANCED_BIOCO2, condition)}
+
+
+def _bioco2_extra(unit: str, display_name: str, *alternatives: str) -> dict:
+    return {
+        "unit": unit,
+        "display_name": display_name,
+        "read_when": _bioco2_read_when(*alternatives),
+    }
+
+
 class VegetatedSurfaceProperties(SurfaceProperties):
     alb_min: FlexibleRefValue(float) = Field(
         ge=0,
@@ -879,55 +942,51 @@ class VegetatedSurfaceProperties(SurfaceProperties):
     beta_bio_co2: Optional[FlexibleRefValue(float)] = Field(
         default=None,
         description="Light-saturated gross photosynthesis rate of the canopy",
-        json_schema_extra={
-            "unit": "umol m-2 s-1",
-            "display_name": "Biogenic CO2 Beta Coefficient",
-        },
+        json_schema_extra=_bioco2_extra(
+            "umol m-2 s-1", "Biogenic CO2 Beta Coefficient", "rect_bellucco_present", "general_any_veg", "conductance"
+        ),
     )
     beta_enh_bioco2: Optional[FlexibleRefValue(float)] = Field(
         default=0.7,
         description="Enhanced photosynthesis coefficient related to vegetation fraction",
-        json_schema_extra={
-            "unit": "umol m-2 s-1",
-            "display_name": "Biogenic CO2 Enhanced Beta",
-        },
+        json_schema_extra=_bioco2_extra(
+            "umol m-2 s-1", "Biogenic CO2 Enhanced Beta", "general_any_veg"
+        ),
     )
     alpha_bio_co2: Optional[FlexibleRefValue(float)] = Field(
         default=None,
         description="Mean apparent ecosystem quantum yield (CO2 per photon; initial slope of light-response curve)",
-        json_schema_extra={
-            "unit": "umol umol-1",
-            "display_name": "Biogenic CO2 Alpha Coefficient",
-        },
+        json_schema_extra=_bioco2_extra(
+            "umol umol-1", "Biogenic CO2 Alpha Coefficient", "rect_bellucco_present", "general_any_veg"
+        ),
     )
     alpha_enh_bioco2: Optional[FlexibleRefValue(float)] = Field(
         default=0.9,
         description="Enhanced quantum yield coefficient (CO2 per photon) related to vegetation fraction",
-        json_schema_extra={
-            "unit": "umol umol-1",
-            "display_name": "Biogenic CO2 Enhanced Alpha",
-        },
+        json_schema_extra=_bioco2_extra(
+            "umol umol-1", "Biogenic CO2 Enhanced Alpha", "general_any_veg"
+        ),
     )
     resp_a: Optional[FlexibleRefValue(float)] = Field(
         default=None,
         description="Base respiration rate coefficient",
-        json_schema_extra={
-            "unit": "umol m-2 s-1",
-            "display_name": "Respiration Coefficient A",
-        },
+        json_schema_extra=_bioco2_extra(
+            "umol m-2 s-1", "Respiration Coefficient A", "respiration"
+        ),
     )
     resp_b: Optional[FlexibleRefValue(float)] = Field(
         default=None,
         description="Respiration temperature sensitivity coefficient",
-        json_schema_extra={"unit": "K-1", "display_name": "Respiration Coefficient B"},
+        json_schema_extra=_bioco2_extra(
+            "K-1", "Respiration Coefficient B", "respiration"
+        ),
     )
     theta_bio_co2: Optional[FlexibleRefValue(float)] = Field(
         default=None,
         description="Curvature parameter for non-rectangular hyperbola at light saturation",
-        json_schema_extra={
-            "unit": "1",
-            "display_name": "Biogenic CO2 Theta Parameter",
-        },
+        json_schema_extra=_bioco2_extra(
+            "1", "Biogenic CO2 Theta Parameter", "local_present", "general_any_veg"
+        ),
     )
     max_conductance: FlexibleRefValue(float) = Field(
         default=0.5,
@@ -937,10 +996,9 @@ class VegetatedSurfaceProperties(SurfaceProperties):
     min_res_bioco2: Optional[FlexibleRefValue(float)] = Field(
         default=0.1,
         description="Minimum soil respiration rate for cold-temperature limit",
-        json_schema_extra={
-            "unit": "umol m-2 s-1",
-            "display_name": "Biogenic CO2 Minimum Respiration",
-        },
+        json_schema_extra=_bioco2_extra(
+            "umol m-2 s-1", "Biogenic CO2 Minimum Respiration", "respiration"
+        ),
     )
     lai: LAIParams = Field(
         default_factory=LAIParams, description="Leaf area index parameters"
@@ -963,15 +1021,6 @@ class VegetatedSurfaceProperties(SurfaceProperties):
     )
 
     ref: Optional[Reference] = None
-
-    @model_validator(mode="before")
-    @classmethod
-    def _rename_vegetation_fields(cls, values):
-        if isinstance(values, dict):
-            return apply_field_renames(
-                values, VEGETATEDSURFACEPROPERTIES_RENAMES, cls.__name__
-            )
-        return values
 
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
         items = super()._to_df_state_items(grid_id)
@@ -1086,17 +1135,14 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
             "surfaces and to_soilstore when sfr > 0; to_evetr/to_runoff "
             "inapplicable)."
         ),
-        json_schema_extra={"display_name": "Water Distribution"},
+        # Read only for a surface that is present (as on the base class).
+        json_schema_extra={
+            "display_name": "Water Distribution",
+            "read_when": surface_present(),
+        },
     )
 
     ref: Optional[Reference] = None
-
-    @model_validator(mode="before")
-    @classmethod
-    def _rename_evetr_fields(cls, values):
-        if isinstance(values, dict):
-            return apply_field_renames(values, EVETRPROPERTIES_RENAMES, cls.__name__)
-        return values
 
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
         updates: dict[tuple[str, str], object] = {}
@@ -1208,17 +1254,14 @@ class DectrProperties(VegetatedSurfaceProperties):
             "surfaces and to_soilstore when sfr > 0; to_dectr/to_runoff "
             "inapplicable)."
         ),
-        json_schema_extra={"display_name": "Water Distribution"},
+        # Read only for a surface that is present (as on the base class).
+        json_schema_extra={
+            "display_name": "Water Distribution",
+            "read_when": surface_present(),
+        },
     )
 
     ref: Optional[Reference] = None
-
-    @model_validator(mode="before")
-    @classmethod
-    def _rename_dectr_fields(cls, values):
-        if isinstance(values, dict):
-            return apply_field_renames(values, DECTRPROPERTIES_RENAMES, cls.__name__)
-        return values
 
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
         updates: dict[tuple[str, str], object] = {}
@@ -1296,7 +1339,11 @@ class GrassProperties(VegetatedSurfaceProperties):
             "Water distribution for grass (pervious: routes to other surfaces "
             "and to_soilstore when sfr > 0; to_grass/to_runoff inapplicable)."
         ),
-        json_schema_extra={"display_name": "Water Distribution"},
+        # Read only for a surface that is present (as on the base class).
+        json_schema_extra={
+            "display_name": "Water Distribution",
+            "read_when": surface_present(),
+        },
     )
 
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
@@ -1535,7 +1582,14 @@ class SnowParams(DataModelBase):
         },
     )
     snow_profile_24hr: HourlyProfile = Field(
-        default_factory=HourlyProfile, description="24-hour snow profile"
+        default_factory=HourlyProfile,
+        description="24-hour snow profile",
+        # Read only where some non-water surface is present.
+        json_schema_extra={
+            "read_when": read_when(
+                *(gt(land_cover_sfr(s), 0.0) for s in NON_WATER_SURFACES)
+            )
+        },
     )
     tau_cold_snow: FlexibleRefValue(float) = Field(
         default=0.018,
@@ -1623,10 +1677,7 @@ class SnowParams(DataModelBase):
             object.__setattr__(inst, "_snow_profile_validation_active", True)
             return inst
 
-        renamed = apply_field_renames(dict(data), SNOWPARAMS_RENAMES, cls.__name__)
-        renamed = apply_field_renames(
-            renamed, SNOWPARAMS_INTERMEDIATE_RENAMES, cls.__name__
-        )
+        renamed = dict(data)
         stashed: dict[str, Any] = {}
         stripped: dict[str, Any] = {}
         from .human_activity import _normalise_inactive_hourly_profile
@@ -1658,16 +1709,6 @@ class SnowParams(DataModelBase):
             active=scalars_active, profile_active=profile_active
         )
         return inst
-
-    @model_validator(mode="before")
-    @classmethod
-    def _rename_snow_fields(cls, values):
-        if isinstance(values, dict):
-            values = apply_field_renames(values, SNOWPARAMS_RENAMES, cls.__name__)
-            values = apply_field_renames(
-                values, SNOWPARAMS_INTERMEDIATE_RENAMES, cls.__name__
-            )
-        return values
 
     @model_validator(mode="after")
     def _reject_non_finite_snow_scalars(self) -> "SnowParams":
@@ -1938,13 +1979,21 @@ class LandCover(DataModelBase):
 
     model_config = ConfigDict(title="Land Cover")
 
+    # Inputs a surface class carries but the model never reads for that
+    # surface are declared never here, at the surface's position.
     paved: PavedProperties = Field(
         default_factory=PavedProperties,
         description="Properties for paved surfaces like roads and pavements",
+        json_schema_extra={
+            "read_when_fields": {"ohm_threshold_wet_dry": never()},
+        },
     )
     bldgs: BldgsProperties = Field(
         default_factory=BldgsProperties,
         description="Properties for building surfaces including roofs and walls",
+        json_schema_extra={
+            "read_when_fields": {"ohm_threshold_wet_dry": never()},
+        },
     )
     evetr: EvetrProperties = Field(
         default_factory=EvetrProperties,
@@ -1953,9 +2002,12 @@ class LandCover(DataModelBase):
     dectr: DectrProperties = Field(
         default_factory=DectrProperties,
         description="Properties for deciduous trees and vegetation",
+        json_schema_extra=_enhanced_bioco2_fallback("evetr", surface="dectr"),
     )
     grass: GrassProperties = Field(
-        default_factory=GrassProperties, description="Properties for grass surfaces"
+        default_factory=GrassProperties,
+        description="Properties for grass surfaces",
+        json_schema_extra=_enhanced_bioco2_fallback("evetr", "dectr", surface="grass"),
     )
     bsoil: BsoilProperties = Field(
         default_factory=BsoilProperties, description="Properties for bare soil surfaces"
@@ -1963,6 +2015,13 @@ class LandCover(DataModelBase):
     water: WaterProperties = Field(
         default_factory=WaterProperties,
         description="Properties for water surfaces like lakes and ponds",
+        json_schema_extra={
+            "read_when_fields": {
+                "ohm_threshold_wet_dry": never(),
+                "snowpack_limit": never(),
+                "soil_field_capacity": never(),
+            },
+        },
     )
 
     ref: Optional[Reference] = None
@@ -2036,30 +2095,6 @@ class ArchetypeProperties(DataModelBase):
     """Urban morphology and archetype properties."""
 
     model_config = ConfigDict(title="Archetype Properties")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _rename_archetype_fields(cls, values):
-        if isinstance(values, dict):
-            values = apply_field_renames(
-                values, ARCHETYPEPROPERTIES_RENAMES, cls.__name__
-            )
-            values = apply_field_renames(
-                values, ARCHETYPEPROPERTIES_PASCAL_RENAMES, cls.__name__
-            )
-            values = apply_field_renames(
-                values, ARCHETYPEPROPERTIES_DEV3_RENAMES, cls.__name__
-            )
-            values = apply_field_renames(
-                values, ARCHETYPEPROPERTIES_DEV6_RENAMES, cls.__name__
-            )
-            values = apply_field_renames(
-                values, ARCHETYPEPROPERTIES_DEV7_RENAMES, cls.__name__
-            )
-            values = apply_field_renames(
-                values, ARCHETYPEPROPERTIES_DEV12_RENAMES, cls.__name__
-            )
-        return values
 
     # Not used in STEBBS - DAVE only
     # BuildingCode='1'
@@ -2716,24 +2751,7 @@ class ArchetypeProperties(DataModelBase):
             inst._sync_stebbs_validation_state(active=True)
             return inst
 
-        renamed = apply_field_renames(
-            dict(data), ARCHETYPEPROPERTIES_RENAMES, cls.__name__
-        )
-        renamed = apply_field_renames(
-            renamed, ARCHETYPEPROPERTIES_PASCAL_RENAMES, cls.__name__
-        )
-        renamed = apply_field_renames(
-            renamed, ARCHETYPEPROPERTIES_DEV3_RENAMES, cls.__name__
-        )
-        renamed = apply_field_renames(
-            renamed, ARCHETYPEPROPERTIES_DEV6_RENAMES, cls.__name__
-        )
-        renamed = apply_field_renames(
-            renamed, ARCHETYPEPROPERTIES_DEV7_RENAMES, cls.__name__
-        )
-        renamed = apply_field_renames(
-            renamed, ARCHETYPEPROPERTIES_DEV12_RENAMES, cls.__name__
-        )
+        renamed = dict(data)
         stashed: dict[str, Any] = {}
         stripped: dict[str, Any] = {}
         for key, val in renamed.items():
@@ -3070,6 +3088,14 @@ class ArchetypeProperties(DataModelBase):
         return cls(**params)
 
 
+def _stebbs_or_implicit_ehc_read_when() -> dict:
+    """Read condition shared by STEBBS and implicit EHC: either is on."""
+    return read_when(
+        is_in(STEBBS_ENABLED, True),
+        [is_in(STORAGE_HEAT, "ehc"), not_in(EHC_SURFACE_COUPLING, "explicit")],
+    )
+
+
 class StebbsProperties(DataModelBase):
     """STEBBS (Surface Temperature Energy Balance for Building Surfaces) model parameters.
 
@@ -3077,7 +3103,12 @@ class StebbsProperties(DataModelBase):
     building materials properties, and thermal behaviour.
     """
 
-    model_config = ConfigDict(title="STEBBS")
+    # Read only when STEBBS is enabled, except the three air temperatures
+    # that EHC implicit coupling and DyOHM also use (they declare their own).
+    model_config = ConfigDict(
+        title="STEBBS",
+        json_schema_extra={"read_when": read_when(is_in(STEBBS_ENABLED, True))},
+    )
 
     # gh#1334: Fortran/Rust bridge DataFrame columns (see
     # `src/supy/_var_metadata.py`) keep the pre-gh#1334 fused-lowercase
@@ -3094,22 +3125,6 @@ class StebbsProperties(DataModelBase):
         **{new: old for old, new in STEBBSPROPERTIES_RENAMES.items()},
         **STEBBSPROPERTIES_DEV9_TO_PASCAL,
     }
-
-    @model_validator(mode="before")
-    @classmethod
-    def _rename_stebbs_fields(cls, values):
-        if isinstance(values, dict):
-            values = apply_field_renames(values, STEBBSPROPERTIES_RENAMES, cls.__name__)
-            values = apply_field_renames(
-                values, STEBBSPROPERTIES_DEV3_RENAMES, cls.__name__
-            )
-            values = apply_field_renames(
-                values, STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC, cls.__name__
-            )
-            values = apply_field_renames(
-                values, STEBBSPROPERTIES_DEV12_RENAMES, cls.__name__
-            )
-        return values
 
     convection_coefficient_wall_internal: Optional[FlexibleRefValue(float)] = Field(
         default=7.69,  # Default value calculated from the CIBSE GUIDE A, Table 3.47, Page 176
@@ -3357,6 +3372,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "degC",
             "display_name": "Initial Indoor Temperature",
+            "read_when": _stebbs_or_implicit_ehc_read_when(),
         },
     )
     temperature_air_annual_mean: Optional[FlexibleRefValue(float)] = Field(
@@ -3365,6 +3381,8 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "degC",
             "display_name": "Annual Mean Air Temperature",
+            # Read whenever the block is (STEBBS, implicit EHC or DyOHM).
+            "read_when": always(),
         },
     )
     # Computed, not a user input: the deep soil boundary temperature is the
@@ -3385,6 +3403,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "degC",
             "display_name": "Maximum difference in monthly outdoor air temperature",
+            "read_when": _stebbs_or_implicit_ehc_read_when(),
         },
         gt=0.0,
     )
@@ -3687,24 +3706,19 @@ class StebbsProperties(DataModelBase):
             data = dict(data)
             given = data.pop("deep_soil_temperature", None)
             if isinstance(given, Mapping):
+                unknown = sorted(str(key) for key in set(given) - {"value", "ref"})
+                if unknown:
+                    raise ValueError(
+                        "stebbs.deep_soil_temperature: unknown key(s) "
+                        f"{', '.join(unknown)}; only 'value' and 'ref' are allowed"
+                    )
                 given = given.get("value")
             elif isinstance(given, RefValue):
                 given = given.value
 
         stebbs_active = _STEBBS_ACTIVE_CONTEXT.get()
         if stebbs_active is False and isinstance(data, Mapping):
-            renamed = apply_field_renames(
-                dict(data), STEBBSPROPERTIES_RENAMES, cls.__name__
-            )
-            renamed = apply_field_renames(
-                renamed, STEBBSPROPERTIES_DEV3_RENAMES, cls.__name__
-            )
-            renamed = apply_field_renames(
-                renamed, STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC, cls.__name__
-            )
-            renamed = apply_field_renames(
-                renamed, STEBBSPROPERTIES_DEV12_RENAMES, cls.__name__
-            )
+            renamed = dict(data)
             shared_active = _STEBBS_SHARED_ACTIVE_FIELDS.get()
             stashed: dict[str, Any] = {}
             stripped: dict[str, Any] = {}
@@ -3997,7 +4011,6 @@ class SPARTACUSParams(DataModelBase):
         "air_ssa_lw",
         "air_ssa_sw",
         "ground_albedo_dir_mult_fact",
-        "sw_dn_direct_frac",
         "use_sw_direct_albedo",
         "veg_contact_fraction_const",
         "veg_fsd_const",
@@ -4216,15 +4229,6 @@ class SPARTACUSParams(DataModelBase):
             "display_name": "N Vegetation Region Forest",
         },
     )
-    sw_dn_direct_frac: FlexibleRefValue(float) = Field(
-        default=0.5,
-        description="Fraction of downward shortwave radiation that is direct",
-        json_schema_extra={
-            "unit": "1",
-            "display_name": "Sw Dn Direct Frac",
-            "internal_only": True,
-        },
-    )
     use_sw_direct_albedo: FlexibleRefValue(float) = Field(
         default=0.0,
         description="Flag to use direct albedo for shortwave radiation",
@@ -4276,7 +4280,6 @@ class SPARTACUSParams(DataModelBase):
             "n_stream_sw_forest": self.n_stream_sw_forest,
             "n_vegetation_region_urban": self.n_vegetation_region_urban,
             "n_vegetation_region_forest": self.n_vegetation_region_forest,
-            "sw_dn_direct_frac": self.sw_dn_direct_frac,
             "use_sw_direct_albedo": self.use_sw_direct_albedo,
             "veg_contact_fraction_const": self.veg_contact_fraction_const,
             "veg_fsd_const": self.veg_fsd_const,
@@ -4331,7 +4334,6 @@ class SPARTACUSParams(DataModelBase):
             "n_stream_sw_forest",
             "n_vegetation_region_urban",
             "n_vegetation_region_forest",
-            "sw_dn_direct_frac",
             "use_sw_direct_albedo",
             "veg_contact_fraction_const",
             "veg_fsd_const",
@@ -4341,17 +4343,14 @@ class SPARTACUSParams(DataModelBase):
 
         default_instance = cls()
         sp_inactive = _SPARTACUS_ACTIVE_CONTEXT.get() is False
-        # Exclude sw_dn_direct_frac because SUEWSConfig.to_df_state overwrites that
-        # shared column with model.physics.sw_dn_direct_frac even when spartacus is None.
-        spartacus_own_params = [
-            param for param in spartacus_params if param != "sw_dn_direct_frac"
-        ]
+        # The shared sw_dn_direct_frac column belongs to model.physics, which
+        # writes it whether or not SPARTACUS is active.
         present_own_cols = [
-            (param, "0") for param in spartacus_own_params if (param, "0") in df.columns
+            (param, "0") for param in spartacus_params if (param, "0") in df.columns
         ]
         if (
             sp_inactive
-            and len(present_own_cols) == len(spartacus_own_params)
+            and len(present_own_cols) == len(spartacus_params)
             and all(
                 (raw := df.loc[grid_id, col]) is None or pd.isna(raw)
                 for col in present_own_cols
@@ -4381,6 +4380,7 @@ class SoilObservationConfig(DataModelBase):
     """
 
     model_config = ConfigDict(title="Soil Observation Configuration", extra="forbid")
+    _json_schema_closed: ClassVar[bool] = True
 
     layer_depth: FlexibleRefValue(float) = Field(
         gt=0,
@@ -4689,6 +4689,30 @@ class LUMPSParams(DataModelBase):
         return cls(**params)
 
 
+def _roughness_in_read_when() -> dict:
+    """Read condition of the input roughness lengths: fixed z0, or not RST."""
+    return read_when(
+        is_in(ROUGHNESS_LENGTH_MOMENTUM, "fixed"),
+        not_in(ROUGHNESS_SUBLAYER, "rst"),
+    )
+
+
+def _rsl_may_run_read_when() -> dict:
+    """Read condition of the RSL building inputs: RST, or variable RSL in its range.
+
+    Variable RSL runs only where buildings and trees cover more than 0.1 of
+    the site and buildings less than 0.68 (thresholds in single precision).
+    """
+    return read_when(
+        is_in(ROUGHNESS_SUBLAYER, "rst"),
+        [
+            is_in(ROUGHNESS_SUBLAYER, "variable"),
+            gt([land_cover_sfr(s) for s in ("bldgs", "evetr", "dectr")], f32(0.1)),
+            lt(land_cover_sfr("bldgs"), f32(0.68)),
+        ],
+    )
+
+
 class SiteProperties(DataModelBase):
     """Physical and geographical characteristics of the simulation site.
 
@@ -4702,6 +4726,7 @@ class SiteProperties(DataModelBase):
         validate_assignment=True,  # This will validate fields on assignment
         validate_default=True,  # This will validate default values
     )
+    _json_schema_closed: ClassVar[bool] = True
 
     lat: FlexibleRefValue(float) = Field(
         ge=-90,
@@ -4749,6 +4774,7 @@ class SiteProperties(DataModelBase):
         json_schema_extra={
             "unit": "m",
             "display_name": "Z0M In - Momentum roughness length",
+            "read_when": _roughness_in_read_when(),
         },
         default=1.0,
     )
@@ -4758,6 +4784,7 @@ class SiteProperties(DataModelBase):
         json_schema_extra={
             "unit": "m",
             "display_name": "Zdm In - Zero-plane displacement height",
+            "read_when": _roughness_in_read_when(),
         },
         default=5.0,
     )
@@ -4767,6 +4794,10 @@ class SiteProperties(DataModelBase):
         json_schema_extra={
             "unit": "mm h-1",
             "display_name": "Pipe capacity - Maximum drainage rate",
+            # Read where some non-water surface is present.
+            "read_when": read_when(
+                *(gt(land_cover_sfr(s), 0.0) for s in NON_WATER_SURFACES)
+            ),
         },
         default=100.0,
     )
@@ -4774,12 +4805,27 @@ class SiteProperties(DataModelBase):
         ge=0,
         le=1,
         description="Fraction of excess water going to water bodies",
-        json_schema_extra={"unit": "1", "display_name": "Runofftowater"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Runofftowater",
+            # Read where a non-water surface and a water body are both present.
+            "read_when": read_when(
+                *(
+                    [gt(land_cover_sfr(s), 0.0), gt(land_cover_sfr("water"), f32(1e-7))]
+                    for s in NON_WATER_SURFACES
+                )
+            ),
+        },
         default=0.0,
     )
     narp_trans_site: FlexibleRefValue(float) = Field(
         description="Site-specific NARP transmission coefficient",
-        json_schema_extra={"unit": "1", "display_name": "Narp Trans Site"},
+        # No supported net radiation method reads it.
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Narp Trans Site",
+            "read_when": never(),
+        },
         default=0.2,
     )
     lumps: LUMPSParams = Field(
@@ -4789,14 +4835,27 @@ class SiteProperties(DataModelBase):
     spartacus: SPARTACUSParams = Field(
         default_factory=SPARTACUSParams,
         description="Parameters for Solar Parametrizations for Radiative Transfer through Urban Canopy Scheme",
+        json_schema_extra={
+            "read_when": read_when(is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION))
+        },
     )
     stebbs: StebbsProperties = Field(
         default_factory=StebbsProperties,
         description="Parameters for the STEBBS building energy model",
+        # STEBBS on, or a storage heat method that shares STEBBS air
+        # temperatures (implicit EHC, DyOHM).
+        json_schema_extra={
+            "read_when": read_when(
+                is_in(STEBBS_ENABLED, True),
+                [is_in(STORAGE_HEAT, "ehc"), not_in(EHC_SURFACE_COUPLING, "explicit")],
+                is_in(STORAGE_HEAT, "dyohm", "stebbs"),
+            )
+        },
     )
     building_archetype: ArchetypeProperties = Field(
         default_factory=ArchetypeProperties,
         description="Parameters for building archetypes",
+        json_schema_extra={"read_when": read_when(is_in(STEBBS_ENABLED, True))},
     )
     conductance: Conductance = Field(
         default_factory=Conductance,
@@ -4811,11 +4870,14 @@ class SiteProperties(DataModelBase):
         description="Parameters for anthropogenic heat and water emissions",
     )
     snow: SnowParams = Field(
-        default_factory=SnowParams, description="Parameters for snow modelling"
+        default_factory=SnowParams,
+        description="Parameters for snow modelling",
+        json_schema_extra={"read_when": read_when(not_in(SNOW_USE, "disabled"))},
     )
     soil_observation: Optional[SoilObservationConfig] = Field(
         default=None,
         description="Soil moisture observation metadata (required if SMDMethod > 0)",
+        json_schema_extra={"read_when": read_when(is_in(SOIL_MOISTURE, "observed"))},
     )
     land_cover: LandCover = Field(
         default_factory=LandCover,
@@ -4824,24 +4886,45 @@ class SiteProperties(DataModelBase):
     vertical_layers: VerticalLayers = Field(
         default_factory=VerticalLayers,
         description="Parameters for vertical layer structure",
+        # EHC or SPARTACUS; most of the block needs SPARTACUS (see the class).
+        json_schema_extra={
+            "read_when": read_when(
+                is_in(STORAGE_HEAT, "ehc"),
+                is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
+            )
+        },
     )
 
     n_buildings: FlexibleRefValue(int) = Field(
         default=1,
         description="Number of buildings in the site",
-        json_schema_extra={"unit": "1", "display_name": "N Buildings"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "N Buildings",
+            "read_when": _rsl_may_run_read_when(),
+        },
     )
 
     h_std: FlexibleRefValue(float) = Field(
         default=10.0,
         description="Standard deviation of building heights in the site",
-        json_schema_extra={"unit": "m", "display_name": "H Std"},
+        json_schema_extra={
+            "unit": "m",
+            "display_name": "H Std",
+            "read_when": _rsl_may_run_read_when(),
+        },
     )
 
     lambda_c: FlexibleRefValue(float) = Field(
         default=0,
         description="External building surface area to plan area ratio",
-        json_schema_extra={"unit": "m2 m-2", "display_name": "Lambda C"},
+        json_schema_extra={
+            "unit": "m2 m-2",
+            "display_name": "Lambda C",
+            "read_when": read_when(
+                is_in(STORAGE_HEAT, "dyohm", "dyohm_building")
+            ),
+        },
         ge=0,
     )
 

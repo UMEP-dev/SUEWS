@@ -1,5 +1,5 @@
 # SUEWS Simplified Makefile - Essential recipes only
-.PHONY: help setup submodules dev docs-setup reinstall test test-smoke test-all test-fortran audit-deps docs livehtml contracts-site clean format bridge plugin agent-plugin
+.PHONY: help setup submodules dev docs-setup reinstall test test-smoke test-all test-fortran audit-deps docs docs-pdf livehtml contracts-site clean format bridge plugin agent-plugin
 
 # Default Python
 PYTHON := python
@@ -15,7 +15,8 @@ help:
 	@echo "  test-all   - Run ALL tests including slow and peripheral surfaces"
 	@echo "  test-fortran - Fortran unit tests (gfortran only; no Python build needed)"
 	@echo "  audit-deps - Audit Python dependencies and startup hooks"
-	@echo "  docs       - Build documentation"
+	@echo "  docs       - Build HTML documentation"
+	@echo "  docs-pdf   - Build PDF documentation (requires LaTeX / latexmk)"
 	@echo "  contracts-site - Build and validate versioned forcing/output contracts site"
 	@echo "  clean      - Smart clean (keeps .venv if active)"
 	@echo "  bridge     - Build the Rust engine CLI with its run command (needs the physics library: make dev)"
@@ -283,6 +284,9 @@ audit-deps:
 # Build documentation
 docs:
 	$(MAKE) -C docs html
+
+docs-pdf:
+	$(MAKE) -C docs latexpdf
 
 livehtml:
 	$(MAKE) -C docs livehtml

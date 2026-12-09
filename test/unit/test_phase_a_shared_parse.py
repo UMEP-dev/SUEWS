@@ -69,6 +69,7 @@ def _invoke_phase_a_cli(
     *,
     mode: str = "public",
     forcing: str = "off",
+    extra: tuple[str, ...] = (),
 ) -> tuple[int, dict]:
     runner = CliRunner()
     monkeypatch.chdir(tmp_path)
@@ -84,6 +85,7 @@ def _invoke_phase_a_cli(
             forcing,
             "--format",
             "json",
+            *extra,
             str(source),
         ],
     )
@@ -595,7 +597,9 @@ def test_duplicate_legacy_stebbs_aliases_rejected_in_public_mode(
         encoding="utf-8",
     )
 
-    exit_code, envelope = _invoke_phase_a_cli(tmp_path, monkeypatch, source)
+    exit_code, envelope = _invoke_phase_a_cli(
+        tmp_path, monkeypatch, source, extra=("--stop-on-error",)
+    )
     assert exit_code == 1, envelope
     assert envelope["status"] == "error"
     assert envelope["errors"][0]["code"] == "experimental_features_restricted"

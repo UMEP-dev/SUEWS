@@ -1253,13 +1253,11 @@ def test_validate_model_option_rcmethod2_all_params_provided(registry):
     assert all(r.status != "ERROR" for r in results)
 
 # Note: the former test_validate_model_option_rcmethod2_legacy_ext_params_supported
-# was retired in the dev6 -> dev7 rename pass. PascalCase -> dev7 backward-
-# compat is exercised by ``test_old_stebbs_ext_names_populate_new_attributes``
-# in ``test_renames.py``, which goes through the
-# ``apply_field_renames`` chain at the Pydantic constructor level (the only
-# entry point that walks every rename hop in sequence). The validator's
-# direct lookup via ``read_renamed_key`` resolves one chain at a time, and
-# the upstream Phase A precheck normalises raw YAML through
+# was retired in the dev6 -> dev7 rename pass. Older STEBBS spellings reach
+# the current names through the converter (``yaml_upgrade``), which walks
+# every rename hop in sequence; the loader reads current names only. The
+# validator's direct lookup via ``read_renamed_key`` resolves one chain at a
+# time, and the upstream pre-check normalises raw YAML through
 # ``RAW_YAML_FIELD_RENAMES`` before validators see it.
 
 def test_validate_model_option_rcmethod2_some_params_missing(registry):
@@ -2191,16 +2189,14 @@ def test_is_physics_explicitly_configured_false_for_empty_physics_mapping():
     assert cfg._needs_rsl_validation() is False
 
 
-def test_is_physics_explicitly_configured_recognises_legacy_alias():
-    """Legacy physics key names (rslmethod) still mark canonical options configured."""
+def test_legacy_physics_key_refused_not_read_as_configured():
+    """A legacy physics key name (rslmethod) is refused, not read as the current option."""
     data = _load_sample_config_dict()
     data["model"]["physics"].pop("roughness_sublayer", None)
     data["model"]["physics"]["rslmethod"] = {"value": 2}
 
-    with pytest.warns(DeprecationWarning, match="rslmethod"):
-        cfg = SUEWSConfig.from_dict(data)
-    assert cfg._is_physics_explicitly_configured("roughness_sublayer") is True
-    assert cfg._needs_rsl_validation() is True
+    with pytest.raises(ValueError, match="rslmethod"):
+        SUEWSConfig.from_dict(data)
 
 
 def test_is_physics_explicitly_configured_false_for_unknown_option():

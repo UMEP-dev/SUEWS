@@ -1176,7 +1176,6 @@ sites:
 # Helper, Biogenic Nullification, CRU Temperature, and RefValue Tests
 # ============================================================================
 import copy
-from copy import deepcopy
 from datetime import datetime
 
 import pytest

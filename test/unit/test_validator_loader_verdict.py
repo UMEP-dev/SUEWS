@@ -185,11 +185,18 @@ def test_route_gives_the_loader_verdict(
 
 
 @pytest.mark.parametrize("case", sorted(_LOADS))
-def test_controls_are_run_ready_on_the_library(tmp_path: Path, case: str) -> None:
-    """A control is not merely "not refused": it is ready to run."""
+def test_controls_have_no_errors_on_the_library(tmp_path: Path, case: str) -> None:
+    """A control is not merely "not refused": the validator finds no error in it.
+
+    Whether it is also ``run_ready`` depends on the run-time environment (a
+    source checkout without the built bridge stops at ``config_runnable``),
+    so the verdict is pinned to the two that carry no error.
+    """
     edit, label = next((e, lab) for name, e, lab in _CASES if name == case)
     path = _write(tmp_path, edit, label)
-    assert validate_config(path, forcing="on").verdict == "run_ready"
+    report = validate_config(path, forcing="on")
+    assert report.errors == [], [(i.code, i.message) for i in report.errors]
+    assert report.verdict in {"run_ready", "config_runnable"}
 
 
 def _sweep_sites() -> list[tuple[tuple, str, str]]:

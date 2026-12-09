@@ -511,6 +511,9 @@ class DurationReport:
                     "reason_code": res.reason_code,
                     "reason_details": dict(res.reason_details),
                     "comparison": res.comparison,
+                    # The two top lists and marker warnings always use the
+                    # two-band scaling, also when the total used a kind.
+                    "top_tests_scaling": COMPARISON_TWO_BAND,
                     "hardware_kind": res.hardware_kind,
                     "kind_source_runs": res.kind_source_runs,
                     "comparison_reason": res.comparison_reason,
@@ -676,10 +679,15 @@ class DurationReport:
         for lane, res in self.lanes.items():
             if not res.regressed:
                 continue
+            scaling = (
+                " (two-band scaling; the lane total used its hardware kind)"
+                if res.comparison == COMPARISON_KIND
+                else ""
+            )
             if res.top_changed_tests:
                 lines.extend([
                     "",
-                    f"### Heaviest changed tests in `{lane}`",
+                    f"### Heaviest changed tests in `{lane}`{scaling}",
                     "",
                     "| Test | Normalised CPU-s | Baseline CPU-s | Delta |",
                     "|---|---:|---:|---:|",
@@ -703,7 +711,7 @@ class DurationReport:
             if res.top_reference_increases:
                 lines.extend([
                     "",
-                    f"### Largest reference-test increases in `{lane}`",
+                    f"### Largest reference-test increases in `{lane}`{scaling}",
                     "",
                     "| Test | Normalised CPU-s | Baseline CPU-s | Delta |",
                     "|---|---:|---:|---:|",

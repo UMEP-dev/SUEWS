@@ -3119,13 +3119,20 @@ def test_schema3_matched_kind_detects_lane_and_family_slowdowns(
         _SLOW_KIND,
         family_slowdown=1.0 + 0.15 * kind_total / 25.92,
     )
-    rc, payload, _ = _judge(family, v3, "--test-file", _FAMILY_FILE)
+    rc, payload, markdown = _judge(family, v3, "--test-file", _FAMILY_FILE)
     capsys.readouterr()
     assert rc == 1
     tooling = payload["lanes"]["tooling"]
     assert tooling["comparison"] == "hardware-kind"
     assert tooling["regressed"] is True
     assert tooling["delta_percent"] == pytest.approx(15.0, abs=0.1)
+    # The top lists keep the two-band scaling, and both surfaces say so.
+    assert tooling["top_tests_scaling"] == "two-band"
+    assert tooling["top_changed_tests"]
+    assert (
+        "### Heaviest changed tests in `tooling` (two-band scaling; the lane "
+        "total used its hardware kind)"
+    ) in markdown
 
 
 def test_schema3_kind_with_fewer_than_five_runs_falls_back(

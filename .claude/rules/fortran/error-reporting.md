@@ -99,7 +99,10 @@ CALL ErrorHint(15, 'In compute_bar, input at lower bound', value, value2, notUse
 - Codes 1-99 map to hard-coded text in `src/suews/src/suews_ctrl_error.f95::ErrorHint`. [fact: git grep -n -i "SUBROUTINE ErrorHint" src/suews/src/suews_ctrl_error.f95]
   Add a new code only with an accompanying change in that file, and give it the
   next number after the highest code that is live or retired (see "Retire
-  unused `ErrorHint` codes" below), never a gap in the range. [decision: software maintainer, 2026-12-09]
+  unused `ErrorHint` codes" below), never a lower unused number such as 5, 12
+  or 16. If no number below 100 is left, report a warning through
+  `modState%errorstate%report` and a fatal error through a registered `100+`
+  code instead. [decision: software maintainer, 2026-12-09]
 - For non-fatal warnings without a numbered code, report through the
   per-grid state so the message survives the timestep and reaches the user
   (GH#1737):
@@ -123,11 +126,12 @@ CALL ErrorHint(15, 'In compute_bar, input at lower bound', value, value2, notUse
 ## Retire unused `ErrorHint` codes
 
 [decision: software maintainer, 2026-12-09] [procedure: Principle 1]
-Recognised from the diff when a change removes the last `CALL ErrorHint(<code>, ...)` for a code, or removes a branch of `ErrorHint` (origin: #2640, which left codes 34 and 40 without callers; #2752, which found 54 of 74 codes uncalled; BLUEWS removal, `dev-ref/BLUEWS_REACTIVATION.md`, which left codes 22-25).
+Recognised from the diff when a change removes the last uncommented `CALL ErrorHint(<code>, ...)` for a code, or removes a branch of `ErrorHint` (origin: #2640, which left codes 34 and 40 without callers; #2752, which found most of the 74 codes uncalled; BLUEWS removal, `dev-ref/BLUEWS_REACTIVATION.md`, which left codes 22-25).
 
-- A code in 1-99 that no `CALL ErrorHint` in `src/suews` or `src/suews_bridge` passes is retired: its branch in `ErrorHint` is removed, and its number, message and severity (warning or fatal) are added to the retired-codes comment table inside `ErrorHint`.
+- A code in 1-99 that no uncommented `CALL ErrorHint` in `src/suews` or `src/suews_bridge` passes is retired: its branch in `ErrorHint` is removed, and its number, message and severity (warning or fatal) are added to the retired-codes comment table inside `ErrorHint`. The full branch, including which values it printed, stays in git history.
 - A retired number is never given a different message, so a code quoted in an old log or forum post keeps a single meaning. Restoring the module that raised it may restore the code with its recorded message.
-- A change that retires a code states in its PR how the caller scan was run (every numeric first argument of `CALL ErrorHint`, including calls continued across lines) and that no call passes the code as a variable.
+- A change that retires a code states in its PR how the caller scan was run (every numeric first argument of an uncommented `CALL ErrorHint`, with continued lines joined and comment lines dropped) and that no call passes the code as a variable.
+- Callers outside this repository (for example a coupling built with `-Dwrf`) are not scanned. One that passes a retired code gets the `'unknown problem'` text, which is fatal, so a retiring PR lists this under its known limits.
 - Fatal codes `100+` (`set_supy_error`) are not covered here; their registry is the header described in "Register new error codes".
 
 ---

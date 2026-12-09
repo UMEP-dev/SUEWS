@@ -288,6 +288,28 @@ def test_schema_reports_a_damaged_index_as_its_own_error(
         frozen_schema.schema("2025.10")
 
 
+@pytest.mark.parametrize(
+    "manifest_bytes",
+    [b'{"files": ', b"[]", b'{"label": "2025.10"}', b'{"files": {"x": 1}}'],
+    ids=["not JSON", "not an object", "no files", "no schema digest"],
+)
+@pytest.mark.parametrize("label", ["2025.10", "2025.10.15"])
+def test_schema_reports_a_damaged_manifest_as_its_own_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, manifest_bytes: bytes, label: str
+) -> None:
+    # The index carries the damaged manifest's own digest, so only the
+    # manifest's content is wrong; by lineage label and by release tag.
+    copied = tmp_path / "artefacts"
+    shutil.copytree(ARTEFACTS, copied)
+    (copied / "2025.10" / "2025.10.15" / "manifest.json").write_bytes(manifest_bytes)
+    index = json.loads((copied / "index.json").read_bytes())
+    index["lineages"]["2025.10"]["2025.10.15"] = _digest(manifest_bytes)
+    (copied / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    monkeypatch.setattr(frozen_schema, "_artefacts_root", lambda: copied)
+    with pytest.raises(frozen_schema.FrozenSchemaError, match="manifest.json"):
+        frozen_schema.schema(label)
+
+
 HOTFIX = "2026.6.5.1"
 
 

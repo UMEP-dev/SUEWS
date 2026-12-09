@@ -113,13 +113,29 @@ def _read_index() -> tuple[dict[str, dict[str, str]], list[str]]:
 def _manifest(
     lineages: dict[str, dict[str, str]], lineage: str, release: str
 ) -> dict[str, Any]:
-    """Return a leaf's manifest, verified against the index."""
+    """Return a leaf's manifest, verified against the index.
+
+    A manifest that is not a JSON object with a ``schema.json`` digest under
+    ``files`` is refused.
+    """
     manifest_bytes = _read(lineage, release, MANIFEST_FILENAME)
     if _digest(manifest_bytes) != lineages[lineage][release]:
         raise FrozenSchemaError(
             f"{lineage}/{release}: manifest digest does not match the index"
         )
-    return json.loads(manifest_bytes.decode("utf-8"))
+    try:
+        manifest = json.loads(manifest_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise FrozenSchemaError(
+            f"{lineage}/{release}/{MANIFEST_FILENAME} is not readable JSON: {exc}"
+        ) from exc
+    files = manifest.get("files") if isinstance(manifest, dict) else None
+    if not isinstance(files, dict) or not isinstance(files.get(SCHEMA_FILENAME), str):
+        raise FrozenSchemaError(
+            f"{lineage}/{release}/{MANIFEST_FILENAME} has no {SCHEMA_FILENAME} "
+            "digest under files"
+        )
+    return manifest
 
 
 def _resolve(

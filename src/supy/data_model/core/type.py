@@ -51,7 +51,19 @@ T = TypeVar("T")
 class Reference(BaseModel):
     """Evidence supporting parameter choices (literature, data sources, expert knowledge, etc.)."""
 
-    model_config = ConfigDict(title="Reference Info")
+    # Unknown keys are refused here as on every configuration node: the
+    # loader reads only the current schema. The published JSON schema keeps
+    # the block open, as it was.
+    model_config = ConfigDict(title="Reference Info", extra="forbid")
+
+    @classmethod
+    def __get_pydantic_json_schema__(cls, core_schema, handler):  # ruff: ignore[bad-dunder-method-name]
+        """Publish the block open in the JSON schema, as before."""
+        json_schema = handler(core_schema)
+        target = handler.resolve_ref_schema(json_schema)
+        if target.get("additionalProperties") is False:
+            del target["additionalProperties"]
+        return json_schema
 
     desc: Optional[str] = Field(
         default=None, description="Description of the reference source"
@@ -439,6 +451,27 @@ class DataModelBase(BaseModel):
     registered in ``NULL_REJECTED_FIELDS`` so ``suews validate`` Phase A never
     overwrites omitted defaults with null placeholders (gh#2087).
     """
+
+    # Every configuration node refuses keys it does not declare, whichever
+    # route builds it (``from_yaml``, ``from_dict`` or ``model_validate``)
+    # and whether or not the class has a custom ``__init__`` (which would
+    # otherwise drop a call-time ``extra="forbid"``).
+    model_config = ConfigDict(extra="forbid")
+
+    # The published JSON schema keeps a block open unless the class declares
+    # it closed: that schema hides internal-only fields which configuration
+    # files still carry, so closing every block would refuse them there.
+    _json_schema_closed: ClassVar[bool] = False
+
+    @classmethod
+    def __get_pydantic_json_schema__(cls, core_schema, handler):  # ruff: ignore[bad-dunder-method-name]
+        """Keep the block open in the JSON schema unless the class declares it closed."""
+        json_schema = handler(core_schema)
+        if not cls._json_schema_closed:
+            target = handler.resolve_ref_schema(json_schema)
+            if target.get("additionalProperties") is False:
+                del target["additionalProperties"]
+        return json_schema
 
     _non_optional_ref_fields: ClassVar[dict[str, str]] = {}
 

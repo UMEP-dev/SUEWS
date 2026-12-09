@@ -68,6 +68,28 @@ def test_validate_config_reaches_run_ready_with_real_backend(tmp_path: Path) -> 
     assert summary.missing_for_run_ready == ()
 
 
+def test_suews_validate_command_reaches_run_ready_with_real_backend(
+    tmp_path: Path,
+) -> None:
+    """``suews validate --forcing on`` reports run_ready when the backend is installed.
+
+    The unit lane runs this command from source, where the verdict honestly
+    stops at config_runnable, and os_compat runs it from a wheel only on
+    Windows and macOS. This keeps the command's run_ready path checked on the
+    Linux wheel, in process; the installed console script itself is exercised
+    by the e2e witnesses in this lane.
+    """
+    cfg_path = _copy_sample_case(tmp_path / "sample")
+    result = CliRunner().invoke(
+        cli,
+        ["validate", "--dry-run", "--forcing", "on", "--format", "json", str(cfg_path)],
+    )
+    assert result.exit_code == 0, result.output
+    envelope = json.loads(result.stdout)
+    assert envelope["data"]["is_valid"] is True
+    assert envelope["data"]["verdict"] == "run_ready"
+
+
 def test_simulation_check_readiness_two_level_and_period_guards(
     tmp_path: Path,
 ) -> None:

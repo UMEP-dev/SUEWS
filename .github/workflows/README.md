@@ -40,7 +40,18 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
 - **Source-checkout lanes (`tooling`, `unit`)** start at `t=0` via
   `test-source-lane-reusable.yml` on Linux with `SUEWS_SOURCE_LANE_ONLY=1`
   without waiting for a wheel or MCP build (`unit` runs in 2 shards on PRs and
-  in the merge queue).
+  in the merge queue). Each source-lane job runs its selection in two passes:
+  everything but `serial` modules on four xdist workers, then the `serial`
+  modules without workers. Each pass writes its metrics under `$RUNNER_TEMP`;
+  the merge (`scripts/suews/pytest_ci_metrics_merge.py`, given both raw pass
+  statuses) stages the lane's document and its summary table there, and only
+  when it exits 0 does the step move the document to its `ci-metrics/` path
+  (`mv -T`, never into a directory there) and append the table to the step
+  summary; otherwise the step appends one refusal line (also printed on stderr
+  if the step summary cannot be written) and the lane publishes no document.
+  Any file already at that path is removed before the passes run, and the
+  upload step uploads only that path (`scripts/suews/README.md`, "Merging a
+  second, serial pass").
 - **Wheel-build jobs** run `physics` tests once per selected
   platform/architecture (`build-wheels-reusable.yml`). On Python/util/CI/test
   PRs outside the four full-physics triggers, `physics-core` runs inside the
@@ -51,8 +62,10 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
 - **Wheel-backed lanes (`native`, `os_compat`, `abi3_smoke`)** are chained
   behind each platform's own wheel build inside `build-wheels-reusable.yml` via
   `test-wheel-lane-reusable.yml`, so each platform starts as soon as its own
-  wheel exists. `native` and `os_compat` run on the build Python (`cp312`) per
-  built OS; `abi3_smoke` installs the `cp312-abi3` wheel onto non-floor CPython
+  wheel exists. `native` runs on the build Python (`cp312`) per built OS and
+  `os_compat` per built Windows and macOS platform (on Linux every `os_compat`
+  test is already selected in its primary lane, so a default Linux-only pull
+  request has no `os_compat` job); `abi3_smoke` installs the `cp312-abi3` wheel onto non-floor CPython
   versions (`cp315` on PRs; `cp313`..`cp315` nightly and on tag releases;
   skipped in the merge queue).
 - **Three layers.** Pull requests build and test on Linux only (add

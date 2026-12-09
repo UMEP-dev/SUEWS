@@ -67,14 +67,17 @@ def test_retired_or_unit_override_rejected(key):
         SoilObservationConfig(layer_depth=0.2, **{key: 1})
 
 
-@pytest.mark.parametrize("key", ["soil_moisture", "soil_moisture_deficit", "smdmethod", "smd_method"])
-def test_selector_aliases(key):
-    assert ModelPhysics(**{key: "observed"}).soil_moisture.value.value == 1
+def test_selector_reads_current_name():
+    assert ModelPhysics(soil_moisture="observed").soil_moisture.value.value == 1
     with pytest.raises(ValueError):
-        ModelPhysics(**{key: 2})
-    if key != "soil_moisture":
-        with pytest.raises(ValueError):
-            ModelPhysics(**{key: 0, "soil_moisture": 0})
+        ModelPhysics(soil_moisture=2)
+
+
+@pytest.mark.parametrize("key", ["soil_moisture_deficit", "smdmethod", "smd_method"])
+def test_selector_old_names_refused(key):
+    # The loader reads only current names; ``suews convert`` renames these.
+    with pytest.raises(ValueError, match=key):
+        ModelPhysics(**{key: "observed"})
 
 
 @pytest.mark.parametrize("value", [None, 0, -999, float("nan"), float("inf"), 1.1, 0.39])

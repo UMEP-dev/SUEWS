@@ -421,8 +421,10 @@ def test_phase_c_extra_forbidden_emits_drift_hint_in_single_pass(
     hint_issues = [i for i in result.issues if i.code == "C.SCHEMA_DRIFT_HINT"]
     assert len(hint_issues) == 1
     assert hint_issues[0].severity == SEVERITY_INFO
-    assert "Detected schema version: 2026.1" in hint_issues[0].message
-    assert "suews-convert -i <old.yml> -o <new.yml>" in hint_issues[0].message
+    # The file was converted in memory already, so the hint names the key
+    # instead of suggesting a conversion that would keep it (#2690).
+    assert "labelled 2026.1 and was converted in memory" in hint_issues[0].message
+    assert "suews-convert" not in hint_issues[0].message
 
 
 @pytest.mark.e2e
@@ -438,8 +440,8 @@ def test_phase_c_extra_forbidden_emits_drift_hint_in_single_pass(
         (
             "older",
             "C",
-            "Detected schema version: 2026.1",
-            "-f <release-tag>",
+            "labelled 2026.1 and was converted in memory",
+            "suews-convert",
         ),
         (
             "unsigned",
@@ -450,8 +452,8 @@ def test_phase_c_extra_forbidden_emits_drift_hint_in_single_pass(
         (
             "older",
             "BC",
-            "suews-convert -i <old.yml> -o <new.yml>",
-            "-f <release-tag>",
+            "converting the file again keeps them",
+            "suews-convert",
         ),
         (
             "current",

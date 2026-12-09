@@ -144,6 +144,7 @@ jobs:
           echo "Source lane ${LANE} (${TIER}): -m '${EXPR}'"
 
       - name: Install pure-Python dependencies and run wheel-free source lane
+        id: tests
         shell: bash
         env:
           LANE: ${{ inputs.lane }}
@@ -163,14 +164,97 @@ jobs:
           if [[ -n "$SHARD" ]]; then
             SHARD_ARGS=(-p scripts.suews.pytest_shard --suews-shard "${SHARD/-of-//}")
           fi
-          python -m pytest -p scripts.suews.pytest_ci_metrics test \
-            -m "$MARKER_EXPR" -v --tb=short --durations=25 -n 4 --dist worksteal "${SHARD_ARGS[@]}"
+          # Two passes over one selection (gh#2705). The parallel pass runs
+          # everything but `serial` modules on four xdist workers; the serial
+          # pass then runs the `serial` modules in one process, so a heavy
+          # module fixture has the runner to itself. The shard plugin splits
+          # by node-id hash, so both passes take their tests from the same
+          # shard and together run exactly what one pass over "$MARKER_EXPR"
+          # would. Both passes run even if the first fails. Exit status 5
+          # (nothing selected) is expected of a pass whose half of the
+          # selection is empty, and counts only when both are empty, as one
+          # pass would. The step exits with the larger pytest status of the
+          # passes that selected tests (5 when neither did), the status the
+          # merged metrics record; if that is 0, with the merge's status.
+          # Each pass writes its metrics under $RUNNER_TEMP. The merge is a
+          # file-to-file step: given both raw pass statuses (5 included), it
+          # stages the lane's document and its summary table under
+          # $RUNNER_TEMP, and refuses if either document records a different
+          # status. Only when it exits 0 does this step append the staged
+          # table to the step summary, move the staged document to
+          # $SUEWS_CI_METRICS with `mv -T`, which never moves it into a
+          # directory standing at that path, and then write published=true to
+          # GITHUB_OUTPUT; otherwise, or if any of these fails, it prints one
+          # refusal line on stderr, appends it to the step summary if it can,
+          # and publishes no lane document, so the guards downstream see the
+          # lane as missing rather than as a document of one pass. A
+          # publication failure counts as the merge's status does. The upload
+          # step runs only when published is true, so a file or a directory
+          # left at $SUEWS_CI_METRICS by anything but this publication is
+          # never uploaded. A file already at $SUEWS_CI_METRICS (in a fresh
+          # runner there is none) is removed before the passes run; if the
+          # removal fails, the step stops before the passes run.
+          if [[ ! -d "$SUEWS_CI_METRICS" || -L "$SUEWS_CI_METRICS" ]]; then
+            rm -f -- "$SUEWS_CI_METRICS"
+          fi
+          PARALLEL_METRICS="$RUNNER_TEMP/ci-metrics-parallel-pass.json"
+          SERIAL_METRICS="$RUNNER_TEMP/ci-metrics-serial-pass.json"
+          STAGED_METRICS="$RUNNER_TEMP/ci-metrics-merged.json"
+          STAGED_SUMMARY="$RUNNER_TEMP/ci-metrics-merged-summary.md"
+          STEP_SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/null}"
+          parallel_status=0
+          GITHUB_STEP_SUMMARY='' SUEWS_CI_METRICS="$PARALLEL_METRICS" \
+            python -m pytest -p scripts.suews.pytest_ci_metrics test \
+            -m "($MARKER_EXPR) and not serial" -v --tb=short --durations=25 -n 4 --dist worksteal \
+            "${SHARD_ARGS[@]}" || parallel_status=$?
+          serial_status=0
+          GITHUB_STEP_SUMMARY='' SUEWS_CI_METRICS="$SERIAL_METRICS" \
+            python -m pytest -p scripts.suews.pytest_ci_metrics test \
+            -m "($MARKER_EXPR) and serial" -v --tb=short --durations=25 -n 0 \
+            "${SHARD_ARGS[@]}" || serial_status=$?
+          echo "pytest exit status: parallel pass ${parallel_status}, serial pass ${serial_status}"
+          merge_status=0
+          python scripts/suews/pytest_ci_metrics_merge.py merge \
+            --output "$STAGED_METRICS" --summary-output "$STAGED_SUMMARY" \
+            --parallel-status "$parallel_status" --serial-status "$serial_status" \
+            "$PARALLEL_METRICS" "$SERIAL_METRICS" || merge_status=$?
+          publish_status=0
+          if (( merge_status == 0 )); then
+            { cat "$STAGED_SUMMARY" >> "$STEP_SUMMARY" \
+              && mkdir -p "$(dirname "$SUEWS_CI_METRICS")" \
+              && mv -T -- "$STAGED_METRICS" "$SUEWS_CI_METRICS" \
+              && printf 'published=true\n' >> "$GITHUB_OUTPUT"; } || publish_status=$?
+            if (( publish_status != 0 )); then
+              rm -f "$SUEWS_CI_METRICS" 2>/dev/null || true
+            fi
+          fi
+          if (( merge_status != 0 || publish_status != 0 )); then
+            refusal="Pytest CI metrics not published (merge status ${merge_status}, publication status ${publish_status}); this lane uploads no metrics document."
+            printf '%s\n' "$refusal" >&2
+            { printf '%s\n' "$refusal" >> "$STEP_SUMMARY"; } 2>/dev/null || true
+          fi
+          if (( parallel_status == 5 && serial_status == 5 )); then
+            test_status=5
+          else
+            if (( parallel_status == 5 )); then parallel_status=0; fi
+            if (( serial_status == 5 )); then serial_status=0; fi
+            test_status=$(( parallel_status > serial_status ? parallel_status : serial_status ))
+          fi
+          echo "tests: ${test_status}; metrics merge: ${merge_status}; publication: ${publish_status}"
+          if (( test_status != 0 )); then exit "$test_status"; fi
+          if (( merge_status != 0 )); then exit "$merge_status"; fi
+          exit "$publish_status"
 
       - name: Upload source-lane test metrics
-        if: always()
+        # always(), so the document is uploaded when the tests failed; only
+        # when the step above published it, so nothing else at that path is.
+        if: always() && steps.tests.outputs.published == 'true'
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7
         with:
           name: ci-metrics-${{ inputs.lane }}-${{ matrix.cell.python_version }}-manylinux-x86_64${{ matrix.cell.shard && format('-shard-{0}', matrix.cell.shard) || '' }}
-          path: ci-metrics/*.json
+          # The one lane document the step above publishes, by the same path
+          # as its SUEWS_CI_METRICS, so no other file under ci-metrics/ is
+          # uploaded in its place.
+          path: ci-metrics/${{ inputs.lane }}-${{ matrix.cell.python_version }}-manylinux-x86_64${{ matrix.cell.shard && format('-shard-{0}', matrix.cell.shard) || '' }}.json
           if-no-files-found: error
           retention-days: 14

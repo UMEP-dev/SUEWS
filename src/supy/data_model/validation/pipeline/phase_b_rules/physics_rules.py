@@ -640,6 +640,10 @@ def validate_model_option_dependencies(context) -> List[ValidationResult]:
     netradiationmethod = physics.read("net_radiation")
     stebbsmethod = physics.stebbs_method
     rcmethod = physics.stebbs_value("capacitance")
+    # Reading the field first raises InvalidFieldValue for a name that
+    # matches no scheme, so the rule is skipped over it rather than judged
+    # with the emissions method unknown.
+    physics.read("emissions")
     try:
         # Resolves flat codes, readable names and the orthogonal heat/co2 form.
         emissionsmethod = resolve_emissions_code(physics.raw)

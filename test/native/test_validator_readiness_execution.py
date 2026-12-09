@@ -55,11 +55,10 @@ def _copy_sample_case(dest_dir: Path, data: dict) -> Path:
 
 def _building_dyohm(method: int, lambda_c: float) -> dict:
     data = _load_sample_dict()
-    # Public structured form, valid for the CLI's JSON-schema check as well.
-    data["model"]["physics"]["storage_heat"] = {
-        "scheme": {6: "dyohm", 8: "dyohm_building"}[method],
-        "ohm_inc_qf": "exclude",
-    }
+    # Readable token plus the flat OHMIncQF switch, valid for the CLI's
+    # JSON-schema check as well.
+    data["model"]["physics"]["storage_heat"] = {6: "dyohm", 8: "dyohm_building"}[method]
+    data["model"]["physics"]["ohm_inc_qf"] = "exclude"
     data["sites"][0]["properties"]["lambda_c"] = {"value": lambda_c}
     return data
 
@@ -196,7 +195,8 @@ def _stebbs_storage(data: dict) -> None:
     # STEBBS storage heat (7) needs SPARTACUS and no DyOHM building surface.
     physics = data["model"]["physics"]
     physics["stebbs"]["enabled"] = True
-    physics["storage_heat"] = {"scheme": "stebbs", "ohm_inc_qf": "exclude"}
+    physics["storage_heat"] = "stebbs"
+    physics["ohm_inc_qf"] = "exclude"
     physics["net_radiation"] = {"value": 1001}
     props = data["sites"][0]["properties"]
     land_cover = props["land_cover"]

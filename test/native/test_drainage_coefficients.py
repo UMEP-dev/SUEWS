@@ -218,8 +218,12 @@ def test_zero_and_reference_survive_handoff(data, equation, legacy):
     params["drain_coef_1"] = {"value": 1.25, "ref": {"desc": "Coefficient source"}}
     params["drain_coef_2"] = 0.0
     if legacy:
+        # The loader reads only the current name; ``suews convert`` renames it.
         paved = data["sites"][0]["properties"]["land_cover"]["paved"]
         paved["storedrainprm"] = paved.pop("storage_drain_params")
+        with pytest.raises(ValueError, match="storedrainprm"):
+            SUEWSConfig(**data)
+        return
     cfg = SUEWSConfig(**data)
     emitted = storage(_yaml_load(config_to_engine_yaml(cfg)))
     assert emitted["drain_coef_1"]["value"] == 1.25

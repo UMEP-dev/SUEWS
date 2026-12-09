@@ -1,6 +1,11 @@
 {
   "build": {
     "compilers": {
+      "c": {
+        "full_version": "cc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11)",
+        "id": "gcc",
+        "version": "10.2.1"
+      },
       "fortran": {
         "full_version": "GNU Fortran (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11)",
         "id": "gcc",
@@ -8,16 +13,16 @@
       }
     },
     "fortran_build_profile": "release",
-    "git_commit": "db1ee4f",
-    "source_ref": "db1ee4fbe7a482ce0eb8bfb872e7be2816c45621",
-    "source_tree": "e4d1b431daf52f5fc8f168c0cf5239ce07869413",
-    "supy_version": "2026.12.3.dev11"
+    "git_commit": "b6c6a72",
+    "source_ref": "b6c6a724c2be002a80e8946c492220f45dbd3389",
+    "source_tree": "64eb2db984805f13e4b5b6ac25884d8dcb15513e",
+    "supy_version": "2026.12.7.dev2"
   },
   "column_names_sha256": "1f6b28f98506b531b5c6531dd353feb033ee62d67e879e6dd941b7a63b26bc31",
   "columns": 113,
   "float_format": "%.7g",
   "format_version": 1,
-  "generated_utc": "2026-12-03T10:36:47Z",
+  "generated_utc": "2026-12-07T12:22:42Z",
   "platform": {
     "libc": "glibc 2.17",
     "machine": "x86_64",
@@ -29,63 +34,63 @@
   "shards": [
     {
       "name": "sample_output_2012-01.csv",
-      "sha256": "5d9a7d4a23768a9e99884e192ccf6362c799a2ffe76ac0b8306ef67983a4bebd",
-      "size_bytes": 6768182
+      "sha256": "6f976af5d0c08dd9c6475622db8012c8e9fc857778b4c10d53ff185dc585884e",
+      "size_bytes": 6768405
     },
     {
       "name": "sample_output_2012-02.csv",
-      "sha256": "cf197979845679c04a9279b8d28d27b84cc36410471b1c4d99f006866a40ec4b",
-      "size_bytes": 6305875
+      "sha256": "b12dceedf6144b7b60f2cd1c38b2afab93b6e9f40a8b837aed4a698a1acc1579",
+      "size_bytes": 6305941
     },
     {
       "name": "sample_output_2012-03.csv",
-      "sha256": "44f3463593932677e92375da04080252665413bfecb714e7afeddf78fcf914c7",
-      "size_bytes": 6661356
+      "sha256": "693704c6fd1065598a6d22b0d8cf4d61c3f9b975881f3c6546c67f1f75cc97c6",
+      "size_bytes": 6661421
     },
     {
       "name": "sample_output_2012-04.csv",
-      "sha256": "b83a2de42420568955af2b3fad91f69dd11f9311a7d636e22a61748c91eb3013",
-      "size_bytes": 6737601
+      "sha256": "b8cc44136b649ac51d4181c622eadc7fddf974c67529e5a07c8b2ecaa8d897d3",
+      "size_bytes": 6737807
     },
     {
       "name": "sample_output_2012-05.csv",
-      "sha256": "7878ebb56011c4451060fbbee58adafacacbb755366ff604fec2f679213ff8cd",
-      "size_bytes": 6729799
+      "sha256": "76438b9c750e79389ae478f6bd0e5305711c0d9adb34a3f7e98ee8d9abe090dc",
+      "size_bytes": 6729685
     },
     {
       "name": "sample_output_2012-06.csv",
-      "sha256": "96f84b16f6fcdf0c1ba1d79dbad45cdee3e4020c744c2d0ff1eade13161f5ebe",
-      "size_bytes": 6603915
+      "sha256": "eb34768226164e7a06f893999f8d33a7723dd89a2cf475f07be9a7f33d2c0f66",
+      "size_bytes": 6603829
     },
     {
       "name": "sample_output_2012-07.csv",
-      "sha256": "dce7ef8fdfe1b459e16e95043cc83e866a31e18edf3cedecbf4e3bae0773631c",
-      "size_bytes": 6837968
+      "sha256": "346ec50c1de5eda19313ac42d669e2d480c01225fa3eb1475f391f681299a552",
+      "size_bytes": 6837906
     },
     {
       "name": "sample_output_2012-08.csv",
-      "sha256": "7797f866cc41195a9e333701a2775b87f076d1d2937254c65e84bde9510d1037",
-      "size_bytes": 6697990
+      "sha256": "73e3f37d7eb9a9f9d7a25a30e0bd394dab6807a3c9335e0cf7b189648b862596",
+      "size_bytes": 6697920
     },
     {
       "name": "sample_output_2012-09.csv",
-      "sha256": "89b81c2b7d08faaa5c4e4d60f9697a1ef16b701d30d3a8804d3affbbc6ddd840",
-      "size_bytes": 6488445
+      "sha256": "6debd496826926671d23c8ecc78c54c5069bd9ad48d02479666ef1e309bfd46e",
+      "size_bytes": 6488381
     },
     {
       "name": "sample_output_2012-10.csv",
-      "sha256": "b949521836366778f728c73e0ce6fe31e3f934b712dbaf94f69a3cf8682556ec",
-      "size_bytes": 6930157
+      "sha256": "48c3a60db568264de7429317226761fcef3b0f6476e3e10654a1156a1f22c422",
+      "size_bytes": 6930122
     },
     {
       "name": "sample_output_2012-11.csv",
-      "sha256": "6d5b77d0b8caccf09cc4d3db621c91518548ced53d19e9292ab5e83e27d673fb",
-      "size_bytes": 6706733
+      "sha256": "e27b2078e1910fefda619230fda507dd9de88d4f32acc6d2ffc4855a6723a33c",
+      "size_bytes": 6706835
     },
     {
       "name": "sample_output_2012-12.csv",
-      "sha256": "adbea1e79e45c9ed00273ed4a206f76fe86f3920c5ebf4ce205a88441056763a",
-      "size_bytes": 6937180
+      "sha256": "e839d4b58a0ccdec8d71b2e55cec7950bbec7daee10c9c075c37c94a155cf827",
+      "size_bytes": 6937253
     }
   ]
 }

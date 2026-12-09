@@ -3,6 +3,9 @@ name: Exercise-docs gate
 # gh#2187: a pull request that changes a hand-written documentation page
 # (`:doc-source: hand-written`) needs a current exercise-docs PR report comment
 # and the `0-docs:exercised` label applied by a maintainer other than its author.
+# The software maintainer (MAINTAINERS.md, at the base commit) may also sign off
+# a pull request they authored: decision by the software maintainer, 2026-12-06,
+# because every pull request opened through their agent tooling carries their login.
 # The checker is `.github/scripts/check_exercise_docs.py`; its docstring states
 # the three conditions.
 #

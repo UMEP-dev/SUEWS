@@ -627,7 +627,8 @@ jobs:
       build_profile: ${{ inputs.build_profile || 'release' }}
       # Schema 2 wheel-backed lanes (#2349 W1-6):
       # - native runs once per built OS on cp312 (the abi3 build floor).
-      # - os_compat runs the cross-OS slice on cp312 across every built OS.
+      # - os_compat runs the cross-OS slice on cp312 on every built non-Linux OS
+      #   (on Linux each os_compat test already runs in its primary lane).
       # - abi3_smoke installs the cp312-abi3 wheel onto non-floor CPythons
       #   (cp315 on PRs, cp313..cp315 on nightly/tag, skipped on merge_group).
       # The quoted runner label is the containment key so "macos-15" never
@@ -1663,7 +1664,16 @@ jobs:
           NATIVE_RESULT: ${{ needs.build_wheels.result }}
           PHYSICS_RESULT: ${{ needs.build_wheels.result }}
           OS_COMPAT_RESULT: ${{ needs.build_wheels.result }}
-          OS_COMPAT_REQUIRED: ${{ (needs.detect-changes.outputs.needs-build == 'true' || needs.determine_matrix.outputs.physics_change == 'true') && contains(needs.determine_matrix.outputs.os_compat_buildplat || needs.determine_matrix.outputs.buildplat, '"ubuntu-latest"') && 'true' || 'false' }}
+          # os_compat cells run inside build_wheels, so its result is build_wheels';
+          # required whenever wheels are, including when determine_matrix schedules
+          # no os_compat cell (it never schedules Linux, and the default PR matrix
+          # is Linux only).
+          OS_COMPAT_REQUIRED: ${{ (needs.detect-changes.outputs.needs-build == 'true' || needs.determine_matrix.outputs.physics_change == 'true') && 'true' || 'false' }}
+          # The scheduled cells, so the gate reports an empty list as "none
+          # scheduled" instead of a success no os_compat cell earned.
+          OS_COMPAT_BUILDPLAT: ${{ needs.determine_matrix.outputs.os_compat_buildplat }}
+          # Every non-Linux platform built must have one of those cells.
+          BUILT_PLATFORMS: ${{ needs.determine_matrix.outputs.buildplat }}
           ABI3_SMOKE_RESULT: ${{ needs.determine_matrix.outputs.abi3_smoke_buildplat != '[]' && needs.build_wheels.result || 'skipped' }}
           ABI3_SMOKE_PYTHON: ${{ needs.determine_matrix.outputs.abi3_smoke_python || '[]' }}
           ABI3_SMOKE_REQUIRED: ${{ (needs.detect-changes.outputs.needs-build == 'true' || needs.determine_matrix.outputs.physics_change == 'true') && needs.determine_matrix.outputs.abi3_smoke_python != '[]' && 'true' || 'false' }}

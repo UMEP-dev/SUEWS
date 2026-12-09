@@ -433,7 +433,7 @@ def test_public_abc_forcing_option_reaches_shared_phase_a(source, route, forcing
     payload["model"]["control"]["forcing"]["file"]["value"] = "missing-forcing.txt"
     source.write_text(yaml.dump(payload, Dumper=_YAML_DUMPER, sort_keys=False), encoding="utf-8")
     original = _snapshot(list(source.parent.iterdir()))
-    result = _run(route, source, "off", extra=("--forcing", forcing))
+    result = _run(route, source, "off", extra=("--forcing", forcing, "--stop-on-error"))
     envelope = json.loads(result.stdout)
     if forcing == "on":
         assert result.returncode == 1
@@ -627,7 +627,7 @@ def test_installed_validator_legacy_stream_usage_and_public_restriction(source):
     payload = _load_sample_dict()
     payload["model"]["physics"]["stebbs"]["enabled"] = {"value": True}
     source.write_text(yaml.dump(payload, Dumper=_YAML_DUMPER, sort_keys=False), encoding="utf-8")
-    restricted = _encoded_validate(source, [source], "cp1252")
+    restricted = _encoded_validate(source, [source, "--stop-on-error"], "cp1252")
     assert restricted.returncode == 1
     assert "[X] Configuration contains experimental features restricted in public mode:" in restricted.stdout
     assert "  - STEBBS is enabled" in restricted.stdout

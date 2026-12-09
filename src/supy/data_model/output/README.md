@@ -61,7 +61,10 @@ appends nine explicitly named DailyState water-use columns (`WU_<veg>_total`,
 `WU_<veg>_auto`, `WU_<veg>_manual` for `EveTr`, `DecTr` and `Grass`) with the
 same values as `WU_<veg>1..3`, and marks the numbered columns as deprecated in
 their descriptions; existing columns, ordinals, levels and values are
-unchanged. A group is covered when that group is
+unchanged. Output contract `3.1.1` describes the STEBBS `QEC_bldg_FA` column as
+the energy consumption plus sensible occupant metabolism, with latent
+metabolism not included, as the kernel computes it; every name, unit, group,
+ordinal, level and value is unchanged. A group is covered when that group is
 present; the contract does not promise that every optional group is emitted by
 every run.
 

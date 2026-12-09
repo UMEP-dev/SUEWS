@@ -271,7 +271,7 @@ class TestFromYamlDriftHints:
     def test_drift_hint_names_detected_schema_version(
         self, sample_config_dict, tmp_path
     ):
-        """When the YAML declares schema_version, it shows up as 'Detected'."""
+        """An older label is named; convert is not suggested after the load converted it."""
         # ARRANGE
         drifted = dict(sample_config_dict)
         drifted["schema_version"] = "2025.12"
@@ -283,8 +283,8 @@ class TestFromYamlDriftHints:
             SUEWSConfig.from_yaml(str(path))
 
         message = str(excinfo.value)
-        assert "Detected schema version: 2025.12" in message
-        assert "suews-convert -i <old.yml> -o <new.yml>" in message
+        assert "labelled 2025.12 and was converted in memory" in message
+        assert "suews-convert" not in message
 
     def test_unsigned_yaml_hint_requests_from_ver(self, sample_config_dict, tmp_path):
         """Unsigned YAMLs must not be told to run the bare suews-convert command.
@@ -370,16 +370,16 @@ class TestDictInputHardening:
         with pytest.raises(ValueError, match="renamed to 'water_use'"):
             SUEWSConfig.from_dict(drifted)
 
-    def test_before_validator_alias_remains_accepted(self, sample_config_dict):
-        """Strict extras run after compatibility validators consume aliases."""
+    def test_old_control_spelling_refused_with_path(self, sample_config_dict):
+        """The loader reads only current names: ``forcing_file`` is refused, not coerced."""
         from copy import deepcopy
 
         legacy = deepcopy(sample_config_dict)
         forcing = legacy["model"]["control"].pop("forcing")
         legacy["model"]["control"]["forcing_file"] = forcing["file"]
 
-        config = SUEWSConfig.from_dict(legacy)
-        assert config.model.control.forcing.file is not None
+        with pytest.raises(ValueError, match=r"model\.control\.forcing_file"):
+            SUEWSConfig.from_dict(legacy)
 
     def test_explicit_unchecked_path_preserves_bypass(self, sample_config_dict):
         """The named model_construct path remains intentionally unchecked."""

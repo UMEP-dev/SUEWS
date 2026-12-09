@@ -13,6 +13,7 @@ from contextlib import nullcontext as _nullcontext, redirect_stdout
 import io
 import logging
 from pathlib import Path
+from collections.abc import Callable
 from typing import Optional, List
 import jsonschema
 from rich import box
@@ -69,7 +70,6 @@ try:
     from ..data_model.core.physics_families import flatten_physics_in_config
     from ..data_model.configuration.version import CURRENT_SCHEMA_VERSION
     from ..data_model.configuration.publisher import generate_json_schema
-    from ..data_model.configuration.migration import check_migration_needed
 except ImportError:
     # Fallback for direct script execution
     import sys
@@ -80,11 +80,6 @@ except ImportError:
     from supy.data_model.core.physics_families import flatten_physics_in_config
     from supy.data_model.configuration.version import CURRENT_SCHEMA_VERSION
     from supy.data_model.configuration.publisher import generate_json_schema
-    from supy.data_model.configuration.migration import check_migration_needed
-
-# Capture the default function object so monkeypatching ``check_migration_needed``
-# in tests still calls the patched 1-argument callable directly.
-_DEFAULT_CHECK_MIGRATION_NEEDED = check_migration_needed
 
 console = Console()
 
@@ -100,6 +95,45 @@ def _console_text(value: str, style: str = "") -> Text:
 def _status_text(message: str, ok: bool) -> Text:
     marker = "[OK]" if ok else "[X]"
     return _console_text(f"{marker} {message}", "green" if ok else "red")
+
+
+# Field names the dry run removes from its copy when their scheme is off
+# (gh#2363). The Phase A pre-check reads the read conditions declared on the
+# schema instead (gh#2686); moving the dry run onto them is outside that
+# change, so these sets are the dry run's own until it does.
+_EHC_IMPLICIT_PHYSICS_FIELDS = frozenset(
+    {
+        "control_ehc_stability",
+        "control_ehc_initial_profile",
+        "resistance_ehc_indoor_roof",
+        "resistance_ehc_indoor_wall",
+    }
+)
+_BIOGENIC_CO2_SURFACE_FIELDS = frozenset(
+    {
+        "alpha_bio_co2",
+        "beta_bio_co2",
+        "beta_enh_bioco2",
+        "alpha_enh_bioco2",
+        "resp_a",
+        "resp_b",
+        "min_res_bioco2",
+        "theta_bio_co2",
+    }
+)
+_OHM_SURFACE_FIELDS = frozenset(
+    {
+        "ohm_coef",
+        "ohm_threshsw",
+        "ohm_threshwd",
+        "ohm_threshold_summer_winter",
+        "ohm_threshold_wet_dry",
+    }
+)
+_SNOW_SURFACE_FIELDS = frozenset({"snowpacklimit", "snowpack_limit"})
+_SPARTACUS_ONLY_VL_FIELDS = frozenset(
+    {"veg_frac", "veg_scale", "veg_ext", "roofs", "walls"}
+)
 
 
 def _normalise_config_for_current_schema(config: object) -> object:
@@ -122,11 +156,6 @@ def _normalise_config_for_current_schema(config: object) -> object:
         site_runoff_to_water_active,
     )
     from ..data_model.validation.pipeline.phase_a import (
-        _BIOGENIC_CO2_SURFACE_FIELDS,
-        _EHC_IMPLICIT_PHYSICS_FIELDS,
-        _OHM_SURFACE_FIELDS,
-        _SNOW_SURFACE_FIELDS,
-        _SPARTACUS_ONLY_VL_FIELDS,
         _resolve_phase_a_physics_context,
         _surface_thermal_layer_contract,
     )
@@ -335,10 +364,15 @@ def validate_single_file(
     *,
     run_schema: bool = True,
     run_pydantic: bool = True,
+    run_critical_physics: bool = True,
     warnings: Optional[List] = None,
 ) -> tuple[bool, List]:
     """
     Validate a single configuration file.
+
+    ``run_critical_physics`` and ``run_pydantic`` together are the model
+    check; ``--stop-on-error`` dry runs defer both until the structural and
+    scientific checks report no blocking error.
 
     Returns:
         Tuple of (is_valid, list_of_errors)
@@ -359,30 +393,45 @@ def validate_single_file(
             schema_version is None or schema_version == CURRENT_SCHEMA_VERSION
         )
 
-        # Only flag migration pressure when validating against the current
-        # schema. An explicit older target version is a schema-only check.
-        # Reuse the already-parsed document before flattening when the default
-        # helper is active, avoiding a duplicate full YAML parse.
+        # Read the label as the loader does (``to_current_schema``): a file
+        # labelled with an older schema is checked after the same in-memory
+        # conversion ``suews run`` applies, with a warning; a label with no
+        # route is an error. An explicit older target version is a
+        # schema-only check and reads the file as written.
         if target_is_current:
-            if check_migration_needed is _DEFAULT_CHECK_MIGRATION_NEEDED:
-                needs_migration = check_migration_needed(
-                    str(file_path), _parsed_config=config
-                )
-            else:
-                needs_migration = check_migration_needed(str(file_path))
-            if needs_migration:
+            from ..util.converter.yaml_upgrade import (
+                YamlUpgradeError,
+                to_current_schema,
+            )
+
+            try:
+                current = to_current_schema(config)
+            except YamlUpgradeError as exc:
+                current = None
+                message = str(exc)
                 if ValidationError:
                     errors.append(
                         ValidationError(
                             code=ErrorCode.SCHEMA_VERSION_MISMATCH,
-                            message="Configuration uses old schema version and may need migration",
+                            message=message,
                             location=str(file_path),
                         )
                     )
                 else:
-                    errors.append(
-                        "Configuration uses old schema version and may need migration"
-                    )
+                    errors.append(message)
+            if current is not None and current.source_label is not None:
+                config = current.document
+                notice = (
+                    f"Configuration is labelled schema {current.source_label}; "
+                    f"checked after converting it in memory to "
+                    f"{CURRENT_SCHEMA_VERSION}. Run `suews convert` to save the "
+                    "converted file."
+                )
+                if warnings is not None:
+                    warnings.append(notice)
+                for advisory in current.advisories:
+                    if warnings is not None:
+                        warnings.append(advisory)
 
         flatten_physics_in_config(config)
 
@@ -428,6 +477,7 @@ def validate_single_file(
         # agree on omitted required physics switches (top-level and STEBBS).
         if (
             target_is_current
+            and run_critical_physics
             and CRITICAL_PHYSICS_PARAMS
             and isinstance(config, dict)
             and isinstance(config.get("model", {}), dict)
@@ -731,6 +781,39 @@ _DRY_RUN_SUPPRESSED_ADVISORY_CODES = frozenset(
 )
 
 
+def _append_engine_contract_errors(path: Path, errors: list) -> None:
+    """Add configuration-only engine-contract errors beside other errors.
+
+    Collecting every issue, an error elsewhere must not hide an independent
+    engine-contract error (a missing drainage block, for example); the
+    readiness checks that would report it run only on a clean configuration.
+    """
+    from ..data_model.validation.readiness import (
+        engine_contract_issues_alongside_errors,
+    )
+
+    reported = [getattr(err, "message", str(err)) for err in errors]
+    try:
+        issues = engine_contract_issues_alongside_errors(
+            None, source_path=path, reported_messages=reported
+        )
+    except Exception:
+        return
+    for issue in issues:
+        if ValidationError and ErrorCode:
+            errors.append(
+                ValidationError(
+                    code=ErrorCode.VALIDATION_FAILED,
+                    message=issue.message,
+                    field=issue.yaml_path or "runtime",
+                    location=str(path),
+                    details={"issue_code": issue.code, "phase": issue.phase},
+                )
+            )
+        else:
+            errors.append(issue.message)
+
+
 def _append_dry_run_engine_errors(
     path: Path,
     *,
@@ -740,10 +823,16 @@ def _append_dry_run_engine_errors(
     errors: List,
     target_is_current: bool,
     science_fixes: str = "suggest",
-    continue_on_error: bool = False,
+    continue_on_error: bool = True,
     warnings: Optional[List] = None,
+    deferred_model_check: Callable[[], list] | None = None,
 ) -> str:
     """Augment dry-run errors with unified public-mode and in-memory A/B/C checks.
+
+    ``deferred_model_check`` (used with ``--stop-on-error``) runs the model
+    check only once the earlier checks and the in-memory engine report no
+    blocking error, and before the readiness checks, so the run stops at the
+    first stage that fails.
 
     Returns the canonical Tree-2 readiness verdict for *path*.
     """
@@ -819,6 +908,11 @@ def _append_dry_run_engine_errors(
                 })
         return "cannot_run" if errors else "partial"
 
+    # With --stop-on-error the run stops at the first stage that fails: the
+    # file check above has already failed, so the engine does not run.
+    if not continue_on_error and errors:
+        return "cannot_run"
+
     engine_pipeline = "ABC" if science_fixes == "apply" else "AB"
     try:
         engine_report = ValidationEngine().validate(
@@ -872,6 +966,8 @@ def _append_dry_run_engine_errors(
             warnings.append(warn_entry)
 
     if not engine_report.has_errors:
+        if deferred_model_check is not None and not errors:
+            errors.extend(deferred_model_check())
         if errors:
             return "cannot_run"
         if engine_pipeline == "ABC":
@@ -1135,10 +1231,14 @@ def _append_dry_run_engine_errors(
     help="Handle Phase B scientific transformations",
 )
 @click.option(
-    "--continue-on-error",
-    is_flag=True,
-    default=False,
-    help="Continue running downstream read-only phases after an earlier phase reports errors",
+    "--continue-on-error/--stop-on-error",
+    default=True,
+    show_default=True,
+    help=(
+        "Collect every issue in one run (default), or stop once a stage "
+        "(structural, scientific or model check) has reported a blocking "
+        "error; the rest of that stage still runs"
+    ),
 )
 @click.pass_context
 def cli(
@@ -1293,6 +1393,10 @@ def cli(
         path = Path(files[0])
         abc_warnings: List = []
         apply_transformed_abc = target_is_current and science_fixes == "apply"
+        # With --stop-on-error the model check waits for the structural and
+        # scientific checks (with or without --science-fixes apply);
+        # collecting every issue runs it up front.
+        defer_model_check = not continue_on_error
         with (
             silent_supy_logger() if out_format == "json" else _nullcontext(),
             redirect_stdout(io.StringIO()) if out_format == "json" else _nullcontext(),
@@ -1303,9 +1407,22 @@ def cli(
                 show_details=True,
                 schema_version=target_version,
                 run_schema=not apply_transformed_abc,
-                run_pydantic=not apply_transformed_abc,
+                run_pydantic=not apply_transformed_abc and not defer_model_check,
+                run_critical_physics=not defer_model_check,
                 warnings=abc_warnings,
             )
+
+            def _deferred_model_check() -> list:
+                return validate_single_file(
+                    path,
+                    schema,
+                    show_details=True,
+                    schema_version=target_version,
+                    run_schema=False,
+                    run_pydantic=not apply_transformed_abc,
+                    warnings=abc_warnings,
+                )[1]
+
             abc_verdict = _append_dry_run_engine_errors(
                 path,
                 pipeline="ABC",
@@ -1316,7 +1433,17 @@ def cli(
                 errors=errors,
                 target_is_current=target_is_current,
                 warnings=abc_warnings,
+                deferred_model_check=(
+                    _deferred_model_check if defer_model_check else None
+                ),
             )
+            if (
+                errors
+                and continue_on_error
+                and target_is_current
+                and not apply_transformed_abc
+            ):
+                _append_engine_contract_errors(path, errors)
             is_valid = len(errors) == 0
 
         # Convert ValidationError objects to dicts for JSON serialization
@@ -1739,7 +1866,7 @@ def _execute_pipeline(
     forcing="on",
     science_fixes="suggest",
     out_format: str = "table",
-    continue_on_error: bool = False,
+    continue_on_error: bool = True,
 ):
     """Run YAML validation pipeline to validate and generate reports/YAML.
 
@@ -1807,7 +1934,6 @@ def _execute_pipeline(
     ) = _experimental_features_restriction_with_data(user_yaml_file, mode)
     policy_issues = []
     policy_rule_evaluations: list[dict] = []
-    has_blocking_policy_issues = False
     if not ok_experimental:
         if read_error:
             return _emit_pipeline_startup_error(
@@ -1830,7 +1956,6 @@ def _execute_pipeline(
             policy_rule_evaluations = [
                 build_experimental_feature_record(policy_issues, mode=mode).to_dict()
             ]
-            has_blocking_policy_issues = True
         else:
             if out_format == "json":
                 return _emit_pipeline_startup_error(
@@ -1905,11 +2030,7 @@ def _execute_pipeline(
         # Reports carry the diagnostics. Legacy phase progress must never
         # contaminate the one public JSON envelope on stdout.
         with silent_supy_logger(), redirect_stdout(io.StringIO()):
-            if (
-                pipeline == "ABC"
-                and not continue_on_error
-                and not has_blocking_policy_issues
-            ):
+            if pipeline == "ABC":
                 # One in-memory run; the outputs are written once, at the
                 # end. Policy findings come from the engine's own check.
                 report, document = validate_for_publication(
@@ -1917,6 +2038,7 @@ def _execute_pipeline(
                     mode=mode,
                     forcing=forcing,
                     science_fixes=science_fixes,
+                    continue_on_error=continue_on_error,
                 )
                 result = publish_validation_outputs(
                     user_yaml_file,

@@ -76,7 +76,7 @@ def test_save_df_output_filters_tsurf_by_output_level(
     meta = json.loads(
         (tmp_path / "Kc1_2012_SUEWS_60.txt.units.json").read_text(encoding="utf-8")
     )
-    assert meta["output_contract_version"] == "3.1.0"
+    assert meta["output_contract_version"] == "3.1.1"
     assert ("Tsurf" in meta["columns"]) is (output_level in {0, 1})
     assert "Ts" in meta["columns"]
 

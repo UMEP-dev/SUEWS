@@ -258,7 +258,14 @@ def _resolved_sample_dict():
     return copy.deepcopy(_resolved_sample_dict_template())
 
 
-@pytest.mark.parametrize("pipeline", ["C", "ABC"])
+@pytest.mark.parametrize(
+    "pipeline",
+    [
+        "C",
+        # CI measured the ABC case at about 22 CPU-s on the Linux reference runner.
+        pytest.param("ABC", marks=pytest.mark.medium),
+    ],
+)
 def test_site_longitude_source_compatibility(tmp_path, pipeline):
     """Run the public CLI with canonical, alias-only and duplicate input."""
     import jsonschema
@@ -297,14 +304,37 @@ def test_site_longitude_source_compatibility(tmp_path, pipeline):
             assert envelope["errors"] == []
 
 
-@pytest.mark.parametrize(
-    "entry", ["cli-C", "cli-ABC", "standalone-C", "standalone-ABC", "orchestrator-ABC"]
+_LONGITUDE_ENTRIES = (
+    "cli-C", "cli-ABC", "standalone-C", "standalone-ABC", "orchestrator-ABC",
 )
-@pytest.mark.parametrize("mode", ["public", "dev"])
+_LONGITUDE_SPELLINGS = (
+    "canonical", "alias", "alias-null", "alias-wrapped-null", "duplicate",
+    "duplicate-null", "duplicate-invalid-both", "canonical-invalid",
+)
+_VALIDATION_MODES = ("public", "dev")
+# The Click command and its standalone module share one implementation per
+# pipeline, so each standalone entry starts on the opposite mode to its CLI
+# twin: together they run every spelling in both modes through that pipeline.
+_LONGITUDE_MODE_OFFSET = {
+    "cli-C": 0, "standalone-C": 1, "cli-ABC": 1, "standalone-ABC": 0, "orchestrator-ABC": 0,
+}
+# Each case runs a whole validation pipeline. Every entry point meets every
+# spelling (each entry normalises the input on its own path), while the mode
+# alternates so that each entry and each spelling still runs in both modes:
+# 40 cases instead of the 80 of the full product.
+_LONGITUDE_CASES = [
+    (entry, _VALIDATION_MODES[(_LONGITUDE_MODE_OFFSET[entry] + j) % 2], spelling)
+    for entry in _LONGITUDE_ENTRIES
+    for j, spelling in enumerate(_LONGITUDE_SPELLINGS)
+]
+
+
 @pytest.mark.parametrize(
-    "spelling",
-    ["canonical", "alias", "alias-null", "alias-wrapped-null", "duplicate",
-     "duplicate-null", "duplicate-invalid-both", "canonical-invalid"],
+    "entry,mode,spelling",
+    _LONGITUDE_CASES,
+    # Same order as the ids of the former stacked parametrisation (spelling,
+    # mode, entry), so recorded durations still match the surviving cases.
+    ids=[f"{spelling}-{mode}-{entry}" for entry, mode, spelling in _LONGITUDE_CASES],
 )
 def test_site_longitude_normal_pipeline(
     tmp_path, monkeypatch, capsys, entry, mode, spelling
@@ -367,7 +397,9 @@ def test_site_longitude_normal_pipeline(
         route = "suews-validate" if entry.startswith("standalone") else "suews"
         result = _invoke_validate_inprocess(
             route,
-            [str(path), "--pipeline", pipeline, "--mode", mode, "--format", "json"],
+            # Stop mode: this test pins where each spelling is rejected.
+            [str(path), "--pipeline", pipeline, "--mode", mode, "--format", "json",
+             "--stop-on-error"],
             cwd=tmp_path,
         )
         exit_code = result.returncode
@@ -459,14 +491,6 @@ def test_site_longitude_normal_pipeline(
     } == original
 
 
-def _soil_input_warning(key, canonical):
-    """The validated model warns when it receives the authored legacy key."""
-    if key == canonical:
-        return nullcontext()
-    message = f"PavedProperties: field '{key}' is deprecated, use '{canonical}' instead."
-    return pytest.warns(DeprecationWarning, match=re.escape(message))
-
-
 @pytest.mark.medium
 @pytest.mark.parametrize("entry", ["cli-ABC", "standalone-ABC", "orchestrator-ABC"])
 @pytest.mark.parametrize("mode", ["public", "dev"])
@@ -484,8 +508,8 @@ def test_supported_alias_atomic_report_repeats_once_per_section(
     paved = data["sites"][0]["properties"]["land_cover"]["paved"]
     value = paved.pop("soil_depth")
     paved["soildepth"] = value
-    # The input loader accepts the alias and names its replacement.
-    with _soil_input_warning("soildepth", "soil_depth"):
+    # The input loader reads only current names; the pipeline's first stage renames.
+    with pytest.raises(ValueError, match="soildepth"):
         SUEWSConfig.from_dict(data)
     _write_yaml(path, data)
     original = {p: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()}
@@ -552,18 +576,103 @@ def test_supported_alias_atomic_report_repeats_once_per_section(
     assert snapshots[0] == snapshots[1]
 
 
-@pytest.mark.parametrize("mode", ["public", "dev"])
-@pytest.mark.parametrize("pipeline", ["C", "ABC"])
-@pytest.mark.parametrize("spelling", ["canonical", "alias"])
-@pytest.mark.parametrize("form", ["valid", "null", "wrapped-null"])
-@pytest.mark.parametrize("canonical,alias", [
+_SOIL_ALIASES = (
     ("soil_depth", "soildepth"),
     ("soil_store_capacity", "soilstorecap"),
-])
+)
+_SOIL_SPELLINGS = ("canonical", "alias")
+_SOIL_FORMS = ("valid", "null", "wrapped-null")
+_SOIL_PIPELINES = ("C", "ABC")
+# Each case runs a whole validation pipeline. Field, spelling and value form
+# are crossed in full (the alias-and-null combination per field is what this
+# test guards). An alias runs through both pipelines, because ABC renames it
+# to the canonical key before C sees it and C receives it as written; the
+# canonical spelling takes one pipeline in turn. Mode is assigned so that
+# every pair of values from any two of the five axes still appears: 18 cases
+# instead of 48.
+_SOIL_ALIAS_CASES = [
+    (
+        _VALIDATION_MODES[(s + k + p) % 2],
+        _SOIL_PIPELINES[p],
+        spelling,
+        form,
+        canonical,
+        alias,
+    )
+    for f, (canonical, alias) in enumerate(_SOIL_ALIASES)
+    for s, spelling in enumerate(_SOIL_SPELLINGS)
+    for k, form in enumerate(_SOIL_FORMS)
+    for p in (range(len(_SOIL_PIPELINES)) if spelling == "alias" else [(f + k) % 2])
+]
+
+
+def _covers_all_pairs(cases, axes):
+    """True when every pair of values from two axes appears in some case."""
+    for i in range(len(axes)):
+        for j in range(i + 1, len(axes)):
+            seen = {(case[i], case[j]) for case in cases}
+            if any((a, b) not in seen for a in axes[i] for b in axes[j]):
+                return False
+    return True
+
+
+def test_reduced_pipeline_case_lists_keep_pairwise_coverage():
+    """The thinned longitude and soil-alias lists still cover every pair of axis values."""
+    assert _covers_all_pairs(
+        _LONGITUDE_CASES,
+        (_LONGITUDE_ENTRIES, _VALIDATION_MODES, _LONGITUDE_SPELLINGS),
+    )
+    assert {(e, s) for e, _, s in _LONGITUDE_CASES} == {
+        (e, s) for e in _LONGITUDE_ENTRIES for s in _LONGITUDE_SPELLINGS
+    }
+    for pipeline in ("C", "ABC"):
+        twins = {f"cli-{pipeline}", f"standalone-{pipeline}"}
+        assert {(m, s) for e, m, s in _LONGITUDE_CASES if e in twins} == {
+            (m, s) for m in _VALIDATION_MODES for s in _LONGITUDE_SPELLINGS
+        }
+    soil = [(m, p, s, f, c) for m, p, s, f, c, _ in _SOIL_ALIAS_CASES]
+    assert _covers_all_pairs(
+        soil,
+        (
+            _VALIDATION_MODES,
+            _SOIL_PIPELINES,
+            _SOIL_SPELLINGS,
+            _SOIL_FORMS,
+            tuple(c for c, _ in _SOIL_ALIASES),
+        ),
+    )
+    assert {(s, f, c) for _, _, s, f, c in soil} == {
+        (s, f, c)
+        for s in _SOIL_SPELLINGS
+        for f in _SOIL_FORMS
+        for c, _ in _SOIL_ALIASES
+    }
+    assert {(p, f, c) for _, p, s, f, c in soil if s == "alias"} == {
+        (p, f, c)
+        for p in _SOIL_PIPELINES
+        for f in _SOIL_FORMS
+        for c, _ in _SOIL_ALIASES
+    }
+
+
+@pytest.mark.parametrize(
+    "mode,pipeline,spelling,form,canonical,alias",
+    _SOIL_ALIAS_CASES,
+    # Same order as the ids of the former stacked parametrisation, so recorded
+    # durations still match the surviving cases.
+    ids=[
+        f"{canonical}-{alias}-{form}-{spelling}-{pipeline}-{mode}"
+        for mode, pipeline, spelling, form, canonical, alias in _SOIL_ALIAS_CASES
+    ],
+)
 def test_supported_soil_aliases_preserve_required_null_rejection(
     tmp_path, mode, pipeline, spelling, form, canonical, alias
 ):
-    """Documented soil aliases still work; neither spelling hides explicit nulls."""
+    """The full pipeline renames documented soil aliases; neither spelling hides explicit nulls.
+
+    The loader reads only current names, so it refuses an alias, and a
+    standalone C run, which receives the original spelling, refuses it too.
+    """
     from supy.cmd.suews_cli import cli
     from supy.data_model.core.config import SUEWSConfig
 
@@ -573,18 +682,19 @@ def test_supported_soil_aliases_preserve_required_null_rejection(
     key = canonical if spelling == "canonical" else alias
     value = paved.pop(canonical)
     paved[key] = value if form == "valid" else (None if form == "null" else {"value": None})
-    rejected = form != "valid"
-    required_value = pytest.raises(ValueError, match=canonical) if rejected else nullcontext()
-    with _soil_input_warning(key, canonical), required_value:
+    alias_refused = spelling == "alias" and pipeline == "C"
+    rejected = form != "valid" or alias_refused
+    required_value = pytest.raises(ValueError, match=canonical) if form != "valid" else nullcontext()
+    loader_outcome = pytest.raises(ValueError, match=alias) if key == alias else required_value
+    with loader_outcome:
         SUEWSConfig.from_dict(data)
     _write_yaml(path, data)
     original = {p: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()}
     output_key = canonical if pipeline == "ABC" else key
     # Phase A migrates the alias. Standalone C receives the original spelling.
-    with _soil_input_warning(output_key, canonical):
-        result = CliRunner().invoke(cli, [
-            "validate", str(path), "--pipeline", pipeline, "--mode", mode, "--format", "json",
-        ])
+    result = CliRunner().invoke(cli, [
+        "validate", str(path), "--pipeline", pipeline, "--mode", mode, "--format", "json",
+    ])
     assert result.exit_code == int(rejected), result.output
     assert "Traceback" not in result.output
     envelope = json.loads(result.stdout)
@@ -599,13 +709,17 @@ def test_supported_soil_aliases_preserve_required_null_rejection(
         for phase in sidecar["phases"]
         for issue in phase["issues"]
     )
-    required_value = pytest.raises(ValueError, match=canonical) if rejected else nullcontext()
-    with _soil_input_warning(output_key, canonical), required_value:
+    loader_outcome = (
+        pytest.raises(ValueError, match=alias) if output_key == alias else required_value
+    )
+    with loader_outcome:
         SUEWSConfig.from_yaml(str(updated))
     if rejected:
         # These existing soil completeness diagnostics intentionally use the
-        # canonical field name, independently of the longitude unknown-key rule.
-        assert canonical in report_path.read_text(encoding="utf-8")
+        # canonical field name, independently of the longitude unknown-key rule;
+        # an alias reaching the loader is refused under its own name.
+        named = alias if alias_refused else canonical
+        assert named in report_path.read_text(encoding="utf-8")
         assert sidecar["overall_status"] == "FAILED"
     else:
         block = _load_yaml(updated.read_text(encoding="utf-8"))["sites"][0]["properties"]["land_cover"]["paved"]
@@ -1294,8 +1408,7 @@ def _minimal_paved_only_config(schema_version: str) -> Dict[str, Any]:
         "model": {
             "control": {
                 "tstep": 300,
-                "forcing_file": "forcing.txt",
-                "output_file": "out.txt",
+                "forcing": {"file": "forcing.txt"},
                 "start_time": "2020-01-01",
                 "end_time": "2020-01-31",
             },
@@ -1600,6 +1713,7 @@ def test_validate_abc_failed_phase_envelope(tmp_path, failed_phase, mode):
     _write_yaml(path, payload)
     result = CliRunner().invoke(cli, [
         "validate", str(path), "-p", "ABC", "--mode", mode, "--format", "json",
+        "--stop-on-error",
     ])
 
     assert result.exit_code == 1, result.output
@@ -1686,6 +1800,7 @@ def test_validate_full_pipeline_experimental_restriction_emits_json_envelope(
             "ABC",
             "--format",
             "json",
+            "--stop-on-error",
             str(config_path),
         ],
     )

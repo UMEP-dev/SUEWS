@@ -5187,11 +5187,11 @@ def test_suews_validate_help_exposes_science_fixes(cli_runner):
 
 
 class TestPhaseBRenameAwareLookups:
-    """Phase B rules read the RAW (un-normalised) user YAML in standalone / BC
-    mode, so they must resolve legacy spellings of renamed fields. Regression for
-    the gap (Codex review) where a still-compatible dev11 config was wrongly
-    flagged missing (physics) or silently skipped (STEBBS) because the rules
-    looked up only the current name.
+    """Science-check rules and the readers they share.
+
+    Some rules still look an older spelling up as a fallback (reading is not
+    renaming; the model check refuses the spelling). Since gh#2671 the shared
+    STEBBS reader returns the nested block as written and folds nothing.
     """
 
     # The required flat model.physics keys (mirrors validate_physics_parameters).
@@ -5238,32 +5238,26 @@ class TestPhaseBRenameAwareLookups:
             "`stebbs.capacitance` requirement in un-normalised Phase B input"
         )
 
-    def test_nested_stebbs_block_can_be_discriminated_by_alias_only(self):
+    def test_nested_stebbs_block_is_returned_as_written(self):
         from supy.data_model.validation.core.yaml_helpers import get_stebbs_block
 
+        # gh#2671: an older leaf spelling inside the block is not renamed; the
+        # model check refuses it as the loader does.
         block = get_stebbs_block({"stebbs": {"rcmethod": {"value": 2}}})
 
-        assert block == {"capacitance": {"value": 2}}
+        assert block == {"rcmethod": {"value": 2}}
 
-    def test_flat_stebbs_switches_satisfy_nested_requirements(self):
-        from supy.data_model.validation.pipeline.phase_b_rules.physics_rules import (
-            validate_physics_parameters,
-        )
+    def test_flat_stebbs_switches_are_not_read_as_nested_leaves(self):
+        from supy.data_model.validation.core.yaml_helpers import get_stebbs_block
 
-        # The standalone rule may receive a current-but-flat raw YAML view before
-        # the Phase B load chokepoint folds gh#1456 STEBBS switches. The shared
-        # STEBBS helper must expose the same nested view Pydantic accepts.
+        # gh#2671: flat switches beside a ``stebbs`` master value are an older
+        # form; the science check does not fold them into a nested view.
         physics = self._build_physics()
         stebbs_leaves = physics.pop("stebbs")
         physics["stebbs"] = {"value": 1}
         physics.update(stebbs_leaves)
 
-        errors = [
-            r
-            for r in validate_physics_parameters(self._physics_ctx(physics))
-            if r.status == "ERROR" and "model.physics.stebbs" in (r.parameter or "")
-        ]
-        assert errors == []
+        assert get_stebbs_block(physics) == {}
 
     def test_genuinely_absent_capacitance_still_flagged(self):
         from supy.data_model.validation.pipeline.phase_b_rules.physics_rules import (
@@ -5345,7 +5339,8 @@ class TestPhaseBRenameAwareLookups:
         from supy.data_model.validation.core.yaml_helpers import get_stebbsmethod_value
 
         assert get_stebbsmethod_value({"stebbs": {"capacitance": {"value": 1}}}) == 0
-        assert get_stebbsmethod_value({"capacitance": {"value": 1}}) == 0
+        # gh#2671: a flat leaf alone is not a nested block, so no master toggle.
+        assert get_stebbsmethod_value({"capacitance": {"value": 1}}) is None
         assert (
             get_stebbsmethod_value(
                 {"stebbs": {"value": 2}, "capacitance": {"value": 1}}
@@ -5388,76 +5383,25 @@ class TestPhaseBRenameAwareLookups:
         "flat_key",
         ["rcmethod", "capacitance", "outer_cap_fraction"],
     )
-    def test_stebbs_block_helper_rejects_mixed_flat_nested_leaves(self, flat_key):
+    def test_stebbs_block_helper_ignores_flat_leaves_beside_nested_block(self, flat_key):
         from supy.data_model.validation.core.yaml_helpers import get_stebbs_block
 
-        with pytest.raises(ValueError, match="flat STEBBS physics switches"):
-            get_stebbs_block(
-                {
-                    "stebbs": {
-                        "enabled": {"value": True},
-                        "capacitance": {"value": 1},
-                    },
-                    flat_key: {"value": 0},
-                }
-            )
+        # gh#2671: the flat key is an older form left for the model check, which
+        # refuses it; the reader neither folds it nor raises.
+        nested = {"enabled": {"value": True}, "capacitance": {"value": 1}}
+        assert get_stebbs_block({"stebbs": dict(nested), flat_key: {"value": 0}}) == nested
 
-    @pytest.mark.parametrize(
-        "left,right",
-        [
-            ("outer_cap_fraction", "rcmethod"),
-            ("outer_cap_fraction", "rc_method"),
-            ("capacitance", "rcmethod"),
-            ("setpoint", "setpointmethod"),
-        ],
-    )
-    def test_stebbs_block_helper_rejects_duplicate_flat_leaf_aliases(
-        self,
-        left,
-        right,
-    ):
+    def test_stebbs_block_helper_does_not_fold_older_nested_spellings(self):
         from supy.data_model.validation.core.yaml_helpers import get_stebbs_block
-
-        with pytest.raises(ValueError, match="same nested leaf"):
-            get_stebbs_block(
-                {
-                    "stebbs": {"value": 1},
-                    left: {"value": 1},
-                    right: {"value": 2},
-                }
-            )
-
-    @pytest.mark.parametrize(
-        "left,right",
-        [
-            ("capacitance", "outer_cap_fraction"),
-            ("outer_cap_fraction", "rcmethod"),
-            ("rcmethod", "rc_method"),
-            ("setpoint", "setpointmethod"),
-        ],
-    )
-    def test_stebbs_block_helper_rejects_duplicate_nested_leaf_aliases(
-        self,
-        left,
-        right,
-    ):
-        from supy.data_model.validation.core.yaml_helpers import (
-            get_stebbs_block,
-            get_stebbsmethod_value,
-        )
 
         physics = {
             "stebbs": {
                 "enabled": {"value": True},
-                left: {"value": 1},
-                right: {"value": 2},
+                "capacitance": {"value": 1},
+                "outer_cap_fraction": {"value": 2},
             }
         }
-
-        with pytest.raises(ValueError, match="Multiple nested STEBBS"):
-            get_stebbs_block(physics)
-        with pytest.raises(ValueError, match="Multiple nested STEBBS"):
-            get_stebbsmethod_value(physics)
+        assert get_stebbs_block(physics) == physics["stebbs"]
 
     def test_stebbsmethod_helper_rejects_invalid_nested_switch_values(self):
         from supy.data_model.validation.core.yaml_helpers import get_stebbsmethod_value

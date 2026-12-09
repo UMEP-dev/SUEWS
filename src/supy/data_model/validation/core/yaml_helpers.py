@@ -217,35 +217,6 @@ def _stebbs_master_aliases(physics):
     )
 
 
-def _stebbs_leaf_alias_conflicts(physics):
-    """Return flat STEBBS alias groups that would collide after folding."""
-    if not isinstance(physics, Mapping):
-        return []
-    present_by_leaf = {}
-    for old_key, nested_leaf in STEBBS_PHYSICS_LEAF_RENAMES.items():
-        if old_key in physics:
-            present_by_leaf.setdefault(nested_leaf, []).append(old_key)
-    return [
-        (leaf, sorted(keys))
-        for leaf, keys in sorted(present_by_leaf.items())
-        if len(keys) > 1
-    ]
-
-
-def _format_stebbs_leaf_alias_conflicts(conflicts):
-    """Format colliding flat STEBBS aliases for validation errors."""
-    return "; ".join(
-        f"{', '.join(keys)} -> stebbs.{leaf}" for leaf, keys in conflicts
-    )
-
-
-def _stebbs_flat_leaf_siblings(physics):
-    """Return flat STEBBS leaf keys present beside a nested ``stebbs`` block."""
-    if not isinstance(physics, Mapping):
-        return []
-    return sorted({key for key in STEBBS_PHYSICS_LEAF_RENAMES if key in physics})
-
-
 def _read_raw_stebbs_entry(physics):
     """Read ``stebbs`` while rejecting ambiguous master-toggle aliases."""
     aliases = _stebbs_master_aliases(physics)
@@ -358,14 +329,17 @@ def _parse_stebbs_parameters_value(raw):
 
 
 def get_stebbs_block(physics):
-    """Return a folded ``model.physics.stebbs`` view (or {} if absent).
+    """Return the nested ``model.physics.stebbs`` block as written (or {}).
 
-    gh#1456: the STEBBS switches moved under a nested ``stebbs`` object. This
+    gh#1456: the STEBBS switches live under a nested ``stebbs`` object. This
     helper isolates that container so callers can read its leaves
     (``capacitance``, ``setpoint``, ``same_*``) uniformly against the
-    YAML-dict representation. For raw Phase B callers that have not gone through
-    Pydantic, it also folds still-accepted flat sibling switches into a transient
-    nested view.
+    YAML-dict representation.
+
+    gh#2671: validation reads the document as the loader reads it. Flat
+    STEBBS switches beside the block and older leaf spellings inside it are
+    not part of the current schema; they are neither folded nor refused here,
+    and the model check reports them.
 
     Parameters
     ----------
@@ -375,59 +349,13 @@ def get_stebbs_block(physics):
     Returns
     -------
     Mapping
-        The nested ``stebbs`` sub-dict, including any accepted flat sibling
-        switches, or ``{}`` when it is absent.
+        A copy of the nested ``stebbs`` sub-dict, or ``{}`` when it is absent
+        or not a nested block.
     """
     if not isinstance(physics, Mapping):
         return {}
     block = _read_raw_stebbs_entry(physics)
-    folded = dict(block) if _is_stebbs_nested_block(block) else {}
-
-    if folded:
-        nested_conflicts = _stebbs_leaf_alias_conflicts(folded)
-        if nested_conflicts:
-            raise ValueError(
-                "Multiple nested STEBBS physics switches map to the same nested "
-                f"leaf ({_format_stebbs_leaf_alias_conflicts(nested_conflicts)}). "
-                "Use only one spelling."
-            )
-
-        flat_conflicts = _stebbs_flat_leaf_siblings(physics)
-        if flat_conflicts:
-            raise ValueError(
-                "Both nested 'stebbs' and flat STEBBS physics switches "
-                f"({', '.join(flat_conflicts)}) are present. Use only the "
-                "nested 'stebbs' form."
-            )
-
-    leaf_conflicts = _stebbs_leaf_alias_conflicts(physics)
-    if leaf_conflicts:
-        raise ValueError(
-            "Multiple flat STEBBS physics switches map to the same nested leaf "
-            f"({_format_stebbs_leaf_alias_conflicts(leaf_conflicts)}). Use only "
-            "one spelling."
-        )
-
-    for old_key, nested_leaf in STEBBS_PHYSICS_LEAF_RENAMES.items():
-        if old_key == nested_leaf or old_key not in folded:
-            continue
-        value = folded.pop(old_key)
-        if nested_leaf not in folded:
-            folded[nested_leaf] = value
-
-    for _flat_key, nested_leaf in STEBBS_PHYSICS_LEAF_RENAMES.items():
-        if nested_leaf in folded:
-            continue
-        value = read_renamed_key(
-            physics,
-            nested_leaf,
-            renames=RAW_YAML_FIELD_RENAMES,
-            default=_STEBBS_MISSING,
-        )
-        if value is not _STEBBS_MISSING:
-            folded[nested_leaf] = value
-
-    return folded
+    return dict(block) if _is_stebbs_nested_block(block) else {}
 
 
 def get_stebbsmethod_value(physics):

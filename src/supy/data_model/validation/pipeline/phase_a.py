@@ -181,8 +181,11 @@ def _normalise_phase_a_compatibility(
     the current schema, and the loader refuses them in a current document, so
     the checks report them as the loader does (gh#2671). The second element
     is always empty; it is kept for the callers that merge it into a report.
+
+    The result is always a new object: callers fold readable physics families
+    into it in place, and the caller's document must stay as given.
     """
-    normalised, _ = normalise_hourly_profile_keys_in_raw_config(config_data)
+    normalised, _ = normalise_hourly_profile_keys_in_raw_config(deepcopy(config_data))
     normalised, _ = normalise_ten_minute_profile_keys_in_raw_config(normalised)
     normalised = _pad_sparse_ten_minute_profiles_in_raw_config(normalised)
     normalised, _ = normalise_vertical_layer_optical_keys_in_raw_config(normalised)

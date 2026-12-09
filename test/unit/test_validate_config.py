@@ -1771,9 +1771,12 @@ def test_public_mode_restriction_rejects_duplicate_legacy_stebbs_aliases(
     assert read_error is None
 
 
-def test_public_mode_restriction_rejects_duplicate_nested_stebbs_aliases(
+def test_public_mode_restriction_leaves_older_nested_stebbs_spelling_to_model_check(
     tmp_path: Path,
 ) -> None:
+    """gh#2671: the public gate reads the block as written and does not fold
+    ``outer_cap_fraction`` onto ``capacitance``; with STEBBS disabled nothing is
+    restricted, and the model check refuses the older spelling instead."""
     from supy.cmd.validate_config import _experimental_features_restriction
 
     payload = {
@@ -1794,10 +1797,8 @@ def test_public_mode_restriction_rejects_duplicate_nested_stebbs_aliases(
         str(config_path), "public"
     )
 
-    assert ok is False
-    assert "Invalid STEBBS physics configuration" in restrictions[0]
-    assert "outer_cap_fraction" in restrictions[0]
-    assert "capacitance" in restrictions[0]
+    assert ok is True
+    assert restrictions == []
     assert read_error is None
 
 

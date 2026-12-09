@@ -23,11 +23,7 @@ from supy.cmd.validate_config import _experimental_features_restriction_with_dat
 from supy.data_model.core import SUEWSConfig
 from supy.data_model.core._yaml_io import safe_dump_yaml, safe_load_yaml  # ruff: ignore[import-private-name]
 from supy.data_model.validation.pipeline.orchestrator import run_phase_a
-from supy.data_model.validation.pipeline.phase_a import (
-    annotate_missing_parameters,
-    handle_renamed_parameters,
-    handle_renamed_parameters_in_parsed_yaml,
-)
+from supy.data_model.validation.pipeline.phase_a import annotate_missing_parameters
 
 pytestmark = [
     pytest.mark.unit,
@@ -280,10 +276,18 @@ def test_cli_phase_a_annotates_missing_optional_and_critical_params(
     assert "net_radiation" in crit_updated["model"]["physics"]
 
 
-def test_cli_phase_a_handles_text_renames_and_compatibility_folds(
+def test_cli_phase_a_leaves_older_spellings_and_forms_as_written(
     sample_yaml_dict: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Legacy renamed keys and legacy control blocks trigger re-parse and fold."""
+    """The pre-check neither renames older spellings nor folds older forms.
+
+    gh#2671: a current-schema document is read as the loader reads it. Older
+    spellings (``diagmethod``, ``soildepth``) and the older flat
+    ``forcing_file`` stay as written in the published YAML; the model check
+    refuses them, which a pre-check-only run does not include. (The current
+    spellings may still be added as missing parameters; that is annotation,
+    not a rename.)
+    """
     payload = copy.deepcopy(sample_yaml_dict)
     physics = payload["model"]["physics"]
     physics["diagmethod"] = physics.pop("roughness_sublayer")
@@ -293,24 +297,20 @@ def test_cli_phase_a_handles_text_renames_and_compatibility_folds(
     legacy_forcing = control.pop("forcing")["file"]
     control["forcing_file"] = legacy_forcing
 
-    source = (tmp_path / "legacy_renames.yml").resolve()
+    source = (tmp_path / "older_spellings.yml").resolve()
     source.write_text(
         safe_dump_yaml(payload, default_flow_style=False, sort_keys=False),
         encoding="utf-8",
     )
 
-    exit_code, envelope = _invoke_phase_a_cli(tmp_path, monkeypatch, source)
-    assert exit_code == 0, envelope
+    _exit_code, envelope = _invoke_phase_a_cli(tmp_path, monkeypatch, source)
     updated = yaml.load(
         Path(envelope["data"]["updated_yaml"]).read_text(encoding="utf-8"),
         Loader=yaml.SafeLoader,
     )
-    assert "roughness_sublayer" in updated["model"]["physics"]
-    assert "diagmethod" not in updated["model"]["physics"]
-    assert "soil_depth" in updated["sites"][0]["properties"]["land_cover"]["paved"]
-    assert "soildepth" not in updated["sites"][0]["properties"]["land_cover"]["paved"]
-    assert updated["model"]["control"]["forcing"]["file"] == legacy_forcing
-    assert "forcing_file" not in updated["model"]["control"]
+    assert "diagmethod" in updated["model"]["physics"]
+    assert "soildepth" in updated["sites"][0]["properties"]["land_cover"]["paved"]
+    assert updated["model"]["control"]["forcing_file"] == legacy_forcing
 
 
 def test_cli_phase_a_detects_nlayer_mismatch_from_shared_parse(
@@ -344,34 +344,6 @@ def test_cli_phase_a_detects_nlayer_mismatch_from_shared_parse(
     updated_vl = updated["sites"][0]["properties"]["vertical_layers"]
     assert len(updated_vl["veg_frac"]["value"]) == 4
     assert updated_vl["veg_frac"]["value"][-1] is None
-
-
-def test_handle_renamed_parameters_edge_cases() -> None:
-    """Fast line-level and parsed rename helpers preserve edge-case behaviour."""
-    yaml_text = (
-        "# cp: comment must stay untouched\n"
-        "model:\n"
-        "  physics:\n"
-        "    diagmethod: 2  # inline: colon\n"
-        "    cp: 1005   \n"
-        "    smdmethod: 1\n"
-        "items:\n"
-        "  - soildepth: 150\n"
-    )
-    updated, replacements = handle_renamed_parameters(yaml_text, skip=("smdmethod",))
-    assert replacements == [("diagmethod", "roughness_sublayer"), ("cp", "rho_cp")]
-    assert "# cp: comment must stay untouched" in updated
-    assert 'roughness_sublayer: 2  # inline: colon  #RENAMED IN STANDARD' in updated
-    assert "smdmethod: 1" in updated
-    assert "- soildepth: 150" in updated
-
-    parsed = safe_load_yaml(updated)
-    parsed_replacements = handle_renamed_parameters_in_parsed_yaml(
-        parsed, skip=("smdmethod",)
-    )
-    assert parsed_replacements == [("soildepth", "soil_depth")]
-    assert parsed["items"][0] == {"soil_depth": 150}
-    assert parsed["model"]["physics"]["smdmethod"] == 1
 
 
 # ---------------------------------------------------------------------------

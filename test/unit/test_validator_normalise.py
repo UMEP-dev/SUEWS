@@ -1,9 +1,12 @@
 """Contract of the validator's single normalise stage.
 
-``normalise_config`` is the one place the validator folds legacy spellings
-and shapes. These tests pin what it promises: every legacy spelling of a key
-the sample configuration uses normalises to the same mapping as the current
-spelling, the input is never modified, and a second pass changes nothing.
+``normalise_config`` folds only the current readable forms the loader also
+reads (canonical profile keys, public physics aliases, readable physics
+families). It renames no older spelling and moves no older form: the
+converter owns those, and validate converts a file labelled with an older
+schema once, at its entry (gh#2671). These tests pin that: every older
+spelling of a key the sample uses is left as written, the input is never
+modified, and a second pass changes nothing.
 """
 
 from __future__ import annotations
@@ -17,14 +20,18 @@ import pytest
 import yaml
 
 from supy.cmd.suews_cli import cli
+from supy.data_model.core.field_renames import RAW_YAML_FIELD_RENAMES
+from supy.data_model.core.physics_families import (
+    PHYSICS_PUBLIC_KEY_ALIASES,
+    STEBBS_PUBLIC_KEY_ALIASES,
+)
 from supy.data_model.validation import validate_config
 from supy.data_model.validation.normalise import normalise_config
-from supy.data_model.validation.pipeline.phase_a import (
-    LEGACY_SOIL_SELECTORS,
-    RENAMED_PARAMS,
-)
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
+
+# Current readable aliases the loader folds itself; normalise folds them too.
+_CURRENT_ALIASES = set(PHYSICS_PUBLIC_KEY_ALIASES) | set(STEBBS_PUBLIC_KEY_ALIASES)
 
 
 def _sample() -> dict:
@@ -34,24 +41,23 @@ def _sample() -> dict:
     return yaml.safe_load(text)
 
 
-def _legacy_sites(cfg: dict) -> list[tuple[tuple, str, str]]:
-    """Return ``(parent path, current key, legacy key)`` for every legacy spelling.
+def _older_spellings(cfg: dict) -> list[tuple[tuple, str, str]]:
+    """Return ``(parent path, current key, older key)`` for every older spelling.
 
     Walks the first element of each list, so each distinct position is
-    visited once. Legacy observed-soil selectors are left out: the stage keeps
-    them by design (see ``normalise_config``).
+    visited once.
     """
-    legacy_by_current: dict[str, list[str]] = {}
-    for old, new in RENAMED_PARAMS.items():
-        if old not in LEGACY_SOIL_SELECTORS:
-            legacy_by_current.setdefault(new, []).append(old)
+    older_by_current: dict[str, list[str]] = {}
+    for old, new in RAW_YAML_FIELD_RENAMES.items():
+        if old not in _CURRENT_ALIASES:
+            older_by_current.setdefault(new, []).append(old)
 
     found: list[tuple[tuple, str, str]] = []
 
     def walk(node, path: tuple) -> None:
         if isinstance(node, dict):
             for key, value in node.items():
-                for old in legacy_by_current.get(key, ()):
+                for old in older_by_current.get(key, ()):
                     if old not in node:
                         found.append((path, key, old))
                 walk(value, (*path, key))
@@ -69,21 +75,20 @@ def _parent(cfg: dict, path: tuple):
     return node
 
 
-def test_every_legacy_spelling_normalises_like_the_current_one() -> None:
+def test_every_older_spelling_is_left_as_written() -> None:
     sample = _sample()
-    expected = normalise_config(sample, repair=True).data
-    sites = _legacy_sites(sample)
-    assert len(sites) > 100, "the sample should exercise most of the alias table"
+    sites = _older_spellings(sample)
+    assert len(sites) > 100, "the sample should exercise most of the rename table"
 
-    mismatches = []
-    for path, current, legacy in sites:
+    renamed = []
+    for path, current, older in sites:
         cfg = copy.deepcopy(sample)
         parent = _parent(cfg, path)
-        parent[legacy] = parent.pop(current)
-        result = normalise_config(cfg, repair=True)
-        if result.data != expected or (legacy, current) not in result.replacements:
-            mismatches.append(".".join(map(str, (*path, legacy))))
-    assert not mismatches, f"{len(mismatches)} legacy spellings differ: {mismatches}"
+        parent[older] = parent.pop(current)
+        result = _parent(normalise_config(cfg, repair=True).data, path)
+        if older not in result or current in result:
+            renamed.append(".".join(map(str, (*path, older))))
+    assert not renamed, f"{len(renamed)} older spellings were renamed: {renamed}"
 
 
 def test_normalise_leaves_its_input_untouched() -> None:
@@ -103,12 +108,11 @@ def test_normalise_is_idempotent() -> None:
     once = normalise_config(sample, repair=True)
     twice = normalise_config(once.data, repair=True)
     assert twice.data == once.data
-    assert twice.replacements == ()
 
 
 def test_non_mapping_input_passes_through() -> None:
     assert normalise_config(["not", "a", "mapping"]).data == ["not", "a", "mapping"]
-    assert normalise_config(None).replacements == ()
+    assert normalise_config(None).data is None
 
 
 def _sample_with_nested_and_flat_setpoint() -> dict:
@@ -120,38 +124,26 @@ def _sample_with_nested_and_flat_setpoint() -> dict:
     return cfg
 
 
-_AMBIGUOUS_STEBBS = "both nested 'stebbs' and flat STEBBS physics switches"
-
-
-def test_nested_stebbs_beside_a_flat_switch_is_rejected() -> None:
+def test_flat_switch_beside_nested_stebbs_is_left_for_the_model_check() -> None:
+    """A flat STEBBS switch is an older form; normalising neither folds nor drops it."""
     cfg = _sample_with_nested_and_flat_setpoint()
-    with pytest.raises(ValueError, match=_AMBIGUOUS_STEBBS):
-        normalise_config(cfg)
-
-    # The structural check repairs it: the nested value is kept and the flat
-    # one dropped, as if it had never been given.
-    repaired = normalise_config(cfg, repair=True).data
-    assert repaired == normalise_config(_sample(), repair=True).data
+    for repair in (False, True):
+        physics = normalise_config(cfg, repair=repair).data["model"]["physics"]
+        assert "setpoint" in physics
+        assert "setpoint" in physics["stebbs"]
 
 
-@pytest.mark.parametrize("pipeline", ["B", "BC"])
-def test_scientific_check_reports_ambiguous_stebbs(pipeline: str) -> None:
-    report = validate_config(
-        _sample_with_nested_and_flat_setpoint(), pipeline=pipeline, mode="dev"
-    )
-    errors = [i for i in report.issues if str(i.severity).lower().endswith("error")]
+def test_validate_refuses_flat_switch_beside_nested_stebbs() -> None:
+    report = validate_config(_sample_with_nested_and_flat_setpoint(), mode="dev")
     assert report.verdict == "cannot_run"
-    # With every check collected, BC also reaches the model check, which
-    # reads only the nested block and refuses the flat leaf by name.
-    expected = ["INITIALIZATION.MODEL_CONTROL"]
-    if "C" in pipeline:
-        expected.append("C.PYDANTIC.EXTRA_FORBIDDEN")
-    assert [i.code for i in errors] == expected
-    assert _AMBIGUOUS_STEBBS in errors[0].message
+    assert any(
+        i.code == "C.PYDANTIC.EXTRA_FORBIDDEN" and "setpoint" in str(i.yaml_path)
+        for i in report.errors
+    ), report.errors
 
 
-@pytest.mark.parametrize("args", [["-p", "B"], ["-p", "BC"], ["--dry-run"]])
-def test_command_reports_ambiguous_stebbs(tmp_path, args: list[str]) -> None:
+@pytest.mark.parametrize("args", [[], ["--dry-run"]])
+def test_command_refuses_flat_switch_beside_nested_stebbs(tmp_path, args: list[str]) -> None:
     path = tmp_path / "config.yml"
     path.write_text(
         yaml.safe_dump(_sample_with_nested_and_flat_setpoint()), encoding="utf-8"
@@ -161,7 +153,9 @@ def test_command_reports_ambiguous_stebbs(tmp_path, args: list[str]) -> None:
     )
     assert result.exit_code == 1, result.output
     envelope = json.loads(result.stdout)
-    assert any(_AMBIGUOUS_STEBBS in str(e.get("message")) for e in envelope["errors"])
+    # The full run reports a structured finding; the dry run names the key in
+    # its loader message. Both point at the flat switch, not the nested leaf.
+    assert "physics.setpoint" in json.dumps(envelope["errors"]), envelope["errors"]
 
 
 def _sample_with_malformed_nested_stebbs() -> dict:
@@ -173,15 +167,13 @@ def _sample_with_malformed_nested_stebbs() -> dict:
     return cfg
 
 
-def test_only_the_structural_check_repairs_legacy_shapes() -> None:
+def test_no_check_repairs_older_stebbs_shapes() -> None:
+    """A stray older ``value`` in the nested block is left for the model check (gh#2671)."""
     cfg = _sample_with_malformed_nested_stebbs()
-
-    as_given = normalise_config(cfg).data["model"]["physics"]["stebbs"]
-    assert as_given["enabled"] is None
-    assert as_given["value"] == 0
-
-    repaired = normalise_config(cfg, repair=True).data["model"]["physics"]["stebbs"]
-    assert "value" not in repaired
+    for repair in (False, True):
+        stebbs = normalise_config(cfg, repair=repair).data["model"]["physics"]["stebbs"]
+        assert stebbs["enabled"] is None
+        assert stebbs["value"] == 0
 
 
 def test_model_check_after_the_scientific_check_sees_the_block_as_given() -> None:

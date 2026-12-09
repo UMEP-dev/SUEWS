@@ -90,19 +90,18 @@ in-memory conversion that loading applies, with a warning; a label that no
 release used, or a newer one, is an error. A current or unlabelled file is
 read with current names only: an outdated name (for example
 ``soildepth`` for ``soil_depth``, or ``diagmethod`` and a thermal-layer
-``cp``, the renames in the report excerpt below) gives a dry-run error,
-either as an unknown input or, with ``--science-fixes apply``, as a missing
-current parameter, whereas
-``suews validate`` without ``--dry-run`` renames them and writes the result
-to the updated YAML. Three older forms still pass a dry run with
-``--science-fixes apply`` in a current or unlabelled file, because the
-science fixes rewrite them before the file is loaded: the flat STEBBS
-switches of schema 2026.5, which are folded into the nested ``stebbs``
-block, and ``model.control.forcing_file`` and ``model.control.output_file``,
-which are moved to ``forcing.file`` and ``output``. Loading the same file
-refuses them. If a dry run of an older file reports unknown or
-missing parameters, run ``suews validate`` once without ``--dry-run`` and
-check the updated YAML.
+``cp``, the renames in the report excerpt below) gives a dry-run error as an
+unknown input, whereas ``suews validate`` without ``--dry-run`` renames them
+and writes the result to the updated YAML. With ``--science-fixes apply`` a
+dry run does not catch outdated names in a current or unlabelled file: the
+science fixes rename them before the file is loaded, and also move three
+older forms (the flat STEBBS switches of schema 2026.5, folded into the
+nested ``stebbs`` block, and ``model.control.forcing_file`` and
+``model.control.output_file``, moved to ``forcing.file`` and ``output``), so
+the dry run passes while loading the same file refuses it. Keys the current
+schema does not know at all are still reported. If a dry run of an older file
+reports unknown or missing parameters, run ``suews validate`` once without
+``--dry-run`` and check the updated YAML.
 
 .. note::
 

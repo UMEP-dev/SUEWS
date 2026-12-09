@@ -82,6 +82,17 @@ def _digest(data: bytes) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
+def _release_key(tag: str) -> tuple[tuple[int, ...], str]:
+    """Order release tags by their numbers (``2026.9.30`` before ``2026.10.2``).
+
+    A tag that is not all numbers sorts first, by its text, rather than
+    raising.
+    """
+    parts = tag.split(".")
+    numbers = tuple(int(p) for p in parts) if all(p.isdigit() for p in parts) else ()
+    return numbers, tag
+
+
 def _read_index() -> tuple[dict[str, dict[str, str]], list[str]]:
     """Return the index's ``lineages`` map and ``pending`` tags.
 
@@ -152,9 +163,9 @@ def _resolve(
         if len(digests) != 1:
             raise FrozenSchemaError(
                 f"lineage {label!r} holds releases with different schemas "
-                f"({', '.join(sorted(manifests))}); name the release"
+                f"({', '.join(sorted(manifests, key=_release_key))}); name the release"
             )
-        release = sorted(manifests)[0]
+        release = min(manifests, key=_release_key)
         return label, release, manifests[release]
     for lineage, releases in lineages.items():
         if label in releases:

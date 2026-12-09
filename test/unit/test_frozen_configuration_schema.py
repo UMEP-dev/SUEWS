@@ -313,22 +313,22 @@ def test_schema_reports_a_damaged_manifest_as_its_own_error(
 HOTFIX = "2026.6.5.1"
 
 
-def _add_hotfix(copied: Path, schema_bytes: bytes) -> None:
-    """Add 2026.6.5.1 to lineage 2026.5 with a full, valid digest chain."""
+def _add_hotfix(copied: Path, schema_bytes: bytes, tag: str = HOTFIX) -> None:
+    """Add ``tag`` to lineage 2026.5 with a full, valid digest chain."""
     base = json.loads((copied / "2026.5" / "2026.6.5" / "manifest.json").read_bytes())
-    leaf = copied / "2026.5" / HOTFIX
+    leaf = copied / "2026.5" / tag
     leaf.mkdir()
     (leaf / "schema.json").write_bytes(schema_bytes)
     manifest = {
         **base,
-        "release": HOTFIX,
+        "release": tag,
         "files": {"schema.json": _digest(schema_bytes)},
-        "package": {**base["package"], "version": HOTFIX},
+        "package": {**base["package"], "version": tag},
     }
     manifest_bytes = json.dumps(manifest, sort_keys=True).encode("ascii")
     (leaf / "manifest.json").write_bytes(manifest_bytes)
     index = json.loads((copied / "index.json").read_bytes())
-    index["lineages"]["2026.5"][HOTFIX] = _digest(manifest_bytes)
+    index["lineages"]["2026.5"][tag] = _digest(manifest_bytes)
     (copied / "index.json").write_text(json.dumps(index), encoding="utf-8")
 
 
@@ -365,6 +365,40 @@ def test_schema_refuses_a_lineage_whose_releases_differ(
     with pytest.raises(
         frozen_schema.FrozenSchemaError,
         match=r"different schemas \(2026\.6\.5, 2026\.6\.5\.1\)",
+    ):
+        frozen_schema.schema("2026.5")
+
+
+def test_schema_orders_the_releases_of_a_lineage_by_number(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 2026.10.1 sorts before 2026.6.5 as text but after it as a release.
+    copied = tmp_path / "artefacts"
+    shutil.copytree(ARTEFACTS, copied)
+    base_bytes = (copied / "2026.5" / "2026.6.5" / "schema.json").read_bytes()
+    _add_hotfix(copied, base_bytes, tag="2026.10.1")
+    monkeypatch.setattr(frozen_schema, "_artefacts_root", lambda: copied)
+    real_read = frozen_schema._read
+    read = []
+
+    def spy(*parts: str) -> bytes:
+        read.append("/".join(parts))
+        return real_read(*parts)
+
+    monkeypatch.setattr(frozen_schema, "_read", spy)
+    # Shared schema: the lineage label reads the first release's schema.json.
+    assert frozen_schema.schema("2026.5") == json.loads(base_bytes)
+    assert read[-1] == "2026.5/2026.6.5/schema.json"
+    # Different schemas: the refusal lists the releases in release order.
+    changed = json.loads(base_bytes)
+    changed["title"] = "a different shape"
+    changed_bytes = (
+        json.dumps(changed, sort_keys=True, separators=(",", ":")) + "\n"
+    ).encode("ascii")
+    _add_hotfix(copied, changed_bytes, tag="2026.10.2")
+    with pytest.raises(
+        frozen_schema.FrozenSchemaError,
+        match=r"different schemas \(2026\.6\.5, 2026\.10\.1, 2026\.10\.2\)",
     ):
         frozen_schema.schema("2026.5")
 

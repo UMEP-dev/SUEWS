@@ -3,9 +3,9 @@
 Each formal release has a frozen copy of its configuration schema under
 ``artefacts/<lineage>/<release>/``, exported from that release's own wheel
 by ``scripts/data_model/freeze_configuration_schema.py``. Leaves are keyed
-by the lineage label in ``version.SCHEMA_VERSIONS``: 2025.10.15 is
-``2025.10``, 2025.11.20 ``2025.12``, 2026.1.28 ``2026.1``, 2026.4.3
-``2026.4`` and 2026.6.5 ``2026.5``. A lineage may hold several releases,
+by the release's lineage label, its ``schema_version`` in the model-version
+registry (``supy/_model_registry/registry.yaml``), which is a key of
+``version.SCHEMA_VERSIONS``. A lineage may hold several releases,
 such as a hotfix that keeps its release's schema. Only formal releases are
 frozen; the tree's own schema is not stored.
 

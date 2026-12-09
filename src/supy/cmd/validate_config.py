@@ -1506,8 +1506,13 @@ def cli(
 _PRELOADED_YAML_UNSET = object()
 
 
-def _experimental_features_restriction_with_data(user_yaml_file, mode):
+def _experimental_features_restriction_with_data(
+    user_yaml_file, mode, source_text: str | None = None
+):
     """Return public-mode experimental-feature violations and parsed YAML data.
+
+    *source_text* is the file's text when the caller has already read it;
+    the file is then parsed from that text and not opened again (gh#2671).
 
     Consults ``CANONICAL_BLOCKING_TABLE`` via ``blocking_for_profile`` so
     staged CLI execution enforces the exact same blocking profile gate as
@@ -1531,8 +1536,11 @@ def _experimental_features_restriction_with_data(user_yaml_file, mode):
         return True, [], None, _PRELOADED_YAML_UNSET
 
     try:
-        with open(user_yaml_file, "r", encoding="utf-8") as f:
-            user_yaml_data = safe_load_yaml(f)
+        if source_text is not None:
+            user_yaml_data = safe_load_yaml(source_text)
+        else:
+            with open(user_yaml_file, "r", encoding="utf-8") as f:
+                user_yaml_data = safe_load_yaml(f)
     except Exception as e:
         return False, [], f"Error reading YAML file: {e}", _PRELOADED_YAML_UNSET
 
@@ -1916,8 +1924,10 @@ def _execute_pipeline(
         )
 
     # Validate input and prepare paths
+    # The file is read once, here; every later check uses this text.
+    entry_text: list[str] = []
     try:
-        user_yaml_file = _processor_validate_input_file(file)
+        user_yaml_file = _processor_validate_input_file(file, text_out=entry_text)
     except Exception as e:
         return _emit_pipeline_startup_error(
             str(e),
@@ -1927,13 +1937,16 @@ def _execute_pipeline(
             code="invalid_input_file",
             data={"file": str(file)},
         )
+    source_text = entry_text[0] if entry_text else None
 
     (
         ok_experimental,
         restrictions_violated,
         read_error,
         preloaded_user_data,
-    ) = _experimental_features_restriction_with_data(user_yaml_file, mode)
+    ) = _experimental_features_restriction_with_data(
+        user_yaml_file, mode, source_text=source_text
+    )
     policy_issues = []
     policy_rule_evaluations: list[dict] = []
     if not ok_experimental:
@@ -1979,8 +1992,11 @@ def _execute_pipeline(
         # dev-mode experimental-feature warnings and share the parsed mapping
         # with Phase A. Malformed YAML falls through to Phase A untouched.
         try:
-            with open(user_yaml_file, "r", encoding="utf-8") as f:
-                dev_parsed = safe_load_yaml(f)
+            if source_text is not None:
+                dev_parsed = safe_load_yaml(source_text)
+            else:
+                with open(user_yaml_file, "r", encoding="utf-8") as f:
+                    dev_parsed = safe_load_yaml(f)
         except Exception:
             dev_parsed = _PRELOADED_YAML_UNSET
         if dev_parsed is not _PRELOADED_YAML_UNSET:
@@ -2041,6 +2057,7 @@ def _execute_pipeline(
                     forcing=forcing,
                     science_fixes=science_fixes,
                     continue_on_error=continue_on_error,
+                    source_text=source_text,
                 )
                 result = publish_validation_outputs(
                     user_yaml_file,

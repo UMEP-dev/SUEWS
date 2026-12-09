@@ -14,11 +14,18 @@ from __future__ import annotations
 import copy
 from functools import lru_cache
 from importlib.resources import files
+import json
 from typing import Any
 
+from click.testing import CliRunner
 import pytest
 import yaml
 
+from supy.cmd.suews_cli import cli
+from supy.data_model.core.physics_families import (
+    PHYSICS_PUBLIC_KEY_ALIASES,
+    STEBBS_PUBLIC_KEY_ALIASES,
+)
 from supy.data_model.validation import validate_config
 from supy.data_model.validation.pipeline.phase_b_rules.rules_core import (
     RuleEvaluationRecord,
@@ -237,28 +244,87 @@ def test_an_unrelated_error_does_not_hide_the_engine_contract(tmp_path) -> None:
     assert [i.code for i in stopped.errors] == ["A.FORCING"]
 
 
-@pytest.mark.parametrize("continue_on_error", [True, False])
-def test_a_physics_spelling_clash_does_not_hide_a_missing_forcing_file(
-    tmp_path, continue_on_error: bool
-) -> None:
-    """A switch written under both spellings still leaves the forcing file checked.
+# Every field with a second public spelling: (block path, current, other).
+_CLASH_PAIRS = [
+    *(("model.physics", new, old) for new, old in PHYSICS_PUBLIC_KEY_ALIASES.items()),
+    *(
+        ("model.physics.stebbs", new, old)
+        for new, old in STEBBS_PUBLIC_KEY_ALIASES.items()
+    ),
+]
 
-    The clash stops the structural check before its schema pass; the forcing
-    file is read from the user's own entry, so its absence is reported too.
-    """
+
+def _clash_file(tmp_path, block_path: str, current: str, other: str):
+    """The sample with *current* also written as *other*, and no forcing file."""
     cfg = _config()
-    physics = cfg["model"]["physics"]
-    physics["snow_use"] = copy.deepcopy(physics["snow"])
+    block: Any = cfg
+    for key in block_path.split("."):
+        block = block[key]
+    block[other] = copy.deepcopy(block[current])
     path = tmp_path / "config.yml"
     path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def _mentions_clash(text: str, current: str, other: str) -> bool:
+    return f"'{current}'" in text and f"'{other}'" in text
+
+
+@pytest.mark.parametrize(
+    ("block_path", "current", "other"),
+    _CLASH_PAIRS,
+    ids=[f"{new}-{old}" for _, new, old in _CLASH_PAIRS],
+)
+@pytest.mark.parametrize("continue_on_error", [True, False])
+def test_a_spelling_clash_is_reported_once_beside_a_missing_forcing_file_by_the_library(
+    tmp_path, block_path: str, current: str, other: str, continue_on_error: bool
+) -> None:
+    """Both faults are reported, and the clash only once (gh#2671).
+
+    The clash is found at the entry; the structure check still reads the
+    forcing entry, so the missing forcing file is reported too.
+    """
+    path = _clash_file(tmp_path, block_path, current, other)
 
     report = validate_config(path, forcing="on", continue_on_error=continue_on_error)
 
+    clashes = [i for i in report.errors if _mentions_clash(i.message, current, other)]
+    assert [i.code for i in clashes] == ["A.PIPELINE.SPELLING_CLASH"]
+    # The path names the spelling to remove.
+    assert clashes[0].yaml_path == f"{block_path}.{other}"
     codes = [issue.code for issue in report.errors]
-    assert "A.PIPELINE.NORMALISATION_ERROR" in codes
     assert "A.FORCING" in codes
-    forcing = [r for r in _records(report) if r["rule_id"] == "forcing_data"]
-    assert forcing and forcing[0]["status"] == "completed"
+    assert "A.PIPELINE.NORMALISATION_ERROR" not in codes
+    assert report.verdict == "cannot_run"
+
+
+@pytest.mark.parametrize(
+    ("block_path", "current", "other"),
+    _CLASH_PAIRS,
+    ids=[f"{new}-{old}" for _, new, old in _CLASH_PAIRS],
+)
+@pytest.mark.parametrize(
+    "extra",
+    [(), ("--dry-run",), ("--dry-run", "--science-fixes", "apply")],
+    ids=["run", "dry-run", "dry-run-apply"],
+)
+def test_a_spelling_clash_is_reported_once_beside_a_missing_forcing_file_by_the_command(
+    tmp_path, block_path: str, current: str, other: str, extra: tuple[str, ...]
+) -> None:
+    """The command reports the same two faults, the clash once (gh#2671)."""
+    path = _clash_file(tmp_path, block_path, current, other)
+
+    result = CliRunner().invoke(
+        cli, ["validate", str(path), "--forcing", "on", "--format", "json", *extra]
+    )
+
+    assert result.exit_code != 0
+    errors = json.loads(result.output).get("errors", [])
+    clashes = [e for e in errors if _mentions_clash(json.dumps(e), current, other)]
+    assert len(clashes) == 1, errors
+    assert any("Forcing file not found" in e.get("message", "") for e in errors)
+    if not extra:
+        assert clashes[0].get("code") == "A.PIPELINE.SPELLING_CLASH"
 
 
 def test_a_checkpoint_does_not_hide_the_engine_contract(tmp_path) -> None:

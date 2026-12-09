@@ -328,32 +328,81 @@ def public_stebbs_physics_key(field_name: str) -> str:
     return _STEBBS_CANONICAL_TO_PUBLIC.get(field_name, field_name)
 
 
+class SpellingClashError(ValueError):
+    """One field written under both its public and its internal spelling.
+
+    The loader refuses such a block at the first pair it folds; the validator
+    reports every pair once, at its entry (gh#2671), from
+    :func:`find_public_alias_clashes`, and its later checks recognise this
+    type and do not report the same pair again.
+    """
+
+    def __init__(self, class_name: str, public_name: str, canonical_name: str):
+        self.class_name = class_name
+        self.public_name = public_name
+        self.canonical_name = canonical_name
+        super().__init__(
+            f"{class_name}: both '{public_name}' and '{canonical_name}' are "
+            f"present. Use only '{public_name}'."
+        )
+
+
+def _alias_clashes(
+    values: Mapping, aliases: Mapping[str, str], class_name: str
+) -> list[SpellingClashError]:
+    return [
+        SpellingClashError(class_name, public_name, canonical_name)
+        for public_name, canonical_name in aliases.items()
+        if public_name in values and canonical_name in values
+    ]
+
+
+def _fold_aliases(values: dict, aliases: Mapping[str, str], class_name: str) -> dict:
+    clashes = _alias_clashes(values, aliases, class_name)
+    if clashes:
+        raise clashes[0]
+    for public_name, canonical_name in aliases.items():
+        if public_name in values:
+            values[canonical_name] = values.pop(public_name)
+    return values
+
+
 def fold_public_physics_key_aliases(values: dict, class_name: str) -> dict:
     """Fold public-facing physics key aliases to canonical internal fields."""
-    for public_name, canonical_name in PHYSICS_PUBLIC_KEY_ALIASES.items():
-        if public_name not in values:
-            continue
-        if canonical_name in values:
-            raise ValueError(
-                f"{class_name}: both '{public_name}' and '{canonical_name}' are "
-                f"present. Use only '{public_name}'."
-            )
-        values[canonical_name] = values.pop(public_name)
-    return values
+    return _fold_aliases(values, PHYSICS_PUBLIC_KEY_ALIASES, class_name)
 
 
 def fold_stebbs_public_key_aliases(values: dict, class_name: str) -> dict:
     """Fold public-facing nested STEBBS aliases to canonical internal leaves."""
-    for public_name, canonical_name in STEBBS_PUBLIC_KEY_ALIASES.items():
-        if public_name not in values:
-            continue
-        if canonical_name in values:
-            raise ValueError(
-                f"{class_name}: both '{public_name}' and '{canonical_name}' are "
-                f"present. Use only '{public_name}'."
+    return _fold_aliases(values, STEBBS_PUBLIC_KEY_ALIASES, class_name)
+
+
+def find_public_alias_clashes(document: Any) -> list[tuple[str, SpellingClashError]]:
+    """Every field of *document* written under both its spellings, with its path.
+
+    Reads the two blocks the alias folds read, ``model.physics`` and its
+    nested ``stebbs`` block, and names each pair by the path of the internal
+    spelling, the one to remove. The messages are the loader's own.
+    """
+    model = document.get("model") if isinstance(document, Mapping) else None
+    physics = model.get("physics") if isinstance(model, Mapping) else None
+    if not isinstance(physics, Mapping):
+        return []
+    found = [
+        (f"model.physics.{clash.canonical_name}", clash)
+        for clash in _alias_clashes(
+            physics, PHYSICS_PUBLIC_KEY_ALIASES, "ModelPhysics"
+        )
+    ]
+    stebbs = physics.get("stebbs")
+    if isinstance(stebbs, Mapping) and "value" not in stebbs:
+        found += [
+            (f"model.physics.stebbs.{clash.canonical_name}", clash)
+            for clash in _alias_clashes(
+                stebbs, STEBBS_PUBLIC_KEY_ALIASES, "StebbsPhysics"
             )
-        values[canonical_name] = values.pop(public_name)
-    return values
+        ]
+    return found
 
 
 _STEBBS_PUBLIC_NAMES = {v: k for k, v in STEBBS_PUBLIC_KEY_ALIASES.items()}

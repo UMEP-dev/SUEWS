@@ -28,6 +28,7 @@ import yaml
 
 from ..core._yaml_io import safe_load_yaml
 from ..core.field_renames import read_physics_key
+from ..core.physics_families import SpellingClashError
 from ..core.profile import (
     normalise_hourly_profile_keys_in_raw_config,
     normalise_ten_minute_profile_keys_in_raw_config,
@@ -873,11 +874,14 @@ def _load_source_in_memory(
     first_phase: str,
     preserve_resolved_defaults: bool = False,
     text_out: list[str] | None = None,
+    source_text: str | None = None,
 ) -> tuple[Any, Path | None, PhaseReport | None]:
     """Resolve *source* into ``(raw_data, source_path, error_report)`` without writes.
 
     For a file, the text that was parsed is appended to *text_out* when
     given, so the updated YAML is rendered from exactly what was checked.
+    *source_text* is the file's text when the caller has already read it:
+    the file is then not opened again (gh#2671).
     """
     from ..core.config import SUEWSConfig  # noqa: PLC0415
 
@@ -945,7 +949,11 @@ def _load_source_in_memory(
     if isinstance(source, (str, Path)):
         path = Path(source).resolve()
         try:
-            text = path.read_text(encoding="utf-8")
+            text = (
+                source_text
+                if source_text is not None
+                else path.read_text(encoding="utf-8")
+            )
         except FileNotFoundError as exc:
             return (
                 None,
@@ -1060,12 +1068,10 @@ def _convert_source_to_current(
                 yaml_in=yaml_in,
             ),
         )
-    if source_label is None:
-        return document, None, [], None
-    return (
-        document,
-        source_label,
-        [
+    entry_issues = (
+        []
+        if source_label is None
+        else [
             Issue(
                 phase=first_phase,
                 severity=SEVERITY_WARNING,
@@ -1075,9 +1081,37 @@ def _convert_source_to_current(
                 category="PIPELINE",
                 verdict="notice",
             )
-        ],
-        None,
+        ]
     )
+    entry_issues += _spelling_clash_issues(document, first_phase=first_phase)
+    return document, source_label, entry_issues, None
+
+
+def _spelling_clash_issues(document: Any, *, first_phase: str) -> list[Issue]:
+    """One error for each field the document writes under both spellings.
+
+    The entry reports every pair here, once (gh#2671); the checks after it
+    recognise :class:`SpellingClashError` and do not report a pair again.
+    """
+    from ..core.physics_families import find_public_alias_clashes  # noqa: PLC0415
+
+    return [
+        Issue(
+            phase=first_phase,
+            severity=SEVERITY_ERROR,
+            code=f"{first_phase}.PIPELINE.SPELLING_CLASH",
+            message=str(clash),
+            yaml_path=path,
+            category="PIPELINE",
+            verdict="needs_input",
+        )
+        for path, clash in find_public_alias_clashes(document)
+    ]
+
+
+def _is_spelling_clash(issue: Issue) -> bool:
+    """Whether *issue* is an entry spelling-clash error."""
+    return issue.code.endswith(".PIPELINE.SPELLING_CLASH")
 
 
 def _phase_a_forcing_check(
@@ -1227,14 +1261,21 @@ def _run_phase_a_in_memory(
             PhaseReport(
                 phase="A",
                 issues=[
-                    Issue(
-                        phase="A",
-                        severity=SEVERITY_ERROR,
-                        code="A.PIPELINE.NORMALISATION_ERROR",
-                        message=str(exc),
-                        yaml_path="model.physics",
-                        category="STRUCTURE",
-                        verdict="needs_input",
+                    # A spelling clash was reported once, at the entry.
+                    *(
+                        []
+                        if isinstance(exc, SpellingClashError)
+                        else [
+                            Issue(
+                                phase="A",
+                                severity=SEVERITY_ERROR,
+                                code="A.PIPELINE.NORMALISATION_ERROR",
+                                message=str(exc),
+                                yaml_path="model.physics",
+                                category="STRUCTURE",
+                                verdict="needs_input",
+                            )
+                        ]
                     ),
                     *forcing_issues,
                 ],
@@ -1563,6 +1604,17 @@ def _run_phase_b_in_memory(
                 profile=mode
             )
         validation_results = bound_notes + rule_results
+    except SpellingClashError:
+        # Reported once, at the entry; the science check cannot read the
+        # physics block until one spelling is removed.
+        return (
+            working_data,
+            PhaseReport(
+                phase="B",
+                issues=[],
+                yaml_in=str(source_path) if source_path is not None else None,
+            ),
+        )
     except (ValueError, KeyError, FileNotFoundError, TypeError) as exc:
         error_message = str(exc)
         parts = error_message.split("; ") if ";" in error_message else [error_message]
@@ -1695,6 +1747,7 @@ def _run_phase_c_in_memory(
         else working_data,
         check_missing_critical_physics=check_missing_critical_physics,
         source_label=source_label,
+        clashes_reported=True,
     )
     return PhaseReport(
         phase="C",
@@ -1869,8 +1922,9 @@ class ValidationEngine:
                 "write_outputs=True requires a YAML file path (str or Path)."
             )
         path_str = str(Path(source).resolve())
+        entry_text: list[str] = []
         raw_for_policy, _, load_err = _load_source_in_memory(
-            path_str, first_phase=pipeline_norm[0]
+            path_str, first_phase=pipeline_norm[0], text_out=entry_text
         )
         conversion_notices: list[Issue] = []
         if load_err is None:
@@ -1927,6 +1981,8 @@ class ValidationEngine:
                 continue_on_error=continue_on_error,
                 checkpoint=checkpoint,
                 want_document=True,
+                # The file was read above; the run uses that text.
+                source_text=entry_text[0] if entry_text else None,
             )
             staged = publish_validation_outputs(
                 path_str,
@@ -2042,6 +2098,7 @@ class ValidationEngine:
         checkpoint: Any = None,
         preserve_resolved_defaults: bool = False,
         want_document: bool = False,
+        source_text: str | None = None,
     ) -> tuple[ValidationReport, PublishedDocument | None]:
         """Run every requested check in memory, writing nothing.
 
@@ -2054,12 +2111,13 @@ class ValidationEngine:
         produced one.
         """
         first_phase = pipeline_norm[0]
-        source_text: list[str] = []
+        entry_text: list[str] = []
         raw_data, source_path, load_error = _load_source_in_memory(
             source,
             first_phase=first_phase,
             preserve_resolved_defaults=preserve_resolved_defaults,
-            text_out=source_text,
+            text_out=entry_text,
+            source_text=source_text,
         )
         if load_error is None:
             (
@@ -2070,9 +2128,9 @@ class ValidationEngine:
             ) = _convert_source_to_current(
                 raw_data, source, source_path, first_phase=first_phase
             )
-            if conversion_issues and source_text:
+            if source_label is not None and entry_text:
                 # The published document is built from the converted one.
-                source_text[0] = phase_a._dump_yaml_text(raw_data)
+                entry_text[0] = phase_a._dump_yaml_text(raw_data)
         if load_error is not None:
             return (
                 ValidationReport(
@@ -2096,8 +2154,13 @@ class ValidationEngine:
             feature_issues, mode=mode_norm
         )
         policy_issues = conversion_issues + feature_issues
+        # A spelling clash is reported at entry but does not stop the run
+        # there: the structure check still runs (its forcing check reads no
+        # physics key), and the later checks stay silent about the clash.
+        has_clash = any(_is_spelling_clash(issue) for issue in conversion_issues)
         has_policy_errors = any(
-            issue.severity == SEVERITY_ERROR for issue in policy_issues
+            issue.severity == SEVERITY_ERROR and not _is_spelling_clash(issue)
+            for issue in policy_issues
         )
         if has_policy_errors and not continue_on_error:
             return (
@@ -2121,7 +2184,7 @@ class ValidationEngine:
         document: str | None = None
         document_phases: list[str] = []
         working_data = raw_data
-        has_errors = has_policy_errors
+        has_errors = has_policy_errors or has_clash
 
         if "A" in pipeline_norm:
             findings: dict[str, Any] = {}
@@ -2134,7 +2197,7 @@ class ValidationEngine:
             phases.append(phase_a_report)
             if want_document:
                 document = _render_structure_document(
-                    source_text[0] if source_text else None,
+                    entry_text[0] if entry_text else None,
                     raw_data,
                     findings,
                     mode=mode_norm,
@@ -2285,6 +2348,7 @@ def validate_for_publication(
     forcing: str = "on",
     science_fixes: str = "suggest",
     continue_on_error: bool = True,
+    source_text: str | None = None,
 ) -> tuple[ValidationReport, PublishedDocument | None]:
     """Validate a YAML file in memory and render the updated YAML it publishes.
 
@@ -2293,6 +2357,9 @@ def validate_for_publication(
     ``updated_<name>.yml`` (``None`` when no check produced one). Nothing is
     written: :func:`~supy.data_model.validation.pipeline.orchestrator.publish_validation_outputs`
     writes the files.
+
+    *source_text* is the file's text when the caller has already read it
+    (the command does, once, at entry); the file is then not opened again.
     """
     return ValidationEngine()._validate_in_memory(
         source,
@@ -2302,6 +2369,7 @@ def validate_for_publication(
         fixes_norm=_normalise_science_fixes_arg(science_fixes),
         continue_on_error=continue_on_error,
         want_document=True,
+        source_text=source_text,
     )
 
 

@@ -295,7 +295,9 @@ DEV_LINEAGE = "9999.1.dev1"
 FAKE_SOURCE = {"commit": "a" * 40, "evidence": "wheel-commit-hash"}
 
 
-def _stub_release_source(wheel, source_commit=None, committed=None, force=False):
+def _stub_release_source(
+    wheel, source_commit=None, committed=None, force=False, base_ref=None
+):
     """Stand in for release_source: the committed record, else FAKE_SOURCE."""
     return dict(committed or FAKE_SOURCE)
 
@@ -1402,7 +1404,7 @@ def test_force_needs_release(capsys) -> None:
         (
             {"commit": "a" * 40, "evidence": "tag"},
             "source evidence 'tag' is not one of wheel-commit-hash, "
-            "release-build-run, sources-match-wheel",
+            "release-build-run, wheel-build-time, sources-match-wheel",
         ),
     ],
     ids=["missing", "no evidence", "short", "upper case", "unknown evidence"],
@@ -1419,10 +1421,21 @@ def test_check_reports_a_bad_source_record(isolated: Path, source, problem) -> N
     assert freezer.check() == [f"{lineage}/{release}/manifest.json: {problem}"]
 
 
-def _git(repo: Path, *args: str) -> str:
-    """Run git in ``repo`` free of the caller's repository and identity."""
+# The commit date of the repo fixture's commit, and the build time of the
+# wheels the release-source tests write: twelve hours after it.
+BASE_DATE = "2026-01-01T00:00:00Z"
+BUILT = (2026, 1, 1, 12, 0, 0)
+
+
+def _git(repo: Path, *args: str, date: str | None = None) -> str:
+    """Run git in ``repo`` free of the caller's repository and identity.
+
+    ``date`` (ISO 8601) is the author and committer date of a commit made.
+    """
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    if date is not None:
+        env.update(GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date)
     command = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
     command += ["-c", "commit.gpgsign=false", *args]
     return freezer.subprocess.run(
@@ -1430,9 +1443,9 @@ def _git(repo: Path, *args: str) -> str:
     ).stdout.strip()
 
 
-def _commit(repo: Path, message: str) -> str:
+def _commit(repo: Path, message: str, date: str = BASE_DATE) -> str:
     _git(repo, "add", "-A")
-    _git(repo, "commit", "-q", "--allow-empty", "-m", message)
+    _git(repo, "commit", "-q", "--allow-empty", "-m", message, date=date)
     return _git(repo, "rev-parse", "HEAD")
 
 
@@ -1559,20 +1572,27 @@ def test_append_only_reports_an_unknown_base(repo, capsys) -> None:
 
 
 def _wheel(
-    path: Path, commit_hash: str | None, files: dict[str, bytes], scm: str = ""
+    path: Path,
+    commit_hash: str | None,
+    files: dict[str, bytes],
+    scm: str = "",
+    built: tuple[int, ...] = BUILT,
+    stamps: dict[str, tuple[int, ...]] | None = None,
 ) -> Path:
     """Write a wheel with ``files`` and a _version_scm.py naming ``commit_hash``.
 
-    ``scm`` is appended to the _version_scm.py written.
+    ``scm`` is appended to the _version_scm.py written. Every file carries
+    the zip timestamp ``built``, except those ``stamps`` gives another.
     """
     version = "__version__ = version = '2026.1.1'\n"
     if commit_hash is not None:
         version += f"__commit_hash__ = commit_hash = '{commit_hash}'\n"
     version += scm
+    stamps = stamps or {}
     with freezer.zipfile.ZipFile(path, "w") as wheel:
-        wheel.writestr("supy/_version_scm.py", version)
-        for name, data in files.items():
-            wheel.writestr(name, data)
+        for name, data in {"supy/_version_scm.py": version, **files}.items():
+            info = freezer.zipfile.ZipInfo(name, date_time=stamps.get(name, built))
+            wheel.writestr(info, data)
     return path
 
 
@@ -1596,10 +1616,17 @@ def test_release_source_resolves_the_commit_the_wheel_names(repo, tmp_path) -> N
 
 
 def test_release_source_accepts_a_commit_whose_sources_match(repo, tmp_path) -> None:
-    _, commit = repo
+    # --source-commit overrides the build-time inference; the inferred commit
+    # keeps its evidence, and any other matching commit is sources-match-wheel.
+    root, commit = repo
+    later = _commit(root, "docs only", "2026-01-02T00:00:00Z")
     wheel = _wheel(tmp_path / "w.whl", None, WHEEL_FILES)
-    assert freezer.release_source(wheel, commit) == {
+    assert freezer.release_source(wheel, commit, base_ref="HEAD") == {
         "commit": commit,
+        "evidence": "wheel-build-time",
+    }
+    assert freezer.release_source(wheel, later, base_ref="HEAD") == {
+        "commit": later,
         "evidence": "sources-match-wheel",
     }
 
@@ -1607,8 +1634,6 @@ def test_release_source_accepts_a_commit_whose_sources_match(repo, tmp_path) -> 
 @pytest.mark.parametrize(
     "case",
     [
-        "no commit",
-        "placeholder",
         "not literal",
         "abbreviated",
         "not in the clone",
@@ -1621,13 +1646,7 @@ def test_release_source_accepts_a_commit_whose_sources_match(repo, tmp_path) -> 
 def test_release_source_refuses(repo, tmp_path, case: str) -> None:
     _, commit = repo
     files, commit_hash, given, scm = dict(WHEEL_FILES), None, commit, ""
-    if case == "no commit":
-        given, message = None, "records no commit hash (no usable __commit_hash__ in "
-    elif case == "placeholder":
-        # A build without git: not a hash, so --source-commit is asked for.
-        commit_hash, given = "unknown", None
-        message = "records no commit hash (no usable __commit_hash__ in "
-    elif case == "not literal":
+    if case == "not literal":
         scm, given = "__commit_hash__ = compute()\n", None
         message = "supy/_version_scm.py does not give __commit_hash__ as a literal"
     elif case == "not in the clone":
@@ -1649,7 +1668,7 @@ def test_release_source_refuses(repo, tmp_path, case: str) -> None:
         message = "which git cannot resolve to one commit"
     wheel = _wheel(tmp_path / "w.whl", commit_hash, files, scm)
     with pytest.raises(freezer.FreezeFailure, match=re.escape(message)):
-        freezer.release_source(wheel, given)
+        freezer.release_source(wheel, given, base_ref="HEAD")
 
 
 def test_release_source_carries_the_committed_record_forward(repo, tmp_path) -> None:
@@ -1665,10 +1684,105 @@ def test_release_source_carries_the_committed_record_forward(repo, tmp_path) -> 
     with pytest.raises(freezer.FreezeFailure, match=f"named.whl names commit {commit}"):
         freezer.release_source(named, committed=committed)
     # --force replaces it, by the usual rules.
-    assert freezer.release_source(plain, commit, committed=committed, force=True) == {
+    assert freezer.release_source(
+        plain, committed=committed, force=True, base_ref="HEAD"
+    ) == {"commit": commit, "evidence": "wheel-build-time"}
+
+
+def _side_branch_merge(root: Path, base: str) -> tuple[str, str]:
+    """Merge a side-branch commit into HEAD; return the side commit and the merge.
+
+    The side commit (06:00) is newer than the base (00:00) but older than the
+    wheels' build time (12:00); the merge is the next day.
+    """
+    branch = _git(root, "rev-parse", "--abbrev-ref", "HEAD")
+    _git(root, "checkout", "-q", "-b", "side", base)
+    (root / "src/supy/side.py").write_bytes(b"S = 1\n")
+    side = _commit(root, "side", "2026-01-01T06:00:00Z")
+    _git(root, "checkout", "-q", branch)
+    _git(
+        root,
+        "merge",
+        "-q",
+        "--no-ff",
+        "-m",
+        "merge",
+        "side",
+        date="2026-01-02T00:00:00Z",
+    )
+    return side, _git(root, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("commit_hash", [None, "unknown"])
+def test_release_source_infers_the_build_commit_from_the_build_time(
+    repo, tmp_path, commit_hash: str | None
+) -> None:
+    # A wheel with no usable commit hash (none, or a build without git): the
+    # newest first-parent commit at or before its build time, not the newer
+    # side-branch commit that only a walk of all parents would reach.
+    root, commit = repo
+    _side, merge = _side_branch_merge(root, commit)
+    wheel = _wheel(tmp_path / "w.whl", commit_hash, WHEEL_FILES)
+    assert freezer.wheel_build_time(wheel) == freezer.dt.datetime(
+        *BUILT, tzinfo=freezer.dt.UTC
+    )
+    assert freezer.wheel_build_commit(wheel, "HEAD") == commit
+    assert freezer.release_source(wheel, base_ref="HEAD") == {
         "commit": commit,
-        "evidence": "sources-match-wheel",
+        "evidence": "wheel-build-time",
     }
+    # At or before: a commit made at the build time itself is the build commit.
+    at_merge = _wheel(tmp_path / "m.whl", None, {}, built=(2026, 1, 2, 0, 0, 0))
+    assert freezer.wheel_build_commit(at_merge, "HEAD") == merge
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["timestamps differ", "built before every commit", "sources differ", "no base"],
+)
+def test_release_source_refuses_an_inferred_build_commit(
+    repo, tmp_path, case: str
+) -> None:
+    root, _ = repo
+    files, built, stamps, base_ref = dict(WHEEL_FILES), BUILT, None, "HEAD"
+    if case == "timestamps differ":
+        stamps = {"supy/a.json": (2026, 1, 1, 12, 0, 2)}
+        message = "w.whl: its files carry 2 different timestamps"
+    elif case == "built before every commit":
+        built = (2025, 12, 31, 23, 59, 58)
+        message = (
+            "no first-parent commit of HEAD was made at or before "
+            "2025-12-31T23:59:58Z, when w.whl was built"
+        )
+    elif case == "sources differ":
+        # The build commit by time is a later commit whose sources differ.
+        (root / "src/supy/a.json").write_bytes(b"[]\n")
+        later = _commit(root, "later", "2026-01-01T06:00:00Z")
+        message = f"the sources in w.whl do not match commit {later}: 1 files differ"
+    else:
+        base_ref = "no-such-ref"
+        message = "base ref no-such-ref is not a commit in this clone"
+    wheel = _wheel(tmp_path / "w.whl", None, files, built=built, stamps=stamps)
+    with pytest.raises(freezer.FreezeFailure, match=re.escape(message)):
+        freezer.release_source(wheel, base_ref=base_ref)
+
+
+def test_release_passes_the_base_ref_on(monkeypatch) -> None:
+    seen = {}
+    monkeypatch.setattr(
+        freezer, "freeze_releases", lambda versions, work, **kw: seen.update(kw)
+    )
+    assert freezer.main(["--release", "2026.1.1", "--base-ref", "upstream/master"]) == 0
+    assert seen["base_ref"] == "upstream/master"
+
+
+def test_base_ref_applies_to_reexport_and_release_only(capsys) -> None:
+    with pytest.raises(SystemExit) as caught:
+        freezer.main(["--check", "--base-ref", "upstream/master"])
+    assert caught.value.code == 2
+    assert (
+        "--base-ref applies to --reexport and --release only" in capsys.readouterr().err
+    )
 
 
 def test_source_commit_needs_exactly_one_release(capsys) -> None:
@@ -1856,7 +1970,9 @@ def test_check_reports_an_extra_file_in_a_leaf(isolated: Path) -> None:
 
 @posix_only
 @pytest.mark.os_compat
-@pytest.mark.parametrize("evidence", ["sources-match-wheel", "release-build-run"])
+@pytest.mark.parametrize(
+    "evidence", ["sources-match-wheel", "release-build-run", "wheel-build-time"]
+)
 def test_release_keeps_the_committed_source_of_a_frozen_release(
     isolated: Path, tmp_path: Path, monkeypatch, capsys, exports, evidence: str
 ) -> None:

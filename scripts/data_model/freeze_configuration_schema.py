@@ -44,20 +44,24 @@ open to other keys.
 
 The manifest also records, under ``source``, a commit to export the
 release's schema from and the evidence for it (``SOURCE_EVIDENCE``).
-``wheel-commit-hash`` and ``release-build-run`` name the commit the release
-was built from; ``sources-match-wheel`` names a commit whose package
-sources match the published wheel, which need not be the build commit
-(several commits can match; the one recorded is chosen, for the leaves
-frozen before ``source`` was recorded the newest matching commit of master
-before the upload), and the schema export is the same from any matching
-commit. ``--release`` reads the commit from the wheel's
-``supy/_version_scm.py`` (``__commit_hash__``, evidence
-``wheel-commit-hash``) and resolves it to a full SHA with git; a wheel that
-records no commit hash is refused unless ``--source-commit <full sha>`` is
-given, and that commit is accepted (evidence ``sources-match-wheel``) only
-when every source file in the wheel equals the file at that commit, apart
-from the files generated at build time (``GENERATED_IN_WHEEL``). The
-comparison runs from the wheel to the commit only: a commit may hold
+``wheel-commit-hash``, ``release-build-run`` and ``wheel-build-time`` name
+the commit the release was built from. ``--release`` reads it from the
+wheel's ``supy/_version_scm.py`` (``__commit_hash__``, evidence
+``wheel-commit-hash``) and resolves it to a full SHA with git. A wheel that
+records no commit hash has its build commit inferred from its build time
+(evidence ``wheel-build-time``): every file in a published wheel carries
+one zip timestamp, the build time on the runner's UTC clock, and the build
+commit is the newest first-parent commit of ``--base-ref`` committed at or
+before it. That rule gives the recorded build commit of both releases with
+a direct record (2026.4.3 and 2026.6.5). The inferred commit is accepted
+only when every source file in the wheel equals the file at that commit,
+apart from the files generated at build time (``GENERATED_IN_WHEEL``); a
+wheel whose files carry more than one timestamp is refused.
+``--source-commit <full sha>`` overrides the inference, under the same
+source check; a commit other than the inferred one is recorded as
+``sources-match-wheel``, which is not necessarily the build commit (several
+commits can match, and the schema export is the same from any of them).
+The comparison runs from the wheel to the commit only: a commit may hold
 package files the wheel does not ship (build helpers, and modules left out
 of the install list), as the recorded commits do. ``release-build-run`` is
 recorded by hand, for a commit identified from the release workflow's run
@@ -92,7 +96,7 @@ Usage
     # a release PR: add the new tag to the index's pending list, then --check
     python scripts/data_model/freeze_configuration_schema.py --mark-pending 2026.12.1
 
-    # reproduce each stored schema from the commit its release was built from
+    # reproduce each stored schema from its recorded source commit
     python scripts/data_model/freeze_configuration_schema.py --reexport
     python scripts/data_model/freeze_configuration_schema.py --reexport 2026.6.5
 
@@ -190,12 +194,23 @@ DEFAULT_BASE_REF = "origin/master"
 #   release-build-run    the build commit: the release workflow's run on the
 #                        tag built from it (recorded by hand, with the run
 #                        named in the PR that recorded it);
-#   sources-match-wheel  not necessarily the build commit: every source file
-#                        of the wheel equals the file at this commit, apart
-#                        from GENERATED_IN_WHEEL. Several commits can match;
-#                        the one recorded is chosen, and the export is the
-#                        same from any of them.
-SOURCE_EVIDENCE = ("wheel-commit-hash", "release-build-run", "sources-match-wheel")
+#   wheel-build-time     the build commit inferred from the wheel's build
+#                        time (the one zip timestamp of all its files, read
+#                        as UTC): the newest first-parent commit of the base
+#                        ref committed at or before it, whose sources must
+#                        match the wheel (wheel_build_commit). The rule gives
+#                        the recorded build commit of both releases that have
+#                        a direct record (2026.4.3 and 2026.6.5);
+#   sources-match-wheel  not necessarily the build commit: a commit given with
+#                        --source-commit, other than the build-time one, whose
+#                        sources match the wheel. Several commits can match,
+#                        and the export is the same from any of them.
+SOURCE_EVIDENCE = (
+    "wheel-commit-hash",
+    "release-build-run",
+    "wheel-build-time",
+    "sources-match-wheel",
+)
 
 # Files of a wheel's supy/ package that are written at build time, not taken
 # from git, so they are left out when a wheel's sources are compared with a
@@ -653,14 +668,60 @@ def wheel_source_differences(wheel: Path, source: Path) -> list[str]:
     return differing
 
 
-def _matching_commit_source(wheel: Path, commit: str) -> dict:
-    """Return ``commit`` as a ``sources-match-wheel`` record, or refuse it."""
+def wheel_build_time(wheel: Path) -> dt.datetime:
+    """Return the wheel's build time: the one timestamp all its zip entries carry.
+
+    The timestamp is read as UTC (wheels are built on runners whose clock is
+    UTC). A wheel whose entries carry more than one timestamp is refused,
+    because which of them is the build time cannot be told.
+    """
+    try:
+        with zipfile.ZipFile(wheel) as archive:
+            stamps = {info.date_time for info in archive.infolist()}
+    except (OSError, zipfile.BadZipFile) as exc:
+        raise FreezeFailure(f"{wheel.name}: cannot read the wheel: {exc}") from exc
+    if len(stamps) != 1:
+        raise FreezeFailure(
+            f"{wheel.name}: its files carry {len(stamps)} different timestamps, "
+            "so its build time cannot be read; pass --source-commit"
+        )
+    return dt.datetime(*stamps.pop(), tzinfo=dt.UTC)
+
+
+def wheel_build_commit(wheel: Path, base_ref: str) -> str:
+    """Return the build commit inferred from the wheel's build time.
+
+    The newest first-parent commit of ``base_ref`` whose committer date is
+    at or before ``wheel_build_time``; refused when there is none.
+    """
+    built = wheel_build_time(wheel)
+    if resolve_commit(base_ref) is None:
+        raise FreezeFailure(
+            f"cannot infer the build commit of {wheel.name}: base ref {base_ref} "
+            "is not a commit in this clone"
+        )
+    proc = _git(
+        "rev-list",
+        "--first-parent",
+        "-n",
+        "1",
+        f"--min-age={int(built.timestamp())}",
+        base_ref,
+        "--",
+    )
+    commit = proc.stdout.strip() if proc.returncode == 0 else ""
     if not FULL_SHA.fullmatch(commit):
         raise FreezeFailure(
-            f"--source-commit {commit!r} is not a full 40-character commit SHA "
-            "(see git rev-parse)"
+            f"no first-parent commit of {base_ref} was made at or before "
+            f"{built:%Y-%m-%dT%H:%M:%SZ}, when {wheel.name} was built"
+            + _history_hint(base_ref)
         )
-    problem = missing_commit(commit, DEFAULT_BASE_REF)
+    return commit
+
+
+def _require_matching_sources(wheel: Path, commit: str, base_ref: str) -> None:
+    """Refuse ``commit`` unless the wheel's sources match it."""
+    problem = missing_commit(commit, base_ref)
     if problem is not None:
         raise FreezeFailure(problem)
     with tempfile.TemporaryDirectory(prefix="freeze-source-") as tmp:
@@ -670,7 +731,6 @@ def _matching_commit_source(wheel: Path, commit: str) -> dict:
             f"the sources in {wheel.name} do not match commit {commit}: "
             f"{len(differing)} files differ, first {', '.join(differing[:5])}"
         )
-    return {"commit": commit, "evidence": "sources-match-wheel"}
 
 
 def release_source(
@@ -678,6 +738,7 @@ def release_source(
     source_commit: str | None = None,
     committed: dict | None = None,
     force: bool = False,
+    base_ref: str = DEFAULT_BASE_REF,
 ) -> dict:
     """Return the manifest's ``source`` record for the release built as ``wheel``.
 
@@ -688,10 +749,14 @@ def release_source(
 
     Otherwise the commit the wheel names is used when there is one
     (``wheel-commit-hash``), and ``source_commit`` must then agree with it.
-    A wheel that names none needs ``source_commit``, a full SHA already in
-    this clone, accepted only when the wheel's sources match it
-    (``sources-match-wheel``). Nothing is guessed or fetched: a commit that
-    git cannot resolve, or resolves ambiguously, is refused.
+    For a wheel that names none, the build commit is inferred from its build
+    time (``wheel_build_commit`` on ``base_ref``) and accepted when the
+    wheel's sources match it (``wheel-build-time``). ``source_commit``, a
+    full SHA already in this clone, overrides that inference when its
+    sources match the wheel; it is recorded as ``wheel-build-time`` when it
+    is the inferred commit and as ``sources-match-wheel`` otherwise. Nothing
+    is guessed or fetched: a commit that git cannot resolve, or resolves
+    ambiguously, is refused.
     """
     short = wheel_commit_hash(wheel)
     full = None
@@ -700,8 +765,7 @@ def release_source(
         if full is None or not full.startswith(short):
             raise FreezeFailure(
                 f"{wheel.name} was built from commit {short}, which git cannot "
-                f"resolve to one commit in this clone; fetch {DEFAULT_BASE_REF} "
-                "and retry"
+                f"resolve to one commit in this clone; fetch {base_ref} and retry"
             )
     if committed is not None and not force:
         for name, commit in (("--source-commit", source_commit), (wheel.name, full)):
@@ -720,13 +784,23 @@ def release_source(
             )
         return {"commit": full, "evidence": "wheel-commit-hash"}
     if source_commit is None:
+        commit = wheel_build_commit(wheel, base_ref)
+        _require_matching_sources(wheel, commit, base_ref)
+        return {"commit": commit, "evidence": "wheel-build-time"}
+    if not FULL_SHA.fullmatch(source_commit):
         raise FreezeFailure(
-            f"{wheel.name} records no commit hash (no usable __commit_hash__ in "
-            "supy/_version_scm.py); pass --source-commit <full sha> of a commit "
-            "whose package sources match the wheel, and the freezer will check "
-            "that they do"
+            f"--source-commit {source_commit!r} is not a full 40-character commit "
+            "SHA (see git rev-parse)"
         )
-    return _matching_commit_source(wheel, source_commit)
+    _require_matching_sources(wheel, source_commit, base_ref)
+    try:
+        inferred = wheel_build_commit(wheel, base_ref)
+    except FreezeFailure:
+        inferred = None
+    evidence = (
+        "wheel-build-time" if inferred == source_commit else "sources-match-wheel"
+    )
+    return {"commit": source_commit, "evidence": evidence}
 
 
 # ---------------------------------------------------------------------------
@@ -804,7 +878,11 @@ def _committed_source(lineage: str, version: str) -> dict | None:
 
 
 def prepare_release(
-    version: str, work: Path, source_commit: str | None = None, force: bool = False
+    version: str,
+    work: Path,
+    source_commit: str | None = None,
+    force: bool = False,
+    base_ref: str = DEFAULT_BASE_REF,
 ) -> tuple[str, bytes, bytes]:
     """Export one release; return its lineage, schema bytes and manifest bytes.
 
@@ -821,6 +899,7 @@ def prepare_release(
         source_commit,
         committed=_committed_source(lineage, version),
         force=force,
+        base_ref=base_ref,
     )
     schema_bytes, record = export(python)
     if record["package_version"] != version:
@@ -989,6 +1068,7 @@ def freeze_releases(
     work: Path,
     force: bool = False,
     source_commit: str | None = None,
+    base_ref: str = DEFAULT_BASE_REF,
 ) -> None:
     """Freeze ``versions``: validate, prepare every leaf, then publish them together.
 
@@ -1014,7 +1094,7 @@ def freeze_releases(
     if source_commit is not None and len(versions) != 1:
         raise FreezeFailure("--source-commit applies to one --release only")
     prepared = {
-        version: prepare_release(version, work, source_commit, force)
+        version: prepare_release(version, work, source_commit, force, base_ref)
         for version in versions
     }
     files: dict[Path, bytes] = {}
@@ -1601,8 +1681,9 @@ def main(argv: list[str] | None = None) -> int:
         "--source-commit",
         metavar="SHA",
         help=(
-            "with one --release whose wheel records no commit: the full SHA it "
-            "was built from, accepted only if the wheel's sources match it"
+            "with one --release whose wheel records no commit: the full SHA of "
+            "a commit whose package sources match the wheel, used instead of "
+            "the commit inferred from the wheel's build time"
         ),
     )
     parser.add_argument(
@@ -1610,7 +1691,9 @@ def main(argv: list[str] | None = None) -> int:
         default=DEFAULT_BASE_REF,
         help=(
             "with --reexport: each source commit must be an ancestor of this "
-            f"ref (default: {DEFAULT_BASE_REF})"
+            "ref; with --release: the build commit of a wheel that records no "
+            "commit is inferred from this ref's first-parent history "
+            f"(default: {DEFAULT_BASE_REF})"
         ),
     )
     args = parser.parse_args(argv)
@@ -1630,8 +1713,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--force applies to --release only")
     if args.source_commit is not None and len(args.release) != 1:
         parser.error("--source-commit applies to one --release only")
-    if args.base_ref != DEFAULT_BASE_REF and args.reexport is None:
-        parser.error("--base-ref applies to --reexport only")
+    if args.base_ref != DEFAULT_BASE_REF and args.reexport is None and not args.release:
+        parser.error("--base-ref applies to --reexport and --release only")
     try:
         if args.mark_pending:
             mark_pending(args.mark_pending)
@@ -1655,6 +1738,7 @@ def main(argv: list[str] | None = None) -> int:
                 work,
                 force=args.force,
                 source_commit=args.source_commit,
+                base_ref=args.base_ref,
             )
     except FreezeFailure as exc:
         print(f"FAIL {exc}", file=sys.stderr)

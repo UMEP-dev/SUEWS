@@ -144,6 +144,21 @@ from the manifest's record of the freezing environment (which is kept as
 committed), unless ``--force`` is given,
 which is meant only for fixing the generator.
 
+Each manifest records ``source``, the commit the release was built from
+(a full SHA) and the evidence for it: ``wheel-commit-hash`` (the wheel's
+``supy/_version_scm.py`` names it), ``sources-match-wheel`` (every source
+file in the wheel equals that commit's, apart from files generated at build
+time) or ``release-build-run`` (the release workflow's run on the tag built
+from it). ``--release`` records the first, or the second when given
+``--source-commit <sha>`` for a wheel that names no commit.
+``--reexport [<tag> ...]`` rebuilds each frozen release's dependency
+environment, exports the schema from ``git archive`` of that commit (which
+must be an ancestor of ``origin/master``, or of ``--base-ref``) and fails
+unless the stored ``schema.json`` digest is reproduced; it needs the
+network and ``uv``. ``--append-only <base>`` fails if a file of a release
+frozen at ``<base>`` changed or vanished; a manifest frozen before
+``source`` was recorded may gain it once, and never change it after.
+
 Each manifest also records ``bases``, a map from every configuration model
 of the release that has a pydantic base other than ``BaseModel`` to its base
 models, taken from the release's own installed package; a model absent from

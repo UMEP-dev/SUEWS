@@ -1835,12 +1835,16 @@ def test_committed_baseline_and_workflow_wiring_satisfy_guard_contracts() -> Non
     """Committed baseline is valid; PR guard jobs gate pr-gate on ready PR tiers and stay path-filtered."""
     baseline_path = REPO_ROOT / "scripts/lint/test_duration_baseline.json"
     baseline = guard.load_baseline(baseline_path)
-    assert baseline.schema_version == 2
+    assert baseline.schema_version == 3
     assert set(baseline.lanes) == {"tooling", "unit", "native", "physics"}
-    assert len(baseline.generated_from_runs) >= 6
+    assert 30 <= len(baseline.generated_from_runs) <= 40
     for lane, lb in baseline.lanes.items():
         assert lb.total_cpu_seconds > 0.0, lane
         assert len(lb.reference_tests) >= 50, lane
+        for kind in lb.hardware_kinds.values():
+            assert kind.source_run_count >= guard.DEFAULT_MIN_KIND_RUNS, lane
+            assert set(kind.generated_from_runs) <= set(baseline.generated_from_runs)
+    assert baseline.lanes["tooling"].hardware_kinds
     assert "all" in baseline.tiers
     all_tier = baseline.tiers["all"]
     assert set(all_tier.lanes) == {"tooling", "unit", "native", "physics"}

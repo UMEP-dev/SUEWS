@@ -115,7 +115,14 @@ wheel, so it happens after the release, in two PRs; the release manual
 (``dev-ref/RELEASE_MANUAL.md``, steps 4 and 8) holds the authoritative
 steps and checklist:
 
-1. In the release PR, add the registry entry (step 5 above), add the tag
+1. In the release PR of every formal release, whether or not the release
+   bumps the schema: vendor the release's sample to
+   ``test/fixtures/release_configs/<tag>.yml`` and add the tag with its
+   ``schema_version`` to ``registry.yaml``. Steps 4 and 5 above describe
+   both, but only for a bump that rides a release; the freezer needs them
+   for every formal release (it freezes only releases with a
+   ``schema_version`` in the registry, and its tests read each formal
+   release's vendored sample). Then add the tag
    to ``CURRENT_SCHEMA_VERSIONS`` in
    ``scripts/data_model/freeze_configuration_schema.py``, and run
    ``python scripts/data_model/freeze_configuration_schema.py

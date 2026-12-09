@@ -145,8 +145,9 @@ committed), unless ``--force`` is given,
 which is meant only for fixing the generator.
 
 Each manifest also records ``bases``, a map from every configuration model
-of the release to its base models, taken from the release's own installed
-package. It is keyed by class ``__name__``, not by the ``$defs`` keys of
+of the release that has a pydantic base other than ``BaseModel`` to its base
+models, taken from the release's own installed package; a model absent from
+the map has none. It is keyed by class ``__name__``, not by the ``$defs`` keys of
 ``schema.json``: a generic parametrisation is a model of its own, such as
 ``RefValue[EmissionsMethod]`` with base ``RefValue``. The export refuses a
 release in which two different models share a class name, because the map

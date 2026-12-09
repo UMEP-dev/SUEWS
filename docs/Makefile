@@ -16,7 +16,7 @@ OUTPUT_RST_STAMP  = $(OUTPUT_RST_OUTDIR)/.generated.stamp
 DM_PY_SRC     = $(shell find ../src/supy/data_model -type f -name '*.py' 2>/dev/null)
 DM_DOC_SRC    = $(DM_PY_SRC) ../src/supy/data_model/parameter_examples.json
 
-.PHONY: help html clean livehtml
+.PHONY: help html latex latexpdf pdf clean livehtml
 
 # Default target
 help:
@@ -25,6 +25,15 @@ help:
 # Build HTML documentation (most common use case)
 html: $(RST_STAMP) $(OUTPUT_RST_STAMP)
 	@$(SPHINXBUILD) -M html "$(SOURCEDIR)" "$(BUILDDIR)" $(SPHINXOPTS)
+
+# Build LaTeX sources and PDF manual
+latex: $(RST_STAMP) $(OUTPUT_RST_STAMP)
+	@$(SPHINXBUILD) -M latex "$(SOURCEDIR)" "$(BUILDDIR)" $(SPHINXOPTS)
+
+latexpdf: $(RST_STAMP) $(OUTPUT_RST_STAMP)
+	@$(SPHINXBUILD) -M latexpdf "$(SOURCEDIR)" "$(BUILDDIR)" $(SPHINXOPTS)
+
+pdf: latexpdf
 
 # Clean build artifacts
 clean:

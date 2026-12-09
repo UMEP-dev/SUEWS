@@ -201,6 +201,8 @@ def cal_gs_obs(qh, qe, ta, rh, pa, ra):
         Relative humidity [%]
     pa : float
         Air pressure [Pa]
+    ra : float
+        Aerodynamic resistance [s m-1]
 
     Returns
     -------
@@ -438,7 +440,7 @@ def calib_g(
     ----------
     df_fc_suews : pandas.DataFrame
         DataFrame in `SuPy forcing <https://supy.readthedocs.io/en/latest/data-structure/df_forcing.html>`_ format
-    ser_ra: pandas.Series
+    ser_ra : pandas.Series
         Series with RA, aerodynamic resistance, [s m-1]
     g_max : float
         Maximum surface conductance [mm s-1]
@@ -446,9 +448,9 @@ def calib_g(
         Maximum LAI [m2 m-2]
     wp_smd : float
         Wilting point indicated as soil moisture deficit [mm]
-    method: str, optional
+    method : str, optional
         Method used in minimisation by `lmfit.minimize`: details refer to its `method<lmfit:minimize>`.
-    prms_init: lmfit.Parameters, optional
+    prms_init : lmfit.Parameters, optional
         Initial parameters for calibration
     debug : bool, optional
         Option to output final calibrated `ModelResult <lmfit:ModelResult>`, by default False
@@ -466,8 +468,8 @@ def calib_g(
             g_ta (air temperature related),
             g_smd (soil moisture related)
 
-    Note
-    ----
+    Notes
+    -----
     For calibration validity, turbulent fluxes, QH and QE, in `df_fc_suews` should ONLY be observations, i.e., interpolated values should be avoided.
     To do so, please place `np.nan` as missing values for QH and QE.
 

@@ -955,7 +955,7 @@ def test_vertical_layers_nlayer_and_proxy_source_dir_validation(
         "2012 180 13 0 100 50 30 20 10 2.0 50 20.0 101.3 0.0 500 0 300 0 0 0 1 100 400 180\n",
         encoding="utf-8",
     )
-    sample_dict["model"]["control"]["forcing_file"] = {"value": "forcing_2012.txt"}
+    sample_dict["model"]["control"]["forcing"]["file"] = {"value": "forcing_2012.txt"}
     sample_dict["model"]["control"].pop("start_time", None)
     sample_dict["model"]["control"].pop("end_time", None)
     cfg_path = cfg_dir / "config.yml"

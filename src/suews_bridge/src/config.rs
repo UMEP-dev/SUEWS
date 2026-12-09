@@ -9,8 +9,6 @@ use std::collections::BTreeMap;
 pub const SUEWS_CONFIG_FLAT_LEN: usize = 29;
 pub const SUEWS_CONFIG_SCHEMA_VERSION: u32 = 5;
 
-pub type SuewsConfigSchema = crate::codec::SimpleSchema;
-
 pub type SuewsConfigValuesPayload = ValuesPayload;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -251,10 +249,6 @@ pub fn suews_config_field_names() -> Vec<String> {
         "resistance_ehc_indoor_wall".to_string(),
         "control_ehc_stability".to_string(),
     ]
-}
-
-pub fn suews_config_schema_version() -> u32 {
-    SUEWS_CONFIG_SCHEMA_VERSION
 }
 
 pub fn suews_config_schema_version_runtime() -> Result<u32, BridgeError> {

@@ -91,7 +91,7 @@ def test_only_explicit_water_use_columns_change_from_3_0_0():
     """Append the explicitly named DailyState water use in 3.1.0 and deprecate the numbered columns, leaving everything else unchanged (gh#2626)."""
     artefacts = importlib.resources.files("supy.data_model.output").joinpath("artefacts")
     v300 = json.loads(artefacts.joinpath("3.0.0/catalogue.json").read_text(encoding="utf-8"))
-    current = get_output_contract_catalogue().model_dump(mode="json")
+    current = json.loads(artefacts.joinpath("3.1.0/catalogue.json").read_text(encoding="utf-8"))
     v300_by_key = {(v["group"], v["name"]): v for v in v300["variables"]}
     current_by_key = {(v["group"], v["name"]): v for v in current["variables"]}
     vegs = ("EveTr", "DecTr", "Grass")
@@ -118,6 +118,39 @@ def test_only_explicit_water_use_columns_change_from_3_0_0():
             assert f"use WU_{veg}_{kind}" in old["description"]
             for field in ("unit", "aggregation", "cell_methods", "level", "units_metadata", "interval_water_flux"):
                 assert new[field] == old[field], field
+
+
+def test_only_qec_bldg_description_changes_from_3_1_0():
+    """3.1.1 says QEC_bldg_FA holds sensible metabolism only; nothing else changes (gh#1881)."""
+    artefacts = importlib.resources.files("supy.data_model.output").joinpath("artefacts")
+    v310 = json.loads(artefacts.joinpath("3.1.0/catalogue.json").read_text(encoding="utf-8"))
+    current = get_output_contract_catalogue().model_dump(mode="json")
+    assert [(v["group"], v["name"]) for v in current["variables"]] == [
+        (v["group"], v["name"]) for v in v310["variables"]
+    ]
+    current_by_key = {(v["group"], v["name"]): v for v in current["variables"]}
+    for before in v310["variables"]:
+        key = (before["group"], before["name"])
+        after = current_by_key[key]
+        if key == ("STEBBS", "QEC_bldg_FA"):
+            assert {k for k in before if before[k] != after[k]} == {"description"}
+        else:
+            assert after == before
+    description = current_by_key["STEBBS", "QEC_bldg_FA"]["description"]
+    assert description.startswith("Energy consumption")
+    assert "per building footprint area" in description
+    assert "sensible occupant metabolism" in description
+    assert "latent metabolism is not included" in description
+    # Nothing outside the variables (group scopes, representation) changes either.
+    restored = json.loads(json.dumps(current))
+    old_description = next(
+        v["description"] for v in v310["variables"]
+        if (v["group"], v["name"]) == ("STEBBS", "QEC_bldg_FA")
+    )
+    for variable in restored["variables"]:
+        if (variable["group"], variable["name"]) == ("STEBBS", "QEC_bldg_FA"):
+            variable["description"] = old_description
+    assert restored == v310
 
 
 @pytest.mark.parametrize("name", ["Tg", "Tw"])

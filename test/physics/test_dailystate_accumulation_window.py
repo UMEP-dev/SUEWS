@@ -65,6 +65,29 @@ def _make_sim_and_forcing(
     return sim, df_slice
 
 
+@pytest.fixture(params=[("basic", ("SUEWS", "T2")), ("detailed", ("RSL", "T_10"))], ids=["basic", "detailed"])
+def cold_start_temperatures(request):
+    """Run a two-step opening day for each diagnostic temperature source."""
+    level, diagnosis = request.param
+    sim, forcing = _make_sim_and_forcing("2012-01-01 23:55", 2, rsl_level=level)
+    forcing["Tair"] = [12.0, 18.0]
+    sim.update_forcing(forcing)
+    output = sim.run(start_date=forcing.index[0], end_date=forcing.index[-1])
+    grid = output.df.xs(1, level="grid")
+
+    return grid["DailyState"].iloc[-1], [forcing["Tair"].iloc[0], grid[diagnosis].iloc[0]]
+
+
+def test_cold_start_uses_forcing_then_previous_rsl_temperature(cold_start_temperatures):
+    daily, samples = cold_start_temperatures
+    np.testing.assert_allclose(
+        daily[["Tmin", "Tmax", "HDD3_Tmean"]],
+        [min(samples), max(samples), np.mean(samples)],
+        rtol=0,
+        atol=1e-12,
+    )
+
+
 def test_native_dailystate_accumulates_right_closed_window_and_emits_at_midnight():
     """Midnight step D+1 00:00 belongs to day D for P_day, Tmin/Tmax, DLHrs and HDD."""
     sim, df_forcing = _make_sim_and_forcing("2012-01-01 00:05", TIMESTEPS_PER_DAY * 3)

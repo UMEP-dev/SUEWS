@@ -55,18 +55,23 @@ try:
     from get_ver_git import get_version_from_git, get_commit_info
 
     docs_version_ref = os.environ.get("SUEWS_DOCS_VERSION_REF")
+    docs_commit_ref = os.environ.get("SUEWS_DOCS_COMMIT_REF") or docs_version_ref
+    docs_revision = os.environ.get("SUEWS_DOCS_REVISION", "").strip()
     git_version_string = get_version_from_git(docs_version_ref)
     is_dev_version = ".dev" in git_version_string
-    git_commit_short, git_commit_full = get_commit_info(docs_version_ref)
+    git_commit_short, git_commit_full = get_commit_info(docs_commit_ref)
 
-    # Debug output for ReadTheDocs
+    # Debug output
     print(f"DEBUG: docs_version_ref = {docs_version_ref or 'HEAD'}")
+    print(f"DEBUG: docs_commit_ref = {docs_commit_ref or 'HEAD'}")
+    print(f"DEBUG: docs_revision = {docs_revision or '(none)'}")
     print(f"DEBUG: git_version_string = {git_version_string}")
     print(f"DEBUG: is_dev_version = {is_dev_version}")
 
 except ImportError as e:
     # Fallback if functions not available
     print(f"WARNING: Failed to import get_ver_git: {e}")
+    docs_revision = os.environ.get("SUEWS_DOCS_REVISION", "").strip()
     git_version_string = "unknown"
     is_dev_version = False
     git_commit_short = "unknown"
@@ -74,10 +79,17 @@ except ImportError as e:
 except Exception as e:
     # Catch any other errors
     print(f"ERROR: Failed to get version info: {e}")
+    docs_revision = os.environ.get("SUEWS_DOCS_REVISION", "").strip()
     git_version_string = "unknown"
     is_dev_version = False
     git_commit_short = "unknown"
     git_commit_full = "unknown"
+
+docs_display_version = (
+    f"{git_version_string} (docs {docs_revision})"
+    if docs_revision
+    else git_version_string
+)
 
 # Use short version for display
 git_commit = git_commit_short
@@ -130,11 +142,10 @@ def subprocess_cmd(command):
 # subprocess_cmd('cd supy/proc_var_info; python3 gen_rst.py')
 
 
-# Use git version for both version and release
-# This ensures the displayed version matches the actual codebase version
-# Previously used RST filenames from version-history/, which was outdated
+# Keep `version` as the software release version and surface any optional
+# post-release docs revision in `release` (used on the PDF cover and footer).
 version = git_version_string
-release = git_version_string
+release = docs_display_version
 
 # There are two options for replacing |today|: either, you set today to some
 # non-false value, then it is used:
@@ -413,7 +424,7 @@ html_theme_options = dict(
     use_repository_button=True,
     use_issues_button=True,
     home_page_in_toc=False,
-    extra_footer=f"""<p>Version: {git_version_string} |
+    extra_footer=f"""<p>Version: {docs_display_version} |
     Commit: <a href="https://github.com/UMEP-dev/SUEWS/commit/{git_commit_full}">{git_commit_short}</a> |
     <a href="https://suews.io/brand/">Brand</a></p>""",
     # Keep the PyData top navbar empty, as sphinx_book_theme intends. When this
@@ -428,11 +439,14 @@ html_theme_options = dict(
 )
 
 # Optional multi-version switcher and staged base URL (used by GitHub Pages
-# builds; left unset on Read the Docs so RTD behaviour remains unchanged).
+# builds; left unset on local builds unless explicitly configured).
 docs_base_url = os.environ.get("SUEWS_DOCS_BASE_URL", "").strip().rstrip("/")
 switcher_json_url = os.environ.get("SUEWS_DOCS_SWITCHER_URL", "").strip() or (
     f"{docs_base_url}/switcher.json" if docs_base_url else ""
 )
+docs_pdf_filename = os.environ.get("SUEWS_DOCS_PDF_FILENAME", "").strip()
+if docs_pdf_filename:
+    html_context["suews_docs_pdf_filename"] = docs_pdf_filename
 if switcher_json_url:
     version_match = os.environ.get("SUEWS_DOCS_VERSION_MATCH", "").strip() or (
         "latest" if is_dev_version else git_version_string
@@ -443,7 +457,12 @@ if switcher_json_url:
     }
     html_theme_options["check_switcher"] = False
     html_theme_options["show_version_warning_banner"] = True
-    html_theme_options["primary_sidebar_end"] = ["version-switcher"]
+    sidebar_end = ["version-switcher"]
+    if docs_pdf_filename:
+        sidebar_end.append("pdf-download")
+    html_theme_options["primary_sidebar_end"] = sidebar_end
+elif docs_pdf_filename:
+    html_theme_options["primary_sidebar_end"] = ["pdf-download"]
 
 stable_docs_url = (
     f"{docs_base_url}/stable/" if docs_base_url else "https://docs.suews.io/stable/"
@@ -523,11 +542,17 @@ htmlhelp_basename = "SUEWSdoc"
 
 
 # -- Options for LaTeX output ------------------------------------------------
-# this can be one of ['pdflatex', 'xelatex', 'lualatex', 'platex']
-if platform.system() == "Darwin":
-    latex_engine = "lualatex"
-else:
-    latex_engine = "pdflatex"
+# Use XeLaTeX on all platforms so UTF-8 symbols (Greek letters, dashes, accented
+# author names in bibliographies) render cleanly without pdflatex inputenc gaps.
+latex_engine = "xelatex"
+
+# Use booktabs without colorrows to avoid colortbl/array \everycr recursion
+# under modern TeX Live with Sphinx 8.
+latex_table_style = ["booktabs"]
+
+# Use standard makeindex rather than xindy so PDF builds work across Ubuntu CI,
+# macOS, and minimal TeX Live installations without requiring clisp/xindy.
+latex_use_xindy = False
 
 latex_elements = {
     # The paper size ('letterpaper' or 'a4paper').
@@ -536,9 +561,14 @@ latex_elements = {
     # The font size ('10pt', '11pt' or '12pt').
     #
     # 'pointsize': '10pt',
+    # Support deeply nested API/option descriptions without hitting LaTeX's
+    # default four-level list limit.
+    "maxlistdepth": "10",
     # Additional stuff for the LaTeX preamble.
     #
     "preamble": r"""
+\usepackage{etoolbox}
+\robustify\hyperlink
 \usepackage[titles]{tocloft}
 \usepackage{ragged2e}
 \addto\captionsenglish{\renewcommand{\bibname}{References}}
@@ -546,7 +576,6 @@ latex_elements = {
 \setlength{\cftchapnumwidth}{0.75cm}
 \setlength{\cftsecindent}{\cftchapnumwidth}
 \setlength{\cftsecnumwidth}{1.25cm}
-\newcolumntype{T}{L}
 \setlength{\tymin}{40pt}
 """,
     # Latex figure (float) alignment

@@ -209,23 +209,30 @@ def test_snow_disabled_accepts_relaxed_snow_params_and_states(
     assert ("snowpack", "(0,)") in df_state.columns
 
 
-def test_snow_disabled_accepts_legacy_snow_aliases_and_omitted_switch(
+def test_snow_disabled_omitted_switch_accepts_relaxed_values_and_refuses_legacy_keys(
     sample_dict: dict,
 ) -> None:
-    """Legacy snow keys and omitted ``snow_use`` (defaults to 0) accept relaxed values."""
+    """Omitted ``snow_use`` (defaults to 0) accepts relaxed values; legacy snow keys are refused.
+
+    The loader reads only current names, even for an inactive block;
+    ``suews convert`` renames the old ones.
+    """
     data = copy.deepcopy(sample_dict)
     data["model"]["physics"].pop("snow", None)
     data["model"]["physics"].pop("snow_use", None)
     snow = data["sites"][0]["properties"]["snow"]
-    snow.pop("water_holding_capacity_min", None)
-    snow.pop("narp_emissivity_snow", None)
+    snow["water_holding_capacity_min"] = 0.95
+    snow["narp_emissivity_snow"] = -999.0
+
+    cfg = SUEWSConfig.from_dict(copy.deepcopy(data))
+    cfg.validate_for_engine()
+
+    snow.pop("water_holding_capacity_min")
+    snow.pop("narp_emissivity_snow")
     snow["crwmin"] = 0.95
     snow["narp_emis_snow"] = -999.0
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        cfg = SUEWSConfig.from_dict(data)
-    cfg.validate_for_engine()
+    with pytest.raises(ValueError, match=r"(?s)crwmin.*narp_emis_snow"):
+        SUEWSConfig.from_dict(data)
 
 
 @pytest.mark.parametrize(

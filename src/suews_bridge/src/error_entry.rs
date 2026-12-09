@@ -3,7 +3,7 @@ use crate::error::BridgeError;
 use crate::ffi;
 use crate::timer::{
     suews_timer_field_names, suews_timer_from_ordered_values, suews_timer_schema,
-    suews_timer_schema_version_runtime, suews_timer_to_ordered_values, SuewsTimer,
+    suews_timer_schema_version_runtime, SuewsTimer,
     SUEWS_TIMER_SCHEMA_VERSION,
 };
 use std::os::raw::c_char;
@@ -137,7 +137,7 @@ pub fn error_entry_schema_version_runtime() -> Result<u32, BridgeError> {
 pub fn error_entry_to_values_payload(state: &ErrorEntry) -> ErrorEntryValuesPayload {
     ErrorEntryValuesPayload {
         schema_version: ERROR_ENTRY_SCHEMA_VERSION,
-        timer_values: suews_timer_to_ordered_values(&state.timer),
+        timer_values: state.timer.to_flat(),
         message: state.message.clone(),
         location: state.location.clone(),
         is_fatal: state.is_fatal,

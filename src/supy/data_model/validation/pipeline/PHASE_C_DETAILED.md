@@ -182,12 +182,7 @@ def validate_surface_states(self) -> "SUEWSConfig":
 
 ### 10. Legacy HDD Format Conversion
 
-```python
-@model_validator(mode="before")
-@classmethod
-def convert_legacy_hdd_formats(cls, data):
-    """Convert legacy HDD_ID list formats across all sites."""
-```
+The root-level `convert_legacy_hdd_formats` validator was removed with the strict loader (#2690); `HDD_ID` itself converts the twelve-value list form, so the behaviour below is unchanged.
 
 **Function**: Backward compatibility for HDD_ID data  
 **Validates**: Converts legacy list formats to dictionary format  

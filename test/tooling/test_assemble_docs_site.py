@@ -174,6 +174,10 @@ def test_inject_fallback_switcher_skips_native_and_redirects(tmp_path: Path) -> 
     assert "suews-docs-fallback-switcher" in rendered
     assert "https://suews.io/docs-test/switcher.json" in rendered
     assert "left:12px;bottom:12px" in rendered
+    assert "width:232px" in rendered
+    assert "suews-ver-trigger" in rendered
+    assert "suews-ver-panel" in rendered
+    assert ".suews-ver-item:visited" in rendered
     assert 'html[data-theme="light"] .suews-ver-pill' in rendered
     assert 'html[data-theme="dark"] .suews-ver-pill' in rendered
     assert "suews-docs-fallback-switcher" not in native.read_text(encoding="utf-8")
@@ -397,3 +401,215 @@ def test_assemble_docs_site_syncs_brand_theme_into_stable_and_archives(
     assert "Instrument+Sans" in (out_dir / "stable" / "index.html").read_text(encoding="utf-8")
     assert "Instrument+Sans" in (out_dir / "2026.6.5" / "index.html").read_text(encoding="utf-8")
     assert "Instrument+Sans" not in (out_dir / "2020a" / "index.html").read_text(encoding="utf-8")
+
+
+def test_assemble_docs_site_copies_pdfs_and_wires_fallback_links(tmp_path: Path) -> None:
+    """Latest, archived, stable, and legacy HTML versions receive PDF manuals and links."""
+    latest_dir = tmp_path / "latest_build"
+    latest_dir.mkdir()
+    (latest_dir / "index.html").write_text(
+        '<html><body><div class="version-switcher__container"></div></body></html>',
+        encoding="utf-8",
+    )
+    latest_pdf = tmp_path / "SUEWS.pdf"
+    latest_pdf.write_bytes(b"%PDF-1.5 latest")
+
+    archives_dir = tmp_path / "archives"
+    archives_dir.mkdir()
+    _make_docs_tarball(
+        archives_dir / "suews-docs-2026.6.5.tar.gz",
+        {"index.html": b"<html><body><h1>2026.6.5</h1></body></html>"},
+    )
+    (archives_dir / "suews-docs-2026.6.5.pdf").write_bytes(b"%PDF-1.5 2026.6.5")
+    _make_docs_tarball(
+        archives_dir / "suews-docs-2020a.tar.gz",
+        {"index.html": b"<html><body><h1>2020a</h1></body></html>"},
+    )
+    # Orphan PDF without a matching HTML tarball is ignored safely.
+    (archives_dir / "suews-docs-9999.1.1.pdf").write_bytes(b"%PDF-1.5 orphan")
+
+    archive_yaml = tmp_path / "archive.yaml"
+    archive_yaml.write_text(
+        "legacy:\n"
+        '  - tag: "2020a"\n'
+        '    manual_pdf: "https://github.com/UMEP-dev/SUEWS/releases/download/2020a/SUEWS_V2020a_Manual.pdf"\n',
+        encoding="utf-8",
+    )
+
+    out_dir = tmp_path / "out"
+    summary = ads.assemble_docs_site(
+        path_latest=latest_dir,
+        path_out=out_dir,
+        base_url="https://suews.io/docs",
+        path_latest_pdf=latest_pdf,
+        dir_archives=archives_dir,
+        path_archive=archive_yaml,
+    )
+
+    assert (out_dir / "latest" / "suews-docs-latest.pdf").read_bytes() == b"%PDF-1.5 latest"
+    assert (out_dir / "2026.6.5" / "suews-docs-2026.6.5.pdf").read_bytes() == b"%PDF-1.5 2026.6.5"
+    assert (out_dir / "stable" / "suews-docs-2026.6.5.pdf").read_bytes() == b"%PDF-1.5 2026.6.5"
+    assert not (out_dir / "9999.1.1").exists()
+    assert summary["pdfs_published"] == ["latest", "2026.6.5", "stable"]
+
+    html_2026 = (out_dir / "2026.6.5" / "index.html").read_text(encoding="utf-8")
+    assert "https://suews.io/docs/2026.6.5/suews-docs-2026.6.5.pdf" in html_2026
+    html_stable = (out_dir / "stable" / "index.html").read_text(encoding="utf-8")
+    assert "https://suews.io/docs/stable/suews-docs-2026.6.5.pdf" in html_stable
+    html_2020a = (out_dir / "2020a" / "index.html").read_text(encoding="utf-8")
+    assert "SUEWS_V2020a_Manual.pdf" in html_2020a
+
+
+def test_assemble_docs_site_rejects_missing_latest_pdf(tmp_path: Path) -> None:
+    """Passing a missing --latest-pdf fails loudly instead of silently skipping."""
+    latest_dir = tmp_path / "latest_build"
+    latest_dir.mkdir()
+    (latest_dir / "index.html").write_text("<h1>latest</h1>", encoding="utf-8")
+
+    with pytest.raises(FileNotFoundError, match="Latest PDF manual not found"):
+        ads.assemble_docs_site(
+            path_latest=latest_dir,
+            path_out=tmp_path / "out",
+            base_url="https://suews.io/docs",
+            path_latest_pdf=tmp_path / "missing.pdf",
+            fallback_stable_from_latest=True,
+        )
+
+
+def test_assemble_docs_site_rejects_traversal_pdf_and_archive_tags(tmp_path: Path) -> None:
+    """Dot-dot tags in archive or PDF filenames cannot write outside path_out."""
+    latest_dir = tmp_path / "latest_build"
+    latest_dir.mkdir()
+    (latest_dir / "index.html").write_text("<h1>latest</h1>", encoding="utf-8")
+
+    archives_dir = tmp_path / "archives"
+    archives_dir.mkdir()
+    (archives_dir / "suews-docs-...pdf").write_bytes(b"%PDF-1.5 evil")
+
+    with pytest.raises(ValueError, match="Unsafe PDF version tag"):
+        ads.assemble_docs_site(
+            path_latest=latest_dir,
+            path_out=tmp_path / "out_pdf",
+            base_url="https://suews.io/docs",
+            dir_archives=archives_dir,
+            fallback_stable_from_latest=True,
+        )
+    assert not (tmp_path / "suews-docs-...pdf").exists()
+
+    tar_archives_dir = tmp_path / "tar_archives"
+    tar_archives_dir.mkdir()
+    _make_docs_tarball(
+        tar_archives_dir / "suews-docs-...tar.gz",
+        {"index.html": b"<h1>evil</h1>"},
+    )
+    with pytest.raises(ValueError, match="Unsafe archive version tag"):
+        ads.assemble_docs_site(
+            path_latest=latest_dir,
+            path_out=tmp_path / "out_tar",
+            base_url="https://suews.io/docs",
+            dir_archives=tar_archives_dir,
+            fallback_stable_from_latest=True,
+        )
+
+
+def test_inject_fallback_switcher_handles_native_switcher_pdf_and_updates_idempotently(
+    tmp_path: Path,
+) -> None:
+    """PDF links are added to native-switcher pages lacking native PDF controls, and fallback snippets update idempotently."""
+    native_no_pdf = tmp_path / "native_no_pdf.html"
+    native_no_pdf.write_text(
+        '<html><body><div class="version-switcher__container"></div></body></html>',
+        encoding="utf-8",
+    )
+    native_with_pdf = tmp_path / "native_with_pdf.html"
+    native_with_pdf.write_text(
+        '<html><body><div class="version-switcher__container"></div>'
+        '<div class="suews-pdf-download"><a href="suews-docs-2026.6.5.pdf">PDF</a></div>'
+        "</body></html>",
+        encoding="utf-8",
+    )
+    legacy = tmp_path / "legacy.html"
+    legacy.write_text("<html><body><h1>2025.10.15</h1></body></html>", encoding="utf-8")
+
+    # Initial pass without PDF injects only the legacy fallback switcher.
+    count_initial = ads.inject_fallback_switcher(
+        tmp_path,
+        switcher_url="https://suews.io/docs/switcher.json",
+        current_version="2026.6.5",
+        is_stable=False,
+        pdf_url=None,
+    )
+    assert count_initial == 1
+    assert "suews-docs-pdf-link" not in native_no_pdf.read_text(encoding="utf-8")
+
+    # Second pass with PDF updates both native_no_pdf and the existing legacy snippet,
+    # while leaving native_with_pdf untouched.
+    pdf_url = "https://suews.io/docs/2026.6.5/suews-docs-2026.6.5.pdf"
+    count_with_pdf = ads.inject_fallback_switcher(
+        tmp_path,
+        switcher_url="https://suews.io/docs/switcher.json",
+        current_version="2026.6.5",
+        is_stable=False,
+        pdf_url=pdf_url,
+    )
+    assert count_with_pdf == 2
+    assert "suews-docs-pdf-link" in native_no_pdf.read_text(encoding="utf-8")
+    assert pdf_url in native_no_pdf.read_text(encoding="utf-8")
+    assert "suews-docs-pdf-link" not in native_with_pdf.read_text(encoding="utf-8")
+    assert pdf_url in legacy.read_text(encoding="utf-8")
+
+    # Repeating the identical pass is a no-op (idempotent).
+    count_repeat = ads.inject_fallback_switcher(
+        tmp_path,
+        switcher_url="https://suews.io/docs/switcher.json",
+        current_version="2026.6.5",
+        is_stable=False,
+        pdf_url=pdf_url,
+    )
+    assert count_repeat == 0
+
+
+def test_inject_fallback_switcher_escapes_script_closing_sequences(tmp_path: Path) -> None:
+    """URLs embedded inside generated <script> snippets escape </script> sequences."""
+    page = tmp_path / "index.html"
+    page.write_text("<html><body><h1>legacy</h1></body></html>", encoding="utf-8")
+    evil_url = "https://example.org/</script><script>alert(1)</script>.pdf"
+    ads.inject_fallback_switcher(
+        tmp_path,
+        switcher_url="https://suews.io/docs/switcher.json",
+        current_version="2019a",
+        is_stable=False,
+        pdf_url=evil_url,
+    )
+    rendered = page.read_text(encoding="utf-8")
+    assert "</script><script>alert(1)" not in rendered
+    assert "\\u003c/script\\u003e" in rendered
+
+
+def test_assemble_docs_site_fallback_stable_with_missing_explicit_tag_injects_pdf_link(
+    tmp_path: Path,
+) -> None:
+    """When an explicit --stable-tag is unavailable and fallback mirrors latest/, stable/ keeps the PDF link."""
+    latest_dir = tmp_path / "latest_build"
+    latest_dir.mkdir()
+    (latest_dir / "index.html").write_text(
+        '<html><body><div class="version-switcher__container"></div><h1>latest</h1></body></html>',
+        encoding="utf-8",
+    )
+    latest_pdf = tmp_path / "SUEWS.pdf"
+    latest_pdf.write_bytes(b"%PDF-1.5 latest")
+
+    out_dir = tmp_path / "out"
+    summary = ads.assemble_docs_site(
+        path_latest=latest_dir,
+        path_out=out_dir,
+        base_url="https://suews.io/docs",
+        path_latest_pdf=latest_pdf,
+        stable_tag="2099.1.1",
+        fallback_stable_from_latest=True,
+    )
+    assert (out_dir / "stable" / "suews-docs-latest.pdf").read_bytes() == b"%PDF-1.5 latest"
+    assert "stable" in summary["pdfs_published"]
+    stable_html = (out_dir / "stable" / "index.html").read_text(encoding="utf-8")
+    assert "suews-docs-pdf-link" in stable_html
+    assert "https://suews.io/docs/stable/suews-docs-latest.pdf" in stable_html

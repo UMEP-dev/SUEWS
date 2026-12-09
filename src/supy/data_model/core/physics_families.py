@@ -30,6 +30,7 @@ from numbers import Integral, Real
 import re
 from typing import Any
 
+from .field_errors import InvalidFieldValue
 from .physics_orthogonal import (
     coerce_orthogonal_to_flat,
     fold_kdown_split_constant_direct_fraction,
@@ -355,6 +356,23 @@ def fold_stebbs_public_key_aliases(values: dict, class_name: str) -> dict:
     return values
 
 
+_STEBBS_PUBLIC_NAMES = {v: k for k, v in STEBBS_PUBLIC_KEY_ALIASES.items()}
+_PHYSICS_PUBLIC_NAMES = {v: k for k, v in PHYSICS_PUBLIC_KEY_ALIASES.items()}
+
+
+def _physics_field_path(field_name: str) -> str:
+    """Dotted YAML path of a physics option, as the user writes it.
+
+    Nested STEBBS options sit under ``model.physics.stebbs``, and an option
+    folded from a public spelling (``parameter_source``) is named by that
+    spelling rather than the internal field it folds to.
+    """
+    if field_name in STEBBS_PHYSICS_ENUM_FIELDS:
+        public = _STEBBS_PUBLIC_NAMES.get(field_name, field_name)
+        return f"model.physics.stebbs.{public}"
+    return f"model.physics.{_PHYSICS_PUBLIC_NAMES.get(field_name, field_name)}"
+
+
 def resolve_scalar_name(field_name: str, name: str) -> int:
     """Resolve a registered human-readable physics method name to its code."""
     table = _ALIAS_TO_CODE.get(field_name, {})
@@ -374,8 +392,9 @@ def resolve_scalar_name(field_name: str, name: str) -> int:
         )
     elif field_name in {"net_radiation", "emissions"}:
         hint = " Orthogonal decomposed mappings are also accepted for this field."
-    raise ValueError(
-        f"'{field_name}' got unknown scheme name {name!r}; valid names: {valid}.{hint}"
+    raise InvalidFieldValue(
+        _physics_field_path(field_name),
+        f"'{field_name}' got unknown scheme name {name!r}; valid names: {valid}.{hint}",
     )
 
 

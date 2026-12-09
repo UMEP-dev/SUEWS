@@ -100,8 +100,11 @@ def _coerce_string_method_code(stripped: str, field_name: str | None) -> int | N
 def method_code(value: Any, field_name: str | None = None) -> int | None:
     """Return an integer method code from raw, RefValue, enum, or readable input."""
     value = unwrap_entry(value)
-    if hasattr(value, "value"):
-        value = value.value
+    # A ``RefValue`` object can hold an enum member, so there are up to two
+    # ``.value`` layers to remove: the wrapper's, then the member's.
+    for _ in range(2):
+        if hasattr(value, "value"):
+            value = value.value
     if value is None:
         return None
     if isinstance(value, bool):

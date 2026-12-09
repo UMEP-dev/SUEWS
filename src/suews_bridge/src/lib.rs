@@ -834,7 +834,7 @@ mod python_bindings {
         }
 
         fn to_values(&self) -> Vec<f64> {
-            phenology_state_to_ordered_values(&self.state)
+            self.state.to_flat()
         }
 
         fn to_values_payload(&self) -> (u32, Vec<f64>) {
@@ -852,14 +852,14 @@ mod python_bindings {
         }
 
         fn field_value(&self, name: &str) -> PyResult<f64> {
-            let idx = phenology_state_field_index(name).ok_or_else(|| {
+            let idx = field_index(&phenology_state_field_names(), name).ok_or_else(|| {
                 PyValueError::new_err(format!("unknown PHENOLOGY_STATE field name: {name}"))
             })?;
             Ok(self.state.to_flat()[idx])
         }
 
         fn set_field_value(&mut self, name: &str, value: f64) -> PyResult<()> {
-            let idx = phenology_state_field_index(name).ok_or_else(|| {
+            let idx = field_index(&phenology_state_field_names(), name).ok_or_else(|| {
                 PyValueError::new_err(format!("unknown PHENOLOGY_STATE field name: {name}"))
             })?;
 
@@ -921,7 +921,7 @@ mod python_bindings {
         }
 
         fn to_values(&self) -> Vec<f64> {
-            snow_state_to_ordered_values(&self.state)
+            self.state.to_flat()
         }
 
         fn to_values_payload(&self) -> (u32, Vec<f64>) {
@@ -939,14 +939,14 @@ mod python_bindings {
         }
 
         fn field_value(&self, name: &str) -> PyResult<f64> {
-            let idx = snow_state_field_index(name).ok_or_else(|| {
+            let idx = field_index(&snow_state_field_names(), name).ok_or_else(|| {
                 PyValueError::new_err(format!("unknown SNOW_STATE field name: {name}"))
             })?;
             Ok(self.state.to_flat()[idx])
         }
 
         fn set_field_value(&mut self, name: &str, value: f64) -> PyResult<()> {
-            let idx = snow_state_field_index(name).ok_or_else(|| {
+            let idx = field_index(&snow_state_field_names(), name).ok_or_else(|| {
                 PyValueError::new_err(format!("unknown SNOW_STATE field name: {name}"))
             })?;
 

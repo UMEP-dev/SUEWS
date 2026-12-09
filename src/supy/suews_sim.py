@@ -330,10 +330,10 @@ class SUEWSSimulation:
         def normalise_legacy_input(model_cls, upd):
             """Run the model's mode='before' validators on an update dict.
 
-            The full from_dict/from_yaml path normalises legacy input
-            forms (field renames such as ``stabilitymethod`` ->
-            ``stability``, the ``output_file``/``forcing_file`` lifts)
-            through each model's before-validators. Partial updates must
+            The full from_dict/from_yaml path reads the current readable
+            forms (for example a bare value for a ``{value: ...}`` field)
+            through each model's before-validators; older spellings are
+            not renamed there, only by the converter. Partial updates must
             accept the same forms, so the patch is run through the same
             machinery before the unknown-key check.
             """

@@ -423,6 +423,7 @@ def test_staged_cli_public_blocks_and_dev_warns_for_experimental_features(
             "off",
             "--format",
             "json",
+            "--stop-on-error",
             str(pub_cfg),
         ],
     )

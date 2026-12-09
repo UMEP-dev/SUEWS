@@ -104,10 +104,6 @@ macro_rules! suews_fields {
             }
         }
 
-        pub const SUEWS_FORCING_BASE_FIELDS: &[&str] = &[
-            $(stringify!($field),)*
-        ];
-
         pub const FIELD_DESCRIPTORS: &[FieldDescriptor] = &[
             $(
                 FieldDescriptor {
@@ -157,15 +153,6 @@ macro_rules! suews_fields {
                 }
 
                 Ok(state)
-            }
-            
-            pub fn from_ordered_values(values: &[f64]) -> Result<Self, BridgeError> {
-                if values.len() < SUEWS_FORCING_BASE_FLAT_LEN {
-                    return Err(BridgeError::BadBuffer);
-                }
-
-                let ts5mindata_ir_len = values.len() - SUEWS_FORCING_BASE_FLAT_LEN;
-                Self::from_flat_with_ts_len(values, ts5mindata_ir_len)
             }
             
             pub fn to_flat(&self) -> Vec<f64> {
@@ -301,10 +288,6 @@ pub fn suews_forcing_schema_info() -> Result<SuewsForcingSchema, BridgeError> {
         field_names,
         allocatable_dims,
     })
-}
-
-pub fn suews_forcing_schema_version() -> u32 {
-    SUEWS_FORCING_SCHEMA_VERSION
 }
 
 pub fn suews_forcing_schema_version_runtime() -> Result<u32, BridgeError> {

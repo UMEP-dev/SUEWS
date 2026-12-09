@@ -28,17 +28,6 @@ const SPARTACUS_PRM_TAIL_FIELDS: [&str; 13] = [
     "veg_ssa_sw",
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SpartacusPrmSchema {
-    pub schema_version: u32,
-    pub flat_len: usize,
-    pub base_flat_len: usize,
-    pub height_len: usize,
-    pub nlayer: usize,
-    pub field_names: Vec<String>,
-    pub allocatable_dims: PayloadDims,
-}
-
 pub type SpartacusPrmValuesPayload = ValuesPayloadWithDims;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -355,11 +344,6 @@ pub fn spartacus_prm_schema_version_runtime() -> Result<u32, BridgeError> {
     }
 
     Ok(schema_version as u32)
-}
-
-pub fn spartacus_prm_field_names() -> Result<Vec<String>, BridgeError> {
-    let (_, height_len, _) = spartacus_prm_schema()?;
-    Ok(spartacus_prm_field_names_with_height_len(height_len))
 }
 
 pub fn spartacus_prm_to_map(state: &SpartacusPrm) -> BTreeMap<String, f64> {

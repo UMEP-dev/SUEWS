@@ -532,6 +532,187 @@ def test_banded_baseline_round_trip_normalises_mixed_band_speeds(tmp_path: Path)
     assert report.lanes["api"].delta_ratio == pytest.approx(0.0, abs=1e-9)
 
 
+def test_every_test_near_the_heavy_edge_is_a_reference_beyond_the_sample_cap() -> None:
+    """Tests of ``PINNED_REFERENCE_SECONDS`` or more are always references; the cap limits the rest."""
+    median_costs = {
+        **{f"test/unit/test_p_{i:02d}.py::test_p": 4.0 + 0.1 * i for i in range(12)},
+        **{f"test/unit/test_s_{i:02d}.py::test_s": 2.0 for i in range(20)},
+        "test/unit/test_tiny.py::test_t": 0.5,
+    }
+
+    selected = guard._select_reference_nodes(
+        median_costs, min_reference_seconds=1.0, max_references_per_lane=5
+    )
+
+    pinned = {nid for nid, cost in median_costs.items() if cost >= 4.0}
+    assert guard.PINNED_REFERENCE_SECONDS == pytest.approx(4.0)
+    assert pinned <= set(selected)
+    assert len(selected) == len(pinned) + 5
+    assert "test/unit/test_tiny.py::test_t" not in selected
+    assert selected == sorted(selected)
+    assert selected == guard._select_reference_nodes(
+        dict(reversed(list(median_costs.items()))),
+        min_reference_seconds=1.0,
+        max_references_per_lane=5,
+    )
+    # A floor above the pin threshold limits the sample, never the pinned set.
+    assert guard._select_reference_nodes(
+        median_costs, min_reference_seconds=6.0, max_references_per_lane=5
+    ) == sorted(pinned)
+
+
+def test_baseline_from_runs_with_opposite_band_skews_reads_unchanged_runs_at_zero(
+    tmp_path: Path,
+) -> None:
+    """Heavy tests just above the edge keep their band whichever way the runs' bands lean (#2598).
+
+    Twenty 5.1 s tests and thirty 2 s tests (their median costs over the
+    runs), with a sample cap of fifteen. Two of the three baseline runs have
+    the heavy band faster than the light band and one has it slower. Sampled
+    like the light tests, six 5.1 s tests would be references (enough for the
+    heavy band's own median) and fourteen would not; those would be placed by
+    their measured cost and, in the two runs with the faster heavy band,
+    scaled as light, so the committed total would come out low and an
+    unchanged run with the slower heavy band would read high.
+    """
+    light = [f"test/core/test_ob_l_{i:02d}.py::test_l" for i in range(30)]
+    heavy = [f"test/core/test_ob_h_{i:02d}.py::test_h" for i in range(20)]
+    phys = [f"test/physics/test_ob_p_{i:02d}.py::test_p" for i in range(10)]
+
+    def write_run(run_dir: Path, light_factor: float, heavy_factor: float) -> None:
+        _write_artefact(
+            run_dir / "api" / "api-cp312-manylinux-x86_64.json",
+            [_record(nid, call=2.0 * light_factor) for nid in light]
+            + [_record(nid, call=5.1 * heavy_factor) for nid in heavy],
+        )
+        _write_artefact(
+            run_dir / "physics" / "physics-cp312-manylinux-x86_64-pytest.json",
+            [_record(nid, call=3.0, markers=("physics",)) for nid in phys],
+        )
+
+    run_dirs = [tmp_path / f"run_{i}" for i in range(3)]
+    for run_dir, (lf, hf) in zip(run_dirs, [(1.0, 0.9), (1.1, 1.0), (0.8, 1.2)]):
+        write_run(run_dir, lf, hf)
+    baseline = guard.build_baseline(run_dirs, max_references_per_lane=15)
+
+    for name, (lf, hf) in {"faster": (1.0, 0.9), "slower": (0.8, 1.2)}.items():
+        eval_dir = tmp_path / f"eval_{name}"
+        write_run(eval_dir, lf, hf)
+        report = guard.check_durations(
+            guard.load_artefacts([eval_dir]),
+            baseline,
+            changed_test_files=[],
+        )
+        assert report.lanes["api"].delta_ratio == pytest.approx(0.0, abs=1e-9), name
+
+    api = baseline.lanes["api"]
+    assert api.total_cpu_seconds == pytest.approx(30 * 2.0 + 20 * 5.1)
+    assert set(heavy) <= set(api.reference_tests)
+
+
+def test_unpinned_test_is_placed_by_measured_cost_over_the_larger_band_factor() -> None:
+    """Documented bound: a 3.9 s test, not a reference, is placed by its measured cost.
+
+    It is placed as heavy once its measured cost divided by the larger band
+    factor reaches 5 s. With the heavy band slower (light 1.0x, heavy 2.0x)
+    that is at 10 s, so 5.1 s and 9.9 s stay light (dividing by the light
+    factor alone would place 5.1 s as heavy). With the heavy band faster
+    (light 1.0x, heavy 0.8x) it is at 5 s, 28% above this test's 3.9 s
+    baseline cost; the least such slowdown approaches 25% for a test just
+    under ``PINNED_REFERENCE_SECONDS``.
+    """
+    refs = {
+        **{f"test/core/test_ub_l_{i}.py::test_l": 2.0 for i in range(5)},
+        **{f"test/core/test_ub_h_{i}.py::test_h": 6.0 for i in range(5)},
+    }
+    baseline = guard.LaneBaseline("api", sum(refs.values()) + 3.9, 11, refs)
+    other = "test/core/test_ub_other.py::test_o"
+    cases = {
+        2.0: ((5.1, 1.0), (9.9, 1.0), (10.0, 2.0)),
+        0.8: ((4.99, 1.0), (5.0, 0.8)),
+    }
+    for heavy_factor, checks in cases.items():
+        for measured, expected_factor in checks:
+            items = [
+                (
+                    nid,
+                    cpu
+                    * (heavy_factor if cpu >= guard.HEAVY_REFERENCE_SECONDS else 1.0),
+                    ("api",),
+                )
+                for nid, cpu in refs.items()
+            ] + [(other, measured, ("api",))]
+            _scale, scaled, _ = guard._scale_artefact(
+                _artefact_from_costs("api-cp312-manylinux-x86_64.json", "api", items),
+                baseline,
+                set(),
+                min_reference_matches=5,
+            )
+            factors = {item.test.node_id: item.runner_factor for item in scaled}
+            assert factors[other] == pytest.approx(expected_factor), (
+                heavy_factor,
+                measured,
+            )
+
+
+def test_shard_short_of_heavy_references_loses_the_band_correction() -> None:
+    """Documented limit: a shard with too few heavy references loses the heavy-band correction.
+
+    Light tests run at 1.25x on median and heavy ones at 1.5x. Shard 2 holds
+    only three heavy references, so its heavy tests are scaled by its overall
+    median as the single-median estimator did before #2580. Its light tests
+    are spread (seven at 1.2x, one at 1.25x, seven at 1.3x), so the overall
+    median (1.3x) differs from the light median (1.25x), which the light band
+    keeps because it has enough references of its own. The lane then reads
+    3 x 8 x (1.5 / 1.3 - 1) s high, about +3.4%; the unsharded lane reads
+    +0%. Pooling heavy references across shards is not used because it is
+    unreliable across runners whose heavy tests lag by different amounts
+    (``band_factors``).
+    """
+    baseline, refs = _banded_baseline()
+    light = [nid for nid, cpu in refs.items() if cpu < guard.HEAVY_REFERENCE_SECONDS]
+    heavy = [nid for nid, cpu in refs.items() if cpu >= guard.HEAVY_REFERENCE_SECONDS]
+    shard_1 = light[:15] + heavy[:5]
+    shard_2 = light[15:] + heavy[5:]
+    ratio = dict.fromkeys(light, 1.25) | dict.fromkeys(heavy, 1.5)
+    ratio |= dict.fromkeys(light[15:22], 1.2) | dict.fromkeys(light[23:30], 1.3)
+
+    def run(name: str, nids: list[str]) -> guard.ArtefactTests:
+        return _artefact_from_costs(
+            name, "api", [(nid, refs[nid] * ratio[nid], ("api",)) for nid in nids]
+        )
+
+    shard_2_artefact = run("api-cp312-manylinux-x86_64-shard-2-of-2.json", shard_2)
+    sharded = guard.check_durations(
+        [
+            run("api-cp312-manylinux-x86_64-shard-1-of-2.json", shard_1),
+            shard_2_artefact,
+        ],
+        baseline,
+        changed_test_files=[],
+    )
+    unsharded = guard.check_durations(
+        [run("api-cp312-manylinux-x86_64.json", list(refs))],
+        baseline,
+        changed_test_files=[],
+    )
+
+    assert unsharded.lanes["api"].delta_ratio == pytest.approx(0.0)
+    _scale, scaled, _ = guard._scale_artefact(
+        shard_2_artefact,
+        baseline.lanes["api"],
+        set(),
+        min_reference_matches=guard.DEFAULT_MIN_REFERENCE_MATCHES,
+    )
+    factors = {item.test.node_id: item.runner_factor for item in scaled}
+    assert [factors[nid] for nid in light[15:]] == pytest.approx([1.25] * 15)
+    assert [factors[nid] for nid in heavy[5:]] == pytest.approx([1.3] * 3)
+    excess = 3 * 8.0 * (1.5 / 1.3 - 1)
+    lane = sharded.lanes["api"]
+    assert lane.scaled_total_seconds == pytest.approx(109.0 + excess)
+    assert lane.delta_ratio == pytest.approx(excess / 109.0)
+
+
 def test_band_with_too_few_references_falls_back_to_the_overall_median() -> None:
     """A band holding fewer than ``min_reference_matches`` references uses the overall median."""
     ratios = [(1.2, 1.5)] * 10 + [(2.0, 8.0)] * 3

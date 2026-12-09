@@ -13,18 +13,30 @@ use suews_bridge::{
 ///
 /// The engine reads YAML that the SUEWS data model has already validated and
 /// filled with defaults; it does not resolve user configs itself (gh#2004).
+#[cfg(all(feature = "physics", feature = "arrow-output"))]
 const RESOLVED_YAML_HINT: &str = "suews-engine is a developer and test binary: `suews-engine run` expects \
 resolved YAML, as `suews run` hands it to the engine. To run a hand-written \
 config, use `suews run <config>`, which validates and resolves it through the \
 SUEWS data model first. Resolved site properties require finite lat, lng, alt, \
 timezone, surfacearea and z. Use lng for site longitude.";
 
+/// Text after the top-level help: the resolved-YAML pointer when this build can
+/// run SUEWS, or what it lacks when it cannot.
+#[cfg(all(feature = "physics", feature = "arrow-output"))]
+const TOP_LEVEL_HELP: &str = RESOLVED_YAML_HINT;
+#[cfg(not(all(feature = "physics", feature = "arrow-output")))]
+const TOP_LEVEL_HELP: &str = "This build of suews-engine has no `run` command: `run` needs the \
+`physics` and `arrow-output` features, and `physics` links the prebuilt SUEWS kernel. \
+From the repository root, build the kernel with `make -C src/suews all`, then build \
+the engine with `cargo build --manifest-path src/suews_bridge/Cargo.toml --features \
+physics,arrow-output`. To run a config from an installed SuPy, use `suews run <config>`.";
+
 #[derive(Debug, Parser)]
 #[command(
     name = "suews-engine",
     version = env!("SUEWS_VERSION"),
     about = "SUEWS engine — Rust runtime for the SUEWS Fortran physics core",
-    after_help = RESOLVED_YAML_HINT
+    after_help = TOP_LEVEL_HELP
 )]
 struct Cli {
     #[command(subcommand)]

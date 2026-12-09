@@ -30,15 +30,6 @@ const HYDRO_STATE_ALLOC_FIELDS: [&str; 6] = [
     HYDRO_STATE_EV_WALL_FIELD,
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HydroStateSchema {
-    pub schema_version: u32,
-    pub flat_len: usize,
-    pub base_flat_len: usize,
-    pub field_names: Vec<String>,
-    pub allocatable_dims: PayloadDims,
-}
-
 pub type HydroStateValuesPayload = ValuesPayloadWithDims;
 
 #[derive(Debug, Clone, PartialEq)]

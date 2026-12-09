@@ -174,8 +174,7 @@ class TestSiteLongitudeInput:
             ],
         }
         original = deepcopy(data)
-        normalised, replacements = _normalise_phase_a_compatibility(data)
-        assert replacements == []
+        normalised = _normalise_phase_a_compatibility(data)
         assert normalised == original
         assert data == original
 

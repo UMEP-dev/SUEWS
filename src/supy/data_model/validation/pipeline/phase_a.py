@@ -171,16 +171,13 @@ def _pad_sparse_ten_minute_profiles_in_raw_config(config_data: object) -> object
     return result
 
 
-def _normalise_phase_a_compatibility(
-    config_data: object,
-) -> tuple[object, list[tuple[str, str]]]:
+def _normalise_phase_a_compatibility(config_data: object) -> object:
     """Apply the current readable forms the loader's validators also accept.
 
     Older field spellings and older shapes are not repaired here: a document
     reaches the checks only after the converter has brought an older label to
     the current schema, and the loader refuses them in a current document, so
-    the checks report them as the loader does (gh#2671). The second element
-    is always empty; it is kept for the callers that merge it into a report.
+    the checks report them as the loader does (gh#2671).
 
     The result is always a new object: callers fold readable physics families
     into it in place, and the caller's document must stay as given.
@@ -189,7 +186,7 @@ def _normalise_phase_a_compatibility(
     normalised, _ = normalise_ten_minute_profile_keys_in_raw_config(normalised)
     normalised = _pad_sparse_ten_minute_profiles_in_raw_config(normalised)
     normalised, _ = normalise_vertical_layer_optical_keys_in_raw_config(normalised)
-    return normalised, []
+    return normalised
 
 
 def _strip_ref_blocks(obj):
@@ -538,7 +535,7 @@ def find_extra_parameters_from_schema(user_data, *, _normalised: bool = False) -
     if not _normalised:
         user_data = deepcopy(user_data)
         user_data = _strip_ref_blocks(user_data)
-        user_data, _ = _normalise_phase_a_compatibility(user_data)
+        user_data = _normalise_phase_a_compatibility(user_data)
         flatten_physics_in_config(user_data)
     if not isinstance(user_data, dict):
         return []
@@ -730,7 +727,7 @@ def find_missing_parameters_from_schema(
     if not _normalised:
         user_data = deepcopy(user_data)
         user_data = _strip_ref_blocks(user_data)
-        user_data, _ = _normalise_phase_a_compatibility(user_data)
+        user_data = _normalise_phase_a_compatibility(user_data)
         flatten_physics_in_config(user_data)
 
     if not isinstance(user_data, dict):
@@ -862,8 +859,8 @@ def find_extra_parameters(
     """Find parameters that exist in user data but not in standard data."""
     extra_params = []
     if current_path == "" and not _normalised:
-        user_data, _ = _normalise_phase_a_compatibility(user_data)
-        standard_data, _ = _normalise_phase_a_compatibility(standard_data)
+        user_data = _normalise_phase_a_compatibility(user_data)
+        standard_data = _normalise_phase_a_compatibility(standard_data)
         flatten_physics_in_config(user_data)
         flatten_physics_in_config(standard_data)
 
@@ -972,8 +969,8 @@ def find_missing_parameters(
 ):
     missing_params = []
     if current_path == "" and not _normalised:
-        user_data, _ = _normalise_phase_a_compatibility(user_data)
-        standard_data, _ = _normalise_phase_a_compatibility(standard_data)
+        user_data = _normalise_phase_a_compatibility(user_data)
+        standard_data = _normalise_phase_a_compatibility(standard_data)
         flatten_physics_in_config(user_data)
         flatten_physics_in_config(standard_data)
     if current_path == "" and _read_view is None and isinstance(user_data, dict):
@@ -2660,7 +2657,7 @@ def _load_normalised_standard_data(standard_file: str):
     standard_data = safe_load_yaml(stream)
     flatten_physics_in_config(standard_data)
     standard_data_no_ref = _strip_ref_blocks(standard_data)
-    standard_data_no_ref, _ = _normalise_phase_a_compatibility(standard_data_no_ref)
+    standard_data_no_ref = _normalise_phase_a_compatibility(standard_data_no_ref)
     flatten_physics_in_config(standard_data_no_ref)
 
     if len(_STANDARD_DATA_CACHE) >= 4:
@@ -2694,7 +2691,7 @@ def prepare_structure_document(
         ``(text, data)``: the document text and its parsed data (readable
         physics names not yet collapsed).
     """
-    user_data, _ = _normalise_phase_a_compatibility(raw_user_data)
+    user_data = _normalise_phase_a_compatibility(raw_user_data)
     if user_data != raw_user_data:
         return _dump_yaml_text(user_data), user_data
     return original_yaml_content, user_data

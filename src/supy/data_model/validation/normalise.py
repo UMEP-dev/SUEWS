@@ -71,7 +71,7 @@ def normalise_config(raw_data: Any, *, repair: bool = False) -> NormalisedConfig
 
     working = thaw_copy(raw_data)
     if repair:
-        working, _ = phase_a._normalise_phase_a_compatibility(working)
+        working = phase_a._normalise_phase_a_compatibility(working)
     else:
         working, _ = normalise_hourly_profile_keys_in_raw_config(working)
         working, _ = normalise_ten_minute_profile_keys_in_raw_config(working)

@@ -92,6 +92,11 @@ def _older_leaf_inside_stebbs(cfg: dict) -> None:
     stebbs["outer_cap_fraction"] = stebbs.pop("capacitance")
 
 
+def _storageheatmethod(cfg: dict) -> None:
+    physics = cfg["model"]["physics"]
+    physics["storageheatmethod"] = physics.pop("storage_heat")
+
+
 def _unchanged(cfg: dict) -> None:
     return None
 
@@ -109,6 +114,7 @@ _CASES: list[tuple[str, Callable[[dict], None], str | None]] = [
     ("stebbsmethod_beside_stebbs_current", _stebbsmethod_beside_stebbs, "keep"),
     ("flat_leaf_beside_stebbs_current", _flat_leaf_beside_stebbs, "keep"),
     ("older_leaf_inside_stebbs_current", _older_leaf_inside_stebbs, "keep"),
+    ("storageheatmethod_current", _storageheatmethod, "keep"),
     # Controls: these load.
     ("sample_unchanged", _unchanged, "keep"),
     ("forcing_file_labelled_2026_5", _forcing_file, "2026.5"),
@@ -176,6 +182,57 @@ def test_route_gives_the_loader_verdict(
     # (or a control that stops loading) fails here rather than passing.
     assert refused == (case not in _LOADS)
     assert _route_refuses(route, path) == refused
+
+
+@pytest.mark.parametrize("case", sorted(_LOADS))
+def test_controls_are_run_ready_on_the_library(tmp_path: Path, case: str) -> None:
+    """A control is not merely "not refused": it is ready to run."""
+    edit, label = next((e, lab) for name, e, lab in _CASES if name == case)
+    path = _write(tmp_path, edit, label)
+    assert validate_config(path, forcing="on").verdict == "run_ready"
+
+
+def _sweep_sites() -> list[tuple[tuple, str, str]]:
+    from test_validator_normalise import _older_spellings, _sample  # noqa: PLC0415
+
+    return _older_spellings(_sample())
+
+
+_SWEEP = _sweep_sites()
+
+
+@pytest.mark.slow(
+    reason="Sweeps every older spelling the sample can hold (~475 loader and "
+    "validate pairs, about 12 CPU-minutes); nightly/manual validation only"
+)
+@pytest.mark.parametrize(
+    ("site", "current", "older"),
+    _SWEEP,
+    ids=[".".join(map(str, (*site, older))) for site, _, older in _SWEEP],
+)
+def test_every_older_spelling_gets_the_loader_verdict(
+    tmp_path: Path, site: tuple, current: str, older: str
+) -> None:
+    """Each older spelling the sample can hold: validate refuses as the loader does.
+
+    Sweeps the rename table over the sample (the sites
+    ``test_validator_normalise`` enumerates), one older spelling at a time,
+    on the in-memory library route; the hand-picked cases above cover the
+    other routes.
+    """
+    from test_validator_normalise import _parent, _sample  # noqa: PLC0415
+
+    cfg = _sample()
+    parent = _parent(cfg, site)
+    parent[older] = parent.pop(current)
+    target = tmp_path / "config.yml"
+    target.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    refused = _loader_refuses(target)
+    assert (validate_config(cfg).verdict == "cannot_run") == refused
+
+
+def test_the_sweep_covers_most_of_the_rename_table() -> None:
+    assert len(_SWEEP) > 100
 
 
 # ---------------------------------------------------------------------------
@@ -330,3 +387,26 @@ def test_command_refusal_names_the_label_the_user_wrote(
     assert len(hints) == 1, hints
     assert _LABEL_HINT in hints[0]
     assert "already declares the current schema version" not in hints[0]
+    # The report names the user's file, not the entry's converted copy.
+    assert not any(
+        "converted_" in Path(phase.get("yaml_in") or "").name for phase in phases
+    ), phases
+
+
+def _forcing_file_and_stebbs_on(cfg: dict) -> None:
+    _forcing_file(cfg)
+    cfg["model"]["physics"]["stebbs"]["enabled"] = True
+
+
+def test_written_route_keeps_the_notice_when_the_mode_gate_stops_it(
+    tmp_path: Path,
+) -> None:
+    """A run stopped by the public-mode gate still reports the conversion."""
+    path = _write(tmp_path, _forcing_file_and_stebbs_on, "2026.5")
+    in_memory = validate_config(path, continue_on_error=False)
+    written = validate_config(path, write_outputs=True, continue_on_error=False)
+    for report in (in_memory, written):
+        assert report.verdict == "cannot_run"
+        codes = [issue.code for issue in report.issues]
+        assert sum(code.endswith(_CONVERTED) for code in codes) == 1, codes
+        assert any("RESTRICTED" in code for code in codes), codes

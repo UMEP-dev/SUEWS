@@ -512,7 +512,7 @@ def generate_phase_c_report(validation_error: Exception, ...):
 
 Phase C reports include information from previous phases (A/B) when available:
 
-- **Phase A Information**: Parameter renamings, missing parameters, extra parameters
+- **Phase A Information**: Missing parameters, extra parameters
 - **Phase B Information**: Scientific warnings, automatic adjustments
 - **Phase C Information**: Pydantic validation errors, conditional validation details
 

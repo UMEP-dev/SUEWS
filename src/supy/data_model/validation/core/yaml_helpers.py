@@ -18,9 +18,9 @@ from ...core.field_renames import (
     RAW_YAML_FIELD_RENAMES,
     STEBBS_PHYSICS_LEAF_RENAMES,
     read_renamed_key,
+    unwrap_read_entry,
 )
 from ...core.physics_families import coerce_nested_to_flat
-from ...core.physics_orthogonal import coerce_orthogonal_to_flat
 from ...core.profile import (
     normalise_hourly_profile_keys_in_raw_config,
     normalise_ten_minute_profile_keys_in_raw_config,
@@ -135,12 +135,7 @@ def get_value_safe(param_dict, param_key, default=None):
         renames=RAW_YAML_FIELD_RENAMES,
         default=default,
     )
-    param = coerce_orthogonal_to_flat(param_key, param)
-    param = coerce_nested_to_flat(param_key, param)
-    if isinstance(param, Mapping) and "value" in param:
-        return param["value"]  # RefValue format: {"value": 1}
-    else:
-        return param  # Plain format: 1
+    return unwrap_read_entry(param_dict, param_key, param, default)
 
 
 def get_ref_or_bare(container, key: str, default=None):

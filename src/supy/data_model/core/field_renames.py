@@ -1628,10 +1628,11 @@ def read_physics_key(
 ):
     """Read a physics key from raw YAML, accepting either the new name or its legacy alias.
 
-    Public-mode gates and other preflight checks inspect the raw user YAML
-    before Phase A has renamed keys. The Pydantic backward-compat shim
-    accepts both spellings, so these gates must as well, or users on either
-    spelling can silently bypass them.
+    Public-mode gates and other preflight checks inspect the user's document
+    as converted at the validator's entry; nothing renames its keys
+    afterwards (gh#2671). An older spelling is still read as a fallback when
+    the current one is absent, so a gate is not bypassed; the model check
+    refuses the older spelling itself.
 
     Unwraps flat RefValue-style ``{"value": X}`` wrappers, the
     family-tagged nested physics form introduced in gh#972, and supported
@@ -1640,12 +1641,8 @@ def read_physics_key(
     """
     if new_name in {"storage_heat", "ohm_inc_qf"} and isinstance(physics, Mapping):
         physics = dict(physics)
-        if "storage_heat" not in physics:
-            for alias in ("storage_heat_method", "storageheatmethod"):
-                if alias in physics:
-                    physics["storage_heat"] = physics[alias]
-                    break
-        # Current spellings only, as the loader reads them (gh#2671).
+        # Current spellings only, as the loader reads them: an older selector
+        # spelling is not copied to ``storage_heat`` (gh#2671).
         fold_storage_heat_ohm_inc_qf(physics, "ModelPhysics", legacy_nested=False)
     if new_name == "kdown_split_method" and isinstance(physics, Mapping):
         physics = dict(physics)
@@ -1660,8 +1657,27 @@ def read_physics_key(
         reverse_renames=_REVERSE_MODELPHYSICS_RENAMES,
         default=default,
     )
-    entry = coerce_orthogonal_to_flat(new_name, entry)
-    entry = coerce_nested_to_flat(new_name, entry)
+    return unwrap_read_entry(physics, new_name, entry, default)
+
+
+def unwrap_read_entry(container: Any, name: str, entry: Any, default: Any = None):
+    """Unwrap a value read by name, as the readers built on ``read_renamed_key`` do.
+
+    Flattens the orthogonal and family-tagged physics forms and a
+    ``{"value": X}`` wrapper. When the value was found under an older
+    spelling (``name`` itself is absent) and is not a form these readers
+    take, it counts as absent and ``default`` is returned: nothing after the
+    validator's entry renames or moves a value, and the model check refuses
+    the older spelling itself (gh#2671). A value under the current name
+    that cannot be read still raises.
+    """
+    try:
+        entry = coerce_orthogonal_to_flat(name, entry)
+        entry = coerce_nested_to_flat(name, entry)
+    except ValueError:
+        if isinstance(container, Mapping) and name in container:
+            raise
+        return default
     if isinstance(entry, Mapping) and "value" in entry:
         return entry["value"]
     return entry

@@ -607,15 +607,25 @@ class TestRawDictCompatibility:
 
         assert read_physics_key(physics, "net_radiation") == 3
 
-    @pytest.mark.parametrize(
-        "storage_key",
-        ["storage_heat", "storage_heat_method", "storageheatmethod"],
-    )
-    def test_read_physics_key_accepts_storage_heat_owned_qf_axis(self, storage_key):
-        physics = {storage_key: {"ohm": {"include_qf": False}}}
+    def test_read_physics_key_accepts_storage_heat_owned_qf_axis(self):
+        physics = {"storage_heat": {"ohm": {"include_qf": False}}}
 
         assert read_physics_key(physics, "storage_heat") == 1
         assert read_physics_key(physics, "ohm_inc_qf") == 0
+
+    @pytest.mark.parametrize("storage_key", ["storage_heat_method", "storageheatmethod"])
+    def test_read_physics_key_does_not_fold_a_family_under_an_older_name(
+        self, storage_key
+    ):
+        """An older selector spelling is not renamed to ``storage_heat`` (gh#2671).
+
+        Its family form is not a value the fallback can read, so it counts as
+        absent; the model check refuses the older spelling itself.
+        """
+        physics = {storage_key: {"ohm": {"include_qf": False}}}
+
+        assert read_physics_key(physics, "storage_heat") is None
+        assert read_physics_key(physics, "ohm_inc_qf") is None
 
     def test_read_physics_key_rejects_storage_value_plus_nested_qf(self):
         physics = {"storage_heat": {"ohm": {"value": 1, "include_qf": False}}}

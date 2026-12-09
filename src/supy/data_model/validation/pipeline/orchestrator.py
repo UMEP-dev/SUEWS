@@ -937,7 +937,7 @@ def _convert_staged_input(
     if preloaded_user_data is _PHASE_A_MISSING:
         try:
             raw = safe_load_yaml(Path(user_yaml_file).read_text(encoding="utf-8"))
-        except Exception:
+        except (OSError, UnicodeDecodeError, yaml.YAMLError, ValueError):
             return _StagedConversion()
     else:
         raw = preloaded_user_data
@@ -1207,9 +1207,14 @@ def _run_pipeline_staged(
         )
     REPORT_WRITER.write(staged_report, rendered_text)
 
+    converted_input = str(workspace / f"converted_{basename}")
     for report in reports:
         report.text_report_path = str(final_report)
         report.json_report_path = str(report_json_sidecar(final_report))
+        if report.yaml_in == converted_input:
+            # The phase read the entry's converted copy of the user's file;
+            # the report names the file the user gave.
+            report.yaml_in = user_yaml_file
         if not failed and report.yaml_in != user_yaml_file:
             report.yaml_in = None
         if report.yaml_out:

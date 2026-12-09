@@ -1872,12 +1872,15 @@ class ValidationEngine:
         raw_for_policy, _, load_err = _load_source_in_memory(
             path_str, first_phase=pipeline_norm[0]
         )
+        conversion_notices: list[Issue] = []
         if load_err is None:
-            raw_for_policy, _, _, load_err = _convert_source_to_current(
-                raw_for_policy,
-                path_str,
-                Path(path_str),
-                first_phase=pipeline_norm[0],
+            raw_for_policy, _, conversion_notices, load_err = (
+                _convert_source_to_current(
+                    raw_for_policy,
+                    path_str,
+                    Path(path_str),
+                    first_phase=pipeline_norm[0],
+                )
             )
         if load_err is not None:
             return ValidationReport(
@@ -1902,7 +1905,9 @@ class ValidationEngine:
                 phases=[
                     PhaseReport(
                         phase=pipeline_norm[0],
-                        issues=policy_issues,
+                        # The run stops here, so the conversion notice is
+                        # reported with the policy errors, as in memory.
+                        issues=[*conversion_notices, *policy_issues],
                         yaml_in=path_str,
                         extra={"rule_evaluations": [policy_record.to_dict()]},
                     )

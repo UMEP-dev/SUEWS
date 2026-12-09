@@ -20,7 +20,7 @@ using the standard sample_config.yml as the reference configuration.
 
 Tests cover:
 - Missing parameter detection (URGENT physics and optional parameters)
-- Renamed parameter handling (OUTDATED → RENAMED IN STANDARD)
+- Outdated names reported as keys not in the standard (nothing is renamed)
 - NOT IN STANDARD parameter detection
 - Clean YAML generation with null placeholders
 - Analysis report generation
@@ -372,8 +372,7 @@ sites:
         self.assertIn("model.physics.diagmethod", extra_paths)
         self.assertIn("model.physics.roughness_sublayer", missing_paths)
 
-        normalised, replacements = _normalise_phase_a_compatibility(data)
-        self.assertEqual(replacements, [])
+        normalised = _normalise_phase_a_compatibility(data)
         self.assertIn("diagmethod", normalised["model"]["physics"])
 
     def _annotate(self, data: dict, *, mode: str = "dev") -> tuple[dict, str]:
@@ -539,10 +538,9 @@ sites:
         physics["stebbs"]["value"] = 1
         physics["outer_cap_fraction"] = {"value": 0}
 
-        normalised, replacements = _normalise_phase_a_compatibility(data)
+        normalised = _normalise_phase_a_compatibility(data)
         normalised_physics = normalised["model"]["physics"]
 
-        self.assertEqual(replacements, [])
         self.assertEqual(normalised_physics["stebbs"]["value"], 1)
         self.assertIn("parameter_source", normalised_physics["stebbs"])
         self.assertEqual(normalised_physics["outer_cap_fraction"], {"value": 0})

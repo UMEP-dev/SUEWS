@@ -75,6 +75,7 @@ def _parent(cfg: dict, path: tuple):
     return node
 
 
+@pytest.mark.medium  # Walks every older spelling in the rename table through the normaliser: about 21 CPU-s.
 def test_every_older_spelling_is_left_as_written() -> None:
     sample = _sample()
     sites = _older_spellings(sample)

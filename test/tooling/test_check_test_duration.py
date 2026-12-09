@@ -3494,3 +3494,116 @@ def test_schema3_baseline_structure_fails_closed(
     bad.write_text(json.dumps(raw), encoding="utf-8")
     with pytest.raises(ValueError, match=re.escape(message)):
         guard.load_baseline(bad)
+
+
+@pytest.mark.parametrize(
+    ("environment", "expected"),
+    [
+        pytest.param({"hardware": {"cpu_model": "  Example CPU 1 "}}, "Example CPU 1", id="padded"),
+        pytest.param({"hardware": {"cpu_model": 7763}}, None, id="number"),
+        pytest.param({"hardware": {"cpu_model": None}}, None, id="null"),
+        pytest.param({"hardware": {"cpu_model": ["Example CPU 1"]}}, None, id="list"),
+        pytest.param({"hardware": {"cpu_model": "   "}}, None, id="blank"),
+        pytest.param({"hardware": {"cpu_model": "x" * 201}}, None, id="over-200"),
+        pytest.param({"hardware": {"cpu_model": "x" * 200}}, "x" * 200, id="200"),
+        pytest.param({"hardware": "Example CPU 1"}, None, id="hardware-not-object"),
+        pytest.param({"python": "3.12.16"}, None, id="no-hardware"),
+        pytest.param("Example CPU 1", None, id="environment-string"),
+        pytest.param(["Example CPU 1"], None, id="environment-list"),
+        pytest.param(None, None, id="environment-null"),
+    ],
+)
+def test_hardware_kind_reads_only_a_plausible_cpu_model(
+    tmp_path: Path, environment: Any, expected: str | None
+) -> None:
+    """Odd hardware records give no kind, so the artefact falls back to two-band."""
+    path = tmp_path / "tooling" / "tooling-cp312-manylinux-x86_64.json"
+    _write_tooling_kind_artefact(path, speed=1.0)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["environment"] = environment
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    (artefact,) = guard.load_artefacts([path], allowed_lanes=("tooling",))
+    assert artefact.hardware_kind == expected
+
+
+def _rename_kind(raw: dict[str, Any], name: str) -> None:
+    """Rename the slow kind in the tooling lane of a raw schema 3 baseline."""
+    kinds = raw["lanes"]["tooling"]["hardware_kinds"]
+    kinds[name] = kinds.pop(_SLOW_KIND)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("", id="empty"),
+        pytest.param("   ", id="blank"),
+        pytest.param(f" {_SLOW_KIND}", id="leading-space"),
+        pytest.param(f"{_SLOW_KIND} ", id="trailing-space"),
+        pytest.param("x" * 201, id="over-200"),
+    ],
+)
+def test_schema3_invalid_kind_name_fails_closed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    """A kind name the loader could never match makes the baseline unloadable."""
+    v3 = _write_kind_baseline(tmp_path)
+    capsys.readouterr()
+    raw = json.loads(v3.read_text(encoding="utf-8"))
+    _rename_kind(raw, name)
+    bad = tmp_path / "bad_v3.json"
+    bad.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match="has an invalid hardware kind name"):
+        guard.load_baseline(bad)
+
+
+def test_schema3_tier_all_stays_two_band(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Tier cohorts hold no kinds, so --tier all judges every lane with two-band."""
+    nightly = [
+        _write_kind_run(tmp_path / "nightly" / f"{9000 + i}", _SLOW_KIND)
+        for i in range(3)
+    ]
+    runs = [
+        _write_kind_run(tmp_path / "runs" / f"{5000 + i}", _SLOW_KIND) for i in range(5)
+    ]
+    v3 = tmp_path / "baseline.json"
+    assert guard.main([
+        "--write-baseline", "--baseline-schema", "3", "--baseline", str(v3),
+        *(str(run) for run in runs),
+        "--all-tier-runs", *(str(run) for run in nightly),
+    ]) == 0
+    capsys.readouterr()
+    assert guard.load_baseline(v3).tiers["all"].lanes["tooling"].hardware_kinds == {}
+    run = _write_kind_run(tmp_path / "eval" / "7401", _SLOW_KIND)
+    _rc, matched, _ = _judge(run, v3)
+    assert matched["lanes"]["tooling"]["comparison"] == "hardware-kind"
+    _rc, tier_all, _ = _judge(run, v3, "--no-changed-test-files", "--tier", "all")
+    tooling = tier_all["lanes"]["tooling"]
+    assert tooling["comparison"] == "two-band"
+    assert tooling["comparison_reason"] == "baseline has no hardware kinds for this lane"
+
+
+def test_min_kind_runs_below_one_is_rejected(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """--min-kind-runs 0 is refused when writing and when checking."""
+    runs = [
+        _write_kind_run(tmp_path / "runs" / f"{5000 + i}", _SLOW_KIND) for i in range(5)
+    ]
+    with pytest.raises(ValueError, match="min_kind_runs must be an integer of at least 1"):
+        guard.build_baseline(runs, schema_version=3, min_kind_runs=0)
+    rc = guard.main([
+        "--write-baseline", "--baseline-schema", "3", "--baseline",
+        str(tmp_path / "baseline.json"), "--min-kind-runs", "0",
+        *(str(run) for run in runs),
+    ])
+    assert rc == 2
+    assert not (tmp_path / "baseline.json").exists()
+    v3 = _write_kind_baseline(tmp_path / "ok")
+    capsys.readouterr()
+    rc = guard.main([str(runs[0]), "--baseline", str(v3), "--no-changed-test-files",
+                     "--min-kind-runs", "0"])
+    assert rc == 2
+    captured = capsys.readouterr()
+    assert "min_kind_runs must be at least 1" in captured.out + captured.err

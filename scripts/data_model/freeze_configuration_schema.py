@@ -802,7 +802,7 @@ def _read_json(data: bytes):
 
 
 def _leaf_problems(lineage: str, release: str) -> list[str]:
-    """Check one leaf: files, canonical bytes, digests, closure, schema version."""
+    """Check one leaf: files, canonical bytes, path, digests, closure, versions."""
     leaf = ARTEFACTS / lineage / release
     missing = [name for name in LEAF_FILES if not (leaf / name).is_file()]
     if missing:
@@ -820,6 +820,12 @@ def _leaf_problems(lineage: str, release: str) -> list[str]:
         ]
     if manifest_bytes != dump_json(manifest):
         problems.append(f"{lineage}/{release}/manifest.json is not canonical")
+    problems += [
+        f"{lineage}/{release}/manifest.json: {key} is {manifest.get(key)!r}, "
+        f"not {expected!r} as its path says"
+        for key, expected in (("label", lineage), ("release", release))
+        if manifest.get(key) != expected
+    ]
     data = (leaf / "schema.json").read_bytes()
     if digest_bytes(data) != schema_digest:
         problems.append(f"{lineage}/{release}/schema.json: digest mismatch")

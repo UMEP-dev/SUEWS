@@ -696,6 +696,26 @@ def test_check_reports_a_malformed_bases_map(isolated: Path) -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("key", "value"), [("label", "2025.10"), ("release", "2025.10.15")]
+)
+def test_check_reports_a_manifest_that_names_another_leaf(
+    isolated: Path, key: str, value: str
+) -> None:
+    # Self-consistent digests, but the manifest says it belongs elsewhere.
+    lineage, release = _newest_frozen(isolated)
+    leaf = isolated / lineage / release
+    manifest = json.loads((leaf / "manifest.json").read_bytes())
+    manifest[key] = value
+    (leaf / "manifest.json").write_bytes(freezer.dump_json(manifest))
+    _write_index([])
+    expected = {"label": lineage, "release": release}[key]
+    assert freezer.check() == [
+        f"{lineage}/{release}/manifest.json: {key} is {value!r}, "
+        f"not {expected!r} as its path says"
+    ]
+
+
 def test_check_fails_on_an_open_but_self_consistent_leaf(isolated: Path) -> None:
     leaf = isolated / "2026.5" / "2026.6.5"
     schema = json.loads((leaf / "schema.json").read_bytes())

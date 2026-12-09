@@ -6762,14 +6762,17 @@ mod tests {
             Value::String("kdown_split_method".into()),
             serde_yaml::from_str("{constant: {sw_dn_direct_frac: 0.45}}").unwrap(),
         );
+        // supy writes the direct fraction once, under model.physics (#2690);
+        // the fixture has no site-level copy to fall back on.
         let site = first_site_mut(&mut root).expect("fixture should contain one site");
         let Some(Value::Mapping(spartacus)) = get_path_mut(site, &["properties", "spartacus"])
         else {
             panic!("fixture should define properties.spartacus");
         };
-        spartacus
-            .remove("sw_dn_direct_frac")
-            .expect("fixture should set properties.spartacus.sw_dn_direct_frac");
+        assert!(
+            !spartacus.contains_key("sw_dn_direct_frac"),
+            "fixture should not set properties.spartacus.sw_dn_direct_frac"
+        );
         let run_cfg = load_run_config_from_value(&mut root)
             .expect("new-spelling YAML should parse without error");
 

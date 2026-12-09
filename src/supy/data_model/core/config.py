@@ -321,23 +321,79 @@ def _assign_trusted(model_obj, field, value):
 _MISSING = object()
 
 
-def _raw_refvalue(value):
-    """Unwrap a YAML RefValue-shaped mapping without normalising nested blocks."""
-    if isinstance(value, dict) and "value" in value:
-        return value["value"]
-    return value
+def _unlabelled_yaml_to_current(config_data: dict) -> dict:
+    """Decide what an unlabelled mapping is: here, current, and loaded strictly.
+
+    Kept as one function so another policy (for example, reading the schema
+    from the content, gh#2734) can replace it. An older spelling is then
+    refused, and the refusal suggests ``suews-convert -f <release-tag>``.
+    """
+    return config_data
 
 
-def _normalise_legacy_kdown_direct_fraction(value):
-    """Return a comparable key for raw legacy direct-fraction values."""
+def _conversion_refusal(where: str, config_data: dict, exc: Exception) -> str:
+    """Say why a labelled document cannot be converted on load, and what to do.
+
+    Observed soil moisture is converted together with its forcing, which a
+    load cannot do: name a mix of legacy and canonical soil inputs, or give
+    the coordinated command, instead of the converter's file-oriented wording.
+    """
+    from ...util.converter.yaml_upgrade import SOIL_MIGRATION_MESSAGE
+
+    label = config_data.get("schema_version")
+    conflicts = _soil_contract_conflicts(config_data)
+    if conflicts:
+        return (
+            f"{where} is labelled schema {label} and cannot be converted on load. "
+            + _soil_contract_conflict_message(conflicts)
+        )
+    if str(exc) == SOIL_MIGRATION_MESSAGE:
+        from ...util._forcing import SOIL_CONVERT_HINT
+
+        return (
+            f"{where} is labelled schema {label} and uses legacy observed soil "
+            "moisture, which is converted together with its xsmd forcing, not on "
+            f"load. {SOIL_CONVERT_HINT}"
+        )
+    return f"{where}: {exc}"
+
+
+def _mapping_to_current_schema(config_data: Any, yaml_path: Optional[str]) -> Any:
+    """Bring a configuration mapping to the current schema before the strict load.
+
+    The converter decides (``to_current_schema``): a mapping labelled with an
+    older ``schema_version`` is converted in memory and a notice names the
+    label, with any converter advice that needs the user's attention; an
+    unlabelled one is left to ``_unlabelled_yaml_to_current``. A label the
+    converter cannot read (newer or unknown) is refused.
+    """
+    if not isinstance(config_data, dict):
+        return config_data
+    if "schema_version" not in config_data:
+        return _unlabelled_yaml_to_current(config_data)
+
+    from ...util.converter.yaml_upgrade import YamlUpgradeError, to_current_schema
+
+    where = yaml_path or "configuration"
     try:
-        return float(value)
-    except (TypeError, ValueError):
-        try:
-            hash(value)
-        except TypeError:
-            return repr(value)
-        return value
+        result = to_current_schema(config_data)
+    except YamlUpgradeError as exc:
+        raise ValueError(_conversion_refusal(where, config_data, exc)) from exc
+    if result.source_label is None:
+        return config_data
+    converted = result.document
+    # Private bookkeeping: lets a later refusal name the label the input had.
+    converted["_source_schema_version"] = result.source_label
+    from ..configuration import CURRENT_SCHEMA_VERSION
+
+    notice = (
+        f"{where} is labelled schema {result.source_label}; converted in memory "
+        f"to {CURRENT_SCHEMA_VERSION}. Run `suews convert` to save the converted file."
+    )
+    if result.advisories:
+        notice += "\n  " + "\n  ".join(result.advisories)
+    logger_supy.warning(notice)
+    return converted
 
 
 def _legacy_yaml_key_suggestion(key: object) -> Optional[str]:
@@ -350,6 +406,17 @@ def _legacy_yaml_key_suggestion(key: object) -> Optional[str]:
         if legacy.casefold() == str(key).casefold()
     }
     return matches.pop() if len(matches) == 1 else None
+
+
+def _moved_input_location(loc: tuple) -> Optional[str]:
+    """Say where an input refused at ``loc`` is written now, if it moved."""
+    if tuple(loc[-3:]) == ("properties", "spartacus", "sw_dn_direct_frac"):
+        return (
+            "the direct shortwave fraction is set once for the whole run, in "
+            "model.physics.kdown_split_method.constant.sw_dn_direct_frac "
+            "(files labelled 2026.6.dev24 or older are converted automatically)"
+        )
+    return None
 
 
 _LEGACY_SOIL_SELECTORS = ("soil_moisture_deficit", "smdmethod", "smd_method")
@@ -528,48 +595,6 @@ def _prefixed_line_errors(error: ValidationError, prefix: tuple) -> list[dict]:
         line_error["loc"] = (*prefix, *item["loc"])
         line_errors.append(line_error)
     return line_errors
-
-
-def _find_legacy_spartacus_kdown_direct_fractions(values):
-    """Return legacy SPARTACUS direct-fraction values in raw YAML."""
-    fractions = []
-    sites = values.get("sites") if isinstance(values, dict) else None
-    if not isinstance(sites, list):
-        return fractions
-    for site in sites:
-        if not isinstance(site, dict):
-            continue
-        spartacus = (
-            site.get("properties", {})
-            .get("spartacus", {})
-            if isinstance(site.get("properties"), dict)
-            else {}
-        )
-        if isinstance(spartacus, dict) and "sw_dn_direct_frac" in spartacus:
-            fractions.append(_raw_refvalue(spartacus["sw_dn_direct_frac"]))
-    return fractions
-
-
-def _raw_physics_has_kdown_direct_fraction(physics):
-    """Detect new direct-fraction spellings in a raw ``model.physics`` dict."""
-    if not isinstance(physics, dict):
-        return False
-    if any(
-        key in physics
-        for key in (
-            "kdown_split_constant_direct_fraction",
-            "sw_dn_direct_frac",
-        )
-    ):
-        return True
-    split = physics.get("kdown_split_method")
-    if not isinstance(split, dict):
-        return False
-    constant = split.get("constant")
-    return isinstance(constant, dict) and any(
-        key in constant
-        for key in ("sw_dn_direct_frac",)
-    )
 
 
 _ANTHRO_HEAT_COMMON_DAY_PROFILES: tuple[str, ...] = (
@@ -1113,7 +1138,8 @@ class SUEWSConfig(DataModelBase):
         would be kept as an inert extra attribute and the user's data
         silently ignored. Underscore-prefixed keys are the reserved internal
         bookkeeping namespace (``_yaml_path``, ``_auto_generate_annotated``,
-        ``_yaml_raw``, ``_validation_summary``) and round-trip freely.
+        ``_yaml_raw``, ``_validation_summary``, ``_source_schema_version``)
+        and round-trip freely.
         """
         if isinstance(values, dict):
             unknown = [
@@ -1130,83 +1156,55 @@ class SUEWSConfig(DataModelBase):
                 )
         return values
 
-    @model_validator(mode="before")
     @classmethod
-    def _migrate_legacy_spartacus_kdown_direct_fraction(cls, values):
-        """Accept legacy ``properties.spartacus.sw_dn_direct_frac`` YAML input."""
-        if not isinstance(values, dict):
-            return values
-        model = values.setdefault("model", {})
-        if not isinstance(model, dict):
-            return values
-        physics = model.setdefault("physics", {})
-        if not isinstance(physics, dict) or _raw_physics_has_kdown_direct_fraction(
-            physics
-        ):
-            return values
+    def _older_file_refusal(cls, values: dict, exc: ValueError) -> ValueError:
+        """Add the conversion hint to a refusal when the file is not labelled current.
 
-        legacy_fractions = _find_legacy_spartacus_kdown_direct_fractions(values)
-        if legacy_fractions:
-            distinct_fractions = {
-                _normalise_legacy_kdown_direct_fraction(fraction)
-                for fraction in legacy_fractions
-            }
-            if len(distinct_fractions) > 1:
-                raise ValueError(
-                    "Legacy sites[*].properties.spartacus.sw_dn_direct_frac "
-                    "contains multiple distinct values. Set the shared "
-                    "model.physics.kdown_split_method.constant.sw_dn_direct_frac "
-                    "value explicitly before migrating."
-                )
-            physics["sw_dn_direct_frac"] = legacy_fractions[0]
-        return values
+        Radiation memory and continuation-state placeholders are what older
+        releases wrote, so in an unlabelled or older-labelled mapping the
+        refusal also says how to convert the file.
+        """
+        from ..configuration import CURRENT_SCHEMA_VERSION
+
+        # A mapping converted on load carries the label it was written with.
+        label = values.get("_source_schema_version", values.get("schema_version"))
+        if label is not None and str(label) == CURRENT_SCHEMA_VERSION:
+            return exc
+        hint = cls._drift_hint(values, had_signature=label is not None)
+        return ValueError(f"{exc}\n\n{hint}")
 
     @model_validator(mode="before")
     @classmethod
     def _prepare_radiation_memory_input(cls, values):
-        """Migrate only legacy zero placeholders; never discard supplied memory."""
+        """Refuse fresh-run radiation memory; older labels are converted first."""
         if not isinstance(values, dict):
             return values
-        from packaging.version import InvalidVersion, Version
-
-        try:
-            legacy = Version(str(values.get("schema_version"))) < Version("2026.6.dev13")
-        except InvalidVersion:
-            legacy = False
-        if legacy:
-            from ...util.converter.yaml_upgrade import _migrate_2026_6_dev12_to_2026_6_dev13
-
-            return _migrate_2026_6_dev12_to_2026_6_dev13(values)
         sites = values.get("sites")
         if not isinstance(sites, list):
             return values
         for site in sites:
             if isinstance(site, dict):
-                InitialStates.reject_radiation_memory_input(site.get("initial_states"))
+                try:
+                    InitialStates.reject_radiation_memory_input(site.get("initial_states"))
+                except ValueError as exc:
+                    raise cls._older_file_refusal(values, exc) from exc
         return values
 
     @model_validator(mode="before")
     @classmethod
     def _prepare_continuation_state_input(cls, values):
-        """Migrate legacy continuation-state placeholders; reject fresh-run inputs."""
+        """Refuse fresh-run continuation state; older labels are converted first."""
         if not isinstance(values, dict):
             return values
-        from packaging.version import InvalidVersion, Version
-
-        try:
-            legacy = Version(str(values.get("schema_version"))) < Version("2026.6.dev14")
-        except InvalidVersion:
-            legacy = False
-        if legacy:
-            from ...util.converter.yaml_upgrade import _migrate_2026_6_dev13_to_2026_6_dev14
-
-            return _migrate_2026_6_dev13_to_2026_6_dev14(values)
         sites = values.get("sites")
         if not isinstance(sites, list):
             return values
         for site in sites:
             if isinstance(site, dict):
-                InitialStates.reject_continuation_state_input(site.get("initial_states"))
+                try:
+                    InitialStates.reject_continuation_state_input(site.get("initial_states"))
+                except ValueError as exc:
+                    raise cls._older_file_refusal(values, exc) from exc
         return values
 
     name: str = Field(
@@ -1246,19 +1244,6 @@ class SUEWSConfig(DataModelBase):
         min_length=1,
         json_schema_extra={"display_name": "Sites"},
     )
-
-    @model_validator(mode="after")
-    def _sync_kdown_direct_fraction_to_spartacus(self) -> "SUEWSConfig":
-        """Mirror model-owned k-down split fraction to the legacy bridge slot."""
-        fraction = _unwrap_value(self.model.physics.sw_dn_direct_frac)
-        for site in self.sites:
-            if site.properties is not None and site.properties.spartacus is not None:
-                _assign_trusted(
-                    site.properties.spartacus,
-                    "sw_dn_direct_frac",
-                    float(fraction),
-                )
-        return self
 
     def _iter_drainage_coefficient_issues(
         self, *, for_execution: bool = False
@@ -8667,48 +8652,6 @@ class SUEWSConfig(DataModelBase):
 
         return self
 
-    @model_validator(mode="before")
-    @classmethod
-    def convert_legacy_hdd_formats(cls, data):
-        """Convert legacy HDD_ID list formats across all sites.
-
-        This handles backward compatibility for HDD_ID data that may be provided
-        as lists instead of dictionaries. Migrated from InitialStates class
-        to ensure consistent handling across all sites in configuration.
-        """
-        if isinstance(data, dict) and "sites" in data:
-            sites = data["sites"]
-            if isinstance(sites, list):
-                for site in sites:
-                    if isinstance(site, dict) and "initial_states" in site:
-                        initial_states = site["initial_states"]
-                        if (
-                            isinstance(initial_states, dict)
-                            and "hdd_id" in initial_states
-                        ):
-                            hdd_value = initial_states["hdd_id"]
-                            if isinstance(hdd_value, list):
-                                # Convert from legacy list format to HDD_ID object
-                                if len(hdd_value) >= 12:
-                                    initial_states["hdd_id"] = {
-                                        "hdd_accum": hdd_value[0],
-                                        "cdd_accum": hdd_value[1],
-                                        "temp_accum": hdd_value[2],
-                                        "temp_5day_accum": hdd_value[3],
-                                        "precip_accum": hdd_value[4],
-                                        "days_since_rain_accum": hdd_value[5],
-                                        "hdd_daily": hdd_value[6],
-                                        "cdd_daily": hdd_value[7],
-                                        "temp_daily_mean": hdd_value[8],
-                                        "temp_5day_mean": hdd_value[9],
-                                        "precip_daily_total": hdd_value[10],
-                                        "days_since_rain": hdd_value[11],
-                                    }
-                                # A shorter list is left for ``HDD_ID`` to
-                                # refuse with its path: replacing it with
-                                # defaults zeroed every slot (gh#2309).
-        return data
-
     def _validate_land_cover_surfaces(self, *, set_surface_types: bool) -> None:
         """Validate every site's surface water distributions.
 
@@ -9292,8 +9235,7 @@ class SUEWSConfig(DataModelBase):
         """Validate user-controlled config subtrees with strict extra keys."""
         config_data = cls._prepare_radiation_memory_input(config_data)
         config_data = cls._prepare_continuation_state_input(config_data)
-        prepared = cls.convert_legacy_hdd_formats(config_data)
-        prepared = cls._migrate_legacy_spartacus_kdown_direct_fraction(prepared)
+        prepared = config_data
         line_errors = []
 
         raw_model = prepared.get("model")
@@ -9387,8 +9329,11 @@ class SUEWSConfig(DataModelBase):
             error_lines.append(loc_str)
             message = err["msg"]
             if err.get("type") == "extra_forbidden" and err.get("loc"):
+                moved = _moved_input_location(err["loc"])
                 suggestion = _legacy_yaml_key_suggestion(err["loc"][-1])
-                if suggestion is not None:
+                if moved is not None:
+                    message += f"; {moved}"
+                elif suggestion is not None:
                     message += f"; legacy field was renamed to '{suggestion}'"
             error_lines.append(f"  {message} [type={err['type']}]")
             if "url" in err:
@@ -9468,10 +9413,26 @@ class SUEWSConfig(DataModelBase):
         soil_conflicts = _soil_contract_conflicts(raw)
 
         if had_signature:
-            try:
-                detected = SchemaMigrator().auto_detect_version(config_data)
-            except Exception:  # noqa: BLE001 - detection is best-effort
-                detected = "unspecified"
+            # A file converted in memory on load names the label it was written with.
+            detected = config_data.get("_source_schema_version")
+            if detected is None:
+                try:
+                    detected = SchemaMigrator().auto_detect_version(config_data)
+                except Exception:  # noqa: BLE001 - detection is best-effort
+                    detected = "unspecified"
+            converted_from = config_data.get("_source_schema_version")
+            if unknown_fields and not soil_conflicts and converted_from is not None:
+                # The file was already converted on load; converting it again
+                # writes the same keys, so the hint is to remove or rename them.
+                return (
+                    f"The file is labelled {converted_from} and was converted in "
+                    f"memory to {CURRENT_SCHEMA_VERSION}; the field(s) named above "
+                    "are not part of the current schema, and converting the file "
+                    "again keeps them. Earlier releases ignored unknown keys "
+                    "without a word. Remove them, or rename them to a current "
+                    "field; see the configuration reference at "
+                    "https://docs.suews.io/stable/inputs/yaml/index.html"
+                )
             if (
                 unknown_fields
                 and not soil_conflicts
@@ -9493,9 +9454,7 @@ class SUEWSConfig(DataModelBase):
                 "  No schema_version field in YAML "
                 "(predates schema versioning).\n"
             )
-            upgrade_cmd = (
-                "suews-convert -i <old.yml> -o <new.yml> -f <release-tag>"
-            )
+            upgrade_cmd = "suews-convert -i <old.yml> -o <new.yml> -f <release-tag>"
 
         if soil_conflicts:
             # The coordinated converter refuses a mix too; name what to remove.
@@ -9614,9 +9573,13 @@ class SUEWSConfig(DataModelBase):
         without it silently skips them. Returns the prepared copy and whether
         the input declared ``schema_version``.
         """
-        # Work on a copy so the caller's dict is never mutated (validators
-        # such as the legacy output_file coercion pop keys in place).
-        config_data = cls._prepare_radiation_memory_input(deepcopy(config_data))
+        # Work on a copy so the caller's dict is never mutated. An older
+        # label is converted first, whichever route the mapping came by.
+        config_data = _mapping_to_current_schema(
+            deepcopy(config_data),
+            None if yaml_path is None else str(yaml_path),
+        )
+        config_data = cls._prepare_radiation_memory_input(config_data)
         config_data = cls._prepare_continuation_state_input(config_data)
 
         # Snapshot the raw user input so site-level completeness checks can
@@ -9858,10 +9821,6 @@ class SUEWSConfig(DataModelBase):
                     grid_ids.append(grid_id)
                     site_cols = site._to_df_state_cols(grid_id)
                     model_cols = self.model._to_df_state_cols(grid_id)
-                    if ("sw_dn_direct_frac", "0") in model_cols:
-                        site_cols[("sw_dn_direct_frac", "0")] = model_cols[
-                            ("sw_dn_direct_frac", "0")
-                        ]
                     merge_df_state_cols(site_cols, model_cols)
                     site_cols[("config", "0")] = self.name
                     site_cols[("description", "0")] = self.description
@@ -10501,8 +10460,19 @@ class SUEWSConfig(DataModelBase):
                                 facet_dict["temperature"] = _null_ref_yaml_entry(raw_t)
 
         # Strip private implementation fields
-        for key in ("_yaml_path", "_auto_generate_annotated", "_yaml_raw"):
+        for key in (
+            "_yaml_path",
+            "_auto_generate_annotated",
+            "_yaml_raw",
+            "_source_schema_version",
+        ):
             config_dict.pop(key, None)
+
+        # The fields written are the current schema's, whatever label the
+        # mapping arrived with, so the file is labelled current.
+        from ..configuration import CURRENT_SCHEMA_VERSION
+
+        config_dict["schema_version"] = CURRENT_SCHEMA_VERSION
 
         # `strict_initial_state_bounds` is a converter-set legacy-compatibility
         # flag; surface it only when actively relaxed (False), so normal configs

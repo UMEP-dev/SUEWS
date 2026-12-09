@@ -19,12 +19,12 @@ One file for both halves of the rename surface:
 
 from __future__ import annotations
 
-from importlib.resources import as_file
 from pathlib import Path
 import re
 import warnings
 
 import pandas as pd
+from pydantic import ValidationError
 import pytest
 import yaml
 
@@ -255,19 +255,7 @@ class TestNewNamesAccepted:
             )
 
 
-class TestBackwardCompat:
-    def test_old_co2_names_populate_new_attributes(self):
-        with pytest.warns(DeprecationWarning):
-            co2 = CO2Params(
-                co2pointsource=4.0,
-                maxqfmetab=175.0,
-                trafficunits=1.0,
-            )
-
-        assert _unwrap(co2.emission_co2_point_source) == 4.0
-        assert _unwrap(co2.emission_heat_metabolism_max) == 175.0
-        assert _unwrap(co2.type_traffic_rate) == 1.0
-
+class TestCo2Metadata:
     def test_co2_metadata_matches_fortran_units(self):
         expected_units = {
             "emission_co2_point_source": "kg d-1",
@@ -282,116 +270,8 @@ class TestBackwardCompat:
             metadata = CO2Params.model_fields[field_name].json_schema_extra
             assert metadata["unit"] == expected_unit
 
-    def test_old_name_constructor_populates_new_attribute(self):
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            m = ModelPhysics(netradiationmethod=3)
-        assert _unwrap(m.net_radiation) == 3
 
-    def test_cat1_intermediate_name_populates_new_attribute(self):
-        """Users on Schema 2026.5 supply net_radiation_method (Cat 1 intermediate);
-        the Cat 2+3 suffix shim (#1321) maps it to the final `net_radiation`.
-        """
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            m = ModelPhysics(net_radiation_method=3, rsl_method=2, gs_model=2)
-        assert _unwrap(m.net_radiation) == 3
-        assert _unwrap(m.roughness_sublayer) == 2
-        assert _unwrap(m.surface_conductance) == 2
-
-    def test_old_lai_names_populate_new_attributes(self):
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            lai = LAIParams(baset=5.0, laimax=6.0)
-        assert _unwrap(lai.base_temperature) == 5.0
-        assert _unwrap(lai.lai_max) == 6.0
-
-    def test_old_snow_names_populate_new_attributes(self):
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            snow = SnowParams(crwmax=0.2, tempmeltfact=0.15)
-        assert _unwrap(snow.water_holding_capacity_max) == 0.2
-        # tempmeltfact -> temperature_melt_factor (post-gh#1334: skipped
-        # the 2026.5 intermediate `temp_melt_factor`).
-        assert _unwrap(snow.temperature_melt_factor) == 0.15
-
-    def test_snow_intermediate_names_populate_new_attributes(self):
-        """Schema 2026.5.dev2 intermediate snake_case -> gh#1334 final."""
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            snow = SnowParams(
-                precip_limit=2.5,
-                snow_limit_building=0.1,
-                tau_a=0.02,
-                temp_melt_factor=0.15,
-            )
-        assert _unwrap(snow.temperature_rain_snow_threshold) == 2.5
-        assert _unwrap(snow.snow_depth_limit_building) == 0.1
-        assert _unwrap(snow.tau_cold_snow) == 0.02
-        assert _unwrap(snow.temperature_melt_factor) == 0.15
-
-    def test_old_stebbs_ext_names_populate_new_attributes(self):
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            archetype = ArchetypeProperties(
-                WallextThickness=0.25,
-                WallextDensity=1800.0,
-                RoofextCp=920.0,
-            )
-        # Post-gh#1334: fused Wallext/Roofext skip the gh#1329 PascalCase
-        # intermediate and land on the snake_case dev6 form. The dev6 -> dev7
-        # Rule 2 reorder then renames external -> outer (layer-to-insulation
-        # qualifier) and reorders quantity -> component -> sub-class.
-        assert _unwrap(archetype.thickness_wall_outer) == 0.25
-        assert _unwrap(archetype.density_wall_outer) == 1800.0
-        assert _unwrap(archetype.specific_heat_capacity_roof_outer) == 920.0
-
-    def test_stebbs_pascal_names_populate_new_attributes(self):
-        """Full STEBBS PascalCase -> current snake_case naming convention."""
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            archetype = ArchetypeProperties(
-                WWR=0.4,
-                WallThickness=0.3,
-                WallOuterCapFrac=0.6,
-        )
-        assert _unwrap(archetype.ratio_window_to_wall) == 0.4
-        # dev6 wall_thickness -> dev7 thickness_wall (Rule 2: quantity leads).
-        assert _unwrap(archetype.thickness_wall) == 0.3
-        # dev6 wall_outer_heat_capacity_fraction ->
-        # dev7 fraction_heat_capacity_wall_external (Rule 2 non-physical:
-        # fraction_* category prefix leads).
-        assert _unwrap(archetype.fraction_heat_capacity_wall_external) == 0.6
-
-    def test_stebbs_properties_pascal_names_populate_new_attributes(self):
-        """Full StebbsProperties PascalCase -> current snake_case naming.
-
-        Chains gh#1334 (PascalCase -> snake_case) plus the dev8 -> dev9
-        Rule 2 reorder for StebbsProperties.
-        """
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            stebbs = StebbsProperties(
-                DHWWaterVolume=0.25,
-                CoolingSystemCOP=3.5,
-                MonthMeanAirTemperature_diffmax=14.0,
-                HotWaterTankWallEmissivity=0.85,
-            )
-        # dev8 hot_water_volume -> dev9 volume_hot_water (Rule 2).
-        assert _unwrap(stebbs.volume_hot_water) == 0.25
-        # dev8 cooling_system_cop -> dev9 efficiency_cooling_system_air
-        # (Rule 2 + air_ qualifier; COP folded into efficiency).
-        assert _unwrap(stebbs.efficiency_cooling_system_air) == 3.5
-        # dev9 month_mean_air_temperature_diffmax -> dev12
-        # temperature_air_month_mean_diffmax (gh#1392 follow-up straggler
-        # reorder, Rule 2: temperature quantity leads).
-        assert _unwrap(stebbs.temperature_air_month_mean_diffmax) == 14.0
-        # dev8 hot_water_tank_wall_emissivity -> dev9
-        # emissivity_hot_water_tank_wall (Rule 2: quantity leads).
-        assert _unwrap(stebbs.emissivity_hot_water_tank_wall) == 0.85
-
-
-class TestDeprecationWarnings:
+class TestOldNamesRefused:
     @pytest.mark.parametrize(
         "model_cls, old_name, new_name, sample_value",
         [
@@ -464,16 +344,12 @@ class TestDeprecationWarnings:
             (SnowParams, "precip_limit", "temperature_rain_snow_threshold", 2.5),
         ],
     )
-    def test_old_name_emits_deprecation_warning(
+    def test_old_name_is_refused(
         self, model_cls, old_name, new_name, sample_value
     ):
-        with warnings.catch_warnings(record=True) as captured:
-            warnings.simplefilter("always", DeprecationWarning)
+        """The loader reads only current names: an old one is refused under its own name."""
+        with pytest.raises(ValidationError, match=re.escape(old_name)):
             model_cls(**{old_name: sample_value})
-        messages = [str(w.message) for w in captured if issubclass(w.category, DeprecationWarning)]
-        assert any(old_name in msg and new_name in msg for msg in messages), (
-            f"Expected deprecation warning for {old_name} -> {new_name}, got {messages}"
-        )
 
     @pytest.mark.parametrize(
         "model_cls, old_name, new_name",
@@ -498,28 +374,12 @@ class TestDeprecationWarnings:
             ),
         ],
     )
-    def test_column_d_profile_renames_emit_deprecation(
+    def test_column_d_profile_old_names_are_refused(
         self, model_cls, old_name, new_name
     ):
-        """The three dev12 profile-typed renames accept the old name and warn.
-
-        Pass a None value: ``apply_field_renames`` rewrites the key in the
-        ``mode='before'`` validator (emitting the warning) and the Optional
-        profile field tolerates ``None`` at construction.
-        """
-        with warnings.catch_warnings(record=True) as captured:
-            warnings.simplefilter("always", DeprecationWarning)
-            instance = model_cls(**{old_name: None})
-        messages = [
-            str(w.message)
-            for w in captured
-            if issubclass(w.category, DeprecationWarning)
-        ]
-        assert any(old_name in msg and new_name in msg for msg in messages), (
-            f"Expected deprecation warning for {old_name} -> {new_name}, got {messages}"
-        )
-        # The new attribute exists on the model after the rename.
-        assert hasattr(instance, new_name)
+        """The three dev12 profile-typed renames are refused under their old names."""
+        with pytest.raises(ValidationError, match=re.escape(old_name)):
+            model_cls(**{old_name: None})
 
     def test_new_name_does_not_warn(self):
         with warnings.catch_warnings(record=True) as captured:
@@ -532,42 +392,23 @@ class TestDeprecationWarnings:
 
 
 class TestStebbsPhysicsFold:
-    """gh#1456: the flat STEBBS physics switches fold into model.physics.stebbs.
+    """gh#1456: the STEBBS physics switches live in the nested model.physics.stebbs block.
 
-    Covers both public paths: the ModelPhysics before-validator (Pydantic) and
-    the yaml_upgrade migrator. Legacy flat YAMLs must still load, the master
-    toggle must decompose, and capacitance must land in stebbs.capacitance.
+    The loader reads only that block: flat switches, the legacy master toggle
+    and old leaf names are refused under their own names. The yaml_upgrade
+    migrator still folds the flat forms (``test_migrator_folds_flat_physics``).
     """
 
-    def test_flat_master_toggle_decomposes_pydantic(self):
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            mp = ModelPhysics(
-                stebbs={"value": 2},
-                outer_cap_fraction={"value": 1},
-                setpoint={"value": 1},
-                same_albedo_wall={"value": 1},
-            )
-        # Master toggle 2 -> enabled + provided parameters.
-        assert _unwrap(mp.stebbs.enabled) is True
-        assert int(_unwrap(mp.stebbs.parameters)) == 2
-        # outer_cap_fraction folds to capacitance.
-        assert int(_unwrap(mp.stebbs.capacitance)) == 1
-        assert int(_unwrap(mp.stebbs.setpoint)) == 1
-        assert int(_unwrap(mp.stebbs.same_albedo_wall)) == 1
-
-    def test_flat_fold_composes_back_to_legacy_columns(self):
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            mp = ModelPhysics(stebbs={"value": 2}, outer_cap_fraction={"value": 2})
+    def test_nested_block_composes_back_to_legacy_columns(self):
+        mp = ModelPhysics(
+            stebbs={"enabled": True, "parameters": 2, "capacitance": {"value": 2}}
+        )
         df = mp.to_df_state(grid_id=1)
         assert int(df.loc[1, ("stebbsmethod", "0")]) == 2
         assert int(df.loc[1, ("rcmethod", "0")]) == 2
 
     def test_disabled_master_composes_to_zero(self):
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            mp = ModelPhysics(stebbs={"value": 0})
+        mp = ModelPhysics(stebbs={"enabled": False})
         df = mp.to_df_state(grid_id=1)
         assert int(df.loc[1, ("stebbsmethod", "0")]) == 0
         assert _unwrap(mp.stebbs.enabled) is False
@@ -591,26 +432,6 @@ class TestStebbsPhysicsFold:
         assert _unwrap(mp.stebbs.enabled) is True
         assert int(_unwrap(mp.stebbs.capacitance)) == 1
 
-    def test_nested_legacy_aliases_populate_stebbs_leaves(self):
-        """Legacy aliases inside the nested block match raw Phase B behaviour."""
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            mp = ModelPhysics(
-                stebbs={
-                    "enabled": {"value": True},
-                    "parameters": {"value": 2},
-                    "outer_cap_fraction": {"value": 2},
-                    "setpointmethod": {"value": 2},
-                }
-            )
-
-        assert int(_unwrap(mp.stebbs.capacitance)) == 2
-        assert int(_unwrap(mp.stebbs.setpoint)) == 2
-        df = mp.to_df_state(grid_id=1)
-        assert int(df.loc[1, ("stebbsmethod", "0")]) == 2
-        assert int(df.loc[1, ("rcmethod", "0")]) == 2
-        assert int(df.loc[1, ("setpointmethod", "0")]) == 2
-
     @pytest.mark.parametrize(
         "left,right",
         [
@@ -621,7 +442,7 @@ class TestStebbsPhysicsFold:
         ],
     )
     def test_duplicate_nested_stebbs_leaf_aliases_are_rejected(self, left, right):
-        """Nested aliases to the same STEBBS leaf are ambiguous."""
+        """An old leaf name in the nested block is refused, beside its current name or not."""
         payload = {
             "stebbs": {
                 "enabled": {"value": True},
@@ -632,7 +453,7 @@ class TestStebbsPhysicsFold:
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)
-            with pytest.raises(ValueError, match="Multiple nested STEBBS"):
+            with pytest.raises(ValueError, match=re.escape(right)):
                 ModelPhysics(**payload)
 
     @pytest.mark.parametrize(
@@ -640,7 +461,7 @@ class TestStebbsPhysicsFold:
         ["rcmethod", "capacitance", "outer_cap_fraction"],
     )
     def test_nested_and_flat_stebbs_leaves_are_rejected(self, flat_key):
-        """Match the Rust bridge: ambiguous flat+nested STEBBS input fails."""
+        """Flat STEBBS leaves beside the nested block are refused under their own names."""
         payload = {
             "stebbs": {
                 "enabled": {"value": True},
@@ -651,7 +472,7 @@ class TestStebbsPhysicsFold:
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)
-            with pytest.raises(ValueError, match="nested 'stebbs'.*flat STEBBS"):
+            with pytest.raises(ValueError, match=re.escape(flat_key)):
                 ModelPhysics(**payload)
 
     @pytest.mark.parametrize(
@@ -659,7 +480,7 @@ class TestStebbsPhysicsFold:
         ["rcmethod", "capacitance", "outer_cap_fraction"],
     )
     def test_built_stebbs_object_and_flat_leaves_are_rejected(self, flat_key):
-        """Programmatic nested objects follow the same ambiguity rule as YAML."""
+        """A built nested object beside flat STEBBS leaves: the flat leaves are refused."""
         stebbs = StebbsPhysics(
             enabled={"value": True},
             capacitance={"value": 1},
@@ -667,7 +488,7 @@ class TestStebbsPhysicsFold:
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)
-            with pytest.raises(ValueError, match="nested 'stebbs'.*flat STEBBS"):
+            with pytest.raises(ValueError, match=re.escape(flat_key)):
                 ModelPhysics(stebbs=stebbs, **{flat_key: {"value": 0}})
 
     @pytest.mark.parametrize(
@@ -680,7 +501,7 @@ class TestStebbsPhysicsFold:
         ],
     )
     def test_duplicate_flat_stebbs_leaf_aliases_are_rejected(self, left, right):
-        """Flat aliases to the same nested STEBBS leaf are ambiguous."""
+        """Flat STEBBS leaves are refused under their own names."""
         payload = {
             "stebbs": {"value": 1},
             left: {"value": 1},
@@ -689,71 +510,18 @@ class TestStebbsPhysicsFold:
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)
-            with pytest.raises(ValueError, match="Use only"):
+            with pytest.raises(ValueError, match=re.escape(right)):
                 ModelPhysics(**payload)
 
-    def test_single_fold_deprecation_warning(self):
-        with warnings.catch_warnings(record=True) as captured:
-            warnings.simplefilter("always", DeprecationWarning)
-            ModelPhysics(
-                stebbs={"value": 1},
-                outer_cap_fraction={"value": 1},
-                setpoint={"value": 2},
-            )
-        fold_msgs = [
-            str(w.message)
-            for w in captured
-            if issubclass(w.category, DeprecationWarning) and "gh#1456" in str(w.message)
-        ]
-        assert len(fold_msgs) == 1, f"expected one fold warning, got {fold_msgs}"
-
-    def test_legacy_master_toggle_with_ref_stays_legacy(self):
-        """gh#1456 regression: a legacy master toggle carrying provenance.
-
-        ``model.physics.stebbs: {value: 1, ref: {...}}`` is a RefValue scalar
-        (its only keys are ``value``/``ref``), NOT the new nested object.
-        Before the fix, ``ref`` discriminated it as nested, so its ``value``
-        was ignored and ``enabled`` defaulted to false -- silently flipping
-        ``stebbsmethod`` from 1 (enabled) to 0 (disabled).
-        """
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            mp_enabled = ModelPhysics(
-                stebbs={"value": 1, "ref": {"desc": "STEBBS on", "DOI": "10.0/x"}}
-            )
-        # value 1 -> enabled + default parameters; composes to stebbsmethod 1.
-        assert _unwrap(mp_enabled.stebbs.enabled) is True
-        assert mp_enabled.stebbs.enabled.ref.desc == "STEBBS on"
-        assert int(_unwrap(mp_enabled.stebbs.parameters)) == 1
-        df_enabled = mp_enabled.to_df_state(grid_id=1)
-        assert int(df_enabled.loc[1, ("stebbsmethod", "0")]) == 1
-
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            mp_provided = ModelPhysics(
-                stebbs={"value": 2, "ref": {"desc": "STEBBS provided"}}
-            )
-        # value 2 -> enabled + provided parameters; composes to stebbsmethod 2.
-        assert _unwrap(mp_provided.stebbs.enabled) is True
-        assert int(_unwrap(mp_provided.stebbs.parameters)) == 2
-        df_provided = mp_provided.to_df_state(grid_id=1)
-        assert int(df_provided.loc[1, ("stebbsmethod", "0")]) == 2
-
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            mp_off = ModelPhysics(stebbs={"value": 0})
-        # value 0 -> disabled; composes to stebbsmethod 0.
-        assert _unwrap(mp_off.stebbs.enabled) is False
-        df_off = mp_off.to_df_state(grid_id=1)
-        assert int(df_off.loc[1, ("stebbsmethod", "0")]) == 0
-
-    def test_malformed_legacy_stebbs_mapping_is_rejected(self):
-        with pytest.raises(ValueError, match="Legacy 'stebbs' mappings"):
+    def test_malformed_stebbs_mapping_is_rejected(self):
+        with pytest.raises(ValueError, match="foo"):
             ModelPhysics(stebbs={"foo": 1})
 
-    def test_invalid_legacy_stebbs_master_value_is_rejected(self):
-        with pytest.raises(ValueError, match="expects integer 0, 1, or 2"):
-            ModelPhysics(stebbs={"value": 5})
+    @pytest.mark.parametrize("master", [{"value": 1}, {"value": 5}, 1])
+    def test_legacy_stebbs_master_toggle_is_refused(self, master):
+        """The legacy scalar master toggle is not read; ``suews convert`` folds it."""
+        with pytest.raises(ValueError, match="stebbs"):
+            ModelPhysics(stebbs=master)
 
     def test_null_stebbs_master_switch_values_are_rejected(self):
         with pytest.raises(ValueError, match="enabled/parameters"):
@@ -823,12 +591,12 @@ class TestStebbsPhysicsFold:
 
 class TestConflictDetection:
     def test_both_fused_and_final_raises(self):
-        with pytest.raises(ValueError, match="both .* and .* are present"):
+        with pytest.raises(ValueError, match="netradiationmethod"):
             ModelPhysics(netradiationmethod=3, net_radiation=2)
 
     def test_both_cat1_intermediate_and_final_raises(self):
-        """Schema 2026.5 spelling clashes with Schema 2026.5.dev2 spelling (#1321)."""
-        with pytest.raises(ValueError, match="both .* and .* are present"):
+        """Schema 2026.5 spelling next to the current one: the old one is refused (#1321)."""
+        with pytest.raises(ValueError, match="net_radiation_method"):
             ModelPhysics(net_radiation_method=3, net_radiation=2)
 
 
@@ -1067,28 +835,13 @@ def _sample_config_with_legacy_anohm():
     return config
 
 
-def _sample_anohm_values():
-    """Return the AnOHM values of the current-spelling sample config."""
-    with as_file(_SAMPLE_CONFIG) as path_config:
-        return _anohm_values(SUEWSConfig.from_yaml(path_config))
-
-
-def _anohm_values(config):
-    """Return {(surface, field): value} for the AnOHM fields of the first site."""
-    land_cover = config.sites[0].properties.land_cover
-    return {
-        (surface, field): _unwrap(getattr(getattr(land_cover, surface), field))
-        for surface in _SURFACE_KEYS
-        for field in _ANOHM_FIELDS
-    }
-
-
 class TestLegacyAnohmNames:
-    """Fused AnOHM spellings load on the run path, as Phase A reports (gh#1723).
+    """Fused AnOHM spellings (gh#1723).
 
-    ``suews validate`` renamed ``chanohm`` / ``cpanohm`` / ``kkanohm`` and
-    passed the YAML, while ``SUEWSConfig`` rejected the same keys as
-    ``extra_forbidden``. Both paths must now agree and keep the user's values.
+    The loader reads only current names, so ``chanohm`` / ``cpanohm`` /
+    ``kkanohm`` are refused under their own names; the full ``suews validate``
+    pipeline still renames them in its first stage. No converter step renames
+    them.
     """
 
     def test_registry_maps_to_pydantic_fields(self):
@@ -1100,30 +853,19 @@ class TestLegacyAnohmNames:
             # Kept out of the bridge-facing one-to-one registry on purpose.
             assert old not in ALL_FIELD_RENAMES
 
-    # The YAML path emits one warning per legacy name and surface, and
-    # pytest.warns re-emits those it does not match; Python 3.15 now attributes
-    # them to supy, where the pyproject gate would turn them into errors.
-    @pytest.mark.filterwarnings("default::DeprecationWarning:supy")
-    def test_yaml_path_accepts_legacy_names(self, tmp_path):
-        expected = _sample_anohm_values()
+    def test_yaml_path_refuses_legacy_names(self, tmp_path):
         path_legacy = tmp_path / "legacy_anohm.yml"
         path_legacy.write_text(
             yaml.safe_dump(_sample_config_with_legacy_anohm(), sort_keys=False),
             encoding="utf-8",
         )
 
-        with pytest.warns(DeprecationWarning, match="'chanohm' is deprecated"):
-            config = SUEWSConfig.from_yaml(path_legacy)
+        with pytest.raises(ValueError, match="chanohm"):
+            SUEWSConfig.from_yaml(path_legacy)
 
-        assert _anohm_values(config) == expected
-
-    def test_dict_path_accepts_legacy_names(self):
-        expected = _sample_anohm_values()
-
-        with pytest.warns(DeprecationWarning, match="'kkanohm' is deprecated"):
-            config = SUEWSConfig(**_sample_config_with_legacy_anohm())
-
-        assert _anohm_values(config) == expected
+    def test_dict_path_refuses_legacy_names(self):
+        with pytest.raises(ValueError, match="kkanohm"):
+            SUEWSConfig(**_sample_config_with_legacy_anohm())
 
     def test_raw_yaml_normalisation_renames_legacy_names(self):
         normalised = normalise_yaml_renames(_sample_config_with_legacy_anohm())
@@ -1133,7 +875,7 @@ class TestLegacyAnohmNames:
         assert not {"chanohm", "cpanohm", "kkanohm"} & set(paved)
 
     def test_both_spellings_conflict(self):
-        with pytest.raises(ValueError, match="both 'chanohm'"):
+        with pytest.raises(ValueError, match="chanohm"):
             SurfaceProperties(chanohm=1.0, ch_anohm=2.0)
 
 

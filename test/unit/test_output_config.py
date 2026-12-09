@@ -1,6 +1,7 @@
 """Test output configuration functionality."""
 
 import pytest
+from pydantic import ValidationError
 from supy.data_model.core.model import (
     ModelControl,
     OutputControl,
@@ -79,56 +80,45 @@ def test_modelcontrol_output_file_alias_emits_deprecation_warning():
     )
 
 
-def test_modelcontrol_legacy_output_file_dict_coerced():
-    """Old ``output_file:`` dict form is coerced to ``output:`` in-memory."""
-    import warnings
+@pytest.mark.parametrize(
+    "legacy",
+    [{"format": "txt", "freq": 1800, "path": "./legacy_out"}, "output.txt"],
+    ids=["dict", "string"],
+)
+def test_modelcontrol_legacy_output_file_refused(legacy):
+    """The loader reads only ``output:``; the old ``output_file:`` key is refused."""
+    with pytest.raises(ValidationError, match="output_file"):
+        ModelControl(output_file=legacy)
 
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        mc = ModelControl(
-            output_file={
-                "format": "txt",
-                "freq": 1800,
-                "groups": ["SUEWS", "DailyState"],
-                "path": "./legacy_out",
-            }
-        )
+
+def test_converter_moves_legacy_output_file_dict():
+    """``suews convert`` moves the old ``output_file:`` dict to ``output:``."""
+    from supy.util.converter.yaml_upgrade import _apply_output_subobject_restructure
+
+    cfg = {"model": {"control": {"output_file": {
+        "format": "txt", "freq": 1800, "groups": ["SUEWS", "DailyState"], "path": "./legacy_out",
+    }}}}
+    mc = ModelControl(**_apply_output_subobject_restructure(cfg)["model"]["control"])
     assert mc.output.format == OutputFormat.TXT
     assert mc.output.freq == 1800
     assert mc.output.groups == ["SUEWS", "DailyState"]
     assert mc.output.dir == "./legacy_out"
-    assert any(
-        "output_file" in str(w.message).lower() for w in caught
-    ), "expected DeprecationWarning mentioning output_file"
 
 
-def test_modelcontrol_legacy_output_file_string_dropped():
-    """Old ``output_file: 'output.txt'`` string form is dropped with a warning."""
-    import warnings
+def test_converter_drops_legacy_output_file_string_and_prefers_output():
+    """The string form is dropped; with both keys, ``output:`` wins."""
+    from supy.util.converter.yaml_upgrade import _apply_output_subobject_restructure
 
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        mc = ModelControl(output_file="output.txt")
-    # Default OutputControl is installed.
+    cfg = {"model": {"control": {"output_file": "output.txt"}}}
+    mc = ModelControl(**_apply_output_subobject_restructure(cfg)["model"]["control"])
     assert mc.output.format == OutputFormat.TXT
     assert mc.output.dir is None
-    assert any(
-        "output_file" in str(w.message).lower()
-        and "ignored" in str(w.message).lower()
-        for w in caught
-    ), "expected DeprecationWarning that the string form is ignored"
 
-
-def test_modelcontrol_both_keys_output_wins():
-    """If both keys are present, ``output:`` wins; ``output_file:`` is dropped."""
-    import warnings
-
-    with warnings.catch_warnings(record=True):
-        warnings.simplefilter("always")
-        mc = ModelControl(
-            output={"format": "parquet", "freq": 3600, "dir": "./new"},
-            output_file={"format": "txt", "path": "./old"},
-        )
+    cfg = {"model": {"control": {
+        "output": {"format": "parquet", "freq": 3600, "dir": "./new"},
+        "output_file": {"format": "txt", "path": "./old"},
+    }}}
+    mc = ModelControl(**_apply_output_subobject_restructure(cfg)["model"]["control"])
     assert mc.output.format == OutputFormat.PARQUET
     assert mc.output.dir == "./new"
 
@@ -207,62 +197,3 @@ model:
     assert config.model.control.output.freq == 3600
     assert config.model.control.output.dir == "./Output"
     assert config.model.control.output.groups == ["SUEWS", "DailyState"]
-
-
-def test_yaml_legacy_output_file_dict_still_loads():
-    """Pre-migration YAML using ``output_file:`` (dict) still loads via the in-memory coercion."""
-    import warnings
-
-    yaml_content = """
-model:
-  control:
-    output_file:
-      format: parquet
-      freq: 3600
-      path: "./legacy_out"
-"""
-
-    from supy.data_model.core import SUEWSConfig
-
-    config_dict = yaml.safe_load(yaml_content)
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        config = SUEWSConfig(sites=[{}], **config_dict)
-
-    assert isinstance(config.model.control.output, OutputControl)
-    assert config.model.control.output.format == OutputFormat.PARQUET
-    assert config.model.control.output.freq == 3600
-    assert config.model.control.output.dir == "./legacy_out"
-    assert any(
-        issubclass(w.category, DeprecationWarning)
-        and "output_file" in str(w.message).lower()
-        for w in caught
-    )
-
-
-def test_yaml_legacy_output_file_string_emits_warning():
-    """Pre-migration YAML using the string form of ``output_file`` emits a deprecation warning and falls back to defaults."""
-    import warnings
-
-    yaml_content = """
-model:
-  control:
-    output_file: "custom_output.txt"
-"""
-
-    from supy.data_model.core import SUEWSConfig
-
-    config_dict = yaml.safe_load(yaml_content)
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        config = SUEWSConfig(sites=[{}], **config_dict)
-
-    assert isinstance(config.model.control.output, OutputControl)
-    assert config.model.control.output.format == OutputFormat.TXT
-    deprecation_warnings = [
-        w
-        for w in caught
-        if issubclass(w.category, DeprecationWarning)
-        and "output_file" in str(w.message).lower()
-    ]
-    assert deprecation_warnings, "expected a DeprecationWarning for the legacy string form"

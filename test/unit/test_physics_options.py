@@ -653,8 +653,19 @@ def test_storage_heat_scheme_scoped_include_qf_accepts_yes_no():
     assert int(_unwrap(phys.ohm_inc_qf)) == 0
 
 
-def test_storage_heat_legacy_nested_ohm_inc_qf_stays_accepted():
-    phys = ModelPhysics(storage_heat={"scheme": "ohm", "ohm_inc_qf": "include"})
+def test_storage_heat_old_nested_ohm_inc_qf_refused_by_loader():
+    """The loader reads only current names; the old nested key is refused."""
+    with pytest.raises(ValidationError, match="ohm_inc_qf"):
+        ModelPhysics(storage_heat={"scheme": "ohm", "ohm_inc_qf": "include"})
+
+
+def test_storage_heat_old_nested_ohm_inc_qf_converted_from_2026_5():
+    """The 2026.5 converter route (release 2026.6.5) moves the old nested key."""
+    from supy.util.converter.yaml_upgrade import _apply_legacy_nested_storage_heat_qf
+
+    cfg = {"model": {"physics": {"storage_heat": {"scheme": "ohm", "ohm_inc_qf": "include"}}}}
+    cfg = _apply_legacy_nested_storage_heat_qf(cfg)
+    phys = ModelPhysics(**cfg["model"]["physics"])
 
     assert int(_unwrap(phys.storage_heat)) == 1
     assert int(_unwrap(phys.ohm_inc_qf)) == 1
@@ -1254,10 +1265,8 @@ class TestUnsupportedMomentumRoughnessRejected:
             ModelPhysics(roughness_length_momentum=name)
 
     def test_legacy_key_rejected(self):
-        with (
-            pytest.warns(DeprecationWarning, match="roughlenmommethod"),
-            pytest.raises(ValidationError, match=re.escape(self.MESSAGE)),
-        ):
+        # The loader reads only current names, so the old key itself is refused.
+        with pytest.raises(ValidationError, match="roughlenmommethod"):
             ModelPhysics(roughlenmommethod=5)
 
     @pytest.mark.parametrize(

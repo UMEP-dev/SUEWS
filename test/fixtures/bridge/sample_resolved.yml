@@ -1,5 +1,5 @@
 name: sample_config
-schema_version: 2026.6.dev24
+schema_version: 2026.6.dev25
 description: Sample configuration built from benchmark 1a (Ward et al. 2016) model
   configuration
 strict_initial_state_bounds: true
@@ -218,7 +218,6 @@ sites:
         ref:
           desc: 'Unreferenced: SPARTACUS forest-column schema default (2026.6.dev1);
             not in SUEWS-database'
-      sw_dn_direct_frac: 0.45
       use_sw_direct_albedo:
         value: 0.0
         ref:
@@ -5966,7 +5965,7 @@ sites:
 _auto_generate_annotated: false
 _yaml_raw:
   name: sample_config
-  schema_version: 2026.6.dev24
+  schema_version: 2026.6.dev25
   description: Sample configuration built from benchmark 1a (Ward et al. 2016) model
     configuration
   model:

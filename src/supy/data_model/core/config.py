@@ -9420,6 +9420,19 @@ class SUEWSConfig(DataModelBase):
                     detected = SchemaMigrator().auto_detect_version(config_data)
                 except Exception:  # noqa: BLE001 - detection is best-effort
                     detected = "unspecified"
+            converted_from = config_data.get("_source_schema_version")
+            if unknown_fields and not soil_conflicts and converted_from is not None:
+                # The file was already converted on load; converting it again
+                # writes the same keys, so the hint is to remove or rename them.
+                return (
+                    f"The file is labelled {converted_from} and was converted in "
+                    f"memory to {CURRENT_SCHEMA_VERSION}; the field(s) named above "
+                    "are not part of the current schema, and converting the file "
+                    "again keeps them. Earlier releases ignored unknown keys "
+                    "without a word. Remove them, or rename them to a current "
+                    "field; see the configuration reference at "
+                    "https://docs.suews.io/stable/inputs/yaml/index.html"
+                )
             if (
                 unknown_fields
                 and not soil_conflicts

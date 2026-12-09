@@ -561,3 +561,23 @@ def test_dev24_forcing_file_beside_forcing_block_is_reported_as_dropped(caplog):
     )
     assert "dropped model.control.forcing_file" in notice
     assert "other.txt" not in str(loaded.model.control.forcing.file)
+
+
+def test_unknown_key_in_converted_file_is_not_sent_to_convert(tmp_path):
+    """After an in-memory conversion an unknown key is named; convert is not suggested."""
+    data = _sample()
+    data["schema_version"] = "2026.6.dev24"
+    data["sites"][0]["properties"]["lat"] = {
+        "value": 51.5,
+        "ref": {"desc": "x", "source": "me"},
+    }
+    path = _write(tmp_path / "dev24_unknown.yml", data)
+
+    with pytest.raises(ValueError) as excinfo:
+        SUEWSConfig.from_yaml(str(path))
+
+    message = str(excinfo.value)
+    assert "ref.source" in message
+    assert "labelled 2026.6.dev24" in message
+    assert "converting the file again keeps them" in message
+    assert "Try: suews-convert" not in message

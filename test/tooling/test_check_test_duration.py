@@ -3410,13 +3410,59 @@ def test_schema3_kind_total_follows_the_newest_suite(
     assert payload["lanes"]["tooling"]["delta_percent"] == pytest.approx(0.0, abs=0.01)
 
 
+def test_schema3_kind_coverage_floor_uses_the_newest_suite(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A kind-matched lane needs 90% of the kind's newest-run tests, not the lane's."""
+    runs = [
+        _write_kind_run(tmp_path / "runs" / f"{5000 + i}", _SLOW_KIND, day=2 + i)
+        for i in range(4)
+    ]
+    runs.append(
+        _write_kind_run(tmp_path / "runs" / "4999", _SLOW_KIND, day=9, new_tests=10)
+    )
+    baseline_path = tmp_path / "baseline.json"
+    assert guard.main([
+        "--write-baseline", "--baseline-schema", "3", "--baseline",
+        str(baseline_path), "--min-kind-runs", "5", *(str(run) for run in runs),
+    ]) == 0
+    capsys.readouterr()
+    lane = guard.load_baseline(baseline_path).lanes["tooling"]
+    assert lane.measured_test_count == 34
+    assert lane.hardware_kinds[_SLOW_KIND].measured_test_count == 44
+    # 34 tests clear 90% of the lane's 34 but not 90% of the kind's 44.
+    short = _write_kind_run(tmp_path / "eval" / "7301", _SLOW_KIND)
+    rc, payload, markdown = _judge(short, baseline_path)
+    tooling = payload["lanes"]["tooling"]
+    assert rc == 1
+    assert tooling["status"] == "unavailable"
+    assert tooling["reason_code"] == "low_coverage"
+    assert tooling["comparison"] == "hardware-kind"
+    assert tooling["reason"] == (
+        "incomplete lane coverage: 34 measured tests is below 90% of hardware "
+        f"kind '{_SLOW_KIND}' baseline (44)"
+    )
+    assert "incomplete lane coverage" in markdown
+    # 40 tests clear 90% of 44 (39.6), so the lane is compared with its kind.
+    enough = _write_kind_run(tmp_path / "eval" / "7302", _SLOW_KIND, new_tests=6)
+    _rc, payload, _ = _judge(enough, baseline_path)
+    assert payload["lanes"]["tooling"]["status"] == "ok"
+    assert payload["lanes"]["tooling"]["comparison"] == "hardware-kind"
+
+
 def test_schema3_newest_run_ties_go_to_the_greater_run_label() -> None:
     """Runs stamped at the same time are ordered by run label."""
     stamp = datetime(2026, 12, 9, tzinfo=UTC)
     older = {"test/a.py::t": 1.0}
     newer = {"test/a.py::t": 1.0, "test/b.py::t": 2.0}
-    assert guard._newest_suite_total([newer, older], [stamp, stamp], ["5002", "5001"]) == 3.0
-    assert guard._newest_suite_total([older, newer], [stamp, stamp], ["5002", "5001"]) == 1.0
+    assert guard._newest_suite_total([newer, older], [stamp, stamp], ["5002", "5001"]) == (
+        3.0,
+        2,
+    )
+    assert guard._newest_suite_total([older, newer], [stamp, stamp], ["5002", "5001"]) == (
+        1.0,
+        1,
+    )
 
 
 def test_schema3_kind_runs_without_generated_at_fail_the_build(
@@ -3445,8 +3491,28 @@ def test_schema3_kind_runs_without_generated_at_fail_the_build(
         (lambda kind: kind.update(total_cpu_seconds=0), "total_cpu_seconds must be"),
         (lambda kind: kind.update(reference_tests={}), "must define reference_tests"),
         (lambda kind: kind.pop("generated_from_runs"), "source_run_count must equal"),
+        (
+            lambda kind: kind.pop("measured_test_count"),
+            "measured_test_count must be a positive integer",
+        ),
+        (
+            lambda kind: kind.update(measured_test_count=0),
+            "measured_test_count must be a positive integer",
+        ),
+        (
+            lambda kind: kind.update(measured_test_count=True),
+            "measured_test_count must be a positive integer",
+        ),
     ],
-    ids=["count-mismatch", "zero-total", "no-references", "no-runs"],
+    ids=[
+        "count-mismatch",
+        "zero-total",
+        "no-references",
+        "no-runs",
+        "no-test-count",
+        "zero-test-count",
+        "bool-test-count",
+    ],
 )
 def test_schema3_malformed_hardware_kinds_fail_closed(
     tmp_path: Path,

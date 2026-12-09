@@ -37,7 +37,10 @@ that kind, with the source runs they came from (``KindBaseline``).  A lane
 whose artefacts all report one kind with at least ``DEFAULT_MIN_KIND_RUNS``
 source runs is compared with its own kind: each artefact is scaled by one
 median ratio of its unchanged references to the kind's reference costs, and
-the summed total is judged against the kind's lane total.  Any other lane
+the summed total is judged against the kind's lane total.  Because that
+total covers the suite of the kind's newest source run, the coverage floor
+(``DEFAULT_MIN_COVERAGE_RATIO``) is then applied to that run's test count
+(the kind's ``measured_test_count``) rather than to the lane's.  Any other lane
 (no hardware recorded, shards on different kinds, a kind missing from the
 baseline or with fewer source runs) falls back to the two-band estimator
 above, unchanged.  So does a lane with too few unchanged kind references, a
@@ -202,6 +205,9 @@ class KindBaseline:
     total_cpu_seconds: float
     reference_tests: dict[str, float]
     generated_from_runs: tuple[str, ...]
+    # Tests in the newest source run, the suite ``total_cpu_seconds`` covers;
+    # 0 disables the kind coverage floor.
+    measured_test_count: int = 0
 
     @property
     def source_run_count(self) -> int:
@@ -1336,11 +1342,15 @@ def _parse_hardware_kinds(
             raise ValueError(
                 f"{kind_ctx} reference_tests must be reference tests of its lane"
             )
+        kind_count = entry.get("measured_test_count")
+        if not isinstance(kind_count, int) or isinstance(kind_count, bool) or kind_count < 1:
+            raise ValueError(f"{kind_ctx} measured_test_count must be a positive integer")
         kinds[kind] = KindBaseline(
             kind=kind,
             total_cpu_seconds=total,
             reference_tests=kind_refs,
             generated_from_runs=runs,
+            measured_test_count=kind_count,
         )
     return kinds
 
@@ -1939,14 +1949,14 @@ def _newest_suite_total(
     scaled_runs: Sequence[Mapping[str, float]],
     stamps: Sequence[datetime],
     labels: Sequence[str],
-) -> float:
+) -> tuple[float, int]:
     """Return the median of the runs' kind-scaled totals over the newest suite.
 
     The newest run is the one with the latest stamp, ties going to the
     greater run label.  Each run's total is summed over the newest run's
     tests; a test the run did not have counts at its median kind-scaled cost
     over the runs that did, and a test the newest run no longer has is left
-    out.
+    out.  Also returns how many tests the newest run has.
     """
     newest_index = max(range(len(scaled_runs)), key=lambda i: (stamps[i], labels[i]))
     newest = scaled_runs[newest_index]
@@ -1955,7 +1965,7 @@ def _newest_suite_total(
         for node in newest
     }
     totals = [sum(run.get(node, fill[node]) for node in newest) for run in scaled_runs]
-    return round(statistics.median(totals), 2)
+    return round(statistics.median(totals), 2), len(newest)
 
 
 def _build_kind_baselines(
@@ -2050,7 +2060,7 @@ def _build_kind_baselines(
                     f"lane {lane!r}, hardware kind {safe_kind!r}: {problem}"
                 )
             scaled_runs.append(best)
-        kind_total = _newest_suite_total(
+        kind_total, kind_count = _newest_suite_total(
             scaled_runs, stamps, [run_labels[index] for index in members]
         )
         if not _is_finite_positive(kind_total):
@@ -2063,6 +2073,7 @@ def _build_kind_baselines(
             total_cpu_seconds=kind_total,
             reference_tests=refs,
             generated_from_runs=tuple(sorted(run_labels[index] for index in members)),
+            measured_test_count=kind_count,
         )
     return kinds
 
@@ -2265,6 +2276,7 @@ def _lanes_to_dict(
                 kind: {
                     "source_run_count": kind_base.source_run_count,
                     "total_cpu_seconds": kind_base.total_cpu_seconds,
+                    "measured_test_count": kind_base.measured_test_count,
                     "generated_from_runs": list(kind_base.generated_from_runs),
                     "reference_tests": dict(sorted(kind_base.reference_tests.items())),
                 }
@@ -2920,6 +2932,7 @@ def _evaluate_lane(
         max_regression=max_regression,
         min_reference_matches=min_reference_matches,
         min_kind_runs=min_kind_runs,
+        min_coverage_ratio=min_coverage_ratio,
     )
     return result, deduped
 
@@ -2934,6 +2947,7 @@ def _compare_with_kind(
     max_regression: float,
     min_reference_matches: int,
     min_kind_runs: int,
+    min_coverage_ratio: float,
 ) -> LaneResult:
     """Judge a compared lane against its own hardware kind when it qualifies.
 
@@ -2941,8 +2955,11 @@ def _compare_with_kind(
     ran on one kind that the baseline holds with at least ``min_kind_runs``
     source runs, and every artefact keeps ``min_reference_matches`` unchanged
     references of that kind, the lane total is replaced by the kind-scaled
-    total (``_kind_lane_total``) judged against the kind's lane total.
-    Otherwise ``result`` is returned unchanged, naming why it fell back.
+    total (``_kind_lane_total``) judged against the kind's lane total.  A
+    lane measuring fewer than ``min_coverage_ratio`` of the tests of the
+    kind's newest source run cannot be compared (``low_coverage``), as the
+    two-band floor does against the lane's count.  Otherwise ``result`` is
+    returned unchanged, naming why it fell back.
     """
 
     def fallback(reason: str, kind: str | None = None) -> LaneResult:
@@ -2967,6 +2984,35 @@ def _compare_with_kind(
             f"hardware kind '{safe_kind}' has {kind_base.source_run_count} "
             f"baseline runs, fewer than {min_kind_runs}",
             kind,
+        )
+    if (
+        kind_base.measured_test_count > 0
+        and min_coverage_ratio > 0.0
+        and result.measured_count < kind_base.measured_test_count * min_coverage_ratio
+    ):
+        return replace(
+            result,
+            status="unavailable",
+            baseline_total_seconds=kind_base.total_cpu_seconds,
+            scaled_total_seconds=None,
+            delta_ratio=None,
+            regressed=False,
+            reason=(
+                f"incomplete lane coverage: {result.measured_count} measured tests "
+                f"is below {min_coverage_ratio * 100:g}% of hardware kind "
+                f"'{safe_kind}' baseline ({kind_base.measured_test_count})"
+            ),
+            reason_code="low_coverage",
+            reason_details={
+                "measured_count": result.measured_count,
+                "baseline_measured_count": kind_base.measured_test_count,
+                "min_coverage_percent": round(min_coverage_ratio * 100.0, 2),
+            },
+            comparison=COMPARISON_KIND,
+            hardware_kind=_sanitise_identifier(kind),
+            kind_source_runs=kind_base.source_run_count,
+            comparison_reason=None,
+            two_band_delta_ratio=result.delta_ratio,
         )
     total, scales, problem = _kind_lane_total(
         lane_artefacts,

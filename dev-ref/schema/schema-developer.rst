@@ -144,20 +144,32 @@ from the manifest's record of the freezing environment (which is kept as
 committed), unless ``--force`` is given,
 which is meant only for fixing the generator.
 
-Each manifest records ``source``, the commit the release was built from
-(a full SHA) and the evidence for it: ``wheel-commit-hash`` (the wheel's
-``supy/_version_scm.py`` names it), ``sources-match-wheel`` (every source
-file in the wheel equals that commit's, apart from files generated at build
-time) or ``release-build-run`` (the release workflow's run on the tag built
-from it). ``--release`` records the first, or the second when given
-``--source-commit <sha>`` for a wheel that names no commit.
-``--reexport [<tag> ...]`` rebuilds each frozen release's dependency
-environment, exports the schema from ``git archive`` of that commit (which
-must be an ancestor of ``origin/master``, or of ``--base-ref``) and fails
-unless the stored ``schema.json`` digest is reproduced; it needs the
-network and ``uv``. ``--append-only <base>`` fails if a file of a release
-frozen at ``<base>`` changed or vanished; a manifest frozen before
-``source`` was recorded may gain it once, and never change it after.
+Each manifest records ``source``, the commit the schema is exported from
+(a full SHA), and the evidence for it. ``wheel-commit-hash`` (the wheel's
+``supy/_version_scm.py`` names it) and ``release-build-run`` (the release
+workflow's run on the tag built from it) name the build commit.
+``sources-match-wheel`` names a commit whose package sources match the
+published wheel, apart from files generated at build time; it need not be
+the build commit, since several commits can match. The one recorded is
+chosen (for the existing leaves, the newest matching commit of master
+before the upload), and the schema export is the same from any matching
+commit. The comparison runs from the wheel to the commit only: a commit
+holds package files the wheel does not ship. ``--release`` records
+``wheel-commit-hash``, or ``sources-match-wheel`` when given
+``--source-commit <sha>`` for a wheel that names no commit hash; for a
+release already frozen it carries the committed ``source`` forward and
+refuses another commit unless ``--force`` is given.
+``--reexport [<tag> ...]`` fails closed: the commit must already be in the
+clone (nothing is fetched by SHA) and an ancestor of ``origin/master``, or
+of ``--base-ref``, or none of its code is imported. It then rebuilds the
+release's dependency environment, exports the schema from ``git archive``
+of that commit and fails unless the export and the committed
+``schema.json`` match the manifest's digest; it needs the network, ``uv``
+and the base ref's full history. ``--append-only <base>`` fails if a file
+of a release frozen at the tip of ``<base>`` changed in any byte or
+vanished, so a branch behind a base that has since gained a leaf must be
+rebased first. ``--check`` also refuses any file in a leaf other than
+``schema.json`` and ``manifest.json``.
 
 Each manifest also records ``bases``, a map from every configuration model
 of the release that has a pydantic base other than ``BaseModel`` to its base

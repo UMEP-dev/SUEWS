@@ -61,8 +61,12 @@ with ``jsonschema``, ``pyyaml`` and dependencies resolved with
 separate processes, each in a clean environment with ``-P -s``, and the two
 must give the same bytes.
 
-Exit codes: 0 success, 1 a freeze or check failure (one ``FAIL`` line each,
-network and ``uv`` failures included), 2 usage error.
+Exit codes: 0 success, 1 a freeze or check failure, 2 usage error. Each
+problem ``--check`` finds is one ``FAIL`` line on stderr, and so is a
+failed step of ``--release`` or ``--mark-pending`` (PyPI, the wheel
+download, ``uv``, an unreadable registry, a damaged artefact), except that a
+failed export is followed by the export's own error output; an error the
+freezer does not anticipate still ends in a traceback.
 """
 
 from __future__ import annotations
@@ -187,8 +191,12 @@ def lineage_labels() -> list[str]:
 
 def registry_entries() -> dict[str, str | None]:
     """Release tag -> schema_version (``None`` when absent) for every registry entry."""
-    import yaml
-
+    try:
+        import yaml
+    except ImportError as exc:
+        raise FreezeFailure(
+            "registry.yaml cannot be read: PyYAML is not installed"
+        ) from exc
     try:
         data = yaml.safe_load(REGISTRY.read_text(encoding="utf-8"))
         return {

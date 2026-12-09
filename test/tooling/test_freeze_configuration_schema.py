@@ -67,6 +67,17 @@ def test_an_unreadable_registry_is_a_fail_line(
     assert err.count("\n") == 1
 
 
+def test_a_missing_yaml_module_is_a_fail_line(
+    monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    # A None entry in sys.modules makes `import yaml` raise ImportError.
+    monkeypatch.setitem(sys.modules, "yaml", None)
+    assert freezer.main(["--check"]) == 1
+    assert capsys.readouterr().err == (
+        "FAIL registry.yaml cannot be read: PyYAML is not installed\n"
+    )
+
+
 def test_generated_files_are_ascii() -> None:
     for path in sorted(freezer.ARTEFACTS.rglob("*.json")):
         data = path.read_bytes()

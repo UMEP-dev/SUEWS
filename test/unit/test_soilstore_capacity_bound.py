@@ -14,7 +14,7 @@ import warnings
 
 import pytest
 
-from supy._env import trv_supy_module
+from supy._env import trv_supy_module  # ruff: ignore[import-private-name]
 from supy.data_model import SUEWSConfig
 from supy.data_model.core._yaml_io import safe_load_yaml  # ruff: ignore[import-private-name]
 from supy.data_model.validation import validate_config
@@ -106,6 +106,7 @@ def test_dry_start_validates_with_warning_and_no_repair(sample_dict, capacity):
     plan = plan_soilstore_initialisation_patches(deepcopy(data))
 
     # ASSERT
+    assert report.is_valid, report.errors
     assert not _paved_issues(report.errors), report.errors
     assert any("starts dry" in i.message for i in _paved_issues(report.warnings))
     assert not _paved_issues(report.suggestions)
@@ -123,12 +124,10 @@ def test_dry_start_survives_export(sample_dict, tmp_path):
         warnings.simplefilter("ignore", UserWarning)
         df_state = cfg.to_df_state()
         cfg.to_yaml(str(path_yaml))
-    reloaded, messages = _load(
-        safe_load_yaml(path_yaml.read_text(encoding="utf-8"))
-    )
+    reloaded, messages = _load(safe_load_yaml(path_yaml.read_text(encoding="utf-8")))
 
     # ASSERT
-    assert df_state[("soilstore_surf", "(0,)")].iloc[0] == pytest.approx(2.0)
+    assert df_state["soilstore_surf", "(0,)"].iloc[0] == pytest.approx(2.0)
     assert reloaded.sites[0].initial_states.paved.soilstore.value == pytest.approx(2.0)
     assert len(messages) == 1
 
@@ -145,6 +144,7 @@ def test_zero_capacity_accepts_zero_silently(sample_dict):
     # ASSERT
     assert cfg.sites[0].initial_states.paved.soilstore.value == pytest.approx(0.0)
     assert messages == []
+    assert report.is_valid, report.errors
     assert not _paved_issues(report.issues), report.issues
 
 
@@ -201,4 +201,5 @@ def test_large_capacity_store_at_or_above_ten_is_unchanged(sample_dict):
     # ASSERT
     assert cfg.sites[0].initial_states.paved.soilstore.value == pytest.approx(120.0)
     assert messages == []
+    assert report.is_valid, report.errors
     assert not _paved_issues(report.issues), report.issues

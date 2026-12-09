@@ -1153,8 +1153,7 @@ def _check_initial_soilstore(
         cur_raw is None or (cur_val is not None and cur_val > cap_val)
     ):
         provenance_note = (
-            f" (omitted {state_key} defaults to "
-            f"{SOILSTORE_OMITTED_DEFAULT_MM:g} mm)"
+            f" (omitted {state_key} defaults to {SOILSTORE_OMITTED_DEFAULT_MM:g} mm)"
             if omitted
             else ""
         )
@@ -1185,7 +1184,7 @@ def _check_initial_soilstore(
     if (
         not omitted
         and cur_val is not None
-        and 0.0 < cap_val
+        and cap_val > 0.0
         and cur_val < SOILSTORE_DRY_START_MM
         and cur_val <= cap_val
     ):

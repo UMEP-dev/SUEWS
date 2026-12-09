@@ -1065,14 +1065,15 @@ def test_submodel_to_df_state_and_multisite_column_contracts():
     assert list(df_lc.columns.names) == [None, None]
 
     df_props = site.properties.to_df_state(1)
-    assert df_props.shape == (1, 2754)
+    # sw_dn_direct_frac is written by model.physics only (#2690), not by the site.
+    assert df_props.shape == (1, 2753)
     assert df_props.index.name is None
     assert list(df_props.columns.names) == [None, None]
 
     df_site = site.to_df_state(1)
     # gh#243: nine wuday_id placeholders became three seven-slot wu_day_*
-    # arrays (2858 - 9 + 21).
-    assert df_site.shape == (1, 2870)
+    # arrays (2858 - 9 + 21); sw_dn_direct_frac comes from model.physics (#2690).
+    assert df_site.shape == (1, 2869)
     assert df_site.index.name is None
     assert list(df_site.columns.names) == [None, None]
 

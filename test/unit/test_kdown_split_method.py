@@ -135,7 +135,7 @@ def test_converter_moves_legacy_spartacus_fraction_to_model_physics():
     state = cfg.to_df_state()
 
     assert _scalar(cfg.model.physics.sw_dn_direct_frac) == 0.33
-    assert _scalar(cfg.sites[0].properties.spartacus.sw_dn_direct_frac) == 0.33
+    assert "sw_dn_direct_frac" not in type(cfg.sites[0].properties.spartacus).model_fields
     assert state.loc[1, ("sw_dn_direct_frac", "0")] == 0.33
 
 
@@ -160,10 +160,6 @@ def test_converter_moves_matching_legacy_spartacus_fractions():
     state = cfg.to_df_state()
 
     assert _scalar(cfg.model.physics.sw_dn_direct_frac) == 0.33
-    assert [
-        _scalar(site.properties.spartacus.sw_dn_direct_frac)
-        for site in cfg.sites
-    ] == [0.33, 0.33]
     assert state.loc[1, ("sw_dn_direct_frac", "0")] == 0.33
     assert state.loc[2, ("sw_dn_direct_frac", "0")] == 0.33
 
@@ -193,54 +189,79 @@ def test_converter_rejects_mixed_legacy_spartacus_fractions():
         )
 
 
-def test_site_direct_fraction_follows_model_physics():
-    """The site slot mirrors model.physics; a different site value is not used."""
-    cfg = SUEWSConfig.model_validate(
-        {
-            "model": {
-                "physics": {
-                    "kdown_split_method": {
-                        "constant": {"sw_dn_direct_frac": 0.61}
-                    }
-                }
-            },
-            "sites": [
-                {
-                    "gridiv": 1,
-                    "properties": {"spartacus": {"sw_dn_direct_frac": 0.2}},
-                }
-            ],
-        }
-    )
-
-    slot = cfg.sites[0].properties.spartacus.sw_dn_direct_frac
-    assert getattr(slot, "value", slot) == pytest.approx(0.61)
+def _site_fraction_config(label=None):
+    data = {
+        "model": {
+            "physics": {
+                "kdown_split_method": {"constant": {"sw_dn_direct_frac": 0.61}}
+            }
+        },
+        "sites": [
+            {"gridiv": 1, "properties": {"spartacus": {"sw_dn_direct_frac": 0.2}}}
+        ],
+    }
+    if label is not None:
+        data["schema_version"] = label
+    return data
 
 
-def test_saved_file_with_edited_physics_fraction_reloads(tmp_path):
-    """A saved file carries the mirrored site slot; editing the physics value reloads."""
+@pytest.mark.parametrize("label", [None, "2026.6.dev25"])
+def test_site_direct_fraction_refused_in_current_files(tmp_path, label):
+    """The fraction is written once, under model.physics; a site copy is refused."""
+    path = tmp_path / "site_fraction.yml"
+    path.write_text(yaml.safe_dump(_site_fraction_config(label)), encoding="utf-8")
+
+    with pytest.raises(ValueError) as excinfo:
+        SUEWSConfig.from_yaml(str(path))
+
+    message = str(excinfo.value)
+    assert "properties.spartacus.sw_dn_direct_frac" in message
+    assert "model.physics.kdown_split_method.constant.sw_dn_direct_frac" in message
+    with pytest.raises(ValidationError):
+        SUEWSConfig.model_validate(_site_fraction_config(label))
+
+
+def test_site_direct_fraction_removed_when_older_file_converted():
+    """A dev24 file keeps the fraction its runs used; the notice names the ignored one."""
+    from supy.util.converter.yaml_upgrade import to_current_schema
+
+    result = to_current_schema(_site_fraction_config("2026.6.dev24"))
+    converted = result.document
+
+    assert any(
+        "sites[0].properties.spartacus.sw_dn_direct_frac" in advice
+        and "0.2 was ignored" in advice
+        for advice in result.advisories
+    ), result.advisories
+
+    assert "sw_dn_direct_frac" not in converted["sites"][0]["properties"]["spartacus"]
+    cfg = SUEWSConfig.model_validate(converted)
+    assert _scalar(cfg.model.physics.sw_dn_direct_frac) == pytest.approx(0.61)
+    assert cfg.to_df_state().loc[1, ("sw_dn_direct_frac", "0")] == pytest.approx(0.61)
+
+
+def test_saved_file_writes_the_fraction_once(tmp_path):
+    """A saved file has one direct fraction; editing it reloads with the new value."""
     from importlib.resources import as_file, files
-
-    import yaml
 
     with as_file(files("supy") / "sample_data" / "sample_config.yml") as sample:
         cfg = SUEWSConfig.from_yaml(str(sample))
     saved = tmp_path / "saved.yml"
     cfg.to_yaml(str(saved))
-    data = yaml.safe_load(saved.read_text(encoding="utf-8"))
-    physics = data["model"]["physics"]
-    assert data["sites"][0]["properties"]["spartacus"]["sw_dn_direct_frac"] == 0.45
-    physics["sw_dn_direct_frac"] = 0.6  # the saved file writes the flat form
+    text = saved.read_text(encoding="utf-8")
+    assert text.count("sw_dn_direct_frac") == 1
+    data = yaml.safe_load(text)
+    data["model"]["physics"]["sw_dn_direct_frac"] = 0.6
     edited = tmp_path / "edited.yml"
     edited.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 
     reloaded = SUEWSConfig.from_yaml(str(edited))
 
-    slot = reloaded.sites[0].properties.spartacus.sw_dn_direct_frac
-    assert getattr(slot, "value", slot) == pytest.approx(0.6)
+    assert _scalar(reloaded.model.physics.sw_dn_direct_frac) == pytest.approx(0.6)
+    assert reloaded.to_df_state().loc[1, ("sw_dn_direct_frac", "0")] == pytest.approx(0.6)
 
 
-def test_model_owned_kdown_direct_fraction_fills_spartacus_slot():
+def test_model_owned_kdown_direct_fraction_reaches_df_state():
     cfg = SUEWSConfig.model_validate(
         {
             "model": {
@@ -260,5 +281,4 @@ def test_model_owned_kdown_direct_fraction_fills_spartacus_slot():
     )
 
     assert _scalar(cfg.model.physics.sw_dn_direct_frac) == 0.61
-    assert _scalar(cfg.sites[0].properties.spartacus.sw_dn_direct_frac) == 0.61
     assert cfg.to_df_state().loc[1, ("sw_dn_direct_frac", "0")] == 0.61

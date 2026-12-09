@@ -358,7 +358,12 @@ SCHEMA_VERSIONS: dict[str, str] = {
         "the 2026.6.dev24 loader made silently: the per-class older spellings, "
         "the flat or scalar STEBBS switches, the nested OHMIncQF, the "
         "model.control forcing_file/output_file forms and the site SPARTACUS "
-        "direct fraction; a file already in dev24 spellings is unchanged."
+        "direct fraction; a file already in dev24 spellings is unchanged. "
+        "sites[*].properties.spartacus.sw_dn_direct_frac is retired: the "
+        "direct fraction is written once, under model.physics. The dev24 "
+        "loader overwrote the site value with the model.physics one, so the "
+        "migration removes the site copy (after moving it to model.physics "
+        "when model.physics had none) and runs use the same value."
     ),
 }
 

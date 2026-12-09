@@ -408,6 +408,17 @@ def _legacy_yaml_key_suggestion(key: object) -> Optional[str]:
     return matches.pop() if len(matches) == 1 else None
 
 
+def _moved_input_location(loc: tuple) -> Optional[str]:
+    """Say where an input refused at ``loc`` is written now, if it moved."""
+    if tuple(loc[-3:]) == ("properties", "spartacus", "sw_dn_direct_frac"):
+        return (
+            "the direct shortwave fraction is set once for the whole run, in "
+            "model.physics.kdown_split_method.constant.sw_dn_direct_frac "
+            "(files labelled 2026.6.dev24 or older are converted automatically)"
+        )
+    return None
+
+
 _LEGACY_SOIL_SELECTORS = ("soil_moisture_deficit", "smdmethod", "smd_method")
 _LEGACY_SOIL_OBSERVATION_KEYS = ("depth", "smcap", "obs_sm_depth", "obs_sm_smcap")
 
@@ -1233,19 +1244,6 @@ class SUEWSConfig(DataModelBase):
         min_length=1,
         json_schema_extra={"display_name": "Sites"},
     )
-
-    @model_validator(mode="after")
-    def _sync_kdown_direct_fraction_to_spartacus(self) -> "SUEWSConfig":
-        """Mirror model-owned k-down split fraction to the legacy bridge slot."""
-        fraction = _unwrap_value(self.model.physics.sw_dn_direct_frac)
-        for site in self.sites:
-            if site.properties is not None and site.properties.spartacus is not None:
-                _assign_trusted(
-                    site.properties.spartacus,
-                    "sw_dn_direct_frac",
-                    float(fraction),
-                )
-        return self
 
     def _iter_drainage_coefficient_issues(
         self, *, for_execution: bool = False
@@ -9331,8 +9329,11 @@ class SUEWSConfig(DataModelBase):
             error_lines.append(loc_str)
             message = err["msg"]
             if err.get("type") == "extra_forbidden" and err.get("loc"):
+                moved = _moved_input_location(err["loc"])
                 suggestion = _legacy_yaml_key_suggestion(err["loc"][-1])
-                if suggestion is not None:
+                if moved is not None:
+                    message += f"; {moved}"
+                elif suggestion is not None:
                     message += f"; legacy field was renamed to '{suggestion}'"
             error_lines.append(f"  {message} [type={err['type']}]")
             if "url" in err:
@@ -9807,10 +9808,6 @@ class SUEWSConfig(DataModelBase):
                     grid_ids.append(grid_id)
                     site_cols = site._to_df_state_cols(grid_id)
                     model_cols = self.model._to_df_state_cols(grid_id)
-                    if ("sw_dn_direct_frac", "0") in model_cols:
-                        site_cols[("sw_dn_direct_frac", "0")] = model_cols[
-                            ("sw_dn_direct_frac", "0")
-                        ]
                     merge_df_state_cols(site_cols, model_cols)
                     site_cols[("config", "0")] = self.name
                     site_cols[("description", "0")] = self.description

@@ -4011,7 +4011,6 @@ class SPARTACUSParams(DataModelBase):
         "air_ssa_lw",
         "air_ssa_sw",
         "ground_albedo_dir_mult_fact",
-        "sw_dn_direct_frac",
         "use_sw_direct_albedo",
         "veg_contact_fraction_const",
         "veg_fsd_const",
@@ -4230,15 +4229,6 @@ class SPARTACUSParams(DataModelBase):
             "display_name": "N Vegetation Region Forest",
         },
     )
-    sw_dn_direct_frac: FlexibleRefValue(float) = Field(
-        default=0.5,
-        description="Fraction of downward shortwave radiation that is direct",
-        json_schema_extra={
-            "unit": "1",
-            "display_name": "Sw Dn Direct Frac",
-            "internal_only": True,
-        },
-    )
     use_sw_direct_albedo: FlexibleRefValue(float) = Field(
         default=0.0,
         description="Flag to use direct albedo for shortwave radiation",
@@ -4290,7 +4280,6 @@ class SPARTACUSParams(DataModelBase):
             "n_stream_sw_forest": self.n_stream_sw_forest,
             "n_vegetation_region_urban": self.n_vegetation_region_urban,
             "n_vegetation_region_forest": self.n_vegetation_region_forest,
-            "sw_dn_direct_frac": self.sw_dn_direct_frac,
             "use_sw_direct_albedo": self.use_sw_direct_albedo,
             "veg_contact_fraction_const": self.veg_contact_fraction_const,
             "veg_fsd_const": self.veg_fsd_const,
@@ -4345,7 +4334,6 @@ class SPARTACUSParams(DataModelBase):
             "n_stream_sw_forest",
             "n_vegetation_region_urban",
             "n_vegetation_region_forest",
-            "sw_dn_direct_frac",
             "use_sw_direct_albedo",
             "veg_contact_fraction_const",
             "veg_fsd_const",
@@ -4355,17 +4343,14 @@ class SPARTACUSParams(DataModelBase):
 
         default_instance = cls()
         sp_inactive = _SPARTACUS_ACTIVE_CONTEXT.get() is False
-        # Exclude sw_dn_direct_frac because SUEWSConfig.to_df_state overwrites that
-        # shared column with model.physics.sw_dn_direct_frac even when spartacus is None.
-        spartacus_own_params = [
-            param for param in spartacus_params if param != "sw_dn_direct_frac"
-        ]
+        # The shared sw_dn_direct_frac column belongs to model.physics, which
+        # writes it whether or not SPARTACUS is active.
         present_own_cols = [
-            (param, "0") for param in spartacus_own_params if (param, "0") in df.columns
+            (param, "0") for param in spartacus_params if (param, "0") in df.columns
         ]
         if (
             sp_inactive
-            and len(present_own_cols) == len(spartacus_own_params)
+            and len(present_own_cols) == len(spartacus_params)
             and all(
                 (raw := df.loc[grid_id, col]) is None or pd.isna(raw)
                 for col in present_own_cols

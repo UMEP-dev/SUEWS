@@ -4109,6 +4109,8 @@ def _migrate_2026_6_dev24_to_2026_6_dev25(cfg: dict) -> dict:
     ``model.control.forcing_file`` / ``output_file`` shapes, and the copy of
     a site-level ``spartacus.sw_dn_direct_frac`` into ``model.physics``.
     Two spellings of one field are refused, as the loader refused them.
+    Then the site-level copy is removed: from 2026.6.dev25 the direct
+    fraction is written once, under ``model.physics``.
     """
     from ...data_model.core.config import SUEWSConfig
 
@@ -4116,7 +4118,56 @@ def _migrate_2026_6_dev24_to_2026_6_dev25(cfg: dict) -> dict:
     if not isinstance(cfg, dict):
         return cfg
     _walk_loader_renames(cfg, SUEWSConfig, _loader_rename_tables(), "")
-    return _apply_spartacus_kdown_direct_fraction_move(cfg)
+    cfg = _apply_spartacus_kdown_direct_fraction_move(cfg)
+    return _drop_site_kdown_direct_fractions(cfg)
+
+
+def _drop_site_kdown_direct_fractions(cfg: dict) -> dict:
+    """Remove ``sites[*].properties.spartacus.sw_dn_direct_frac``.
+
+    Up to 2026.6.dev24 the loader accepted the site value and then
+    overwrote it with ``model.physics.sw_dn_direct_frac``, so the value a
+    run used was always the one under ``model.physics``. A site value that
+    differed from it was ignored; the log line says so.
+    """
+    sites = cfg.get("sites") if isinstance(cfg, dict) else None
+    if not isinstance(sites, list):
+        return cfg
+    model = cfg.get("model")
+    physics = model.get("physics") if isinstance(model, dict) else None
+    used = None
+    if isinstance(physics, dict):
+        split = physics.get("kdown_split_method")
+        constant = split.get("constant") if isinstance(split, dict) else None
+        for holder, key in (
+            (physics, "sw_dn_direct_frac"),
+            (physics, "kdown_split_constant_direct_fraction"),
+            (constant, "sw_dn_direct_frac"),
+        ):
+            if isinstance(holder, dict) and key in holder:
+                used = _raw_refvalue(holder[key])
+                break
+    for index, site in enumerate(sites):
+        properties = site.get("properties") if isinstance(site, dict) else None
+        spartacus = (
+            properties.get("spartacus") if isinstance(properties, dict) else None
+        )
+        if not isinstance(spartacus, dict) or "sw_dn_direct_frac" not in spartacus:
+            continue
+        dropped = _raw_refvalue(spartacus.pop("sw_dn_direct_frac"))
+        note = (
+            ""
+            if used is None
+            or _normalise_legacy_kdown_direct_fraction(dropped)
+            == _normalise_legacy_kdown_direct_fraction(used)
+            else f" (its value {dropped} was ignored; runs used {used})"
+        )
+        _log(
+            f"[yaml-upgrade] removed sites[{index}].properties.spartacus."
+            f"sw_dn_direct_frac: the value is set once, under "
+            f"model.physics{note}"
+        )
+    return cfg
 
 
 def _with_dev25_delta(handler):

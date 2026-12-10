@@ -4251,6 +4251,7 @@ def _with_2025_10_wallx1_propagation(
             migration_context=migration_context,
         )
 
+    migrate._base_handler = handler
     return migrate
 
 

@@ -31,7 +31,9 @@ from pydantic import BaseModel
 
 from ..applicability import (
     RuleApplicability,
+    canonical_switch_path,
     decide_rule_applicability,
+    display_switch_path,
     inspect_switches,
 )
 from ..core.yaml_helpers import (
@@ -1814,8 +1816,19 @@ class RulesRegistry:
                 # The rule read a field whose own value is invalid: it cannot
                 # judge anything that depends on it. Findings it had already
                 # made stand; the field itself is reported once, below.
-                invalid_fields.setdefault(exc.path, exc)
-                validation_results.append(rule_blocked_result(rule_id, exc))
+                written_path = display_switch_path(exc.path, inspection.written_paths)
+                rewritten = (
+                    exc
+                    if written_path == exc.path
+                    else InvalidFieldValue(written_path, str(exc))
+                )
+                canonical_key = canonical_switch_path(rewritten.path)
+                if not any(
+                    canonical_switch_path(existing) == canonical_key
+                    for existing in invalid_fields
+                ):
+                    invalid_fields[rewritten.path] = rewritten
+                validation_results.append(rule_blocked_result(rule_id, rewritten))
                 evaluation_records.append(
                     RuleEvaluationRecord(
                         rule_id=rule_id,
@@ -1823,7 +1836,7 @@ class RulesRegistry:
                         issue_count=(
                             sum(1 for r in rule_outputs if r.status != "PASS") + 1
                         ),
-                        blocked_by=(exc.path,),
+                        blocked_by=(rewritten.path,),
                     )
                 )
                 continue

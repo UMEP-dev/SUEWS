@@ -36,6 +36,7 @@ from ..core.profile import (
     normalise_ten_minute_profile_keys_in_raw_config,
 )
 from .applicability import (
+    canonical_switch_path,
     capture_written_switch_paths,
     decide_rule_applicability,
 )
@@ -1805,14 +1806,16 @@ def _append_unreported_invalid_switches(
     """Emit each invalid switch once if Phase B did not already emit it."""
     if not invalid_fields:
         return
-    reported_paths = {
-        issue.yaml_path
+    reported_canonical = {
+        canonical_switch_path(issue.yaml_path)
         for phase_rep in phases
         for issue in phase_rep.issues
-        if issue.code == "VALIDATOR.INVALID_FIELD_VALUE"
+        if issue.code == "VALIDATOR.INVALID_FIELD_VALUE" and issue.yaml_path
     }
     missing = [
-        exc for path, exc in invalid_fields.items() if path not in reported_paths
+        exc
+        for path, exc in invalid_fields.items()
+        if canonical_switch_path(path) not in reported_canonical
     ]
     if not missing:
         return
@@ -2033,6 +2036,7 @@ class ValidationEngine:
                 prepend_issues=policy_issues or None,
                 prepend_rule_evaluations=[policy_record.to_dict()],
                 prepend_invalid_fields=policy_invalid_fields or None,
+                written_switch_paths=written_switch_paths or None,
                 checkpoint=checkpoint,
             )
         staged_phases = list(staged.phases)

@@ -536,12 +536,58 @@ def test_direct_planner_entry_points_hold_back_on_malformed_switch() -> None:
 
 
 @pytest.mark.parametrize(
-    ("pipeline", "switch_pattern", "invalid_value"),
+    ("pipeline", "switch_pattern", "invalid_value", "expected_blocked"),
     [
-        ("A", "model.physics.net_radiation", 999),
-        ("A", "model.physics.stebbs.enabled", "maybe"),
-        ("AB", "model.physics.net_radiation", 999),
-        ("ABC", "model.physics.stebbs.enabled", "maybe"),
+        ("A", "model.physics.net_radiation", 999, frozenset({"vertical_layer_dimensions"})),
+        ("A", "model.physics.stebbs.enabled", "maybe", frozenset({"experimental_features"})),
+        ("A", "model.physics.snow", "maybe", frozenset({"experimental_features"})),
+        (
+            "AB",
+            "model.physics.net_radiation",
+            999,
+            frozenset({
+                "vertical_layer_dimensions",
+                "physics_params",
+                "option_dependencies",
+                "forcing_height",
+            }),
+        ),
+        (
+            "AB",
+            "model.physics.snow",
+            "maybe",
+            frozenset({"experimental_features", "physics_params"}),
+        ),
+        (
+            "AB",
+            "model.physics.stebbs.parameter_source",
+            "maybe",
+            _EXPECTED_GATING_SWITCH_DEPENDENTS["model.physics.stebbs.parameters"],
+        ),
+        (
+            "B",
+            "model.physics.stebbs.parameter_source",
+            "maybe",
+            _EXPECTED_GATING_SWITCH_DEPENDENTS["model.physics.stebbs.parameters"],
+        ),
+        (
+            "ABC",
+            "model.physics.snow",
+            "maybe",
+            frozenset({"experimental_features", "physics_params"}),
+        ),
+        (
+            "ABC",
+            "model.physics.stebbs.parameter_source",
+            "maybe",
+            _EXPECTED_GATING_SWITCH_DEPENDENTS["model.physics.stebbs.parameters"],
+        ),
+        (
+            "ABC",
+            "model.physics.stebbs.enabled",
+            "maybe",
+            _STEBBS_ENABLED_DEPENDENT_RULES,
+        ),
     ],
 )
 def test_staged_file_outputs_preserve_single_invalid_switch_error(
@@ -549,8 +595,9 @@ def test_staged_file_outputs_preserve_single_invalid_switch_error(
     pipeline: str,
     switch_pattern: str,
     invalid_value: Any,
+    expected_blocked: frozenset[str],
 ) -> None:
-    """File-backed staged runs emit exactly one invalid-switch error in report and disk files."""
+    """File-backed staged runs preserve written switch spellings and emit one error in report and disk files."""
     cfg = _fresh_sample()
     written_path = _mutate_switch(cfg, switch_pattern, invalid_value)
     cfg_path = tmp_path / "case.yml"
@@ -573,6 +620,17 @@ def test_staged_file_outputs_preserve_single_invalid_switch_error(
     assert invalid_issues[0].severity == "ERROR"
     assert invalid_issues[0].yaml_path == written_path
 
+    records = _records_by_id(report)
+    for rid in expected_blocked:
+        assert rid in records, (pipeline, switch_pattern, rid)
+        assert records[rid]["status"] == "skipped", (pipeline, switch_pattern, rid, records[rid])
+        assert records[rid].get("blocked_by") == [written_path], (
+            pipeline,
+            switch_pattern,
+            rid,
+            records[rid],
+        )
+
     json_report = tmp_path / "report_case.json"
     txt_report = tmp_path / "report_case.txt"
     assert json_report.is_file()
@@ -590,4 +648,25 @@ def test_staged_file_outputs_preserve_single_invalid_switch_error(
     assert len(disk_invalid) == 1, disk_invalid
     assert disk_invalid[0]["severity"] == "ERROR"
     assert disk_invalid[0]["yaml_path"] == written_path
+
+    disk_records = {
+        rec["rule_id"]: rec
+        for phase in payload["phases"]
+        for rec in phase.get("extra", {}).get("rule_evaluations", ())
+    }
+    for rid in expected_blocked:
+        assert rid in disk_records, (pipeline, switch_pattern, rid)
+        assert disk_records[rid]["status"] == "skipped", (
+            pipeline,
+            switch_pattern,
+            rid,
+            disk_records[rid],
+        )
+        assert disk_records[rid].get("blocked_by") == [written_path], (
+            pipeline,
+            switch_pattern,
+            rid,
+            disk_records[rid],
+        )
+
     assert written_path in txt_report.read_text(encoding="utf-8")

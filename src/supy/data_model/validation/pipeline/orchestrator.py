@@ -23,7 +23,7 @@ import importlib.resources
 import shutil
 import tempfile
 import io
-from contextlib import contextmanager, redirect_stdout, redirect_stderr
+from contextlib import contextmanager, redirect_stderr, redirect_stdout, suppress
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -795,6 +795,7 @@ def run_pipeline(
     prepend_issues: Sequence[Issue] | None = None,
     prepend_rule_evaluations: Sequence[dict] | None = None,
     prepend_invalid_fields: Mapping[str, Any] | None = None,
+    written_switch_paths: Mapping[str, str] | None = None,
     checkpoint: object | None = None,
 ) -> ABCPipelineResult:
     """Run any phase combination in private staging, then publish atomically.
@@ -825,6 +826,7 @@ def run_pipeline(
             and publish_rejected_yaml
             and not prepend_issues
             and not prepend_invalid_fields
+            and not written_switch_paths
         ):
             return _run_abc_staged(
                 user_yaml_file,
@@ -854,6 +856,7 @@ def run_pipeline(
             prepend_issues=prepend_issues,
             prepend_rule_evaluations=prepend_rule_evaluations,
             prepend_invalid_fields=prepend_invalid_fields,
+            written_switch_paths=written_switch_paths,
             checkpoint=checkpoint,
         )
     except OSError as exc:
@@ -986,6 +989,7 @@ def _run_pipeline_staged(
     prepend_issues: Sequence[Issue] | None = None,
     prepend_rule_evaluations: Sequence[dict] | None = None,
     prepend_invalid_fields: Mapping[str, Any] | None = None,
+    written_switch_paths: Mapping[str, str] | None = None,
     checkpoint: object | None = None,
 ) -> ABCPipelineResult:
     """Execute any phase combination within one invocation staging directory."""
@@ -1034,6 +1038,20 @@ def _run_pipeline_staged(
         current_input = str(converted_path)
     upstream_policy_error = any(i.severity == SEVERITY_ERROR for i in extra_issues)
 
+    effective_written_paths: Mapping[str, str] | None = written_switch_paths
+    if effective_written_paths is None and not conversion_failed:
+        from ..applicability import capture_written_switch_paths  # noqa: PLC0415
+
+        if conversion.document is not None:
+            effective_written_paths = capture_written_switch_paths(conversion.document)
+        elif _preloaded_user_data is not _PHASE_A_MISSING:
+            effective_written_paths = capture_written_switch_paths(_preloaded_user_data)
+        else:
+            with suppress(OSError, UnicodeDecodeError, yaml.YAMLError, ValueError):
+                effective_written_paths = capture_written_switch_paths(
+                    safe_load_yaml(Path(user_yaml_file).read_text(encoding="utf-8"))
+                )
+
     phase_a_invalid_fields: dict[str, Any] = {}
     if "A" in phases_requested and not conversion_failed:
         progress("Configuration structure check...")
@@ -1049,6 +1067,7 @@ def _run_pipeline_staged(
             _preloaded_user_data=_preloaded_user_data,
             _preloaded_user_text=converted_text,
             _invalid_fields_out=phase_a_invalid_fields,
+            _written_switch_paths=effective_written_paths,
             _internal=True,
         )
         reports.append(phase_a_report)
@@ -1084,6 +1103,7 @@ def _run_pipeline_staged(
             phase=pipeline,
             silent=True,
             science_fixes=effective_science_fixes,
+            _written_switch_paths=effective_written_paths,
             _internal=True,
         )
         reports.append(phase_b_report)
@@ -1477,6 +1497,7 @@ def run_phase_a(
     _preloaded_user_data=_PHASE_A_MISSING,
     _preloaded_user_text=_PHASE_A_MISSING,
     _invalid_fields_out: dict[str, Any] | None = None,
+    _written_switch_paths: Mapping[str, str] | None = None,
     _internal: bool = False,
 ) -> "PhaseReport":
     """Execute Phase A: Configuration structure checks and parameter updates.
@@ -1512,6 +1533,7 @@ def run_phase_a(
                 _preloaded_user_data=_preloaded_user_data,
                 _preloaded_user_text=_preloaded_user_text,
                 _invalid_fields_out=_invalid_fields_out,
+                _written_switch_paths=_written_switch_paths,
             )
     except Exception as exc:
         phase_report = PhaseReport(
@@ -1605,6 +1627,7 @@ def run_phase_b(
     silent: bool = False,
     science_fixes: str = "suggest",
     *,
+    _written_switch_paths: Mapping[str, str] | None = None,
     _internal: bool = False,
 ) -> "PhaseReport":
     """Execute Phase B: physics validation and optional scientific fixes.
@@ -1636,6 +1659,7 @@ def run_phase_b(
                 mode=mode,
                 phase=phase,
                 science_fixes=science_fixes,
+                written_switch_paths=_written_switch_paths,
             )
     except Exception as exc:
         phase_report = PhaseReport(

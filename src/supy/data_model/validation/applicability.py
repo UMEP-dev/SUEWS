@@ -24,6 +24,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import ValidationError
@@ -78,9 +79,11 @@ __all__ = [
     "ApplicabilityValue",
     "RuleApplicability",
     "SwitchInspection",
+    "canonical_switch_path",
     "capture_written_switch_paths",
     "decide_catalogue_applicability",
     "decide_rule_applicability",
+    "display_switch_path",
     "gating_switches_for_catalogue",
     "inspect_switches",
 ]
@@ -178,6 +181,29 @@ def capture_written_switch_paths(raw_data: Any) -> dict[str, str]:
                     f"model.physics.stebbs.{internal_key}"
                 )
     return written
+
+
+_PUBLIC_TO_CANONICAL_SWITCH_PATHS: Mapping[str, str] = MappingProxyType({
+    **{
+        f"model.physics.{public_key}": f"model.physics.{internal_key}"
+        for public_key, internal_key in PHYSICS_PUBLIC_KEY_ALIASES.items()
+    },
+    **{
+        f"model.physics.stebbs.{public_key}": f"model.physics.stebbs.{internal_key}"
+        for public_key, internal_key in STEBBS_PUBLIC_KEY_ALIASES.items()
+    },
+    "model.physics.storage_heat.ohm.include_qf": "model.physics.ohm_inc_qf",
+})
+
+
+def canonical_switch_path(path: str) -> str:
+    """Return the canonical switch path corresponding to *path* (folding public aliases)."""
+    return _PUBLIC_TO_CANONICAL_SWITCH_PATHS.get(path, path)
+
+
+def display_switch_path(path: str, written_paths: Mapping[str, str]) -> str:
+    """Return the user-written display path for *path* given *written_paths*."""
+    return _display_switch_path(canonical_switch_path(path), written_paths)
 
 
 def _display_switch_path(

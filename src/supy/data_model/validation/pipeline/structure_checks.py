@@ -2717,6 +2717,7 @@ def annotate_missing_parameters(
     _preloaded_user_data=_MISSING,
     _preloaded_user_text=_MISSING,
     _invalid_fields_out: dict[str, Any] | None = None,
+    _written_switch_paths: Mapping[str, str] | None = None,
 ):
     del standard_file  # Retained for signature compatibility; schema introspection is canonical.
     nlayer_per_site = False
@@ -2757,7 +2758,11 @@ def annotate_missing_parameters(
         soil_conflicts = _soil_contract_conflicts(raw_user_data)
         from ..applicability import capture_written_switch_paths
 
-        written_switch_paths = capture_written_switch_paths(raw_user_data)
+        written_switch_paths = (
+            dict(_written_switch_paths)
+            if _written_switch_paths is not None
+            else capture_written_switch_paths(raw_user_data)
+        )
         original_yaml_content, user_data = prepare_structure_document(
             original_yaml_content, raw_user_data
         )

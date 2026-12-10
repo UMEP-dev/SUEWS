@@ -17,6 +17,7 @@ without duplicating parameter detection or YAML structure validation.
 """
 
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, field
 import json
@@ -31,7 +32,11 @@ import yaml
 from .. import logger_supy
 from ...core._yaml_io import safe_load_yaml
 from ...core.field_errors import InvalidFieldValue
-from ..applicability import decide_catalogue_applicability
+from ..applicability import (
+    canonical_switch_path,
+    capture_written_switch_paths,
+    decide_catalogue_applicability,
+)
 from ..core.yaml_helpers import (
     DLSCheck,
     get_mean_annual_air_temperature as _get_mean_annual_air_temperature,
@@ -159,8 +164,9 @@ def evaluate_skipped_planner_applicability(
             extra_results.append(rule_blocked_result(rid, decision.blocked_by))
         else:
             records.append(RuleEvaluationRecord(rule_id=rid, status="skipped"))
+    reported_canonical = {canonical_switch_path(p) for p in already_reported_paths}
     for path, exc in invalid_fields.items():
-        if path not in already_reported_paths:
+        if canonical_switch_path(path) not in reported_canonical:
             extra_results.append(invalid_field_result(exc))
     return records, extra_results
 
@@ -1390,15 +1396,18 @@ def _plan_all_scientific_patches(
     planner_catalogue_items = [
         (rid, STATIC_RULE_CATALOGUE[rid]) for rid in PHASE_B_PLANNER_RULE_IDS
     ]
-    reported_invalid_paths: set[str] = set(already_reported_paths)
+    reported_canonical_paths: set[str] = {
+        canonical_switch_path(p) for p in already_reported_paths
+    }
     recorded_blocked_rids: set[str] = set()
 
     def _emit_invalid_fields(invalid_fields: Mapping[str, InvalidFieldValue]) -> None:
         if errors is None:
             return
         for path, exc in invalid_fields.items():
-            if path not in reported_invalid_paths:
-                reported_invalid_paths.add(path)
+            canonical = canonical_switch_path(path)
+            if canonical not in reported_canonical_paths:
+                reported_canonical_paths.add(canonical)
                 errors.append(invalid_field_result(exc))
 
     def _record_step_blocked(
@@ -2194,6 +2203,8 @@ def run_science_check(
     mode: str = "public",
     phase: str = "B",
     science_fixes: str = "suggest",
+    *,
+    written_switch_paths: Mapping[str, str] | None = None,
 ) -> Tuple[dict, PhaseReport]:
     """
     Main Phase B workflow: perform scientific validation and scientific adjustments.
@@ -2243,7 +2254,20 @@ def run_science_check(
     """
     science_fixes = _normalise_science_fixes(science_fixes)
     eval_records: List[RuleEvaluationRecord] = []
+    effective_written_paths: Mapping[str, str] | None = written_switch_paths
     try:
+        if effective_written_paths is None:
+            raw_source_path = (
+                user_yaml_file
+                if user_yaml_file and os.path.exists(user_yaml_file)
+                else uptodate_yaml_file
+            )
+            if raw_source_path and os.path.exists(raw_source_path):
+                with suppress(OSError, UnicodeDecodeError, yaml.YAMLError, ValueError):
+                    with open(raw_source_path, encoding="utf-8") as fh:
+                        effective_written_paths = capture_written_switch_paths(
+                            safe_load_yaml(fh)
+                        )
         uptodate_data = _load_phase_b_input(uptodate_yaml_file)
 
         model_year, start_date, end_date, bound_notes = (
@@ -2259,6 +2283,7 @@ def run_science_check(
             model_year=model_year,
             effective_fixes=science_fixes,
             profile=mode,
+            written_switch_paths=effective_written_paths,
         )
 
         registry = RulesRegistry(context=validation_context)
@@ -2353,6 +2378,7 @@ def run_science_check(
                 model_year,
                 errors=adjustment_errors,
                 records=planner_records,
+                written_paths=effective_written_paths,
                 already_reported_paths=already_reported_paths,
             )
             if (
@@ -2366,6 +2392,7 @@ def run_science_check(
                     model_year=model_year,
                     effective_fixes=science_fixes,
                     profile=mode,
+                    written_switch_paths=effective_written_paths,
                 )
                 post_results, eval_records = RulesRegistry(
                     context=post_ctx
@@ -2392,6 +2419,7 @@ def run_science_check(
                 model_year,
                 errors=adjustment_errors,
                 records=planner_records,
+                written_paths=effective_written_paths,
                 already_reported_paths=already_reported_paths,
             )
             science_checked_data = deepcopy(uptodate_data)
@@ -2399,6 +2427,7 @@ def run_science_check(
             planner_records, planner_notices = evaluate_skipped_planner_applicability(
                 uptodate_data,
                 start_date,
+                written_paths=effective_written_paths,
                 already_reported_paths=already_reported_paths,
             )
             adjustment_errors.extend(planner_notices)
@@ -2407,6 +2436,7 @@ def run_science_check(
         planner_records, planner_notices = evaluate_skipped_planner_applicability(
             uptodate_data,
             start_date,
+            written_paths=effective_written_paths,
             already_reported_paths=already_reported_paths,
         )
         adjustment_errors.extend(planner_notices)

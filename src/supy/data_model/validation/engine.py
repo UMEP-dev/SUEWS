@@ -1012,6 +1012,74 @@ def _load_source_in_memory(
     )
 
 
+def _convert_source_to_current(
+    raw_data: Any,
+    source: Any,
+    source_path: Path | None,
+    *,
+    first_phase: str,
+) -> tuple[Any, str | None, list[Issue], PhaseReport | None]:
+    """Bring a loaded file or mapping to the current schema, as the loader does.
+
+    Every check then reads the current-schema document, so an older label is
+    converted once, by the converter, and nothing later renames a field or
+    moves an older form (gh#2671). Returns ``(document, source_label,
+    notices, error)``: a conversion names the label it converted from and
+    adds one warning naming it; a label the converter cannot read is an
+    error report. A model or read-only proxy is already current and passes
+    unchanged.
+    """
+    from ..core.config import SUEWSConfig, convert_to_current_schema  # noqa: PLC0415
+
+    if isinstance(source, (SUEWSConfig, ReadOnlyModelProxy)) or not isinstance(
+        raw_data, dict
+    ):
+        return raw_data, None, [], None
+    where = str(source_path) if source_path is not None else "configuration"
+    yaml_in = str(source_path) if source_path is not None else None
+    try:
+        document, source_label, notice = convert_to_current_schema(raw_data, where)
+    except ValueError as exc:
+        return (
+            None,
+            None,
+            [],
+            PhaseReport(
+                phase=first_phase,
+                issues=[
+                    Issue(
+                        phase=first_phase,
+                        severity=SEVERITY_ERROR,
+                        code=f"{first_phase}.PIPELINE.SCHEMA_VERSION",
+                        message=str(exc),
+                        yaml_path="schema_version",
+                        category="PIPELINE",
+                        verdict="needs_input",
+                    )
+                ],
+                yaml_in=yaml_in,
+            ),
+        )
+    if source_label is None:
+        return document, None, [], None
+    return (
+        document,
+        source_label,
+        [
+            Issue(
+                phase=first_phase,
+                severity=SEVERITY_WARNING,
+                code=f"{first_phase}.PIPELINE.SCHEMA_CONVERTED",
+                message=notice,
+                yaml_path="schema_version",
+                category="PIPELINE",
+                verdict="notice",
+            )
+        ],
+        None,
+    )
+
+
 def _phase_a_forcing_check(
     working: Any,
     *,
@@ -1066,7 +1134,6 @@ def _early_phase_a_forcing(
     )
     issues = phase_a._issues_from_phase_a_state(
         missing_params=None,
-        renamed_replacements=None,
         extra_params=None,
         dimension_errors=None,
         forcing_errors=errors,
@@ -1147,7 +1214,6 @@ def _run_phase_a_in_memory(
     try:
         normalised = normalise_config(working, repair=True)
         working = normalised.data
-        renamed_replacements = list(normalised.replacements)
     except ValueError as exc:
         forcing_issues, forcing_record = _early_phase_a_forcing(
             working,
@@ -1312,7 +1378,6 @@ def _run_phase_a_in_memory(
 
     issues = phase_a._issues_from_phase_a_state(
         missing_params=missing_params,
-        renamed_replacements=renamed_replacements,
         extra_params=extra_params,
         dimension_errors=dimension_errors,
         forcing_errors=forcing_errors,
@@ -1339,7 +1404,6 @@ def _run_phase_a_in_memory(
             legacy_soil=legacy_soil,
             has_findings=bool(
                 missing_params
-                or renamed_replacements
                 or extra_params
                 or dimension_errors
                 or forcing_errors
@@ -1372,15 +1436,14 @@ def _render_structure_document(
     """Render the updated YAML the structure check (Phase A) publishes.
 
     The document is built from the user's own text, so that comments and
-    layout survive wherever no rename or fold forces a re-serialisation.
+    layout survive wherever no canonical form forces a re-serialisation.
     Returns ``None`` when the checks stopped early or there is no source text.
     """
     if source_text is None or not findings:
         return None
-    skip = phase_a.LEGACY_SOIL_SELECTORS if findings["legacy_soil"] else ()
     try:
-        text, _, _ = phase_a.prepare_structure_document(
-            source_text, thaw_copy(raw_data), rename_skip=skip
+        text, _ = phase_a.prepare_structure_document(
+            source_text, thaw_copy(raw_data)
         )
     except (yaml.YAMLError, ValueError):
         return None
@@ -1622,6 +1685,7 @@ def _run_phase_c_in_memory(
     *,
     source_path: Path | None,
     check_missing_critical_physics: bool = False,
+    source_label: str | None = None,
 ) -> PhaseReport:
     """Run single-pass Phase C Pydantic validation in memory."""
     result = phase_c.validate_phase_c(
@@ -1630,6 +1694,7 @@ def _run_phase_c_in_memory(
         if isinstance(working_data, dict)
         else working_data,
         check_missing_critical_physics=check_missing_critical_physics,
+        source_label=source_label,
     )
     return PhaseReport(
         phase="C",
@@ -1807,6 +1872,16 @@ class ValidationEngine:
         raw_for_policy, _, load_err = _load_source_in_memory(
             path_str, first_phase=pipeline_norm[0]
         )
+        conversion_notices: list[Issue] = []
+        if load_err is None:
+            raw_for_policy, _, conversion_notices, load_err = (
+                _convert_source_to_current(
+                    raw_for_policy,
+                    path_str,
+                    Path(path_str),
+                    first_phase=pipeline_norm[0],
+                )
+            )
         if load_err is not None:
             return ValidationReport(
                 phases=[load_err],
@@ -1830,7 +1905,9 @@ class ValidationEngine:
                 phases=[
                     PhaseReport(
                         phase=pipeline_norm[0],
-                        issues=policy_issues,
+                        # The run stops here, so the conversion notice is
+                        # reported with the policy errors, as in memory.
+                        issues=[*conversion_notices, *policy_issues],
                         yaml_in=path_str,
                         extra={"rule_evaluations": [policy_record.to_dict()]},
                     )
@@ -1984,6 +2061,18 @@ class ValidationEngine:
             preserve_resolved_defaults=preserve_resolved_defaults,
             text_out=source_text,
         )
+        if load_error is None:
+            (
+                raw_data,
+                source_label,
+                conversion_issues,
+                load_error,
+            ) = _convert_source_to_current(
+                raw_data, source, source_path, first_phase=first_phase
+            )
+            if conversion_issues and source_text:
+                # The published document is built from the converted one.
+                source_text[0] = phase_a._dump_yaml_text(raw_data)
         if load_error is not None:
             return (
                 ValidationReport(
@@ -2000,12 +2089,13 @@ class ValidationEngine:
             else source
         )
 
-        policy_issues = _build_policy_issues(
+        feature_issues = _build_policy_issues(
             raw_data, mode_norm=mode_norm, first_phase=first_phase
         )
         policy_record = build_experimental_feature_record(
-            policy_issues, mode=mode_norm
+            feature_issues, mode=mode_norm
         )
+        policy_issues = conversion_issues + feature_issues
         has_policy_errors = any(
             issue.severity == SEVERITY_ERROR for issue in policy_issues
         )
@@ -2097,6 +2187,7 @@ class ValidationEngine:
                 working_data,
                 source_path=source_path,
                 check_missing_critical_physics="A" not in pipeline_norm,
+                source_label=source_label,
             )
             phases.append(phase_c_report)
             if (

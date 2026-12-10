@@ -35,8 +35,8 @@ def check_archetype_radiation_properties(archetype_data, facet):
         Returns a ValidationResult with status "PASS" if the sum is 1, "ERROR" otherwise.
         Returns None if any property is missing.
     """
-    # Canonical archetype names; ``normalise_yaml_renames`` rewrites
-    # the legacy ``{facet}_reflectivity`` spellings before the rules run.
+    # Canonical archetype names; older ``{facet}_reflectivity`` spellings
+    # are converted by ``to_current_schema`` before validation (gh#2671).
     keys = tuple(
         f"{prop}_{facet}_external"
         for prop in ("reflectivity", "absorptivity", "transmissivity")

@@ -550,8 +550,9 @@ def load_baseline_meta(
     """Read schema version, source runs and per-lane totals from the baseline JSON.
 
     Uses ``check_test_duration.load_baseline`` for schemas supported by the
-    estimator (including Schema 2 ``cohorts`` baselines) and falls back to
-    strict schema-agnostic validation for future schemas (such as Schema 3).
+    estimator (Schemas 1 to 3, including Schema 2 ``cohorts`` baselines) and
+    falls back to strict schema-agnostic validation for future schemas (such
+    as Schema 4).
     """
     payload = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(payload, dict):

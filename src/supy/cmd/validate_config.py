@@ -137,17 +137,17 @@ _SPARTACUS_ONLY_VL_FIELDS = frozenset(
 
 
 def _normalise_config_for_current_schema(config: object) -> object:
-    """Normalise accepted legacy physics/rename forms and numeric-string ``sfr`` on a copy.
+    """Fold current readable physics forms and numeric-string ``sfr`` on a copy.
 
     Matches ``ValidationEngine``, ``SUEWSConfig.from_yaml``, and
-    ``coerce_land_cover_fraction`` so dry-run accepts supported legacy
-    representations (such as flat ``stebbs: 0`` plus flat STEBBS switches) and
-    valid numeric-string ``sfr`` scalars consistently under ``suggest``,
-    ``off``, and ``apply``, while invalid strings and booleans stay untouched.
+    ``coerce_land_cover_fraction`` so dry-run accepts the current readable
+    forms and valid numeric-string ``sfr`` scalars consistently under
+    ``suggest``, ``off``, and ``apply``, while invalid strings and booleans
+    stay untouched. Older spellings and forms are not rewritten: the loader
+    refuses them in a current file, and so does the dry run (gh#2671).
     """
     if not isinstance(config, dict):
         return config
-    from ..data_model.core.field_renames import fold_stebbs_physics
     from ..data_model.core.type import (
         is_anthropogenic_emissions_active,
         site_any_veg_active,
@@ -167,11 +167,6 @@ def _normalise_config_for_current_schema(config: object) -> object:
 
     schema_cfg = normalise_config(config).data
     model = schema_cfg.get("model")
-    if isinstance(model, dict) and isinstance(model.get("physics"), dict):
-        model["physics"] = fold_stebbs_physics(
-            model["physics"], "model.physics", warn=False
-        )
-        flatten_physics_in_config(schema_cfg)
     # Strip inactive scheme-gated fields on the schema copy so current JSON
     # Schema matches the conditional SUEWSConfig contract (gh#2363) without
     # modifying schema.json; active fields remain strictly validated by both
@@ -948,6 +943,10 @@ def _append_dry_run_engine_errors(
         for warn_issue in engine_report.warnings:
             if warn_issue.code in _DRY_RUN_SUPPRESSED_ADVISORY_CODES:
                 continue
+            if warn_issue.code.endswith(".PIPELINE.SCHEMA_CONVERTED"):
+                # The file check above already reported the conversion and its
+                # advisories; the engine's own notice would repeat them.
+                continue
             warn_key = (warn_issue.site_index, warn_issue.message)
             if warn_key in seen_warn_keys:
                 continue
@@ -1051,6 +1050,9 @@ def _append_dry_run_engine_errors(
             "C.PIPELINE.YAML_PARSE_ERROR",
             "C.PIPELINE.YAML_NOT_MAPPING",
         } and errors:
+            continue
+        if issue.code.endswith(".PIPELINE.SCHEMA_VERSION") and errors:
+            # The file check above already refused the unreadable label.
             continue
         field_key = issue.yaml_path or f"phase_{issue.phase.lower()}"
         if issue.site_index is not None:

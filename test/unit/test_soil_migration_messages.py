@@ -11,7 +11,7 @@ import yaml
 from supy._env import trv_supy_module
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.model import SMDMethod
-from supy.data_model.validation.pipeline.phase_a import (
+from supy.data_model.validation.pipeline.structure_checks import (
     annotate_missing_parameters,
     is_declared_schema_field,
 )
@@ -185,7 +185,7 @@ def test_selector_without_observation_block_follows_schema_version(
 
 
 def test_misspelt_child_of_unsampled_optional_block_is_reported(tmp_path):
-    from supy.data_model.validation.pipeline.phase_a import find_extra_parameters
+    from supy.data_model.validation.pipeline.structure_checks import find_extra_parameters
 
     standard = yaml.safe_load(SAMPLE.read_text(encoding="utf-8"))
     cfg = yaml.safe_load((FIXTURES / "canonical.yml").read_text(encoding="utf-8"))

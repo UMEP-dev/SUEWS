@@ -39,7 +39,7 @@ from supy.data_model.core.state import (
 )
 from supy.data_model.core.type import RefValue
 from supy.data_model.validation.core.utils import check_missing_params
-from supy.data_model.validation.pipeline.phase_b import (
+from supy.data_model.validation.pipeline.science_checks import (
     RulesRegistry,
     ValidationContext,
     adjust_model_option_rcmethod,
@@ -836,7 +836,7 @@ def test_dls_check_standard_offset(lat, lng, expected):
 
 def test_resolve_simulation_parameters_without_bounds_or_forcing(tmp_path):
     """No bounds and no readable forcing: warn and skip, do not fail."""
-    from supy.data_model.validation.pipeline.phase_b import (
+    from supy.data_model.validation.pipeline.science_checks import (
         resolve_simulation_parameters,
         run_scientific_adjustment_pipeline,
     )
@@ -864,7 +864,7 @@ def test_resolve_simulation_parameters_without_bounds_or_forcing(tmp_path):
 
 def test_resolve_simulation_parameters_rejects_unparsable_bound(tmp_path):
     """A bound that is set but unparsable is still an error."""
-    from supy.data_model.validation.pipeline.phase_b import (
+    from supy.data_model.validation.pipeline.science_checks import (
         resolve_simulation_parameters,
     )
 
@@ -875,7 +875,7 @@ def test_resolve_simulation_parameters_rejects_unparsable_bound(tmp_path):
 
 def test_irrigation_doy_366_allowed_when_year_unknown():
     """With no known run year, DOY 366 is accepted rather than rejected."""
-    from supy.data_model.validation.pipeline.phase_b_rules.other_rules import (
+    from supy.data_model.validation.catalogue.other_rules import (
         validate_irrigation_doy,
     )
 
@@ -2541,7 +2541,7 @@ sites:
 
 def test_phase_b_storageheatmethod_ohmincqf_validation(registry):
     """Test StorageHeatMethod-OhmIncQf validation in Phase B."""
-    from supy.data_model.validation.pipeline.phase_b_rules.physics_rules import (
+    from supy.data_model.validation.catalogue.physics_rules import (
         validate_storageheatmethod_dependency,
     )
 
@@ -3011,7 +3011,7 @@ def test_phase_b_model_option_dependencies_comprehensive(registry):
 
 def test_phase_b_annual_mean_air_temperature_from_cru(cru_data_available):
     """Test that temperature_air_annual_mean is populated from CRU annual mean data."""
-    from supy.data_model.validation.pipeline.phase_b import (
+    from supy.data_model.validation.pipeline.science_checks import (
         adjust_surface_temperatures,
         get_mean_annual_air_temperature,
     )
@@ -3069,7 +3069,7 @@ def test_phase_b_annual_mean_air_temperature_from_cru(cru_data_available):
 
 def test_phase_b_annual_mean_air_temperature_no_update_if_same(cru_data_available):
     """Test that temperature_air_annual_mean is not updated if already correct."""
-    from supy.data_model.validation.pipeline.phase_b import (
+    from supy.data_model.validation.pipeline.science_checks import (
         adjust_surface_temperatures,
         get_mean_annual_air_temperature,
     )
@@ -3113,7 +3113,7 @@ def test_phase_b_annual_mean_air_temperature_no_update_if_same(cru_data_availabl
 
 def test_phase_b_annual_mean_air_temperature_missing_stebbs():
     """Test graceful handling when temperature_air_annual_mean is not in stebbs."""
-    from supy.data_model.validation.pipeline.phase_b import adjust_surface_temperatures
+    from supy.data_model.validation.pipeline.science_checks import adjust_surface_temperatures
 
     # Test coordinates
     test_lat = 51.5
@@ -3234,8 +3234,8 @@ def _tree_sync_land_cover(yaml_data: dict) -> dict:
 
 def test_phase_b_tree_cover_validator_warns_when_sync_is_feasible():
     """Validator reports tree-cover mismatch as a review warning."""
-    from supy.data_model.validation.pipeline.phase_b import create_science_report
-    from supy.data_model.validation.pipeline.phase_b_rules.other_rules import (
+    from supy.data_model.validation.pipeline.science_checks import create_science_report
+    from supy.data_model.validation.catalogue.other_rules import (
         validate_land_cover_consistency,
     )
 
@@ -3270,7 +3270,7 @@ def test_phase_b_tree_cover_validator_warns_when_sync_is_feasible():
 
 def test_phase_b_tree_cover_validator_warns_when_ground_rebalance_is_unclear():
     """Validator keeps tree-cover mismatch as a warning, not an auto-sync guard error."""
-    from supy.data_model.validation.pipeline.phase_b_rules.other_rules import (
+    from supy.data_model.validation.catalogue.other_rules import (
         validate_land_cover_consistency,
     )
 
@@ -3368,7 +3368,7 @@ def test_phase_b_seasonal_albedo_midseason_sets_alb_id_midpoint():
 
 def test_nlayer_height_array_dimension_error():
     """Test that height array dimension mismatch is detected."""
-    from supy.data_model.validation.pipeline.phase_a import validate_nlayer_dimensions
+    from supy.data_model.validation.pipeline.structure_checks import validate_nlayer_dimensions
     import yaml
 
     sample_data_dir = trv_supy_module / "sample_data"
@@ -3411,7 +3411,7 @@ def test_nlayer_height_array_dimension_error():
 
 def test_nlayer_veg_frac_array_dimension_error():
     """Test that veg_frac array dimension mismatch is detected."""
-    from supy.data_model.validation.pipeline.phase_a import validate_nlayer_dimensions
+    from supy.data_model.validation.pipeline.structure_checks import validate_nlayer_dimensions
     import yaml
 
     sample_data_dir = trv_supy_module / "sample_data"
@@ -3454,7 +3454,7 @@ def test_nlayer_veg_frac_array_dimension_error():
 
 def test_nlayer_multiple_arrays_dimension_errors():
     """Test detecting dimension errors in multiple arrays."""
-    from supy.data_model.validation.pipeline.phase_a import validate_nlayer_dimensions
+    from supy.data_model.validation.pipeline.structure_checks import validate_nlayer_dimensions
     import yaml
 
     sample_data_dir = trv_supy_module / "sample_data"
@@ -3491,7 +3491,7 @@ def test_nlayer_multiple_arrays_dimension_errors():
 
 def test_nlayer_no_errors_when_correct():
     """Test that correctly sized arrays produce no errors."""
-    from supy.data_model.validation.pipeline.phase_a import validate_nlayer_dimensions
+    from supy.data_model.validation.pipeline.structure_checks import validate_nlayer_dimensions
     import yaml
 
     sample_data_dir = trv_supy_module / "sample_data"
@@ -3521,7 +3521,7 @@ def test_nlayer_no_errors_when_correct():
 
 def test_nlayer_roofs_walls_dimension_error_with_templates():
     """Test that roofs/walls arrays get proper null template structures."""
-    from supy.data_model.validation.pipeline.phase_a import validate_nlayer_dimensions
+    from supy.data_model.validation.pipeline.structure_checks import validate_nlayer_dimensions
     import yaml
 
     sample_data_dir = trv_supy_module / "sample_data"
@@ -3596,7 +3596,7 @@ def test_nlayer_roofs_walls_dimension_error_with_templates():
 
 def test_forcing_validation_missing_file():
     """Test forcing validation detects missing forcing file."""
-    from supy.data_model.validation.pipeline.phase_a import validate_forcing_data
+    from supy.data_model.validation.pipeline.structure_checks import validate_forcing_data
     import yaml
 
     # Create test config with non-existent forcing file
@@ -3621,7 +3621,7 @@ def test_forcing_validation_missing_file():
 
 def test_forcing_validation_valid_forcing_file():
     """Test forcing validation passes with valid forcing data."""
-    from supy.data_model.validation.pipeline.phase_a import validate_forcing_data
+    from supy.data_model.validation.pipeline.structure_checks import validate_forcing_data
     import yaml
     import pandas as pd
 
@@ -3679,7 +3679,7 @@ def test_forcing_validation_valid_forcing_file():
 
 def test_forcing_validation_invalid_ranges():
     """Test forcing validation detects out-of-range values."""
-    from supy.data_model.validation.pipeline.phase_a import validate_forcing_data
+    from supy.data_model.validation.pipeline.structure_checks import validate_forcing_data
     import yaml
     import pandas as pd
 
@@ -3742,7 +3742,7 @@ def test_forcing_validation_invalid_ranges():
 
 def test_forcing_validation_no_forcing_file_in_config():
     """Test forcing validation handles missing forcing_file in config."""
-    from supy.data_model.validation.pipeline.phase_a import validate_forcing_data
+    from supy.data_model.validation.pipeline.structure_checks import validate_forcing_data
     import yaml
 
     # Create config without forcing_file
@@ -3765,7 +3765,7 @@ def test_forcing_validation_no_forcing_file_in_config():
 
 def test_forcing_validation_report_integration():
     """Test forcing errors are properly integrated into Phase A report."""
-    from supy.data_model.validation.pipeline.phase_a import create_analysis_report
+    from supy.data_model.validation.pipeline.structure_checks import create_analysis_report
 
     # Create test forcing errors
     forcing_errors = [
@@ -3806,7 +3806,7 @@ def test_forcing_validation_report_integration():
 
 def test_forcing_validation_can_be_disabled():
     """Test that forcing validation can be disabled via parameter."""
-    from supy.data_model.validation.pipeline.phase_a import (
+    from supy.data_model.validation.pipeline.structure_checks import (
         annotate_missing_parameters,
     )
 
@@ -3848,7 +3848,7 @@ def test_forcing_validation_can_be_disabled():
 
 def test_forcing_validation_line_number_accuracy():
     """Test that line numbers in error messages match actual file line numbers."""
-    from supy.data_model.validation.pipeline.phase_a import validate_forcing_data
+    from supy.data_model.validation.pipeline.structure_checks import validate_forcing_data
     import yaml
     import pandas as pd
 
@@ -3920,7 +3920,7 @@ def test_forcing_validation_line_number_accuracy():
 
 def test_forcing_validation_refvalue_format():
     """Test forcing validation handles RefValue format correctly."""
-    from supy.data_model.validation.pipeline.phase_a import validate_forcing_data
+    from supy.data_model.validation.pipeline.structure_checks import validate_forcing_data
     import yaml
     import pandas as pd
 
@@ -3988,7 +3988,7 @@ def test_forcing_validation_refvalue_format():
 
 def test_forcing_validation_multiple_files():
     """Test that all forcing files in a list are validated."""
-    from supy.data_model.validation.pipeline.phase_a import validate_forcing_data
+    from supy.data_model.validation.pipeline.structure_checks import validate_forcing_data
     import yaml
     import pandas as pd
 
@@ -4232,7 +4232,7 @@ def test_validate_cli_failure_removes_temp_report_json_sidecars(cli_runner):
 
 def test_irrigation_doy_leap_year():
     """Test DOY 366 validation for leap vs non-leap years."""
-    from supy.data_model.validation.pipeline.phase_b_rules import validate_irrigation_doy
+    from supy.data_model.validation.catalogue import validate_irrigation_doy
 
     # Leap year: DOY 366 valid
     results = validate_irrigation_doy(120, 366, 51.5, 2024, "test_site")
@@ -4247,7 +4247,7 @@ def test_irrigation_doy_leap_year():
 
 def test_irrigation_doy_disabled():
     """Test irrigation disabled configurations (None) and explicit zero rejection."""
-    from supy.data_model.validation.pipeline.phase_b_rules import validate_irrigation_doy
+    from supy.data_model.validation.catalogue import validate_irrigation_doy
 
     # Both None = valid
     assert len(validate_irrigation_doy(None, None, 51.5, 2023, "test")) == 0
@@ -4266,7 +4266,7 @@ def test_irrigation_doy_disabled():
 
 def test_irrigation_hemisphere_warnings():
     """Test hemisphere and tropical-aware warm season warnings."""
-    from supy.data_model.validation.pipeline.phase_b_rules import validate_irrigation_doy
+    from supy.data_model.validation.catalogue import validate_irrigation_doy
 
     # NH: warm season (May-Sept, DOY 121-273) = no warning
     results = validate_irrigation_doy(150, 250, 51.5, 2023, "test")
@@ -4320,7 +4320,7 @@ def test_irrigation_hemisphere_warnings():
 
 def test_irrigation_year_wrapping():
     """Test year-wrapping irrigation period validation (ie_start > ie_end)."""
-    from supy.data_model.validation.pipeline.phase_b_rules import validate_irrigation_doy
+    from supy.data_model.validation.catalogue import validate_irrigation_doy
 
     # Year-wrapping period in NH (winter irrigation - unusual)
     results = validate_irrigation_doy(300, 50, 51.5, 2023, "test")
@@ -4991,7 +4991,7 @@ def test_land_cover_validator_handles_current_biogenic_names_for_disabled_co2(
 
 
 def test_phase_b_collect_science_suggestions_does_not_mutate(monkeypatch):
-    from supy.data_model.validation.pipeline import phase_b
+    from supy.data_model.validation.pipeline import science_checks as phase_b
 
     monkeypatch.setattr(
         phase_b, "get_mean_monthly_air_temperature", lambda *args: 15.5
@@ -5019,7 +5019,7 @@ def test_phase_b_collect_science_suggestions_does_not_mutate(monkeypatch):
 
 
 def test_phase_b_apply_science_suggestions_mutates_copy(monkeypatch):
-    from supy.data_model.validation.pipeline import phase_b
+    from supy.data_model.validation.pipeline import science_checks as phase_b
 
     monkeypatch.setattr(
         phase_b, "get_mean_monthly_air_temperature", lambda *args: 15.5
@@ -5065,7 +5065,7 @@ def test_phase_b_run_science_check_science_fixes_modes(
     expected_section,
     unexpected_section,
 ):
-    from supy.data_model.validation.pipeline import phase_b
+    from supy.data_model.validation.pipeline import science_checks as phase_b
 
     monkeypatch.setattr(
         phase_b, "get_mean_monthly_air_temperature", lambda *args: 15.5
@@ -5110,7 +5110,7 @@ def test_phase_b_run_science_check_science_fixes_modes(
 
 
 def test_phase_b_report_uses_review_and_suggestion_sections():
-    from supy.data_model.validation.pipeline.phase_b import (
+    from supy.data_model.validation.pipeline.science_checks import (
         ScienceSuggestion,
         ValidationResult,
         create_science_report,
@@ -5152,7 +5152,7 @@ def test_phase_b_report_uses_review_and_suggestion_sections():
 
 
 def test_phase_b_structured_result_and_rule_order():
-    from supy.data_model.validation.pipeline.phase_b_rules import (
+    from supy.data_model.validation.catalogue import (
         DEFAULT_RULE_ORDER,
         RulesRegistry,
         ValidationResult,
@@ -5219,7 +5219,7 @@ class TestPhaseBRenameAwareLookups:
         return SimpleNamespace(yaml_data={"model": {"physics": physics}})
 
     def test_legacy_capacitance_spelling_satisfies_requirement(self):
-        from supy.data_model.validation.pipeline.phase_b_rules.physics_rules import (
+        from supy.data_model.validation.catalogue.physics_rules import (
             validate_physics_parameters,
         )
 
@@ -5260,7 +5260,7 @@ class TestPhaseBRenameAwareLookups:
         assert get_stebbs_block(physics) == {}
 
     def test_genuinely_absent_capacitance_still_flagged(self):
-        from supy.data_model.validation.pipeline.phase_b_rules.physics_rules import (
+        from supy.data_model.validation.catalogue.physics_rules import (
             validate_physics_parameters,
         )
 
@@ -5275,7 +5275,7 @@ class TestPhaseBRenameAwareLookups:
         assert len(errors) == 1, "a truly absent required key must still be flagged"
 
     def test_legacy_control_daylight_is_validated_not_skipped(self):
-        from supy.data_model.validation.pipeline.phase_b_rules.stebbs_rules import (
+        from supy.data_model.validation.catalogue.stebbs_rules import (
             check_daylight_control,
         )
 
@@ -5300,7 +5300,7 @@ class TestPhaseBRenameAwareLookups:
         )
 
     def _empty_param_errors(self, physics):
-        from supy.data_model.validation.pipeline.phase_b_rules.physics_rules import (
+        from supy.data_model.validation.catalogue.physics_rules import (
             validate_physics_parameters,
         )
 

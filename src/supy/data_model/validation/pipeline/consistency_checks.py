@@ -31,7 +31,7 @@ from .document import (
     site_gridid_map,
     unwrap_entry,
 )
-from .phase_b_rules.rules_core import (
+from ..catalogue.rules_core import (
     RuleEvaluationRecord,
     compute_rule_verdict,
 )

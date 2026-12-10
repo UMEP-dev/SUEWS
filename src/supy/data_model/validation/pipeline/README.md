@@ -12,7 +12,7 @@ User YAML -> Phase A -> Phase B -> Phase C -> Valid YAML
 
 ## Phases
 
-### Phase A: Configuration Structure Check (`phase_a.py`)
+### Configuration Structure Check (`structure_checks.py`)
 
 - Detects missing parameters against the sample configuration.
 - Reports keys not in the current schema; outdated names are not renamed (gh#2671).
@@ -20,9 +20,9 @@ User YAML -> Phase A -> Phase B -> Phase C -> Valid YAML
 - Validates forcing data by default.
 - Writes structural updates and null placeholders.
 
-### Phase B: Physics and Scientific Validation (`phase_b.py`)
+### Physics and Scientific Validation (`science_checks.py`)
 
-- Runs ordered validation rules from `phase_b_rules/`.
+- Runs ordered validation rules from `validation/catalogue/`.
 - Checks physics parameters, option dependencies, land-cover fractions,
   geography, irrigation, STEBBS, radiation/albedo/emissivity, and forcing height.
 - Collects scientific initialisation suggestions by default.
@@ -91,10 +91,10 @@ Warnings should never be placed under `NO ACTION NEEDED`.
 
 ## Development Notes
 
-### Phase B Rule Order
+### Catalogue Rule Order
 
 Rule registration is global, but execution order is explicit in
-`phase_b_rules.DEFAULT_RULE_ORDER`:
+`catalogue.DEFAULT_RULE_ORDER`:
 
 1. physics parameters
 2. option dependencies

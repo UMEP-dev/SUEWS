@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Render the tracked validation rulebook from the unified rule catalogue.
 
-The page lists every rule in ``RulesRegistry.catalogue()``: the catalogue-only
-entries of ``STATIC_RULE_CATALOGUE`` and the Phase B rules registered with
-``RulesRegistry.add_rule``. Each entry shows the rule's declared metadata and
-the blocking behaviour and verdict derived from it with the validator's own
-policy functions, so the page cannot drift from what the validator does.
+The page lists every rule in ``RulesRegistry.catalogue()``: the static
+entries of ``STATIC_RULE_CATALOGUE`` and the check functions registered with
+``RulesRegistry.add_rule``. Rules are grouped by configuration section in
+YAML order. Each entry shows the rule's declared metadata and the blocking
+behaviour and verdict derived from it with the validator's own policy
+functions, so the page cannot drift from what the validator does.
 
 Run ``python docs/generate_rulebook_rst.py`` to rewrite the page and
 ``python docs/generate_rulebook_rst.py --check`` to verify that the tracked
@@ -22,7 +23,7 @@ import re
 import sys
 import textwrap
 
-from supy.data_model.validation.pipeline.phase_b_rules import (
+from supy.data_model.validation.catalogue import (
     CANONICAL_BLOCKING_TABLE,
     DEFAULT_RULE_ORDER,
     RuleMetadata,
@@ -41,12 +42,30 @@ _RULE_MODULE_PREFIX = "supy.data_model.validation."
 
 _PROFILES = ("public", "dev")
 
-_PHASE_TITLES = {
-    "A": "Phase A: completeness, policy and forcing",
-    "C": "Phase C: model compatibility and run readiness",
-}
-_PHASE_B_CHECKS = "Phase B: scientific checks"
-_PHASE_B_FIXES = "Phase B: scientific fixes"
+# Configuration sections in top-to-bottom SUEWS YAML order.
+_SECTION_WHOLE = "Whole configuration"
+_SECTION_CONTROL = "``model.control``"
+_SECTION_PHYSICS = "``model.physics``"
+_SECTION_SITE_PROPS = "``sites[*].properties``"
+_SECTION_LAND_COVER = "``sites[*].properties.land_cover``"
+_SECTION_IRRIGATION = "``sites[*].properties.irrigation``"
+_SECTION_VERTICAL_LAYERS = "``sites[*].properties.vertical_layers``"
+_SECTION_BUILDING_STEBBS = (
+    "``sites[*].properties.building_archetype`` and ``stebbs``"
+)
+_SECTION_INITIAL_STATES = "``sites[*].initial_states``"
+
+_SECTION_ORDER: tuple[str, ...] = (
+    _SECTION_WHOLE,
+    _SECTION_CONTROL,
+    _SECTION_PHYSICS,
+    _SECTION_SITE_PROPS,
+    _SECTION_LAND_COVER,
+    _SECTION_IRRIGATION,
+    _SECTION_VERTICAL_LAYERS,
+    _SECTION_BUILDING_STEBBS,
+    _SECTION_INITIAL_STATES,
+)
 
 _BLOCKING_CLASS_MEANINGS = {
     "invariant": "Configurations that would crash or invalidate a run.",
@@ -195,22 +214,124 @@ def _render_rule(
     return lines
 
 
-def _grouped(catalogue: Mapping[str, RuleMetadata]) -> list[tuple[str, list[str]]]:
-    functions = _shipped_rule_functions()
-    phase_b_checks = resolve_rule_execution_order(
-        catalogue, preferred_order=DEFAULT_RULE_ORDER, rule_ids=tuple(functions)
+def _matches_path(path: str, prefix: str) -> bool:
+    return path == prefix or path.startswith(prefix + ".")
+
+
+def _site_subpath(path: str) -> str:
+    """Strip a leading ``sites`` / ``sites.*`` / ``sites[i]`` prefix when present."""
+    for prefix in ("sites.*.", "sites[*].", "sites."):
+        if path.startswith(prefix):
+            return path[len(prefix) :]
+    if path.startswith("sites[") and "]." in path:
+        return path.split("].", 1)[1]
+    return ""
+
+
+_SITE_WRITE_SECTIONS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("properties.building_archetype", "properties.stebbs"), _SECTION_BUILDING_STEBBS),
+    (("properties.land_cover",), _SECTION_LAND_COVER),
+    (("properties.irrigation",), _SECTION_IRRIGATION),
+    (("properties.vertical_layers",), _SECTION_VERTICAL_LAYERS),
+)
+
+_SITE_READ_SECTIONS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("properties.irrigation",), _SECTION_IRRIGATION),
+    (("properties.z",), _SECTION_SITE_PROPS),
+    (("properties.building_archetype", "properties.stebbs"), _SECTION_BUILDING_STEBBS),
+)
+
+_SITE_FALLBACK_READ_SECTIONS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("properties.land_cover",), _SECTION_LAND_COVER),
+    (("properties.vertical_layers",), _SECTION_VERTICAL_LAYERS),
+    (("initial_states",), _SECTION_INITIAL_STATES),
+    (("properties",), _SECTION_SITE_PROPS),
+)
+
+
+def _match_any(paths: Iterable[str], prefixes: tuple[str, ...]) -> bool:
+    return any(_matches_path(p, prefix) for p in paths for prefix in prefixes)
+
+
+def _match_all(paths: Iterable[str], prefixes: tuple[str, ...]) -> bool:
+    items = tuple(paths)
+    return bool(items) and all(
+        any(_matches_path(p, prefix) for prefix in prefixes) for p in items
     )
-    phase_b_fixes = [
-        rule_id
-        for rule_id, meta in catalogue.items()
-        if meta.phase == "B" and rule_id not in functions
-    ]
-    groups = [
-        (_PHASE_TITLES["A"], [r for r, m in catalogue.items() if m.phase == "A"]),
-        (_PHASE_B_CHECKS, list(phase_b_checks)),
-        (_PHASE_B_FIXES, phase_b_fixes),
-        (_PHASE_TITLES["C"], [r for r, m in catalogue.items() if m.phase == "C"]),
-    ]
+
+
+def _section_from_writes(meta: RuleMetadata) -> str:
+    sub_writes = tuple(_site_subpath(p) for p in meta.writes)
+    if _match_any(sub_writes, ("initial_states",)):
+        return _SECTION_INITIAL_STATES
+    for prefixes, section in _SITE_WRITE_SECTIONS:
+        if _match_all(sub_writes, prefixes):
+            return section
+    if meta.category == "MODEL_OPTIONS" and _match_any(meta.reads, ("model.physics",)):
+        return _SECTION_PHYSICS
+    if _match_any(sub_writes, ("properties",)):
+        return _SECTION_SITE_PROPS
+    if _match_any(meta.writes, ("model.control",)):
+        return _SECTION_CONTROL
+    return _SECTION_PHYSICS if _match_any(meta.writes, ("model.physics",)) else _SECTION_WHOLE
+
+
+def _section_from_reads(meta: RuleMetadata) -> str:
+    reads = meta.reads
+    sub_reads = tuple(_site_subpath(p) for p in reads)
+    candidates: tuple[tuple[bool, str], ...] = (
+        (
+            _match_any(reads, ("model.control.forcing", "model.control.output"))
+            or _match_all(reads, ("model.control",)),
+            _SECTION_CONTROL,
+        ),
+        (_match_all(reads, ("model.physics",)), _SECTION_PHYSICS),
+        *(
+            (_match_any(sub_reads, prefixes), section)
+            for prefixes, section in _SITE_READ_SECTIONS
+        ),
+        (
+            _match_any(sub_reads, ("initial_states",))
+            and not _match_any(reads, ("model.physics",)),
+            _SECTION_INITIAL_STATES,
+        ),
+        (
+            bool(reads) and reads[0] == "model.physics" and meta.category == "MODEL_OPTIONS",
+            _SECTION_PHYSICS,
+        ),
+        *(
+            (_match_any(sub_reads, prefixes), section)
+            for prefixes, section in _SITE_FALLBACK_READ_SECTIONS
+        ),
+        (_match_any(reads, ("model.control",)), _SECTION_CONTROL),
+        (_match_any(reads, ("model.physics",)), _SECTION_PHYSICS),
+    )
+    return next((section for matched, section in candidates if matched), _SECTION_WHOLE)
+
+
+def _section_for_rule(meta: RuleMetadata) -> str:
+    """Derive a rule's YAML configuration section from its declared footprint."""
+    if set(meta.reads) == {"model", "sites"} or (not meta.reads and not meta.writes):
+        return _SECTION_WHOLE
+    return _section_from_writes(meta) if meta.writes else _section_from_reads(meta)
+
+
+def _grouped(catalogue: Mapping[str, RuleMetadata]) -> list[tuple[str, list[str]]]:
+    buckets: dict[str, list[str]] = {section: [] for section in _SECTION_ORDER}
+    for rule_id, meta in catalogue.items():
+        section = _section_for_rule(meta)
+        buckets[section].append(rule_id)
+
+    groups: list[tuple[str, list[str]]] = []
+    for section in _SECTION_ORDER:
+        bucket = buckets[section]
+        if not bucket:
+            continue
+        ordered = resolve_rule_execution_order(
+            catalogue, preferred_order=DEFAULT_RULE_ORDER, rule_ids=bucket
+        )
+        groups.append((section, list(ordered)))
+
     placed = [rule_id for _, rule_ids in groups for rule_id in rule_ids]
     if sorted(placed) != sorted(catalogue):
         missing = sorted(set(catalogue) - set(placed))
@@ -250,20 +371,20 @@ def _render_summary(
     lines = [
         ".. list-table:: All rules",
         "   :header-rows: 1",
-        "   :widths: 34 8 22 20 16",
+        "   :widths: 26 28 16 18 12",
         "",
         "   * - Rule",
-        "     - Phase",
+        "     - Section",
         "     - Category",
         "     - Blocking class",
         "     - Fix",
     ]
-    for _, rule_ids in groups:
+    for section, rule_ids in groups:
         for rule_id in rule_ids:
             meta = catalogue[rule_id]
             lines.extend([
                 f"   * - :ref:`{rule_id} <{_label(rule_id)}>`",
-                f"     - {meta.phase}",
+                f"     - {section}",
                 f"     - ``{meta.category}``",
                 f"     - ``{meta.blocking_class}``",
                 f"     - ``{meta.fix}``",
@@ -296,12 +417,13 @@ def render_rulebook() -> str:
     ]
     lines.extend(_heading("Reading the rulebook", "-"))
     lines.extend([
-        "Each rule belongs to one validation phase and declares a *blocking class*.",
-        "Only findings reported as errors can block. An error blocks when the",
-        "rule's class blocks in the validation profile (``suews validate --mode",
-        "public`` or ``--mode dev``); otherwise it is reported as a warning.",
-        "Separately, any finding whose verdict is ``needs_input`` or",
-        "``incomplete`` stops the configuration from being reported as runnable.",
+        "Rules are grouped below by configuration section, and each rule",
+        "declares a *blocking class*. Only findings reported as errors can",
+        "block. An error blocks when the rule's class blocks in the validation",
+        "profile (``suews validate --mode public`` or ``--mode dev``);",
+        "otherwise it is reported as a warning. Separately, any finding whose",
+        "verdict is ``needs_input`` or ``incomplete`` stops the configuration",
+        "from being reported as runnable.",
         "",
     ])
     lines.extend(_render_policy_tables())
@@ -318,12 +440,12 @@ def render_rulebook() -> str:
         "the configuration paths a rule inspects and may change (``*`` matches any",
         "site); *Runs after* lists the rules whose results it depends on.",
         "",
-        "These fields state each rule's declared policy in the catalogue. Checks",
-        "in Phases A and C and the scientific fix planners set the verdict of",
-        "their own findings, which can differ for an individual finding; for",
-        "example, a scientific fix that was applied is reported as an applied",
-        "update. The",
-        "description of each rule says what it reports.",
+        "These fields state each rule's declared policy in the catalogue.",
+        "Built-in structural, forcing, model-compatibility, and scientific fix",
+        "checks set the verdict of their own findings, which can differ for an",
+        "individual finding; for example, a scientific fix that was applied is",
+        "reported as an applied update. The description of each rule says what",
+        "it reports.",
         "",
     ])
     lines.extend(_heading("Rule summary", "-"))

@@ -29,7 +29,7 @@ from supy.data_model.configuration import CURRENT_SCHEMA_VERSION
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.model import LAIMethod
 from supy.data_model.core.type import Reference, RefValue
-from supy.data_model.validation.pipeline.phase_a import find_extra_parameters
+from supy.data_model.validation.pipeline.structure_checks import find_extra_parameters
 
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-ROUNDTRIP", "C-VALID")]
 
@@ -163,7 +163,7 @@ class TestSiteLongitudeInput:
             self._load(sample_config_dict, tmp_path, entry)
 
     def test_phase_a_reports_only_actual_site_alias_folds(self):
-        from supy.data_model.validation.pipeline.phase_a import _normalise_phase_a_compatibility
+        from supy.data_model.validation.pipeline.structure_checks import _normalise_phase_a_compatibility
 
         data = {
             "metadata": {"lon": 8},

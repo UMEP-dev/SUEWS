@@ -47,7 +47,7 @@ TABLE_MODULES = (
     "src/supy/data_model/core/field_renames.py",
     "src/supy/data_model/core/physics_families.py",
     "src/supy/data_model/core/df_column_renames.py",
-    "src/supy/data_model/validation/pipeline/phase_a.py",
+    "src/supy/data_model/validation/pipeline/structure_checks.py",
     "src/supy/util/converter/yaml_upgrade.py",
 )
 CODE_MOVES = ("src/supy/util/converter/yaml_upgrade.py",)

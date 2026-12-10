@@ -29,7 +29,7 @@ from supy.data_model.core.type import (
     Reference,
     RefValue,
 )
-from supy.data_model.validation.pipeline.phase_a import (
+from supy.data_model.validation.pipeline.structure_checks import (
     annotate_missing_parameters,
     create_clean_missing_param_annotation,
     find_missing_parameters,

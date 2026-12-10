@@ -40,7 +40,7 @@ from supy.data_model.core.physics_families import (
     flatten_physics_in_config,
 )
 from supy.data_model.core.physics_orthogonal import coerce_orthogonal_to_flat
-from supy.data_model.validation.pipeline.phase_b_rules import (
+from supy.data_model.validation.catalogue import (
     RulesRegistry,
     ValidationContext,
 )

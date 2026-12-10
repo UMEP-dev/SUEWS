@@ -20,7 +20,7 @@ import pytest
 import yaml
 
 from supy.data_model.core import SUEWSConfig
-from supy.data_model.validation.pipeline.phase_a import (
+from supy.data_model.validation.pipeline.structure_checks import (
     RUNTIME_FORCING_WARNING,
     annotate_missing_parameters,
     validate_forcing_data,

@@ -2965,7 +2965,7 @@ def _build_phase_a_rule_evaluations(
     migration_errors=None,
 ) -> list[dict]:
     """Build ``RuleEvaluationRecord`` dicts for Phase A's static catalogue rules."""
-    from .phase_b_rules.rules_core import (  # ruff: ignore[import-outside-top-level]
+    from ..catalogue.rules_core import (  # ruff: ignore[import-outside-top-level]
         RuleEvaluationRecord,
         compute_rule_verdict,
     )

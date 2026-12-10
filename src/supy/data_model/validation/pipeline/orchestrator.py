@@ -40,12 +40,12 @@ from ...core.profile import (
 
 # Import Phase A and B functions
 try:
-    from .phase_a import (
+    from .structure_checks import (
         _MISSING as _PHASE_A_MISSING,
         annotate_missing_parameters,
         detect_nlayer_from_yaml_data,
     )
-    from .phase_b import run_science_check
+    from .science_checks import run_science_check
 except ImportError as e:
     print(f"Error importing required modules: {e}")
     print("Make sure phase modules are in the same directory")
@@ -942,7 +942,7 @@ def _convert_staged_input(
     not parse is left to the structure check, which reports it as before.
     """
     from ..engine import _convert_source_to_current  # noqa: PLC0415
-    from .phase_a import _dump_yaml_text  # noqa: PLC0415
+    from .structure_checks import _dump_yaml_text  # noqa: PLC0415
 
     if preloaded_user_data is _PHASE_A_MISSING:
         try:
@@ -1672,7 +1672,7 @@ def run_phase_c(
     with normalised 24-hour and 10-minute profile keys when needed, renders the text report
     directly from structured issues, and writes the JSON sidecar.
     """
-    from .phase_c import validate_phase_c
+    from .consistency_checks import validate_phase_c
     from .renderers import render_text_report, warn_legacy_phase_deprecation
     from .report_schema import JSON_REPORT_WRITER, PhaseReport
 

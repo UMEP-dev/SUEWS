@@ -30,7 +30,7 @@ from supy.data_model.validation import (
     resolve_rule_execution_order,
     validate_config,
 )
-from supy.data_model.validation.pipeline import phase_b as phase_b_mod
+from supy.data_model.validation.pipeline import science_checks as phase_b_mod
 from supy.data_model.validation.pipeline.document import ConfigPatch
 from supy.data_model.validation.pipeline.patches import (
     PatchPlan,
@@ -42,26 +42,26 @@ from supy.data_model.validation.pipeline.patches import (
     plan_soilstore_initialisation_patches,
     plan_surface_temperature_patches,
 )
-from supy.data_model.validation.pipeline.phase_a import (
+from supy.data_model.validation.pipeline.structure_checks import (
     find_missing_parameters,
     find_missing_parameters_from_schema,
 )
-from supy.data_model.validation.pipeline.phase_b import (
+from supy.data_model.validation.pipeline.science_checks import (
     ScienceSuggestion,
     adjust_model_option_setpointmethod,
     apply_science_suggestions,
     run_fix_recheck_loop,
     run_scientific_adjustment_pipeline,
 )
-from supy.data_model.validation.pipeline.phase_b_rules import (
+from supy.data_model.validation.catalogue import (
     RulesRegistry,
     ValidationContext,
     ValidationResult,
 )
-from supy.data_model.validation.pipeline.phase_b_rules.other_rules import (
+from supy.data_model.validation.catalogue.other_rules import (
     _check_surface_parameters,  # ruff: ignore[import-private-name]
 )
-from supy.data_model.validation.pipeline.phase_c import (
+from supy.data_model.validation.pipeline.consistency_checks import (
     collect_critical_physics_issues,
 )
 from supy.data_model.validation.pipeline.report_schema import (
@@ -200,7 +200,6 @@ def test_incomplete_rule_always_blocks_and_never_passes(
 
     meta = RuleMetadata(
         rule_id="crashing_rule",
-        phase="B",
         blocking_class="advisory",  # Even advisory rules MUST block when incomplete!
         fix="none",
     )
@@ -1123,7 +1122,6 @@ def test_land_cover_verdicts_and_profile_blocking_enforcement(
 
     exp_meta = RuleMetadata(
         rule_id="custom_exp_rule",
-        phase="B",
         blocking_class="experimental_feature",
         fix="none",
     )
@@ -1892,7 +1890,6 @@ def test_profile_downgrading_reconciles_explicit_needs_input_verdict_in_dev(
 
     meta = RuleMetadata(
         rule_id="custom_exp_explicit",
-        phase="B",
         blocking_class="experimental_feature",
         fix="none",
     )
@@ -1977,12 +1974,12 @@ def test_registry_dependency_cycle_surfaces_as_blocking_incomplete_evaluation(
     monkeypatch.setitem(
         RulesRegistry.rule_metadata,
         "cyc_a",
-        RuleMetadata(rule_id="cyc_a", phase="B", depends_on=("cyc_b",)),
+        RuleMetadata(rule_id="cyc_a", depends_on=("cyc_b",)),
     )
     monkeypatch.setitem(
         RulesRegistry.rule_metadata,
         "cyc_b",
-        RuleMetadata(rule_id="cyc_b", phase="B", depends_on=("cyc_a",)),
+        RuleMetadata(rule_id="cyc_b", depends_on=("cyc_a",)),
     )
 
     rep = validate_config(
@@ -2253,7 +2250,6 @@ def test_self_dependency_is_detected_as_cycle_and_blocks_as_incomplete(
     """Explicit self-dependency depends_on=('r',) triggers cycle detection and blocking incomplete status."""
     self_meta = RuleMetadata(
         rule_id="self_cycle_rule",
-        phase="B",
         blocking_class="invariant",
         fix="none",
         depends_on=("self_cycle_rule",),
@@ -2293,13 +2289,12 @@ def test_self_dependency_is_detected_as_cycle_and_blocks_as_incomplete(
 
 def test_multiple_choice_fixes_require_consent_across_all_representations() -> None:
     """fix_kind='multiple' requires consent consistently across RuleMetadata, PlannedAdjustment, ScientificAdjustment, and ScienceSuggestion."""
-    from supy.data_model.validation.pipeline.phase_b import (  # ruff: ignore[import-outside-top-level]
+    from supy.data_model.validation.pipeline.science_checks import (  # ruff: ignore[import-outside-top-level]
         ScientificAdjustment,
     )
 
     meta = RuleMetadata(
         rule_id="multi_choice_rule",
-        phase="B",
         blocking_class="invariant",
         fix="multiple",
         physics=False,
@@ -2601,7 +2596,6 @@ def test_dry_run_rejects_blocking_evaluation_record_without_error_severity(
 
     meta = RuleMetadata(
         rule_id="warn_needs_input_invariant",
-        phase="B",
         blocking_class="invariant",
         fix="none",
     )
@@ -2649,7 +2643,6 @@ def test_blocking_warning_beside_an_error_is_listed_with_the_errors(
 
     meta = RuleMetadata(
         rule_id="warn_needs_input_beside_error",
-        phase="B",
         blocking_class="invariant",
         fix="none",
     )
@@ -2711,7 +2704,7 @@ def test_overflowing_numeric_physics_selector_returns_structured_report(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Overflowing numeric selectors (e.g. 10**400) and activity-resolution crashes never escape as unhandled exceptions."""
-    import supy.data_model.validation.pipeline.phase_a as phase_a_mod  # ruff: ignore[import-outside-top-level]
+    import supy.data_model.validation.pipeline.structure_checks as phase_a_mod  # ruff: ignore[import-outside-top-level]
 
     overflow_cfg = _load_sample_dict()
     overflow_cfg["model"]["physics"]["snow_use"] = {"value": 10**400}
@@ -2749,7 +2742,7 @@ def test_apply_science_suggestions_scopes_wwr_contradiction_guard_to_selected_si
     None
 ):
     """Selecting site 0 window cleanup succeeds even when site 1 has WWR=1 + same_albedo_wall=1."""
-    from supy.data_model.validation.pipeline.phase_b import (  # ruff: ignore[import-outside-top-level]
+    from supy.data_model.validation.pipeline.science_checks import (  # ruff: ignore[import-outside-top-level]
         collect_science_suggestions,
     )
 
@@ -2833,7 +2826,6 @@ def test_failed_post_fix_validation_rolls_back_and_clears_applied_fixes(
 
     meta = RuleMetadata(
         rule_id="post_fix_eval_blocker",
-        phase="B",
         blocking_class="invariant",
         fix="none",
     )
@@ -2918,7 +2910,7 @@ def test_sparse_evaluation_records_yield_partial_not_config_runnable() -> None:
     ]
     for rid in RulesRegistry.rules:
         meta = RulesRegistry.get_metadata(rid)
-        if meta.phase == "B" and meta.level == "config_runnable":
+        if meta.level == "config_runnable":
             full_records.append(
                 RuleEvaluationRecord(
                     rule_id=rid,
@@ -2943,28 +2935,24 @@ def test_dependency_and_recheck_graphs_match_wildcard_and_concrete_field_paths()
     cat = {
         "writer_all_sfr": RuleMetadata(
             rule_id="writer_all_sfr",
-            phase="B",
             blocking_class="advisory",
             fix="unique",
             writes=("sites.*.properties.land_cover.*.sfr",),
         ),
         "reader_paved_sfr": RuleMetadata(
             rule_id="reader_paved_sfr",
-            phase="B",
             blocking_class="invariant",
             fix="none",
             reads=("sites.*.properties.land_cover.paved.sfr",),
         ),
         "reader_site0_paved_sfr": RuleMetadata(
             rule_id="reader_site0_paved_sfr",
-            phase="B",
             blocking_class="invariant",
             fix="none",
             reads=("sites[0].properties.land_cover.paved.sfr",),
         ),
         "reader_paved_alb": RuleMetadata(
             rule_id="reader_paved_alb",
-            phase="B",
             blocking_class="invariant",
             fix="none",
             reads=("sites.*.properties.land_cover.paved.alb",),
@@ -3057,7 +3045,6 @@ def test_dependency_graph_rejects_unknown_prerequisites_and_allows_valid_subset_
     """Unknown/misspelt depends_on fails loudly while valid prerequisites outside a subset pass."""
     bad_meta = RuleMetadata(
         rule_id="bad_rule",
-        phase="B",
         blocking_class="invariant",
         fix="none",
         depends_on=("missing_rule",),
@@ -3070,7 +3057,6 @@ def test_dependency_graph_rejects_unknown_prerequisites_and_allows_valid_subset_
     # Transitive unknown prerequisite is caught even when filtering to the dependent rule.
     dep_of_bad = RuleMetadata(
         rule_id="downstream_rule",
-        phase="B",
         blocking_class="invariant",
         fix="none",
         depends_on=("bad_rule",),
@@ -3084,13 +3070,11 @@ def test_dependency_graph_rejects_unknown_prerequisites_and_allows_valid_subset_
     # Valid prerequisite outside a filtered subset is accepted without emitting a dangling edge.
     parent_meta = RuleMetadata(
         rule_id="parent_rule",
-        phase="A",
         blocking_class="invariant",
         fix="none",
     )
     child_meta = RuleMetadata(
         rule_id="child_rule",
-        phase="B",
         blocking_class="invariant",
         fix="none",
         depends_on=("parent_rule",),
@@ -3147,35 +3131,30 @@ def test_builtin_catalogue_footprints_overlap_indexed_wildcard_and_compact_site_
     base_cat = dict(catalogue)
     base_cat["custom_indexed_writer"] = RuleMetadata(
         rule_id="custom_indexed_writer",
-        phase="B",
         blocking_class="advisory",
         fix="unique",
         writes=("sites[0].properties.land_cover.paved.sfr",),
     )
     base_cat["custom_wildcard_writer"] = RuleMetadata(
         rule_id="custom_wildcard_writer",
-        phase="B",
         blocking_class="advisory",
         fix="unique",
         writes=("sites.*.properties.land_cover.paved.sfr",),
     )
     base_cat["custom_compact_writer"] = RuleMetadata(
         rule_id="custom_compact_writer",
-        phase="B",
         blocking_class="advisory",
         fix="unique",
         writes=("sites.properties.land_cover.paved.sfr",),
     )
     base_cat["custom_init_writer"] = RuleMetadata(
         rule_id="custom_init_writer",
-        phase="B",
         blocking_class="advisory",
         fix="unique",
         writes=("sites[0].initial_states.paved.state",),
     )
     base_cat["custom_site1_reader"] = RuleMetadata(
         rule_id="custom_site1_reader",
-        phase="B",
         blocking_class="invariant",
         fix="none",
         reads=("sites[1].properties.land_cover.paved.sfr",),
@@ -3221,7 +3200,6 @@ def test_run_validation_does_not_mutate_retained_rule_results_across_profiles(
     )
     exp_meta = RuleMetadata(
         rule_id="retained_exp_rule",
-        phase="B",
         blocking_class="experimental_feature",
         fix="none",
     )
@@ -3273,7 +3251,6 @@ def test_completed_report_verdict_is_stable_across_subsequent_registry_changes(
 
     late_meta = RuleMetadata(
         rule_id="late_registered_rule",
-        phase="B",
         blocking_class="invariant",
         fix="none",
     )

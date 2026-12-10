@@ -29,11 +29,11 @@ from supy.data_model.validation import (
     validate_config,
 )
 from supy.data_model.validation.pipeline.document import ConfigPatch
-from supy.data_model.validation.pipeline.phase_b import (
+from supy.data_model.validation.pipeline.science_checks import (
     ScienceSuggestion,
     apply_science_suggestions,
 )
-from supy.data_model.validation.pipeline.phase_b_rules import (
+from supy.data_model.validation.catalogue import (
     RulesRegistry,
     ValidationResult,
 )

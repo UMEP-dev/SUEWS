@@ -71,7 +71,7 @@ def test_snow_free_season_adjustment_output_loads(sample_dict):
     It used to write ``snowalb: null``; with null rejected that would make
     ``suews validate`` fail on the YAML it had just written (gh#2001).
     """
-    from supy.data_model.validation.pipeline.phase_b import (
+    from supy.data_model.validation.pipeline.science_checks import (
         adjust_seasonal_parameters,
     )
 

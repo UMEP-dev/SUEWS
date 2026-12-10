@@ -37,7 +37,7 @@ from .pipeline.patch_normaliser import (
     PatchConflictError,
     detect_patch_conflicts,
 )
-from .pipeline.phase_b_rules import (
+from .catalogue import (
     CANONICAL_BLOCKING_TABLE,
     RuleEvaluationRecord,
     RuleMetadata,

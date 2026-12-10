@@ -1,7 +1,7 @@
-"""Phase B rule registration.
+"""Validator rule catalogue registration.
 
 Rules are imported explicitly for their registration side effects. The execution
-order is kept in one place so scientific validation reports stay deterministic.
+order is kept in one place so validation reports stay deterministic.
 """
 
 from .rules_core import (

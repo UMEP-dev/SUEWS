@@ -30,7 +30,7 @@ from supy.data_model.core._yaml_io import safe_load_yaml
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.model import RCMethod
 from supy.data_model.core.type import RefValue
-from supy.data_model.validation.pipeline.phase_b import (
+from supy.data_model.validation.pipeline.science_checks import (
     apply_science_suggestions,
     collect_science_suggestions,
 )

@@ -22,7 +22,7 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .pipeline.phase_b_rules.rules_core import (
+from .catalogue.rules_core import (
     ConfigVerdict,
     RuleEvaluationRecord,
     compute_rule_verdict,
@@ -333,7 +333,7 @@ def _check_checkpoint_compatibility(
         SUEWSCheckpoint,
         validate_checkpoint_continuity,
     )
-    from .pipeline import phase_a  # noqa: PLC0415
+    from .pipeline import structure_checks as phase_a  # noqa: PLC0415
 
     try:
         if isinstance(checkpoint, SUEWSCheckpoint):
@@ -444,7 +444,7 @@ def _load_effective_config_forcing(
     """Load the effective combined forcing DataFrame for *raw_data* as runtime does."""
     from ...suews_sim import SUEWSSimulation  # noqa: PLC0415
     from ..core._yaml_io import safe_load_yaml  # noqa: PLC0415
-    from .pipeline import phase_a  # noqa: PLC0415
+    from .pipeline import structure_checks as phase_a  # noqa: PLC0415
 
     cfg_data = raw_data
     if not isinstance(cfg_data, Mapping):
@@ -511,7 +511,7 @@ def _validate_effective_config_forcing_and_period(
         resolve_run_period,
         slice_forcing_to_period,
     )
-    from .pipeline import phase_a  # noqa: PLC0415
+    from .pipeline import structure_checks as phase_a  # noqa: PLC0415
 
     tstep: int | None = None
     try:

@@ -4,12 +4,12 @@ from .rules_core import (
     _when_stebbs_default,
 )
 from collections.abc import Mapping
-from ...core.yaml_helpers import (
+from ..core.yaml_helpers import (
     get_ref_or_bare,
     get_value_safe,
 )
-from ...rules.hard_invariants import check_stebbs_internal_shading
-from ...rules.typed_view import TypedConfigView
+from ..rules.hard_invariants import check_stebbs_internal_shading
+from ..rules.typed_view import TypedConfigView
 from typing import List
 import math
 

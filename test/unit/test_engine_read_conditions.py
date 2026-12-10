@@ -45,7 +45,7 @@ pytestmark = [
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _ENGINE_PATH = _REPO_ROOT / "src/supy/data_model/validation/engine.py"
-_PRECHECK_PATH = _REPO_ROOT / "src/supy/data_model/validation/pipeline/phase_a.py"
+_PRECHECK_PATH = _REPO_ROOT / "src/supy/data_model/validation/pipeline/structure_checks.py"
 _READ_CONDITIONS_TEST_PATH = _REPO_ROOT / "test/unit/test_read_conditions.py"
 _SAMPLE_PATH = _REPO_ROOT / "src/supy/sample_data/sample_config.yml"
 _STEBBS_SAMPLE_PATH = (

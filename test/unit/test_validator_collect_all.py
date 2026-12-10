@@ -32,7 +32,7 @@ from supy.data_model.core.physics_families import (
     SpellingClashError,
 )
 from supy.data_model.validation import engine, validate_config
-from supy.data_model.validation.pipeline.phase_b_rules.rules_core import (
+from supy.data_model.validation.catalogue.rules_core import (
     RuleEvaluationRecord,
     _has_full_config_completion_evidence,
 )

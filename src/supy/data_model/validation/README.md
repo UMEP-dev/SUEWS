@@ -12,21 +12,21 @@ validation/
 |-- core/
 |   |-- utils.py               # Shared utility functions
 |   `-- yaml_helpers.py        # YAML scalar/RefValue helpers and CRU/DLS lookup
+|-- catalogue/                 # Unified validator rule catalogue and rules
 |-- rules/
 |   |-- typed_view.py          # Deeply immutable typed view over YAML mappings
 |   |-- readonly_model.py      # Deeply immutable proxy over Pydantic models
 |   |-- hard_invariants.py     # Tier-1 hard invariants shared with Pydantic models
-|   `-- advisory.py            # Tier-2 scientific advisories (Phase B warnings)
+|   `-- advisory.py            # Tier-2 scientific advisories
 `-- pipeline/
     |-- document.py            # ConfigDocument, RefValue helpers, ConfigPatch
     |-- style_ledger.py        # Per-path YAML authoring style ledger and dumper
     |-- patch_normaliser.py    # Patch normalisation with original values and inversion
     |-- orchestrator.py        # Transactional staged pipeline orchestration
-    |-- patches.py             # Pure Phase B scientific patch planners
-    |-- phase_a.py             # Schema-driven structural completeness
-    |-- phase_b.py             # Scientific validation and patch application
-    |-- phase_b_rules/         # Ordered Phase B validation rules
-    |-- phase_c.py             # Single-pass Pydantic model validation
+    |-- patches.py             # Pure scientific patch planners
+    |-- structure_checks.py    # Schema-driven structural completeness
+    |-- science_checks.py      # Scientific validation and patch application
+    |-- consistency_checks.py  # Single-pass Pydantic model validation
     |-- renderers.py           # Pure structured text report renderer
     |-- report_schema.py       # Canonical Issue / PhaseReport / ValidationReport
     `-- report_writer.py       # Report file I/O
@@ -100,11 +100,11 @@ Reports use `ACTION NEEDED`, `REVIEW ADVISED`, `SUGGESTED UPDATES`,
 
 ## Development Guidelines
 
-### Adding Phase B Rules
+### Adding Catalogue Rules
 
-1. Add the rule implementation to the appropriate file in `phase_b_rules/`.
+1. Add the rule implementation to the appropriate file in `catalogue/`.
 2. Register it with `RulesRegistry.add_rule("rule_id")`.
-3. Add the rule id to `DEFAULT_RULE_ORDER` in `phase_b_rules/__init__.py`.
+3. Add the rule id to `DEFAULT_RULE_ORDER` in `catalogue/__init__.py`.
 4. Return `ValidationResult` objects with stable severity values.
 
 ### Adding Scientific Transformations

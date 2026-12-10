@@ -29,10 +29,10 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel
 
-from ...rules.readonly_model import ReadOnlyModelProxy, freeze_model
-from ....core.field_errors import InvalidFieldValue
-from ...rules.typed_view import TypedConfigView
-from ..document import deep_freeze, thaw_copy
+from ..rules.readonly_model import ReadOnlyModelProxy, freeze_model
+from ...core.field_errors import InvalidFieldValue
+from ..rules.typed_view import TypedConfigView
+from ..pipeline.document import deep_freeze, thaw_copy
 
 
 logger = logging.getLogger("supy.data_model")
@@ -177,7 +177,6 @@ class RuleMetadata:
     """
 
     rule_id: str
-    phase: str = "B"
     category: str = "GENERAL"
     blocking_class: BlockingClass = "invariant"
     fix: FixKind = "none"
@@ -361,7 +360,7 @@ def _snapshot_required_config_rules() -> tuple[frozenset[str], frozenset[str]]:
     required_accounted = set(_MANDATORY_ACCOUNTED_CONFIG_RULES)
     for rid in RulesRegistry.rules:
         meta = RulesRegistry.get_metadata(rid)
-        if meta.phase != "B" or meta.level != "config_runnable":
+        if meta.level != "config_runnable":
             continue
         if meta.when is None:
             required_completed.add(rid)
@@ -685,7 +684,6 @@ def build_rule_dependency_graph(
     for rid in selected:
         _ancestors_of(rid)
 
-    _PHASE_RANK = {"A": 0, "B": 1, "C": 2}
     graph: dict[str, tuple[str, ...]] = {}
     for rid in selected:
         meta = catalogue[rid]
@@ -696,7 +694,6 @@ def build_rule_dependency_graph(
                 deps.append(dep)
                 seen.add(dep)
         if meta.reads:
-            reader_phase_rank = _PHASE_RANK.get(meta.phase, 1)
             for other_id in selected:
                 if other_id == rid or other_id in seen:
                     continue
@@ -705,18 +702,10 @@ def build_rule_dependency_graph(
                 other_meta = catalogue[other_id]
                 if not other_meta.writes:
                     continue
-                writer_phase_rank = _PHASE_RANK.get(other_meta.phase, 1)
-                # Never create backward cross-phase edges (e.g. Phase B fix -> Phase A check).
-                if writer_phase_rank > reader_phase_rank:
-                    continue
-                # Within the same phase, a post-check fix planner (one with
-                # explicit check prerequisites) feeds into recheck rather than
-                # preceding pure read-only check rules in initial execution order.
-                if (
-                    writer_phase_rank == reader_phase_rank
-                    and other_meta.depends_on
-                    and not meta.writes
-                ):
+                # A post-check fix planner (one with explicit check prerequisites)
+                # feeds into recheck rather than preceding pure read-only check
+                # rules in initial execution order.
+                if other_meta.depends_on and not meta.writes:
                     continue
                 # Avoid inferring a mutual cycle when both rules write into the
                 # other's reads (those are independent planners sharing a subtree).
@@ -866,8 +855,8 @@ def _when_never(_view: TypedConfigView) -> bool:
     return False
 
 
-# Canonical catalogue metadata for non-Phase-B rules and scientific fix rules
-# (#2348 Roadmap h / #600 carryover, strictly excluding #1973).
+# Canonical catalogue metadata for built-in structural, forcing,
+# model-compatibility, and scientific fix rules.
 STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     "experimental_features": RuleMetadata(
         rule_id="experimental_features",
@@ -877,7 +866,6 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "STEBBS selector. Each one is a blocking error in the ``public`` "
             "profile and a non-blocking warning in the ``dev`` profile."
         ),
-        phase="A",
         category="POLICY",
         blocking_class="experimental_feature",
         fix="none",
@@ -897,7 +885,6 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "moisture set the legacy way is a blocking error until the "
             "configuration is converted."
         ),
-        phase="A",
         category="STRUCTURE",
         blocking_class="invariant",
         fix="none",
@@ -918,7 +905,6 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "mismatch is a blocking error; arrays that are too short are padded "
             "with nulls for the user to fill in."
         ),
-        phase="A",
         category="STRUCTURE",
         blocking_class="invariant",
         fix="none",
@@ -937,7 +923,6 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "supplied at run time; it is reported as a warning and the check is "
             "skipped."
         ),
-        phase="A",
         category="FORCING",
         blocking_class="invariant",
         fix="none",
@@ -955,7 +940,6 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "period. Any failure is a blocking error. Runs only when forcing checks "
             "are enabled and ``forcing_data`` passed."
         ),
-        phase="A",
         category="FORCING",
         blocking_class="invariant",
         fix="none",
@@ -978,7 +962,6 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "forcing, and pass the simulation backend's preflight check. Each "
             "failure is a blocking error."
         ),
-        phase="C",
         category="RUNTIME",
         blocking_class="invariant",
         fix="none",
@@ -994,7 +977,6 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "missing backend marks the check as skipped; when assessing a loaded "
             "simulation, it is a blocking error."
         ),
-        phase="C",
         category="RUNTIME",
         blocking_class="invariant",
         fix="none",
@@ -1011,7 +993,6 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "rejected while preparing the model, and failures of the final "
             "engine-contract check, are blocking errors too."
         ),
-        phase="C",
         category="CONFIG_CONSISTENCY",
         blocking_class="invariant",
         fix="none",
@@ -1026,10 +1007,9 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "STEBBS is active, the STEBBS switches under ``model.physics.stebbs`` "
             "(``ohm_inc_qf`` is skipped when OHM is not used). An option set "
             "explicitly to null is a blocking error. Options missing altogether are "
-            "reported here only when the pipeline does not include Phase A, which "
+            "reported here only when ``schema_completeness`` did not run, as it "
             "reports them otherwise."
         ),
-        phase="C",
         category="CONFIG_CONSISTENCY",
         blocking_class="invariant",
         fix="none",
@@ -1046,7 +1026,6 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "blocking error. All-zero, non-finite or out-of-range fractions are "
             "also blocking errors."
         ),
-        phase="C",
         category="LAND_COVER",
         blocking_class="invariant",
         fix="none",
@@ -1063,7 +1042,6 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "surface with the largest fraction, so that the fractions sum to "
             "exactly 1.0."
         ),
-        phase="B",
         category="LAND_COVER",
         blocking_class="advisory",
         fix="unique",
@@ -1086,7 +1064,6 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "monthly and annual air-temperature metrics. Only fields that are "
             "present and differ from the target are changed."
         ),
-        phase="B",
         category="SEASONAL",
         blocking_class="advisory",
         fix="unique",
@@ -1119,7 +1096,6 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "changed. In summer and in the tropics, proposes removing the initial "
             "snow albedo ``snowalb``."
         ),
-        phase="B",
         category="SEASONAL",
         blocking_class="advisory",
         fix="unique",
@@ -1142,7 +1118,6 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "supplied value from zero to the capacity is kept, including one "
             "below 10 mm, which the ``land_cover`` rule reports as a dry start."
         ),
-        phase="B",
         category="INITIAL_STATES",
         blocking_class="advisory",
         fix="unique",
@@ -1161,7 +1136,6 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "cold start. No check or fix implements it yet, so it is always "
             "recorded as skipped and changes nothing."
         ),
-        phase="B",
         category="INITIAL_STATES",
         blocking_class="advisory",
         fix="multiple",
@@ -1184,7 +1158,6 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "proposes the missing day; a complete pair is never overwritten. Needs "
             "a start date."
         ),
-        phase="B",
         category="GEOGRAPHY",
         blocking_class="advisory",
         fix="unique",
@@ -1204,7 +1177,6 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "roof and wall, ``fraction_heat_capacity_roof_external`` and "
             "``fraction_heat_capacity_wall_external``, to 0.5."
         ),
-        phase="B",
         category="MODEL_OPTIONS",
         blocking_class="advisory",
         fix="unique",
@@ -1227,7 +1199,6 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "calculation reads) and the biogenic CO2 parameters of the vegetated "
             "surfaces."
         ),
-        phase="B",
         category="MODEL_OPTIONS",
         blocking_class="advisory",
         fix="unique",
@@ -1249,7 +1220,6 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "``setpoint_temperature_cooling_air``; with 0 or 1 it proposes nulling "
             "the corresponding ``profile_setpoint_temperature_*`` profiles."
         ),
-        phase="B",
         category="MODEL_OPTIONS",
         blocking_class="advisory",
         fix="unique",
@@ -1274,7 +1244,6 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "``same_emissivity_wall`` set to 1 is a blocking contradiction, and no "
             "fixes are applied."
         ),
-        phase="B",
         category="MODEL_OPTIONS",
         blocking_class="advisory",
         fix="unique",
@@ -1394,7 +1363,7 @@ class ValidationResult:
         Imported lazily to keep ``rules_core`` independent of the
         ``report_schema`` module's import order.
         """
-        from ..report_schema import Issue, SEVERITY_INFO
+        from ..pipeline.report_schema import Issue, SEVERITY_INFO
 
         severity = (self.severity or self.status or SEVERITY_INFO).upper()
         code = self.code or f"B.{self.category}.{self.parameter}".upper()
@@ -1484,7 +1453,7 @@ class RulesRegistry:
             return cls.rule_metadata[rule_id]
         if rule_id in STATIC_RULE_CATALOGUE:
             return STATIC_RULE_CATALOGUE[rule_id]
-        return RuleMetadata(rule_id=rule_id, phase="B")
+        return RuleMetadata(rule_id=rule_id)
 
     @classmethod
     def catalogue(cls) -> Mapping[str, RuleMetadata]:
@@ -1492,7 +1461,7 @@ class RulesRegistry:
         merged: dict[str, RuleMetadata] = dict(STATIC_RULE_CATALOGUE)
         merged.update(cls.rule_metadata)
         for rule_id in cls.rules:
-            merged.setdefault(rule_id, RuleMetadata(rule_id=rule_id, phase="B"))
+            merged.setdefault(rule_id, RuleMetadata(rule_id=rule_id))
         return MappingProxyType(merged)
 
     @classmethod
@@ -1527,7 +1496,6 @@ class RulesRegistry:
         rule_id: str,
         *,
         metadata: RuleMetadata | None = None,
-        phase: str = "B",
         category: str = "GENERAL",
         blocking_class: BlockingClass = "invariant",
         fix: FixKind = "none",
@@ -1542,7 +1510,6 @@ class RulesRegistry:
     ):
         meta = metadata or RuleMetadata(
             rule_id=rule_id,
-            phase=phase,
             category=category,
             blocking_class=blocking_class,
             fix=fix,

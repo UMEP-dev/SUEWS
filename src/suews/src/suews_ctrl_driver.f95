@@ -2485,9 +2485,13 @@ CONTAINS
          phenState => modState%phenState, &
          stebbsState => modState%stebbsState, &
          ohmState => modState%ohmState &
+         flagState => modState%flagState
          )
 
          ASSOCIATE ( &
+            use_stebbs => flagState%use_stebbs
+            use_beers => flagState%use_beers
+            use_spartacus => flagState%use_spartacus
             nlayer => siteInfo%nlayer, &
             ehcPrm => siteInfo%ehc, &
             pavedPrm => siteInfo%lc_paved, &
@@ -2808,15 +2812,28 @@ CONTAINS
                END IF
 
                !==============use STEBBS to get localised surface temperature and storage heat flux==================
+
                ! MP 12 Sep 2024: STEBBS is a simplified BEM
-               IF (config%stebbsmethod == STEBBS_DEFAULT .OR. config%stebbsmethod == STEBBS_PROVIDED) THEN
-                  IF (Diagnose == 1) WRITE (*, *) 'Calling STEBBS...'
-                  CALL stebbsonlinecouple( &
-                     clock, config, forcing, siteInfo, & ! input
-                     modState, & ! input/output:
-                     datetimeLine, nlayer, & ! input
-                     dataOutLineSTEBBS) ! output
-                  IF (supy_error_flag()) RETURN
+               IF (use_stebbs) THEN
+                  ! STEBBS requires spartacus or BEERS for wall/roof irradiances
+                  IF (.NOT. use_spartacus .AND. .NOT. use_beers) THEN
+                     QS_surf = -999.0D0
+                     QS_roof = -999.0D0
+                     QS_wall = -999.0D0
+                     dataOutLineSTEBBS = -999.0D0
+                     CALL set_supy_error(122, &
+                        'SUEWS_cal_Qs: STEBBS requires BEERS or SPARTACUS-Surface for roof and wall irradiance')
+                     RETURN
+                     
+                  ELSE
+                     IF (Diagnose == 1) WRITE (*, *) 'Calling STEBBS...'
+                     CALL stebbsonlinecouple( &
+                        clock, config, forcing, siteInfo, & ! input
+                        modState, & ! input/output:
+                        datetimeLine, nlayer, & ! input
+                        dataOutLineSTEBBS) ! output
+                     IF (supy_error_flag()) RETURN
+                  END IF
                END IF
 
                IF (EmissionsMethod == 7) THEN

@@ -1811,6 +1811,22 @@ def test_place_output_file_replaces_atomically_without_mutating_hardlink_target(
     assert dst_hardlink.stat().st_ino != orig_inode
     assert not list(dst_dir.glob("*.tmp"))
 
+    # Also verify atomic symlink replacement leaves the external target intact.
+    src_file2 = src_dir / "SUEWS_Soil.txt"
+    src_file2.write_text("new-soil-content\n", encoding="utf-8")
+    ext_symlink_target = ext_dir / "symlink_target.txt"
+    ext_symlink_target.write_text("symlink-keep-me\n", encoding="utf-8")
+    dst_symlink = dst_dir / "SUEWS_Soil.txt"
+    try:
+        dst_symlink.symlink_to(ext_symlink_target)
+    except (NotImplementedError, OSError):
+        return
+    table_mod._place_output_file(src_file2, dst_symlink)
+    assert not dst_symlink.is_symlink()
+    assert dst_symlink.read_text(encoding="utf-8") == "new-soil-content\n"
+    assert ext_symlink_target.read_text(encoding="utf-8") == "symlink-keep-me\n"
+    assert not list(dst_dir.glob("*.tmp"))
+
 
 def test_convert_table_reused_debug_dir_isolates_run_and_never_follows_preexisting_symlinks(
     tmp_path,
@@ -1894,6 +1910,15 @@ def test_convert_to_yaml_autodetects_2025a_with_padded_fileinputpath(tmp_path):
     assert padded != rc_text
     rc_path.write_text(padded, encoding="utf-8")
 
+    # Inject an out-of-range legacy initial albedo (below deciduous [albmin, albmax])
+    # to confirm auto-detected 2025a staging relaxes strict_initial_state_bounds
+    # identically to explicit from_ver="2025a".
+    ic_path = src_dir / "Input" / "InitialConditionsKc_2011.nml"
+    ic_text = ic_path.read_text(encoding="utf-8")
+    ic_updated = re.sub(r"\n/\s*$", "\nalbdectr0=0.05\n/\n", ic_text)
+    assert ic_updated != ic_text
+    ic_path.write_text(ic_updated, encoding="utf-8")
+
     out_auto = tmp_path / "auto.yml"
     out_explicit = tmp_path / "explicit.yml"
     convert_to_yaml(str(rc_path), str(out_auto), from_ver=None, validate_profiles=False)
@@ -1907,3 +1932,15 @@ def test_convert_to_yaml_autodetects_2025a_with_padded_fileinputpath(tmp_path):
     explicit_doc = yaml.safe_load(out_explicit.read_text(encoding="utf-8"))
     assert auto_doc["sites"] == explicit_doc["sites"]
     assert auto_doc["model"]["physics"] == explicit_doc["model"]["physics"]
+    assert auto_doc.get("strict_initial_state_bounds") is False
+    assert (
+        auto_doc.get("strict_initial_state_bounds")
+        == explicit_doc.get("strict_initial_state_bounds")
+    )
+
+    from supy.data_model.core import SUEWSConfig
+
+    auto_cfg = SUEWSConfig.from_yaml(out_auto)
+    explicit_cfg = SUEWSConfig.from_yaml(out_explicit)
+    assert auto_cfg.strict_initial_state_bounds is False
+    assert explicit_cfg.strict_initial_state_bounds is False

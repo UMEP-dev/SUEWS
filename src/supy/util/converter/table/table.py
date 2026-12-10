@@ -1384,8 +1384,6 @@ def _place_output_file(src: Path, dst: Path) -> None:
         ) as handle:
             tmp_path = Path(handle.name)
         shutil.copy2(src, tmp_path)
-        if dst.is_symlink():
-            dst.unlink()
         os.replace(tmp_path, dst)
         tmp_path = None
         src.unlink(missing_ok=True)

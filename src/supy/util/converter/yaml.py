@@ -123,7 +123,7 @@ def _load_tables(
                         validate_profiles,
                         list_warnings,
                     ),
-                    None,
+                    TABLE_VER_CURRENT,
                 )
             except _TableLoadError:
                 raise click.ClickException(

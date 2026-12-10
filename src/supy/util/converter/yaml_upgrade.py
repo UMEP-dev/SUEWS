@@ -1939,6 +1939,9 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
             candidate = _migrate_2026_6_dev24_to_2026_6_dev25(candidate)
         finally:
             _LOG_SINK.reset(token)
+        # Removed in dev26; the dev26 step drops (and logs) it on the real
+        # result, so only this throwaway candidate is cleaned silently here.
+        _clear_narp_trans_site_for_candidate(candidate)
         candidate["schema_version"] = CURRENT_SCHEMA_VERSION
         from pydantic import ValidationError
 
@@ -4280,6 +4283,82 @@ _HANDLERS["2026.6.dev24", "2026.6.dev24"] = _HANDLERS[
 ]
 _HANDLERS["2026.6.dev24", CURRENT_SCHEMA_VERSION] = _migrate_2026_6_dev24_to_2026_6_dev25
 
+_NARP_TRANS_SITE_DROP_REASON = (
+    "never read by the model: the kernel only used it for NARP longwave "
+    "options 4/5, which no net_radiation setting selects; removed in "
+    "schema 2026.6.dev26 (gh#2651)"
+)
+
+
+def _drop_narp_trans_site(cfg: dict) -> dict:
+    """Drop the unused ``sites[*].properties.narp_trans_site`` key (gh#2651).
+
+    The value never reached the model (see ``_NARP_TRANS_SITE_DROP_REASON``),
+    so dropping it changes no output; the log line tells the user it went.
+    The input is not modified: a copy is returned when a key is dropped, so
+    callers can compare before and after (``suews schema migrate`` does).
+    """
+    sites = cfg.get("sites") if isinstance(cfg, dict) else None
+    if not isinstance(sites, list) or not any(
+        isinstance(site, dict)
+        and isinstance(site.get("properties"), dict)
+        and "narp_trans_site" in site["properties"]
+        for site in sites
+    ):
+        return cfg
+    cfg = deepcopy(cfg)
+    for index, site in enumerate(cfg["sites"]):
+        props = site.get("properties") if isinstance(site, dict) else None
+        if isinstance(props, dict):
+            # Detach first: YAML anchors can make sites, or their properties,
+            # share one mapping, and each site should log its own removal.
+            cfg["sites"][index] = site = dict(site)
+            site["properties"] = props = dict(props)
+            _drop_obsolete_field(
+                props,
+                "narp_trans_site",
+                f"sites[{index}]: {_NARP_TRANS_SITE_DROP_REASON}",
+            )
+    return cfg
+
+
+def _clear_narp_trans_site_for_candidate(candidate: dict) -> None:
+    """Silently drop ``narp_trans_site`` from a throwaway validation candidate.
+
+    Used where an intermediate copy is validated against the current model
+    before the dev26 step has run on the real result, which logs the drop.
+    """
+    for site in candidate.get("sites") or []:
+        props = site.get("properties") if isinstance(site, dict) else None
+        if isinstance(props, dict):
+            props.pop("narp_trans_site", None)
+
+
+def _with_narp_trans_site_drop_delta(handler):
+    @wraps(handler)
+    def migrate(cfg, *, migration_context=None):
+        cfg = apply_migration_handler(
+            handler, deepcopy(cfg), migration_context=migration_context
+        )
+        return _drop_narp_trans_site(cfg)
+
+    return migrate
+
+
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+        _HANDLERS[_source, "2026.6.dev25"] = _handler
+        _HANDLERS[_source, _target] = _with_narp_trans_site_drop_delta(_handler)
+_prev_same_version = _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
+_HANDLERS["2026.6.dev25", "2026.6.dev25"] = _prev_same_version
+_HANDLERS["2026.6.dev25", CURRENT_SCHEMA_VERSION] = _with_narp_trans_site_drop_delta(
+    _prev_same_version
+)
+_HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = (
+    _with_narp_trans_site_drop_delta(_prev_same_version)
+)
+
+
 def _propagate_2025_10_wallx1_to_roof(cfg: dict) -> dict:
     """Copy 2025.10 ``building_archetype.Wallx1`` to ``Roofx1`` when absent (gh#2742).
 
@@ -4312,8 +4391,6 @@ def _with_2025_10_wallx1_propagation(
 
     migrate._base_handler = handler
     return migrate
-
-
 # 2025.10 (the 2025.10.15 shape) has the 2025.12 layout less the fields
 # 2025.11.20 added, so it takes every 2025.12 route after propagating its
 # shared Wallx1 weighting to Roofx1 (gh#2742). Keep this the last

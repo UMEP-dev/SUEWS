@@ -32,7 +32,7 @@ the structure and format of the configuration file:
   compatibility matrix.
 
 Schema version is distinct from the SUEWS model version. A line such as
-``schema_version: "2026.6.dev25"`` describes the shape of the configuration
+``schema_version: "2026.6.dev26"`` describes the shape of the configuration
 file, while the SUEWS version you installed (for example
 ``2026.4.3``) describes the model code. One schema may validate many
 model releases.
@@ -45,7 +45,7 @@ Add the ``schema_version`` field to the top level of your configuration:
 .. code-block:: yaml
 
    name: my_urban_config
-   schema_version: "2026.6.dev25"
+   schema_version: "2026.6.dev26"
    description: Urban climate simulation for central London
    model:
      # ... model configuration ...
@@ -191,7 +191,15 @@ the schema that shipped with it in the model-version registry,
 ``src/supy/_model_registry/registry.yaml`` (queryable with
 ``supy.schema_for``; see :ref:`benchmark_drift`).
 
-**Schema 2026.6.dev25** (current development version)
+**Schema 2026.6.dev26** (current development version)
+
+   Removes the unused site property ``narp_trans_site`` (#2651). The kernel
+   read it only in unreachable NARP longwave options 4 and 5. Migration from
+   2026.6.dev25 drops ``sites[*].properties.narp_trans_site`` with an explicit
+   log; model output is unchanged. Run ``suews schema migrate config.yml``
+   to save a configuration without the retired field.
+
+**Schema 2026.6.dev25** (development)
 
    The loader reads only the current schema. Every configuration node,
    ``ref`` blocks and profile blocks included, refuses keys it does not

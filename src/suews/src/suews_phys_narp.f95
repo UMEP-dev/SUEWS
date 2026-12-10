@@ -19,12 +19,10 @@ MODULE module_phys_narp
    ! 1 - LDOWN Observed (add data as last column in met file)
    ! 2 - LDOWN modelled from observed FCLD (add data as last column in met file)
    ! 3 - LDOWN modelled from FCLD(RH,TA)
-   ! 4 - LDOWN modelled from FCLD(Kdown); i.e. day FCLD only
-   !     cloud fraction is kept constant throught the night (Offerle et al. 2003, JAM)
-   ! 5 - Option 3 at night and 4 during the day (might cause discontinuities in LDOWN)
    USE module_ctrl_const_allocate, ONLY: DEG2RAD
    !SUEWS   L. Jarvi - Oct 2010
-   !Currently LDOWN options 4 and 5 commented out in order to reduce input files.
+   !LDOWN options 4 and 5 of the original NARP (FCLD from Kdown, Offerle et al. 2003)
+   !were never enabled in SUEWS and were removed with the narp_trans_site input (gh#2651).
    !Last modified:
    ! TS 06 Aug 2017 - interface modified to receive explict input and output arguments
    ! LJ 27 Jan 2016 - Removal of tabs, cleaning of the code
@@ -34,7 +32,7 @@ MODULE module_phys_narp
    ! in the main program
    ! LJ Oct 2012 - Zenith angle change in the calculation of albedo added
    ! sg feb 2012 - Allocatable array module added
-   USE module_ctrl_const_mathconst, ONLY: pi, RAD2DEG
+   USE module_ctrl_const_mathconst, ONLY: RAD2DEG
    !==============================================================================================
    USE module_util_time, ONLY: day2month, dectime_to_timevec
    USE module_ctrl_error_state, ONLY: set_supy_error, supy_error_flag
@@ -130,8 +128,8 @@ CONTAINS
    !==============================================================================
    SUBROUTINE NARP( &
       nsurf, sfr_surf, tsfc_surf, SnowFrac, alb, emis, IceFrac, & ! input:
-      NARP_TRANS_SITE, NARP_EMIS_SNOW, &
-      DTIME, ZENITH_deg, kdown, Temp_C, RH, Press_hPa, qn1_obs, ldown_obs, fcld_obs, &
+      NARP_EMIS_SNOW, &
+      ZENITH_deg, kdown, Temp_C, RH, Press_hPa, qn1_obs, ldown_obs, fcld_obs, &
       SnowAlb, &
       AlbedoChoice, ldown_option, &
       NetRadiationMethod_use, DiagQN, &
@@ -160,7 +158,6 @@ CONTAINS
       !QSTAR_S         = net all wave radiation for SnowPack
 
       !INPUT FIELDS
-      !DTIME (days) = local time, not daylight savings
       !KDOWN (W/m2) = incoming solar radiation
       !T (DEG C)    = air temperature near model height
       !RH (%)       = relative humidity near model height
@@ -172,16 +169,13 @@ CONTAINS
       ! TemP_K = air temperature in K
       ! ES_hPs = saturation vapor pressure (hPa)
       ! EA_Pa = vapor pressure (hPa)
-      ! TD = dewpoint (C)
       ! ZENITH = solar zenith angle
       ! albedo_snowfree = surface albedo
       ! EMIS0 = surface emissivity
       ! EMIS_A = atmospheric emissivity
-      ! TRANS = atmospheric transmissivity
       ! LUPCORR = correction for surface heating by kdown (W/m2)
       ! SIGMATK4 = energy flux density
       ! KDOWN_HR = hourly average insolation
-      ! DOY = day of year
 
       !Modified by LJ to calcuate snow free and SnowPack components (May 2013)
       !Modified to define variables in data_in module
@@ -194,7 +188,6 @@ CONTAINS
       REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(in) :: IceFrac
       ! REAL(KIND(1D0)),DIMENSION(365),INTENT(in) ::NARP_G
 
-      REAL(KIND(1D0)), INTENT(in) :: DTIME
       REAL(KIND(1D0)), INTENT(in) :: ZENITH_deg
       ! REAL(KIND(1D0)), INTENT(in) :: tsurf_0
       REAL(KIND(1D0)), INTENT(in) :: kdown
@@ -205,7 +198,6 @@ CONTAINS
       REAL(KIND(1D0)), INTENT(in) :: ldown_obs
       REAL(KIND(1D0)), INTENT(in) :: fcld_obs ! observed cloud fraction [0-1] for ldown_option 2
       REAL(KIND(1D0)), INTENT(in) :: SnowAlb
-      REAL(KIND(1D0)), INTENT(in) :: NARP_TRANS_SITE
       REAL(KIND(1D0)), INTENT(in) :: NARP_EMIS_SNOW
 
       INTEGER, INTENT(in) :: nsurf
@@ -244,20 +236,17 @@ CONTAINS
       REAL(KIND(1D0)), DIMENSION(nsurf) :: Tsurf_ind_nosnow
       REAL(KIND(1D0)), DIMENSION(nsurf) :: lup_ind_snow
 
-      REAL(KIND(1D0)) :: Temp_K, TD, ZENITH, QSTAR, QSTAR_SNOW, KUP_SNOW, LUP_SNOW
+      REAL(KIND(1D0)) :: Temp_K, ZENITH, QSTAR, QSTAR_SNOW, KUP_SNOW, LUP_SNOW
       REAL(KIND(1D0)) :: TSURF_SNOW_K, TSURF_SNOW_C, KUP, LUP, TSURF_K, TSURF_C
-      REAL(KIND(1D0)) :: EMIS0, EMIS_A, TRANS !,RH,DTIME,KDOWN
+      REAL(KIND(1D0)) :: EMIS0, EMIS_A
       REAL(KIND(1D0)) :: LUPCORR, SIGMATK4, KDOWN_HR
-      INTEGER :: DOY, is
+      INTEGER :: is
 
       REAL(KIND(1D0)) :: qn1_cum, kup_cum, lup_cum, tsurf_cum, & !Cumulative radiation components
                          qn_is, kup_is, lup_is, tsurf_is, & !Sub-surface radiation components
                          SF_all
 
       ! REAL(KIND(1D0)),PARAMETER   ::RAD2DEG=57.29577951
-      ! NB: NARP_G is not assigned with a value in SUEWS_translate.
-      ! 3.0 is used here as annual average for mid-latitude areas. TS 24 Oct 2017
-      REAL(KIND(1D0)), DIMENSION(365), PARAMETER :: NARP_G = 3.0
       !Initialize variables
       ! RH=avrh
       ! DTIME=dectime
@@ -266,13 +255,10 @@ CONTAINS
       tsfc_surf_K = tsfc_surf + C2K
       Temp_K = Temp_C + C2K
       SIGMATK4 = SBConst*Temp_K**4
-      TD = dewpoint_narp(Temp_C, RH)
       ! Sun postition is now calculated in the main loop, FL
       !ZENITH=SOLAR_ZENITH(NARP_LAT,NARP_LONG,NARP_TZ,DTIME)
       !call NARP_cal_SunPosition(NARP_YEAR,DTIME,NARP_TZ,NARP_LAT,NARP_LONG,Alt,AZIMUTH,ZENITH)
       ZENITH = ZENITH_deg*DEG2RAD
-      DOY = INT(DTIME)
-      IF (DOY == 366) doy = 365
 
       !===================================================================================
       !Calculate radiation for each sub-surface
@@ -333,32 +319,7 @@ CONTAINS
          EMIS0 = EMIS(is)
 
          !Downward longwave radiation
-         IF ((ldown_option == 4) .OR. (ldown_option == 5)) THEN !Estimate FCLD from Kdown (Offerle et al. 2003)
-            IF (ZENITH < 1.5) THEN !DAYTIME CALCULATIONS
-               TRANS = TRANSMISSIVITY(Press_hPa, TD, NARP_G(DOY), ZENITH)
-               KCLEAR = ISURFACE(DOY, ZENITH)*TRANS*NARP_TRANS_SITE
-               IF (KCLEAR > 50.) THEN
-                  FCLD = CLOUD_FRACTION(KDOWN, KCLEAR)
-                  EMIS_A = EMIS_CLOUD_SQ(EMIS_A, FCLD)
-               ELSE
-                  IF (ldown_option == 5) THEN ! Use RH when Kdown can not be used
-                     FCLD = WC_fraction(RH, Temp_C)
-                     EMIS_A = EMIS_CLOUD(EMIS_A, FCLD)
-                  ELSE
-                     !FCLD is left to the latest calculable value
-                     EMIS_A = EMIS_CLOUD_SQ(EMIS_A, FCLD)
-                  END IF
-               END IF
-            ELSE !NIGHT TIME CALCULATIONS
-               IF (ldown_option == 4) THEN
-                  !FCLD is left to the latest calculable value
-                  EMIS_A = EMIS_CLOUD_SQ(EMIS_A, FCLD)
-               ELSEIF ((ldown_option == 5)) THEN ! Use RH
-                  FCLD = WC_fraction(RH, Temp_C)
-                  EMIS_A = EMIS_CLOUD(EMIS_A, FCLD)
-               END IF
-            END IF
-         ELSEIF (ldown_option == 3) THEN !Always use RH
+         IF (ldown_option == 3) THEN !Always use RH
             FCLD = WC_fraction(RH, Temp_C)
             EMIS_A = EMIS_CLOUD(EMIS_A, FCLD)
          ELSEIF (ldown_option == 2) THEN ! FCLD obs, came from input
@@ -1310,20 +1271,6 @@ CONTAINS
 
    END FUNCTION set_to_range
 
-   !==============================================================================
-   FUNCTION dewpoint_narp(Temp_C, rh) RESULT(td)
-      ! ea = vapor pressure (hPa)
-      ! td = dewpoint (oC)
-      ! calculates dewpoint in degC from
-      ! http://www.atd.ucar.edu/weather_fl/dewpoint.html
-      ! dewpoint = (237.3 * ln(e_vp/6.1078)) / (17.27 - (ln(e_vp/6.1078)))
-
-      REAL(KIND(1D0)) :: rh, td, Temp_C, g
-      !http://en.wikipedia.org/wiki/Dew_point
-      g = ((17.27*Temp_C)/(237.7 + Temp_C)) + LOG(rh/100)
-      Td = (237.7*g)/(17.27 - g)
-      !td = (237.3 * LOG(ea_hPa/6.1078)) / (17.27 - (LOG(ea_hPa/6.1078)))
-   END FUNCTION dewpoint_narp
    !===============================================================================
    FUNCTION PRATA_EMIS(Temp_K, EA_hPa) RESULT(EMIS_A)
       ! clear sky emissivity function Prata 1996
@@ -1341,20 +1288,6 @@ CONTAINS
       !em_adj=EMIS_A+(1.-EMIS_A)*FCLD*FCLD
       em_adj = EMIS_A + (1.-EMIS_A)*FCLD
    END FUNCTION EMIS_CLOUD
-   !===============================================================================
-   FUNCTION EMIS_CLOUD_SQ(EMIS_A, FCLD) RESULT(em_adj)
-      !calculates adjusted emissivity due to clouds
-      REAL(KIND(1D0)) :: EMIS_A, FCLD, em_adj
-      em_adj = EMIS_A + (1.-EMIS_A)*FCLD*FCLD
-   END FUNCTION EMIS_CLOUD_SQ
-   !===============================================================================
-   FUNCTION cloud_fraction(KDOWN, KCLEAR) RESULT(FCLD)
-      REAL(KIND(1D0)) :: KDOWN, KCLEAR, FCLD
-
-      FCLD = 1.-KDOWN/KCLEAR
-      IF (FCLD > 1.) FCLD = 1.
-      IF (FCLD < 0.) FCLD = 0.
-   END FUNCTION cloud_fraction
    !===============================================================================
    FUNCTION WC_fraction(RH, Temp) RESULT(FWC)
       ! Thomas Loridan, King's College London: June 2009
@@ -1378,71 +1311,5 @@ CONTAINS
       IF (FWC < 0.) FWC = 0.
    END FUNCTION WC_fraction
 
-   !===============================================================================
-   FUNCTION ISURFACE(doy, zenith) RESULT(Isurf)
-      ! Calculates ground level solar irradiance clear sky
-      ! assuming transmissivity = 1
-      ! let it report zero if zenith >= 90
-      REAL(KIND(1D0)) :: zenith, Isurf
-      INTEGER :: doy
-      REAL(KIND(1D0)) :: Rmean, Rse, cosZ, Itoa
-
-      Rmean = 149.6 !Stull 1998
-      Rse = solar_ESdist(doy)
-      IF (zenith < 90.*DEG2RAD) THEN
-         cosZ = COS(zenith)
-         Itoa = 1370.*(Rmean/Rse)**2 !top of the atmosphere
-         Isurf = Itoa*cosZ !ground level solar irradiance in W/m2
-      ELSE
-         Isurf = 0.
-      END IF
-
-   END FUNCTION ISURFACE
-
-   !===============================================================================
-   FUNCTION solar_ESdist(doy) RESULT(Rse)
-      !from Stull, 1998
-      INTEGER :: doy
-      REAL(KIND(1D0)) :: Rse
-      REAL(KIND(1D0)) :: MA, nu, e, a
-
-      e = 0.0167
-      a = 146.457
-
-      MA = 2.*pi*(doy - 3)/365.25463 !Mean anomaly
-      nu = MA + 0.0333988*SIN(MA) + .0003486*SIN(2.*MA) + 5E-6*SIN(3.*MA) !true anomaly
-      Rse = a*(1 - e*e)/(1 + e*COS(nu))
-
-   END FUNCTION solar_ESdist
-
-   !===============================================================================
-   FUNCTION transmissivity(Press_hPa, Temp_C_dew, G, zenith) RESULT(trans)
-      ! bulk atmospheric transmissivity (Crawford and Duchon, 1999)
-      ! P = pressure (hPa)
-      ! Td = dewpoint (C)
-      ! G parameter is empirical value from Smith 1966 (JAM)
-      ! zenith in radians
-      ! if zenith > 80 use the value for 80.
-
-      REAL(KIND(1D0)) :: Press_hPa, TemP_C_dew, zenith, G, trans
-      REAL(KIND(1D0)) :: m, TrTpg, u, Tw, Ta, cosZ
-      REAL(KIND(1D0)) :: Tdf
-
-      IF (zenith > 80.*DEG2RAD) THEN
-         cosZ = COS(80.*DEG2RAD)
-      ELSE
-         cosZ = COS(zenith)
-      END IF
-
-      Tdf = TemP_C_dew*1.8 + 32. !celsius to fahrenheit
-      !        Transmission coefficients
-      m = 35*cosZ/SQRT(1224.*cosZ*cosZ + 1) !optical air mass at p=1013 mb
-      !Rayleigh & permanent gases
-      TrTpg = 1.021 - 0.084*SQRT(m*(0.000949*Press_hPa + 0.051)) !first two trans coeff
-      u = EXP(0.113 - LOG(G + 1) + 0.0393*Tdf) !precipitable water
-      Tw = 1 - 0.077*(u*m)**0.3 !vapor transmission coe3ff.
-      Ta = 0.935**m !4th trans coeff
-      trans = TrTpg*Tw*Ta !bulk atmospheric transmissivity
-   END FUNCTION transmissivity
    !===============================================================================
 END MODULE module_phys_narp

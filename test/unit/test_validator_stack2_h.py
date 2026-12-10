@@ -337,6 +337,7 @@ def test_rule_and_config_verdict_trees_separated_from_applied_fix() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.medium
 def test_unified_public_vs_dev_experimental_gate_parity(tmp_path: Path) -> None:
     """--mode public blocks and --mode dev warns consistently across API, dry-run, and CLI."""
     data = _load_sample_dict()

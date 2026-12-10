@@ -21,7 +21,6 @@ from .type import (
     _EHC_ACTIVE_CONTEXT,
     _EMISSIONS_ACTIVE_CONTEXT,
     _LAMBDA_C_ACTIVE_CONTEXT,
-    _NARP_ACTIVE_CONTEXT,
     _ROUGHNESS_IN_ACTIVE_CONTEXT,
     _RSL_METHOD_CONTEXT,
     _SNOW_ACTIVE_CONTEXT,
@@ -39,7 +38,6 @@ from .type import (
     is_bool_scalar_or_wrapped,
     is_finite_real_number,
     is_lambda_c_active,
-    is_narp_trans_site_active,
     is_roughness_in_active,
     is_spartacus_active_for_net_radiation,
     is_vertical_layers_active,
@@ -124,25 +122,10 @@ from .surface import (
 )
 from .ohm import OHMCoefficients, OHM_Coefficient_season_wetness
 from .field_renames import (
-    LAIPARAMS_RENAMES,
-    VEGETATEDSURFACEPROPERTIES_RENAMES,
-    EVETRPROPERTIES_RENAMES,
-    DECTRPROPERTIES_RENAMES,
-    ARCHETYPEPROPERTIES_DEV3_RENAMES,
-    ARCHETYPEPROPERTIES_DEV6_RENAMES,
-    ARCHETYPEPROPERTIES_DEV7_RENAMES,
-    ARCHETYPEPROPERTIES_DEV12_RENAMES,
     ARCHETYPEPROPERTIES_DEV7_TO_PASCAL,
     ARCHETYPEPROPERTIES_RENAMES,
-    ARCHETYPEPROPERTIES_PASCAL_RENAMES,
-    STEBBSPROPERTIES_DEV3_RENAMES,
-    STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC,
-    STEBBSPROPERTIES_DEV12_RENAMES,
     STEBBSPROPERTIES_DEV9_TO_PASCAL,
     STEBBSPROPERTIES_RENAMES,
-    SNOWPARAMS_RENAMES,
-    SNOWPARAMS_INTERMEDIATE_RENAMES,
-    apply_field_renames,
 )
 from .human_activity import (
     AnthropogenicEmissions,
@@ -413,7 +396,9 @@ class Conductance(DataModelBase):
         },
     )
 
-    ref: Optional[Reference] = Reference(ref="Test ref", DOI="test doi", ID="test id")
+    # ``Reference`` has no ``ref`` field; the ``ref="Test ref"`` this default
+    # once passed was dropped, so the default keeps the two fields it had.
+    ref: Optional[Reference] = Reference(DOI="test doi", ID="test id")
 
     def _to_df_state_cols(self, grid_id: int) -> dict:
         scalar_params = {
@@ -760,13 +745,6 @@ class LAIParams(DataModelBase):
             )
         return value
 
-    @model_validator(mode="before")
-    @classmethod
-    def _rename_lai_fields(cls, values):
-        if isinstance(values, dict):
-            return apply_field_renames(values, LAIPARAMS_RENAMES, cls.__name__)
-        return values
-
     def _to_df_state_cols(self, grid_id: int, surf_idx: int) -> dict:
         veg_idx = surf_idx - 2
         lai_params = {
@@ -1042,15 +1020,6 @@ class VegetatedSurfaceProperties(SurfaceProperties):
 
     ref: Optional[Reference] = None
 
-    @model_validator(mode="before")
-    @classmethod
-    def _rename_vegetation_fields(cls, values):
-        if isinstance(values, dict):
-            return apply_field_renames(
-                values, VEGETATEDSURFACEPROPERTIES_RENAMES, cls.__name__
-            )
-        return values
-
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
         items = super()._to_df_state_items(grid_id)
         surf_idx = self.get_surface_index()
@@ -1173,13 +1142,6 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
 
     ref: Optional[Reference] = None
 
-    @model_validator(mode="before")
-    @classmethod
-    def _rename_evetr_fields(cls, values):
-        if isinstance(values, dict):
-            return apply_field_renames(values, EVETRPROPERTIES_RENAMES, cls.__name__)
-        return values
-
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
         updates: dict[tuple[str, str], object] = {}
         for attr, col_name in (
@@ -1298,13 +1260,6 @@ class DectrProperties(VegetatedSurfaceProperties):
     )
 
     ref: Optional[Reference] = None
-
-    @model_validator(mode="before")
-    @classmethod
-    def _rename_dectr_fields(cls, values):
-        if isinstance(values, dict):
-            return apply_field_renames(values, DECTRPROPERTIES_RENAMES, cls.__name__)
-        return values
 
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
         updates: dict[tuple[str, str], object] = {}
@@ -1720,10 +1675,7 @@ class SnowParams(DataModelBase):
             object.__setattr__(inst, "_snow_profile_validation_active", True)
             return inst
 
-        renamed = apply_field_renames(dict(data), SNOWPARAMS_RENAMES, cls.__name__)
-        renamed = apply_field_renames(
-            renamed, SNOWPARAMS_INTERMEDIATE_RENAMES, cls.__name__
-        )
+        renamed = dict(data)
         stashed: dict[str, Any] = {}
         stripped: dict[str, Any] = {}
         from .human_activity import _normalise_inactive_hourly_profile
@@ -1755,16 +1707,6 @@ class SnowParams(DataModelBase):
             active=scalars_active, profile_active=profile_active
         )
         return inst
-
-    @model_validator(mode="before")
-    @classmethod
-    def _rename_snow_fields(cls, values):
-        if isinstance(values, dict):
-            values = apply_field_renames(values, SNOWPARAMS_RENAMES, cls.__name__)
-            values = apply_field_renames(
-                values, SNOWPARAMS_INTERMEDIATE_RENAMES, cls.__name__
-            )
-        return values
 
     @model_validator(mode="after")
     def _reject_non_finite_snow_scalars(self) -> "SnowParams":
@@ -2151,30 +2093,6 @@ class ArchetypeProperties(DataModelBase):
     """Urban morphology and archetype properties."""
 
     model_config = ConfigDict(title="Archetype Properties")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _rename_archetype_fields(cls, values):
-        if isinstance(values, dict):
-            values = apply_field_renames(
-                values, ARCHETYPEPROPERTIES_RENAMES, cls.__name__
-            )
-            values = apply_field_renames(
-                values, ARCHETYPEPROPERTIES_PASCAL_RENAMES, cls.__name__
-            )
-            values = apply_field_renames(
-                values, ARCHETYPEPROPERTIES_DEV3_RENAMES, cls.__name__
-            )
-            values = apply_field_renames(
-                values, ARCHETYPEPROPERTIES_DEV6_RENAMES, cls.__name__
-            )
-            values = apply_field_renames(
-                values, ARCHETYPEPROPERTIES_DEV7_RENAMES, cls.__name__
-            )
-            values = apply_field_renames(
-                values, ARCHETYPEPROPERTIES_DEV12_RENAMES, cls.__name__
-            )
-        return values
 
     # Not used in STEBBS - DAVE only
     # BuildingCode='1'
@@ -2831,24 +2749,7 @@ class ArchetypeProperties(DataModelBase):
             inst._sync_stebbs_validation_state(active=True)
             return inst
 
-        renamed = apply_field_renames(
-            dict(data), ARCHETYPEPROPERTIES_RENAMES, cls.__name__
-        )
-        renamed = apply_field_renames(
-            renamed, ARCHETYPEPROPERTIES_PASCAL_RENAMES, cls.__name__
-        )
-        renamed = apply_field_renames(
-            renamed, ARCHETYPEPROPERTIES_DEV3_RENAMES, cls.__name__
-        )
-        renamed = apply_field_renames(
-            renamed, ARCHETYPEPROPERTIES_DEV6_RENAMES, cls.__name__
-        )
-        renamed = apply_field_renames(
-            renamed, ARCHETYPEPROPERTIES_DEV7_RENAMES, cls.__name__
-        )
-        renamed = apply_field_renames(
-            renamed, ARCHETYPEPROPERTIES_DEV12_RENAMES, cls.__name__
-        )
+        renamed = dict(data)
         stashed: dict[str, Any] = {}
         stripped: dict[str, Any] = {}
         for key, val in renamed.items():
@@ -3222,22 +3123,6 @@ class StebbsProperties(DataModelBase):
         **{new: old for old, new in STEBBSPROPERTIES_RENAMES.items()},
         **STEBBSPROPERTIES_DEV9_TO_PASCAL,
     }
-
-    @model_validator(mode="before")
-    @classmethod
-    def _rename_stebbs_fields(cls, values):
-        if isinstance(values, dict):
-            values = apply_field_renames(values, STEBBSPROPERTIES_RENAMES, cls.__name__)
-            values = apply_field_renames(
-                values, STEBBSPROPERTIES_DEV3_RENAMES, cls.__name__
-            )
-            values = apply_field_renames(
-                values, STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC, cls.__name__
-            )
-            values = apply_field_renames(
-                values, STEBBSPROPERTIES_DEV12_RENAMES, cls.__name__
-            )
-        return values
 
     convection_coefficient_wall_internal: Optional[FlexibleRefValue(float)] = Field(
         default=7.69,  # Default value calculated from the CIBSE GUIDE A, Table 3.47, Page 176
@@ -3819,24 +3704,19 @@ class StebbsProperties(DataModelBase):
             data = dict(data)
             given = data.pop("deep_soil_temperature", None)
             if isinstance(given, Mapping):
+                unknown = sorted(str(key) for key in set(given) - {"value", "ref"})
+                if unknown:
+                    raise ValueError(
+                        "stebbs.deep_soil_temperature: unknown key(s) "
+                        f"{', '.join(unknown)}; only 'value' and 'ref' are allowed"
+                    )
                 given = given.get("value")
             elif isinstance(given, RefValue):
                 given = given.value
 
         stebbs_active = _STEBBS_ACTIVE_CONTEXT.get()
         if stebbs_active is False and isinstance(data, Mapping):
-            renamed = apply_field_renames(
-                dict(data), STEBBSPROPERTIES_RENAMES, cls.__name__
-            )
-            renamed = apply_field_renames(
-                renamed, STEBBSPROPERTIES_DEV3_RENAMES, cls.__name__
-            )
-            renamed = apply_field_renames(
-                renamed, STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC, cls.__name__
-            )
-            renamed = apply_field_renames(
-                renamed, STEBBSPROPERTIES_DEV12_RENAMES, cls.__name__
-            )
+            renamed = dict(data)
             shared_active = _STEBBS_SHARED_ACTIVE_FIELDS.get()
             stashed: dict[str, Any] = {}
             stripped: dict[str, Any] = {}
@@ -4129,7 +4009,6 @@ class SPARTACUSParams(DataModelBase):
         "air_ssa_lw",
         "air_ssa_sw",
         "ground_albedo_dir_mult_fact",
-        "sw_dn_direct_frac",
         "use_sw_direct_albedo",
         "veg_contact_fraction_const",
         "veg_fsd_const",
@@ -4348,15 +4227,6 @@ class SPARTACUSParams(DataModelBase):
             "display_name": "N Vegetation Region Forest",
         },
     )
-    sw_dn_direct_frac: FlexibleRefValue(float) = Field(
-        default=0.5,
-        description="Fraction of downward shortwave radiation that is direct",
-        json_schema_extra={
-            "unit": "1",
-            "display_name": "Sw Dn Direct Frac",
-            "internal_only": True,
-        },
-    )
     use_sw_direct_albedo: FlexibleRefValue(float) = Field(
         default=0.0,
         description="Flag to use direct albedo for shortwave radiation",
@@ -4408,7 +4278,6 @@ class SPARTACUSParams(DataModelBase):
             "n_stream_sw_forest": self.n_stream_sw_forest,
             "n_vegetation_region_urban": self.n_vegetation_region_urban,
             "n_vegetation_region_forest": self.n_vegetation_region_forest,
-            "sw_dn_direct_frac": self.sw_dn_direct_frac,
             "use_sw_direct_albedo": self.use_sw_direct_albedo,
             "veg_contact_fraction_const": self.veg_contact_fraction_const,
             "veg_fsd_const": self.veg_fsd_const,
@@ -4463,7 +4332,6 @@ class SPARTACUSParams(DataModelBase):
             "n_stream_sw_forest",
             "n_vegetation_region_urban",
             "n_vegetation_region_forest",
-            "sw_dn_direct_frac",
             "use_sw_direct_albedo",
             "veg_contact_fraction_const",
             "veg_fsd_const",
@@ -4473,17 +4341,14 @@ class SPARTACUSParams(DataModelBase):
 
         default_instance = cls()
         sp_inactive = _SPARTACUS_ACTIVE_CONTEXT.get() is False
-        # Exclude sw_dn_direct_frac because SUEWSConfig.to_df_state overwrites that
-        # shared column with model.physics.sw_dn_direct_frac even when spartacus is None.
-        spartacus_own_params = [
-            param for param in spartacus_params if param != "sw_dn_direct_frac"
-        ]
+        # The shared sw_dn_direct_frac column belongs to model.physics, which
+        # writes it whether or not SPARTACUS is active.
         present_own_cols = [
-            (param, "0") for param in spartacus_own_params if (param, "0") in df.columns
+            (param, "0") for param in spartacus_params if (param, "0") in df.columns
         ]
         if (
             sp_inactive
-            and len(present_own_cols) == len(spartacus_own_params)
+            and len(present_own_cols) == len(spartacus_params)
             and all(
                 (raw := df.loc[grid_id, col]) is None or pd.isna(raw)
                 for col in present_own_cols
@@ -4513,6 +4378,7 @@ class SoilObservationConfig(DataModelBase):
     """
 
     model_config = ConfigDict(title="Soil Observation Configuration", extra="forbid")
+    _json_schema_closed: ClassVar[bool] = True
 
     layer_depth: FlexibleRefValue(float) = Field(
         gt=0,
@@ -4858,6 +4724,7 @@ class SiteProperties(DataModelBase):
         validate_assignment=True,  # This will validate fields on assignment
         validate_default=True,  # This will validate default values
     )
+    _json_schema_closed: ClassVar[bool] = True
 
     lat: FlexibleRefValue(float) = Field(
         ge=-90,
@@ -4948,16 +4815,6 @@ class SiteProperties(DataModelBase):
             ),
         },
         default=0.0,
-    )
-    narp_trans_site: FlexibleRefValue(float) = Field(
-        description="Site-specific NARP transmission coefficient",
-        # No supported net radiation method reads it.
-        json_schema_extra={
-            "unit": "1",
-            "display_name": "Narp Trans Site",
-            "read_when": never(),
-        },
-        default=0.2,
     )
     lumps: LUMPSParams = Field(
         default_factory=LUMPSParams,
@@ -5067,7 +4924,6 @@ class SiteProperties(DataModelBase):
     _spartacus_validation_active: bool = PrivateAttr(default=True)
     _vertical_layers_validation_active: bool = PrivateAttr(default=True)
     _roughness_in_validation_active: bool = PrivateAttr(default=True)
-    _narp_validation_active: bool = PrivateAttr(default=True)
     _lambda_c_validation_active: bool = PrivateAttr(default=True)
     _rsl_method_code: int | None = PrivateAttr(default=None)
     _site_context_managed: bool = PrivateAttr(default=False)
@@ -5076,7 +4932,6 @@ class SiteProperties(DataModelBase):
     _GATED_SITE_FLOAT_SCALARS: ClassVar[tuple[str, ...]] = (
         "z0m_in",
         "zdm_in",
-        "narp_trans_site",
         "lambda_c",
         "pipecapacity",
         "runofftowater",
@@ -5151,14 +5006,6 @@ class SiteProperties(DataModelBase):
             )
         return bool(getattr(self, "_roughness_in_validation_active", True))
 
-    def _is_narp_validation_active(self) -> bool:
-        parent_ref = getattr(self, "_parent_config_ref", None)
-        parent_cfg = parent_ref.get() if parent_ref is not None else None
-        if parent_cfg is not None:
-            physics = getattr(getattr(parent_cfg, "model", None), "physics", None)
-            return is_narp_trans_site_active(resolve_net_radiation_code(physics))
-        return bool(getattr(self, "_narp_validation_active", True))
-
     def _is_lambda_c_validation_active(self) -> bool:
         parent_ref = getattr(self, "_parent_config_ref", None)
         parent_cfg = parent_ref.get() if parent_ref is not None else None
@@ -5192,8 +5039,6 @@ class SiteProperties(DataModelBase):
     def _is_site_scalar_active(self, field_name: str) -> bool:
         if field_name in ("z0m_in", "zdm_in"):
             return self._is_roughness_in_validation_active()
-        if field_name == "narp_trans_site":
-            return self._is_narp_validation_active()
         if field_name == "lambda_c":
             return self._is_lambda_c_validation_active()
         if field_name == "pipecapacity":
@@ -5210,7 +5055,6 @@ class SiteProperties(DataModelBase):
         scheme_map = {
             "z0m_in": "roughness_in",
             "zdm_in": "roughness_in",
-            "narp_trans_site": "narp",
             "lambda_c": "lambda_c",
             "pipecapacity": "pipe_capacity",
             "runofftowater": "runoff_to_water",
@@ -5233,7 +5077,6 @@ class SiteProperties(DataModelBase):
         spartacus_active: bool | None = None,
         vertical_layers_active: bool | None = None,
         roughness_in_active: bool | None = None,
-        narp_active: bool | None = None,
         lambda_c_active: bool | None = None,
         rsl_method_code: int | None = None,
         config: Any | None = None,
@@ -5257,8 +5100,6 @@ class SiteProperties(DataModelBase):
             object.__setattr__(
                 self, "_roughness_in_validation_active", roughness_in_active
             )
-        if narp_active is not None:
-            object.__setattr__(self, "_narp_validation_active", narp_active)
         if lambda_c_active is not None:
             object.__setattr__(self, "_lambda_c_validation_active", lambda_c_active)
         if rsl_method_code is not None:
@@ -5289,7 +5130,6 @@ class SiteProperties(DataModelBase):
         spartacus_active = _SPARTACUS_ACTIVE_CONTEXT.get()
         vl_active = _VERTICAL_LAYERS_ACTIVE_CONTEXT.get()
         roughness_in_active = _ROUGHNESS_IN_ACTIVE_CONTEXT.get()
-        narp_active = _NARP_ACTIVE_CONTEXT.get()
         lambda_c_active = _LAMBDA_C_ACTIVE_CONTEXT.get()
         rsl_code = _RSL_METHOD_CONTEXT.get()
         in_config_ctx = any(
@@ -5301,7 +5141,6 @@ class SiteProperties(DataModelBase):
                 spartacus_active,
                 vl_active,
                 roughness_in_active,
-                narp_active,
                 lambda_c_active,
             )
         )
@@ -5316,7 +5155,6 @@ class SiteProperties(DataModelBase):
                     spartacus_active=spartacus_active,
                     vertical_layers_active=vl_active,
                     roughness_in_active=roughness_in_active,
-                    narp_active=narp_active,
                     lambda_c_active=lambda_c_active,
                     rsl_method_code=rsl_code,
                 )
@@ -5349,7 +5187,6 @@ class SiteProperties(DataModelBase):
         scalar_active_map: dict[str, bool] = {
             "z0m_in": roughness_in_active is not False,
             "zdm_in": roughness_in_active is not False,
-            "narp_trans_site": narp_active is not False,
             "lambda_c": lambda_c_active is not False,
             "pipecapacity": non_water_on,
             "runofftowater": runoff_on,
@@ -5396,7 +5233,6 @@ class SiteProperties(DataModelBase):
                 spartacus_active=spartacus_active,
                 vertical_layers_active=vl_active,
                 roughness_in_active=roughness_in_active,
-                narp_active=narp_active,
                 lambda_c_active=lambda_c_active,
                 rsl_method_code=rsl_code,
             )
@@ -5425,7 +5261,6 @@ class SiteProperties(DataModelBase):
     @field_serializer(
         "z0m_in",
         "zdm_in",
-        "narp_trans_site",
         "lambda_c",
         "pipecapacity",
         "runofftowater",
@@ -5755,7 +5590,6 @@ class SiteProperties(DataModelBase):
             "zdm_in",
             "pipecapacity",
             "runofftowater",
-            "narp_trans_site",
             "n_buildings",
             "h_std",
             "lambda_c",
@@ -5880,7 +5714,6 @@ class SiteProperties(DataModelBase):
                 _SPARTACUS_ACTIVE_CONTEXT.get(),
                 _VERTICAL_LAYERS_ACTIVE_CONTEXT.get(),
                 _ROUGHNESS_IN_ACTIVE_CONTEXT.get(),
-                _NARP_ACTIVE_CONTEXT.get(),
                 _LAMBDA_C_ACTIVE_CONTEXT.get(),
             )
         )
@@ -5889,8 +5722,6 @@ class SiteProperties(DataModelBase):
         if in_config_ctx:
             if _ROUGHNESS_IN_ACTIVE_CONTEXT.get() is False:
                 inactive_scalar_set.update(("z0m_in", "zdm_in"))
-            if _NARP_ACTIVE_CONTEXT.get() is False:
-                inactive_scalar_set.add("narp_trans_site")
             if _LAMBDA_C_ACTIVE_CONTEXT.get() is False:
                 inactive_scalar_set.add("lambda_c")
             if not site_non_water_active(land_cover_obj):
@@ -5913,7 +5744,6 @@ class SiteProperties(DataModelBase):
             "zdm_in",
             "pipecapacity",
             "runofftowater",
-            "narp_trans_site",
             "n_buildings",
             "h_std",
             "lambda_c",

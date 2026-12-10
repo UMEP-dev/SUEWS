@@ -207,7 +207,10 @@ def test_source_storage_heat_default_through_supported_entry_points(
 def test_source_historical_and_readable_spellings_remain_supported(
     key: str, value, expected: int, deprecated: bool
 ):
-    """Historical aliases (with DeprecationWarning) and readable names remain accepted."""
+    """Readable names are accepted; historical aliases are refused under their own name.
+
+    The loader reads only current names; ``suews convert`` renames the old ones.
+    """
     sample_path = files("supy").joinpath("sample_data/sample_config.yml")
     source = yaml.safe_load(sample_path.read_text(encoding="utf-8"))
     source["model"]["physics"].pop("storage_heat", None)
@@ -215,10 +218,10 @@ def test_source_historical_and_readable_spellings_remain_supported(
         source["model"]["physics"].pop("ohm_inc_qf", None)
     source["model"]["physics"][key] = value
     if deprecated:
-        with pytest.warns(DeprecationWarning, match=key):
-            cfg = SUEWSConfig.from_dict(source)
-    else:
-        cfg = SUEWSConfig.from_dict(source)
+        with pytest.raises(ValueError, match=key):
+            SUEWSConfig.from_dict(source)
+        return
+    cfg = SUEWSConfig.from_dict(source)
     sh = cfg.model.physics.storage_heat
     while hasattr(sh, "value"):
         sh = sh.value

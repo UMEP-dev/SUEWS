@@ -205,7 +205,6 @@ list_var_input_multitsteps = [
     "n_vegetation_region_urban",
     "n_vegetation_region_forest",
     "narp_emis_snow",
-    "narp_trans_site",
     "netradiationmethod",
     "nlayer",
     "occupants",

@@ -225,6 +225,9 @@ def test_generated_contract_artefacts_are_excluded_and_declared(tmp_path: Path) 
         path_repo / "src/supy/data_model/forcing/artefacts/1.0.0.json",
         '{"missing_value":-999.0}\n',
     )
+    frozen_schema = "src/supy/data_model/configuration/artefacts/2026.5/2026.6.5"
+    _write(path_repo / frozen_schema / "schema.json", '{"type":"object"}\n')
+    _write(path_repo / frozen_schema / "manifest.json", '{"label": "2026.5"}\n')
     path_pack = tmp_path / "pack"
 
     manifest = build_pack(path_repo, path_pack, git_sha="abc123")
@@ -232,6 +235,7 @@ def test_generated_contract_artefacts_are_excluded_and_declared(tmp_path: Path) 
 
     assert "src/supy/data_model/output/artefacts/1.0.0/catalogue.json" not in paths
     assert "src/supy/data_model/forcing/artefacts/1.0.0.json" not in paths
+    assert not any(path.startswith(frozen_schema) for path in paths)
     for root in EXCLUDED_GENERATED_ROOTS:
         assert root in manifest["excluded_roots"]
     assert manifest["max_chunk_bytes"] == MAX_CHUNK_BYTES

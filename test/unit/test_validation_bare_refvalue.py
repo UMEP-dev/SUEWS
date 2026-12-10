@@ -9,7 +9,6 @@ from types import MappingProxyType
 import pytest
 import yaml
 
-from supy.data_model.core.field_renames import normalise_yaml_renames
 from supy.data_model.validation.core.yaml_helpers import (
     _nullify_biogenic_in_props,
     collect_nullified_paths,
@@ -17,6 +16,7 @@ from supy.data_model.validation.core.yaml_helpers import (
     nullify_co2_block_recursive,
     set_ref_or_bare,
 )
+from supy.data_model.validation.normalise import normalise_config
 from supy.data_model.validation.pipeline import phase_b
 from supy.data_model.validation.pipeline.orchestrator import detect_pydantic_defaults
 from supy.data_model.validation.pipeline.phase_a import (
@@ -654,7 +654,8 @@ def test_same_emissivity_rule_accepts_single_frozen_wall_mapping():
 
 
 def _stebbs_on_archetype_yaml(archetype):
-    return normalise_yaml_renames(
+    # Normalised as the science check loads its input (current names only).
+    return normalise_config(
         {
             "model": {
                 "physics": {
@@ -673,18 +674,18 @@ def _stebbs_on_archetype_yaml(archetype):
                 }
             ],
         }
-    )
+    ).data
 
 
 @pytest.mark.parametrize(
     ("archetype", "expected"),
     [
         (
-            # Legacy spellings, renamed before the rules run as in Phase B.
+            # Bare and wrapped values mixed; 0.1 + 0.3 + 0.6 sums to 1 in floats.
             {
-                "wall_reflectivity": 0.1,
-                "wall_absorptivity": {"value": 0.3, "ref": {"desc": "a"}},
-                "wall_transmissivity": 0.6,
+                "reflectivity_wall_external": 0.1,
+                "absorptivity_wall_external": {"value": 0.3, "ref": {"desc": "a"}},
+                "transmissivity_wall_external": 0.6,
             },
             "PASS",
         ),
@@ -705,7 +706,7 @@ def _stebbs_on_archetype_yaml(archetype):
             "ERROR",
         ),
     ],
-    ids=["legacy_names_float_sum", "canonical_bad_sum", "non_numeric"],
+    ids=["canonical_float_sum", "canonical_bad_sum", "non_numeric"],
 )
 def test_archetype_radiation_rule_reads_canonical_names(archetype, expected):
     """The facet radiation rule reads *_external names; 0.1 + 0.3 + 0.6 counts as 1."""
@@ -719,7 +720,7 @@ def test_archetype_radiation_rule_reads_canonical_names(archetype, expected):
 
 def test_same_albedo_rule_reports_canonical_reflectivity():
     """same_albedo_wall == 0 reports the canonical archetype reflectivity value."""
-    data = _stebbs_on_archetype_yaml({"wall_reflectivity": 0.35})
+    data = _stebbs_on_archetype_yaml({"reflectivity_wall_external": 0.35})
 
     results = _run_rule("same_albedo", data)
 

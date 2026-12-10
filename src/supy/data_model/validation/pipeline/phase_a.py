@@ -5,15 +5,13 @@ import io
 import os
 from pathlib import Path
 import re
-from typing import Any, Optional
+from typing import Any
 import pandas as pd
 import yaml
 
 from .report_writer import REPORT_WRITER
 from ...core._yaml_io import safe_dump_yaml, safe_load_yaml
 from ...core.field_renames import (
-    RAW_YAML_FIELD_RENAMES,
-    STEBBS_PHYSICS_LEAF_RENAMES,
     normalise_vertical_layer_optical_keys_in_raw_config,
 )
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
@@ -21,7 +19,6 @@ from ...core.type import (
     NULL_REJECTED_FIELDS,
     is_biogenic_co2_active,
     is_lambda_c_active,
-    is_narp_trans_site_active,
     is_ohm_active_for_storage_heat,
     is_roughness_in_active,
     is_spartacus_active_for_net_radiation,
@@ -38,8 +35,6 @@ from ...core.type import (
     resolve_storage_heat_code,
 )
 from ...core.physics_families import (
-    STEBBS_PUBLIC_KEY_ALIASES,
-    coerce_nested_to_flat,
     flatten_physics_in_config,
 )
 from ...core.profile import (
@@ -50,13 +45,6 @@ from ...core.profile import (
     normalise_ten_minute_profile_mapping,
 )
 
-RENAMED_PARAMS = {
-    "cp": "rho_cp",
-    "diagmethod": "roughness_sublayer",
-    "localclimatemethod": "roughness_sublayer_level",
-    # Phase 2 + 3 renames: fused -> snake_case -> final (#1256, #1321)
-    **RAW_YAML_FIELD_RENAMES,
-}
 PHYSICS_OPTIONS = {
     *REQUIRED_PHYSICS_OPTIONS,
     # gh#1456: the STEBBS switches now live under model.physics.stebbs.*; the
@@ -81,17 +69,6 @@ def _display_physics_param_name(param_name: str) -> str:
 ALLOWED_REF_KEYS = {"desc", "DOI", "ID"}
 
 _MISSING = object()
-
-
-def _is_nullish_tree(value: object) -> bool:
-    """Return True when a generated placeholder carries no user value."""
-    if value is None:
-        return True
-    if isinstance(value, dict):
-        return all(_is_nullish_tree(item) for item in value.values())
-    if isinstance(value, list):
-        return all(_is_nullish_tree(item) for item in value)
-    return False
 
 
 def _is_generated_null_placeholder(value: object) -> bool:
@@ -136,268 +113,6 @@ def _is_default_backed_control_path(param_path: str) -> bool:
     return param_path in _DEFAULT_BACKED_CONTROL_PATHS or param_path.startswith(
         "model.control.output."
     )
-
-
-def _normalise_model_control_subobjects(
-    config_data: object,
-) -> tuple[object, list[tuple[str, str]]]:
-    """Normalise legacy model.control sub-objects before Phase A comparison.
-
-    The Pydantic layer already accepts ``forcing_file`` and ``output_file``.
-    Phase A must mirror that compatibility before comparing a user YAML
-    against the current sample config; otherwise it inserts all-null current
-    sub-objects that later take precedence over the valid legacy blocks.
-
-    The returned ``replacements`` list records every legacy key that has
-    been consumed so the report writer can surface the migration in
-    ``renamed_replacements``. The note is recorded both when legacy values
-    are migrated into the modern block and when a current modern block
-    already exists and the legacy duplicate is dropped — mirroring the
-    ``DeprecationWarning`` that ``ModelControl._coerce_legacy_*`` emits at
-    runtime, so the user sees the same migration breadcrumb in
-    ``report_config.txt``.
-    """
-    if not isinstance(config_data, dict):
-        return config_data, []
-
-    model = config_data.get("model")
-    if not isinstance(model, dict):
-        return dict(config_data), []
-    control = model.get("control")
-    if not isinstance(control, dict):
-        return dict(config_data), []
-    if "forcing_file" not in control and "output_file" not in control:
-        return dict(config_data), []
-
-    normalised = dict(config_data)
-    normalised_model = dict(model)
-    control = deepcopy(control)
-    normalised_model["control"] = control
-    normalised["model"] = normalised_model
-
-    replacements: list[tuple[str, str]] = []
-
-    legacy_forcing = control.pop("forcing_file", _MISSING)
-    if legacy_forcing is not _MISSING:
-        forcing = control.get("forcing")
-        if not isinstance(forcing, dict) or (
-            "file" not in forcing and _is_nullish_tree(forcing)
-        ):
-            control["forcing"] = {"file": legacy_forcing}
-        elif "file" not in forcing or (
-            forcing["file"] is not None and _is_nullish_tree(forcing["file"])
-        ):
-            forcing["file"] = legacy_forcing
-        # else: current forcing.file is set -- a real path, or an explicit
-        # null meaning forcing is supplied at runtime (gh#1722) -- and wins,
-        # matching ModelControl._coerce_legacy_forcing_file. The legacy value
-        # is dropped, but we still record the key migration so the user sees it.
-        replacements.append(("forcing_file", "forcing.file"))
-
-    legacy_output = control.pop("output_file", _MISSING)
-    if legacy_output is not _MISSING:
-        output = control.get("output")
-        output_is_placeholder = output is None or (
-            isinstance(output, dict) and _is_generated_null_placeholder(output)
-        )
-        if output_is_placeholder:
-            if isinstance(legacy_output, dict):
-                migrated = {
-                    key: value
-                    for key, value in legacy_output.items()
-                    if key != "path"
-                }
-                if "path" in legacy_output and "dir" not in migrated:
-                    migrated["dir"] = legacy_output["path"]
-                control["output"] = migrated
-            else:
-                control.pop("output", None)
-        # Always record the migration: either we lifted legacy values into
-        # the modern block, or a real current `output` block already exists
-        # and the legacy duplicate has been dropped (current wins, matching
-        # ModelControl._coerce_legacy_output_file).
-        replacements.append(("output_file", "output"))
-
-    return normalised, replacements
-
-
-_STEBBS_REFVALUE_KEYS = frozenset({"value", "ref"})
-_STEBBS_NESTED_KEYS = frozenset(
-    {
-        "enabled",
-        "parameters",
-        *STEBBS_PUBLIC_KEY_ALIASES,
-        *STEBBS_PHYSICS_LEAF_RENAMES.keys(),
-        *STEBBS_PHYSICS_LEAF_RENAMES.values(),
-    }
-)
-
-
-def _is_stebbs_master_scalar(entry: object) -> bool:
-    """Return True when ``stebbs`` is the legacy RefValue master toggle."""
-    return (
-        isinstance(entry, dict)
-        and "value" in entry
-        and set(entry) <= _STEBBS_REFVALUE_KEYS
-    )
-
-
-def _wrapped_stebbs_value(value: object, ref: object = None) -> dict:
-    wrapped = {"value": value}
-    if ref is not None:
-        wrapped["ref"] = ref
-    return wrapped
-
-
-def _decompose_stebbs_master_for_phase_a(
-    entry: object,
-) -> Optional[tuple[dict, dict]]:
-    """Split legacy ``stebbs`` 0/1/2 into nested enabled/parameters values."""
-    try:
-        entry = coerce_nested_to_flat("stebbs", entry)
-    except (TypeError, ValueError):
-        return None
-
-    ref = entry.get("ref") if isinstance(entry, dict) else None
-    raw = (
-        entry.get("value")
-        if isinstance(entry, dict) and "value" in entry
-        else entry
-    )
-
-    if isinstance(raw, bool):
-        code = int(raw)
-    elif isinstance(raw, int):
-        code = raw
-    elif isinstance(raw, float) and raw.is_integer():
-        code = int(raw)
-    else:
-        return None
-
-    if code == 0:
-        return _wrapped_stebbs_value(False, ref), _wrapped_stebbs_value(1)
-    if code == 1:
-        return _wrapped_stebbs_value(True, ref), _wrapped_stebbs_value(1)
-    if code == 2:
-        return _wrapped_stebbs_value(True, ref), _wrapped_stebbs_value(2)
-    return None
-
-
-def _set_if_missing_or_nullish(target: dict, key: str, value: object) -> bool:
-    """Set ``target[key]`` only when absent or carrying a null placeholder."""
-    if key not in target or _is_nullish_tree(target.get(key)):
-        target[key] = value
-        return True
-    return False
-
-
-def _normalise_model_physics_stebbs(
-    config_data: object,
-) -> tuple[object, list[tuple[str, str]]]:
-    """Fold legacy flat STEBBS physics switches before Phase A comparison.
-
-    Phase A writes the user-facing updated YAML from parsed data. Mirror the
-    runtime STEBBS fold here so old flat siblings are migrated into the nested
-    ``model.physics.stebbs`` block instead of being reported as extras while
-    null nested placeholders are inserted.
-    """
-    if not isinstance(config_data, dict):
-        return config_data, []
-
-    model = config_data.get("model")
-    if not isinstance(model, dict):
-        return dict(config_data), []
-    physics = model.get("physics")
-    if not isinstance(physics, dict):
-        return dict(config_data), []
-
-    normalised = dict(config_data)
-    normalised_model = dict(model)
-    physics = deepcopy(physics)
-    normalised_model["physics"] = physics
-    normalised["model"] = normalised_model
-
-    replacements: list[tuple[str, str]] = []
-    existing = physics.get("stebbs")
-    flat_stebbs_keys_present = [
-        key for key in STEBBS_PHYSICS_LEAF_RENAMES if key in physics
-    ]
-    nested_already = (
-        isinstance(existing, dict)
-        and not _is_stebbs_master_scalar(existing)
-        and any(key in existing for key in _STEBBS_NESTED_KEYS)
-    )
-
-    stebbs_block: dict = (
-        dict(existing) if isinstance(existing, dict) and nested_already else {}
-    )
-
-    if isinstance(existing, dict) and "value" in existing:
-        decomposed = _decompose_stebbs_master_for_phase_a(existing)
-        if decomposed is not None:
-            enabled, parameters = decomposed
-            stebbs_block.pop("value", None)
-            # A RefValue-style ``ref`` belongs to the legacy master toggle and
-            # is carried onto ``enabled`` by ``_decompose_stebbs_master...``.
-            stebbs_block.pop("ref", None)
-            _set_if_missing_or_nullish(stebbs_block, "enabled", enabled)
-            _set_if_missing_or_nullish(stebbs_block, "parameters", parameters)
-            replacements.append(("stebbs.value", "stebbs.enabled/parameters"))
-        elif nested_already and _is_nullish_tree(existing.get("value")):
-            stebbs_block.pop("value", None)
-            stebbs_block.pop("ref", None)
-            replacements.append(("stebbs.value", "stebbs.enabled/parameters"))
-        elif (
-            flat_stebbs_keys_present
-            and not nested_already
-            and not _is_nullish_tree(existing)
-        ):
-            stebbs_block = dict(existing)
-    elif "stebbs" in physics and not nested_already:
-        decomposed = _decompose_stebbs_master_for_phase_a(existing)
-        if decomposed is not None:
-            enabled, parameters = decomposed
-            stebbs_block["enabled"] = enabled
-            stebbs_block["parameters"] = parameters
-            replacements.append(("stebbs", "stebbs.enabled/parameters"))
-        elif flat_stebbs_keys_present:
-            if isinstance(existing, dict):
-                if not _is_nullish_tree(existing):
-                    stebbs_block = dict(existing)
-            elif existing is not None:
-                stebbs_block = {"value": existing}
-
-    for public_key, canonical_key in STEBBS_PUBLIC_KEY_ALIASES.items():
-        # The public spelling (``stebbs.parameter_source``) is current, not
-        # legacy: keep it as the user wrote it, as Phase A already does for
-        # ``leaf_area_index`` and ``snow``. The comparison sees it folded
-        # through ``flatten_physics_in_config``. Fold here only when a legacy
-        # switch above has already written the internal key, so the two
-        # spellings never both reach the updated YAML.
-        if public_key not in stebbs_block or canonical_key not in stebbs_block:
-            continue
-        public_value = stebbs_block.pop(public_key)
-        _set_if_missing_or_nullish(stebbs_block, canonical_key, public_value)
-        replacements.append((f"stebbs.{public_key}", f"stebbs.{canonical_key}"))
-
-    for old_key, nested_leaf in STEBBS_PHYSICS_LEAF_RENAMES.items():
-        if old_key == nested_leaf or old_key not in stebbs_block:
-            continue
-        old_value = stebbs_block.pop(old_key)
-        _set_if_missing_or_nullish(stebbs_block, nested_leaf, old_value)
-        replacements.append((f"stebbs.{old_key}", f"stebbs.{nested_leaf}"))
-
-    for flat_key, nested_leaf in STEBBS_PHYSICS_LEAF_RENAMES.items():
-        if flat_key not in physics:
-            continue
-        flat_value = physics.pop(flat_key)
-        _set_if_missing_or_nullish(stebbs_block, nested_leaf, flat_value)
-        replacements.append((flat_key, f"stebbs.{nested_leaf}"))
-
-    if stebbs_block:
-        physics["stebbs"] = stebbs_block
-
-    return normalised, replacements
 
 
 def _pad_sparse_ten_minute_profiles_in_raw_config(config_data: object) -> object:
@@ -455,18 +170,22 @@ def _pad_sparse_ten_minute_profiles_in_raw_config(config_data: object) -> object
     return result
 
 
-def _normalise_phase_a_compatibility(
-    config_data: object,
-) -> tuple[object, list[tuple[str, str]]]:
-    """Apply compatibility folds Phase A must share with the runtime loader."""
-    normalised, replacements = _normalise_model_control_subobjects(config_data)
-    normalised, stebbs_replacements = _normalise_model_physics_stebbs(normalised)
-    replacements.extend(stebbs_replacements)
-    normalised, _ = normalise_hourly_profile_keys_in_raw_config(normalised)
+def _normalise_phase_a_compatibility(config_data: object) -> object:
+    """Apply the current readable forms the loader's validators also accept.
+
+    Older field spellings and older shapes are not repaired here: a document
+    reaches the checks only after the converter has brought an older label to
+    the current schema, and the loader refuses them in a current document, so
+    the checks report them as the loader does (gh#2671).
+
+    The result is always a new object: callers fold readable physics families
+    into it in place, and the caller's document must stay as given.
+    """
+    normalised, _ = normalise_hourly_profile_keys_in_raw_config(deepcopy(config_data))
     normalised, _ = normalise_ten_minute_profile_keys_in_raw_config(normalised)
     normalised = _pad_sparse_ten_minute_profiles_in_raw_config(normalised)
     normalised, _ = normalise_vertical_layer_optical_keys_in_raw_config(normalised)
-    return normalised, replacements
+    return normalised
 
 
 def _strip_ref_blocks(obj):
@@ -514,128 +233,6 @@ def _strip_ref_blocks(obj):
 
     return obj
 
-
-
-_YAML_MERGE_TAG = "tag:yaml.org,2002:merge"
-
-
-def _mapping_key_nodes(node: yaml.MappingNode, _visiting=None) -> list:
-    """Scalar key nodes of *node*, including keys merged in with ``<<``.
-
-    Merge sources are followed transitively. A merge that refers back to a
-    mapping already being expanded (``<<: *self``) is skipped rather than
-    followed, so a self-referencing document cannot recurse without bound.
-    """
-    if _visiting is None:
-        _visiting = set()
-    if id(node) in _visiting:
-        return []
-    _visiting.add(id(node))
-    keys = []
-    for key_node, value_node in node.value:
-        if key_node.tag == _YAML_MERGE_TAG:
-            merged = (
-                value_node.value
-                if isinstance(value_node, yaml.SequenceNode)
-                else [value_node]
-            )
-            for source in merged:
-                if isinstance(source, yaml.MappingNode):
-                    keys.extend(_mapping_key_nodes(source, _visiting))
-        elif isinstance(key_node, yaml.ScalarNode):
-            keys.append(key_node)
-    _visiting.discard(id(node))
-    return keys
-
-
-def _rename_collision_lines(yaml_content: str) -> set:
-    """Lines (0-based) of legacy keys whose current name is already present.
-
-    Judged on the parsed YAML, so quoting, escapes and merged mappings are
-    read as YAML reads them: a legacy key counts as colliding when its
-    current name is a key of a mapping that holds the legacy key, either
-    directly or through a ``<<`` merge. The legacy key's own line is
-    marked even when it sits in a merge source, because the line renamer
-    rewrites that source text. Returns an empty set when the text does not
-    parse (the checks report that separately).
-    """
-    try:
-        root = yaml.compose(yaml_content, Loader=yaml.SafeLoader)
-    except yaml.YAMLError:
-        return set()
-    lines = set()
-    seen = set()
-    stack = [root]
-    while stack:
-        node = stack.pop()
-        if node is None or id(node) in seen:
-            continue
-        seen.add(id(node))
-        if isinstance(node, yaml.MappingNode):
-            key_nodes = _mapping_key_nodes(node)
-            names = {key_node.value for key_node in key_nodes}
-            for key_node in key_nodes:
-                new_key = RENAMED_PARAMS.get(key_node.value)
-                if new_key is not None and new_key in names:
-                    lines.add(key_node.start_mark.line)
-            stack.extend(value_node for _, value_node in node.value)
-        elif isinstance(node, yaml.SequenceNode):
-            stack.extend(node.value)
-    return lines
-
-
-def handle_renamed_parameters(yaml_content: str, skip=()):
-    lines = yaml_content.split("\n")
-    replacements = []
-    skip_set = frozenset(skip) if skip else ()
-    # Both spellings in one mapping: leave the legacy line alone so the
-    # document keeps the user's two values (the conflict itself is reported
-    # by the checks) instead of gaining a duplicate key.
-    collisions = _rename_collision_lines(yaml_content)
-    for i, line in enumerate(lines):
-        if ":" not in line:
-            continue
-        stripped = line.strip()
-        old_key, sep, rest = stripped.partition(":")
-        if not sep or old_key in skip_set:
-            continue
-        new_key = RENAMED_PARAMS.get(old_key)
-        if new_key is not None:
-            if i in collisions:
-                continue
-            indent = line[: len(line) - len(stripped)]
-            value = rest.strip()
-            lines[i] = (
-                f'{indent}{new_key}: {value}  #RENAMED IN STANDARD - Found "{old_key}" and changed into "{new_key}"'
-            )
-            replacements.append((old_key, new_key))
-    return "\n".join(lines), replacements
-
-
-def handle_renamed_parameters_in_parsed_yaml(obj, skip=()):
-    """Rename deprecated keys in parsed YAML structures where line matching misses."""
-    replacements = []
-    skip_set = frozenset(skip) if skip else ()
-
-    def _walk(node):
-        if isinstance(node, dict):
-            if node and (node.keys() & RENAMED_PARAMS.keys()):
-                for old_key, new_key in RENAMED_PARAMS.items():
-                    if old_key in skip_set:
-                        continue
-                    if old_key in node and new_key not in node:
-                        node[new_key] = node.pop(old_key)
-                        replacements.append((old_key, new_key))
-            for value in node.values():
-                if isinstance(value, (dict, list)):
-                    _walk(value)
-        elif isinstance(node, list):
-            for item in node:
-                if isinstance(item, (dict, list)):
-                    _walk(item)
-
-    _walk(obj)
-    return replacements
 
 
 def detect_site_nlayer(site: object, default: int = 3) -> int:
@@ -937,7 +534,7 @@ def find_extra_parameters_from_schema(user_data, *, _normalised: bool = False) -
     if not _normalised:
         user_data = deepcopy(user_data)
         user_data = _strip_ref_blocks(user_data)
-        user_data, _ = _normalise_phase_a_compatibility(user_data)
+        user_data = _normalise_phase_a_compatibility(user_data)
         flatten_physics_in_config(user_data)
     if not isinstance(user_data, dict):
         return []
@@ -994,7 +591,6 @@ def _resolve_phase_a_physics_context(user_data: object) -> dict:
         "roughness_in_active": is_roughness_in_active(mom_code, rsl_code),
         "lambda_c_active": is_lambda_c_active(sh_code),
         "bioco2_active": is_biogenic_co2_active(em_code),
-        "narp_active": is_narp_trans_site_active(nrad_code),
         "sites": sites if isinstance(sites, list) else [],
     }
 
@@ -1129,7 +725,7 @@ def find_missing_parameters_from_schema(
     if not _normalised:
         user_data = deepcopy(user_data)
         user_data = _strip_ref_blocks(user_data)
-        user_data, _ = _normalise_phase_a_compatibility(user_data)
+        user_data = _normalise_phase_a_compatibility(user_data)
         flatten_physics_in_config(user_data)
 
     if not isinstance(user_data, dict):
@@ -1261,8 +857,8 @@ def find_extra_parameters(
     """Find parameters that exist in user data but not in standard data."""
     extra_params = []
     if current_path == "" and not _normalised:
-        user_data, _ = _normalise_phase_a_compatibility(user_data)
-        standard_data, _ = _normalise_phase_a_compatibility(standard_data)
+        user_data = _normalise_phase_a_compatibility(user_data)
+        standard_data = _normalise_phase_a_compatibility(standard_data)
         flatten_physics_in_config(user_data)
         flatten_physics_in_config(standard_data)
 
@@ -1371,8 +967,8 @@ def find_missing_parameters(
 ):
     missing_params = []
     if current_path == "" and not _normalised:
-        user_data, _ = _normalise_phase_a_compatibility(user_data)
-        standard_data, _ = _normalise_phase_a_compatibility(standard_data)
+        user_data = _normalise_phase_a_compatibility(user_data)
+        standard_data = _normalise_phase_a_compatibility(standard_data)
         flatten_physics_in_config(user_data)
         flatten_physics_in_config(standard_data)
     if current_path == "" and _read_view is None and isinstance(user_data, dict):
@@ -2335,7 +1931,7 @@ def _resolve_forcing_file_entry(control: object) -> tuple[bool, object]:
 
     Prefers the ``forcing.file`` shape (schema 2026.5.dev7+) and falls back to
     legacy ``forcing_file``. An explicit ``forcing.file`` key wins even when it
-    is null, mirroring ``ModelControl._coerce_legacy_forcing_file`` and the Rust
+    is null, as the converter's dev24 -> dev25 step does, and as the Rust
     raw-YAML reader (``yaml_config.rs::forcing_file_entry``). ``present`` is
     False only when neither key exists, so callers can tell an explicit null
     (forcing supplied at runtime, gh#1722) from an omitted entry.
@@ -2624,21 +2220,6 @@ def validate_forcing_data(
         return forcing_errors, forcing_file_paths
 
 
-def cleanup_renamed_comments(yaml_content):
-    """Remove renamed in standard comments from YAML content for clean output."""
-    lines = yaml_content.split("\n")
-    cleaned_lines = []
-
-    for line in lines:
-        if "#RENAMED IN STANDARD" in line:
-            clean_line = line.split("#RENAMED IN STANDARD")[0].rstrip()
-            cleaned_lines.append(clean_line)
-        else:
-            cleaned_lines.append(line)
-
-    return "\n".join(cleaned_lines)
-
-
 def remove_extra_parameters_from_yaml(yaml_content, extra_params):
     """Remove extra parameters from YAML content for public mode."""
     if not extra_params:
@@ -2683,7 +2264,7 @@ def create_uptodate_yaml_with_missing_params(
     yaml_content, missing_params, extra_params=None, mode="public"
 ):
     """Create clean YAML with missing parameters added but no inline comments."""
-    clean_yaml_content = cleanup_renamed_comments(yaml_content)
+    clean_yaml_content = yaml_content
     # Note: Extra parameters are now preserved in both public and dev mode
     # In public mode, they will be reported as ACTION NEEDED items in the report
 
@@ -2758,7 +2339,6 @@ def create_uptodate_yaml_with_missing_params(
 
 def create_analysis_report(
     missing_params,
-    renamed_replacements,
     extra_params=None,
     uptodate_filename=None,
     mode="public",
@@ -2787,7 +2367,6 @@ def create_analysis_report(
     # Count parameters by type
     urgent_count = sum(1 for _, _, is_physics in missing_params if is_physics)
     optional_count = len(missing_params) - urgent_count
-    renamed_count = len(renamed_replacements)
     extra_count = len(extra_params) if extra_params else 0
     dimension_errors_count = len(dimension_errors) if dimension_errors else 0
     forcing_errors_count = len(forcing_errors) if forcing_errors else 0
@@ -2949,9 +2528,14 @@ def create_analysis_report(
                     report_lines.append(
                         f"   You selected --mode public. Consider to either remove these names or switch to --mode dev"
                     )
-                else:
+                elif allowed_sections:
                     report_lines.append(
                         f"   Suggested fix: Remove parameter, change code in data_model to allow extra parameters in this location, \n or move to an allowed nested section ({allowed_sections})"
+                    )
+                else:
+                    # Every configuration block refuses undeclared keys.
+                    report_lines.append(
+                        "   Suggested fix: Remove parameter, or change code in data_model to allow extra parameters in this location"
                     )
 
         report_lines.append("")
@@ -2990,7 +2574,6 @@ def create_analysis_report(
     has_no_action_items = (
         optional_count > 0
         or allowed_extras_count > 0
-        or renamed_count > 0
         or forcing_warnings_count > 0
     )
 
@@ -3017,13 +2600,6 @@ def create_analysis_report(
                     report_lines.append(
                         f"-- {param_path} omitted (left omitted in updated YAML)"
                     )
-            report_lines.append("")
-
-        # Renamed parameters
-        if renamed_count > 0:
-            report_lines.append(f"- Updated ({renamed_count}) renamed parameter(s):")
-            for old_name, new_name in renamed_replacements:
-                report_lines.append(f"-- {old_name} changed to {new_name}")
             report_lines.append("")
 
         # NOT IN STANDARD parameters - Dev mode handling only
@@ -3079,7 +2655,7 @@ def _load_normalised_standard_data(standard_file: str):
     standard_data = safe_load_yaml(stream)
     flatten_physics_in_config(standard_data)
     standard_data_no_ref = _strip_ref_blocks(standard_data)
-    standard_data_no_ref, _ = _normalise_phase_a_compatibility(standard_data_no_ref)
+    standard_data_no_ref = _normalise_phase_a_compatibility(standard_data_no_ref)
     flatten_physics_in_config(standard_data_no_ref)
 
     if len(_STANDARD_DATA_CACHE) >= 4:
@@ -3091,15 +2667,14 @@ def _load_normalised_standard_data(standard_file: str):
 def prepare_structure_document(
     original_yaml_content: str,
     raw_user_data: Any,
-    *,
-    rename_skip=(),
-) -> tuple[str, Any, list[tuple[str, str]]]:
+) -> tuple[str, Any]:
     """Return the text the updated YAML is built from, with its parsed data.
 
-    Legacy spellings are renamed in the text first, so that comments and
-    layout survive; renames and compatibility folds that only the parsed
-    data can express are then applied, and the text is re-serialised when
-    any of them changed the data.
+    The text is the user's own; it is re-serialised only when a current
+    readable form the loader also accepts (profile keys, vertical-layer
+    optical keys) changed the parsed data. Older field spellings are not
+    renamed: they reach the checks as written and are reported as the loader
+    reports them (gh#2671).
 
     Parameters
     ----------
@@ -3107,49 +2682,17 @@ def prepare_structure_document(
         The configuration as written by the user.
     raw_user_data : Any
         The same configuration, already parsed.
-    rename_skip : collection of str, optional
-        Legacy names to leave untouched (legacy observed soil selectors).
 
     Returns
     -------
     tuple
-        ``(text, data, replacements)``: the document text, its parsed data
-        (readable physics names not yet collapsed) and every rename applied.
-
-    Raises
-    ------
-    yaml.YAMLError
-        If the renamed text no longer parses.
-    ValueError
-        If a compatibility fold is ambiguous.
+        ``(text, data)``: the document text and its parsed data (readable
+        physics names not yet collapsed).
     """
-    text, replacements = handle_renamed_parameters(
-        original_yaml_content, skip=rename_skip
-    )
-    if replacements:
-        try:
-            user_data = safe_load_yaml(text)
-        except ValueError as e:
-            raise yaml.YAMLError(str(e)) from e
-    else:
-        user_data = raw_user_data
-    parsed_renames = handle_renamed_parameters_in_parsed_yaml(
-        user_data, skip=rename_skip
-    )
-    normalised_user_data, compatibility_replacements = (
-        _normalise_phase_a_compatibility(user_data)
-    )
-    compatibility_normalised = normalised_user_data != user_data
-    user_data = normalised_user_data
-    parsed_renames.extend(compatibility_replacements)
-    if parsed_renames or compatibility_normalised:
-        seen_replacements = set(replacements)
-        for replacement in parsed_renames:
-            if replacement not in seen_replacements:
-                replacements.append(replacement)
-                seen_replacements.add(replacement)
-        text = _dump_yaml_text(user_data)
-    return text, user_data, replacements
+    user_data = _normalise_phase_a_compatibility(raw_user_data)
+    if user_data != raw_user_data:
+        return _dump_yaml_text(user_data), user_data
+    return original_yaml_content, user_data
 
 
 def render_structure_document(
@@ -3218,12 +2761,18 @@ def annotate_missing_parameters(
     *,
     detect_nlayer: bool = False,
     _preloaded_user_data=_MISSING,
+    _preloaded_user_text=_MISSING,
 ):
     del standard_file  # Retained for signature compatibility; schema introspection is canonical.
     nlayer_per_site = False
     try:
-        with open(user_file, "r", encoding="utf-8") as f:
-            original_yaml_content = f.read()
+        if _preloaded_user_text is _MISSING:
+            with open(user_file, "r", encoding="utf-8") as f:
+                original_yaml_content = f.read()
+        else:
+            # The staged pipeline converted an older label at its entry; the
+            # converted text stands in for the file (gh#2671).
+            original_yaml_content = _preloaded_user_text
         from ...core.config import (
             _soil_contract_conflict_message,
             _soil_contract_conflicts,
@@ -3251,11 +2800,8 @@ def annotate_missing_parameters(
         )
         legacy_soil = _uses_legacy_observed_soil(raw_user_data)
         soil_conflicts = _soil_contract_conflicts(raw_user_data)
-        rename_skip = LEGACY_SOIL_SELECTORS if legacy_soil else ()
-        original_yaml_content, user_data, renamed_replacements = (
-            prepare_structure_document(
-                original_yaml_content, raw_user_data, rename_skip=rename_skip
-            )
+        original_yaml_content, user_data = prepare_structure_document(
+            original_yaml_content, raw_user_data
         )
         # Collapse readable physics names before schema checks.
         flatten_physics_in_config(user_data)
@@ -3331,7 +2877,6 @@ def annotate_missing_parameters(
 
     has_findings = bool(
         missing_params
-        or renamed_replacements
         or extra_params
         or dimension_errors
         or forcing_errors
@@ -3353,7 +2898,6 @@ def annotate_missing_parameters(
         uptodate_filename = os.path.basename(uptodate_file) if uptodate_file else None
         report_content = create_analysis_report(
             missing_params,
-            renamed_replacements,
             extra_params,
             uptodate_filename,
             mode,
@@ -3365,10 +2909,10 @@ def annotate_missing_parameters(
             migration_errors,
         )
     else:
-        print("No missing in standard or renamed in standard parameters found!")
+        print("No missing in standard parameters found!")
         uptodate_filename = os.path.basename(uptodate_file) if uptodate_file else None
         report_content = create_analysis_report(
-            [], [], [], uptodate_filename, mode, phase, [], forcing_errors, [], []
+            [], [], uptodate_filename, mode, phase, [], forcing_errors, [], []
         )
 
     # Print clean terminal output based on critical parameters, dimension errors, and forcing errors
@@ -3456,7 +3000,6 @@ def annotate_missing_parameters(
 
     issues = _issues_from_phase_a_state(
         missing_params=missing_params,
-        renamed_replacements=renamed_replacements,
         extra_params=extra_params,
         dimension_errors=dimension_errors,
         forcing_errors=forcing_errors,
@@ -3651,7 +3194,6 @@ def _phase_a_failure_report(
 def _issues_from_phase_a_state(
     *,
     missing_params,
-    renamed_replacements,
     extra_params,
     dimension_errors,
     forcing_errors,
@@ -3666,7 +3208,6 @@ def _issues_from_phase_a_state(
 
     - ``missing_params``: list of ``(full_path, standard_value, is_physics)``.
       ``is_physics`` flags the entry as a CRITICAL parameter.
-    - ``renamed_replacements``: list of ``(old_key, new_key)``.
     - ``extra_params``: list of ``full_path`` strings.
     - ``dimension_errors``: list of ``(path, expected_len, actual_len, nulls_added)``.
     - ``nlayer_limit_errors``: list of ``(path, nlayer_value, error_message)``.
@@ -3675,7 +3216,6 @@ def _issues_from_phase_a_state(
     """
     from .report_schema import (
         Issue,
-        SEVERITY_APPLIED_FIX,
         SEVERITY_ERROR,
         SEVERITY_WARNING,
     )
@@ -3693,19 +3233,6 @@ def _issues_from_phase_a_state(
             yaml_path=str(full_path),
             category="STRUCTURE",
             verdict="needs_input" if is_physics else "notice",
-            rule_id="schema_completeness",
-        ))
-
-    for old_key, new_key in renamed_replacements or []:
-        issues.append(Issue(
-            phase="A",
-            severity=SEVERITY_APPLIED_FIX,
-            code="A.RENAMED_PARAM",
-            message=f"Renamed {old_key} -> {new_key}",
-            yaml_path=str(new_key),
-            category="STRUCTURE",
-            applied_fix=True,
-            verdict="auto_fix",
             rule_id="schema_completeness",
         ))
 

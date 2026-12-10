@@ -268,18 +268,42 @@ def test_inactive_stebbs_resolves_valid_readable_names_and_skips_same_surface_ch
 
 
 @pytest.mark.parametrize(
+    "physics_patch,old_key",
+    [
+        (
+            {"stebbsmethod": 0, "rcmethod": "TBD", "setpointmethod": None},
+            "stebbsmethod",
+        ),
+        (
+            {"stebbs": "none", "rcmethod": {"value": "TBD"}, "same_albedo_wall": 1},
+            "rcmethod",
+        ),
+        ({"stebbs": {"value": 0}, "outer_cap_fraction": -999}, "outer_cap_fraction"),
+    ],
+)
+def test_legacy_flat_stebbs_forms_refused(
+    sample_dict: dict, physics_patch: dict, old_key: str
+) -> None:
+    """The loader reads only the nested ``stebbs`` block; flat STEBBS switches are refused."""
+    data = copy.deepcopy(sample_dict)
+    physics = data["model"]["physics"]
+    physics.pop("stebbs", None)
+    physics.update(physics_patch)
+
+    with pytest.raises(ValueError, match=old_key):
+        SUEWSConfig.from_dict(data)
+
+
+@pytest.mark.parametrize(
     "physics_patch",
     [
-        {"stebbsmethod": 0, "rcmethod": "TBD", "setpointmethod": None},
-        {"stebbs": "none", "rcmethod": {"value": "TBD"}, "same_albedo_wall": 1},
-        {"stebbs": {"value": 0}, "outer_cap_fraction": -999},
         {"stebbs": {"capacitance": "TBD", "setpoint": None}},
     ],
 )
 def test_inactive_stebbs_legacy_and_omitted_enabled_forms(
     sample_dict: dict, physics_patch: dict
 ) -> None:
-    """Flat ``stebbsmethod: 0``, ``stebbs: none``, and omitted ``stebbs.enabled`` relax subordinate switches."""
+    """An omitted ``stebbs.enabled`` relaxes subordinate switches."""
     data = copy.deepcopy(sample_dict)
     physics = data["model"]["physics"]
     physics.pop("stebbs", None)
@@ -385,13 +409,12 @@ def test_inactive_stebbs_legacy_and_omitted_enabled_forms(
             "relaxed/null/placeholder ArchetypeProperties fields",
         ),
         (
-            lambda d: (
-                d["sites"][0]["properties"]["stebbs"].pop("volume_hot_water", None),
-                d["sites"][0]["properties"]["stebbs"].__setitem__(
-                    "DHWWaterVolume", -999.0
-                ),
+            # The loader reads only current names, so the renamed field is
+            # given under its current name (formerly ``DHWWaterVolume``).
+            lambda d: d["sites"][0]["properties"]["stebbs"].__setitem__(
+                "volume_hot_water", -999.0
             ),
-            "legacy renamed StebbsProperties field with sentinel",
+            "renamed StebbsProperties field with sentinel",
         ),
     ],
 )

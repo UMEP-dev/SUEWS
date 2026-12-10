@@ -10,6 +10,7 @@ import yaml
 
 from supy._env import trv_supy_module
 from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.core.model import SMDMethod
 from supy.data_model.validation.pipeline.phase_a import (
     annotate_missing_parameters,
     is_declared_schema_field,
@@ -100,14 +101,18 @@ def test_modelled_yaml_with_stale_sensor_block_is_a_plain_upgrade(tmp_path):
     source.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
     report, _ = _phase_a(source, tmp_path, "public")
     assert "Legacy observed soil moisture" not in report
-    assert "soil_moisture_deficit changed to soil_moisture" in report
+    # The structure check reads current names only (gh#2671): the older
+    # selector name is an unknown key there, not renamed. The entry's
+    # conversion brings a labelled older file to current names first.
+    assert "soil_moisture_deficit changed to soil_moisture" not in report
+    assert "soil_moisture_deficit at level model.physics.soil_moisture_deficit" in report
+    # The dict names its older schema, so the load converts it as a plain
+    # upgrade (gh#2690): modelled soil moisture, the stale sensor block dropped.
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DeprecationWarning)
-        with pytest.raises(ValueError) as caught:
-            SUEWSConfig.from_dict(cfg)
-    message = str(caught.value)
-    assert "legacy observed soil moisture" not in message
-    assert "suews-convert -i <old.yml> -o <new.yml>" in message
+        loaded = SUEWSConfig.from_dict(cfg)
+    assert loaded.model.physics.soil_moisture == SMDMethod.MODELLED
+    assert loaded.sites[0].properties.soil_observation is None
 
 
 @pytest.mark.parametrize(
@@ -136,7 +141,7 @@ def test_legacy_selector_values_resolve_numerically(selector, expected):
 
 
 @pytest.mark.parametrize("alias", ["smdmethod", "soil_moisture_deficit"])
-def test_current_yaml_with_selector_alias_is_renamed_not_refused(tmp_path, alias):
+def test_selector_alias_is_reported_not_renamed_by_structure_check(tmp_path, alias):
     from supy.data_model.core.config import _uses_legacy_observed_soil
 
     cfg = yaml.safe_load((FIXTURES / "canonical.yml").read_text(encoding="utf-8"))
@@ -147,7 +152,9 @@ def test_current_yaml_with_selector_alias_is_renamed_not_refused(tmp_path, alias
     source.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
     report, _ = _phase_a(source, tmp_path, "public")
     assert "Legacy observed soil moisture" not in report
-    assert f"{alias} changed to soil_moisture" in report
+    # Not renamed (gh#2671): the structure check reads current names only.
+    assert f"{alias} changed to soil_moisture" not in report
+    assert f"{alias} at level model.physics.{alias}" in report
 
 
 @pytest.mark.parametrize(

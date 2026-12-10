@@ -8,7 +8,9 @@ YAML Configuration Schema Versioning
 .. note::
    Schema versioning tracks changes to the YAML configuration
    *structure* independently of model code releases. The first released
-   schema, ``2025.12``, shipped with SUEWS 2025.10.15. The concrete version labels use SUEWS' CalVer convention
+   schema, ``2025.10``, shipped with SUEWS 2025.10.15 (a label added
+   retrospectively; the release itself carried ``CURRENT_SCHEMA_VERSION``
+   ``0.1``). The concrete version labels use SUEWS' CalVer convention
    (``YYYY.M``), aligned with the release that first shipped each
    shape.
 
@@ -30,7 +32,7 @@ the structure and format of the configuration file:
   compatibility matrix.
 
 Schema version is distinct from the SUEWS model version. A line such as
-``schema_version: "2026.6.dev24"`` describes the shape of the configuration
+``schema_version: "2026.6.dev26"`` describes the shape of the configuration
 file, while the SUEWS version you installed (for example
 ``2026.4.3``) describes the model code. One schema may validate many
 model releases.
@@ -43,7 +45,7 @@ Add the ``schema_version`` field to the top level of your configuration:
 .. code-block:: yaml
 
    name: my_urban_config
-   schema_version: "2026.6.dev24"
+   schema_version: "2026.6.dev26"
    description: Urban climate simulation for central London
    model:
      # ... model configuration ...
@@ -61,8 +63,8 @@ Schema Version Policy
 Schema labels use **CalVer** (``YYYY.M``, with ``.devN`` labels during
 development), aligned with the SUEWS release in which that shape first
 ships. The next label is chosen from the current month, not incremented
-as a floating-point number. Released labels so far run ``2025.12``,
-``2026.1``, ``2026.4``, ``2026.5``; between releases a ``.devN`` suffix
+as a floating-point number. Released labels so far run ``2025.10``,
+``2025.12``, ``2026.1``, ``2026.4``, ``2026.5``; between releases a ``.devN`` suffix
 counts the structural changes of the cycle (``2026.6.dev1``,
 ``2026.6.dev2``, ...), and the release PR collapses them into one plain
 label. The :ref:`version history <schema_version_history>` below lists
@@ -189,7 +191,39 @@ the schema that shipped with it in the model-version registry,
 ``src/supy/_model_registry/registry.yaml`` (queryable with
 ``supy.schema_for``; see :ref:`benchmark_drift`).
 
-**Schema 2026.6.dev24** (current development version)
+**Schema 2026.6.dev26** (current development version)
+
+   Removes the unused site property ``narp_trans_site`` (#2651). The kernel
+   read it only in unreachable NARP longwave options 4 and 5. Migration from
+   2026.6.dev25 drops ``sites[*].properties.narp_trans_site`` with an explicit
+   log; model output is unchanged. Run ``suews schema migrate config.yml``
+   to save a configuration without the retired field.
+
+**Schema 2026.6.dev25** (development)
+
+   The loader reads only the current schema. Every configuration node,
+   ``ref`` blocks and profile blocks included, refuses keys it does not
+   declare, and the loader no longer renames older spellings or moves older
+   shapes; the converter alone does that. A file labelled with an older
+   ``schema_version`` is converted in memory when loaded, with a notice; an
+   unlabelled file is read as current; a label no release used, or a newer
+   one, is refused. Two steps move from the loader to the converter's 2026.5
+   route: the 2026.5 ``storage_heat.ohm_inc_qf`` and the
+   ``sites[*].properties.spartacus.sw_dn_direct_frac`` copy into
+   ``model.physics``. The (2026.6.dev24 -> 2026.6.dev25) migration applies
+   exactly the repairs the 2026.6.dev24 loader made without saying so (the
+   per-class older spellings, flat or scalar STEBBS switches, the nested
+   OHMIncQF, the ``model.control`` ``forcing_file``/``output_file`` forms and
+   the site SPARTACUS direct fraction), so a dev24 file that relied on them
+   still loads; a file already in current spellings is unchanged.
+   ``sites[*].properties.spartacus.sw_dn_direct_frac`` is retired: the
+   direct fraction is written once, under ``model.physics``. The dev24
+   loader overwrote the site value with the ``model.physics`` one, so the
+   migration removes the site copy (moving it to ``model.physics`` first
+   when ``model.physics`` had none) and runs use the same value. See
+   :ref:`schema_dev25_strict_loader`.
+
+**Schema 2026.6.dev24** (development)
 
    Aligns population (``popprof_24hr``) and human-activity
    (``profile_human_activity_24hr``) 24-hour profiles with the kernel's raw
@@ -504,8 +538,9 @@ the schema that shipped with it in the model-version registry,
      ``observed`` / ``modelled``; the ``provided``, ``use_provided``
      and ``simple_scheme`` aliases are retired.
 
-   Legacy YAMLs continue to load through the Pydantic backward-compat
-   shims with a ``DeprecationWarning``; bridge DataFrame / Fortran
+   Legacy YAMLs loaded through the Pydantic backward-compat shims with a
+   ``DeprecationWarning`` until 2026.6.dev25, when the shims moved to the
+   converter (see ``2026.6.dev25`` above); bridge DataFrame / Fortran
    column names are unchanged, so there is no model-output change
    versus ``2026.4`` (shipped with 2026.4.3).
 
@@ -528,11 +563,40 @@ the schema that shipped with it in the model-version registry,
    occupants and hot water (#1038). ``DeepSoilTemperature`` and DHW
    volume bounds still present.
 
-**Schema 2025.12** (shipped with 2025.10.15 and 2025.11.20)
-   Initial formal YAML schema. Pre-#879 STEBBS layout: ``Wallx1`` /
-   ``Roofx1`` wall/roof compositions, ``DHWVesselEmissivity``,
+**Schema 2025.12** (shipped with 2025.11.20)
+   The 2025.10 shape with 26 fields added and none removed. 2025.11.20
+   also split ``RoughnessMethod`` into ``HeatRoughnessMethod`` and
+   ``MomentumRoughnessMethod``, narrowed the ``Wall*`` construction
+   properties (listed under 2025.10 below) from walls and roof to walls
+   only and added a ``Roof*`` field for each, tightened some bounds
+   (for example ``popdensnighttime`` must be non-negative from
+   2025.11.20, where 2025.10.15 set no lower bound) and changed some
+   defaults, so a 2025.10 file can hold values 2025.12 refuses. No
+   field moved or was removed, so every 2025.12 migration route also
+   serves 2025.10; the 2025.10 routes copy ``Wallx1`` to both wall and
+   roof (``Roofx1`` -> ``RoofOuterCapFrac``, gh#2742) to preserve the
+   shared heat-capacity weighting, while the remaining 2025.10 ``Wall*``
+   construction properties carry to the walls only and the two initial
+   surface temperatures are dropped as runtime state on the way to 2026.1.
+
+**Schema 2025.10** (shipped with 2025.10.15)
+   Initial formal YAML schema. Pre-#879 STEBBS layout, in which the
+   ``Wall*`` construction properties and initial surface temperatures
+   each describe walls and roof together and there are no ``Roof*`` fields: ``WallThickness``,
+   ``WallEffectiveConductivity``, ``WallDensity``, ``WallCp``,
+   ``Wallx1``, ``WallExternalEmissivity``, ``WallInternalEmissivity``,
+   ``WallTransmissivity``, ``WallAbsorbtivity``, ``WallReflectivity``,
+   ``WallInternalConvectionCoefficient``,
+   ``WallExternalConvectionCoefficient``,
+   ``WallIndoorSurfaceTemperature`` and
+   ``WallOutdoorSurfaceTemperature`` (2025.12 narrowed them to walls
+   and added the ``Roof*`` fields). Also ``DHWVesselEmissivity``,
    standalone appliance/occupant fields, explicit initial-state and
-   runtime-state slots.
+   runtime-state slots. The label was added retrospectively (gh#2733)
+   so that each label names one shape. 2025.10.15 and 2025.11.20 both
+   carried ``CURRENT_SCHEMA_VERSION`` ``0.1``, and 2026.1.28 and 2026.4.3
+   both carried ``2025.12``, so neither ``0.1`` nor ``2025.12`` in a file
+   names one release on its own.
 
 For developer-side guidance on when a bump is required and which docs
 must move with it, see :doc:`schema-developer`; the full contributor rule
@@ -561,10 +625,11 @@ FAQ
    anything you intend to keep or share, add it.
 
 **Q: How often do schema versions change?**
-   A released schema label changes at most once per SUEWS release, and
-   sometimes less often -- 2025.10.15 and 2025.11.20 share schema
-   ``2025.12`` because no breaking changes landed between them. Between
-   releases the ``.devN`` label moves with every structural change.
+   A released schema label changes at most once per SUEWS release; a
+   release that changes nothing structural would keep its
+   predecessor's label. So far every release since 2025.10.15 has its
+   own label. Between releases
+   the ``.devN`` label moves with every structural change.
 
 **Q: What if I pin a schema that this SUEWS does not know about?**
    If the label is *older* and a migration handler is registered, the

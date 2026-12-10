@@ -240,7 +240,25 @@ def test_from_dict_rejects_zero_soil_depth_on_all_active_non_water_surfaces(
 def test_public_loading_routes_reject_zero_soil_depth(
     sample_dict: dict, tmp_path: Path, legacy_keys: bool
 ) -> None:
-    """from_yaml, from_dict and SUEWSConfig(**...) reject canonical and legacy zero soil_depth."""
+    """from_yaml, from_dict and SUEWSConfig(**...) reject canonical zero soil_depth.
+
+    With the legacy fused keys the loader refuses ``soildepth`` under its own
+    name before the depth check, since it reads only current names.
+    """
+
+    def _check(message: str) -> None:
+        if legacy_keys:
+            assert "soildepth" in message
+            assert "grass" in message
+            return
+        _assert_zero_depth_error_tokens(
+            message,
+            site_index=0,
+            site_name=site["name"],
+            gridiv=site["gridiv"],
+            surface="grass",
+        )
+
     # ARRANGE
     data = _with_zero_soil_depth(
         sample_dict,
@@ -258,16 +276,12 @@ def test_public_loading_routes_reject_zero_soil_depth(
             warnings.simplefilter("ignore", DeprecationWarning)
         with pytest.raises(ValueError) as yaml_exc:
             SUEWSConfig.from_yaml(str(yaml_path), auto_generate_annotated=True)
-    _assert_zero_depth_error_tokens(
-        str(yaml_exc.value),
-        site_index=0,
-        site_name=site["name"],
-        gridiv=site["gridiv"],
-        surface="grass",
-    )
+    _check(str(yaml_exc.value))
     annotated = yaml_path.with_name(f"{yaml_path.stem}_annotated.yml")
-    assert annotated.is_file()
-    assert "soil_depth" in annotated.read_text(encoding="utf-8")
+    if not legacy_keys:
+        # An unknown key is refused before annotation, as at any strict node.
+        assert annotated.is_file()
+        assert "soil_depth" in annotated.read_text(encoding="utf-8")
 
     # ACT / ASSERT: from_dict
     with warnings.catch_warnings():
@@ -275,13 +289,7 @@ def test_public_loading_routes_reject_zero_soil_depth(
             warnings.simplefilter("ignore", DeprecationWarning)
         with pytest.raises(ValueError) as dict_exc:
             SUEWSConfig.from_dict(copy.deepcopy(data))
-    _assert_zero_depth_error_tokens(
-        str(dict_exc.value),
-        site_index=0,
-        site_name=site["name"],
-        gridiv=site["gridiv"],
-        surface="grass",
-    )
+    _check(str(dict_exc.value))
 
     # ACT / ASSERT: direct SUEWSConfig(**...)
     with warnings.catch_warnings():
@@ -289,13 +297,7 @@ def test_public_loading_routes_reject_zero_soil_depth(
             warnings.simplefilter("ignore", DeprecationWarning)
         with pytest.raises(ValueError) as ctor_exc:
             SUEWSConfig(**copy.deepcopy(data))
-    _assert_zero_depth_error_tokens(
-        str(ctor_exc.value),
-        site_index=0,
-        site_name=site["name"],
-        gridiv=site["gridiv"],
-        surface="grass",
-    )
+    _check(str(ctor_exc.value))
 
 
 def test_direct_constructor_with_model_instances_rejects_zero_soil_depth(
@@ -1095,9 +1097,7 @@ def test_live_mutation_positive_controls_run_cleanly(
     paved = sim_zero_cap.config.sites[0].properties.land_cover.paved
     paved.soil_depth.value = 0.0
     paved.soil_store_capacity.value = 0.0
-    # The loader requires an initial soilstore of at least 10 on every surface
-    # but water, zero capacity included; the export gate re-runs that check.
-    sim_zero_cap.config.sites[0].initial_states.paved.soilstore.value = 10.0
+    sim_zero_cap.config.sites[0].initial_states.paved.soilstore.value = 0.0
     assert sim_zero_cap.config.to_df_state() is not None
     out_zero_cap = sim_zero_cap.run(end_date=forcing_slice.index[-1])
     assert not out_zero_cap.df.empty

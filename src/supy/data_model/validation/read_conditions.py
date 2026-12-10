@@ -488,8 +488,9 @@ class ActivationGraph:
         *config* is a ``SUEWSConfig``, or a mapping in the shape the model is
         built from: ``model.physics`` flattened by
         ``physics_families.flatten_physics_in_config`` (one value per switch,
-        bare or under ``value``), legacy spellings already renamed. A mapping
-        that still holds the nested physics families of the public YAML
+        bare or under ``value``), in current spellings (the validator
+        converts an older label at its entry and renames nothing afterwards).
+        A mapping that still holds the nested physics families of the public YAML
         (``storage_heat: {ohm: ...}``) has no single value at a declared
         switch path, so a condition that depends on one answers None. A
         mapping also holds values as written, before the model coerces them: a

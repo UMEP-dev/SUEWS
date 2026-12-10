@@ -1,5 +1,5 @@
 name: mixed_reject
-schema_version: '2026.5.dev5'
+schema_version: '2026.6.dev25'
 model:
   physics:
     net_radiation:

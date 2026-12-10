@@ -4,7 +4,7 @@ SUEWS YAML Processor Module
 This module contains a three-phase processing pipeline for SUEWS YAML configuration files.
 
 Pipeline Phases:
-- Phase A: Configuration structure checks (missing/renamed parameters)
+- Phase A: Configuration structure checks (missing and extra parameters)
 - Phase B: Physics validation checks (physics constraints, model dependencies)
 - Phase C: Configuration consistency checks (data types, relationships)
 

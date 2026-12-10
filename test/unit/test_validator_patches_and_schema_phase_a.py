@@ -309,13 +309,13 @@ def test_schema_finders_clean_on_sample_and_bare_nlayer_regex() -> None:
 
 
 def test_get_allowed_nested_sections_uses_schema_graph() -> None:
-    """Cached schema graph returns sorted extra-allowing nested sections without sharing mutable state."""
+    """Cached schema graph returns sorted extra-allowing nested sections without sharing mutable state.
+
+    Every configuration block refuses undeclared keys, so the list is empty.
+    """
     first = phase_a.get_allowed_nested_sections_in_properties()
     second = phase_a.get_allowed_nested_sections_in_properties()
-    assert first == second == sorted(first)
-    assert {"stebbs", "irrigation", "snow", "spartacus", "lumps", "building_archetype"} <= set(
-        first
-    )
+    assert first == second == sorted(first) == []
     first.append("mutated_caller_copy")
     assert "mutated_caller_copy" not in phase_a.get_allowed_nested_sections_in_properties()
 
@@ -417,6 +417,7 @@ def _copy_sample_case(dst: Path) -> Path:
 
 
 @pytest.mark.e2e
+@pytest.mark.medium
 def test_installed_cli_outer_boundary_omitted_optionals_refvalue_apply_and_error_exit(
     tmp_path: Path,
 ) -> None:

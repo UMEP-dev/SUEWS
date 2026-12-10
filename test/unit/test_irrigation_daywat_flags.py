@@ -160,12 +160,12 @@ def test_switching_to_modelled_after_load_is_refused_at_export(
 def test_selector_outside_the_physics_block_does_not_relax_the_check(
     _sample_config_template: dict,
 ) -> None:
-    """Only ``model.physics.water_use`` decides; a stray key elsewhere does not."""
+    """Only ``model.physics.water_use`` decides; a stray key elsewhere is refused outright."""
     data = _with_daywat(_sample_config_template, 0.5, 0)
     del data["model"]["physics"]["water_use"]
     data["model"]["physics"]["hydrology"] = {"water_use": 1}
 
-    with pytest.raises(ValidationError, match=r"got wednesday=0\.5"):
+    with pytest.raises(ValidationError, match=r"model\.physics\.hydrology"):
         SUEWSConfig(**data)
 
 

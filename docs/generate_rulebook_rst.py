@@ -321,7 +321,8 @@ def render_rulebook() -> str:
         "These fields state each rule's declared policy in the catalogue. Checks",
         "in Phases A and C and the scientific fix planners set the verdict of",
         "their own findings, which can differ for an individual finding; for",
-        "example, a renamed parameter is reported as an applied update. The",
+        "example, a scientific fix that was applied is reported as an applied",
+        "update. The",
         "description of each rule says what it reports.",
         "",
     ])

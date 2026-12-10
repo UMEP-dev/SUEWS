@@ -170,12 +170,6 @@ mappings:
     classification: "accepted_exception"
   - selector:
       ledger: "J1"
-      id: "sites[0].properties.spartacus.sw_dn_direct_frac"
-    contract: "C-BIND"
-    issue: 2083
-    classification: "accepted_exception"
-  - selector:
-      ledger: "J1"
       id: "sites[0].properties.stebbs.temperature_air_annual_mean"
     contract: "C-BIND"
     issue: 2083

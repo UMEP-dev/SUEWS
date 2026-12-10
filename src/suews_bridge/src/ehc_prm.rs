@@ -1,7 +1,4 @@
-use crate::codec::{
-    dims_element_count, field_index, require_field_dims, validate_flat_len, PayloadDims,
-    ValuesPayloadWithDims,
-};
+use crate::codec::validate_flat_len;
 use crate::core::NSURF;
 use crate::error::BridgeError;
 use crate::ffi;
@@ -28,11 +25,6 @@ const EHC_LAYER_MAT_FIELDS: [&str; 6] = [
 
 const EHC_SURF_MAT_FIELDS: [&str; 3] = ["k_surf", "cp_surf", "dz_surf"];
 
-const EHC_FIELD_COUNT: usize = EHC_LAYER_VEC_FIELDS.len()
-    + EHC_SURF_VEC_FIELDS.len()
-    + EHC_LAYER_MAT_FIELDS.len()
-    + EHC_SURF_MAT_FIELDS.len();
-
 const EHC_LAYER_MAT_GROUPS: [[&str; 2]; 3] = [
     ["k_roof", "k_wall"],
     ["cp_roof", "cp_wall"],
@@ -40,8 +32,6 @@ const EHC_LAYER_MAT_GROUPS: [[&str; 2]; 3] = [
 ];
 
 const EHC_SURF_MAT_BY_GROUP: [&str; 3] = ["k_surf", "cp_surf", "dz_surf"];
-
-pub type EhcPrmValuesPayload = ValuesPayloadWithDims;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct EhcPrm {
@@ -98,24 +88,6 @@ pub fn ehc_prm_expected_flat_len(nlayer: usize, ndepth: usize) -> Result<usize, 
         .and_then(|v| v.checked_add(layer_mat_len))
         .and_then(|v| v.checked_add(surf_mat_len))
         .ok_or(BridgeError::BadState)
-}
-
-fn ehc_prm_dims_map(nlayer: usize, ndepth: usize) -> PayloadDims {
-    let mut dims = PayloadDims::new();
-    let surf_len = surface_len(nlayer);
-    for field in EHC_LAYER_VEC_FIELDS {
-        dims.insert(field.to_string(), vec![nlayer]);
-    }
-    for field in EHC_SURF_VEC_FIELDS {
-        dims.insert(field.to_string(), vec![surf_len]);
-    }
-    for field in EHC_LAYER_MAT_FIELDS {
-        dims.insert(field.to_string(), vec![nlayer, ndepth]);
-    }
-    for field in EHC_SURF_MAT_FIELDS {
-        dims.insert(field.to_string(), vec![surf_len, ndepth]);
-    }
-    dims
 }
 
 pub fn ehc_prm_field_names_with_dims(nlayer: usize, ndepth: usize) -> Vec<String> {
@@ -326,144 +298,9 @@ pub fn ehc_prm_to_map(state: &EhcPrm) -> BTreeMap<String, f64> {
     names.into_iter().zip(values).collect()
 }
 
-pub fn ehc_prm_to_values_payload(state: &EhcPrm) -> EhcPrmValuesPayload {
-    EhcPrmValuesPayload {
-        schema_version: EHC_PRM_SCHEMA_VERSION,
-        values: state.to_flat(),
-        dims: ehc_prm_dims_map(state.nlayer, state.ndepth),
-    }
-}
-
 pub fn ehc_prm_from_ordered_values(values: &[f64]) -> Result<EhcPrm, BridgeError> {
     let (_, nlayer, ndepth) = ehc_prm_schema()?;
     EhcPrm::from_flat_with_dims(values, nlayer, ndepth)
-}
-
-fn ehc_prm_dims_from_payload(payload: &EhcPrmValuesPayload) -> Result<(usize, usize), BridgeError> {
-    if payload.dims.len() != EHC_FIELD_COUNT {
-        return Err(BridgeError::BadState);
-    }
-
-    let mut nlayer: Option<usize> = None;
-    let mut ndepth: Option<usize> = None;
-    let mut surf_len: Option<usize> = None;
-
-    for field in EHC_LAYER_VEC_FIELDS {
-        let dims = require_field_dims(&payload.dims, field, 1)?;
-        let layer_here = dims_element_count(&dims)?;
-        if let Some(expected) = nlayer {
-            if layer_here != expected {
-                return Err(BridgeError::BadState);
-            }
-        } else {
-            nlayer = Some(layer_here);
-        }
-    }
-
-    for field in EHC_SURF_VEC_FIELDS {
-        let dims = require_field_dims(&payload.dims, field, 1)?;
-        let surf_here = dims_element_count(&dims)?;
-        if let Some(expected) = surf_len {
-            if surf_here != expected {
-                return Err(BridgeError::BadState);
-            }
-        } else {
-            surf_len = Some(surf_here);
-        }
-    }
-
-    for field in EHC_LAYER_MAT_FIELDS {
-        let dims = require_field_dims(&payload.dims, field, 2)?;
-        let layer_here = dims[0];
-        let depth_here = dims[1];
-        let mat_len = dims_element_count(&dims)?;
-
-        if let Some(expected) = nlayer {
-            if layer_here != expected {
-                return Err(BridgeError::BadState);
-            }
-        } else {
-            nlayer = Some(layer_here);
-        }
-
-        if let Some(expected) = ndepth {
-            if depth_here != expected {
-                return Err(BridgeError::BadState);
-            }
-        } else {
-            ndepth = Some(depth_here);
-        }
-
-        let expected_mat_len = matrix_len(layer_here, depth_here)?;
-        if mat_len != expected_mat_len {
-            return Err(BridgeError::BadState);
-        }
-    }
-
-    for field in EHC_SURF_MAT_FIELDS {
-        let dims = require_field_dims(&payload.dims, field, 2)?;
-        let surf_here = dims[0];
-        let depth_here = dims[1];
-        let mat_len = dims_element_count(&dims)?;
-
-        if let Some(expected) = surf_len {
-            if surf_here != expected {
-                return Err(BridgeError::BadState);
-            }
-        } else {
-            surf_len = Some(surf_here);
-        }
-
-        if let Some(expected) = ndepth {
-            if depth_here != expected {
-                return Err(BridgeError::BadState);
-            }
-        } else {
-            ndepth = Some(depth_here);
-        }
-
-        let expected_mat_len = matrix_len(surf_here, depth_here)?;
-        if mat_len != expected_mat_len {
-            return Err(BridgeError::BadState);
-        }
-    }
-
-    let nlayer = nlayer.unwrap_or(0);
-    let ndepth = ndepth.unwrap_or(0);
-    let surf_len = surf_len.unwrap_or(0);
-    if surf_len != surface_len(nlayer) {
-        return Err(BridgeError::BadState);
-    }
-    Ok((nlayer, ndepth))
-}
-
-pub fn ehc_prm_from_values_payload(payload: &EhcPrmValuesPayload) -> Result<EhcPrm, BridgeError> {
-    if payload.schema_version != EHC_PRM_SCHEMA_VERSION {
-        return Err(BridgeError::BadState);
-    }
-
-    let (nlayer, ndepth) = ehc_prm_dims_from_payload(payload)?;
-    let expected_len = ehc_prm_expected_flat_len(nlayer, ndepth)?;
-    validate_flat_len(&payload.values, expected_len)?;
-    EhcPrm::from_flat_with_dims(&payload.values, nlayer, ndepth)
-}
-
-pub fn ehc_prm_from_map(values: &BTreeMap<String, f64>) -> Result<EhcPrm, BridgeError> {
-    let default_state = ehc_prm_default_from_fortran()?;
-    let payload = ehc_prm_to_values_payload(&default_state);
-    let names = ehc_prm_field_names_with_dims(default_state.nlayer, default_state.ndepth);
-
-    let mut flat = payload.values.clone();
-    for (name, value) in values {
-        let idx = field_index(&names, name).ok_or(BridgeError::BadState)?;
-        flat[idx] = *value;
-    }
-
-    ehc_prm_from_values_payload(&EhcPrmValuesPayload {
-        schema_version: EHC_PRM_SCHEMA_VERSION,
-        values: flat,
-        dims: payload.dims,
-    })
 }
 
 pub fn ehc_prm_default_from_fortran() -> Result<EhcPrm, BridgeError> {
@@ -531,40 +368,25 @@ mod tests {
     }
 
     #[test]
-    fn state_map_roundtrip() {
-        let state = ehc_prm_default_from_fortran().expect("default state should be available");
-        let mapped = ehc_prm_to_map(&state);
-        let updated = ehc_prm_from_map(&mapped).expect("map to state should succeed");
-        assert_eq!(updated, state);
-    }
+    fn to_map_keys_every_flat_value_under_its_own_name() {
+        let nlayer = 2;
+        let ndepth = 3;
+        let n_flat = ehc_prm_expected_flat_len(nlayer, ndepth).expect("layout length should fit");
+        let flat: Vec<f64> = (0..n_flat).map(|i| i as f64 + 0.5).collect();
+        let state =
+            EhcPrm::from_flat_with_dims(&flat, nlayer, ndepth).expect("EHC layout should decode");
 
-    #[test]
-    fn values_payload_roundtrip_and_version_guard() {
-        let state = ehc_prm_default_from_fortran().expect("default state should be available");
-        let payload = ehc_prm_to_values_payload(&state);
-        let recovered = ehc_prm_from_values_payload(&payload).expect("payload decode should work");
-        assert_eq!(state, recovered);
-
-        let bad_payload = EhcPrmValuesPayload {
-            schema_version: EHC_PRM_SCHEMA_VERSION + 1,
-            values: payload.values.clone(),
-            dims: payload.dims.clone(),
-        };
-        let err = ehc_prm_from_values_payload(&bad_payload)
-            .expect_err("payload with schema mismatch should fail");
-        assert_eq!(err, BridgeError::BadState);
-    }
-
-    #[test]
-    fn values_payload_rejects_missing_dims() {
-        let state = ehc_prm_default_from_fortran().expect("default state should be available");
-        let payload = EhcPrmValuesPayload {
-            schema_version: EHC_PRM_SCHEMA_VERSION,
-            values: state.to_flat(),
-            dims: PayloadDims::new(),
-        };
-        let err = ehc_prm_from_values_payload(&payload).expect_err("missing dims should fail");
-        assert_eq!(err, BridgeError::BadState);
+        let map = ehc_prm_to_map(&state);
+        let names = ehc_prm_field_names_with_dims(nlayer, ndepth);
+        assert_eq!(map.len(), n_flat);
+        for (name, value) in names.iter().zip(&flat) {
+            assert_eq!(map.get(name), Some(value), "{name}");
+        }
+        assert_eq!(
+            map.get("k_roof_02_03"),
+            Some(&state.k_roof[nlayer * ndepth - 1])
+        );
+        assert_eq!(map.get("tin_surf_07"), Some(&state.tin_surf[NSURF - 1]));
     }
 
     #[test]
@@ -599,30 +421,6 @@ mod tests {
     }
 
     #[test]
-    fn values_payload_rejects_surface_arrays_sized_like_nlayer() {
-        let nlayer = 3;
-        let ndepth = 2;
-        let bad_surface_len = nlayer;
-        let mut dims = ehc_prm_dims_map(nlayer, ndepth);
-        dims.insert("tin_surf".to_string(), vec![bad_surface_len]);
-        dims.insert("k_surf".to_string(), vec![bad_surface_len, ndepth]);
-        dims.insert("cp_surf".to_string(), vec![bad_surface_len, ndepth]);
-        dims.insert("dz_surf".to_string(), vec![bad_surface_len, ndepth]);
-
-        let bad_len =
-            8 * nlayer + bad_surface_len + 6 * nlayer * ndepth + 3 * bad_surface_len * ndepth;
-        let payload = EhcPrmValuesPayload {
-            schema_version: EHC_PRM_SCHEMA_VERSION,
-            values: vec![0.0; bad_len],
-            dims,
-        };
-
-        let err = ehc_prm_from_values_payload(&payload)
-            .expect_err("surface-class arrays must not be sized like vertical layers");
-        assert_eq!(err, BridgeError::BadState);
-    }
-
-    #[test]
     fn zero_layer_layout_keeps_empty_surface_contract() {
         let nlayer = 0;
         let ndepth = 5;
@@ -636,10 +434,5 @@ mod tests {
             .expect("zero-layer EHC layout should decode as the empty/default contract");
         assert_eq!(state.tin_surf.len(), 0);
         assert_eq!(state.cp_surf.len(), 0);
-
-        let payload = ehc_prm_to_values_payload(&state);
-        let recovered =
-            ehc_prm_from_values_payload(&payload).expect("zero-layer EHC payload should roundtrip");
-        assert_eq!(recovered, state);
     }
 }

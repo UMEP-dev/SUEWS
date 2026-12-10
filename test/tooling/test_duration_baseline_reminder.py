@@ -76,10 +76,16 @@ def _write_baseline(
         for lane in totals
     }
     lanes_key = "cohorts" if use_cohorts else "lanes"
+    # Schema 3 requires hardware_kinds on each top-level lane, and none on tiers.
+    top_block = (
+        {lane: {**data, "hardware_kinds": {}} for lane, data in lanes_block.items()}
+        if schema_version == 3
+        else lanes_block
+    )
     payload = {
         "schema_version": schema_version,
         "generated_from_runs": list(generated_from_runs),
-        lanes_key: lanes_block,
+        lanes_key: top_block,
         "tiers": {
             "all": {
                 "generated_from_runs": list(all_tier_runs),
@@ -319,9 +325,11 @@ def _make_fake_evaluator(
 def test_load_baseline_meta_preserves_schema_version_and_lane_order(
     tmp_path: Path,
 ) -> None:
+    # Schema 4 is not yet read by check_test_duration.py, so this exercises
+    # the reminder's own reader for a future schema (3 is supported since #2675).
     path = _write_baseline(
         tmp_path / "baseline.json",
-        schema_version=3,
+        schema_version=4,
         generated_from_runs=("2001", "2002"),
         all_tier_runs=("9001", "9002"),
         lane_totals={
@@ -340,7 +348,7 @@ def test_load_baseline_meta_preserves_schema_version_and_lane_order(
         },
     )
     meta = reminder.load_baseline_meta(path)
-    assert meta.schema_version == 3
+    assert meta.schema_version == 4
     assert meta.generated_from_runs == ("2001", "2002")
     assert meta.all_tier_runs == ("9001", "9002")
     assert meta.lanes_order() == ("tooling", "unit", "native", "physics", "extra")

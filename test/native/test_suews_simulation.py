@@ -1,6 +1,7 @@
 """Concise test suite for SUEWSSimulation class using sample data."""
 
 from pathlib import Path
+import re
 
 from conftest import TIMESTEPS_PER_DAY, load_sample_frames
 import numpy as np
@@ -537,41 +538,18 @@ class TestConfigFromDict:
         tstep = sim.config.model.control.tstep
         assert int(tstep.value if hasattr(tstep, "value") else tstep) == 600
 
-    # Subject is the legacy field name itself, so the deprecation is expected.
-    @pytest.mark.filterwarnings("default::DeprecationWarning:supy")
-    def test_update_config_legacy_field_name_renamed(self, sim_from_yaml):
-        """Legacy field names must work in partial updates as in full input.
-
-        gh#1530 review follow-up: the full YAML/dict path normalises
-        deprecated names (e.g. ``stabilitymethod`` -> ``stability``) via
-        before-validators; partial updates must accept them identically.
-        """
-        sim_from_yaml.update_config({"model": {"physics": {"stabilitymethod": 3}}})
-
-        st = sim_from_yaml.config.model.physics.stability
-        inner = st.value if hasattr(st, "value") else st
-        assert int(inner) == 3
-
-    # Subject is the deprecated `model.control.output_file` key itself.
-    @pytest.mark.filterwarnings("default::DeprecationWarning:supy")
-    def test_update_config_legacy_output_file(self, sim_from_yaml):
-        """The deprecated output_file dict form must lift under output."""
-        sim_from_yaml.update_config({
-            "model": {"control": {"output_file": {"freq": 1800}}}
-        })
-
-        freq = sim_from_yaml.config.model.control.output.freq
-        assert int(freq.value if hasattr(freq, "value") else freq) == 1800
-
-    def test_update_config_legacy_forcing_file(self, sim_from_yaml):
-        """The deprecated forcing_file form must move under forcing.file."""
-        sim_from_yaml.update_config(
-            {"model": {"control": {"forcing_file": "new_forcing.txt"}}},
-        )
-
-        f = sim_from_yaml.config.model.control.forcing.file
-        inner = f.value if hasattr(f, "value") else f
-        assert inner == "new_forcing.txt"
+    @pytest.mark.parametrize(
+        "update, old_key",
+        [
+            ({"model": {"physics": {"stabilitymethod": 3}}}, "model.physics.stabilitymethod"),
+            ({"model": {"control": {"output_file": {"freq": 1800}}}}, "model.control.output_file"),
+            ({"model": {"control": {"forcing_file": "new_forcing.txt"}}}, "model.control.forcing_file"),
+        ],
+    )
+    def test_update_config_refuses_old_names(self, sim_from_yaml, update, old_key):
+        """Partial updates read only current names, as the full YAML/dict path does (gh#1530)."""
+        with pytest.raises(ValueError, match=re.escape(old_key)):
+            sim_from_yaml.update_config(update)
 
     def test_update_config_unknown_site_name_multi_site_raises(self, sim_from_yaml):
         """A typo'd site name must raise when multiple sites exist.

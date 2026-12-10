@@ -13,6 +13,7 @@ from __future__ import annotations
 import calendar
 from collections.abc import Iterable, Mapping
 from contextlib import suppress
+from contextvars import ContextVar
 from pathlib import Path
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -20,9 +21,12 @@ from functools import wraps
 import math
 import numbers
 import sys
+import warnings
 from typing import Callable, Optional, Union
 
 import yaml
+from packaging.version import InvalidVersion as _InvalidVersion
+from packaging.version import Version as _PkgVersion
 
 from ...constants import C2K
 from ...data_model.core.field_renames import (
@@ -90,19 +94,28 @@ MODELPHYSICS_SUFFIX_RENAMES = {
 # changes (gh#1304) and how the retrospective audit settled on these
 # labels.
 #
-# * `2025.12` covers the 2025.10.15 / 2025.11.20 shape (pre-#879 STEBBS
-#   layout). 2025.10.15 lacks a few fields present in 2025.11.20, but
-#   those are additive so both tags share the schema.
+# * `2025.10` covers the 2025.10.15 shape and `2025.12` the 2025.11.20
+#   shape (both pre-#879 STEBBS layout). 2025.11.20 added fields and
+#   removed none, and its other changes (an enum split, tighter bounds,
+#   new defaults) leave the layout alone, so every `2025.12` route also
+#   serves `2025.10` (gh#2733 gave each release its own label). One
+#   meaning differs: a 2025.10 `Wall*` construction property (`Wallx1`,
+#   `WallThickness`, `WallDensity` and the rest) describes walls and
+#   roof together; the 2025.10 routes copy `Wallx1` to both wall and
+#   roof (`Roofx1` -> `RoofOuterCapFrac`, gh#2742), while the remaining
+#   `Wall*` construction properties carry to the walls only (and the two
+#   initial surface temperatures are dropped as runtime state).
 # * `2026.1` covers the 2026.1.28 shape (post-#879 STEBBS clean-up; still
 #   pre-#1261 setpoint split, still carries DeepSoilTemperature and the
 #   DHW volume bounds).
 # * `2026.4` is the current schema (post-#1240 / #1242 / #1261).
-# Historical literal kept as a fallback (and regression anchor) in case the
+# Literal kept as a fallback (and regression anchor; `2025.10` is a
+# retrospective label, not what 2025.10.15 carried) in case the
 # shipped registry is unavailable for any reason. The live mapping below is
 # DERIVED from src/supy/_model_registry/registry.yaml so the lineage has a
 # single source of truth; this fallback must stay equal to the derived map.
 _PACKAGE_TO_SCHEMA_FALLBACK: dict[str, str] = {
-    "2025.10.15": "2025.12",
+    "2025.10.15": "2025.10",
     "2025.11.20": "2025.12",
     "2026.1.28": "2026.1",
     "2026.4.3": "2026.4",
@@ -113,7 +126,7 @@ _PACKAGE_TO_SCHEMA_FALLBACK: dict[str, str] = {
 def _build_package_to_schema() -> dict[str, str]:
     """Derive the release-tag -> schema map from the shipped registry.
 
-    Falls back to the historical literal if the registry cannot be imported
+    Falls back to the retrospective literal if the registry cannot be imported
     (e.g. a partial install), so the upgrader never loses this mapping.
     """
     try:
@@ -143,7 +156,44 @@ def _resolve_package_to_schema(version: str) -> str:
     """
     if version in _PACKAGE_TO_SCHEMA:
         return _PACKAGE_TO_SCHEMA[version]
+    # Two labels have no schema of their own (known limits until labels are
+    # read from content, gh#2734): ``0.1``, written by releases 2025.10.15 and
+    # 2025.11.20, starts from the oldest release schema; ``2026.5.devN``, the
+    # collapsed 2026.5 development cycle, starts from the released ``2026.5``.
+    if version == "0.1":
+        return min(set(_PACKAGE_TO_SCHEMA.values()), key=_schema_sort_key)
+    try:
+        parsed = _PkgVersion(version)
+    except _InvalidVersion:
+        return version
+    if parsed.release[:2] == (2026, 5) and parsed.is_devrelease:
+        return "2026.5"
     return version
+
+
+def _schema_sort_key(label: str):
+    """Order schema labels as versions; an unparsable label sorts first."""
+    try:
+        return (1, _PkgVersion(label))
+    except _InvalidVersion:
+        return (0, _PkgVersion("0"))
+
+
+# The releases that wrote ``schema_version: 0.1`` into a saved file.
+_LABEL_0_1_RELEASES = ("2025.10.15", "2025.11.20")
+
+
+def _signature_agrees(signature: str, source_schema: str) -> bool:
+    """Say whether a file's label is consistent with the schema of ``--from``.
+
+    ``0.1`` was written by two releases with different schemas, so it agrees
+    with the schema of either; any other label agrees with its own schema.
+    """
+    if signature == "0.1":
+        return source_schema in {
+            _PACKAGE_TO_SCHEMA.get(release) for release in _LABEL_0_1_RELEASES
+        }
+    return _resolve_package_to_schema(signature) == source_schema
 
 
 # ---------------------------------------------------------------------------
@@ -152,7 +202,17 @@ def _resolve_package_to_schema(version: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+# An in-memory conversion (``to_current_schema``) collects the converter's
+# messages here instead of printing them; a context variable keeps
+# concurrent loads in other threads or tasks apart.
+_LOG_SINK: ContextVar[Optional[list]] = ContextVar("_yaml_upgrade_log_sink", default=None)
+
+
 def _log(message: str) -> None:
+    sink = _LOG_SINK.get()
+    if sink is not None:
+        sink.append(message)
+        return
     # Dereference sys.stderr at call time so pytest capsys / CliRunner can
     # intercept. Binding it in the signature would cache the original
     # stream and bypass capture fixtures.
@@ -638,16 +698,33 @@ def _split_profile_fields(building_archetype: dict) -> bool:
     `setpointmethod` silently replaces the user's constant setpoints with the
     off-default profiles baked into `HeatingSetpointProfile` /
     `CoolingSetpointProfile` (heating 0 C, cooling 100 C).
+
+    gh#2711: when the `*Profile` destination is already set, the split would
+    replace one profile the user wrote with another, so it stops with
+    `YamlUpgradeError` naming both values instead. Every pair is checked
+    before anything is moved.
     """
     if not isinstance(building_archetype, dict):
         return False
-    split_any = False
+    to_split: list[tuple[str, float, dict]] = []
     for name, default_scalar in _PROFILE_RENAME_PAIRS:
         old = building_archetype.get(name)
         if not isinstance(old, dict):
             continue
         if "working_day" not in old and "holiday" not in old:
             continue
+        destination = name + "Profile"
+        if building_archetype.get(destination) is not None:
+            raise YamlUpgradeError(
+                f"building_archetype: {name!r} holds a day profile, which the "
+                f"conversion moves to {destination!r}, but {destination!r} is "
+                f"already set. {name}: {old!r}; {destination}: "
+                f"{building_archetype[destination]!r}. Keep only one of the two "
+                "profiles and convert again."
+            )
+        to_split.append((name, default_scalar, old))
+    split_any = False
+    for name, default_scalar, old in to_split:
         building_archetype[name + "Profile"] = old
         scalar = default_scalar
         working_day = old.get("working_day")
@@ -664,6 +741,49 @@ def _split_profile_fields(building_archetype: dict) -> bool:
     return split_any
 
 
+_SETPOINT_METHOD_SCHEDULED = 2
+
+
+def _select_scheduled_setpoint_method(cfg: dict) -> None:
+    """Select the scheduled setpoint method after a profile split (gh#2711).
+
+    A split setpoint profile is only used when `model.physics.setpointmethod`
+    is 2 (scheduled). When the file does not set the method, it is set to 2.
+    When the file already sets it to 2, the entry (value and any `ref`) is
+    kept as written. Any other value the user wrote is not replaced: the
+    conversion stops with `YamlUpgradeError` naming both values.
+    """
+    physics = cfg.setdefault("model", {}).setdefault("physics", {})
+    existing = physics.get("setpointmethod")
+    raw = existing.get("value") if isinstance(existing, dict) else existing
+    if raw is None:
+        if isinstance(existing, dict):
+            existing["value"] = _SETPOINT_METHOD_SCHEDULED
+        else:
+            physics["setpointmethod"] = {"value": _SETPOINT_METHOD_SCHEDULED}
+        _log(
+            "[yaml-upgrade]   set 'model.physics.setpointmethod' to "
+            f"{_SETPOINT_METHOD_SCHEDULED} (scheduled) for the split setpoint "
+            "profile"
+        )
+        return
+    if (
+        isinstance(raw, (int, float))
+        and not isinstance(raw, bool)
+        and raw == _SETPOINT_METHOD_SCHEDULED
+    ):
+        return
+    raise YamlUpgradeError(
+        f"model.physics.setpointmethod is {raw!r}, but the heating or cooling "
+        "setpoint in building_archetype holds a day profile, which the "
+        f"conversion moves to a '*Profile' field that is only used with "
+        f"setpointmethod {_SETPOINT_METHOD_SCHEDULED} (scheduled). Keep one: "
+        f"set setpointmethod to {_SETPOINT_METHOD_SCHEDULED} to use the "
+        f"profile, or give the setpoint a single value to keep setpointmethod "
+        f"{raw!r}; then convert again."
+    )
+
+
 def _migrate_2025_12_to_2026_1(cfg: dict) -> dict:
     """Bring a 2025.12-shaped YAML to the 2026.1 shape (the #879 delta).
 
@@ -674,10 +794,11 @@ def _migrate_2025_12_to_2026_1(cfg: dict) -> dict:
     surface-temperature runtime state, the split-profile precursors, and
     the physical-constant slots moved internal).
 
-    2025.10.15 YAMLs are a subset of 2025.11.20 YAMLs (only additive
-    differences between them), so both route through this handler and
-    pick up the same delta; rename/drop helpers no-op when the source
-    field is absent.
+    2025.10.15 YAMLs share the 2025.11.20 layout less the fields
+    2025.11.20 added (its other changes, an enum split, tighter bounds and
+    new defaults, leave the layout alone), so both route through this
+    handler and pick up the same delta; rename/drop helpers no-op when the
+    source field is absent.
     """
     cfg = _strip_internal_only_fields(cfg)
     for arch in _walk_site_container(cfg, "building_archetype"):
@@ -1280,6 +1401,10 @@ def _migrate_2026_5_to_current(cfg: dict) -> dict:
     * 2026.5.dev8 -> 2026.5.dev9 (gh#1372): cumulative model.control
       restructure - forcing_file -> forcing.file, then output_file ->
       output (with inner path -> dir, legacy string form dropped).
+    * 2026.5 (release 2026.6.5): OHMIncQF written inside the storage heat
+      block moved to the flat ``model.physics.ohm_inc_qf``.
+    * 2026.5 -> 2026.6.dev1 (#1570): the SPARTACUS direct fraction copied
+      from ``sites[*].properties.spartacus`` to ``model.physics``.
     * 2026.6.dev2 -> 2026.6.dev3 (gh#1688): the omitted CO2Params fields
       renamed to convention-compliant identifiers while preserving values.
     * 2026.6.dev4 -> 2026.6.dev5 (#1832): the shortwave text selector
@@ -1294,9 +1419,8 @@ def _migrate_2026_5_to_current(cfg: dict) -> dict:
 
     Each rename flows through ``_rename_field`` so a dedicated log line
     is emitted per field - ``TestNoSilentFieldDrops`` enforces that. The
-    Pydantic backward-compat shim still accepts legacy names at load
-    time, but YAMLs that round-trip through the migrator come out in the
-    new spellings and no longer emit deprecation warnings.
+    loader reads only the current spellings, so this migrator is the one
+    place older names are brought to today's.
 
     Under the dev-label convention
     (``.claude/rules/python/schema-versioning.md``) the release PR will
@@ -1315,17 +1439,156 @@ def _migrate_2026_5_to_current(cfg: dict) -> dict:
     _apply_stebbs_physics_fold(cfg)
     _apply_fai_alias_canonicalisation(cfg)
     _apply_co2params_renames(cfg)
+    _apply_legacy_nested_storage_heat_qf(cfg)
+    cfg = _migrate_2026_5_to_2026_6_dev1(cfg)
     return _migrate_2026_6_dev3_to_current(cfg)
 
 
-def _migrate_2026_5_to_2026_6_dev1(cfg: dict) -> dict:
-    """Stamp the SPARTACUS direct/diffuse dev schema.
+def _raw_refvalue(value):
+    """Unwrap a YAML RefValue-shaped mapping without normalising nested blocks."""
+    if isinstance(value, dict) and "value" in value:
+        return value["value"]
+    return value
 
-    The 2026.6.dev1 YAML delta adds only default-backed SPARTACUS controls
-    (`kdown_split_method`, forest stream settings, and `vertical_layers.veg_ext`),
-    so 2026.5 YAML content does not need reshaping.
+
+def _normalise_legacy_kdown_direct_fraction(value):
+    """Return a comparable key for raw legacy direct-fraction values."""
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        try:
+            hash(value)
+        except TypeError:
+            return repr(value)
+        return value
+
+
+def _find_legacy_spartacus_kdown_direct_fractions(values):
+    """Return legacy SPARTACUS direct-fraction values in raw YAML."""
+    fractions = []
+    sites = values.get("sites") if isinstance(values, dict) else None
+    if not isinstance(sites, list):
+        return fractions
+    for site in sites:
+        if not isinstance(site, dict):
+            continue
+        spartacus = (
+            site.get("properties", {})
+            .get("spartacus", {})
+            if isinstance(site.get("properties"), dict)
+            else {}
+        )
+        if isinstance(spartacus, dict) and "sw_dn_direct_frac" in spartacus:
+            fractions.append(_raw_refvalue(spartacus["sw_dn_direct_frac"]))
+    return fractions
+
+
+def _raw_physics_has_kdown_direct_fraction(physics):
+    """Detect new direct-fraction spellings in a raw ``model.physics`` dict."""
+    if not isinstance(physics, dict):
+        return False
+    if any(
+        key in physics
+        for key in (
+            "kdown_split_constant_direct_fraction",
+            "sw_dn_direct_frac",
+        )
+    ):
+        return True
+    split = physics.get("kdown_split_method")
+    if not isinstance(split, dict):
+        return False
+    constant = split.get("constant")
+    return isinstance(constant, dict) and any(
+        key in constant
+        for key in ("sw_dn_direct_frac",)
+    )
+
+
+def _apply_spartacus_kdown_direct_fraction_move(cfg: dict) -> dict:
+    """Copy the 2026.5 ``spartacus.sw_dn_direct_frac`` into ``model.physics``.
+
+    2026.6.dev1 (#1570) moved the direct/diffuse split fraction from
+    ``sites[*].properties.spartacus`` to ``model.physics``. Until this step
+    existed the loader made the copy at parse time; the logic is that
+    validator's, unchanged: a value already under ``model.physics`` wins,
+    distinct per-site values are refused, and one value is written to the
+    flat ``model.physics.sw_dn_direct_frac`` field.
     """
+    if not isinstance(cfg, dict):
+        return cfg
+    model = cfg.setdefault("model", {})
+    if not isinstance(model, dict):
+        return cfg
+    physics = model.setdefault("physics", {})
+    if not isinstance(physics, dict) or _raw_physics_has_kdown_direct_fraction(
+        physics
+    ):
+        return cfg
+
+    legacy_fractions = _find_legacy_spartacus_kdown_direct_fractions(cfg)
+    if legacy_fractions:
+        distinct_fractions = {
+            _normalise_legacy_kdown_direct_fraction(fraction)
+            for fraction in legacy_fractions
+        }
+        if len(distinct_fractions) > 1:
+            raise YamlUpgradeError(
+                "Legacy sites[*].properties.spartacus.sw_dn_direct_frac "
+                "contains multiple distinct values. Set the shared "
+                "model.physics.kdown_split_method.constant.sw_dn_direct_frac "
+                "value explicitly before migrating."
+            )
+        physics["sw_dn_direct_frac"] = legacy_fractions[0]
+        _log(
+            "[yaml-upgrade] copied sites[*].properties.spartacus.sw_dn_direct_frac "
+            "-> model.physics.sw_dn_direct_frac (#1570)"
+        )
     return cfg
+
+
+def _apply_legacy_nested_storage_heat_qf(cfg: dict) -> dict:
+    """Move the 2026.5 ``storage_heat.ohm_inc_qf`` to the flat field.
+
+    Release 2026.6.5 (schema 2026.5) read OHMIncQF written inside the
+    storage heat block (``storage_heat: {scheme: 1, ohm_inc_qf: 1}``, or
+    the ``value`` form, or the fused ``ohmincqf``). Today's forms are the
+    flat ``model.physics.ohm_inc_qf`` and ``storage_heat.ohm.include_qf``;
+    this writes the flat one, using the fold the loader applied.
+    """
+    from ...data_model.core.physics_orthogonal import (
+        fold_legacy_nested_storage_heat_qf,
+    )
+
+    model = cfg.get("model") if isinstance(cfg, dict) else None
+    physics = model.get("physics") if isinstance(model, dict) else None
+    if not isinstance(physics, dict):
+        return cfg
+    storage = physics.get("storage_heat")
+    if not isinstance(storage, Mapping) or not any(
+        key in storage for key in ("ohm_inc_qf", "ohmincqf")
+    ):
+        return cfg
+    try:
+        fold_legacy_nested_storage_heat_qf(physics, "ModelPhysics")
+    except ValueError as exc:
+        raise YamlUpgradeError(f"model.physics: {exc}") from exc
+    _log(
+        "[yaml-upgrade] moved model.physics.storage_heat.ohm_inc_qf "
+        "-> model.physics.ohm_inc_qf (2026.5 nested spelling)"
+    )
+    return cfg
+
+
+def _migrate_2026_5_to_2026_6_dev1(cfg: dict) -> dict:
+    """Move the SPARTACUS direct fraction for the 2026.6.dev1 schema.
+
+    The 2026.6.dev1 YAML delta adds default-backed SPARTACUS controls
+    (`kdown_split_method`, forest stream settings, and `vertical_layers.veg_ext`)
+    and moves the direct/diffuse split fraction from
+    ``sites[*].properties.spartacus`` to ``model.physics``.
+    """
+    return _apply_spartacus_kdown_direct_fraction_move(cfg)
 
 
 def _migrate_2026_6_dev1_to_2026_6_dev2(cfg: dict) -> dict:
@@ -1651,8 +1914,9 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
         # Validate all sites against the current schema using a throwaway copy
         # stripped of legacy radiation, continuation-state placeholders,
         # pre-dev16 non-finite sdd_id values, pre-dev17 non-integer DOYs,
-        # pre-dev20 non-canonical 10-minute profile keys, pre-dev22 vertical
-        # optical keys, and pre-dev24 out-of-scale day/night profiles; the
+        # pre-dev20 non-canonical 10-minute profile keys, 10-minute profile
+        # alias names, pre-dev22 vertical optical keys, and pre-dev24
+        # out-of-scale day/night profiles; the
         # returned dev9 mapping stays intact for later deltas and single-pass
         # logging.
         from ...data_model.core.config import SUEWSConfig
@@ -1661,12 +1925,36 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
         _clear_nonfinite_sdd_for_dev9_candidate(candidate)
         _clear_noninteger_doy_for_dev9_candidate(candidate)
         _clear_noncanonical_ten_minute_keys_for_dev9_candidate(candidate)
+        _canonicalise_ten_minute_profile_names_for_dev9_candidate(candidate)
         candidate = _clear_non_owning_vertical_layer_optical_keys_for_dev9_candidate(
             candidate
         )
         candidate = _clear_pre_dev24_day_night_profiles_for_dev9_candidate(candidate)
+        # The later deltas have not run yet, so bring the throwaway copy the
+        # rest of the way as the 2026.6.dev24 -> dev25 step does (older
+        # spellings, STEBBS and control-file shapes); its messages belong to
+        # that step and are discarded here.
+        token = _LOG_SINK.set([])
+        try:
+            candidate = _migrate_2026_6_dev24_to_2026_6_dev25(candidate)
+        finally:
+            _LOG_SINK.reset(token)
+        # Removed in dev26; the dev26 step drops (and logs) it on the real
+        # result, so only this throwaway candidate is cleaned silently here.
+        _clear_narp_trans_site_for_candidate(candidate)
         candidate["schema_version"] = CURRENT_SCHEMA_VERSION
-        SUEWSConfig.model_validate(candidate)
+        from pydantic import ValidationError
+
+        try:
+            SUEWSConfig.model_validate(candidate)
+        except ValidationError:
+            # The soil command words field errors for the user (as before).
+            raise
+        except ValueError as exc:
+            raise YamlUpgradeError(
+                "The converted configuration does not load under the current "
+                f"schema, so no soil conversion was written: {exc}"
+            ) from exc
         logs.append(f"legacy xsmd conversion confirmed; original method {context.original_method}; "
                     f"input_sha256={context.forcing_manifest['input_sha256']}; "
                     f"output_sha256={context.forcing_manifest['output_sha256']}")
@@ -1714,8 +2002,7 @@ def _migrate_2026_1_to_2026_4(cfg: dict) -> dict:
         for name, reason in _STEBBS_DROPS_2026_1_TO_CURRENT:
             _drop_obsolete_field(stebbs, name, reason)
     if any_profile_split:
-        physics = cfg.setdefault("model", {}).setdefault("physics", {})
-        physics["setpointmethod"] = {"value": 2}
+        _select_scheduled_setpoint_method(cfg)
     return cfg
 
 
@@ -2896,6 +3183,33 @@ def _clear_noncanonical_ten_minute_keys_for_dev9_candidate(candidate: dict) -> N
                         profile[day_type] = sanitised
 
 
+def _canonicalise_ten_minute_profile_names_for_dev9_candidate(candidate: dict) -> None:
+    """Give 10-minute STEBBS profiles their current field names on the dev9 throwaway copy.
+
+    The current loader reads only the current names, while a dev9..dev24 file
+    may still use an alias from ``TEN_MINUTE_PROFILE_ALIAS_GROUPS`` (for
+    example ``MetabolismProfile``). Only the copy validated by the dev8 ->
+    dev9 observed-soil migration is renamed; the migrated mapping keeps the
+    name the file used. A section naming one profile twice is left as it is.
+    """
+    sites = candidate.get("sites")
+    if not isinstance(sites, list):
+        return
+    for site in sites:
+        props = site.get("properties") if isinstance(site, dict) else None
+        if not isinstance(props, dict):
+            continue
+        for section_name, canonical_field, candidate_names in (
+            _TEN_MINUTE_PROFILE_ALIAS_GROUPS
+        ):
+            section = props.get(section_name)
+            if not isinstance(section, dict):
+                continue
+            present = [name for name in candidate_names if name in section]
+            if len(present) == 1 and present[0] != canonical_field:
+                section[canonical_field] = section.pop(present[0])
+
+
 def _check_and_normalise_ten_minute_profile_keys(cfg: dict) -> dict:
     """Normalise valid 10-minute STEBBS profile keys and reject malformed/colliding keys."""
     cfg = deepcopy(cfg)
@@ -3676,6 +3990,419 @@ _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = (
     )
 )
 
+# 2026.6.dev25 (#2690): the loader reads only the current schema. Up to
+# 2026.6.dev24 the loader itself repaired older spellings and shapes in any
+# document it read; this edge does exactly those repairs and nothing else, so
+# a document gets the meaning the 2026.6.dev24 loader gave it.
+
+
+def _loader_rename_tables() -> dict:
+    """Return the per-class rename tables the 2026.6.dev24 loader applied.
+
+    Keyed by data-model class name, in the order its validators applied
+    them; a subclass also receives its bases' tables (validators are
+    inherited), bases first.
+    """
+    from ...data_model.core import field_renames as fr
+
+    return {
+        "ModelPhysics": (
+            fr.MODELPHYSICS_RENAMES,
+            fr.MODELPHYSICS_SUFFIX_RENAMES,
+            fr.MODELPHYSICS_SOIL_RENAMES,
+        ),
+        "LAIParams": (fr.LAIPARAMS_RENAMES,),
+        "SurfaceProperties": (
+            fr.SURFACEPROPERTIES_RENAMES,
+            fr.SURFACEPROPERTIES_ANOHM_RENAMES,
+        ),
+        "VegetatedSurfaceProperties": (fr.VEGETATEDSURFACEPROPERTIES_RENAMES,),
+        "EvetrProperties": (fr.EVETRPROPERTIES_RENAMES,),
+        "DectrProperties": (fr.DECTRPROPERTIES_RENAMES,),
+        "SnowParams": (fr.SNOWPARAMS_RENAMES, fr.SNOWPARAMS_INTERMEDIATE_RENAMES),
+        "ArchetypeProperties": (
+            fr.ARCHETYPEPROPERTIES_RENAMES,
+            fr.ARCHETYPEPROPERTIES_PASCAL_RENAMES,
+            fr.ARCHETYPEPROPERTIES_DEV3_RENAMES,
+            fr.ARCHETYPEPROPERTIES_DEV6_RENAMES,
+            fr.ARCHETYPEPROPERTIES_DEV7_RENAMES,
+            fr.ARCHETYPEPROPERTIES_DEV12_RENAMES,
+        ),
+        "StebbsProperties": (
+            fr.STEBBSPROPERTIES_RENAMES,
+            fr.STEBBSPROPERTIES_DEV3_RENAMES,
+            fr.STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC,
+            fr.STEBBSPROPERTIES_DEV12_RENAMES,
+        ),
+        "CO2Params": (fr.CO2PARAMS_RENAMES,),
+        # Roof and wall layers applied the surface renames themselves.
+        "BuildingLayer": (fr.SURFACEPROPERTIES_RENAMES,),
+    }
+
+
+def _model_classes_in(annotation) -> list:
+    """Return the pydantic model classes an annotation can hold."""
+    import typing
+
+    from pydantic import BaseModel
+
+    found: list = []
+    stack = [annotation]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, type) and issubclass(item, BaseModel):
+            if item not in found:
+                found.append(item)
+            continue
+        stack.extend(typing.get_args(item))
+    return found
+
+
+def _rename_node(node: dict, cls, tables: dict, path: str) -> None:
+    """Apply, in place, the rename tables the loader applied to ``cls``."""
+    for base in reversed(cls.__mro__):
+        for table in tables.get(base.__name__, ()):
+            for old_name, new_name in table.items():
+                if old_name not in node:
+                    continue
+                if new_name in node:
+                    raise YamlUpgradeError(
+                        f"{path or '<root>'}: both {old_name!r} (old spelling) and "
+                        f"{new_name!r} are present. Keep only {new_name!r}."
+                    )
+                node[new_name] = node.pop(old_name)
+                _log(f"[yaml-upgrade]   renamed {path}.{old_name} -> {new_name}")
+
+
+def _walk_loader_renames(node, cls, tables: dict, path: str) -> None:
+    """Rename old spellings class by class, from the root down."""
+    if isinstance(node, list):
+        for index, item in enumerate(node):
+            _walk_loader_renames(item, cls, tables, f"{path}[{index}]")
+        return
+    if not isinstance(node, dict):
+        return
+    _rename_node(node, cls, tables, path)
+    if cls.__name__ == "ModelPhysics":
+        _fold_loader_physics(node, path)
+    if cls.__name__ == "ModelControl":
+        _move_loader_control_files(node, path)
+    fields = getattr(cls, "model_fields", {})
+    by_key = {}
+    for name, info in fields.items():
+        by_key[name] = info
+        if info.alias:
+            by_key[info.alias] = info
+    for key, value in node.items():
+        info = by_key.get(key)
+        if info is None or not isinstance(value, (dict, list)):
+            continue
+        child = f"{path}.{key}" if path else key
+        for child_cls in _model_classes_in(info.annotation):
+            if child_cls.__name__ in {"RefValue", "Reference"}:
+                continue
+            _walk_loader_renames(value, child_cls, tables, child)
+
+
+def _fold_loader_physics(physics: dict, path: str) -> None:
+    """Fold the 2026.5 nested OHMIncQF and the flat STEBBS switches."""
+    from ...data_model.core.field_renames import fold_stebbs_physics
+    from ...data_model.core.physics_orthogonal import (
+        fold_legacy_nested_storage_heat_qf,
+    )
+
+    try:
+        storage = physics.get("storage_heat")
+        if isinstance(storage, Mapping) and any(
+            key in storage for key in ("ohm_inc_qf", "ohmincqf")
+        ):
+            fold_legacy_nested_storage_heat_qf(physics, "ModelPhysics")
+            _log(f"[yaml-upgrade]   moved {path}.storage_heat.ohm_inc_qf -> {path}.ohm_inc_qf")
+        if not _has_legacy_stebbs_switches(physics):
+            return
+        before = set(physics)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            folded = fold_stebbs_physics(physics, "ModelPhysics", warn=False)
+    except ValueError as exc:
+        raise YamlUpgradeError(f"{path}: {exc}") from exc
+    if folded is not physics:
+        physics.clear()
+        physics.update(folded)
+    moved = sorted(before - set(physics))
+    if moved:
+        _log(f"[yaml-upgrade]   folded {', '.join(moved)} into {path}.stebbs")
+
+
+def _has_legacy_stebbs_switches(physics: dict) -> bool:
+    """Whether ``physics`` carries a STEBBS form older than the nested block.
+
+    The flat switches beside ``stebbs``, a scalar ``stebbs`` master toggle,
+    or an old leaf name inside the block. A current nested block (including
+    its public ``parameter_source`` spelling) is left as written.
+    """
+    from ...data_model.core.field_renames import (
+        STEBBS_PHYSICS_LEAF_RENAMES,
+        _stebbs_flat_leaf_siblings,
+    )
+
+    if _stebbs_flat_leaf_siblings(physics):
+        return True
+    block = physics.get("stebbs")
+    if block is None:
+        return False
+    if not isinstance(block, Mapping) or set(block) <= {"value", "ref"}:
+        return True
+    return any(
+        old != new and old in block for old, new in STEBBS_PHYSICS_LEAF_RENAMES.items()
+    )
+
+
+def _move_loader_control_files(control: dict, path: str) -> None:
+    """Move ``forcing_file`` and ``output_file`` as the dev24 loader did."""
+    if "forcing_file" in control:
+        legacy = control.pop("forcing_file")
+        forcing = control.get("forcing")
+        if isinstance(forcing, dict) and "file" in forcing:
+            _log(
+                f"[yaml-upgrade]   dropped {path}.forcing_file {legacy!r}: "
+                f"{path}.forcing.file is also given and wins"
+            )
+        else:
+            if isinstance(forcing, dict):
+                forcing["file"] = legacy
+            else:
+                control["forcing"] = {"file": legacy}
+            _log(f"[yaml-upgrade]   moved {path}.forcing_file -> {path}.forcing.file")
+    if "output_file" in control:
+        legacy = control.pop("output_file")
+        if "output" in control:
+            _log(
+                f"[yaml-upgrade]   dropped {path}.output_file: {path}.output is "
+                "also given and wins"
+            )
+        elif isinstance(legacy, dict):
+            moved = {k: v for k, v in legacy.items() if k != "path"}
+            if "path" in legacy and "dir" not in moved:
+                moved["dir"] = legacy["path"]
+            control["output"] = moved
+            _log(f"[yaml-upgrade]   moved {path}.output_file -> {path}.output (path -> dir)")
+        else:
+            _log(
+                f"[yaml-upgrade]   dropped {path}.output_file string {legacy!r}: "
+                "it was never read; use the output: block"
+            )
+
+
+def _migrate_2026_6_dev24_to_2026_6_dev25(cfg: dict) -> dict:
+    """Do what the 2026.6.dev24 loader did implicitly, and nothing else.
+
+    Class by class, the old spellings its validators renamed (field renames,
+    the AnOHM names, the ten-minute profile names), the 2026.5 nested
+    ``storage_heat.ohm_inc_qf``, the flat STEBBS switches, the
+    ``model.control.forcing_file`` / ``output_file`` shapes, and the copy of
+    a site-level ``spartacus.sw_dn_direct_frac`` into ``model.physics``.
+    Two spellings of one field are refused, as the loader refused them.
+    Then the site-level copy is removed: from 2026.6.dev25 the direct
+    fraction is written once, under ``model.physics``.
+    """
+    from ...data_model.core.config import SUEWSConfig
+
+    cfg = deepcopy(cfg)
+    if not isinstance(cfg, dict):
+        return cfg
+    _walk_loader_renames(cfg, SUEWSConfig, _loader_rename_tables(), "")
+    cfg = _apply_spartacus_kdown_direct_fraction_move(cfg)
+    return _drop_site_kdown_direct_fractions(cfg)
+
+
+def _drop_site_kdown_direct_fractions(cfg: dict) -> dict:
+    """Remove ``sites[*].properties.spartacus.sw_dn_direct_frac``.
+
+    Up to 2026.6.dev24 the loader accepted the site value and then
+    overwrote it with ``model.physics.sw_dn_direct_frac``, so the value a
+    run used was always the one under ``model.physics``. A site value that
+    differed from it was ignored; the log line says so.
+    """
+    sites = cfg.get("sites") if isinstance(cfg, dict) else None
+    if not isinstance(sites, list):
+        return cfg
+    model = cfg.get("model")
+    physics = model.get("physics") if isinstance(model, dict) else None
+    used = None
+    if isinstance(physics, dict):
+        split = physics.get("kdown_split_method")
+        constant = split.get("constant") if isinstance(split, dict) else None
+        for holder, key in (
+            (physics, "sw_dn_direct_frac"),
+            (physics, "kdown_split_constant_direct_fraction"),
+            (constant, "sw_dn_direct_frac"),
+        ):
+            if isinstance(holder, dict) and key in holder:
+                used = _raw_refvalue(holder[key])
+                break
+    for index, site in enumerate(sites):
+        properties = site.get("properties") if isinstance(site, dict) else None
+        spartacus = (
+            properties.get("spartacus") if isinstance(properties, dict) else None
+        )
+        if not isinstance(spartacus, dict) or "sw_dn_direct_frac" not in spartacus:
+            continue
+        dropped = _raw_refvalue(spartacus.pop("sw_dn_direct_frac"))
+        note = (
+            ""
+            if used is None
+            or _normalise_legacy_kdown_direct_fraction(dropped)
+            == _normalise_legacy_kdown_direct_fraction(used)
+            else f" (its value {dropped} was ignored; runs used {used})"
+        )
+        _log(
+            f"[yaml-upgrade] removed sites[{index}].properties.spartacus."
+            f"sw_dn_direct_frac: the value is set once, under "
+            f"model.physics{note}"
+        )
+    return cfg
+
+
+def _with_dev25_delta(handler):
+    @wraps(handler)
+    def migrate(cfg, *, migration_context=None):
+        cfg = apply_migration_handler(
+            handler, deepcopy(cfg), migration_context=migration_context
+        )
+        return _migrate_2026_6_dev24_to_2026_6_dev25(cfg)
+    return migrate
+
+
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+        _HANDLERS[_source, "2026.6.dev24"] = _handler
+        _HANDLERS[_source, _target] = _with_dev25_delta(_handler)
+_HANDLERS["2026.6.dev24", "2026.6.dev24"] = _HANDLERS[
+    CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
+]
+_HANDLERS["2026.6.dev24", CURRENT_SCHEMA_VERSION] = _migrate_2026_6_dev24_to_2026_6_dev25
+
+_NARP_TRANS_SITE_DROP_REASON = (
+    "never read by the model: the kernel only used it for NARP longwave "
+    "options 4/5, which no net_radiation setting selects; removed in "
+    "schema 2026.6.dev26 (gh#2651)"
+)
+
+
+def _drop_narp_trans_site(cfg: dict) -> dict:
+    """Drop the unused ``sites[*].properties.narp_trans_site`` key (gh#2651).
+
+    The value never reached the model (see ``_NARP_TRANS_SITE_DROP_REASON``),
+    so dropping it changes no output; the log line tells the user it went.
+    The input is not modified: a copy is returned when a key is dropped, so
+    callers can compare before and after (``suews schema migrate`` does).
+    """
+    sites = cfg.get("sites") if isinstance(cfg, dict) else None
+    if not isinstance(sites, list) or not any(
+        isinstance(site, dict)
+        and isinstance(site.get("properties"), dict)
+        and "narp_trans_site" in site["properties"]
+        for site in sites
+    ):
+        return cfg
+    cfg = deepcopy(cfg)
+    for index, site in enumerate(cfg["sites"]):
+        props = site.get("properties") if isinstance(site, dict) else None
+        if isinstance(props, dict):
+            # Detach first: YAML anchors can make sites, or their properties,
+            # share one mapping, and each site should log its own removal.
+            cfg["sites"][index] = site = dict(site)
+            site["properties"] = props = dict(props)
+            _drop_obsolete_field(
+                props,
+                "narp_trans_site",
+                f"sites[{index}]: {_NARP_TRANS_SITE_DROP_REASON}",
+            )
+    return cfg
+
+
+def _clear_narp_trans_site_for_candidate(candidate: dict) -> None:
+    """Silently drop ``narp_trans_site`` from a throwaway validation candidate.
+
+    Used where an intermediate copy is validated against the current model
+    before the dev26 step has run on the real result, which logs the drop.
+    """
+    for site in candidate.get("sites") or []:
+        props = site.get("properties") if isinstance(site, dict) else None
+        if isinstance(props, dict):
+            props.pop("narp_trans_site", None)
+
+
+def _with_narp_trans_site_drop_delta(handler):
+    @wraps(handler)
+    def migrate(cfg, *, migration_context=None):
+        cfg = apply_migration_handler(
+            handler, deepcopy(cfg), migration_context=migration_context
+        )
+        return _drop_narp_trans_site(cfg)
+
+    return migrate
+
+
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+        _HANDLERS[_source, "2026.6.dev25"] = _handler
+        _HANDLERS[_source, _target] = _with_narp_trans_site_drop_delta(_handler)
+_prev_same_version = _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
+_HANDLERS["2026.6.dev25", "2026.6.dev25"] = _prev_same_version
+_HANDLERS["2026.6.dev25", CURRENT_SCHEMA_VERSION] = _with_narp_trans_site_drop_delta(
+    _prev_same_version
+)
+_HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = (
+    _with_narp_trans_site_drop_delta(_prev_same_version)
+)
+
+
+def _propagate_2025_10_wallx1_to_roof(cfg: dict) -> dict:
+    """Copy 2025.10 ``building_archetype.Wallx1`` to ``Roofx1`` when absent (gh#2742).
+
+    In release 2025.10.15, ``Wallx1`` populated ``weighting_factor_heatcapacity_wallroof``
+    for walls and roof together, and no ``Roofx1`` key existed. Copying it before
+    the 2025.12 -> 2026.1 rename step preserves the historical roof weighting
+    without affecting 2025.12 (2025.11.20) files or overwriting an explicit ``Roofx1``.
+    """
+    for arch in _walk_site_container(cfg, "building_archetype"):
+        if "Wallx1" in arch and arch["Wallx1"] is not None and "Roofx1" not in arch:
+            arch["Roofx1"] = deepcopy(arch["Wallx1"])
+            _log(
+                "[yaml-upgrade]   copied 2025.10 'building_archetype.Wallx1' to "
+                "'Roofx1' (shared walls-and-roof heat-capacity weighting in 2025.10.15)"
+            )
+    return cfg
+
+
+def _with_2025_10_wallx1_propagation(
+    handler: Callable[..., dict],
+) -> Callable[..., dict]:
+    """Wrap a 2025.12 route so 2025.10 configs propagate Wallx1 to Roofx1 first."""
+
+    def migrate(cfg: dict, *, migration_context=None) -> dict:
+        return apply_migration_handler(
+            handler,
+            _propagate_2025_10_wallx1_to_roof(cfg),
+            migration_context=migration_context,
+        )
+
+    migrate._base_handler = handler
+    return migrate
+# 2025.10 (the 2025.10.15 shape) has the 2025.12 layout less the fields
+# 2025.11.20 added, so it takes every 2025.12 route after propagating its
+# shared Wallx1 weighting to Roofx1 (gh#2742). Keep this the last
+# registration in the module: a route registered for 2025.12 after it would
+# not reach 2025.10, and a later block that rewraps the routes to the current
+# schema would give the two labels separate wrappers of the same handler.
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _source == "2025.12":
+        _HANDLERS.setdefault(
+            ("2025.10", _target), _with_2025_10_wallx1_propagation(_handler)
+        )
+
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
@@ -3697,6 +4424,91 @@ def _detect_signature(cfg: dict) -> str | None:
         if key in cfg:
             return str(cfg[key])
     return None
+
+
+@dataclass
+class CurrentSchemaDocument:
+    """A document brought to the current schema in memory.
+
+    ``source_label`` is the ``schema_version`` the document carried, or None
+    when it was already current or unlabelled. ``advisories`` are the
+    converter's messages that need the user's attention; routine renames are
+    left out.
+    """
+
+    document: object
+    source_label: Optional[str] = None
+    advisories: list = field(default_factory=list)
+
+
+def _is_routine_message(message: str) -> bool:
+    text = message.strip()
+    return text.startswith("[yaml-upgrade]   renamed ") or text.startswith(
+        "[yaml-upgrade] Applying handler"
+    )
+
+
+def to_current_schema(document) -> CurrentSchemaDocument:
+    """Bring a loaded YAML mapping to the current schema, in memory.
+
+    The one place that decides what an older document means for loading:
+    every mapping route of ``SUEWSConfig`` and ``suews validate`` read labels
+    through it. It runs the same conversion routes as ``suews convert``. An
+    unlabelled document, or one labelled with the current schema, is
+    returned unchanged (the loader reads it strictly). A document labelled
+    with an older schema is converted by that schema's route and stamped
+    current. A label with no route, newer or unknown, raises
+    ``YamlUpgradeError``: its fields cannot be assumed to mean what today's
+    fields mean.
+    """
+    if not isinstance(document, dict) or "schema_version" not in document:
+        return CurrentSchemaDocument(document)
+    raw_label = document["schema_version"]
+    if isinstance(raw_label, bool) or not isinstance(raw_label, (str, int, float)):
+        # Not a version at all: left for the loader to refuse (it is not
+        # converted, and no conversion route is guessed from it).
+        return CurrentSchemaDocument(document)
+    label = str(raw_label)
+    if label == CURRENT_SCHEMA_VERSION:
+        return CurrentSchemaDocument(document)
+    source = _resolve_package_to_schema(label)
+    if source == CURRENT_SCHEMA_VERSION:
+        return CurrentSchemaDocument(document)
+    handler = _HANDLERS.get((source, CURRENT_SCHEMA_VERSION))
+    if handler is None:
+        newer = _schema_sort_key(source) > _schema_sort_key(CURRENT_SCHEMA_VERSION)
+        reason = (
+            "it was written by a newer SUEWS; upgrade SUEWS to read it"
+            if newer
+            else "no SUEWS release used that schema"
+        )
+        raise YamlUpgradeError(
+            f"schema_version {label!r} is not one this SUEWS can read ({reason}). "
+            f"The current schema is {CURRENT_SCHEMA_VERSION}."
+        )
+    # A ``sites`` value that is not a list is not converted: validation
+    # reports it as on any other route (the conversion steps assume a list).
+    # A list whose items are not mappings cannot be converted either.
+    sites = document.get("sites")
+    if sites is not None and not isinstance(sites, list):
+        return CurrentSchemaDocument(document, source_label=label)
+    if isinstance(sites, list) and not all(isinstance(s, dict) for s in sites):
+        raise YamlUpgradeError(
+            "sites must be a list of mappings before the document can be "
+            f"converted from schema {label}"
+        )
+    messages: list = []
+    token = _LOG_SINK.set(messages)
+    try:
+        converted = apply_migration_handler(handler, deepcopy(document))
+    finally:
+        _LOG_SINK.reset(token)
+    converted["schema_version"] = CURRENT_SCHEMA_VERSION
+    return CurrentSchemaDocument(
+        converted,
+        source_label=label,
+        advisories=[m.strip() for m in messages if not _is_routine_message(m)],
+    )
 
 
 def _resolve_handler_chain(
@@ -3755,7 +4567,7 @@ def upgrade_yaml(
         _log(f"[yaml-upgrade] Detected schema version from file: {signature}")
     else:
         source_schema = _resolve_package_to_schema(from_ver)
-        if signature is not None and _resolve_package_to_schema(signature) != source_schema:
+        if signature is not None and not _signature_agrees(signature, source_schema):
             _log(
                 f"[yaml-upgrade] WARNING: user-supplied --from={from_ver} "
                 f"(schema {source_schema}) disagrees with file signature "
@@ -3814,6 +4626,8 @@ def upgrade_soil_observation(
 
 
 __all__ = [
+    "CurrentSchemaDocument",
+    "to_current_schema",
     "SoilMigrationContext",
     "YamlUpgradeError",
     "upgrade_yaml",

@@ -1264,7 +1264,9 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     "wwr_wall_window_cleanup": RuleMetadata(
         rule_id="wwr_wall_window_cleanup",
         description=(
-            "When STEBBS is in its default mode, reads each site's "
+            "When STEBBS is enabled with ``parameter_source`` set to ``default`` "
+            "(validator policy only; the compiled model always runs the YAML "
+            "values as supplied), reads each site's "
             "``building_archetype.ratio_window_to_wall``. At 0 it proposes nulling "
             "the window properties; at 1 it proposes nulling the external-wall "
             "properties, except the wall thickness, density and specific heat "

@@ -1079,10 +1079,11 @@ corresponding ``profile_setpoint_temperature_*`` profiles.
 ``wwr_wall_window_cleanup``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-When STEBBS is in its default mode, reads each site's
-``building_archetype.ratio_window_to_wall``. At 0 it proposes nulling the
-window properties; at 1 it proposes nulling the external-wall properties,
-except the wall thickness, density and specific heat capacity when
+When STEBBS is enabled with ``parameter_source`` set to ``default`` (validator
+policy only; the compiled model always runs the YAML values as supplied), reads
+each site's ``building_archetype.ratio_window_to_wall``. At 0 it proposes
+nulling the window properties; at 1 it proposes nulling the external-wall
+properties, except the wall thickness, density and specific heat capacity when
 ``capacitance`` is ``parameterise``, which still reads them. A ratio of 1
 together with ``same_albedo_wall`` or ``same_emissivity_wall`` set to 1 is a
 blocking contradiction, and no fixes are applied.

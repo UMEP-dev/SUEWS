@@ -658,14 +658,20 @@ class StebbsMethod(Enum):
 
 class StebbsParameterSource(Enum):
     """
-    Source of STEBBS parameters when STEBBS is enabled (``stebbs.enabled=true``).
+    Validator-policy declaration for STEBBS building parameters when STEBBS is enabled.
 
-    Only consulted when STEBBS is enabled; ignored otherwise. The values equal
-    the non-zero ``StebbsMethod`` codes so the composed ``stebbsmethod`` column
-    is simply ``int(parameters)`` whenever STEBBS is enabled.
+    In a YAML run the compiled model always runs the building parameters
+    present in the YAML document identically for ``default`` and
+    ``provided`` (the kernel treats both codes identically; only the legacy
+    table loader distinguished them). On the YAML route this switch controls
+    validation policy only: ``default`` declares that sample or archetype
+    defaults are in use (enabling the STEBBS archetype/schedule advisory
+    checks and window-to-wall ratio 1 cleanup suggestions), whereas
+    ``provided`` declares user-supplied building parameters and suppresses
+    archetype-replacement suggestions.
 
-    1: DEFAULT - STEBBS uses default parameters
-    2: PROVIDED - STEBBS uses user-specified parameters
+    1: DEFAULT - Sample or archetype defaults in use (validator archetype checks and cleanup suggestions enabled; runtime uses YAML values as supplied)
+    2: PROVIDED - User-supplied building parameters (validator skips archetype-replacement suggestions; runtime uses YAML values as supplied)
     """
 
     DEFAULT = 1

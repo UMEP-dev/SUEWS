@@ -5,7 +5,7 @@
   {
    "release": "2025.10.15",
    "lineage_point": "2025.10",
-   "commit": "ea7c5d5310e7f76548f3cab81053960f982aba40",
+   "commit": "24ea4f73a1cc044c5b6057d9cc651d56dbecb70e",
    "label": "0.1",
    "supy": "2025.10.15",
    "pydantic": "2.12.2",
@@ -31,7 +31,7 @@
   {
    "release": "2026.1.28",
    "lineage_point": "2026.1",
-   "commit": "dea6041c8bf3b996a75ae877bca1c168124f2333",
+   "commit": "0ce66a4c4fea170880476efffbccaa65caffdbde",
    "label": "2025.12",
    "supy": "2026.1.28",
    "pydantic": "2.12.5",
@@ -44,7 +44,7 @@
   {
    "release": "2026.4.3",
    "lineage_point": "2026.4",
-   "commit": "7af268799476359a0669e2dc89c7b97a5ea96bc4",
+   "commit": "40f0fecd552345988ba98d68be3af7679e2cb956",
    "label": "2025.12",
    "supy": "2026.4.3",
    "pydantic": "2.12.5",
@@ -57,7 +57,7 @@
   {
    "release": "2026.6.5",
    "lineage_point": "2026.5",
-   "commit": "4549d784f8871754079440d72bfec312a4edb55c",
+   "commit": "9dae7a8b68a04120dbdc82b6b6e84d7103defd0c",
    "label": "2026.5",
    "supy": "2026.6.5",
    "pydantic": "2.13.4",
@@ -69,23 +69,23 @@
   },
   {
    "release": "source",
-   "lineage_point": "2026.6.dev24",
-   "commit": "6d8e5524ad27e0682167a7d7c0dc7bcc57cb3cf1",
-   "label": "2026.6.dev24",
+   "lineage_point": "2026.6.dev26",
+   "commit": "78d2e591d4e5b3c6a9703476d25f9b92c5d51284",
+   "label": "2026.6.dev26",
    "supy": "0+unknown",
    "pydantic": "2.14.4",
    "pypi_cutoff": null,
    "schema_from": "export",
-   "schema_sha256": "cd2210073d48c84187e55a08c89c8487a25671ce9669cbb8dc6803b5b762e722",
+   "schema_sha256": "6c3a4b167cf63bcf2b8d5ff8c0d2216b180af8c7327c53e10e694eae2deee90c",
    "models": 56,
-   "fields": 766
+   "fields": 764
   }
  ],
  "verdict_counts": {
   "NEEDS GUARD": 7,
-  "NOT DETECTABLE FROM THE SCHEMA": 11,
+  "NOT DETECTABLE FROM THE SCHEMA": 14,
   "NOT FOUND": 27,
-  "SAME": 338,
+  "SAME": 335,
   "SAME (accepted)": 12
  },
  "same_with_a_unit_unrecorded": 11,
@@ -4667,10 +4667,10 @@
     "added": 64,
     "default": 5,
     "enum": 2,
-    "removed": 36,
+    "removed": 38,
     "type": 5,
     "unit": 133,
-    "unit notation": 298
+    "unit notation": 296
    },
    "input_forms": "not available",
    "changes": [
@@ -7041,8 +7041,8 @@
     [
      "SPARTACUSParams",
      "sw_dn_direct_frac",
-     "unit notation",
-     "dimensionless -> 1"
+     "removed",
+     "number"
     ],
     [
      "SPARTACUSParams",
@@ -7113,8 +7113,8 @@
     [
      "SiteProperties",
      "narp_trans_site",
-     "unit notation",
-     "dimensionless -> 1"
+     "removed",
+     "number"
     ],
     [
      "SiteProperties",
@@ -8195,9 +8195,12 @@
        "default": "1.0"
       }
      }
-    }
+    },
+    "converter_functions": [
+     "_propagate_2025_10_wallx1_to_roof"
+    ]
    },
-   "verdict": "SAME"
+   "verdict": "NOT DETECTABLE FROM THE SCHEMA"
   },
   {
    "line": 35,
@@ -8237,9 +8240,12 @@
        "default": "1.0"
       }
      }
-    }
+    },
+    "converter_functions": [
+     "_propagate_2025_10_wallx1_to_roof"
+    ]
    },
-   "verdict": "SAME"
+   "verdict": "NOT DETECTABLE FROM THE SCHEMA"
   },
   {
    "line": 47,
@@ -11905,9 +11911,13 @@
        "default": "0"
       }
      }
-    }
+    },
+    "converter_functions": [
+     "_apply_legacy_nested_storage_heat_qf",
+     "_fold_loader_physics"
+    ]
    },
-   "verdict": "SAME"
+   "verdict": "NOT DETECTABLE FROM THE SCHEMA"
   },
   {
    "line": 152,
@@ -13819,8 +13829,8 @@
      }
     },
     "converter_functions": [
-     "_migrate_2026_1_to_2026_4",
-     "_migrate_2026_1_to_current"
+     "_migrate_2026_1_to_current",
+     "_select_scheduled_setpoint_method"
     ]
    },
    "verdict": "NOT DETECTABLE FROM THE SCHEMA"
@@ -22081,7 +22091,8 @@
      "2026.4.3"
     ],
     "converter_functions": [
-     "_apply_forcing_subobject_restructure"
+     "_apply_forcing_subobject_restructure",
+     "_move_loader_control_files"
     ]
    },
    "verdict": "NOT DETECTABLE FROM THE SCHEMA"
@@ -26088,8 +26099,8 @@
      }
     },
     "converter_functions": [
-     "_migrate_2026_1_to_2026_4",
-     "_migrate_2026_1_to_current"
+     "_migrate_2026_1_to_current",
+     "_select_scheduled_setpoint_method"
     ]
    },
    "verdict": "NOT DETECTABLE FROM THE SCHEMA"

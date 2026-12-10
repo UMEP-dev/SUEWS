@@ -450,3 +450,53 @@ def test_detaching_keeps_order_values_and_unshared_nodes():
     assert list(out) == ["z", "y", "x"]
     assert out["z"] is not out["y"][0]
     assert out["z"]["b"] is not out["y"][0]["b"]
+
+
+@pytest.mark.parametrize(
+    ("schema_version", "key", "value"),
+    [
+        ("2025.10", "storageheatmethod", {"value": 3}),
+        ("2026.5", "storage_heat", 3),
+        ("2026.5", "storage_heat", {"scheme": "anohm"}),
+        ("2026.6.dev2", "storage_heat", {"scheme": {"value": 3}}),
+    ],
+)
+def test_legacy_anohm_code_3_emits_converter_warning_and_advisory(
+    tmp_path, capsys, schema_version, key, value
+):
+    doc = {
+        "schema_version": schema_version,
+        "model": {"physics": {key: value}},
+        "sites": [],
+    }
+    res = yaml_upgrade.to_current_schema(doc)
+    assert any("storage heat method 3 (AnOHM)" in msg for msg in res.advisories)
+
+    src = tmp_path / "anohm.yml"
+    dst = tmp_path / "out.yml"
+    src.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    upgrade_yaml(src, dst)
+    captured = capsys.readouterr()
+    assert "storage heat method 3 (AnOHM)" in (captured.out + captured.err)
+
+
+@pytest.mark.parametrize(
+    ("schema_version", "key", "value"),
+    [
+        ("2026.6.dev3", "storage_heat", 3),
+        ("2026.5", "storage_heat", 1),
+        ("2026.5", "storage_heat", 5),
+        ("2026.5", "storage_heat", True),
+        ("2026.5", "storage_heat", False),
+    ],
+)
+def test_anohm_warning_does_not_fire_for_dev3_plus_or_other_codes(
+    schema_version, key, value
+):
+    doc = {
+        "schema_version": schema_version,
+        "model": {"physics": {key: value}},
+        "sites": [],
+    }
+    res = yaml_upgrade.to_current_schema(doc)
+    assert not any("storage heat method 3 (AnOHM)" in msg for msg in res.advisories)

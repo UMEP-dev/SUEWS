@@ -1442,6 +1442,7 @@ def _migrate_2026_5_to_current(cfg: dict) -> dict:
     _apply_stebbs_straggler_renames(cfg)
     _apply_stebbs_physics_fold(cfg)
     _apply_fai_alias_canonicalisation(cfg)
+    _warn_if_legacy_anohm_selected(cfg)
     _apply_co2params_renames(cfg)
     _apply_legacy_nested_storage_heat_qf(cfg)
     cfg = _migrate_2026_5_to_2026_6_dev1(cfg)
@@ -1604,8 +1605,48 @@ def _migrate_2026_6_dev1_to_2026_6_dev2(cfg: dict) -> dict:
     return cfg
 
 
+def _warn_if_legacy_anohm_selected(cfg: dict) -> None:
+    """Warn when an older config selects storage heat method 3 (AnOHM).
+
+    In releases up to 2026.6.5 (schema ``<= 2026.6.dev2``), Fortran dispatch
+    commented out ``StorageHeatMethod == 3`` so code 3 computed zero storage
+    heat. Commit 4fd706348d (gh#1573, schema ``2026.6.dev3``) revived AnOHM,
+    so upgrading an older configuration with code 3 changes its physics.
+    """
+    model = cfg.get("model")
+    if not isinstance(model, dict):
+        return
+    physics = model.get("physics")
+    if not isinstance(physics, dict):
+        return
+    for key in ("storage_heat", "storage_heat_method", "storageheatmethod"):
+        if key not in physics:
+            continue
+        val = physics[key]
+        seen: set[int] = set()
+        while isinstance(val, dict) and id(val) not in seen:
+            seen.add(id(val))
+            if "scheme" in val:
+                val = val["scheme"]
+            elif "value" in val:
+                val = val["value"]
+            else:
+                break
+        is_anohm = (
+            isinstance(val, int) and not isinstance(val, bool) and val == 3
+        ) or (isinstance(val, str) and val.strip().lower() in {"3", "anohm"})
+        if is_anohm:
+            _log(
+                "[yaml-upgrade] WARNING: model.physics selects storage heat method 3 "
+                "(AnOHM), which was inactive in releases up to 2026.6.5 (computed zero "
+                "storage heat) and now runs AnOHM (#1573); verify this choice."
+            )
+            return
+
+
 def _migrate_2026_6_dev2_to_2026_6_dev3(cfg: dict) -> dict:
     """Rename the fourteen CO2Params fields omitted from the #1256 sweep."""
+    _warn_if_legacy_anohm_selected(cfg)
     _apply_co2params_renames(cfg)
     return cfg
 

@@ -185,6 +185,7 @@ _NOT_FIELD_NAMES = {
     "yaml_upgrade:_HANDLERS": "schema version -> handler",
     "yaml_upgrade:_PACKAGE_TO_SCHEMA": "release tag -> schema version",
     "yaml_upgrade:_PACKAGE_TO_SCHEMA_FALLBACK": "release tag -> schema version",
+    "yaml_upgrade:_LABEL_0_1_RELEASES": "release tag -> schema version",
     "yaml_upgrade:__all__": "exported names",
 }
 # Harvested tables whose values are reasons: only the keys are spellings.

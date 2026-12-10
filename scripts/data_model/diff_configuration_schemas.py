@@ -267,11 +267,13 @@ class Snapshot:
         sha256: str,
         units: types.ModuleType,
         cutoff: str | None = None,
+        source_commit: str | None = None,
     ) -> None:
         self.release = release
         self.point = point
         self.sha256 = sha256
         self.cutoff = cutoff
+        self.source_commit = source_commit
         self.label = data["label"]
         self.supy = data["supy"]
         self.pydantic = data["pydantic"]
@@ -520,6 +522,7 @@ def release_snapshots(
                 digest.removeprefix("sha256:"),
                 units,
                 manifest["package"]["exclude_newer"],
+                manifest.get("source", {}).get("commit"),
             )
         )
     return snapshots
@@ -895,7 +898,7 @@ def build(source: Path, out: Path, commits: list[str]) -> None:
             {
                 "release": s.release,
                 "lineage_point": s.point,
-                "commit": commit.get(s.release),
+                "commit": commit.get(s.release) or s.source_commit,
                 "label": s.label,
                 "supy": s.supy,
                 "pydantic": s.pydantic,

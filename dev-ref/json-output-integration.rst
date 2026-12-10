@@ -152,7 +152,7 @@ Pipeline errors and warnings appear in the top-level ``errors`` and ``warnings``
 the envelope is an error whose ``errors`` hold only ``message`` and a string ``code``, and whose ``data`` holds a
 ``verdict`` (``cannot_run`` or ``incomplete``), usually the ``file`` and any context for that failure, but no
 ``validation_report``, report paths or ``phases_run``. Here ``code`` is a string identifier such as
-``A.RENAMED_PARAM`` or ``LAND_COVER.LAND_COVER_EVETR``, not an integer from the table above.
+``A.EXTRA_PARAM`` or ``LAND_COVER.LAND_COVER_EVETR``, not an integer from the table above.
 
 CI/CD Integration
 -----------------

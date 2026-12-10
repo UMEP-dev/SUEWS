@@ -93,15 +93,6 @@ def _issue_label(issue: Issue) -> str:
     return "configuration"
 
 
-def _format_rename_detail(issue: Issue) -> str:
-    """Render an ``A.RENAMED_PARAM`` issue as ``-- old changed to new``."""
-    msg = issue.message
-    if msg.startswith("Renamed ") and " -> " in msg:
-        old_key, new_key = msg.removeprefix("Renamed ").split(" -> ", 1)
-        return f"-- {old_key} changed to {new_key}"
-    return f"-- {msg}"
-
-
 def _render_action_needed(issues: list[Issue]) -> list[str]:
     """Render all blocking ``ERROR`` issues grouped by phase."""
     lines: list[str] = []
@@ -236,37 +227,20 @@ def _render_suggested_updates(
     return lines
 
 
-def _render_applied_updates(
-    applied_issues: list[Issue], renamed_issues: list[Issue]
-) -> list[str]:
-    """Render applied scientific updates and mechanical parameter renames."""
+def _render_applied_updates(applied_issues: list[Issue]) -> list[str]:
+    """Render applied scientific updates."""
     lines: list[str] = []
     if applied_issues:
         lines.append(f"- Applied ({len(applied_issues)}) scientific update(s):")
         for issue in applied_issues:
             label = _issue_label(issue)
             lines.append(f"-- {label}{_site_suffix(issue)}: {issue.message}")
-    if renamed_issues:
-        lines.append(
-            f"- Updated ({len(renamed_issues)}) renamed parameter(s) to current standards:"
-        )
-        for issue in renamed_issues:
-            lines.append(_format_rename_detail(issue))
     return lines
 
 
-def _render_info(
-    info_issues: list[Issue],
-    renamed_issues: list[Issue],
-    *,
-    include_rename_summary: bool,
-) -> list[str]:
-    """Render informational notes, applied defaults, and rename summary."""
+def _render_info(info_issues: list[Issue]) -> list[str]:
+    """Render informational notes and applied defaults."""
     lines: list[str] = []
-    if include_rename_summary and renamed_issues:
-        lines.append(f"- Updated ({len(renamed_issues)}) renamed parameter(s):")
-        for issue in renamed_issues:
-            lines.append(_format_rename_detail(issue))
 
     c_infos = [i for i in info_issues if i.phase == "C"]
     other_infos = [i for i in info_issues if i.phase != "C"]
@@ -335,16 +309,7 @@ def render_text_report(
     errors = [i for i in all_issues if i.severity == SEVERITY_ERROR]
     warnings = [i for i in all_issues if i.severity == SEVERITY_WARNING]
     suggestions = [i for i in all_issues if i.severity == SEVERITY_SUGGESTION]
-    renamed = [
-        i
-        for i in all_issues
-        if i.severity == SEVERITY_APPLIED_FIX and i.code == "A.RENAMED_PARAM"
-    ]
-    applied_science = [
-        i
-        for i in all_issues
-        if i.severity == SEVERITY_APPLIED_FIX and i.code != "A.RENAMED_PARAM"
-    ]
+    applied_science = [i for i in all_issues if i.severity == SEVERITY_APPLIED_FIX]
     infos = [i for i in all_issues if i.severity == SEVERITY_INFO]
 
     sections: list[tuple[str, list[str]]] = [
@@ -354,15 +319,8 @@ def render_text_report(
             "SUGGESTED UPDATES",
             _render_suggested_updates(suggestions, science_fixes=science_fixes),
         ),
-        ("APPLIED UPDATES", _render_applied_updates(applied_science, renamed)),
-        (
-            "INFO",
-            _render_info(
-                infos,
-                renamed,
-                include_rename_summary=bool(renamed) and len(phases) > 1,
-            ),
-        ),
+        ("APPLIED UPDATES", _render_applied_updates(applied_science)),
+        ("INFO", _render_info(infos)),
     ]
 
     has_sections = False

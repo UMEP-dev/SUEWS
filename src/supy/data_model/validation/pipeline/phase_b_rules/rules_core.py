@@ -891,8 +891,9 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "Compares the configuration with the ``SUEWSConfig`` schema, skipping "
             "parameters of inactive schemes. Missing physics options are blocking "
             "errors; other missing fields without a default, and keys that are not "
-            "in the schema, are warnings. Legacy parameter names are renamed to "
-            "their current names and reported as applied updates. Observed soil "
+            "in the schema, are warnings. Outdated parameter names are not renamed: "
+            "they are keys not in the schema, and the model check refuses them as "
+            "the loader does. Observed soil "
             "moisture set the legacy way is a blocking error until the "
             "configuration is converted."
         ),

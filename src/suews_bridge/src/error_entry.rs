@@ -3,8 +3,7 @@ use crate::error::BridgeError;
 use crate::ffi;
 use crate::timer::{
     suews_timer_field_names, suews_timer_from_ordered_values, suews_timer_schema,
-    suews_timer_schema_version_runtime, SuewsTimer,
-    SUEWS_TIMER_SCHEMA_VERSION,
+    suews_timer_schema_version_runtime, SuewsTimer, SUEWS_TIMER_SCHEMA_VERSION,
 };
 use std::os::raw::c_char;
 

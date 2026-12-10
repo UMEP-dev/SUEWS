@@ -1,6 +1,5 @@
 use crate::codec::{
-    dims_element_count, field_index, require_field_dims, validate_flat_len, PayloadDims,
-    ValuesPayloadWithDims,
+    dims_element_count, require_field_dims, validate_flat_len, PayloadDims, ValuesPayloadWithDims,
 };
 use crate::error::BridgeError;
 use crate::ffi;
@@ -12,8 +11,6 @@ const RADIATION_BIN_COUNT: usize = 15;
 
 pub const HEAT_STATE_BASE_FLAT_LEN: usize = 7 * NSURF + 79;
 pub const HEAT_STATE_SCHEMA_VERSION: u32 = 1;
-
-pub const HEAT_STATE_TEMP_ROOF_FIELD: &str = "temp_roof";
 
 const HEAT_LAYER_DEPTH_FIELDS: [&str; 2] = ["temp_roof", "temp_wall"];
 const HEAT_SURF_DEPTH_FIELDS: [&str; 2] = ["temp_surf", "temp_surf_dyohm"];
@@ -843,24 +840,6 @@ pub fn heat_state_from_values_payload(
     HeatState::from_flat_with_dims(&payload.values, nlayer, ndepth)
 }
 
-pub fn heat_state_from_map(values: &BTreeMap<String, f64>) -> Result<HeatState, BridgeError> {
-    let default_state = heat_state_default_from_fortran()?;
-    let payload = heat_state_to_values_payload(&default_state);
-    let names = heat_state_field_names_with_dims(default_state.nlayer, default_state.ndepth);
-
-    let mut flat = payload.values.clone();
-    for (name, value) in values {
-        let idx = field_index(&names, name).ok_or(BridgeError::BadState)?;
-        flat[idx] = *value;
-    }
-
-    heat_state_from_values_payload(&HeatStateValuesPayload {
-        schema_version: HEAT_STATE_SCHEMA_VERSION,
-        values: flat,
-        dims: payload.dims,
-    })
-}
-
 pub fn heat_state_default_from_fortran() -> Result<HeatState, BridgeError> {
     let (n_flat, nlayer, ndepth) = heat_state_schema()?;
     let mut flat = vec![0.0_f64; n_flat];
@@ -1008,18 +987,6 @@ mod tests {
     }
 
     #[test]
-    fn state_map_roundtrip() {
-        let state = heat_state_default_from_fortran().expect("default state should be available");
-        let mut mapped = heat_state_to_map(&state);
-        mapped.insert("kclear".to_string(), 123.0);
-        mapped.insert("qh_lumps".to_string(), -8.5);
-
-        let updated = heat_state_from_map(&mapped).expect("map to state should succeed");
-        assert!((updated.kclear - 123.0).abs() < 1.0e-12);
-        assert!((updated.qh_lumps + 8.5).abs() < 1.0e-12);
-    }
-
-    #[test]
     fn values_payload_roundtrip_and_version_guard() {
         let state = build_allocated_state(2, 3);
         let payload = heat_state_to_values_payload(&state);
@@ -1053,9 +1020,7 @@ mod tests {
     fn values_payload_rejects_dims_length_mismatch() {
         let state = build_allocated_state(1, 1);
         let mut payload = heat_state_to_values_payload(&state);
-        payload
-            .dims
-            .insert(HEAT_STATE_TEMP_ROOF_FIELD.to_string(), vec![2, 1]);
+        payload.dims.insert("temp_roof".to_string(), vec![2, 1]);
 
         let err =
             heat_state_from_values_payload(&payload).expect_err("dims/values mismatch should fail");
@@ -1066,11 +1031,21 @@ mod tests {
     fn values_payload_rejects_rank_mismatch() {
         let state = build_allocated_state(1, 1);
         let mut payload = heat_state_to_values_payload(&state);
-        payload
-            .dims
-            .insert(HEAT_STATE_TEMP_ROOF_FIELD.to_string(), vec![1]);
+        payload.dims.insert("temp_roof".to_string(), vec![1]);
 
         let err = heat_state_from_values_payload(&payload).expect_err("rank mismatch should fail");
         assert_eq!(err, BridgeError::BadState);
+    }
+
+    #[test]
+    fn map_keys_address_the_named_members() {
+        let mut state =
+            heat_state_default_from_fortran().expect("default state should be available");
+        state.kclear = 123.0;
+        state.qh_lumps = -8.5;
+
+        let mapped = heat_state_to_map(&state);
+        assert_eq!(mapped.get("kclear"), Some(&123.0));
+        assert_eq!(mapped.get("qh_lumps"), Some(&-8.5));
     }
 }

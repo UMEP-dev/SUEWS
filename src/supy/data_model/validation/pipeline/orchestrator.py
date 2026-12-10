@@ -908,6 +908,54 @@ def _run_abc_staged(
     )
 
 
+@dataclass(frozen=True)
+class _StagedConversion:
+    """The staged pipeline's entry conversion (gh#2671)."""
+
+    document: object = None
+    text: str = ""
+    source_label: str | None = None
+    notices: tuple = ()
+    error: PhaseReport | None = None
+
+
+def _convert_staged_input(
+    user_yaml_file: str,
+    preloaded_user_data,
+    *,
+    first_phase: str,
+) -> _StagedConversion:
+    """Convert the staged input to the current schema, as the engine does.
+
+    Uses the engine's own entry conversion, so the staged ``-p`` routes and
+    the in-memory route report the same notice or error. A file that does
+    not parse is left to the structure check, which reports it as before.
+    """
+    from ..engine import _convert_source_to_current  # noqa: PLC0415
+    from .phase_a import _dump_yaml_text  # noqa: PLC0415
+
+    if preloaded_user_data is _PHASE_A_MISSING:
+        try:
+            raw = safe_load_yaml(Path(user_yaml_file).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, yaml.YAMLError, ValueError):
+            return _StagedConversion()
+    else:
+        raw = preloaded_user_data
+    document, source_label, notices, error = _convert_source_to_current(
+        raw, user_yaml_file, Path(user_yaml_file), first_phase=first_phase
+    )
+    if error is not None:
+        return _StagedConversion(error=error)
+    if not notices:
+        return _StagedConversion()
+    return _StagedConversion(
+        document=document,
+        text=_dump_yaml_text(document),
+        source_label=source_label,
+        notices=tuple(notices),
+    )
+
+
 def _run_pipeline_staged(
     user_yaml_file: str,
     standard_yaml_file: str | None,
@@ -949,12 +997,30 @@ def _run_pipeline_staged(
     phases_requested = list(pipeline)
     reports: list[PhaseReport] = []
     extra_issues = list(prepend_issues or ())
-    upstream_policy_error = any(i.severity == SEVERITY_ERROR for i in extra_issues)
     source_yaml: str | None = None
     current_input = user_yaml_file
     phase_a_ran = False
 
-    if "A" in phases_requested:
+    # One conversion at the entry, as the loader and the in-memory route do:
+    # an older label is brought to the current schema before any phase reads
+    # the document, and nothing later renames a field (gh#2671).
+    converted_text = _PHASE_A_MISSING
+    conversion = _convert_staged_input(
+        user_yaml_file, _preloaded_user_data, first_phase=phases_requested[0]
+    )
+    conversion_failed = conversion.error is not None
+    if conversion_failed:
+        extra_issues = [*conversion.error.issues, *extra_issues]
+    elif conversion.notices:
+        extra_issues = [*conversion.notices, *extra_issues]
+        _preloaded_user_data = conversion.document
+        converted_text = conversion.text
+        converted_path = workspace / f"converted_{basename}"
+        converted_path.write_text(conversion.text, encoding="utf-8")
+        current_input = str(converted_path)
+    upstream_policy_error = any(i.severity == SEVERITY_ERROR for i in extra_issues)
+
+    if "A" in phases_requested and not conversion_failed:
         progress("Configuration structure check...")
         phase_a_report = run_phase_a(
             user_yaml_file,
@@ -966,6 +1032,7 @@ def _run_pipeline_staged(
             silent=True,
             forcing=forcing,
             _preloaded_user_data=_preloaded_user_data,
+            _preloaded_user_text=converted_text,
             _internal=True,
         )
         reports.append(phase_a_report)
@@ -974,9 +1041,12 @@ def _run_pipeline_staged(
         if not phase_a_report.has_errors and Path(uptodate_file).is_file():
             current_input = uptodate_file
 
-    can_continue = (
-        not upstream_policy_error and not any(r.has_errors for r in reports)
-    ) or continue_on_error
+    # A label the converter cannot read stops every phase: no check reads
+    # content whose schema is unknown, whatever continue_on_error says.
+    can_continue = not conversion_failed and (
+        (not upstream_policy_error and not any(r.has_errors for r in reports))
+        or continue_on_error
+    )
     if "B" in phases_requested and can_continue:
         progress("Physics validation check...")
         upstream_failed = any(r.has_errors for r in reports)
@@ -1009,9 +1079,10 @@ def _run_pipeline_staged(
             current_input = science_yaml_file
             progress("[OK] Phase B completed")
 
-    can_continue = (
-        not upstream_policy_error and not any(r.has_errors for r in reports)
-    ) or continue_on_error
+    can_continue = not conversion_failed and (
+        (not upstream_policy_error and not any(r.has_errors for r in reports))
+        or continue_on_error
+    )
     if "C" in phases_requested and can_continue:
         progress("Configuration consistency check...")
         upstream_failed = any(r.has_errors for r in reports)
@@ -1025,6 +1096,7 @@ def _run_pipeline_staged(
             phases_run=["C"],
             silent=True,
             check_missing_critical_physics="A" not in phases_requested,
+            _source_label=conversion.source_label,
             _internal=True,
         )
         reports.append(phase_c_report)
@@ -1135,9 +1207,14 @@ def _run_pipeline_staged(
         )
     REPORT_WRITER.write(staged_report, rendered_text)
 
+    converted_input = str(workspace / f"converted_{basename}")
     for report in reports:
         report.text_report_path = str(final_report)
         report.json_report_path = str(report_json_sidecar(final_report))
+        if report.yaml_in == converted_input:
+            # The phase read the entry's converted copy of the user's file;
+            # the report names the file the user gave.
+            report.yaml_in = user_yaml_file
         if not failed and report.yaml_in != user_yaml_file:
             report.yaml_in = None
         if report.yaml_out:
@@ -1364,6 +1441,7 @@ def run_phase_a(
     forcing: str = "on",
     *,
     _preloaded_user_data=_PHASE_A_MISSING,
+    _preloaded_user_text=_PHASE_A_MISSING,
     _internal: bool = False,
 ) -> "PhaseReport":
     """Execute Phase A: Configuration structure checks and parameter updates.
@@ -1397,6 +1475,7 @@ def run_phase_a(
                 forcing=forcing,
                 detect_nlayer=True,
                 _preloaded_user_data=_preloaded_user_data,
+                _preloaded_user_text=_preloaded_user_text,
             )
     except Exception as exc:
         phase_report = PhaseReport(
@@ -1571,6 +1650,7 @@ def run_phase_c(
     silent: bool = False,
     check_missing_critical_physics: bool = False,
     *,
+    _source_label: str | None = None,
     _internal: bool = False,
 ) -> PhaseReport:
     """Execute single-pass Phase C validation and return the structured ``PhaseReport``.
@@ -1592,6 +1672,7 @@ def run_phase_c(
     result = validate_phase_c(
         input_yaml_file,
         check_missing_critical_physics=check_missing_critical_physics,
+        source_label=_source_label,
     )
     phase_report = PhaseReport(
         phase="C",

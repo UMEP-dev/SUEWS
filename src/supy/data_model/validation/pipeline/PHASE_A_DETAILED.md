@@ -2,7 +2,7 @@
 
 ## Overview
 
-Phase A is the first stage of SUEWS configuration validation that performs configuration structure checks to ensure your YAML file contains all required parameters and handles outdated parameter names. This comprehensive guide covers all aspects of Phase A operation.
+Phase A is the first stage of SUEWS configuration validation that performs configuration structure checks to ensure your YAML file contains all required parameters and reports keys that are not in the current schema. It does not rename outdated parameter names: a file labelled with an older schema is converted once at the entry, and an outdated name in a current or unlabelled file is reported as a key not in the schema and refused by the model check, as the loader refuses it (gh#2671). This comprehensive guide covers all aspects of Phase A operation.
 
 ## Table of Contents
 
@@ -29,7 +29,7 @@ Phase A implements a systematic comparison algorithm that:
 1. **Recursively traverses** both user and standard YAML structures
 2. **Identifies missing parameters** at all nesting levels
 3. **Classifies parameters** by importance (critical vs optional)
-4. **Handles outdated names** with automatic renaming
+4. **Leaves names alone**: outdated names are the converter's job (see below)
 5. **Preserves user parameter customisations** not in standard
 
 ## Technical Implementation
@@ -38,7 +38,6 @@ Phase A implements a systematic comparison algorithm that:
 
 - `find_missing_parameters()`: Recursive parameter detection
 - `find_missing_parameters_in_lists()`: Missing parameter detection in list structures
-- `handle_renamed_parameters()`: Outdated parameter renaming
 - `find_extra_parameters()`: NOT IN STANDARD detection
 - `find_extra_parameters_in_lists()`: Extra parameter detection in list structures
 - `categorise_extra_parameters()`: Classify extra parameters by Pydantic location constraints
@@ -64,16 +63,6 @@ PHYSICS_OPTIONS = {
     'gsmodel', 'snowuse', 'stebbsmethod', 'rcmethod',
     'same_albedo_wall', 'same_albedo_roof', 'same_emissivity_wall',
     'same_emissivity_roof', 'setpointmethod'
-}
-
-# Outdated parameter mappings
-RENAMED_PARAMS = {
-    'cp': 'rho_cp',
-    'diagmethod': 'rslmethod',
-    'localclimatemethod': 'rsllevel',
-    'chanohm': 'ch_anohm',
-    'cpanohm': 'rho_cp_anohm',
-    'kkanohm': 'k_anohm'
 }
 ```
 
@@ -277,7 +266,7 @@ The forcing validation performs comprehensive checks:
    - Wind speed: ≥ 0.01 m/s (prevents division by zero)
    - And more...
 5. **Multiple File Support**: When a list of forcing files is provided, **all files are validated** (not just the first)
-6. **Runtime forcing (gh#1722)**: An explicit `model.control.forcing.file: null` means forcing is supplied at runtime through `SUEWSSimulation.update_forcing()`. No file is checked and Phase A reports a `A.FORCING.RUNTIME` warning under **NO ACTION NEEDED** instead of an error. An omitted key or a non-existent path is still an `A.FORCING` error. An explicit `forcing.file` key, null included, takes precedence over legacy `forcing_file`, as in `ModelControl`.
+6. **Runtime forcing (gh#1722)**: An explicit `model.control.forcing.file: null` means forcing is supplied at runtime through `SUEWSSimulation.update_forcing()`. No file is checked and Phase A reports a `A.FORCING.RUNTIME` warning under **NO ACTION NEEDED** instead of an error. An omitted key or a non-existent path is still an `A.FORCING` error. The older `forcing_file` key is not read in a current document; it is a key not in the schema.
 
 ### Control Options
 
@@ -342,41 +331,13 @@ def validate_forcing_data(user_yaml_file: str) -> tuple:
 
 ## Outdated Parameter Handling
 
-### Automatic Renaming Process
-
-1. **Detection Phase:**
-   - Scans YAML content line by line
-   - Matches parameter names against `RENAMED_PARAMS` keys
-   - Preserves original indentation and values
-
-2. **Renaming Phase:**
-   - Replaces old parameter name with new name
-   - Adds temporary inline comment during processing
-   - Maintains original parameter value
-
-3. **Clean-up Phase:**
-   - Removes temporary inline comments for clean output
-   - Final YAML contains no processing markers
-
-4. **Documentation Phase:**
-   - Records all renamings in analysis report
-   - Provides old→new mapping for user verification
-
-### Example Renaming
-
-```yaml
-# Before Phase A processing (user file with outdated parameter names)
-model:
-  physics:
-    diagmethod:
-      value: 2
-
-# After Phase A processing (clean YAML output with updated names)
-model:
-  physics:
-    rslmethod:
-      value: 2
-```
+The structure check does not rename outdated parameters (gh#2671). A file
+labelled with an older `schema_version` is converted to the current schema
+once, at the validator's entry, by the converter (`to_current_schema`), and a
+notice says so. An outdated name in a current or unlabelled file is not
+rewritten: the model check refuses it as `SUEWSConfig.from_yaml` does, so
+`suews validate` gives the loader's verdict. `suews convert` brings such a
+file to current names.
 
 ## Not In Standard Parameter Handling
 
@@ -464,7 +425,6 @@ Phase A generates mode-dependent comprehensive reports with enhanced user-friend
 
 - **NO ACTION NEEDED**: All updates automatically applied including:
   - Optional missing parameters updated with null values
-  - Parameter renamings applied
   - Mode-dependent extra parameter handling:
     - **Public Mode**: No extra parameters in NO ACTION NEEDED section (all moved to ACTION_NEEDED)
     - **Dev Mode**: "Found (X) parameter(s) not in standard" (for allowed locations)
@@ -495,10 +455,6 @@ Phase A generates mode-dependent comprehensive reports with enhanced user-friend
 -- holiday added to updated YAML and set to null
 -- wetthresh added to updated YAML and set to null
 
-- Updated (2) renamed parameter(s):
--- diagmethod changed to rslmethod
--- cp changed to rho_cp
-
 # ==================================================
 ```
 
@@ -523,10 +479,6 @@ Phase A generates mode-dependent comprehensive reports with enhanced user-friend
 - Updated (2) optional missing parameter(s) with null values:
 -- holiday added to updated YAML and set to null
 -- wetthresh added to updated YAML and set to null
-
-- Updated (2) renamed parameter(s):
--- diagmethod changed to rslmethod
--- cp changed to rho_cp
 
 - Found (1) parameter(s) not in standard:
 -- startdate at level model.control.startdate
@@ -583,7 +535,7 @@ Phase A includes comprehensive test coverage:
 
 ### Test Categories
 
-- **Parameter Detection**: Missing, renamed, and extra parameters
+- **Parameter Detection**: Missing and extra parameters
 - **File Handling**: Various file formats and error conditions
 - **Classification Logic**: Critical vs optional parameter sorting
 - **Output Generation**: YAML and report file creation
@@ -707,7 +659,7 @@ def check_file_differs_from_master(file_path: str) -> bool:
 
 1. **Use dev mode** when working with experimental features
 2. **Update PHYSICS_OPTIONS** when adding new physics parameters
-3. **Add RENAMED_PARAMS entries** when deprecating parameters
+3. **Record renames in the converter**, not here, when deprecating parameters
 4. **Test both modes** to ensure consistent behaviour
 5. **Update allowed nested sections** when extending Pydantic model
 

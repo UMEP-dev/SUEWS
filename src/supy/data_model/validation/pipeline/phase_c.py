@@ -16,11 +16,9 @@ import yaml
 from ...core._yaml_io import safe_load_yaml
 from ...core.field_renames import (
     STEBBS_PHYSICS_LEAF_RENAMES,
-    fold_stebbs_physics,
     read_physics_key,
 )
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
-from ...core.physics_families import flatten_physics_in_config
 from ...core.type import (
     is_ohm_active_for_storage_heat,
     resolve_stebbs_method_code,
@@ -82,10 +80,11 @@ def collect_critical_physics_issues(
 ) -> list[Issue]:
     """Detect missing or null critical physics parameters in raw config data.
 
-    Normalises legacy physics spellings, flattens structured physics families,
-    and folds flat STEBBS keys onto a shallow copy so omitted or explicitly
-    null choices (under canonical, legacy, or nested spellings) are reported
-    identically across Phase C Python/CLI entry points and CLI ``--dry-run``.
+    Folds the current readable physics forms onto a copy, as the loader does,
+    so omitted or explicitly null choices are reported identically across the
+    Python and CLI entry points and CLI ``--dry-run``. Older spellings and
+    flat STEBBS switches are not folded: the loader refuses them in a current
+    file and validate gives the same verdict (gh#2671).
     """
     if not isinstance(raw_data, Mapping):
         return []
@@ -103,8 +102,10 @@ def collect_critical_physics_issues(
     physics = normalised_cfg.get("model", {}).get("physics", {})
     if not isinstance(physics, dict):
         physics = {}
-    folded = fold_stebbs_physics(deepcopy(physics), "model.physics", warn=False)
-    flatten_physics_in_config({"model": {"physics": folded}})
+    # normalise_config has already folded the current readable physics forms
+    # (as the loader does); older flat STEBBS switches are not folded here,
+    # because the loader refuses them in a current file (gh#2671).
+    folded = physics
     stebbs_block = folded.get("stebbs")
     if not isinstance(stebbs_block, dict):
         stebbs_block = {}
@@ -379,6 +380,7 @@ def validate_phase_c(
     *,
     raw_data: dict[str, Any] | None = None,
     check_missing_critical_physics: bool = False,
+    source_label: str | None = None,
 ) -> PhaseCResult:
     """Run a single-pass Phase C Pydantic validation and collect structured issues.
 
@@ -386,6 +388,10 @@ def validate_phase_c(
     once so site-completeness checks (``_yaml_raw``) and structured
     ``ValidationError.errors()`` are both preserved without running Pydantic twice
     or loading ``sample_config.yml``.
+
+    *source_label* is the label the validator's entry converted the input
+    from (gh#2671). The model check then sees it as the loader does after its
+    own conversion, so a refusal names the label the user wrote.
     """
     issues: list[Issue] = []
 
@@ -466,9 +472,14 @@ def validate_phase_c(
 
     prepared: dict[str, Any] | None = None
     had_signature = "schema_version" in loaded
+    model_input = loaded
+    if source_label is not None and "_source_schema_version" not in loaded:
+        # As the loader records it after converting (core/config.py); the
+        # input is copied, so the published document stays without the key.
+        model_input = {**loaded, "_source_schema_version": source_label}
     try:
         prepared, had_signature = SUEWSConfig._prepare_raw_input(
-            loaded, yaml_path=input_yaml_file
+            model_input, yaml_path=input_yaml_file
         )
         config = SUEWSConfig._validate_raw_mapping(prepared)
     except ValidationError as exc:

@@ -3776,7 +3776,6 @@ def test_forcing_validation_report_integration():
     # Generate report with forcing errors
     report = create_analysis_report(
         missing_params=[],
-        renamed_replacements=[],
         extra_params=[],
         uptodate_filename="test.yml",
         mode="public",
@@ -5188,11 +5187,11 @@ def test_suews_validate_help_exposes_science_fixes(cli_runner):
 
 
 class TestPhaseBRenameAwareLookups:
-    """Phase B rules read the RAW (un-normalised) user YAML in standalone / BC
-    mode, so they must resolve legacy spellings of renamed fields. Regression for
-    the gap (Codex review) where a still-compatible dev11 config was wrongly
-    flagged missing (physics) or silently skipped (STEBBS) because the rules
-    looked up only the current name.
+    """Science-check rules and the readers they share.
+
+    Some rules still look an older spelling up as a fallback (reading is not
+    renaming; the model check refuses the spelling). Since gh#2671 the shared
+    STEBBS reader returns the nested block as written and folds nothing.
     """
 
     # The required flat model.physics keys (mirrors validate_physics_parameters).
@@ -5239,32 +5238,26 @@ class TestPhaseBRenameAwareLookups:
             "`stebbs.capacitance` requirement in un-normalised Phase B input"
         )
 
-    def test_nested_stebbs_block_can_be_discriminated_by_alias_only(self):
+    def test_nested_stebbs_block_is_returned_as_written(self):
         from supy.data_model.validation.core.yaml_helpers import get_stebbs_block
 
+        # gh#2671: an older leaf spelling inside the block is not renamed; the
+        # model check refuses it as the loader does.
         block = get_stebbs_block({"stebbs": {"rcmethod": {"value": 2}}})
 
-        assert block == {"capacitance": {"value": 2}}
+        assert block == {"rcmethod": {"value": 2}}
 
-    def test_flat_stebbs_switches_satisfy_nested_requirements(self):
-        from supy.data_model.validation.pipeline.phase_b_rules.physics_rules import (
-            validate_physics_parameters,
-        )
+    def test_flat_stebbs_switches_are_not_read_as_nested_leaves(self):
+        from supy.data_model.validation.core.yaml_helpers import get_stebbs_block
 
-        # The standalone rule may receive a current-but-flat raw YAML view before
-        # the Phase B load chokepoint folds gh#1456 STEBBS switches. The shared
-        # STEBBS helper must expose the same nested view Pydantic accepts.
+        # gh#2671: flat switches beside a ``stebbs`` master value are an older
+        # form; the science check does not fold them into a nested view.
         physics = self._build_physics()
         stebbs_leaves = physics.pop("stebbs")
         physics["stebbs"] = {"value": 1}
         physics.update(stebbs_leaves)
 
-        errors = [
-            r
-            for r in validate_physics_parameters(self._physics_ctx(physics))
-            if r.status == "ERROR" and "model.physics.stebbs" in (r.parameter or "")
-        ]
-        assert errors == []
+        assert get_stebbs_block(physics) == {}
 
     def test_genuinely_absent_capacitance_still_flagged(self):
         from supy.data_model.validation.pipeline.phase_b_rules.physics_rules import (
@@ -5346,7 +5339,8 @@ class TestPhaseBRenameAwareLookups:
         from supy.data_model.validation.core.yaml_helpers import get_stebbsmethod_value
 
         assert get_stebbsmethod_value({"stebbs": {"capacitance": {"value": 1}}}) == 0
-        assert get_stebbsmethod_value({"capacitance": {"value": 1}}) == 0
+        # gh#2671: a flat leaf alone is not a nested block, so no master toggle.
+        assert get_stebbsmethod_value({"capacitance": {"value": 1}}) is None
         assert (
             get_stebbsmethod_value(
                 {"stebbs": {"value": 2}, "capacitance": {"value": 1}}
@@ -5355,110 +5349,48 @@ class TestPhaseBRenameAwareLookups:
         )
 
     @pytest.mark.parametrize("legacy_key", ["stebbsmethod", "stebbs_method"])
-    def test_stebbsmethod_helper_reads_legacy_master_aliases(self, legacy_key):
+    def test_stebbsmethod_helper_does_not_read_older_master_spellings(self, legacy_key):
         from supy.data_model.validation.core.yaml_helpers import get_stebbsmethod_value
 
-        assert get_stebbsmethod_value({legacy_key: {"value": 1}}) == 1
-        assert get_stebbsmethod_value({legacy_key: {"value": 2}}) == 2
-        assert get_stebbsmethod_value({legacy_key: {"value": 0}}) == 0
-
-    @pytest.mark.parametrize("legacy_key", ["stebbsmethod", "stebbs_method"])
-    def test_stebbsmethod_helper_rejects_mixed_master_aliases(self, legacy_key):
-        from supy.data_model.validation.core.yaml_helpers import get_stebbsmethod_value
-
-        with pytest.raises(ValueError, match="legacy STEBBS master aliases"):
+        # gh#2671: older spellings of the master toggle are keys the model
+        # check refuses; the reader neither looks them up nor raises on them.
+        assert get_stebbsmethod_value({legacy_key: {"value": 1}}) is None
+        assert (
             get_stebbsmethod_value(
-                {
-                    "stebbs": {"enabled": {"value": False}},
-                    legacy_key: {"value": 1},
-                }
+                {"stebbs": {"enabled": {"value": False}}, legacy_key: {"value": 1}}
             )
-
-    def test_stebbsmethod_helper_rejects_duplicate_legacy_master_aliases(self):
-        from supy.data_model.validation.core.yaml_helpers import get_stebbsmethod_value
-
-        with pytest.raises(ValueError, match="Multiple legacy STEBBS master aliases"):
+            == 0
+        )
+        assert (
             get_stebbsmethod_value(
-                {
-                    "stebbsmethod": {"value": 0},
-                    "stebbs_method": {"value": 1},
-                }
+                {"stebbsmethod": {"value": 0}, "stebbs_method": {"value": 1}}
             )
+            is None
+        )
 
     @pytest.mark.parametrize(
         "flat_key",
         ["rcmethod", "capacitance", "outer_cap_fraction"],
     )
-    def test_stebbs_block_helper_rejects_mixed_flat_nested_leaves(self, flat_key):
+    def test_stebbs_block_helper_ignores_flat_leaves_beside_nested_block(self, flat_key):
         from supy.data_model.validation.core.yaml_helpers import get_stebbs_block
 
-        with pytest.raises(ValueError, match="flat STEBBS physics switches"):
-            get_stebbs_block(
-                {
-                    "stebbs": {
-                        "enabled": {"value": True},
-                        "capacitance": {"value": 1},
-                    },
-                    flat_key: {"value": 0},
-                }
-            )
+        # gh#2671: the flat key is an older form left for the model check, which
+        # refuses it; the reader neither folds it nor raises.
+        nested = {"enabled": {"value": True}, "capacitance": {"value": 1}}
+        assert get_stebbs_block({"stebbs": dict(nested), flat_key: {"value": 0}}) == nested
 
-    @pytest.mark.parametrize(
-        "left,right",
-        [
-            ("outer_cap_fraction", "rcmethod"),
-            ("outer_cap_fraction", "rc_method"),
-            ("capacitance", "rcmethod"),
-            ("setpoint", "setpointmethod"),
-        ],
-    )
-    def test_stebbs_block_helper_rejects_duplicate_flat_leaf_aliases(
-        self,
-        left,
-        right,
-    ):
+    def test_stebbs_block_helper_does_not_fold_older_nested_spellings(self):
         from supy.data_model.validation.core.yaml_helpers import get_stebbs_block
-
-        with pytest.raises(ValueError, match="same nested leaf"):
-            get_stebbs_block(
-                {
-                    "stebbs": {"value": 1},
-                    left: {"value": 1},
-                    right: {"value": 2},
-                }
-            )
-
-    @pytest.mark.parametrize(
-        "left,right",
-        [
-            ("capacitance", "outer_cap_fraction"),
-            ("outer_cap_fraction", "rcmethod"),
-            ("rcmethod", "rc_method"),
-            ("setpoint", "setpointmethod"),
-        ],
-    )
-    def test_stebbs_block_helper_rejects_duplicate_nested_leaf_aliases(
-        self,
-        left,
-        right,
-    ):
-        from supy.data_model.validation.core.yaml_helpers import (
-            get_stebbs_block,
-            get_stebbsmethod_value,
-        )
 
         physics = {
             "stebbs": {
                 "enabled": {"value": True},
-                left: {"value": 1},
-                right: {"value": 2},
+                "capacitance": {"value": 1},
+                "outer_cap_fraction": {"value": 2},
             }
         }
-
-        with pytest.raises(ValueError, match="Multiple nested STEBBS"):
-            get_stebbs_block(physics)
-        with pytest.raises(ValueError, match="Multiple nested STEBBS"):
-            get_stebbsmethod_value(physics)
+        assert get_stebbs_block(physics) == physics["stebbs"]
 
     def test_stebbsmethod_helper_rejects_invalid_nested_switch_values(self):
         from supy.data_model.validation.core.yaml_helpers import get_stebbsmethod_value
@@ -5501,198 +5433,12 @@ class TestPhaseBRenameAwareLookups:
         assert get_stebbsmethod_value({"stebbs": {"enabled": {"value": "yes"}}}) == 1
         assert get_stebbsmethod_value({"stebbs": {"enabled": {"value": "off"}}}) == 0
 
-    def test_stebbsmethod_helper_rejects_malformed_legacy_stebbs_mapping(self):
+    def test_stebbsmethod_helper_treats_unreadable_scalar_toggle_as_absent(self):
         from supy.data_model.validation.core.yaml_helpers import get_stebbsmethod_value
 
-        with pytest.raises(ValueError, match="Legacy 'stebbs' mappings"):
-            get_stebbsmethod_value({"stebbs": {"foo": 1}})
-
-
-class TestStandaloneValidationRenameNormalisation:
-    """gh#1457: the standalone Phase B/C validation path (``suews validate`` in
-    BC / C / AC modes) inspects the raw user YAML without going through
-    ``SUEWSConfig.from_yaml``'s normalisation. A normalise-once step at each
-    phase's load chokepoint lets every rule match a legacy spelling of a renamed
-    field. These guard the chokepoints rather than the individual rules (the
-    per-rule routing is covered by ``TestPhaseBRenameAwareLookups``).
-    """
-
-    def test_normalise_helper_rewrites_nested_legacy(self):
-        from supy.data_model.core.field_renames import normalise_yaml_renames
-
-        out = normalise_yaml_renames(
-            {"sites": [{"stebbs": {"outer_cap_fraction": {"value": 1}}}]}
-        )
-        assert out["sites"][0]["stebbs"] == {"capacitance": {"value": 1}}
-
-    def test_normalise_helper_idempotent_on_current_names(self):
-        from supy.data_model.core.field_renames import normalise_yaml_renames
-
-        current = {"sites": [{"stebbs": {"capacitance": {"value": 1}}}]}
-        assert normalise_yaml_renames(current) == current
-
-    def test_normalise_helper_folds_flat_stebbs_physics(self):
-        from supy.data_model.core.field_renames import normalise_yaml_renames
-
-        payload = {
-            "model": {
-                "physics": {
-                    "stebbs": {"value": 2},
-                    "rcmethod": {"value": 1},
-                    "setpoint": {"value": 1},
-                    "same_albedo_wall": {"value": 1},
-                }
-            }
-        }
-
-        with warnings.catch_warnings(record=True) as captured:
-            warnings.simplefilter("always", DeprecationWarning)
-            out = normalise_yaml_renames(payload)
-
-        physics = out["model"]["physics"]
-        stebbs = physics["stebbs"]
-        assert "rcmethod" not in physics
-        assert "capacitance" not in physics
-        assert "setpoint" not in physics
-        assert stebbs["enabled"] == {"value": True}
-        assert stebbs["parameters"] == {"value": 2}
-        assert stebbs["capacitance"] == {"value": 1}
-        assert stebbs["setpoint"] == {"value": 1}
-        assert stebbs["same_albedo_wall"] == {"value": 1}
-        assert not [
-            w
-            for w in captured
-            if issubclass(w.category, DeprecationWarning)
-            and "gh#1456" in str(w.message)
-        ]
-
-    def test_normalise_helper_rewrites_nested_stebbs_aliases(self):
-        from supy.data_model.core.field_renames import normalise_yaml_renames
-
-        out = normalise_yaml_renames(
-            {
-                "model": {
-                    "physics": {
-                        "stebbs": {
-                            "enabled": {"value": True},
-                            "outer_cap_fraction": {"value": 2},
-                            "setpointmethod": {"value": 2},
-                        }
-                    }
-                }
-            }
-        )
-
-        stebbs = out["model"]["physics"]["stebbs"]
-        assert "outer_cap_fraction" not in stebbs
-        assert "setpointmethod" not in stebbs
-        assert stebbs["capacitance"] == {"value": 2}
-        assert stebbs["setpoint"] == {"value": 2}
-
-    def test_normalise_helper_keeps_ambiguous_config_unchanged(self):
-        # Both a legacy and its current spelling present is ambiguous; the helper
-        # must return the data untouched (not raise) so the downstream validator
-        # reports the conflict. This guarantees normalisation can only resolve
-        # rename-blindness, never introduce a new failure.
-        from supy.data_model.core.field_renames import normalise_yaml_renames
-
-        both = {
-            "physics": {
-                "outer_cap_fraction": {"value": 1},
-                "capacitance": {"value": 2},
-            }
-        }
-        assert normalise_yaml_renames(both) == both
-
-    def test_normalise_helper_passes_through_non_mappings(self):
-        from supy.data_model.core.field_renames import normalise_yaml_renames
-
-        assert normalise_yaml_renames([1, 2]) == [1, 2]
-        assert normalise_yaml_renames("scalar") == "scalar"
-        assert normalise_yaml_renames(None) is None
-
-    def test_phase_b_load_normalises_legacy_user_yaml(self, tmp_path):
-        # The Phase B load chokepoint must hand current names to the science
-        # checks (CRU diffmax ~phase_b:1206, setpoint cleanup ~phase_b:2051),
-        # which look up the current spelling only.
-        import json
-        from supy.data_model.validation.pipeline.phase_b import (
-            validate_phase_b_inputs,
-        )
-
-        legacy = tmp_path / "legacy.yml"
-        legacy.write_text(
-            "sites:\n"
-            "- properties:\n"
-            "    stebbs:\n"
-            "      outer_cap_fraction: {value: 1.0}\n"
-            "      month_mean_air_temperature_diffmax: {value: 5.0}\n"
-            "      heating_setpoint_temperature: {value: 19.0}\n",
-            encoding="utf-8",
-        )
-        # Same file for all three args; only the user / uptodate dicts are
-        # asserted (standard_data is the packaged sample in real runs).
-        uptodate_data, user_data, _ = validate_phase_b_inputs(
-            str(legacy), str(legacy), str(legacy)
-        )
-        for data in (uptodate_data, user_data):
-            dumped = json.dumps(data)
-            assert "outer_cap_fraction" not in dumped
-            assert "capacitance" in dumped
-            assert "month_mean_air_temperature_diffmax" not in dumped
-            assert "temperature_air_month_mean_diffmax" in dumped
-            assert "heating_setpoint_temperature" not in dumped
-            assert "setpoint_temperature_heating_air" in dumped
-
-    def test_legacy_null_capacitance_caught_as_critical_after_normalisation(self):
-        # The crash-path regression. A user-supplied null under the legacy
-        # spelling must be recognised as a critical null (failing validation with
-        # an actionable message) instead of slipping through to a later
-        # int(None) crash in df_state conversion.
-        from supy.data_model.validation.pipeline.orchestrator import (
-            detect_pydantic_defaults,
-        )
-        from supy.data_model.core.field_renames import normalise_yaml_renames
-
-        # Pydantic-processed data carries the current nested name with a null value.
-        processed = {
-            "model": {"physics": {"stebbs": {"capacitance": {"value": None}}}}
-        }
-        legacy_raw = {"model": {"physics": {"outer_cap_fraction": {"value": None}}}}
-
-        # Without normalisation the orchestrator looks up `capacitance`, absent
-        # from the legacy raw data, so the null is NOT flagged critical.
-        crit_raw, _ = detect_pydantic_defaults(legacy_raw, processed, "", {})
-        assert not any(c["field_name"] == "capacitance" for c in crit_raw)
-
-        # With the gh#1457 normalise-once step the legacy null is recognised.
-        crit_norm, _ = detect_pydantic_defaults(
-            normalise_yaml_renames(legacy_raw), processed, "", {}
-        )
-        assert any(c["field_name"] == "capacitance" for c in crit_norm)
-
-    def test_load_user_yaml_normalised_rewrites_legacy_file(self, tmp_path):
-        # The single load chokepoint: reading a legacy-spelling file from disk
-        # yields current names, so every standalone rule matches regardless of
-        # the spelling the user wrote.
-        import json
-        from supy.data_model.validation.core.yaml_helpers import (
-            load_user_yaml_normalised,
-        )
-
-        legacy = tmp_path / "legacy.yml"
-        legacy.write_text(
-            "model:\n"
-            "  physics:\n"
-            "    rcmethod: {value: 1}\n"
-            "sites:\n"
-            "- properties:\n"
-            "    stebbs:\n"
-            "      heating_setpoint_temperature: {value: 19.0}\n",
-            encoding="utf-8",
-        )
-        dumped = json.dumps(load_user_yaml_normalised(str(legacy)))
-        assert "rcmethod" not in dumped
-        assert "capacitance" in dumped
-        assert "heating_setpoint_temperature" not in dumped
-        assert "setpoint_temperature_heating_air" in dumped
+        # gh#2671: the older scalar toggle is read only when it is 0, 1 or 2;
+        # anything else is left to the model check instead of raising.
+        assert get_stebbsmethod_value({"stebbs": {"foo": 1}}) is None
+        assert get_stebbsmethod_value({"stebbs": {"value": 9}}) is None
+        assert get_stebbsmethod_value({"stebbs": "on"}) is None
+        assert get_stebbsmethod_value({"stebbs": {"value": 2}}) == 2

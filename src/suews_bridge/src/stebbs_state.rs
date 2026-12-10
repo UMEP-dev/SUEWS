@@ -1,6 +1,4 @@
-use crate::codec::{
-    field_index, require_field_dims, validate_flat_len, PayloadDims, ValuesPayloadWithDims,
-};
+use crate::codec::{require_field_dims, validate_flat_len, PayloadDims, ValuesPayloadWithDims};
 use crate::error::BridgeError;
 use crate::ffi;
 use std::collections::BTreeMap;
@@ -1794,14 +1792,6 @@ pub fn stebbs_state_to_map(state: &StebbsState) -> BTreeMap<String, f64> {
     names.into_iter().zip(values).collect()
 }
 
-pub fn stebbs_state_to_ordered_values(state: &StebbsState) -> Vec<f64> {
-    state.to_flat()
-}
-
-pub fn stebbs_state_from_ordered_values(values: &[f64]) -> Result<StebbsState, BridgeError> {
-    StebbsState::from_flat(values)
-}
-
 pub fn stebbs_state_to_values_payload(state: &StebbsState) -> StebbsStateValuesPayload {
     ValuesPayloadWithDims {
         schema_version: STEBBS_STATE_SCHEMA_VERSION,
@@ -1847,74 +1837,6 @@ pub fn stebbs_state_from_values_payload(
     StebbsState::from_flat_with_bldg_nlayer(&payload.values, bldg_nlayer)
 }
 
-pub fn stebbs_state_from_map(values: &BTreeMap<String, f64>) -> Result<StebbsState, BridgeError> {
-    let mut default_state = stebbs_state_default_from_fortran()?;
-    let buildings_count = match values.get("buildings_count") {
-        Some(&raw) => parse_buildings_count(raw)?,
-        None => 0,
-    };
-    if buildings_count > values.len() {
-        return Err(BridgeError::BadState);
-    }
-    let mut seen_buildings = std::collections::BTreeSet::new();
-    let mut bldg_nlayer = 0_usize;
-    for key in values.keys() {
-        if let Some(rest) = key.strip_prefix("buildings.") {
-            if buildings_count == 0 {
-                return Err(BridgeError::BadState);
-            }
-            let mut parts = rest.split('.');
-            let Some(bldg_idx_str) = parts.next() else {
-                return Err(BridgeError::BadState);
-            };
-            let Ok(bldg_idx) = bldg_idx_str.parse::<usize>() else {
-                return Err(BridgeError::BadState);
-            };
-            if bldg_idx == 0 || bldg_idx > buildings_count {
-                return Err(BridgeError::BadState);
-            }
-            seen_buildings.insert(bldg_idx);
-            let field = parts.next();
-            let layer = parts.next();
-            if matches!(field, Some("textwall_c" | "textroof_c")) && parts.next().is_none() {
-                if let Some(layer_str) = layer {
-                    if let Ok(layer_idx) = layer_str.parse::<usize>() {
-                        if layer_idx == 0 || layer_idx > values.len() {
-                            return Err(BridgeError::BadState);
-                        }
-                        bldg_nlayer = bldg_nlayer.max(layer_idx);
-                    }
-                }
-            }
-        }
-    }
-    if buildings_count > 0 && seen_buildings.len() != buildings_count {
-        return Err(BridgeError::BadState);
-    }
-    match buildings_count.checked_mul(bldg_nlayer) {
-        Some(total_layers) if total_layers <= values.len() => {}
-        _ => return Err(BridgeError::BadState),
-    }
-    let _expected_len = stebbs_state_expected_flat_len(buildings_count, bldg_nlayer)?;
-    default_state.bldg_nlayer = if buildings_count == 0 { 0 } else { bldg_nlayer };
-    default_state.buildings = (0..buildings_count)
-        .map(|_| StebbsBldg {
-            textwall_c: vec![0.0; default_state.bldg_nlayer],
-            textroof_c: vec![0.0; default_state.bldg_nlayer],
-            ..StebbsBldg::default()
-        })
-        .collect();
-    let names = stebbs_state_field_names_with_dims(buildings_count, default_state.bldg_nlayer);
-    let mut flat = default_state.to_flat_checked()?;
-    for (key, value) in values {
-        let Some(idx) = field_index(&names, key) else {
-            return Err(BridgeError::BadState);
-        };
-        flat[idx] = *value;
-    }
-    StebbsState::from_flat_with_bldg_nlayer(&flat, default_state.bldg_nlayer)
-}
-
 pub fn stebbs_state_default_from_fortran() -> Result<StebbsState, BridgeError> {
     let n_flat = stebbs_state_schema()?;
     if n_flat != STEBBS_STATE_BASE_FLAT_LEN {
@@ -1939,6 +1861,7 @@ pub fn stebbs_state_default_from_fortran() -> Result<StebbsState, BridgeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::codec::field_index;
 
     // The Fortran facade and this module must agree on the schema version and
     // the flat length; a version bump or field change on one side only fails here.
@@ -2014,6 +1937,22 @@ mod tests {
     }
 
     #[test]
+    fn map_keys_address_the_named_members() {
+        let mut state =
+            stebbs_state_default_from_fortran().expect("default state should be available");
+        state.kdown2d = 410.0;
+        state.zarray[0] = 12.0;
+        state.zarray[1] = 13.0;
+        state.iter_safe = true;
+
+        let mapped = stebbs_state_to_map(&state);
+        assert_eq!(mapped.get("kdown2d"), Some(&410.0));
+        assert_eq!(mapped.get("zarray.1"), Some(&12.0));
+        assert_eq!(mapped.get("zarray.2"), Some(&13.0));
+        assert_eq!(mapped.get("iter_safe"), Some(&1.0));
+    }
+
+    #[test]
     fn populated_buildings_flat_and_payload_roundtrip() {
         let mut state =
             stebbs_state_default_from_fortran().expect("default state should be available");
@@ -2031,9 +1970,21 @@ mod tests {
         let names = stebbs_state_field_names_with_dims(2, 3);
         assert_eq!(names.len(), flat.len());
 
+        // Every name keys its own flat value, so no two layer or building
+        // names collide in the map encoder the YAML Jacobian test uses.
+        let mapped = stebbs_state_to_map(&state);
+        assert_eq!(mapped.len(), flat.len());
+        for (name, value) in names.iter().zip(&flat) {
+            assert_eq!(mapped.get(name), Some(value), "map value for {name}");
+        }
+
         let from_flat =
             StebbsState::from_flat_with_bldg_nlayer(&flat, 3).expect("flat decode should work");
         assert_eq!(from_flat, state);
+
+        // `from_flat` infers the layer count from the buffer length.
+        let inferred = StebbsState::from_flat(&flat).expect("inferred decode should work");
+        assert_eq!(inferred, state);
 
         let payload = stebbs_state_to_values_payload(&state);
         assert_eq!(payload.schema_version, STEBBS_STATE_SCHEMA_VERSION);
@@ -2043,21 +1994,6 @@ mod tests {
         let recovered =
             stebbs_state_from_values_payload(&payload).expect("payload decode should work");
         assert_eq!(recovered, state);
-    }
-
-    #[test]
-    fn state_map_roundtrip_base_fields() {
-        let state = stebbs_state_default_from_fortran().expect("default state should be available");
-        let mut mapped = stebbs_state_to_map(&state);
-        mapped.insert("kdown2d".to_string(), 410.0);
-        mapped.insert("zarray.1".to_string(), 12.0);
-        mapped.insert("iter_safe".to_string(), 1.0);
-
-        let updated = stebbs_state_from_map(&mapped).expect("map to state should succeed");
-        assert!((updated.kdown2d - 410.0).abs() < 1.0e-12);
-        assert!((updated.zarray[0] - 12.0).abs() < 1.0e-12);
-        assert_eq!(updated.buildings_count(), 0);
-        assert!(updated.iter_safe);
     }
 
     #[test]
@@ -2244,29 +2180,6 @@ mod tests {
     }
 
     #[test]
-    fn populated_buildings_roundtrip_ordered_values_and_map() {
-        let mut state =
-            stebbs_state_default_from_fortran().expect("default state should be available");
-        state.bldg_nlayer = 3;
-        state.buildings = vec![sample_building(0.25, 3), sample_building(1.75, 3)];
-
-        let ordered = stebbs_state_to_ordered_values(&state);
-        assert_eq!(
-            ordered.len(),
-            stebbs_state_expected_flat_len(2, 3).expect("expected len")
-        );
-        let from_ordered = stebbs_state_from_ordered_values(&ordered)
-            .expect("ordered values with populated 3-layer buildings should decode");
-        assert_eq!(from_ordered, state);
-
-        let mapped = stebbs_state_to_map(&state);
-        assert_eq!(mapped.len(), ordered.len());
-        let from_mapped = stebbs_state_from_map(&mapped)
-            .expect("map with populated 3-layer buildings should decode");
-        assert_eq!(from_mapped, state);
-    }
-
-    #[test]
     fn to_flat_checked_rejects_inconsistent_building_layer_len() {
         let mut bad_bldg = sample_building(0.0, 3);
         bad_bldg.textwall_c.pop();
@@ -2276,34 +2189,5 @@ mod tests {
             ..StebbsState::default()
         };
         assert_eq!(state.to_flat_checked(), Err(BridgeError::BadState));
-    }
-
-    #[test]
-    fn from_map_rejects_unbounded_building_or_layer_dimensions() {
-        let mut huge_count = BTreeMap::new();
-        huge_count.insert("buildings_count".to_string(), i32::MAX as f64);
-        assert_eq!(stebbs_state_from_map(&huge_count), Err(BridgeError::BadState));
-
-        let mut missing_bldg_keys = BTreeMap::new();
-        missing_bldg_keys.insert("buildings_count".to_string(), 2.0);
-        missing_bldg_keys.insert("buildings.1.id_lbm".to_string(), 1.0);
-        assert_eq!(
-            stebbs_state_from_map(&missing_bldg_keys),
-            Err(BridgeError::BadState)
-        );
-
-        let mut huge_layer = BTreeMap::new();
-        huge_layer.insert("buildings_count".to_string(), 1.0);
-        huge_layer.insert("buildings.1.textwall_c.1000000".to_string(), 20.0);
-        assert_eq!(stebbs_state_from_map(&huge_layer), Err(BridgeError::BadState));
-
-        let mut product_exceeds_entries = BTreeMap::new();
-        product_exceeds_entries.insert("buildings_count".to_string(), 2.0);
-        product_exceeds_entries.insert("buildings.1.textwall_c.2".to_string(), 20.0);
-        product_exceeds_entries.insert("buildings.2.id_lbm".to_string(), 1.0);
-        assert_eq!(
-            stebbs_state_from_map(&product_exceeds_entries),
-            Err(BridgeError::BadState)
-        );
     }
 }

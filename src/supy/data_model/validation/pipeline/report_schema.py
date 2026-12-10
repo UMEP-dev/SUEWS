@@ -166,30 +166,66 @@ class PhaseReport:
     def blocking_findings(self) -> List["Issue"]:
         """Findings below ERROR severity that make this phase block.
 
-        A rule blocks through its completed evaluation record (``blocks`` or
-        ``needs_input``) or by not completing; its finding can still carry
-        WARNING severity. These are the reason ``has_errors`` holds when no
-        ERROR finding does, so renderers list them with the errors.
+        A finding blocks below ERROR severity when the finding itself carries
+        a blocking verdict (``needs_input`` or ``incomplete``) or a rule-failed
+        code, or when a rule blocks through its evaluation record or incomplete
+        status without emitting any ERROR finding of its own. Rules that
+        already emitted an ERROR finding explain their blocking record through
+        that ERROR, so their sibling WARNING/INFO advisories stay out of
+        ``blocking_findings``.
         """
-        blocking_ids = set(self.incomplete_rules)
+        error_rule_ids = {
+            issue.rule_id
+            for issue in self.issues
+            if issue.severity == SEVERITY_ERROR and issue.rule_id is not None
+        }
+        warning_rule_ids = {
+            issue.rule_id
+            for issue in self.issues
+            if issue.severity == SEVERITY_WARNING and issue.rule_id is not None
+        }
+        rule_level_blocking_ids = set(self.incomplete_rules)
         for rec in self.rule_evaluations:
             if (
                 isinstance(rec, dict)
                 and rec.get("status") == "completed"
-                and (bool(rec.get("blocks", False)) or rec.get("verdict") == "needs_input")
+                and (
+                    bool(rec.get("blocks", False))
+                    or rec.get("verdict") == "needs_input"
+                )
                 and rec.get("rule_id")
             ):
-                blocking_ids.add(str(rec["rule_id"]))
+                rule_level_blocking_ids.add(str(rec["rule_id"]))
+        rule_level_blocking_ids -= error_rule_ids
         return [
             issue
             for issue in self.issues
             if issue.severity != SEVERITY_ERROR
             and (
-                (issue.rule_id is not None and issue.rule_id in blocking_ids)
-                or issue.verdict in {"needs_input", "incomplete"}
+                issue.verdict in {"needs_input", "incomplete"}
                 or issue.code.startswith("VALIDATOR.RULE_FAILED.")
+                or (
+                    issue.rule_id is not None
+                    and issue.rule_id in rule_level_blocking_ids
+                    and (
+                        issue.severity == SEVERITY_WARNING
+                        or issue.rule_id not in warning_rule_ids
+                    )
+                )
             )
         ]
+
+    def partition_findings(self) -> tuple[List["Issue"], List["Issue"]]:
+        """Partition this phase's issues into blocking errors and non-blocking warnings."""
+        blocking = self.blocking_findings
+        blocking_obj_ids = {id(issue) for issue in blocking}
+        errors = [i for i in self.issues if i.severity == SEVERITY_ERROR] + blocking
+        warnings = [
+            i
+            for i in self.issues
+            if i.severity == SEVERITY_WARNING and id(i) not in blocking_obj_ids
+        ]
+        return errors, warnings
 
     @property
     def has_errors(self) -> bool:
@@ -360,6 +396,16 @@ class ValidationReport:
     def blocking_findings(self) -> List[Issue]:
         """Findings below ERROR severity that block, across executed phases."""
         return [issue for phase in self.phases for issue in phase.blocking_findings]
+
+    def partition_findings(self) -> tuple[List[Issue], List[Issue]]:
+        """Partition findings across executed phases into blocking errors and warnings."""
+        errors: List[Issue] = []
+        warnings: List[Issue] = []
+        for phase in self.phases:
+            phase_errors, phase_warnings = phase.partition_findings()
+            errors.extend(phase_errors)
+            warnings.extend(phase_warnings)
+        return errors, warnings
 
     @property
     def warnings(self) -> List[Issue]:

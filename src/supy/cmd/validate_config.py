@@ -290,16 +290,9 @@ def _dry_run_result(
             "error_count": 1,
         }
     valid = not report.has_errors
-    # A rule can block below ERROR severity; its finding is the reason the
-    # file is refused, so it is listed with the errors (as the full run's
-    # JSON lists it).
-    blocking = report.blocking_findings
-    error_issues = list(report.errors) + blocking
-    warning_issues = [
-        issue
-        for issue in report.warnings
-        if not any(issue is other for other in blocking)
-    ]
+    # A rule can block below ERROR severity; partition_findings keeps blocking
+    # findings with errors and leaves non-blocking advisories in warnings.
+    error_issues, warning_issues = report.partition_findings()
     errors = [
         {
             **_dry_run_issue_entry(str(file), issue),
@@ -346,7 +339,7 @@ def validate_single_file(
 
     .. deprecated:: 2026.12
         *run_schema*, *run_pydantic* and *run_critical_physics* are accepted
-        and ignored, with a ``DeprecationWarning``: the engine runs every
+        and ignored, with a ``FutureWarning``: the engine runs every
         check, and they will be removed in the next formal release.
 
     For the current schema the verdict is the validation engine's, read
@@ -381,7 +374,7 @@ def validate_single_file(
             f"validate_single_file: {', '.join(ignored)} no longer has an "
             "effect (the validation engine runs every check, gh#2680) and "
             "will be removed in the next formal release",
-            DeprecationWarning,
+            FutureWarning,
             stacklevel=2,
         )
     target_is_current = (
@@ -581,7 +574,7 @@ def _emit_validation_envelope(
 @click.option(
     "--dry-run",
     is_flag=True,
-    help="Do not write files; validate only (supports pipeline C and ABC)",
+    help="Do not write files; validate .yml/.yaml input(s) only (supports pipeline C and ABC)",
 )
 @click.option(
     "--format",
@@ -1057,6 +1050,7 @@ def _render_pipeline_result(
             "updated_yaml": str(yaml_path) if yaml_path else None,
             "phases_run": [p.phase for p in phases],
         }
+        phase_partitions = [(p, *p.partition_findings()) for p in phases]
         warnings = [
             {
                 "phase": p.phase,
@@ -1065,10 +1059,8 @@ def _render_pipeline_result(
                 "severity": issue.severity,
                 "yaml_path": issue.yaml_path,
             }
-            for p in phases
-            for issue in p.issues
-            if issue.severity == "WARNING"
-            and not any(issue is other for other in p.blocking_findings)
+            for p, _phase_errors, phase_warnings in phase_partitions
+            for issue in phase_warnings
         ]
         if evidence_dir:
             data["evidence_dir"] = str(evidence_dir)
@@ -1094,11 +1086,8 @@ def _render_pipeline_result(
                     "severity": issue.severity,
                     "yaml_path": issue.yaml_path,
                 }
-                for p in phases
-                for issue in [
-                    *(i for i in p.issues if i.severity == "ERROR"),
-                    *p.blocking_findings,
-                ]
+                for p, phase_errors, _phase_warnings in phase_partitions
+                for issue in phase_errors
             ]
             Envelope.error(
                 errors=errors or [{"message": "Pipeline reported errors"}],

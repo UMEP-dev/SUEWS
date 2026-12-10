@@ -2648,6 +2648,36 @@ def test_blocking_warning_beside_an_error_is_listed_with_the_errors(
     ), payload["warnings"]
 
 
+@pytest.mark.parametrize("route", ["dry_run", "full_run"])
+def test_rule_with_error_and_advisory_keeps_advisory_out_of_errors(
+    tmp_path: Path, route: str
+) -> None:
+    """A rule that emits an ERROR beside WARNING/INFO advisories never drags advisories into errors."""
+    data = _load_sample_dict()
+    # Trigger BOTH land-cover ERROR (sum != 1) alongside zero-fraction WARNING advisories
+    # AND pydantic EXTRA_FORBIDDEN ERROR alongside C.SCHEMA_DRIFT_HINT INFO.
+    data["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] = {"value": 0.9}
+    data["sites"][0]["properties"]["latt"] = 51.5
+    cfg_path = _write_yaml(tmp_path / "error_and_advisories.yml", data)
+
+    args = ["--format", "json", "--forcing", "off", str(cfg_path)]
+    if route == "dry_run":
+        args = ["--dry-run", *args]
+    result = CliRunner().invoke(validate_cli, args)
+    payload = json.loads(result.stdout)
+
+    assert result.exit_code != 0, result.output
+    error_codes = [
+        err.get("issue_code") or err.get("code") or "" for err in payload["errors"]
+    ]
+    assert not any("SCHEMA_DRIFT_HINT" in code for code in error_codes), payload["errors"]
+    assert not any("LAND_COVER_BSOIL" in code for code in error_codes), payload["errors"]
+    assert not any("LAND_COVER_EVETR" in code for code in error_codes), payload["errors"]
+    assert all(
+        err.get("severity") == "ERROR" for err in payload["errors"]
+    ), payload["errors"]
+
+
 def test_overflowing_numeric_physics_selector_returns_structured_report(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

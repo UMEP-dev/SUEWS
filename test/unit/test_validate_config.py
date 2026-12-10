@@ -2954,7 +2954,7 @@ def test_validate_single_file_warns_on_its_retired_switches(tmp_path: Path) -> N
     path = tmp_path / "sample.yml"
     _write_yaml(path, _load_sample_dict())
 
-    with pytest.warns(DeprecationWarning, match="run_schema, run_pydantic"):
+    with pytest.warns(FutureWarning, match="run_schema, run_pydantic"):
         is_valid, _ = validate_single_file(
             path, {}, run_schema=False, run_pydantic=False
         )

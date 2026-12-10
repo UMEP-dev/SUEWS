@@ -4476,7 +4476,8 @@ def migrate_document(
     Detaches shared containers (:func:`_detached`), refuses any unguarded
     spelling clash (:func:`_refuse_spelling_clashes`) on the document as
     written before any step runs, optionally constructs *migration_context*
-    from the checked document when callable, and applies each step in order.
+    from the checked document when callable, applies each step in order, and
+    stamps ``schema_version`` to *to_schema* on mapping results.
     """
     document = _detached(document)
     _refuse_spelling_clashes(document)
@@ -4491,6 +4492,8 @@ def migrate_document(
         document = apply_migration_handler(
             handler, document, migration_context=migration_context
         )
+    if isinstance(document, dict):
+        document["schema_version"] = to_schema
     return document
 
 

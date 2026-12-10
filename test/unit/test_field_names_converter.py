@@ -359,7 +359,30 @@ def test_python_dict_repeated_scalar_container_and_cycle_rejected_before_copy():
         to_schema=CURRENT_SCHEMA_VERSION,
     )
     assert shared_physics == {"snowuse": 0}
+    assert migrated["schema_version"] == CURRENT_SCHEMA_VERSION
     assert migrated["extra"][0] is not migrated["extra"][1]
+
+
+def test_migrate_document_stamps_target_schema_version_for_direct_callers():
+    """Direct callers of ``migrate_document`` receive target-schema content
+    stamped with ``to_schema`` so subsequent loading sees the migrated version."""
+    src_cfg = yaml.safe_load(
+        (_RELEASE_CONFIGS / "2026.4.3.yml").read_text(encoding="utf-8")
+    )
+    assert src_cfg.get("schema_version") != CURRENT_SCHEMA_VERSION
+
+    migrated = migrate_document(
+        src_cfg,
+        from_schema="2026.4",
+        to_schema=CURRENT_SCHEMA_VERSION,
+    )
+    assert migrated["schema_version"] == CURRENT_SCHEMA_VERSION
+    assert SchemaMigrator().auto_detect_version(migrated) == CURRENT_SCHEMA_VERSION
+    assert yu.to_current_schema(migrated).source_label is None
+    loaded = SUEWSConfig.model_validate(migrated)
+    assert loaded.schema_version == CURRENT_SCHEMA_VERSION
+    # Original caller dict is untouched.
+    assert src_cfg.get("schema_version") != CURRENT_SCHEMA_VERSION
 
 
 def test_soil_forcing_route_refuses_unguarded_clash_and_guarded_conflict(tmp_path):

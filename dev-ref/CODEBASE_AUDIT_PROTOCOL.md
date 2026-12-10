@@ -71,6 +71,7 @@ BASE_REF="${BASE_REF:-origin/master}"
 "$PY" scripts/lint/check_data_interface_version_history.py --base "$BASE_REF"
 "$PY" scripts/lint/check_forcing_contract_artefacts.py
 "$PY" scripts/lint/check_output_contract_artefacts.py
+"$PY" scripts/data_model/freeze_configuration_schema.py --check
 "$PY" scripts/lint/check_knowledge_pack_freshness.py --base "$BASE_REF"
 "$PY" docs/generate_forcing_variable_rst.py --check
 

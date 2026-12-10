@@ -7,7 +7,7 @@ Developer and maintainer reference material (schema versioning internals, releas
 ## Directory Structure
 
 ### Build and Generation Scripts (`docs/`)
-- **`Makefile`**: Build automation for Sphinx documentation (`html`, `livehtml`, `generate-rst`, `clean`, `help`)
+- **`Makefile`**: Build automation for Sphinx documentation (`html`, `latex`, `latexpdf`/`pdf`, `livehtml`, `generate-rst`, `clean`, `help`)
 - **`make.bat`**: Windows Sphinx builder wrapper (forwards standard Sphinx builders such as `html`)
 - **`redirects.yaml`**: HTML redirect map for retired documentation paths (processed during site assembly by `scripts/suews/assemble_docs_site.py`)
 - **`generate_datamodel_rst.py`**: Generates untracked YAML configuration reference RST under `source/inputs/yaml/config-reference/` from Pydantic models
@@ -65,6 +65,9 @@ make generate-rst
 # Build HTML documentation
 make html
 
+# Build PDF documentation (requires LaTeX and latexmk)
+make latexpdf
+
 # Build with live reload during development
 make livehtml
 
@@ -74,6 +77,6 @@ make clean
 
 ## Publishing and Conventions
 
-- **Multi-version publishing**: `.github/workflows/pages-deploy.yml` builds `latest` from `master`, unpacks frozen release tarballs uploaded by `.github/workflows/release-docs-archive.yml`, aliases the newest CalVer release to `stable`, writes `switcher.json` and redirects, and regenerates `https://suews.io/releases/`.
+- **Multi-version publishing**: `.github/workflows/pages-deploy.yml` builds `latest` HTML and PDF from `master`, unpacks frozen release tarballs and PDF manuals uploaded by `.github/workflows/release-docs-archive.yml`, aliases the newest CalVer release to `stable`, writes `switcher.json` and redirects, and regenerates `https://suews.io/releases/`.
 - **House style and generated-file rules**: See `../.claude/rules/docs/conventions.md`, `../.claude/rules/docs/release-docs-sanity.md`, and `../.claude/rules/docs/bib-topic-tags.md`.
 - **Provenance policy**: Hand-written pages carry `:doc-source: hand-written`; see `../dev-ref/doc-sources.md`.

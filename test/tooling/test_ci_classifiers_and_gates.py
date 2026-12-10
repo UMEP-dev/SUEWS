@@ -1691,7 +1691,9 @@ def test_determine_matrix_schema2_four_full_physics_triggers_and_physics_core(
         assert json.loads(out["source_lanes"]) == ["tooling", "unit"]
         assert json.loads(out["native_python"]) == ["cp312"]
         assert json.loads(out["abi3_smoke_python"]) == ["cp315"]
-        assert json.loads(out["os_compat_buildplat"]) == json.loads(out["buildplat"])
+        # os_compat never runs on Linux, where every os_compat test already runs
+        # in its primary lane; the default PR matrix is Linux only.
+        assert json.loads(out["os_compat_buildplat"]) == []
 
     # Trigger 2: PRs carrying 0-physics:change or 0-numerics:change -> physics-full.
     for extra in ({}, {"FORTRAN_CHANGED": "true"}, {"PYTHON_CHANGED": "true"}):
@@ -1733,8 +1735,8 @@ def test_determine_matrix_schema2_four_full_physics_triggers_and_physics_core(
         assert json.loads(out["abi3_smoke_python"]) == ["cp315"]
         assert [p[1] for p in json.loads(out["abi3_smoke_buildplat"])] == ["manylinux"]
 
-    # 0-ci:full-matrix widens native, abi3_smoke, and os_compat to Linux + macOS ARM + Windows,
-    # while source lanes (tooling/unit) remain Linux-only.
+    # 0-ci:full-matrix widens native and abi3_smoke to Linux + macOS ARM + Windows and
+    # os_compat to macOS ARM + Windows, while source lanes (tooling/unit) remain Linux-only.
     full_pr = _run_determine_matrix(
         tmp_path,
         {
@@ -1752,7 +1754,6 @@ def test_determine_matrix_schema2_four_full_physics_triggers_and_physics_core(
         "win",
     ]
     assert [p[1] for p in json.loads(full_pr["os_compat_buildplat"])] == [
-        "manylinux",
         "macosx",
         "win",
     ]
@@ -1763,7 +1764,8 @@ def test_determine_matrix_schema2_four_full_physics_triggers_and_physics_core(
     ]
 
     # Trigger 3: merge_group always runs full physics (physics-full, incl. slow), no abi3_smoke,
-    # and native + os_compat on built OSes (Linux + Windows for code/CI, Linux for tests-only).
+    # native on built OSes (Linux + Windows for code/CI, Linux for tests-only) and
+    # os_compat on the non-Linux ones (Windows for code/CI, none for tests-only).
     mq_py = _run_determine_matrix(
         tmp_path,
         {
@@ -1785,10 +1787,7 @@ def test_determine_matrix_schema2_four_full_physics_triggers_and_physics_core(
         "manylinux",
         "win",
     ]
-    assert [p[1] for p in json.loads(mq_py["os_compat_buildplat"])] == [
-        "manylinux",
-        "win",
-    ]
+    assert [p[1] for p in json.loads(mq_py["os_compat_buildplat"])] == ["win"]
 
     mq_tests = _run_determine_matrix(
         tmp_path,
@@ -1796,7 +1795,7 @@ def test_determine_matrix_schema2_four_full_physics_triggers_and_physics_core(
     )
     assert mq_tests["test_tier"] == "physics-full"
     assert [p[1] for p in json.loads(mq_tests["native_buildplat"])] == ["manylinux"]
-    assert [p[1] for p in json.loads(mq_tests["os_compat_buildplat"])] == ["manylinux"]
+    assert json.loads(mq_tests["os_compat_buildplat"]) == []
 
     mq_phys = _run_determine_matrix(
         tmp_path,
@@ -1823,13 +1822,67 @@ def test_determine_matrix_schema2_four_full_physics_triggers_and_physics_core(
     )
     assert len(json.loads(nightly["buildplat"])) == 4
     assert len(json.loads(nightly["native_buildplat"])) == 4
-    assert len(json.loads(nightly["os_compat_buildplat"])) == 4
+    assert [p[1] for p in json.loads(nightly["os_compat_buildplat"])] == [
+        "macosx",
+        "macosx",
+        "win",
+    ]
     assert json.loads(nightly["abi3_smoke_python"]) == ["cp313", "cp314", "cp315"]
     assert [p[1] for p in json.loads(nightly["abi3_smoke_buildplat"])] == [
         "manylinux",
         "macosx",
         "win",
     ]
+
+
+_OS_COMPAT_SCENARIOS = {
+    "pr-default": {"EVENT_NAME": "pull_request", "PYTHON_CHANGED": "true"},
+    "pr-fortran": {"EVENT_NAME": "pull_request", "FORTRAN_CHANGED": "true"},
+    "pr-full-matrix": {
+        "EVENT_NAME": "pull_request",
+        "PYTHON_CHANGED": "true",
+        "FULL_MATRIX": "true",
+    },
+    "merge-queue-python": {"EVENT_NAME": "merge_group", "PYTHON_CHANGED": "true"},
+    "merge-queue-ci": {"EVENT_NAME": "merge_group", "CI_CHANGED": "true"},
+    "merge-queue-tests": {"EVENT_NAME": "merge_group", "TESTS_CHANGED": "true"},
+    "merge-queue-label": {"EVENT_NAME": "merge_group", "PHYSICS_CHANGE": "true"},
+    "nightly": {"EVENT_NAME": "schedule"},
+    "dispatch-custom": {
+        "EVENT_NAME": "workflow_dispatch",
+        "INPUT_MATRIX_CONFIG": "custom",
+        "INPUT_PLAT_LINUX": "true",
+        "INPUT_PLAT_MACOS_INTEL": "false",
+        "INPUT_PLAT_MACOS_ARM": "true",
+        "INPUT_PLAT_WINDOWS": "true",
+        "INPUT_PY312": "true",
+        "INPUT_PY313": "false",
+        "INPUT_PY314": "false",
+        "INPUT_PY315": "false",
+        "INPUT_TEST_TIER": "physics-core",
+    },
+}
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or shutil.which("bash") is None,
+    reason="determine-matrix.sh runs under bash on Linux CI only",
+)
+@pytest.mark.parametrize("scenario", sorted(_OS_COMPAT_SCENARIOS))
+def test_determine_matrix_os_compat_cells_are_the_built_non_linux_platforms(
+    tmp_path: Path, scenario: str
+) -> None:
+    """Every event schedules os_compat on exactly the non-Linux platforms it builds.
+
+    The PR gate fails a built non-Linux platform with no cell and a cell for a
+    platform that was not built, so the matrix must emit neither.
+    """
+    out = _run_determine_matrix(
+        tmp_path, {"GATE_AXIS_SCHEMA": "2", **_OS_COMPAT_SCENARIOS[scenario]}
+    )
+    built = json.loads(out["buildplat"])
+    cells = json.loads(out["os_compat_buildplat"])
+    assert cells == [p for p in built if p[1] != "manylinux"], scenario
 
 
 @pytest.mark.skipif(
@@ -1917,10 +1970,7 @@ def test_determine_matrix_schema2_draft_tag_dispatch_and_ci_tiers_parity(
     assert dispatch_core["full_physics"] == "false"
     assert json.loads(dispatch_core["abi3_smoke_python"]) == []
     assert json.loads(dispatch_core["abi3_smoke_buildplat"]) == []
-    assert [p[1] for p in json.loads(dispatch_core["os_compat_buildplat"])] == [
-        "manylinux",
-        "win",
-    ]
+    assert [p[1] for p in json.loads(dispatch_core["os_compat_buildplat"])] == ["win"]
 
     # Invalid dispatch tier or matrix config fails closed under Schema 2.
     bad_tier_proc, _ = _run_determine_matrix_raw(
@@ -2053,6 +2103,71 @@ def test_determine_matrix_schema2_draft_tag_dispatch_and_ci_tiers_parity(
         check=False,
     )
     assert gate_312_skip.returncode == 1, gate_312_skip.stdout + gate_312_skip.stderr
+
+    # os_compat: a default PR schedules no os_compat cell (Linux has none), so the
+    # gate reports "none scheduled" rather than an unearned success, and still
+    # fails a failed job; a scheduled cell is judged on its result as before.
+    py312_os_compat = py312_matrix["os_compat_buildplat"]
+    assert json.loads(py312_os_compat) == []
+
+    def _gate(**extra: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["bash", str(REPO_ROOT / ".github/scripts/pr-gate.sh")],
+            env={
+                **base_gate_env,
+                "TEST_TIER": py312_matrix["test_tier"],
+                "ABI3_SMOKE_PYTHON": py312_matrix["abi3_smoke_python"],
+                "ABI3_SMOKE_RESULT": "success",
+                "OS_COMPAT_REQUIRED": "true",
+                **extra,
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    none_scheduled = _gate(OS_COMPAT_BUILDPLAT=py312_os_compat)
+    assert none_scheduled.returncode == 0, none_scheduled.stdout + none_scheduled.stderr
+    assert "[OK] os_compat: none scheduled" in none_scheduled.stdout
+    # Without the built platforms the gate cannot say why nothing was scheduled.
+    assert "no non-Linux platform built" not in none_scheduled.stdout
+    assert "[OK] os_compat: success" not in none_scheduled.stdout
+    assert _gate(OS_COMPAT_BUILDPLAT="[]", OS_COMPAT_RESULT="failure").returncode == 1
+    scheduled = _gate(OS_COMPAT_BUILDPLAT='[["windows-2025", "win", "AMD64"]]')
+    assert scheduled.returncode == 0, scheduled.stdout + scheduled.stderr
+    assert "[OK] os_compat: success" in scheduled.stdout
+    assert _gate(
+        OS_COMPAT_BUILDPLAT='[["windows-2025", "win", "AMD64"]]', OS_COMPAT_RESULT="failure"
+    ).returncode == 1
+    assert _gate(OS_COMPAT_BUILDPLAT="not json").returncode == 1
+    # With the built platforms, "none scheduled" holds only when nothing
+    # non-Linux was built: a Linux + Windows build whose os_compat list came
+    # back empty (or without the Windows cell) fails.
+    linux_only = py312_matrix["buildplat"]
+    assert all(p[1] == "manylinux" for p in json.loads(linux_only))
+    linux_none = _gate(OS_COMPAT_BUILDPLAT="[]", BUILT_PLATFORMS=linux_only)
+    assert linux_none.returncode == 0, linux_none.stdout + linux_none.stderr
+    assert "[OK] os_compat: none scheduled (no non-Linux platform built)" in linux_none.stdout
+    windows = '["windows-2025", "win", "AMD64"]'
+    linux_windows = json.dumps(json.loads(linux_only) + [json.loads(windows)])
+    lost = _gate(OS_COMPAT_BUILDPLAT="[]", BUILT_PLATFORMS=linux_windows)
+    assert lost.returncode == 1, lost.stdout + lost.stderr
+    assert "has no cell for non-Linux platform(s) built" in lost.stdout
+    assert "none scheduled" not in lost.stdout
+    kept = _gate(OS_COMPAT_BUILDPLAT=f"[{windows}]", BUILT_PLATFORMS=linux_windows)
+    assert kept.returncode == 0, kept.stdout + kept.stderr
+    assert "[OK] os_compat: success" in kept.stdout
+    # A cell for a platform that was not built (a stale list) fails too, so
+    # the build result cannot stand in for a cell that never ran.
+    stale = _gate(OS_COMPAT_BUILDPLAT=f"[{windows}]", BUILT_PLATFORMS=linux_only)
+    assert stale.returncode == 1, stale.stdout + stale.stderr
+    assert "lists cell(s) for platform(s) not built" in stale.stdout
+    assert "[OK] os_compat: success" not in stale.stdout
+    assert _gate(OS_COMPAT_BUILDPLAT="[]", BUILT_PLATFORMS="not json").returncode == 1
+    # Without the list (an older caller, or no determine_matrix output) the
+    # result alone decides, as before.
+    assert _gate(OS_COMPAT_BUILDPLAT="").returncode == 0
+    assert "[OK] os_compat: success" in _gate().stdout
 
 
 def test_check_test_markers_wires_python_literals_ratchet() -> None:

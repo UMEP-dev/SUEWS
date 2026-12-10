@@ -59,7 +59,11 @@ _CONFIGURATION_SCHEMA_VERSION_FILE = "src/supy/data_model/configuration/version.
 # released version is retained side by side, and the projections are minified
 # JSON that reads as noise when retrieved. See
 # docs/source/contributing/schema/data_interface_versioning.rst.
+# The frozen configuration schemas of past releases (gh#2733) are excluded
+# for the same reasons: each is a release's minified export, superseded field
+# names included, and the models that produce the current schema are packed.
 EXCLUDED_GENERATED_ROOTS = (
+    "src/supy/data_model/configuration/artefacts/",
     "src/supy/data_model/contract_artefacts/",
     "src/supy/data_model/forcing/artefacts/",
     "src/supy/data_model/output/artefacts/",

@@ -82,17 +82,6 @@ pub struct ValuesPayloadWithDims {
     pub dims: PayloadDims,
 }
 
-impl ValuesPayloadWithDims {
-    /// Wrap a fixed-length [`ValuesPayload`] with an empty dimension table.
-    pub fn from_legacy(payload: &ValuesPayload) -> Self {
-        Self {
-            schema_version: payload.schema_version,
-            values: payload.values.clone(),
-            dims: PayloadDims::new(),
-        }
-    }
-}
-
 /// Conversion between a typed struct and its flat Fortran buffer.
 ///
 /// `from_flat` must read, `to_flat` must write, and the module's
@@ -179,21 +168,6 @@ pub fn from_values_payload<T: StateCodec>(payload: &ValuesPayload) -> Result<T, 
 
     validate_flat_len(&payload.values, schema.flat_len)?;
     T::from_flat(&payload.values)
-}
-
-/// Encode a fixed-length [`StateCodec`] value as a [`ValuesPayloadWithDims`] with empty `dims`.
-pub fn to_values_payload_with_dims<T: StateCodec>(state: &T) -> ValuesPayloadWithDims {
-    ValuesPayloadWithDims::from_legacy(&to_values_payload(state))
-}
-
-/// Decode a [`ValuesPayloadWithDims`] for a fixed-length [`StateCodec`] type.
-pub fn from_values_payload_with_dims<T: StateCodec>(
-    payload: &ValuesPayloadWithDims,
-) -> Result<T, BridgeError> {
-    from_values_payload(&ValuesPayload {
-        schema_version: payload.schema_version,
-        values: payload.values.clone(),
-    })
 }
 
 /// Return the recorded axis lengths for `field_name`, if present.
@@ -410,31 +384,6 @@ mod tests {
         let payload = to_values_payload(&state);
         let decoded = from_values_payload::<DummyState>(&payload).expect("payload should decode");
         assert_eq!(decoded, state);
-    }
-
-    #[test]
-    fn payload_with_dims_roundtrip_works_for_fixed_state() {
-        let state = DummyState { a: 2.5, b: -1.0 };
-        let mut payload = to_values_payload_with_dims(&state);
-        payload.dims.insert("alloc".to_string(), vec![3, 4]);
-
-        // Legacy fixed-length codecs should decode unchanged values and ignore dims metadata.
-        let decoded = from_values_payload_with_dims::<DummyState>(&payload)
-            .expect("payload with dims should decode");
-        assert_eq!(decoded, state);
-    }
-
-    #[test]
-    fn payload_with_dims_from_legacy_starts_empty() {
-        let payload = ValuesPayload {
-            schema_version: 7,
-            values: vec![1.0, 2.0, 3.0],
-        };
-        let enriched = ValuesPayloadWithDims::from_legacy(&payload);
-
-        assert_eq!(enriched.schema_version, 7);
-        assert_eq!(enriched.values, vec![1.0, 2.0, 3.0]);
-        assert!(enriched.dims.is_empty());
     }
 
     #[test]

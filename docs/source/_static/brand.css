@@ -287,7 +287,7 @@ html[data-theme="dark"] .citation[role="doc-biblioentry"]:target {
 
 @media (min-width: 960px) {
   .bd-sidebar-primary {
-    padding-bottom: 4.5rem;
+    padding-bottom: 6.5rem;
   }
 
   .bd-sidebar-primary .sidebar-primary-items__end {
@@ -310,4 +310,45 @@ html[data-theme="dark"] .citation[role="doc-biblioentry"]:target {
     bottom: calc(100% + 0.35rem) !important;
     transform: none !important;
   }
+}
+
+/* ========== PDF Download Link (paired with version switcher) ========== */
+.suews-pdf-download {
+  margin-top: 0.4rem;
+  width: 100%;
+}
+
+.suews-pdf-download__link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  width: 100%;
+  padding: 0.35rem 0.6rem;
+  font-family: var(--pst-font-family-base);
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--pst-color-text-base);
+  background: var(--pst-color-surface);
+  border: 1px solid var(--pst-color-border);
+  border-radius: 5px;
+  text-decoration: none;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.suews-pdf-download__link:hover {
+  color: var(--pst-color-primary);
+  border-color: var(--pst-color-primary);
+  text-decoration: none;
+}
+
+.suews-pdf-download__link:focus-visible,
+.bd-sidebar-primary .version-switcher__button:focus-visible {
+  outline: 2px solid var(--pst-color-primary);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
+.suews-pdf-download__icon {
+  flex-shrink: 0;
 }

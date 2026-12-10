@@ -70,7 +70,6 @@ try:
     from ..data_model.core.physics_families import flatten_physics_in_config
     from ..data_model.configuration.version import CURRENT_SCHEMA_VERSION
     from ..data_model.configuration.publisher import generate_json_schema
-    from ..data_model.configuration.migration import check_migration_needed
 except ImportError:
     # Fallback for direct script execution
     import sys
@@ -81,11 +80,6 @@ except ImportError:
     from supy.data_model.core.physics_families import flatten_physics_in_config
     from supy.data_model.configuration.version import CURRENT_SCHEMA_VERSION
     from supy.data_model.configuration.publisher import generate_json_schema
-    from supy.data_model.configuration.migration import check_migration_needed
-
-# Capture the default function object so monkeypatching ``check_migration_needed``
-# in tests still calls the patched 1-argument callable directly.
-_DEFAULT_CHECK_MIGRATION_NEEDED = check_migration_needed
 
 console = Console()
 
@@ -143,17 +137,17 @@ _SPARTACUS_ONLY_VL_FIELDS = frozenset(
 
 
 def _normalise_config_for_current_schema(config: object) -> object:
-    """Normalise accepted legacy physics/rename forms and numeric-string ``sfr`` on a copy.
+    """Fold current readable physics forms and numeric-string ``sfr`` on a copy.
 
     Matches ``ValidationEngine``, ``SUEWSConfig.from_yaml``, and
-    ``coerce_land_cover_fraction`` so dry-run accepts supported legacy
-    representations (such as flat ``stebbs: 0`` plus flat STEBBS switches) and
-    valid numeric-string ``sfr`` scalars consistently under ``suggest``,
-    ``off``, and ``apply``, while invalid strings and booleans stay untouched.
+    ``coerce_land_cover_fraction`` so dry-run accepts the current readable
+    forms and valid numeric-string ``sfr`` scalars consistently under
+    ``suggest``, ``off``, and ``apply``, while invalid strings and booleans
+    stay untouched. Older spellings and forms are not rewritten: the loader
+    refuses them in a current file, and so does the dry run (gh#2671).
     """
     if not isinstance(config, dict):
         return config
-    from ..data_model.core.field_renames import fold_stebbs_physics
     from ..data_model.core.type import (
         is_anthropogenic_emissions_active,
         site_any_veg_active,
@@ -173,11 +167,6 @@ def _normalise_config_for_current_schema(config: object) -> object:
 
     schema_cfg = normalise_config(config).data
     model = schema_cfg.get("model")
-    if isinstance(model, dict) and isinstance(model.get("physics"), dict):
-        model["physics"] = fold_stebbs_physics(
-            model["physics"], "model.physics", warn=False
-        )
-        flatten_physics_in_config(schema_cfg)
     # Strip inactive scheme-gated fields on the schema copy so current JSON
     # Schema matches the conditional SUEWSConfig contract (gh#2363) without
     # modifying schema.json; active fields remain strictly validated by both
@@ -269,8 +258,6 @@ def _normalise_config_for_current_schema(config: object) -> object:
                     if not ctx["roughness_in_active"]:
                         props.pop("z0m_in", None)
                         props.pop("zdm_in", None)
-                    if not ctx["narp_active"]:
-                        props.pop("narp_trans_site", None)
                     if not ctx["lambda_c_active"]:
                         props.pop("lambda_c", None)
                     if isinstance(land_cover, dict):
@@ -399,30 +386,45 @@ def validate_single_file(
             schema_version is None or schema_version == CURRENT_SCHEMA_VERSION
         )
 
-        # Only flag migration pressure when validating against the current
-        # schema. An explicit older target version is a schema-only check.
-        # Reuse the already-parsed document before flattening when the default
-        # helper is active, avoiding a duplicate full YAML parse.
+        # Read the label as the loader does (``to_current_schema``): a file
+        # labelled with an older schema is checked after the same in-memory
+        # conversion ``suews run`` applies, with a warning; a label with no
+        # route is an error. An explicit older target version is a
+        # schema-only check and reads the file as written.
         if target_is_current:
-            if check_migration_needed is _DEFAULT_CHECK_MIGRATION_NEEDED:
-                needs_migration = check_migration_needed(
-                    str(file_path), _parsed_config=config
-                )
-            else:
-                needs_migration = check_migration_needed(str(file_path))
-            if needs_migration:
+            from ..util.converter.yaml_upgrade import (
+                YamlUpgradeError,
+                to_current_schema,
+            )
+
+            try:
+                current = to_current_schema(config)
+            except YamlUpgradeError as exc:
+                current = None
+                message = str(exc)
                 if ValidationError:
                     errors.append(
                         ValidationError(
                             code=ErrorCode.SCHEMA_VERSION_MISMATCH,
-                            message="Configuration uses old schema version and may need migration",
+                            message=message,
                             location=str(file_path),
                         )
                     )
                 else:
-                    errors.append(
-                        "Configuration uses old schema version and may need migration"
-                    )
+                    errors.append(message)
+            if current is not None and current.source_label is not None:
+                config = current.document
+                notice = (
+                    f"Configuration is labelled schema {current.source_label}; "
+                    f"checked after converting it in memory to "
+                    f"{CURRENT_SCHEMA_VERSION}. Run `suews convert` to save the "
+                    "converted file."
+                )
+                if warnings is not None:
+                    warnings.append(notice)
+                for advisory in current.advisories:
+                    if warnings is not None:
+                        warnings.append(advisory)
 
         flatten_physics_in_config(config)
 
@@ -939,6 +941,10 @@ def _append_dry_run_engine_errors(
         for warn_issue in engine_report.warnings:
             if warn_issue.code in _DRY_RUN_SUPPRESSED_ADVISORY_CODES:
                 continue
+            if warn_issue.code.endswith(".PIPELINE.SCHEMA_CONVERTED"):
+                # The file check above already reported the conversion and its
+                # advisories; the engine's own notice would repeat them.
+                continue
             warn_key = (warn_issue.site_index, warn_issue.message)
             if warn_key in seen_warn_keys:
                 continue
@@ -1042,6 +1048,9 @@ def _append_dry_run_engine_errors(
             "C.PIPELINE.YAML_PARSE_ERROR",
             "C.PIPELINE.YAML_NOT_MAPPING",
         } and errors:
+            continue
+        if issue.code.endswith(".PIPELINE.SCHEMA_VERSION") and errors:
+            # The file check above already refused the unreadable label.
             continue
         field_key = issue.yaml_path or f"phase_{issue.phase.lower()}"
         if issue.site_index is not None:

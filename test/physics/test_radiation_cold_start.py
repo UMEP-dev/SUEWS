@@ -132,27 +132,59 @@ def test_current_zero_and_null_memory_are_not_user_inputs(short_sample, name):
             )
 
 
-def test_legacy_zero_migration_and_nonzero_refusal(short_sample, tmp_path, capsys):
+def _load_dict_notice(raw, monkeypatch):
+    """Load a dict and return the conversion notice the loader logged.
+
+    Reads the warning at the loader's logger rather than through caplog or
+    stderr, whose capture depends on which tests ran earlier in the worker.
+    """
+    from supy.data_model.core import config as config_module
+
+    messages = []
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            config_module.logger_supy,
+            "warning",
+            lambda message, *args, **kwargs: messages.append(str(message)),
+        )
+        loaded = SUEWSConfig.from_dict(deepcopy(raw))
+    return loaded, "\n".join(messages)
+
+
+def test_legacy_zero_migration_and_nonzero_refusal(
+    short_sample, tmp_path, capsys, monkeypatch
+):
     raw = short_sample.raw()
     raw["schema_version"] = "2026.6.dev12"
     for name in ("qn_surfs", "dqndt_surf"):
         raw["sites"][0]["initial_states"][name] = [0.0] * 7
-    config = SUEWSConfig.from_dict(deepcopy(raw))
-    notice = capsys.readouterr().err
+    # A labelled dict or file is converted on load, which drops the zero
+    # placeholders.
+    from_dict, notice = _load_dict_notice(raw, monkeypatch)
     assert "legacy zero placeholder" in notice
     assert "qn_surfs" in notice and "dqndt_surf" in notice
     for name in ("qn_surfs", "dqndt_surf"):
-        assert name not in config.sites[0].initial_states.model_dump()
+        assert name not in from_dict.sites[0].initial_states.model_dump()
     src = tmp_path / "legacy.yml"
     dst = tmp_path / "current.yml"
     src.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    config = SUEWSConfig.from_yaml(src)
+    for name in ("qn_surfs", "dqndt_surf"):
+        assert name not in config.sites[0].initial_states.model_dump()
+    capsys.readouterr()
     upgrade_yaml(src, dst)
+    notice = capsys.readouterr().err
+    assert "legacy zero placeholder" in notice
+    assert "qn_surfs" in notice and "dqndt_surf" in notice
     migrated = yaml.safe_load(dst.read_text(encoding="utf-8"))
     assert migrated["schema_version"] == CURRENT_SCHEMA_VERSION
     assert "qn_surfs" not in migrated["sites"][0]["initial_states"]
     raw["sites"][0]["initial_states"]["qn_surfs"][0] = 1.0
+    src.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match="complete checkpoint"):
+        SUEWSConfig.from_yaml(src)
     with pytest.raises(YamlUpgradeError, match="complete checkpoint"):
-        SUEWSConfig.from_dict(raw)
+        upgrade_yaml(src, dst)
 
 
 def run(sim, forcing):
@@ -457,8 +489,9 @@ def test_retired_veg_water_use_rejected_at_python_and_native_boundaries(
         SUEWSSimulation(path)
 
 
+@pytest.mark.medium
 def test_legacy_dev13_continuation_state_migration_and_refusal(
-    short_sample, tmp_path, capsys
+    short_sample, tmp_path, capsys, monkeypatch
 ):
     raw = short_sample.raw()
     raw["schema_version"] = "2026.6.dev13"
@@ -474,11 +507,17 @@ def test_legacy_dev13_continuation_state_migration_and_refusal(
             "wu_auto": {"value": 0.0},
             "wu_manual": {"value": 0.0},
         }
-    config = SUEWSConfig.from_dict(deepcopy(raw))
-    notice = capsys.readouterr().err
+    # A labelled dict or file is converted on load, which drops the cold-start
+    # placeholders.
+    from_dict, notice = _load_dict_notice(raw, monkeypatch)
     assert "sites[0].initial_states.evetr.wu" in notice
     assert "sites[0].initial_states.tair_av" in notice
     assert "sites[0].initial_states.tstep_prev" in notice
+    assert "dt_since_start" not in from_dict.sites[0].initial_states.model_dump()
+    src = tmp_path / "legacy_dev13.yml"
+    dst = tmp_path / "current_dev14.yml"
+    src.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    config = SUEWSConfig.from_yaml(src)
     dumped = config.sites[0].initial_states.model_dump()
     for name in (
         "dt_since_start",
@@ -494,10 +533,12 @@ def test_legacy_dev13_continuation_state_migration_and_refusal(
     for veg in ("evetr", "dectr", "grass"):
         assert "wu" not in dumped[veg]
 
-    src = tmp_path / "legacy_dev13.yml"
-    dst = tmp_path / "current_dev14.yml"
-    src.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    capsys.readouterr()
     upgrade_yaml(src, dst)
+    notice = capsys.readouterr().err
+    assert "sites[0].initial_states.evetr.wu" in notice
+    assert "sites[0].initial_states.tair_av" in notice
+    assert "sites[0].initial_states.tstep_prev" in notice
     migrated = yaml.safe_load(dst.read_text(encoding="utf-8"))
     assert migrated["schema_version"] == CURRENT_SCHEMA_VERSION
     assert "tstep_prev" not in migrated["sites"][0]["initial_states"]
@@ -517,28 +558,34 @@ def test_legacy_dev13_continuation_state_migration_and_refusal(
         ("rb", 10.0),
         ("rs", 100.0),
     ]
+    bad_path = tmp_path / "bad_dev13.yml"
+
+    def _load_file(data):
+        bad_path.write_text(yaml.safe_dump(data), encoding="utf-8")
+        return SUEWSConfig.from_yaml(bad_path)
+
     for name, bad_value in bad_cases:
         bad = deepcopy(raw)
         bad["sites"][0]["initial_states"][name] = bad_value
-        with pytest.raises(YamlUpgradeError, match="complete checkpoint"):
-            SUEWSConfig.from_dict(bad)
+        with pytest.raises(ValueError, match="complete checkpoint"):
+            _load_file(bad)
 
     bad_tstep_overflow = deepcopy(raw)
     bad_tstep_overflow["model"]["control"]["tstep"] = 10**400
     bad_tstep_overflow["sites"][0]["initial_states"]["tstep_prev"] = 300.0
-    with pytest.raises(YamlUpgradeError, match="complete checkpoint"):
-        SUEWSConfig.from_dict(bad_tstep_overflow)
+    with pytest.raises(ValueError, match="complete checkpoint"):
+        _load_file(bad_tstep_overflow)
 
     bad_wu = deepcopy(raw)
     bad_wu["sites"][0]["initial_states"]["grass"]["wu"]["wu_auto"] = {"value": 1.5}
-    with pytest.raises(YamlUpgradeError, match="complete checkpoint"):
-        SUEWSConfig.from_dict(bad_wu)
+    with pytest.raises(ValueError, match="complete checkpoint"):
+        _load_file(bad_wu)
 
     # A signed dev13 file must still reject radiation memory even when all zeros.
     bad_rad = deepcopy(raw)
     bad_rad["sites"][0]["initial_states"]["qn_surfs"] = [0.0] * 7
     with pytest.raises(ValueError, match="qn_surfs"):
-        SUEWSConfig.from_dict(bad_rad)
+        _load_file(bad_rad)
 
 
 def test_legacy_dataframe_accepts_cold_start_placeholders_and_rejects_continuation_state(

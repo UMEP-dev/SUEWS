@@ -17,11 +17,13 @@ from ....constants import SEC_PER_HOUR
 from ...core.field_renames import (
     RAW_YAML_FIELD_RENAMES,
     STEBBS_PHYSICS_LEAF_RENAMES,
-    normalise_yaml_renames,
     read_renamed_key,
+    unwrap_read_entry,
 )
-from ...core.physics_families import coerce_nested_to_flat
-from ...core.physics_orthogonal import coerce_orthogonal_to_flat
+from ...core.physics_families import (
+    STEBBS_PUBLIC_KEY_ALIASES,
+    coerce_nested_to_flat,
+)
 from ...core.profile import (
     normalise_hourly_profile_keys_in_raw_config,
     normalise_ten_minute_profile_keys_in_raw_config,
@@ -100,24 +102,20 @@ except ImportError:
 
 
 def load_user_yaml_normalised(path: str) -> Any:
-    """Load a user YAML file and normalise legacy field spellings to current names.
+    """Load a user YAML file with canonical profile keys.
 
-    The single load chokepoint for the standalone validation pipeline (gh#1457).
-    Routing every raw user-YAML read through this helper means a new load site
-    cannot silently forget to normalise: ``SUEWSConfig.from_yaml`` normalises
-    before validation, but the standalone Phase B/C path does not, so rules that
-    look up the current name would otherwise miss a legacy spelling.
+    Older field spellings are not renamed: the validator reads a document at
+    the current schema, and the loader refuses older spellings in it, so the
+    checks report them as the loader does (gh#2671).
 
     Args:
         path: Path to the user YAML file.
 
     Returns:
-        The parsed YAML with legacy field spellings rewritten to current names
-        (or untouched if both a legacy and current spelling are present; see
-        ``normalise_yaml_renames``).
+        The parsed YAML with hourly and ten-minute profile keys made canonical.
     """
     with open(path, "r", encoding="utf-8") as f:
-        data = normalise_yaml_renames(yaml.safe_load(f))
+        data = yaml.safe_load(f)
     data, _ = normalise_hourly_profile_keys_in_raw_config(data)
     data, _ = normalise_ten_minute_profile_keys_in_raw_config(data)
     return data
@@ -140,12 +138,7 @@ def get_value_safe(param_dict, param_key, default=None):
         renames=RAW_YAML_FIELD_RENAMES,
         default=default,
     )
-    param = coerce_orthogonal_to_flat(param_key, param)
-    param = coerce_nested_to_flat(param_key, param)
-    if isinstance(param, Mapping) and "value" in param:
-        return param["value"]  # RefValue format: {"value": 1}
-    else:
-        return param  # Plain format: 1
+    return unwrap_read_entry(param_dict, param_key, param, default)
 
 
 def get_ref_or_bare(container, key: str, default=None):
@@ -203,6 +196,7 @@ _STEBBS_NESTED_KEYS = frozenset(
     {
         "enabled",
         "parameters",
+        *STEBBS_PUBLIC_KEY_ALIASES,
         *STEBBS_PHYSICS_LEAF_RENAMES.keys(),
         *STEBBS_PHYSICS_LEAF_RENAMES.values(),
     }
@@ -211,65 +205,16 @@ _STEBBS_BOOL_TRUE = frozenset({"1", "true", "t", "yes", "y", "on"})
 _STEBBS_BOOL_FALSE = frozenset({"0", "false", "f", "no", "n", "off"})
 
 
-def _stebbs_master_aliases(physics):
-    """Return legacy master-toggle aliases present beside ``stebbs``."""
-    if not isinstance(physics, Mapping):
-        return []
-    return sorted(
-        old_key
-        for old_key, new_key in RAW_YAML_FIELD_RENAMES.items()
-        if old_key != "stebbs" and new_key == "stebbs" and old_key in physics
-    )
-
-
-def _stebbs_leaf_alias_conflicts(physics):
-    """Return flat STEBBS alias groups that would collide after folding."""
-    if not isinstance(physics, Mapping):
-        return []
-    present_by_leaf = {}
-    for old_key, nested_leaf in STEBBS_PHYSICS_LEAF_RENAMES.items():
-        if old_key in physics:
-            present_by_leaf.setdefault(nested_leaf, []).append(old_key)
-    return [
-        (leaf, sorted(keys))
-        for leaf, keys in sorted(present_by_leaf.items())
-        if len(keys) > 1
-    ]
-
-
-def _format_stebbs_leaf_alias_conflicts(conflicts):
-    """Format colliding flat STEBBS aliases for validation errors."""
-    return "; ".join(
-        f"{', '.join(keys)} -> stebbs.{leaf}" for leaf, keys in conflicts
-    )
-
-
-def _stebbs_flat_leaf_siblings(physics):
-    """Return flat STEBBS leaf keys present beside a nested ``stebbs`` block."""
-    if not isinstance(physics, Mapping):
-        return []
-    return sorted({key for key in STEBBS_PHYSICS_LEAF_RENAMES if key in physics})
-
-
 def _read_raw_stebbs_entry(physics):
-    """Read ``stebbs`` while rejecting ambiguous master-toggle aliases."""
-    aliases = _stebbs_master_aliases(physics)
-    if len(aliases) > 1:
-        raise ValueError(
-            "Multiple legacy STEBBS master aliases "
-            f"({', '.join(aliases)}) are present. Use only one spelling."
-        )
-    if isinstance(physics, Mapping) and "stebbs" in physics and aliases:
-        raise ValueError(
-            "Both 'stebbs' and legacy STEBBS master aliases "
-            f"({', '.join(aliases)}) are present. Use only 'stebbs'."
-        )
-    return read_renamed_key(
-        physics,
-        "stebbs",
-        renames=RAW_YAML_FIELD_RENAMES,
-        default=_STEBBS_MISSING,
-    )
+    """Read ``model.physics.stebbs`` as written.
+
+    gh#2671: older master-toggle spellings (``stebbsmethod``,
+    ``stebbs_method``) are not looked up; in a current document they are keys
+    the model check refuses.
+    """
+    if not isinstance(physics, Mapping):
+        return _STEBBS_MISSING
+    return physics.get("stebbs", _STEBBS_MISSING)
 
 
 def _is_stebbs_refvalue_scalar(entry):
@@ -300,16 +245,23 @@ def _unwrap_enum_scalar(raw):
 
 
 def _legacy_stebbs_master_value(entry):
-    """Compose the legacy tri-state ``stebbsmethod`` from a raw scalar."""
-    entry = coerce_nested_to_flat("stebbs", entry)
-    if isinstance(entry, Mapping) and "value" not in entry:
-        raise ValueError(
-            "Legacy 'stebbs' mappings must use a 'value' key; use "
-            "'stebbs.enabled' / 'stebbs.parameters' for the nested form."
-        )
-    raw = _unwrap_enum_scalar(
-        entry["value"] if isinstance(entry, Mapping) and "value" in entry else entry
-    )
+    """Read the older scalar ``stebbs`` tri-state, or ``None``.
+
+    The scalar master toggle predates the nested block; in a current document
+    the model check refuses it. It is still read when its value is a plain
+    0, 1 or 2, so rules see the switch the user meant, but an unreadable value
+    is treated as absent rather than raised (gh#2671): the model check, not a
+    crashing rule, gives the verdict.
+    """
+    try:
+        entry = coerce_nested_to_flat("stebbs", entry)
+    except ValueError:
+        return None
+    if isinstance(entry, Mapping):
+        if "value" not in entry:
+            return None
+        entry = entry["value"]
+    raw = _unwrap_enum_scalar(entry)
     if isinstance(raw, bool):
         code = int(raw)
     elif isinstance(raw, int):
@@ -317,16 +269,8 @@ def _legacy_stebbs_master_value(entry):
     elif isinstance(raw, float) and raw.is_integer():
         code = int(raw)
     else:
-        raise ValueError(
-            "Legacy 'stebbs' master toggle expects integer 0, 1, or 2."
-        )
-    if code == 0:
-        return 0
-    if code == 1:
-        return 1
-    if code == 2:
-        return 2
-    raise ValueError("Legacy 'stebbs' master toggle expects integer 0, 1, or 2.")
+        return None
+    return code if code in (0, 1, 2) else None
 
 
 def _parse_stebbs_enabled_value(raw):
@@ -362,15 +306,35 @@ def _parse_stebbs_parameters_value(raw):
     raise ValueError("model.physics.stebbs.parameters expects integer 1 or 2.")
 
 
-def get_stebbs_block(physics):
-    """Return a folded ``model.physics.stebbs`` view (or {} if absent).
+def _fold_stebbs_public_keys(stebbs_block):
+    """Return ``stebbs_block`` with its public key spellings under the internal ones.
 
-    gh#1456: the STEBBS switches moved under a nested ``stebbs`` object. This
+    gh#2668: ``parameter_source`` is the public spelling of the internal
+    ``parameters`` leaf (``STEBBS_PUBLIC_KEY_ALIASES``), and the bundled sample
+    writes it. The value is moved under the internal key, the name the
+    readers resolve, so ``parameter_source: provided`` reads as
+    ``parameters: provided``. When both spellings are present the internal
+    one is kept as written; the model check refuses that block.
+    """
+    folded = dict(stebbs_block)
+    for public_key, internal_key in STEBBS_PUBLIC_KEY_ALIASES.items():
+        if public_key in folded and internal_key not in folded:
+            folded[internal_key] = folded.pop(public_key)
+    return folded
+
+
+def get_stebbs_block(physics):
+    """Return the nested ``model.physics.stebbs`` block as written (or {}).
+
+    gh#1456: the STEBBS switches live under a nested ``stebbs`` object. This
     helper isolates that container so callers can read its leaves
     (``capacitance``, ``setpoint``, ``same_*``) uniformly against the
-    YAML-dict representation. For raw Phase B callers that have not gone through
-    Pydantic, it also folds still-accepted flat sibling switches into a transient
-    nested view.
+    YAML-dict representation.
+
+    gh#2671: validation reads the document as the loader reads it. Flat
+    STEBBS switches beside the block and older leaf spellings inside it are
+    not part of the current schema; they are neither folded nor refused here,
+    and the model check reports them.
 
     Parameters
     ----------
@@ -380,68 +344,24 @@ def get_stebbs_block(physics):
     Returns
     -------
     Mapping
-        The nested ``stebbs`` sub-dict, including any accepted flat sibling
-        switches, or ``{}`` when it is absent.
+        A copy of the nested ``stebbs`` sub-dict, or ``{}`` when it is absent
+        or not a nested block.
     """
     if not isinstance(physics, Mapping):
         return {}
     block = _read_raw_stebbs_entry(physics)
-    folded = dict(block) if _is_stebbs_nested_block(block) else {}
-
-    if folded:
-        nested_conflicts = _stebbs_leaf_alias_conflicts(folded)
-        if nested_conflicts:
-            raise ValueError(
-                "Multiple nested STEBBS physics switches map to the same nested "
-                f"leaf ({_format_stebbs_leaf_alias_conflicts(nested_conflicts)}). "
-                "Use only one spelling."
-            )
-
-        flat_conflicts = _stebbs_flat_leaf_siblings(physics)
-        if flat_conflicts:
-            raise ValueError(
-                "Both nested 'stebbs' and flat STEBBS physics switches "
-                f"({', '.join(flat_conflicts)}) are present. Use only the "
-                "nested 'stebbs' form."
-            )
-
-    leaf_conflicts = _stebbs_leaf_alias_conflicts(physics)
-    if leaf_conflicts:
-        raise ValueError(
-            "Multiple flat STEBBS physics switches map to the same nested leaf "
-            f"({_format_stebbs_leaf_alias_conflicts(leaf_conflicts)}). Use only "
-            "one spelling."
-        )
-
-    for old_key, nested_leaf in STEBBS_PHYSICS_LEAF_RENAMES.items():
-        if old_key == nested_leaf or old_key not in folded:
-            continue
-        value = folded.pop(old_key)
-        if nested_leaf not in folded:
-            folded[nested_leaf] = value
-
-    for _flat_key, nested_leaf in STEBBS_PHYSICS_LEAF_RENAMES.items():
-        if nested_leaf in folded:
-            continue
-        value = read_renamed_key(
-            physics,
-            nested_leaf,
-            renames=RAW_YAML_FIELD_RENAMES,
-            default=_STEBBS_MISSING,
-        )
-        if value is not _STEBBS_MISSING:
-            folded[nested_leaf] = value
-
-    return folded
+    return dict(block) if _is_stebbs_nested_block(block) else {}
 
 
 def get_stebbsmethod_value(physics):
     """Return the composed legacy ``stebbsmethod`` integer from physics.
 
-    Accepts both the new nested shape (``model.physics.stebbs.enabled`` +
-    ``.parameters``, composing to ``0`` / ``int(parameters)``) and the legacy
-    flat ``stebbs`` tri-state integer. Returns ``None`` when neither is
-    present.
+    Reads the nested shape (``model.physics.stebbs.enabled`` +
+    ``.parameters``, composing to ``0`` / ``int(parameters)``) and the older
+    scalar ``stebbs`` tri-state when its value is 0, 1 or 2. Older spellings
+    of the master toggle (``stebbsmethod``, ``stebbs_method``) are not looked
+    up and an unreadable scalar is treated as absent (gh#2671): the model
+    check refuses both. Returns ``None`` when no master toggle is read.
 
     Parameters
     ----------
@@ -467,7 +387,7 @@ def get_stebbsmethod_value(physics):
         # Validate a present parameters value even when disabled, matching the
         # Pydantic field contract and the Rust bridge flattening pre-pass.
         raw_parameters = get_value_safe(
-            stebbs_block,
+            _fold_stebbs_public_keys(stebbs_block),
             "parameters",
             _STEBBS_MISSING,
         )

@@ -23,7 +23,7 @@ validation/
     |-- patch_normaliser.py    # Patch normalisation with original values and inversion
     |-- orchestrator.py        # Transactional staged pipeline orchestration
     |-- patches.py             # Pure Phase B scientific patch planners
-    |-- phase_a.py             # Schema-driven structural completeness and renames
+    |-- phase_a.py             # Schema-driven structural completeness
     |-- phase_b.py             # Scientific validation and patch application
     |-- phase_b_rules/         # Ordered Phase B validation rules
     |-- phase_c.py             # Single-pass Pydantic model validation

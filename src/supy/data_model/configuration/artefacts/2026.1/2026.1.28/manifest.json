@@ -1,0 +1,229 @@
+{
+ "bases": {
+  "BldgsProperties": [
+   "NonVegetatedSurfaceProperties",
+   "SurfaceProperties"
+  ],
+  "BsoilProperties": [
+   "NonVegetatedSurfaceProperties",
+   "SurfaceProperties"
+  ],
+  "DectrProperties": [
+   "VegetatedSurfaceProperties",
+   "SurfaceProperties"
+  ],
+  "EvetrProperties": [
+   "VegetatedSurfaceProperties",
+   "SurfaceProperties"
+  ],
+  "GrassProperties": [
+   "VegetatedSurfaceProperties",
+   "SurfaceProperties"
+  ],
+  "InitialStateBldgs": [
+   "SurfaceInitialState"
+  ],
+  "InitialStateBsoil": [
+   "SurfaceInitialState"
+  ],
+  "InitialStateDectr": [
+   "InitialStateVeg",
+   "SurfaceInitialState"
+  ],
+  "InitialStateEvetr": [
+   "InitialStateVeg",
+   "SurfaceInitialState"
+  ],
+  "InitialStateGrass": [
+   "InitialStateVeg",
+   "SurfaceInitialState"
+  ],
+  "InitialStatePaved": [
+   "SurfaceInitialState"
+  ],
+  "InitialStateWater": [
+   "SurfaceInitialState"
+  ],
+  "PavedProperties": [
+   "NonVegetatedSurfaceProperties",
+   "SurfaceProperties"
+  ],
+  "RefValue[EmissionsMethod]": [
+   "RefValue"
+  ],
+  "RefValue[FAIMethod]": [
+   "RefValue"
+  ],
+  "RefValue[GSModel]": [
+   "RefValue"
+  ],
+  "RefValue[HeatRoughnessMethod]": [
+   "RefValue"
+  ],
+  "RefValue[List[Union[float, NoneType]]]": [
+   "RefValue"
+  ],
+  "RefValue[List[float]]": [
+   "RefValue"
+  ],
+  "RefValue[List[str]]": [
+   "RefValue"
+  ],
+  "RefValue[MomentumRoughnessMethod]": [
+   "RefValue"
+  ],
+  "RefValue[NetRadiationMethod]": [
+   "RefValue"
+  ],
+  "RefValue[OhmIncQf]": [
+   "RefValue"
+  ],
+  "RefValue[RCMethod]": [
+   "RefValue"
+  ],
+  "RefValue[RSLLevel]": [
+   "RefValue"
+  ],
+  "RefValue[RSLMethod]": [
+   "RefValue"
+  ],
+  "RefValue[SMDMethod]": [
+   "RefValue"
+  ],
+  "RefValue[SnowUse]": [
+   "RefValue"
+  ],
+  "RefValue[StabilityMethod]": [
+   "RefValue"
+  ],
+  "RefValue[StebbsMethod]": [
+   "RefValue"
+  ],
+  "RefValue[StorageHeatMethod]": [
+   "RefValue"
+  ],
+  "RefValue[Union[TimezoneOffset, float]]": [
+   "RefValue"
+  ],
+  "RefValue[WaterUseMethod]": [
+   "RefValue"
+  ],
+  "RefValue[float]": [
+   "RefValue"
+  ],
+  "RefValue[int]": [
+   "RefValue"
+  ],
+  "RefValue[str]": [
+   "RefValue"
+  ],
+  "RoofLayer": [
+   "BuildingLayer"
+  ],
+  "WallLayer": [
+   "BuildingLayer"
+  ],
+  "WaterProperties": [
+   "NonVegetatedSurfaceProperties",
+   "SurfaceProperties"
+  ]
+ },
+ "current_schema_version": "2025.12",
+ "export": "SUEWSConfig.model_json_schema(), closed by freeze_configuration_schema_inner.close_schema",
+ "files": {
+  "schema.json": "sha256:ab434c5c5a19da76afd83beb24f7cd7e5e1ea6a6de63a683f3aeb56bdd982a9d"
+ },
+ "generator": "scripts/data_model/freeze_configuration_schema.py",
+ "label": "2026.1",
+ "opened_before_closing": [
+  "#",
+  "AnthropogenicEmissions",
+  "AnthropogenicHeat",
+  "ArchetypeProperties",
+  "BldgsProperties",
+  "BsoilProperties",
+  "CO2Params",
+  "Conductance",
+  "DayProfile",
+  "DectrProperties",
+  "EvetrProperties",
+  "GrassProperties",
+  "HDD_ID",
+  "HourlyProfile",
+  "InitialStateBldgs",
+  "InitialStateBsoil",
+  "InitialStateDectr",
+  "InitialStateEvetr",
+  "InitialStateGrass",
+  "InitialStatePaved",
+  "InitialStateWater",
+  "InitialStates",
+  "IrrigationParams",
+  "LAIParams",
+  "LAIPowerCoefficients",
+  "LUMPSParams",
+  "LandCover",
+  "Model",
+  "ModelControl",
+  "ModelPhysics",
+  "OHMCoefficients",
+  "OHM_Coefficient_season_wetness",
+  "OutputConfig",
+  "PavedProperties",
+  "RefValue_EmissionsMethod_",
+  "RefValue_FAIMethod_",
+  "RefValue_GSModel_",
+  "RefValue_HeatRoughnessMethod_",
+  "RefValue_List_Union_float__NoneType___",
+  "RefValue_List_float__",
+  "RefValue_List_str__",
+  "RefValue_MomentumRoughnessMethod_",
+  "RefValue_NetRadiationMethod_",
+  "RefValue_OhmIncQf_",
+  "RefValue_RCMethod_",
+  "RefValue_RSLLevel_",
+  "RefValue_RSLMethod_",
+  "RefValue_SMDMethod_",
+  "RefValue_SnowUse_",
+  "RefValue_StabilityMethod_",
+  "RefValue_StebbsMethod_",
+  "RefValue_StorageHeatMethod_",
+  "RefValue_Union_TimezoneOffset__float__",
+  "RefValue_WaterUseMethod_",
+  "RefValue_float_",
+  "RefValue_int_",
+  "RefValue_str_",
+  "Reference",
+  "RoofLayer",
+  "SPARTACUSParams",
+  "Site",
+  "SnowParams",
+  "SoilObservationConfig",
+  "StebbsProperties",
+  "StorageDrainParams",
+  "SurfaceInitialState",
+  "TenMinuteProfile",
+  "ThermalLayers",
+  "VerticalLayers",
+  "WallLayer",
+  "WaterDistribution",
+  "WaterProperties",
+  "WaterUse",
+  "WeeklyProfile"
+ ],
+ "package": {
+  "exclude_newer": "2026-01-29T09:51:51Z",
+  "name": "supy",
+  "version": "2026.1.28",
+  "wheel": "supy-2026.1.28-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+  "wheel_sha256": "430b9c07199a759e584e2c0659df294231396d264f137eb4b3011acc7e1bf6de"
+ },
+ "pydantic": "2.12.5",
+ "pydantic_core": "2.41.5",
+ "python": "3.12.12",
+ "release": "2026.1.28",
+ "source": {
+  "commit": "0ce66a4c4fea170880476efffbccaa65caffdbde",
+  "evidence": "wheel-build-time"
+ }
+}

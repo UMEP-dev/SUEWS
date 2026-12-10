@@ -114,7 +114,6 @@ const BATCH_RING_PHASE: f64 = 0.003498;
 const KNOWN_DEAD_KEYS: &[&str] = &[
     // Intentional precedence overrides (verified alive when the winner is
     // removed in `precedence_fallbacks_and_spartacus_facet_isolation`).
-    "sites[0].properties.spartacus.sw_dn_direct_frac",
     "sites[0].properties.stebbs.temperature_air_annual_mean",
 ];
 
@@ -353,7 +352,6 @@ fn flatten_run_config_map(rc: &RunConfig) -> BTreeMap<String, f64> {
     out.insert("scalars.zdm_in".into(), sc.zdm_in);
     out.insert("scalars.pipecapacity".into(), sc.pipecapacity);
     out.insert("scalars.runofftowater".into(), sc.runofftowater);
-    out.insert("scalars.narp_trans_site".into(), sc.narp_trans_site);
     out.insert("scalars.co2_point_source".into(), sc.co2_point_source);
     out.insert("scalars.flowchange".into(), sc.flowchange);
     out.insert("scalars.n_buildings".into(), sc.n_buildings);
@@ -429,7 +427,6 @@ fn flatten_run_config_values(rc: &RunConfig) -> (Vec<f64>, RunConfigShape) {
         sc.zdm_in,
         sc.pipecapacity,
         sc.runofftowater,
-        sc.narp_trans_site,
         sc.co2_point_source,
         sc.flowchange,
         sc.n_buildings,
@@ -542,7 +539,6 @@ fn flatten_run_config_layout(rc: &RunConfig) -> RunConfigLayout {
         "scalars.zdm_in",
         "scalars.pipecapacity",
         "scalars.runofftowater",
-        "scalars.narp_trans_site",
         "scalars.co2_point_source",
         "scalars.flowchange",
         "scalars.n_buildings",
@@ -1664,7 +1660,6 @@ fn build_expected_receivers(
         ("zdm_in", "scalars.zdm_in"),
         ("pipecapacity", "scalars.pipecapacity"),
         ("runofftowater", "scalars.runofftowater"),
-        ("narp_trans_site", "scalars.narp_trans_site"),
         ("n_buildings", "scalars.n_buildings"),
         ("h_std", "scalars.h_std"),
         ("lambda_c", "scalars.lambda_c"),
@@ -3650,12 +3645,25 @@ fn precedence_fallbacks_and_spartacus_facet_isolation() {
 
     // 1. Removing `model.physics.sw_dn_direct_frac` hands ownership of
     //    `site.spartacus.sw_dn_direct_frac` back to
-    //    `sites[0].properties.spartacus.sw_dn_direct_frac`.
+    //    `sites[0].properties.spartacus.sw_dn_direct_frac`. supy no longer
+    //    writes the site copy (#2690), so a hand-written one is added here;
+    //    the engine's own YAML reader still accepts it.
     let mut no_phys_sw = orig_sample.clone();
     assert!(remove_mapping_key(
         &mut no_phys_sw,
         &[Step::Key("model".into()), Step::Key("physics".into())],
         "sw_dn_direct_frac",
+    ));
+    assert!(set_or_insert_mapping_key(
+        &mut no_phys_sw,
+        &[
+            Step::Key("sites".into()),
+            Step::Idx(0),
+            Step::Key("properties".into()),
+            Step::Key("spartacus".into()),
+        ],
+        "sw_dn_direct_frac",
+        serde_yaml::to_value(0.45_f64).unwrap(),
     ));
     let mut base_no_phys = no_phys_sw.clone();
     let base_rc = load_run_config_from_value(&mut base_no_phys).expect("load without physics sw");

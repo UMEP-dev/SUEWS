@@ -535,9 +535,14 @@ def test_dry_run_apply_stop_on_error_waits_for_the_structural_check(tmp_path) ->
 def test_dry_run_stop_on_error_stops_at_the_file_check(tmp_path) -> None:
     """A failed file check is the first failing stage under ``--stop-on-error``.
 
-    The older schema version fails the file check, so neither the structural
+    A value of the wrong type fails the file check, so neither the structural
     nor the scientific check runs; collecting every issue still reports the
     surface fractions too.
+
+    A schema version this SUEWS cannot read is different: no check can say
+    what such a file means, so it is refused at the entry and no check reads
+    its content, with or without ``--stop-on-error`` (gh#2671). (An older
+    readable label is converted in memory instead, gh#2690.)
     """
     import json
 
@@ -547,7 +552,7 @@ def test_dry_run_stop_on_error_stops_at_the_file_check(tmp_path) -> None:
     from supy.cmd.validate_config import ErrorCode
 
     cfg = _config(sfr_off=True)
-    cfg["schema_version"] = "2025.12"
+    cfg["name"] = 5
     path = tmp_path / "config.yml"
     path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
     args = [
@@ -557,13 +562,26 @@ def test_dry_run_stop_on_error_stops_at_the_file_check(tmp_path) -> None:
     stop = CliRunner().invoke(cli, [*args, "--stop-on-error"])
     collect = CliRunner().invoke(cli, args)
 
-    mismatch = ErrorCode.SCHEMA_VERSION_MISMATCH.value
+    type_error = ErrorCode.TYPE_ERROR.value
     stop_errors = json.loads(stop.stdout)["errors"]
     assert stop.exit_code == 1, stop.output
-    assert [err.get("code") for err in stop_errors] == [mismatch], stop_errors
+    assert [err.get("code") for err in stop_errors] == [type_error], stop_errors
     collect_errors = json.loads(collect.stdout)["errors"]
-    assert mismatch in [err.get("code") for err in collect_errors]
+    assert type_error in [err.get("code") for err in collect_errors]
     assert any(
+        "SURFACE_FRACTIONS" in str(err.get("issue_code")) for err in collect_errors
+    ), collect_errors
+
+    cfg = _config(sfr_off=True)
+    cfg["schema_version"] = "2099.1"
+    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    collect = CliRunner().invoke(cli, args)
+    collect_errors = json.loads(collect.stdout)["errors"]
+    assert collect.exit_code == 1, collect.output
+    assert ErrorCode.SCHEMA_VERSION_MISMATCH.value in [
+        err.get("code") for err in collect_errors
+    ]
+    assert not any(
         "SURFACE_FRACTIONS" in str(err.get("issue_code")) for err in collect_errors
     ), collect_errors
 

@@ -514,8 +514,12 @@ def flatten_physics_in_config(data: Any) -> Any:
 
     fold_public_physics_key_aliases(physics, "ModelPhysics")
 
+    # Only the current spellings are folded, as the loader folds them; the
+    # 2026.5 nested ``storage_heat.ohm_inc_qf`` form is the converter's job
+    # (gh#2671), so a current file that still carries it gets the loader's
+    # refusal from validate too.
     with suppress(TypeError, ValueError):
-        fold_storage_heat_ohm_inc_qf(physics, "ModelPhysics")
+        fold_storage_heat_ohm_inc_qf(physics, "ModelPhysics", legacy_nested=False)
     # Keep the constant split fraction as the flat ModelPhysics field: Phase B
     # writes this flattened dict as the updated YAML, and dropping it would
     # silently reset the fraction to its 0.5 default on the next run.

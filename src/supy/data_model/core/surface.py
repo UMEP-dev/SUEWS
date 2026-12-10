@@ -90,10 +90,7 @@ from .type import SurfaceType
 from .hydro import WaterDistribution, StorageDrainParams
 from .field_renames import (
     ROOF_LAYER_DEPRECATED_CROSS_FACET_KEYS,
-    SURFACEPROPERTIES_ANOHM_RENAMES,
-    SURFACEPROPERTIES_RENAMES,
     WALL_LAYER_DEPRECATED_CROSS_FACET_KEYS,
-    apply_field_renames,
     strip_cross_facet_building_layer_keys,
 )
 
@@ -121,6 +118,20 @@ def _thermal_layer_fields(material_scheme: str, no_layers: str) -> dict:
         "dz": read_when(schemes),
         "k": read_when(diagnostic),
         "rho_cp": read_when(diagnostic),
+    }
+
+
+def _thermal_layers_block(material_scheme: str, no_layers: str) -> dict:
+    """Read conditions of a land-cover ``thermal_layers`` block and its fields.
+
+    The block is read wherever any of its fields is, that is under every
+    storage heat method but *no_layers*, which reads none of this surface's
+    layers (``stebbs`` on the buildings, ``dyohm_building`` on the others);
+    the fields keep their own conditions (:func:`_thermal_layer_fields`).
+    """
+    return {
+        "read_when": read_when(not_in(STORAGE_HEAT, no_layers)),
+        "read_when_fields": _thermal_layer_fields(material_scheme, no_layers),
     }
 
 
@@ -415,18 +426,6 @@ class SurfaceProperties(DataModelBase):
         inst.model_fields_set.add("soil_field_capacity")
         return inst
 
-    @model_validator(mode="before")
-    @classmethod
-    def _rename_surface_fields(cls, values):
-        if isinstance(values, dict):
-            values = apply_field_renames(
-                values, SURFACEPROPERTIES_RENAMES, cls.__name__
-            )
-            return apply_field_renames(
-                values, SURFACEPROPERTIES_ANOHM_RENAMES, cls.__name__
-            )
-        return values
-
     @field_validator("sfr", mode="before")
     @classmethod
     def _reject_bool_sfr(cls, value):
@@ -607,9 +606,7 @@ class SurfaceProperties(DataModelBase):
             "surface inward"
         ),
         # Every surface but the buildings; BldgsProperties redefines it.
-        json_schema_extra={
-            "read_when_fields": _thermal_layer_fields("stebbs", "dyohm_building"),
-        },
+        json_schema_extra=_thermal_layers_block("stebbs", "dyohm_building"),
     )
     irrigation_fraction: Optional[FlexibleRefValue(float)] = Field(
         default=0.0,
@@ -1192,9 +1189,7 @@ class BuildingLayer(
                 cls.__name__,
                 cls._deprecated_cross_facet_keys,
             )
-            values = apply_field_renames(
-                dict(values), SURFACEPROPERTIES_RENAMES, cls.__name__
-            )
+            values = dict(values)
             spartacus_ctx = _SPARTACUS_ACTIVE_CONTEXT.get()
             ehc_ctx = _EHC_ACTIVE_CONTEXT.get()
             if spartacus_ctx is False or ehc_ctx is False:
@@ -1490,9 +1485,7 @@ class BldgsProperties(
         ),
         # The buildings' layers are read by DyOHM-building and not by STEBBS,
         # the reverse of the other surfaces.
-        json_schema_extra={
-            "read_when_fields": _thermal_layer_fields("dyohm_building", "stebbs"),
-        },
+        json_schema_extra=_thermal_layers_block("dyohm_building", "stebbs"),
     )
 
     ref: Optional[Reference] = None

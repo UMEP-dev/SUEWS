@@ -1,8 +1,12 @@
 """Central registry of deprecated field name mappings.
 
 Each dict maps old (fused) field names to new (snake_case) names.
-Used by ``@model_validator(mode='before')`` on affected Pydantic models,
-the Phase A validation pipeline, and raw-dict compatibility helpers.
+Used by the converter (including its 2026.6.dev24 -> 2026.6.dev25 step,
+which applies, class by class, the tables the loader's own validators
+applied up to schema 2026.6.dev24), the validator's pre-check, and raw-dict
+compatibility helpers. The loader itself no longer renames (gh#2690); the
+comments below that speak of a "Pydantic shim" on a class describe where
+that class's tables were applied up to 2026.6.dev24.
 """
 
 from __future__ import annotations
@@ -15,7 +19,6 @@ from .physics_families import (
     PHYSICS_PUBLIC_KEY_ALIASES,
     STEBBS_PUBLIC_KEY_ALIASES,
     coerce_nested_to_flat,
-    flatten_physics_in_config,
 )
 from .physics_orthogonal import (
     coerce_orthogonal_to_flat,
@@ -1342,51 +1345,6 @@ _REVERSE_MODELPHYSICS_RENAMES: Dict[str, str] = {
 _MISSING = object()
 
 
-def apply_field_renames(
-    values: dict, renames: Dict[str, str], class_name: str
-) -> dict:
-    """Replace deprecated field names in *values* with their new equivalents.
-
-    Called from ``@model_validator(mode='before')`` on each affected model.
-
-    Parameters
-    ----------
-    values : dict
-        Raw input dict (YAML or kwargs).
-    renames : dict
-        ``{old_name: new_name}`` mapping for this model class.
-    class_name : str
-        Model class name, used in warning messages.
-
-    Returns
-    -------
-    dict
-        Updated dict with old keys replaced by new keys.
-
-    Raises
-    ------
-    ValueError
-        If both old and new names are present for the same field.
-    """
-    for old_name, new_name in renames.items():
-        if old_name in values:
-            if new_name in values:
-                raise ValueError(
-                    f"{class_name}: both '{old_name}' (deprecated) and "
-                    f"'{new_name}' are present. Use only '{new_name}'."
-                )
-            values[new_name] = values.pop(old_name)
-            from ..._env import _user_warning_stacklevel
-
-            warnings.warn(
-                f"{class_name}: field '{old_name}' is deprecated, "
-                f"use '{new_name}' instead.",
-                DeprecationWarning,
-                stacklevel=_user_warning_stacklevel(),
-            )
-    return values
-
-
 # gh#1456: STEBBS flat -> nested fold.
 #
 # The six STEBBS-scoped switches used to sit flat on `model.physics`. They now
@@ -1670,10 +1628,11 @@ def read_physics_key(
 ):
     """Read a physics key from raw YAML, accepting either the new name or its legacy alias.
 
-    Public-mode gates and other preflight checks inspect the raw user YAML
-    before Phase A has renamed keys. The Pydantic backward-compat shim
-    accepts both spellings, so these gates must as well, or users on either
-    spelling can silently bypass them.
+    Public-mode gates and other preflight checks inspect the user's document
+    as converted at the validator's entry; nothing renames its keys
+    afterwards (gh#2671). An older spelling is still read as a fallback when
+    the current one is absent, so a gate is not bypassed; the model check
+    refuses the older spelling itself.
 
     Unwraps flat RefValue-style ``{"value": X}`` wrappers, the
     family-tagged nested physics form introduced in gh#972, and supported
@@ -1682,12 +1641,9 @@ def read_physics_key(
     """
     if new_name in {"storage_heat", "ohm_inc_qf"} and isinstance(physics, Mapping):
         physics = dict(physics)
-        if "storage_heat" not in physics:
-            for alias in ("storage_heat_method", "storageheatmethod"):
-                if alias in physics:
-                    physics["storage_heat"] = physics[alias]
-                    break
-        fold_storage_heat_ohm_inc_qf(physics, "ModelPhysics")
+        # Current spellings only, as the loader reads them: an older selector
+        # spelling is not copied to ``storage_heat`` (gh#2671).
+        fold_storage_heat_ohm_inc_qf(physics, "ModelPhysics", legacy_nested=False)
     if new_name == "kdown_split_method" and isinstance(physics, Mapping):
         physics = dict(physics)
         fold_kdown_split_constant_direct_fraction(
@@ -1701,8 +1657,27 @@ def read_physics_key(
         reverse_renames=_REVERSE_MODELPHYSICS_RENAMES,
         default=default,
     )
-    entry = coerce_orthogonal_to_flat(new_name, entry)
-    entry = coerce_nested_to_flat(new_name, entry)
+    return unwrap_read_entry(physics, new_name, entry, default)
+
+
+def unwrap_read_entry(container: Any, name: str, entry: Any, default: Any = None):
+    """Unwrap a value read by name, as the readers built on ``read_renamed_key`` do.
+
+    Flattens the orthogonal and family-tagged physics forms and a
+    ``{"value": X}`` wrapper. When the value was found under an older
+    spelling (``name`` itself is absent) and is not a form these readers
+    take, it counts as absent and ``default`` is returned: nothing after the
+    validator's entry renames or moves a value, and the model check refuses
+    the older spelling itself (gh#2671). A value under the current name
+    that cannot be read still raises.
+    """
+    try:
+        entry = coerce_orthogonal_to_flat(name, entry)
+        entry = coerce_nested_to_flat(name, entry)
+    except ValueError:
+        if isinstance(container, Mapping) and name in container:
+            raise
+        return default
     if isinstance(entry, Mapping) and "value" in entry:
         return entry["value"]
     return entry
@@ -1845,44 +1820,6 @@ def rename_keys_recursive(
         ]
 
     return data
-
-
-def normalise_yaml_renames(data: Any) -> Any:
-    """Rewrite legacy field spellings in a loaded YAML mapping to current names.
-
-    ``SUEWSConfig.from_yaml`` normalises old->new before validation, so the
-    normal load path already sees current names. The standalone Phase B/C
-    validation path (``suews validate`` in BC / C / AC modes) inspects the raw
-    user YAML without going through ``from_yaml``, so a still-compatible config
-    written with a legacy spelling would otherwise be looked up by the current
-    name and silently missed (gh#1457). Normalising once at each phase's load
-    chokepoint lets every rule match either spelling.
-
-    If both a legacy and its current spelling are present (ambiguous), the data
-    is returned unchanged so the downstream validation path reports the
-    conflict, rather than this normalisation step raising. This guarantees the
-    helper can only resolve rename-blindness, never introduce a new failure.
-    """
-    if not isinstance(data, dict):
-        return data
-    try:
-        normalised = rename_keys_recursive(data, RAW_YAML_FIELD_RENAMES)
-    except ValueError:
-        return data
-
-    model = normalised.get("model")
-    if isinstance(model, dict):
-        physics = model.get("physics")
-        if isinstance(physics, dict):
-            physics = fold_stebbs_physics(
-                physics,
-                "ModelPhysics",
-                warn=False,
-            )
-            model["physics"] = physics
-            flatten_physics_in_config(normalised)
-
-    return normalised
 
 
 def reverse_field_renames(data: dict) -> dict:

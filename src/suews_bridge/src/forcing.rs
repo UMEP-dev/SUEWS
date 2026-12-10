@@ -1,10 +1,6 @@
-use crate::codec::{
-    dims_element_count, require_field_dims, validate_flat_len, PayloadDims,
-    ValuesPayloadWithDims,
-};
+use crate::codec::PayloadDims;
 use crate::error::BridgeError;
 use crate::ffi;
-use std::collections::BTreeMap;
 
 pub const SUEWS_FORCING_SCHEMA_VERSION: u32 = 2;
 pub const SUEWS_FORCING_TS5_FIELD: &str = "ts5mindata_ir";
@@ -18,8 +14,6 @@ pub struct SuewsForcingSchema {
     pub field_names: Vec<String>,
     pub allocatable_dims: PayloadDims,
 }
-
-pub type SuewsForcingValuesPayload = ValuesPayloadWithDims;
 
 pub const BASELINE_FORCING_COLUMNS: &[&str] = &[
     "iy", "id", "it", "imin", "tair", "rh", "u", "pres", "kdown", "rain",
@@ -78,10 +72,7 @@ pub struct FieldDescriptor {
     pub interp: InterpKind,
     pub csv_names: &'static [&'static str],
     pub required: bool,
-    pub get: fn(&SuewsForcing) -> f64,
-    pub set: fn(&mut SuewsForcing, f64),
 }
-
 
 macro_rules! suews_fields {
     ($(($field:ident, $index:expr, [$($csv:expr),+], $interp:expr, $required:expr)),* $(,)?) => {
@@ -93,7 +84,6 @@ macro_rules! suews_fields {
 
         impl SuewsField {
             /// Column of this field in the forcing block passed to the driver.
-            /// The flat codec below uses list position instead.
             pub const fn index(self) -> usize {
                 self as usize
             }
@@ -111,8 +101,6 @@ macro_rules! suews_fields {
                     csv_names: &[$($csv),+],
                     interp: $interp,
                     required: $required,
-                    get: |s| s.$field,
-                    set: |s, v| { s.$field = v; },
                 },
             )*
         ];
@@ -122,51 +110,6 @@ macro_rules! suews_fields {
             $(let _ = stringify!($field); n += 1;)*
             n
         };
-
-        #[derive(Debug, Clone, PartialEq, Default)]
-        pub struct SuewsForcing {
-            $(pub $field: f64,)*
-            pub ts5mindata_ir: Vec<f64>,
-        }
-
-        impl SuewsForcing {
-            
-            pub fn from_flat_with_ts_len(
-                flat: &[f64],
-                ts5mindata_ir_len: usize,
-            ) -> Result<Self, BridgeError> {
-                let expected_len = SUEWS_FORCING_BASE_FLAT_LEN
-                    .checked_add(ts5mindata_ir_len)
-                    .ok_or(BridgeError::BadState)?;
-
-                validate_flat_len(flat, expected_len)?;
-
-                let mut state = Self {
-                    ts5mindata_ir: flat[SUEWS_FORCING_BASE_FLAT_LEN..].to_vec(),
-                    ..Default::default()
-                };
-
-                // Flat position is the descriptor's position in the list, not
-                // `field.index()`, which is the column in the forcing block.
-                for (pos, desc) in FIELD_DESCRIPTORS.iter().enumerate() {
-                    (desc.set)(&mut state, flat[pos]);
-                }
-
-                Ok(state)
-            }
-            
-            pub fn to_flat(&self) -> Vec<f64> {
-                let total_len = SUEWS_FORCING_BASE_FLAT_LEN + self.ts5mindata_ir.len();
-                let mut flat = vec![0.0_f64; total_len];
-
-                for (pos, desc) in FIELD_DESCRIPTORS.iter().enumerate() {
-                    flat[pos] = (desc.get)(self);
-                }
-                flat[SUEWS_FORCING_BASE_FLAT_LEN..].copy_from_slice(&self.ts5mindata_ir);
-
-                flat
-            }
-        }
     }
 }
 
@@ -216,23 +159,10 @@ suews_fields! {
     // (tair_av_5d, 1, ["tair_av_5d"], InterpKind::Instantaneous),
 }
 
-pub fn descriptor_by_name(name: &str) -> Result<&'static FieldDescriptor, BridgeError> {
-    FIELD_DESCRIPTORS
-        .iter()
-        .find(|d| d.field.name() == name)
-        .ok_or(BridgeError::BadState)
-}
-
 pub fn descriptor_by_index(index: usize) -> Option<&'static FieldDescriptor> {
     FIELD_DESCRIPTORS
         .iter()
         .find(|d| d.field.index() == index)
-}
-
-fn parse_ts5mindata_ir_field_index(name: &str) -> Option<usize> {
-    let suffix = name.strip_prefix("ts5mindata_ir_")?;
-    let one_based = suffix.parse::<usize>().ok()?;
-    one_based.checked_sub(1)
 }
 
 pub fn suews_forcing_schema() -> Result<(usize, usize), BridgeError> {
@@ -318,100 +248,6 @@ pub fn suews_forcing_field_names_with_ts_len(ts5mindata_ir_len: usize) -> Vec<St
     names
 }
 
-pub fn suews_forcing_to_map(state: &SuewsForcing) -> BTreeMap<String, f64> {
-    let names = suews_forcing_field_names_with_ts_len(state.ts5mindata_ir.len());
-    let values = state.to_flat();
-    names.into_iter().zip(values).collect()
-}
-
-pub fn suews_forcing_to_values_payload(state: &SuewsForcing) -> SuewsForcingValuesPayload {
-    let mut dims = PayloadDims::new();
-    dims.insert(
-        SUEWS_FORCING_TS5_FIELD.to_string(),
-        vec![state.ts5mindata_ir.len()],
-    );
-
-    SuewsForcingValuesPayload {
-        schema_version: SUEWS_FORCING_SCHEMA_VERSION,
-        values: state.to_flat(),
-        dims,
-    }
-}
-
-pub fn suews_forcing_from_values_payload(
-    payload: &SuewsForcingValuesPayload,
-) -> Result<SuewsForcing, BridgeError> {
-    if payload.schema_version != SUEWS_FORCING_SCHEMA_VERSION {
-        return Err(BridgeError::BadState);
-    }
-
-    if payload.dims.len() != 1 {
-        return Err(BridgeError::BadState);
-    }
-
-    let ts5mindata_ir_dims = require_field_dims(&payload.dims, SUEWS_FORCING_TS5_FIELD, 1)?;
-    let ts5mindata_ir_len = dims_element_count(&ts5mindata_ir_dims)?;
-    let expected_len = SUEWS_FORCING_BASE_FLAT_LEN
-        .checked_add(ts5mindata_ir_len)
-        .ok_or(BridgeError::BadState)?;
-    validate_flat_len(&payload.values, expected_len)?;
-
-    SuewsForcing::from_flat_with_ts_len(&payload.values, ts5mindata_ir_len)
-}
-
-pub fn suews_forcing_from_map(values: &BTreeMap<String, f64>) -> Result<SuewsForcing, BridgeError> {
-    let mut state = suews_forcing_default_from_fortran()?;
-
-    for (name, value) in values {
-        if let Ok(desc) = descriptor_by_name(name) {
-            (desc.set)(&mut state, *value);
-            continue;
-        }
-
-        if let Some(ts_index) = parse_ts5mindata_ir_field_index(name) {
-            if state.ts5mindata_ir.len() <= ts_index {
-                state.ts5mindata_ir.resize(ts_index + 1, 0.0);
-            }
-            state.ts5mindata_ir[ts_index] = *value;
-            continue;
-        }
-
-        return Err(BridgeError::BadState);
-    }
-
-    Ok(state)
-}
-
-pub fn suews_forcing_default_from_fortran() -> Result<SuewsForcing, BridgeError> {
-    let (n_flat, ts5mindata_ir_len_expected) = suews_forcing_schema()?;
-    let mut flat = vec![0.0_f64; n_flat];
-    let mut ts5mindata_ir_len = -1_i32;
-    let mut err = -1_i32;
-
-    unsafe {
-        ffi::suews_forcing_default(
-            flat.as_mut_ptr(),
-            n_flat as i32,
-            &mut ts5mindata_ir_len as *mut i32,
-            &mut err as *mut i32,
-        );
-    }
-
-    if err != ffi::SUEWS_CAPI_OK {
-        return Err(BridgeError::from_code(err));
-    }
-    if ts5mindata_ir_len < 0 {
-        return Err(BridgeError::BadState);
-    }
-
-    let ts5mindata_ir_len = ts5mindata_ir_len as usize;
-    if ts5mindata_ir_len != ts5mindata_ir_len_expected {
-        return Err(BridgeError::BadState);
-    }
-
-    SuewsForcing::from_flat_with_ts_len(&flat, ts5mindata_ir_len)
-}
-
 // contract: C-CODEC, C-FORCING
 #[cfg(test)]
 mod tests {
@@ -429,99 +265,10 @@ mod tests {
     fn schema_matches_expected_dimensions() {
         let (flat_len, ts5mindata_ir_len) =
             suews_forcing_schema().expect("schema call should succeed");
-        assert_eq!(flat_len, SUEWS_FORCING_BASE_FLAT_LEN + ts5mindata_ir_len);
-    }
-
-    #[test]
-    fn flat_layout_follows_descriptor_order() {
-        let mut state = SuewsForcing::default();
-        for (pos, desc) in FIELD_DESCRIPTORS.iter().enumerate() {
-            (desc.set)(&mut state, pos as f64 + 1.0);
-        }
-        let flat = state.to_flat();
-        assert_eq!(flat.len(), SUEWS_FORCING_BASE_FLAT_LEN);
-        for (pos, value) in flat.iter().enumerate() {
-            assert_eq!(*value, pos as f64 + 1.0);
-        }
-        let decoded =
-            SuewsForcing::from_flat_with_ts_len(&flat, 0).expect("flat decode should succeed");
-        assert_eq!(decoded, state);
-    }
-
-    #[test]
-    fn default_state_roundtrip() {
-        let state =
-            suews_forcing_default_from_fortran().expect("default state should be available");
-        assert!(state
-            .ts5mindata_ir
-            .iter()
-            .all(|value| value.abs() < 1.0e-12));
-
-        let state2 =
-            SuewsForcing::from_flat_with_ts_len(&state.to_flat(), state.ts5mindata_ir.len())
-                .expect("flat roundtrip should succeed");
-        assert_eq!(state, state2);
-    }
-
-    #[test]
-    fn state_map_roundtrip() {
-        let state =
-            suews_forcing_default_from_fortran().expect("default state should be available");
-        let mut mapped = suews_forcing_to_map(&state);
-        mapped.insert("kdown".to_string(), 500.0);
-        mapped.insert("ts5mindata_ir_2".to_string(), 12.5);
-
-        let updated = suews_forcing_from_map(&mapped).expect("map to state should succeed");
-        assert!((updated.kdown - 500.0).abs() < 1.0e-12);
-        assert!(updated.ts5mindata_ir.len() >= 2);
-        assert!((updated.ts5mindata_ir[1] - 12.5).abs() < 1.0e-12);
-    }
-
-    #[test]
-    fn values_payload_roundtrip_and_version_guard() {
-        let state =
-            suews_forcing_default_from_fortran().expect("default state should be available");
-        let payload = suews_forcing_to_values_payload(&state);
-        let recovered =
-            suews_forcing_from_values_payload(&payload).expect("payload decode should work");
-        assert_eq!(state, recovered);
-
-        let bad_payload = SuewsForcingValuesPayload {
-            schema_version: SUEWS_FORCING_SCHEMA_VERSION + 1,
-            values: payload.values.clone(),
-            dims: payload.dims.clone(),
-        };
-        let err = suews_forcing_from_values_payload(&bad_payload)
-            .expect_err("payload with schema mismatch should fail");
-        assert_eq!(err, BridgeError::BadState);
-    }
-
-    #[test]
-    fn values_payload_rejects_missing_dims() {
-        let state =
-            suews_forcing_default_from_fortran().expect("default state should be available");
-        let payload = SuewsForcingValuesPayload {
-            schema_version: SUEWS_FORCING_SCHEMA_VERSION,
-            values: state.to_flat(),
-            dims: PayloadDims::new(),
-        };
-        let err =
-            suews_forcing_from_values_payload(&payload).expect_err("missing dims should fail");
-        assert_eq!(err, BridgeError::BadState);
-    }
-
-    #[test]
-    fn values_payload_rejects_dims_length_mismatch() {
-        let state =
-            suews_forcing_default_from_fortran().expect("default state should be available");
-        let mut payload = suews_forcing_to_values_payload(&state);
-        payload.dims.insert(
-            SUEWS_FORCING_TS5_FIELD.to_string(),
-            vec![state.ts5mindata_ir.len() + 1],
+        // The base layout carries no 5-minute radiation series.
+        assert_eq!(
+            (flat_len, ts5mindata_ir_len),
+            (SUEWS_FORCING_BASE_FLAT_LEN, 0)
         );
-
-        let err = suews_forcing_from_values_payload(&payload)
-            .expect_err("dims/values mismatch should fail");
-        assert_eq!(err, BridgeError::BadBuffer);
     }
 }

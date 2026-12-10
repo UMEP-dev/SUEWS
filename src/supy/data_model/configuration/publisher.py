@@ -146,10 +146,43 @@ def generate_json_schema(
     if version in SCHEMA_VERSIONS and Version(version) < Version("2026.6.dev24"):
         _restore_historical_day_night_profiles(schema["$defs"])
 
+    # SiteProperties.narp_trans_site was removed in dev26 (gh#2651).
+    if version in SCHEMA_VERSIONS and Version(version) < Version("2026.6.dev26"):
+        _restore_historical_narp_trans_site(schema["$defs"])
+
     # Add examples
     schema["examples"] = [_get_minimal_example(version)]
 
     return schema
+
+
+def _restore_historical_narp_trans_site(definitions: Dict[str, Any]) -> None:
+    """Restore ``SiteProperties.narp_trans_site`` as published before schema 2026.6.dev26.
+
+    The field is re-inserted after ``runofftowater``, where it stood, so an
+    older configuration that still carries it validates against its own
+    schema version.
+    """
+    site_def = definitions.get("SiteProperties")
+    if not isinstance(site_def, dict):
+        return
+    props = site_def.get("properties", {})
+    if "narp_trans_site" in props or "runofftowater" not in props:
+        return
+    narp_field = {
+        "anyOf": [{"$ref": "#/$defs/RefValue_float_"}, {"type": "number"}],
+        "default": 0.2,
+        "description": "Site-specific NARP transmission coefficient",
+        "display_name": "Narp Trans Site",
+        "title": "Narp Trans Site",
+        "unit": "1",
+    }
+    restored: Dict[str, Any] = {}
+    for name, field in props.items():
+        restored[name] = field
+        if name == "runofftowater":
+            restored["narp_trans_site"] = narp_field
+    site_def["properties"] = restored
 
 
 def _restore_historical_day_night_profiles(definitions: Dict[str, Any]) -> None:

@@ -40,7 +40,18 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
 - **Source-checkout lanes (`tooling`, `unit`)** start at `t=0` via
   `test-source-lane-reusable.yml` on Linux with `SUEWS_SOURCE_LANE_ONLY=1`
   without waiting for a wheel or MCP build (`unit` runs in 2 shards on PRs and
-  in the merge queue).
+  in the merge queue). Each source-lane job runs its selection in two passes:
+  everything but `serial` modules on four xdist workers, then the `serial`
+  modules without workers. Each pass writes its metrics under `$RUNNER_TEMP`;
+  the merge (`scripts/suews/pytest_ci_metrics_merge.py`, given both raw pass
+  statuses) stages the lane's document and its summary table there, and only
+  when it exits 0 does the step move the document to its `ci-metrics/` path
+  (`mv -T`, never into a directory there) and append the table to the step
+  summary; otherwise the step appends one refusal line (also printed on stderr
+  if the step summary cannot be written) and the lane publishes no document.
+  Any file already at that path is removed before the passes run, and the
+  upload step uploads only that path (`scripts/suews/README.md`, "Merging a
+  second, serial pass").
 - **Wheel-build jobs** run `physics` tests once per selected
   platform/architecture (`build-wheels-reusable.yml`). On Python/util/CI/test
   PRs outside the four full-physics triggers, `physics-core` runs inside the
@@ -51,8 +62,10 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
 - **Wheel-backed lanes (`native`, `os_compat`, `abi3_smoke`)** are chained
   behind each platform's own wheel build inside `build-wheels-reusable.yml` via
   `test-wheel-lane-reusable.yml`, so each platform starts as soon as its own
-  wheel exists. `native` and `os_compat` run on the build Python (`cp312`) per
-  built OS; `abi3_smoke` installs the `cp312-abi3` wheel onto non-floor CPython
+  wheel exists. `native` runs on the build Python (`cp312`) per built OS and
+  `os_compat` per built Windows and macOS platform (on Linux every `os_compat`
+  test is already selected in its primary lane, so a default Linux-only pull
+  request has no `os_compat` job); `abi3_smoke` installs the `cp312-abi3` wheel onto non-floor CPython
   versions (`cp315` on PRs; `cp313`..`cp315` nightly and on tag releases;
   skipped in the merge queue).
 - **Three layers.** Pull requests build and test on Linux only (add
@@ -132,9 +145,12 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
 - On `physics-core`, `standard`, and `physics-full` pull requests, the
   blocking (Gate G6, wired into `pr-gate`) `Test duration guard (Linux cp312)` job
   (`scripts/lint/check_test_duration.py`) compares the Linux `tooling`, `unit`,
-  `native`, and `physics` metrics against the Schema 2 baseline in
+  `native`, and `physics` metrics against the schema 3 baseline in
   `scripts/lint/test_duration_baseline.json`, passing the PR's tier as
-  `--tier "$TEST_TIER"`. The baseline is stratified: top-level `lanes` hold the
+  `--tier "$TEST_TIER"`. A lane whose artefacts all ran on one CPU model that
+  the baseline holds with at least five source runs is compared with baseline
+  runs on that hardware kind; every other lane uses the two-band runner
+  estimator, and the job summary names the comparison each lane used (#2675). The baseline is stratified: top-level `lanes` hold the
   PR/merge-queue cohort used for `physics-core`, `standard`, and
   `physics-full`, while `tiers["all"]` holds the scheduled-nightly cohort
   selected only by `--tier all` (no CI job runs that yet; use it offline on
@@ -144,7 +160,7 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
   compared. The job runs with `continue-on-error` and never gates merges.
   Regenerate the baseline after deliberate suite growth or hotspot speed-ups
   from recent green `merge_group` runs and scheduled nightlies with
-  `python scripts/lint/check_test_duration.py --write-baseline --baseline-schema 2 <merge_group_run_dirs...> --all-tier-runs <nightly_run_dirs...>`
+  `python scripts/lint/check_test_duration.py --write-baseline --baseline-schema 3 <merge_group_run_dirs...> --all-tier-runs <nightly_run_dirs...>`
   (the download loop is in the script's module docstring).
 - UMEP/QGIS tests are `qgis`-marked integration tests: they run only when `all`
   reaches the Windows + Python 3.12 compatibility cell or when selected

@@ -182,9 +182,8 @@ class TestSchemaVersioning:
             assert len(w) > 0
             assert "schema" in str(w[0].message).lower()
 
-    def test_from_yaml_with_schema_version(self):
-        """Test loading YAML with schema version."""
-        # Create a temporary YAML file
+    def test_from_yaml_refuses_unknown_schema_version(self):
+        """A label no release used is refused, never read as the current schema."""
         with tempfile.NamedTemporaryFile(encoding="utf-8", mode="w", suffix=".yml", delete=False) as f:
             yaml_content = {
                 "name": "test_config",
@@ -197,16 +196,8 @@ class TestSchemaVersioning:
             yaml_path = f.name
 
         try:
-            # Mock the logger to capture log messages
-            with patch("supy.data_model.core.config.logger_supy") as mock_logger:
-                config = SUEWSConfig.from_yaml(yaml_path)
-
-                # Check that schema version was logged
-                mock_logger.info.assert_any_call(
-                    "Loading config with schema version: 1.0"
-                )
-
-                assert config.schema_version == "1.0"
+            with pytest.raises(ValueError, match=r"'1\.0' is not one this SUEWS can read"):
+                SUEWSConfig.from_yaml(yaml_path)
         finally:
             Path(yaml_path).unlink()
 
@@ -330,6 +321,67 @@ class TestSchemaMigration:
         assert arch["WallOuterCapFrac"] == {"value": 0.25}
         assert arch["RoofOuterCapFrac"] == {"value": 0.25}
         assert "DHWVesselEmissivity" not in stebbs
+        assert migrated["schema_version"] == "2026.4"
+
+    def test_the_2025_10_label_takes_the_2025_12_routes(self):
+        """A file labelled 2025.10 upgrades by every route 2025.12 has (gh#2733)."""
+        migrator = SchemaMigrator()
+
+        assert migrator._find_migration_path("2025.10", "2026.4") == ["2026.4"]
+        assert migrator._find_migration_path(
+            "2025.10", CURRENT_SCHEMA_VERSION
+        ) == migrator._find_migration_path("2025.12", CURRENT_SCHEMA_VERSION)
+        assert migrator._find_migration_path("2025.10", "2025.12") is None
+
+    def test_the_2025_10_label_has_every_2025_12_handler(self):
+        """Each upgrade handler registered for 2025.12 serves 2025.10 too (gh#2733)."""
+        from supy.util.converter import yaml_upgrade as upgrade
+
+        routes = {
+            source: {t: h for (s, t), h in upgrade._HANDLERS.items() if s == source}
+            for source in ("2025.10", "2025.12")
+        }
+
+        assert routes["2025.12"]
+        assert set(routes["2025.10"]) == set(routes["2025.12"])
+        assert {
+            t: getattr(h, "_base_handler", None) for t, h in routes["2025.10"].items()
+        } == routes["2025.12"]
+
+    def test_a_2025_10_wallx1_propagates_to_walls_and_roof_unlike_2025_12(self):
+        """Only 2025.10 shares the Wallx1 weighting between walls and roof (gh#2742)."""
+        migrator = SchemaMigrator()
+        payload = {
+            "schema_version": "2025.10",
+            "sites": [
+                {
+                    "properties": {
+                        "building_archetype": {"Wallx1": {"value": 0.25}},
+                        "stebbs": {"DHWVesselEmissivity": {"value": 0.9}},
+                    }
+                }
+            ],
+        }
+
+        migrated = migrator.migrate(
+            payload, from_version="2025.10", to_version="2026.4"
+        )
+
+        arch = migrated["sites"][0]["properties"]["building_archetype"]
+        assert "Wallx1" not in arch
+        assert arch["WallOuterCapFrac"] == {"value": 0.25}
+        assert arch["RoofOuterCapFrac"] == {"value": 0.25}
+        assert migrated["schema_version"] == "2026.4"
+
+        payload["schema_version"] = "2025.12"
+        migrated = migrator.migrate(
+            payload, from_version="2025.12", to_version="2026.4"
+        )
+
+        arch = migrated["sites"][0]["properties"]["building_archetype"]
+        assert "Wallx1" not in arch
+        assert arch["WallOuterCapFrac"] == {"value": 0.25}
+        assert "RoofOuterCapFrac" not in arch
         assert migrated["schema_version"] == "2026.4"
 
     def test_migrate_warns_when_target_version_older_than_current(self):

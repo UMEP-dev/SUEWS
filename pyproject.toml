@@ -239,6 +239,8 @@ markers = [
     "medium: Test body of 10 to 30 CPU seconds on the Linux reference runner (cp312); excluded from the smoke tier only, included by core, cfg and standard",
     "slow: Test body of 30 CPU seconds or more on the Linux reference runner, or unsuitable for routine PR runs for a stated reason (slow(reason=...)); excluded from standard unless core",
     "qgis: UMEP plugin integration tests in test/umep/ (Windows + Python 3.12 target)",
+    # Scheduling marker (gh#2705)
+    "serial: On the source lanes (tooling, unit), runs in a second pytest invocation without xdist workers, after the parallel pass of the same lane and shard, for modules whose fixtures are too heavy to share a runner's CPUs with other workers",
 ]
 
 # Python line and branch coverage of supy and suews_mcp. Read by `pytest --cov`

@@ -163,6 +163,26 @@ print(json.dumps(out))
 ' "${BUILD_FLOOR}" "$1"
 }
 
+# Schema 2 helper: drop the Linux (manylinux) entry from a platform JSON list.
+# The os_compat slice exists for behaviour that differs by operating system
+# (paths, encodings, permissions, process spawning). On Linux every os_compat
+# test is already selected in its primary lane (tooling, unit or native) on
+# the same runner, so a Linux os_compat cell repeats about 1,100 test
+# selections. It is not a pure duplicate: there the unit tests ran against the
+# installed wheel, while the unit lane runs them from source. The checks that
+# differ are kept against the Linux wheel in the native lane (the MCP protocol
+# handshake, and `suews validate --forcing on` reaching run_ready, in process);
+# what is not kept on Linux are the installed `suews` and `suews-validate`
+# console-script runs in test/unit/test_validate_config.py (the unit lane still
+# runs them from source; os_compat still runs them installed on Windows and
+# macOS). Decision: software maintainer, 8 Dec 2026 (#2725).
+drop_linux_platform() {
+  python3 -c '
+import json, sys
+print(json.dumps([p for p in json.loads(sys.argv[1]) if p[1] != "manylinux"]))
+' "$1"
+}
+
 # Multiplatform needed when compiled extension might change
 NEEDS_MULTIPLATFORM=false
 if [[ "${FORTRAN_CHANGED}" == "true" ]] || [[ "${RUST_CHANGED}" == "true" ]] || [[ "${BUILD_CHANGED}" == "true" ]]; then
@@ -467,6 +487,7 @@ if [[ "${AXIS_SCHEMA}" -eq 2 ]]; then
   echo "native_buildplat=$NATIVE_BUILDPLAT" >> "$GITHUB_OUTPUT"
   echo "abi3_smoke_python=$ABI3_SMOKE_PYTHON" >> "$GITHUB_OUTPUT"
   echo "abi3_smoke_buildplat=$ABI3_SMOKE_BUILDPLAT" >> "$GITHUB_OUTPUT"
+  OS_COMPAT_BUILDPLAT="$(drop_linux_platform "${OS_COMPAT_BUILDPLAT}")"
   echo "os_compat_buildplat=$OS_COMPAT_BUILDPLAT" >> "$GITHUB_OUTPUT"
   echo "full_physics=$FULL_PHYSICS" >> "$GITHUB_OUTPUT"
   echo "physics_full_trigger=$PHYSICS_FULL_TRIGGER" >> "$GITHUB_OUTPUT"

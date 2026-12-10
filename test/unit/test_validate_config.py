@@ -304,14 +304,37 @@ def test_site_longitude_source_compatibility(tmp_path, pipeline):
             assert envelope["errors"] == []
 
 
-@pytest.mark.parametrize(
-    "entry", ["cli-C", "cli-ABC", "standalone-C", "standalone-ABC", "orchestrator-ABC"]
+_LONGITUDE_ENTRIES = (
+    "cli-C", "cli-ABC", "standalone-C", "standalone-ABC", "orchestrator-ABC",
 )
-@pytest.mark.parametrize("mode", ["public", "dev"])
+_LONGITUDE_SPELLINGS = (
+    "canonical", "alias", "alias-null", "alias-wrapped-null", "duplicate",
+    "duplicate-null", "duplicate-invalid-both", "canonical-invalid",
+)
+_VALIDATION_MODES = ("public", "dev")
+# The Click command and its standalone module share one implementation per
+# pipeline, so each standalone entry starts on the opposite mode to its CLI
+# twin: together they run every spelling in both modes through that pipeline.
+_LONGITUDE_MODE_OFFSET = {
+    "cli-C": 0, "standalone-C": 1, "cli-ABC": 1, "standalone-ABC": 0, "orchestrator-ABC": 0,
+}
+# Each case runs a whole validation pipeline. Every entry point meets every
+# spelling (each entry normalises the input on its own path), while the mode
+# alternates so that each entry and each spelling still runs in both modes:
+# 40 cases instead of the 80 of the full product.
+_LONGITUDE_CASES = [
+    (entry, _VALIDATION_MODES[(_LONGITUDE_MODE_OFFSET[entry] + j) % 2], spelling)
+    for entry in _LONGITUDE_ENTRIES
+    for j, spelling in enumerate(_LONGITUDE_SPELLINGS)
+]
+
+
 @pytest.mark.parametrize(
-    "spelling",
-    ["canonical", "alias", "alias-null", "alias-wrapped-null", "duplicate",
-     "duplicate-null", "duplicate-invalid-both", "canonical-invalid"],
+    "entry,mode,spelling",
+    _LONGITUDE_CASES,
+    # Same order as the ids of the former stacked parametrisation (spelling,
+    # mode, entry), so recorded durations still match the surviving cases.
+    ids=[f"{spelling}-{mode}-{entry}" for entry, mode, spelling in _LONGITUDE_CASES],
 )
 def test_site_longitude_normal_pipeline(
     tmp_path, monkeypatch, capsys, entry, mode, spelling
@@ -395,11 +418,6 @@ def test_site_longitude_normal_pipeline(
     assert [phase["phase"] for phase in phases if phase["status"] == "FAILED"] == (
         [failed_phase] if rejected else []
     )
-    issues = [issue for phase in phases for issue in phase["issues"]]
-    assert not any(
-        issue["code"] == "A.RENAMED_PARAM" and "lon" in issue["message"]
-        for issue in issues
-    )
     assert "sites[0].properties.lon changed to sites[0].properties.lng" not in report
     assert "A.INPUT.AMBIGUOUS_LONGITUDE" not in report
     assert "A.PIPELINE.EXCEPTION" not in report
@@ -468,111 +486,103 @@ def test_site_longitude_normal_pipeline(
     } == original
 
 
-def _soil_input_warning(key, canonical):
-    """The validated model warns when it receives the authored legacy key."""
-    if key == canonical:
-        return nullcontext()
-    message = f"PavedProperties: field '{key}' is deprecated, use '{canonical}' instead."
-    return pytest.warns(DeprecationWarning, match=re.escape(message))
-
-
-@pytest.mark.medium
-@pytest.mark.parametrize("entry", ["cli-ABC", "standalone-ABC", "orchestrator-ABC"])
-@pytest.mark.parametrize("mode", ["public", "dev"])
-def test_supported_alias_atomic_report_repeats_once_per_section(
-    tmp_path, monkeypatch, capsys, entry, mode
-):
-    """Transfer positive rename/report coverage to supported soildepth, not lon."""
-    from supy.cmd.suews_cli import cli
-    from supy.cmd.validate_config import cli as standalone_cli
-    from supy.data_model.core.config import SUEWSConfig
-    from supy.data_model.validation.pipeline import orchestrator
-
-    path = _copy_sample_data(tmp_path)
-    data = _load_sample_dict()
-    paved = data["sites"][0]["properties"]["land_cover"]["paved"]
-    value = paved.pop("soil_depth")
-    paved["soildepth"] = value
-    # The input loader accepts the alias and names its replacement.
-    with _soil_input_warning("soildepth", "soil_depth"):
-        SUEWSConfig.from_dict(data)
-    _write_yaml(path, data)
-    original = {p: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()}
-    snapshots = []
-    for _ in range(2):
-        if entry == "orchestrator-ABC":
-            monkeypatch.setattr("sys.argv", [
-                "suews_yaml_processor", str(path), "--phase", "ABC", "--mode", mode,
-            ])
-            exit_code = orchestrator.main()
-            diagnostics = capsys.readouterr().out
-        else:
-            command = standalone_cli if entry.startswith("standalone") else cli
-            args = [] if entry.startswith("standalone") else ["validate"]
-            result = CliRunner().invoke(command, args + [
-                str(path), "--pipeline", "ABC", "--mode", mode, "--format", "json",
-            ])
-            exit_code, diagnostics = result.exit_code, result.output
-        assert exit_code == 0, diagnostics
-        products = {name: (tmp_path / name).read_bytes() for name in (
-            f"updated_{path.name}", f"report_{path.stem}.txt", f"report_{path.stem}.json",
-        )}
-        snapshots.append(products)
-        sidecar = json.loads(products[f"report_{path.stem}.json"])
-        if entry != "orchestrator-ABC":
-            assert json.loads(result.stdout)["data"]["validation_report"] == sidecar
-        renamed = [issue for phase in sidecar["phases"] for issue in phase["issues"]
-                   if issue["code"] == "A.RENAMED_PARAM"]
-        soil_renames = [issue for issue in renamed if issue["yaml_path"] == "soil_depth"]
-        assert len(soil_renames) == 1
-        assert soil_renames[0]["message"] == "Renamed soildepth -> soil_depth"
-        assert soil_renames[0]["applied_fix"] is True
-        assert all(issue["phase"] == "A" for issue in renamed)
-        report = products[f"report_{path.stem}.txt"].decode("utf-8")
-        sections, heading = {}, ""
-        for line in report.splitlines():
-            if line.startswith("## "):
-                heading = line[3:].strip()
-            else:
-                sections.setdefault(heading, []).append(line.strip())
-        rename_note = "soildepth changed to soil_depth"
-        headers = {
-            "INFO": f"- Updated ({len(renamed)}) renamed parameter(s):",
-            "APPLIED UPDATES": f"- Updated ({len(renamed)}) renamed parameter(s) to current standards:",
-        }
-        assert {heading for heading, lines in sections.items()
-                if any(rename_note in line for line in lines)} == set(headers)
-        for heading, header in headers.items():
-            lines = sections[heading]
-            assert lines.count(header) == 1, report
-            for issue in renamed:
-                old, new = issue["message"].removeprefix("Renamed ").split(" -> ")
-                detail = f"-- {old} changed to {new}"
-                assert lines.count(detail) == 1, report
-                assert lines.index(header) < lines.index(detail), report
-        updated_path = tmp_path / f"updated_{path.name}"
-        SUEWSConfig.from_yaml(str(updated_path))
-        updated = _load_yaml(updated_path.read_text(encoding="utf-8"))
-        paved = updated["sites"][0]["properties"]["land_cover"]["paved"]
-        assert paved["soil_depth"] == value
-        assert "soildepth" not in paved
-        assert not list(tmp_path.glob(".suews-validate-*"))
-        assert {p: p.read_bytes() for p in original} == original
-    assert snapshots[0] == snapshots[1]
-
-
-@pytest.mark.parametrize("mode", ["public", "dev"])
-@pytest.mark.parametrize("pipeline", ["C", "ABC"])
-@pytest.mark.parametrize("spelling", ["canonical", "alias"])
-@pytest.mark.parametrize("form", ["valid", "null", "wrapped-null"])
-@pytest.mark.parametrize("canonical,alias", [
+_SOIL_ALIASES = (
     ("soil_depth", "soildepth"),
     ("soil_store_capacity", "soilstorecap"),
-])
+)
+_SOIL_SPELLINGS = ("canonical", "alias")
+_SOIL_FORMS = ("valid", "null", "wrapped-null")
+_SOIL_PIPELINES = ("C", "ABC")
+# Each case runs a whole validation pipeline. Field, spelling and value form
+# are crossed in full (the alias-and-null combination per field is what this
+# test guards). An alias runs through both pipelines, because each reads it as
+# written and refuses it as the loader does (gh#2671); the canonical spelling
+# takes one pipeline in turn. Mode is assigned so that
+# every pair of values from any two of the five axes still appears: 18 cases
+# instead of 48.
+_SOIL_ALIAS_CASES = [
+    (
+        _VALIDATION_MODES[(s + k + p) % 2],
+        _SOIL_PIPELINES[p],
+        spelling,
+        form,
+        canonical,
+        alias,
+    )
+    for f, (canonical, alias) in enumerate(_SOIL_ALIASES)
+    for s, spelling in enumerate(_SOIL_SPELLINGS)
+    for k, form in enumerate(_SOIL_FORMS)
+    for p in (range(len(_SOIL_PIPELINES)) if spelling == "alias" else [(f + k) % 2])
+]
+
+
+def _covers_all_pairs(cases, axes):
+    """True when every pair of values from two axes appears in some case."""
+    for i in range(len(axes)):
+        for j in range(i + 1, len(axes)):
+            seen = {(case[i], case[j]) for case in cases}
+            if any((a, b) not in seen for a in axes[i] for b in axes[j]):
+                return False
+    return True
+
+
+def test_reduced_pipeline_case_lists_keep_pairwise_coverage():
+    """The thinned longitude and soil-alias lists still cover every pair of axis values."""
+    assert _covers_all_pairs(
+        _LONGITUDE_CASES,
+        (_LONGITUDE_ENTRIES, _VALIDATION_MODES, _LONGITUDE_SPELLINGS),
+    )
+    assert {(e, s) for e, _, s in _LONGITUDE_CASES} == {
+        (e, s) for e in _LONGITUDE_ENTRIES for s in _LONGITUDE_SPELLINGS
+    }
+    for pipeline in ("C", "ABC"):
+        twins = {f"cli-{pipeline}", f"standalone-{pipeline}"}
+        assert {(m, s) for e, m, s in _LONGITUDE_CASES if e in twins} == {
+            (m, s) for m in _VALIDATION_MODES for s in _LONGITUDE_SPELLINGS
+        }
+    soil = [(m, p, s, f, c) for m, p, s, f, c, _ in _SOIL_ALIAS_CASES]
+    assert _covers_all_pairs(
+        soil,
+        (
+            _VALIDATION_MODES,
+            _SOIL_PIPELINES,
+            _SOIL_SPELLINGS,
+            _SOIL_FORMS,
+            tuple(c for c, _ in _SOIL_ALIASES),
+        ),
+    )
+    assert {(s, f, c) for _, _, s, f, c in soil} == {
+        (s, f, c)
+        for s in _SOIL_SPELLINGS
+        for f in _SOIL_FORMS
+        for c, _ in _SOIL_ALIASES
+    }
+    assert {(p, f, c) for _, p, s, f, c in soil if s == "alias"} == {
+        (p, f, c)
+        for p in _SOIL_PIPELINES
+        for f in _SOIL_FORMS
+        for c, _ in _SOIL_ALIASES
+    }
+
+
+@pytest.mark.parametrize(
+    "mode,pipeline,spelling,form,canonical,alias",
+    _SOIL_ALIAS_CASES,
+    # Same order as the ids of the former stacked parametrisation, so recorded
+    # durations still match the surviving cases.
+    ids=[
+        f"{canonical}-{alias}-{form}-{spelling}-{pipeline}-{mode}"
+        for mode, pipeline, spelling, form, canonical, alias in _SOIL_ALIAS_CASES
+    ],
+)
 def test_supported_soil_aliases_preserve_required_null_rejection(
     tmp_path, mode, pipeline, spelling, form, canonical, alias
 ):
-    """Documented soil aliases still work; neither spelling hides explicit nulls."""
+    """No pipeline renames an older soil spelling; neither spelling hides explicit nulls.
+
+    The loader reads only current names, so it refuses an alias, and every
+    validate pipeline reads the file as written and refuses it too (gh#2671).
+    """
     from supy.cmd.suews_cli import cli
     from supy.data_model.core.config import SUEWSConfig
 
@@ -582,18 +592,19 @@ def test_supported_soil_aliases_preserve_required_null_rejection(
     key = canonical if spelling == "canonical" else alias
     value = paved.pop(canonical)
     paved[key] = value if form == "valid" else (None if form == "null" else {"value": None})
-    rejected = form != "valid"
-    required_value = pytest.raises(ValueError, match=canonical) if rejected else nullcontext()
-    with _soil_input_warning(key, canonical), required_value:
+    alias_refused = spelling == "alias"
+    rejected = form != "valid" or alias_refused
+    required_value = pytest.raises(ValueError, match=canonical) if form != "valid" else nullcontext()
+    loader_outcome = pytest.raises(ValueError, match=alias) if key == alias else required_value
+    with loader_outcome:
         SUEWSConfig.from_dict(data)
     _write_yaml(path, data)
     original = {p: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()}
-    output_key = canonical if pipeline == "ABC" else key
-    # Phase A migrates the alias. Standalone C receives the original spelling.
-    with _soil_input_warning(output_key, canonical):
-        result = CliRunner().invoke(cli, [
-            "validate", str(path), "--pipeline", pipeline, "--mode", mode, "--format", "json",
-        ])
+    output_key = key
+    # Nothing renames the alias: the updated file keeps the spelling as written.
+    result = CliRunner().invoke(cli, [
+        "validate", str(path), "--pipeline", pipeline, "--mode", mode, "--format", "json",
+    ])
     assert result.exit_code == int(rejected), result.output
     assert "Traceback" not in result.output
     envelope = json.loads(result.stdout)
@@ -608,13 +619,17 @@ def test_supported_soil_aliases_preserve_required_null_rejection(
         for phase in sidecar["phases"]
         for issue in phase["issues"]
     )
-    required_value = pytest.raises(ValueError, match=canonical) if rejected else nullcontext()
-    with _soil_input_warning(output_key, canonical), required_value:
+    loader_outcome = (
+        pytest.raises(ValueError, match=alias) if output_key == alias else required_value
+    )
+    with loader_outcome:
         SUEWSConfig.from_yaml(str(updated))
     if rejected:
         # These existing soil completeness diagnostics intentionally use the
-        # canonical field name, independently of the longitude unknown-key rule.
-        assert canonical in report_path.read_text(encoding="utf-8")
+        # canonical field name, independently of the longitude unknown-key rule;
+        # an alias reaching the loader is refused under its own name.
+        named = alias if alias_refused else canonical
+        assert named in report_path.read_text(encoding="utf-8")
         assert sidecar["overall_status"] == "FAILED"
     else:
         block = _load_yaml(updated.read_text(encoding="utf-8"))["sites"][0]["properties"]["land_cover"]["paved"]
@@ -1303,8 +1318,7 @@ def _minimal_paved_only_config(schema_version: str) -> Dict[str, Any]:
         "model": {
             "control": {
                 "tstep": 300,
-                "forcing_file": "forcing.txt",
-                "output_file": "out.txt",
+                "forcing": {"file": "forcing.txt"},
                 "start_time": "2020-01-01",
                 "end_time": "2020-01-31",
             },
@@ -1416,133 +1430,62 @@ def test_validate_flags_missing_critical_physics_params(tmp_path: Path) -> None:
     )
 
 
-def test_validate_flat_stebbs_form_not_flagged_missing(tmp_path: Path) -> None:
-    """gh#1456 regression: a current-target YAML in the legacy FLAT form.
+def test_validate_flat_stebbs_form_refused_as_loader_refuses(tmp_path: Path) -> None:
+    """A current-labelled YAML in the older FLAT STEBBS form (gh#1456, gh#2671).
 
-    The relocated STEBBS leaves (``capacitance``/``setpoint``/``same_*``)
-    may still be written flat under ``model.physics`` alongside a flat
-    ``stebbs: {value: 1}`` master toggle. ``SUEWSConfig.from_yaml`` folds
-    those flat keys to the nested ``stebbs`` block and accepts them, so
-    the dry-run critical-physics check must too. Before the fix it looked
-    for the leaves only inside ``physics["stebbs"]`` and false-reported
-    them missing.
+    ``SUEWSConfig.from_yaml`` no longer folds a flat ``stebbs: {value: 1}``
+    master toggle and flat relocated leaves into the nested ``stebbs`` block
+    in a current file; the converter owns that form. The dry run gives the
+    loader's verdict: it refuses the file and names the flat key.
     """
     from supy.cmd.validate_config import validate_single_file
     from supy.data_model.configuration.publisher import generate_json_schema
     from supy.data_model.configuration.version import CURRENT_SCHEMA_VERSION
+    from supy.data_model.core.config import SUEWSConfig
 
     payload = _minimal_paved_only_config(CURRENT_SCHEMA_VERSION)
-    # Populate every required family switch plus the relocated STEBBS leaves
-    # in the FLAT form (directly under model.physics, with a flat master
-    # toggle). This is a still-accepted shape that the loader folds.
-    payload["model"]["physics"] = {
-        "net_radiation": {"value": 3},
-        "emissions": {"value": 2},
-        "storage_heat": {"value": 1},
-        "ohm_inc_qf": {"value": 0},
-        "roughness_length_momentum": {"value": 2},
-        "roughness_length_heat": {"value": 2},
-        "stability": {"value": 3},
-        "soil_moisture_deficit": {"value": 0},
-        "water_use": {"value": 0},
-        "roughness_sublayer": {"value": 1},
-        "frontal_area_index": {"value": 0},
-        "roughness_sublayer_level": {"value": 0},
-        "surface_conductance": {"value": 1},
-        "snow_use": {"value": 0},
-        # Flat STEBBS master toggle + relocated leaves (legacy flat form).
-        "stebbs": {"value": 1},
-        "capacitance": {"value": 1},
-        "setpoint": {"value": 0},
-        "same_albedo_wall": {"value": 1},
-        "same_albedo_roof": {"value": 1},
-        "same_emissivity_wall": {"value": 1},
-        "same_emissivity_roof": {"value": 1},
-    }
+    physics = payload["model"]["physics"]
+    physics["stebbs"] = {"value": 1}
+    physics["capacitance"] = {"value": 1}
     config_path = tmp_path / "flat_stebbs.yml"
     _write_yaml(config_path, payload)
 
-    schema = generate_json_schema()
-    _is_valid, errors = validate_single_file(config_path, schema, show_details=True)
-
-    # The relocated leaves must NOT appear as missing critical physics
-    # parameters now that the dry-run path folds the flat form first.
-    missing_stebbs = [
-        field
-        for err in errors
-        for field in [getattr(err, "field", "") or ""]
-        if field.startswith("model.physics.stebbs.")
-        and "missing" in (getattr(err, "message", "") or "").lower()
-    ]
-    assert not missing_stebbs, (
-        f"flat-form STEBBS leaves false-flagged missing: {missing_stebbs}"
+    with pytest.raises(ValueError, match="capacitance"):
+        SUEWSConfig.from_yaml(str(config_path))
+    is_valid, errors = validate_single_file(
+        config_path, generate_json_schema(), show_details=True
     )
-    # And none of the required family switches should be missing either.
-    missing_flat = [
-        field
-        for err in errors
-        for field in [getattr(err, "field", "") or ""]
-        if field.startswith("model.physics.")
-        and not field.startswith("model.physics.stebbs.")
-        and "required physics parameter is missing"
-        in (getattr(err, "message", "") or "")
-    ]
-    assert not missing_flat, (
-        f"flat-form physics switches false-flagged missing: {missing_flat}"
-    )
+    assert not is_valid
+    assert any("model.physics.capacitance" in str(getattr(e, "message", e)) for e in errors)
 
 
-def test_validate_pipeline_cleans_legacy_flat_stebbs_updated_yaml(
+def test_validate_pipeline_refuses_legacy_flat_stebbs_in_current_file(
     tmp_path: Path,
 ) -> None:
-    """gh#1497: full validate output folds old flat STEBBS switches."""
+    """gh#1497, gh#2671: validate no longer folds old flat STEBBS switches.
+
+    A current-labelled file with the flat switches is refused, as the loader
+    refuses it; the switches are left as written for ``suews convert``.
+    """
     from supy.cmd.validate_config import cli as validate_cli
+    from supy.data_model.core.config import SUEWSConfig
 
     payload = _load_sample_dict()
     physics = payload["model"]["physics"]
     physics["stebbs"] = {"value": 0}
     physics["outer_cap_fraction"] = {"value": 0}
     physics["setpoint"] = {"value": 1}
-    physics["same_albedo_wall"] = {"value": 0}
-    physics["same_albedo_roof"] = {"value": 0}
-    physics["same_emissivity_wall"] = {"value": 0}
-    physics["same_emissivity_roof"] = {"value": 0}
 
     config_path = tmp_path / "legacy_stebbs.yml"
     _write_yaml(config_path, payload)
+    with pytest.raises(ValueError, match="outer_cap_fraction"):
+        SUEWSConfig.from_yaml(str(config_path))
 
-    runner = CliRunner()
-    result = runner.invoke(validate_cli, ["--forcing", "off", str(config_path)])
+    result = CliRunner().invoke(validate_cli, ["--forcing", "off", str(config_path)])
 
-    assert result.exit_code == 0, result.output
-    updated_path = tmp_path / "updated_legacy_stebbs.yml"
-    assert updated_path.exists(), result.output
-    updated = _load_yaml(updated_path.read_text(encoding="utf-8"))
-    updated_physics = updated["model"]["physics"]
-    updated_stebbs = updated_physics["stebbs"]
-
-    assert "value" not in updated_stebbs
-    for flat_key in (
-        "capacitance",
-        "outer_cap_fraction",
-        "setpoint",
-        "same_albedo_wall",
-        "same_albedo_roof",
-        "same_emissivity_wall",
-        "same_emissivity_roof",
-    ):
-        assert flat_key not in updated_physics
-
-    assert updated_stebbs["enabled"] == {"value": False}
-    assert updated_stebbs["parameters"] == {"value": 1}
-    assert updated_stebbs["capacitance"] == {"value": 0}
-    assert updated_stebbs["setpoint"] == {"value": 1}
-    assert updated_stebbs["same_albedo_wall"] == {"value": 0}
-    assert updated_stebbs["same_albedo_roof"] == {"value": 0}
-    assert updated_stebbs["same_emissivity_wall"] == {"value": 0}
-    assert updated_stebbs["same_emissivity_roof"] == {"value": 0}
-
-
+    assert result.exit_code == 1, result.output
+    report = (tmp_path / "report_legacy_stebbs.txt").read_text(encoding="utf-8")
+    assert "outer_cap_fraction" in report
 def test_validate_full_pipeline_emits_json_envelope(tmp_path: Path) -> None:
     """The non-dry-run pipeline path must honour ``--format json`` and
     emit a canonical envelope on stdout (gh#1409 follow-up).
@@ -1738,27 +1681,27 @@ def test_public_mode_restriction_honours_nested_stebbs_bool_strings(
     assert read_error is None
 
 
-@pytest.mark.parametrize("legacy_key", ["stebbsmethod", "stebbs_method"])
-def test_public_mode_restriction_honours_legacy_stebbs_aliases(
+@pytest.mark.parametrize(
+    "physics",
+    [
+        {"stebbsmethod": {"value": 1}},
+        {"stebbs_method": {"value": 1}},
+        {"stebbs": {"enabled": {"value": False}}, "stebbsmethod": {"value": 1}},
+        {"stebbsmethod": {"value": 0}, "stebbs_method": {"value": 1}},
+    ],
+    ids=["stebbsmethod", "stebbs_method", "beside_stebbs", "both_aliases"],
+)
+def test_public_mode_restriction_does_not_read_older_stebbs_master_spellings(
     tmp_path: Path,
-    legacy_key: str,
+    physics: dict,
 ) -> None:
+    """gh#2671: older spellings of the master toggle are keys the model check
+    refuses; the public gate neither reads them nor fails on them."""
     from supy.cmd.validate_config import _experimental_features_restriction
 
-    payload = {"model": {"physics": {legacy_key: {"value": 1}}}}
     config_path = tmp_path / "public-legacy.yml"
-    _write_yaml(config_path, payload)
+    _write_yaml(config_path, {"model": {"physics": physics}})
 
-    ok, restrictions, read_error = _experimental_features_restriction(
-        str(config_path), "public"
-    )
-
-    assert ok is False
-    assert "STEBBS is enabled" in restrictions[0]
-    assert read_error is None
-
-    payload["model"]["physics"][legacy_key]["value"] = 0
-    _write_yaml(config_path, payload)
     ok, restrictions, read_error = _experimental_features_restriction(
         str(config_path), "public"
     )
@@ -1768,64 +1711,12 @@ def test_public_mode_restriction_honours_legacy_stebbs_aliases(
     assert read_error is None
 
 
-@pytest.mark.parametrize("legacy_key", ["stebbsmethod", "stebbs_method"])
-def test_public_mode_restriction_rejects_mixed_stebbs_master_aliases(
-    tmp_path: Path,
-    legacy_key: str,
-) -> None:
-    from supy.cmd.validate_config import _experimental_features_restriction
-
-    payload = {
-        "model": {
-            "physics": {
-                "stebbs": {"enabled": {"value": False}},
-                legacy_key: {"value": 1},
-            }
-        }
-    }
-    config_path = tmp_path / "public-mixed-master.yml"
-    _write_yaml(config_path, payload)
-
-    ok, restrictions, read_error = _experimental_features_restriction(
-        str(config_path), "public"
-    )
-
-    assert ok is False
-    assert "Invalid STEBBS physics configuration" in restrictions[0]
-    assert legacy_key in restrictions[0]
-    assert read_error is None
-
-
-def test_public_mode_restriction_rejects_duplicate_legacy_stebbs_aliases(
+def test_public_mode_restriction_leaves_older_nested_stebbs_spelling_to_model_check(
     tmp_path: Path,
 ) -> None:
-    from supy.cmd.validate_config import _experimental_features_restriction
-
-    payload = {
-        "model": {
-            "physics": {
-                "stebbsmethod": {"value": 0},
-                "stebbs_method": {"value": 1},
-            }
-        }
-    }
-    config_path = tmp_path / "public-duplicate-master.yml"
-    _write_yaml(config_path, payload)
-
-    ok, restrictions, read_error = _experimental_features_restriction(
-        str(config_path), "public"
-    )
-
-    assert ok is False
-    assert "Invalid STEBBS physics configuration" in restrictions[0]
-    assert "stebbsmethod" in restrictions[0]
-    assert "stebbs_method" in restrictions[0]
-    assert read_error is None
-
-
-def test_public_mode_restriction_rejects_duplicate_nested_stebbs_aliases(
-    tmp_path: Path,
-) -> None:
+    """gh#2671: the public gate reads the block as written and does not fold
+    ``outer_cap_fraction`` onto ``capacitance``; with STEBBS disabled nothing is
+    restricted, and the model check refuses the older spelling instead."""
     from supy.cmd.validate_config import _experimental_features_restriction
 
     payload = {
@@ -1846,10 +1737,8 @@ def test_public_mode_restriction_rejects_duplicate_nested_stebbs_aliases(
         str(config_path), "public"
     )
 
-    assert ok is False
-    assert "Invalid STEBBS physics configuration" in restrictions[0]
-    assert "outer_cap_fraction" in restrictions[0]
-    assert "capacitance" in restrictions[0]
+    assert ok is True
+    assert restrictions == []
     assert read_error is None
 
 

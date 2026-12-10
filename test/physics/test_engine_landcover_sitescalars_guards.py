@@ -25,7 +25,6 @@ _DEFAULTED_SITE_SCALARS = (
     "zdm_in",
     "pipecapacity",
     "runofftowater",
-    "narp_trans_site",
     "n_buildings",
     "h_std",
     "lambda_c",
@@ -214,11 +213,11 @@ _WITNESS_CASES = [
         id="site-scalar-null-pipecapacity",
     ),
     pytest.param(
-        ("properties", "narp_trans_site"),
+        ("properties", "pipecapacity"),
         {"value": "invalid"},
-        "sites[gridiv=1].properties.narp_trans_site",
-        ("narp_trans_site",),
-        id="site-scalar-malformed-narp_trans_site",
+        "sites[gridiv=1].properties.pipecapacity",
+        ("pipecapacity",),
+        id="site-scalar-malformed-pipecapacity",
     ),
     # Land-cover scalars subsystem: missing, null, malformed
     pytest.param(
@@ -323,7 +322,6 @@ def test_inactive_paved_only_omission_is_bit_identical(sample_bridge_inputs):
     )
     props = cfg_kept["sites"][0]["properties"]
     props["runofftowater"] = {"value": 0.45}
-    props["narp_trans_site"] = {"value": 0.37}
     props["n_buildings"] = {"value": 42}
     props["h_std"] = {"value": 9.5}
     props["lambda_c"] = {"value": 2.4}
@@ -343,7 +341,7 @@ def test_inactive_paved_only_omission_is_bit_identical(sample_bridge_inputs):
 
     cfg_omitted = deepcopy(cfg_kept)
     o_props = cfg_omitted["sites"][0]["properties"]
-    for key in ("runofftowater", "narp_trans_site", "n_buildings", "h_std", "lambda_c"):
+    for key in ("runofftowater", "n_buildings", "h_std", "lambda_c"):
         o_props.pop(key, None)
     o_lc = o_props["land_cover"]
     for surf in _SURFACES:

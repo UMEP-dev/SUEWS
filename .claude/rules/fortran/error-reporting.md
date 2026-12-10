@@ -97,7 +97,12 @@ CALL ErrorHint(15, 'In compute_bar, input at lower bound', value, value2, notUse
 - `modState` is OPTIONAL -- pass it where available (it enables the
   thread-safe per-grid warning channel introduced in GH#1042).
 - Codes 1-99 map to hard-coded text in `src/suews/src/suews_ctrl_error.f95::ErrorHint`. [fact: git grep -n -i "SUBROUTINE ErrorHint" src/suews/src/suews_ctrl_error.f95]
-  Add a new code only with an accompanying change in that file.
+  Add a new code only with an accompanying change in that file, and give it the
+  next number after the highest code that is live or retired (see "Retire
+  unused `ErrorHint` codes" below), never a lower unused number such as 5, 12
+  or 16 [fact: git grep -n -E "errh == (5|12|16)\)" src/suews/src/suews_ctrl_error.f95 (no match)]. If no number below 100 is left, report a warning through
+  `modState%errorstate%report` and a fatal error through a registered `100+`
+  code instead. [decision: software maintainer, 2026-12-09]
 - For non-fatal warnings without a numbered code, report through the
   per-grid state so the message survives the timestep and reaches the user
   (GH#1737):
@@ -115,6 +120,20 @@ CALL ErrorHint(15, 'In compute_bar, input at lower bound', value, value2, notUse
   entry with the current timestep, and SuPy surfaces the log as
   `SUEWSSimulation.kernel_warnings`. Do not add a module-level warning
   buffer: it is shared between parallel grid workers.
+
+---
+
+## Retire unused `ErrorHint` codes
+
+[decision: software maintainer, 2026-12-09] [procedure: Principle 1]
+Recognised from the diff when a change removes the last uncommented `CALL ErrorHint(<code>, ...)` for a code, or removes a branch of `ErrorHint` (origin: #2640, which left codes 34 and 40 without callers; #2752, which found most of the 74 codes uncalled; BLUEWS removal, `dev-ref/BLUEWS_REACTIVATION.md`, which left codes 22-25).
+
+- A code in 1-99 that no uncommented `CALL ErrorHint` in `src/suews` or `src/suews_bridge` passes is retired, in the change that removes its last call: its branch in `ErrorHint` is removed, and its number, message and severity (warning or fatal) are added to the retired-codes comment table inside `ErrorHint`. The full branch, including which values it printed, stays in git history.
+- A retired number is never given a different message, so a code quoted in an old log or forum post keeps a single meaning. Restoring the module that raised it may restore the code with its recorded message and severity; its row then leaves the table.
+- A change that retires a code states in its PR how the caller scan was run (every numeric first argument of an uncommented `CALL ErrorHint`, matched case-insensitively and anywhere on a line, with continued lines joined and comment lines dropped) and that no call passes the code as a variable.
+- A branch whose code still has an uncommented call is never removed: the call would then get the fatal `'unknown problem'` text.
+- Callers outside this repository (for example a WRF coupling, which builds with `wrf` defined) are not scanned. One that passes a retired code gets the `'unknown problem'` text, which is fatal even where the code used to be a warning [fact: git grep -n "text1 = 'unknown problem'" src/suews/src/suews_ctrl_error.f95 && git grep -n "flag_continue_on_error = .FALSE." src/suews/src/suews_ctrl_error.f95], so a retiring PR lists this under its known limits.
+- Fatal codes `100+` (`set_supy_error`) are not covered here; their registry is the header described in "Register new error codes".
 
 ---
 

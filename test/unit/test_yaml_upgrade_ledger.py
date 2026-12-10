@@ -457,6 +457,8 @@ def test_detaching_keeps_order_values_and_unshared_nodes():
     [
         ("2025.10", "storageheatmethod", {"value": 3}),
         ("2026.5", "storage_heat", 3),
+        ("2026.5", "storage_heat", 3.0),
+        ("2026.5", "storage_heat", {"value": 3.0}),
         ("2026.5", "storage_heat", "S17"),
         ("2026.5", "storage_heat", {"value": "S17"}),
         ("2026.5", "storage_heat", {"anohm": {"value": 3}}),
@@ -493,6 +495,7 @@ def test_legacy_anohm_code_3_emits_converter_warning_and_advisory(
         ("2026.5", "storage_heat", True),
         ("2026.5", "storage_heat", False),
         ("2026.5", "storage_heat", {"value": True}),
+        ("2026.5", "storage_heat", 3.5),
     ],
 )
 def test_anohm_warning_does_not_fire_for_dev3_plus_or_other_codes(

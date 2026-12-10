@@ -1651,7 +1651,10 @@ def _warn_if_legacy_anohm_selected(cfg: dict) -> None:
             except (TypeError, ValueError):
                 pass
         is_anohm = (
-            isinstance(val, int) and not isinstance(val, bool) and val == 3
+            isinstance(val, numbers.Real)
+            and not isinstance(val, bool)
+            and math.isfinite(val)
+            and val == 3
         ) or (isinstance(val, str) and val.strip() == "3")
         if is_anohm:
             _log(

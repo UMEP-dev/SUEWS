@@ -70,7 +70,7 @@
   {
    "release": "source",
    "lineage_point": "2026.6.dev26",
-   "commit": "78d2e591d4e5b3c6a9703476d25f9b92c5d51284",
+   "commit": "1d95d88e9",
    "label": "2026.6.dev26",
    "supy": "0+unknown",
    "pydantic": "2.14.4",
@@ -83,9 +83,9 @@
  ],
  "verdict_counts": {
   "NEEDS GUARD": 7,
-  "NOT DETECTABLE FROM THE SCHEMA": 14,
+  "NOT DETECTABLE FROM THE SCHEMA": 16,
   "NOT FOUND": 27,
-  "SAME": 335,
+  "SAME": 333,
   "SAME (accepted)": 12
  },
  "same_with_a_unit_unrecorded": 11,
@@ -7939,7 +7939,7 @@
   {
    "line": 2,
    "owner": "SurfaceProperties",
-   "at": "2025.12",
+   "at": "2025.10",
    "kind": "rename",
    "old": "chanohm",
    "new": "ch_anohm",
@@ -7964,10 +7964,9 @@
      "PavedProperties",
      "WaterProperties"
     ],
-    "old_searched_in": [
-     "2025.10.15"
-    ],
+    "old_searched_in": [],
     "new_searched_in": [
+     "2025.10.15",
      "2025.11.20",
      "2026.1.28",
      "2026.4.3",
@@ -7979,7 +7978,7 @@
   {
    "line": 3,
    "owner": "SurfaceProperties",
-   "at": "2025.12",
+   "at": "2025.10",
    "kind": "rename",
    "old": "cpanohm",
    "new": "rho_cp_anohm",
@@ -8004,10 +8003,9 @@
      "PavedProperties",
      "WaterProperties"
     ],
-    "old_searched_in": [
-     "2025.10.15"
-    ],
+    "old_searched_in": [],
     "new_searched_in": [
+     "2025.10.15",
      "2025.11.20",
      "2026.1.28",
      "2026.4.3",
@@ -8019,7 +8017,7 @@
   {
    "line": 4,
    "owner": "SurfaceProperties",
-   "at": "2025.12",
+   "at": "2025.10",
    "kind": "rename",
    "old": "kkanohm",
    "new": "k_anohm",
@@ -8044,10 +8042,9 @@
      "PavedProperties",
      "WaterProperties"
     ],
-    "old_searched_in": [
-     "2025.10.15"
-    ],
+    "old_searched_in": [],
     "new_searched_in": [
+     "2025.10.15",
      "2025.11.20",
      "2026.1.28",
      "2026.4.3",
@@ -8059,7 +8056,7 @@
   {
    "line": 5,
    "owner": "ThermalLayers",
-   "at": "2025.12",
+   "at": "2025.10",
    "kind": "rename",
    "old": "cp",
    "new": "rho_cp",
@@ -8078,10 +8075,9 @@
     "defs_searched": [
      "ThermalLayers"
     ],
-    "old_searched_in": [
-     "2025.10.15"
-    ],
+    "old_searched_in": [],
     "new_searched_in": [
+     "2025.10.15",
      "2025.11.20",
      "2026.1.28",
      "2026.4.3",
@@ -8093,7 +8089,7 @@
   {
    "line": 6,
    "owner": "ModelPhysics",
-   "at": "2025.12",
+   "at": "2025.10",
    "kind": "rename",
    "old": "diagmethod",
    "new": "rslmethod",
@@ -8112,10 +8108,9 @@
     "defs_searched": [
      "ModelPhysics"
     ],
-    "old_searched_in": [
-     "2025.10.15"
-    ],
+    "old_searched_in": [],
     "new_searched_in": [
+     "2025.10.15",
      "2025.11.20",
      "2026.1.28",
      "2026.4.3",
@@ -8127,7 +8122,7 @@
   {
    "line": 7,
    "owner": "ModelPhysics",
-   "at": "2025.12",
+   "at": "2025.10",
    "kind": "rename",
    "old": "localclimatemethod",
    "new": "rsllevel",
@@ -8146,10 +8141,9 @@
     "defs_searched": [
      "ModelPhysics"
     ],
-    "old_searched_in": [
-     "2025.10.15"
-    ],
+    "old_searched_in": [],
     "new_searched_in": [
+     "2025.10.15",
      "2025.11.20",
      "2026.1.28",
      "2026.4.3",
@@ -13562,9 +13556,12 @@
        "default": "0"
       }
      }
-    }
+    },
+    "converter_functions": [
+     "_loader_class_renames"
+    ]
    },
-   "verdict": "SAME"
+   "verdict": "NOT DETECTABLE FROM THE SCHEMA"
   },
   {
    "line": 182,
@@ -13829,7 +13826,6 @@
      }
     },
     "converter_functions": [
-     "_migrate_2026_1_to_current",
      "_select_scheduled_setpoint_method"
     ]
    },
@@ -25204,9 +25200,12 @@
        "default": "0"
       }
      }
-    }
+    },
+    "converter_functions": [
+     "_loader_class_renames"
+    ]
    },
-   "verdict": "SAME"
+   "verdict": "NOT DETECTABLE FROM THE SCHEMA"
   },
   {
    "line": 449,
@@ -26099,7 +26098,6 @@
      }
     },
     "converter_functions": [
-     "_migrate_2026_1_to_current",
      "_select_scheduled_setpoint_method"
     ]
    },

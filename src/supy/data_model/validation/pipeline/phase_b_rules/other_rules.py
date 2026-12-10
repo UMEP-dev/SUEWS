@@ -1185,7 +1185,7 @@ def _check_initial_soilstore(
         not omitted
         and cur_val is not None
         and cap_val > 0.0
-        and cur_val < SOILSTORE_DRY_START_MM
+        and 0.0 <= cur_val < SOILSTORE_DRY_START_MM
         and cur_val <= cap_val
     ):
         return [

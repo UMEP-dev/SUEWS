@@ -1896,10 +1896,24 @@ class SUEWSConfig(DataModelBase):
                     getattr(surface, "soil_store_capacity", None)
                 )
                 store = self._extract_numeric_scalar(state.soilstore)
-                if sfr is None or not (sfr > 0) or cap is None or store is None:
+                if (
+                    sfr is None
+                    or cap is None
+                    or store is None
+                    or not (
+                        math.isfinite(sfr)
+                        and math.isfinite(cap)
+                        and math.isfinite(store)
+                    )
+                    or not (sfr > 0)
+                ):
                     continue
                 path = f"{site_label}, initial_states.{surface_name}.soilstore"
-                if cap > 0 and store < SOILSTORE_DRY_START_MM:
+                if (
+                    cap > 0
+                    and 0.0 <= store <= cap
+                    and store < SOILSTORE_DRY_START_MM
+                ):
                     warnings.warn(
                         f"{path} = {store:g} mm is below "
                         f"{SOILSTORE_DRY_START_MM:g} mm, so the {surface_name} "

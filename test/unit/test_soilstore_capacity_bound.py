@@ -176,17 +176,34 @@ def test_zero_capacity_rejects_positive_store_in_validator(sample_dict, soilstor
 
 
 def test_small_capacity_rejects_store_above_capacity(sample_dict):
-    """A 5 mm store with 8 mm initial soilstore still needs input."""
+    """A 5 mm store with 8 mm initial soilstore needs input and does not warn dry."""
     # ARRANGE
     data = _paved(sample_dict, 5.0, 8.0)
+
+    # ACT
+    cfg, messages = _load(data)
+    report = _validate(data)
+
+    # ASSERT
+    assert cfg.sites[0].initial_states.paved.soilstore.value == pytest.approx(8.0)
+    assert messages == [], messages
+    errors = _paved_issues(report.errors)
+    assert len(errors) == 1, errors
+    assert errors[0].verdict == "needs_input"
+    assert not any("starts dry" in i.message for i in _paved_issues(report.warnings))
+
+
+def test_negative_soilstore_does_not_warn_dry_start(sample_dict):
+    """A negative initial soilstore is rejected without a contradictory dry-start warning."""
+    # ARRANGE
+    data = _paved(sample_dict, 100.0, -5.0)
 
     # ACT
     report = _validate(data)
 
     # ASSERT
-    errors = _paved_issues(report.errors)
-    assert len(errors) == 1, errors
-    assert errors[0].verdict == "needs_input"
+    assert not report.is_valid
+    assert not any("starts dry" in i.message for i in _paved_issues(report.warnings))
 
 
 def test_large_capacity_store_at_or_above_ten_is_unchanged(sample_dict):

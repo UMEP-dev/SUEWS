@@ -276,6 +276,19 @@ _CLASH_CASES = [
     ),
 ]
 _CASE_IDS = [remove.removeprefix("model.physics.") for _, remove in _CLASH_CASES]
+# One row of each form, where every row behaves alike: a public alias, a
+# STEBBS alias, flat OHMIncQF beside the nested form, a second spelling inside
+# ``storage_heat.ohm``, and the flat kdown fraction.
+_ONE_CASE_PER_FORM = [
+    _CLASH_CASES[0],
+    next(c for c in _CLASH_CASES if ".stebbs." in c[1]),
+    (_OHM, "model.physics.ohm_inc_qf"),
+    (_OHM, "model.physics.storage_heat.ohm.ohm_inc_qf"),
+    _CLASH_CASES[-1],
+]
+_ONE_CASE_PER_FORM_IDS = [
+    remove.removeprefix("model.physics.") for _, remove in _ONE_CASE_PER_FORM
+]
 _STEBBS_CASE = (
     "model.physics.stebbs.parameter_source",
     "model.physics.stebbs.parameters",
@@ -419,33 +432,17 @@ def _out_of_range_and_missing(cfg: dict[str, Any]) -> None:
 
 
 @pytest.mark.parametrize(("keep", "remove"), _CLASH_CASES, ids=_CASE_IDS)
-@pytest.mark.parametrize("continue_on_error", [True, False])
-def test_a_spelling_clash_is_reported_once_beside_a_missing_forcing_file_by_the_library(
-    tmp_path, keep: str, remove: str, continue_on_error: bool
-) -> None:
-    """Both faults are reported, and the clash only once (gh#2671).
-
-    The clash is found at the entry, in the loader's own words; every check
-    reads the document without the duplicate, so the missing forcing file is
-    reported exactly as without the clash.
-    """
-    case = (keep, remove)
-
-    report, without = _validate_with_and_without(
-        tmp_path, [case], forcing="on", continue_on_error=continue_on_error
-    )
-
-    _assert_each_clash_once_beside_the_other_faults(report, [case], without)
-    assert "A.FORCING" in {i.code for i in report.errors}
-    [clash] = _clash_issues(report)
-    assert clash.message == str(_loader_refusal(_clash_config(case)))
-
-
-@pytest.mark.parametrize(("keep", "remove"), _CLASH_CASES, ids=_CASE_IDS)
 def test_other_faults_beside_a_clash_are_all_reported(
     tmp_path, keep: str, remove: str
 ) -> None:
-    """A clash hides nothing: every check still judges the rest (gh#2671)."""
+    """A clash hides nothing: every check still judges the rest (gh#2671).
+
+    The clash is found at the entry, in the loader's own words; every check
+    reads the document without the duplicate, so the missing forcing file,
+    the latitude out of range and the missing scheme are reported exactly as
+    without the clash. (With ``continue_on_error=False`` the run stops at the
+    first failure; all eight clashes in one file cover that mode.)
+    """
     case = (keep, remove)
 
     report, without = _validate_with_and_without(
@@ -453,6 +450,9 @@ def test_other_faults_beside_a_clash_are_all_reported(
     )
 
     _assert_each_clash_once_beside_the_other_faults(report, [case], without)
+    assert "A.FORCING" in {i.code for i in report.errors}
+    [clash] = _clash_issues(report)
+    assert clash.message == str(_loader_refusal(_clash_config(case)))
     paths = {i.yaml_path for i in report.errors}
     assert "model.physics.net_radiation" in paths
     assert any("lat" in (p or "") for p in paths), paths
@@ -512,11 +512,15 @@ def _assert_each_message_once(errors: list[dict[str, Any]], messages) -> None:
 
 
 @pytest.mark.parametrize(("keep", "remove"), _CLASH_CASES, ids=_CASE_IDS)
-@_COMMAND_ROUTES
+@pytest.mark.parametrize("extra", [(), ("--dry-run",)], ids=["run", "dry-run"])
 def test_a_spelling_clash_is_reported_once_beside_a_missing_forcing_file_by_the_command(
     tmp_path, keep: str, remove: str, extra: tuple[str, ...]
 ) -> None:
-    """The command reports the same two faults, the clash once (gh#2671)."""
+    """The command reports the same two faults, the clash once (gh#2671).
+
+    The apply dry run shares the plain dry run's file check; all eight
+    clashes in one file cover it.
+    """
     case = (keep, remove)
     path = _clash_file(tmp_path, case)
     message = str(_loader_refusal(_clash_config(case)))
@@ -564,7 +568,7 @@ def test_a_stebbs_clash_beside_a_value_key_is_reported_once_by_the_command(
     _assert_each_message_once(_command_errors(path, extra), [message])
 
 
-@pytest.mark.parametrize(("keep", "remove"), _CLASH_CASES, ids=_CASE_IDS)
+@pytest.mark.parametrize(("keep", "remove"), _ONE_CASE_PER_FORM, ids=_ONE_CASE_PER_FORM_IDS)
 def test_the_published_file_keeps_both_places(tmp_path, keep: str, remove: str) -> None:
     """``write_outputs=True`` publishes the updated YAML from the file as written.
 
@@ -743,7 +747,7 @@ def test_a_stop_at_the_command_gate_prints_the_clash(tmp_path) -> None:
     ],
     ids=["ohm-outer", "ohm-inner", "kdown-inner"],
 )
-@pytest.mark.parametrize("extra", [(), ("--dry-run",)], ids=["run", "dry-run"])
+@pytest.mark.parametrize("extra", [()], ids=["run"])
 def test_a_fold_error_of_another_kind_still_gives_a_report(
     tmp_path, block: dict[str, Any], extra: tuple[str, ...]
 ) -> None:

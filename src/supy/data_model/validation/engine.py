@@ -28,11 +28,8 @@ import yaml
 
 from ..core._yaml_io import safe_load_yaml
 from ..core.field_renames import read_physics_key
-from ..core.physics_families import (
-    SpellingClashError,
-    drop_spelling_clashes,
-    find_spelling_clashes,
-)
+from ..core.physics_families import drop_spelling_clashes, find_spelling_clashes
+from ..core.physics_orthogonal import SpellingClashError
 from ..core.profile import (
     normalise_hourly_profile_keys_in_raw_config,
     normalise_ten_minute_profile_keys_in_raw_config,
@@ -1072,10 +1069,12 @@ def _convert_source_to_current(
                 yaml_in=yaml_in,
             ),
         )
-    entry_issues = (
-        []
-        if source_label is None
-        else [
+    if source_label is None:
+        return document, None, [], None
+    return (
+        document,
+        source_label,
+        [
             Issue(
                 phase=first_phase,
                 severity=SEVERITY_WARNING,
@@ -1085,14 +1084,9 @@ def _convert_source_to_current(
                 category="PIPELINE",
                 verdict="notice",
             )
-        ]
+        ],
+        None,
     )
-    return document, source_label, entry_issues, None
-
-
-def _spelling_clashes(document: Any) -> list[tuple[str, SpellingClashError]]:
-    """Every value *document* writes in two places, with its path."""
-    return find_spelling_clashes(document)
 
 
 def _without_spelling_clashes(
@@ -1113,7 +1107,7 @@ def _without_spelling_clashes(
 def _spelling_clash_issues(
     clashes: list[tuple[str, SpellingClashError]], *, first_phase: str
 ) -> list[Issue]:
-    """One error for each clash in *clashes* (from :func:`_spelling_clashes`).
+    """One error for each clash in *clashes* (from :func:`find_spelling_clashes`).
 
     The entry reports every clash here, once (gh#2671); the checks read the
     document without the duplicates (:func:`_without_spelling_clashes`).
@@ -1130,6 +1124,22 @@ def _spelling_clash_issues(
         )
         for path, clash in clashes
     ]
+
+
+def read_without_spelling_clashes(
+    document: Any, *, first_phase: str
+) -> tuple[Any, list[Issue]]:
+    """The entry's reading of *document* for a check made before the engine.
+
+    Returns the document as every check reads it (each clash's duplicate
+    removed) and one error for each clash. The command's public-mode gate
+    decides on this reading, so it agrees with the library (gh#2671).
+    """
+    clashes = find_spelling_clashes(document)
+    return (
+        _without_spelling_clashes(document, clashes),
+        _spelling_clash_issues(clashes, first_phase=first_phase),
+    )
 
 
 def _phase_a_forcing_check(
@@ -1945,7 +1955,7 @@ class ValidationEngine:
         # The unified run reports a clash once and reads the document
         # without it, as in memory; the legacy staged selectors keep their
         # own reads.
-        clashes = _spelling_clashes(raw_for_policy) if pipeline_norm == "ABC" else []
+        clashes = find_spelling_clashes(raw_for_policy) if pipeline_norm == "ABC" else []
         policy_issues = _build_policy_issues(
             _without_spelling_clashes(raw_for_policy, clashes),
             mode_norm=mode_norm,
@@ -2161,7 +2171,7 @@ class ValidationEngine:
         # check reads the document without the duplicate, so each still
         # judges the rest of it (gh#2671). A clash is an error, not a policy
         # stop.
-        clashes = _spelling_clashes(raw_data)
+        clashes = find_spelling_clashes(raw_data)
         clash_issues = _spelling_clash_issues(clashes, first_phase=first_phase)
         checked_data = _without_spelling_clashes(raw_data, clashes)
         feature_issues = _build_policy_issues(
@@ -2229,10 +2239,7 @@ class ValidationEngine:
             if isinstance(yaml_path_attr, (str, Path)) and str(yaml_path_attr).strip():
                 bound_base_dir = Path(yaml_path_attr).resolve().parent
 
-        if (
-            "B" in pipeline_norm
-            and (not has_errors or continue_on_error)
-        ):
+        if "B" in pipeline_norm and (not has_errors or continue_on_error):
             phase_b_typed_source: BaseModel | ReadOnlyModelProxy | None = (
                 source
                 if isinstance(source, ReadOnlyModelProxy)
@@ -2261,10 +2268,7 @@ class ValidationEngine:
                     document_phases.append("B")
             has_errors = has_errors or phase_b_report.has_errors
 
-        if (
-            "C" in pipeline_norm
-            and (not has_errors or continue_on_error)
-        ):
+        if "C" in pipeline_norm and (not has_errors or continue_on_error):
             phase_c_report = _run_phase_c_in_memory(
                 working_data,
                 source_path=source_path,

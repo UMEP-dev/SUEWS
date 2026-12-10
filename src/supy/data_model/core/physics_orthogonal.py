@@ -73,8 +73,8 @@ class SpellingClashError(ValueError):
     ``snow_use``) or two forms of one value (flat ``ohm_inc_qf`` beside
     nested ``storage_heat.ohm.include_qf``). Every loader fold that refuses
     such a block raises this type; the validator reports every clash once,
-    at its entry (gh#2671), by running those same folds, and its later
-    checks do not report a listed clash again.
+    at its entry (gh#2671), by running those same folds, and its checks then
+    read the document without the place to remove.
 
     ``key`` is ``(class_name, keep, remove)``: the block's class, the place
     to keep and the place to remove, each a dotted path inside the block.

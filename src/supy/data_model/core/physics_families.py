@@ -386,10 +386,11 @@ def fold_physics_spellings(values: dict, class_name: str) -> dict:
 
 
 def _drop_path(values: dict, dotted: str) -> None:
+    """Remove the dotted path *dotted* from *values*, in place, if present."""
     *parents, leaf = dotted.split(".")
     for name in parents:
         values = values[name]
-    del values[leaf]
+    values.pop(leaf, None)
 
 
 def _block_clashes(block: Mapping, folds, class_name: str) -> list[SpellingClashError]:
@@ -452,11 +453,7 @@ def drop_spelling_clashes(
     once, so the validator's checks read it as loading would (gh#2671).
     """
     for path, _ in clashes:
-        *parents, leaf = path.split(".")
-        block: Any = document
-        for key in parents:
-            block = block[key]
-        block.pop(leaf, None)
+        _drop_path(document, path)
     return document
 
 

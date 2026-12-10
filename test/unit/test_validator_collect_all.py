@@ -249,7 +249,6 @@ def test_an_unrelated_error_does_not_hide_the_engine_contract(tmp_path) -> None:
     assert [i.code for i in stopped.errors] == ["A.FORCING"]
 
 
-# Every field with a second public spelling: (block path, current, other).
 # Every place a value can be written twice, as (place to keep, place to
 # remove): the two spellings of each aliased field, and the two forms of the
 # values a fold moves (OHMIncQF, the constant kdown direct fraction). These
@@ -565,6 +564,25 @@ def test_a_stebbs_clash_beside_a_value_key_is_reported_once_by_the_command(
     _assert_each_message_once(_command_errors(path, extra), [message])
 
 
+@pytest.mark.parametrize(("keep", "remove"), _CLASH_CASES, ids=_CASE_IDS)
+def test_the_published_file_keeps_both_places(tmp_path, keep: str, remove: str) -> None:
+    """``write_outputs=True`` publishes the updated YAML from the file as written.
+
+    The structure check now judges a clash file (on master it stopped at the
+    clash and published nothing), and the published file keeps the
+    duplicate for its author to remove: loading it refuses the same clash.
+    """
+    case = (keep, remove)
+    path = _clash_file(tmp_path, case)
+
+    validate_config(path, write_outputs=True)
+
+    published = tmp_path / "updated_config.yml"
+    assert published.exists()
+    cfg = yaml.safe_load(published.read_text(encoding="utf-8"))
+    assert str(_loader_refusal(cfg)) == str(_loader_refusal(_clash_config(case)))
+
+
 def _restricted_clash_file(tmp_path):
     """A clash beside a feature public mode refuses (STEBBS switched on)."""
     path = _clash_file(tmp_path, _CLASH_CASES[0])
@@ -604,6 +622,86 @@ def test_a_staged_selector_stopped_by_the_policy_reports_the_clash_as_before(
     codes = [issue.code for issue in report.errors]
     assert "MODE.PUBLIC.RESTRICTED_FEATURE" in codes
     assert not _clash_issues(report)
+
+
+def _two_snow_values(tmp_path, kept: Any, removed: Any | None):
+    """The sample with ``snow`` = *kept* and, unless None, ``snow_use`` = *removed*.
+
+    The two places hold different values, so a check that read the place to
+    remove would judge the file differently (public mode refuses snow on).
+    """
+    cfg = _config()
+    physics = cfg["model"]["physics"]
+    physics["snow"] = kept
+    if removed is not None:
+        physics["snow_use"] = removed
+    folder = tmp_path / ("with" if removed is not None else "without")
+    folder.mkdir()
+    path = folder / "config.yml"
+    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def _command_errors_json(path, *extra: str) -> list[tuple[Any, Any]]:
+    import json
+
+    result = CliRunner().invoke(
+        cli, ["validate", str(path), "--forcing", "off", "--format", "json", *extra]
+    )
+    envelope = json.loads(result.stdout)
+    errors = sorted((e.get("code"), e.get("yaml_path")) for e in envelope["errors"])
+    assert result.exit_code == (1 if errors else 0), result.output
+    return errors
+
+
+_SNOW_CLASH = ("A.PIPELINE.SPELLING_CLASH", "model.physics.snow_use")
+
+
+@pytest.mark.parametrize(
+    ("kept", "removed"),
+    [("disabled", 1), (1, "disabled")],
+    ids=["refused-value-in-the-duplicate", "refused-value-kept"],
+)
+def test_the_checks_judge_the_value_kept_not_the_duplicate(
+    tmp_path, kept: Any, removed: Any
+) -> None:
+    """Where the two places disagree, every route judges the place to keep.
+
+    The report is the report of the file holding only the kept value, plus
+    the clash once: on the library (stopping or not) and on the command,
+    including the command's own public-mode gate under ``--stop-on-error``,
+    which lists the clash beside its policy error.
+    """
+    with_clash = _two_snow_values(tmp_path, kept, removed)
+    without = _two_snow_values(tmp_path, kept, None)
+
+    for continue_on_error in (True, False):
+        report = validate_config(
+            with_clash, forcing="off", continue_on_error=continue_on_error
+        )
+        clean = validate_config(
+            without, forcing="off", continue_on_error=continue_on_error
+        )
+        assert [(i.code, i.yaml_path) for i in _clash_issues(report)] == [_SNOW_CLASH]
+        assert _other_errors(report) == _other_errors(clean)
+
+    for extra in ((), ("--stop-on-error",)):
+        expected = sorted([*_command_errors_json(without, *extra), _SNOW_CLASH])
+        assert _command_errors_json(with_clash, *extra) == expected
+
+
+def test_a_stop_at_the_command_gate_prints_the_clash(tmp_path) -> None:
+    """The table output of the command's policy stop names the clash too."""
+    path = _two_snow_values(tmp_path, 1, "disabled")
+
+    result = CliRunner().invoke(
+        cli, ["validate", str(path), "--forcing", "off", "--stop-on-error"]
+    )
+
+    assert result.exit_code == 1, result.output
+    assert "restricted in public mode" in result.output
+    assert result.output.count("snow_use") >= 1
+    assert "Values written in two places:" in result.output
 
 
 @pytest.mark.parametrize(

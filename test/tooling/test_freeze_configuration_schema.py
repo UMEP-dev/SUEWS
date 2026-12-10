@@ -13,7 +13,7 @@ import sys
 import sysconfig
 import typing
 
-from jsonschema import Draft7Validator
+from jsonschema import Draft7Validator, Draft201909Validator, Draft202012Validator
 import pytest
 
 pytestmark = [pytest.mark.tooling, pytest.mark.contract("C-SCHEMA", "C-TOOLING")]
@@ -249,9 +249,8 @@ def test_close_schema_closes_properties_named_like_testing_keywords() -> None:
     ("schema", "instance"),
     [
         ({"items": [OPEN]}, [{"a": 1, "extra": 1}]),
-        ({"dependencies": {"a": OPEN}}, {"a": 1, "extra": 1}),
     ],
-    ids=["draft-07 items array", "draft-07 schema dependency"],
+    ids=["draft-07 items array"],
 )
 def test_closed_draft_07_forms_refuse_unknown_keys(schema, instance) -> None:
     assert Draft7Validator(schema).is_valid(instance)
@@ -762,9 +761,81 @@ UNSAFE_BRANCH_SCHEMAS = [
 ]
 
 
+def _unsafe_dependency_schema(keyword: str, referenced: bool, parent: bool) -> dict:
+    """A dependency whose independent closure rejects a valid trigger key."""
+    branch = {"type": "object", "properties": {"b": {}}, "required": ["b"]}
+    schema = {}
+    if referenced:
+        schema["$defs"] = {"Alias": {"$ref": "#/$defs/Branch"}, "Branch": branch}
+        branch = {"$ref": "#/$defs/Alias"}
+    if parent:
+        schema.update(type="object", properties={"a": {}}, required=["a"])
+    schema[keyword] = {"a": branch}
+    return schema
+
+
+DEPENDENCY_CASES = [
+    (keyword, referenced, parent)
+    for keyword in ("dependencies", "dependentSchemas")
+    for referenced in (False, True)
+    for parent in (False, True)
+]
+
+
+@pytest.mark.parametrize(("keyword", "referenced", "parent"), DEPENDENCY_CASES)
+def test_dependency_closure_changes_acceptance(keyword, referenced, parent) -> None:
+    schema = _unsafe_dependency_schema(keyword, referenced, parent)
+    closed = json.loads(json.dumps(schema))
+    for node, _ in freezer.inner._walk(closed, "#"):
+        if node.get("type") == "object" and "properties" in node:
+            node["additionalProperties"] = False
+    validators = (
+        (Draft7Validator,)
+        if keyword == "dependencies"
+        else (Draft201909Validator, Draft202012Validator)
+    )
+    for validator in validators:
+        assert validator(schema).is_valid({"a": 1, "b": 2})
+        assert not validator(closed).is_valid({"a": 1, "b": 2})
+
+
+def test_property_name_dependencies_remain_closable() -> None:
+    schema = {
+        "type": "object",
+        "properties": {"a": {}, "b": {}},
+        "dependencies": {"a": ["b"]},
+    }
+    closed, opened = freezer.inner.close_schema(schema)
+    assert opened == ["#"]
+    assert closed == {**schema, "additionalProperties": False}
+    freezer.inner.validate_structure(closed)
+    freezer.inner.require_closed(closed)
+    validator = Draft7Validator(closed)
+    assert validator.is_valid({"a": 1, "b": 2})
+    assert not validator.is_valid({"a": 1})
+    assert not validator.is_valid({"a": 1, "b": 2, "extra": 3})
+
+
+UNSAFE_DEPENDENCY_SCHEMAS = [
+    pytest.param(
+        _unsafe_dependency_schema(keyword, referenced, parent),
+        f"under {keyword},",
+        id=f"{keyword}-ref-{referenced}-parent-{parent}",
+    )
+    for keyword, referenced, parent in DEPENDENCY_CASES
+]
+
+
 UNSAFE_SCHEMAS = [
     pytest.param(
-        {"$defs": {"Open": OPEN}, keyword: {"$ref": "#/$defs/Open"}},
+        {
+            "$defs": {"Open": OPEN},
+            keyword: (
+                {"a": {"$ref": "#/$defs/Open"}}
+                if keyword in {"dependencies", "dependentSchemas"}
+                else {"$ref": "#/$defs/Open"}
+            ),
+        },
         f"under {keyword},",
         id=f"{keyword}-ref",
     )
@@ -807,7 +878,10 @@ UNSAFE_SCHEMAS = [
 ]
 
 
-@pytest.mark.parametrize(("schema", "message"), UNSAFE_SCHEMAS + UNSAFE_BRANCH_SCHEMAS)
+@pytest.mark.parametrize(
+    ("schema", "message"),
+    UNSAFE_SCHEMAS + UNSAFE_BRANCH_SCHEMAS + UNSAFE_DEPENDENCY_SCHEMAS,
+)
 @pytest.mark.parametrize("already_closed", [False, True])
 def test_closing_and_check_refuse_unsafe_structure(
     isolated: Path, schema, message: str, already_closed: bool, capsys
@@ -817,7 +891,12 @@ def test_closing_and_check_refuse_unsafe_structure(
         for node, _ in freezer.inner._walk(schema, "#"):
             if "properties" in node:
                 node["additionalProperties"] = False
-    for guard in (freezer.inner.close_schema, freezer.inner.unclosed_objects):
+    for guard in (
+        freezer.inner.close_schema,
+        freezer.inner.validate_structure,
+        freezer.inner.require_closed,
+        freezer.inner.unclosed_objects,
+    ):
         with pytest.raises(freezer.inner.UnhandledSchemaForm, match=re.escape(message)):
             guard(schema)
     lineage, release = _newest_frozen(isolated)

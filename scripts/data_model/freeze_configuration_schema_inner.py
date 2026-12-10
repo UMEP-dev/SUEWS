@@ -149,9 +149,17 @@ def _def_name(pointer: str) -> str:
 # Keywords whose subschemas test an instance rather than constrain it to a
 # shape: closing an object below ``not`` makes the outer schema accept more,
 # and below ``if``, ``contains`` or ``propertyNames`` it changes what the test
-# selects. close_schema refuses an object with named properties anywhere
-# below one of them instead of closing it.
-NOT_CLOSABLE_UNDER = ("contains", "if", "not", "propertyNames")
+# selects. Schema dependencies constrain the same instance as their parent:
+# closing them independently can reject the trigger key or parent properties.
+# close_schema refuses named-property objects anywhere below these keywords.
+NOT_CLOSABLE_UNDER = (
+    "contains",
+    "if",
+    "not",
+    "propertyNames",
+    "dependencies",
+    "dependentSchemas",
+)
 
 
 def _local_ref(schema_doc: dict[str, Any], ref: Any, path: str):
@@ -182,6 +190,10 @@ def validate_structure(schema_doc: dict[str, Any]) -> None:
     not recognise properties declared in another conjunct. The same applies
     to parent/branch splits. Objects anywhere below oneOf are refused:
     narrowing its branches can turn a rejected multi-match into a single match.
+    Named-property objects below schema-valued dependencies or dependentSchemas
+    are also refused, including through reference chains; they constrain the
+    parent instance and cannot be closed independently. Property-name lists
+    in draft-07 dependencies are not schemas and remain unaffected.
     """
     seen: set[tuple[int, str | None]] = set()
 
@@ -195,11 +207,20 @@ def validate_structure(schema_doc: dict[str, Any]) -> None:
             _local_ref(schema_doc, node["$ref"], ROOT), active
         ):
             return True
-        return any(
-            has_properties(child, active)
-            for keyword in ("allOf", "anyOf", "oneOf")
-            for child in node.get(keyword, [])
-        ) or any(has_properties(node.get(key), active) for key in ("then", "else"))
+        return (
+            any(
+                has_properties(child, active)
+                for keyword in ("allOf", "anyOf", "oneOf")
+                for child in node.get(keyword, [])
+            )
+            or any(has_properties(node.get(key), active) for key in ("then", "else"))
+            or any(
+                has_properties(child, active)
+                for keyword in ("dependencies", "dependentSchemas")
+                for child in node.get(keyword, {}).values()
+                if _is_schema(child)
+            )
+        )
 
     def visit(node: Any, path: str, under: str | None = None) -> None:
         if not isinstance(node, dict) or (id(node), under) in seen:
@@ -257,7 +278,9 @@ def close_schema(schema_doc: dict[str, Any]) -> tuple[dict[str, Any], list[str]]
     ``additionalProperties: true`` or a value schema.
 
     Such an object anywhere below a ``NOT_CLOSABLE_UNDER`` keyword raises
-    ``UnhandledSchemaForm`` naming the keyword, closed already or not.
+    ``UnhandledSchemaForm`` naming the keyword, closed already or not. This
+    includes schema-valued ``dependencies`` and ``dependentSchemas`` (also
+    through references), but not draft-07 property-name list dependencies.
     """
     validate_structure(schema_doc)
     closed = copy.deepcopy(schema_doc)

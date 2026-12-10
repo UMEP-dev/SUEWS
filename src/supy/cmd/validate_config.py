@@ -1517,7 +1517,12 @@ _PRELOADED_YAML_UNSET = object()
 
 
 def _experimental_features_restriction_with_data(
-    user_yaml_file, mode, source_text: str | None = None, *, declash: bool = False
+    user_yaml_file,
+    mode,
+    source_text: str | None = None,
+    *,
+    declash: bool = False,
+    clash_issues_out: list | None = None,
 ):
     """Return public-mode experimental-feature violations and parsed YAML data.
 
@@ -1525,7 +1530,8 @@ def _experimental_features_restriction_with_data(
     the file is then parsed from that text and not opened again (gh#2671).
     With *declash* (the unified run) the violations are judged on the
     document without the duplicates of any value written in two places,
-    as the engine judges them (gh#2671).
+    as the engine judges them, and each such clash is appended as an issue
+    to *clash_issues_out* (when given) so a stop here can list it (gh#2671).
 
     Consults ``CANONICAL_BLOCKING_TABLE`` via ``blocking_for_profile`` so
     staged CLI execution enforces the exact same blocking profile gate as
@@ -1558,11 +1564,13 @@ def _experimental_features_restriction_with_data(
     except Exception as e:
         return False, [], f"Error reading YAML file: {e}", _PRELOADED_YAML_UNSET
 
-    checked_data = (
-        read_without_spelling_clashes(user_yaml_data, first_phase="A")[0]
+    checked_data, clash_issues = (
+        read_without_spelling_clashes(user_yaml_data, first_phase="A")
         if declash
-        else user_yaml_data
+        else (user_yaml_data, [])
     )
+    if clash_issues_out is not None:
+        clash_issues_out.extend(clash_issues)
     restrictions_violated = check_public_mode_restrictions(checked_data)
     if restrictions_violated:
         return False, restrictions_violated, None, user_yaml_data
@@ -1586,7 +1594,7 @@ def _experimental_features_restriction(user_yaml_file, mode):
 def _print_experimental_features_restriction(restrictions_violated, clash_errors=()):
     """Print the legacy table-mode experimental-feature restriction message.
 
-    *clash_errors* (``field``/``message`` mappings) are values written in two
+    *clash_errors* (``yaml_path``/``message`` mappings) are values written in two
     places, listed beside the restriction because the run stops here.
     """
     console.print(
@@ -1974,29 +1982,21 @@ def _execute_pipeline(
         )
     source_text = entry_text[0] if entry_text else None
 
+    gate_clash_issues: list = []
     (
         ok_experimental,
         restrictions_violated,
         read_error,
         preloaded_user_data,
     ) = _experimental_features_restriction_with_data(
-        user_yaml_file, mode, source_text=source_text, declash=pipeline == "ABC"
+        user_yaml_file,
+        mode,
+        source_text=source_text,
+        declash=pipeline == "ABC",
+        clash_issues_out=gate_clash_issues,
     )
     policy_issues = []
     policy_rule_evaluations: list[dict] = []
-
-    def _policy_reading(parsed):
-        """The document the policy reads, and the clashes the entry reports.
-
-        The unified run judges the policy on the document without the
-        duplicates of a value written in two places, as the engine does;
-        the legacy staged selectors read the file as written (gh#2671).
-        """
-        if pipeline != "ABC":
-            return parsed, []
-        from ..data_model.validation.engine import read_without_spelling_clashes
-
-        return read_without_spelling_clashes(parsed, first_phase=pipeline[0])
 
     if not ok_experimental:
         if read_error:
@@ -2015,7 +2015,7 @@ def _execute_pipeline(
             )
 
             policy_issues = build_experimental_feature_issues(
-                _policy_reading(preloaded_user_data)[0], mode=mode, phase=pipeline[0]
+                preloaded_user_data, mode=mode, phase=pipeline[0]
             )
             policy_rule_evaluations = [
                 build_experimental_feature_record(policy_issues, mode=mode).to_dict()
@@ -2029,7 +2029,7 @@ def _execute_pipeline(
                     "code": issue.code,
                     "yaml_path": issue.yaml_path,
                 }
-                for issue in _policy_reading(preloaded_user_data)[1]
+                for issue in gate_clash_issues
             ]
             if out_format == "json":
                 return _emit_pipeline_startup_error(
@@ -2069,7 +2069,7 @@ def _execute_pipeline(
 
             preloaded_user_data = dev_parsed
             policy_issues = build_experimental_feature_issues(
-                _policy_reading(dev_parsed)[0], mode=mode, phase=pipeline[0]
+                dev_parsed, mode=mode, phase=pipeline[0]
             )
             policy_rule_evaluations = [
                 build_experimental_feature_record(policy_issues, mode=mode).to_dict()

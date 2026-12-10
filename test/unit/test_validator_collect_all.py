@@ -583,6 +583,29 @@ def test_the_published_file_keeps_both_places(tmp_path, keep: str, remove: str) 
     assert str(_loader_refusal(cfg)) == str(_loader_refusal(_clash_config(case)))
 
 
+def test_stopping_at_the_first_failure_stops_after_the_clash(tmp_path) -> None:
+    """With ``continue_on_error=False`` a clash is the first failure.
+
+    The clash is found at the entry, so the run stops after the structure
+    check as at any other structural error: a latitude out of range beside it
+    is reported only when the run goes on (``continue_on_error=True``).
+    """
+    case = _CLASH_CASES[0]
+    cfg = _clash_config(case)
+    cfg["sites"][0]["properties"]["lat"] = {"value": 500.0}
+    path = tmp_path / "config.yml"
+    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+
+    stopped = validate_config(path, forcing="off", continue_on_error=False)
+    collected = validate_config(path, forcing="off", continue_on_error=True)
+
+    assert [p.phase for p in stopped.phases] == ["A"]
+    assert [(i.code, i.yaml_path) for i in stopped.errors] == [
+        ("A.PIPELINE.SPELLING_CLASH", case[1])
+    ]
+    assert "GEOGRAPHY.LAT" in [i.code for i in collected.errors]
+
+
 def _restricted_clash_file(tmp_path):
     """A clash beside a feature public mode refuses (STEBBS switched on)."""
     path = _clash_file(tmp_path, _CLASH_CASES[0])
@@ -643,8 +666,6 @@ def _two_snow_values(tmp_path, kept: Any, removed: Any | None):
 
 
 def _command_errors_json(path, *extra: str) -> list[tuple[Any, Any]]:
-    import json
-
     result = CliRunner().invoke(
         cli, ["validate", str(path), "--forcing", "off", "--format", "json", *extra]
     )
@@ -676,14 +697,23 @@ def test_the_checks_judge_the_value_kept_not_the_duplicate(
     without = _two_snow_values(tmp_path, kept, None)
 
     for continue_on_error in (True, False):
-        report = validate_config(
-            with_clash, forcing="off", continue_on_error=continue_on_error
-        )
-        clean = validate_config(
-            without, forcing="off", continue_on_error=continue_on_error
-        )
-        assert [(i.code, i.yaml_path) for i in _clash_issues(report)] == [_SNOW_CLASH]
-        assert _other_errors(report) == _other_errors(clean)
+        for write_outputs in (False, True):
+            report = validate_config(
+                with_clash,
+                forcing="off",
+                continue_on_error=continue_on_error,
+                write_outputs=write_outputs,
+            )
+            clean = validate_config(
+                without,
+                forcing="off",
+                continue_on_error=continue_on_error,
+                write_outputs=write_outputs,
+            )
+            assert [(i.code, i.yaml_path) for i in _clash_issues(report)] == [
+                _SNOW_CLASH
+            ]
+            assert _other_errors(report) == _other_errors(clean)
 
     for extra in ((), ("--stop-on-error",)):
         expected = sorted([*_command_errors_json(without, *extra), _SNOW_CLASH])
@@ -700,8 +730,8 @@ def test_a_stop_at_the_command_gate_prints_the_clash(tmp_path) -> None:
 
     assert result.exit_code == 1, result.output
     assert "restricted in public mode" in result.output
-    assert result.output.count("snow_use") >= 1
     assert "Values written in two places:" in result.output
+    assert "model.physics.snow_use:" in result.output
 
 
 @pytest.mark.parametrize(

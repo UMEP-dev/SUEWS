@@ -15,7 +15,13 @@ from pathlib import Path
 import pytest
 import yaml
 
-from supy.util.converter.yaml_upgrade import to_current_schema, upgrade_yaml
+from supy.data_model.configuration.migration import SchemaMigrator
+from supy.util.converter.yaml_upgrade import (
+    SoilMigrationContext,
+    YamlUpgradeError,
+    to_current_schema,
+    upgrade_yaml,
+)
 
 pytestmark = [
     pytest.mark.unit,
@@ -66,6 +72,60 @@ def test_2025_10_15_fixture_propagates_wallx1_via_upgrade_yaml(tmp_path):
     arch = _archetype(upgraded)
 
     # ASSERT
+    assert arch["fraction_heat_capacity_wall_external"]["value"] == pytest.approx(0.2)
+    assert arch["fraction_heat_capacity_roof_external"]["value"] == pytest.approx(0.2)
+
+
+@pytest.mark.parametrize("entry_point", ["upgrade_yaml", "schema_migrator"])
+def test_2025_10_observed_soil_context_preserves_wall_and_roof(tmp_path, entry_point):
+    """Both public routes forward soil evidence through the Wallx1 wrapper."""
+    raw = yaml.safe_load(_FIXTURE_2025_10.read_text(encoding="utf-8"))
+    raw["schema_version"] = "2025.10"
+    raw["model"]["physics"]["smdmethod"] = {"value": 1}
+    for surface in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil"):
+        raw["sites"][0]["properties"]["land_cover"][surface].update(
+            soildepth={"value": 200.0},
+            soilstorecap={"value": 80.0},
+            soil_field_capacity={"value": 0.6},
+        )
+    raw["sites"][0]["properties"]["soil_observation"] = {
+        "depth": 200.0,
+        "bulk_density": 1.25,
+        "soil_not_rocks": 0.8,
+    }
+    context = SoilMigrationContext(
+        layer_bounds={0: (0, 0.2)},
+        original_method=1,
+        forcing_manifest={
+            "completed": True,
+            "original_method": 1,
+            "source_unit": "m3 m-3",
+            "input_sha256": "a" * 64,
+            "output_sha256": "b" * 64,
+        },
+    )
+    input_path = tmp_path / "observed_2025_10.yml"
+    output_path = tmp_path / "upgraded.yml"
+    input_path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+
+    def convert(migration_context=None):
+        if entry_point == "schema_migrator":
+            return SchemaMigrator().migrate(raw, migration_context=migration_context)
+        upgrade_yaml(input_path, output_path, migration_context=migration_context)
+        return yaml.safe_load(output_path.read_text(encoding="utf-8"))
+
+    with pytest.raises(YamlUpgradeError, match="must be converted together"):
+        convert()
+    assert not output_path.exists()
+
+    upgraded = convert(context)
+    assert upgraded["model"]["physics"]["soil_moisture"]["value"] == "observed"
+    soil = upgraded["sites"][0]["properties"]["soil_observation"]
+    assert soil["layer_top"] == pytest.approx(0.0)
+    assert soil["layer_depth"] == pytest.approx(0.2)
+    assert soil["bulk_density"] == pytest.approx(1250.0)
+    assert "depth" not in soil
+    arch = _archetype(upgraded)
     assert arch["fraction_heat_capacity_wall_external"]["value"] == pytest.approx(0.2)
     assert arch["fraction_heat_capacity_roof_external"]["value"] == pytest.approx(0.2)
 

@@ -4240,12 +4240,16 @@ def _propagate_2025_10_wallx1_to_roof(cfg: dict) -> dict:
 
 
 def _with_2025_10_wallx1_propagation(
-    handler: Callable[[dict], dict],
-) -> Callable[[dict], dict]:
+    handler: Callable[..., dict],
+) -> Callable[..., dict]:
     """Wrap a 2025.12 route so 2025.10 configs propagate Wallx1 to Roofx1 first."""
 
-    def migrate(cfg: dict) -> dict:
-        return handler(_propagate_2025_10_wallx1_to_roof(cfg))
+    def migrate(cfg: dict, *, migration_context=None) -> dict:
+        return apply_migration_handler(
+            handler,
+            _propagate_2025_10_wallx1_to_roof(cfg),
+            migration_context=migration_context,
+        )
 
     return migrate
 

@@ -254,11 +254,11 @@ CONTAINS
          RETURN
       END IF
 
-      use_ehc_stability = config%StorageHeatMethod == SHM_EHC .AND. config%EHCSurfaceCoupling == 1 &
+      use_ehc_stability = modState%flagState%use_ehc .AND. config%EHCSurfaceCoupling == 1 &
                           .AND. config%control_ehc_stability > 0
       verify_ehc_stability = .FALSE.
       relax_ehc_stability = .FALSE.
-      IF (config%StorageHeatMethod == SHM_EHC .AND. &
+      IF (modState%flagState%use_ehc .AND. &
           (config%control_ehc_stability < 0 .OR. config%control_ehc_stability > 2)) THEN
          CALL set_supy_error(116, 'SUEWS_cal_Main: control_ehc_stability must be 0, 1 or 2')
          CALL sync_error_to_state(modState, clock%timer)
@@ -297,6 +297,8 @@ CONTAINS
             sfr_surf => siteInfo%sfr_surf, &
             ! radaition scheme flags
             use_beers => flagState%use_beers, &
+            use_ehc => flagState%use_ehc, &
+            use_ehc => flagState%use_ehc, &
             ! flagState
             flag_converge => flagState%flag_converge, &
             i_iter => flagState%i_iter, &
@@ -348,7 +350,7 @@ CONTAINS
             ! timestep-start snapshot that every nonlinear pass restores.
             ! Checkpoint entry disables the option in prepare_checkpoint_input;
             ! elapsed time also prevents reinitialisation on later timesteps.
-            IF (config%StorageHeatMethod == SHM_EHC .AND. config%EHCSurfaceCoupling == 1 &
+            IF (use_ehc .AND. config%EHCSurfaceCoupling == 1 &
                 .AND. config%control_ehc_initial_profile .AND. config%NetRadiationMethod > 1000 &
                 .AND. clock%timer%dt_since_start == clock%timer%tstep) THEN
                CALL ehc_init_envelope(config, clock, forcing, siteInfo, modState)
@@ -417,7 +419,7 @@ CONTAINS
             ! save surface temperature at the beginning of the time step
             tsfc_surf_stepstart = tsfc_surf
             ! ! TODO: ESTM work: to allow heterogeneous surface temperatures
-            IF (config%StorageHeatMethod == SHM_EHC .OR. config%NetRadiationMethod > 1000) THEN
+            IF (use_ehc .OR. config%NetRadiationMethod > 1000) THEN
                tsfc_roof_stepstart = tsfc_roof
                tsfc_wall_stepstart = tsfc_wall
             END IF
@@ -468,7 +470,7 @@ CONTAINS
                ! IMPORTANT: restore some initial states as they SHOULD NOT be changed during iterations
                IF (((.NOT. flag_converge) .AND. i_iter > 1) .OR. (flag_converge .AND. i_iter == 2)) THEN
                   CALL modState%check_and_reset_states(modState_tstepstart)
-                  IF (config%StorageHeatMethod == SHM_EHC) THEN
+                  IF (use_ehc) THEN
                      CALL reset_ehc_heat_state_for_tsurf_iteration( &
                         modState%heatState, modState_tstepstart%heatState)
                   END IF
@@ -703,7 +705,7 @@ CONTAINS
                END IF
                !============ Sensible heat flux end ===============
 
-               IF (config%StorageHeatMethod == SHM_EHC) THEN
+               IF (use_ehc) THEN
                   IF (Diagnose == 1) WRITE (*, *) 'Calling SUEWS_cal_Resistance with EHC residual QH...'
                   ! Relax once per pass: the residual-QH call relaxes against the values
                   ! accepted on the previous pass, not against the first call of this
@@ -859,7 +861,7 @@ CONTAINS
                RETURN
             END IF
 
-            IF (config%StorageHeatMethod == SHM_EHC) THEN
+            IF (use_ehc) THEN
                IF (Diagnose == 1) WRITE (*, *) 'Calling EHC_update_outputLine...'
                CALL EHC_update_outputLine( &
                   clock, & !input
@@ -1136,6 +1138,7 @@ CONTAINS
          )
 
          ASSOCIATE ( &
+            use_ehc => flagState%use_ehc, &
             flag_converge => flagState%flag_converge, &
             diagnose => config%diagnose, &
             StorageHeatMethod => config%StorageHeatMethod, &
@@ -1173,8 +1176,8 @@ CONTAINS
             temp_c => forcing%temp_c &
             )
 
-            use_building_facets_for_ehc = StorageHeatMethod == SHM_EHC .AND. NetRadiationMethod > 1000
-            use_implicit = StorageHeatMethod == SHM_EHC .AND. config%EHCSurfaceCoupling == 1
+            use_building_facets_for_ehc = use_ehc .AND. NetRadiationMethod > 1000
+            use_implicit = use_ehc .AND. config%EHCSurfaceCoupling == 1
             IF (use_implicit) THEN
                CALL ehc_implicit_qf_surface(sfr_surf, ehcDiag%ehc_q_indoor, qf_surf_ehc)
             END IF
@@ -1193,7 +1196,7 @@ CONTAINS
                                          QN_surf(WaterSurf) + qf_surf_ehc(WaterSurf) - QS_surf(WaterSurf) &
                                          - QE_surf(WaterSurf), avdens, avcp, RA_h, temp_c)
                END IF
-            ELSE IF (StorageHeatMethod == SHM_EHC) THEN
+            ELSE IF (use_ehc) THEN
                ! EHC solves QS from the current surface-temperature boundary.
                ! The next Tsurf iterate is therefore the temperature that would
                ! make aerodynamic sensible heat match the current surface energy
@@ -1237,7 +1240,7 @@ CONTAINS
             ! Initialise before the disjoint StorageHeatMethod / use_implicit
             ! branches so every path defines dif_tsfc_iter manifestly for -Wmaybe-uninitialized.
             dif_tsfc_iter = 0.0D0
-            IF (StorageHeatMethod /= SHM_EHC) THEN
+            IF (.NOT. use_ehc) THEN
                ! Exclude absent surfaces (sfr_surf == 0) from convergence
                ! stopping so their uncoupled temperatures cannot add
                ! iterations and leak into grid-scale fluxes.
@@ -1316,7 +1319,7 @@ CONTAINS
                   END IF
                END IF
                TSfc_C = DOT_PRODUCT(tsfc_surf, sfr_surf)
-            ELSE IF (StorageHeatMethod == SHM_EHC) THEN
+            ELSE IF (use_ehc) THEN
                ! The EHC Tsurf update is a fixed-point iterate inferred from the
                ! residual sensible heat flux. Keep that numerical iterate within
                ! a physical envelope so a bad residual cannot pollute heat or
@@ -1392,7 +1395,7 @@ CONTAINS
                ! PRINT *, ' abs. dif_tsfc: ', dif_tsfc_iter
             END IF
 
-            IF (StorageHeatMethod == SHM_EHC) THEN
+            IF (use_ehc) THEN
                ! EHC keeps the fixed-point iterate inside a symmetric physical
                ! envelope around air temperature.
                tsfc0_out_surf = MAX(MIN(tsfc_surf, Temp_C + tsfc_air_limit), Temp_C - tsfc_air_limit)
@@ -1569,6 +1572,7 @@ CONTAINS
          anthroEmisState => modState%anthroEmisState, &
          heatState => modState%heatState, &
          atmstate => modState%atmstate &
+         flagState => modState%flagState &
          )
 
          ASSOCIATE ( &
@@ -1597,7 +1601,8 @@ CONTAINS
                T2_c => atmstate%t2_C, &
                T_half_bldg_C => atmState%T_half_bldg_C, &
                Temp_C => forcing%Temp_C, &
-               QF_obs => forcing%QF_obs &
+               QF_obs => forcing%QF_obs, &
+               use_ehc => flagState%use_ehc &
                )
 
                IF (EmissionsMethod == 0) THEN ! use observed qf
@@ -1608,7 +1613,7 @@ CONTAINS
                   ! value; it omits the heating and cooling terms that the
                   ! modelled methods attribute to buildings, so it is likely
                   ! low in winter. Diagnostic only (EHC output group).
-                  IF (config%StorageHeatMethod == SHM_EHC) THEN
+                  IF (use_ehc) THEN
                      QF0_BEU(1) = ahemisPrm%anthro_heat%qf0_beu_working
                      QF0_BEU(2) = ahemisPrm%anthro_heat%qf0_beu_holiday
                      ehcDiag%qf_build = QF0_BEU(cal_weekday_index(DayofWeek_id(1)))*qf
@@ -2490,6 +2495,7 @@ CONTAINS
             use_stebbs => flagState%use_stebbs, &
             use_beers => flagState%use_beers, &
             use_spartacus => flagState%use_spartacus, &
+            use_ehc => flagState%use_ehc, &
             nlayer => siteInfo%nlayer, &
             ehcPrm => siteInfo%ehc, &
             pavedPrm => siteInfo%lc_paved, &
@@ -2961,7 +2967,7 @@ CONTAINS
                   QS_roof = qs
                   QS_wall = qs
 
-               ELSEIF (StorageHeatMethod == SHM_EHC) THEN
+               ELSEIF (use_ehc) THEN
                   IF (Diagnose == 1) WRITE (*, *) 'Calling extended ESTM...'
                   ! facets: seven suews standard facets + extra for buildings [roof, wall] (can be extended for heterogeneous buildings)
                   !
@@ -4216,7 +4222,8 @@ CONTAINS
       ASSOCIATE ( &
          snowState => modState%snowState, &
          heatState => modState%heatState, &
-         atmState => modState%atmState &
+         atmState => modState%atmState, &
+         flagState => modState%flagState &
          )
 
          ASSOCIATE ( &
@@ -4278,20 +4285,21 @@ CONTAINS
             SMDMethod => config%SMDMethod, &
             storageheatmethod => config%StorageHeatMethod, &
             NetRadiationMethod => config%NetRadiationMethod, &
-            Diagnose => config%Diagnose &
+            Diagnose => config%Diagnose, &
+            use_ehc => flagState%use_ehc &
             )
             ! tsfc_surf = heatState_out%tsfc_surf
             ! tsfc_roof = heatState_out%tsfc_roof
             ! tsfc_wall = heatState_out%tsfc_wall
 
             ! sfr_surf = [pavedPrm%sfr, bldgPrm%sfr, evetrPrm%sfr, dectrPrm%sfr, grassPrm%sfr, bsoilPrm%sfr, waterPrm%sfr]
-            use_building_facets_for_ehc = storageheatmethod == SHM_EHC .AND. NetRadiationMethod > 1000
-            IF (storageheatmethod == SHM_EHC .AND. config%EHCSurfaceCoupling == 1) THEN
+            use_building_facets_for_ehc = use_ehc .AND. NetRadiationMethod > 1000
+            IF (use_ehc .AND. config%EHCSurfaceCoupling == 1) THEN
                CALL ehc_implicit_qf_surface(sfr_surf, ehcDiag%ehc_q_indoor, qf_surf_ehc)
             ELSE
                qf_surf_ehc = qf
             END IF
-            IF (storageheatmethod == SHM_EHC) THEN
+            IF (use_ehc) THEN
                ! QF that enters no surface energy balance: on the explicit
                ! facet route the building tile's share, in the implicit
                ! coupling everything but the indoor input to the envelope
@@ -4475,6 +4483,7 @@ CONTAINS
          roughnessState => modState%roughnessState, &
          hydroState => modState%hydroState, &
          heatState => modState%heatState &
+         flagState => modState%flagState &
          )
 
          ASSOCIATE ( &
@@ -4530,7 +4539,8 @@ CONTAINS
             RoughLenHeatMethod => config%RoughLenHeatMethod, &
             RSLLevel => config%RSLLevel, &
             SnowUse => config%SnowUse, &
-            SMDMethod => config%SMDMethod &
+            SMDMethod => config%SMDMethod, &
+            use_ehc => flagState%use_ehc &
             )
             ASSOCIATE ( &
                LAIMax => [evetrPrm%lai%lai_max, dectrPrm%lai%lai_max, grassPrm%lai%lai_max], &
@@ -4615,7 +4625,7 @@ CONTAINS
                ! iteration; the remaining Tsfc -> QH -> L -> r_a feedback
                ! can oscillate in stable conditions. Retain the 0.5 r_a
                ! damping on relaxed passes from outer pass 2 onwards.
-               IF (apply_relaxation .AND. config%StorageHeatMethod == SHM_EHC .AND. config%EHCSurfaceCoupling == 1 &
+               IF (apply_relaxation .AND. use_ehc .AND. config%EHCSurfaceCoupling == 1 &
                    .AND. modState%flagState%i_iter > 1 .AND. ra_prev_iter > 0.0D0) THEN
                   RA = ra_prev_iter + ehc_implicit_ra_relax*(RA - ra_prev_iter)
                END IF

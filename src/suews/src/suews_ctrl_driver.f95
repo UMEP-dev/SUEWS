@@ -2483,7 +2483,7 @@ CONTAINS
          phenState => modState%phenState, &
          stebbsState => modState%stebbsState, &
          ohmState => modState%ohmState, &
-         flagState => modState%flagState
+         flagState => modState%flagState &
          )
 
          ASSOCIATE ( &

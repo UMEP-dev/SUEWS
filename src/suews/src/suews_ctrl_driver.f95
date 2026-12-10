@@ -2127,7 +2127,7 @@ CONTAINS
          ! Safely resolve roof/wall surface temps without MERGE on
          ! possibly-unallocated or zero-length allocatable arrays.
          IF (config%StorageHeatMethod == SHM_STEBBS &
-             .AND. (modState%flagState%use_stebbs) &
+             .AND. modState%flagState%use_stebbs &
              .AND. ALLOCATED(stebbsState%buildings)) THEN
             IF (SIZE(stebbsState%buildings) >= 1) THEN
                IF (ALLOCATED(stebbsState%buildings(1)%Textroof_C)) THEN
@@ -2487,9 +2487,9 @@ CONTAINS
          )
 
          ASSOCIATE ( &
-            use_stebbs => flagState%use_stebbs
-            use_beers => flagState%use_beers
-            use_spartacus => flagState%use_spartacus
+            use_stebbs => flagState%use_stebbs, &
+            use_beers => flagState%use_beers, &
+            use_spartacus => flagState%use_spartacus, &
             nlayer => siteInfo%nlayer, &
             ehcPrm => siteInfo%ehc, &
             pavedPrm => siteInfo%lc_paved, &

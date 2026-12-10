@@ -2905,7 +2905,11 @@ def test_validate_single_file_reports_engine_findings(tmp_path: Path) -> None:
     assert all(isinstance(err, ValidationError) for err in errors)
     tstep = [err for err in errors if err.field.startswith("model.control.tstep")]
     assert tstep, [err.to_dict() for err in errors]
-    assert {err.code for err in tstep} == {ErrorCode.VALIDATION_FAILED}
+    # One finding per type the field allows: a model type and an integer.
+    assert {err.code for err in tstep} == {
+        ErrorCode.TYPE_ERROR,
+        ErrorCode.INVALID_VALUE,
+    }
     assert "C.PYDANTIC.INT_PARSING" in {err.details["issue_code"] for err in tstep}
     assert {err.details["phase"] for err in tstep} == {"C"}
 
@@ -2955,3 +2959,71 @@ def test_validate_single_file_warns_on_its_retired_switches(tmp_path: Path) -> N
             path, {}, run_schema=False, run_pydantic=False
         )
     assert is_valid
+
+
+def test_validate_single_file_rejects_a_negative_fraction(tmp_path: Path) -> None:
+    """The library refuses a negative ``sfr`` as the dry run does."""
+    from supy.cmd.validate_config import validate_single_file
+
+    payload = _load_sample_dict()
+    _mutate_negative(payload)
+    path = tmp_path / "negative_sfr.yml"
+    _write_yaml(path, payload)
+
+    is_valid, errors = validate_single_file(path, {})
+
+    assert not is_valid
+    assert any("sfr" in (err.field or "") + err.message for err in errors), [
+        err.to_dict() for err in errors
+    ]
+
+
+def test_validate_single_file_reports_a_missing_physics_switch(tmp_path: Path) -> None:
+    """The library reports an undeclared ``model.physics`` switch."""
+    from supy.cmd.json_output import ErrorCode
+    from supy.cmd.validate_config import validate_single_file
+
+    payload = _load_sample_dict()
+    del payload["model"]["physics"]["net_radiation"]
+    path = tmp_path / "no_net_radiation.yml"
+    _write_yaml(path, payload)
+
+    is_valid, errors = validate_single_file(path, {})
+
+    assert not is_valid
+    assert ErrorCode.MISSING_REQUIRED_FIELD in {err.code for err in errors}
+
+
+_RECURSIVE_ALIAS = "a: &a [*a]\n"
+
+
+def test_dry_run_reports_an_engine_that_could_not_finish(tmp_path: Path) -> None:
+    """An engine exception is an incomplete entry, not a traceback.
+
+    With ``-p C --dry-run`` the other files keep their results.
+    """
+    from supy.cmd.validate_config import cli as validate_cli
+    from supy.cmd.validate_config import validate_single_file
+
+    bad = tmp_path / "recursive.yml"
+    bad.write_text(_RECURSIVE_ALIAS, encoding="utf-8")
+    good = tmp_path / "sample.yml"
+    _write_yaml(good, _load_sample_dict())
+
+    is_valid, errors = _dry_run_errors(bad)
+    assert not is_valid
+    assert [err["issue_code"] for err in errors] == ["validation_incomplete"]
+
+    result = CliRunner().invoke(
+        validate_cli,
+        ["-p", "C", "--dry-run", "--format", "json", str(bad), str(good)],
+    )
+    files = {
+        Path(rec["file"]).name: rec for rec in json.loads(result.stdout)["data"]["files"]
+    }
+    assert files["recursive.yml"]["valid"] is False
+    assert files["sample.yml"]["valid"] is True
+
+    lib_valid, lib_errors = validate_single_file(bad, {})
+    assert not lib_valid
+    assert [err.details["issue_code"] for err in lib_errors] == ["validation_incomplete"]

@@ -2601,6 +2601,53 @@ def test_dry_run_rejects_blocking_evaluation_record_without_error_severity(
     ), payload["errors"]
 
 
+@pytest.mark.parametrize("route", ["dry_run", "full_run"])
+def test_blocking_warning_beside_an_error_is_listed_with_the_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, route: str
+) -> None:
+    """A rule that blocks on WARNING severity is an error entry even beside an ERROR."""
+
+    def _warn_blocking_rule(_ctx: ValidationContext) -> list[ValidationResult]:
+        return [
+            ValidationResult(
+                status="WARNING",
+                category="PHYSICS",
+                parameter="model.physics.storage_heat",
+                message="blocking record beside an error",
+                verdict="needs_input",
+            )
+        ]
+
+    meta = RuleMetadata(
+        rule_id="warn_needs_input_beside_error",
+        phase="B",
+        blocking_class="invariant",
+        fix="none",
+    )
+    monkeypatch.setitem(
+        RulesRegistry.rules, "warn_needs_input_beside_error", _warn_blocking_rule
+    )
+    monkeypatch.setitem(
+        RulesRegistry.rule_metadata, "warn_needs_input_beside_error", meta
+    )
+    data = _load_sample_dict()
+    data["model"]["control"]["tstep"] = "five minutes"
+    cfg_path = _write_yaml(tmp_path / "warn_and_error.yml", data)
+
+    args = ["--format", "json", "--forcing", "off", str(cfg_path)]
+    if route == "dry_run":
+        args = ["--dry-run", *args]
+    result = CliRunner().invoke(validate_cli, args)
+    payload = json.loads(result.stdout)
+
+    assert result.exit_code != 0, result.output
+    messages = [err["message"] for err in payload["errors"]]
+    assert "blocking record beside an error" in messages, payload["errors"]
+    assert not any(
+        "blocking record beside an error" in str(warn) for warn in payload["warnings"]
+    ), payload["warnings"]
+
+
 def test_overflowing_numeric_physics_selector_returns_structured_report(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

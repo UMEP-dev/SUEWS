@@ -191,48 +191,25 @@ _DRY_RUN_ENVELOPE_CODES = {
 
 
 def _envelope_code(issue_code: str) -> dict:
-    """The envelope code fields for an engine finding's *issue_code*."""
+    """The envelope code fields for an engine finding's *issue_code*.
+
+    A model-check type error (``*_TYPE``) is ``TYPE_ERROR`` and any other
+    model-check value error ``INVALID_VALUE``, as the dry run's own model
+    check reported them before gh#2680.
+    """
     head, _, rest = issue_code.partition(".")
     bare = rest if head in {"A", "B", "C"} and rest else issue_code
     if bare in _DRY_RUN_ENVELOPE_CODES:
         code = ErrorCode[_DRY_RUN_ENVELOPE_CODES[bare]]
-    elif bare.startswith("MISSING_PARAM."):
+    elif bare.startswith("MISSING_PARAM.") or bare == "PYDANTIC.MISSING":
         code = ErrorCode.MISSING_REQUIRED_FIELD
+    elif bare.startswith("PYDANTIC.") and bare.endswith("_TYPE"):
+        code = ErrorCode.TYPE_ERROR
+    elif bare.startswith("PYDANTIC."):
+        code = ErrorCode.INVALID_VALUE
     else:
         code = ErrorCode.VALIDATION_FAILED
     return {"code": code.value, "code_name": code.name}
-
-
-def _blocking_findings(report) -> list:
-    """Findings below ERROR severity that make *report* blocking.
-
-    A rule can block through its evaluation record (``blocks`` or
-    ``needs_input``) or by not completing while its finding carries
-    WARNING severity; the dry run lists those as its errors, so the reason
-    reaches the table, the envelope and ``validate_single_file``.
-    """
-    found = []
-    for phase in report.phases:
-        if not phase.has_errors:
-            continue
-        rule_ids = set(phase.incomplete_rules)
-        rule_ids.update(
-            str(rec.get("rule_id"))
-            for rec in phase.rule_evaluations
-            if isinstance(rec, dict)
-            and rec.get("status") == "completed"
-            and (bool(rec.get("blocks", False)) or rec.get("verdict") == "needs_input")
-        )
-        for issue in phase.issues:
-            if issue.severity == "ERROR":
-                continue
-            if (
-                (issue.rule_id and issue.rule_id in rule_ids)
-                or issue.verdict in {"needs_input", "incomplete"}
-                or issue.code.startswith("VALIDATOR.RULE_FAILED.")
-            ):
-                found.append(issue)
-    return found
 
 
 def _dry_run_result(
@@ -281,27 +258,48 @@ def _dry_run_result(
             "warnings": [],
             "error_count": 1,
         }
-    report, _ = validate_for_publication(
-        resolved,
-        mode=mode,
-        forcing=forcing,
-        science_fixes=science_fixes,
-        continue_on_error=continue_on_error,
-        source_text=entry_text[0],
-        pipeline=pipeline,
-    )
+    try:
+        report, _ = validate_for_publication(
+            resolved,
+            mode=mode,
+            forcing=forcing,
+            science_fixes=science_fixes,
+            continue_on_error=continue_on_error,
+            source_text=entry_text[0],
+            pipeline=pipeline,
+        )
+    except Exception as exc:
+        # The engine stopped without a report (for example a recursive YAML
+        # alias): the full run reports this as incomplete, and so does the
+        # dry run, so one bad file does not cost the others their results.
+        return {
+            "file": str(file),
+            "valid": False,
+            "verdict": "incomplete",
+            "errors": [
+                {
+                    "message": f"Validation could not finish: {exc}",
+                    "field": None,
+                    "schema_path": None,
+                    "issue_code": "validation_incomplete",
+                    "severity": "ERROR",
+                    **_envelope_code(""),
+                }
+            ],
+            "warnings": [],
+            "error_count": 1,
+        }
     valid = not report.has_errors
-    error_issues = list(report.errors)
-    warning_issues = list(report.warnings)
-    if not valid and not error_issues:
-        # A rule that blocks below ERROR severity: its finding is the reason
-        # the file is refused, so it is listed with the errors.
-        error_issues = _blocking_findings(report)
-        warning_issues = [
-            issue
-            for issue in warning_issues
-            if not any(issue is blocking for blocking in error_issues)
-        ]
+    # A rule can block below ERROR severity; its finding is the reason the
+    # file is refused, so it is listed with the errors (as the full run's
+    # JSON lists it).
+    blocking = report.blocking_findings
+    error_issues = list(report.errors) + blocking
+    warning_issues = [
+        issue
+        for issue in report.warnings
+        if not any(issue is other for other in blocking)
+    ]
     errors = [
         {
             **_dry_run_issue_entry(str(file), issue),
@@ -381,7 +379,8 @@ def validate_single_file(
 
         warnings_module.warn(
             f"validate_single_file: {', '.join(ignored)} no longer has an "
-            "effect; the validation engine runs every check (gh#2680)",
+            "effect (the validation engine runs every check, gh#2680) and "
+            "will be removed in the next formal release",
             DeprecationWarning,
             stacklevel=2,
         )
@@ -1069,6 +1068,7 @@ def _render_pipeline_result(
             for p in phases
             for issue in p.issues
             if issue.severity == "WARNING"
+            and not any(issue is other for other in p.blocking_findings)
         ]
         if evidence_dir:
             data["evidence_dir"] = str(evidence_dir)
@@ -1095,8 +1095,10 @@ def _render_pipeline_result(
                     "yaml_path": issue.yaml_path,
                 }
                 for p in phases
-                for issue in p.issues
-                if issue.severity == "ERROR"
+                for issue in [
+                    *(i for i in p.issues if i.severity == "ERROR"),
+                    *p.blocking_findings,
+                ]
             ]
             Envelope.error(
                 errors=errors or [{"message": "Pipeline reported errors"}],

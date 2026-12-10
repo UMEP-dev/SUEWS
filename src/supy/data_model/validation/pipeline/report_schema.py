@@ -163,6 +163,35 @@ class PhaseReport:
         return False
 
     @property
+    def blocking_findings(self) -> List["Issue"]:
+        """Findings below ERROR severity that make this phase block.
+
+        A rule blocks through its completed evaluation record (``blocks`` or
+        ``needs_input``) or by not completing; its finding can still carry
+        WARNING severity. These are the reason ``has_errors`` holds when no
+        ERROR finding does, so renderers list them with the errors.
+        """
+        blocking_ids = set(self.incomplete_rules)
+        for rec in self.rule_evaluations:
+            if (
+                isinstance(rec, dict)
+                and rec.get("status") == "completed"
+                and (bool(rec.get("blocks", False)) or rec.get("verdict") == "needs_input")
+                and rec.get("rule_id")
+            ):
+                blocking_ids.add(str(rec["rule_id"]))
+        return [
+            issue
+            for issue in self.issues
+            if issue.severity != SEVERITY_ERROR
+            and (
+                (issue.rule_id is not None and issue.rule_id in blocking_ids)
+                or issue.verdict in {"needs_input", "incomplete"}
+                or issue.code.startswith("VALIDATOR.RULE_FAILED.")
+            )
+        ]
+
+    @property
     def has_errors(self) -> bool:
         return (
             self.has_incomplete
@@ -326,6 +355,11 @@ class ValidationReport:
     def errors(self) -> List[Issue]:
         """All blocking ERROR issues across executed phases."""
         return [i for i in self.issues if i.severity == SEVERITY_ERROR]
+
+    @property
+    def blocking_findings(self) -> List[Issue]:
+        """Findings below ERROR severity that block, across executed phases."""
+        return [issue for phase in self.phases for issue in phase.blocking_findings]
 
     @property
     def warnings(self) -> List[Issue]:

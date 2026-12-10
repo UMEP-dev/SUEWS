@@ -2387,9 +2387,14 @@ def validate_for_publication(
     (the command does, once, at entry); the file is then not opened again.
     *pipeline* is ``"ABC"`` except for the deprecated ``-p C --dry-run``.
     """
+    pipeline_norm = _normalise_pipeline_arg(pipeline)
+    if pipeline_norm not in {"ABC", "C"}:
+        raise ValueError(
+            f"validate_for_publication runs pipeline 'ABC' or 'C', not {pipeline!r}"
+        )
     return ValidationEngine()._validate_in_memory(
         source,
-        pipeline_norm=_normalise_pipeline_arg(pipeline),
+        pipeline_norm=pipeline_norm,
         mode_norm=_normalise_mode_arg(mode),
         forcing_norm=_normalise_forcing_arg(forcing),
         fixes_norm=_normalise_science_fixes_arg(science_fixes),

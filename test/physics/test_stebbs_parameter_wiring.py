@@ -137,7 +137,7 @@ def test_default_and_provided_parameters_produce_identical_compiled_results():
         simulation.config.model.control.tstep = 1
         simulation.config.model.physics.stebbs.parameters = source
         simulation._df_state_init = simulation.config.to_df_state()
-        assert (simulation._df_state_init["stebbsmethod", "0"] == method).all()
+        assert (simulation.state_init["stebbsmethod", "0"] == method).all()
         forcing = simulation.forcing.df.loc["2017-08-26"].iloc[:8].copy()
         simulation._df_forcing = forcing
         with warnings.catch_warnings():

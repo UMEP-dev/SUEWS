@@ -154,21 +154,82 @@ def _def_name(pointer: str) -> str:
 NOT_CLOSABLE_UNDER = ("contains", "if", "not", "propertyNames")
 
 
-def _walk_with_context(node: Any, path: str, under: str | None = None):
-    """Yield ``(schema, pointer, keyword)`` like ``_walk``.
+def _local_ref(schema_doc: dict[str, Any], ref: Any, path: str):
+    """Resolve a local JSON Pointer, refusing references we cannot inspect."""
+    if not isinstance(ref, str) or not (ref == "#" or ref.startswith("#/")):
+        raise UnhandledSchemaForm(f"{path}: unsupported $ref {ref!r}")
+    target: Any = schema_doc
+    try:
+        for encoded in ref[2:].split("/") if ref != "#" else []:
+            token = encoded.replace("~1", "/").replace("~0", "~")
+            target = target[int(token)] if isinstance(target, list) else target[token]
+    except (KeyError, IndexError, TypeError, ValueError) as exc:
+        raise UnhandledSchemaForm(f"{path}: unresolved $ref {ref!r}") from exc
+    if not _is_schema(target):
+        raise UnhandledSchemaForm(f"{path}: $ref {ref!r} is not a schema")
+    return target
 
-    ``keyword`` is the outermost ``NOT_CLOSABLE_UNDER`` keyword the schema
-    lies below, or ``None``.
+
+def validate_structure(schema_doc: dict[str, Any]) -> None:
+    """Refuse forms whose closure safety is unknown, including through refs.
+
+    Testing context follows references as well as structural children. The
+    visited key includes that context: a definition checked outside ``not``
+    must still be checked when reached inside it. Composition inspection
+    follows only same-instance applicators, never nested property values.
+    Multiple property-bearing conjuncts are conservatively refused, even
+    when already closed; independent additionalProperties constraints do
+    not recognise properties declared in another conjunct.
     """
-    if not isinstance(node, dict):
-        return
-    yield node, path, under
-    for child, pointer in list(_children(node, path)):
-        keyword = pointer[len(path) + 1 :].split("/", 1)[0]
-        if under is None and keyword in NOT_CLOSABLE_UNDER:
-            yield from _walk_with_context(child, pointer, keyword)
-        else:
-            yield from _walk_with_context(child, pointer, under)
+    seen: set[tuple[int, str | None]] = set()
+
+    def has_properties(node: Any, active: set[int]) -> bool:
+        if not isinstance(node, dict) or id(node) in active:
+            return False
+        active = {*active, id(node)}
+        if "properties" in node and _object_applicable(node):
+            return True
+        if "$ref" in node and has_properties(
+            _local_ref(schema_doc, node["$ref"], ROOT), active
+        ):
+            return True
+        return any(
+            has_properties(child, active)
+            for keyword in ("allOf", "anyOf", "oneOf")
+            for child in node.get(keyword, [])
+        )
+
+    def visit(node: Any, path: str, under: str | None = None) -> None:
+        if not isinstance(node, dict) or (id(node), under) in seen:
+            return
+        seen.add((id(node), under))
+        children = list(_children(node, path))
+        if under is not None and "properties" in node and _object_applicable(node):
+            raise UnhandledSchemaForm(
+                f"{path} is an object schema with named properties under "
+                f"{under}, where closing it would change what the schema "
+                "accepts; the freezer does not close it"
+            )
+        # Validate child forms before inspecting their composition structure.
+        for child, pointer in children:
+            keyword = pointer[len(path) + 1 :].split("/", 1)[0]
+            context = under or (keyword if keyword in NOT_CLOSABLE_UNDER else None)
+            visit(child, pointer, context)
+        target = None
+        if "$ref" in node:
+            target = _local_ref(schema_doc, node["$ref"], path)
+            visit(target, f"{path}/$ref", under)
+        conjuncts = [*node.get("allOf", [])]
+        if target is not None:
+            conjuncts.append(target)
+        own_properties = "properties" in node and _object_applicable(node)
+        if int(own_properties) + sum(has_properties(c, set()) for c in conjuncts) > 1:
+            raise UnhandledSchemaForm(
+                f"{path}: unsafe object composition ($ref/allOf): named properties "
+                "in separate conjuncts cannot be closed independently"
+            )
+
+    visit(schema_doc, ROOT)
 
 
 def close_schema(schema_doc: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
@@ -184,16 +245,11 @@ def close_schema(schema_doc: dict[str, Any]) -> tuple[dict[str, Any], list[str]]
     Such an object anywhere below a ``NOT_CLOSABLE_UNDER`` keyword raises
     ``UnhandledSchemaForm`` naming the keyword, closed already or not.
     """
+    validate_structure(schema_doc)
     closed = copy.deepcopy(schema_doc)
     opened: set[str] = set()
-    for node, pointer, under in list(_walk_with_context(closed, ROOT)):
+    for node, pointer in _walk(closed, ROOT):
         if node.get("type") == "object" and "properties" in node:
-            if under is not None:
-                raise UnhandledSchemaForm(
-                    f"{pointer} is an object schema with named properties under "
-                    f"{under}, where closing it would change what the schema "
-                    "accepts; the freezer does not close it"
-                )
             if node.get("additionalProperties", True) is not False:
                 opened.add(_def_name(pointer))
             node["additionalProperties"] = False
@@ -216,6 +272,7 @@ def unclosed_objects(schema_doc: dict[str, Any]) -> list[str]:
     ``type``, ``type: "object"``, or a type list containing ``"object"``)
     and whose ``additionalProperties`` is not ``false``.
     """
+    validate_structure(schema_doc)
     return [
         pointer
         for node, pointer in _walk(schema_doc, ROOT)

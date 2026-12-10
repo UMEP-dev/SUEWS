@@ -849,6 +849,8 @@ def _leaf_problems(lineage: str, release: str) -> list[str]:
     if data != inner.canonical_bytes(schema):
         problems.append(f"{lineage}/{release}/schema.json is not canonical")
     try:
+        # This also rejects unsafe testing contexts and object compositions,
+        # even when every individual object already has its keys closed.
         left_open = inner.unclosed_objects(schema)
     except inner.UnhandledSchemaForm as exc:
         problems.append(f"{lineage}/{release}/schema.json: {exc}")

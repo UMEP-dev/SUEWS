@@ -189,13 +189,15 @@ def test_guard_finds_and_closes_an_open_object_in_every_form(
     node = {"type": "object", keyword: value}
     export = {**EXPORT, "$defs": {**EXPORT["$defs"], "Node": node}}
     pointer = f"#/$defs/Node/{keyword}{suffix}"
-    assert pointer in freezer.inner.unclosed_objects(export)
     if keyword in freezer.inner.NOT_CLOSABLE_UNDER:
-        # Found, but refused rather than closed: see the tests below.
+        # Both export and checking refuse unsafe testing contexts.
         refused = freezer.inner.UnhandledSchemaForm
+        with pytest.raises(refused, match=f"under {keyword},"):
+            freezer.inner.unclosed_objects(export)
         with pytest.raises(refused, match=f"under {keyword},"):
             freezer.inner.close_schema(export)
         return
+    assert pointer in freezer.inner.unclosed_objects(export)
     closed, opened = freezer.inner.close_schema(export)
     assert freezer.inner._def_name(pointer) in opened
     assert freezer.inner.unclosed_objects(closed) == []
@@ -214,7 +216,7 @@ def test_guard_finds_and_closes_an_open_object_in_every_form(
             "#/$defs/Node/not/anyOf/1",
             "not",
         ),
-        ({"if": {"properties": {"x": OPEN}}}, "#/$defs/Node/if/properties/x", "if"),
+        ({"if": {"properties": {"x": OPEN}}}, "#/$defs/Node/if", "if"),
         # Closed already: refused all the same.
         (
             {"not": {**OPEN, "additionalProperties": False}},
@@ -701,6 +703,105 @@ def test_check_reports_an_unhandled_form_in_a_leaf(isolated: Path) -> None:
         f"{lineage}/{release}/schema.json: #/not has a form the walker does not "
         "handle (int; expected schema)"
     ]
+
+
+UNSAFE_SCHEMAS = [
+    pytest.param(
+        {"$defs": {"Open": OPEN}, keyword: {"$ref": "#/$defs/Open"}},
+        f"under {keyword},",
+        id=f"{keyword}-ref",
+    )
+    for keyword in freezer.inner.NOT_CLOSABLE_UNDER
+] + [
+    pytest.param(
+        {
+            "$defs": {
+                "Alias": {"$ref": "#/$defs/a~1b~0c"},
+                "a/b~c": {**OPEN, "properties": {"next": {"$ref": "#/$defs/Alias"}}},
+            },
+            "not": {"$ref": "#/$defs/Alias"},
+        },
+        "under not,",
+        id="not-ref-chain-cycle-escaped-pointer",
+    ),
+    pytest.param(
+        {"allOf": [OPEN, {"type": "object", "properties": {"b": {}}}]},
+        "unsafe object composition",
+        id="allOf-separate-properties",
+    ),
+    pytest.param(
+        {
+            "$defs": {"A": OPEN, "B": {"$ref": "#/$defs/A"}},
+            "allOf": [{"$ref": "#/$defs/B"}, {"properties": {"b": {}}}],
+        },
+        "unsafe object composition",
+        id="allOf-ref-chain",
+    ),
+    pytest.param(
+        {**OPEN, "$defs": {"A": OPEN}, "allOf": [{"$ref": "#/$defs/A"}]},
+        "unsafe object composition",
+        id="allOf-parent-properties",
+    ),
+    pytest.param(
+        {"allOf": [{"allOf": [OPEN]}, {"properties": {"b": {}}}]},
+        "unsafe object composition",
+        id="nested-allOf",
+    ),
+]
+
+
+@pytest.mark.parametrize(("schema", "message"), UNSAFE_SCHEMAS)
+@pytest.mark.parametrize("already_closed", [False, True])
+def test_closing_and_check_refuse_unsafe_structure(
+    isolated: Path, schema, message: str, already_closed: bool, capsys
+) -> None:
+    schema = json.loads(json.dumps(schema))
+    if already_closed:
+        for node, _ in freezer.inner._walk(schema, "#"):
+            if "properties" in node:
+                node["additionalProperties"] = False
+    for guard in (freezer.inner.close_schema, freezer.inner.unclosed_objects):
+        with pytest.raises(freezer.inner.UnhandledSchemaForm, match=message):
+            guard(schema)
+    lineage, release = _newest_frozen(isolated)
+    leaf = isolated / lineage / release
+    data = freezer.inner.canonical_bytes(schema)
+    (leaf / "schema.json").write_bytes(data)
+    manifest = json.loads((leaf / "manifest.json").read_bytes())
+    manifest["files"]["schema.json"] = freezer.digest_bytes(data)
+    (leaf / "manifest.json").write_bytes(freezer.dump_json(manifest))
+    _write_index([])
+    problems = freezer.check()
+    assert len(problems) == 1
+    assert message in problems[0]
+    assert freezer.main(["--check"]) == 1
+    assert capsys.readouterr().err == f"FAIL {problems[0]}\n"
+
+
+def test_safe_recursive_ref_and_single_allOf_remain_closable() -> None:
+    schema = {
+        "$defs": {
+            "Node": {
+                "type": "object",
+                "properties": {"next": {"$ref": "#/$defs/Node"}},
+            },
+            "Cycle": {"$ref": "#/$defs/Cycle"},
+        },
+        "allOf": [{"$ref": "#/$defs/Node"}],
+        "not": {"$ref": "#/$defs/Cycle"},
+    }
+    closed, _ = freezer.inner.close_schema(schema)
+    assert closed["$defs"]["Node"]["additionalProperties"] is False
+    assert freezer.inner.unclosed_objects(closed) == []
+
+
+def test_closing_committed_schemas_preserves_every_byte() -> None:
+    for path in sorted(freezer.ARTEFACTS.rglob("schema.json")):
+        data = path.read_bytes()
+        closed, opened = freezer.inner.close_schema(json.loads(data))
+        assert opened == []
+        assert freezer.inner.unclosed_objects(closed) == []
+        assert freezer.inner.canonical_bytes(closed) == data
 
 
 @pytest.mark.parametrize(

@@ -313,6 +313,38 @@ def test_schema_reports_a_damaged_manifest_as_its_own_error(
 HOTFIX = "2026.6.5.1"
 
 
+@pytest.mark.parametrize("label", [2026.10, 2025.12, 2026, None, True, [], {}])
+def test_schema_refuses_non_string_labels_before_resolution(label, monkeypatch) -> None:
+    def unexpected(*args):
+        pytest.fail("non-string labels must fail before reading or resolving")
+
+    monkeypatch.setattr(frozen_schema, "_read_index", unexpected)
+    monkeypatch.setattr(frozen_schema, "_resolve", unexpected)
+    with pytest.raises(frozen_schema.FrozenSchemaError, match="label must be a string"):
+        frozen_schema.schema(label)
+
+
+@pytest.mark.parametrize("data", [b"\xff", b"{", b"[]", b"null"])
+@pytest.mark.parametrize("label", ["2025.10", "2025.10.15"])
+def test_schema_refuses_invalid_json_with_valid_digests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data: bytes, label: str
+) -> None:
+    copied = tmp_path / "artefacts"
+    shutil.copytree(ARTEFACTS, copied)
+    leaf = copied / "2025.10" / "2025.10.15"
+    (leaf / "schema.json").write_bytes(data)
+    manifest = json.loads((leaf / "manifest.json").read_bytes())
+    manifest["files"]["schema.json"] = _digest(data)
+    manifest_bytes = json.dumps(manifest).encode("utf-8")
+    (leaf / "manifest.json").write_bytes(manifest_bytes)
+    index = json.loads((copied / "index.json").read_bytes())
+    index["lineages"]["2025.10"]["2025.10.15"] = _digest(manifest_bytes)
+    (copied / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    monkeypatch.setattr(frozen_schema, "_artefacts_root", lambda: copied)
+    with pytest.raises(frozen_schema.FrozenSchemaError, match=r"schema.json is not"):
+        frozen_schema.schema(label)
+
+
 def _add_hotfix(copied: Path, schema_bytes: bytes, tag: str = HOTFIX) -> None:
     """Add ``tag`` to lineage 2026.5 with a full, valid digest chain."""
     base = json.loads((copied / "2026.5" / "2026.6.5" / "manifest.json").read_bytes())

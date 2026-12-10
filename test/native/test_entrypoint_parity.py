@@ -327,7 +327,6 @@ def _model_and_site_scalar_mappings() -> list[dict[str, Any]]:
                 "zdm_in",
                 "pipecapacity",
                 "runofftowater",
-                "narp_trans_site",
                 "n_buildings",
                 "h_std",
                 "lambda_c",

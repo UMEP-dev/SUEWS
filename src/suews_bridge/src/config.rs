@@ -379,7 +379,7 @@ mod tests {
         for config_len in 25..=SUEWS_CONFIG_FLAT_LEN {
             let timer = [0.0; crate::timer::SUEWS_TIMER_FLAT_LEN];
             let config = SuewsConfig::default().to_flat();
-            let scalars = [0.0; 24];
+            let scalars = [0.0; crate::sim::SUEWS_CAPI_SITE_SCALARS_LEN];
             let flat = [0.0];
             let toc = [0];
             let mut timer_out = [0.0; crate::timer::SUEWS_TIMER_FLAT_LEN];
@@ -400,7 +400,7 @@ mod tests {
                     config.as_ptr(),
                     config_len as i32,
                     scalars.as_ptr(),
-                    24,
+                    scalars.len() as i32,
                     flat.as_ptr(),
                     1,
                     toc.as_ptr(),

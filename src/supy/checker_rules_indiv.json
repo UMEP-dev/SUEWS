@@ -1147,12 +1147,6 @@
         "param": {},
         "unit": "1"
     },
-    "narp_trans_site": {
-        "cat": "grid",
-        "logic": "NA",
-        "param": {},
-        "unit": "1"
-    },
     "netradiationmethod": {
         "cat": "grid",
         "logic": "method",

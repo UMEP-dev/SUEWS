@@ -11,68 +11,41 @@
 //! `SUEWS_CAPI_SITE_MEMBER_*` in `c_api/driver.f95`. Site-level scalars
 //! (`lat`, `z`, `z0m_in`, ...) travel separately in `sim::SiteScalars`.
 //!
-//! Supports both nested JSON payloads ([`CompositeCodec`]) and dotted flat
-//! maps (`"<member>.<field>"`) for inspection and testing.
+//! Encodes to dotted flat maps (`"<member>.<field>"`) for inspection and
+//! testing.
 
 use crate::anthro_emis_prm::{
-    anthro_emis_prm_default_from_fortran, anthro_emis_prm_from_map, anthro_emis_prm_to_map,
-    AnthroEmisPrm,
+    anthro_emis_prm_default_from_fortran, anthro_emis_prm_to_map, AnthroEmisPrm,
 };
 use crate::building_archetype_prm::{
-    building_archetype_prm_default_from_fortran, building_archetype_prm_from_map,
-    building_archetype_prm_to_map, BuildingArchetypePrm,
+    building_archetype_prm_default_from_fortran, building_archetype_prm_to_map,
+    BuildingArchetypePrm,
 };
-use crate::codec::CompositeCodec;
 use crate::conductance::{
-    conductance_prm_default_from_fortran, conductance_prm_from_map, conductance_prm_to_map,
-    ConductancePrm,
+    conductance_prm_default_from_fortran, conductance_prm_to_map, ConductancePrm,
 };
-use crate::ehc_prm::{ehc_prm_default_from_fortran, ehc_prm_from_map, ehc_prm_to_map, EhcPrm};
+use crate::ehc_prm::{ehc_prm_default_from_fortran, ehc_prm_to_map, EhcPrm};
 use crate::error::BridgeError;
 use crate::irrigation_prm::{
-    irrigation_prm_default_from_fortran, irrigation_prm_from_map, irrigation_prm_to_map,
-    IrrigationPrm,
+    irrigation_prm_default_from_fortran, irrigation_prm_to_map, IrrigationPrm,
 };
-use crate::lc_bldg_prm::{
-    lc_bldg_prm_default_from_fortran, lc_bldg_prm_from_map, lc_bldg_prm_to_map, LcBldgPrm,
-};
-use crate::lc_bsoil_prm::{
-    lc_bsoil_prm_default_from_fortran, lc_bsoil_prm_from_map, lc_bsoil_prm_to_map, LcBsoilPrm,
-};
-use crate::lc_dectr_prm::{
-    lc_dectr_prm_default_from_fortran, lc_dectr_prm_from_map, lc_dectr_prm_to_map, LcDectrPrm,
-};
-use crate::lc_evetr_prm::{
-    lc_evetr_prm_default_from_fortran, lc_evetr_prm_from_map, lc_evetr_prm_to_map, LcEvetrPrm,
-};
-use crate::lc_grass_prm::{
-    lc_grass_prm_default_from_fortran, lc_grass_prm_from_map, lc_grass_prm_to_map, LcGrassPrm,
-};
-use crate::lc_paved_prm::{
-    lc_paved_prm_default_from_fortran, lc_paved_prm_from_map, lc_paved_prm_to_map, LcPavedPrm,
-};
-use crate::lc_water_prm::{
-    lc_water_prm_default_from_fortran, lc_water_prm_from_map, lc_water_prm_to_map, LcWaterPrm,
-};
-use crate::lumps::{
-    lumps_prm_default_from_fortran, lumps_prm_from_map, lumps_prm_to_map, LumpsPrm,
-};
-use crate::snow_prm::{snow_prm_default_from_fortran, snow_prm_from_map, snow_prm_to_map, SnowPrm};
+use crate::lc_bldg_prm::{lc_bldg_prm_default_from_fortran, lc_bldg_prm_to_map, LcBldgPrm};
+use crate::lc_bsoil_prm::{lc_bsoil_prm_default_from_fortran, lc_bsoil_prm_to_map, LcBsoilPrm};
+use crate::lc_dectr_prm::{lc_dectr_prm_default_from_fortran, lc_dectr_prm_to_map, LcDectrPrm};
+use crate::lc_evetr_prm::{lc_evetr_prm_default_from_fortran, lc_evetr_prm_to_map, LcEvetrPrm};
+use crate::lc_grass_prm::{lc_grass_prm_default_from_fortran, lc_grass_prm_to_map, LcGrassPrm};
+use crate::lc_paved_prm::{lc_paved_prm_default_from_fortran, lc_paved_prm_to_map, LcPavedPrm};
+use crate::lc_water_prm::{lc_water_prm_default_from_fortran, lc_water_prm_to_map, LcWaterPrm};
+use crate::lumps::{lumps_prm_default_from_fortran, lumps_prm_to_map, LumpsPrm};
+use crate::snow_prm::{snow_prm_default_from_fortran, snow_prm_to_map, SnowPrm};
 use crate::spartacus_layer_prm::{
-    spartacus_layer_prm_default_from_fortran, spartacus_layer_prm_from_map,
-    spartacus_layer_prm_to_map, SpartacusLayerPrm,
+    spartacus_layer_prm_default_from_fortran, spartacus_layer_prm_to_map, SpartacusLayerPrm,
 };
 use crate::spartacus_prm::{
-    spartacus_prm_default_from_fortran, spartacus_prm_from_map, spartacus_prm_to_map, SpartacusPrm,
+    spartacus_prm_default_from_fortran, spartacus_prm_to_map, SpartacusPrm,
 };
-use crate::stebbs_prm::{
-    stebbs_prm_default_from_fortran, stebbs_prm_from_map, stebbs_prm_to_map, StebbsPrm,
-};
-use crate::surf_store::{
-    surf_store_prm_default_from_fortran, surf_store_prm_from_map, surf_store_prm_to_map,
-    SurfStorePrm,
-};
-use serde_json::{Map, Value};
+use crate::stebbs_prm::{stebbs_prm_default_from_fortran, stebbs_prm_to_map, StebbsPrm};
+use crate::surf_store::{surf_store_prm_default_from_fortran, surf_store_prm_to_map, SurfStorePrm};
 use std::collections::BTreeMap;
 
 /// Schema version for the composite [`SuewsSite`] container payload.
@@ -125,13 +98,6 @@ pub struct SuewsSiteSchema {
     pub member_names: Vec<String>,
     pub field_names: Vec<String>,
     pub member_field_counts: BTreeMap<String, usize>,
-}
-
-/// Versioned nested map representation of a [`SuewsSite`] (`member -> field -> value`).
-#[derive(Debug, Clone, PartialEq)]
-pub struct SuewsSiteValuesPayload {
-    pub schema_version: u32,
-    pub members: BTreeMap<String, BTreeMap<String, f64>>,
 }
 
 /// Composite parameter container holding all 18 bridged members of Fortran `SUEWS_SITE`.
@@ -224,138 +190,6 @@ impl SuewsSite {
     }
 }
 
-impl CompositeCodec for SuewsSite {
-    fn to_nested_payload(&self) -> Value {
-        nested_payload_to_value(&suews_site_to_values_payload(self))
-    }
-
-    fn from_nested_payload(payload: &Value) -> Result<Self, BridgeError> {
-        let values_payload = nested_payload_from_value(payload)?;
-        suews_site_from_values_payload(&values_payload)
-    }
-}
-
-fn is_known_member(name: &str) -> bool {
-    SUEWS_SITE_MEMBER_ORDER.contains(&name)
-}
-
-fn update_from_nested_maps(
-    site: &mut SuewsSite,
-    nested: &BTreeMap<String, BTreeMap<String, f64>>,
-) -> Result<(), BridgeError> {
-    if let Some(values) = nested.get(MEMBER_SPARTACUS) {
-        site.spartacus = spartacus_prm_from_map(values)?;
-    }
-    if let Some(values) = nested.get(MEMBER_LUMPS) {
-        site.lumps = lumps_prm_from_map(values)?;
-    }
-    if let Some(values) = nested.get(MEMBER_EHC) {
-        site.ehc = ehc_prm_from_map(values)?;
-    }
-    if let Some(values) = nested.get(MEMBER_SPARTACUS_LAYER) {
-        site.spartacus_layer = spartacus_layer_prm_from_map(values)?;
-    }
-    if let Some(values) = nested.get(MEMBER_SURF_STORE) {
-        site.surf_store = surf_store_prm_from_map(values)?;
-    }
-    if let Some(values) = nested.get(MEMBER_IRRIGATION) {
-        site.irrigation = irrigation_prm_from_map(values)?;
-    }
-    if let Some(values) = nested.get(MEMBER_ANTHROEMIS) {
-        site.anthroemis = anthro_emis_prm_from_map(values)?;
-    }
-    if let Some(values) = nested.get(MEMBER_SNOW) {
-        site.snow = snow_prm_from_map(values)?;
-    }
-    if let Some(values) = nested.get(MEMBER_CONDUCTANCE) {
-        site.conductance = conductance_prm_from_map(values)?;
-    }
-    if let Some(values) = nested.get(MEMBER_LC_PAVED) {
-        site.lc_paved = lc_paved_prm_from_map(values)?;
-    }
-    if let Some(values) = nested.get(MEMBER_LC_BLDG) {
-        site.lc_bldg = lc_bldg_prm_from_map(values)?;
-    }
-    if let Some(values) = nested.get(MEMBER_LC_DECTR) {
-        site.lc_dectr = lc_dectr_prm_from_map(values)?;
-    }
-    if let Some(values) = nested.get(MEMBER_LC_EVETR) {
-        site.lc_evetr = lc_evetr_prm_from_map(values)?;
-    }
-    if let Some(values) = nested.get(MEMBER_LC_GRASS) {
-        site.lc_grass = lc_grass_prm_from_map(values)?;
-    }
-    if let Some(values) = nested.get(MEMBER_LC_BSOIL) {
-        site.lc_bsoil = lc_bsoil_prm_from_map(values)?;
-    }
-    if let Some(values) = nested.get(MEMBER_LC_WATER) {
-        site.lc_water = lc_water_prm_from_map(values)?;
-    }
-    if let Some(values) = nested.get(MEMBER_BUILDING_ARCHTYPE) {
-        site.building_archtype = building_archetype_prm_from_map(values)?;
-    }
-    if let Some(values) = nested.get(MEMBER_STEBBS) {
-        site.stebbs = stebbs_prm_from_map(values)?;
-    }
-
-    Ok(())
-}
-
-fn nested_payload_to_value(payload: &SuewsSiteValuesPayload) -> Value {
-    let mut root = Map::new();
-    root.insert(
-        "schema_version".to_string(),
-        Value::from(payload.schema_version as u64),
-    );
-
-    let mut members = Map::new();
-    for member in SUEWS_SITE_MEMBER_ORDER {
-        if let Some(fields) = payload.members.get(member) {
-            let mut field_obj = Map::new();
-            for (field, value) in fields {
-                field_obj.insert(field.clone(), Value::from(*value));
-            }
-            members.insert(member.to_string(), Value::Object(field_obj));
-        }
-    }
-
-    root.insert("members".to_string(), Value::Object(members));
-    Value::Object(root)
-}
-
-fn nested_payload_from_value(payload: &Value) -> Result<SuewsSiteValuesPayload, BridgeError> {
-    let root = payload.as_object().ok_or(BridgeError::BadState)?;
-    let schema_version = root
-        .get("schema_version")
-        .and_then(Value::as_u64)
-        .ok_or(BridgeError::BadState)? as u32;
-
-    let members_obj = root
-        .get("members")
-        .and_then(Value::as_object)
-        .ok_or(BridgeError::BadState)?;
-
-    let mut members = BTreeMap::new();
-    for (member, fields_value) in members_obj {
-        if !is_known_member(member) {
-            return Err(BridgeError::BadState);
-        }
-
-        let fields_obj = fields_value.as_object().ok_or(BridgeError::BadState)?;
-        let mut fields = BTreeMap::new();
-        for (field, value) in fields_obj {
-            let number = value.as_f64().ok_or(BridgeError::BadState)?;
-            fields.insert(field.clone(), number);
-        }
-        members.insert(member.clone(), fields);
-    }
-
-    Ok(SuewsSiteValuesPayload {
-        schema_version,
-        members,
-    })
-}
-
 pub fn suews_site_member_names() -> Vec<String> {
     SUEWS_SITE_MEMBER_ORDER
         .iter()
@@ -399,31 +233,6 @@ pub fn suews_site_to_map(state: &SuewsSite) -> BTreeMap<String, f64> {
     }
 
     flat
-}
-
-pub fn suews_site_to_values_payload(state: &SuewsSite) -> SuewsSiteValuesPayload {
-    SuewsSiteValuesPayload {
-        schema_version: SUEWS_SITE_SCHEMA_VERSION,
-        members: state.to_nested_maps(),
-    }
-}
-
-pub fn suews_site_from_values_payload(
-    payload: &SuewsSiteValuesPayload,
-) -> Result<SuewsSite, BridgeError> {
-    if payload.schema_version != SUEWS_SITE_SCHEMA_VERSION {
-        return Err(BridgeError::BadState);
-    }
-
-    for member in payload.members.keys() {
-        if !is_known_member(member) {
-            return Err(BridgeError::BadState);
-        }
-    }
-
-    let mut site = suews_site_default_from_fortran()?;
-    update_from_nested_maps(&mut site, &payload.members)?;
-    Ok(site)
 }
 
 pub fn suews_site_field_names() -> Result<Vec<String>, BridgeError> {
@@ -474,24 +283,6 @@ mod tests {
     }
 
     #[test]
-    fn default_roundtrip_via_values_payload() {
-        let default = suews_site_default_from_fortran().expect("default site should be available");
-        let payload = suews_site_to_values_payload(&default);
-        let decoded =
-            suews_site_from_values_payload(&payload).expect("values payload decode should succeed");
-        assert_eq!(decoded, default);
-    }
-
-    #[test]
-    fn default_roundtrip_via_nested_payload() {
-        let default = suews_site_default_from_fortran().expect("default site should be available");
-        let payload = default.to_nested_payload();
-        let decoded =
-            SuewsSite::from_nested_payload(&payload).expect("nested payload decode should succeed");
-        assert_eq!(decoded, default);
-    }
-
-    #[test]
     fn to_map_keys_every_field_under_its_member() {
         let mut site = suews_site_default_from_fortran().expect("default site should be available");
         site.lumps.drainrt = 0.25;
@@ -515,17 +306,5 @@ mod tests {
         assert!(names
             .iter()
             .any(|name| name.starts_with("spartacus.") && name.ends_with("air_ext_lw")));
-    }
-
-    #[test]
-    fn nested_payload_decode_rejects_unknown_member() {
-        let payload = serde_json::json!({
-            "schema_version": SUEWS_SITE_SCHEMA_VERSION,
-            "members": {
-                "unknown": { "x": 1.0 }
-            }
-        });
-        let err = SuewsSite::from_nested_payload(&payload).expect_err("unknown member should fail");
-        assert_eq!(err, BridgeError::BadState);
     }
 }

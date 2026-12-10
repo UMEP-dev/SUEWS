@@ -63,9 +63,11 @@ implicit none
 private
 
 integer(c_int), parameter :: SUEWS_CAPI_TIMER_LEN = 8_c_int
-! Must equal SUEWS_CAPI_SITE_SCALARS_LEN in src/sim.rs (not checked at run
-! time). The layout is encode_site_scalars (Rust) / unpack_site_scalars here.
-integer(c_int), parameter :: SUEWS_CAPI_SITE_SCALARS_LEN = 24_c_int
+! Must equal SUEWS_CAPI_SITE_SCALARS_LEN in src/sim.rs. The layout is
+! encode_site_scalars (Rust) / unpack_site_scalars here; a buffer of any other
+! length is rejected with SUEWS_CAPI_BAD_BUFFER rather than read with shifted
+! slots (gh#2651 removed one slot).
+integer(c_int), parameter :: SUEWS_CAPI_SITE_SCALARS_LEN = 23_c_int
 integer(c_int), parameter :: SUEWS_CAPI_FORCING_COLS = 32_c_int
 
 ! Site members travel as one flat buffer plus a table of contents (TOC) of
@@ -277,7 +279,7 @@ subroutine suews_cal_multitsteps_c( &
       return
    end if
 
-   if (site_scalars_len<SUEWS_CAPI_SITE_SCALARS_LEN) then
+   if (site_scalars_len/=SUEWS_CAPI_SITE_SCALARS_LEN) then
       err = SUEWS_CAPI_BAD_BUFFER
       return
    end if
@@ -1374,7 +1376,7 @@ subroutine unpack_site_scalars(flat, n_flat, site, err)
    type(SUEWS_SITE), intent(inout) :: site
    integer(c_int), intent(out) :: err
 
-   if (n_flat<SUEWS_CAPI_SITE_SCALARS_LEN) then
+   if (n_flat/=SUEWS_CAPI_SITE_SCALARS_LEN) then
       err = SUEWS_CAPI_BAD_BUFFER
       return
    end if
@@ -1389,14 +1391,13 @@ subroutine unpack_site_scalars(flat, n_flat, site, err)
    site%zdm_in = flat(8)
    site%pipecapacity = flat(9)
    site%runofftowater = flat(10)
-   site%narp_trans_site = flat(11)
-   site%co2pointsource = flat(12)
-   site%flow_change = flat(13)
-   site%n_buildings = flat(14)
-   site%h_std = flat(15)
-   site%lambda_c = flat(16)
-   site%sfr_surf(1:7) = flat(17:23)
-   site%gridiv = int(nint(flat(24)))
+   site%co2pointsource = flat(11)
+   site%flow_change = flat(12)
+   site%n_buildings = flat(13)
+   site%h_std = flat(14)
+   site%lambda_c = flat(15)
+   site%sfr_surf(1:7) = flat(16:22)
+   site%gridiv = int(nint(flat(23)))
 
    err = SUEWS_CAPI_OK
 

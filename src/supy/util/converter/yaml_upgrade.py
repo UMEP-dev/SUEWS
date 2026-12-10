@@ -94,19 +94,28 @@ MODELPHYSICS_SUFFIX_RENAMES = {
 # changes (gh#1304) and how the retrospective audit settled on these
 # labels.
 #
-# * `2025.12` covers the 2025.10.15 / 2025.11.20 shape (pre-#879 STEBBS
-#   layout). 2025.10.15 lacks a few fields present in 2025.11.20, but
-#   those are additive so both tags share the schema.
+# * `2025.10` covers the 2025.10.15 shape and `2025.12` the 2025.11.20
+#   shape (both pre-#879 STEBBS layout). 2025.11.20 added fields and
+#   removed none, and its other changes (an enum split, tighter bounds,
+#   new defaults) leave the layout alone, so every `2025.12` route also
+#   serves `2025.10` (gh#2733 gave each release its own label). One
+#   meaning differs: a 2025.10 `Wall*` construction property (`Wallx1`,
+#   `WallThickness`, `WallDensity` and the rest) describes walls and
+#   roof together; the 2025.10 routes copy `Wallx1` to both wall and
+#   roof (`Roofx1` -> `RoofOuterCapFrac`, gh#2742), while the remaining
+#   `Wall*` construction properties carry to the walls only (and the two
+#   initial surface temperatures are dropped as runtime state).
 # * `2026.1` covers the 2026.1.28 shape (post-#879 STEBBS clean-up; still
 #   pre-#1261 setpoint split, still carries DeepSoilTemperature and the
 #   DHW volume bounds).
 # * `2026.4` is the current schema (post-#1240 / #1242 / #1261).
-# Historical literal kept as a fallback (and regression anchor) in case the
+# Literal kept as a fallback (and regression anchor; `2025.10` is a
+# retrospective label, not what 2025.10.15 carried) in case the
 # shipped registry is unavailable for any reason. The live mapping below is
 # DERIVED from src/supy/_model_registry/registry.yaml so the lineage has a
 # single source of truth; this fallback must stay equal to the derived map.
 _PACKAGE_TO_SCHEMA_FALLBACK: dict[str, str] = {
-    "2025.10.15": "2025.12",
+    "2025.10.15": "2025.10",
     "2025.11.20": "2025.12",
     "2026.1.28": "2026.1",
     "2026.4.3": "2026.4",
@@ -117,7 +126,7 @@ _PACKAGE_TO_SCHEMA_FALLBACK: dict[str, str] = {
 def _build_package_to_schema() -> dict[str, str]:
     """Derive the release-tag -> schema map from the shipped registry.
 
-    Falls back to the historical literal if the registry cannot be imported
+    Falls back to the retrospective literal if the registry cannot be imported
     (e.g. a partial install), so the upgrader never loses this mapping.
     """
     try:
@@ -168,6 +177,23 @@ def _schema_sort_key(label: str):
         return (1, _PkgVersion(label))
     except _InvalidVersion:
         return (0, _PkgVersion("0"))
+
+
+# The releases that wrote ``schema_version: 0.1`` into a saved file.
+_LABEL_0_1_RELEASES = ("2025.10.15", "2025.11.20")
+
+
+def _signature_agrees(signature: str, source_schema: str) -> bool:
+    """Say whether a file's label is consistent with the schema of ``--from``.
+
+    ``0.1`` was written by two releases with different schemas, so it agrees
+    with the schema of either; any other label agrees with its own schema.
+    """
+    if signature == "0.1":
+        return source_schema in {
+            _PACKAGE_TO_SCHEMA.get(release) for release in _LABEL_0_1_RELEASES
+        }
+    return _resolve_package_to_schema(signature) == source_schema
 
 
 # ---------------------------------------------------------------------------
@@ -672,16 +698,33 @@ def _split_profile_fields(building_archetype: dict) -> bool:
     `setpointmethod` silently replaces the user's constant setpoints with the
     off-default profiles baked into `HeatingSetpointProfile` /
     `CoolingSetpointProfile` (heating 0 C, cooling 100 C).
+
+    gh#2711: when the `*Profile` destination is already set, the split would
+    replace one profile the user wrote with another, so it stops with
+    `YamlUpgradeError` naming both values instead. Every pair is checked
+    before anything is moved.
     """
     if not isinstance(building_archetype, dict):
         return False
-    split_any = False
+    to_split: list[tuple[str, float, dict]] = []
     for name, default_scalar in _PROFILE_RENAME_PAIRS:
         old = building_archetype.get(name)
         if not isinstance(old, dict):
             continue
         if "working_day" not in old and "holiday" not in old:
             continue
+        destination = name + "Profile"
+        if building_archetype.get(destination) is not None:
+            raise YamlUpgradeError(
+                f"building_archetype: {name!r} holds a day profile, which the "
+                f"conversion moves to {destination!r}, but {destination!r} is "
+                f"already set. {name}: {old!r}; {destination}: "
+                f"{building_archetype[destination]!r}. Keep only one of the two "
+                "profiles and convert again."
+            )
+        to_split.append((name, default_scalar, old))
+    split_any = False
+    for name, default_scalar, old in to_split:
         building_archetype[name + "Profile"] = old
         scalar = default_scalar
         working_day = old.get("working_day")
@@ -698,6 +741,49 @@ def _split_profile_fields(building_archetype: dict) -> bool:
     return split_any
 
 
+_SETPOINT_METHOD_SCHEDULED = 2
+
+
+def _select_scheduled_setpoint_method(cfg: dict) -> None:
+    """Select the scheduled setpoint method after a profile split (gh#2711).
+
+    A split setpoint profile is only used when `model.physics.setpointmethod`
+    is 2 (scheduled). When the file does not set the method, it is set to 2.
+    When the file already sets it to 2, the entry (value and any `ref`) is
+    kept as written. Any other value the user wrote is not replaced: the
+    conversion stops with `YamlUpgradeError` naming both values.
+    """
+    physics = cfg.setdefault("model", {}).setdefault("physics", {})
+    existing = physics.get("setpointmethod")
+    raw = existing.get("value") if isinstance(existing, dict) else existing
+    if raw is None:
+        if isinstance(existing, dict):
+            existing["value"] = _SETPOINT_METHOD_SCHEDULED
+        else:
+            physics["setpointmethod"] = {"value": _SETPOINT_METHOD_SCHEDULED}
+        _log(
+            "[yaml-upgrade]   set 'model.physics.setpointmethod' to "
+            f"{_SETPOINT_METHOD_SCHEDULED} (scheduled) for the split setpoint "
+            "profile"
+        )
+        return
+    if (
+        isinstance(raw, (int, float))
+        and not isinstance(raw, bool)
+        and raw == _SETPOINT_METHOD_SCHEDULED
+    ):
+        return
+    raise YamlUpgradeError(
+        f"model.physics.setpointmethod is {raw!r}, but the heating or cooling "
+        "setpoint in building_archetype holds a day profile, which the "
+        f"conversion moves to a '*Profile' field that is only used with "
+        f"setpointmethod {_SETPOINT_METHOD_SCHEDULED} (scheduled). Keep one: "
+        f"set setpointmethod to {_SETPOINT_METHOD_SCHEDULED} to use the "
+        f"profile, or give the setpoint a single value to keep setpointmethod "
+        f"{raw!r}; then convert again."
+    )
+
+
 def _migrate_2025_12_to_2026_1(cfg: dict) -> dict:
     """Bring a 2025.12-shaped YAML to the 2026.1 shape (the #879 delta).
 
@@ -708,10 +794,11 @@ def _migrate_2025_12_to_2026_1(cfg: dict) -> dict:
     surface-temperature runtime state, the split-profile precursors, and
     the physical-constant slots moved internal).
 
-    2025.10.15 YAMLs are a subset of 2025.11.20 YAMLs (only additive
-    differences between them), so both route through this handler and
-    pick up the same delta; rename/drop helpers no-op when the source
-    field is absent.
+    2025.10.15 YAMLs share the 2025.11.20 layout less the fields
+    2025.11.20 added (its other changes, an enum split, tighter bounds and
+    new defaults, leave the layout alone), so both route through this
+    handler and pick up the same delta; rename/drop helpers no-op when the
+    source field is absent.
     """
     cfg = _strip_internal_only_fields(cfg)
     for arch in _walk_site_container(cfg, "building_archetype"):
@@ -1852,6 +1939,9 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
             candidate = _migrate_2026_6_dev24_to_2026_6_dev25(candidate)
         finally:
             _LOG_SINK.reset(token)
+        # Removed in dev26; the dev26 step drops (and logs) it on the real
+        # result, so only this throwaway candidate is cleaned silently here.
+        _clear_narp_trans_site_for_candidate(candidate)
         candidate["schema_version"] = CURRENT_SCHEMA_VERSION
         from pydantic import ValidationError
 
@@ -1912,8 +2002,7 @@ def _migrate_2026_1_to_2026_4(cfg: dict) -> dict:
         for name, reason in _STEBBS_DROPS_2026_1_TO_CURRENT:
             _drop_obsolete_field(stebbs, name, reason)
     if any_profile_split:
-        physics = cfg.setdefault("model", {}).setdefault("physics", {})
-        physics["setpointmethod"] = {"value": 2}
+        _select_scheduled_setpoint_method(cfg)
     return cfg
 
 
@@ -4194,6 +4283,126 @@ _HANDLERS["2026.6.dev24", "2026.6.dev24"] = _HANDLERS[
 ]
 _HANDLERS["2026.6.dev24", CURRENT_SCHEMA_VERSION] = _migrate_2026_6_dev24_to_2026_6_dev25
 
+_NARP_TRANS_SITE_DROP_REASON = (
+    "never read by the model: the kernel only used it for NARP longwave "
+    "options 4/5, which no net_radiation setting selects; removed in "
+    "schema 2026.6.dev26 (gh#2651)"
+)
+
+
+def _drop_narp_trans_site(cfg: dict) -> dict:
+    """Drop the unused ``sites[*].properties.narp_trans_site`` key (gh#2651).
+
+    The value never reached the model (see ``_NARP_TRANS_SITE_DROP_REASON``),
+    so dropping it changes no output; the log line tells the user it went.
+    The input is not modified: a copy is returned when a key is dropped, so
+    callers can compare before and after (``suews schema migrate`` does).
+    """
+    sites = cfg.get("sites") if isinstance(cfg, dict) else None
+    if not isinstance(sites, list) or not any(
+        isinstance(site, dict)
+        and isinstance(site.get("properties"), dict)
+        and "narp_trans_site" in site["properties"]
+        for site in sites
+    ):
+        return cfg
+    cfg = deepcopy(cfg)
+    for index, site in enumerate(cfg["sites"]):
+        props = site.get("properties") if isinstance(site, dict) else None
+        if isinstance(props, dict):
+            # Detach first: YAML anchors can make sites, or their properties,
+            # share one mapping, and each site should log its own removal.
+            cfg["sites"][index] = site = dict(site)
+            site["properties"] = props = dict(props)
+            _drop_obsolete_field(
+                props,
+                "narp_trans_site",
+                f"sites[{index}]: {_NARP_TRANS_SITE_DROP_REASON}",
+            )
+    return cfg
+
+
+def _clear_narp_trans_site_for_candidate(candidate: dict) -> None:
+    """Silently drop ``narp_trans_site`` from a throwaway validation candidate.
+
+    Used where an intermediate copy is validated against the current model
+    before the dev26 step has run on the real result, which logs the drop.
+    """
+    for site in candidate.get("sites") or []:
+        props = site.get("properties") if isinstance(site, dict) else None
+        if isinstance(props, dict):
+            props.pop("narp_trans_site", None)
+
+
+def _with_narp_trans_site_drop_delta(handler):
+    @wraps(handler)
+    def migrate(cfg, *, migration_context=None):
+        cfg = apply_migration_handler(
+            handler, deepcopy(cfg), migration_context=migration_context
+        )
+        return _drop_narp_trans_site(cfg)
+
+    return migrate
+
+
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+        _HANDLERS[_source, "2026.6.dev25"] = _handler
+        _HANDLERS[_source, _target] = _with_narp_trans_site_drop_delta(_handler)
+_prev_same_version = _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
+_HANDLERS["2026.6.dev25", "2026.6.dev25"] = _prev_same_version
+_HANDLERS["2026.6.dev25", CURRENT_SCHEMA_VERSION] = _with_narp_trans_site_drop_delta(
+    _prev_same_version
+)
+_HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = (
+    _with_narp_trans_site_drop_delta(_prev_same_version)
+)
+
+
+def _propagate_2025_10_wallx1_to_roof(cfg: dict) -> dict:
+    """Copy 2025.10 ``building_archetype.Wallx1`` to ``Roofx1`` when absent (gh#2742).
+
+    In release 2025.10.15, ``Wallx1`` populated ``weighting_factor_heatcapacity_wallroof``
+    for walls and roof together, and no ``Roofx1`` key existed. Copying it before
+    the 2025.12 -> 2026.1 rename step preserves the historical roof weighting
+    without affecting 2025.12 (2025.11.20) files or overwriting an explicit ``Roofx1``.
+    """
+    for arch in _walk_site_container(cfg, "building_archetype"):
+        if "Wallx1" in arch and arch["Wallx1"] is not None and "Roofx1" not in arch:
+            arch["Roofx1"] = deepcopy(arch["Wallx1"])
+            _log(
+                "[yaml-upgrade]   copied 2025.10 'building_archetype.Wallx1' to "
+                "'Roofx1' (shared walls-and-roof heat-capacity weighting in 2025.10.15)"
+            )
+    return cfg
+
+
+def _with_2025_10_wallx1_propagation(
+    handler: Callable[..., dict],
+) -> Callable[..., dict]:
+    """Wrap a 2025.12 route so 2025.10 configs propagate Wallx1 to Roofx1 first."""
+
+    def migrate(cfg: dict, *, migration_context=None) -> dict:
+        return apply_migration_handler(
+            handler,
+            _propagate_2025_10_wallx1_to_roof(cfg),
+            migration_context=migration_context,
+        )
+
+    migrate._base_handler = handler
+    return migrate
+# 2025.10 (the 2025.10.15 shape) has the 2025.12 layout less the fields
+# 2025.11.20 added, so it takes every 2025.12 route after propagating its
+# shared Wallx1 weighting to Roofx1 (gh#2742). Keep this the last
+# registration in the module: a route registered for 2025.12 after it would
+# not reach 2025.10, and a later block that rewraps the routes to the current
+# schema would give the two labels separate wrappers of the same handler.
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _source == "2025.12":
+        _HANDLERS.setdefault(
+            ("2025.10", _target), _with_2025_10_wallx1_propagation(_handler)
+        )
+
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
@@ -4358,7 +4567,7 @@ def upgrade_yaml(
         _log(f"[yaml-upgrade] Detected schema version from file: {signature}")
     else:
         source_schema = _resolve_package_to_schema(from_ver)
-        if signature is not None and _resolve_package_to_schema(signature) != source_schema:
+        if signature is not None and not _signature_agrees(signature, source_schema):
             _log(
                 f"[yaml-upgrade] WARNING: user-supplied --from={from_ver} "
                 f"(schema {source_schema}) disagrees with file signature "

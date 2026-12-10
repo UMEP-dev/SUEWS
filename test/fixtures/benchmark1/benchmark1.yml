@@ -81,8 +81,6 @@ sites:
       value: 100.0
     runofftowater:
       value: 0.0
-    narp_trans_site:
-      value: 1.0
     lumps:
       raincover:
         value: 1.0

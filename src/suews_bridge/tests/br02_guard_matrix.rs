@@ -230,19 +230,6 @@ fn landcover_and_sitescalar_retired_leaf_cases_are_rejected() {
             "{err}"
         );
     }
-
-    // Malformed inactive narp_trans_site is rejected.
-    {
-        let mut root: Value = serde_yaml::from_str(SAMPLE_YAML).unwrap();
-        let props = get_path_mut(first_site_mut(&mut root), &["properties"]);
-        set_key(props, "narp_trans_site", "{value: invalid}");
-        let err = load_run_config_from_value(&mut root)
-            .expect_err("malformed inactive narp_trans_site must fail");
-        assert!(
-            err.contains("`sites[gridiv=1].properties.narp_trans_site`"),
-            "{err}"
-        );
-    }
 }
 
 #[test]

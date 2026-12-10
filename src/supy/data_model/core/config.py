@@ -92,7 +92,6 @@ from .type import (
     _EHC_IMPLICIT_CONTEXT,
     _EMISSIONS_ACTIVE_CONTEXT,
     _LAMBDA_C_ACTIVE_CONTEXT,
-    _NARP_ACTIVE_CONTEXT,
     _OHM_ACTIVE_CONTEXT,
     _ROUGHNESS_IN_ACTIVE_CONTEXT,
     _RSL_METHOD_CONTEXT,
@@ -108,7 +107,6 @@ from .type import (
     is_biogenic_co2_active,
     is_finite_real_number,
     is_lambda_c_active,
-    is_narp_trans_site_active,
     is_non_finite_value,
     is_ohm_active_for_storage_heat,
     is_roughness_in_active,
@@ -133,7 +131,7 @@ from .type import (
     site_rsl_may_run,
     site_runoff_to_water_active,
 )
-from .state import validate_sdd_id
+from .state import SOILSTORE_DRY_START_MM, validate_sdd_id
 
 from ..validation.core.yaml_helpers import unwrap_value as _unwrap_value
 from ..validation.required_fields import (
@@ -1049,7 +1047,6 @@ class SUEWSConfig(DataModelBase):
                 "vertical_layers_active": True,
                 "emissions_active": True,
                 "roughness_in_active": True,
-                "narp_active": True,
                 "lambda_c_active": True,
                 "rsl_method_code": None,
             }
@@ -1080,7 +1077,6 @@ class SUEWSConfig(DataModelBase):
             "vertical_layers_active": is_vertical_layers_active(sh_code, nrad_code),
             "emissions_active": is_anthropogenic_emissions_active(em_code),
             "roughness_in_active": is_roughness_in_active(mom_code, rsl_code),
-            "narp_active": is_narp_trans_site_active(nrad_code),
             "lambda_c_active": is_lambda_c_active(sh_code),
             "rsl_method_code": rsl_code,
         }
@@ -1103,7 +1099,6 @@ class SUEWSConfig(DataModelBase):
         vertical_layers_active: bool = True,
         emissions_active: bool = True,
         roughness_in_active: bool = True,
-        narp_active: bool = True,
         lambda_c_active: bool = True,
         rsl_method_code: int | None = None,
     ):
@@ -1131,7 +1126,6 @@ class SUEWSConfig(DataModelBase):
         tok_vl = _VERTICAL_LAYERS_ACTIVE_CONTEXT.set(vertical_layers_active)
         tok_em = _EMISSIONS_ACTIVE_CONTEXT.set(emissions_active)
         tok_rough = _ROUGHNESS_IN_ACTIVE_CONTEXT.set(roughness_in_active)
-        tok_narp = _NARP_ACTIVE_CONTEXT.set(narp_active)
         tok_lambda = _LAMBDA_C_ACTIVE_CONTEXT.set(lambda_c_active)
         tok_rsl = _RSL_METHOD_CONTEXT.set(rsl_method_code)
         try:
@@ -1139,7 +1133,6 @@ class SUEWSConfig(DataModelBase):
         finally:
             _RSL_METHOD_CONTEXT.reset(tok_rsl)
             _LAMBDA_C_ACTIVE_CONTEXT.reset(tok_lambda)
-            _NARP_ACTIVE_CONTEXT.reset(tok_narp)
             _ROUGHNESS_IN_ACTIVE_CONTEXT.reset(tok_rough)
             _EMISSIONS_ACTIVE_CONTEXT.reset(tok_em)
             _VERTICAL_LAYERS_ACTIVE_CONTEXT.reset(tok_vl)
@@ -1852,6 +1845,88 @@ class SUEWSConfig(DataModelBase):
         return self
 
     @model_validator(mode="after")
+    def warn_initial_soilstore_against_capacity(self) -> "SUEWSConfig":
+        """Warn when an explicit initial ``soilstore`` sits oddly against capacity.
+
+        Any initial ``soilstore`` from zero to ``soil_store_capacity`` loads
+        (gh#2697). For each active (``sfr > 0``) non-water surface whose
+        ``soilstore`` was supplied explicitly, this warns that the soil
+        starts dry when the capacity is positive and the store is below
+        :data:`SOILSTORE_DRY_START_MM`, and that the store is inconsistent
+        when the capacity is zero and the store is positive (zero is then
+        the only consistent value). The supplied value is kept in both
+        cases; omitted values (default 150 mm) are left to the validator's
+        ``soilstore_initialisation`` and ``land_cover`` rules.
+
+        Returns
+        -------
+        SUEWSConfig
+            The unchanged instance.
+
+        Warns
+        -----
+        UserWarning
+            For each surface that starts dry or holds soil water it has no
+            capacity for.
+        """
+        for i, site in enumerate(self.sites or []):
+            if not isinstance(site, Site):
+                continue
+            land_cover = getattr(site.properties, "land_cover", None)
+            initial_states = site.initial_states
+            if land_cover is None or initial_states is None:
+                continue
+            site_label = self._format_site_label(site, i)
+            for surface_name in NON_WATER_SURFACES:
+                surface = getattr(land_cover, surface_name, None)
+                state = getattr(initial_states, surface_name, None)
+                if surface is None or state is None:
+                    continue
+                if "soilstore" not in state.model_fields_set:
+                    continue
+                sfr = self._extract_numeric_scalar(getattr(surface, "sfr", None))
+                cap = self._extract_numeric_scalar(
+                    getattr(surface, "soil_store_capacity", None)
+                )
+                store = self._extract_numeric_scalar(state.soilstore)
+                if (
+                    sfr is None
+                    or cap is None
+                    or store is None
+                    or not (
+                        math.isfinite(sfr)
+                        and math.isfinite(cap)
+                        and math.isfinite(store)
+                    )
+                    or not (sfr > 0)
+                ):
+                    continue
+                path = f"{site_label}, initial_states.{surface_name}.soilstore"
+                if (
+                    cap > 0
+                    and 0.0 <= store <= cap
+                    and store < SOILSTORE_DRY_START_MM
+                ):
+                    warnings.warn(
+                        f"{path} = {store:g} mm is below "
+                        f"{SOILSTORE_DRY_START_MM:g} mm, so the {surface_name} "
+                        f"soil starts dry (soil_store_capacity = {cap:g} mm). "
+                        "The supplied value is kept.",
+                        UserWarning,
+                        stacklevel=2,
+                    )
+                elif cap == 0 and store > 0:
+                    warnings.warn(
+                        f"{path} = {store:g} mm exceeds soil_store_capacity = 0 "
+                        f"on {surface_name}; 0 is the only initial soilstore "
+                        "consistent with a zero capacity. The supplied value "
+                        "is kept.",
+                        UserWarning,
+                        stacklevel=2,
+                    )
+        return self
+
+    @model_validator(mode="after")
     def validate_site_required_fields(self) -> "SUEWSConfig":
         """
         Validate that all sites have required fields with valid values.
@@ -1878,7 +1953,7 @@ class SUEWSConfig(DataModelBase):
         Notes
         -----
         - Required fields include: lat, lng, alt, timezone, surfacearea, z, z0m_in, zdm_in,
-          pipecapacity, runofftowater, narp_trans_site, lumps, spartacus, conductance,
+          pipecapacity, runofftowater, lumps, spartacus, conductance,
           irrigation, anthropogenic_emissions, snow, land_cover, vertical_layers.
         - RefValue wrappers are unwrapped to check for None values.
         - Enforces z0m_in < zdm_in physical constraint.
@@ -1897,7 +1972,6 @@ class SUEWSConfig(DataModelBase):
         spartacus_active = is_spartacus_active_for_net_radiation(nrad_code)
         vertical_layers_active = is_vertical_layers_active(sh_code, nrad_code)
         roughness_in_active = is_roughness_in_active(mom_code, rsl_code)
-        narp_active = is_narp_trans_site_active(nrad_code)
 
         # Always-required site fields plus model-level scheme-gated fields.
         # `conductance` stays unconditionally required because Fortran
@@ -1919,8 +1993,6 @@ class SUEWSConfig(DataModelBase):
         ]
         if roughness_in_active:
             base_required_fields.extend(["z0m_in", "zdm_in"])
-        if narp_active:
-            base_required_fields.append("narp_trans_site")
         if spartacus_active:
             base_required_fields.append("spartacus")
         if vertical_layers_active:
@@ -2678,7 +2750,6 @@ class SUEWSConfig(DataModelBase):
         vl_active = is_vertical_layers_active(sh_code, nrad_code)
         emissions_active = is_anthropogenic_emissions_active(em_code)
         roughness_in_active = is_roughness_in_active(mom_code, rsl_code)
-        narp_active = is_narp_trans_site_active(nrad_code)
         lambda_c_active = is_lambda_c_active(sh_code)
         snow_active = snow_code is None or snow_code != 0
 
@@ -2989,7 +3060,6 @@ class SUEWSConfig(DataModelBase):
             scalar_specs: tuple[tuple[str, bool, str], ...] = (
                 ("z0m_in", roughness_in_active, "gt0"),
                 ("zdm_in", roughness_in_active, "gt0"),
-                ("narp_trans_site", narp_active, "finite"),
                 ("lambda_c", lambda_c_active, "ge0"),
                 ("pipecapacity", non_water_on, "gt0"),
                 ("runofftowater", runoff_on, "unit"),
@@ -7811,7 +7881,6 @@ class SUEWSConfig(DataModelBase):
         vl_active = is_vertical_layers_active(sh_code, nrad_code)
         emissions_active = is_anthropogenic_emissions_active(em_code)
         roughness_in_active = is_roughness_in_active(mom_code, rsl_code)
-        narp_active = is_narp_trans_site_active(nrad_code)
         lambda_c_active = is_lambda_c_active(sh_code)
 
         if physics is not None and hasattr(physics, "_sync_physics_validation_state"):
@@ -7842,7 +7911,6 @@ class SUEWSConfig(DataModelBase):
                         spartacus_active=spartacus_active,
                         vertical_layers_active=vl_active,
                         roughness_in_active=roughness_in_active,
-                        narp_active=narp_active,
                         lambda_c_active=lambda_c_active,
                         rsl_method_code=rsl_code,
                         config=self,

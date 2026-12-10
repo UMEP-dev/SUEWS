@@ -16,7 +16,7 @@ CONTAINS
          unpack_site_members, unpack_state_members
       IMPLICIT NONE
 
-      REAL(c_double), INTENT(IN) :: config_flat(29), timer_flat(8), scalars(24)
+      REAL(c_double), INTENT(IN) :: config_flat(29), timer_flat(8), scalars(23)
       INTEGER(c_int), VALUE :: site_len, state_len, nlayer, ndepth_in
       REAL(c_double), INTENT(IN) :: site_flat(site_len), state_flat(state_len)
       INTEGER(c_int), INTENT(IN) :: site_toc(36), state_toc(26)
@@ -231,7 +231,7 @@ CONTAINS
       USE module_c_api_driver, ONLY: unpack_config, unpack_timer
       IMPLICIT NONE
 
-      REAL(c_double), INTENT(IN) :: config_flat(29), timer_flat(8), scalars(24)
+      REAL(c_double), INTENT(IN) :: config_flat(29), timer_flat(8), scalars(23)
       INTEGER(c_int), VALUE :: site_len, state_len, nlayer, ndepth_in
       REAL(c_double), INTENT(IN) :: site_flat(site_len), state_flat(state_len)
       INTEGER(c_int), INTENT(IN) :: site_toc(36), state_toc(26)
@@ -452,7 +452,7 @@ CONTAINS
       USE module_c_api_driver, ONLY: unpack_config, unpack_timer
       IMPLICIT NONE
 
-      REAL(c_double), INTENT(IN) :: config_flat(29), timer_flat(8), scalars(24)
+      REAL(c_double), INTENT(IN) :: config_flat(29), timer_flat(8), scalars(23)
       INTEGER(c_int), VALUE :: site_len, state_len, nlayer, ndepth_in
       REAL(c_double), INTENT(IN) :: site_flat(site_len), state_flat(state_len)
       INTEGER(c_int), INTENT(IN) :: site_toc(36), state_toc(26)
@@ -692,7 +692,7 @@ CONTAINS
       TYPE(SUEWS_STATE), INTENT(INOUT) :: state
       INTEGER, INTENT(IN) :: nlayer_i, ndepth_i
       TYPE(SUEWS_CONFIG), INTENT(IN) :: config
-      REAL(c_double), INTENT(IN) :: scalars(24), site_flat(*), state_flat(*)
+      REAL(c_double), INTENT(IN) :: scalars(23), site_flat(*), state_flat(*)
       INTEGER(c_int), INTENT(IN) :: site_len, state_len, site_toc(36), state_toc(26)
       INTEGER(c_int), INTENT(OUT) :: err
       INTEGER :: ib
@@ -705,7 +705,7 @@ CONTAINS
 
       CALL state%allocate(nlayer_i, ndepth_i)
 
-      CALL unpack_site_scalars(scalars, 24_c_int, site, err)
+      CALL unpack_site_scalars(scalars, 23_c_int, site, err)
       IF (err /= 0_c_int) RETURN
       CALL unpack_site_members(site, nlayer_i, ndepth_i, site_flat, site_len, site_toc, 36_c_int, 18_c_int, err)
       IF (err /= 0_c_int) RETURN

@@ -14,8 +14,15 @@
   "columns": 82,
   "hash_format": "SHA-256 with CRLF folded to LF",
   "files": {
-    "sample_config.yml": "0219ab9818855e55b1f0bf96ac23ab5e43218c12e2d2ef2ca6b7cd2d50ceada2",
+    "sample_config.yml": "1dc3af2a2b2a20fffcf63865d8d60d64ac2d4d8a15447f8af92116dfa71d43cc",
     "test_2017_data_15_mp.txt": "c3632f3329acc0391ebb8e605a106dd457540bd15a93a3524ae1156506257106",
     "sample_output_stebbs.csv": "c578435af4f10693dd71635ab78f8cf95a2b6d573c7a686bd4a50c7783d56413"
-  }
+  },
+  "input_revisions": [
+    {
+      "file": "sample_config.yml",
+      "digest_at_source_commit": "0219ab9818855e55b1f0bf96ac23ab5e43218c12e2d2ef2ca6b7cd2d50ceada2",
+      "change": "Removed the unused sites[0].properties.narp_trans_site key (gh#2651) after the reference was generated. The kernel never read the key, so the reference output is unchanged; files.sample_config.yml is the digest of the edited file."
+    }
+  ]
 }

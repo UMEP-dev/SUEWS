@@ -47,6 +47,11 @@ from .read_when import (
 from ..._env import logger_supy
 from ...constants import C2K
 
+#: Initial soil store (mm) below which a surface with positive
+#: ``soil_store_capacity`` is reported as starting dry. Advisory only: any
+#: value from zero to the capacity is accepted (gh#2697).
+SOILSTORE_DRY_START_MM = 10.0
+
 
 def validate_sdd_id(value: object, path: str = "sdd_id") -> None:
     """Require finite senescence degree days without changing value or source form.
@@ -97,8 +102,8 @@ class SurfaceInitialState(DataModelBase):
         description="Initial soil store. Related to Soil Moisture Deficit (SMD) as SMD = soilstorecap - soilstore.",
         json_schema_extra={"unit": "kg m-2", "display_name": "Initial Soil Store"},
         default=150.0,
-        ge=10,
-    )  # Default set to 150.0 (wet soil) and ge=10 (less than 10 would be too dry) are physically reasonable for a model run.
+        ge=0,
+    )  # Default 150.0 (wet soil). Any value in [0, soil_store_capacity] is accepted; SUEWSConfig warns when a positive-capacity surface starts below 10 mm (gh#2697).
     snowfrac: Optional[Union[FlexibleRefValue(float), None]] = Field(
         description="Snow fraction",
         json_schema_extra={"unit": "1", "display_name": "Snow Fraction"},

@@ -10,8 +10,7 @@ import yaml
 
 from supy.data_model.configuration import CURRENT_SCHEMA_VERSION
 from supy.data_model.configuration.migration import SchemaMigrator, migrate_config_file
-from supy.data_model.core import field_names as fn
-from supy.data_model.core import field_renames as fr
+from supy.data_model.core import field_names as fn, field_renames as fr
 from supy.data_model.core.config import SUEWSConfig
 from supy.util.converter import yaml_upgrade as yu
 from supy.util.converter.yaml_upgrade import (
@@ -22,7 +21,12 @@ from supy.util.converter.yaml_upgrade import (
     upgrade_yaml,
 )
 
-pytestmark = [pytest.mark.core, pytest.mark.cfg, pytest.mark.contract("C-MIGRATE")]
+pytestmark = [
+    pytest.mark.unit,
+    pytest.mark.core,
+    pytest.mark.cfg,
+    pytest.mark.contract("C-MIGRATE"),
+]
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SRC_SUPY = _REPO_ROOT / "src" / "supy"
@@ -64,7 +68,8 @@ def test_only_migrate_document_runs_converter_handler_chains():
         tree = ast.parse(py_file.read_text(encoding="utf-8"))
 
         class _Visitor(ast.NodeVisitor):
-            def __init__(self) -> None:
+            def __init__(self, rel_path: str) -> None:
+                self.rel_path = rel_path
                 self.stack: list[str] = []
 
             def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
@@ -80,7 +85,7 @@ def test_only_migrate_document_runs_converter_handler_chains():
                     name = node.func.attr
                 if name in forbidden_calls:
                     enclosing = ".".join(self.stack) or "<module>"
-                    allowed = rel == "util/converter/yaml_upgrade.py" and (
+                    allowed = self.rel_path == "util/converter/yaml_upgrade.py" and (
                         self.stack
                         and (
                             self.stack[0] in {"migrate_document", "to_current_schema"}
@@ -88,10 +93,12 @@ def test_only_migrate_document_runs_converter_handler_chains():
                         )
                     )
                     if not allowed:
-                        violations.append(f"{rel}:{node.lineno} in {enclosing} calls {name}")
+                        violations.append(
+                            f"{self.rel_path}:{node.lineno} in {enclosing} calls {name}"
+                        )
                 self.generic_visit(node)
 
-        _Visitor().visit(tree)
+        _Visitor(rel).visit(tree)
 
     assert violations == []
 
@@ -110,7 +117,7 @@ def test_pre_root_table_renames_are_dated_at_lineage_root():
         ("ModelPhysics", "localclimatemethod"),
     }
     found = {(e.owner, e.old): e.at for e in fn.EVENTS if (e.owner, e.old) in pre_root}
-    assert found == {key: "2025.10" for key in pre_root}
+    assert found == dict.fromkeys(pre_root, "2025.10")
     assert fn.renames_between("SurfaceProperties", "2025.10", "2025.12") == ()
     assert fn.renames_between("ModelPhysics", "2025.10", "2025.12") == ()
 
@@ -167,7 +174,9 @@ def test_rename_key_handles_stebbs_block_and_flat_alias_clash():
 
 def test_drop_key_removes_field_and_refuses_clash():
     node = {"BuildingType": "Residential", "other": 1}
-    assert fn.drop_key(node, "ArchetypeProperties", "BuildingType", "building_archetype")
+    assert fn.drop_key(
+        node, "ArchetypeProperties", "BuildingType", "building_archetype"
+    )
     assert node == {"other": 1}
 
     clashing = {"BuildingType": "Residential", "building_type": "Office"}
@@ -236,7 +245,7 @@ def test_loader_rename_tables_match_dev24_field_renames_pair_for_pair():
     models = fn._model_classes()
     actual_tables = yu._loader_rename_tables()
 
-    for cls_name, tbls in expected_sources.items():
+    for cls_name in expected_sources:
         cls = models[cls_name]
         merged: dict[str, str] = {}
         for base in reversed(cls.__mro__):
@@ -314,13 +323,11 @@ def test_soil_forcing_route_refuses_unguarded_clash_and_guarded_conflict(tmp_pat
     # 1. Unguarded spelling clash (`snowuse` beside `snow_use`) refused before writes.
     clash_yaml = tmp_path / "clash.yml"
     clash_yaml.write_text(
-        yaml.safe_dump(
-            {
-                "schema_version": "2026.5",
-                "model": {"physics": {"snowuse": 0, "snow_use": 1}},
-                "sites": [],
-            }
-        ),
+        yaml.safe_dump({
+            "schema_version": "2026.5",
+            "model": {"physics": {"snowuse": 0, "snow_use": 1}},
+            "sites": [],
+        }),
         encoding="utf-8",
     )
     with pytest.raises(YamlSpellingClashError):
@@ -340,15 +347,11 @@ def test_soil_forcing_route_refuses_unguarded_clash_and_guarded_conflict(tmp_pat
     # still refused by soil_forcing.py with SOIL_CONTRACT_CONFLICT.
     conflict_yaml = tmp_path / "conflict.yml"
     conflict_yaml.write_text(
-        yaml.safe_dump(
-            {
-                "schema_version": "2026.5",
-                "model": {
-                    "physics": {"soil_moisture": 0, "soil_moisture_deficit": 0}
-                },
-                "sites": [],
-            }
-        ),
+        yaml.safe_dump({
+            "schema_version": "2026.5",
+            "model": {"physics": {"soil_moisture": 0, "soil_moisture_deficit": 0}},
+            "sites": [],
+        }),
         encoding="utf-8",
     )
     with pytest.raises(YamlUpgradeError, match="legacy and canonical"):

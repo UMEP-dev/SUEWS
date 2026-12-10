@@ -219,9 +219,9 @@ def test_an_old_stebbs_switch_written_twice_is_refused_by_its_own_step(
 ):
     """The one key whose shape changed: ``stebbs`` was the 0/1/2 switch, now the block.
 
-    The clash check reads neither the STEBBS block nor the fields folded
-    under it; in a 2026.4 file the converter's STEBBS step refuses the
-    switch written twice, as on master.
+    The entry clash check reads neither the STEBBS block nor the fields folded
+    under it; in a 2026.4 file the 2026.4 -> 2026.5 ledger rename step refuses
+    the flat switch written twice with a structured spelling-clash error.
     """
     cfg = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
     physics = cfg["model"]["physics"]
@@ -230,11 +230,11 @@ def test_an_old_stebbs_switch_written_twice_is_refused_by_its_own_step(
     cfg.pop("schema_version", None)
     assert field_names.find_spelling_clashes(cfg) == ()
 
-    with pytest.raises(
-        YamlUpgradeError, match="Multiple legacy STEBBS master aliases"
-    ) as caught:
+    with pytest.raises(YamlSpellingClashError) as caught:
         upgrade_yaml(_write(cfg, tmp_path), tmp_path / "out.yml", from_ver="2026.4.3")
-    assert not isinstance(caught.value, SpellingClashError)
+    assert caught.value.location == "model.physics"
+    assert "stebbs" in str(caught.value)
+    assert "stebbs_method" in str(caught.value)
 
 
 @pytest.mark.parametrize(

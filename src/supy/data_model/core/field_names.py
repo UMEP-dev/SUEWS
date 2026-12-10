@@ -617,9 +617,7 @@ def first_renames(
 
 
 @cache
-def retired_between(
-    owner: str, v_from: str, v_to: str
-) -> tuple[tuple[str, str], ...]:
+def retired_between(owner: str, v_from: str, v_to: str) -> tuple[tuple[str, str], ...]:
     """Return ``(spelling, reason)`` for unguarded fields retired in *(v_from, v_to]*.
 
     Includes the retired field name and every earlier spelling of that field

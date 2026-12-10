@@ -11,6 +11,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 
@@ -281,7 +282,7 @@ def test_convert_table_debug_dir_keeps_external_fileinputpath_inside_to_dir(tmp_
     out_rc = f90nml.read(str(out_dir / "RunControl.nml"))["runcontrol"]
     assert out_rc["fileinputpath"] == "./Input/"
     assert out_rc["fileoutputpath"] == abs_output
-    assert any(debug_dir.glob("step_*"))
+    assert any(debug_dir.glob("run_*/step_*"))
 
 
 def test_convert_table_rewrites_windows_fileinputpath_on_flat_run_dir(tmp_path):
@@ -374,28 +375,29 @@ def test_convert_table_does_not_overwrite_source_when_to_dir_is_parent_of_source
     shared_before = _snapshot_dir_bytes(src_input)
     src_before = _snapshot_dir_bytes(src_dir)
 
-    convert_table(
-        str(src_dir),
-        str(proj_dir),
-        from_ver,
-        to_ver,
-        validate_profiles=False,
-    )
+    with pytest.raises(ValueError, match="not empty"):
+        convert_table(
+            str(src_dir),
+            str(proj_dir),
+            from_ver,
+            to_ver,
+            validate_profiles=False,
+        )
 
     assert _snapshot_dir_bytes(src_input) == shared_before
     assert _snapshot_dir_bytes(src_dir) == src_before
     assert not src_output.exists()
 
-    converted_site_select = proj_dir / "Input" / "SUEWS_SiteSelect.txt"
-    assert converted_site_select.is_file()
-    assert (
-        converted_site_select.read_bytes()
-        != shared_before[Path("SUEWS_SiteSelect.txt")]
+    # Defence-in-depth: _plan_output_dirs still rewrites absolute FileInputPath
+    # away from src_input when planning into proj_dir.
+    staged_rc = tmp_path / "staged_rc.nml"
+    shutil.copyfile(src_dir / "RunControl.nml", staged_rc)
+    ser_nml, planned_input, _ = table_mod._plan_output_dirs(
+        staged_rc, proj_dir, source_input_dir=src_input, path_from_dir=src_dir
     )
-
-    out_rc = f90nml.read(str(proj_dir / "RunControl.nml"))["runcontrol"]
-    assert out_rc["fileinputpath"] == "./Input/"
-    assert out_rc["fileoutputpath"] == abs_output
+    assert ser_nml["fileinputpath"] == "./Input/"
+    assert planned_input == (proj_dir / "Input").resolve()
+    assert ser_nml["fileoutputpath"] == abs_output
 
 
 @pytest.mark.parametrize(
@@ -457,24 +459,26 @@ def test_convert_table_avoids_source_collision_when_source_input_is_direct_child
         assert table_mod._is_relative_within_dir(file_input_path, out_dir)
     source_before = _snapshot_dir_bytes(src_input)
 
-    convert_table(
-        str(src_dir),
-        str(out_dir),
-        from_ver,
-        to_ver,
-        validate_profiles=False,
-    )
+    with pytest.raises(ValueError, match="not empty"):
+        convert_table(
+            str(src_dir),
+            str(out_dir),
+            from_ver,
+            to_ver,
+            validate_profiles=False,
+        )
 
     assert _snapshot_dir_bytes(src_input) == source_before
-    converted_site_select = out_dir / "Input_input" / "SUEWS_SiteSelect.txt"
-    assert converted_site_select.is_file()
-    assert (
-        converted_site_select.read_bytes()
-        != source_before[Path("SUEWS_SiteSelect.txt")]
-    )
 
-    out_rc = f90nml.read(str(out_dir / "RunControl.nml"))["runcontrol"]
-    assert out_rc["fileinputpath"] == "./Input_input/"
+    # Defence-in-depth: _plan_output_dirs still chooses ./Input_input/ rather
+    # than colliding with a direct-child source input folder.
+    staged_rc = tmp_path / "staged_rc.nml"
+    shutil.copyfile(src_dir / "RunControl.nml", staged_rc)
+    ser_nml, planned_input, _ = table_mod._plan_output_dirs(
+        staged_rc, out_dir, source_input_dir=src_input, path_from_dir=src_dir
+    )
+    assert ser_nml["fileinputpath"] == "./Input_input/"
+    assert planned_input == (out_dir / "Input_input").resolve()
 
 
 @pytest.mark.parametrize(
@@ -574,21 +578,27 @@ def test_convert_table_avoids_escaping_symlink_inside_to_dir(
     )
     victim_before = _snapshot_dir_bytes(outside_victim)
 
-    convert_table(
-        str(src_dir),
-        str(out_dir),
-        from_ver,
-        to_ver,
-        validate_profiles=False,
-    )
+    with pytest.raises(ValueError, match="not empty"):
+        convert_table(
+            str(src_dir),
+            str(out_dir),
+            from_ver,
+            to_ver,
+            validate_profiles=False,
+        )
 
     assert _snapshot_dir_bytes(outside_victim) == victim_before
-    assert (out_dir / "Input_input" / "SUEWS_SiteSelect.txt").is_file()
-    out_rc = f90nml.read(str(out_dir / "RunControl.nml"))["runcontrol"]
-    assert out_rc["fileinputpath"] == "./Input_input/"
-    assert (
-        (out_dir / out_rc["fileinputpath"]).resolve().is_relative_to(out_dir.resolve())
+
+    # Defence-in-depth: _plan_output_dirs still rewrites away from an escaping
+    # symlink inside out_dir rather than writing through it.
+    staged_rc = tmp_path / "staged_rc.nml"
+    shutil.copyfile(src_dir / "RunControl.nml", staged_rc)
+    ser_nml, planned_input, _ = table_mod._plan_output_dirs(
+        staged_rc, out_dir, source_input_dir=src_input, path_from_dir=src_dir
     )
+    assert ser_nml["fileinputpath"] == "./Input_input/"
+    assert planned_input.is_relative_to(out_dir.resolve())
+    assert _snapshot_dir_bytes(outside_victim) == victim_before
 
 
 def test_convert_to_yaml_preserves_absolute_fileoutputpath_and_source_tables(tmp_path):
@@ -1388,22 +1398,41 @@ def test_convert_table_reused_output_dir_ignores_stale_files_and_symlinks(
         pass
     outside_before = _snapshot_dir_bytes(outside_dir)
 
-    convert_table(str(src_dir), str(out_dir), from_ver, to_ver, validate_profiles=False)
+    with pytest.raises(ValueError, match="not empty"):
+        convert_table(
+            str(src_dir), str(out_dir), from_ver, to_ver, validate_profiles=False
+        )
 
     assert _snapshot_dir_bytes(outside_dir) == outside_before
-    assert not (out_dir / "Input" / "SUEWS_Stale.txt").exists()
-    assert not (out_dir / "Input" / "StaleOnly.nml").exists()
-    assert not (out_dir / "Input" / "CBLInput.nml").exists()
-    assert not (out_dir / "RunControl.nml").is_symlink()
-    assert not (out_dir / "Input" / "ESTMinput.nml").is_symlink()
-    assert (out_dir / "Input" / "ESTMinput.nml").is_file()
-    estm_out = f90nml.read(str(out_dir / "Input" / "ESTMinput.nml"))
-    assert estm_out["estminput"]["theat_fix"] == pytest.approx(19.0)
+    assert (out_dir / "SUEWS_Stale.txt").is_file()
+    assert (out_dir / "StaleOnly.nml").is_file()
     if symlinks_created:
+        assert (out_dir / "RunControl.nml").is_symlink()
+        assert (out_dir / "Input" / "ESTMinput.nml").is_symlink()
         assert ext_cbl.is_file()
         assert ext_estm.is_file()
         assert ext_estm_in.is_file()
         assert ext_rc.is_file()
+
+    # Defence-in-depth: _write_run_output still replaces symlinks in place
+    # without touching external targets when committing into a populated folder.
+    staged_dir = tmp_path / "staged"
+    staged_dir.mkdir()
+    shutil.copyfile(src_dir / "RunControl.nml", staged_dir / "RunControl.nml")
+    shutil.copyfile(
+        src_dir / "Input" / "ESTMinput.nml", staged_dir / "ESTMinput.nml"
+    )
+    table_mod._write_run_output(
+        staged_dir,
+        out_dir,
+        source_input_dir=src_dir / "Input",
+        path_from_dir=src_dir,
+    )
+    assert _snapshot_dir_bytes(outside_dir) == outside_before
+    assert not (out_dir / "RunControl.nml").is_symlink()
+    assert not (out_dir / "Input" / "ESTMinput.nml").is_symlink()
+    estm_out = f90nml.read(str(out_dir / "Input" / "ESTMinput.nml"))
+    assert estm_out["estminput"]["theat_fix"] == pytest.approx(19.0)
 
 
 def test_convert_table_same_release_tolerates_unreadable_stray_copy(tmp_path):
@@ -1473,37 +1502,36 @@ def test_convert_table_reused_output_dir_regenerates_grid_layout_and_avoids_dang
     expected_layout = (fresh_out / "Input" / "GridLayoutTestSite.nml").read_bytes()
     assert b"Placeholder GridLayout" in expected_layout
 
-    # Reused destination with a stale GridLayoutTestSite.nml gets the fresh layout.
+    # Non-empty distinct toDir is refused before modifying stale output or symlinks.
     reused_out = tmp_path / "reused"
     (reused_out / "Input").mkdir(parents=True)
-    (reused_out / "Input" / "GridLayoutTestSite.nml").write_text(
-        "&geom\nheight = 999.\n/\n", encoding="utf-8"
-    )
-    convert_table(
-        str(src_dir), str(reused_out), "2020a", "2024a", validate_profiles=False
-    )
-    assert (
-        reused_out / "Input" / "GridLayoutTestSite.nml"
-    ).read_bytes() == expected_layout
+    stale_layout = reused_out / "Input" / "GridLayoutTestSite.nml"
+    stale_layout.write_text("&geom\nheight = 999.\n/\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="not empty"):
+        convert_table(
+            str(src_dir), str(reused_out), "2020a", "2024a", validate_profiles=False
+        )
+    assert stale_layout.read_text(encoding="utf-8") == "&geom\nheight = 999.\n/\n"
 
-    # Dangling symlink at GridLayoutTestSite.nml must not create a file outside toDir.
+    # In-place conversion (fromDir == toDir) with a dangling symlink at
+    # GridLayoutTestSite.nml regenerates the placeholder without writing outside.
     outside_dir = tmp_path / "outside"
     outside_dir.mkdir()
     outside_target = outside_dir / "should_not_exist.nml"
-    symlink_out = tmp_path / "symlink_out"
-    (symlink_out / "Input").mkdir(parents=True)
+    inplace_run = tmp_path / "inplace_run"
+    shutil.copytree(src_dir, inplace_run)
     try:
-        (symlink_out / "Input" / "GridLayoutTestSite.nml").symlink_to(outside_target)
+        (inplace_run / "Input" / "GridLayoutTestSite.nml").symlink_to(outside_target)
     except (NotImplementedError, OSError):
         return
 
     convert_table(
-        str(src_dir), str(symlink_out), "2020a", "2024a", validate_profiles=False
+        str(inplace_run), str(inplace_run), "2020a", "2024a", validate_profiles=False
     )
     assert not outside_target.exists()
-    assert not (symlink_out / "Input" / "GridLayoutTestSite.nml").is_symlink()
+    assert not (inplace_run / "Input" / "GridLayoutTestSite.nml").is_symlink()
     assert (
-        symlink_out / "Input" / "GridLayoutTestSite.nml"
+        inplace_run / "Input" / "GridLayoutTestSite.nml"
     ).read_bytes() == expected_layout
 
 
@@ -1526,13 +1554,30 @@ def test_convert_table_rejects_directory_collision_before_replacing_runcontrol(
     prior_rc.write_text("&runcontrol\nfilecode='prior'\n/\n", encoding="utf-8")
     out_before = _snapshot_dir_bytes(out_dir)
 
-    with pytest.raises(IsADirectoryError, match="existing directory"):
+    with pytest.raises(ValueError, match="not empty"):
         convert_table(
             str(src_dir), str(out_dir), from_ver, to_ver, validate_profiles=False
         )
 
     assert _snapshot_dir_bytes(out_dir) == out_before
     assert list((out_dir / "Input" / "SUEWS_SiteSelect.txt").iterdir()) == []
+
+    # Defence-in-depth on _write_run_output: an existing directory at a planned
+    # file slot fails with IsADirectoryError before replacing RunControl.nml.
+    staged_dir = tmp_path / "staged"
+    staged_dir.mkdir()
+    shutil.copyfile(src_dir / "RunControl.nml", staged_dir / "RunControl.nml")
+    shutil.copyfile(
+        src_dir / "Input" / "SUEWS_SiteSelect.txt", staged_dir / "SUEWS_SiteSelect.txt"
+    )
+    with pytest.raises(IsADirectoryError, match="existing directory"):
+        table_mod._write_run_output(
+            staged_dir,
+            out_dir,
+            source_input_dir=src_dir / "Input",
+            path_from_dir=src_dir,
+        )
+    assert _snapshot_dir_bytes(out_dir) == out_before
 
 
 def test_converter_single_step_rejects_directory_collision_before_writing(tmp_path):
@@ -1630,3 +1675,317 @@ def test_suews_convert_json_autodetect_exception_emits_error_envelope(
         "cannot list input directory" in entry["message"]
         for entry in envelope["errors"]
     )
+
+
+@pytest.mark.parametrize(
+    ("from_ver", "to_ver"),
+    [
+        pytest.param("2020a", "2024a", id="chained-2020a-to-2024a"),
+        pytest.param("2020a", "2020a", id="same-version-2020a"),
+    ],
+)
+def test_convert_table_refuses_non_empty_to_dir_with_stale_optional_file_and_allows_empty_or_inplace(
+    tmp_path, from_ver, to_ver
+):
+    """Non-empty distinct ``toDir`` is refused; empty ``toDir`` and in-place ``fromDir == toDir`` succeed."""
+    src_dir = tmp_path / "run"
+    _build_input_run_dir(src_dir)
+
+    # 1. Non-empty distinct toDir carrying a stale optional namelist is refused untouched.
+    populated_out = tmp_path / "populated_out"
+    (populated_out / "Input").mkdir(parents=True)
+    stale_spartacus = populated_out / "Input" / "SUEWS_SPARTACUS.nml"
+    stale_spartacus.write_text("&spartacus\nstale=1\n/\n", encoding="utf-8")
+    before = _snapshot_dir_bytes(populated_out)
+
+    with pytest.raises(ValueError, match="not empty"):
+        convert_table(
+            str(src_dir), str(populated_out), from_ver, to_ver, validate_profiles=False
+        )
+    assert _snapshot_dir_bytes(populated_out) == before
+
+    # Same-release SUEWS_Converter_single inherits the non-empty toDir refusal.
+    if from_ver == to_ver:
+        with (
+            pytest.warns(FutureWarning, match="convert_table"),
+            pytest.raises(ValueError, match="not empty"),
+        ):
+            table_mod.SUEWS_Converter_single(
+                str(src_dir), str(populated_out), from_ver, to_ver
+            )
+        assert _snapshot_dir_bytes(populated_out) == before
+
+    # 2. Existing empty toDir is allowed.
+    empty_out = tmp_path / "empty_out"
+    empty_out.mkdir()
+    convert_table(
+        str(src_dir), str(empty_out), from_ver, to_ver, validate_profiles=False
+    )
+    assert (empty_out / "RunControl.nml").is_file()
+    assert (empty_out / "Input" / "SUEWS_SiteSelect.txt").is_file()
+
+    # 3. In-place conversion (fromDir == toDir) is allowed.
+    inplace_dir = tmp_path / "inplace"
+    shutil.copytree(src_dir, inplace_dir)
+    convert_table(
+        str(inplace_dir), str(inplace_dir), from_ver, to_ver, validate_profiles=False
+    )
+    assert (inplace_dir / "RunControl.nml").is_file()
+    assert (inplace_dir / "Input" / "SUEWS_SiteSelect.txt").is_file()
+
+
+@pytest.mark.parametrize(
+    ("from_ver", "to_ver"),
+    [
+        pytest.param("2020a", "2024a", id="chained-2020a-to-2024a"),
+        pytest.param("2020a", "2020a", id="same-version-2020a"),
+    ],
+)
+def test_convert_table_rejects_self_colliding_planned_file_and_output_dir_before_writing(
+    tmp_path, from_ver, to_ver
+):
+    """``FileOutputPath='./Input/SUEWS_SiteSelect.txt/'`` fails preflight before any directory or file write."""
+    src_dir = tmp_path / "run"
+    _build_run_dir(
+        from_ver,
+        src_dir,
+        tables_dir=src_dir / "Input",
+        file_input_path="./Input/",
+        file_output_path="./Input/SUEWS_SiteSelect.txt/",
+    )
+
+    # Fresh toDir: no files or directories created on failure.
+    out_dir = tmp_path / "out"
+    with pytest.raises(IsADirectoryError, match="collides with a planned output directory"):
+        convert_table(
+            str(src_dir), str(out_dir), from_ver, to_ver, validate_profiles=False
+        )
+    assert not out_dir.exists()
+
+    # In-place conversion: SUEWS_SiteSelect.txt already exists on disk as a regular
+    # file, so preflight refuses it with NotADirectoryError before touching RunControl.nml.
+    src_before = _snapshot_dir_bytes(src_dir)
+    with pytest.raises(NotADirectoryError):
+        convert_table(
+            str(src_dir), str(src_dir), from_ver, to_ver, validate_profiles=False
+        )
+    assert _snapshot_dir_bytes(src_dir) == src_before
+
+    # In-place 2020a -> 2024a where the colliding path is a newly generated file
+    # (GridLayouttest.nml does not exist in 2020a yet) hits the planned-directory check.
+    if (from_ver, to_ver) == ("2020a", "2024a"):
+        gen_dir = tmp_path / "run_generated_collision"
+        _build_run_dir(
+            "2020a",
+            gen_dir,
+            tables_dir=gen_dir / "Input",
+            file_input_path="./Input/",
+            file_output_path="./Input/GridLayouttest.nml/",
+        )
+        gen_before = _snapshot_dir_bytes(gen_dir)
+        with pytest.raises(
+            IsADirectoryError, match="collides with a planned output directory"
+        ):
+            convert_table(
+                str(gen_dir), str(gen_dir), "2020a", "2024a", validate_profiles=False
+            )
+        assert _snapshot_dir_bytes(gen_dir) == gen_before
+
+
+def test_place_output_file_replaces_atomically_without_mutating_hardlink_target(tmp_path):
+    """``_place_output_file`` publishes via same-dir temp + ``os.replace`` so hard links stay intact."""
+    src_dir = tmp_path / "staging"
+    dst_dir = tmp_path / "dest"
+    ext_dir = tmp_path / "external"
+    src_dir.mkdir()
+    dst_dir.mkdir()
+    ext_dir.mkdir()
+
+    src_file = src_dir / "SUEWS_SiteSelect.txt"
+    src_file.write_text("new-converted-content\n", encoding="utf-8")
+
+    ext_original = ext_dir / "original.txt"
+    ext_original.write_text("original-keep-me\n", encoding="utf-8")
+    dst_hardlink = dst_dir / "SUEWS_SiteSelect.txt"
+    try:
+        os.link(ext_original, dst_hardlink)
+    except (NotImplementedError, OSError) as exc:
+        pytest.skip(f"Hard links unavailable on this platform: {exc}")
+    orig_inode = ext_original.stat().st_ino
+
+    table_mod._place_output_file(src_file, dst_hardlink)
+
+    assert not src_file.exists()
+    assert dst_hardlink.read_text(encoding="utf-8") == "new-converted-content\n"
+    assert ext_original.read_text(encoding="utf-8") == "original-keep-me\n"
+    assert ext_original.stat().st_ino == orig_inode
+    assert dst_hardlink.stat().st_ino != orig_inode
+    assert not list(dst_dir.glob("*.tmp"))
+
+    # Also verify atomic symlink replacement leaves the external target intact.
+    src_file2 = src_dir / "SUEWS_Soil.txt"
+    src_file2.write_text("new-soil-content\n", encoding="utf-8")
+    ext_symlink_target = ext_dir / "symlink_target.txt"
+    ext_symlink_target.write_text("symlink-keep-me\n", encoding="utf-8")
+    dst_symlink = dst_dir / "SUEWS_Soil.txt"
+    try:
+        dst_symlink.symlink_to(ext_symlink_target)
+    except (NotImplementedError, OSError):
+        return
+    table_mod._place_output_file(src_file2, dst_symlink)
+    assert not dst_symlink.is_symlink()
+    assert dst_symlink.read_text(encoding="utf-8") == "new-soil-content\n"
+    assert ext_symlink_target.read_text(encoding="utf-8") == "symlink-keep-me\n"
+    assert not list(dst_dir.glob("*.tmp"))
+
+
+def test_convert_table_reused_debug_dir_isolates_run_and_never_follows_preexisting_symlinks(
+    tmp_path,
+):
+    """Reusing ``debug_dir`` creates an isolated ``run_*`` subdirectory and leaves symlinks untouched."""
+    src_dir = tmp_path / "run"
+    out_dir = tmp_path / "out"
+    debug_dir = tmp_path / "debug_reused"
+    outside_dir = tmp_path / "outside"
+    _build_input_run_dir(src_dir)
+    outside_dir.mkdir()
+    victim = outside_dir / "victim.txt"
+    victim.write_text("do-not-modify\n", encoding="utf-8")
+
+    (debug_dir / "temp1").mkdir(parents=True)
+    try:
+        (debug_dir / "temp1" / "SUEWS_SiteSelect.txt").symlink_to(victim)
+        (debug_dir / "temp1" / "RunControl.nml").symlink_to(victim)
+    except (NotImplementedError, OSError) as exc:
+        pytest.skip(f"Symlink creation unavailable on this platform: {exc}")
+
+    convert_table(
+        str(src_dir),
+        str(out_dir),
+        "2020a",
+        "2024a",
+        debug_dir=str(debug_dir),
+        validate_profiles=False,
+    )
+
+    assert victim.read_text(encoding="utf-8") == "do-not-modify\n"
+    run_dirs = sorted(p for p in debug_dir.glob("run_*") if p.is_dir())
+    assert len(run_dirs) == 1
+    assert (run_dirs[0] / "temp1" / "RunControl.nml").is_file()
+    assert any(run_dirs[0].glob("step_*"))
+    assert (out_dir / "Input" / "SUEWS_SiteSelect.txt").is_file()
+
+
+@pytest.mark.parametrize("ver", ["2024a", "2025a"])
+def test_convert_table_same_version_2024a_plus_generates_missing_grid_layout(
+    tmp_path, ver
+):
+    """Same-version copy for ``2024a+`` creates ``GridLayout<filecode>.nml`` when absent."""
+    fixture_root = Path(__file__).resolve().parents[1] / "fixtures" / "legacy_format" / ver
+    if not (fixture_root / "RunControl.nml").is_file():
+        pytest.skip(f"legacy_format fixture {ver} not present")
+
+    src_dir = tmp_path / f"src_{ver}"
+    shutil.copytree(fixture_root, src_dir)
+    for layout in (src_dir / "Input").glob("GridLayout*.nml"):
+        layout.unlink()
+
+    out_dir = tmp_path / f"out_{ver}"
+    convert_table(str(src_dir), str(out_dir), ver, ver, validate_profiles=False)
+
+    out_rc = f90nml.read(str(out_dir / "RunControl.nml"))["runcontrol"]
+    expected_grid = out_dir / "Input" / f"GridLayout{out_rc['filecode']}.nml"
+    assert expected_grid.is_file()
+    assert "Placeholder GridLayout" in expected_grid.read_text(encoding="utf-8")
+
+    # Same-release SUEWS_Converter_single also generates missing GridLayout for 2024a+.
+    single_out = tmp_path / f"single_out_{ver}"
+    with pytest.warns(FutureWarning, match="convert_table"):
+        table_mod.SUEWS_Converter_single(str(src_dir), str(single_out), ver, ver)
+    single_grid = single_out / "Input" / f"GridLayout{out_rc['filecode']}.nml"
+    assert single_grid.is_file()
+    assert "Placeholder GridLayout" in single_grid.read_text(encoding="utf-8")
+
+
+def test_convert_table_rejects_case_only_planned_collision(tmp_path):
+    """``FileOutputPath='./Input/gridlayouttest.nml/'`` collides with generated
+    ``GridLayouttest.nml`` on all platforms and fails before replacing ``RunControl.nml``."""
+    assert table_mod._planned_path_key(
+        tmp_path / "Input" / "GridLayoutTest.nml", tmp_path
+    ) == ("input", "gridlayouttest.nml")
+
+    gen_dir = tmp_path / "run_case_collision"
+    _build_run_dir(
+        "2020a",
+        gen_dir,
+        tables_dir=gen_dir / "Input",
+        file_input_path="./Input/",
+        file_output_path="./Input/gridlayouttest.nml/",
+    )
+    gen_before = _snapshot_dir_bytes(gen_dir)
+
+    with pytest.raises(
+        IsADirectoryError, match="collides with a planned output directory"
+    ):
+        convert_table(
+            str(gen_dir), str(gen_dir), "2020a", "2024a", validate_profiles=False
+        )
+    assert _snapshot_dir_bytes(gen_dir) == gen_before
+
+
+def test_convert_to_yaml_autodetects_2025a_with_padded_fileinputpath(tmp_path):
+    """``convert_to_yaml(..., from_ver=None)`` handles a ``2025a`` run with padded ``FileInputPath``."""
+    fixture_2025a = (
+        Path(__file__).resolve().parents[1] / "fixtures" / "legacy_format" / "2025a"
+    )
+    if not (fixture_2025a / "RunControl.nml").is_file():
+        pytest.skip("legacy_format/2025a fixture not present")
+
+    src_dir = tmp_path / "run_2025a_padded"
+    shutil.copytree(fixture_2025a, src_dir)
+    rc_path = src_dir / "RunControl.nml"
+    rc_text = rc_path.read_text(encoding="utf-8")
+    padded = re.sub(
+        r"(FileInputPath\s*=\s*['\"])([^'\"]+)(['\"])",
+        r"\1 \2 \3",
+        rc_text,
+        count=1,
+        flags=re.IGNORECASE,
+    )
+    assert padded != rc_text
+    rc_path.write_text(padded, encoding="utf-8")
+
+    # Inject an out-of-range legacy initial albedo (below deciduous [albmin, albmax])
+    # to confirm auto-detected 2025a staging relaxes strict_initial_state_bounds
+    # identically to explicit from_ver="2025a".
+    ic_path = src_dir / "Input" / "InitialConditionsKc_2011.nml"
+    ic_text = ic_path.read_text(encoding="utf-8")
+    ic_updated = re.sub(r"\n/\s*$", "\nalbdectr0=0.05\n/\n", ic_text)
+    assert ic_updated != ic_text
+    ic_path.write_text(ic_updated, encoding="utf-8")
+
+    out_auto = tmp_path / "auto.yml"
+    out_explicit = tmp_path / "explicit.yml"
+    convert_to_yaml(str(rc_path), str(out_auto), from_ver=None, validate_profiles=False)
+    convert_to_yaml(
+        str(rc_path), str(out_explicit), from_ver="2025a", validate_profiles=False
+    )
+
+    assert out_auto.is_file()
+    assert out_explicit.is_file()
+    auto_doc = yaml.safe_load(out_auto.read_text(encoding="utf-8"))
+    explicit_doc = yaml.safe_load(out_explicit.read_text(encoding="utf-8"))
+    assert auto_doc["sites"] == explicit_doc["sites"]
+    assert auto_doc["model"]["physics"] == explicit_doc["model"]["physics"]
+    assert auto_doc.get("strict_initial_state_bounds") is False
+    assert (
+        auto_doc.get("strict_initial_state_bounds")
+        == explicit_doc.get("strict_initial_state_bounds")
+    )
+
+    from supy.data_model.core import SUEWSConfig
+
+    auto_cfg = SUEWSConfig.from_yaml(out_auto)
+    explicit_cfg = SUEWSConfig.from_yaml(out_explicit)
+    assert auto_cfg.strict_initial_state_bounds is False
+    assert explicit_cfg.strict_initial_state_bounds is False

@@ -525,32 +525,52 @@ def test_convert_table_with_precreated_input_dir_validates_real_profiles(
     }
     _write_profiles_csv(src_profiles, kept_rows, legacy_two_line=True)
 
-    # Pre-create an empty toDir/input/ directory so table.py hits the missing-file path
+    # Pre-creating an empty subdirectory inside a distinct toDir makes it non-empty,
+    # so convert_table refuses it before writing (gh#2703).
     out_dir = tmp_path / "out_run"
     (out_dir / "input").mkdir(parents=True)
+    with pytest.raises(ValueError, match="not empty"):
+        convert_table(
+            str(src_dir),
+            str(out_dir),
+            "2020a",
+            "2021a",
+            validate_profiles=True,
+        )
 
-    # ACT
+    # Fresh toDir and in-place conversion (where inplace_dir/input/ pre-exists) both
+    # validate lowercase ./input/SUEWS_Profiles.txt and populate finite 1 & 999.
+    fresh_out = tmp_path / "fresh_out"
     convert_table(
         str(src_dir),
-        str(out_dir),
+        str(fresh_out),
+        "2020a",
+        "2021a",
+        validate_profiles=True,
+    )
+    inplace_dir = tmp_path / "inplace_run"
+    shutil.copytree(src_dir, inplace_dir)
+    convert_table(
+        str(inplace_dir),
+        str(inplace_dir),
         "2020a",
         "2021a",
         validate_profiles=True,
     )
 
-    # ASSERT: final SUEWS_Profiles.txt in out_dir/input/ keeps original rows AND has finite 1 & 999
-    final_profiles = out_dir / "input" / "SUEWS_Profiles.txt"
-    df_final = load_SUEWS_table(final_profiles)
-    assert {1, 10, 999}.issubset(set(df_final.index))
-    np.testing.assert_allclose(
-        df_final.loc[10].to_numpy(dtype=float),
-        kept_rows[10],
-        rtol=0.0,
-        atol=1e-3,
-    )
-    for code in (1, 999):
-        vals = df_final.loc[code].to_numpy(dtype=float)
-        assert np.all(np.isfinite(vals))
-        np.testing.assert_allclose(vals, np.ones(24), rtol=0.0, atol=1e-6)
-    legacy_table = read_legacy_table(final_profiles)
-    assert {1, 10, 999}.issubset({int(row[0]) for row in legacy_table.rows})
+    for target_dir in (fresh_out, inplace_dir):
+        final_profiles = target_dir / "input" / "SUEWS_Profiles.txt"
+        df_final = load_SUEWS_table(final_profiles)
+        assert {1, 10, 999}.issubset(set(df_final.index))
+        np.testing.assert_allclose(
+            df_final.loc[10].to_numpy(dtype=float),
+            kept_rows[10],
+            rtol=0.0,
+            atol=1e-3,
+        )
+        for code in (1, 999):
+            vals = df_final.loc[code].to_numpy(dtype=float)
+            assert np.all(np.isfinite(vals))
+            np.testing.assert_allclose(vals, np.ones(24), rtol=0.0, atol=1e-6)
+        legacy_table = read_legacy_table(final_profiles)
+        assert {1, 10, 999}.issubset({int(row[0]) for row in legacy_table.rows})

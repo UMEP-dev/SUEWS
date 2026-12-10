@@ -573,10 +573,11 @@ the schema that shipped with it in the model-version registry,
    2025.11.20, where 2025.10.15 set no lower bound) and changed some
    defaults, so a 2025.10 file can hold values 2025.12 refuses. No
    field moved or was removed, so every 2025.12 migration route also
-   serves 2025.10, but those routes carry a 2025.10 ``Wall*`` value to
-   the walls only and leave the roof field at its default (gh#2742); the
-   two initial surface temperatures are dropped as runtime state on the
-   way to 2026.1.
+   serves 2025.10; the 2025.10 routes copy ``Wallx1`` to both wall and
+   roof (``Roofx1`` -> ``RoofOuterCapFrac``, gh#2742) to preserve the
+   shared heat-capacity weighting, while the remaining 2025.10 ``Wall*``
+   construction properties carry to the walls only and the two initial
+   surface temperatures are dropped as runtime state on the way to 2026.1.
 
 **Schema 2025.10** (shipped with 2025.10.15)
    Initial formal YAML schema. Pre-#879 STEBBS layout, in which the

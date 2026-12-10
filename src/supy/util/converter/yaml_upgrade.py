@@ -101,8 +101,10 @@ MODELPHYSICS_SUFFIX_RENAMES = {
 #   serves `2025.10` (gh#2733 gave each release its own label). One
 #   meaning differs: a 2025.10 `Wall*` construction property (`Wallx1`,
 #   `WallThickness`, `WallDensity` and the rest) describes walls and
-#   roof together, and these routes carry it to the walls only (gh#2742;
-#   the two initial surface temperatures are dropped as runtime state).
+#   roof together; the 2025.10 routes copy `Wallx1` to both wall and
+#   roof (`Roofx1` -> `RoofOuterCapFrac`, gh#2742), while the remaining
+#   `Wall*` construction properties carry to the walls only (and the two
+#   initial surface temperatures are dropped as runtime state).
 # * `2026.1` covers the 2026.1.28 shape (post-#879 STEBBS clean-up; still
 #   pre-#1261 setpoint split, still carries DeepSoilTemperature and the
 #   DHW volume bounds).
@@ -4356,14 +4358,50 @@ _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = (
     _with_narp_trans_site_drop_delta(_prev_same_version)
 )
 
+
+def _propagate_2025_10_wallx1_to_roof(cfg: dict) -> dict:
+    """Copy 2025.10 ``building_archetype.Wallx1`` to ``Roofx1`` when absent (gh#2742).
+
+    In release 2025.10.15, ``Wallx1`` populated ``weighting_factor_heatcapacity_wallroof``
+    for walls and roof together, and no ``Roofx1`` key existed. Copying it before
+    the 2025.12 -> 2026.1 rename step preserves the historical roof weighting
+    without affecting 2025.12 (2025.11.20) files or overwriting an explicit ``Roofx1``.
+    """
+    for arch in _walk_site_container(cfg, "building_archetype"):
+        if "Wallx1" in arch and arch["Wallx1"] is not None and "Roofx1" not in arch:
+            arch["Roofx1"] = deepcopy(arch["Wallx1"])
+            _log(
+                "[yaml-upgrade]   copied 2025.10 'building_archetype.Wallx1' to "
+                "'Roofx1' (shared walls-and-roof heat-capacity weighting in 2025.10.15)"
+            )
+    return cfg
+
+
+def _with_2025_10_wallx1_propagation(
+    handler: Callable[..., dict],
+) -> Callable[..., dict]:
+    """Wrap a 2025.12 route so 2025.10 configs propagate Wallx1 to Roofx1 first."""
+
+    def migrate(cfg: dict, *, migration_context=None) -> dict:
+        return apply_migration_handler(
+            handler,
+            _propagate_2025_10_wallx1_to_roof(cfg),
+            migration_context=migration_context,
+        )
+
+    migrate._base_handler = handler
+    return migrate
 # 2025.10 (the 2025.10.15 shape) has the 2025.12 layout less the fields
-# 2025.11.20 added, so it takes every 2025.12 route. Keep this the last
+# 2025.11.20 added, so it takes every 2025.12 route after propagating its
+# shared Wallx1 weighting to Roofx1 (gh#2742). Keep this the last
 # registration in the module: a route registered for 2025.12 after it would
 # not reach 2025.10, and a later block that rewraps the routes to the current
 # schema would give the two labels separate wrappers of the same handler.
 for (_source, _target), _handler in list(_HANDLERS.items()):
     if _source == "2025.12":
-        _HANDLERS.setdefault(("2025.10", _target), _handler)
+        _HANDLERS.setdefault(
+            ("2025.10", _target), _with_2025_10_wallx1_propagation(_handler)
+        )
 
 # ---------------------------------------------------------------------------
 # Public API

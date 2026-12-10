@@ -179,7 +179,9 @@ def validate_structure(schema_doc: dict[str, Any]) -> None:
     follows only same-instance applicators, never nested property values.
     Multiple property-bearing conjuncts are conservatively refused, even
     when already closed; independent additionalProperties constraints do
-    not recognise properties declared in another conjunct.
+    not recognise properties declared in another conjunct. The same applies
+    to parent/branch splits. Objects anywhere below oneOf are refused:
+    narrowing its branches can turn a rejected multi-match into a single match.
     """
     seen: set[tuple[int, str | None]] = set()
 
@@ -197,7 +199,7 @@ def validate_structure(schema_doc: dict[str, Any]) -> None:
             has_properties(child, active)
             for keyword in ("allOf", "anyOf", "oneOf")
             for child in node.get(keyword, [])
-        )
+        ) or any(has_properties(node.get(key), active) for key in ("then", "else"))
 
     def visit(node: Any, path: str, under: str | None = None) -> None:
         if not isinstance(node, dict) or (id(node), under) in seen:
@@ -213,7 +215,9 @@ def validate_structure(schema_doc: dict[str, Any]) -> None:
         # Validate child forms before inspecting their composition structure.
         for child, pointer in children:
             keyword = pointer[len(path) + 1 :].split("/", 1)[0]
-            context = under or (keyword if keyword in NOT_CLOSABLE_UNDER else None)
+            context = under or (
+                keyword if keyword in {*NOT_CLOSABLE_UNDER, "oneOf"} else None
+            )
             visit(child, pointer, context)
         target = None
         if "$ref" in node:
@@ -228,6 +232,16 @@ def validate_structure(schema_doc: dict[str, Any]) -> None:
                 f"{path}: unsafe object composition ($ref/allOf): named properties "
                 "in separate conjuncts cannot be closed independently"
             )
+        if own_properties or any(has_properties(c, set()) for c in conjuncts):
+            for keyword in ("anyOf", "then", "else"):
+                branches = (
+                    node.get(keyword, []) if keyword == "anyOf" else [node.get(keyword)]
+                )
+                if any(has_properties(branch, set()) for branch in branches):
+                    raise UnhandledSchemaForm(
+                        f"{path}: unsafe object composition ({keyword}): named "
+                        "properties in parent and branch cannot be closed independently"
+                    )
 
     visit(schema_doc, ROOT)
 

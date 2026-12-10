@@ -1363,45 +1363,9 @@ def _check_destination_dir_reusable(path_from_dir: Path, path_to_dir: Path) -> N
             )
 
 
-def _is_case_insensitive_fs(path: Path) -> bool:
-    """Return True when the filesystem hosting *path* treats ASCII case as equivalent."""
-    probe_dir = path
-    while not probe_dir.exists() and probe_dir.parent != probe_dir:
-        probe_dir = probe_dir.parent
-
-    candidates: list[Path] = [probe_dir]
-    if probe_dir.is_dir():
-        try:
-            for entry in probe_dir.iterdir():
-                candidates.append(entry)
-                if len(candidates) >= 8:
-                    break
-        except OSError:
-            pass
-
-    for candidate in candidates:
-        name = candidate.name
-        swapped_name = name.swapcase()
-        if not name or swapped_name == name:
-            continue
-        swapped = candidate.with_name(swapped_name)
-        try:
-            if swapped.exists():
-                return os.path.samefile(candidate, swapped)
-            return False
-        except OSError:
-            continue
-    return sys.platform in {"darwin", "win32"}
-
-
-def _planned_path_key(
-    path: Path, base: Path, *, case_insensitive: bool
-) -> tuple[str, ...]:
-    """Return a comparison key for *path* under *base* matching filesystem case rules."""
-    parts = path.relative_to(base).parts
-    if case_insensitive:
-        return tuple(part.casefold() for part in parts)
-    return parts
+def _planned_path_key(path: Path, base: Path) -> tuple[str, ...]:
+    """Return a case-folded comparison key for *path* under *base*."""
+    return tuple(part.casefold() for part in path.relative_to(base).parts)
 
 
 def _check_file_slot(dst: Path) -> None:
@@ -1457,7 +1421,7 @@ def _ensure_grid_layout(staged_dir: Path, ser_nml: pd.Series) -> None:
     )
 
     if matched_candidate is not None:
-        shutil.copy2(matched_candidate, path_expected_grid)
+        matched_candidate.replace(path_expected_grid)
         logger_supy.info(
             f"Created {expected_grid} from {matched_candidate.name} to match RunControl filecode"
         )
@@ -1543,16 +1507,13 @@ def _write_run_output(
     if path_output is not None:
         _check_dir_tree(path_output, base_resolved)
 
-    case_insensitive = _is_case_insensitive_fs(base_resolved)
     planned_dir_keys: dict[tuple[str, ...], Path] = {(): base_resolved}
     for target_dir in (path_input, path_output):
         if target_dir is None:
             continue
         current = target_dir
         while True:
-            dir_key = _planned_path_key(
-                current, base_resolved, case_insensitive=case_insensitive
-            )
+            dir_key = _planned_path_key(current, base_resolved)
             planned_dir_keys[dir_key] = current
             if current in {base_resolved, current.parent}:
                 break
@@ -1563,9 +1524,7 @@ def _write_run_output(
         _check_dir_tree(dst.parent, base_resolved)
         _check_file_slot(dst)
         dst_norm = dst.parent.resolve() / dst.name
-        dst_key = _planned_path_key(
-            dst_norm, base_resolved, case_insensitive=case_insensitive
-        )
+        dst_key = _planned_path_key(dst_norm, base_resolved)
         if dst_key in seen_dst_keys:
             raise ValueError(f"Duplicate planned output file path: {dst_norm}")
         seen_dst_keys.add(dst_key)

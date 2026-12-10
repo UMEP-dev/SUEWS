@@ -1907,11 +1907,13 @@ def test_convert_table_same_version_2024a_plus_generates_missing_grid_layout(
     assert "Placeholder GridLayout" in single_grid.read_text(encoding="utf-8")
 
 
-def test_convert_table_rejects_case_only_planned_collision_on_case_insensitive_fs(
-    tmp_path, monkeypatch
-):
-    """On a case-insensitive filesystem, ``FileOutputPath='./Input/gridlayouttest.nml/'``
-    collides with generated ``GridLayouttest.nml`` and fails before replacing ``RunControl.nml``."""
+def test_convert_table_rejects_case_only_planned_collision(tmp_path):
+    """``FileOutputPath='./Input/gridlayouttest.nml/'`` collides with generated
+    ``GridLayouttest.nml`` on all platforms and fails before replacing ``RunControl.nml``."""
+    assert table_mod._planned_path_key(
+        tmp_path / "Input" / "GridLayoutTest.nml", tmp_path
+    ) == ("input", "gridlayouttest.nml")
+
     gen_dir = tmp_path / "run_case_collision"
     _build_run_dir(
         "2020a",
@@ -1921,11 +1923,6 @@ def test_convert_table_rejects_case_only_planned_collision_on_case_insensitive_f
         file_output_path="./Input/gridlayouttest.nml/",
     )
     gen_before = _snapshot_dir_bytes(gen_dir)
-
-    # Exercise both the live detector when running on a case-insensitive volume
-    # and the deterministic case-insensitive branch on case-sensitive Linux runners.
-    if not table_mod._is_case_insensitive_fs(gen_dir):
-        monkeypatch.setattr(table_mod, "_is_case_insensitive_fs", lambda _p: True)
 
     with pytest.raises(
         IsADirectoryError, match="collides with a planned output directory"

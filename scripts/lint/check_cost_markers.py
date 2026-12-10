@@ -41,14 +41,31 @@ between two nights' readings.
 A node that appears in several artefacts (a file marked both `physics` and
 `api` runs in both lanes) is judged on its largest measurement. Nodes that did
 not run their body (skipped, xfailed) are excluded by outcome and not judged.
-The exit code is 1 when any test is flagged, so a local run is useful on its
-own; the nightly step that runs it carries `continue-on-error`, so drift is
-reported and never reddens the run.
+
+A per-test record whose CPU or wall time for the selected phase is unusable
+(missing, null, not a number, a boolean, negative, not finite, or an integer
+too large for a float) is not judged either: it is named, with the reason, in
+every output, and the other records are judged as usual. Such a record is a
+fault in the metrics artefact, so it makes the check fail; a malformed
+artefact never reads as clean, even when every record in it is unusable.
+
+`--require-axis` names a lane that must contribute measured tests. A required
+lane with neither a measured test nor an unusable record (no records, or only
+skipped ones) is missing input: the check stops with exit 2 and writes no
+report. A required lane with no measured test but at least one unusable
+record is named as missing in every output instead, the other lanes are judged
+as usual, and it fails the check.
+
+The exit code is 1 when any test is flagged, any record is unusable, or a
+required lane is left unmeasured by unusable records, so a local run is useful
+on its own; the nightly step that runs it carries `continue-on-error`, so drift
+is reported and never reddens the run.
 
 `--test-file` restricts the check to the tests in the named test files (the
 part of a node id before `::`), which is how a pull-request run judges only the
-test files that pull request adds or changes. `--json` writes the outcome as
-JSON (counts and one record per flagged test) for a workflow step to read.
+test files that pull request adds or changes; only the unusable records in
+those files are named. `--json` writes the outcome as JSON (counts, one record
+per flagged test and one per unusable record) for a workflow step to read.
 
 In addition to per-node cost-marker drift, this script emits strictly warn-only
 dynamic CPU budget diagnostics (calibration phase, gh#2349 W1-8; never changes
@@ -126,6 +143,12 @@ FINDING_KINDS = {
     "medium-under-medium": "Tests marked medium clearly under the medium threshold",
     "slow-without-reason": "Tests marked slow clearly under the slow threshold without a stated reason",
 }
+UNUSABLE_REMEDY = (
+    "An unusable record is a fault in the metrics artefact, not in a cost marker: "
+    "rerun the job, and if the record stays unusable, check the metrics plugin "
+    "(scripts/suews/pytest_ci_metrics.py). The check fails while any record in the "
+    "checked files is unusable."
+)
 
 
 @dataclass(frozen=True)
@@ -192,6 +215,26 @@ class Finding:
         return (
             f"  - {self.test.node_id}: {self.test.cpu_seconds:.1f} CPU-s "
             f"({current} -> {self.wanted}; {self.test.source})"
+        )
+
+
+@dataclass(frozen=True)
+class UnusableRecord:
+    """One per-test record whose selected-phase time cannot be judged."""
+
+    node_id: str
+    source: str
+    reason: str
+    # The lane axis of the artefact the record came from (see `source_axis`),
+    # so a required axis left unmeasured by unusable records can be told apart
+    # from one with no usable or unusable records.
+    axis: str | None = None
+
+    def line(self) -> str:
+        """Render a single plain-text line naming the record and why it is unusable."""
+        return (
+            f"  - {_sanitise_diagnostic(self.node_id)}: {self.reason} "
+            f"({_sanitise_diagnostic(self.source)})"
         )
 
 
@@ -292,6 +335,14 @@ class Report:
     unmeasured: int = 0
     # The test files the check was restricted to, or None for every test.
     restricted_to: tuple[str, ...] | None = None
+    # Per-test records in the checked files with no usable selected-phase time:
+    # not judged, and they fail the check so a malformed artefact never reads
+    # as clean.
+    unusable: list[UnusableRecord] = field(default_factory=list)
+    # Required axes (`--require-axis`) with no measured test but at least one
+    # unusable record: those lanes were not judged at all, so they fail the
+    # check even when their records lie outside `restricted_to`.
+    unmeasured_required_axes: tuple[str, ...] = ()
     # Strictly warn-only dynamic CPU budget fields (never affect `ok` or exit code).
     explosion_threshold_seconds: float = PARAMETRISE_EXPLOSION_CPU_SECONDS
     explosion_warnings: list[FunctionExplosionWarning] = field(default_factory=list)
@@ -301,7 +352,11 @@ class Report:
 
     @property
     def ok(self) -> bool:
-        return not self.findings
+        return (
+            not self.findings
+            and not self.unusable
+            and not self.unmeasured_required_axes
+        )
 
     def by_kind(self) -> dict[str, list[Finding]]:
         grouped: dict[str, list[Finding]] = {kind: [] for kind in FINDING_KINDS}
@@ -313,11 +368,62 @@ class Report:
         restriction = ""
         if self.restricted_to is not None:
             restriction = f" in {len(self.restricted_to)} given test file(s)"
+        unusable = ""
+        if self.unusable:
+            unusable = f"; {len(self.unusable)} unusable record(s) not judged"
         return (
             f"{len(self.tests)} measured tests{restriction} ({self.unmeasured} skipped or "
-            f"xfailed not judged) from {len(self.sources)} artefact(s); cost = {self.phase}-phase "
-            f"CPU seconds; medium >= {self.medium_seconds:g} s, slow >= "
+            f"xfailed not judged{unusable}) from {len(self.sources)} artefact(s); cost = "
+            f"{self.phase}-phase CPU seconds; medium >= {self.medium_seconds:g} s, slow >= "
             f"{self.slow_seconds:g} s, band {self.band:g}."
+        )
+
+    def _unusable_header(self) -> str:
+        return _unusable_header(len(self.unusable), self.phase)
+
+    def _unmeasured_axes_text(self, *, code: bool) -> str:
+        """Name the required axes left unmeasured by unusable records (after "missing")."""
+        axes = ", ".join(
+            f"`{_sanitise_diagnostic(axis)}`" if code else _sanitise_diagnostic(axis)
+            for axis in self.unmeasured_required_axes
+        )
+        return (
+            f"measured metrics for required axis/axes: {axes} (no record on them has "
+            f"a usable {self.phase}-phase time from a test that ran, so they were not "
+            "judged)"
+        )
+
+    def _unusable_markdown(self) -> list[str]:
+        """Markdown section naming each unusable record, for the step summary."""
+        lines = [
+            "",
+            "### Unusable timing records",
+            "",
+            f"{self._unusable_header()}.",
+            "",
+            "| Test | Problem | Source |",
+            "|---|---|---|",
+        ]
+        for record in self.unusable:
+            lines.append(
+                f"| {_markdown_code_cell(record.node_id)} | "
+                f"{_markdown_cell(record.reason)} | {_markdown_cell(record.source)} |"
+            )
+        agree = self._judged_agree_line()
+        if agree is not None:
+            lines.extend(["", agree])
+        lines.extend(["", UNUSABLE_REMEDY])
+        return lines
+
+    def _judged_agree_line(self) -> str | None:
+        """Say the judged markers agree when only unusable records fail the check."""
+        if self.findings or not self.unusable:
+            return None
+        if not self.tests:
+            return "No test in the checked files was judged."
+        return (
+            f"No marker among the {len(self.tests)} judged test(s) disagrees with "
+            "its measured cost."
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -372,6 +478,16 @@ class Report:
                 }
                 for finding in self.findings
             ],
+            "unusable": len(self.unusable),
+            "unusable_records": [
+                {
+                    "node_id": record.node_id,
+                    "source": record.source,
+                    "reason": record.reason,
+                }
+                for record in self.unusable
+            ],
+            "unmeasured_required_axes": list(self.unmeasured_required_axes),
             "axis_cpu_summary": [
                 {
                     "axis": row.axis,
@@ -401,9 +517,11 @@ class Report:
     def message(self) -> str:
         """Plain-text report: header, findings, and warn-only CPU budget diagnostics."""
         lines = [f"Cost markers against measured CPU seconds: {self._scope()}"]
+        if self.unmeasured_required_axes:
+            lines.append(f"[X] missing {self._unmeasured_axes_text(code=False)}.")
         if self.ok:
             lines.append("[OK] every medium and slow marker agrees with its measured cost.")
-        else:
+        if self.findings:
             lines.append(f"[X] {len(self.findings)} marker(s) disagree with the measurement:")
             for kind, findings in self.by_kind().items():
                 if not findings:
@@ -415,6 +533,13 @@ class Report:
                 ".claude/rules/tests/patterns.md. A slow test that is slow for a reason "
                 "other than CPU states it as pytest.mark.slow(reason=...)."
             )
+        if self.unusable:
+            lines.append(f"[X] {self._unusable_header()}:")
+            lines.extend(record.line() for record in self.unusable)
+            agree = self._judged_agree_line()
+            if agree is not None:
+                lines.append(agree)
+            lines.append(UNUSABLE_REMEDY)
         if self.axis_summary:
             axis_parts = [
                 f"{_sanitise_diagnostic(row.axis)}={row.total_cpu_seconds:.1f} CPU-s ({row.test_count})"
@@ -447,9 +572,11 @@ class Report:
     def markdown(self) -> str:
         """Markdown for a GitHub step summary."""
         lines = ["## Cost-marker drift", "", self._scope(), ""]
+        if self.unmeasured_required_axes:
+            lines.extend([f"Missing {self._unmeasured_axes_text(code=True)}.", ""])
         if self.ok:
             lines.append("No drift: every `medium` and `slow` marker agrees with its measured cost.")
-        else:
+        if self.findings:
             lines.extend([
                 f"{len(self.findings)} marker(s) disagree with the measurement.",
                 "",
@@ -463,6 +590,8 @@ class Report:
                     f"{test.cost_marker or '-'} | {finding.wanted} | "
                     f"{finding.kind} | {test.source} |"
                 )
+        if self.unusable:
+            lines.extend(self._unusable_markdown())
         if self.axis_summary:
             lines.extend([
                 "",
@@ -541,6 +670,30 @@ def _sanitise_diagnostic(text: str) -> str:
         prefix_len = len(cleaned) - len(stripped)
         cleaned = cleaned[:prefix_len] + ": :" + stripped[2:]
     return cleaned
+
+
+def _unusable_header(count: int, phase: str) -> str:
+    """Say how many records have no usable time for `phase` and so were not judged."""
+    return (
+        f"{count} per-test record(s) have no usable {phase}-phase time and were "
+        "not judged"
+    )
+
+
+def _markdown_cell(text: str) -> str:
+    """Make diagnostic text safe for one Markdown table cell: no raw HTML, no pipes."""
+    return (
+        _sanitise_diagnostic(text)
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("|", "\\|")
+    )
+
+
+def _markdown_code_cell(text: str) -> str:
+    """Put diagnostic text in one code span inside a Markdown table cell."""
+    return "`" + _sanitise_diagnostic(text).replace("`", "'").replace("|", "\\|") + "`"
 
 
 def _pytest_payload(payload: Any, path: Path) -> dict[str, Any] | None:
@@ -688,11 +841,99 @@ def _safe_optional_call_float(
     return value if math.isfinite(value) else math.nan
 
 
+class _OversizedJsonInt:
+    """An integer literal in an artefact too long for Python to convert to int.
+
+    ``json.loads`` raises ``ValueError`` on an integer literal longer than the
+    interpreter's integer-string conversion limit (4300 digits by default),
+    which would drop the whole artefact. `load_tests` keeps such a literal as
+    this placeholder instead, so only the record holding it is named unusable
+    (see `_time_value_problem`) and the artefact's other records are judged.
+    """
+
+    __slots__ = ("digits",)
+
+    def __init__(self, text: str) -> None:
+        self.digits = len(text.lstrip("-"))
+
+    def __repr__(self) -> str:
+        return f"<int ({self.digits} digits)>"
+
+
+def _parse_json_int(text: str) -> int | _OversizedJsonInt:
+    """Parse one JSON integer literal, keeping one too long to convert as a placeholder."""
+    try:
+        return int(text)
+    except ValueError:
+        return _OversizedJsonInt(text)
+
+
+def _time_value_problem(value: object) -> str | None:
+    """Return why one JSON phase value is not a usable time, or None when it is.
+
+    A usable time is a finite, non-negative JSON number. Null, text (even text
+    that ``float()`` would parse), a boolean (which ``float()`` reads as 0 or 1),
+    NaN, infinity, a negative number and an integer too large for a float are
+    not.
+    """
+    problem: str | None = None
+    if value is None:
+        problem = "is null"
+    elif isinstance(value, bool):
+        problem = "is a boolean"
+    elif isinstance(value, _OversizedJsonInt):
+        problem = "is too large for a float"
+    elif not isinstance(value, (int, float)):
+        problem = "is not a number"
+    else:
+        try:
+            seconds = float(value)
+        except OverflowError:
+            problem = "is too large for a float"
+        else:
+            if not math.isfinite(seconds):
+                problem = "is not finite"
+            elif seconds < 0.0:
+                problem = "is negative"
+    if problem is None or value is None:
+        return problem
+    return f"{problem} ({_safe_repr(value)})"
+
+
+def _phase_time_problem(phases: object, *, name: str, phase: str) -> str | None:
+    """Return why ``phases[phase]`` is not a usable time, or None when it is.
+
+    ``phases`` is a record's ``cpu_seconds`` or ``wall_seconds`` map; a map
+    that is absent or not a mapping, or that lacks ``phase``, has no usable
+    time either (see `_time_value_problem` for the value itself).
+    """
+    if phases is None:
+        return f"{name} missing"
+    if not isinstance(phases, Mapping):
+        return f"{name} is not a mapping of phase times ({_safe_repr(phases)})"
+    label = f"{phase}-phase {name}"
+    if phase not in phases:
+        return f"{label} missing"
+    problem = _time_value_problem(phases[phase])
+    return None if problem is None else f"{label} {problem}"
+
+
+def _record_time_problem(record: Mapping[str, Any], phase: str) -> str | None:
+    """Return why a record's selected-phase CPU or wall time is unusable, or None."""
+    problems: list[str] = []
+    for name in ("cpu_seconds", "wall_seconds"):
+        problem = _phase_time_problem(record.get(name), name=name, phase=phase)
+        if problem is not None:
+            problems.append(problem)
+    return "; ".join(problems) if problems else None
+
+
 def load_tests(
     paths: Iterable[Path],
     *,
     phase: str = DEFAULT_PHASE,
     skipped: list[str] | None = None,
+    unusable: list[UnusableRecord] | None = None,
 ) -> tuple[list[TestCost], list[str]]:
     """Read per-test costs from every metrics artefact under `paths`.
 
@@ -701,12 +942,19 @@ def load_tests(
     given, so a directory of mixed artefacts can be passed whole. An artefact
     with per-test records under a schema version other than
     `METRICS_SCHEMA_VERSION` raises `UnsupportedMetricsSchema`.
+
+    A record whose `phase` CPU or wall time is unusable (see
+    `_phase_time_problem`) is left out of the costs and appended to `unusable`
+    when given, so the other records are still read; without `unusable` it
+    raises `ValueError` naming the record, so it can never be dropped silently.
     """
     tests: list[TestCost] = []
     sources: list[str] = []
     for path in iter_artefact_paths(paths):
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
+            payload = json.loads(
+                path.read_text(encoding="utf-8"), parse_int=_parse_json_int
+            )
         except (OSError, ValueError):
             payload = None
         metrics = _pytest_payload(payload, path)
@@ -717,6 +965,16 @@ def load_tests(
         sources.append(path.name)
         axis = source_axis(path)
         for record in metrics["tests"]:
+            node_id = str(record["node_id"])
+            problem = _record_time_problem(record, phase)
+            if problem is not None:
+                if unusable is None:
+                    raise ValueError(
+                        f"{_sanitise_diagnostic(path.name)}: "
+                        f"{_sanitise_diagnostic(node_id)}: {problem}"
+                    )
+                unusable.append(UnusableRecord(node_id, path.name, problem, axis))
+                continue
             reasons = record.get("marker_reasons") or {}
             cpu_map = record["cpu_seconds"]
             wall_map = record["wall_seconds"]
@@ -730,7 +988,7 @@ def load_tests(
             )
             tests.append(
                 TestCost(
-                    node_id=str(record["node_id"]),
+                    node_id=node_id,
                     markers=tuple(sorted(str(m) for m in record.get("markers", []))),
                     cpu_seconds=selected_cpu,
                     wall_seconds=selected_wall,
@@ -1104,6 +1362,19 @@ def restrict_to_files(tests: Iterable[TestCost], test_files: Iterable[str]) -> l
     return [test for test in tests if node_file(test.node_id) in wanted]
 
 
+def unusable_in_scope(
+    unusable: Iterable[UnusableRecord], restricted_to: tuple[str, ...] | None
+) -> list[UnusableRecord]:
+    """Keep the unusable records in the checked files, once each, in node-id order."""
+    records = set(unusable)
+    if restricted_to is not None:
+        wanted = {_posix_path(path) for path in restricted_to}
+        records = {record for record in records if node_file(record.node_id) in wanted}
+    return sorted(
+        records, key=lambda record: (record.node_id, record.source, record.reason)
+    )
+
+
 def largest_call_per_node(tests: Iterable[TestCost]) -> list[TestCost]:
     """Keep one measured record per node id using the largest valid call-phase CPU cost."""
     best: dict[str, TestCost] = {}
@@ -1343,13 +1614,16 @@ def check_costs(
     phase: str = DEFAULT_PHASE,
     sources: Iterable[str] = (),
     test_files: Iterable[str] | None = None,
+    unusable: Iterable[UnusableRecord] = (),
     explosion_seconds: float | str | None = PARAMETRISE_EXPLOSION_CPU_SECONDS,
     baseline_tests: Iterable[TestCost] | None = None,
     budget_warn_seconds: float | str | None = None,
 ) -> Report:
     """Compare every measured test's cost marker with the marker its cost calls for.
 
-    With `test_files`, only the tests in those files are judged and counted.
+    With `test_files`, only the tests in those files are judged and counted,
+    and only the `unusable` records (from `load_tests`) in those files are kept;
+    any kept unusable record makes ``report.ok`` false.
     Also populates strictly warn-only dynamic CPU budget summaries (per-function
     parametrisation explosions, per-axis call CPU totals, and optional PR delta);
     invalid advisory options or non-finite advisory metrics are isolated into
@@ -1396,6 +1670,7 @@ def check_costs(
     if test_files is not None:
         report.restricted_to = tuple(sorted({_posix_path(path) for path in test_files}))
         raw_tests = restrict_to_files(raw_tests, report.restricted_to)
+    report.unusable = unusable_in_scope(unusable, report.restricted_to)
     all_tests = largest_per_node(raw_tests)
     report.tests = [test for test in all_tests if test.measured]
     report.unmeasured = len(all_tests) - len(report.tests)
@@ -1679,7 +1954,10 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         choices=AXES,
         help=(
             "require at least one measured test from this lane axis "
-            f"({', '.join(AXES)}); repeat to require multiple axes before reporting clean"
+            f"({', '.join(AXES)}); repeat to require multiple axes before reporting clean. "
+            "An axis with neither a measured test nor an unusable record stops the "
+            "check (exit 2); one with no measured test but an unusable record is "
+            "reported and fails it (exit 1)"
         ),
     )
     parser.add_argument(
@@ -1954,30 +2232,59 @@ def _resolve_baseline_and_budget_args(
     return baseline_tests, budget_warn_arg, extra_advisory_errors
 
 
+def _print_unusable(
+    unusable: Iterable[UnusableRecord], *, phase: str, test_files: Iterable[str] | None
+) -> None:
+    """Name the unusable records in the checked files when no report is built."""
+    restricted = (
+        None
+        if test_files is None
+        else tuple(sorted({_posix_path(path) for path in test_files}))
+    )
+    records = unusable_in_scope(unusable, restricted)
+    if records:
+        print(f"[X] {_unusable_header(len(records), phase)}:")
+        for record in records:
+            print(record.line())
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the cost-marker and warn-only dynamic CPU budget CLI."""
     args = _parse_args(argv)
     skipped: list[str] = []
+    unusable: list[UnusableRecord] = []
     try:
-        tests, sources = load_tests(args.paths, phase=args.phase, skipped=skipped)
+        tests, sources = load_tests(
+            args.paths, phase=args.phase, skipped=skipped, unusable=unusable
+        )
     except UnsupportedMetricsSchema as exc:
         print(f"[X] {exc}")
         return 2
     for path in skipped:
         print(f"[skip] {path}: not a metrics artefact with per-test records")
-    if not tests:
+    # Unusable records are per-test records too: they are named in the report
+    # and fail it (exit 1), rather than reading as "nothing to check".
+    if not tests and not unusable:
         print("[X] no per-test records found; pass ci-metrics-*-cp312-manylinux-x86_64 artefacts")
         return 2
+    unmeasured_axes: list[str] = []
     if args.require_axes:
         missing = missing_required_axes(tests, args.require_axes)
-        if missing:
+        unusable_axes = {record.axis for record in unusable}
+        if any(axis not in unusable_axes for axis in missing):
+            # A required axis with neither a measured test nor an unusable
+            # record (no records, or only skipped ones) is missing input: stop.
             present = sorted({t.axis for t in tests if t.measured and t.axis is not None})
             found_str = ", ".join(present) if present else "none"
             print(
                 f"[X] missing measured metrics for required axis/axes: {', '.join(missing)} "
                 f"(measured axes present: {found_str})"
             )
+            _print_unusable(unusable, phase=args.phase, test_files=args.test_files)
             return 2
+        # Every missing axis has an unusable record: judge the other records and
+        # report the unmeasured axes, which fail the check (exit 1).
+        unmeasured_axes = missing
     baseline_tests, budget_warn_arg, extra_advisory_errors = (
         _resolve_baseline_and_budget_args(args)
     )
@@ -1990,6 +2297,7 @@ def main(argv: list[str] | None = None) -> int:
             phase=args.phase,
             sources=sources,
             test_files=args.test_files,
+            unusable=unusable,
             explosion_seconds=args.parametrize_budget_seconds,
             baseline_tests=baseline_tests,
             budget_warn_seconds=budget_warn_arg,
@@ -1998,6 +2306,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[X] {exc}")
         return 2
     report.advisory_errors.extend(extra_advisory_errors)
+    report.unmeasured_required_axes = tuple(unmeasured_axes)
     serialized_json: str | None = None
     if args.json_path:
         try:

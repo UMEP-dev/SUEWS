@@ -407,6 +407,484 @@ def test_cli_restricts_to_test_files_and_writes_json(
     assert payload["flagged"] == 2
 
 
+# A selected-phase time the check cannot use (#2730). Each case replaces the
+# call-phase value of one map in an otherwise valid record; `_DROP` removes the
+# key, and `_DROP_MAP` removes the whole map.
+_DROP = object()
+_DROP_MAP = object()
+UNUSABLE_TIMES = [
+    pytest.param("cpu_seconds", _DROP, "call-phase cpu_seconds missing", id="missing"),
+    pytest.param("cpu_seconds", _DROP_MAP, "cpu_seconds missing", id="missing-map"),
+    pytest.param("cpu_seconds", None, "call-phase cpu_seconds is null", id="null"),
+    pytest.param(
+        "cpu_seconds", "fast", "call-phase cpu_seconds is not a number ('fast')", id="text"
+    ),
+    pytest.param(
+        "cpu_seconds",
+        "12.5",
+        "call-phase cpu_seconds is not a number ('12.5')",
+        id="numeric-text",
+    ),
+    pytest.param(
+        "cpu_seconds", -0.5, "call-phase cpu_seconds is negative (-0.5)", id="negative"
+    ),
+    pytest.param(
+        "cpu_seconds", float("nan"), "call-phase cpu_seconds is not finite (nan)", id="nan"
+    ),
+    pytest.param(
+        "cpu_seconds",
+        float("inf"),
+        "call-phase cpu_seconds is not finite (inf)",
+        id="infinite",
+    ),
+    pytest.param(
+        "cpu_seconds", True, "call-phase cpu_seconds is a boolean (True)", id="boolean"
+    ),
+    pytest.param(
+        "cpu_seconds",
+        10**400,
+        "call-phase cpu_seconds is too large for a float",
+        id="too-large",
+    ),
+    pytest.param("wall_seconds", None, "call-phase wall_seconds is null", id="wall-null"),
+]
+
+
+def _with_time(record: dict[str, Any], name: str, value: object) -> dict[str, Any]:
+    """Return ``record`` with its call-phase ``name`` value replaced (or dropped)."""
+    if value is _DROP_MAP:
+        del record[name]
+    elif value is _DROP:
+        del record[name]["call"]
+    else:
+        record[name]["call"] = value
+    return record
+
+
+@pytest.mark.parametrize(("name", "value", "reason"), UNUSABLE_TIMES)
+def test_each_kind_of_unusable_time_is_named_and_the_other_records_judged(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    value: object,
+    reason: str,
+) -> None:
+    """An unusable time is named with its reason, not judged, and fails the check.
+
+    The broken record would read as unmarked-over-medium if its 50 CPU-s were
+    judged; the other records are still judged and reported (#2730).
+    """
+    broken = _with_time(_record("test/core/test_x.py::test_broken", call=50.0), name, value)
+    artefact = _artefact(
+        tmp_path / "unit-cp312-manylinux-x86_64.json",
+        [
+            broken,
+            _record("test/core/test_x.py::test_heavy_unmarked", call=42.0),
+            _record("test/core/test_x.py::test_fast", call=0.1),
+        ],
+    )
+    out_json = tmp_path / "out.json"
+    summary = tmp_path / "summary.md"
+
+    rc = checker.main([
+        str(artefact),
+        "--medium-seconds", "10",
+        "--slow-seconds", "30",
+        "--json", str(out_json),
+        "--markdown", str(summary),
+    ])
+
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert "[OK]" not in out
+    assert "[X] 1 per-test record(s) have no usable call-phase time and were not judged:" in out
+    assert f"  - test/core/test_x.py::test_broken: {reason}" in out
+    assert "test/core/test_x.py::test_heavy_unmarked: 42.0 CPU-s" in out
+    payload = json.loads(out_json.read_text(encoding="utf-8"))
+    assert (payload["ok"], payload["flagged"], payload["measured"]) == (False, 1, 2)
+    assert [finding["node_id"] for finding in payload["findings"]] == [
+        "test/core/test_x.py::test_heavy_unmarked"
+    ]
+    assert payload["unusable"] == 1
+    (record,) = payload["unusable_records"]
+    assert record["node_id"] == "test/core/test_x.py::test_broken"
+    assert record["source"] == "unit-cp312-manylinux-x86_64.json"
+    assert record["reason"].startswith(reason)
+    assert record["reason"].isascii()
+    written = summary.read_text(encoding="utf-8")
+    assert "### Unusable timing records" in written
+    assert "| `test/core/test_x.py::test_broken` | " in written
+    assert "No drift" not in written
+
+
+# Marked smoke as well as core, like the drift test above: the test that proves
+# an unusable record fails the check must run in the CI of the PR that edits it.
+@pytest.mark.smoke
+@pytest.mark.core
+def test_unusable_records_fail_the_check_even_when_no_record_is_judged(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Every record unusable: the check still reports, names each one and exits 1."""
+    null_call = _with_time(
+        _record("test/core/test_new.py::test_null", call=0.0), "cpu_seconds", None
+    )
+    # The outcome does not excuse a malformed record: the plugin writes every phase.
+    skipped_text = _with_time(
+        _record("test/core/test_new.py::test_skipped", call=0.0, outcome="skipped"),
+        "wall_seconds",
+        "n/a",
+    )
+    artefact = _artefact(tmp_path / "unit.json", [null_call, skipped_text])
+    out_json = tmp_path / "out.json"
+    summary = tmp_path / "summary.md"
+
+    rc = checker.main([str(artefact), "--json", str(out_json), "--markdown", str(summary)])
+
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert "[OK]" not in out
+    assert "no per-test records found" not in out
+    assert "[X] 2 per-test record(s) have no usable call-phase time and were not judged:" in out
+    assert "test/core/test_new.py::test_null: call-phase cpu_seconds is null" in out
+    assert (
+        "test/core/test_new.py::test_skipped: call-phase wall_seconds is not a number ('n/a')"
+        in out
+    )
+    payload = json.loads(out_json.read_text(encoding="utf-8"))
+    assert (payload["ok"], payload["flagged"], payload["measured"]) == (False, 0, 0)
+    assert payload["unusable"] == 2
+    assert [item["node_id"] for item in payload["unusable_records"]] == [
+        "test/core/test_new.py::test_null",
+        "test/core/test_new.py::test_skipped",
+    ]
+    written = summary.read_text(encoding="utf-8")
+    assert "No drift" not in written
+    assert "2 per-test record(s) have no usable call-phase time" in written
+
+
+def test_restricted_run_names_only_the_unusable_records_in_the_given_files(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With --test-file only the named files' unusable records count (#2730).
+
+    A node measured in two lanes is judged on its usable record and still named
+    for the unusable one, so the malformed lane cannot read as clean.
+    """
+    unit = _artefact(
+        tmp_path / "unit-cp312-manylinux-x86_64.json",
+        [
+            _with_time(_record("test/core/test_new.py::test_null", call=0.0), "cpu_seconds", None),
+            _record("test/core/test_new.py::test_fast", call=0.1),
+            _record("test/core/test_new.py::test_shared", call=0.2),
+            _with_time(_record("test/core/test_old.py::test_text", call=0.0), "cpu_seconds", "x"),
+            _record("test/core/test_clean.py::test_fast", call=0.1),
+        ],
+    )
+    physics = _artefact(
+        tmp_path / "physics-cp312-manylinux-x86_64.json",
+        [_with_time(_record("test/core/test_new.py::test_shared", call=0.2), "cpu_seconds", -1.0)],
+    )
+    out_json = tmp_path / "out.json"
+
+    rc = checker.main([
+        str(unit), str(physics),
+        "--test-file", "test/core/test_new.py",
+        "--json", str(out_json),
+    ])
+
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert "test_old.py" not in out
+    payload = json.loads(out_json.read_text(encoding="utf-8"))
+    assert (payload["ok"], payload["flagged"], payload["measured"]) == (False, 0, 2)
+    assert payload["unusable_records"] == [
+        {
+            "node_id": "test/core/test_new.py::test_null",
+            "source": "unit-cp312-manylinux-x86_64.json",
+            "reason": "call-phase cpu_seconds is null",
+        },
+        {
+            "node_id": "test/core/test_new.py::test_shared",
+            "source": "physics-cp312-manylinux-x86_64.json",
+            "reason": "call-phase cpu_seconds is negative (-1.0)",
+        },
+    ]
+
+    # A changed file whose records are all usable passes, whatever other files hold.
+    assert checker.main([
+        str(unit), str(physics),
+        "--test-file", "test/core/test_clean.py",
+        "--json", str(out_json),
+    ]) == 0
+    assert "[OK]" in capsys.readouterr().out
+    payload = json.loads(out_json.read_text(encoding="utf-8"))
+    assert (payload["ok"], payload["measured"], payload["unusable"]) == (True, 1, 0)
+    assert payload["unusable_records"] == []
+
+
+def test_loader_names_unusable_records_or_raises_without_a_list(tmp_path: Path) -> None:
+    """The Python API collects unusable records when given a list, and raises otherwise."""
+    artefact = _artefact(
+        tmp_path / "unit.json",
+        [
+            _with_time(_record("t/a.py::test_bool", call=0.0), "cpu_seconds", False),
+            _record("t/a.py::test_ok", call=1.0),
+        ],
+    )
+
+    unusable: list[checker.UnusableRecord] = []
+    tests, sources = checker.load_tests([artefact], unusable=unusable)
+
+    assert sources == ["unit.json"]
+    assert [test.node_id for test in tests] == ["t/a.py::test_ok"]
+    assert unusable == [
+        checker.UnusableRecord(
+            "t/a.py::test_bool",
+            "unit.json",
+            "call-phase cpu_seconds is a boolean (False)",
+            axis="unit",
+        )
+    ]
+    report = checker.check_costs(tests, unusable=unusable)
+    assert not report.ok
+    assert report.findings == []
+    assert "[OK]" not in report.message()
+    with pytest.raises(ValueError, match=r"t/a\.py::test_bool: call-phase cpu_seconds is a boolean"):
+        checker.load_tests([artefact])
+
+
+def test_an_integer_too_long_to_parse_is_named_unusable_and_its_artefact_still_judged(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A time written as an integer too long to convert is named, and its artefact judged.
+
+    ``json.loads`` rejects an integer literal longer than Python's
+    integer-string conversion limit (4300 digits by default). That dropped the
+    whole artefact as "not a metrics artefact", so its other records went
+    unjudged and a clean second artefact let the check pass (#2730). The same
+    literal outside the selected phase leaves its record judged as usual.
+    """
+    oversized = "1" + "0" * 5000
+    # json.dumps cannot write such an integer either, so write a unique
+    # placeholder and swap the literal into the JSON text.
+    literals = {"123456.25": oversized, "234567.25": "-" + oversized, "345678.25": oversized}
+    other_phase = _record("test/x.py::test_other_phase", call=0.1)
+    other_phase["cpu_seconds"]["total"] = 345678.25
+    first = _artefact(
+        tmp_path / "unit-cp312-manylinux-x86_64.json",
+        [
+            _with_time(_record("test/x.py::test_bad", call=50.0), "cpu_seconds", 123456.25),
+            _with_time(
+                _record("test/x.py::test_huge_negative", call=50.0), "wall_seconds", 234567.25
+            ),
+            other_phase,
+            _record("test/x.py::test_heavy_unmarked", call=25.0),
+        ],
+    )
+    text = first.read_text(encoding="utf-8")
+    for placeholder, literal in literals.items():
+        assert text.count(placeholder) == 1
+        text = text.replace(placeholder, literal)
+    first.write_text(text, encoding="utf-8")
+    second = _artefact(
+        tmp_path / "physics-cp312-manylinux-x86_64.json",
+        [_record("test/x.py::test_cheap", call=0.1)],
+    )
+    out_json = tmp_path / "out.json"
+    summary = tmp_path / "summary.md"
+
+    rc = checker.main([
+        str(first), str(second),
+        "--test-file", "test/x.py",
+        "--medium-seconds", "10",
+        "--slow-seconds", "30",
+        "--json", str(out_json),
+        "--markdown", str(summary),
+    ])
+
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert "[skip]" not in out
+    assert "[OK]" not in out
+    assert "[X] 2 per-test record(s) have no usable call-phase time and were not judged:" in out
+    assert "  - test/x.py::test_bad: call-phase cpu_seconds is too large for a float" in out
+    assert (
+        "  - test/x.py::test_huge_negative: call-phase wall_seconds is too large for a float" in out
+    )
+    assert "test/x.py::test_heavy_unmarked: 25.0 CPU-s" in out
+    payload = json.loads(out_json.read_text(encoding="utf-8"))
+    assert (payload["ok"], payload["flagged"], payload["measured"]) == (False, 1, 3)
+    assert payload["sources"] == [
+        "unit-cp312-manylinux-x86_64.json",
+        "physics-cp312-manylinux-x86_64.json",
+    ]
+    assert [finding["node_id"] for finding in payload["findings"]] == [
+        "test/x.py::test_heavy_unmarked"
+    ]
+    assert payload["unusable"] == 2
+    bad, negative = payload["unusable_records"]
+    assert bad["node_id"] == "test/x.py::test_bad"
+    assert bad["reason"].startswith("call-phase cpu_seconds is too large for a float")
+    assert negative["node_id"] == "test/x.py::test_huge_negative"
+    assert negative["reason"].startswith("call-phase wall_seconds is too large for a float")
+    for record in (bad, negative):
+        assert record["reason"].isascii()
+        assert len(record["reason"]) < 200
+    written = summary.read_text(encoding="utf-8")
+    assert "### Unusable timing records" in written
+    assert "| `test/x.py::test_bad` | " in written
+    assert "No drift" not in written
+    # The Python API without a list for unusable records names it and raises.
+    with pytest.raises(
+        ValueError, match=r"test/x\.py::test_bad: call-phase cpu_seconds is too large for a float"
+    ):
+        checker.load_tests([first])
+
+
+def _lanes_with_an_unusable_physics_lane(tmp_path: Path) -> tuple[Path, Path]:
+    """A unit lane with one mis-marked test, and a physics lane whose only record is unusable."""
+    unit = _artefact(
+        tmp_path / "unit-cp312-manylinux-x86_64.json",
+        [
+            _record("test/core/test_x.py::test_fast", call=0.1),
+            _record("test/core/test_x.py::test_heavy", call=25.0),
+        ],
+    )
+    physics = _artefact(
+        tmp_path / "physics-cp312-manylinux-x86_64.json",
+        [
+            _with_time(
+                _record("test/physics/test_y.py::test_inf", call=0.0),
+                "cpu_seconds",
+                float("inf"),
+            )
+        ],
+    )
+    return unit, physics
+
+
+def test_a_required_axis_left_unmeasured_by_unusable_records_fails_and_the_rest_is_judged(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A required lane whose every record is unusable fails the check (exit 1) (#2730).
+
+    The other lanes are still judged: the unit lane's mis-marked test, the
+    unusable physics record and the lane left without a usable measurement are
+    all named in the plain-text, JSON and Markdown outputs.
+    """
+    unit, physics = _lanes_with_an_unusable_physics_lane(tmp_path)
+    out_json = tmp_path / "cost-markers.json"
+    summary = tmp_path / "summary.md"
+
+    rc = checker.main([
+        str(unit), str(physics),
+        "--require-axis", "unit",
+        "--require-axis", "physics",
+        "--json", str(out_json),
+        "--markdown", str(summary),
+    ])
+
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert "[OK]" not in out
+    assert "[X] missing measured metrics for required axis/axes: physics" in out
+    assert "[X] 1 marker(s) disagree with the measurement:" in out
+    assert "test/core/test_x.py::test_heavy: 25.0 CPU-s (no cost marker -> medium" in out
+    assert "[X] 1 per-test record(s) have no usable call-phase time and were not judged:" in out
+    assert "test/physics/test_y.py::test_inf: call-phase cpu_seconds is not finite (inf)" in out
+
+    payload = json.loads(out_json.read_text(encoding="utf-8"))
+    assert (payload["ok"], payload["flagged"], payload["measured"], payload["unusable"]) == (
+        False, 1, 2, 1
+    )
+    assert payload["unmeasured_required_axes"] == ["physics"]
+    assert [f["node_id"] for f in payload["findings"]] == ["test/core/test_x.py::test_heavy"]
+    assert [r["node_id"] for r in payload["unusable_records"]] == [
+        "test/physics/test_y.py::test_inf"
+    ]
+
+    written = summary.read_text(encoding="utf-8")
+    assert "No drift" not in written
+    assert "Missing measured metrics for required axis/axes: `physics`" in written
+    assert "| `test/core/test_x.py::test_heavy` | 25.0 |" in written
+    assert "### Unusable timing records" in written
+    assert "`test/physics/test_y.py::test_inf`" in written
+
+
+def test_required_axes_with_only_unusable_records_never_read_as_clean(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Every lane unusable, or the unusable records outside --test-file, still fails (#2730)."""
+    unit = _artefact(
+        tmp_path / "unit-cp312-manylinux-x86_64.json",
+        [_with_time(_record("test/core/test_x.py::test_null", call=0.0), "cpu_seconds", None)],
+    )
+    physics = _artefact(
+        tmp_path / "physics-cp312-manylinux-x86_64.json",
+        [_with_time(_record("test/physics/test_y.py::test_text", call=0.0), "wall_seconds", "x")],
+    )
+    out_json = tmp_path / "cost-markers.json"
+
+    rc = checker.main([
+        str(unit), str(physics),
+        "--require-axis", "unit",
+        "--require-axis", "physics",
+        "--json", str(out_json),
+    ])
+
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert "[OK]" not in out
+    assert "[X] missing measured metrics for required axis/axes: unit, physics" in out
+    payload = json.loads(out_json.read_text(encoding="utf-8"))
+    assert (payload["ok"], payload["measured"], payload["unusable"]) == (False, 0, 2)
+    assert payload["unmeasured_required_axes"] == ["unit", "physics"]
+
+    # The unusable physics record lies outside the checked file, but the
+    # required lane it leaves unmeasured still fails the check.
+    usable_unit = _artefact(
+        tmp_path / "unit-cp312-manylinux-x86_64.json",
+        [_record("test/core/test_x.py::test_fast", call=0.1)],
+    )
+    rc = checker.main([
+        str(usable_unit), str(physics),
+        "--require-axis", "physics",
+        "--test-file", "test/core/test_x.py",
+        "--json", str(out_json),
+    ])
+
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert "[OK]" not in out
+    assert "[X] missing measured metrics for required axis/axes: physics" in out
+    payload = json.loads(out_json.read_text(encoding="utf-8"))
+    assert (payload["ok"], payload["flagged"], payload["unusable"]) == (False, 0, 0)
+    assert payload["unmeasured_required_axes"] == ["physics"]
+
+
+def test_a_required_axis_with_no_records_still_stops_the_check(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A required lane with no record at all is missing input (exit 2), unusable records or not."""
+    unit, physics = _lanes_with_an_unusable_physics_lane(tmp_path)
+    out_json = tmp_path / "cost-markers.json"
+
+    rc = checker.main([
+        str(unit), str(physics),
+        "--require-axis", "unit",
+        "--require-axis", "native",
+        "--require-axis", "physics",
+        "--json", str(out_json),
+    ])
+
+    assert rc == 2
+    assert not out_json.exists()
+    out = capsys.readouterr().out
+    assert "[X] missing measured metrics for required axis/axes: native, physics" in out
+    assert "[X] 1 per-test record(s) have no usable call-phase time and were not judged:" in out
+    assert "test/physics/test_y.py::test_inf: call-phase cpu_seconds is not finite (inf)" in out
+
+
 def test_require_axis_rejects_partial_lane_metrics_and_workflow_wires_both_axes(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1461,7 +1939,7 @@ def test_unreadable_baseline_subdir_and_strict_legacy_error_exit_codes(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Unreadable baseline subdirs suppress delta; invalid finite thresholds & Inf JSON exit 2."""
+    """Unreadable baseline subdirs suppress delta; invalid thresholds exit 2; Inf is unusable."""
     curr = _artefact(
         tmp_path / "unit-curr.json",
         [_record("test/core/test_ok.py::test_fast", call=1.5, markers=("unit",))],
@@ -1513,7 +1991,8 @@ def test_unreadable_baseline_subdir_and_strict_legacy_error_exit_codes(
     assert "[X]" in capsys.readouterr().out
     assert not out_bad_band.exists()
 
-    # Non-finite primary record with --json exits 2 cleanly without writing non-standard JSON.
+    # A non-finite primary record is named as unusable rather than judged (#2730):
+    # exit 1 with standard JSON that says so, never non-standard Infinity.
     inf_primary = tmp_path / "unit-inf-primary.json"
     inf_primary.write_text(
         '{"schema_version": 2, "tests": [{"node_id": "test/core/test_inf.py::test_x", '
@@ -1522,9 +2001,18 @@ def test_unreadable_baseline_subdir_and_strict_legacy_error_exit_codes(
         encoding="utf-8",
     )
     out_inf_primary = tmp_path / "out_inf_primary.json"
-    assert checker.main([str(inf_primary), "--json", str(out_inf_primary)]) == 2
-    assert "non-finite" in capsys.readouterr().out
-    assert not out_inf_primary.exists()
+    assert checker.main([str(inf_primary), "--json", str(out_inf_primary)]) == 1
+    assert (
+        "test/core/test_inf.py::test_x: call-phase cpu_seconds is not finite (inf)"
+        in capsys.readouterr().out
+    )
+    raw_inf_primary = out_inf_primary.read_text(encoding="utf-8")
+    assert "Infinity" not in raw_inf_primary
+    parsed_inf_primary = json.loads(raw_inf_primary)
+    assert parsed_inf_primary["ok"] is False
+    assert [item["node_id"] for item in parsed_inf_primary["unusable_records"]] == [
+        "test/core/test_inf.py::test_x"
+    ]
 
 
 def test_legacy_short_abbreviations_and_single_pass_baseline_validation(

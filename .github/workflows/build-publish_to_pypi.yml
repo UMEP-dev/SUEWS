@@ -903,7 +903,8 @@ jobs:
 
       # Runs whatever the lint concluded, so report_scheduled_run learns the
       # outcome. No report (a download or schema failure) reads as
-      # unavailable, never as clean.
+      # unavailable, never as clean; nor does a report that is not ok only
+      # because some per-test records have no usable time (#2730).
       - name: Record the drift outcome
         id: outcome
         if: always()
@@ -911,16 +912,27 @@ jobs:
         run: |
           if [ -f cost-markers.json ]; then
             flagged="$(jq -r '.flagged' cost-markers.json)"
-            if [ "$flagged" -gt 0 ]; then status=drift; else status=clean; fi
+            unusable="$(jq -r '.unusable // 0' cost-markers.json)"
+            if [ "$(jq -r '.ok' cost-markers.json)" = true ]; then
+              status=clean
+            elif [ "$flagged" -gt 0 ]; then
+              status=drift
+            else
+              status=unavailable
+            fi
           else
             flagged=0
+            unusable=0
             status=unavailable
           fi
           echo "status=${status}" >> "$GITHUB_OUTPUT"
           echo "flagged=${flagged}" >> "$GITHUB_OUTPUT"
-          echo "Cost-marker drift: ${status} (${flagged} flagged)"
+          echo "Cost-marker drift: ${status} (${flagged} flagged, ${unusable} unusable record(s))"
           if [ "$status" = drift ]; then
             echo "::warning title=Cost-marker drift::${flagged} test(s) carry a cost marker that disagrees with their measured CPU seconds; see the Cost-marker drift job summary"
+          fi
+          if [ "$unusable" -gt 0 ]; then
+            echo "::warning title=Unusable timing records::${unusable} per-test record(s) have no usable CPU or wall time and were not judged; see the Cost-marker drift job summary"
           fi
 
   # Pull requests: blocking Gate G6 cost-marker check (#2366, #2536) restricted

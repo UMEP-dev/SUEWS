@@ -14,6 +14,7 @@ from __future__ import annotations
 from copy import deepcopy
 from importlib.resources import files
 import json
+import logging
 from pathlib import Path
 
 from click.testing import CliRunner
@@ -121,11 +122,16 @@ def test_migration_drops_narp_trans_site_from_every_site(capsys) -> None:
         assert f"sites[{index}]: never read by the model" in err
 
 
-def test_loading_unmigrated_config_logs_and_drops_narp_trans_site(caplog) -> None:
+def test_loading_unmigrated_config_logs_and_drops_narp_trans_site(
+    caplog, monkeypatch
+) -> None:
     """An older labelled YAML is converted on load, with a notice."""
     cfg = _dev25_with_narp_trans_site()
+    supy_logger = logging.getLogger("SuPy")
+    monkeypatch.setattr(supy_logger, "propagate", True)
 
-    config = SUEWSConfig.from_dict(cfg)
+    with caplog.at_level(logging.WARNING, logger="SuPy"):
+        config = SUEWSConfig.from_dict(cfg)
 
     assert "converted in memory" in caplog.text
     assert "narp_trans_site" in caplog.text

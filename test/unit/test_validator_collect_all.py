@@ -684,8 +684,16 @@ _SNOW_CLASH = ("A.PIPELINE.SPELLING_CLASH", "model.physics.snow_use")
 
 @pytest.mark.parametrize(
     ("kept", "removed"),
-    [("disabled", 1), (1, "disabled")],
-    ids=["refused-value-in-the-duplicate", "refused-value-kept"],
+    [
+        pytest.param(
+            "disabled",
+            1,
+            id="refused-value-in-the-duplicate",
+            # CI measured about 20 CPU-s on the Linux reference runner.
+            marks=pytest.mark.medium,
+        ),
+        pytest.param(1, "disabled", id="refused-value-kept"),
+    ],
 )
 def test_the_checks_judge_the_value_kept_not_the_duplicate(
     tmp_path, kept: Any, removed: Any

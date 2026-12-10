@@ -343,13 +343,13 @@ class TestSchemaMigration:
         }
 
         assert routes["2025.12"]
-        assert routes["2025.10"] == routes["2025.12"]
+        assert set(routes["2025.10"]) == set(routes["2025.12"])
+        assert {
+            t: getattr(h, "_base_handler", None) for t, h in routes["2025.10"].items()
+        } == routes["2025.12"]
 
-    def test_a_2025_10_wallx1_goes_to_the_walls_only(self):
-        """2025.10.15 had one weighting, Wallx1, for walls and roof; the
-        2025.12 routes carry it to the wall field and write no roof field,
-        so the roof takes its default (gh#2742).
-        """
+    def test_a_2025_10_wallx1_propagates_to_walls_and_roof_unlike_2025_12(self):
+        """Only 2025.10 shares the Wallx1 weighting between walls and roof (gh#2742)."""
         migrator = SchemaMigrator()
         payload = {
             "schema_version": "2025.10",
@@ -365,6 +365,17 @@ class TestSchemaMigration:
 
         migrated = migrator.migrate(
             payload, from_version="2025.10", to_version="2026.4"
+        )
+
+        arch = migrated["sites"][0]["properties"]["building_archetype"]
+        assert "Wallx1" not in arch
+        assert arch["WallOuterCapFrac"] == {"value": 0.25}
+        assert arch["RoofOuterCapFrac"] == {"value": 0.25}
+        assert migrated["schema_version"] == "2026.4"
+
+        payload["schema_version"] = "2025.12"
+        migrated = migrator.migrate(
+            payload, from_version="2025.12", to_version="2026.4"
         )
 
         arch = migrated["sites"][0]["properties"]["building_archetype"]

@@ -319,7 +319,7 @@ def test_public_api_and_cli_dry_run_handle_malformed_and_incomplete_inputs(
 def test_round2_parity_staged_policy_legacy_phase_b_frozen_tuples_and_norm_errors(
     tmp_path: Path,
 ) -> None:
-    """Verify staged policy publication parity, legacy Phase B renames, frozen tuples, and norm errors."""
+    """Verify staged policy publication parity, Phase B on current names, frozen tuples, and norm errors."""
 
     def _freeze(obj):
         if isinstance(obj, dict):
@@ -358,12 +358,12 @@ def test_round2_parity_staged_policy_legacy_phase_b_frozen_tuples_and_norm_error
     )
     assert not (tmp_path / "updated_stebbs_public.yml").exists()
 
-    # 2. Standalone in-memory Phase B normalises legacy aliases (e.g. WallReflectivity).
+    # 2. Standalone in-memory Phase B reads current names (older spellings
+    # such as WallReflectivity are the converter's, gh#2671).
     legacy_b = _load_sample_dict()
     legacy_b["model"]["physics"]["stebbs"]["enabled"] = True
     arch = legacy_b["sites"][0]["properties"]["building_archetype"]
-    arch.pop("reflectivity_wall_external", None)
-    arch["WallReflectivity"] = 0.8
+    arch["reflectivity_wall_external"] = 0.8
     arch["absorptivity_wall_external"] = 0.8
     arch["transmissivity_wall_external"] = 0.8
     rep_legacy_b = supy.validate_config(
@@ -887,10 +887,14 @@ def test_dry_run_surfaces_skipped_seasonal_checks_warning(tmp_path: Path) -> Non
     "ignore:ModelPhysics.*flat STEBBS.*:DeprecationWarning"
 )
 @pytest.mark.parametrize("science_fixes", ["suggest", "off", "apply"])
-def test_dry_run_accepts_legacy_flat_stebbs_across_all_science_fix_modes(
+def test_dry_run_legacy_flat_stebbs_by_science_fix_mode(
     tmp_path: Path, science_fixes: str
 ) -> None:
-    """Legacy flat STEBBS representation is accepted consistently across suggest, off, and apply dry-run."""
+    """A dry run reads only the nested STEBBS block: the legacy flat form is refused in every science-fix mode.
+
+    Applying science fixes no longer folds the flat form first (gh#2671): the
+    dry run gives the loader's verdict, which refuses it in a current file.
+    """
     data = _load_sample_dict()
     physics = data["model"]["physics"]
     nested_stebbs = physics.pop("stebbs")
@@ -921,10 +925,10 @@ def test_dry_run_accepts_legacy_flat_stebbs_across_all_science_fix_modes(
             str(flat_path),
         ],
     )
-    assert res.exit_code == 0, res.output
     env = json.loads(res.stdout)
-    assert env["data"]["is_valid"] is True
-    assert env["errors"] == []
+    assert res.exit_code != 0, res.output
+    assert env["data"]["is_valid"] is False
+    assert "capacitance" in res.output
 
 
 def test_suews_config_child_edits_repair_omitted_stebbs_block() -> None:

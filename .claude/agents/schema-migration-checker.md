@@ -71,6 +71,12 @@ Check each of these is present in the SAME diff. A missing required artefact is 
 - Bypass for `schema-version-audit.yml` is the maintainer-only label `0-ci:schema-audit-ok` (genuinely cosmetic diffs). A contributor adding it themselves is a finding -- note it; do not endorse it.
 - `TestNoSilentFieldDrops` in `test/unit/test_yaml_upgrade.py` and `test/native/test_sample_short_fixture.py` must pass.
 
+## Step 5 -- Check for in-place changes at the same YAML path
+
+Apply Rule 7 of `.claude/rules/naming-convention.md`: for each YAML path whose annotation, unit metadata or allowed values change in the diff, compare the merge base with the head to attribute the change to this PR, and use the latest released schema (the frozen artefact once issue #2733 adds it; until then the release fixtures under `test/fixtures/release_configs/` and the release's package) to decide whether the path is published. Apply `.claude/rules/python/schema-versioning.md`'s distinctions: a private refactor leaving the published YAML surface unchanged is no finding; narrowing a scientifically invalid range is exempt; tightening an enum or literal requires a schema bump, but is not by itself a change of meaning for retained values. Report `[blocking]` (yielding `Verdict: needs-attention`) only for a demonstrated change of type, unit or meaning at a published path without a new key name and a migration handler in `src/supy/util/converter/yaml_upgrade.py`. [procedure: Principle 1, 2]
+
+Known limit: a change in code that consumes a retained value (Fortran, the Rust bridge in `src/suews_bridge`, or Python) while the schema stays the same is not visible to this step; it is left to code review. [procedure: Principle 1, 2]
+
 ## Output -- emit this block verbatim, then a short rationale
 
 ```text

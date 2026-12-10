@@ -672,7 +672,7 @@ def test_inactive_irrigation_survives_df_state_roundtrip(
     for opaque_start, opaque_end in (
         ([20, 30], None),
         ([20], [30]),
-        ({"unexpected": 1}, "abc"),
+        ([20], "abc"),
         (float("nan"), None),
     ):
         raw_opaque = copy.deepcopy(raw)
@@ -688,6 +688,13 @@ def test_inactive_irrigation_survives_df_state_roundtrip(
         sim = SUEWSSimulation()
         sim.update_config(cfg_opaque)
         assert sim.state_init is not None, label
+
+    # A mapping with an undeclared key is refused even when irrigation is inactive:
+    # every configuration mapping reads only declared keys.
+    raw_unknown = copy.deepcopy(raw)
+    raw_unknown["sites"][0]["properties"]["irrigation"]["ie_start"] = {"unexpected": 1}
+    with pytest.raises(ValidationError, match="unexpected"):
+        SUEWSConfig.model_validate(raw_unknown)
 
 
 def test_daywat_string_flag_parity_between_raw_mapping_and_model() -> None:
@@ -786,16 +793,17 @@ def test_df_state_nan_doy_rejected_when_active_accepted_when_inactive_and_water_
     sim.update_config(rebuilt_inactive)
     assert sim.state_init is not None
 
-    # Legacy alias water_use_method=1 also relaxes child DOY validation on direct construction.
+    # The legacy alias water_use_method is not read: the loader refuses it by name
+    # on direct construction and from_dict alike.
     raw_alias = copy.deepcopy(raw)
     raw_alias["model"]["physics"].pop("water_use", None)
     raw_alias["model"]["physics"]["water_use_method"] = {"value": 1}
     raw_alias["sites"][0]["properties"]["irrigation"]["ie_start"] = {"value": 20.5}
     raw_alias["sites"][0]["properties"]["irrigation"]["ie_end"] = None
-    cfg_alias_direct = SUEWSConfig(**raw_alias)
-    assert cfg_alias_direct.sites[0].properties.irrigation.ie_end is None
-    cfg_alias_dict = SUEWSConfig.from_dict(raw_alias)
-    assert cfg_alias_dict.sites[0].properties.irrigation.ie_end is None
+    with pytest.raises(ValueError, match="water_use_method"):
+        SUEWSConfig(**copy.deepcopy(raw_alias))
+    with pytest.raises(ValueError, match="water_use_method"):
+        SUEWSConfig.from_dict(copy.deepcopy(raw_alias))
 
 
 def test_inactive_to_active_irrigation_live_mutation_enforces_strict_doy() -> None:
@@ -1521,6 +1529,7 @@ def test_numeric_string_sfr_parity_between_rule_planner_and_public_apply(
     assert total == pytest.approx(1.0, abs=1e-12)
 
 
+@pytest.mark.medium
 def test_boolean_sfr_rejected_across_model_assignment_phase_b_phase_c_and_dry_run(
     tmp_path: Path,
 ) -> None:

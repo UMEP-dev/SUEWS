@@ -50,8 +50,11 @@ remaining code depends on the removed file.
 
 ## What was deliberately kept
 
-- Error code 40 (`SOLWEIG file problem - opening`) in `suews_ctrl_error.f95`:
-  error codes are not renumbered or removed.
+- The number of error code 40 (`SOLWEIG file problem - opening`). Its `ErrorHint`
+  branch was later removed with the other uncalled codes (#2752), but the number stays
+  reserved with that message in the retired-codes table in
+  `suews_ctrl_error.f95`. A restored SOLWEIG may restore the branch with that
+  message, taking its value format from git history.
 - The `2-module:solweig` label. The SOLWEIG row in `MAINTAINERS.md` now reads
   "disabled" and points here, as the ESTM and BLUEWS rows do.
 - The legacy `SOLWEIGUse` entries in converter rules and legacy namelist

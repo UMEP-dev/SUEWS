@@ -1,6 +1,5 @@
 use crate::codec::{
-    dims_element_count, require_field_dims, validate_flat_len, PayloadDims,
-    ValuesPayloadWithDims,
+    dims_element_count, require_field_dims, validate_flat_len, PayloadDims, ValuesPayloadWithDims,
 };
 use crate::error::BridgeError;
 use crate::ffi;

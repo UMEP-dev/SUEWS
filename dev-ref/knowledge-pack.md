@@ -62,6 +62,8 @@ The installed v1 pack excludes:
   `src/supy/data_model/contract_artefacts`,
   `src/supy/data_model/forcing/artefacts`, and
   `src/supy/data_model/output/artefacts`;
+- the frozen configuration schemas of past releases under
+  `src/supy/data_model/configuration/artefacts`;
 - untracked build artefacts;
 - compiled objects and Rust `target/` outputs;
 - binary package data.

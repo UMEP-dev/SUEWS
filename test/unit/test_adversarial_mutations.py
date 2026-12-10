@@ -218,7 +218,6 @@ SITE_SCALAR_EXPECTED_PYTHON_DEFAULTS: dict[str, float] = {
     "zdm_in": 5.0,
     "pipecapacity": 100.0,
     "runofftowater": 0.0,
-    "narp_trans_site": 0.2,
 }
 SITE_SCALAR_PATHS: frozenset[str] = frozenset({
     f"sites[0].properties.{name}" for name in SITE_SCALAR_EXPECTED_PYTHON_DEFAULTS

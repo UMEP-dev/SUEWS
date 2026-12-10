@@ -22,7 +22,7 @@ jobs:
   check-interface-version-history:
     name: Validate data-interface version histories
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Checkout full history
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -36,10 +36,13 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Set up uv
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+
       - name: Install output-contract audit dependencies
         run: |
           python -m pip install --disable-pip-version-check \
-            'jsonschema' 'numpy>=1.22' 'pandas<3' 'pydantic>=2.12'
+            'jsonschema' 'numpy>=1.22' 'pandas<3' 'pydantic>=2.12' 'pyyaml'
 
       - name: Resolve comparison base
         id: base
@@ -93,6 +96,38 @@ jobs:
         run: |
           python scripts/lint/check_forcing_contract_artefacts.py
           python docs/generate_forcing_variable_rst.py --check
+
+      - name: Validate frozen configuration schemas
+        shell: bash
+        env:
+          COMPARE_BASE: ${{ steps.base.outputs.ref }}
+        run: |
+          set -euo pipefail
+          python scripts/data_model/freeze_configuration_schema.py --check
+          python scripts/data_model/freeze_configuration_schema.py \
+            --append-only "$COMPARE_BASE"
+
+      - name: Re-export frozen configuration schemas from build commits
+        shell: bash
+        env:
+          COMPARE_BASE: ${{ steps.base.outputs.ref }}
+        run: |
+          set -euo pipefail
+          CHANGED="$(git diff --name-only "${COMPARE_BASE}...HEAD" -- \
+            src/supy/data_model/configuration/artefacts \
+            scripts/data_model/freeze_configuration_schema.py \
+            scripts/data_model/freeze_configuration_schema_inner.py \
+            src/supy/_model_registry/registry.yaml \
+            .github/workflows/data-interface-version-audit.yml)"
+          if [[ -n "$CHANGED" ]]; then
+            echo "Re-exporting frozen configuration schemas due to changes in:"
+            echo "$CHANGED"
+            python scripts/data_model/freeze_configuration_schema.py \
+              --reexport \
+              --base-ref "$COMPARE_BASE"
+          else
+            echo "Frozen configuration schema artefacts, registry, and freezer unchanged; skipping PyPI re-export."
+          fi
 
       - name: Validate static data-contracts publication
         shell: bash

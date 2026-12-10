@@ -1541,8 +1541,8 @@ def test_pure_water_snow_enabled_omits_inactive_snow_profile_in_engine_yaml(
 def test_site_scalars_gated_on_owning_schemes(
     sample_dict: dict, tmp_path: Path
 ) -> None:
-    """``z0m_in``/``zdm_in``, ``narp_trans_site``, ``lambda_c``, and RSL fields gate on owning schemes."""
-    # Case A: RST (rsl=1) + mom=2 + nrad=0 + OHM=1 -> z0m_in/zdm_in, narp_trans_site, lambda_c inactive
+    """``z0m_in``/``zdm_in``, ``lambda_c``, and RSL fields gate on owning schemes."""
+    # Case A: RST (rsl=1) + mom=2 + nrad=0 + OHM=1 -> z0m_in/zdm_in, lambda_c inactive
     data = copy.deepcopy(sample_dict)
     data["model"]["physics"]["roughness_length_momentum"] = 2
     data["model"]["physics"]["roughness_sublayer"] = 1
@@ -1551,15 +1551,12 @@ def test_site_scalars_gated_on_owning_schemes(
     props = data["sites"][0]["properties"]
     props["z0m_in"] = 5.0
     props["zdm_in"] = 1.0  # z0m_in >= zdm_in permitted while roughness_in is inactive
-    props["narp_trans_site"] = None
     props["lambda_c"] = None
 
     cfg = SUEWSConfig.from_dict(data)
     reloaded, rebuilt = _assert_round_trips(cfg, tmp_path, "site_scalars_inactive")
     assert rebuilt is not None
-    assert reloaded.sites[0].properties.narp_trans_site is None
     assert reloaded.sites[0].properties.lambda_c is None
-    assert rebuilt.sites[0].properties.narp_trans_site is None
     assert rebuilt.sites[0].properties.lambda_c is None
 
     # Case B: MOST (rsl=0) -> n_buildings and h_std inactive (RSL_cal_prms never executes)
@@ -1582,8 +1579,6 @@ def test_site_scalars_gated_on_owning_schemes(
         SiteProperties(z0m_in=-1.0)
     with pytest.raises((ValidationError, ValueError)):
         SiteProperties(runofftowater=2.0)
-    with pytest.raises((ValidationError, ValueError)):
-        SiteProperties(narp_trans_site=None)
 
     # Activating each owning scheme live triggers its exact validation.
     cfg_rough = copy.deepcopy(cfg)
@@ -1600,31 +1595,6 @@ def test_site_scalars_gated_on_owning_schemes(
     cfg_rsl.model.physics.roughness_sublayer = 1
     with pytest.raises(ValueError, match=r"n_buildings|h_std"):
         cfg_rsl.validate_for_engine()
-
-
-def test_narp_trans_site_inactive_across_supported_radiation_methods(
-    sample_dict: dict, tmp_path: Path
-) -> None:
-    """``narp_trans_site`` stays relaxed across supported ``net_radiation`` methods while rejecting malformed inputs."""
-    data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["net_radiation"] = 0
-    data["sites"][0]["properties"]["narp_trans_site"] = None
-    cfg = SUEWSConfig.from_dict(data)
-    reloaded, rebuilt = _assert_round_trips(cfg, tmp_path, "narp_inactive_nrad0")
-    assert rebuilt is not None
-    assert reloaded.sites[0].properties.narp_trans_site is None
-    assert rebuilt.sites[0].properties.narp_trans_site is None
-
-    # Switching to net_radiation=3 remains valid (Fortran only reads narp_trans_site
-    # under ldown_option == 4 or 5, matching yaml_config.rs).
-    cfg.model.physics.net_radiation = 3
-    cfg.validate_for_engine()
-
-    data_bad = copy.deepcopy(sample_dict)
-    data_bad["model"]["physics"]["net_radiation"] = 3
-    data_bad["sites"][0]["properties"]["narp_trans_site"] = "TBD"
-    with pytest.raises((ValidationError, ValueError)):
-        SUEWSConfig.from_dict(data_bad)
 
 
 def test_surface_fraction_gated_site_fields(sample_dict: dict, tmp_path: Path) -> None:

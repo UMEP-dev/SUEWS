@@ -236,14 +236,35 @@ def test_actual_output_destinations(tmp_path, monkeypatch, destination, route):
 
 
 @pytest.mark.parametrize("destination", [None, "modern_results"])
-def test_source_output_block_takes_precedence_over_legacy_path(
+def test_source_legacy_output_path_refused_without_outputs(
     tmp_path, monkeypatch, destination
 ):
-    """An output block selects the launch directory or its own configured path."""
+    """A current file carrying the old ``output_file`` key is refused before any output is written.
+
+    The loader reads only current names; ``suews convert`` moves the old key
+    under ``output`` for older files.
+    """
     source, _ = _source(tmp_path, destination)
     data = yaml.safe_load(source.read_text(encoding="utf-8"))
     data["model"]["control"]["output_file"] = {"path": "legacy_results"}
     source.write_text(yaml.safe_dump(data), encoding="utf-8")
+    caller = tmp_path / "caller"
+    caller.mkdir()
+    monkeypatch.chdir(caller)
+    before = set(tmp_path.rglob("*"))
+
+    result = CliRunner().invoke(cli, ["run", str(source)])
+
+    assert result.exit_code != 0, result.output
+    assert "model.control.output_file" in result.output
+    assert {p for p in set(tmp_path.rglob("*")) - before if p.is_file()} == set()
+    assert not (source.parent / "legacy_results").exists()
+
+
+@pytest.mark.parametrize("destination", [None, "modern_results"])
+def test_source_output_block_selects_destination(tmp_path, monkeypatch, destination):
+    """An output block selects the launch directory or its own configured path."""
+    source, _ = _source(tmp_path, destination)
     caller = tmp_path / "caller"
     caller.mkdir()
     monkeypatch.chdir(caller)

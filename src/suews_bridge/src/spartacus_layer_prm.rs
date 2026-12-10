@@ -1,7 +1,4 @@
-use crate::codec::{
-    dims_element_count, field_index, require_field_dims, validate_flat_len, PayloadDims,
-    ValuesPayloadWithDims,
-};
+use crate::codec::validate_flat_len;
 use crate::error::BridgeError;
 use crate::ffi;
 use std::collections::BTreeMap;
@@ -21,8 +18,6 @@ const SPARTACUS_LAYER_VEC_FIELDS: [&str; 9] = [
 ];
 
 const SPARTACUS_LAYER_MAT_FIELDS: [&str; 2] = ["roof_albedo_dir_mult_fact", "wall_specular_frac"];
-
-pub type SpartacusLayerPrmValuesPayload = ValuesPayloadWithDims;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SpartacusLayerPrm {
@@ -58,20 +53,6 @@ pub fn spartacus_layer_prm_expected_flat_len(
         .checked_mul(matrix_len(nspec, nlayer)?)
         .ok_or(BridgeError::BadState)?;
     vec_len.checked_add(mat_len).ok_or(BridgeError::BadState)
-}
-
-fn spartacus_layer_prm_dims_map(nlayer: usize, nspec: usize) -> PayloadDims {
-    let mut dims = PayloadDims::new();
-
-    for field in SPARTACUS_LAYER_VEC_FIELDS {
-        dims.insert(field.to_string(), vec![nlayer]);
-    }
-
-    for field in SPARTACUS_LAYER_MAT_FIELDS {
-        dims.insert(field.to_string(), vec![nspec, nlayer]);
-    }
-
-    dims
 }
 
 pub fn spartacus_layer_prm_field_names_with_dims(nlayer: usize, nspec: usize) -> Vec<String> {
@@ -259,115 +240,11 @@ pub fn spartacus_layer_prm_to_map(state: &SpartacusLayerPrm) -> BTreeMap<String,
     names.into_iter().zip(values).collect()
 }
 
-pub fn spartacus_layer_prm_to_values_payload(
-    state: &SpartacusLayerPrm,
-) -> SpartacusLayerPrmValuesPayload {
-    SpartacusLayerPrmValuesPayload {
-        schema_version: SPARTACUS_LAYER_PRM_SCHEMA_VERSION,
-        values: state.to_flat(),
-        dims: spartacus_layer_prm_dims_map(state.nlayer, state.nspec),
-    }
-}
-
 pub fn spartacus_layer_prm_from_ordered_values(
     values: &[f64],
 ) -> Result<SpartacusLayerPrm, BridgeError> {
     let (_, nlayer, nspec) = spartacus_layer_prm_schema()?;
     SpartacusLayerPrm::from_flat_with_dims(values, nlayer, nspec)
-}
-
-fn spartacus_layer_prm_dims_from_payload(
-    payload: &SpartacusLayerPrmValuesPayload,
-) -> Result<(usize, usize), BridgeError> {
-    if payload.dims.len() != SPARTACUS_LAYER_VEC_FIELDS.len() + SPARTACUS_LAYER_MAT_FIELDS.len() {
-        return Err(BridgeError::BadState);
-    }
-
-    let mut nlayer: Option<usize> = None;
-    let mut nspec: Option<usize> = None;
-
-    for field in SPARTACUS_LAYER_VEC_FIELDS {
-        let dims = require_field_dims(&payload.dims, field, 1)?;
-        let layer_here = dims_element_count(&dims)?;
-        if let Some(expected) = nlayer {
-            if layer_here != expected {
-                return Err(BridgeError::BadState);
-            }
-        } else {
-            nlayer = Some(layer_here);
-        }
-    }
-
-    for field in SPARTACUS_LAYER_MAT_FIELDS {
-        let dims = require_field_dims(&payload.dims, field, 2)?;
-        let spec_here = dims[0];
-        let layer_here = dims[1];
-        let mat_len = dims_element_count(&dims)?;
-
-        if let Some(expected) = nspec {
-            if spec_here != expected {
-                return Err(BridgeError::BadState);
-            }
-        } else {
-            nspec = Some(spec_here);
-        }
-
-        if let Some(expected) = nlayer {
-            if layer_here != expected {
-                return Err(BridgeError::BadState);
-            }
-        } else {
-            nlayer = Some(layer_here);
-        }
-
-        let expected_mat_len = matrix_len(spec_here, layer_here)?;
-        if mat_len != expected_mat_len {
-            return Err(BridgeError::BadState);
-        }
-    }
-
-    let nlayer = nlayer.unwrap_or(0);
-    let nspec = nspec.unwrap_or(0);
-    if nlayer == 0 && nspec != 0 {
-        return Err(BridgeError::BadState);
-    }
-
-    Ok((nlayer, nspec))
-}
-
-pub fn spartacus_layer_prm_from_values_payload(
-    payload: &SpartacusLayerPrmValuesPayload,
-) -> Result<SpartacusLayerPrm, BridgeError> {
-    if payload.schema_version != SPARTACUS_LAYER_PRM_SCHEMA_VERSION {
-        return Err(BridgeError::BadState);
-    }
-
-    let (nlayer, nspec) = spartacus_layer_prm_dims_from_payload(payload)?;
-    let expected = spartacus_layer_prm_expected_flat_len(nlayer, nspec)?;
-    validate_flat_len(&payload.values, expected)?;
-
-    SpartacusLayerPrm::from_flat_with_dims(&payload.values, nlayer, nspec)
-}
-
-pub fn spartacus_layer_prm_from_map(
-    values: &BTreeMap<String, f64>,
-) -> Result<SpartacusLayerPrm, BridgeError> {
-    let default_state = spartacus_layer_prm_default_from_fortran()?;
-    let payload = spartacus_layer_prm_to_values_payload(&default_state);
-    let names =
-        spartacus_layer_prm_field_names_with_dims(default_state.nlayer, default_state.nspec);
-
-    let mut flat = payload.values.clone();
-    for (name, value) in values {
-        let idx = field_index(&names, name).ok_or(BridgeError::BadState)?;
-        flat[idx] = *value;
-    }
-
-    spartacus_layer_prm_from_values_payload(&SpartacusLayerPrmValuesPayload {
-        schema_version: SPARTACUS_LAYER_PRM_SCHEMA_VERSION,
-        values: flat,
-        dims: payload.dims,
-    })
 }
 
 pub fn spartacus_layer_prm_default_from_fortran() -> Result<SpartacusLayerPrm, BridgeError> {
@@ -440,45 +317,26 @@ mod tests {
     }
 
     #[test]
-    fn state_map_roundtrip() {
-        let state =
-            spartacus_layer_prm_default_from_fortran().expect("default state should be available");
-        let mapped = spartacus_layer_prm_to_map(&state);
-        let updated = spartacus_layer_prm_from_map(&mapped).expect("map to state should succeed");
-        assert_eq!(updated, state);
-    }
+    fn to_map_keys_every_flat_value_under_its_own_name() {
+        let nlayer = 3;
+        let nspec = 2;
+        let n_flat =
+            spartacus_layer_prm_expected_flat_len(nlayer, nspec).expect("layout length should fit");
+        let flat: Vec<f64> = (0..n_flat).map(|i| i as f64 + 0.5).collect();
+        let state = SpartacusLayerPrm::from_flat_with_dims(&flat, nlayer, nspec)
+            .expect("SPARTACUS layer layout should decode");
 
-    #[test]
-    fn values_payload_roundtrip_and_version_guard() {
-        let state =
-            spartacus_layer_prm_default_from_fortran().expect("default state should be available");
-        let payload = spartacus_layer_prm_to_values_payload(&state);
-        let recovered =
-            spartacus_layer_prm_from_values_payload(&payload).expect("payload decode should work");
-        assert_eq!(state, recovered);
-
-        let bad_payload = SpartacusLayerPrmValuesPayload {
-            schema_version: SPARTACUS_LAYER_PRM_SCHEMA_VERSION + 1,
-            values: payload.values.clone(),
-            dims: payload.dims.clone(),
-        };
-        let err = spartacus_layer_prm_from_values_payload(&bad_payload)
-            .expect_err("payload with schema mismatch should fail");
-        assert_eq!(err, BridgeError::BadState);
-    }
-
-    #[test]
-    fn values_payload_rejects_missing_dims() {
-        let state =
-            spartacus_layer_prm_default_from_fortran().expect("default state should be available");
-        let payload = SpartacusLayerPrmValuesPayload {
-            schema_version: SPARTACUS_LAYER_PRM_SCHEMA_VERSION,
-            values: state.to_flat(),
-            dims: PayloadDims::new(),
-        };
-        let err = spartacus_layer_prm_from_values_payload(&payload)
-            .expect_err("missing dims should fail");
-        assert_eq!(err, BridgeError::BadState);
+        let map = spartacus_layer_prm_to_map(&state);
+        let names = spartacus_layer_prm_field_names_with_dims(nlayer, nspec);
+        assert_eq!(map.len(), n_flat);
+        for (name, value) in names.iter().zip(&flat) {
+            assert_eq!(map.get(name), Some(value), "{name}");
+        }
+        assert_eq!(map.get("emis_wall_03"), Some(&state.emis_wall[nlayer - 1]));
+        assert_eq!(
+            map.get("wall_specular_frac_02_03"),
+            Some(&state.wall_specular_frac[nspec * nlayer - 1])
+        );
     }
 
     #[test]

@@ -51,7 +51,19 @@ T = TypeVar("T")
 class Reference(BaseModel):
     """Evidence supporting parameter choices (literature, data sources, expert knowledge, etc.)."""
 
-    model_config = ConfigDict(title="Reference Info")
+    # Unknown keys are refused here as on every configuration node: the
+    # loader reads only the current schema. The published JSON schema keeps
+    # the block open, as it was.
+    model_config = ConfigDict(title="Reference Info", extra="forbid")
+
+    @classmethod
+    def __get_pydantic_json_schema__(cls, core_schema, handler):  # ruff: ignore[bad-dunder-method-name]
+        """Publish the block open in the JSON schema, as before."""
+        json_schema = handler(core_schema)
+        target = handler.resolve_ref_schema(json_schema)
+        if target.get("additionalProperties") is False:
+            del target["additionalProperties"]
+        return json_schema
 
     desc: Optional[str] = Field(
         default=None, description="Description of the reference source"
@@ -440,6 +452,27 @@ class DataModelBase(BaseModel):
     overwrites omitted defaults with null placeholders (gh#2087).
     """
 
+    # Every configuration node refuses keys it does not declare, whichever
+    # route builds it (``from_yaml``, ``from_dict`` or ``model_validate``)
+    # and whether or not the class has a custom ``__init__`` (which would
+    # otherwise drop a call-time ``extra="forbid"``).
+    model_config = ConfigDict(extra="forbid")
+
+    # The published JSON schema keeps a block open unless the class declares
+    # it closed: that schema hides internal-only fields which configuration
+    # files still carry, so closing every block would refuse them there.
+    _json_schema_closed: ClassVar[bool] = False
+
+    @classmethod
+    def __get_pydantic_json_schema__(cls, core_schema, handler):  # ruff: ignore[bad-dunder-method-name]
+        """Keep the block open in the JSON schema unless the class declares it closed."""
+        json_schema = handler(core_schema)
+        if not cls._json_schema_closed:
+            target = handler.resolve_ref_schema(json_schema)
+            if target.get("additionalProperties") is False:
+                del target["additionalProperties"]
+        return json_schema
+
     _non_optional_ref_fields: ClassVar[dict[str, str]] = {}
 
     @classmethod
@@ -705,9 +738,6 @@ _EMISSIONS_ACTIVE_CONTEXT: ContextVar[bool | None] = ContextVar(
 _ROUGHNESS_IN_ACTIVE_CONTEXT: ContextVar[bool | None] = ContextVar(
     "_ROUGHNESS_IN_ACTIVE_CONTEXT", default=None
 )
-_NARP_ACTIVE_CONTEXT: ContextVar[bool | None] = ContextVar(
-    "_NARP_ACTIVE_CONTEXT", default=None
-)
 _LAMBDA_C_ACTIVE_CONTEXT: ContextVar[bool | None] = ContextVar(
     "_LAMBDA_C_ACTIVE_CONTEXT", default=None
 )
@@ -769,7 +799,7 @@ def resolve_physics_option_code(field_name: str, value: Any) -> int | None:
     if field_name == "storage_heat" and isinstance(candidate, Mapping):
         try:
             folded = fold_storage_heat_ohm_inc_qf(
-                {"storage_heat": dict(candidate)}, "ModelPhysics"
+                {"storage_heat": dict(candidate)}, "ModelPhysics", legacy_nested=False
             )
             candidate = folded.get("storage_heat", candidate)
         except ValueError:
@@ -1466,17 +1496,6 @@ def _extract_sfr_map(land_cover: Any) -> dict[str, float] | None:
     return sfr_map
 
 
-def is_narp_trans_site_active(net_radiation_code: int | None) -> bool:
-    """Return True only when Fortran NARP reads ``narp_trans_site``.
-
-    ``suews_phys_narp.f95`` reads ``narp_trans_site`` only under
-    ``ldown_option == 4`` or ``5``, which no currently supported
-    ``NetRadiationMethod`` produces (matching ``yaml_config.rs``).
-    """
-    _ = net_radiation_code
-    return False
-
-
 def site_non_water_active(land_cover: Any) -> bool:
     """Return True when any non-water surface has ``sfr > 0`` (or ``sfr`` unresolved)."""
     sfr_map = _extract_sfr_map(land_cover)
@@ -1810,7 +1829,6 @@ class _SchemeActiveGuard:
             "vertical_layers",
             "emissions",
             "roughness_in",
-            "narp",
             "lambda_c",
             "irrigation_modelled",
             "pipe_capacity",
@@ -1879,8 +1897,6 @@ class _SchemeActiveGuard:
                     resolve_roughness_mom_code(physics),
                     resolve_rsl_code(physics),
                 )
-            if self._scheme == "narp":
-                return is_narp_trans_site_active(resolve_net_radiation_code(physics))
             if self._scheme == "lambda_c":
                 return is_lambda_c_active(resolve_storage_heat_code(physics))
             if self._scheme == "irrigation_modelled":

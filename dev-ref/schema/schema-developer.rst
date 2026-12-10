@@ -102,6 +102,113 @@ definitive checklist is in
    matching ``.github/releases/<release>.md`` release notes (which
    feed both GitHub Releases and ``https://suews.io/releases/``).
 
+Freezing a Release's Schema
+---------------------------
+
+Each formal release keeps a frozen copy of its configuration schema,
+exported from its own published wheel, under
+``src/supy/data_model/configuration/artefacts/<lineage>/<release>/``
+(``schema.json`` and ``manifest.json``, indexed by
+``artefacts/index.json``). The lineage label is the release's
+``schema_version`` in ``registry.yaml``. Freezing installs the published
+wheel, so it happens after the release, in two PRs; the release manual
+(``dev-ref/RELEASE_MANUAL.md``, steps 4 and 8) holds the authoritative
+steps and checklist:
+
+1. In the release PR of every formal release, whether or not the release
+   bumps the schema: vendor the release's sample to
+   ``test/fixtures/release_configs/<tag>.yml`` and add the tag with its
+   ``schema_version`` to ``registry.yaml``. Steps 4 and 5 above describe
+   both, but only for a bump that rides a release; the freezer needs them
+   for every formal release (it freezes only releases with a
+   ``schema_version`` in the registry, and its tests read each formal
+   release's vendored sample). Then add the tag
+   to ``CURRENT_SCHEMA_VERSIONS`` in
+   ``scripts/data_model/freeze_configuration_schema.py``, and run
+   ``python scripts/data_model/freeze_configuration_schema.py
+   --mark-pending <tag>``, which adds the tag to ``pending`` in
+   ``index.json`` and runs ``--check``.
+2. Once the wheel is on PyPI, in a follow-up PR run
+   ``python scripts/data_model/freeze_configuration_schema.py --release
+   <tag>``, which installs the wheel in its own environment, exports the
+   schema twice, writes the leaf and drops the tag from ``pending``; then
+   add the release's pins in
+   ``test/unit/test_frozen_configuration_schema.py`` as the manual says.
+
+``python scripts/data_model/freeze_configuration_schema.py --check``
+verifies the tree without installing anything: the digest chain, the
+canonical bytes, the closure of every object schema, the pending rule and
+agreement with ``registry.yaml``. A released leaf never changes; ``--release``
+refuses to rewrite one whose ``schema.json`` or manifest differs, apart
+from the manifest's record of the freezing environment (which is kept as
+committed), unless ``--force`` is given,
+which is meant only for fixing the generator.
+
+Each manifest records ``source``, the commit the schema is exported from
+(a full SHA), and the evidence for it. ``wheel-commit-hash`` (the wheel's
+``supy/_version_scm.py`` names it) and ``release-build-run`` (the release
+workflow's run on the tag built from it) name the build commit.
+``wheel-build-time`` names a build commit inferred, not proven, from the
+build time of the release's manylinux x86_64 wheel on PyPI (the cp312
+wheel, or the abi3 one), whatever platform the freezer runs on: the files
+of a manylinux wheel carry one zip timestamp, the build time on the
+runner's UTC clock, while macOS and Windows wheels carry several. The
+inferred commit is the newest first-parent commit of ``origin/master`` (or
+``--base-ref``) committed at or before that time, the first such commit met
+walking first-parent history from the tip (``git rev-list --first-parent
+--min-age -n 1``), not a date sort. The timestamp rule carries the
+inference: it was checked against the two releases with a direct record of
+their build commit, 2026.4.3 and 2026.6.5, on their manylinux wheels. It
+rests on two premises: that the release was built from the first-parent
+tip of the base ref, and that committer dates order commits as they
+landed (merge-queue commits are dated when queued, not when they land).
+It names the wrong commit if either fails, for example when a commit that
+leaves the packaged sources unchanged is dated at or before the build
+time but landed after the checkout, or when the release was built from a
+commit behind the tip; it also needs the base ref fetched before the
+freeze (the freezer warns when the inferred commit is the tip of the base
+ref). A workflow run record or a commit hash in the wheel would settle it. The inferred
+commit is also required to match the manylinux wheel's package sources,
+apart from files generated at build time, but that check only guards
+against a commit with different sources: several consecutive commits match
+each wheel. ``sources-match-wheel`` names a commit
+given with ``--source-commit`` whose sources match the wheel but which is
+not the build-time commit, so it is not necessarily the build commit;
+several commits can match, and the schema export is the same from any of
+them. The comparison runs from the wheel to the commit only: a commit
+holds package files the wheel does not ship. ``--release`` records
+``wheel-commit-hash`` when the wheel names a commit and ``wheel-build-time``
+otherwise, refusing a manylinux wheel whose files carry more than one
+timestamp;
+``--source-commit <sha>`` overrides the inference. For a release already
+frozen it carries the committed ``source`` forward and refuses another
+commit unless ``--force`` is given.
+``--reexport [<tag> ...]`` fails closed: the commit must already be in the
+clone (nothing is fetched by SHA) and an ancestor of ``origin/master``, or
+of ``--base-ref``, or none of its code is imported. It then rebuilds the
+release's dependency environment, exports the schema from ``git archive``
+of that commit and fails unless the export and the committed
+``schema.json`` match the manifest's digest; it needs the network, ``uv``
+and the base ref's full history. ``--append-only <base>`` fails if a file
+of a release frozen at the tip of ``<base>`` changed in any byte or
+vanished, so a branch behind a base that has since gained a leaf must be
+rebased first. ``--check`` also refuses any file in a leaf other than
+``schema.json`` and ``manifest.json``.
+
+Each manifest also records ``bases``, a map from every configuration model
+of the release that has a pydantic base other than ``BaseModel`` to its base
+models, taken from the release's own installed package; a model absent from
+the map has none. It is keyed by class ``__name__``, not by the ``$defs`` keys of
+``schema.json``: a generic parametrisation is a model of its own, such as
+``RefValue[EmissionsMethod]`` with base ``RefValue``. The export refuses a
+release in which two different models share a class name, because the map
+could not tell them apart.
+
+Nothing user-facing reads the frozen schemas yet: ``suews schema
+--version``, ``suews schema export`` and ``suews schema validate``, and
+the MCP ``suews://schema/{version}`` resource, still build the schema from
+the current models.
+
 Audit Gates
 -----------
 
@@ -197,6 +304,13 @@ Implementation Map
   and the ``release-tag -> schema`` mapping derived from the registry.
 - ``src/supy/_model_registry/registry.yaml`` -- the model-version
   registry: every release tag with the schema label it shipped.
+- ``src/supy/data_model/configuration/frozen_schema.py`` and
+  ``src/supy/data_model/configuration/artefacts/`` -- the frozen
+  configuration schema of each formal release and its reader,
+  ``schema(label)``.
+- ``scripts/data_model/freeze_configuration_schema.py`` (with
+  ``freeze_configuration_schema_inner.py``, which runs inside each
+  release's environment) -- writes and checks the frozen schemas.
 - ``src/supy/util/converter/`` -- the converters behind
   ``suews convert`` (CLI in ``src/supy/cmd/table_converter.py``),
   covering legacy table conversion and cross-release YAML upgrades.

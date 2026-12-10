@@ -258,7 +258,36 @@ def test_pages_and_audit_workflows_wire_contracts_with_least_privilege() -> None
     assert "--validate-only" in pub_run
 
 
+def test_data_interface_audit_wires_frozen_configuration_schema_checks() -> None:
+    """Data-interface audit runs --check, --append-only, and --reexport with pinned actions."""
+    audit_wf = _load_workflow(AUDIT_WORKFLOW)
+    assert audit_wf["permissions"] == {"contents": "read"}
+    audit_steps = audit_wf["jobs"]["check-interface-version-history"]["steps"]
+    for step in audit_steps:
+        uses = step.get("uses")
+        if uses is not None:
+            assert _SHA_REF_RE.match(str(uses)), (
+                f"Unpinned action in data-interface-version-audit.yml: {uses!r}"
+            )
+
+    frozen_step = _get_step(audit_steps, "Validate frozen configuration schemas")
+    frozen_run = str(frozen_step["run"])
+    assert "scripts/data_model/freeze_configuration_schema.py --check" in frozen_run
+    assert "--append-only" in frozen_run
+    assert "${{" not in frozen_run
+
+    reexport_step = _get_step(
+        audit_steps, "Re-export frozen configuration schemas from build commits"
+    )
+    reexport_run = str(reexport_step["run"])
+    assert "scripts/data_model/freeze_configuration_schema.py" in reexport_run
+    assert "--reexport" in reexport_run
+    assert "--base-ref" in reexport_run
+    assert "${{" not in reexport_run
+
+
 @pytest.mark.core
+@pytest.mark.medium
 @pytest.mark.skipif(
     sys.platform == "win32" or shutil.which("bash") is None,
     reason="Workflow shell steps run under bash on Linux CI",

@@ -182,12 +182,7 @@ def validate_surface_states(self) -> "SUEWSConfig":
 
 ### 10. Legacy HDD Format Conversion
 
-```python
-@model_validator(mode="before")
-@classmethod
-def convert_legacy_hdd_formats(cls, data):
-    """Convert legacy HDD_ID list formats across all sites."""
-```
+The root-level `convert_legacy_hdd_formats` validator was removed with the strict loader (#2690); `HDD_ID` itself converts the twelve-value list form, so the behaviour below is unchanged.
 
 **Function**: Backward compatibility for HDD_ID data  
 **Validates**: Converts legacy list formats to dictionary format  
@@ -517,7 +512,7 @@ def generate_phase_c_report(validation_error: Exception, ...):
 
 Phase C reports include information from previous phases (A/B) when available:
 
-- **Phase A Information**: Parameter renamings, missing parameters, extra parameters
+- **Phase A Information**: Missing parameters, extra parameters
 - **Phase B Information**: Scientific warnings, automatic adjustments
 - **Phase C Information**: Pydantic validation errors, conditional validation details
 
@@ -639,10 +634,6 @@ sites:
 # ==================================================
 
 ## NO ACTION NEEDED
-- Updated (2) renamed parameter(s):
--- diagmethod changed to rslmethod
--- cp changed to rho_cp
-
 - Updated (7) parameter(s):
 -- initial_states.paved at site [123]: temperature, tsfc, tin → 4.793333530426025 C (Set from CRU data for coordinates (51.51, -0.12) for month 1)
 -- initial_states.bldgs at site [123]: temperature, tsfc, tin → 4.793333530426025 C (Set from CRU data for coordinates (51.51, -0.12) for month 1)

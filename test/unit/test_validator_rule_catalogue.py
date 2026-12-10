@@ -766,8 +766,13 @@ def test_seasonal_lai_albedo_snowalb_deletion_matches_destructive_metadata() -> 
     assert snow_adjustments[0].requires_consent is True
 
 
-def test_schema_completeness_metadata_matches_phase_a_renames_and_writes() -> None:
-    """``schema_completeness`` declares ``writes`` for its Phase A key renames and keeps ``fix='none'``."""
+def test_schema_completeness_declares_writes_and_does_not_rename() -> None:
+    """``schema_completeness`` keeps ``fix='none'`` and renames nothing (gh#2671).
+
+    It writes missing keys into the updated YAML, so it declares ``writes``.
+    An outdated name in a current file is not renamed: no applied rename is
+    reported, and the verdict is the loader's refusal.
+    """
     catalogue = RulesRegistry.catalogue()
     meta = catalogue["schema_completeness"]
     assert meta.fix == "none"
@@ -776,18 +781,16 @@ def test_schema_completeness_metadata_matches_phase_a_renames_and_writes() -> No
     assert len(resolve_rule_execution_order(catalogue)) == len(catalogue)
 
     data = _load_sample_dict()
-    # Replace canonical physics key with legacy alias that Phase A renames.
     data["model"]["physics"]["diagmethod"] = data["model"]["physics"].pop(
         "roughness_sublayer"
     )
     report = supy.validate_config(data, mode="dev", science_fixes="off")
-    renamed = [
+    assert not [
         i
         for i in _rule_issues(report, "schema_completeness")
-        if i.code == "A.RENAMED_PARAM"
-    ]
-    assert renamed, report.issues
-    assert renamed[0].applied_fix is True
+        if i.applied_fix
+    ], report.issues
+    assert report.verdict == "cannot_run"
 
 
 def test_stebbs_reads_drive_initial_state_temperature_suggestions() -> None:

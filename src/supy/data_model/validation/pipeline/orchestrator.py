@@ -18,13 +18,13 @@ import errno
 import hashlib
 import json
 import yaml
-from typing import Tuple, Optional
+from typing import Any, Optional, Tuple
 import importlib.resources
 import shutil
 import tempfile
 import io
 from contextlib import contextmanager, redirect_stdout, redirect_stderr
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -794,6 +794,7 @@ def run_pipeline(
     publish_rejected_yaml: bool = True,
     prepend_issues: Sequence[Issue] | None = None,
     prepend_rule_evaluations: Sequence[dict] | None = None,
+    prepend_invalid_fields: Mapping[str, Any] | None = None,
     checkpoint: object | None = None,
 ) -> ABCPipelineResult:
     """Run any phase combination in private staging, then publish atomically.
@@ -823,6 +824,7 @@ def run_pipeline(
             and not continue_on_error
             and publish_rejected_yaml
             and not prepend_issues
+            and not prepend_invalid_fields
         ):
             return _run_abc_staged(
                 user_yaml_file,
@@ -851,6 +853,7 @@ def run_pipeline(
             publish_rejected_yaml=publish_rejected_yaml,
             prepend_issues=prepend_issues,
             prepend_rule_evaluations=prepend_rule_evaluations,
+            prepend_invalid_fields=prepend_invalid_fields,
             checkpoint=checkpoint,
         )
     except OSError as exc:
@@ -982,6 +985,7 @@ def _run_pipeline_staged(
     publish_rejected_yaml: bool = True,
     prepend_issues: Sequence[Issue] | None = None,
     prepend_rule_evaluations: Sequence[dict] | None = None,
+    prepend_invalid_fields: Mapping[str, Any] | None = None,
     checkpoint: object | None = None,
 ) -> ABCPipelineResult:
     """Execute any phase combination within one invocation staging directory."""
@@ -1030,6 +1034,7 @@ def _run_pipeline_staged(
         current_input = str(converted_path)
     upstream_policy_error = any(i.severity == SEVERITY_ERROR for i in extra_issues)
 
+    phase_a_invalid_fields: dict[str, Any] = {}
     if "A" in phases_requested and not conversion_failed:
         progress("Configuration structure check...")
         phase_a_report = run_phase_a(
@@ -1043,6 +1048,7 @@ def _run_pipeline_staged(
             forcing=forcing,
             _preloaded_user_data=_preloaded_user_data,
             _preloaded_user_text=converted_text,
+            _invalid_fields_out=phase_a_invalid_fields,
             _internal=True,
         )
         reports.append(phase_a_report)
@@ -1137,6 +1143,20 @@ def _run_pipeline_staged(
             *(list(existing_evals) if isinstance(existing_evals, list) else []),
         ]
 
+    combined_invalid = {
+        **(prepend_invalid_fields or {}),
+        **phase_a_invalid_fields,
+    }
+    if combined_invalid:
+        from ..engine import _append_unreported_invalid_switches  # noqa: PLC0415
+
+        _append_unreported_invalid_switches(
+            reports,
+            combined_invalid,
+            first_phase=phases_requested[0],
+            yaml_in=user_yaml_file,
+        )
+
     if (
         pipeline == "ABC"
         and reports
@@ -1204,6 +1224,10 @@ def _run_pipeline_staged(
         pipeline == "A"
         and len(reports) == 1
         and not extra_issues
+        and not combined_invalid
+        and not any(
+            i.code.startswith("VALIDATOR.RULE_SKIPPED.") for i in reports[0].issues
+        )
         and Path(report_a_file).is_file()
     ):
         rendered_text = format_report_stopping_phase(
@@ -1452,6 +1476,7 @@ def run_phase_a(
     *,
     _preloaded_user_data=_PHASE_A_MISSING,
     _preloaded_user_text=_PHASE_A_MISSING,
+    _invalid_fields_out: dict[str, Any] | None = None,
     _internal: bool = False,
 ) -> "PhaseReport":
     """Execute Phase A: Configuration structure checks and parameter updates.
@@ -1486,6 +1511,7 @@ def run_phase_a(
                 detect_nlayer=True,
                 _preloaded_user_data=_preloaded_user_data,
                 _preloaded_user_text=_preloaded_user_text,
+                _invalid_fields_out=_invalid_fields_out,
             )
     except Exception as exc:
         phase_report = PhaseReport(
@@ -1534,6 +1560,21 @@ def run_phase_a(
     if report_file:
         if not Path(uptodate_file).is_file():
             phase_report.yaml_out = None
+        if _invalid_fields_out is None and any(
+            issue.code
+            in {
+                "VALIDATOR.INVALID_FIELD_VALUE",
+                "VALIDATOR.RULE_SKIPPED.VERTICAL_LAYER_DIMENSIONS",
+            }
+            for issue in phase_report.issues
+        ):
+            from .renderers import render_text_report
+            from .report_schema import ValidationReport
+
+            REPORT_WRITER.write(
+                report_file,
+                render_text_report(ValidationReport(phases=[phase_report]), mode=mode),
+            )
         _write_missing_phase_report(phase_report, mode)
         sync_text_report_stopping_phase(report_file, [phase_report])
         json_path = Path(report_file).with_suffix(".json")

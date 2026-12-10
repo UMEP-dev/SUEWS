@@ -2032,16 +2032,10 @@ class ValidationEngine:
                 continue_on_error=continue_on_error,
                 prepend_issues=policy_issues or None,
                 prepend_rule_evaluations=[policy_record.to_dict()],
+                prepend_invalid_fields=policy_invalid_fields or None,
                 checkpoint=checkpoint,
             )
         staged_phases = list(staged.phases)
-        if pipeline_norm != "ABC" and policy_invalid_fields:
-            _append_unreported_invalid_switches(
-                staged_phases,
-                policy_invalid_fields,
-                first_phase=pipeline_norm[0],
-                yaml_in=path_str,
-            )
         if staged.cleanup_warning:
             evidence_note = (
                 f" Evidence preserved at: {staged.evidence_dir}"

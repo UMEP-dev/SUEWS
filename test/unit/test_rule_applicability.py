@@ -13,6 +13,8 @@ from __future__ import annotations
 import copy
 from functools import lru_cache
 from importlib.resources import files
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -531,3 +533,61 @@ def test_direct_planner_entry_points_hold_back_on_malformed_switch() -> None:
                 rid,
                 by_id[rid],
             )
+
+
+@pytest.mark.parametrize(
+    ("pipeline", "switch_pattern", "invalid_value"),
+    [
+        ("A", "model.physics.net_radiation", 999),
+        ("A", "model.physics.stebbs.enabled", "maybe"),
+        ("AB", "model.physics.net_radiation", 999),
+        ("ABC", "model.physics.stebbs.enabled", "maybe"),
+    ],
+)
+def test_staged_file_outputs_preserve_single_invalid_switch_error(
+    tmp_path: Path,
+    pipeline: str,
+    switch_pattern: str,
+    invalid_value: Any,
+) -> None:
+    """File-backed staged runs emit exactly one invalid-switch error in report and disk files."""
+    cfg = _fresh_sample()
+    written_path = _mutate_switch(cfg, switch_pattern, invalid_value)
+    cfg_path = tmp_path / "case.yml"
+    cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+
+    report = validate_config(
+        cfg_path,
+        pipeline=pipeline,
+        mode="dev",
+        forcing="off",
+        write_outputs=True,
+        _internal=True,
+    )
+
+    assert report.verdict == "cannot_run"
+    issues = _all_issues(report)
+    assert not [i for i in issues if i.code.startswith("VALIDATOR.RULE_FAILED.")]
+    invalid_issues = [i for i in issues if i.code == "VALIDATOR.INVALID_FIELD_VALUE"]
+    assert len(invalid_issues) == 1, [(i.phase, i.yaml_path) for i in invalid_issues]
+    assert invalid_issues[0].severity == "ERROR"
+    assert invalid_issues[0].yaml_path == written_path
+
+    json_report = tmp_path / "report_case.json"
+    txt_report = tmp_path / "report_case.txt"
+    assert json_report.is_file()
+    assert txt_report.is_file()
+
+    payload = json.loads(json_report.read_text(encoding="utf-8"))
+    assert payload["verdict"] == "cannot_run"
+    disk_issues = [
+        issue
+        for phase in payload["phases"]
+        for issue in phase["issues"]
+    ]
+    assert not [i for i in disk_issues if i["code"].startswith("VALIDATOR.RULE_FAILED.")]
+    disk_invalid = [i for i in disk_issues if i["code"] == "VALIDATOR.INVALID_FIELD_VALUE"]
+    assert len(disk_invalid) == 1, disk_invalid
+    assert disk_invalid[0]["severity"] == "ERROR"
+    assert disk_invalid[0]["yaml_path"] == written_path
+    assert written_path in txt_report.read_text(encoding="utf-8")

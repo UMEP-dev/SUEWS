@@ -2716,6 +2716,7 @@ def annotate_missing_parameters(
     detect_nlayer: bool = False,
     _preloaded_user_data=_MISSING,
     _preloaded_user_text=_MISSING,
+    _invalid_fields_out: dict[str, Any] | None = None,
 ):
     del standard_file  # Retained for signature compatibility; schema introspection is canonical.
     nlayer_per_site = False
@@ -2782,9 +2783,12 @@ def annotate_missing_parameters(
         )
 
     # Decide vertical_layer_dimensions applicability before running nlayer checks.
-    vl_decision, _ = _vertical_layers_applicability_in_phase_a(
+    vl_decision, vl_invalid = _vertical_layers_applicability_in_phase_a(
         user_data, written_paths=written_switch_paths
     )
+    if _invalid_fields_out is not None:
+        for path, exc in vl_invalid.items():
+            _invalid_fields_out.setdefault(path, exc)
     vl_active = vl_decision.value == "applies"
     vl_blocked_by = vl_decision.blocked_by
 
@@ -2972,7 +2976,7 @@ def annotate_missing_parameters(
         migration_errors=migration_errors,
     )
     if vl_blocked_by:
-        from ..catalogue.rules_core import rule_blocked_result
+        from ..catalogue.rules_core import invalid_field_result, rule_blocked_result
 
         issues.append(
             replace(
@@ -2982,6 +2986,11 @@ def annotate_missing_parameters(
                 phase="A",
             )
         )
+        if _invalid_fields_out is None:
+            for exc in vl_invalid.values():
+                issues.append(
+                    replace(invalid_field_result(exc).to_issue(), phase="A")
+                )
     forcing_deferred = forcing == "on" and forcing_file_is_runtime(user_data)
     rule_evals = _build_phase_a_rule_evaluations(
         vl_active=vl_active,

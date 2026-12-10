@@ -138,14 +138,13 @@ def test_stebbs_switches_not_required_when_stebbs_is_off(sample, enabled):
 
 @pytest.mark.parametrize(
     ("stebbs", "reported"),
-    [({"value": 99}, True), ({"value": 0}, False), (None, False)],
+    [({"value": 99}, True), ({"value": 0}, True), (None, False)],
 )
-def test_unreadable_legacy_stebbs_toggle_keeps_its_switches_required(
-    sample, stebbs, reported
-):
-    """A legacy ``stebbs`` toggle the model cannot read answers unknown, so the
-    switches stay required; a valid legacy ``0`` and an omitted block (off by
-    default) do not require them."""
+def test_legacy_stebbs_toggle_keeps_its_switches_required(sample, stebbs, reported):
+    """A legacy flat ``stebbs`` toggle is not read in a current file (the
+    converter owns that form, gh#2671), so it answers unknown and the switches
+    stay required, whatever its value; an omitted block (off by default) does
+    not require them."""
     mapping = copy.deepcopy(sample)
     if stebbs is None:
         del mapping["model"]["physics"]["stebbs"]

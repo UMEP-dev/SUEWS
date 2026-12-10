@@ -1,7 +1,4 @@
-use crate::codec::{
-    from_map, from_values_payload, to_map, to_values_payload, validate_flat_len,
-    StateCodec, TypeSchema, ValuesPayload,
-};
+use crate::codec::{from_map, to_map, validate_flat_len, StateCodec, TypeSchema};
 use crate::error::BridgeError;
 use crate::ffi;
 use std::collections::BTreeMap;
@@ -10,8 +7,6 @@ pub const BUILDING_ARCHETYPE_PRM_PROFILE_STEPS: usize = 144;
 pub const BUILDING_ARCHETYPE_PRM_PROFILE_GROUPS: usize = 2;
 pub const BUILDING_ARCHETYPE_PRM_FLAT_LEN: usize = 1217;
 pub const BUILDING_ARCHETYPE_PRM_SCHEMA_VERSION: u32 = 4;
-
-pub type BuildingArchetypePrmValuesPayload = ValuesPayload;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct BuildingArchetypePrm {
@@ -609,18 +604,6 @@ pub fn building_archetype_prm_from_ordered_values(
     BuildingArchetypePrm::from_flat(values)
 }
 
-pub fn building_archetype_prm_to_values_payload(
-    state: &BuildingArchetypePrm,
-) -> BuildingArchetypePrmValuesPayload {
-    to_values_payload(state)
-}
-
-pub fn building_archetype_prm_from_values_payload(
-    payload: &BuildingArchetypePrmValuesPayload,
-) -> Result<BuildingArchetypePrm, BridgeError> {
-    from_values_payload(payload)
-}
-
 pub fn building_archetype_prm_from_map(
     values: &BTreeMap<String, f64>,
 ) -> Result<BuildingArchetypePrm, BridgeError> {
@@ -701,23 +684,5 @@ mod tests {
         assert!((updated.metabolismprofile[1][12] - 55.0).abs() < 1.0e-12);
         assert!((updated.lightingpowerdensity - 2.0).abs() < 1.0e-12);
         assert!(!updated.iter_safe);
-    }
-
-    #[test]
-    fn values_payload_roundtrip_and_version_guard() {
-        let state = building_archetype_prm_default_from_fortran()
-            .expect("default state should be available");
-        let payload = building_archetype_prm_to_values_payload(&state);
-        let recovered = building_archetype_prm_from_values_payload(&payload)
-            .expect("payload decode should work");
-        assert_eq!(state, recovered);
-
-        let bad_payload = BuildingArchetypePrmValuesPayload {
-            schema_version: BUILDING_ARCHETYPE_PRM_SCHEMA_VERSION + 1,
-            values: payload.values,
-        };
-        let err = building_archetype_prm_from_values_payload(&bad_payload)
-            .expect_err("payload with schema mismatch should fail");
-        assert_eq!(err, BridgeError::BadState);
     }
 }

@@ -358,32 +358,51 @@ def _conversion_refusal(where: str, config_data: dict, exc: Exception) -> str:
     return f"{where}: {exc}"
 
 
-def _mapping_to_current_schema(config_data: Any, yaml_path: Optional[str]) -> Any:
-    """Bring a configuration mapping to the current schema before the strict load.
+def convert_to_current_schema(
+    config_data: Any, where: str = "configuration"
+) -> tuple[Any, Optional[str], Optional[str]]:
+    """Bring a configuration mapping to the current schema, as every reader must.
 
-    The converter decides (``to_current_schema``): a mapping labelled with an
-    older ``schema_version`` is converted in memory and a notice names the
-    label, with any converter advice that needs the user's attention; an
-    unlabelled one is left to ``_unlabelled_yaml_to_current``. A label the
-    converter cannot read (newer or unknown) is refused.
+    The one decision on what a mapping means, shared by the loader and the
+    validator (gh#2671). The converter decides (``to_current_schema``): a
+    mapping labelled with an older ``schema_version`` is converted, and the
+    returned notice names the label, with any converter advice that needs
+    the user's attention; an unlabelled one is left to
+    ``_unlabelled_yaml_to_current``; a current one is returned unchanged.
+
+    Parameters
+    ----------
+    config_data : Any
+        A configuration as parsed from YAML. A non-mapping is returned as is.
+    where : str, default "configuration"
+        How messages name the input, for example its path.
+
+    Returns
+    -------
+    tuple
+        ``(document, source_label, notice)``: the current-schema document,
+        the label it was converted from (``None`` when nothing was
+        converted) and the notice to show the user (``None`` likewise).
+
+    Raises
+    ------
+    ValueError
+        If the label is one the converter cannot read (newer or unknown), or
+        the document cannot be converted on its own (observed soil moisture).
     """
     if not isinstance(config_data, dict):
-        return config_data
+        return config_data, None, None
     if "schema_version" not in config_data:
-        return _unlabelled_yaml_to_current(config_data)
+        return _unlabelled_yaml_to_current(config_data), None, None
 
     from ...util.converter.yaml_upgrade import YamlUpgradeError, to_current_schema
 
-    where = yaml_path or "configuration"
     try:
         result = to_current_schema(config_data)
     except YamlUpgradeError as exc:
         raise ValueError(_conversion_refusal(where, config_data, exc)) from exc
     if result.source_label is None:
-        return config_data
-    converted = result.document
-    # Private bookkeeping: lets a later refusal name the label the input had.
-    converted["_source_schema_version"] = result.source_label
+        return config_data, None, None
     from ..configuration import CURRENT_SCHEMA_VERSION
 
     notice = (
@@ -392,6 +411,23 @@ def _mapping_to_current_schema(config_data: Any, yaml_path: Optional[str]) -> An
     )
     if result.advisories:
         notice += "\n  " + "\n  ".join(result.advisories)
+    return result.document, result.source_label, notice
+
+
+def _mapping_to_current_schema(config_data: Any, yaml_path: Optional[str]) -> Any:
+    """Bring a configuration mapping to the current schema before the strict load.
+
+    Converts through :func:`convert_to_current_schema` and logs its notice. A
+    converted mapping keeps the label it had in a private key, so a later
+    refusal can name it.
+    """
+    converted, source_label, notice = convert_to_current_schema(
+        config_data, yaml_path or "configuration"
+    )
+    if source_label is None:
+        return converted
+    # Private bookkeeping: lets a later refusal name the label the input had.
+    converted["_source_schema_version"] = source_label
     logger_supy.warning(notice)
     return converted
 

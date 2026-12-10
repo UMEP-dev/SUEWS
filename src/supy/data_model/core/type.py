@@ -802,7 +802,7 @@ def resolve_physics_option_code(field_name: str, value: Any) -> int | None:
     if field_name == "storage_heat" and isinstance(candidate, Mapping):
         try:
             folded = fold_storage_heat_ohm_inc_qf(
-                {"storage_heat": dict(candidate)}, "ModelPhysics"
+                {"storage_heat": dict(candidate)}, "ModelPhysics", legacy_nested=False
             )
             candidate = folded.get("storage_heat", candidate)
         except ValueError:

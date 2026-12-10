@@ -180,14 +180,6 @@ def test_render_text_report_emits_all_sections_and_stopping_stage() -> None:
                 issues=[
                     Issue(
                         phase="A",
-                        severity=SEVERITY_APPLIED_FIX,
-                        code="A.RENAMED_PARAM",
-                        message="Renamed soildepth -> soil_depth",
-                        yaml_path="soil_depth",
-                        applied_fix=True,
-                    ),
-                    Issue(
-                        phase="A",
                         severity=SEVERITY_WARNING,
                         code="A.MISSING_PARAM",
                         message="Missing parameter: sites[0].properties.optional_field",
@@ -213,6 +205,15 @@ def test_render_text_report_emits_all_sections_and_stopping_stage() -> None:
                         message="Auto-correct paved.sfr",
                         yaml_path="paved.sfr",
                         site_gridid=1,
+                    ),
+                    Issue(
+                        phase="B",
+                        severity=SEVERITY_APPLIED_FIX,
+                        code="SCIENCE.GRASS_SFR",
+                        message="grass.sfr adjusted to close the fractions",
+                        yaml_path="grass.sfr",
+                        site_gridid=1,
+                        applied_fix=True,
                     ),
                 ],
             ),
@@ -247,10 +248,11 @@ def test_render_text_report_emits_all_sections_and_stopping_stage() -> None:
     assert "sites[0].properties.optional_field" in text
     assert "## SUGGESTED UPDATES" in text
     assert "## APPLIED UPDATES" in text
-    assert "- Updated (1) renamed parameter(s) to current standards:" in text
-    assert "-- soildepth changed to soil_depth" in text
+    assert "- Applied (1) scientific update(s):" in text
+    assert "grass.sfr adjusted to close the fractions" in text
+    # Nothing is renamed any more (gh#2671), so no rename section is written.
+    assert "renamed parameter" not in text
     assert "## INFO" in text
-    assert "- Updated (1) renamed parameter(s):" in text
     assert "schema_version found missing" in text
     assert text.isascii()
 

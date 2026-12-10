@@ -34,9 +34,7 @@ from pydantic import BaseModel
 
 from ...core._yaml_io import safe_load_yaml
 from ...core.field_renames import (
-    RAW_YAML_FIELD_RENAMES,
     STEBBS_PHYSICS_LEAF_RENAMES,
-    normalise_yaml_renames,
 )
 from ...core.physics_families import (
     PHYSICS_PUBLIC_KEY_ALIASES,
@@ -2064,11 +2062,14 @@ class ConfigDocument:
             ledger = StyleLedger.from_mapping(working)
 
         if normalise:
-            working = normalise_yaml_renames(working)
-            ledger = ledger.remap_leaf_keys(RAW_YAML_FIELD_RENAMES)
-            stebbs_relocations = _collect_stebbs_physics_relocations(working, ledger)
-            if stebbs_relocations:
-                ledger = ledger.remap_paths(stebbs_relocations)
+            # Current readable forms only, as the loader reads them: public
+            # physics aliases and families are folded, and profile keys made
+            # canonical. Older field spellings and forms are not renamed or
+            # moved here; the converter owns them (gh#2671).
+            flatten_physics_in_config(working)
+            relocations = _collect_stebbs_physics_relocations(working, ledger)
+            if relocations:
+                ledger = ledger.remap_paths(relocations)
             ledger = _refresh_normalised_physics_ledger(working, ledger)
             pre_profile = thaw_copy(working)
             working, profile_changed = normalise_hourly_profile_keys_in_raw_config(

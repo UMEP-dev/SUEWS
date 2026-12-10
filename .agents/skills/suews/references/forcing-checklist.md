@@ -116,8 +116,6 @@ Why this bites a fresh user:
   forcing data represents -- record that in the assumption ledger.
 
 > The authoritative rule is the sfr-dependent one in
-> `src/supy/data_model/validation/pipeline/phase_b_rules/physics_rules.py`. Two
-> other places state it differently and are stale: a
-> `src/supy/checker_rules_joint.json` remark ("3x canopy height") and
-> `src/supy/data_model/validation/pipeline/PHASE_B_DETAILED.md` ("fixed 2x").
-> Trust the code.
+> `src/supy/data_model/validation/pipeline/phase_b_rules/physics_rules.py`.
+> `src/supy/data_model/validation/pipeline/PHASE_B_DETAILED.md` states it
+> differently ("fixed 2x") and is stale. Trust the code.

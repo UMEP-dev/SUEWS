@@ -54,6 +54,25 @@ def get_older_target_warning(
     )
 
 
+def _is_unquoted_number(label: Any) -> bool:
+    """Return True when a ``schema_version`` value was read by YAML as a number."""
+    return isinstance(label, (int, float)) and not isinstance(label, bool)
+
+
+def _unquoted_label_hint(label: int | float) -> str:
+    """Explain that an unquoted ``schema_version`` was read as a number.
+
+    YAML drops a trailing zero from an unquoted label (``2025.10`` reads as
+    ``2025.1``), so the number may not name the schema the user wrote.
+    """
+    return (
+        ". The file's schema_version is written without quotes, so YAML read "
+        f"it as the number {label!r}, which may not be the label you wrote "
+        "(an unquoted 2025.10 reads as 2025.1). Put the label in quotes, for "
+        'example schema_version: "2025.12", and run the command again.'
+    )
+
+
 class SchemaMigrator:
     """
     Handle schema version migrations for SUEWS configurations.
@@ -95,9 +114,14 @@ class SchemaMigrator:
         Returns:
             Detected schema version string
         """
-        # Check for explicit schema_version field
+        # Check for explicit schema_version field. An unquoted label such as
+        # `schema_version: 2025.12` reaches here as a YAML number; read it as
+        # text, as `suews convert` does, so both commands see the same label.
         if "schema_version" in config_dict:
-            return config_dict["schema_version"]
+            label = config_dict["schema_version"]
+            if _is_unquoted_number(label):
+                return str(label)
+            return label
 
         # Check for old dual-version fields (from previous implementation)
         if "version" in config_dict or "config_version" in config_dict:
@@ -177,9 +201,11 @@ class SchemaMigrator:
         # Find migration path
         migration_path = self._find_migration_path(from_version, to_version)
         if not migration_path:
-            raise ValueError(
-                f"No migration path available from schema {from_version} to {to_version}"
-            )
+            message = f"No migration path available from schema {from_version} to {to_version}"
+            raw_label = config_dict.get("schema_version")
+            if _is_unquoted_number(raw_label) and str(raw_label) == str(from_version):
+                message += _unquoted_label_hint(raw_label)
+            raise ValueError(message)
 
         # Apply migrations in sequence
         current_version = from_version

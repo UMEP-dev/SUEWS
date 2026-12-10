@@ -111,7 +111,8 @@ env:
 jobs:
   # Lays out this platform's Schema 2 test jobs (scripts/suews/ci_test_layout.py):
   # native cells (optionally sharded), os_compat cell, abi3_smoke cells, and
-  # physics shards. It needs nothing, so it finishes long before the wheel.
+  # physics shards, and fails if a planned os_compat cell is missing. It needs
+  # nothing, so it finishes long before the wheel.
   layout:
     name: test layout
     runs-on: ubuntu-latest
@@ -166,6 +167,24 @@ jobs:
             grep -E '^(native_cells|abi3_smoke_cells|os_compat_cells)=' "$LANE_OUT" >> "$GITHUB_OUTPUT"
             rm -f "$PHYS_OUT" "$LANE_OUT"
           fi
+
+      # A call that plans os_compat must leave this job with an os_compat
+      # cell. With none, os_compat_tests is skipped while this workflow still
+      # succeeds, and the build gate, which judges os_compat by that result,
+      # reports a lane that never ran as passed (#2728). OS_COMPAT_CELLS is the
+      # job output's own expression, so the check sees what os_compat_tests
+      # reads; the script reads that value rather than recomputing the layout.
+      - name: Check every planned os_compat platform has a cell
+        shell: bash
+        env:
+          RUN_OS_COMPAT: ${{ inputs.run_os_compat }}
+          BUILDPLAT_JSON: ${{ inputs.buildplat_json }}
+          OS_COMPAT_CELLS: ${{ steps.layout.outputs.os_compat_cells || '[]' }}
+        run: |
+          python3 scripts/suews/check_os_compat_cells.py \
+            --run-os-compat "$RUN_OS_COMPAT" \
+            --buildplat "$BUILDPLAT_JSON" \
+            --cells "$OS_COMPAT_CELLS"
 
   build:
     # Leaf names say what the job does: the caller's group name collapses

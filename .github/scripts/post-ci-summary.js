@@ -426,37 +426,76 @@ function plural(n, word) {
 }
 
 // The cost-marker section for a report written by
-// `scripts/lint/check_cost_markers.py --test-file ... --json`. Empty when no
-// test in the changed files was measured (nothing to say); one line when every
-// measured test agrees with its marker; a short list otherwise.
+// `scripts/lint/check_cost_markers.py --test-file ... --json`. Empty when the
+// changed files hold neither a measured test nor an unusable timing record
+// (nothing to say); one line when every measured test agrees with its marker
+// and no record is unusable; otherwise a short list of the disagreements and of
+// the records the check could not judge, each of which blocks merge (#2730).
 function costMarkerSection(report, { testTier } = {}) {
-  if (!report || !report.measured) return '';
+  if (!report) return '';
+  const unusable = Array.isArray(report.unusable_records) ? report.unusable_records : [];
+  const measured = Number(report.measured) || 0;
+  if (!measured && unusable.length === 0) return '';
   const files = (report.restricted_to || []).length;
-  const scope = `${plural(report.measured, 'measured test')} in ${plural(files, 'changed test file')}`;
+  const fileScope = plural(files, 'changed test file');
+  const scope = `${plural(measured, 'measured test')} in ${fileScope}`;
   const where = `Linux cp312${testTier ? `, \`${testTier}\` tier` : ''}; tests the tier does not run are not measured`;
   // Heaviest first, so a capped list still shows the worst offenders.
   const findings = [...(report.findings || [])].sort((a, b) => b.cpu_seconds - a.cpu_seconds);
-  if (!report.flagged || findings.length === 0) {
-    const verb = report.measured === 1 ? 'agrees with its' : 'agree with their';
+  const markersAgree = !report.flagged || findings.length === 0;
+  if (markersAgree && unusable.length === 0) {
+    const verb = measured === 1 ? 'agrees with its' : 'agree with their';
     return `**Cost markers:** the ${scope} ${verb} measured CPU seconds (${where}).`;
   }
-  const lines = [
-    `**Cost markers** (blocks merge): ${report.flagged} of the ${scope} ` +
-      `carry a cost marker that disagrees with their measured CPU seconds (${where}):`,
-    '',
-  ];
-  for (const f of findings.slice(0, COST_LIST_LIMIT)) {
-    const cpu = Number(f.cpu_seconds).toFixed(1);
-    lines.push(`- ${codeSpan(f.node_id)}: ${cpu} CPU-s, ${f.current || 'no cost marker'} -> ${f.wanted}`);
+  const lines = [];
+  if (!markersAgree) {
+    lines.push(
+      `**Cost markers** (blocks merge): ${report.flagged} of the ${scope} ` +
+        `carry a cost marker that disagrees with their measured CPU seconds (${where}):`,
+      '',
+    );
+    for (const f of findings.slice(0, COST_LIST_LIMIT)) {
+      const cpu = Number(f.cpu_seconds).toFixed(1);
+      lines.push(`- ${codeSpan(f.node_id)}: ${cpu} CPU-s, ${f.current || 'no cost marker'} -> ${f.wanted}`);
+    }
+    if (findings.length > COST_LIST_LIMIT) {
+      lines.push(`- _...and ${findings.length - COST_LIST_LIMIT} more_`);
+    }
+    lines.push(
+      '',
+      'Fix the marker, not the threshold: see "Importance and cost" in `.claude/rules/tests/patterns.md`. ' +
+        'A test that is slow for a reason other than CPU states it as `pytest.mark.slow(reason="...")`.',
+    );
   }
-  if (findings.length > COST_LIST_LIMIT) {
-    lines.push(`- _...and ${findings.length - COST_LIST_LIMIT} more_`);
+  if (unusable.length > 0) {
+    if (lines.length > 0) lines.push('');
+    const one = unusable.length === 1;
+    const phase = sanitiseInlineText(report.phase || 'call');
+    lines.push(
+      `**Cost markers** (blocks merge): ${plural(unusable.length, 'per-test record')} in ${fileScope} ` +
+        `${one ? 'has' : 'have'} no usable ${phase}-phase time and ${one ? 'was' : 'were'} not judged` +
+        `${markersAgree ? ` (${where})` : ''}:`,
+      '',
+    );
+    for (const r of unusable.slice(0, COST_LIST_LIMIT)) {
+      lines.push(`- ${codeSpan(r.node_id)}: ${sanitiseInlineText(r.reason)}`);
+    }
+    if (unusable.length > COST_LIST_LIMIT) {
+      lines.push(`- _...and ${unusable.length - COST_LIST_LIMIT} more_`);
+    }
+    lines.push('');
+    if (markersAgree) {
+      lines.push(
+        measured
+          ? `No marker among the ${scope} disagrees with its measured CPU seconds.`
+          : `No test in ${fileScope} was judged.`,
+      );
+    }
+    lines.push(
+      'An unusable record is a fault in the metrics artefact, not in a cost marker: rerun the job, and if the ' +
+        'record stays unusable, check the metrics plugin (`scripts/suews/pytest_ci_metrics.py`).',
+    );
   }
-  lines.push(
-    '',
-    'Fix the marker, not the threshold: see "Importance and cost" in `.claude/rules/tests/patterns.md`. ' +
-      'A test that is slow for a reason other than CPU states it as `pytest.mark.slow(reason="...")`.',
-  );
   return lines.join('\n');
 }
 

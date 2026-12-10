@@ -289,7 +289,7 @@ class TestYamlUpgradeModule:
             encoding="utf-8",
         )
 
-        with pytest.raises(YamlUpgradeError, match=r"Both 'snowuse'.*'snow_use'"):
+        with pytest.raises(YamlUpgradeError, match=r"(?=.*'snowuse')(?=.*'snow_use')^More than one spelling of a field"):
             upgrade_yaml(input_path=source, output_path=target)
 
     @pytest.mark.parametrize(

@@ -121,6 +121,8 @@ py.install_sources(
             'data_model/core/df_column_renames.py',
             'data_model/core/exit_gate.py',
             'data_model/core/field_errors.py',
+            'data_model/core/field_names.py',
+            'data_model/core/field_names.tsv',
             'data_model/core/field_renames.py',
             'data_model/core/forcing_validation.py',
             'data_model/core/human_activity.py',

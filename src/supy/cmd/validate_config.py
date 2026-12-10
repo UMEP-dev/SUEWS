@@ -214,9 +214,6 @@ def _normalise_config_for_current_schema(config: object) -> object:
                     ):
                         irr.pop(key, None)
                 land_cover = props.get("land_cover")
-                # Retired in 2026.6.dev25 (gh#2651): the loader drops it with a
-                # deprecation warning, so the schema check must not reject it.
-                props.pop("narp_trans_site", None)
                 if ctx is not None:
                     if not ctx["spartacus_active"]:
                         props.pop("spartacus", None)

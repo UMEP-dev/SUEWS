@@ -591,7 +591,6 @@ def _resolve_phase_a_physics_context(user_data: object) -> dict:
         "roughness_in_active": is_roughness_in_active(mom_code, rsl_code),
         "lambda_c_active": is_lambda_c_active(sh_code),
         "bioco2_active": is_biogenic_co2_active(em_code),
-        "narp_active": is_narp_trans_site_active(nrad_code),
         "sites": sites if isinstance(sites, list) else [],
     }
 

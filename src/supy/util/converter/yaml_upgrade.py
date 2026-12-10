@@ -4281,15 +4281,6 @@ _HANDLERS["2026.6.dev24", "2026.6.dev24"] = _HANDLERS[
 ]
 _HANDLERS["2026.6.dev24", CURRENT_SCHEMA_VERSION] = _migrate_2026_6_dev24_to_2026_6_dev25
 
-# 2025.10 (the 2025.10.15 shape) has the 2025.12 layout less the fields
-# 2025.11.20 added, so it takes every 2025.12 route. Keep this the last
-# registration in the module: a route registered for 2025.12 after it would
-# not reach 2025.10, and a later block that rewraps the routes to the current
-# schema would give the two labels separate wrappers of the same handler.
-for (_source, _target), _handler in list(_HANDLERS.items()):
-    if _source == "2025.12":
-        _HANDLERS.setdefault(("2025.10", _target), _handler)
-
 _NARP_TRANS_SITE_DROP_REASON = (
     "never read by the model: the kernel only used it for NARP longwave "
     "options 4/5, which no net_radiation setting selects; removed in "
@@ -4333,7 +4324,7 @@ def _clear_narp_trans_site_for_candidate(candidate: dict) -> None:
     """Silently drop ``narp_trans_site`` from a throwaway validation candidate.
 
     Used where an intermediate copy is validated against the current model
-    before the dev25 step has run on the real result, which logs the drop.
+    before the dev26 step has run on the real result, which logs the drop.
     """
     for site in candidate.get("sites") or []:
         props = site.get("properties") if isinstance(site, dict) else None
@@ -4356,39 +4347,24 @@ for (_source, _target), _handler in list(_HANDLERS.items()):
     if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
         _HANDLERS[_source, "2026.6.dev25"] = _handler
         _HANDLERS[_source, _target] = _with_narp_trans_site_drop_delta(_handler)
-_HANDLERS["2026.6.dev25", "2026.6.dev25"] = _with_day_night_profile_scale_delta(
-    _with_vertical_layer_split_delta(
-        _with_land_cover_and_dst_advisory_delta(
-            _with_ten_minute_profile_key_delta(
-                _with_integer_doy_delta(_with_senescence_check(_identity))
-            )
-        )
-    )
-)
-_HANDLERS["2026.6.dev25", CURRENT_SCHEMA_VERSION] = _with_narp_trans_site_drop_delta(
-    _with_day_night_profile_scale_delta(
-        _with_vertical_layer_split_delta(
-            _with_land_cover_and_dst_advisory_delta(
-                _with_ten_minute_profile_key_delta(
-                    _with_integer_doy_delta(_with_senescence_check(_identity))
-                )
-            )
-        )
-    )
-)
+_HANDLERS["2026.6.dev25", "2026.6.dev25"] = _HANDLERS[
+    CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
+]
+_HANDLERS["2026.6.dev25", CURRENT_SCHEMA_VERSION] = _drop_narp_trans_site
 _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = (
     _with_narp_trans_site_drop_delta(
-        _with_day_night_profile_scale_delta(
-            _with_vertical_layer_split_delta(
-                _with_land_cover_and_dst_advisory_delta(
-                    _with_ten_minute_profile_key_delta(
-                        _with_integer_doy_delta(_with_senescence_check(_identity))
-                    )
-                )
-            )
-        )
+        _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
     )
 )
+
+# 2025.10 (the 2025.10.15 shape) has the 2025.12 layout less the fields
+# 2025.11.20 added, so it takes every 2025.12 route. Keep this the last
+# registration in the module: a route registered for 2025.12 after it would
+# not reach 2025.10, and a later block that rewraps the routes to the current
+# schema would give the two labels separate wrappers of the same handler.
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _source == "2025.12":
+        _HANDLERS.setdefault(("2025.10", _target), _handler)
 
 # ---------------------------------------------------------------------------
 # Public API

@@ -194,7 +194,7 @@ class SchemaMigrator:
                     config = _strip_non_owning_vertical_layer_optical_keys(config)
                 if target_ver >= Version("2026.6.dev24"):
                     config = _migrate_day_night_hourly_profiles(config)
-                if target_ver >= Version("2026.6.dev25"):
+                if target_ver >= Version("2026.6.dev26"):
                     config = _drop_narp_trans_site(config)
             logger.info(f"Configuration already at schema version {to_version}")
             if older_warning is not None:

@@ -5116,26 +5116,6 @@ class SiteProperties(DataModelBase):
                     guard=self._make_site_scalar_guard(field_name),
                 )
 
-    @model_validator(mode="before")
-    @classmethod
-    def _strip_removed_narp_trans_site(cls, values: Any) -> Any:
-        """Drop the removed ``narp_trans_site`` key with a ``DeprecationWarning`` (gh#2651).
-
-        Older configurations (and every sample before schema 2026.6.dev25)
-        carry this key, so strict extra-key validation would otherwise reject
-        them; it never reached the model, so dropping it changes no run.
-        """
-        if isinstance(values, Mapping) and "narp_trans_site" in values:
-            values = {k: v for k, v in values.items() if k != "narp_trans_site"}
-            warnings.warn(
-                "SiteProperties: field 'narp_trans_site' was removed in schema "
-                "2026.6.dev25 because the model never read it; remove it or run "
-                "'suews schema migrate'.",
-                DeprecationWarning,
-                stacklevel=4,
-            )
-        return values
-
     @model_validator(mode="wrap")
     @classmethod
     def _contextualise_optional_snow_block(

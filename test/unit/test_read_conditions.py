@@ -997,7 +997,8 @@ def test_graph_sources_and_gates_are_derived_from_the_schema():
     assert "model.physics.storage_heat" in graph.sources
     assert "model.physics.stebbs.enabled" in graph.sources
     assert "sites.*.properties.snow" in graph.edges["model.physics.snow_use"]
-    assert graph.condition("sites[0].properties.narp_trans_site") == NEVER
+    # The retired input is absent, rather than a declared unread field (gh#2651).
+    assert "sites.*.properties.narp_trans_site" not in graph.nodes
 
 
 def test_a_declaration_is_inherited_by_what_its_block_holds():

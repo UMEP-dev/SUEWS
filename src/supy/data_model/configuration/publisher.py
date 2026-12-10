@@ -146,8 +146,8 @@ def generate_json_schema(
     if version in SCHEMA_VERSIONS and Version(version) < Version("2026.6.dev24"):
         _restore_historical_day_night_profiles(schema["$defs"])
 
-    # SiteProperties.narp_trans_site was removed in dev25 (gh#2651).
-    if version in SCHEMA_VERSIONS and Version(version) < Version("2026.6.dev25"):
+    # SiteProperties.narp_trans_site was removed in dev26 (gh#2651).
+    if version in SCHEMA_VERSIONS and Version(version) < Version("2026.6.dev26"):
         _restore_historical_narp_trans_site(schema["$defs"])
 
     # Add examples
@@ -157,7 +157,7 @@ def generate_json_schema(
 
 
 def _restore_historical_narp_trans_site(definitions: Dict[str, Any]) -> None:
-    """Restore ``SiteProperties.narp_trans_site`` as published before schema 2026.6.dev25.
+    """Restore ``SiteProperties.narp_trans_site`` as published before schema 2026.6.dev26.
 
     The field is re-inserted after ``runofftowater``, where it stood, so an
     older configuration that still carries it validates against its own

@@ -450,8 +450,8 @@ def test_legacy_soil_conversion_drops_narp_trans_site_without_a_load_warning(
     tmp_path: Path, capsys
 ) -> None:
     """gh#2651: the dev5 soil converter validates an interim copy against the current
-    model before the dev25 step runs; that copy must not trip the direct-load
-    warning for a key the same migration then drops and logs."""
+    model before the dev26 step runs; that copy must not trip strict loading
+    for a key the same migration then drops and logs."""
     source = FIXTURES / "legacy_method1.yml"
     assert (
         "narp_trans_site"

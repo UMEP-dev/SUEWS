@@ -1,14 +1,10 @@
-use crate::codec::{
-    dims_element_count, field_index, require_field_dims, validate_flat_len, PayloadDims,
-    ValuesPayloadWithDims,
-};
+use crate::codec::validate_flat_len;
 use crate::error::BridgeError;
 use crate::ffi;
 use std::collections::BTreeMap;
 
 pub const SPARTACUS_PRM_BASE_FLAT_LEN: usize = 17;
 pub const SPARTACUS_PRM_SCHEMA_VERSION: u32 = 3;
-pub const SPARTACUS_PRM_HEIGHT_FIELD: &str = "height";
 
 const SPARTACUS_PRM_HEAD_FIELDS: [&str; 4] =
     ["air_ext_lw", "air_ext_sw", "air_ssa_lw", "air_ssa_sw"];
@@ -27,8 +23,6 @@ const SPARTACUS_PRM_TAIL_FIELDS: [&str; 13] = [
     "veg_ssa_lw",
     "veg_ssa_sw",
 ];
-
-pub type SpartacusPrmValuesPayload = ValuesPayloadWithDims;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpartacusPrm {
@@ -98,12 +92,6 @@ pub fn spartacus_prm_expected_flat_len(height_len: usize) -> Result<usize, Bridg
     SPARTACUS_PRM_BASE_FLAT_LEN
         .checked_add(height_len)
         .ok_or(BridgeError::BadState)
-}
-
-fn spartacus_prm_dims_map(height_len: usize) -> PayloadDims {
-    let mut dims = PayloadDims::new();
-    dims.insert(SPARTACUS_PRM_HEIGHT_FIELD.to_string(), vec![height_len]);
-    dims
 }
 
 pub fn spartacus_prm_nlayer_from_height_len(height_len: usize) -> usize {
@@ -352,51 +340,6 @@ pub fn spartacus_prm_to_map(state: &SpartacusPrm) -> BTreeMap<String, f64> {
     names.into_iter().zip(values).collect()
 }
 
-pub fn spartacus_prm_to_values_payload(state: &SpartacusPrm) -> SpartacusPrmValuesPayload {
-    SpartacusPrmValuesPayload {
-        schema_version: SPARTACUS_PRM_SCHEMA_VERSION,
-        values: state.to_flat(),
-        dims: spartacus_prm_dims_map(state.height.len()),
-    }
-}
-
-pub fn spartacus_prm_from_values_payload(
-    payload: &SpartacusPrmValuesPayload,
-) -> Result<SpartacusPrm, BridgeError> {
-    if payload.schema_version != SPARTACUS_PRM_SCHEMA_VERSION {
-        return Err(BridgeError::BadState);
-    }
-
-    if payload.dims.len() != 1 {
-        return Err(BridgeError::BadState);
-    }
-
-    let height_dims = require_field_dims(&payload.dims, SPARTACUS_PRM_HEIGHT_FIELD, 1)?;
-    let height_len = dims_element_count(&height_dims)?;
-    let expected = spartacus_prm_expected_flat_len(height_len)?;
-    validate_flat_len(&payload.values, expected)?;
-
-    SpartacusPrm::from_flat_with_height_len(&payload.values, height_len)
-}
-
-pub fn spartacus_prm_from_map(values: &BTreeMap<String, f64>) -> Result<SpartacusPrm, BridgeError> {
-    let default_state = spartacus_prm_default_from_fortran()?;
-    let payload = spartacus_prm_to_values_payload(&default_state);
-    let names = spartacus_prm_field_names_with_height_len(default_state.height.len());
-
-    let mut flat = payload.values.clone();
-    for (name, value) in values {
-        let idx = field_index(&names, name).ok_or(BridgeError::BadState)?;
-        flat[idx] = *value;
-    }
-
-    spartacus_prm_from_values_payload(&SpartacusPrmValuesPayload {
-        schema_version: SPARTACUS_PRM_SCHEMA_VERSION,
-        values: flat,
-        dims: payload.dims,
-    })
-}
-
 pub fn spartacus_prm_default_from_fortran() -> Result<SpartacusPrm, BridgeError> {
     let (n_flat, height_len, nlayer) = spartacus_prm_schema()?;
     let mut flat = vec![0.0_f64; n_flat];
@@ -468,45 +411,34 @@ mod tests {
     }
 
     #[test]
-    fn state_map_roundtrip() {
-        let state =
-            spartacus_prm_default_from_fortran().expect("default state should be available");
-        let mapped = spartacus_prm_to_map(&state);
-        let updated = spartacus_prm_from_map(&mapped).expect("map to state should succeed");
-        assert_eq!(updated, state);
-    }
+    fn to_map_keys_every_flat_value_under_its_own_name() {
+        let height_len = 3;
+        let mut flat: Vec<f64> = (0..spartacus_prm_expected_flat_len(height_len)
+            .expect("layout length should fit"))
+            .map(|i| i as f64 + 0.5)
+            .collect();
+        let names = spartacus_prm_field_names_with_height_len(height_len);
+        for field in [
+            "n_stream_lw_urban",
+            "n_stream_sw_urban",
+            "n_stream_lw_forest",
+            "n_stream_sw_forest",
+            "n_vegetation_region_urban",
+            "n_vegetation_region_forest",
+        ] {
+            let idx = names.iter().position(|name| name == field).expect(field);
+            flat[idx] = idx as f64;
+        }
+        let state = SpartacusPrm::from_flat_with_height_len(&flat, height_len)
+            .expect("SPARTACUS layout should decode");
 
-    #[test]
-    fn values_payload_roundtrip_and_version_guard() {
-        let state =
-            spartacus_prm_default_from_fortran().expect("default state should be available");
-        let payload = spartacus_prm_to_values_payload(&state);
-        let recovered =
-            spartacus_prm_from_values_payload(&payload).expect("payload decode should work");
-        assert_eq!(state, recovered);
-
-        let bad_payload = SpartacusPrmValuesPayload {
-            schema_version: SPARTACUS_PRM_SCHEMA_VERSION + 1,
-            values: payload.values.clone(),
-            dims: payload.dims.clone(),
-        };
-        let err = spartacus_prm_from_values_payload(&bad_payload)
-            .expect_err("payload with schema mismatch should fail");
-        assert_eq!(err, BridgeError::BadState);
-    }
-
-    #[test]
-    fn values_payload_rejects_missing_dims() {
-        let state =
-            spartacus_prm_default_from_fortran().expect("default state should be available");
-        let payload = SpartacusPrmValuesPayload {
-            schema_version: SPARTACUS_PRM_SCHEMA_VERSION,
-            values: state.to_flat(),
-            dims: PayloadDims::new(),
-        };
-        let err =
-            spartacus_prm_from_values_payload(&payload).expect_err("missing dims should fail");
-        assert_eq!(err, BridgeError::BadState);
+        let map = spartacus_prm_to_map(&state);
+        assert_eq!(map.len(), flat.len());
+        for (name, value) in names.iter().zip(&flat) {
+            assert_eq!(map.get(name), Some(value), "{name}");
+        }
+        assert_eq!(map.get("height_03"), Some(&state.height[2]));
+        assert_eq!(map.get("veg_ssa_sw"), Some(&state.veg_ssa_sw));
     }
 
     #[test]
@@ -514,15 +446,15 @@ mod tests {
         let mut state =
             spartacus_prm_default_from_fortran().expect("default state should be available");
         state.n_stream_lw_urban = 1;
-        let mut payload = spartacus_prm_to_values_payload(&state);
+        let mut flat = state.to_flat();
         let names = spartacus_prm_field_names_with_height_len(state.height.len());
         let idx = names
             .iter()
             .position(|name| name == "n_stream_lw_urban")
             .expect("field should exist");
-        payload.values[idx] = 1.25;
+        flat[idx] = 1.25;
 
-        let err = spartacus_prm_from_values_payload(&payload)
+        let err = SpartacusPrm::from_flat_with_height_len(&flat, state.height.len())
             .expect_err("non-integer stream count should fail");
         assert_eq!(err, BridgeError::BadState);
     }

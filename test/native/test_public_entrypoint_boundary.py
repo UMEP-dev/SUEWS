@@ -242,10 +242,18 @@ def test_public_phase_c_and_dry_run_reject_land_cover_sum_drift(
         for i in c_report.errors
     ), c_report.errors
 
-    # Public CLI Phase C dry-run and ABC dry-run both reject with zero writes and no duplicate errors.
+    # Public CLI Phase C dry-run and ABC dry-run both reject with zero writes,
+    # each reporting the sum error as often as the library does for the same
+    # pipeline: the dry run has no merge of its own (gh#2680). The scientific
+    # and model checks each report it on ABC, in the library too.
     runner = CliRunner()
     before_files = set(tmp_path.rglob("*"))
     for pipe in ("C", "ABC"):
+        library = supy.validate_config(bad_path, pipeline=pipe, forcing="off")
+        expected = sum(
+            "Surface fractions sum to" in issue.message for issue in library.errors
+        )
+        assert expected >= 1
         res = runner.invoke(
             suews_cli,
             ["validate", "-p", pipe, "--dry-run", "--format", "json", str(bad_path)],
@@ -258,7 +266,7 @@ def test_public_phase_c_and_dry_run_reject_land_cover_sum_drift(
         sfr_errs = [
             err for err in env["errors"] if "Surface fractions sum to" in err["message"]
         ]
-        assert len(sfr_errs) == 1, (pipe, env["errors"])
+        assert len(sfr_errs) == expected, (pipe, env["errors"])
 
     # Public CLI staged Phase C rejects with structured report and non-zero exit.
     staged_res = runner.invoke(

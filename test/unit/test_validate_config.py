@@ -7,7 +7,7 @@ Acceptance for gh#1360:
   tightened input contract carries explicit regressions for negative
   values, the ``-999`` sentinel, and ``NaN`` — and at least one
   regression per public path. Here that's the CLI (``suews validate``)
-  and the library function ``validate_single_file()``.
+  and the dry run (the full run's checks without publishing, gh#2680).
 
 The fixtures all start from the bundled sample config and inject one
 breaking change per parametrised case so the regression target is
@@ -298,7 +298,10 @@ def test_site_longitude_source_compatibility(tmp_path, pipeline):
             errors = envelope["errors"]
             assert errors
             assert all(error["file"] == str(path) for error in errors)
-            assert any("lon" in error["message"] for error in errors)
+            assert any(
+                "lon" in f"{error.get('schema_path')} {error['message']}"
+                for error in errors
+            ), errors
         else:
             assert result.exit_code == 0, result.output
             assert envelope["errors"] == []
@@ -749,9 +752,8 @@ def test_explicit_historical_target_skips_longitude_fold(
             path, schema_version=target
         )
     else:
-        valid, errors = validate_config.validate_single_file(
-            path, schema, schema_version=target
-        )
+        result = validate_config._dry_run_older_schema_result(path, schema)
+        valid, errors = result["valid"], result["errors"]
     assert valid == (not expected), errors
     assert len(errors) == len(expected)
     assert path.read_bytes() == original
@@ -914,11 +916,17 @@ def _expected_forcing_on_verdict() -> str:
 # The bundled sample's faibldg (0.11) sits below the range its own building
 # geometry implies (#753), so a dry run of the unmodified sample that reaches
 # Phase B is valid with exactly this one warning.
-_SAMPLE_GEOMETRY_WARNING_CODES = ["LAND_COVER.BLDGS_FAIBLDG"]
+# The dry run reports the full run's warnings with no filter of its own
+# (gh#2680): the two surfaces the sample leaves at zero fraction, and the FAI.
+_SAMPLE_GEOMETRY_WARNING_CODES = [
+    "LAND_COVER.LAND_COVER_EVETR",
+    "LAND_COVER.LAND_COVER_BSOIL",
+    "LAND_COVER.BLDGS_FAIBLDG",
+]
 
 
 def _assert_sample_geometry_warning_only(envelope: dict) -> None:
-    """Assert a dry-run envelope of the bundled sample carries only the FAI warning."""
+    """Assert a dry-run envelope of the bundled sample carries only its advisories."""
     assert envelope["status"] == "warning"
     assert [w["issue_code"] for w in envelope["warnings"]] == (
         _SAMPLE_GEOMETRY_WARNING_CODES
@@ -997,7 +1005,7 @@ def test_installed_validate_cli_subprocess_smoke(
         assert "DEPRECATED: 'suews-validate'" in result.stderr
         rendered = re.sub(r"\s+", " ", result.stdout.replace("|", " "))
         assert "Summary: 0/1 files valid" in rendered
-        assert "model -> control -> tstep" in rendered
+        assert "model.control.tstep" in rendered
 
 
 @pytest.mark.parametrize("pipeline", ["C", "ABC"])
@@ -1009,15 +1017,20 @@ def test_public_validate_dry_run_reports_field_reason_without_writes(
     """Exercise the public command in-process, including its ordinary renderer."""
     path = public_validator_sample
     payload = _load_sample_dict()
-    expected_path = expected_reason = None
+    expected_path = expected_reason = expected_code = None
+    # The dry run reports the engine's model check (gh#2680).
     if case == "bad-tstep":
         payload["model"]["control"]["tstep"] = "not an integer"
-        expected_path = "model -> control -> tstep"
-        expected_reason = "'not an integer' is not valid under any of the given schemas"
+        expected_path = "model.control.tstep.int"
+        expected_reason = (
+            "Input should be a valid integer, unable to parse string as an integer"
+        )
+        expected_code = "C.PYDANTIC.INT_PARSING"
     elif case == "unknown-property":
         payload["sites"][0]["properties"]["unknown_extra"] = 42
-        expected_path = "sites -> 0 -> properties"
-        expected_reason = "Additional properties are not allowed ('unknown_extra' was unexpected)"
+        expected_path = "sites.1.properties.unknown_extra"
+        expected_reason = "Extra inputs are not permitted"
+        expected_code = "C.PYDANTIC.EXTRA_FORBIDDEN"
     if case != "valid":
         _write_yaml(path, payload)
     # Existing generated files must also remain unchanged in read-only mode.
@@ -1055,7 +1068,7 @@ def test_public_validate_dry_run_reports_field_reason_without_writes(
             assert any(
                 issue["schema_path"] == expected_path
                 and issue["message"] == expected_reason
-                and issue["code_name"] == "INVALID_VALUE"
+                and issue["issue_code"] == expected_code
                 and issue["severity"] == "ERROR"
                 for issue in envelope["errors"]
             ), envelope["errors"]
@@ -1078,7 +1091,8 @@ def test_public_validate_dry_run_reports_field_reason_without_writes(
             assert "'code':" not in rendered
             assert "ValidationError object" not in rendered
             if case == "bad-tstep":
-                assert "[type=int_parsing]" in rendered
+                # Brackets in a path are data, not Rich markup.
+                assert "RefValue[int]" in rendered
 
 
 @pytest.mark.parametrize("pipeline", ["C", "ABC"])
@@ -1254,35 +1268,37 @@ def test_validate_invalid_sfr_returns_error_envelope(
 # ---------------------------------------------------------------------------
 
 
-def test_validate_single_file_rejects_negative_sfr(tmp_path: Path) -> None:
-    """``validate_single_file`` (the library API) must reject negative ``sfr``.
+def _dry_run_errors(path: Path, *extra: str) -> tuple[bool, list[dict]]:
+    """Run ``suews validate --dry-run --format json`` on *path*.
 
-    This is the second public path the patterns rule asks us to cover —
-    if the modern CLI ever stops emitting envelopes, the underlying
-    validator still has its own regression here.
+    Returns whether the file is valid and the envelope's errors.
     """
-    from supy.cmd.validate_config import validate_single_file
-    from supy.data_model.configuration.publisher import generate_json_schema
+    from supy.cmd.validate_config import cli as validate_cli
 
+    result = CliRunner().invoke(
+        validate_cli, ["--dry-run", "--format", "json", *extra, str(path)]
+    )
+    envelope = json.loads(result.output)
+    return envelope["data"]["is_valid"], envelope["errors"]
+
+
+def test_dry_run_rejects_negative_sfr(tmp_path: Path) -> None:
+    """The dry run (the full run's checks, gh#2680) rejects a negative ``sfr``."""
     payload = _load_sample_dict()
     _mutate_negative(payload)
     config_path = tmp_path / "sample_negative.yml"
     _write_yaml(config_path, payload)
 
-    schema = generate_json_schema()
-    is_valid, errors = validate_single_file(config_path, schema, show_details=True)
+    is_valid, errors = _dry_run_errors(config_path)
 
     assert not is_valid
     assert errors, "expected at least one error for a negative sfr"
 
 
-def test_validate_single_file_rejects_storage_value_plus_nested_qf(
+def test_dry_run_rejects_storage_value_plus_nested_qf(
     tmp_path: Path,
 ) -> None:
     """Malformed storage-heat family values must not be partially folded."""
-    from supy.cmd.validate_config import validate_single_file
-    from supy.data_model.configuration.publisher import generate_json_schema
-
     payload = _load_sample_dict()
     payload["model"]["physics"]["storage_heat"] = {
         "ohm": {"value": 1, "include_qf": False}
@@ -1290,11 +1306,13 @@ def test_validate_single_file_rejects_storage_value_plus_nested_qf(
     config_path = tmp_path / "bad_storage_heat.yml"
     _write_yaml(config_path, payload)
 
-    schema = generate_json_schema()
-    is_valid, errors = validate_single_file(config_path, schema, show_details=True)
+    is_valid, errors = _dry_run_errors(config_path)
 
     assert not is_valid
-    assert any("storage_heat.ohm" in error.message for error in errors), errors
+    assert any(
+        "storage_heat" in f"{error.get('schema_path')} {error['message']}"
+        for error in errors
+    ), errors
 
 
 # ---------------------------------------------------------------------------
@@ -1361,14 +1379,10 @@ def test_validate_flags_missing_critical_physics_params(tmp_path: Path) -> None:
     Regression for gh#1409: Pydantic auto-fills ``ModelPhysics`` enum
     defaults so ``model.physics: {}`` previously passed the dry-run
     JSON path with ``status="success"``. The MCP wrapper consumed the
-    false-success envelope and stopped iterating. The structural-presence
-    check in ``validate_single_file`` now flags every missing
-    ``CRITICAL_PHYSICS_PARAMS`` entry as ``MISSING_REQUIRED_FIELD`` so
-    the dry-run path agrees with the full pipeline's Phase A on
-    user-facing semantics.
+    false-success envelope and stopped iterating. The dry run reports the
+    full run's findings (gh#2680), which name every missing
+    ``CRITICAL_PHYSICS_PARAMS`` entry.
     """
-    from supy.cmd.validate_config import validate_single_file
-    from supy.data_model.configuration.publisher import generate_json_schema
     from supy.data_model.configuration.version import CURRENT_SCHEMA_VERSION
     from supy.data_model.validation.pipeline.orchestrator import (
         CRITICAL_PHYSICS_PARAMS,
@@ -1379,15 +1393,14 @@ def test_validate_flags_missing_critical_physics_params(tmp_path: Path) -> None:
     config_path = tmp_path / "missing_physics.yml"
     _write_yaml(config_path, payload)
 
-    schema = generate_json_schema()
-    is_valid, errors = validate_single_file(config_path, schema, show_details=True)
+    is_valid, errors = _dry_run_errors(config_path)
 
     assert not is_valid
 
     flagged = {
-        getattr(err, "field", None)
+        err["schema_path"]
         for err in errors
-        if getattr(err, "field", "").startswith("model.physics.")
+        if (err.get("schema_path") or "").startswith("model.physics.")
     }
     # gh#1456 + gh#2363: when STEBBS is off/omitted, only the non-STEBBS
     # critical physics options are required; enabling STEBBS also requires the
@@ -1407,14 +1420,12 @@ def test_validate_flags_missing_critical_physics_params(tmp_path: Path) -> None:
     payload_stebbs_on["model"]["physics"] = {"stebbs": {"enabled": {"value": True}}}
     config_stebbs_on = tmp_path / "missing_physics_stebbs_on.yml"
     _write_yaml(config_stebbs_on, payload_stebbs_on)
-    is_valid_on, errors_on = validate_single_file(
-        config_stebbs_on, schema, show_details=True
-    )
+    is_valid_on, errors_on = _dry_run_errors(config_stebbs_on)
     assert not is_valid_on
     flagged_on = {
-        getattr(err, "field", None)
+        err["schema_path"]
         for err in errors_on
-        if getattr(err, "field", "").startswith("model.physics.")
+        if (err.get("schema_path") or "").startswith("model.physics.")
     }
     expected_stebbs_on = {
         (
@@ -1438,12 +1449,9 @@ def test_validate_flat_stebbs_form_refused_as_loader_refuses(tmp_path: Path) -> 
     in a current file; the converter owns that form. The dry run gives the
     loader's verdict: it refuses the file and names the flat key.
     """
-    from supy.cmd.validate_config import validate_single_file
-    from supy.data_model.configuration.publisher import generate_json_schema
-    from supy.data_model.configuration.version import CURRENT_SCHEMA_VERSION
     from supy.data_model.core.config import SUEWSConfig
 
-    payload = _minimal_paved_only_config(CURRENT_SCHEMA_VERSION)
+    payload = _load_sample_dict()
     physics = payload["model"]["physics"]
     physics["stebbs"] = {"value": 1}
     physics["capacitance"] = {"value": 1}
@@ -1452,11 +1460,14 @@ def test_validate_flat_stebbs_form_refused_as_loader_refuses(tmp_path: Path) -> 
 
     with pytest.raises(ValueError, match="capacitance"):
         SUEWSConfig.from_yaml(str(config_path))
-    is_valid, errors = validate_single_file(
-        config_path, generate_json_schema(), show_details=True
-    )
+    is_valid, errors = _dry_run_errors(config_path)
     assert not is_valid
-    assert any("model.physics.capacitance" in str(getattr(e, "message", e)) for e in errors)
+    # The model check names the key by its path (gh#2680).
+    assert any(
+        e.get("issue_code") == "C.PYDANTIC.EXTRA_FORBIDDEN"
+        and "capacitance" in (e.get("schema_path") or "")
+        for e in errors
+    ), errors
 
 
 def test_validate_pipeline_refuses_legacy_flat_stebbs_in_current_file(
@@ -1949,19 +1960,15 @@ def test_validate_passes_when_critical_physics_present(tmp_path: Path) -> None:
 
     Guards against over-eager flagging that would break the happy path.
     """
-    from supy.cmd.validate_config import validate_single_file
-    from supy.data_model.configuration.publisher import generate_json_schema
-
-    schema = generate_json_schema()
     with _sample_yaml_path() as sample:
         if not sample.exists():
             pytest.skip(f"Sample config not available at {sample}")
-        is_valid, errors = validate_single_file(sample, schema, show_details=True)
+        is_valid, errors = _dry_run_errors(sample)
 
     physics_findings = [
         err
         for err in errors
-        if getattr(err, "field", "").startswith("model.physics.")
+        if (err.get("schema_path") or "").startswith("model.physics.")
     ]
     assert is_valid, f"sample config should be valid; got errors: {errors}"
     assert physics_findings == [], (

@@ -23,8 +23,8 @@ What it sees, and what not:
 - How often spellings are normalised is not measured here: that is held by the
   field-name ledger's guard (gh#2690).
 
-The library (with and without ``write_outputs``) and the command open the
-file once; only the dry runs still open it more than once (gh#2680).
+Every route opens the file once: the library (with and without
+``write_outputs``), the command and its dry runs (gh#2671, gh#2680).
 """
 
 from __future__ import annotations
@@ -51,16 +51,15 @@ _FORCING_NAME = "Kc_2012_data_60.txt"
 _CONFIG_NAME = "config.yml"
 
 # Opens beyond the entry's one, per route. The command's entry is its input
-# check, which reads the whole file and hands the text on.
-_DRY_FILE = "#2680: the dry-run file check opens the file itself"
-_DRY_MAPPING = "#2680: the dry-run readiness check reads the file when given no mapping"
+# check, which reads the whole file and hands the text on; the dry runs use
+# the same entry (gh#2680).
 EXTRA_OPENS: dict[str, tuple[str, ...]] = {
     "library": (),
     "library_write_outputs": (),
     "command": (),
     "command_dev": (),
-    "dry_run": (_DRY_FILE, _DRY_FILE, _DRY_MAPPING),
-    "dry_run_apply": (_DRY_FILE,),
+    "dry_run": (),
+    "dry_run_apply": (),
 }
 
 # What the library publishes with ``write_outputs=True``, beside its inputs.

@@ -7,12 +7,10 @@ sources (the switches the declarations name), its gated nodes (every field
 position whose read condition is not "always"), and, for a configuration,
 whether a field is read (gh#2672).
 
-The graph is a build product of the schema and is never stored. Nothing in
-the validator consults it yet: the engine, the Phase A pre-check and the
-planners keep their own statements of the same conditions, and
-``test/unit/test_read_conditions.py`` compares the compiled answer with the
-engine's predicates, naming each place where the declarations follow the
-model source and the engine does not.
+The graph is a build product of the schema and is never stored. Both the
+validation engine's live-model shape check (gh#2687) and the pre-check
+(gh#2686) read it directly, and ``test/unit/test_read_conditions.py`` checks
+the compiler and the schema declarations against model source.
 """
 
 from __future__ import annotations

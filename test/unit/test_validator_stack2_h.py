@@ -1191,10 +1191,6 @@ def test_science_fixes_apply_runs_fix_recheck_loop_in_validate_config_and_staged
 
 def test_live_model_stebbs_shared_temps_enforced_under_ehc_and_dyohm() -> None:
     """With STEBBS off and storage_heat in {5, 6, 7}, shared stebbs temps stay validated."""
-    from supy.data_model.validation.engine import (  # ruff: ignore[import-outside-top-level]
-        _is_live_model_field_inactive,  # ruff: ignore[import-private-name]
-    )
-
     for sh_code in (5, 6, 7):
         data = _load_sample_dict()
         data["model"]["physics"]["stebbs"]["enabled"] = {"value": False}
@@ -1202,8 +1198,10 @@ def test_live_model_stebbs_shared_temps_enforced_under_ehc_and_dyohm() -> None:
         if sh_code == 5:
             data["model"]["physics"]["ehc_surface_coupling"] = {"value": 1}
         elif sh_code == 6:
+            data["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
             data["sites"][0]["properties"]["lambda_c"] = {"value": 0.5}
         elif sh_code == 7:
+            data["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
             data["model"]["physics"]["net_radiation"] = {"value": 1001}
             lc = data["sites"][0]["properties"]["land_cover"]
             bldgs_sfr = lc["bldgs"]["sfr"]["value"]
@@ -1229,21 +1227,52 @@ def test_live_model_stebbs_shared_temps_enforced_under_ehc_and_dyohm() -> None:
         assert not rep_block.is_valid, f"storage_heat={sh_code} must reject stebbs=None"
         assert any("stebbs" in i.message for i in rep_block.errors), rep_block.errors
 
-        # 2. Child-level gating uses _active_shared_temp_fields: shared temps stay active,
-        #    while non-shared STEBBS fields remain inactive.
-        cfg_live = SUEWSConfig.from_dict(data)
-        stebbs_obj = cfg_live.sites[0].properties.stebbs
-        assert not _is_live_model_field_inactive(
-            stebbs_obj, "temperature_air_annual_mean"
+        # 2. Child-level gating follows the compiled read_when graph: non-shared
+        #    STEBBS fields (profile_appliance) are unread while STEBBS is off,
+        #    whereas shared temperatures stay read and validated.
+        cfg_unread = SUEWSConfig.from_dict(data)
+        object.__setattr__(  # ruff: ignore[unnecessary-dunder-call]
+            cfg_unread.sites[0].properties.stebbs, "profile_appliance", 7
         )
+        rep_unread = validate_config(
+            cfg_unread,
+            pipeline="B",
+            mode="public",
+            forcing="off",
+            science_fixes="off",
+        )
+        assert not any(
+            "INVALID_MODEL_STATE" in i.code or "profile_appliance" in i.message
+            for i in rep_unread.errors
+        ), f"storage_heat={sh_code} must skip unread profile_appliance: {rep_unread.errors}"
+        if sh_code in (5, 6):
+            assert rep_unread.is_valid, (
+                f"storage_heat={sh_code} must pass with unread profile_appliance: {rep_unread.errors}"
+            )
+
+        shared_fields = ["temperature_air_annual_mean"]
         if sh_code == 5:
-            assert not _is_live_model_field_inactive(
-                stebbs_obj, "temperature_air_indoor_initial"
+            shared_fields.extend([
+                "temperature_air_indoor_initial",
+                "temperature_air_month_mean_diffmax",
+            ])
+        for field_name in shared_fields:
+            cfg_shared = SUEWSConfig.from_dict(data)
+            stebbs_obj = cfg_shared.sites[0].properties.stebbs
+            object.__setattr__(  # ruff: ignore[unnecessary-dunder-call]
+                stebbs_obj, field_name, None
             )
-            assert not _is_live_model_field_inactive(
-                stebbs_obj, "temperature_air_month_mean_diffmax"
+            stebbs_obj.__pydantic_fields_set__.add(field_name)
+            rep_shared = validate_config(
+                cfg_shared,
+                pipeline="C",
+                mode="dev",
+                forcing="off",
+                science_fixes="off",
             )
-        assert _is_live_model_field_inactive(stebbs_obj, "profile_appliance")
+            assert not rep_shared.is_valid, (
+                f"storage_heat={sh_code} must reject {field_name}=None"
+            )
 
     # Contrast: when storage_heat=1 and STEBBS is off, stebbs has no shared temps so stebbs=None is skipped.
     data_ohm = _load_sample_dict()

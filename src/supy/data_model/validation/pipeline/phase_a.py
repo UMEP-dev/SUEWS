@@ -15,25 +15,7 @@ from ...core.field_renames import (
     normalise_vertical_layer_optical_keys_in_raw_config,
 )
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
-from ...core.type import (
-    NULL_REJECTED_FIELDS,
-    is_biogenic_co2_active,
-    is_lambda_c_active,
-    is_ohm_active_for_storage_heat,
-    is_roughness_in_active,
-    is_spartacus_active_for_net_radiation,
-    is_vertical_layers_active,
-    resolve_ehc_coupling_code,
-    resolve_emissions_code,
-    resolve_net_radiation_code,
-    resolve_roughness_mom_code,
-    resolve_rsl_code,
-    resolve_snow_use_code,
-    resolve_soil_moisture_code,
-    resolve_stebbs_method_code,
-    resolve_stebbs_shared_temp_fields,
-    resolve_storage_heat_code,
-)
+from ...core.type import NULL_REJECTED_FIELDS
 from ...core.physics_families import (
     flatten_physics_in_config,
 )
@@ -541,111 +523,46 @@ def find_extra_parameters_from_schema(user_data, *, _normalised: bool = False) -
     return _undeclared_schema_paths(user_data, SUEWSConfig, "")
 
 
-def _safe_resolve_selector(resolver, value, *, default=None):
-    """Invoke a physics selector resolver safely, mapping malformed/overflowing scalars to *default*."""
-    try:
-        return resolver(value)
-    except (OverflowError, TypeError, ValueError):
-        return default
-
-
-def _resolve_phase_a_physics_context(user_data: object) -> dict:
-    """Resolve scheme-activity flags from ``model.physics`` for Phase A gating."""
-    physics = (
-        user_data.get("model", {}).get("physics")
-        if isinstance(user_data, dict) and isinstance(user_data.get("model"), dict)
-        else None
-    )
-    if not isinstance(physics, dict):
-        physics = {}
-    sh_code = _safe_resolve_selector(resolve_storage_heat_code, physics)
-    ehc_coupling_code = _safe_resolve_selector(resolve_ehc_coupling_code, physics)
-    nrad_code = _safe_resolve_selector(resolve_net_radiation_code, physics)
-    em_code = _safe_resolve_selector(resolve_emissions_code, physics)
-    mom_code = _safe_resolve_selector(resolve_roughness_mom_code, physics)
-    rsl_code = _safe_resolve_selector(resolve_rsl_code, physics)
-    snow_code = _safe_resolve_selector(resolve_snow_use_code, physics.get("snow_use"))
-    smd_code = _safe_resolve_selector(
-        resolve_soil_moisture_code, physics.get("soil_moisture")
-    )
-    stebbs_code = _safe_resolve_selector(resolve_stebbs_method_code, physics)
-    shared_stebbs_temps = _safe_resolve_selector(
-        resolve_stebbs_shared_temp_fields, physics, default=frozenset()
-    )
-    sites = user_data.get("sites") if isinstance(user_data, dict) else None
-    return {
-        "physics": physics,
-        "sh_code": sh_code,
-        "ehc_coupling_code": ehc_coupling_code,
-        "nrad_code": nrad_code,
-        "em_code": em_code,
-        "mom_code": mom_code,
-        "rsl_code": rsl_code,
-        "snow_code": snow_code,
-        "smd_code": smd_code,
-        "stebbs_code": stebbs_code,
-        "shared_stebbs_temps": shared_stebbs_temps,
-        "ohm_active": is_ohm_active_for_storage_heat(sh_code),
-        "spartacus_active": is_spartacus_active_for_net_radiation(nrad_code),
-        "vl_active": is_vertical_layers_active(sh_code, nrad_code),
-        "roughness_in_active": is_roughness_in_active(mom_code, rsl_code),
-        "lambda_c_active": is_lambda_c_active(sh_code),
-        "bioco2_active": is_biogenic_co2_active(em_code),
-        "sites": sites if isinstance(sites, list) else [],
-    }
-
-
-def _surface_thermal_layer_contract(
-    sh_code: int | None, surface_type: str
-) -> tuple[bool, bool]:
-    """Mirror ``SUEWSConfig._surface_thermal_layer_contract(sh_code, surface_type)``."""
-    if (
-        sh_code is None
-        or sh_code in (5, 6)
-        or (sh_code == 7 and surface_type != "bldgs")
-        or (sh_code == 8 and surface_type == "bldgs")
-    ):
-        return (True, True)
-    if (sh_code == 7 and surface_type == "bldgs") or (
-        sh_code == 8 and surface_type != "bldgs"
-    ):
-        return (False, False)
-    return (False, True)
+def _phase_a_physics_read_view(user_data: object) -> object | None:
+    """Return a source view of *user_data*'s ``model.physics``, or None when absent/empty."""
+    if not isinstance(user_data, dict):
+        return None
+    model = user_data.get("model")
+    physics = model.get("physics") if isinstance(model, dict) else None
+    if not isinstance(physics, dict) or not physics:
+        return None
+    probe = {"model": {"physics": _strip_ref_blocks(deepcopy(physics))}}
+    flatten_physics_in_config(probe)
+    return _phase_a_read_view(probe)
 
 
 def _vertical_layers_active_in_phase_a(user_data: object) -> bool:
-    """Return True when ``vertical_layers`` dimension/limit checks apply in Phase A.
+    """Return True when ``vertical_layers`` dimension/limit checks apply in the pre-check.
 
     Partial site-only mappings that omit ``model.physics`` altogether default to
     active so standalone unit calls to :func:`validate_nlayer_dimensions` and
     :func:`validate_nlayer_limit` keep checking their sites; full configs with
-    ``model.physics`` honour ``is_vertical_layers_active`` (gh#2363).
+    ``model.physics`` consult the compiled schema ``read_when`` graph (gh#2687).
     """
-    if not isinstance(user_data, dict):
+    view = _phase_a_physics_read_view(user_data)
+    if view is None:
         return True
-    model = user_data.get("model")
-    physics = model.get("physics") if isinstance(model, dict) else None
-    if not isinstance(physics, dict) or not physics:
-        return True
-    return _resolve_phase_a_physics_context(user_data)["vl_active"]
+    return not _phase_a_field_unread(view, "sites[0].properties.vertical_layers")
 
 
 def _spartacus_active_in_phase_a(user_data: object) -> bool:
-    """Return True when SPARTACUS-only ``vertical_layers`` arrays apply in Phase A.
+    """Return True when SPARTACUS-only ``vertical_layers`` arrays apply in the pre-check.
 
     Partial site-only mappings without ``model.physics`` default to active for
-    standalone unit calls; full configs follow ``is_spartacus_active_for_net_radiation``
-    so EHC-only configs (``storage_heat == 5`` with non-SPARTACUS radiation) gate
-    only geometry arrays (``height``, ``building_frac``, ``building_scale``) and
-    skip unused vegetation/facet arrays (gh#2363).
+    standalone unit calls; full configs consult the compiled schema ``read_when``
+    graph so EHC-only configs (``storage_heat == 5`` with non-SPARTACUS
+    radiation) gate only geometry arrays (``height``, ``building_frac``,
+    ``building_scale``) and skip unused vegetation/facet arrays (gh#2687).
     """
-    if not isinstance(user_data, dict):
+    view = _phase_a_physics_read_view(user_data)
+    if view is None:
         return True
-    model = user_data.get("model")
-    physics = model.get("physics") if isinstance(model, dict) else None
-    if not isinstance(physics, dict) or not physics:
-        return True
-    return _resolve_phase_a_physics_context(user_data)["spartacus_active"]
+    return not _phase_a_field_unread(view, "sites[0].properties.spartacus")
 
 
 # Lists of models indexed by layer: the model reads positions below the

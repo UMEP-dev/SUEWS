@@ -13,7 +13,7 @@ import sys
 import sysconfig
 import typing
 
-from jsonschema import Draft7Validator
+from jsonschema import Draft7Validator, Draft201909Validator, Draft202012Validator
 import pytest
 
 pytestmark = [pytest.mark.tooling, pytest.mark.contract("C-SCHEMA", "C-TOOLING")]
@@ -189,13 +189,15 @@ def test_guard_finds_and_closes_an_open_object_in_every_form(
     node = {"type": "object", keyword: value}
     export = {**EXPORT, "$defs": {**EXPORT["$defs"], "Node": node}}
     pointer = f"#/$defs/Node/{keyword}{suffix}"
-    assert pointer in freezer.inner.unclosed_objects(export)
-    if keyword in freezer.inner.NOT_CLOSABLE_UNDER:
-        # Found, but refused rather than closed: see the tests below.
+    if keyword in {*freezer.inner.NOT_CLOSABLE_UNDER, "oneOf"}:
+        # Both export and checking refuse unsafe testing contexts.
         refused = freezer.inner.UnhandledSchemaForm
+        with pytest.raises(refused, match=f"under {keyword},"):
+            freezer.inner.unclosed_objects(export)
         with pytest.raises(refused, match=f"under {keyword},"):
             freezer.inner.close_schema(export)
         return
+    assert pointer in freezer.inner.unclosed_objects(export)
     closed, opened = freezer.inner.close_schema(export)
     assert freezer.inner._def_name(pointer) in opened
     assert freezer.inner.unclosed_objects(closed) == []
@@ -214,7 +216,7 @@ def test_guard_finds_and_closes_an_open_object_in_every_form(
             "#/$defs/Node/not/anyOf/1",
             "not",
         ),
-        ({"if": {"properties": {"x": OPEN}}}, "#/$defs/Node/if/properties/x", "if"),
+        ({"if": {"properties": {"x": OPEN}}}, "#/$defs/Node/if", "if"),
         # Closed already: refused all the same.
         (
             {"not": {**OPEN, "additionalProperties": False}},
@@ -247,9 +249,8 @@ def test_close_schema_closes_properties_named_like_testing_keywords() -> None:
     ("schema", "instance"),
     [
         ({"items": [OPEN]}, [{"a": 1, "extra": 1}]),
-        ({"dependencies": {"a": OPEN}}, {"a": 1, "extra": 1}),
     ],
-    ids=["draft-07 items array", "draft-07 schema dependency"],
+    ids=["draft-07 items array"],
 )
 def test_closed_draft_07_forms_refuse_unknown_keys(schema, instance) -> None:
     assert Draft7Validator(schema).is_valid(instance)
@@ -714,6 +715,263 @@ def test_check_reports_an_unhandled_form_in_a_leaf(isolated: Path) -> None:
         f"{lineage}/{release}/schema.json: #/not has a form the walker does not "
         "handle (int; expected schema)"
     ]
+
+
+def _unsafe_branch_schema(keyword: str, referenced: bool) -> dict:
+    """Return compositions whose naive closure reverses acceptance of a and b."""
+    branch = {"type": "object", "properties": {"b": {}}, "required": ["b"]}
+    definitions = {}
+    if keyword == "oneOf":
+        branch["properties"]["a"] = {}
+        branch["required"] = ["a", "b"]
+    if referenced:
+        definitions = {"$defs": {"Alias": {"$ref": "#/$defs/Branch"}, "Branch": branch}}
+        branch = {"$ref": "#/$defs/Alias"}
+    parent = {"type": "object", "properties": {"a": {}}, "required": ["a"]}
+    if keyword == "oneOf":
+        if referenced:
+            definitions["$defs"]["Parent"] = parent
+            parent = {"$ref": "#/$defs/Parent"}
+        return {**definitions, "oneOf": [parent, branch]}
+    if keyword == "anyOf":
+        return {**definitions, **parent, "anyOf": [branch]}
+    return {**definitions, **parent, "if": keyword == "then", keyword: branch}
+
+
+BRANCH_CASES = [
+    pytest.param(
+        keyword, referenced, id=f"{keyword}-{'ref-chain' if referenced else 'inline'}"
+    )
+    for keyword in ("oneOf", "anyOf", "then", "else")
+    for referenced in (False, True)
+]
+
+
+@pytest.mark.parametrize(("keyword", "referenced"), BRANCH_CASES)
+def test_branch_closure_changes_acceptance(keyword: str, referenced: bool) -> None:
+    schema = _unsafe_branch_schema(keyword, referenced)
+    instance = {"a": 1, "b": 2}
+    # This deliberately models the old, unsafe closure to pin the semantic
+    # counterexample independently of the new guard's diagnostic.
+    closed = json.loads(json.dumps(schema))
+    for node, _ in freezer.inner._walk(closed, "#"):
+        if node.get("type") == "object" and "properties" in node:
+            node["additionalProperties"] = False
+    assert Draft7Validator(schema).is_valid(instance) is (keyword != "oneOf")
+    assert Draft7Validator(closed).is_valid(instance) is (keyword == "oneOf")
+
+
+UNSAFE_BRANCH_SCHEMAS = [
+    pytest.param(
+        _unsafe_branch_schema(keyword, referenced),
+        "under oneOf,"
+        if keyword == "oneOf"
+        else f"unsafe object composition ({keyword})",
+        id=f"{keyword}-{'ref-chain' if referenced else 'inline'}",
+    )
+    for keyword in ("oneOf", "anyOf", "then", "else")
+    for referenced in (False, True)
+]
+
+
+def _unsafe_dependency_schema(keyword: str, referenced: bool, parent: bool) -> dict:
+    """A dependency whose independent closure rejects a valid trigger key."""
+    branch = {"type": "object", "properties": {"b": {}}, "required": ["b"]}
+    schema = {}
+    if referenced:
+        schema["$defs"] = {"Alias": {"$ref": "#/$defs/Branch"}, "Branch": branch}
+        branch = {"$ref": "#/$defs/Alias"}
+    if parent:
+        schema.update(type="object", properties={"a": {}}, required=["a"])
+    schema[keyword] = {"a": branch}
+    return schema
+
+
+DEPENDENCY_CASES = [
+    (keyword, referenced, parent)
+    for keyword in ("dependencies", "dependentSchemas")
+    for referenced in (False, True)
+    for parent in (False, True)
+]
+
+
+@pytest.mark.parametrize(("keyword", "referenced", "parent"), DEPENDENCY_CASES)
+def test_dependency_closure_changes_acceptance(keyword, referenced, parent) -> None:
+    schema = _unsafe_dependency_schema(keyword, referenced, parent)
+    closed = json.loads(json.dumps(schema))
+    for node, _ in freezer.inner._walk(closed, "#"):
+        if node.get("type") == "object" and "properties" in node:
+            node["additionalProperties"] = False
+    validators = (
+        (Draft7Validator,)
+        if keyword == "dependencies"
+        else (Draft201909Validator, Draft202012Validator)
+    )
+    for validator in validators:
+        assert validator(schema).is_valid({"a": 1, "b": 2})
+        assert not validator(closed).is_valid({"a": 1, "b": 2})
+
+
+def test_property_name_dependencies_remain_closable() -> None:
+    schema = {
+        "type": "object",
+        "properties": {"a": {}, "b": {}},
+        "dependencies": {"a": ["b"]},
+    }
+    closed, opened = freezer.inner.close_schema(schema)
+    assert opened == ["#"]
+    assert closed == {**schema, "additionalProperties": False}
+    freezer.inner.validate_structure(closed)
+    freezer.inner.require_closed(closed)
+    validator = Draft7Validator(closed)
+    assert validator.is_valid({"a": 1, "b": 2})
+    assert not validator.is_valid({"a": 1})
+    assert not validator.is_valid({"a": 1, "b": 2, "extra": 3})
+
+
+UNSAFE_DEPENDENCY_SCHEMAS = [
+    pytest.param(
+        _unsafe_dependency_schema(keyword, referenced, parent),
+        f"under {keyword},",
+        id=f"{keyword}-ref-{referenced}-parent-{parent}",
+    )
+    for keyword, referenced, parent in DEPENDENCY_CASES
+]
+
+
+UNSAFE_SCHEMAS = [
+    pytest.param(
+        {
+            "$defs": {"Open": OPEN},
+            keyword: (
+                {"a": {"$ref": "#/$defs/Open"}}
+                if keyword in {"dependencies", "dependentSchemas"}
+                else {"$ref": "#/$defs/Open"}
+            ),
+        },
+        f"under {keyword},",
+        id=f"{keyword}-ref",
+    )
+    for keyword in freezer.inner.NOT_CLOSABLE_UNDER
+] + [
+    pytest.param(
+        {
+            "$defs": {
+                "Alias": {"$ref": "#/$defs/a~1b~0c"},
+                "a/b~c": {**OPEN, "properties": {"next": {"$ref": "#/$defs/Alias"}}},
+            },
+            "not": {"$ref": "#/$defs/Alias"},
+        },
+        "under not,",
+        id="not-ref-chain-cycle-escaped-pointer",
+    ),
+    pytest.param(
+        {"allOf": [OPEN, {"type": "object", "properties": {"b": {}}}]},
+        "unsafe object composition",
+        id="allOf-separate-properties",
+    ),
+    pytest.param(
+        {
+            "$defs": {"A": OPEN, "B": {"$ref": "#/$defs/A"}},
+            "allOf": [{"$ref": "#/$defs/B"}, {"properties": {"b": {}}}],
+        },
+        "unsafe object composition",
+        id="allOf-ref-chain",
+    ),
+    pytest.param(
+        {**OPEN, "$defs": {"A": OPEN}, "allOf": [{"$ref": "#/$defs/A"}]},
+        "unsafe object composition",
+        id="allOf-parent-properties",
+    ),
+    pytest.param(
+        {"allOf": [{"allOf": [OPEN]}, {"properties": {"b": {}}}]},
+        "unsafe object composition",
+        id="nested-allOf",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("schema", "message"),
+    UNSAFE_SCHEMAS + UNSAFE_BRANCH_SCHEMAS + UNSAFE_DEPENDENCY_SCHEMAS,
+)
+@pytest.mark.parametrize("already_closed", [False, True])
+def test_closing_and_check_refuse_unsafe_structure(
+    isolated: Path, schema, message: str, already_closed: bool, capsys
+) -> None:
+    schema = json.loads(json.dumps(schema))
+    if already_closed:
+        for node, _ in freezer.inner._walk(schema, "#"):
+            if "properties" in node:
+                node["additionalProperties"] = False
+    for guard in (
+        freezer.inner.close_schema,
+        freezer.inner.validate_structure,
+        freezer.inner.require_closed,
+        freezer.inner.unclosed_objects,
+    ):
+        with pytest.raises(freezer.inner.UnhandledSchemaForm, match=re.escape(message)):
+            guard(schema)
+    lineage, release = _newest_frozen(isolated)
+    leaf = isolated / lineage / release
+    data = freezer.inner.canonical_bytes(schema)
+    (leaf / "schema.json").write_bytes(data)
+    manifest = json.loads((leaf / "manifest.json").read_bytes())
+    manifest["files"]["schema.json"] = freezer.digest_bytes(data)
+    (leaf / "manifest.json").write_bytes(freezer.dump_json(manifest))
+    _write_index([])
+    problems = freezer.check()
+    assert len(problems) == 1
+    assert message in problems[0]
+    assert freezer.main(["--check"]) == 1
+    assert capsys.readouterr().err == f"FAIL {problems[0]}\n"
+
+
+def test_safe_recursive_ref_and_single_allOf_remain_closable() -> None:
+    schema = {
+        "$defs": {
+            "Node": {
+                "type": "object",
+                "properties": {"next": {"$ref": "#/$defs/Node"}},
+            },
+            "Cycle": {"$ref": "#/$defs/Cycle"},
+        },
+        "allOf": [{"$ref": "#/$defs/Node"}],
+        "not": {"$ref": "#/$defs/Cycle"},
+    }
+    closed, _ = freezer.inner.close_schema(schema)
+    assert closed["$defs"]["Node"]["additionalProperties"] is False
+    assert freezer.inner.unclosed_objects(closed) == []
+
+
+@pytest.mark.parametrize("keyword", ["oneOf", "anyOf", "then", "else"])
+def test_branch_ref_cycles_terminate(keyword: str) -> None:
+    schema = {
+        "$defs": {"Cycle": {"$ref": "#/$defs/Cycle"}},
+        keyword: [{"$ref": "#/$defs/Cycle"}]
+        if keyword in {"oneOf", "anyOf"}
+        else {"$ref": "#/$defs/Cycle"},
+    }
+    if keyword != "oneOf":
+        schema.update(OPEN)
+    closed, _ = freezer.inner.close_schema(schema)
+    assert freezer.inner.unclosed_objects(closed) == []
+
+
+def test_scalar_oneOf_remains_closable() -> None:
+    schema = {"oneOf": [{"type": "string"}, {"type": "number"}]}
+    closed, opened = freezer.inner.close_schema(schema)
+    assert closed == schema
+    assert opened == []
+
+
+def test_closing_committed_schemas_preserves_every_byte() -> None:
+    for path in sorted(freezer.ARTEFACTS.rglob("schema.json")):
+        data = path.read_bytes()
+        closed, opened = freezer.inner.close_schema(json.loads(data))
+        assert opened == []
+        assert freezer.inner.unclosed_objects(closed) == []
+        assert freezer.inner.canonical_bytes(closed) == data
 
 
 @pytest.mark.parametrize(

@@ -197,14 +197,26 @@ def schema(label: str) -> dict[str, Any]:
     2026.1.28 and 2026.4.3 carried ``CURRENT_SCHEMA_VERSION`` ``"2025.12"``,
     yet ``schema("2025.12")`` is the 2025.11.20 shape.
     """
+    if not isinstance(label, str):
+        raise FrozenSchemaError("frozen schema label must be a string")
     lineages, pending = _read_index()
-    lineage, release, manifest = _resolve(str(label), lineages, pending)
+    lineage, release, manifest = _resolve(label, lineages, pending)
     data = _read(lineage, release, SCHEMA_FILENAME)
     if _digest(data) != manifest["files"][SCHEMA_FILENAME]:
         raise FrozenSchemaError(
             f"{lineage}/{release}/{SCHEMA_FILENAME}: digest does not match the manifest"
         )
-    return json.loads(data.decode("utf-8"))
+    try:
+        document = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise FrozenSchemaError(
+            f"{lineage}/{release}/{SCHEMA_FILENAME} is not readable JSON: {exc}"
+        ) from exc
+    if not isinstance(document, dict):
+        raise FrozenSchemaError(
+            f"{lineage}/{release}/{SCHEMA_FILENAME} is not a JSON object"
+        )
+    return document
 
 
 __all__ = ["FrozenSchemaError", "schema"]

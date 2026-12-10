@@ -1,5 +1,6 @@
 """Regression tests for STEBBS physics parameter wiring."""
 
+import json
 import warnings
 from importlib import import_module
 from pathlib import Path
@@ -153,15 +154,20 @@ def test_default_and_provided_parameters_produce_identical_compiled_results():
 
     default, provided = outputs
     assert len(default.df.STEBBS) == 8
-    assert not default.state_final.empty
     pd.testing.assert_frame_equal(
         default.df.STEBBS, provided.df.STEBBS, check_exact=True
     )
-    pd.testing.assert_frame_equal(
-        default.state_final.drop(columns="stebbsmethod", level=0),
-        provided.state_final.drop(columns="stebbsmethod", level=0),
-        check_exact=True,
+    assert default.checkpoint is not None
+    assert provided.checkpoint is not None
+    assert (
+        default.checkpoint.grid_states.keys()
+        == provided.checkpoint.grid_states.keys()
     )
+    assert len(default.checkpoint.grid_states) > 0
+    for grid_id, default_json in default.checkpoint.grid_states.items():
+        assert json.loads(default_json) == json.loads(
+            provided.checkpoint.grid_states[grid_id]
+        )
 
 
 @pytest.mark.skipif(

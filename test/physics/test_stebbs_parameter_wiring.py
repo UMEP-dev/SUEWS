@@ -1,10 +1,11 @@
 """Regression tests for STEBBS physics parameter wiring."""
 
+import warnings
 from importlib import import_module
 from pathlib import Path
-import warnings
 
 import numpy as np
+import pandas as pd
 import pytest
 
 import supy as sp
@@ -122,6 +123,45 @@ def heating_waste_destination_outputs():
         "indoor": _run_heating_waste_probe(destination_waste_heat=0),
         "outdoor": _run_heating_waste_probe(destination_waste_heat=1),
     }
+
+
+@pytest.mark.skipif(
+    not _rust_library_available(),
+    reason="Rust library backend not available (install src/suews_bridge with physics feature)",
+)
+def test_default_and_provided_parameters_produce_identical_compiled_results():
+    """Validator policy must not change compiled STEBBS outputs or evolved state."""
+    outputs = []
+    for source, method in (("default", 1), ("provided", 2)):
+        simulation = sp.SUEWSSimulation(STEBBS_CONFIG)
+        simulation.config.model.control.tstep = 1
+        simulation.config.model.physics.stebbs.parameters = source
+        simulation._df_state_init = simulation.config.to_df_state()
+        assert (simulation._df_state_init["stebbsmethod", "0"] == method).all()
+        forcing = simulation.forcing.df.loc["2017-08-26"].iloc[:8].copy()
+        simulation._df_forcing = forcing
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            outputs.append(
+                simulation.run(
+                    start_date=forcing.index[0],
+                    end_date=forcing.index[-1],
+                    n_jobs=1,
+                    _validate_forcing=False,
+                )
+            )
+
+    default, provided = outputs
+    assert len(default.df.STEBBS) == 8
+    assert not default.state_final.empty
+    pd.testing.assert_frame_equal(
+        default.df.STEBBS, provided.df.STEBBS, check_exact=True
+    )
+    pd.testing.assert_frame_equal(
+        default.state_final.drop(columns="stebbsmethod", level=0),
+        provided.state_final.drop(columns="stebbsmethod", level=0),
+        check_exact=True,
+    )
 
 
 @pytest.mark.skipif(

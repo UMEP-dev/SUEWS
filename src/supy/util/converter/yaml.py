@@ -108,11 +108,28 @@ def _load_tables(
         )
     except _TableLoadError as direct_error:
         detected = detect_table_version(table_dir)
-        if detected is None or detected == TABLE_VER_CURRENT:
+        if detected is None:
             raise click.ClickException(
                 f"Failed to load SUEWS tables: {direct_error}. The tables were "
                 f"read as release {TABLE_VER_CURRENT}; {hint}"
             ) from direct_error.__cause__
+        if detected == TABLE_VER_CURRENT:
+            try:
+                return (
+                    *_load_tables_as(
+                        table_dir,
+                        TABLE_VER_CURRENT,
+                        debug_dir,
+                        validate_profiles,
+                        list_warnings,
+                    ),
+                    None,
+                )
+            except _TableLoadError:
+                raise click.ClickException(
+                    f"Failed to load SUEWS tables: {direct_error}. The tables were "
+                    f"read as release {TABLE_VER_CURRENT}; {hint}"
+                ) from direct_error.__cause__
 
     click.echo(
         f"The tables do not load as release {TABLE_VER_CURRENT}; "

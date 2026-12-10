@@ -19,9 +19,9 @@ import os.path
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 import re
 import shutil
-from shutil import copyfile, move, rmtree
+from shutil import copyfile, rmtree
 import sys
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory, mkdtemp
 import textwrap
 from typing import Optional
 import warnings
@@ -1349,6 +1349,20 @@ def _check_dir_tree(path_dir: Path, stop_at: Path) -> None:
         current = current.parent
 
 
+def _check_destination_dir_reusable(path_from_dir: Path, path_to_dir: Path) -> None:
+    """Refuse an existing non-empty ``toDir`` unless converting in place."""
+    _check_dir_slot(path_to_dir)
+    from_resolved = path_from_dir.resolve()
+    to_resolved = path_to_dir.resolve()
+    if from_resolved != to_resolved and path_to_dir.exists():
+        if any(path_to_dir.iterdir()):
+            raise ValueError(
+                f"Output directory {to_resolved} already exists and is not empty; "
+                "pass an empty or new toDir, or pass toDir == fromDir for "
+                "in-place conversion."
+            )
+
+
 def _check_file_slot(dst: Path) -> None:
     """Refuse a real directory occupying a planned file destination."""
     if not dst.is_symlink() and dst.is_dir():
@@ -1358,11 +1372,26 @@ def _check_file_slot(dst: Path) -> None:
 
 
 def _place_output_file(src: Path, dst: Path) -> None:
-    """Move ``src`` to ``dst`` without following symlinks or moving into a directory."""
+    """Replace ``dst`` atomically via a same-directory temp file without following symlinks or hard links."""
     _check_file_slot(dst)
-    if dst.is_symlink():
-        dst.unlink()
-    move(str(src), str(dst))
+    tmp_path: Path | None = None
+    try:
+        with NamedTemporaryFile(
+            dir=dst.parent,
+            prefix=f".{dst.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = Path(handle.name)
+        shutil.copy2(src, tmp_path)
+        if dst.is_symlink():
+            dst.unlink()
+        os.replace(tmp_path, dst)
+        tmp_path = None
+        src.unlink(missing_ok=True)
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
 
 
 def _ensure_grid_layout(staged_dir: Path, ser_nml: pd.Series) -> None:
@@ -1468,13 +1497,41 @@ def _write_run_output(
                 )
         planned_moves.append((fileX, path_input / target_name))
 
-    # Preflight every destination directory and file slot before mutating path_to_dir.
+    # Preflight every destination directory, planned collision, and file slot
+    # before mutating path_to_dir.
     _check_dir_slot(path_to_dir)
     _check_dir_tree(path_input, base_resolved)
     if path_output is not None:
         _check_dir_tree(path_output, base_resolved)
+
+    planned_dirs: set[Path] = {base_resolved}
+    for target_dir in (path_input, path_output):
+        if target_dir is None:
+            continue
+        current = target_dir
+        while True:
+            planned_dirs.add(current)
+            if current in {base_resolved, current.parent}:
+                break
+            current = current.parent
+
+    seen_dsts: set[Path] = set()
     for _, dst in planned_moves:
+        _check_dir_tree(dst.parent, base_resolved)
         _check_file_slot(dst)
+        dst_norm = dst.parent.resolve() / dst.name
+        if dst_norm in seen_dsts:
+            raise ValueError(f"Duplicate planned output file path: {dst_norm}")
+        seen_dsts.add(dst_norm)
+        if dst_norm in planned_dirs:
+            raise IsADirectoryError(
+                f"Output path {dst_norm} collides with a planned output directory."
+            )
+        for planned_dir in planned_dirs:
+            if planned_dir != dst_norm and planned_dir.is_relative_to(dst_norm):
+                raise NotADirectoryError(
+                    f"Output path {dst_norm} collides with an ancestor of planned directory {planned_dir}."
+                )
 
     path_to_dir.mkdir(parents=True, exist_ok=True)
     path_input.mkdir(parents=True, exist_ok=True)
@@ -1497,6 +1554,7 @@ def _handle_same_version_copy(fromDir, toDir, fromVer, list_warnings=None):
     run_files = _read_run_files(fromDir, ("*.nml",), list_warnings)
     input_dir = run_files.input_dir
     _check_output_dir_not_source_input(Path(fromDir), Path(toDir), input_dir)
+    _check_destination_dir_reusable(Path(fromDir), Path(toDir))
     with TemporaryDirectory() as dir_staged:
         staged_dir = Path(dir_staged)
         for path_dst in _stage_run_files(run_files, staged_dir):
@@ -1509,6 +1567,7 @@ def _handle_same_version_copy(fromDir, toDir, fromVer, list_warnings=None):
             source_input_dir=input_dir,
             path_from_dir=Path(fromDir),
             rename_initial_conditions=False,
+            ensure_grid_layout=_requires_grid_layout(fromVer),
         )
 
     logger_supy.info(f"Files cleaned and copied to {toDir}")
@@ -2304,12 +2363,15 @@ def convert_table(
            symlink), or would overwrite the source input directory, it is
            rewritten in the output ``RunControl.nml`` to a relative folder
            inside ``toDir``. Passing a ``toDir`` (different from ``fromDir``)
-           that resolves to the source input directory raises ``ValueError``
-           before any files are written. ``FileOutputPath`` is left unchanged
+           that resolves to the source input directory, or that already exists
+           and is non-empty, raises ``ValueError`` before any files are
+           written (in-place conversion with ``toDir == fromDir`` is
+           permitted). ``FileOutputPath`` is left unchanged
            and an external ``FileOutputPath`` directory is not created. Forcing
            files are not copied.
 
-        With debug_dir specified, intermediate conversion steps are preserved for inspection.
+        With debug_dir specified, intermediate conversion steps are preserved
+        in an isolated per-call ``run_*`` subdirectory inside ``debug_dir``.
 
     Examples
     --------
@@ -2346,25 +2408,28 @@ def convert_table(
     logger_supy.info(f"working on chained conversion {len_chain} actions to take")
     logger_supy.info(f"chained list: {chain_ver[1:]} \n")
 
-    # Find the files the run reads and reject toDir == source_input_dir
-    # before writing
+    # Find the files the run reads and reject invalid destinations before writing
     run_files = _read_run_files(fromDir, ("SUEWS_*.txt", "*.nml"), list_warnings)
     source_input_dir = run_files.input_dir
     _check_output_dir_not_source_input(Path(fromDir), Path(toDir), source_input_dir)
+    _check_destination_dir_reusable(Path(fromDir), Path(toDir))
 
-    # Create debug directory if specified
+    # Create an isolated per-call subdirectory inside debug_dir if specified
+    run_debug_path: Path | None = None
     if debug_dir is not None:
         debug_path = Path(debug_dir)
+        _check_dir_slot(debug_path)
         debug_path.mkdir(parents=True, exist_ok=True)
+        run_debug_path = Path(mkdtemp(prefix="run_", dir=debug_path))
         logger_supy.info(
-            f"Debug mode: intermediate files will be saved in {debug_path}"
+            f"Debug mode: intermediate files will be saved in {run_debug_path}"
         )
 
-    # use a persistent directory when debug_dir is provided
+    # use a persistent per-call directory when debug_dir is provided
     temp_ctx = (
         TemporaryDirectory()
-        if debug_dir is None
-        else nullcontext(str(debug_path) if debug_dir else None)
+        if run_debug_path is None
+        else nullcontext(str(run_debug_path))
     )
     with temp_ctx as dir_temp:
         # dir_temp=xx

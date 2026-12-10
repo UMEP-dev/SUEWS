@@ -17,7 +17,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from copy import deepcopy
 from dataclasses import dataclass, field
-from functools import wraps
+from functools import cache, wraps
 import math
 import numbers
 import sys
@@ -29,34 +29,13 @@ from packaging.version import InvalidVersion as _InvalidVersion
 from packaging.version import Version as _PkgVersion
 
 from ...constants import C2K
+from ...data_model.core import field_names as ledger
 from ...data_model.core.field_names import (
     SpellingClashError,
     find_spelling_clashes,
 )
 from ...data_model.core.field_renames import (
-    ALL_FIELD_RENAMES,
-    ARCHETYPEPROPERTIES_RENAMES,
-    ARCHETYPEPROPERTIES_PASCAL_RENAMES,
-    DECTRPROPERTIES_RENAMES,
-    EVETRPROPERTIES_RENAMES,
-    LAIPARAMS_RENAMES,
-    MODELPHYSICS_DEV12_RENAMES,
-    MODELPHYSICS_SUFFIX_RENAMES,
-    SNOWPARAMS_RENAMES,
-    SNOWPARAMS_INTERMEDIATE_RENAMES,
-    ARCHETYPEPROPERTIES_DEV3_RENAMES,
-    ARCHETYPEPROPERTIES_DEV6_RENAMES,
-    ARCHETYPEPROPERTIES_DEV7_RENAMES,
-    ARCHETYPEPROPERTIES_DEV12_RENAMES,
-    CO2PARAMS_RENAMES,
-    STEBBSPROPERTIES_DEV3_RENAMES,
-    STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC,
-    STEBBSPROPERTIES_DEV12_RENAMES,
-    STEBBSPROPERTIES_RENAMES,
-    SURFACEPROPERTIES_RENAMES,
-    VEGETATEDSURFACEPROPERTIES_RENAMES,
     collect_and_clear_vertical_layer_optical_nulls_in_raw_config,
-    rename_keys_recursive,
     strip_vertical_layer_cross_facet_keys_in_raw_config,
 )
 from ...data_model.core.profile import (
@@ -72,16 +51,6 @@ from ...data_model.validation.required_fields import (
     WATER_DISTRIBUTION_REQUIRED,
 )
 from .._forcing import SOIL_CONVERT_HINT
-
-# Historical rename steps must retain their outgoing dev5 spelling. The new
-# delta owns the soil selector rename, including for explicit intermediate stops.
-ALL_FIELD_RENAMES = {key: ("soil_moisture_deficit" if value == "soil_moisture" else value)
-                     for key, value in ALL_FIELD_RENAMES.items()}
-MODELPHYSICS_SUFFIX_RENAMES = {
-    key: ("soil_moisture_deficit" if value == "soil_moisture" else value)
-    for key, value in MODELPHYSICS_SUFFIX_RENAMES.items()
-    if key != "soil_moisture_deficit"
-}
 
 # ---------------------------------------------------------------------------
 # Package-version -> schema-version resolver
@@ -250,243 +219,170 @@ def _walk_site_container(cfg: dict, name: str) -> Iterable[dict]:
             yield container
 
 
-def _rename_field(arch: dict, old_name: str, new_name: str) -> bool:
-    """Rename `old_name` to `new_name` in-place on `arch`.
+def _rename_field(
+    arch: dict, old_name: str, new_name: str, cls: str, where: str
+) -> bool:
+    """Apply one ledger rename through :func:`ledger.rename_key` and log it.
 
-    Logs the rename when it fires (so the user sees their value followed
-    the rename instead of disappearing). Returns True iff a rename happened.
-    No-op when `old_name` is absent. If `new_name` already exists, the
-    user-supplied `new_name` wins (fresh value preserved over stale one).
+    A rename never overwrites or drops a value: a mapping holding another
+    spelling of the field raises :class:`YamlSpellingClashError`.
     """
-    if old_name not in arch:
-        return False
-    value = arch.pop(old_name)
-    if new_name in arch:
-        _log(
-            f"[yaml-upgrade]   rename {old_name!r} -> {new_name!r} skipped "
-            f"(target already present, dropping stale {old_name!r} value)"
-        )
-        return False
-    arch[new_name] = value
-    _log(f"[yaml-upgrade]   renamed {old_name!r} -> {new_name!r}")
-    return True
+    try:
+        renamed = ledger.rename_key(arch, cls, old_name, new_name, where)
+    except ledger.SpellingClashError as clash:
+        raise YamlSpellingClashError(clash.location, clash.clashes) from None
+    if renamed:
+        _log(f"[yaml-upgrade]   renamed {old_name!r} -> {new_name!r}")
+    return renamed
 
 
-def _apply_co2params_renames(cfg: dict) -> None:
-    """Apply the gh#1688 CO2Params naming-convention completion."""
-    for emissions in _walk_site_container(cfg, "anthropogenic_emissions"):
-        co2 = emissions.get("co2")
-        if not isinstance(co2, dict):
-            continue
-        for old_name, new_name in CO2PARAMS_RENAMES.items():
-            _rename_field(co2, old_name, new_name)
+def _refuse_node_clashes(node: dict, owner: str, where: str) -> None:
+    """Refuse when *node*, a mapping of *owner*, spells one field twice.
+
+    For handler code that moves a field across mappings (a fold, a block
+    lifted to a new key): it checks before moving, so a move never meets a
+    value already in place and never chooses between two values.
+    """
+    clashes = ledger.node_clashes(node, owner, where)
+    if clashes:
+        raise YamlSpellingClashError(where, clashes)
 
 
-def _drop_obsolete_field(arch: dict, name: str, reason: str) -> bool:
-    """Drop `name` from `arch` and log the removal with `reason`.
+def _drop_obsolete_field(
+    arch: dict, name: str, reason: str, cls: str, where: str
+) -> bool:
+    """Drop `name` from `arch`, a mapping of model class `cls`, and log why.
 
     Use when the current schema no longer carries the field at all. Logging
     is the contract: the alternative (Pydantic `extra="ignore"`) silently
     swallows user data without trace, which is exactly the bug this helper
-    exists to make impossible.
+    exists to make impossible. The drop goes through
+    :func:`ledger.drop_key`, so a mapping that also spells the field another
+    way raises :class:`YamlSpellingClashError` instead of losing both values.
     """
-    if name not in arch:
-        return False
-    arch.pop(name)
-    _log(f"[yaml-upgrade]   dropped {name!r} ({reason})")
-    return True
+    try:
+        dropped = ledger.drop_key(arch, cls, name, where)
+    except ledger.SpellingClashError as clash:
+        raise YamlSpellingClashError(clash.location, clash.clashes) from None
+    if dropped:
+        _log(f"[yaml-upgrade]   dropped {name!r} ({reason})")
+    return dropped
 
 
-# ---------------------------------------------------------------------------
-# Migration field tables
-#
-# Each table is a sequence of (source_field, ...) tuples consumed by the
-# helpers above. Keeping them at module level makes the schema deltas
-# auditable in one place and reusable across handlers that share a delta.
-# ---------------------------------------------------------------------------
+# Model classes whose renames and drops each handler applies, at every place
+# the model tree holds them (``ledger.containers``). The renames and retire
+# reasons come from the field-name ledger (#2690).
+_ARCH = frozenset({"ArchetypeProperties"})
+_STEBBS = frozenset({"StebbsProperties"})
+_PHYSICS = frozenset({"ModelPhysics"})
+_CO2 = frozenset({"CO2Params"})
+_ARCH_AND_STEBBS = _ARCH | _STEBBS
+_VEGETATED = frozenset({"EvetrProperties", "DectrProperties", "GrassProperties"})
+_ARCH_STEBBS_SNOW = _ARCH_AND_STEBBS | frozenset({"SnowParams"})
+# Category 1 of #1256: the fused names of the physics options, the land-cover
+# surfaces, their LAI blocks, the snow parameters and the roof and wall layers
+# (which carry their own copies of three surface fields).
+_CATEGORY1_OWNERS = _PHYSICS | frozenset({
+    "PavedProperties",
+    "BldgsProperties",
+    "EvetrProperties",
+    "DectrProperties",
+    "GrassProperties",
+    "BsoilProperties",
+    "WaterProperties",
+    "LAIParams",
+    "SnowParams",
+    "RoofLayer",
+    "WallLayer",
+})
+# Guards whose value conversion runs in a separate step from the pure key
+# rename: setpoint profiles split in 2026.1 -> 2026.4, the STEBBS master
+# toggle decomposes in _apply_stebbs_physics_fold, and day/night profiles
+# scale in 2026.6.dev24.
+_DEV5_RENAMES_GUARDS = frozenset({"setpoint_profile_split", "stebbs_master_toggle"})
+_CAT1_RENAMES_GUARDS = frozenset({"stebbs_master_toggle"})
+_CO2_RENAMES_GUARDS = frozenset({"day_night_profile_scale"})
 
-# 2025.12 -> 2026.1 (the #879 "clean-up of STEBBS parameters" delta, Nov 2025):
-#
-# `building_archetype`:
-#   * Wallx1 -> WallOuterCapFrac, Roofx1 -> RoofOuterCapFrac (commits 770a7db9,
-#     45b512b6).
-#
-# `stebbs`:
-#   * IndoorAirStartTemperature -> InitialIndoorTemperature
-#     OutdoorAirStartTemperature -> InitialOutdoorTemperature (semantic
-#     renames in #879).
-#   * DHWVesselEmissivity dropped (commit ae53cd31d, "clean up of dead code").
-#   * Runtime-state / view-factor / start-temperature fields moved out of
-#     user input (#879); kept here as explicit drops with a generic reason
-#     so users see their values have not silently vanished.
-_ARCH_RENAMES_2025_12_TO_2026_1: tuple[tuple[str, str], ...] = (
-    ("Wallx1", "WallOuterCapFrac"),
-    ("Roofx1", "RoofOuterCapFrac"),
-)
-_STEBBS_RENAMES_2025_12_TO_2026_1: tuple[tuple[str, str], ...] = (
-    ("IndoorAirStartTemperature", "InitialIndoorTemperature"),
-    ("OutdoorAirStartTemperature", "InitialOutdoorTemperature"),
-)
-_STEBBS_DROPS_2025_12_TO_2026_1: tuple[tuple[str, str], ...] = (
-    (
-        "DHWVesselEmissivity",
-        "removed during STEBBS clean-up Nov 2025 (commit ae53cd31d)",
-    ),
-    # Physical constants previously exposed as user input, now internal.
-    ("IndoorAirDensity", "moved to internal constant (#879)"),
-    ("IndoorAirCp", "moved to internal constant (#879)"),
-    # STEBBS view-factor fields absorbed into the runtime solver.
-    ("WallBuildingViewFactor", "moved to runtime solver state (#879)"),
-    ("WallGroundViewFactor", "moved to runtime solver state (#879)"),
-    ("WallSkyViewFactor", "moved to runtime solver state (#879)"),
-    # Legacy initial-mass temperature: superseded by InitialIndoorTemperature.
-    ("IndoorMassStartTemperature", "merged into InitialIndoorTemperature (#879)"),
-    # Runtime-state surface temperatures (now solver-driven, not user input).
-    ("WallIndoorSurfaceTemperature", "moved to runtime solver state (#879)"),
-    ("WallOutdoorSurfaceTemperature", "moved to runtime solver state (#879)"),
-    ("RoofIndoorSurfaceTemperature", "moved to runtime solver state (#879)"),
-    ("RoofOutdoorSurfaceTemperature", "moved to runtime solver state (#879)"),
-    ("GroundFloorIndoorSurfaceTemperature", "moved to runtime solver state (#879)"),
-    ("GroundFloorOutdoorSurfaceTemperature", "moved to runtime solver state (#879)"),
-    ("WindowIndoorSurfaceTemperature", "moved to runtime solver state (#879)"),
-    ("WindowOutdoorSurfaceTemperature", "moved to runtime solver state (#879)"),
-    ("InternalWallDHWVesselTemperature", "moved to runtime solver state (#879)"),
-    ("ExternalWallDHWVesselTemperature", "moved to runtime solver state (#879)"),
-    ("InternalWallWaterTankTemperature", "moved to runtime solver state (#879)"),
-    ("ExternalWallWaterTankTemperature", "moved to runtime solver state (#879)"),
-    ("WaterTankTemperature", "moved to runtime solver state (#879)"),
-    # Replaced by profile-based fields in #1038.
-    ("ApplianceUsageFactor", "replaced by ApplianceProfile (#1038)"),
-    ("TotalNumberofAppliances", "replaced by ApplianceProfile (#1038)"),
-    ("DHWDrainFlowRate", "replaced by HotWaterFlowProfile (#1038)"),
-    (
-        "DomesticHotWaterTemperatureInUseInBuilding",
-        "removed during STEBBS clean-up (#879)",
-    ),
-    (
-        "OutdoorAirAnnualTemperature",
-        "no longer a user input (#879)",
-    ),
-)
 
-# 2026.1 -> 2026.4 (current):
-# * #1240 renamed `stebbs.DeepSoilTemperature` to
-#   `stebbs.AnnualMeanAirTemperature`,
-# * #1242 removed `stebbs.MinimumVolumeOfDHWinUse` and
-#   `stebbs.MaximumVolumeOfDHWinUse`,
-# * #1261 split `building_archetype.HeatingSetpointTemperature` /
-#   `CoolingSetpointTemperature` into scalar + `*Profile` (handled
-#   separately via `_split_profile_fields` below).
-# * Additional drops from the same window (#1245 / replaced by new
-#   profile-based inputs).
-_STEBBS_RENAMES_2026_1_TO_CURRENT: tuple[tuple[str, str], ...] = (
-    ("DeepSoilTemperature", "AnnualMeanAirTemperature"),
-)
-_STEBBS_DROPS_2026_1_TO_CURRENT: tuple[tuple[str, str], ...] = (
-    ("MinimumVolumeOfDHWinUse", "removed in #1242"),
-    ("MaximumVolumeOfDHWinUse", "removed in #1242"),
-    ("ApplianceRating", "replaced by lighting/metabolism profiles"),
-    ("MetabolicRate", "replaced by MetabolismProfile"),
-)
-_ARCH_DROPS_2026_1_TO_CURRENT: tuple[tuple[str, str], ...] = (
-    ("OccupantsProfile", "replaced by MetabolismProfile"),
-)
+def _ledger_containers(
+    cfg: dict, owners: frozenset[str]
+) -> Iterable[tuple[str, str, dict]]:
+    """Yield ``(class name, location, mapping)`` for each held *owners* node."""
+    for cls, where, node in ledger.nodes(cfg):
+        if cls in owners:
+            yield cls, where, node
+
+
+def _apply_ledger_renames(
+    cfg: dict,
+    v_from: str,
+    v_to: str,
+    owners: frozenset[str],
+    *,
+    include_guards: frozenset[str] = frozenset(),
+) -> None:
+    """Apply the field-name ledger's renames after *v_from* up to *v_to*.
+
+    The renames come from :func:`ledger.renames_between`, one hop at a
+    time in the order the ledger records them, for every node of the model
+    classes named in *owners*. Each hop goes through ``_rename_field``, which
+    is logged and refuses a hop whose target is already held.
+    """
+    for cls, where, node in _ledger_containers(cfg, owners):
+        for old, new in ledger.renames_between(
+            cls, v_from, v_to, include_guards=include_guards
+        ):
+            _rename_field(node, old, new, cls, where)
+
+
+def _apply_first_ledger_renames_strict(
+    cfg: dict,
+    v_from: str,
+    v_to: str,
+    owners: frozenset[str],
+    ref: str,
+    *,
+    include_guards: frozenset[str] = frozenset(),
+) -> None:
+    """Apply change *ref*'s first ledger rename of each field, keeping key order.
+
+    The pairs come from :func:`ledger.first_renames`: a field the document
+    spells by its *v_from* name takes one hop if *ref* made it, and every
+    other hop is left to the handlers that follow. The new key takes the old
+    key's place in its mapping. A hop whose target is already held is refused,
+    as in ``_rename_field``.
+    """
+    for cls, where, node in _ledger_containers(cfg, owners):
+        for old, new in ledger.first_renames(
+            cls, v_from, v_to, ref, include_guards=include_guards
+        ):
+            _rename_field(node, old, new, cls, where)
+
+
+def _apply_ledger_drops(
+    cfg: dict, v_from: str, v_to: str, owners: frozenset[str]
+) -> None:
+    """Drop every unguarded field retired in *(v_from, v_to]* for *owners*."""
+    for cls, where, node in _ledger_containers(cfg, owners):
+        for name, reason in ledger.retired_between(cls, v_from, v_to):
+            _drop_obsolete_field(node, name, reason, cls, where)
+
+
+def _apply_co2params_renames(cfg: dict) -> None:
+    """Apply the gh#1688 CO2Params naming-convention completion."""
+    _apply_ledger_renames(
+        cfg,
+        "2026.6.dev2",
+        "2026.6.dev3",
+        _CO2,
+        include_guards=_CO2_RENAMES_GUARDS,
+    )
+
 
 _PROFILE_RENAME_PAIRS: tuple[tuple[str, float], ...] = (
     ("HeatingSetpointTemperature", 18.0),
     ("CoolingSetpointTemperature", 27.0),
 )
-
-# Category 5 of #1256 (gh#1327), shipping under the 2026.5.dev1 schema
-# label — the first dev bump after 2026.5 Category 1, following the
-# dev-label convention in `.claude/rules/python/schema-versioning.md`:
-# eight STEBBS ArchetypeProperties fields with the fused `ext` fragment
-# renamed to the spelt-out `External` form. Declared inline (not sourced
-# from ARCHETYPEPROPERTIES_RENAMES after gh#1334) because ARCHETYPEPROPERTIES_RENAMES
-# now maps directly to the 2026.5.dev3 snake_case final — the Cat 5 stop
-# at the intermediate PascalCase shape has to live somewhere.
-_ARCH_EXT_RENAMES_2026_5_TO_DEV1: tuple[tuple[str, str], ...] = (
-    ("WallextThickness", "WallExternalThickness"),
-    ("WallextEffectiveConductivity", "WallExternalEffectiveConductivity"),
-    ("WallextDensity", "WallExternalDensity"),
-    ("WallextCp", "WallExternalCp"),
-    ("RoofextThickness", "RoofExternalThickness"),
-    ("RoofextEffectiveConductivity", "RoofExternalEffectiveConductivity"),
-    ("RoofextDensity", "RoofExternalDensity"),
-    ("RoofextCp", "RoofExternalCp"),
-)
-
-# Category 1 pairs only — fused -> Cat-1 snake_case-with-suffix (e.g.
-# `netradiationmethod` -> `net_radiation_method`). This mapping is
-# declared inline (not imported from field_renames.py) because the
-# Python registry's ``MODELPHYSICS_RENAMES`` now short-circuits straight
-# to the Cat 2+3 final (``net_radiation`` etc.). The migrator still
-# needs an explicit Cat 1 stop when a caller pins
-# ``--target-version 2026.5``. ARCHETYPEPROPERTIES_RENAMES is excluded
-# — those land separately via `_apply_arch_ext_renames` so each rename
-# emits its own log line (TestNoSilentFieldDrops gate).
-_MODELPHYSICS_CAT1_RENAMES: dict[str, str] = {
-    "netradiationmethod": "net_radiation_method",
-    "emissionsmethod": "emissions_method",
-    "storageheatmethod": "storage_heat_method",
-    "ohmincqf": "ohm_inc_qf",
-    "roughlenmommethod": "roughness_length_momentum_method",
-    "roughlenheatmethod": "roughness_length_heat_method",
-    "stabilitymethod": "stability_method",
-    "smdmethod": "smd_method",
-    "waterusemethod": "water_use_method",
-    "rslmethod": "rsl_method",
-    "faimethod": "fai_method",
-    "rsllevel": "rsl_level",
-    "gsmodel": "gs_model",
-    "snowuse": "snow_use",
-    "stebbsmethod": "stebbs_method",
-    "rcmethod": "rc_method",
-}
-# Snow Category 1 pairs only — fused -> Cat 1 snake_case (e.g.
-# `preciplimit` -> `precip_limit`). Declared inline because
-# SNOWPARAMS_RENAMES now short-circuits straight to the 2026.5.dev3 final
-# (`preciplimit` -> `temperature_rain_snow_threshold` etc.); the migrator
-# still needs an explicit Cat 1 stop when a caller pins
-# ``--target-version 2026.5``.
-_SNOWPARAMS_CAT1_RENAMES: dict[str, str] = {
-    "crwmax": "water_holding_capacity_max",
-    "crwmin": "water_holding_capacity_min",
-    "preciplimit": "precip_limit",
-    "preciplimitalb": "precip_limit_albedo",
-    "snowalbmax": "snow_albedo_max",
-    "snowalbmin": "snow_albedo_min",
-    "snowdensmin": "snow_density_min",
-    "snowdensmax": "snow_density_max",
-    "snowlimbldg": "snow_limit_building",
-    "snowlimpaved": "snow_limit_paved",
-    "tempmeltfact": "temp_melt_factor",
-    "radmeltfact": "rad_melt_factor",
-}
-
-_CATEGORY1_ONLY_RENAMES: dict[str, str] = {
-    **_MODELPHYSICS_CAT1_RENAMES,
-    **SURFACEPROPERTIES_RENAMES,
-    **LAIPARAMS_RENAMES,
-    **VEGETATEDSURFACEPROPERTIES_RENAMES,
-    **EVETRPROPERTIES_RENAMES,
-    **DECTRPROPERTIES_RENAMES,
-    **_SNOWPARAMS_CAT1_RENAMES,
-}
-
-# Categories 2 + 3 of #1256 (gh#1321), shipping under the 2026.5.dev2
-# schema label: 15 ModelPhysics fields with the redundant `_method` /
-# `_model` suffix stripped and/or domain abbreviations expanded. Sourced
-# from MODELPHYSICS_SUFFIX_RENAMES so field_renames.py stays the single
-# registry for the Pydantic shim. The extra ``(setpointmethod, setpoint)``
-# pair is appended because the Schema 2026.5 shape still carries the
-# fused ``setpointmethod`` key (missed by Category 1) — only the 2026.5
-# -> 2026.5.dev2 migrator needs to rewrite it since the Pydantic shim
-# already handles the fused -> final case via MODELPHYSICS_RENAMES.
-# Every rename emits its own log line (TestNoSilentFieldDrops gate).
-_MODELPHYSICS_SUFFIX_RENAMES_TABLE: tuple[tuple[str, str], ...] = tuple(
-    MODELPHYSICS_SUFFIX_RENAMES.items()
-) + (("setpointmethod", "setpoint"),)
 
 _STEBBS_MASTER_ALIAS_KEYS: tuple[str, ...] = (
     "stebbs",
@@ -511,149 +407,6 @@ def _reject_duplicate_stebbs_master_aliases(physics: dict) -> list[str]:
     return aliases
 
 
-# gh#1334 (2026.5.dev2 -> 2026.5.dev3): convert STEBBS PascalCase to snake_case
-# on the full user-facing YAML surface plus opaque-abbreviation clean-ups in
-# SnowParams. Three tables — one per container affected under `site.properties`.
-# Sourced from the class dicts in field_renames.py so that registry stays the
-# single authoritative mapping.
-_ARCH_RENAMES_DEV2_TO_DEV3: tuple[tuple[str, str], ...] = tuple(
-    # Iterate only over the PascalCase entries (skip the pre-gh#1327 `Wallext`
-    # legacy fused keys — a 2026.5.dev2 YAML has already been upgraded past
-    # those through the Cat 5 intermediate handler, so they will not appear
-    # here). The `WallExternal*` / `RoofExternal*` pairs come from
-    # ARCHETYPEPROPERTIES_PASCAL_RENAMES; everything else is in
-    # ARCHETYPEPROPERTIES_RENAMES keyed by its own PascalCase form.
-    (old, new)
-    for old, new in ARCHETYPEPROPERTIES_RENAMES.items()
-    if not (old.startswith("Wallext") or old.startswith("Roofext"))
-) + tuple(ARCHETYPEPROPERTIES_PASCAL_RENAMES.items())
-
-_STEBBS_RENAMES_DEV2_TO_DEV3: tuple[tuple[str, str], ...] = tuple(
-    STEBBSPROPERTIES_RENAMES.items()
-)
-
-# SnowParams: the six pre-existing intermediate renames (precip_limit ->
-# temperature_rain_snow_threshold etc.) PLUS the five new snake_case
-# renames for fields that had no fused predecessor (tau_a -> tau_cold_snow,
-# etc.). A 2026.5.dev2 YAML carries the intermediate snake_case keys, not
-# the fused legacy, so the migrator sources from
-# SNOWPARAMS_INTERMEDIATE_RENAMES for the first six and picks out the
-# "self-keyed" entries in SNOWPARAMS_RENAMES for the remaining five.
-_SNOW_RENAMES_DEV2_TO_DEV3: tuple[tuple[str, str], ...] = tuple(
-    SNOWPARAMS_INTERMEDIATE_RENAMES.items()
-) + (
-    ("tau_a", "tau_cold_snow"),
-    ("tau_f", "tau_melting_snow"),
-    ("tau_r", "tau_refreezing_snow"),
-    ("snowprof_24hr", "snow_profile_24hr"),
-    ("narp_emis_snow", "narp_emissivity_snow"),
-)
-
-# gh#1334 follow-through (2026.5.dev3 -> 2026.5.dev4): unify the STEBBS
-# hot-water subsystem under a single `hot_water_*` prefix. Drops the
-# opaque `dhw_` acronym and the split `water_tank_*` sibling so the
-# YAML surface carries one prefix with `_tank_` / `_vessel_` component
-# qualifiers. Sourced from the intermediate dicts in field_renames.py
-# so that registry remains the single authoritative mapping.
-_ARCH_RENAMES_DEV3_TO_DEV4: tuple[tuple[str, str], ...] = tuple(
-    ARCHETYPEPROPERTIES_DEV3_RENAMES.items()
-)
-
-_STEBBS_RENAMES_DEV3_TO_DEV4: tuple[tuple[str, str], ...] = tuple(
-    STEBBSPROPERTIES_DEV3_RENAMES.items()
-)
-
-# Schema 2026.5.dev6 -> 2026.5.dev7: apply Rule 2 of the SUEWS naming
-# convention to ArchetypeProperties bulk-material and surface optical fields
-# (44 renames). Pure key reorder; no data transformation. Sourced from the
-# canonical dict in field_renames.py.
-_ARCH_RENAMES_DEV6_TO_DEV7: tuple[tuple[str, str], ...] = tuple(
-    ARCHETYPEPROPERTIES_DEV6_RENAMES.items()
-)
-
-
-# Schema 2026.5.dev10 -> 2026.5.dev11: naming-convention completion for the
-# STEBBS building model, combining two independent rename groups in a single
-# bump (gh#1392 + gh#1394). ArchetypeProperties Tier-1 completion (16 renames:
-# archetype_* namespace, area_*/ratio_* geometry, power_*/temperature_air_*/
-# volume_hot_water_tank/profile_* HVAC) on the `building_archetype` container, and
-# StebbsProperties Rule-2 reorder (44 renames) on the `stebbs` container. Both
-# are pure key reorders sourced from the canonical dicts in field_renames.py.
-#
-# The StebbsProperties list leaves out the renames that the dev11 -> dev12
-# step reverts (today only `daylight_control` -> `control_daylight`). The two
-# steps always run back to back in `_migrate_2026_5_to_current`, so applying
-# the reverted edge only renamed a field and renamed it back, logging two
-# contradictory lines for one unchanged field (gh#2555). The Pydantic chain
-# and the composed raw-YAML map already leave the reverted edge out.
-_ARCH_RENAMES_TIER1_TO_DEV11: tuple[tuple[str, str], ...] = tuple(
-    ARCHETYPEPROPERTIES_DEV7_RENAMES.items()
-)
-_STEBBS_RENAMES_RULE2_TO_DEV11: tuple[tuple[str, str], ...] = tuple(
-    STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC.items()
-)
-
-# Fields dropped at dev10 -> dev11 (D. Hertwig col D, 2026-05). Each drop carries
-# a reason so the removal is logged rather than swallowed by Pydantic
-# ``extra="ignore"`` (``TestNoSilentFieldDrops`` enforces this).
-_ARCH_DROPS_TO_DEV11: tuple[tuple[str, str], ...] = (
-    (
-        "building_type",
-        "unused by the STEBBS kernel (hardcoded to 'None'); removed per the "
-        "Reading STEBBS team review (gh#1392)",
-    ),
-    (
-        # Pre-gh#1334 PascalCase spelling: older YAMLs reach the dev10 -> dev11
-        # step still carrying `BuildingType` (no longer snaked, since the rename
-        # entry was removed with the field). Drop it under the same reason.
-        "BuildingType",
-        "unused by the STEBBS kernel (hardcoded to 'None'); removed per the "
-        "Reading STEBBS team review (gh#1392)",
-    ),
-)
-
-# StebbsProperties fields dropped at dev10 -> dev11 (D. Hertwig col D, 2026-05).
-# The two hot-water-tank view factors were dead inputs: the STEBBS radiative
-# transfer hardcodes BVF_tank=0.0 / MVF_tank=1.0 and never read them.
-_STEBBS_DROPS_TO_DEV11: tuple[tuple[str, str], ...] = (
-    (
-        "hot_water_tank_building_wall_view_factor",
-        "dead input - STEBBS radiative transfer hardcodes the tank-wall view "
-        "factor (BVF_tank=0.0); never consumed (gh#1392)",
-    ),
-    (
-        "hot_water_tank_internal_mass_view_factor",
-        "dead input - STEBBS radiative transfer hardcodes the tank-internal-mass "
-        "view factor (MVF_tank=1.0); never consumed (gh#1392)",
-    ),
-    (
-        "HotWaterTankBuildingWallViewFactor",
-        "dead input - STEBBS radiative transfer hardcodes the tank-wall view "
-        "factor (BVF_tank=0.0); never consumed (gh#1392)",
-    ),
-    (
-        "HotWaterTankInternalMassViewFactor",
-        "dead input - STEBBS radiative transfer hardcodes the tank-internal-mass "
-        "view factor (MVF_tank=1.0); never consumed (gh#1392)",
-    ),
-)
-
-# Schema 2026.5.dev11 -> 2026.5.dev12: align STEBBS and Archetype field names
-# with the Reading STEBBS team's "Column D" naming (gh#1392 follow-up;
-# D. Hertwig / S. Rognone, 2026-05). Pure snake->snake key reorders. The ten
-# StebbsProperties renames apply to the `stebbs` container; the six
-# ArchetypeProperties renames (qualifier-first powers + setpoints/profiles)
-# apply to the `building_archetype` container. Sourced directly from the two
-# DEV12 rename dicts so the migrator, the Pydantic shim, and the raw-YAML
-# precheck path all draw from a single source of truth.
-_STEBBS_RENAMES_STRAGGLERS_TO_DEV12: tuple[tuple[str, str], ...] = tuple(
-    STEBBSPROPERTIES_DEV12_RENAMES.items()
-)
-_ARCH_RENAMES_COLUMN_D_TO_DEV12: tuple[tuple[str, str], ...] = tuple(
-    ARCHETYPEPROPERTIES_DEV12_RENAMES.items()
-)
-
-
 # ---------------------------------------------------------------------------
 # Handlers
 # ---------------------------------------------------------------------------
@@ -676,12 +429,7 @@ def _identity(cfg: dict) -> dict:
     """Return the config after the defensive strip (schema version matches)."""
     validate_active_soil_depth_raw(cfg)
     cfg = _strip_internal_only_fields(cfg)
-    for arch in _walk_site_container(cfg, "building_archetype"):
-        for name, reason in _ARCH_DROPS_TO_DEV11:
-            _drop_obsolete_field(arch, name, reason)
-    for stebbs in _walk_site_container(cfg, "stebbs"):
-        for name, reason in _STEBBS_DROPS_TO_DEV11:
-            _drop_obsolete_field(stebbs, name, reason)
+    _apply_ledger_drops(cfg, "2026.4", "2026.5", _ARCH_AND_STEBBS)
     return cfg
 
 
@@ -805,126 +553,61 @@ def _migrate_2025_12_to_2026_1(cfg: dict) -> dict:
     source field is absent.
     """
     cfg = _strip_internal_only_fields(cfg)
-    for arch in _walk_site_container(cfg, "building_archetype"):
-        for old, new in _ARCH_RENAMES_2025_12_TO_2026_1:
-            _rename_field(arch, old, new)
-    for stebbs in _walk_site_container(cfg, "stebbs"):
-        for old, new in _STEBBS_RENAMES_2025_12_TO_2026_1:
-            _rename_field(stebbs, old, new)
-        for name, reason in _STEBBS_DROPS_2025_12_TO_2026_1:
-            _drop_obsolete_field(stebbs, name, reason)
-    for land_cover in _walk_site_container(cfg, "land_cover"):
-        for surface_name in ("evetr", "dectr", "grass"):
-            surface = land_cover.get(surface_name)
-            if isinstance(surface, dict):
-                _drop_obsolete_field(
-                    surface,
-                    "alb",
-                    "replaced by alb_min/alb_max and initial-state alb_id",
-                )
-    return cfg
-
-
-def _migrate_2026_1_to_current(cfg: dict) -> dict:
-    """Upgrade 2026.1-shaped YAMLs to the current `2026.4` schema.
-
-    Covers the structural deltas that landed between 2026.1.28 and 2026.4.3:
-
-    * #1240 renamed `stebbs.DeepSoilTemperature` to
-      `stebbs.AnnualMeanAirTemperature`,
-    * #1242 removed `stebbs.MinimumVolumeOfDHWinUse` and
-      `stebbs.MaximumVolumeOfDHWinUse`,
-    * #1261 split the STEBBS heating/cooling setpoint fields under
-      `building_archetype` into a scalar plus a `*Profile` sibling and
-      gated the schedule on `model.physics.setpointmethod`.
-
-    When the input carries profile-shaped setpoints (2026.1 source), the
-    handler relocates the hourly values into the new `*Profile` keys (seeding
-    the scalar from the first working-day entry) and sets
-    `setpointmethod = 2` (SCHEDULED) so the migrated run honours the supplied
-    schedule. When the input carries only scalar setpoints (the chained
-    2025.12 path — see `_migrate_2025_12_to_current`), `setpointmethod` is
-    left at its default of 0 (CONSTANT) so the user-supplied scalars continue
-    to drive the run; flipping to SCHEDULED here would null the scalars in
-    Phase B validation and replace them with the off-default profiles
-    (heating 0 C, cooling 100 C), silently disabling heating/cooling.
-    """
-    cfg = _strip_internal_only_fields(cfg)
-    any_profile_split = False
-    for arch in _walk_site_container(cfg, "building_archetype"):
-        if _split_profile_fields(arch):
-            any_profile_split = True
-    for stebbs in _walk_site_container(cfg, "stebbs"):
-        for old, new in _STEBBS_RENAMES_2026_1_TO_CURRENT:
-            _rename_field(stebbs, old, new)
-        for name, reason in _STEBBS_DROPS_2026_1_TO_CURRENT:
-            _drop_obsolete_field(stebbs, name, reason)
-    if any_profile_split:
-        physics = cfg.setdefault("model", {}).setdefault("physics", {})
-        physics["setpointmethod"] = {"value": 2}
+    _apply_ledger_renames(cfg, "2025.12", "2026.1", _ARCH_AND_STEBBS)
+    _apply_ledger_drops(cfg, "2025.12", "2026.1", _STEBBS | _VEGETATED)
     return cfg
 
 
 def _apply_arch_ext_renames(cfg: dict) -> None:
     """Rename the eight STEBBS ext fields in place with per-key log lines.
 
-    Using ``_rename_field`` (rather than ``rename_keys_recursive``) on the
-    ``building_archetype`` container is what makes each rename visible to
-    the ``TestNoSilentFieldDrops`` audit — silent transforms via the
-    generic recursive helper would fail that gate.
+    Using ``_rename_field`` on the ``building_archetype`` container is what
+    makes each rename visible to the ``TestNoSilentFieldDrops`` audit.
     """
-    for arch in _walk_site_container(cfg, "building_archetype"):
-        for old, new in _ARCH_EXT_RENAMES_2026_5_TO_DEV1:
-            _rename_field(arch, old, new)
+    _apply_ledger_renames(
+        cfg, "2026.4", "2026.5", _ARCH, include_guards=_DEV5_RENAMES_GUARDS
+    )
 
 
 def _apply_modelphysics_suffix_renames(cfg: dict) -> None:
     """Apply the 15 Category 2+3 renames under ``model.physics`` in place.
 
     Per-field logging via ``_rename_field`` keeps each rename visible to
-    the ``TestNoSilentFieldDrops`` audit (the same reason the ext rename
-    uses this helper rather than ``rename_keys_recursive``).
+    the ``TestNoSilentFieldDrops`` audit.
     """
-    model = cfg.get("model")
-    if not isinstance(model, dict):
-        return
-    physics = model.get("physics")
-    if not isinstance(physics, dict):
-        return
-    _reject_duplicate_stebbs_master_aliases(physics)
-    leaf_conflicts = _stebbs_leaf_alias_conflicts(physics)
-    if leaf_conflicts:
-        raise YamlUpgradeError(
-            "Multiple flat STEBBS physics switches map to the same nested leaf "
-            f"({_format_stebbs_leaf_alias_conflicts(leaf_conflicts)}). Use only "
-            "one spelling."
-        )
-    for old, new in _MODELPHYSICS_SUFFIX_RENAMES_TABLE:
-        _rename_field(physics, old, new)
+    _apply_ledger_renames(
+        cfg, "2026.4", "2026.5", _PHYSICS, include_guards=_DEV5_RENAMES_GUARDS
+    )
 
 
 # gh#1456: dev12 -> dev13 STEBBS flat -> nested fold.
 #
 # The five non-master STEBBS switches move under model.physics.stebbs at the
-# leaf names below; the master toggle (`stebbs`, a tri-state integer) is
-# decomposed into stebbs.enabled + stebbs.parameters. Renames flow through
-# _rename_field so each move is logged (TestNoSilentFieldDrops enforces this).
-# When this fold runs after the dev11 -> dev12 Column D straggler renames the
-# flat capacitance key is already spelled `capacitance`; the older
-# `outer_cap_fraction` / fused `rcmethod` spellings are accepted too so a
-# hand-written legacy YAML still folds. All three relocate to stebbs.capacitance.
-_STEBBS_PHYSICS_LEAF_RENAMES_TO_DEV12: tuple[tuple[str, str], ...] = (
-    ("capacitance", "capacitance"),
-    ("outer_cap_fraction", "capacitance"),
-    ("rcmethod", "capacitance"),
-    ("rc_method", "capacitance"),
-    ("setpoint", "setpoint"),
-    ("setpointmethod", "setpoint"),
-    ("same_albedo_wall", "same_albedo_wall"),
-    ("same_albedo_roof", "same_albedo_roof"),
-    ("same_emissivity_wall", "same_emissivity_wall"),
-    ("same_emissivity_roof", "same_emissivity_roof"),
-)
+# leaf names the ledger gives (see _stebbs_physics_leaf_renames); the master
+# toggle (`stebbs`, a tri-state integer) is decomposed into
+# stebbs.enabled + stebbs.parameters. When this fold runs after the
+# dev11 -> dev12 Column D straggler renames the flat capacitance key is
+# already spelled `capacitance`; the older `outer_cap_fraction` / fused
+# `rcmethod` spellings are accepted too so a hand-written legacy YAML still
+# folds. All three relocate to stebbs.capacitance.
+@cache
+def _stebbs_physics_leaf_renames() -> tuple[tuple[str, str], ...]:
+    """Return ``(spelling, leaf)`` for every flat STEBBS switch the fold moves.
+
+    Read from the field-name ledger: each ``ModelPhysics`` spelling whose
+    field folds to ``stebbs.<leaf>`` (``rcmethod``, ``rc_method``,
+    ``outer_cap_fraction`` and ``capacitance`` all reach
+    ``stebbs.capacitance``). The tri-state master toggle (``stebbs.enabled``)
+    is left out: splitting its value stays handler code. The fold also
+    accepts these spellings inside an already nested block. The ledger dates
+    the fold at 2026.5 (its development steps were collapsed there), and the
+    view is read at that version so a later fold cannot change this step.
+    """
+    return tuple(
+        (spelling, path.split(".", 1)[1])
+        for spelling, path in ledger.folds_for("ModelPhysics", "2026.5").items()
+        if path.startswith("stebbs.") and path != "stebbs.enabled"
+    )
 
 
 def _stebbs_flat_leaf_siblings(physics: dict) -> list[str]:
@@ -932,7 +615,7 @@ def _stebbs_flat_leaf_siblings(physics: dict) -> list[str]:
     return sorted(
         {
             old_key
-            for old_key, _leaf in _STEBBS_PHYSICS_LEAF_RENAMES_TO_DEV12
+            for old_key, _leaf in _stebbs_physics_leaf_renames()
             if old_key in physics
         }
     )
@@ -941,7 +624,7 @@ def _stebbs_flat_leaf_siblings(physics: dict) -> list[str]:
 def _stebbs_leaf_alias_conflicts(physics: dict) -> list[tuple[str, list[str]]]:
     """Return flat STEBBS alias groups that would collide after folding."""
     present_by_leaf: dict[str, list[str]] = {}
-    for old_key, nested_leaf in _STEBBS_PHYSICS_LEAF_RENAMES_TO_DEV12:
+    for old_key, nested_leaf in _stebbs_physics_leaf_renames():
         if old_key in physics:
             present_by_leaf.setdefault(nested_leaf, []).append(old_key)
     return [
@@ -1008,7 +691,7 @@ def _apply_stebbs_physics_fold(cfg: dict) -> None:
     rcmethod -> stebbs.capacitance, setpoint / setpointmethod -> stebbs.setpoint,
     and the four same_* switches under the nested object. No-op when the YAML is
     already nested (the master toggle's keys are enabled/parameters/...). Each
-    move is logged via _rename_field; no silent drops.
+    move is logged; no silent drops.
     """
     model = cfg.get("model")
     if not isinstance(model, dict):
@@ -1020,14 +703,17 @@ def _apply_stebbs_physics_fold(cfg: dict) -> None:
     master_aliases = _reject_duplicate_stebbs_master_aliases(physics)
     master_alias = master_aliases[0] if master_aliases else None
     existing = physics.get("stebbs")
+    leaf_renames = _stebbs_physics_leaf_renames()
     nested_keys = {
         "enabled",
         "parameters",
-        *[old for old, _new in _STEBBS_PHYSICS_LEAF_RENAMES_TO_DEV12],
-        *[new for _old, new in _STEBBS_PHYSICS_LEAF_RENAMES_TO_DEV12],
+        "parameter_source",
+        *[old for old, _new in leaf_renames],
+        *[new for _old, new in leaf_renames],
     }
-    already_nested = isinstance(existing, dict) and any(
-        k in existing for k in nested_keys
+    already_nested = isinstance(existing, dict) and (
+        any(k in existing for k in nested_keys)
+        or (existing and ledger.is_fold_block_mapping("ModelPhysics", "stebbs", existing))
     )
 
     if already_nested:
@@ -1068,7 +754,7 @@ def _apply_stebbs_physics_fold(cfg: dict) -> None:
             "one spelling."
         )
 
-    for old_nested, nested_leaf in _STEBBS_PHYSICS_LEAF_RENAMES_TO_DEV12:
+    for old_nested, nested_leaf in leaf_renames:
         if old_nested == nested_leaf or old_nested not in stebbs_block:
             continue
         if nested_leaf in stebbs_block:
@@ -1085,7 +771,7 @@ def _apply_stebbs_physics_fold(cfg: dict) -> None:
                 f"'stebbs.{nested_leaf}'"
             )
 
-    for old_flat, nested_leaf in _STEBBS_PHYSICS_LEAF_RENAMES_TO_DEV12:
+    for old_flat, nested_leaf in leaf_renames:
         if old_flat in physics:
             if nested_leaf in stebbs_block:
                 physics.pop(old_flat)
@@ -1113,14 +799,21 @@ def _migrate_2026_4_to_2026_5(cfg: dict) -> dict:
     ``DectrProperties`` / ``SnowParams`` rewritten to ``snake_case``
     (e.g. ``netradiationmethod`` -> ``net_radiation_method``,
     ``soildepth`` -> ``soil_depth``, ``baset`` -> ``base_temperature``,
-    ``crwmax`` -> ``water_holding_capacity_max``). Full mapping lives
-    in ``src/supy/data_model/core/field_renames.py``.
+    ``crwmax`` -> ``water_holding_capacity_max``). The renames are read
+    from the field-name ledger (``field_names``): each field of the
+    Category 1 owner classes takes its first rename after 2026.4, in
+    place; the handlers that follow take the later hops.
     """
     cfg = _strip_internal_only_fields(cfg)
-    try:
-        return rename_keys_recursive(cfg, _CATEGORY1_ONLY_RENAMES)
-    except ValueError as exc:
-        raise YamlUpgradeError(str(exc)) from exc
+    _apply_first_ledger_renames_strict(
+        cfg,
+        "2026.4",
+        "2026.5",
+        _CATEGORY1_OWNERS,
+        "#1256",
+        include_guards=_CAT1_RENAMES_GUARDS,
+    )
+    return cfg
 
 
 def _apply_stebbs_snake_renames(cfg: dict) -> None:
@@ -1140,15 +833,13 @@ def _apply_stebbs_snake_renames(cfg: dict) -> None:
     Each rename flows through ``_rename_field`` so a per-field log line
     is emitted (``TestNoSilentFieldDrops`` enforces this).
     """
-    for arch in _walk_site_container(cfg, "building_archetype"):
-        for old, new in _ARCH_RENAMES_DEV2_TO_DEV3:
-            _rename_field(arch, old, new)
-    for stebbs in _walk_site_container(cfg, "stebbs"):
-        for old, new in _STEBBS_RENAMES_DEV2_TO_DEV3:
-            _rename_field(stebbs, old, new)
-    for snow in _walk_site_container(cfg, "snow"):
-        for old, new in _SNOW_RENAMES_DEV2_TO_DEV3:
-            _rename_field(snow, old, new)
+    _apply_ledger_renames(
+        cfg,
+        "2026.4",
+        "2026.5",
+        _ARCH_STEBBS_SNOW,
+        include_guards=_DEV5_RENAMES_GUARDS,
+    )
 
 
 def _apply_hot_water_unification_renames(cfg: dict) -> None:
@@ -1162,12 +853,13 @@ def _apply_hot_water_unification_renames(cfg: dict) -> None:
     Each rename flows through ``_rename_field`` so a per-field log line
     is emitted (``TestNoSilentFieldDrops`` enforces this).
     """
-    for arch in _walk_site_container(cfg, "building_archetype"):
-        for old, new in _ARCH_RENAMES_DEV3_TO_DEV4:
-            _rename_field(arch, old, new)
-    for stebbs in _walk_site_container(cfg, "stebbs"):
-        for old, new in _STEBBS_RENAMES_DEV3_TO_DEV4:
-            _rename_field(stebbs, old, new)
+    _apply_ledger_renames(
+        cfg,
+        "2026.4",
+        "2026.5",
+        _ARCH_AND_STEBBS,
+        include_guards=_DEV5_RENAMES_GUARDS,
+    )
 
 
 def _apply_forcing_subobject_restructure(cfg: dict) -> dict:
@@ -1177,6 +869,7 @@ def _apply_forcing_subobject_restructure(cfg: dict) -> dict:
     fields (gh#1373 disaggregation; resampling policy) have a stable home.
     The old value is preserved verbatim under ``forcing.file``: bare string,
     list of strings, or ``{value: ...}`` RefValue mapping all round-trip.
+    Refuses ``forcing_file`` beside ``forcing.file`` via the ledger clash check.
     """
     model = cfg.get("model")
     if not isinstance(model, dict):
@@ -1186,27 +879,15 @@ def _apply_forcing_subobject_restructure(cfg: dict) -> dict:
         return cfg
     if "forcing_file" not in control:
         return cfg
-
-    old_value = control.pop("forcing_file")
-    forcing = control.setdefault("forcing", {})
+    _refuse_node_clashes(control, "ModelControl", "model.control")
+    forcing = control.get("forcing", {})
     if not isinstance(forcing, dict):
-        # User has manually set forcing to a non-dict; replace with a
-        # dict so the legacy value has somewhere to land.
-        forcing = {"file": old_value}
-        control["forcing"] = forcing
-        _log(
-            "Migrated model.control.forcing_file -> model.control.forcing.file (gh#1372)"
+        raise YamlUpgradeError(
+            "model.control.forcing is not a mapping, so 'forcing_file' has no "
+            "'forcing.file' to move to; remove one of them."
         )
-        return cfg
-    if "file" in forcing:
-        # Both keys present: the new shape wins; mirror the symmetric
-        # _apply_output_subobject_restructure semantics.
-        _log(
-            "[yaml-upgrade]   dropped 'forcing_file' (already migrated; "
-            "'forcing.file' wins)"
-        )
-        return cfg
-    forcing["file"] = old_value
+    control["forcing"] = forcing
+    forcing["file"] = control.pop("forcing_file")
     _log("Migrated model.control.forcing_file -> model.control.forcing.file (gh#1372)")
     return cfg
 
@@ -1217,10 +898,12 @@ def _apply_output_subobject_restructure(cfg: dict) -> dict:
     gh#1372 follow-up: introduces an OutputControl sub-object so the
     ``model.control`` surface is uniform with the new ``forcing:`` block.
     The dict form is preserved verbatim under ``output``, with the inner
-    ``path`` field renamed to ``dir`` (clarifies it as a directory).
-    The legacy string form (silently ignored since 2025.10.15) is
-    dropped with a logged reason. If both ``output_file`` and ``output``
-    are present, ``output`` wins and the legacy key is dropped.
+    ``path`` field renamed to ``dir`` through the ledger (so ``path`` beside
+    ``dir`` is refused). The legacy string form (silently ignored since
+    2025.10.15) is dropped with a logged reason. Because ``output_file`` ->
+    ``output`` is guarded in the ledger (``output_file_string_form``), if both
+    ``output_file`` and ``output`` are present, ``output`` wins and the legacy
+    key is dropped with a log line.
     """
     model = cfg.get("model")
     if not isinstance(model, dict):
@@ -1241,9 +924,10 @@ def _apply_output_subobject_restructure(cfg: dict) -> dict:
         return cfg
 
     if isinstance(legacy, dict):
-        migrated = {k: v for k, v in legacy.items() if k != "path"}
-        if "path" in legacy and "dir" not in migrated:
-            migrated["dir"] = legacy["path"]
+        migrated = dict(legacy)
+        if _rename_field(
+            migrated, "path", "dir", "OutputControl", "model.control.output_file"
+        ):
             _log("[yaml-upgrade]   renamed 'output_file.path' -> 'output.dir'")
         control["output"] = migrated
         _log(
@@ -1273,9 +957,9 @@ def _apply_arch_rule2_renames(cfg: dict) -> None:
     Each rename flows through ``_rename_field`` so a per-field log line
     is emitted (``TestNoSilentFieldDrops`` enforces this).
     """
-    for arch in _walk_site_container(cfg, "building_archetype"):
-        for old, new in _ARCH_RENAMES_DEV6_TO_DEV7:
-            _rename_field(arch, old, new)
+    _apply_ledger_renames(
+        cfg, "2026.4", "2026.5", _ARCH, include_guards=_DEV5_RENAMES_GUARDS
+    )
 
 
 def _apply_naming_completion_renames(cfg: dict) -> None:
@@ -1293,16 +977,14 @@ def _apply_naming_completion_renames(cfg: dict) -> None:
     Each rename flows through ``_rename_field`` so a per-field log line
     is emitted (``TestNoSilentFieldDrops`` enforces this).
     """
-    for arch in _walk_site_container(cfg, "building_archetype"):
-        for old, new in _ARCH_RENAMES_TIER1_TO_DEV11:
-            _rename_field(arch, old, new)
-        for name, reason in _ARCH_DROPS_TO_DEV11:
-            _drop_obsolete_field(arch, name, reason)
-    for stebbs in _walk_site_container(cfg, "stebbs"):
-        for old, new in _STEBBS_RENAMES_RULE2_TO_DEV11:
-            _rename_field(stebbs, old, new)
-        for name, reason in _STEBBS_DROPS_TO_DEV11:
-            _drop_obsolete_field(stebbs, name, reason)
+    _apply_ledger_renames(
+        cfg,
+        "2026.4",
+        "2026.5",
+        _ARCH_AND_STEBBS,
+        include_guards=_DEV5_RENAMES_GUARDS,
+    )
+    _apply_ledger_drops(cfg, "2026.4", "2026.5", _ARCH_AND_STEBBS)
 
 
 def _apply_stebbs_straggler_renames(cfg: dict) -> None:
@@ -1321,16 +1003,13 @@ def _apply_stebbs_straggler_renames(cfg: dict) -> None:
     Each rename flows through ``_rename_field`` so a per-field log line is
     emitted (``TestNoSilentFieldDrops`` enforces this).
     """
-    for stebbs in _walk_site_container(cfg, "stebbs"):
-        for old, new in _STEBBS_RENAMES_STRAGGLERS_TO_DEV12:
-            _rename_field(stebbs, old, new)
-    for arch in _walk_site_container(cfg, "building_archetype"):
-        for old, new in _ARCH_RENAMES_COLUMN_D_TO_DEV12:
-            _rename_field(arch, old, new)
-    physics = cfg.get("model", {}).get("physics")
-    if isinstance(physics, dict):
-        for old, new in MODELPHYSICS_DEV12_RENAMES.items():
-            _rename_field(physics, old, new)
+    _apply_ledger_renames(
+        cfg,
+        "2026.4",
+        "2026.5",
+        _ARCH_AND_STEBBS | _PHYSICS,
+        include_guards=_DEV5_RENAMES_GUARDS,
+    )
 
 
 # gh#1495 dev13 -> dev14: the frontal_area_index readable selector dropped
@@ -2060,13 +1739,8 @@ def _migrate_2026_1_to_2026_4(cfg: dict) -> dict:
     for arch in _walk_site_container(cfg, "building_archetype"):
         if _split_profile_fields(arch):
             any_profile_split = True
-        for name, reason in _ARCH_DROPS_2026_1_TO_CURRENT:
-            _drop_obsolete_field(arch, name, reason)
-    for stebbs in _walk_site_container(cfg, "stebbs"):
-        for old, new in _STEBBS_RENAMES_2026_1_TO_CURRENT:
-            _rename_field(stebbs, old, new)
-        for name, reason in _STEBBS_DROPS_2026_1_TO_CURRENT:
-            _drop_obsolete_field(stebbs, name, reason)
+    _apply_ledger_renames(cfg, "2026.1", "2026.4", _STEBBS)
+    _apply_ledger_drops(cfg, "2026.1", "2026.4", _ARCH_AND_STEBBS)
     if any_profile_split:
         _select_scheduled_setpoint_method(cfg)
     return cfg
@@ -4062,47 +3736,56 @@ _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = (
 # a document gets the meaning the 2026.6.dev24 loader gave it.
 
 
+_LOADER_RENAME_CLASSES: tuple[str, ...] = (
+    "ModelPhysics",
+    "LAIParams",
+    "SurfaceProperties",
+    "VegetatedSurfaceProperties",
+    "EvetrProperties",
+    "DectrProperties",
+    "SnowParams",
+    "ArchetypeProperties",
+    "StebbsProperties",
+    "CO2Params",
+    "BuildingLayer",
+)
+
+
+def _loader_class_renames(cls_name: str) -> dict[str, str]:
+    """Derive the 2026.6.dev24 loader's rename map for *cls_name* from the ledger.
+
+    Up to 2026.6.dev24 the Pydantic validators renamed every spelling left
+    after 2026.4 (the #1256+ naming sweep and #1830 accepted spellings) plus
+    the #1723 AnOHM shims on ``SurfaceProperties``, leaving
+    ``outer_cap_fraction`` for ``_fold_loader_physics`` to fold directly.
+    """
+    leaving: dict[str, ledger.Event] = {}
+    for event in ledger.EVENTS:
+        if event.owner == cls_name and event.kind in {"rename", "accept"} and event.old:
+            leaving.setdefault(event.old, event)
+    return {
+        old: new
+        for old, new in ledger.old_spellings(cls_name).items()
+        if old in leaving
+        and old != "outer_cap_fraction"
+        and (
+            ledger.precedes("2026.4", leaving[old].at)
+            or leaving[old].ref == "#1723"
+        )
+    }
+
+
+@cache
 def _loader_rename_tables() -> dict:
     """Return the per-class rename tables the 2026.6.dev24 loader applied.
 
-    Keyed by data-model class name, in the order its validators applied
-    them; a subclass also receives its bases' tables (validators are
+    Derived from the field-name ledger (#2690) and keyed by data-model class
+    name; a subclass also receives its bases' tables (validators are
     inherited), bases first.
     """
-    from ...data_model.core import field_renames as fr
-
     return {
-        "ModelPhysics": (
-            fr.MODELPHYSICS_RENAMES,
-            fr.MODELPHYSICS_SUFFIX_RENAMES,
-            fr.MODELPHYSICS_SOIL_RENAMES,
-        ),
-        "LAIParams": (fr.LAIPARAMS_RENAMES,),
-        "SurfaceProperties": (
-            fr.SURFACEPROPERTIES_RENAMES,
-            fr.SURFACEPROPERTIES_ANOHM_RENAMES,
-        ),
-        "VegetatedSurfaceProperties": (fr.VEGETATEDSURFACEPROPERTIES_RENAMES,),
-        "EvetrProperties": (fr.EVETRPROPERTIES_RENAMES,),
-        "DectrProperties": (fr.DECTRPROPERTIES_RENAMES,),
-        "SnowParams": (fr.SNOWPARAMS_RENAMES, fr.SNOWPARAMS_INTERMEDIATE_RENAMES),
-        "ArchetypeProperties": (
-            fr.ARCHETYPEPROPERTIES_RENAMES,
-            fr.ARCHETYPEPROPERTIES_PASCAL_RENAMES,
-            fr.ARCHETYPEPROPERTIES_DEV3_RENAMES,
-            fr.ARCHETYPEPROPERTIES_DEV6_RENAMES,
-            fr.ARCHETYPEPROPERTIES_DEV7_RENAMES,
-            fr.ARCHETYPEPROPERTIES_DEV12_RENAMES,
-        ),
-        "StebbsProperties": (
-            fr.STEBBSPROPERTIES_RENAMES,
-            fr.STEBBSPROPERTIES_DEV3_RENAMES,
-            fr.STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC,
-            fr.STEBBSPROPERTIES_DEV12_RENAMES,
-        ),
-        "CO2Params": (fr.CO2PARAMS_RENAMES,),
-        # Roof and wall layers applied the surface renames themselves.
-        "BuildingLayer": (fr.SURFACEPROPERTIES_RENAMES,),
+        cls_name: (_loader_class_renames(cls_name),)
+        for cls_name in _LOADER_RENAME_CLASSES
     }
 
 
@@ -4207,11 +3890,6 @@ def _has_legacy_stebbs_switches(physics: dict) -> bool:
     or an old leaf name inside the block. A current nested block (including
     its public ``parameter_source`` spelling) is left as written.
     """
-    from ...data_model.core.field_renames import (
-        STEBBS_PHYSICS_LEAF_RENAMES,
-        _stebbs_flat_leaf_siblings,
-    )
-
     if _stebbs_flat_leaf_siblings(physics):
         return True
     block = physics.get("stebbs")
@@ -4220,7 +3898,7 @@ def _has_legacy_stebbs_switches(physics: dict) -> bool:
     if not isinstance(block, Mapping) or set(block) <= {"value", "ref"}:
         return True
     return any(
-        old != new and old in block for old, new in STEBBS_PHYSICS_LEAF_RENAMES.items()
+        old != new and old in block for old, new in _stebbs_physics_leaf_renames()
     )
 
 
@@ -4384,6 +4062,8 @@ def _drop_narp_trans_site(cfg: dict) -> dict:
                 props,
                 "narp_trans_site",
                 f"sites[{index}]: {_NARP_TRANS_SITE_DROP_REASON}",
+                "SiteProperties",
+                f"sites[{index}].properties",
             )
     return cfg
 
@@ -4579,17 +4259,85 @@ def _load_detached(text: str) -> object:
     return _detached(load_yaml_bounded(text))
 
 
+def _expanded_python_size(root: object) -> tuple[int, int]:
+    """Return (expanded entries, distinct entries) for a Python dict/list graph.
+
+    Mirrors :func:`_expanded_size` on composed YAML nodes: each distinct
+    container is sized once with cycle detection, so shared scalar-heavy
+    containers (for example a large list referenced many times) are measured
+    and rejected before any copying takes place.
+    """
+    sizes: dict[int, int] = {}
+    open_ids: set[int] = set()
+    distinct = 0
+
+    def size(node: object) -> int:
+        nonlocal distinct
+        if not isinstance(node, (dict, list)):
+            return 1
+        key = id(node)
+        if key in sizes:
+            return sizes[key]
+        if key in open_ids:
+            raise YamlUpgradeError(
+                "The YAML holds a recursive alias (a mapping or list that "
+                "contains itself); the converter cannot write it out."
+            )
+        open_ids.add(key)
+        try:
+            distinct += 1
+            total = 1
+            if isinstance(node, dict):
+                for _name, value in node.items():
+                    distinct += 1
+                    total += 1
+                    if isinstance(value, (dict, list)):
+                        total += size(value)
+                    else:
+                        distinct += 1
+                        total += 1
+            else:
+                for value in node:
+                    if isinstance(value, (dict, list)):
+                        total += size(value)
+                    else:
+                        distinct += 1
+                        total += 1
+        finally:
+            open_ids.discard(key)
+        sizes[key] = total
+        return total
+
+    expanded = size(root)
+    if not isinstance(root, (dict, list)):
+        distinct = 1
+    return expanded, distinct
+
+
 def _detached(cfg: object) -> object:
     """Return a copy of *cfg* in which no two places share a mapping or list.
 
-    The size of the copy is bounded by the caller (:func:`load_yaml_bounded`
-    measures the document before it is built).
+    Preflights the Python object graph for cyclic containers and bounds total
+    repeated entries by :data:`_ALIAS_EXPANSION_LIMIT` before copying, so
+    direct Python-dict callers of :func:`migrate_document` are protected
+    identically to YAML-text callers.
     """
-    if isinstance(cfg, dict):
-        return {name: _detached(value) for name, value in cfg.items()}
-    if isinstance(cfg, list):
-        return [_detached(value) for value in cfg]
-    return cfg
+    expanded, distinct = _expanded_python_size(cfg)
+    if expanded - distinct > _ALIAS_EXPANSION_LIMIT:
+        raise YamlUpgradeError(
+            "The YAML's aliases expand to more than "
+            f"{_ALIAS_EXPANSION_LIMIT:,} repeated entries; the converter "
+            "refuses it rather than expand it."
+        )
+
+    def copy_node(node: object) -> object:
+        if isinstance(node, dict):
+            return {name: copy_node(value) for name, value in node.items()}
+        if isinstance(node, list):
+            return [copy_node(value) for value in node]
+        return node
+
+    return copy_node(cfg)
 
 
 def _detect_signature(cfg: dict) -> str | None:
@@ -4709,6 +4457,46 @@ def _resolve_handler_chain(
     )
 
 
+def migrate_document(
+    document: dict,
+    from_schema: str,
+    to_schema: str = CURRENT_SCHEMA_VERSION,
+    *,
+    steps: Iterable[tuple[tuple[str, str], Handler]] | None = None,
+    migration_context: object = None,
+    log: Callable[[str], None] | None = None,
+) -> dict:
+    """Migrate *document* from schema *from_schema* to *to_schema*.
+
+    The single entry point for converter migrations: ``upgrade_yaml``
+    (``suews convert``), ``SchemaMigrator.migrate`` (``suews schema migrate``)
+    and the paired YAML and forcing conversion (``suews convert --forcing``)
+    all call it, including when the document is already at *to_schema*.
+
+    Detaches shared containers (:func:`_detached`), refuses any unguarded
+    spelling clash (:func:`_refuse_spelling_clashes`) on the document as
+    written before any step runs, optionally constructs *migration_context*
+    from the checked document when callable, applies each step in order, and
+    stamps ``schema_version`` to *to_schema* on mapping results.
+    """
+    document = _detached(document)
+    _refuse_spelling_clashes(document)
+    if callable(migration_context):
+        migration_context = migration_context(document)
+    if steps is None:
+        steps = _resolve_handler_chain(from_schema, to_schema)
+    for (step_from, step_to), handler in steps:
+        if log is not None:
+            name = getattr(handler, "__name__", type(handler).__name__)
+            log(f"{step_from} -> {step_to}: {name}")
+        document = apply_migration_handler(
+            handler, document, migration_context=migration_context
+        )
+    if isinstance(document, dict):
+        document["schema_version"] = to_schema
+    return document
+
+
 def upgrade_yaml(
     input_path: str | Path,
     output_path: str | Path,
@@ -4770,11 +4558,13 @@ def upgrade_yaml(
             f"{output_path}."
         )
 
-    for (from_s, to_s), handler in _resolve_handler_chain(
-        source_schema, target_schema
-    ):
-        _log(f"[yaml-upgrade] Applying handler {from_s} -> {to_s}: {handler.__name__}")
-        cfg = apply_migration_handler(handler, cfg, migration_context=migration_context)
+    cfg = migrate_document(
+        cfg,
+        source_schema,
+        target_schema,
+        migration_context=migration_context,
+        log=lambda step: _log(f"[yaml-upgrade] Applying handler {step}"),
+    )
 
     cfg["schema_version"] = target_schema
 
@@ -4813,6 +4603,7 @@ __all__ = [
     "YamlSpellingClashError",
     "YamlUpgradeError",
     "load_yaml_bounded",
+    "migrate_document",
     "upgrade_yaml",
     "upgrade_soil_observation",
 ]

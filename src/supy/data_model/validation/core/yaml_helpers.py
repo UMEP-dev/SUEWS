@@ -20,7 +20,10 @@ from ...core.field_renames import (
     read_renamed_key,
     unwrap_read_entry,
 )
-from ...core.physics_families import coerce_nested_to_flat
+from ...core.physics_families import (
+    STEBBS_PUBLIC_KEY_ALIASES,
+    coerce_nested_to_flat,
+)
 from ...core.profile import (
     normalise_hourly_profile_keys_in_raw_config,
     normalise_ten_minute_profile_keys_in_raw_config,
@@ -193,6 +196,7 @@ _STEBBS_NESTED_KEYS = frozenset(
     {
         "enabled",
         "parameters",
+        *STEBBS_PUBLIC_KEY_ALIASES,
         *STEBBS_PHYSICS_LEAF_RENAMES.keys(),
         *STEBBS_PHYSICS_LEAF_RENAMES.values(),
     }
@@ -302,6 +306,23 @@ def _parse_stebbs_parameters_value(raw):
     raise ValueError("model.physics.stebbs.parameters expects integer 1 or 2.")
 
 
+def _fold_stebbs_public_keys(stebbs_block):
+    """Return ``stebbs_block`` with its public key spellings under the internal ones.
+
+    gh#2668: ``parameter_source`` is the public spelling of the internal
+    ``parameters`` leaf (``STEBBS_PUBLIC_KEY_ALIASES``), and the bundled sample
+    writes it. The value is moved under the internal key, the name the
+    readers resolve, so ``parameter_source: provided`` reads as
+    ``parameters: provided``. When both spellings are present the internal
+    one is kept as written; the model check refuses that block.
+    """
+    folded = dict(stebbs_block)
+    for public_key, internal_key in STEBBS_PUBLIC_KEY_ALIASES.items():
+        if public_key in folded and internal_key not in folded:
+            folded[internal_key] = folded.pop(public_key)
+    return folded
+
+
 def get_stebbs_block(physics):
     """Return the nested ``model.physics.stebbs`` block as written (or {}).
 
@@ -366,7 +387,7 @@ def get_stebbsmethod_value(physics):
         # Validate a present parameters value even when disabled, matching the
         # Pydantic field contract and the Rust bridge flattening pre-pass.
         raw_parameters = get_value_safe(
-            stebbs_block,
+            _fold_stebbs_public_keys(stebbs_block),
             "parameters",
             _STEBBS_MISSING,
         )

@@ -352,7 +352,6 @@ fn flatten_run_config_map(rc: &RunConfig) -> BTreeMap<String, f64> {
     out.insert("scalars.zdm_in".into(), sc.zdm_in);
     out.insert("scalars.pipecapacity".into(), sc.pipecapacity);
     out.insert("scalars.runofftowater".into(), sc.runofftowater);
-    out.insert("scalars.narp_trans_site".into(), sc.narp_trans_site);
     out.insert("scalars.co2_point_source".into(), sc.co2_point_source);
     out.insert("scalars.flowchange".into(), sc.flowchange);
     out.insert("scalars.n_buildings".into(), sc.n_buildings);
@@ -428,7 +427,6 @@ fn flatten_run_config_values(rc: &RunConfig) -> (Vec<f64>, RunConfigShape) {
         sc.zdm_in,
         sc.pipecapacity,
         sc.runofftowater,
-        sc.narp_trans_site,
         sc.co2_point_source,
         sc.flowchange,
         sc.n_buildings,
@@ -541,7 +539,6 @@ fn flatten_run_config_layout(rc: &RunConfig) -> RunConfigLayout {
         "scalars.zdm_in",
         "scalars.pipecapacity",
         "scalars.runofftowater",
-        "scalars.narp_trans_site",
         "scalars.co2_point_source",
         "scalars.flowchange",
         "scalars.n_buildings",
@@ -1663,7 +1660,6 @@ fn build_expected_receivers(
         ("zdm_in", "scalars.zdm_in"),
         ("pipecapacity", "scalars.pipecapacity"),
         ("runofftowater", "scalars.runofftowater"),
-        ("narp_trans_site", "scalars.narp_trans_site"),
         ("n_buildings", "scalars.n_buildings"),
         ("h_std", "scalars.h_std"),
         ("lambda_c", "scalars.lambda_c"),

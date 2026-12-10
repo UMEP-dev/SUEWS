@@ -468,6 +468,12 @@ enables biogenic CO2.
   error.
 - Parameters under a surface with ``sfr == 0`` are not validated; a
   warning notes that they are present but unused.
+- On an active non-water surface, an initial ``soilstore`` from zero to
+  ``soil_store_capacity`` is valid. A supplied value below 10 mm on a
+  positive capacity is kept and reported as a dry start (warning). When
+  the capacity is below 10 mm, zero included, a null value or one above
+  the capacity (including the 150 mm default of an omitted value) is an
+  error that needs user input.
 
 :Category: ``LAND_COVER``
 :Blocking class: ``invariant``
@@ -933,10 +939,12 @@ In summer and in the tropics, proposes removing the initial snow albedo
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 For each active non-water surface with a soil-store capacity of at least 10 mm,
-inspects the initial ``soilstore``. A null value or one below 10 mm gets a
-proposed value of half the capacity (at least 10 mm); a value above capacity is
-reduced to the capacity. An omitted value is reduced to the capacity only when
-the 150 mm default would exceed it.
+inspects the initial ``soilstore``. A null value gets a proposed value of half
+the capacity (at least 10 mm); a value above capacity is reduced to the
+capacity. An omitted value is reduced to the capacity only when the 150 mm
+default would exceed it. A supplied value from zero to the capacity is kept,
+including one below 10 mm, which the ``land_cover`` rule reports as a dry
+start.
 
 :Category: ``INITIAL_STATES``
 :Blocking class: ``advisory``
@@ -946,7 +954,7 @@ the 150 mm default would exceed it.
 :Changes physics: yes
 :Removes values: no
 :Needs consent: yes
-:Applies when: active non-water surfaces with a null, low (< 10 mm) or over-capacity soilstore
+:Applies when: active non-water surfaces with a null or over-capacity soilstore
 :Readiness level: ``config_runnable``
 :Reads: ``sites.*.properties.land_cover``, ``sites.*.initial_states``
 :Writes: ``sites.*.initial_states``

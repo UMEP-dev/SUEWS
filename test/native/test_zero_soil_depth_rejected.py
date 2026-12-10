@@ -1097,9 +1097,7 @@ def test_live_mutation_positive_controls_run_cleanly(
     paved = sim_zero_cap.config.sites[0].properties.land_cover.paved
     paved.soil_depth.value = 0.0
     paved.soil_store_capacity.value = 0.0
-    # The loader requires an initial soilstore of at least 10 on every surface
-    # but water, zero capacity included; the export gate re-runs that check.
-    sim_zero_cap.config.sites[0].initial_states.paved.soilstore.value = 10.0
+    sim_zero_cap.config.sites[0].initial_states.paved.soilstore.value = 0.0
     assert sim_zero_cap.config.to_df_state() is not None
     out_zero_cap = sim_zero_cap.run(end_date=forcing_slice.index[-1])
     assert not out_zero_cap.df.empty

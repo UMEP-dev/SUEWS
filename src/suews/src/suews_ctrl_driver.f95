@@ -265,8 +265,7 @@ CONTAINS
          RETURN
       END IF
       IF (config%StorageHeatMethod == SHM_STEBBS .AND. &
-          config%stebbsmethod /= STEBBS_DEFAULT .AND. &
-          config%stebbsmethod /= STEBBS_PROVIDED) THEN
+          .NOT. modState%flagState%use_stebbs) THEN
          CALL set_supy_error( &
             106, &
             'SUEWS_cal_Main: StorageHeatMethod == SHM_STEBBS (7) requires an active STEBBSmethod (1 or 2)')
@@ -2117,8 +2116,7 @@ CONTAINS
          ! Reject StorageHeatMethod == SHM_STEBBS when STEBBS is disabled
          ! consistently with SUEWS_cal_Qs before consuming STEBBS state (#2363).
          IF (config%StorageHeatMethod == SHM_STEBBS .AND. &
-             config%stebbsmethod /= STEBBS_DEFAULT .AND. &
-             config%stebbsmethod /= STEBBS_PROVIDED) THEN
+             .NOT. modState%flagState%use_stebbs) THEN
             dataOutLineSPARTACUS = -999.0D0
             CALL set_supy_error( &
                106, &
@@ -2129,7 +2127,7 @@ CONTAINS
          ! Safely resolve roof/wall surface temps without MERGE on
          ! possibly-unallocated or zero-length allocatable arrays.
          IF (config%StorageHeatMethod == SHM_STEBBS &
-             .AND. (config%stebbsmethod == STEBBS_DEFAULT .OR. config%stebbsmethod == STEBBS_PROVIDED) &
+             .AND. (modState%flagState%use_stebbs) &
              .AND. ALLOCATED(stebbsState%buildings)) THEN
             IF (SIZE(stebbsState%buildings) >= 1) THEN
                IF (ALLOCATED(stebbsState%buildings(1)%Textroof_C)) THEN
@@ -2784,8 +2782,7 @@ CONTAINS
                ! Reject StorageHeatMethod == SHM_STEBBS when STEBBS is disabled
                ! so stale or uninitialised QS_stebbs can never contaminate QS (#2363).
                IF (StorageHeatMethod == SHM_STEBBS .AND. &
-                   config%stebbsmethod /= STEBBS_DEFAULT .AND. &
-                   config%stebbsmethod /= STEBBS_PROVIDED) THEN
+                   .NOT. use_stebbs) THEN
                   QS_surf = -999.0D0
                   QS_roof = -999.0D0
                   QS_wall = -999.0D0
@@ -2799,7 +2796,7 @@ CONTAINS
                ! STEBBS storage heat and SPARTACUS facet radiation (#2373).
                IF (EmissionsMethod == 7) THEN
                   IF (StorageHeatMethod /= SHM_STEBBS .OR. &
-                      (config%stebbsmethod /= STEBBS_DEFAULT .AND. config%stebbsmethod /= STEBBS_PROVIDED) .OR. &
+                      .NOT. use_stebbs .OR. &
                       config%NetRadiationMethod < 1001 .OR. config%NetRadiationMethod > 1003) THEN
                      QS_surf = -999.0D0
                      QS_roof = -999.0D0
@@ -2824,7 +2821,7 @@ CONTAINS
                      CALL set_supy_error(122, &
                         'SUEWS_cal_Qs: STEBBS requires BEERS or SPARTACUS-Surface for roof and wall irradiance')
                      RETURN
-                     
+
                   ELSE
                      IF (Diagnose == 1) WRITE (*, *) 'Calling STEBBS...'
                      CALL stebbsonlinecouple( &
@@ -5322,7 +5319,7 @@ CONTAINS
          seb%t_indoor = t_indoor_default
          IF (stebbsState%indoor_air_start_temperature /= 0.0D0) &
             seb%t_indoor = stebbsState%indoor_air_start_temperature
-         IF (config%stebbsmethod == STEBBS_DEFAULT .OR. config%stebbsmethod == STEBBS_PROVIDED) THEN
+         IF (modState%flagState%use_stebbs) THEN
             IF (ALLOCATED(stebbsState%buildings) .AND. modState%flagState%stebbs_bldg_init == 1) THEN
                IF (SIZE(stebbsState%buildings) >= 1) seb%t_indoor = stebbsState%buildings(1)%Tair_ind - C2K
             END IF

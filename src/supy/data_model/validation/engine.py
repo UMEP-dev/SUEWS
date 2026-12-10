@@ -269,204 +269,27 @@ def _expected_model_or_list_kind(
     return None, None
 
 
-def _is_live_model_field_inactive(model_obj: BaseModel, field_name: str) -> bool:
-    """Return True when *field_name* on live *model_obj* belongs to an inactive scheme.
+def _live_model_field_unread(root: BaseModel, full_path: str) -> bool:
+    """Return True when the compiled schema declarations say *full_path* is not read.
 
-    Mirrors the scheme-gating predicates on ``SUEWSConfig`` and its sub-models
-    (gh#2363) so ``_validate_live_model_shapes`` accepts ``None`` on inactive
-    scheme-gated fields while still rejecting explicit ``None`` on active or
-    unconditional non-optional fields (such as ``sites=None`` or ``lat=None``).
+    Only a definite ``False`` skips a field: when a switch *full_path* depends
+    on has been mutated to an unreadable value, ``is_read`` returns ``None``
+    and the field stays checked.
     """
-    cls_name = type(model_obj).__name__
+    from .read_conditions import compile_activation_graph, pattern_of  # noqa: PLC0415
 
-    # ModelPhysics: OHM / EHC / EHC-implicit fields
-    is_phys_active = getattr(model_obj, "_is_physics_field_active", None)
-    gated_phys = getattr(type(model_obj), "_SCHEME_GATED_PHYSICS_FIELDS", ())
-    if callable(is_phys_active) and field_name in gated_phys:
-        return not is_phys_active(field_name)
-
-    # StebbsPhysics (model.physics.stebbs): switches gated by enabled toggle
-    if cls_name == "StebbsPhysics" and field_name not in ("enabled", "parameters"):
-        is_stebbs = getattr(model_obj, "_is_stebbs_validation_active", None)
-        if callable(is_stebbs) and not is_stebbs():
-            return True
-
-    # SiteProperties: inactive scheme blocks and gated site scalars
-    if cls_name == "SiteProperties":
-        if field_name == "snow":
-            fn = getattr(model_obj, "_is_snow_validation_active", None)
-            return callable(fn) and not fn()
-        if field_name == "soil_observation":
-            fn = getattr(model_obj, "_is_soil_observation_active", None)
-            return callable(fn) and not fn()
-        if field_name == "building_archetype":
-            fn = getattr(model_obj, "_is_stebbs_validation_active", None)
-            return callable(fn) and not fn()
-        if field_name == "stebbs":
-            fn = getattr(model_obj, "_is_stebbs_validation_active", None)
-            if callable(fn) and not fn():
-                parent_ref = getattr(model_obj, "_parent_config_ref", None)
-                parent_cfg = parent_ref.get() if parent_ref is not None else None
-                if parent_cfg is not None:
-                    from ..core.type import (  # ruff: ignore[import-outside-top-level]
-                        resolve_stebbs_shared_temp_fields,
-                    )
-
-                    phys = getattr(getattr(parent_cfg, "model", None), "physics", None)
-                    return not bool(resolve_stebbs_shared_temp_fields(phys))
-                stebbs_val = getattr(model_obj, "stebbs", None)
-                shared_fn = getattr(stebbs_val, "_active_shared_temp_fields", None)
-                if callable(shared_fn):
-                    return not bool(shared_fn())
-                return True
-            return False
-        if field_name == "spartacus":
-            fn = getattr(model_obj, "_is_spartacus_validation_active", None)
-            return callable(fn) and not fn()
-        if field_name == "vertical_layers":
-            fn = getattr(model_obj, "_is_vertical_layers_validation_active", None)
-            return callable(fn) and not fn()
-        gated_site = (
-            getattr(type(model_obj), "_GATED_SITE_FLOAT_SCALARS", ())
-            or ()
-        )
-        gated_site_int = (
-            getattr(type(model_obj), "_GATED_SITE_INT_SCALARS", ())
-            or ()
-        )
-        if field_name in gated_site or field_name in gated_site_int:
-            fn = getattr(model_obj, "_is_site_scalar_active", None)
-            return callable(fn) and not fn(field_name)
-
-    # SnowParams
-    if cls_name == "SnowParams":
-        fn_snow = getattr(model_obj, "_is_snow_validation_active", None)
-        if callable(fn_snow) and not fn_snow():
-            return True
-        if field_name == "snow_profile_24hr":
-            fn_prof = getattr(model_obj, "_is_snow_profile_active", None)
-            return callable(fn_prof) and not fn_prof()
-
-    # ArchetypeProperties / StebbsProperties
-    if cls_name == "ArchetypeProperties":
-        fn = getattr(model_obj, "_is_stebbs_validation_active", None)
-        if callable(fn) and not fn():
-            return True
-    if cls_name == "StebbsProperties":
-        fn = getattr(model_obj, "_is_stebbs_validation_active", None)
-        if callable(fn) and not fn():
-            shared_fn = getattr(model_obj, "_active_shared_temp_fields", None)
-            shared = shared_fn() if callable(shared_fn) else frozenset()
-            return field_name not in shared
-
-    # SPARTACUSParams / SoilObservationConfig
-    if cls_name == "SPARTACUSParams":
-        fn = getattr(model_obj, "_is_spartacus_validation_active", None)
-        return callable(fn) and not fn()
-    if cls_name == "SoilObservationConfig":
-        fn = getattr(model_obj, "_is_soil_observation_active", None)
-        return callable(fn) and not fn()
-
-    # VerticalLayers & roof/wall facet layers
-    if cls_name == "VerticalLayers":
-        fn_vl = getattr(model_obj, "_is_vertical_layers_active", None)
-        if callable(fn_vl) and not fn_vl():
-            return True
-        fn_sp = getattr(model_obj, "_is_spartacus_active", None)
-        if callable(fn_sp) and not fn_sp():
-            vl_int = getattr(type(model_obj), "_VL_INT_FIELDS", ())
-            vl_geom = getattr(type(model_obj), "_VL_GEOMETRY_LIST_FIELDS", ())
-            if field_name not in vl_int and field_name not in vl_geom:
-                return True
-    if cls_name in ("RoofLayer", "WallLayer"):
-        fn_sp = getattr(model_obj, "_is_spartacus_validation_active", None)
-        fn_th = getattr(model_obj, "_is_facet_thermal_active", None)
-        if field_name == "thermal_layers":
-            return callable(fn_th) and not fn_th()
-        return callable(fn_sp) and not fn_sp()
-
-    # SurfaceInitialState (and all surface/facet subclasses): temperature gated by EHC
-    if field_name == "temperature":
-        fn_ehc = getattr(model_obj, "_is_ehc_validation_active", None)
-        if callable(fn_ehc) and not fn_ehc():
-            return True
-
-    # InitialStates: roofs/walls gated by EHC/vertical layers
-    if cls_name == "InitialStates" and field_name in ("roofs", "walls"):
-        fn_ehc = getattr(model_obj, "_is_ehc_validation_active", None)
-        if callable(fn_ehc) and not fn_ehc():
-            return True
-        # Fall back to checking any facet item or parent config if InitialStates
-        # itself does not carry _is_ehc_validation_active directly.
-        parent_ref = getattr(model_obj, "_parent_config_ref", None)
-        parent_cfg = parent_ref.get() if parent_ref is not None else None
-        if parent_cfg is not None:
-            from ..core.type import (  # ruff: ignore[import-outside-top-level]
-                is_vertical_layers_active,
-                resolve_net_radiation_code,
-                resolve_storage_heat_code,
-            )
-
-            phys = getattr(getattr(parent_cfg, "model", None), "physics", None)
-            if not is_vertical_layers_active(
-                resolve_storage_heat_code(phys), resolve_net_radiation_code(phys)
-            ):
-                return True
-
-    # IrrigationParams: faut / profiles gated by modelled irrigation
-    if cls_name == "IrrigationParams" and field_name in (
-        "faut",
-        "wuprofa_24hr",
-        "wuprofm_24hr",
-        "ie_start",
-        "ie_end",
-    ):
-        fn_irr = getattr(model_obj, "_is_doy_validation_active", None)
-        return callable(fn_irr) and not fn_irr()
-
-    # AnthropogenicEmissions / AnthropogenicHeat / CO2Params
-    if cls_name in ("AnthropogenicEmissions", "AnthropogenicHeat", "CO2Params"):
-        fn_em = getattr(model_obj, "_is_emissions_validation_active", None)
-        if callable(fn_em) and not fn_em():
-            if cls_name == "AnthropogenicEmissions":
-                return field_name in ("co2", "heat")
-            return True
-
-    # SurfaceProperties: waterdist on inactive (sfr == 0) surface
-    if field_name == "waterdist":
-        fn_surf = getattr(model_obj, "_is_active_surface", None)
-        if callable(fn_surf) and not fn_surf():
-            return True
-
-    return False
-
-
-def _is_live_model_entirely_inactive(model_obj: BaseModel) -> bool:
-    """Return True when an entire nested sub-model belongs to an inactive scheme."""
-    cls_name = type(model_obj).__name__
-    if cls_name in ("SnowParams",):
-        fn = getattr(model_obj, "_is_snow_validation_active", None)
-        return callable(fn) and not fn()
-    if cls_name in ("ArchetypeProperties",):
-        fn = getattr(model_obj, "_is_stebbs_validation_active", None)
-        return callable(fn) and not fn()
-    if cls_name in ("SPARTACUSParams",):
-        fn = getattr(model_obj, "_is_spartacus_validation_active", None)
-        return callable(fn) and not fn()
-    if cls_name in ("SoilObservationConfig",):
-        fn = getattr(model_obj, "_is_soil_observation_active", None)
-        return callable(fn) and not fn()
-    if cls_name in ("VerticalLayers",):
-        fn = getattr(model_obj, "_is_vertical_layers_active", None)
-        return callable(fn) and not fn()
-    if cls_name in ("AnthropogenicHeat", "CO2Params"):
-        fn = getattr(model_obj, "_is_emissions_validation_active", None)
-        return callable(fn) and not fn()
-    return False
+    graph = compile_activation_graph()
+    if pattern_of(full_path) not in graph.nodes:
+        return False
+    return graph.is_read(root, full_path) is False
 
 
 def _validate_live_model_shapes(
-    model_obj: BaseModel, *, ref_value_cls: type[Any], path: str = ""
+    model_obj: BaseModel,
+    *,
+    ref_value_cls: type[Any],
+    path: str = "",
+    _root: BaseModel | None = None,
 ) -> list[str]:
     """Recursively reject explicit nulls on non-optional fields and malformed nested shapes.
 
@@ -476,22 +299,21 @@ def _validate_live_model_shapes(
     (such as ``initial_states.evetr = 7``). Checking these before running
     pre-dump validators or ``model_dump(exclude_none=True)`` ensures explicit
     nulls are never erased into defaults and malformed shapes never escape as
-    ``AttributeError`` / ``TypeError``. Inactive physical-scheme sub-models and
-    fields are skipped in alignment with ``SUEWSConfig`` (gh#2363).
+    ``AttributeError`` / ``TypeError``. Fields declared unread under the
+    compiled ``read_when`` schema graph are skipped (gh#2687).
     """
     if isinstance(model_obj, ref_value_cls):
         return []
-    if _is_live_model_entirely_inactive(model_obj):
-        return []
+    root = model_obj if _root is None else _root
 
     errors: list[str] = []
     for field_name, field_info in type(model_obj).model_fields.items():
         if field_name.startswith("_"):
             continue
-        if _is_live_model_field_inactive(model_obj, field_name):
+        field_path = f"{path}.{field_name}" if path else field_name
+        if _live_model_field_unread(root, field_path):
             continue
         val = getattr(model_obj, field_name, None)
-        field_path = f"{path}.{field_name}" if path else field_name
         if val is None:
             if (
                 not _annotation_allows_none(field_info.annotation)
@@ -507,7 +329,7 @@ def _validate_live_model_shapes(
             if isinstance(val, BaseModel):
                 errors.extend(
                     _validate_live_model_shapes(
-                        val, ref_value_cls=ref_value_cls, path=field_path
+                        val, ref_value_cls=ref_value_cls, path=field_path, _root=root
                     )
                 )
             elif not isinstance(val, Mapping):
@@ -534,6 +356,7 @@ def _validate_live_model_shapes(
                                     item,
                                     ref_value_cls=ref_value_cls,
                                     path=item_path,
+                                    _root=root,
                                 )
                             )
                         elif not isinstance(item, Mapping):
@@ -544,13 +367,16 @@ def _validate_live_model_shapes(
                     elif isinstance(item, BaseModel):
                         errors.extend(
                             _validate_live_model_shapes(
-                                item, ref_value_cls=ref_value_cls, path=item_path
+                                item,
+                                ref_value_cls=ref_value_cls,
+                                path=item_path,
+                                _root=root,
                             )
                         )
         elif isinstance(val, BaseModel):
             errors.extend(
                 _validate_live_model_shapes(
-                    val, ref_value_cls=ref_value_cls, path=field_path
+                    val, ref_value_cls=ref_value_cls, path=field_path, _root=root
                 )
             )
         elif isinstance(val, Mapping):
@@ -561,6 +387,7 @@ def _validate_live_model_shapes(
                             item,
                             ref_value_cls=ref_value_cls,
                             path=f"{field_path}.{key}",
+                            _root=root,
                         )
                     )
     return errors

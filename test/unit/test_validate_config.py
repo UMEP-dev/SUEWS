@@ -7,7 +7,8 @@ Acceptance for gh#1360:
   tightened input contract carries explicit regressions for negative
   values, the ``-999`` sentinel, and ``NaN`` — and at least one
   regression per public path. Here that's the CLI (``suews validate``)
-  and the dry run (the full run's checks without publishing, gh#2680).
+  the dry run (the full run's checks without publishing, gh#2680) and the
+  library function ``validate_single_file()`` on the same entry.
 
 The fixtures all start from the bundled sample config and inject one
 breaking change per parametrised case so the regression target is
@@ -752,8 +753,9 @@ def test_explicit_historical_target_skips_longitude_fold(
             path, schema_version=target
         )
     else:
-        result = validate_config._dry_run_older_schema_result(path, schema)
-        valid, errors = result["valid"], result["errors"]
+        valid, errors = validate_config.validate_single_file(
+            path, schema, schema_version=target
+        )
     assert valid == (not expected), errors
     assert len(errors) == len(expected)
     assert path.read_bytes() == original
@@ -1278,7 +1280,7 @@ def _dry_run_errors(path: Path, *extra: str) -> tuple[bool, list[dict]]:
     result = CliRunner().invoke(
         validate_cli, ["--dry-run", "--format", "json", *extra, str(path)]
     )
-    envelope = json.loads(result.output)
+    envelope = json.loads(result.stdout)
     return envelope["data"]["is_valid"], envelope["errors"]
 
 
@@ -2828,3 +2830,128 @@ def test_updated_yaml_is_rendered_from_the_checked_text(
         "missing_forcing.txt"
     )
     assert published["sites"]
+
+
+# ---------------------------------------------------------------------------
+# The dry run and validate_single_file on the engine (gh#2680)
+# ---------------------------------------------------------------------------
+
+
+def test_dry_run_accepts_a_quoted_number_as_loading_does(tmp_path: Path) -> None:
+    """A value the loader reads (``tstep: "300"``) passes the dry run.
+
+    The dry run has no schema check of its own (gh#2680), so it accepts what
+    loading accepts; it refused this file before.
+    """
+    from supy.data_model.core.config import SUEWSConfig
+
+    payload = _load_sample_dict()
+    payload["model"]["control"]["tstep"] = "300"
+    path = tmp_path / "quoted_tstep.yml"
+    _write_yaml(path, payload)
+
+    is_valid, errors = _dry_run_errors(path)
+
+    assert is_valid, errors
+    assert SUEWSConfig.from_yaml(str(path)).model.control.tstep == 300
+
+
+def _envelope_case(tmp_path: Path, case: str) -> Path:
+    path = tmp_path / f"{case}.yml"
+    if case == "unreadable_yaml":
+        path.write_text("model: [1, 2\n", encoding="utf-8")
+        return path
+    payload = _load_sample_dict()
+    if case == "unknown_label":
+        payload["schema_version"] = "2099.1"
+    elif case == "missing_physics":
+        del payload["model"]["physics"]["net_radiation"]
+    _write_yaml(path, payload)
+    return path
+
+
+@pytest.mark.parametrize("route", [(), ("-p", "C")], ids=["dry_run", "model_check"])
+@pytest.mark.parametrize(
+    ("case", "code_name"),
+    [
+        ("unreadable_yaml", "INVALID_YAML"),
+        ("unknown_label", "SCHEMA_VERSION_MISMATCH"),
+        ("missing_physics", "MISSING_REQUIRED_FIELD"),
+    ],
+)
+def test_dry_run_envelope_code_does_not_depend_on_the_stage_letter(
+    tmp_path: Path, route: tuple[str, ...], case: str, code_name: str
+) -> None:
+    """``-p C --dry-run`` maps the engine's ``C.`` codes as ABC maps ``A.``."""
+    is_valid, errors = _dry_run_errors(_envelope_case(tmp_path, case), *route)
+
+    assert not is_valid
+    assert code_name in {err.get("code_name") for err in errors}, errors
+
+
+def test_validate_single_file_reports_engine_findings(tmp_path: Path) -> None:
+    """Errors are ``ValidationError`` with the engine's code in ``details``."""
+    from supy.cmd.validate_config import validate_single_file
+    from supy.cmd.json_output import ErrorCode, ValidationError
+
+    payload = _load_sample_dict()
+    payload["model"]["control"]["tstep"] = "five minutes"
+    path = tmp_path / "bad_tstep.yml"
+    _write_yaml(path, payload)
+
+    is_valid, errors = validate_single_file(path, {})
+
+    assert not is_valid
+    assert all(isinstance(err, ValidationError) for err in errors)
+    tstep = [err for err in errors if err.field.startswith("model.control.tstep")]
+    assert tstep, [err.to_dict() for err in errors]
+    assert {err.code for err in tstep} == {ErrorCode.VALIDATION_FAILED}
+    assert "C.PYDANTIC.INT_PARSING" in {err.details["issue_code"] for err in tstep}
+    assert {err.details["phase"] for err in tstep} == {"C"}
+
+
+def test_validate_single_file_fills_the_callers_warnings(tmp_path: Path) -> None:
+    """``warnings=`` receives the same advisories as the dry run."""
+    from supy.cmd.validate_config import validate_single_file
+
+    path = tmp_path / "sample.yml"
+    _write_yaml(path, _load_sample_dict())
+    warnings: list = []
+
+    is_valid, errors = validate_single_file(path, {}, warnings=warnings)
+
+    assert is_valid, [err.to_dict() for err in errors]
+    assert all(isinstance(warn, dict) for warn in warnings)
+    assert sorted(warn["issue_code"] for warn in warnings) == sorted(
+        _SAMPLE_GEOMETRY_WARNING_CODES
+    )
+
+
+def test_validate_single_file_refuses_a_file_without_a_yaml_extension(
+    tmp_path: Path,
+) -> None:
+    """The library uses the command's entry, which needs ``.yml``/``.yaml``."""
+    from supy.cmd.validate_config import validate_single_file
+    from supy.cmd.json_output import ErrorCode
+
+    path = tmp_path / "config.txt"
+    _write_yaml(path, _load_sample_dict())
+
+    is_valid, errors = validate_single_file(path, {})
+
+    assert not is_valid
+    assert [err.code for err in errors] == [ErrorCode.FILE_READ_ERROR]
+
+
+def test_validate_single_file_warns_on_its_retired_switches(tmp_path: Path) -> None:
+    """``run_schema`` and friends are accepted, ignored and deprecated."""
+    from supy.cmd.validate_config import validate_single_file
+
+    path = tmp_path / "sample.yml"
+    _write_yaml(path, _load_sample_dict())
+
+    with pytest.warns(DeprecationWarning, match="run_schema, run_pydantic"):
+        is_valid, _ = validate_single_file(
+            path, {}, run_schema=False, run_pydantic=False
+        )
+    assert is_valid

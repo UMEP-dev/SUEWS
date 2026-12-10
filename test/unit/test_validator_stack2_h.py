@@ -2595,13 +2595,10 @@ def test_dry_run_rejects_blocking_evaluation_record_without_error_severity(
     assert cli_res.exit_code != 0, cli_res.output
     payload = json.loads(cli_res.stdout)
     assert payload["data"]["is_valid"] is False
-    assert payload["errors"], payload
-    # The dry run reports the full run's findings (gh#2680): the blocking
-    # record's finding keeps its WARNING severity.
     assert any(
-        "blocking evaluation record carried on WARNING severity" in warn["message"]
-        for warn in payload["warnings"]
-    ), payload["warnings"]
+        "blocking evaluation record carried on WARNING severity" in err["message"]
+        for err in payload["errors"]
+    ), payload["errors"]
 
 
 def test_overflowing_numeric_physics_selector_returns_structured_report(

@@ -178,26 +178,61 @@ def _dry_run_issue_entry(file: str, issue) -> dict:
 
 
 # The envelope's ``code`` / ``code_name`` for an engine finding, which tools
-# dispatch on; ``issue_code`` keeps the engine's own code.
+# dispatch on; ``issue_code`` keeps the engine's own code. Keys are the code
+# without its stage letter, so ``-p C --dry-run`` (``C.``) maps as ABC does.
 _DRY_RUN_ENVELOPE_CODES = {
-    "A.PIPELINE.YAML_PARSE_ERROR": "INVALID_YAML",
-    "A.PIPELINE.YAML_NOT_MAPPING": "INVALID_YAML",
-    "A.PIPELINE.MALFORMED_YAML_HEADER": "INVALID_YAML",
-    "A.PIPELINE.FILE_NOT_FOUND": "FILE_NOT_FOUND",
-    "A.PIPELINE.MISSING_YAML": "FILE_NOT_FOUND",
-    "A.PIPELINE.SCHEMA_VERSION": "SCHEMA_VERSION_MISMATCH",
+    "PIPELINE.YAML_PARSE_ERROR": "INVALID_YAML",
+    "PIPELINE.YAML_NOT_MAPPING": "INVALID_YAML",
+    "PIPELINE.MALFORMED_YAML_HEADER": "INVALID_YAML",
+    "PIPELINE.FILE_NOT_FOUND": "FILE_NOT_FOUND",
+    "PIPELINE.MISSING_YAML": "FILE_NOT_FOUND",
+    "PIPELINE.SCHEMA_VERSION": "SCHEMA_VERSION_MISMATCH",
 }
 
 
 def _envelope_code(issue_code: str) -> dict:
     """The envelope code fields for an engine finding's *issue_code*."""
-    if issue_code in _DRY_RUN_ENVELOPE_CODES:
-        code = ErrorCode[_DRY_RUN_ENVELOPE_CODES[issue_code]]
-    elif issue_code.startswith("A.MISSING_PARAM."):
+    head, _, rest = issue_code.partition(".")
+    bare = rest if head in {"A", "B", "C"} and rest else issue_code
+    if bare in _DRY_RUN_ENVELOPE_CODES:
+        code = ErrorCode[_DRY_RUN_ENVELOPE_CODES[bare]]
+    elif bare.startswith("MISSING_PARAM."):
         code = ErrorCode.MISSING_REQUIRED_FIELD
     else:
         code = ErrorCode.VALIDATION_FAILED
     return {"code": code.value, "code_name": code.name}
+
+
+def _blocking_findings(report) -> list:
+    """Findings below ERROR severity that make *report* blocking.
+
+    A rule can block through its evaluation record (``blocks`` or
+    ``needs_input``) or by not completing while its finding carries
+    WARNING severity; the dry run lists those as its errors, so the reason
+    reaches the table, the envelope and ``validate_single_file``.
+    """
+    found = []
+    for phase in report.phases:
+        if not phase.has_errors:
+            continue
+        rule_ids = set(phase.incomplete_rules)
+        rule_ids.update(
+            str(rec.get("rule_id"))
+            for rec in phase.rule_evaluations
+            if isinstance(rec, dict)
+            and rec.get("status") == "completed"
+            and (bool(rec.get("blocks", False)) or rec.get("verdict") == "needs_input")
+        )
+        for issue in phase.issues:
+            if issue.severity == "ERROR":
+                continue
+            if (
+                (issue.rule_id and issue.rule_id in rule_ids)
+                or issue.verdict in {"needs_input", "incomplete"}
+                or issue.code.startswith("VALIDATOR.RULE_FAILED.")
+            ):
+                found.append(issue)
+    return found
 
 
 def _dry_run_result(
@@ -222,11 +257,12 @@ def _dry_run_result(
     try:
         resolved = _processor_validate_input_file(str(file), text_out=entry_text)
     except Exception as exc:
-        code = (
-            ErrorCode.FILE_NOT_FOUND
-            if isinstance(exc, FileNotFoundError)
-            else ErrorCode.FILE_READ_ERROR
-        )
+        if isinstance(exc, FileNotFoundError):
+            code = ErrorCode.FILE_NOT_FOUND
+        elif isinstance(exc, UnicodeDecodeError):
+            code = ErrorCode.INVALID_YAML
+        else:
+            code = ErrorCode.FILE_READ_ERROR
         return {
             "file": str(file),
             "valid": False,
@@ -254,6 +290,18 @@ def _dry_run_result(
         source_text=entry_text[0],
         pipeline=pipeline,
     )
+    valid = not report.has_errors
+    error_issues = list(report.errors)
+    warning_issues = list(report.warnings)
+    if not valid and not error_issues:
+        # A rule that blocks below ERROR severity: its finding is the reason
+        # the file is refused, so it is listed with the errors.
+        error_issues = _blocking_findings(report)
+        warning_issues = [
+            issue
+            for issue in warning_issues
+            if not any(issue is blocking for blocking in error_issues)
+        ]
     errors = [
         {
             **_dry_run_issue_entry(str(file), issue),
@@ -261,12 +309,10 @@ def _dry_run_result(
             "severity": issue.severity,
             **_envelope_code(issue.code),
         }
-        for issue in report.errors
+        for issue in error_issues
     ]
-    valid = not report.has_errors
     if not valid and not errors:
-        # A rule that blocks on a warning, or did not complete: the full run
-        # says the same and lists the finding under warnings.
+        # Nothing names the cause: the full run says the same.
         errors = [
             {
                 "file": str(file),
@@ -281,7 +327,7 @@ def _dry_run_result(
         "verdict": report.verdict,
         "errors": errors,
         "warnings": [
-            _dry_run_issue_entry(str(file), issue) for issue in report.warnings
+            _dry_run_issue_entry(str(file), issue) for issue in warning_issues
         ],
         "error_count": len(errors),
     }
@@ -293,9 +339,17 @@ def validate_single_file(
     show_details: bool = True,
     schema_version: Optional[str] = None,
     *,
+    run_schema: Optional[bool] = None,
+    run_pydantic: Optional[bool] = None,
+    run_critical_physics: Optional[bool] = None,
     warnings: Optional[List] = None,
 ) -> tuple[bool, List]:
     """Validate one configuration file; the library function UMEP calls.
+
+    .. deprecated:: 2026.12
+        *run_schema*, *run_pydantic* and *run_critical_physics* are accepted
+        and ignored, with a ``DeprecationWarning``: the engine runs every
+        check, and they will be removed in the next formal release.
 
     For the current schema the verdict is the validation engine's, read
     through the same entry as ``suews validate --dry-run`` (gh#2680), with
@@ -303,7 +357,9 @@ def validate_single_file(
     experimental features are reported as warnings (``--mode dev``), since
     this function has never applied the public-mode policy. An explicitly
     older *schema_version* checks the file as written against *schema*
-    only. *show_details* is kept for callers and has no effect.
+    only. *show_details* is kept for callers and has no effect. Like
+    ``suews validate``, the file must have a ``.yml`` or ``.yaml``
+    extension; any other file is refused with ``FILE_READ_ERROR``.
 
     Returns:
         Tuple of (is_valid, list_of_errors); each error is a
@@ -311,6 +367,24 @@ def validate_single_file(
         ``details["issue_code"]``.
     """
     del show_details
+    ignored = [
+        name
+        for name, value in (
+            ("run_schema", run_schema),
+            ("run_pydantic", run_pydantic),
+            ("run_critical_physics", run_critical_physics),
+        )
+        if value is not None
+    ]
+    if ignored:
+        import warnings as warnings_module
+
+        warnings_module.warn(
+            f"validate_single_file: {', '.join(ignored)} no longer has an "
+            "effect; the validation engine runs every check (gh#2680)",
+            DeprecationWarning,
+            stacklevel=2,
+        )
     target_is_current = (
         schema_version is None or schema_version == CURRENT_SCHEMA_VERSION
     )
@@ -361,7 +435,9 @@ def _validation_issues_text(errors: list[dict | str]) -> Text:
         else:
             lines.append(error)
     if len(errors) > 3:
-        lines.append(f"... and {len(errors) - 3} more")
+        lines.append(
+            f"... and {len(errors) - 3} more (--format json lists every finding)"
+        )
     # Field paths and validator messages can contain brackets. They are data,
     # not Rich markup (for example RefValue[int] or [type=int_parsing]).
     return _console_text("\n".join(lines))
@@ -397,7 +473,10 @@ def _emit_validation_envelope(
         for err in record["errors"]:
             if isinstance(err, dict):
                 schema_path = (
-                    err.get("path") or err.get("field") or err.get("location")
+                    err.get("path")
+                    or err.get("field")
+                    or err.get("schema_path")
+                    or err.get("location")
                 )
                 message = err.get("message", "")
                 envelope_err = {
@@ -515,7 +594,10 @@ def _emit_validation_envelope(
 )
 @click.option(
     "--schema-version",
-    help="Schema version to validate against in ``--dry-run``",
+    help=(
+        "Schema version to validate against in ``--dry-run``; an older "
+        "version checks only the file's structure against that saved schema"
+    ),
 )
 @click.option(
     "--forcing",
@@ -558,7 +640,8 @@ def cli(
     """SUEWS Configuration Validator.
 
     Default behaviour: run the complete validation pipeline on one FILE. Use
-    ``-p C --dry-run FILES...`` for read-only schema checks on one or more files;
+    ``--dry-run`` for the same checks without writing files (``-p C --dry-run
+    FILES...`` runs only the model check, on one or more files);
     use ``suews schema`` for schema lifecycle operations.
     """
     pipeline_source = ctx.get_parameter_source("pipeline")

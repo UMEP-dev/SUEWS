@@ -33,25 +33,30 @@ def validate_config(
 
     What is checked (gh#1409)
     -------------------------
-    Wraps ``suews validate --dry-run --format json``. Catches:
+    Wraps ``suews validate --dry-run --format json``, which runs the same
+    validation engine as ``suews validate`` without writing files
+    (gh#2680): the file is read once, converted in memory if it carries an
+    older ``schema_version``, and checked by the structural, scientific and
+    model checks in the engine's order. It catches:
 
-    - **Schema-structural** errors via ``jsonschema`` Draft7
-      (wrong types, unknown extras, malformed nesting).
-    - **Critical-physics structural-presence** — every required
-      field under ``model.physics`` (``net_radiation``, ``emissions``,
-      ``storage_heat``, ... 20 fields total) must be declared
-      explicitly in the YAML. Pydantic auto-fills these with enum
-      defaults, so this check is what stops a YAML with
-      ``model.physics: {}`` from looking valid.
-    - **Phase A structural & Phase B scientific checks** in memory
-      (vertical-layer dimension mismatches, legacy soil-moisture migration
-      contracts, public-mode feature restrictions, SPARTACUS/STEBBS/irrigation/
-      land-cover/geographic consistency rules) without writing any files.
-    - **Pydantic consistency** via ``SUEWSConfig.from_yaml``,
-      including site-level critical-null checks
-      (LAI parameters when vegetated surfaces are active,
-      ``conductance.*`` when any vegetation is present, ``bldgh`` /
-      ``faibldg`` when buildings are present).
+    - **Structural** errors: unreadable YAML, an unknown or newer
+      ``schema_version``, a value written in two places, and every
+      required field under ``model.physics`` (``net_radiation``,
+      ``emissions``, ``storage_heat``, ...) not declared in the YAML.
+    - **Scientific** rules (vertical-layer dimensions, SPARTACUS/STEBBS/
+      irrigation/land-cover/geographic consistency, public-mode feature
+      restrictions), reported as errors or as advisory warnings.
+    - **Model** errors from loading the configuration, as
+      ``SUEWSConfig.from_yaml`` does: keys the current schema does not
+      know, wrong types, out-of-range values and site-level critical nulls
+      (LAI parameters when vegetated surfaces are active, ``conductance.*``
+      when any vegetation is present, ``bldgh`` / ``faibldg`` when
+      buildings are present). A value the loader can read
+      (for example the quoted number ``"300"``) is accepted, as loading
+      accepts it.
+
+    Each finding carries the engine's ``issue_code`` and ``phase`` beside
+    the envelope ``code``.
 
     What is **not** checked by default: forcing-file content (run
     ``suews validate --dry-run --forcing on <path>`` from the CLI) or runtime

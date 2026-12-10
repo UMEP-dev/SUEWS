@@ -412,8 +412,13 @@ class TestYamlUpgradeModule:
             encoding="utf-8",
         )
 
-        with pytest.raises(YamlUpgradeError, match="same nested leaf"):
+        from supy.util.converter.yaml_upgrade import YamlSpellingClashError
+
+        with pytest.raises(YamlSpellingClashError) as excinfo:
             upgrade_yaml(input_path=source, output_path=target)
+        assert excinfo.value.location == "model.physics"
+        assert left in str(excinfo.value)
+        assert right in str(excinfo.value)
 
     @pytest.mark.parametrize("schema_version", ["2026.4"])
     def test_raises_on_duplicate_stebbs_master_aliases(
@@ -422,6 +427,8 @@ class TestYamlUpgradeModule:
         schema_version: str,
     ):
         """Upgrade should reject multiple spellings of the STEBBS master toggle."""
+        from supy.util.converter.yaml_upgrade import YamlSpellingClashError
+
         source = tmp_path / "duplicate-stebbs-master.yml"
         target = tmp_path / "upgraded.yml"
         payload = {
@@ -438,11 +445,11 @@ class TestYamlUpgradeModule:
             encoding="utf-8",
         )
 
-        with pytest.raises(
-            YamlUpgradeError,
-            match=r"Multiple legacy STEBBS master aliases|Both '\w+' \(deprecated\)",
-        ):
+        with pytest.raises(YamlSpellingClashError) as excinfo:
             upgrade_yaml(input_path=source, output_path=target)
+        assert excinfo.value.location == "model.physics"
+        assert "stebbs_method" in str(excinfo.value)
+        assert "stebbsmethod" in str(excinfo.value)
 
     @pytest.mark.parametrize("schema_version", ["2026.4"])
     def test_raises_on_stebbs_master_alias_beside_canonical_key(
@@ -451,6 +458,8 @@ class TestYamlUpgradeModule:
         schema_version: str,
     ):
         """Upgrade should reject canonical ``stebbs`` plus a master alias."""
+        from supy.util.converter.yaml_upgrade import YamlSpellingClashError
+
         source = tmp_path / "mixed-stebbs-master.yml"
         target = tmp_path / "upgraded.yml"
         payload = {
@@ -467,11 +476,11 @@ class TestYamlUpgradeModule:
             encoding="utf-8",
         )
 
-        with pytest.raises(
-            YamlUpgradeError,
-            match=r"Multiple legacy STEBBS master aliases|Both '\w+' \(deprecated\)",
-        ):
+        with pytest.raises(YamlSpellingClashError) as excinfo:
             upgrade_yaml(input_path=source, output_path=target)
+        assert excinfo.value.location == "model.physics"
+        assert "stebbs" in str(excinfo.value)
+        assert "stebbs_method" in str(excinfo.value)
 
     @pytest.mark.parametrize(
         "schema_version,master_key",
@@ -1009,11 +1018,13 @@ def test_forcing_file_list_migrates_to_forcing_subobject():
     assert out["model"]["control"]["forcing"] == {"file": ["a.txt", "b.txt"]}
 
 
-def test_forcing_both_keys_new_wins():
-    """If both ``forcing_file`` and ``forcing.file`` exist, the new shape
-    wins and the legacy key is dropped — mirrors the output handler
-    precedence and the in-memory ``_coerce_legacy_forcing_file`` semantics."""
-    from supy.util.converter.yaml_upgrade import _apply_forcing_subobject_restructure
+def test_forcing_both_keys_are_refused():
+    """If both ``forcing_file`` and ``forcing.file`` exist, the step refuses
+    the spelling clash and leaves the input unchanged (gh#2690)."""
+    from supy.util.converter.yaml_upgrade import (
+        YamlSpellingClashError,
+        _apply_forcing_subobject_restructure,
+    )
 
     cfg = {
         "schema_version": "2026.5.dev6",
@@ -1024,9 +1035,11 @@ def test_forcing_both_keys_new_wins():
             },
         },
     }
-    out = _apply_forcing_subobject_restructure(cfg)
-    assert "forcing_file" not in out["model"]["control"]
-    assert out["model"]["control"]["forcing"] == {"file": "new.txt"}
+    with pytest.raises(YamlSpellingClashError) as excinfo:
+        _apply_forcing_subobject_restructure(cfg)
+    assert excinfo.value.location == "model.control"
+    assert cfg["model"]["control"]["forcing"] == {"file": "new.txt"}
+    assert cfg["model"]["control"]["forcing_file"] == "legacy.txt"
 
 
 class TestOutputSubobjectRestructure:
@@ -1816,8 +1829,10 @@ def test_dev20_migration_and_cli_cover_legacy_ten_minute_profile_aliases(
             "profile_metabolism"
         ]
     )
+    from supy.util.converter.yaml_upgrade import YamlSpellingClashError
+
     with pytest.raises(
-        YamlUpgradeError, match=r"conflicting aliases for 'profile_metabolism'"
+        YamlSpellingClashError, match=r"profile_metabolism.*MetabolismProfile"
     ):
         migrator.migrate(conflict_cfg, to_version="2026.6.dev20")
 
@@ -2372,34 +2387,20 @@ class TestDaylightControlRenameLogging:
             assert block["daylight_control"] == {"value": 1}
             assert "control_daylight" not in block
 
-    def test_block_with_both_spellings_keeps_daylight_control_value(
-        self, capsys: pytest.CaptureFixture[str]
-    ):
-        """The current spelling wins a collision, as ``_rename_field`` states.
+    def test_block_with_both_spellings_is_refused(self):
+        """A document spelling one field two ways is refused by the migrator (gh#2690)."""
+        from supy.util.converter.yaml_upgrade import YamlSpellingClashError
 
-        Before gh#2555 the round trip renamed ``daylight_control`` away first,
-        so the stale ``control_daylight`` value won instead.
-        """
         cfg = yaml.safe_load(self._FIXTURE.read_text(encoding="utf-8"))
         for block in self._stebbs_blocks(cfg):
             block["daylight_control"] = {"value": 1}
             block["control_daylight"] = {"value": 0}
 
-        migrated = SchemaMigrator().migrate(cfg, from_version="2026.5")
-
-        log_lines = [
-            line
-            for line in capsys.readouterr().err.splitlines()
-            if "daylight" in line
-        ]
-        assert log_lines == [
-            "[yaml-upgrade]   rename 'control_daylight' -> 'daylight_control' "
-            "skipped (target already present, dropping stale 'control_daylight' "
-            "value)"
-        ] * len(self._stebbs_blocks(cfg))
-        for block in self._stebbs_blocks(migrated):
-            assert block["daylight_control"] == {"value": 1}
-            assert "control_daylight" not in block
+        with pytest.raises(YamlSpellingClashError) as excinfo:
+            SchemaMigrator().migrate(cfg, from_version="2026.5")
+        message = str(excinfo.value)
+        assert "daylight_control" in message
+        assert "control_daylight" in message
 
 
 # --- The 2025.10 label (gh#2733) at the public entry points -----------------

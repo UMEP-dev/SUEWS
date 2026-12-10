@@ -546,6 +546,114 @@ def step(v_from: str, v_to: str, owner: str | None = None) -> tuple[Event, ...]:
     )
 
 
+@cache
+def renames_between(
+    owner: str,
+    v_from: str,
+    v_to: str,
+    *,
+    include_guards: frozenset[str] = frozenset(),
+) -> tuple[tuple[str, str], ...]:
+    """Return the renames of *owner* after *v_from* up to *v_to*.
+
+    An ``accept`` dated in the window counts as a rename: the upgrade writes
+    the accepted spelling as the field's name.
+
+    The pairs come one hop each, in the order they apply, so applying them
+    one by one takes a *v_from* spelling to its *v_to* name. Apply each with
+    :func:`rename_key`, which refuses a hop whose target is already held
+    rather than keep one value and drop the other. A round trip is left out:
+    a hop ``a -> b`` that a later hop ``b -> a`` reverts, with nothing
+    renaming ``b`` in between, renamed a field only to rename it back
+    (``daylight_control`` in 2026.5), so only the reverting hop is kept, for
+    documents that still spell ``b``. A rename that names a ``guard`` is left
+    to its handler unless that guard is explicitly named in *include_guards*
+    (for guards whose value conversion runs in a separate schema hop).
+    """
+    hops = [
+        (event.old, event.new)
+        for event in step(v_from, v_to, owner)
+        if event.kind in {"rename", "accept"}
+        and (event.guard is None or event.guard in include_guards)
+    ]
+    reverted = set()
+    for index, (old, new) in enumerate(hops):
+        for back_old, back_new in hops[index + 1 :]:
+            if back_old == new:
+                if back_new == old:
+                    reverted.add(index)
+                break
+    return tuple(hop for index, hop in enumerate(hops) if index not in reverted)
+
+
+def first_renames(
+    owner: str,
+    v_from: str,
+    v_to: str,
+    ref: str | None = None,
+    *,
+    include_guards: frozenset[str] = frozenset(),
+) -> tuple[tuple[str, str], ...]:
+    """Return the first rename after *v_from* of each *v_from* name.
+
+    One pair per field of *owner* that *v_from* knows and that is renamed in
+    the window: its *v_from* name and the next name it takes. Later hops are
+    left out. With *ref*, only that change's renames count (``"#1256"`` is
+    Category 1 of the naming sweep, which the converter applies on its own
+    step), so a field the change did not rename gives no pair. Guarded events
+    are skipped unless named in *include_guards*.
+    """
+    known = _replay(owner, v_from, True).names
+    pairs: dict[str, str] = {}
+    for event in step(v_from, v_to, owner):
+        if (
+            event.kind == "rename"
+            and (event.guard is None or event.guard in include_guards)
+            and event.old not in pairs
+            and known.get(event.old) == event.old
+        ):
+            pairs[event.old] = event.new if ref in {None, event.ref} else ""
+    return tuple((old, new) for old, new in pairs.items() if new)
+
+
+@cache
+def retired_between(
+    owner: str, v_from: str, v_to: str
+) -> tuple[tuple[str, str], ...]:
+    """Return ``(spelling, reason)`` for unguarded fields retired in *(v_from, v_to]*.
+
+    Includes the retired field name and every earlier spelling of that field
+    known up to *v_to*, each paired with the retirement reason recorded in
+    the ledger. Guarded retirements stay with their value-checking handlers.
+    """
+    retired_targets = {
+        event.old: event.reason
+        for event in step(v_from, v_to, owner)
+        if event.kind == "retire" and event.guard is None
+    }
+    if not retired_targets:
+        return ()
+    after = _replay(owner, v_to, True)
+    retired_fields = {
+        after.fields[target] for target in retired_targets if target in after.fields
+    }
+    seen: set[str] = set()
+    result: list[tuple[str, str]] = []
+    for target, reason in retired_targets.items():
+        if target not in seen:
+            seen.add(target)
+            result.append((target, reason))
+    for spelling, field_id in after.fields.items():
+        if (
+            field_id in retired_fields
+            and spelling not in seen
+            and spelling in after.reasons
+        ):
+            seen.add(spelling)
+            result.append((spelling, after.reasons[spelling]))
+    return tuple(result)
+
+
 def _held_models(annotation: object) -> list[tuple[type, tuple[str, ...]]]:
     """Return the data-model classes *annotation* holds, with their list/dict hops."""
     found = []
@@ -1041,6 +1149,113 @@ def _spelling_place(
         block, leaf = key.split(".", 1)
         placed.append((*place, order.index(block), list(node[block]).index(leaf)))
     return min(placed)
+
+
+def node_clashes(node: dict, owner: str, where: str = "") -> tuple[SpellingClash, ...]:
+    """Return every field that *node*, one mapping of *owner*, spells twice.
+
+    The check :func:`find_spelling_clashes` runs on each node, for handler
+    code that moves a field out of a mapping or into a block (a fold, a
+    block lifted to a new key) and must not choose between two values.
+    """
+    return tuple(
+        _clash_in(node, owner, keys, where)
+        for keys in _fields_in(owner, node).values()
+        if len(keys) > 1
+    )
+
+
+def is_fold_block_mapping(owner: str, key: str, value: object) -> bool:
+    """Return whether *value* under *key* of *owner* is a reused fold block.
+
+    For a reused fold block key such as ``("ModelPhysics", "stebbs")``, a
+    mapping that holds only a ``RefValue`` scalar wrapper (``value`` with
+    optional ``ref``/``units``) is the legacy scalar switch; any other
+    mapping (including ``{"parameters": {"value": 2}}``, ``{"enabled": False}``
+    or an empty mapping) is the nested block.
+    """
+    if key not in _reused_blocks(owner) or not isinstance(value, dict):
+        return False
+    return not ("value" in value and set(value) <= {"value", "ref", "units"})
+
+
+def _guard(node: dict, owner: str, spelling: str, extra: str, where: str) -> None:
+    """Refuse when *node* holds another spelling of *spelling*'s quantity.
+
+    Groups keys through :func:`_fields_in` (so every same-quantity spelling
+    already present in *node* is caught). For spellings excluded from
+    :func:`_same_quantity` because they fold into a reused block (such as flat
+    STEBBS switches on ``ModelPhysics``), checks other flat keys in *node*
+    that share the same ledger field identity (ignoring a reused fold block
+    mapping itself). Also checks *extra* (the target key a rename writes)
+    directly when *extra* is present and not a reused fold block mapping.
+    """
+    same = _same_quantity(owner)
+    group_key = same.get(spelling)
+    if group_key is not None:
+        held = list(_fields_in(owner, node).get(group_key, []))
+    else:
+        fields = _replay(owner, _LINEAGE[-1], True).fields
+        target_field = fields.get(spelling)
+        held = (
+            [
+                key
+                for key, value in node.items()
+                if isinstance(key, str)
+                and fields.get(key) == target_field
+                and not is_fold_block_mapping(owner, key, value)
+            ]
+            if target_field is not None
+            else []
+        )
+    if spelling not in held:
+        held = [spelling, *held]
+    if (
+        extra in node
+        and extra not in held
+        and not is_fold_block_mapping(owner, extra, node[extra])
+    ):
+        held.append(extra)
+    if len(held) > 1:
+        raise SpellingClashError(where, (_clash_in(node, owner, held, where),))
+
+
+def rename_key(node: dict, owner: str, old: str, new: str, where: str = "") -> bool:
+    """Rename key *old* to *new* in *node*, a mapping of *owner*, in place.
+
+    The one way a converter applies a ledger rename. The new key takes the
+    old key's place in the mapping. A rename never overwrites or drops a
+    value: when *node* holds any other spelling of the same quantity (or
+    already holds *new* as a non-block value), :class:`SpellingClashError`
+    names them all and nothing changes. When *new* holds a reused fold block
+    mapping (``stebbs`` block beside flat ``stebbs_method``), *node* is still
+    checked for other flat aliases of *old*, and if none clash *old* is left
+    in place for the fold handler. Returns whether a rename happened.
+    """
+    if old not in node:
+        return False
+    _guard(node, owner, old, new, where)
+    if new in node and is_fold_block_mapping(owner, new, node[new]):
+        return False
+    items = list(node.items())
+    node.clear()
+    node.update((new if key == old else key, value) for key, value in items)
+    return True
+
+
+def drop_key(node: dict, owner: str, spelling: str, where: str = "") -> bool:
+    """Remove the retired field *spelling* from *node*, a mapping of *owner*.
+
+    The one way a converter drops a field the ledger retired. Like
+    :func:`rename_key`, it never chooses between two values: when another key
+    of *node* spells the same quantity, :class:`SpellingClashError` names
+    them all and nothing is removed. Returns whether a key was removed.
+    """
+    if spelling not in node:
+        return False
+    _guard(node, owner, spelling, spelling, where)
+    node.pop(spelling)
+    return True
 
 
 def refuse_spelling_clashes(document: object) -> None:

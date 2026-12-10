@@ -2482,7 +2482,7 @@ CONTAINS
          anthroEmisState => modState%anthroEmisState, &
          phenState => modState%phenState, &
          stebbsState => modState%stebbsState, &
-         ohmState => modState%ohmState &
+         ohmState => modState%ohmState, &
          flagState => modState%flagState
          )
 

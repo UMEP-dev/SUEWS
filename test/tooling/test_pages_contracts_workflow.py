@@ -287,6 +287,7 @@ def test_data_interface_audit_wires_frozen_configuration_schema_checks() -> None
 
 
 @pytest.mark.core
+@pytest.mark.medium
 @pytest.mark.skipif(
     sys.platform == "win32" or shutil.which("bash") is None,
     reason="Workflow shell steps run under bash on Linux CI",

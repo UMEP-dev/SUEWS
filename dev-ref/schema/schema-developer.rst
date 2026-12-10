@@ -144,6 +144,57 @@ from the manifest's record of the freezing environment (which is kept as
 committed), unless ``--force`` is given,
 which is meant only for fixing the generator.
 
+Each manifest records ``source``, the commit the schema is exported from
+(a full SHA), and the evidence for it. ``wheel-commit-hash`` (the wheel's
+``supy/_version_scm.py`` names it) and ``release-build-run`` (the release
+workflow's run on the tag built from it) name the build commit.
+``wheel-build-time`` names a build commit inferred, not proven, from the
+build time of the release's manylinux x86_64 wheel on PyPI (the cp312
+wheel, or the abi3 one), whatever platform the freezer runs on: the files
+of a manylinux wheel carry one zip timestamp, the build time on the
+runner's UTC clock, while macOS and Windows wheels carry several. The
+inferred commit is the newest first-parent commit of ``origin/master`` (or
+``--base-ref``) committed at or before that time, the first such commit met
+walking first-parent history from the tip (``git rev-list --first-parent
+--min-age -n 1``), not a date sort. The timestamp rule carries the
+inference: it was checked against the two releases with a direct record of
+their build commit, 2026.4.3 and 2026.6.5, on their manylinux wheels. It
+rests on two premises: that the release was built from the first-parent
+tip of the base ref, and that committer dates order commits as they
+landed (merge-queue commits are dated when queued, not when they land).
+It names the wrong commit if either fails, for example when a commit that
+leaves the packaged sources unchanged is dated at or before the build
+time but landed after the checkout, or when the release was built from a
+commit behind the tip; it also needs the base ref fetched before the
+freeze (the freezer warns when the inferred commit is the tip of the base
+ref). A workflow run record or a commit hash in the wheel would settle it. The inferred
+commit is also required to match the manylinux wheel's package sources,
+apart from files generated at build time, but that check only guards
+against a commit with different sources: several consecutive commits match
+each wheel. ``sources-match-wheel`` names a commit
+given with ``--source-commit`` whose sources match the wheel but which is
+not the build-time commit, so it is not necessarily the build commit;
+several commits can match, and the schema export is the same from any of
+them. The comparison runs from the wheel to the commit only: a commit
+holds package files the wheel does not ship. ``--release`` records
+``wheel-commit-hash`` when the wheel names a commit and ``wheel-build-time``
+otherwise, refusing a manylinux wheel whose files carry more than one
+timestamp;
+``--source-commit <sha>`` overrides the inference. For a release already
+frozen it carries the committed ``source`` forward and refuses another
+commit unless ``--force`` is given.
+``--reexport [<tag> ...]`` fails closed: the commit must already be in the
+clone (nothing is fetched by SHA) and an ancestor of ``origin/master``, or
+of ``--base-ref``, or none of its code is imported. It then rebuilds the
+release's dependency environment, exports the schema from ``git archive``
+of that commit and fails unless the export and the committed
+``schema.json`` match the manifest's digest; it needs the network, ``uv``
+and the base ref's full history. ``--append-only <base>`` fails if a file
+of a release frozen at the tip of ``<base>`` changed in any byte or
+vanished, so a branch behind a base that has since gained a leaf must be
+rebased first. ``--check`` also refuses any file in a leaf other than
+``schema.json`` and ``manifest.json``.
+
 Each manifest also records ``bases``, a map from every configuration model
 of the release that has a pydantic base other than ``BaseModel`` to its base
 models, taken from the release's own installed package; a model absent from

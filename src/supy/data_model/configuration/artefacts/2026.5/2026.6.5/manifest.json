@@ -229,5 +229,9 @@
  "pydantic": "2.13.4",
  "pydantic_core": "2.46.4",
  "python": "3.12.12",
- "release": "2026.6.5"
+ "release": "2026.6.5",
+ "source": {
+  "commit": "9dae7a8b68a04120dbdc82b6b6e84d7103defd0c",
+  "evidence": "wheel-commit-hash"
+ }
 }

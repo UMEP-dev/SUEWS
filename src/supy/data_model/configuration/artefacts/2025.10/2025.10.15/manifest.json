@@ -211,5 +211,9 @@
  "pydantic": "2.12.2",
  "pydantic_core": "2.41.4",
  "python": "3.12.12",
- "release": "2025.10.15"
+ "release": "2025.10.15",
+ "source": {
+  "commit": "24ea4f73a1cc044c5b6057d9cc651d56dbecb70e",
+  "evidence": "wheel-build-time"
+ }
 }

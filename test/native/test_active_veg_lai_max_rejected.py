@@ -49,7 +49,7 @@ from supy import SUEWSSimulation
 from supy.cmd.suews_cli import cli
 from supy.data_model.core import SUEWSConfig
 from supy.data_model.core.type import RefValue
-from supy.data_model.validation.pipeline.phase_c import collect_phase_c_issues
+from supy.data_model.validation.pipeline.consistency_checks import collect_phase_c_issues
 
 _run_rust_mod = import_module("supy._run_rust")
 _check_rust_available = _run_rust_mod._check_rust_available

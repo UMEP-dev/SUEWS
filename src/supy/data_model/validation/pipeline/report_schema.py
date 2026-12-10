@@ -7,7 +7,7 @@ single ``ValidationReport`` which is also what the CLI envelope's
 ``data.phases`` field carries.
 
 Severity vocabulary matches the legacy ``ValidationResult`` used by
-Phase B (see ``phase_b_rules/rules_core.py``); both share the same
+the rule catalogue (see ``catalogue/rules_core.py``); both share the same
 ``Issue.severity`` strings so consumers do not need to special-case
 which phase produced the issue.
 
@@ -280,7 +280,7 @@ class ValidationReport:
             self._required_completed_rules is None
             or self._required_accounted_rules is None
         ):
-            from .phase_b_rules.rules_core import _snapshot_required_config_rules
+            from ..catalogue.rules_core import _snapshot_required_config_rules
 
             snap_completed, snap_accounted = _snapshot_required_config_rules()
             if self._required_completed_rules is None:
@@ -315,7 +315,7 @@ class ValidationReport:
     @property
     def verdict(self) -> str:
         """Whole-configuration Tree-2 verdict (``cannot_run | incomplete | partial | config_runnable | run_ready``)."""
-        from .phase_b_rules.rules_core import (
+        from ..catalogue.rules_core import (
             _has_full_config_completion_evidence,
             compute_config_verdict,
         )

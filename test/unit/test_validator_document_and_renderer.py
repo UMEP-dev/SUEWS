@@ -30,7 +30,7 @@ from supy.data_model.validation.pipeline.document import (
     write_path,
     write_scalar,
 )
-from supy.data_model.validation.pipeline.phase_c import validate_phase_c
+from supy.data_model.validation.pipeline.consistency_checks import validate_phase_c
 from supy.data_model.validation.pipeline.renderers import render_text_report
 from supy.data_model.validation.pipeline.report_schema import (
     SEVERITY_APPLIED_FIX,
@@ -542,7 +542,7 @@ def test_installed_cli_phase_c_drift_hint_outer_boundary(
 
 def test_applied_updates_renderer_preserves_old_and_new_values() -> None:
     """Consolidated APPLIED UPDATES text preserves both old/new values and the reason."""
-    from supy.data_model.validation.pipeline.phase_b import (
+    from supy.data_model.validation.pipeline.science_checks import (
         ScientificAdjustment,
         _adjustment_to_issue,
     )

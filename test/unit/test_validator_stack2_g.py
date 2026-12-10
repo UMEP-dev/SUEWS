@@ -73,7 +73,7 @@ from supy.data_model.validation.pipeline.patches import (
     plan_setpointmethod_patches,
     plan_stebbsmethod_wwr_patches,
 )
-from supy.data_model.validation.pipeline.phase_b_rules import (
+from supy.data_model.validation.catalogue import (
     RulesRegistry,
     ValidationContext,
 )
@@ -3226,7 +3226,7 @@ def test_r10_r8_slotted_views_dtype_metadata_vetted_hooks_and_physics_enum() -> 
     from pydantic import field_serializer  # noqa: PLC0415
 
     from supy.data_model.core.model import NetRadiationMethod  # noqa: PLC0415
-    from supy.data_model.validation.pipeline.phase_b_rules.rules_core import (  # noqa: PLC0415
+    from supy.data_model.validation.catalogue.rules_core import (  # noqa: PLC0415
         ValidationContext,
     )
 

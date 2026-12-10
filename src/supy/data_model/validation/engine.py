@@ -36,7 +36,11 @@ from ..core.profile import (
 )
 from .core.yaml_helpers import get_stebbsmethod_value
 from .normalise import normalise_config
-from .pipeline import phase_a, phase_b, phase_c
+from .pipeline import (
+    consistency_checks as phase_c,
+    science_checks as phase_b,
+    structure_checks as phase_a,
+)
 from .pipeline.document import thaw_copy
 from .pipeline.orchestrator import (
     VALID_PIPELINES,
@@ -50,7 +54,7 @@ from .readiness import (
     engine_contract_issues_alongside_errors,
     evaluate_runtime_readiness_for_config,
 )
-from .pipeline.phase_b_rules import (
+from .catalogue import (
     _DEFAULT_RUN_VALIDATION,
     CANONICAL_BLOCKING_TABLE,
     RuleEvaluationRecord,
@@ -1140,7 +1144,7 @@ def _run_phase_a_in_memory(
         vl_active = phase_a._vertical_layers_active_in_phase_a(working)
         nlayer_limit_errors = phase_a.validate_nlayer_limit(working)
     except Exception as exc:
-        from .pipeline.phase_b_rules.rules_core import (  # noqa: PLC0415
+        from .catalogue.rules_core import (  # noqa: PLC0415
             RuleEvaluationRecord,
         )
 

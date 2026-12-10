@@ -46,7 +46,7 @@ except ImportError:
     from importlib_resources import as_file
 
 # Import the functions we want to test
-from supy.data_model.validation.pipeline.phase_a import (
+from supy.data_model.validation.pipeline.structure_checks import (
     PHYSICS_OPTIONS,
     _is_default_backed_control_path,
     _normalise_phase_a_compatibility,
@@ -60,7 +60,7 @@ from supy.data_model.validation.pipeline.phase_a import (
     is_physics_option,
 )
 
-from supy.data_model.validation.pipeline.phase_b import (
+from supy.data_model.validation.pipeline.science_checks import (
     adjust_model_dependent_nullification,
 )
 
@@ -1610,9 +1610,9 @@ from unittest.mock import MagicMock, patch
 
 from supy.data_model.validation.pipeline import (
     orchestrator as suews_yaml_processor,
-    phase_a as uptodate_yaml,
-    phase_b as science_check,
-    phase_c as phase_c_reports,
+    consistency_checks as phase_c_reports,
+    science_checks as science_check,
+    structure_checks as uptodate_yaml,
 )
 
 
@@ -2278,7 +2278,7 @@ class TestPhaseBScienceCheck(TestProcessorFixtures):
         )
 
     @patch(
-        "supy.data_model.validation.pipeline.phase_b.get_mean_monthly_air_temperature"
+        "supy.data_model.validation.pipeline.science_checks.get_mean_monthly_air_temperature"
     )
     def test_cru_temperature_integration(self, mock_cru):
         """Test CRU temperature data integration."""
@@ -2379,7 +2379,7 @@ class TestPhaseBScienceCheck(TestProcessorFixtures):
             science_check.get_mean_monthly_air_temperature(51.5, 185.0, 7)
 
     @patch(
-        "supy.data_model.validation.pipeline.phase_b.get_mean_monthly_air_temperature"
+        "supy.data_model.validation.pipeline.science_checks.get_mean_monthly_air_temperature"
     )
     def test_stebbs_temperature_parameter_updates(self, mock_cru):
         """Test STEBBS temperature_air_outdoor_initial updates."""
@@ -2426,7 +2426,7 @@ class TestPhaseBScienceCheck(TestProcessorFixtures):
         )
 
     @patch(
-        "supy.data_model.validation.pipeline.phase_b.get_mean_monthly_air_temperature"
+        "supy.data_model.validation.pipeline.science_checks.get_mean_monthly_air_temperature"
     )
     def test_stebbs_temperature_updates_different_months(self, mock_cru):
         """Test STEBBS temperature updates for different months."""
@@ -2468,7 +2468,7 @@ class TestPhaseBScienceCheck(TestProcessorFixtures):
             assert stebbs_props["temperature_air_outdoor_initial"]["value"] == mock_temp
 
     @patch(
-        "supy.data_model.validation.pipeline.phase_b.get_mean_monthly_air_temperature"
+        "supy.data_model.validation.pipeline.science_checks.get_mean_monthly_air_temperature"
     )
     def test_stebbs_temperature_updates_multi_site(self, mock_cru):
         """Test STEBBS temperature updates for multiple sites with different coordinates."""
@@ -2522,7 +2522,7 @@ class TestPhaseBScienceCheck(TestProcessorFixtures):
         assert site1_stebbs["temperature_air_outdoor_initial"]["value"] == 5.1
 
     @patch(
-        "supy.data_model.validation.pipeline.phase_b.get_mean_monthly_air_temperature"
+        "supy.data_model.validation.pipeline.science_checks.get_mean_monthly_air_temperature"
     )
     def test_stebbs_temperature_updates_missing_parameters(self, mock_cru):
         """Test STEBBS temperature updates when some parameters are missing."""
@@ -2559,7 +2559,7 @@ class TestPhaseBScienceCheck(TestProcessorFixtures):
         assert stebbs_props["OtherParameter"]["value"] == 42.0
 
     @patch(
-        "supy.data_model.validation.pipeline.phase_b.get_mean_monthly_air_temperature"
+        "supy.data_model.validation.pipeline.science_checks.get_mean_monthly_air_temperature"
     )
     def test_stebbs_temperature_updates_no_change_needed(self, mock_cru):
         """Test STEBBS temperature updates when values already match CRU temperature."""

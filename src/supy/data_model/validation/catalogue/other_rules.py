@@ -2,9 +2,9 @@ from .rules_core import (
     RulesRegistry,
     ValidationResult,
 )
-from ..document import is_ref_only, is_ref_wrapper, unwrap_entry
-from ....core.state import SOILSTORE_DRY_START_MM, SurfaceInitialState
-from ....core.type import (
+from ..pipeline.document import is_ref_only, is_ref_wrapper, unwrap_entry
+from ...core.state import SOILSTORE_DRY_START_MM, SurfaceInitialState
+from ...core.type import (
     is_biogenic_co2_active,
     is_ohm_active_for_storage_heat,
     is_spartacus_active_for_net_radiation,
@@ -14,17 +14,17 @@ from ....core.type import (
     resolve_soil_moisture_code,
     resolve_storage_heat_code,
 )
-from ...core.yaml_helpers import (
+from ..core.yaml_helpers import (
     DLSCheck,
     DSTSchedule,
     get_value_safe,
     resolve_dst_schedule,
 )
-from ...rules.advisory import (
+from ..rules.advisory import (
     check_irrigation_season_advisory,
     check_spartacus_lowest_layer_advisories,
 )
-from ...rules.hard_invariants import (
+from ..rules.hard_invariants import (
     LAND_COVER_SUM_AUTO_FIX_TOL,
     SPARTACUS_METHODS,
     check_dls_doy_pair,
@@ -33,7 +33,7 @@ from ...rules.hard_invariants import (
     coerce_land_cover_fraction,
     is_modelled_irrigation_active,
 )
-from ...rules.typed_view import (
+from ..rules.typed_view import (
     TypedConfigView,
     as_float as _as_float,
     is_absent_doy_mapping as _is_absent_doy_mapping,
@@ -43,7 +43,7 @@ import math
 from typing import List, Optional, Union
 
 
-# Alias retained for callers importing SFR_FRACTION_TOL from phase_b_rules.
+# Alias retained for callers importing SFR_FRACTION_TOL from validation.catalogue.
 SFR_FRACTION_TOL = LAND_COVER_SUM_AUTO_FIX_TOL
 
 

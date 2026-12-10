@@ -59,7 +59,7 @@ from supy.data_model.validation.derived_fields import (
     DOC_DERIVED_DEFAULT,
     DOC_UNUSED_WHEN_OMITTED,
 )
-from supy.data_model.validation.pipeline.phase_b_rules.other_rules import (
+from supy.data_model.validation.catalogue.other_rules import (
     validate_irrigation_doy,
 )
 from supy.data_model.validation.required_fields import (

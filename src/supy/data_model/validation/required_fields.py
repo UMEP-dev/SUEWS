@@ -63,7 +63,7 @@ This module contains:
   ``SUEWSConfig.validate_dls_parameters``, and the ``IrrigationParams``
   entry mirrors the scheme-gated irrigation-window check enforced by both
   ``SUEWSConfig.validate_irrigation_parameters`` / ``validate_doy_parameters``
-  and Phase B (``phase_b_rules.other_rules``) via
+  and the rule catalogue (``validation.catalogue.other_rules``) via
   ``validation.rules.hard_invariants``.
 - ``STEBBS_SHADING_REQUIRED_MODES`` and ``stebbs_shading_requirements``,
   which share shading requirements across parameter models, full

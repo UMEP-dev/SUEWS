@@ -23,7 +23,7 @@ from supy.cmd.validate_config import _experimental_features_restriction_with_dat
 from supy.data_model.core import SUEWSConfig
 from supy.data_model.core._yaml_io import safe_dump_yaml, safe_load_yaml  # ruff: ignore[import-private-name]
 from supy.data_model.validation.pipeline.orchestrator import run_phase_a
-from supy.data_model.validation.pipeline.phase_a import annotate_missing_parameters
+from supy.data_model.validation.pipeline.structure_checks import annotate_missing_parameters
 
 pytestmark = [
     pytest.mark.unit,
@@ -669,7 +669,7 @@ def test_standard_template_cache_invalidates_on_same_length_preserved_mtime(tmp_
     """Replacing standard_file with same-length content and identical mtime misses cache."""
     import os
 
-    from supy.data_model.validation.pipeline.phase_a import (
+    from supy.data_model.validation.pipeline.structure_checks import (
         _load_normalised_standard_data,
     )
 

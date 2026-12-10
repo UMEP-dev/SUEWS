@@ -29,7 +29,11 @@ import yaml
 
 from supy.data_model.core._yaml_io import safe_dump_yaml, safe_load_yaml
 from supy.data_model.core.physics_families import flatten_physics_in_config
-from supy.data_model.validation.pipeline import patches, phase_a, phase_b
+from supy.data_model.validation.pipeline import (
+    patches,
+    science_checks as phase_b,
+    structure_checks as phase_a,
+)
 from supy.data_model.validation.pipeline.document import ConfigDocument
 from supy.data_model.validation.pipeline.patches import (
     plan_land_cover_fraction_patches,
@@ -752,7 +756,7 @@ def test_patch_plan_apply_to_dict_copies_once_and_preserves_input(
     }
 
     # 5. Selective apply_science_suggestions also performs a single thaw_copy.
-    from supy.data_model.validation.pipeline import phase_b as phase_b_mod
+    from supy.data_model.validation.pipeline import science_checks as phase_b_mod
 
     pb_copy_calls = 0
     real_pb_thaw = phase_b_mod.thaw_copy

@@ -437,7 +437,7 @@ def cru_data_available():
 
     The probe uses a known-good mid-latitude land cell (45 N, 10 E).
     """
-    from supy.data_model.validation.pipeline.phase_b import (
+    from supy.data_model.validation.pipeline.science_checks import (
         get_mean_annual_air_temperature,
     )
 

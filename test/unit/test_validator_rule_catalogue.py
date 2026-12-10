@@ -20,25 +20,27 @@ from __future__ import annotations
 import ast
 from collections.abc import Callable
 import copy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from functools import lru_cache
 from importlib import import_module
 from importlib.resources import files
 from pathlib import Path
+import pkgutil
 from typing import Any
 
 import pytest
 import yaml
 
 import supy
+import supy.data_model.validation as validation_pkg
 from supy.data_model.validation import (
     RuleMetadata,
     ValidationReport,
     build_recheck_dependency_graph,
     resolve_rule_execution_order,
 )
+from supy.data_model.validation.catalogue import RulesRegistry
 from supy.data_model.validation.pipeline.patches import plan_seasonal_patches
-from supy.data_model.validation.pipeline.phase_b_rules import RulesRegistry
 from supy.data_model.validation.rules.typed_view import TypedConfigView
 
 pytestmark = [
@@ -849,7 +851,6 @@ def test_stebbs_reads_drive_initial_state_temperature_suggestions() -> None:
     for written_path in ("model.physics.stebbs", "sites.*.properties.stebbs"):
         probe = RuleMetadata(
             rule_id="probe_stebbs_writer",
-            phase="B",
             fix="unique",
             writes=(written_path,),
         )
@@ -859,3 +860,45 @@ def test_stebbs_reads_drive_initial_state_temperature_suggestions() -> None:
         assert "initial_state_temperatures" in recheck_with_probe.get(
             probe.rule_id, ()
         ), written_path
+
+
+def test_catalogue_lives_under_validation_catalogue_without_phase_metadata_or_modules() -> (
+    None
+):
+    """The rule catalogue lives under validation/catalogue/ with no phase metadata or phase-named modules."""
+    assert RulesRegistry.__module__ == "supy.data_model.validation.catalogue.rules_core"
+    for rule_id, fn in RulesRegistry.rules.items():
+        assert fn.__module__.startswith("supy.data_model.validation.catalogue."), (
+            rule_id,
+            fn.__module__,
+        )
+
+    assert "phase" not in {f.name for f in fields(RuleMetadata)}
+    with pytest.raises(TypeError, match="phase"):
+        RuleMetadata(rule_id="probe", phase="B")  # type: ignore[call-arg]
+
+    validation_root = (
+        Path(__file__).resolve().parents[2]
+        / "src"
+        / "supy"
+        / "data_model"
+        / "validation"
+    )
+    phase_files = [
+        path.relative_to(validation_root).as_posix()
+        for path in sorted(validation_root.rglob("*.py"))
+        if any("phase" in part.lower() for part in path.relative_to(validation_root).parts)
+    ]
+    assert phase_files == []
+
+    phase_modules = [
+        mod.name
+        for mod in pkgutil.walk_packages(
+            validation_pkg.__path__, prefix=f"{validation_pkg.__name__}."
+        )
+        if any(
+            "phase" in part.lower()
+            for part in mod.name.removeprefix(f"{validation_pkg.__name__}.").split(".")
+        )
+    ]
+    assert phase_modules == []

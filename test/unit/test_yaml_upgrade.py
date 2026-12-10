@@ -2057,7 +2057,7 @@ def test_dev21_to_dev22_migrates_and_phase_a_normalises_cross_facet_keys(
 
     from supy.data_model.configuration.migration import SchemaMigrator
     from supy.data_model.core import SUEWSConfig
-    from supy.data_model.validation.pipeline.phase_a import find_extra_parameters
+    from supy.data_model.validation.pipeline.structure_checks import find_extra_parameters
 
     sample_path = REPO_ROOT / "src" / "supy" / "sample_data" / "sample_config.yml"
     standard_cfg = yaml.safe_load(sample_path.read_text(encoding="utf-8"))
@@ -2122,7 +2122,7 @@ def test_phase_a_annotate_cleans_cross_facet_keys_and_preserves_owning_values(
 ) -> None:
     """gh#2085: Phase A annotate_missing_parameters drops cross-facet keys without losing owning values."""
     from supy.data_model.core import SUEWSConfig
-    from supy.data_model.validation.pipeline.phase_a import annotate_missing_parameters
+    from supy.data_model.validation.pipeline.structure_checks import annotate_missing_parameters
 
     sample_path = REPO_ROOT / "src" / "supy" / "sample_data" / "sample_config.yml"
     legacy_cfg = yaml.safe_load(sample_path.read_text(encoding="utf-8"))

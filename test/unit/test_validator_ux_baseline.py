@@ -22,7 +22,7 @@ import pytest
 import yaml
 
 from supy.cmd.suews_cli import cli as suews_cli
-from supy.data_model.validation.pipeline import phase_b
+from supy.data_model.validation.pipeline import science_checks as phase_b
 
 pytestmark = [
     pytest.mark.unit,

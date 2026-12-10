@@ -10,7 +10,7 @@ import sys
 
 import pytest
 
-from supy.data_model.validation.pipeline.phase_b_rules import RulesRegistry
+from supy.data_model.validation.catalogue import RulesRegistry
 
 pytestmark = [pytest.mark.tooling, pytest.mark.contract("C-VALID", "C-TOOLING")]
 
@@ -119,3 +119,14 @@ def test_rulebook_derives_policy_from_validator() -> None:
     fix_section = fix_section.split(".. _validation-rule-", 1)[0]
     assert ":Needs consent: yes" in fix_section
     assert "``suggest`` (all profiles)" in fix_section
+
+
+def test_rulebook_orders_by_configuration_section_without_phases() -> None:
+    """The generated rulebook groups rules by YAML section with no phase metadata."""
+    rendered = docs.render_rulebook()
+    assert "phase" not in rendered.lower()
+    headings = re.findall(r"^([^\n]+)\n-{3,}$", rendered, re.MULTILINE)
+    assert headings[:2] == ["Reading the rulebook", "Rule summary"]
+    expected_sections = [title for title, _ in docs._grouped(docs._catalogue())]
+    assert headings[2:] == expected_sections
+    assert expected_sections == list(docs._SECTION_ORDER)

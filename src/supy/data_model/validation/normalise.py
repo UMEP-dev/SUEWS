@@ -28,7 +28,7 @@ from ..core.profile import (
     normalise_hourly_profile_keys_in_raw_config,
     normalise_ten_minute_profile_keys_in_raw_config,
 )
-from .pipeline import phase_a
+from .pipeline import structure_checks as phase_a
 from .pipeline.document import thaw_copy
 
 

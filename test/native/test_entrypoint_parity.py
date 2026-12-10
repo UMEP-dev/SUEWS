@@ -47,7 +47,7 @@ from supy.data_model.core.site import LAIParams
 from supy.data_model.core.surface import RoofLayer, VerticalLayers, WallLayer
 from supy.data_model.core.type import RefValue
 from supy.data_model.schema import generate_json_schema
-from supy.data_model.validation.pipeline.phase_a import annotate_missing_parameters
+from supy.data_model.validation.pipeline.structure_checks import annotate_missing_parameters
 from supy.suews_sim import SUEWSSimulation
 
 pytestmark = [

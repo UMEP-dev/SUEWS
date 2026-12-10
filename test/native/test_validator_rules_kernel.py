@@ -27,13 +27,13 @@ from supy.data_model.core.type import RefValue
 from supy.data_model.validation.pipeline.patches import (
     plan_land_cover_fraction_patches,
 )
-from supy.data_model.validation.pipeline.phase_b_rules import (
+from supy.data_model.validation.catalogue import (
     RulesRegistry,
     ValidationContext,
     ValidationResult,
     validate_irrigation_doy,
 )
-from supy.data_model.validation.pipeline.phase_b_rules.physics_rules import (
+from supy.data_model.validation.catalogue.physics_rules import (
     validate_spartacus_dependencies,
     validate_storageheatmethod_dependencies,
 )
@@ -69,7 +69,7 @@ pytestmark = [
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _RULES_DIR = _REPO_ROOT / "src" / "supy" / "data_model" / "validation" / "rules"
 _PHASE_B_RULES_DIR = (
-    _REPO_ROOT / "src" / "supy" / "data_model" / "validation" / "pipeline" / "phase_b_rules"
+    _REPO_ROOT / "src" / "supy" / "data_model" / "validation" / "catalogue"
 )
 
 
@@ -702,7 +702,7 @@ def test_daywat_string_flag_parity_between_raw_mapping_and_model() -> None:
     import yaml
     from pydantic import ValidationError
     from supy.data_model.core.config import SUEWSConfig
-    from supy.data_model.validation.pipeline.phase_b_rules.other_rules import (
+    from supy.data_model.validation.catalogue.other_rules import (
         validate_irrigation_parameters,
     )
     from supy.data_model.validation.rules.hard_invariants import (

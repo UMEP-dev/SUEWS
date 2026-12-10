@@ -2408,7 +2408,7 @@ def test_validate_accepts_omitted_null_rejecting_field(
 
 def test_missing_block_gets_no_null_for_null_rejecting_field() -> None:
     """A block Phase A fills in skips the null-rejecting fields (gh#2001, gh#2087)."""
-    from supy.data_model.validation.pipeline.phase_a import (
+    from supy.data_model.validation.pipeline.structure_checks import (
         create_clean_missing_param_annotation,
     )
 
@@ -2430,7 +2430,7 @@ def test_default_export_survives_annual_mean_science_fix(tmp_path, monkeypatch):
     """
     from supy.cmd.validate_config import cli as validate_cli
     from supy.data_model.core import SUEWSConfig
-    from supy.data_model.validation.pipeline import phase_b
+    from supy.data_model.validation.pipeline import science_checks as phase_b
 
     data = _load_sample_dict()
     data["model"]["physics"]["stebbs"]["enabled"] = True
@@ -2538,7 +2538,7 @@ def test_abc_all_bare_scalar_multi_site_config_passes(tmp_path: Path) -> None:
 def test_abc_reports_a_crashing_phase_b_rule(tmp_path: Path, monkeypatch) -> None:
     """A Phase B rule that raises is reported as one error naming it, and B fails."""
     from supy.cmd.validate_config import cli as validate_cli
-    from supy.data_model.validation.pipeline.phase_b_rules import RulesRegistry
+    from supy.data_model.validation.catalogue import RulesRegistry
 
     def _boom(context):
         raise RuntimeError("rule exploded")

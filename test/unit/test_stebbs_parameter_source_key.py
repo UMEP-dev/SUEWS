@@ -20,7 +20,7 @@ import pytest
 from supy._env import trv_supy_module
 from supy.data_model.core._yaml_io import safe_load_yaml
 from supy.data_model.validation.core.yaml_helpers import get_stebbsmethod_value
-from supy.data_model.validation.pipeline.phase_b import collect_science_suggestions
+from supy.data_model.validation.pipeline.science_checks import collect_science_suggestions
 
 pytestmark = [
     pytest.mark.unit,

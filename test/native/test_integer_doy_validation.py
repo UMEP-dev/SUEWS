@@ -48,13 +48,13 @@ from supy.data_model.core.human_activity import (
 )
 from supy.data_model.core.type import RefValue
 from supy.data_model.validation.core.yaml_helpers import DLSCheck
-from supy.data_model.validation.pipeline import phase_b
+from supy.data_model.validation.pipeline import science_checks as phase_b
 from supy.data_model.validation.pipeline.document import ConfigDocument
 from supy.data_model.validation.pipeline.patches import plan_seasonal_patches
-from supy.data_model.validation.pipeline.phase_b_rules import (
+from supy.data_model.validation.catalogue import (
     other_rules as phase_b_other_rules,
 )
-from supy.data_model.validation.pipeline.phase_c import collect_phase_c_issues
+from supy.data_model.validation.pipeline.consistency_checks import collect_phase_c_issues
 from supy.util.converter.yaml_upgrade import (
     SoilMigrationContext,
     YamlUpgradeError,
@@ -1427,7 +1427,7 @@ def test_half_dst_unavailable_timezone_lookup_does_not_claim_no_dst(
     sample_config_dict: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """When DLSCheck returns (None, None, None), Phase B reports unavailable lookup rather than non-DST."""
-    from supy.data_model.validation.pipeline.phase_b_rules import other_rules
+    from supy.data_model.validation.catalogue import other_rules
 
     class _UnavailableDLSCheck:
         def __init__(self, **_kwargs):
@@ -1463,8 +1463,8 @@ def test_half_dst_partial_lookup_and_first_of_month_transition(
     sample_config_dict: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """First-of-month DST transitions are detected, and partial lookups never claim no-DST."""
-    from supy.data_model.validation.pipeline import phase_b
-    from supy.data_model.validation.pipeline.phase_b_rules import other_rules
+    from supy.data_model.validation.pipeline import science_checks as phase_b
+    from supy.data_model.validation.catalogue import other_rules
 
     # 1. Australia/Sydney 2012 ended DST on April 1 (DOY 92) and started on October 7 (DOY 281).
     syd_start, syd_end, syd_tz = DLSCheck(

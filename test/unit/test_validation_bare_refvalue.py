@@ -17,16 +17,16 @@ from supy.data_model.validation.core.yaml_helpers import (
     set_ref_or_bare,
 )
 from supy.data_model.validation.normalise import normalise_config
-from supy.data_model.validation.pipeline import phase_b
+from supy.data_model.validation.pipeline import science_checks as phase_b
 from supy.data_model.validation.pipeline.orchestrator import detect_pydantic_defaults
-from supy.data_model.validation.pipeline.phase_a import (
+from supy.data_model.validation.pipeline.structure_checks import (
     annotate_missing_parameters,
     create_null_roof_wall_template,
     find_extra_parameters,
     find_missing_parameters,
     validate_nlayer_dimensions,
 )
-from supy.data_model.validation.pipeline.phase_b import (
+from supy.data_model.validation.pipeline.science_checks import (
     _check_surface_parameters as phase_b_check_surface_parameters,
     adjust_land_cover_fractions,
     adjust_model_option_rcmethod,
@@ -36,15 +36,15 @@ from supy.data_model.validation.pipeline.phase_b import (
     adjust_surface_temperatures,
     update_temperature_parameters,
 )
-from supy.data_model.validation.pipeline.phase_b_rules import RulesRegistry
-from supy.data_model.validation.pipeline.phase_b_rules.other_rules import (
+from supy.data_model.validation.catalogue import RulesRegistry
+from supy.data_model.validation.catalogue.other_rules import (
     _check_surface_parameters as rules_check_surface_parameters,
     validate_land_cover_consistency,
 )
-from supy.data_model.validation.pipeline.phase_b_rules.rules_core import (
+from supy.data_model.validation.catalogue.rules_core import (
     ValidationContext,
 )
-from supy.data_model.validation.pipeline.phase_b_rules.stebbs_rules import (
+from supy.data_model.validation.catalogue.stebbs_rules import (
     check_archetype_radiation_properties,
 )
 
@@ -218,15 +218,15 @@ def test_temperature_and_stebbs_updates_bare_and_ref(monkeypatch):
     assert updated_ref["tin"] == {"value": 12.5, "ref": {"desc": "i"}}
 
     monkeypatch.setattr(
-        "supy.data_model.validation.pipeline.phase_b.get_mean_monthly_air_temperature",
+        "supy.data_model.validation.pipeline.science_checks.get_mean_monthly_air_temperature",
         lambda lat, lng, month: 14.0,
     )
     monkeypatch.setattr(
-        "supy.data_model.validation.pipeline.phase_b.get_monthly_air_temperature_diffmax",
+        "supy.data_model.validation.pipeline.science_checks.get_monthly_air_temperature_diffmax",
         lambda lat, lng: 8.5,
     )
     monkeypatch.setattr(
-        "supy.data_model.validation.pipeline.phase_b.get_mean_annual_air_temperature",
+        "supy.data_model.validation.pipeline.science_checks.get_mean_annual_air_temperature",
         lambda lat, lng: 11.2,
     )
 
@@ -281,7 +281,7 @@ def test_adjust_seasonal_parameters_bare_and_ref_preserved(monkeypatch):
             return 88, 300, 0
 
     monkeypatch.setattr(
-        "supy.data_model.validation.pipeline.phase_b.DLSCheck", _FakeDLSCheck
+        "supy.data_model.validation.pipeline.science_checks.DLSCheck", _FakeDLSCheck
     )
 
     bare_yaml = {

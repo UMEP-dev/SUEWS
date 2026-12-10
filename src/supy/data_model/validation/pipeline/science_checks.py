@@ -68,8 +68,8 @@ from .patches import (
     plan_stebbsmethod_wwr_patches,
     plan_surface_temperature_patches,
 )
-from .phase_a import forcing_date_bounds
-from .phase_b_rules import (
+from .structure_checks import forcing_date_bounds
+from ..catalogue import (
     SFR_FRACTION_TOL,
     RuleEvaluationRecord,
     RulesRegistry,
@@ -77,14 +77,14 @@ from .phase_b_rules import (
     ValidationResult,
     compute_rule_verdict,
 )
-from .phase_b_rules.other_rules import (
+from ..catalogue.other_rules import (
     _check_surface_parameters as _rules_check_surface_parameters,
     check_missing_vegetation_albedo as _rules_check_missing_vegetation_albedo,
     validate_geographic_parameters as _rules_validate_geographic_parameters,
     validate_irrigation_doy,
     validate_irrigation_parameters as _rules_validate_irrigation_parameters,
 )
-from .phase_b_rules.rules_core import (
+from ..catalogue.rules_core import (
     STATIC_RULE_CATALOGUE,
     _DEFAULT_RUN_VALIDATION,
     rule_crash_result,
@@ -94,7 +94,7 @@ from .report_writer import REPORT_WRITER
 from ..rules.typed_view import TypedConfigView
 
 PHASE_B_PLANNER_RULE_IDS: Tuple[str, ...] = tuple(
-    rid for rid, meta in STATIC_RULE_CATALOGUE.items() if meta.phase == "B"
+    rid for rid, meta in STATIC_RULE_CATALOGUE.items() if meta.fix != "none"
 )
 
 
@@ -551,7 +551,7 @@ def resolve_simulation_parameters(
 
 
 def _check_surface_parameters(surface_props: dict, surface_type: str) -> List[str]:
-    """Delegate to the canonical surface-parameter check in ``phase_b_rules.other_rules``."""
+    """Delegate to the canonical surface-parameter check in ``catalogue.other_rules``."""
     return _rules_check_surface_parameters(surface_props, surface_type)
 
 
@@ -561,7 +561,7 @@ def validate_geographic_parameters(
     effective_fixes: str = "suggest",
     model_year: Optional[int] = None,
 ) -> List[ValidationResult]:
-    """Delegate to the canonical geographic rule in ``phase_b_rules.other_rules``."""
+    """Delegate to the canonical geographic rule in ``catalogue.other_rules``."""
     if model_year is None:
         model_cfg = yaml_data.get("model") if isinstance(yaml_data, Mapping) else None
         control_cfg = (
@@ -589,14 +589,14 @@ def validate_geographic_parameters(
 def validate_irrigation_parameters(
     yaml_data: dict, model_year: int
 ) -> List[ValidationResult]:
-    """Delegate to the canonical irrigation rule in ``phase_b_rules.other_rules``."""
+    """Delegate to the canonical irrigation rule in ``catalogue.other_rules``."""
     return _rules_validate_irrigation_parameters(
         ValidationContext(yaml_data=yaml_data, model_year=model_year)
     )
 
 
 def check_missing_vegetation_albedo(yaml_data: dict) -> List[ValidationResult]:
-    """Delegate to the canonical vegetation-albedo rule in ``phase_b_rules.other_rules``."""
+    """Delegate to the canonical vegetation-albedo rule in ``catalogue.other_rules``."""
     return _rules_check_missing_vegetation_albedo(ValidationContext(yaml_data=yaml_data))
 
 

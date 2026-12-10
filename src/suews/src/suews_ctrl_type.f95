@@ -160,7 +160,8 @@ MODULE module_ctrl_type
       LOGICAL :: beers_requested = .TRUE.
       LOGICAL :: use_ehc = .FALSE.
       LOGICAL :: use_stebbs = .FALSE.
-      LOGICAL :: use_narp = .FALSE.
+      LOGICAL :: use_narp_all = .FALSE.
+      LOGICAL :: use_narp_lup = .FALSE.
       LOGICAL :: use_spartacus = .FALSE.
       LOGICAL :: use_beers = .FALSE.
       LOGICAL :: use_observed_Qstar = .FALSE.

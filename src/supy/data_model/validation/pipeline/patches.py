@@ -21,6 +21,7 @@ import math
 from typing import Any
 
 from ...core.model import RCMethod
+from ...core.state import SOILSTORE_DRY_START_MM
 from ...core.type import (
     resolve_emissions_code,
     resolve_stebbs_shared_temp_fields,
@@ -1567,20 +1568,20 @@ def plan_setpointmethod_patches(
     return plan
 
 
-SOILSTORE_MIN_MM = 10.0
+SOILSTORE_MIN_MM = SOILSTORE_DRY_START_MM
 
 
 def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
     """Plan physics-changing SoilstoreState initialisation patches (consent-gated).
 
-    Respects both ``SurfaceInitialState.soilstore``'s lower bound
-    (``>= 10.0 mm``) and ``soil_store_capacity`` (or legacy ``soilstorecap``):
-    - If ``0 < capacity < 10.0``, no invalid patch is emitted (Phase B reports
-      ``needs_input``).
+    Any supplied initial ``soilstore`` from zero to ``soil_store_capacity``
+    (or legacy ``soilstorecap``) is kept, including one below 10 mm, which
+    Phase B reports as a dry start (gh#2697):
+    - If ``capacity < 10.0`` (zero included), no patch is emitted (Phase B
+      reports ``needs_input`` for a null or over-capacity value).
     - For active non-water surfaces (``sfr > 0``) with ``capacity >= 10.0``:
       - If ``initial_states.<surface>.soilstore`` (or legacy ``soilstore_id``)
-        is explicitly ``None`` or ``< 10.0``, proposes
-        ``max(10.0, 0.5 * capacity)``.
+        is explicitly ``None``, proposes ``max(10.0, 0.5 * capacity)``.
       - If ``soilstore > capacity``, proposes clamping to ``capacity``.
     """
     DEFAULT_SOILSTORE_MM = 150.0
@@ -1652,14 +1653,7 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
                 cur_f = as_float(cur_raw)
                 if cur_f is None:
                     continue
-                if cur_f < SOILSTORE_MIN_MM:
-                    target_val = init_val
-                    reason = (
-                        f"Raise below-minimum {state_key} ({cur_f:g} mm) on "
-                        f"{surface_type} to {target_val:g} mm "
-                        f"(within [{SOILSTORE_MIN_MM:g}, {cap:g}] mm)"
-                    )
-                elif cur_f > cap:
+                if cur_f > cap:
                     target_val = cap
                     reason = (
                         f"Clamp {state_key} ({cur_f:g}) on {surface_type} to "

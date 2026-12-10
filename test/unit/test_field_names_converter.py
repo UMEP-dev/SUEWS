@@ -307,6 +307,61 @@ def test_schema_migrator_refuses_clash_at_same_and_older_versions(tmp_path):
     assert not out_path.exists()
 
 
+def test_python_dict_repeated_scalar_container_and_cycle_rejected_before_copy():
+    """Shared scalar-heavy containers and cycles fail fast in ``migrate_document``
+    and ``SchemaMigrator.migrate`` based on total expanded entries."""
+    # Only 1,000 repeated container references, but 2,000,000 repeated entries
+    # (> _ALIAS_EXPANSION_LIMIT = 1,000,000).
+    shared_scalars = [0] * 2_000
+    bomb = {
+        "schema_version": CURRENT_SCHEMA_VERSION,
+        "sites": [shared_scalars] * 1_000,
+    }
+    with pytest.raises(YamlUpgradeError, match="repeated entries"):
+        migrate_document(
+            bomb,
+            from_schema=CURRENT_SCHEMA_VERSION,
+            to_schema=CURRENT_SCHEMA_VERSION,
+        )
+    with pytest.raises(YamlUpgradeError, match="repeated entries"):
+        SchemaMigrator().migrate(
+            bomb,
+            from_version=CURRENT_SCHEMA_VERSION,
+            to_version=CURRENT_SCHEMA_VERSION,
+        )
+
+    cyclic: dict = {"schema_version": CURRENT_SCHEMA_VERSION}
+    cyclic["self"] = cyclic
+    with pytest.raises(YamlUpgradeError, match="recursive alias"):
+        migrate_document(
+            cyclic,
+            from_schema=CURRENT_SCHEMA_VERSION,
+            to_schema=CURRENT_SCHEMA_VERSION,
+        )
+    with pytest.raises(YamlUpgradeError, match="recursive alias"):
+        SchemaMigrator().migrate(
+            cyclic,
+            from_version=CURRENT_SCHEMA_VERSION,
+            to_version=CURRENT_SCHEMA_VERSION,
+        )
+
+    # Small shared block is detached without mutating caller input.
+    shared_physics = {"snowuse": 0}
+    small = {
+        "schema_version": "2026.5",
+        "model": {"physics": shared_physics},
+        "extra": [shared_physics, shared_physics],
+        "sites": [],
+    }
+    migrated = migrate_document(
+        small,
+        from_schema="2026.5",
+        to_schema=CURRENT_SCHEMA_VERSION,
+    )
+    assert shared_physics == {"snowuse": 0}
+    assert migrated["extra"][0] is not migrated["extra"][1]
+
+
 def test_soil_forcing_route_refuses_unguarded_clash_and_guarded_conflict(tmp_path):
     """``upgrade_soil_observation`` checks spelling clashes via ``migrate_document``
     and retains its guarded soil-selector conflict check."""

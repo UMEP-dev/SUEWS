@@ -4259,44 +4259,83 @@ def _load_detached(text: str) -> object:
     return _detached(load_yaml_bounded(text))
 
 
-def _detached(cfg: object) -> object:
-    """Return a copy of *cfg* in which no two places share a mapping or list.
+def _expanded_python_size(root: object) -> tuple[int, int]:
+    """Return (expanded entries, distinct entries) for a Python dict/list graph.
 
-    Checks for cyclic containers and bounds total repeated expansion by
-    :data:`_ALIAS_EXPANSION_LIMIT`, so direct Python-dict callers of
-    :func:`migrate_document` are protected identically to YAML-text callers.
+    Mirrors :func:`_expanded_size` on composed YAML nodes: each distinct
+    container is sized once with cycle detection, so shared scalar-heavy
+    containers (for example a large list referenced many times) are measured
+    and rejected before any copying takes place.
     """
+    sizes: dict[int, int] = {}
     open_ids: set[int] = set()
-    seen_ids: set[int] = set()
-    repeated = 0
+    distinct = 0
 
-    def copy_node(node: object) -> object:
-        nonlocal repeated
+    def size(node: object) -> int:
+        nonlocal distinct
         if not isinstance(node, (dict, list)):
-            return node
-        node_id = id(node)
-        if node_id in open_ids:
+            return 1
+        key = id(node)
+        if key in sizes:
+            return sizes[key]
+        if key in open_ids:
             raise YamlUpgradeError(
                 "The YAML holds a recursive alias (a mapping or list that "
                 "contains itself); the converter cannot write it out."
             )
-        if node_id in seen_ids:
-            repeated += 1
-            if repeated > _ALIAS_EXPANSION_LIMIT:
-                raise YamlUpgradeError(
-                    "The YAML's aliases expand to more than "
-                    f"{_ALIAS_EXPANSION_LIMIT:,} repeated entries; the converter "
-                    "refuses it rather than expand it."
-                )
-        else:
-            seen_ids.add(node_id)
-        open_ids.add(node_id)
+        open_ids.add(key)
         try:
+            distinct += 1
+            total = 1
             if isinstance(node, dict):
-                return {name: copy_node(value) for name, value in node.items()}
-            return [copy_node(value) for value in node]
+                for _name, value in node.items():
+                    distinct += 1
+                    total += 1
+                    if isinstance(value, (dict, list)):
+                        total += size(value)
+                    else:
+                        distinct += 1
+                        total += 1
+            else:
+                for value in node:
+                    if isinstance(value, (dict, list)):
+                        total += size(value)
+                    else:
+                        distinct += 1
+                        total += 1
         finally:
-            open_ids.discard(node_id)
+            open_ids.discard(key)
+        sizes[key] = total
+        return total
+
+    expanded = size(root)
+    if not isinstance(root, (dict, list)):
+        distinct = 1
+    return expanded, distinct
+
+
+def _detached(cfg: object) -> object:
+    """Return a copy of *cfg* in which no two places share a mapping or list.
+
+    Preflights the Python object graph for cyclic containers and bounds total
+    repeated entries by :data:`_ALIAS_EXPANSION_LIMIT` before copying, so
+    direct Python-dict callers of :func:`migrate_document` are protected
+    identically to YAML-text callers.
+    """
+    expanded, distinct = _expanded_python_size(cfg)
+    if expanded - distinct > _ALIAS_EXPANSION_LIMIT:
+        raise YamlUpgradeError(
+            "The YAML's aliases expand to more than "
+            f"{_ALIAS_EXPANSION_LIMIT:,} repeated entries; the converter "
+            "refuses it rather than expand it."
+        )
+
+    def copy_node(node: object) -> object:
+        if isinstance(node, dict):
+            return {name: copy_node(value) for name, value in node.items()}
+        if isinstance(node, list):
+            return [copy_node(value) for value in node]
+        return node
 
     return copy_node(cfg)
 

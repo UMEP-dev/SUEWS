@@ -24,7 +24,7 @@ continues to validate and round-trips byte-identically.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from contextlib import suppress
+import copy
 from enum import Enum
 from numbers import Integral, Real
 import re
@@ -32,6 +32,7 @@ from typing import Any
 
 from .field_errors import InvalidFieldValue
 from .physics_orthogonal import (
+    SpellingClashError,
     coerce_orthogonal_to_flat,
     fold_kdown_split_constant_direct_fraction,
     fold_storage_heat_ohm_inc_qf,
@@ -328,32 +329,132 @@ def public_stebbs_physics_key(field_name: str) -> str:
     return _STEBBS_CANONICAL_TO_PUBLIC.get(field_name, field_name)
 
 
+def _alias_clashes(
+    values: Mapping, aliases: Mapping[str, str], class_name: str
+) -> list[SpellingClashError]:
+    return [
+        SpellingClashError(class_name, public_name, canonical_name)
+        for public_name, canonical_name in aliases.items()
+        if public_name in values and canonical_name in values
+    ]
+
+
+def _fold_aliases(values: dict, aliases: Mapping[str, str], class_name: str) -> dict:
+    clashes = _alias_clashes(values, aliases, class_name)
+    if clashes:
+        raise clashes[0]
+    for public_name, canonical_name in aliases.items():
+        if public_name in values:
+            values[canonical_name] = values.pop(public_name)
+    return values
+
+
 def fold_public_physics_key_aliases(values: dict, class_name: str) -> dict:
     """Fold public-facing physics key aliases to canonical internal fields."""
-    for public_name, canonical_name in PHYSICS_PUBLIC_KEY_ALIASES.items():
-        if public_name not in values:
-            continue
-        if canonical_name in values:
-            raise ValueError(
-                f"{class_name}: both '{public_name}' and '{canonical_name}' are "
-                f"present. Use only '{public_name}'."
-            )
-        values[canonical_name] = values.pop(public_name)
-    return values
+    return _fold_aliases(values, PHYSICS_PUBLIC_KEY_ALIASES, class_name)
 
 
 def fold_stebbs_public_key_aliases(values: dict, class_name: str) -> dict:
     """Fold public-facing nested STEBBS aliases to canonical internal leaves."""
-    for public_name, canonical_name in STEBBS_PUBLIC_KEY_ALIASES.items():
-        if public_name not in values:
-            continue
-        if canonical_name in values:
-            raise ValueError(
-                f"{class_name}: both '{public_name}' and '{canonical_name}' are "
-                f"present. Use only '{public_name}'."
-            )
-        values[canonical_name] = values.pop(public_name)
+    return _fold_aliases(values, STEBBS_PUBLIC_KEY_ALIASES, class_name)
+
+
+def _fold_current_storage_heat_qf(values: dict, class_name: str) -> dict:
+    return fold_storage_heat_ohm_inc_qf(values, class_name, legacy_nested=False)
+
+
+_PHYSICS_SPELLING_FOLDS = (
+    fold_public_physics_key_aliases,
+    _fold_current_storage_heat_qf,
+    fold_kdown_split_constant_direct_fraction,
+)
+_STEBBS_SPELLING_FOLDS = (fold_stebbs_public_key_aliases,)
+
+
+def fold_physics_spellings(values: dict, class_name: str) -> dict:
+    """Fold every second place a ``model.physics`` value may be written in.
+
+    The loader's one sequence (``ModelPhysics``): public key aliases, then
+    ``storage_heat.ohm.include_qf`` (gh#1483) and the constant kdown direct
+    fraction to their flat stores. Each fold refuses a value written in two
+    places with :class:`SpellingClashError`. Only current forms are read
+    here; older spellings are the converter's job.
+    """
+    for fold in _PHYSICS_SPELLING_FOLDS:
+        values = fold(values, class_name)
     return values
+
+
+def _drop_path(values: dict, dotted: str) -> None:
+    """Remove the dotted path *dotted* from *values*, in place, if present."""
+    *parents, leaf = dotted.split(".")
+    for name in parents:
+        values = values[name]
+    values.pop(leaf, None)
+
+
+def _block_clashes(block: Mapping, folds, class_name: str) -> list[SpellingClashError]:
+    """Run *folds* on a copy of *block*, collecting every clash they refuse.
+
+    After a clash the place it names for removal is dropped from the copy and
+    the fold runs again, so every clash in the block is found; any other
+    refusal (``ValueError`` or ``TypeError``, as ``flatten_physics_in_config``
+    tolerates) ends that fold, the loader reports it, and the next fold runs.
+    """
+    found: list[SpellingClashError] = []
+    values = copy.deepcopy(dict(block))
+    for fold in folds:
+        while True:
+            try:
+                values = fold(copy.deepcopy(values), class_name)
+                break
+            except SpellingClashError as clash:
+                found.append(clash)
+                _drop_path(values, clash.remove)
+            except (TypeError, ValueError):
+                break
+    return found
+
+
+def find_spelling_clashes(document: Any) -> list[tuple[str, SpellingClashError]]:
+    """Every value of *document* written in two places, with its path.
+
+    Runs the loader's own folds (the sequence of :func:`fold_physics_spellings`
+    on ``model.physics``, then the STEBBS alias fold on its nested ``stebbs``
+    block) on copies, so a clash is exactly what loading refuses. Each clash
+    is named by the full path of the place to remove; the messages are the
+    loader's own.
+    """
+    model = document.get("model") if isinstance(document, Mapping) else None
+    physics = model.get("physics") if isinstance(model, Mapping) else None
+    if not isinstance(physics, Mapping):
+        return []
+    found = [
+        (f"model.physics.{clash.remove}", clash)
+        for clash in _block_clashes(physics, _PHYSICS_SPELLING_FOLDS, "ModelPhysics")
+    ]
+    stebbs = physics.get("stebbs")
+    if isinstance(stebbs, Mapping):
+        found += [
+            (f"model.physics.stebbs.{clash.remove}", clash)
+            for clash in _block_clashes(stebbs, _STEBBS_SPELLING_FOLDS, "StebbsPhysics")
+        ]
+    return found
+
+
+def drop_spelling_clashes(
+    document: dict, clashes: list[tuple[str, SpellingClashError]]
+) -> dict:
+    """Remove from *document*, in place, the place each clash says to remove.
+
+    *clashes* come from :func:`find_spelling_clashes` on the same document.
+    What is left is the document as its author would write it after
+    following each clash's message ("Use only ..."): every value is written
+    once, so the validator's checks read it as loading would (gh#2671).
+    """
+    for path, _ in clashes:
+        _drop_path(document, path)
+    return document
 
 
 _STEBBS_PUBLIC_NAMES = {v: k for k, v in STEBBS_PUBLIC_KEY_ALIASES.items()}
@@ -512,19 +613,22 @@ def flatten_physics_in_config(data: Any) -> Any:
     if not isinstance(physics, dict):
         return data
 
-    fold_public_physics_key_aliases(physics, "ModelPhysics")
-
-    # Only the current spellings are folded, as the loader folds them; the
-    # 2026.5 nested ``storage_heat.ohm_inc_qf`` form is the converter's job
-    # (gh#2671), so a current file that still carries it gets the loader's
-    # refusal from validate too.
-    with suppress(TypeError, ValueError):
-        fold_storage_heat_ohm_inc_qf(physics, "ModelPhysics", legacy_nested=False)
-    # Keep the constant split fraction as the flat ModelPhysics field: Phase B
-    # writes this flattened dict as the updated YAML, and dropping it would
-    # silently reset the fraction to its 0.5 default on the next run.
-    with suppress(TypeError, ValueError):
-        fold_kdown_split_constant_direct_fraction(physics, "ModelPhysics")
+    # The loader's own folds, in its order (fold_physics_spellings). Only the
+    # current spellings are folded; the 2026.5 nested
+    # ``storage_heat.ohm_inc_qf`` form is the converter's job (gh#2671), so a
+    # current file that still carries it gets the loader's refusal from
+    # validate too. The constant split fraction stays the flat ModelPhysics
+    # field: the science fixes write this flattened dict as the updated YAML,
+    # and dropping it would silently reset the fraction to its 0.5 default on
+    # the next run. A value written in two places is refused here as the
+    # loader refuses it; any other malformed form is left for the validators.
+    for fold in _PHYSICS_SPELLING_FOLDS:
+        try:
+            fold(physics, "ModelPhysics")
+        except SpellingClashError:
+            raise
+        except (TypeError, ValueError):
+            pass
 
     for field_name in MODEL_PHYSICS_ENUM_FIELDS:
         if field_name not in physics:

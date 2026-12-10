@@ -1052,6 +1052,16 @@ def _append_dry_run_engine_errors(
         if issue.code.endswith(".PIPELINE.SCHEMA_VERSION") and errors:
             # The file check above already refused the unreadable label.
             continue
+        if issue.code.endswith(".PIPELINE.SPELLING_CLASH") and any(
+            issue.message in message
+            for message in (
+                *existing_global_messages,
+                *(message for _, message in existing_site_messages),
+            )
+        ):
+            # The file check above met the same clash in the loader, whose
+            # message wraps the clash's own.
+            continue
         field_key = issue.yaml_path or f"phase_{issue.phase.lower()}"
         if issue.site_index is not None:
             site_key = (issue.site_index, field_key, issue.message)
@@ -1504,8 +1514,22 @@ def cli(
 _PRELOADED_YAML_UNSET = object()
 
 
-def _experimental_features_restriction_with_data(user_yaml_file, mode):
+def _experimental_features_restriction_with_data(
+    user_yaml_file,
+    mode,
+    source_text: str | None = None,
+    *,
+    declash: bool = False,
+    clash_issues_out: list | None = None,
+):
     """Return public-mode experimental-feature violations and parsed YAML data.
+
+    *source_text* is the file's text when the caller has already read it;
+    the file is then parsed from that text and not opened again (gh#2671).
+    With *declash* (the unified run) the violations are judged on the
+    document without the duplicates of any value written in two places,
+    as the engine judges them, and each such clash is appended as an issue
+    to *clash_issues_out* (when given) so a stop here can list it (gh#2671).
 
     Consults ``CANONICAL_BLOCKING_TABLE`` via ``blocking_for_profile`` so
     staged CLI execution enforces the exact same blocking profile gate as
@@ -1523,18 +1547,29 @@ def _experimental_features_restriction_with_data(user_yaml_file, mode):
     from ..data_model.validation.engine import (
         blocking_for_profile,
         check_public_mode_restrictions,
+        read_without_spelling_clashes,
     )
 
     if not blocking_for_profile("experimental_feature", mode):
         return True, [], None, _PRELOADED_YAML_UNSET
 
     try:
-        with open(user_yaml_file, "r", encoding="utf-8") as f:
-            user_yaml_data = safe_load_yaml(f)
+        if source_text is not None:
+            user_yaml_data = safe_load_yaml(source_text)
+        else:
+            with open(user_yaml_file, "r", encoding="utf-8") as f:
+                user_yaml_data = safe_load_yaml(f)
     except Exception as e:
         return False, [], f"Error reading YAML file: {e}", _PRELOADED_YAML_UNSET
 
-    restrictions_violated = check_public_mode_restrictions(user_yaml_data)
+    checked_data, clash_issues = (
+        read_without_spelling_clashes(user_yaml_data, first_phase="A")
+        if declash
+        else (user_yaml_data, [])
+    )
+    if clash_issues_out is not None:
+        clash_issues_out.extend(clash_issues)
+    restrictions_violated = check_public_mode_restrictions(checked_data)
     if restrictions_violated:
         return False, restrictions_violated, None, user_yaml_data
 
@@ -1554,14 +1589,25 @@ def _experimental_features_restriction(user_yaml_file, mode):
     return ok, restrictions, read_error
 
 
-def _print_experimental_features_restriction(restrictions_violated):
-    """Print the legacy table-mode experimental-feature restriction message."""
+def _print_experimental_features_restriction(restrictions_violated, clash_errors=()):
+    """Print the legacy table-mode experimental-feature restriction message.
+
+    *clash_errors* (``yaml_path``/``message`` mappings) are values written in two
+    places, listed beside the restriction because the run stops here.
+    """
     console.print(
         _status_text("Configuration contains experimental features restricted in public mode:", ok=False)
     )
     console.print(_console_text("Readiness: cannot_run"))
     for restriction in restrictions_violated:
         console.print(_console_text(f"  - {restriction}"))
+    if clash_errors:
+        console.print(_console_text("Values written in two places:"))
+        for error in clash_errors:
+            console.print(
+                _console_text(f"  - {error['yaml_path']}: {error['message']}"),
+                soft_wrap=True,
+            )
     console.print("\n[yellow]Options to resolve:[/yellow]")
     console.print("  1. Switch to dev mode: [cyan]--mode dev[/cyan]")
     console.print("  2. Disable experimental features in your YAML file and rerun")
@@ -1824,13 +1870,18 @@ def _emit_pipeline_startup_error(
     code: str,
     data: Optional[dict] = None,
     verdict: str = "cannot_run",
+    extra_errors: Optional[list[dict]] = None,
 ) -> int:
-    """Emit an early pipeline error before phase reports exist."""
+    """Emit an early pipeline error before phase reports exist.
+
+    *extra_errors* are further errors found before the stop (JSON only;
+    the table route prints its own), listed after the main one.
+    """
     payload_data = dict(data) if data else {}
     payload_data.setdefault("verdict", verdict)
     if out_format == "json":
         Envelope.error(
-            errors=[{"message": message, "code": code}],
+            errors=[{"message": message, "code": code}, *(extra_errors or [])],
             command=command,
             data=payload_data,
             started_at=started_at,
@@ -1914,8 +1965,10 @@ def _execute_pipeline(
         )
 
     # Validate input and prepare paths
+    # The file is read once, here; every later check uses this text.
+    entry_text: list[str] = []
     try:
-        user_yaml_file = _processor_validate_input_file(file)
+        user_yaml_file = _processor_validate_input_file(file, text_out=entry_text)
     except Exception as e:
         return _emit_pipeline_startup_error(
             str(e),
@@ -1925,15 +1978,24 @@ def _execute_pipeline(
             code="invalid_input_file",
             data={"file": str(file)},
         )
+    source_text = entry_text[0] if entry_text else None
 
+    gate_clash_issues: list = []
     (
         ok_experimental,
         restrictions_violated,
         read_error,
         preloaded_user_data,
-    ) = _experimental_features_restriction_with_data(user_yaml_file, mode)
+    ) = _experimental_features_restriction_with_data(
+        user_yaml_file,
+        mode,
+        source_text=source_text,
+        declash=pipeline == "ABC",
+        clash_issues_out=gate_clash_issues,
+    )
     policy_issues = []
     policy_rule_evaluations: list[dict] = []
+
     if not ok_experimental:
         if read_error:
             return _emit_pipeline_startup_error(
@@ -1957,6 +2019,16 @@ def _execute_pipeline(
                 build_experimental_feature_record(policy_issues, mode=mode).to_dict()
             ]
         else:
+            # The run stops here, so each value written in two places is
+            # listed beside the policy error, as the library lists it.
+            clash_errors = [
+                {
+                    "message": issue.message,
+                    "code": issue.code,
+                    "yaml_path": issue.yaml_path,
+                }
+                for issue in gate_clash_issues
+            ]
             if out_format == "json":
                 return _emit_pipeline_startup_error(
                     "Configuration contains experimental features restricted in public mode.",
@@ -1969,16 +2041,22 @@ def _execute_pipeline(
                         "mode": mode,
                         "restrictions": restrictions_violated,
                     },
+                    extra_errors=clash_errors,
                 )
-            _print_experimental_features_restriction(restrictions_violated)
+            _print_experimental_features_restriction(
+                restrictions_violated, clash_errors
+            )
             return 1
     elif preloaded_user_data is _PRELOADED_YAML_UNSET:
         # Non-blocking profile (e.g. --mode dev): parse once to emit canonical
         # dev-mode experimental-feature warnings and share the parsed mapping
         # with Phase A. Malformed YAML falls through to Phase A untouched.
         try:
-            with open(user_yaml_file, "r", encoding="utf-8") as f:
-                dev_parsed = safe_load_yaml(f)
+            if source_text is not None:
+                dev_parsed = safe_load_yaml(source_text)
+            else:
+                with open(user_yaml_file, "r", encoding="utf-8") as f:
+                    dev_parsed = safe_load_yaml(f)
         except Exception:
             dev_parsed = _PRELOADED_YAML_UNSET
         if dev_parsed is not _PRELOADED_YAML_UNSET:
@@ -2039,6 +2117,7 @@ def _execute_pipeline(
                     forcing=forcing,
                     science_fixes=science_fixes,
                     continue_on_error=continue_on_error,
+                    source_text=source_text,
                 )
                 result = publish_validation_outputs(
                     user_yaml_file,

@@ -66,6 +66,50 @@ _STORAGE_HEAT_QF_KEYS = ("include_qf", "ohm_inc_qf", "ohmincqf")
 _KDOWN_CONSTANT_FRACTION_KEY = "sw_dn_direct_frac"
 
 
+class SpellingClashError(ValueError):
+    """One value written in two places of a physics block.
+
+    The two places are either two spellings of one field (``snow`` beside
+    ``snow_use``) or two forms of one value (flat ``ohm_inc_qf`` beside
+    nested ``storage_heat.ohm.include_qf``). Every loader fold that refuses
+    such a block raises this type; the validator reports every clash once,
+    at its entry (gh#2671), by running those same folds, and its checks then
+    read the document without the place to remove.
+
+    ``key`` is ``(class_name, keep, remove)``: the block's class, the place
+    to keep and the place to remove, each a dotted path inside the block.
+    ``message`` keeps the fold's own wording; without it the message names
+    the two spellings and asks for ``keep``.
+    """
+
+    def __init__(
+        self,
+        class_name: str,
+        keep: str,
+        remove: str,
+        message: str | None = None,
+    ):
+        self.class_name = class_name
+        self.keep = keep
+        self.remove = remove
+        super().__init__(
+            message
+            if message is not None
+            else (
+                f"{class_name}: both '{keep}' and '{remove}' are present. "
+                f"Use only '{keep}'."
+            )
+        )
+
+    def __reduce__(self):
+        return (type(self), (*self.key, str(self)))
+
+    @property
+    def key(self) -> tuple[str, str, str]:
+        """``(class_name, keep, remove)``: which two places clashed."""
+        return (self.class_name, self.keep, self.remove)
+
+
 def _unwrap_enum_scalar(value: Any) -> Any:
     """Unwrap an ``Enum`` or ``ReadOnlyEnumProxy`` to its underlying scalar value."""
     if isinstance(value, Enum) or (
@@ -131,16 +175,14 @@ def fold_legacy_nested_storage_heat_qf(values: dict, class_name: str) -> dict:
     if not qf_keys:
         return values
     if len(qf_keys) > 1:
-        raise ValueError(
+        raise SpellingClashError(
+            class_name,
+            f"storage_heat.{qf_keys[0]}",
+            f"storage_heat.{qf_keys[1]}",
             f"{class_name}: storage_heat contains multiple OHMIncQF spellings "
-            f"({', '.join(qf_keys)}). Use only 'storage_heat.ohm.include_qf'."
+            f"({', '.join(qf_keys)}). Use only 'storage_heat.ohm.include_qf'.",
         )
-    flat_qf_keys = [key for key in ("ohm_inc_qf", "ohmincqf") if key in values]
-    if flat_qf_keys:
-        raise ValueError(
-            f"{class_name}: both flat '{flat_qf_keys[0]}' and nested "
-            "'storage_heat.ohm.include_qf' are present. Use only the nested form."
-        )
+    _refuse_flat_beside_nested_qf(values, f"storage_heat.{qf_keys[0]}", class_name)
 
     block = dict(storage)
     qf_key = qf_keys[0]
@@ -197,6 +239,23 @@ def fold_kdown_split_constant_direct_fraction(
     if not isinstance(split, Mapping) or "constant" not in split:
         return values
 
+    flat_key = "sw_dn_direct_frac"
+    nested = split["constant"]
+    if (
+        store_fraction
+        and flat_key in values
+        and isinstance(nested, Mapping)
+        and _KDOWN_CONSTANT_FRACTION_KEY in nested
+    ):
+        raise SpellingClashError(
+            class_name,
+            f"kdown_split_method.constant.{_KDOWN_CONSTANT_FRACTION_KEY}",
+            flat_key,
+            f"{class_name}: both flat '{flat_key}' and nested "
+            "'kdown_split_method.constant.sw_dn_direct_frac' are present. "
+            "Use only the nested form.",
+        )
+
     outer_foreign = [key for key in split if key not in {"constant", "ref"}]
     if outer_foreign:
         raise ValueError(
@@ -226,13 +285,6 @@ def fold_kdown_split_constant_direct_fraction(
         )
 
     if store_fraction:
-        flat_key = "sw_dn_direct_frac"
-        if flat_key in values:
-            raise ValueError(
-                f"{class_name}: both flat '{flat_key}' and nested "
-                "'kdown_split_method.constant.sw_dn_direct_frac' are present. "
-                "Use only the nested form."
-            )
         values[flat_key] = fraction_value
 
     folded: dict[str, Any] = {"value": "constant"}
@@ -245,6 +297,21 @@ def fold_kdown_split_constant_direct_fraction(
     return values
 
 
+def _refuse_flat_beside_nested_qf(
+    values: Mapping, nested: str, class_name: str
+) -> None:
+    """Refuse a flat OHMIncQF spelling beside the nested one at *nested*."""
+    flat_qf_keys = [key for key in ("ohm_inc_qf", "ohmincqf") if key in values]
+    if flat_qf_keys:
+        raise SpellingClashError(
+            class_name,
+            nested,
+            flat_qf_keys[0],
+            f"{class_name}: both flat '{flat_qf_keys[0]}' and nested "
+            "'storage_heat.ohm.include_qf' are present. Use only the nested form.",
+        )
+
+
 def _fold_storage_heat_ohm_block(
     storage: Mapping[str, Any], values: dict, class_name: str
 ) -> bool:
@@ -254,16 +321,16 @@ def _fold_storage_heat_ohm_block(
     if not qf_keys:
         return False
     if len(qf_keys) > 1:
-        raise ValueError(
+        keep = "include_qf" if "include_qf" in qf_keys else qf_keys[0]
+        remove = next(key for key in qf_keys if key != keep)
+        raise SpellingClashError(
+            class_name,
+            f"storage_heat.ohm.{keep}",
+            f"storage_heat.ohm.{remove}",
             f"{class_name}: storage_heat.ohm contains multiple OHMIncQF spellings "
-            f"({', '.join(qf_keys)}). Use only 'storage_heat.ohm.include_qf'."
+            f"({', '.join(qf_keys)}). Use only 'storage_heat.ohm.include_qf'.",
         )
-    flat_qf_keys = [key for key in ("ohm_inc_qf", "ohmincqf") if key in values]
-    if flat_qf_keys:
-        raise ValueError(
-            f"{class_name}: both flat '{flat_qf_keys[0]}' and nested "
-            "'storage_heat.ohm.include_qf' are present. Use only the nested form."
-        )
+    _refuse_flat_beside_nested_qf(values, f"storage_heat.ohm.{qf_keys[0]}", class_name)
 
     outer_foreign = [key for key in storage if key not in {"ohm", "ref"}]
     if outer_foreign:

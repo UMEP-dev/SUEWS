@@ -258,8 +258,15 @@ def detect_pydantic_defaults(
     return critical_nulls, normal_defaults
 
 
-def validate_input_file(user_yaml_file: str) -> str:
-    """Validate input YAML file exists and is readable."""
+def validate_input_file(user_yaml_file: str, text_out: list[str] | None = None) -> str:
+    """Validate input YAML file exists and is readable.
+
+    When *text_out* is given, the whole file is read here and its text
+    appended to it, so the caller reads the file once (gh#2671). A file
+    that is not valid UTF-8 is then refused here, wherever the bad byte is
+    (``UnicodeDecodeError``); reading one character refused it only when the
+    bad byte was in the first block read.
+    """
     yaml_path = Path(user_yaml_file)
     if not yaml_path.exists():
         raise FileNotFoundError(f"Input file not found: {user_yaml_file}")
@@ -271,7 +278,10 @@ def validate_input_file(user_yaml_file: str) -> str:
 
     try:
         with open(user_yaml_file, "r", encoding="utf-8") as f:
-            f.read(1)
+            if text_out is None:
+                f.read(1)
+            else:
+                text_out.append(f.read())
     except PermissionError:
         raise PermissionError(f"Cannot read input file: {user_yaml_file}")
 

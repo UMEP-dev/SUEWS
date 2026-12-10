@@ -23,8 +23,8 @@ What it sees, and what not:
 - How often spellings are normalised is not measured here: that is held by the
   field-name ledger's guard (gh#2690).
 
-The target is ``EXTRA_OPENS`` holding nothing but the command's readability
-probe.
+The library (with and without ``write_outputs``) and the command open the
+file once; only the dry runs still open it more than once (gh#2680).
 """
 
 from __future__ import annotations
@@ -50,19 +50,15 @@ _SAMPLE_DIR = files("supy") / "sample_data"
 _FORCING_NAME = "Kc_2012_data_60.txt"
 _CONFIG_NAME = "config.yml"
 
-# Opens beyond the entry's one, per route. The readability probe opens the
-# file before the entry and reads one character; it is not debt.
-_PROBE = "readability probe before the entry"
-_PUBLISH = "#2671: publishing reads the file again to keep its layout"
-_POLICY = "#2671: the experimental-features policy reads the file itself"
-_DEV = "#2671: --mode dev reads the file again in a non-blocking pass"
+# Opens beyond the entry's one, per route. The command's entry is its input
+# check, which reads the whole file and hands the text on.
 _DRY_FILE = "#2680: the dry-run file check opens the file itself"
 _DRY_MAPPING = "#2680: the dry-run readiness check reads the file when given no mapping"
 EXTRA_OPENS: dict[str, tuple[str, ...]] = {
     "library": (),
-    "library_write_outputs": (_PUBLISH,),
-    "command": (_PROBE, _POLICY),
-    "command_dev": (_PROBE, _DEV),
+    "library_write_outputs": (),
+    "command": (),
+    "command_dev": (),
     "dry_run": (_DRY_FILE, _DRY_FILE, _DRY_MAPPING),
     "dry_run_apply": (_DRY_FILE,),
 }
@@ -203,8 +199,39 @@ def test_every_route_has_its_opens_and_its_end_pinned() -> None:
     assert set(EXTRA_OPENS) == set(_EXPECTED_END)
 
 
-def test_every_extra_open_names_its_issue_or_is_the_probe() -> None:
+def test_every_extra_open_names_its_issue() -> None:
     """Debt carries the number of the issue that removes it."""
     for reasons in EXTRA_OPENS.values():
         for reason in reasons:
-            assert reason == _PROBE or re.fullmatch(r"#[1-9][0-9]*: .+", reason), reason
+            assert re.fullmatch(r"#[1-9][0-9]*: .+", reason), reason
+
+
+@pytest.mark.parametrize("extra", [(), ("--mode", "dev")], ids=["public", "dev"])
+def test_the_command_refuses_a_file_that_is_not_utf8_at_its_one_read(
+    tmp_path: Path, extra: tuple[str, ...]
+) -> None:
+    """The input check reads the whole file once and refuses bad bytes there.
+
+    Reading one character refused such a file only when the bad byte fell in
+    the first block read; the whole read refuses it wherever it is, before
+    anything is written.
+    """
+    import json  # noqa: PLC0415
+
+    path = tmp_path / "bad.yml"
+    path.write_bytes(b"name: x\n" + b"a: b\n" * 4000 + b"foo: \xff\xfe\n")
+    opens = _Opens(path)
+    _ACTIVE.append(opens)
+    try:
+        result = CliRunner().invoke(
+            cli, ["validate", str(path), "--format", "json", *extra]
+        )
+    finally:
+        _ACTIVE.remove(opens)
+
+    assert result.exit_code != 0
+    errors = json.loads(result.output)["errors"]
+    assert [e.get("code") for e in errors] == ["invalid_input_file"]
+    assert "utf-8" in errors[0]["message"]
+    assert len(opens.sites) == 1, opens.sites
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["bad.yml"]

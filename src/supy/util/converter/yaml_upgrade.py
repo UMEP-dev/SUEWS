@@ -4347,14 +4347,13 @@ for (_source, _target), _handler in list(_HANDLERS.items()):
     if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
         _HANDLERS[_source, "2026.6.dev25"] = _handler
         _HANDLERS[_source, _target] = _with_narp_trans_site_drop_delta(_handler)
-_HANDLERS["2026.6.dev25", "2026.6.dev25"] = _HANDLERS[
-    CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
-]
-_HANDLERS["2026.6.dev25", CURRENT_SCHEMA_VERSION] = _drop_narp_trans_site
+_prev_same_version = _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
+_HANDLERS["2026.6.dev25", "2026.6.dev25"] = _prev_same_version
+_HANDLERS["2026.6.dev25", CURRENT_SCHEMA_VERSION] = _with_narp_trans_site_drop_delta(
+    _prev_same_version
+)
 _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = (
-    _with_narp_trans_site_drop_delta(
-        _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
-    )
+    _with_narp_trans_site_drop_delta(_prev_same_version)
 )
 
 # 2025.10 (the 2025.10.15 shape) has the 2025.12 layout less the fields

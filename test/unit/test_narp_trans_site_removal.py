@@ -27,6 +27,7 @@ from supy.data_model import SUEWSConfig
 from supy.data_model.configuration import CURRENT_SCHEMA_VERSION, SchemaMigrator
 from supy.data_model.configuration.publisher import generate_json_schema
 from supy.data_model.core.site import SiteProperties
+from supy.util.converter.yaml_upgrade import YamlUpgradeError, upgrade_yaml
 
 pytestmark = [
     pytest.mark.unit,
@@ -270,3 +271,130 @@ def test_dev25_same_version_migration_preserves_historical_key() -> None:
     cfg = _dev25_with_narp_trans_site()
     migrated = SchemaMigrator().migrate(cfg, to_version="2026.6.dev25")
     assert migrated["sites"][0]["properties"]["narp_trans_site"] == {"value": 1.0}
+
+
+def _dev25_with_profile_keys(profile: dict[str, float]) -> dict:
+    cfg = _dev25_with_narp_trans_site()
+    cfg["sites"][0]["properties"]["building_archetype"]["profile_metabolism"][
+        "working_day"
+    ] = profile
+    return cfg
+
+
+def _migrate_profile_via_api(cfg: dict, api: str, tmp_path: Path) -> dict:
+    if api == "SchemaMigrator":
+        return SchemaMigrator().migrate(cfg, to_version="2026.6.dev26")
+    source = tmp_path / "source.yml"
+    target = tmp_path / "upgraded.yml"
+    source.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    upgrade_yaml(source, target)
+    return yaml.safe_load(target.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("api", ["SchemaMigrator", "upgrade_yaml"])
+def test_dev25_profile_keys_normalised_on_first_api_migration(
+    api: str, tmp_path: Path, capsys
+) -> None:
+    cfg = _dev25_with_profile_keys({"01": 0.5})
+    before = deepcopy(cfg)
+    capsys.readouterr()
+
+    migrated = _migrate_profile_via_api(cfg, api, tmp_path)
+    err = capsys.readouterr().err
+
+    assert cfg == before
+    assert migrated["schema_version"] == "2026.6.dev26"
+    props = migrated["sites"][0]["properties"]
+    assert props["building_archetype"]["profile_metabolism"]["working_day"] == {
+        "1": 0.5
+    }
+    assert "narp_trans_site" not in props
+    assert "dropped 'narp_trans_site'" in err
+    assert "gh#2651" in err
+
+    remigrated = _migrate_profile_via_api(deepcopy(migrated), api, tmp_path)
+    assert remigrated == migrated
+    assert "dropped 'narp_trans_site'" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("api", ["SchemaMigrator", "upgrade_yaml"])
+def test_dev25_profile_key_collision_rejected_on_first_api_migration(
+    api: str, tmp_path: Path
+) -> None:
+    cfg = _dev25_with_profile_keys({"1": 0.1, "01": 0.2})
+    before = deepcopy(cfg)
+
+    with pytest.raises(
+        YamlUpgradeError,
+        match=r"profile_metabolism\.working_day.*Duplicate 10-minute profile key '1'",
+    ):
+        _migrate_profile_via_api(cfg, api, tmp_path)
+
+    assert cfg == before
+    assert not (tmp_path / "upgraded.yml").exists()
+
+
+def test_dev25_profile_keys_normalised_on_first_cli_migration(tmp_path: Path) -> None:
+    source = tmp_path / "dev25.yml"
+    source_text = yaml.safe_dump(_dev25_with_profile_keys({"01": 0.5}), sort_keys=False)
+    source.write_text(source_text, encoding="utf-8")
+    runner = CliRunner()
+
+    result = runner.invoke(
+        cli,
+        ["schema", "migrate", "--target-version", "2026.6.dev26", str(source)],
+        terminal_width=240,
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "dropped 'narp_trans_site'" in result.output
+    assert "gh#2651" in result.output
+    assert source.read_text(encoding="utf-8") == source_text
+    target = source.with_suffix(".migrated.yml")
+    migrated = yaml.safe_load(target.read_text(encoding="utf-8"))
+    assert migrated["schema_version"] == "2026.6.dev26"
+    props = migrated["sites"][0]["properties"]
+    assert props["building_archetype"]["profile_metabolism"]["working_day"] == {
+        "1": 0.5
+    }
+    assert "narp_trans_site" not in props
+
+    repeated = runner.invoke(
+        cli,
+        ["schema", "migrate", "--target-version", "2026.6.dev26", str(target)],
+        terminal_width=240,
+    )
+    assert repeated.exit_code == 0, repeated.output
+    assert "Skipped" in repeated.output
+    assert "dropped 'narp_trans_site'" not in repeated.output
+    assert not target.with_suffix(".migrated.yml").exists()
+    assert yaml.safe_load(target.read_text(encoding="utf-8")) == migrated
+
+
+def test_dev25_profile_key_collision_rejected_on_first_cli_migration(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "dev25.yml"
+    source_text = yaml.safe_dump(
+        _dev25_with_profile_keys({"1": 0.1, "01": 0.2}), sort_keys=False
+    )
+    source.write_text(source_text, encoding="utf-8")
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "schema",
+            "--quiet",
+            "migrate",
+            "--target-version",
+            "2026.6.dev26",
+            str(source),
+        ],
+        terminal_width=240,
+    )
+
+    assert result.exit_code == 1, result.output
+    assert "profile_metabolism.working_day" in result.output
+    assert "Duplicate 10-minute profile key '1'" in result.output
+    assert source.read_text(encoding="utf-8") == source_text
+    assert not source.with_suffix(".migrated.yml").exists()

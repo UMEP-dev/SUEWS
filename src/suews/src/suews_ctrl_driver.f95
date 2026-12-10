@@ -296,6 +296,8 @@ CONTAINS
             ! siteInfo
             nlayer => siteInfo%nlayer, &
             sfr_surf => siteInfo%sfr_surf, &
+            ! radaition scheme flags
+            use_beers => flagState%use_beers, &
             ! flagState
             flag_converge => flagState%flag_converge, &
             i_iter => flagState%i_iter, &
@@ -820,20 +822,22 @@ CONTAINS
             !==============================================================
             ! update inout variables with new values (to be compatible with original interface)
             ! atmState%Tair_av = Tair_av_next
-
+            
             !==============use BEERS to get localised radiation flux==================
             ! TS 14 Jan 2021: BEERS is a modified version of SOLWEIG
-            IF (Diagnose == 1) WRITE (*, *) 'Calling BEERS_cal_main...'
-            CALL BEERS_cal_main( &
-               clock, config, forcing, siteInfo, & ! input
-               modState, & ! input/output:
-               dataOutLineBEERS) ! output
-            IF (supy_error_flag()) THEN
-               CALL sync_error_to_state(modState, clock%timer)
-               RETURN
-            END IF
-            IF (config%flag_test .AND. PRESENT(debugState)) THEN
-               debugState%state_15_beers = modState
+            IF (use_beers) THEN
+               IF (Diagnose == 1) WRITE (*, *) 'Calling BEERS_cal_main...'
+               CALL BEERS_cal_main( &
+                  clock, config, forcing, siteInfo, & ! input
+                  modState, & ! input/output:
+                  dataOutLineBEERS) ! output
+               IF (supy_error_flag()) THEN
+                  CALL sync_error_to_state(modState, clock%timer)
+                  RETURN
+               END IF
+               IF (config%flag_test .AND. PRESENT(debugState)) THEN
+                  debugState%state_15_beers = modState
+               END IF
             END IF
             !==============Use dyOHM storage heat flux to convert surface temperature
             CALL suews_update_tsurf_dyohm( &

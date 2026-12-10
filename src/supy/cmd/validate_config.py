@@ -13,7 +13,6 @@ from contextlib import nullcontext as _nullcontext, redirect_stdout
 import io
 import logging
 from pathlib import Path
-from collections.abc import Callable
 from typing import Optional, List
 import jsonschema
 from rich import box
@@ -46,7 +45,6 @@ try:
         run_phase_b as _processor_run_phase_b,
         run_phase_c as _processor_run_phase_c,
         create_final_user_files as _processor_create_final_user_files,
-        CRITICAL_PHYSICS_PARAMS,
         copy_report_with_json as _processor_copy_report_with_json,
         move_report_with_json as _processor_move_report_with_json,
         unlink_report_with_json as _processor_unlink_report_with_json,
@@ -58,7 +56,6 @@ except Exception:
     _processor_run_phase_b = None
     _processor_run_phase_c = None
     _processor_create_final_user_files = None
-    CRITICAL_PHYSICS_PARAMS = ()
     _processor_copy_report_with_json = None
     _processor_move_report_with_json = None
     _processor_unlink_report_with_json = None
@@ -66,7 +63,6 @@ except Exception:
 # Import from supy modules
 try:
     from ..data_model.core._yaml_io import safe_load_yaml
-    from ..data_model.core.config import SUEWSConfig
     from ..data_model.core.physics_families import flatten_physics_in_config
     from ..data_model.configuration.version import CURRENT_SCHEMA_VERSION
     from ..data_model.configuration.publisher import generate_json_schema
@@ -76,7 +72,6 @@ except ImportError:
 
     sys.path.append(str(Path(__file__).parent.parent.parent))
     from supy.data_model.core._yaml_io import safe_load_yaml
-    from supy.data_model.core.config import SUEWSConfig
     from supy.data_model.core.physics_families import flatten_physics_in_config
     from supy.data_model.configuration.version import CURRENT_SCHEMA_VERSION
     from supy.data_model.configuration.publisher import generate_json_schema
@@ -97,256 +92,236 @@ def _status_text(message: str, ok: bool) -> Text:
     return _console_text(f"{marker} {message}", "green" if ok else "red")
 
 
-# Field names the dry run removes from its copy when their scheme is off
-# (gh#2363). The Phase A pre-check reads the read conditions declared on the
-# schema instead (gh#2686); moving the dry run onto them is outside that
-# change, so these sets are the dry run's own until it does.
-_EHC_IMPLICIT_PHYSICS_FIELDS = frozenset(
-    {
-        "control_ehc_stability",
-        "control_ehc_initial_profile",
-        "resistance_ehc_indoor_roof",
-        "resistance_ehc_indoor_wall",
-    }
-)
-_BIOGENIC_CO2_SURFACE_FIELDS = frozenset(
-    {
-        "alpha_bio_co2",
-        "beta_bio_co2",
-        "beta_enh_bioco2",
-        "alpha_enh_bioco2",
-        "resp_a",
-        "resp_b",
-        "min_res_bioco2",
-        "theta_bio_co2",
-    }
-)
-_OHM_SURFACE_FIELDS = frozenset(
-    {
-        "ohm_coef",
-        "ohm_threshsw",
-        "ohm_threshwd",
-        "ohm_threshold_summer_winter",
-        "ohm_threshold_wet_dry",
-    }
-)
-_SNOW_SURFACE_FIELDS = frozenset({"snowpacklimit", "snowpack_limit"})
-_SPARTACUS_ONLY_VL_FIELDS = frozenset(
-    {"veg_frac", "veg_scale", "veg_ext", "roofs", "walls"}
-)
+def _older_schema_errors(file_path: Path, schema: dict) -> list:
+    """Check *file_path* against an explicitly older saved JSON Schema.
 
-
-def _normalise_config_for_current_schema(config: object) -> object:
-    """Fold current readable physics forms and numeric-string ``sfr`` on a copy.
-
-    Matches ``ValidationEngine``, ``SUEWSConfig.from_yaml``, and
-    ``coerce_land_cover_fraction`` so dry-run accepts the current readable
-    forms and valid numeric-string ``sfr`` scalars consistently under
-    ``suggest``, ``off``, and ``apply``, while invalid strings and booleans
-    stay untouched. Older spellings and forms are not rewritten: the loader
-    refuses them in a current file, and so does the dry run (gh#2671).
+    This is a structural check of the file as written, not the engine's
+    verdict: the engine reads only the current schema.
     """
-    if not isinstance(config, dict):
-        return config
-    from ..data_model.core.type import (
-        is_anthropogenic_emissions_active,
-        site_any_veg_active,
-        site_non_water_active,
-        site_rsl_may_run,
-        site_runoff_to_water_active,
-    )
-    from ..data_model.validation.pipeline.phase_a import (
-        _resolve_phase_a_physics_context,
-        _surface_thermal_layer_contract,
-    )
-    from ..data_model.validation.rules.hard_invariants import (
-        coerce_land_cover_fraction,
-        is_modelled_irrigation_active,
-    )
-    from ..data_model.validation.normalise import normalise_config
+    errors: List = []
+    try:
+        with open(file_path, "r", encoding="utf-8") as f:
+            try:
+                config = safe_load_yaml(f)
+            except ValueError as e:
+                raise yaml.YAMLError(str(e)) from e
+        flatten_physics_in_config(config)
+        validator = jsonschema.Draft7Validator(schema)
+        for error in validator.iter_errors(config):
+            path = " -> ".join(str(p) for p in error.path) if error.path else "root"
+            if "required" in error.message.lower():
+                code = ErrorCode.MISSING_REQUIRED_FIELD
+            elif "type" in error.message.lower():
+                code = ErrorCode.TYPE_ERROR
+            else:
+                code = ErrorCode.INVALID_VALUE
+            errors.append(
+                ValidationError(
+                    code=code,
+                    message=error.message,
+                    field=path,
+                    location=str(file_path),
+                )
+            )
+    except yaml.YAMLError as e:
+        errors.append(
+            ValidationError(
+                code=ErrorCode.INVALID_YAML, message=str(e), location=str(file_path)
+            )
+        )
+    except FileNotFoundError:
+        errors.append(
+            ValidationError(
+                code=ErrorCode.FILE_NOT_FOUND,
+                message=f"File not found: {file_path}",
+                location=str(file_path),
+            )
+        )
+    except Exception as e:
+        errors.append(
+            ValidationError(
+                code=ErrorCode.VALIDATION_FAILED,
+                message=str(e),
+                location=str(file_path),
+            )
+        )
+    return errors
 
-    schema_cfg = normalise_config(config).data
-    model = schema_cfg.get("model")
-    # Strip inactive scheme-gated fields on the schema copy so current JSON
-    # Schema matches the conditional SUEWSConfig contract (gh#2363) without
-    # modifying schema.json; active fields remain strictly validated by both
-    # Draft7Validator and SUEWSConfig.from_yaml().
-    physics = model.get("physics") if isinstance(model, dict) else None
-    has_physics = isinstance(physics, dict) and bool(physics)
-    ctx = _resolve_phase_a_physics_context(schema_cfg) if has_physics else None
-    if has_physics and ctx is not None:
-        if not ctx["ohm_active"]:
-            physics.pop("ohm_inc_qf", None)
-        if ctx["stebbs_code"] == 0 and isinstance(physics.get("stebbs"), dict):
-            stebbs_phys = physics["stebbs"]
-            for key in list(stebbs_phys.keys()):
-                if key not in ("enabled", "parameters"):
-                    stebbs_phys.pop(key, None)
-        if ctx["sh_code"] is not None and ctx["sh_code"] != 5:
-            physics.pop("ehc_surface_coupling", None)
-        if (ctx["sh_code"] is not None and ctx["sh_code"] != 5) or (
-            ctx["ehc_coupling_code"] == 0
-        ):
-            for key in _EHC_IMPLICIT_PHYSICS_FIELDS:
-                physics.pop(key, None)
-    water_use_raw = (
-        physics["water_use"]
-        if isinstance(physics, dict) and "water_use" in physics
-        else 0
-    )
-    sites = schema_cfg.get("sites")
-    if isinstance(sites, list):
-        for site in sites:
-            if not isinstance(site, dict):
-                continue
-            props = site.get("properties")
-            if isinstance(props, dict):
-                irr = props.get("irrigation")
-                if isinstance(irr, dict) and not is_modelled_irrigation_active(
-                    water_use_raw, irr
-                ):
-                    for key in (
-                        "ie_start",
-                        "ie_end",
-                        "faut",
-                        "wuprofa_24hr",
-                        "wuprofm_24hr",
-                    ):
-                        irr.pop(key, None)
-                land_cover = props.get("land_cover")
-                if ctx is not None:
-                    if not ctx["spartacus_active"]:
-                        props.pop("spartacus", None)
-                    if not ctx["vl_active"]:
-                        props.pop("vertical_layers", None)
-                    elif isinstance(props.get("vertical_layers"), dict):
-                        vl_dict = props["vertical_layers"]
-                        if not ctx["spartacus_active"]:
-                            for key in _SPARTACUS_ONLY_VL_FIELDS:
-                                vl_dict.pop(key, None)
-                        elif ctx["sh_code"] is not None and ctx["sh_code"] != 5:
-                            # Facet thermal_layers is only active when both EHC and SPARTACUS are active.
-                            for facet_key in ("roofs", "walls"):
-                                facet_list = vl_dict.get(facet_key)
-                                if isinstance(facet_list, list):
-                                    for facet in facet_list:
-                                        if isinstance(facet, dict):
-                                            facet.pop("thermal_layers", None)
-                    if ctx["snow_code"] == 0:
-                        props.pop("snow", None)
-                    elif (
-                        isinstance(props.get("snow"), dict)
-                        and isinstance(land_cover, dict)
-                        and not site_non_water_active(land_cover)
-                    ):
-                        props["snow"].pop("snow_profile_24hr", None)
-                    if ctx["stebbs_code"] == 0:
-                        props.pop("building_archetype", None)
-                        if not ctx["shared_stebbs_temps"]:
-                            props.pop("stebbs", None)
-                        elif isinstance(props.get("stebbs"), dict):
-                            for key in list(props["stebbs"].keys()):
-                                if key not in ctx["shared_stebbs_temps"]:
-                                    props["stebbs"].pop(key, None)
-                    if ctx["smd_code"] is not None and ctx["smd_code"] != 1:
-                        props.pop("soil_observation", None)
-                    if not is_anthropogenic_emissions_active(
-                        ctx["em_code"]
-                    ) and isinstance(props.get("anthropogenic_emissions"), dict):
-                        props["anthropogenic_emissions"].pop("co2", None)
-                        props["anthropogenic_emissions"].pop("heat", None)
-                    if not ctx["roughness_in_active"]:
-                        props.pop("z0m_in", None)
-                        props.pop("zdm_in", None)
-                    if not ctx["lambda_c_active"]:
-                        props.pop("lambda_c", None)
-                    if isinstance(land_cover, dict):
-                        if not site_non_water_active(land_cover):
-                            props.pop("pipe_capacity", None)
-                            props.pop("pipecapacity", None)
-                        if not site_runoff_to_water_active(land_cover):
-                            props.pop("runofftowater", None)
-                        if not site_rsl_may_run(ctx["rsl_code"], land_cover):
-                            props.pop("n_buildings", None)
-                            props.pop("h_std", None)
-                if isinstance(land_cover, dict):
-                    veg_active = site_any_veg_active(land_cover)
-                    for surf_name, surface in land_cover.items():
-                        if not isinstance(surface, dict):
-                            continue
-                        if "sfr" in surface:
-                            raw_sfr = surface["sfr"]
-                            if isinstance(raw_sfr, str):
-                                parsed = coerce_land_cover_fraction(raw_sfr)
-                                if parsed is not None:
-                                    surface["sfr"] = parsed
-                            elif isinstance(raw_sfr, dict) and isinstance(
-                                raw_sfr.get("value"), str
-                            ):
-                                parsed = coerce_land_cover_fraction(raw_sfr["value"])
-                                if parsed is not None:
-                                    raw_sfr["value"] = parsed
-                        if ctx is not None:
-                            if ctx["smd_code"] is not None and ctx["smd_code"] != 1:
-                                surface.pop("soil_field_capacity", None)
-                            if ctx["snow_code"] == 0:
-                                for key in _SNOW_SURFACE_FIELDS:
-                                    surface.pop(key, None)
-                            if not ctx["ohm_active"]:
-                                for key in _OHM_SURFACE_FIELDS:
-                                    surface.pop(key, None)
-                            if not ctx["bioco2_active"]:
-                                for key in _BIOGENIC_CO2_SURFACE_FIELDS:
-                                    surface.pop(key, None)
-                            require_all_tl, check_supplied_k_cp = (
-                                _surface_thermal_layer_contract(
-                                    ctx["sh_code"], surf_name
-                                )
-                            )
-                            if not require_all_tl and not check_supplied_k_cp:
-                                surface.pop("thermal_layers", None)
-                            elif not require_all_tl and check_supplied_k_cp:
-                                tl_raw = surface.get("thermal_layers")
-                                if tl_raw is None:
-                                    surface.pop("thermal_layers", None)
-                                elif isinstance(tl_raw, dict):
-                                    tl_raw.pop("dz", None)
-                                    for tl_key in ("k", "rho_cp"):
-                                        entry = tl_raw.get(tl_key)
-                                        if entry is None or (
-                                            isinstance(entry, dict)
-                                            and "value" in entry
-                                            and entry["value"] is None
-                                        ):
-                                            tl_raw.pop(tl_key, None)
-                            if not veg_active:
-                                surface.pop("lai", None)
-                            sfr_num = coerce_land_cover_fraction(
-                                surface["sfr"].get("value")
-                                if isinstance(surface.get("sfr"), dict)
-                                else surface.get("sfr")
-                            )
-                            if surf_name != "water" and sfr_num == 0.0:
-                                surface.pop("waterdist", None)
-            initial_states = site.get("initial_states")
-            if ctx is not None and isinstance(initial_states, dict):
-                if not ctx["spartacus_active"]:
-                    initial_states.pop("roofs", None)
-                    initial_states.pop("walls", None)
-                if ctx["sh_code"] is not None and ctx["sh_code"] != 5:
-                    for state_val in initial_states.values():
-                        if isinstance(state_val, dict):
-                            state_val.pop("temperature", None)
-                            wrapped_list = state_val.get("value")
-                            if isinstance(wrapped_list, list):
-                                for facet_state in wrapped_list:
-                                    if isinstance(facet_state, dict):
-                                        facet_state.pop("temperature", None)
-                        elif isinstance(state_val, list):
-                            for facet_state in state_val:
-                                if isinstance(facet_state, dict):
-                                    facet_state.pop("temperature", None)
-    return schema_cfg
+
+def _dry_run_older_schema_result(file_path: Path, schema: dict) -> dict:
+    """:func:`_older_schema_errors` in the dry run's per-file shape."""
+    errors = [err.to_dict() for err in _older_schema_errors(file_path, schema)]
+    return {
+        "file": str(file_path),
+        "valid": not errors,
+        "verdict": "cannot_run" if errors else "partial",
+        "errors": errors,
+        "warnings": [],
+        "error_count": len(errors),
+    }
+
+
+def _dry_run_issue_entry(file: str, issue) -> dict:
+    """One engine finding in the dry run's per-file shape."""
+    entry = {
+        "file": file,
+        "message": issue.message,
+        "schema_path": issue.yaml_path or f"phase_{issue.phase.lower()}",
+        "issue_code": issue.code,
+        "phase": issue.phase,
+    }
+    if issue.site_index is not None:
+        entry["site_index"] = issue.site_index
+    if issue.site_gridid is not None:
+        entry["site_gridid"] = issue.site_gridid
+    return entry
+
+
+# The envelope's ``code`` / ``code_name`` for an engine finding, which tools
+# dispatch on; ``issue_code`` keeps the engine's own code. Keys are the code
+# without its stage letter, so ``-p C --dry-run`` (``C.``) maps as ABC does.
+_DRY_RUN_ENVELOPE_CODES = {
+    "PIPELINE.YAML_PARSE_ERROR": "INVALID_YAML",
+    "PIPELINE.YAML_NOT_MAPPING": "INVALID_YAML",
+    "PIPELINE.MALFORMED_YAML_HEADER": "INVALID_YAML",
+    "PIPELINE.FILE_NOT_FOUND": "FILE_NOT_FOUND",
+    "PIPELINE.MISSING_YAML": "FILE_NOT_FOUND",
+    "PIPELINE.SCHEMA_VERSION": "SCHEMA_VERSION_MISMATCH",
+}
+
+
+def _envelope_code(issue_code: str) -> dict:
+    """The envelope code fields for an engine finding's *issue_code*.
+
+    A model-check type error (``*_TYPE``) is ``TYPE_ERROR`` and any other
+    model-check value error ``INVALID_VALUE``, as the dry run's own model
+    check reported them before gh#2680.
+    """
+    head, _, rest = issue_code.partition(".")
+    bare = rest if head in {"A", "B", "C"} and rest else issue_code
+    if bare in _DRY_RUN_ENVELOPE_CODES:
+        code = ErrorCode[_DRY_RUN_ENVELOPE_CODES[bare]]
+    elif bare.startswith("MISSING_PARAM.") or bare == "PYDANTIC.MISSING":
+        code = ErrorCode.MISSING_REQUIRED_FIELD
+    elif bare.startswith("PYDANTIC.") and bare.endswith("_TYPE"):
+        code = ErrorCode.TYPE_ERROR
+    elif bare.startswith("PYDANTIC."):
+        code = ErrorCode.INVALID_VALUE
+    else:
+        code = ErrorCode.VALIDATION_FAILED
+    return {"code": code.value, "code_name": code.name}
+
+
+def _dry_run_result(
+    file: str,
+    *,
+    pipeline: str,
+    mode: str,
+    forcing: str,
+    science_fixes: str,
+    continue_on_error: bool,
+) -> dict:
+    """Run the full run's entry and checks on *file* without publishing.
+
+    The file is read once, at the same entry the full run uses; the report
+    is the one the full run publishes (``validate_for_publication``), and
+    the dry run lists its errors and warnings as they are, with no check,
+    merge or filter of its own (gh#2680).
+    """
+    from ..data_model.validation.engine import validate_for_publication
+
+    entry_text: list[str] = []
+    try:
+        resolved = _processor_validate_input_file(str(file), text_out=entry_text)
+    except Exception as exc:
+        if isinstance(exc, FileNotFoundError):
+            code = ErrorCode.FILE_NOT_FOUND
+        elif isinstance(exc, UnicodeDecodeError):
+            code = ErrorCode.INVALID_YAML
+        else:
+            code = ErrorCode.FILE_READ_ERROR
+        return {
+            "file": str(file),
+            "valid": False,
+            "verdict": "cannot_run",
+            "errors": [
+                {
+                    "message": str(exc),
+                    "field": str(file),
+                    "schema_path": None,
+                    "issue_code": "invalid_input_file",
+                    "code": code.value,
+                    "code_name": code.name,
+                    "severity": "ERROR",
+                }
+            ],
+            "warnings": [],
+            "error_count": 1,
+        }
+    try:
+        report, _ = validate_for_publication(
+            resolved,
+            mode=mode,
+            forcing=forcing,
+            science_fixes=science_fixes,
+            continue_on_error=continue_on_error,
+            source_text=entry_text[0],
+            pipeline=pipeline,
+        )
+    except Exception as exc:
+        # The engine stopped without a report (for example a recursive YAML
+        # alias): the full run reports this as incomplete, and so does the
+        # dry run, so one bad file does not cost the others their results.
+        return {
+            "file": str(file),
+            "valid": False,
+            "verdict": "incomplete",
+            "errors": [
+                {
+                    "message": f"Validation could not finish: {exc}",
+                    "field": None,
+                    "schema_path": None,
+                    "issue_code": "validation_incomplete",
+                    "severity": "ERROR",
+                    **_envelope_code(""),
+                }
+            ],
+            "warnings": [],
+            "error_count": 1,
+        }
+    valid = not report.has_errors
+    # A rule can block below ERROR severity; partition_findings keeps blocking
+    # findings with errors and leaves non-blocking advisories in warnings.
+    error_issues, warning_issues = report.partition_findings()
+    errors = [
+        {
+            **_dry_run_issue_entry(str(file), issue),
+            "field": issue.yaml_path,
+            "severity": issue.severity,
+            **_envelope_code(issue.code),
+        }
+        for issue in error_issues
+    ]
+    if not valid and not errors:
+        # Nothing names the cause: the full run says the same.
+        errors = [
+            {
+                "file": str(file),
+                "message": "Pipeline reported errors",
+                "severity": "ERROR",
+                **_envelope_code(""),
+            }
+        ]
+    return {
+        "file": str(file),
+        "valid": valid,
+        "verdict": report.verdict,
+        "errors": errors,
+        "warnings": [
+            _dry_run_issue_entry(str(file), issue) for issue in warning_issues
+        ],
+        "error_count": len(errors),
+    }
 
 
 def validate_single_file(
@@ -355,264 +330,85 @@ def validate_single_file(
     show_details: bool = True,
     schema_version: Optional[str] = None,
     *,
-    run_schema: bool = True,
-    run_pydantic: bool = True,
-    run_critical_physics: bool = True,
+    run_schema: Optional[bool] = None,
+    run_pydantic: Optional[bool] = None,
+    run_critical_physics: Optional[bool] = None,
     warnings: Optional[List] = None,
 ) -> tuple[bool, List]:
-    """
-    Validate a single configuration file.
+    """Validate one configuration file; the library function UMEP calls.
 
-    ``run_critical_physics`` and ``run_pydantic`` together are the model
-    check; ``--stop-on-error`` dry runs defer both until the structural and
-    scientific checks report no blocking error.
+    .. deprecated:: 2026.12
+        *run_schema*, *run_pydantic* and *run_critical_physics* are accepted
+        and ignored, with a ``FutureWarning``: the engine runs every
+        check, and they will be removed in the next formal release.
+
+    For the current schema the verdict is the validation engine's, read
+    through the same entry as ``suews validate --dry-run`` (gh#2680), with
+    no check of its own: *schema* is not used, forcing is not checked, and
+    experimental features are reported as warnings (``--mode dev``), since
+    this function has never applied the public-mode policy. An explicitly
+    older *schema_version* checks the file as written against *schema*
+    only. *show_details* is kept for callers and has no effect. Like
+    ``suews validate``, the file must have a ``.yml`` or ``.yaml``
+    extension; any other file is refused with ``FILE_READ_ERROR``.
 
     Returns:
-        Tuple of (is_valid, list_of_errors)
-        Errors can be strings or ValidationError objects
+        Tuple of (is_valid, list_of_errors); each error is a
+        ``ValidationError`` and the engine's code is in its
+        ``details["issue_code"]``.
     """
-    errors = []
-
-    try:
-        # Load configuration (PyYAML timestamp construction can raise ValueError
-        # for invalid unquoted dates such as 2026-02-30).
-        with open(file_path, "r", encoding="utf-8") as f:
-            try:
-                config = safe_load_yaml(f)
-            except ValueError as e:
-                raise yaml.YAMLError(str(e)) from e
-
-        target_is_current = (
-            schema_version is None or schema_version == CURRENT_SCHEMA_VERSION
+    del show_details
+    ignored = [
+        name
+        for name, value in (
+            ("run_schema", run_schema),
+            ("run_pydantic", run_pydantic),
+            ("run_critical_physics", run_critical_physics),
         )
+        if value is not None
+    ]
+    if ignored:
+        import warnings as warnings_module
 
-        # Read the label as the loader does (``to_current_schema``): a file
-        # labelled with an older schema is checked after the same in-memory
-        # conversion ``suews run`` applies, with a warning; a label with no
-        # route is an error. An explicit older target version is a
-        # schema-only check and reads the file as written.
-        if target_is_current:
-            from ..util.converter.yaml_upgrade import (
-                YamlUpgradeError,
-                to_current_schema,
-            )
+        warnings_module.warn(
+            f"validate_single_file: {', '.join(ignored)} no longer has an "
+            "effect (the validation engine runs every check, gh#2680) and "
+            "will be removed in the next formal release",
+            FutureWarning,
+            stacklevel=2,
+        )
+    target_is_current = (
+        schema_version is None or schema_version == CURRENT_SCHEMA_VERSION
+    )
+    if not target_is_current:
+        errors = _older_schema_errors(Path(file_path), schema)
+        return (not errors, errors)
 
-            try:
-                current = to_current_schema(config)
-            except YamlUpgradeError as exc:
-                current = None
-                message = str(exc)
-                if ValidationError:
-                    errors.append(
-                        ValidationError(
-                            code=ErrorCode.SCHEMA_VERSION_MISMATCH,
-                            message=message,
-                            location=str(file_path),
-                        )
-                    )
-                else:
-                    errors.append(message)
-            if current is not None and current.source_label is not None:
-                config = current.document
-                notice = (
-                    f"Configuration is labelled schema {current.source_label}; "
-                    f"checked after converting it in memory to "
-                    f"{CURRENT_SCHEMA_VERSION}. Run `suews convert` to save the "
-                    "converted file."
-                )
-                if warnings is not None:
-                    warnings.append(notice)
-                for advisory in current.advisories:
-                    if warnings is not None:
-                        warnings.append(advisory)
-
-        flatten_physics_in_config(config)
-
-        # Validate against schema (coercing valid numeric-string sfr scalars on
-        # a copy for current schema so dry-run aligns with Phase B/C/Pydantic;
-        # skipped when ABC --science-fixes apply validates the effective
-        # transformed document through ValidationEngine).
-        if run_schema:
-            schema_input = (
-                _normalise_config_for_current_schema(config)
-                if target_is_current
-                else config
-            )
-            validator = jsonschema.Draft7Validator(schema)
-            validation_errors = list(validator.iter_errors(schema_input))
-
-            if validation_errors:
-                for error in validation_errors:
-                    path = " -> ".join(str(p) for p in error.path) if error.path else "root"
-                    if ValidationError and ErrorCode:
-                        # Categorize the error based on its content
-                        if "required" in error.message.lower():
-                            code = ErrorCode.MISSING_REQUIRED_FIELD
-                        elif "type" in error.message.lower():
-                            code = ErrorCode.TYPE_ERROR
-                        else:
-                            code = ErrorCode.INVALID_VALUE
-
-                        errors.append(
-                            ValidationError(
-                                code=code,
-                                message=error.message,
-                                field=path,
-                                location=str(file_path),
-                            )
-                        )
-                    else:
-                        errors.append(f"{path}: {error.message}")
-
-        # Structural-presence check for critical physics parameters (gh#1409).
-        # Shared with Phase C (`collect_critical_physics_issues`) so CLI
-        # dry-run, staged `-p C`, and Python `validate_config(..., pipeline="C")`
-        # agree on omitted required physics switches (top-level and STEBBS).
-        if (
-            target_is_current
-            and run_critical_physics
-            and CRITICAL_PHYSICS_PARAMS
-            and isinstance(config, dict)
-            and isinstance(config.get("model", {}), dict)
-        ):
-            from ..data_model.validation.pipeline.phase_c import (
-                collect_critical_physics_issues,
-            )
-
-            for phys_issue in collect_critical_physics_issues(
-                config, check_missing=True
-            ):
-                if not phys_issue.code.startswith("C.MISSING_PARAM."):
-                    continue
-                field_path = phys_issue.yaml_path or "model.physics"
-                if ValidationError and ErrorCode:
-                    errors.append(
-                        ValidationError(
-                            code=ErrorCode.MISSING_REQUIRED_FIELD,
-                            message=phys_issue.message,
-                            field=field_path,
-                            location=str(file_path),
-                        )
-                    )
-                else:
-                    errors.append(phys_issue.message)
-
-        # Try configuration consistency validation for additional checks.
-        # Mirror schema_cli: explicit older target versions stay schema-only,
-        # while default/current validation follows the public from_yaml() path
-        # plus the Phase C shared land-cover fraction sum check (without
-        # tightening raw SUEWSConfig loading).
-        if target_is_current and run_pydantic:
-            try:
-                loaded_cfg = SUEWSConfig.from_yaml(str(file_path))
-            except Exception as e:
-                if ValidationError:
-                    errors.append(
-                        ValidationError(
-                            code=ErrorCode.VALIDATION_FAILED,
-                            message=str(e),
-                            location=str(file_path),
-                            details={"validation_type": "pydantic"},
-                        )
-                    )
-                else:
-                    errors.append(
-                        f"Configuration consistency validation: {str(e)}"
-                    )
-            else:
-                from ..data_model.validation.pipeline.document import (
-                    site_gridid_map,
-                )
-                from ..data_model.validation.pipeline.phase_c import (
-                    _collect_land_cover_sum_issues,
-                )
-                from ..data_model.validation.pipeline.report_schema import (
-                    SEVERITY_ERROR,
-                    SEVERITY_WARNING,
-                )
-
-                gridid_map = site_gridid_map(config) if isinstance(config, dict) else {}
-                for lc_issue in _collect_land_cover_sum_issues(loaded_cfg, gridid_map):
-                    field_key = lc_issue.yaml_path or "land_cover.surface_fractions"
-                    lc_details = {
-                        "phase": "C",
-                        "issue_code": lc_issue.code,
-                    }
-                    if lc_issue.site_index is not None:
-                        lc_details["site_index"] = lc_issue.site_index
-                    if lc_issue.site_gridid is not None:
-                        lc_details["site_gridid"] = lc_issue.site_gridid
-                    if lc_issue.severity == SEVERITY_ERROR:
-                        if ValidationError and ErrorCode:
-                            errors.append(
-                                ValidationError(
-                                    code=ErrorCode.VALIDATION_FAILED,
-                                    message=lc_issue.message,
-                                    field=field_key,
-                                    location=str(file_path),
-                                    details=lc_details,
-                                )
-                            )
-                        else:
-                            errors.append(f"{field_key}: {lc_issue.message}")
-                    elif (
-                        lc_issue.severity == SEVERITY_WARNING
-                        and warnings is not None
-                    ):
-                        warn_entry = {
-                            "file": str(file_path),
-                            "message": lc_issue.message,
-                            "schema_path": field_key,
-                            "issue_code": lc_issue.code,
-                            "phase": "C",
-                        }
-                        if lc_issue.site_index is not None:
-                            warn_entry["site_index"] = lc_issue.site_index
-                        if lc_issue.site_gridid is not None:
-                            warn_entry["site_gridid"] = lc_issue.site_gridid
-                        warnings.append(warn_entry)
-
-        return (len(errors) == 0, errors)
-
-    except yaml.YAMLError as e:
-        if ValidationError:
-            return (
-                False,
-                [
-                    ValidationError(
-                        code=ErrorCode.INVALID_YAML,
-                        message=str(e),
-                        location=str(file_path),
-                    )
-                ],
-            )
-        return (False, [f"YAML parsing error: {e}"])
-    except FileNotFoundError:
-        if ValidationError:
-            return (
-                False,
-                [
-                    ValidationError(
-                        code=ErrorCode.FILE_NOT_FOUND,
-                        message=f"File not found: {file_path}",
-                        location=str(file_path),
-                    )
-                ],
-            )
-        return (False, [f"File not found: {file_path}"])
-    except Exception as e:
-        if ValidationError:
-            return (
-                False,
-                [
-                    ValidationError(
-                        code=ErrorCode.VALIDATION_FAILED,
-                        message=str(e),
-                        location=str(file_path),
-                    )
-                ],
-            )
-        return (False, [f"Unexpected error: {e}"])
+    result = _dry_run_result(
+        str(file_path),
+        pipeline="ABC",
+        mode="dev",
+        forcing="off",
+        science_fixes="suggest",
+        continue_on_error=True,
+    )
+    if warnings is not None:
+        warnings.extend(result["warnings"])
+    errors = [
+        ValidationError(
+            code=ErrorCode[err["code_name"]],
+            message=err["message"],
+            field=err.get("field") or "",
+            location=str(file_path),
+            details={
+                key: err[key]
+                for key in ("issue_code", "phase", "site_index", "site_gridid")
+                if err.get(key) is not None
+            },
+        )
+        for err in result["errors"]
+    ]
+    return (not errors, errors)
 
 
 def _validation_issues_text(errors: list[dict | str]) -> Text:
@@ -631,7 +427,9 @@ def _validation_issues_text(errors: list[dict | str]) -> Text:
         else:
             lines.append(error)
     if len(errors) > 3:
-        lines.append(f"... and {len(errors) - 3} more")
+        lines.append(
+            f"... and {len(errors) - 3} more (--format json lists every finding)"
+        )
     # Field paths and validator messages can contain brackets. They are data,
     # not Rich markup (for example RefValue[int] or [type=int_parsing]).
     return _console_text("\n".join(lines))
@@ -667,7 +465,10 @@ def _emit_validation_envelope(
         for err in record["errors"]:
             if isinstance(err, dict):
                 schema_path = (
-                    err.get("path") or err.get("field") or err.get("location")
+                    err.get("path")
+                    or err.get("field")
+                    or err.get("schema_path")
+                    or err.get("location")
                 )
                 message = err.get("message", "")
                 envelope_err = {
@@ -752,444 +553,6 @@ def _emit_validation_envelope(
     return all_valid
 
 
-# Routine unchecked-surface / disabled-consistency advisories emitted on the
-# canonical sample_config.yml; dry-run suppresses only these exact codes so
-# clean sample configs keep Envelope status="success" while genuine warnings
-# (SPARTACUS land-cover/morphology mismatches, skipped seasonal checks,
-# land-cover drift, missing timezone, etc.) surface normally.
-_DRY_RUN_SUPPRESSED_ADVISORY_CODES = frozenset(
-    {
-        "LAND_COVER.LAND_COVER_PAVED",
-        "LAND_COVER.LAND_COVER_BLDGS",
-        "LAND_COVER.LAND_COVER_EVETR",
-        "LAND_COVER.LAND_COVER_DECTR",
-        "LAND_COVER.LAND_COVER_GRASS",
-        "LAND_COVER.LAND_COVER_BSOIL",
-        "LAND_COVER.LAND_COVER_WATER",
-        "MODEL_OPTIONS.SAME_ALBEDO_WALL",
-        "MODEL_OPTIONS.SAME_ALBEDO_ROOF",
-        "MODEL_OPTIONS.SAME_EMISSIVITY_WALL",
-        "MODEL_OPTIONS.SAME_EMISSIVITY_ROOF",
-    }
-)
-
-
-def _append_engine_contract_errors(path: Path, errors: list) -> None:
-    """Add configuration-only engine-contract errors beside other errors.
-
-    Collecting every issue, an error elsewhere must not hide an independent
-    engine-contract error (a missing drainage block, for example); the
-    readiness checks that would report it run only on a clean configuration.
-    """
-    from ..data_model.validation.readiness import (
-        engine_contract_issues_alongside_errors,
-    )
-
-    reported = [getattr(err, "message", str(err)) for err in errors]
-    try:
-        issues = engine_contract_issues_alongside_errors(
-            None, source_path=path, reported_messages=reported
-        )
-    except Exception:
-        return
-    for issue in issues:
-        if ValidationError and ErrorCode:
-            errors.append(
-                ValidationError(
-                    code=ErrorCode.VALIDATION_FAILED,
-                    message=issue.message,
-                    field=issue.yaml_path or "runtime",
-                    location=str(path),
-                    details={"issue_code": issue.code, "phase": issue.phase},
-                )
-            )
-        else:
-            errors.append(issue.message)
-
-
-def _append_dry_run_engine_errors(
-    path: Path,
-    *,
-    pipeline: str,
-    mode: str,
-    forcing: str,
-    errors: List,
-    target_is_current: bool,
-    science_fixes: str = "suggest",
-    continue_on_error: bool = True,
-    warnings: Optional[List] = None,
-    deferred_model_check: Callable[[], list] | None = None,
-) -> str:
-    """Augment dry-run errors with unified public-mode and in-memory A/B/C checks.
-
-    ``deferred_model_check`` (used with ``--stop-on-error``) runs the model
-    check only once the earlier checks and the in-memory engine report no
-    blocking error, and before the readiness checks, so the run stops at the
-    first stage that fails.
-
-    Returns the canonical Tree-2 readiness verdict for *path*.
-    """
-    if not target_is_current:
-        return "cannot_run" if errors else "partial"
-
-    # Skip downstream checks when YAML itself failed to load or does not exist.
-    if ErrorCode is not None:
-        fatal_codes = {ErrorCode.INVALID_YAML, ErrorCode.FILE_NOT_FOUND}
-        if any(getattr(err, "code", None) in fatal_codes for err in errors):
-            return "cannot_run"
-
-    from ..data_model.validation.engine import (
-        ValidationEngine,
-        build_experimental_feature_issues,
-    )
-    from ..data_model.validation.pipeline.report_schema import (
-        SEVERITY_ERROR,
-        SEVERITY_WARNING,
-    )
-    from ..data_model.validation.readiness import (
-        evaluate_runtime_readiness_for_config,
-    )
-
-    if pipeline != "ABC":
-        try:
-            raw_data = safe_load_yaml(path.read_text(encoding="utf-8"))
-        except Exception as exc:
-            if ValidationError and ErrorCode:
-                errors.append(
-                    ValidationError(
-                        code=ErrorCode.INVALID_YAML,
-                        message=f"Could not read YAML for extended validation: {exc}",
-                        field="",
-                        location=str(path),
-                    )
-                )
-            else:
-                errors.append(f"Could not read YAML for extended validation: {exc}")
-            return "cannot_run"
-
-        for policy_issue in build_experimental_feature_issues(
-            raw_data, mode=mode, phase=pipeline
-        ):
-            if policy_issue.severity == SEVERITY_ERROR:
-                msg = (
-                    f"{policy_issue.message} (restricted in public mode; "
-                    "use --mode dev or disable this feature)"
-                )
-                if ValidationError and ErrorCode:
-                    errors.append(
-                        ValidationError(
-                            code=ErrorCode.VALIDATION_FAILED,
-                            message=msg,
-                            field=policy_issue.yaml_path or "model.physics",
-                            location=str(path),
-                            details={
-                                "code": "experimental_features_restricted",
-                                "issue_code": policy_issue.code,
-                                "phase": pipeline,
-                            },
-                        )
-                    )
-                else:
-                    errors.append(msg)
-            elif policy_issue.severity == SEVERITY_WARNING and warnings is not None:
-                warnings.append({
-                    "file": str(path),
-                    "message": policy_issue.message,
-                    "schema_path": policy_issue.yaml_path or "model.physics",
-                    "issue_code": policy_issue.code,
-                    "phase": pipeline,
-                })
-        return "cannot_run" if errors else "partial"
-
-    # With --stop-on-error the run stops at the first stage that fails: the
-    # file check above has already failed, so the engine does not run.
-    if not continue_on_error and errors:
-        return "cannot_run"
-
-    engine_pipeline = "ABC" if science_fixes == "apply" else "AB"
-    try:
-        engine_report = ValidationEngine().validate(
-            path,
-            pipeline=engine_pipeline,
-            mode=mode,
-            forcing=forcing,
-            science_fixes=science_fixes,
-            continue_on_error=continue_on_error,
-            _internal=True,
-        )
-    except Exception as exc:
-        if ValidationError and ErrorCode:
-            errors.append(
-                ValidationError(
-                    code=ErrorCode.VALIDATION_FAILED,
-                    message=f"Extended A/B/C dry-run validation failed: {exc}",
-                    field="pipeline",
-                    location=str(path),
-                    details={"code": "dry_run_engine_error"},
-                )
-            )
-        else:
-            errors.append(f"Extended A/B/C dry-run validation failed: {exc}")
-        return "incomplete"
-
-    if warnings is not None:
-        seen_warn_keys: set[tuple[int | None, str]] = {
-            (w.get("site_index"), w.get("message", ""))
-            for w in warnings
-            if isinstance(w, dict)
-        }
-        for warn_issue in engine_report.warnings:
-            if warn_issue.code in _DRY_RUN_SUPPRESSED_ADVISORY_CODES:
-                continue
-            if warn_issue.code.endswith(".PIPELINE.SCHEMA_CONVERTED"):
-                # The file check above already reported the conversion and its
-                # advisories; the engine's own notice would repeat them.
-                continue
-            warn_key = (warn_issue.site_index, warn_issue.message)
-            if warn_key in seen_warn_keys:
-                continue
-            seen_warn_keys.add(warn_key)
-            warn_entry = {
-                "file": str(path),
-                "message": warn_issue.message,
-                "schema_path": warn_issue.yaml_path or f"phase_{warn_issue.phase.lower()}",
-                "issue_code": warn_issue.code,
-                "phase": warn_issue.phase,
-            }
-            if warn_issue.site_index is not None:
-                warn_entry["site_index"] = warn_issue.site_index
-            if warn_issue.site_gridid is not None:
-                warn_entry["site_gridid"] = warn_issue.site_gridid
-            warnings.append(warn_entry)
-
-    if not engine_report.has_errors:
-        if deferred_model_check is not None and not errors:
-            errors.extend(deferred_model_check())
-        if errors:
-            return "cannot_run"
-        if engine_pipeline == "ABC":
-            return engine_report.verdict
-        # For science_fixes != "apply", validate_single_file already completed
-        # Phase C checks while ValidationEngine completed Phases A + B.
-        # Always evaluate configuration-only engine invariants (validate_for_engine)
-        # and, when forcing == "on", runtime readiness checks.
-        rt_issues, rt_records = evaluate_runtime_readiness_for_config(
-            None,
-            source_path=path,
-            forcing=forcing,
-            phases=engine_report.phases,
-        )
-        if rt_issues:
-            for issue in rt_issues:
-                if ValidationError and ErrorCode:
-                    errors.append(
-                        ValidationError(
-                            code=ErrorCode.VALIDATION_FAILED,
-                            message=issue.message,
-                            field=issue.yaml_path or "runtime",
-                            location=str(path),
-                            details={"issue_code": issue.code, "phase": issue.phase},
-                        )
-                    )
-                else:
-                    errors.append(issue.message)
-            return "cannot_run"
-        from ..data_model.validation.pipeline.phase_b_rules.rules_core import (
-            compute_config_verdict,
-        )
-
-        combined_evals = [
-            *engine_report.rule_evaluations,
-            *(rec.to_dict() for rec in rt_records),
-        ]
-        return compute_config_verdict(
-            rule_evaluations=combined_evals,
-            config_checked=True,
-        )
-
-    covered_missing_fields = {
-        getattr(err, "field", None)
-        for err in errors
-        if ErrorCode is not None
-        and getattr(err, "code", None) == ErrorCode.MISSING_REQUIRED_FIELD
-    }
-    existing_global_keys: set[tuple[str, str]] = set()
-    existing_global_messages: set[str] = set()
-    existing_site_keys: set[tuple[int, str, str]] = set()
-    existing_site_messages: set[tuple[int, str]] = set()
-    for err in errors:
-        field_val = getattr(err, "field", "") or ""
-        msg_val = getattr(err, "message", str(err))
-        details = getattr(err, "details", None)
-        site_idx = (
-            details.get("site_index")
-            if isinstance(details, dict) and "site_index" in details
-            else None
-        )
-        if site_idx is not None:
-            existing_site_keys.add((site_idx, field_val, msg_val))
-            existing_site_messages.add((site_idx, msg_val))
-        else:
-            existing_global_keys.add((field_val, msg_val))
-            existing_global_messages.add(msg_val)
-
-    for issue in engine_report.errors:
-        if (
-            issue.code == "A.MISSING_PARAM.CRITICAL"
-            or issue.code.startswith("C.MISSING_PARAM.")
-        ) and issue.yaml_path in covered_missing_fields:
-            continue
-        if issue.code in {
-            "A.PIPELINE.FILE_NOT_FOUND",
-            "A.PIPELINE.YAML_PARSE_ERROR",
-            "A.PIPELINE.YAML_NOT_MAPPING",
-            "B.PIPELINE.FILE_NOT_FOUND",
-            "B.PIPELINE.YAML_PARSE_ERROR",
-            "C.PIPELINE.YAML_PARSE_ERROR",
-            "C.PIPELINE.YAML_NOT_MAPPING",
-        } and errors:
-            continue
-        if issue.code.endswith(".PIPELINE.SCHEMA_VERSION") and errors:
-            # The file check above already refused the unreadable label.
-            continue
-        if issue.code.endswith(".PIPELINE.SPELLING_CLASH") and any(
-            issue.message in message
-            for message in (
-                *existing_global_messages,
-                *(message for _, message in existing_site_messages),
-            )
-        ):
-            # The file check above met the same clash in the loader, whose
-            # message wraps the clash's own.
-            continue
-        field_key = issue.yaml_path or f"phase_{issue.phase.lower()}"
-        if issue.site_index is not None:
-            site_key = (issue.site_index, field_key, issue.message)
-            site_msg_key = (issue.site_index, issue.message)
-            if site_key in existing_site_keys or site_msg_key in existing_site_messages:
-                continue
-            existing_site_keys.add(site_key)
-            existing_site_messages.add(site_msg_key)
-        else:
-            global_key = (field_key, issue.message)
-            if (
-                global_key in existing_global_keys
-                or issue.message in existing_global_messages
-            ):
-                continue
-            existing_global_keys.add(global_key)
-            existing_global_messages.add(issue.message)
-
-        issue_details = {
-            "phase": issue.phase,
-            "issue_code": issue.code,
-        }
-        if issue.site_index is not None:
-            issue_details["site_index"] = issue.site_index
-        if issue.site_gridid is not None:
-            issue_details["site_gridid"] = issue.site_gridid
-
-        if ValidationError and ErrorCode:
-            errors.append(
-                ValidationError(
-                    code=ErrorCode.VALIDATION_FAILED,
-                    message=issue.message,
-                    field=field_key,
-                    location=str(path),
-                    details=issue_details,
-                )
-            )
-        else:
-            prefix = f"{issue.yaml_path}: " if issue.yaml_path else ""
-            errors.append(f"{prefix}{issue.message}")
-
-    # Preserve blocking evaluation records that had no SEVERITY_ERROR issue
-    # (for example, an incomplete rule or a completed blocking record whose
-    # issue carried WARNING severity with verdict="needs_input").
-    covered_error_rule_ids = {
-        issue.rule_id for issue in engine_report.errors if issue.rule_id
-    }
-    issues_by_rule: dict[str, list] = {}
-    for any_issue in engine_report.issues:
-        if any_issue.rule_id:
-            issues_by_rule.setdefault(any_issue.rule_id, []).append(any_issue)
-
-    for rec in engine_report.rule_evaluations:
-        rec_status = rec.get("status")
-        is_blocking_rec = rec_status == "incomplete" or (
-            rec_status == "completed"
-            and (bool(rec.get("blocks")) or rec.get("verdict") == "needs_input")
-        )
-        if not is_blocking_rec:
-            continue
-        rec_rule_id = rec.get("rule_id") or "validation_rule"
-        if rec_rule_id in covered_error_rule_ids:
-            continue
-        covered_error_rule_ids.add(rec_rule_id)
-        linked = issues_by_rule.get(rec_rule_id, [])
-        if linked:
-            first_issue = linked[0]
-            msg = first_issue.message
-            field_key = first_issue.yaml_path or f"rule.{rec_rule_id}"
-            issue_details = {
-                "phase": first_issue.phase,
-                "issue_code": first_issue.code,
-                "rule_id": rec_rule_id,
-                "evaluation_status": rec_status,
-                "verdict": rec.get("verdict"),
-            }
-            if first_issue.site_index is not None:
-                issue_details["site_index"] = first_issue.site_index
-            if first_issue.site_gridid is not None:
-                issue_details["site_gridid"] = first_issue.site_gridid
-        else:
-            err_detail = rec.get("error")
-            msg = (
-                f"Validation rule '{rec_rule_id}' did not complete: {err_detail}"
-                if rec_status == "incomplete" and err_detail
-                else (
-                    f"Validation rule '{rec_rule_id}' blocked validation "
-                    f"(status={rec_status}, verdict={rec.get('verdict')})"
-                )
-            )
-            field_key = f"rule.{rec_rule_id}"
-            issue_details = {
-                "rule_id": rec_rule_id,
-                "evaluation_status": rec_status,
-                "verdict": rec.get("verdict"),
-            }
-        if ValidationError and ErrorCode:
-            errors.append(
-                ValidationError(
-                    code=ErrorCode.VALIDATION_FAILED,
-                    message=msg,
-                    field=field_key,
-                    location=str(path),
-                    details=issue_details,
-                )
-            )
-        else:
-            errors.append(f"{field_key}: {msg}")
-
-    if not errors:
-        fallback_msg = (
-            f"Validation report blocked dry-run with verdict '{engine_report.verdict}'"
-        )
-        if ValidationError and ErrorCode:
-            errors.append(
-                ValidationError(
-                    code=ErrorCode.VALIDATION_FAILED,
-                    message=fallback_msg,
-                    field="validation_report",
-                    location=str(path),
-                    details={"verdict": engine_report.verdict},
-                )
-            )
-        else:
-            errors.append(fallback_msg)
-    return "incomplete" if engine_report.has_incomplete else "cannot_run"
-
-
 @click.command(name="validate")
 @click.argument("files", nargs=-1, type=click.Path(exists=True))
 @click.option(
@@ -1211,7 +574,7 @@ def _append_dry_run_engine_errors(
 @click.option(
     "--dry-run",
     is_flag=True,
-    help="Do not write files; validate only (supports pipeline C and ABC)",
+    help="Do not write files; validate .yml/.yaml input(s) only (supports pipeline C and ABC)",
 )
 @click.option(
     "--format",
@@ -1223,7 +586,10 @@ def _append_dry_run_engine_errors(
 )
 @click.option(
     "--schema-version",
-    help="Schema version to validate against in ``--dry-run``",
+    help=(
+        "Schema version to validate against in ``--dry-run``; an older "
+        "version checks only the file's structure against that saved schema"
+    ),
 )
 @click.option(
     "--forcing",
@@ -1266,7 +632,8 @@ def cli(
     """SUEWS Configuration Validator.
 
     Default behaviour: run the complete validation pipeline on one FILE. Use
-    ``-p C --dry-run FILES...`` for read-only schema checks on one or more files;
+    ``--dry-run`` for the same checks without writing files (``-p C --dry-run
+    FILES...`` runs only the model check, on one or more files);
     use ``suews schema`` for schema lifecycle operations.
     """
     pipeline_source = ctx.get_parameter_source("pipeline")
@@ -1288,12 +655,23 @@ def cli(
             err=True,
         )
 
-    # Dry-run handler (read-only validation)
+    # Dry-run handler: the full run's entry and checks, without publishing
+    # (gh#2680). An explicitly older --schema-version is a structural check
+    # of the saved JSON Schema only.
     if dry_run:
-        # Only support C and ABC for now
         if pipeline not in ("C", "ABC"):
             console.print(
                 _status_text("--dry-run is supported for pipeline C or ABC only", ok=False)
+            )
+            ctx.exit(2)
+        if pipeline == "C" and not files:
+            console.print(
+                _status_text("Provide one or more YAML files for -p C --dry-run", ok=False)
+            )
+            ctx.exit(2)
+        if pipeline == "ABC" and len(files) != 1:
+            console.print(
+                _status_text("Provide exactly one YAML file for -p ABC --dry-run", ok=False)
             )
             ctx.exit(2)
 
@@ -1304,194 +682,68 @@ def cli(
         forcing_source = ctx.get_parameter_source("forcing")
         dry_run_forcing = (
             forcing
-            if forcing_source == click.core.ParameterSource.COMMANDLINE
+            if pipeline == "ABC"
+            and forcing_source == click.core.ParameterSource.COMMANDLINE
             else "off"
         )
-        with (
-            silent_supy_logger() if out_format == "json" else _nullcontext(),
-            redirect_stdout(io.StringIO()) if out_format == "json" else _nullcontext(),
-        ):
-            schema = generate_json_schema(version=target_version)
-
-        # Pipeline C: allow multiple files; ABC: single file
-        if pipeline == "C":
-            if not files:
-                console.print(
-                    _status_text("Provide one or more YAML files for -p C --dry-run", ok=False)
-                )
-                ctx.exit(2)
-            results = []
-            all_valid = True
-            for file_path in files:
-                path = Path(file_path)
-                file_warnings: List = []
-                with (
-                    silent_supy_logger() if out_format == "json" else _nullcontext(),
-                    redirect_stdout(io.StringIO())
-                    if out_format == "json"
-                    else _nullcontext(),
-                ):
-                    is_valid, errors = validate_single_file(
-                        path,
-                        schema,
-                        show_details=True,
-                        schema_version=target_version,
-                        warnings=file_warnings,
-                    )
-                    file_verdict = _append_dry_run_engine_errors(
-                        path,
-                        pipeline="C",
-                        mode=mode,
-                        forcing="off",
-                        errors=errors,
-                        target_is_current=target_is_current,
-                        warnings=file_warnings,
-                    )
-                    is_valid = len(errors) == 0
-                if not is_valid:
-                    all_valid = False
-
-                # Convert ValidationError objects to dicts for JSON serialization
-                error_list = []
-                for error in errors:
-                    if hasattr(error, "to_dict"):
-                        error_list.append(error.to_dict())
-                    else:
-                        error_list.append(str(error))
-
-                results.append({
-                    "file": str(path),
-                    "valid": is_valid,
-                    "verdict": file_verdict,
-                    "errors": error_list if not is_valid else [],
-                    "warnings": file_warnings,
-                    "error_count": len(errors) if not is_valid else 0,
-                })
-
-            if out_format == "json":
-                started_at = _now_iso()
-                all_valid = _emit_validation_envelope(
-                    results, target_version, started_at
-                )
-            else:
-                from ..data_model.validation.readiness import combine_verdicts
-
-                table = Table(title="Validation Results", box=box.ASCII)
-                table.add_column("File", style="cyan")
-                table.add_column("Status", justify="center")
-                table.add_column("Issues", style="yellow")
-                for r in results:
-                    status = _status_text("Valid" if r["valid"] else "Invalid", r["valid"])
-                    issues = _validation_issues_text(
-                        r["errors"] if not r["valid"] else r.get("warnings", [])
-                    )
-                    table.add_row(_console_text(Path(r["file"]).name), status, issues)
-                console.print(table)
-                overall_verdict = combine_verdicts([r["verdict"] for r in results])
-                console.print(
-                    f"\n[bold]Summary:[/bold] {sum(1 for r in results if r['valid'])}/{len(results)} files valid (readiness: {overall_verdict})"
-                )
-
-            ctx.exit(0 if all_valid else 1)
-
-        # pipeline == ABC dry-run: read-only in-memory A+B+C checks without file writes
-        if len(files) != 1:
-            console.print(
-                _status_text("Provide exactly one YAML file for -p ABC --dry-run", ok=False)
-            )
-            ctx.exit(2)
-        path = Path(files[0])
-        abc_warnings: List = []
-        apply_transformed_abc = target_is_current and science_fixes == "apply"
-        # With --stop-on-error the model check waits for the structural and
-        # scientific checks (with or without --science-fixes apply);
-        # collecting every issue runs it up front.
-        defer_model_check = not continue_on_error
-        with (
-            silent_supy_logger() if out_format == "json" else _nullcontext(),
-            redirect_stdout(io.StringIO()) if out_format == "json" else _nullcontext(),
-        ):
-            is_valid, errors = validate_single_file(
-                path,
-                schema,
-                show_details=True,
-                schema_version=target_version,
-                run_schema=not apply_transformed_abc,
-                run_pydantic=not apply_transformed_abc and not defer_model_check,
-                run_critical_physics=not defer_model_check,
-                warnings=abc_warnings,
-            )
-
-            def _deferred_model_check() -> list:
-                return validate_single_file(
-                    path,
-                    schema,
-                    show_details=True,
-                    schema_version=target_version,
-                    run_schema=False,
-                    run_pydantic=not apply_transformed_abc,
-                    warnings=abc_warnings,
-                )[1]
-
-            abc_verdict = _append_dry_run_engine_errors(
-                path,
-                pipeline="ABC",
-                mode=mode,
-                forcing=dry_run_forcing,
-                science_fixes=science_fixes,
-                continue_on_error=continue_on_error,
-                errors=errors,
-                target_is_current=target_is_current,
-                warnings=abc_warnings,
-                deferred_model_check=(
-                    _deferred_model_check if defer_model_check else None
-                ),
-            )
-            if (
-                errors
-                and continue_on_error
-                and target_is_current
-                and not apply_transformed_abc
+        older_schema = None
+        if not target_is_current:
+            with (
+                silent_supy_logger() if out_format == "json" else _nullcontext(),
+                redirect_stdout(io.StringIO())
+                if out_format == "json"
+                else _nullcontext(),
             ):
-                _append_engine_contract_errors(path, errors)
-            is_valid = len(errors) == 0
+                older_schema = generate_json_schema(version=target_version)
 
-        # Convert ValidationError objects to dicts for JSON serialization
-        error_list = []
-        for error in errors:
-            if hasattr(error, "to_dict"):
-                error_list.append(error.to_dict())
-            else:
-                error_list.append(str(error))
+        results = []
+        for file_path in files:
+            with (
+                silent_supy_logger() if out_format == "json" else _nullcontext(),
+                redirect_stdout(io.StringIO())
+                if out_format == "json"
+                else _nullcontext(),
+            ):
+                if older_schema is not None:
+                    results.append(
+                        _dry_run_older_schema_result(Path(file_path), older_schema)
+                    )
+                else:
+                    results.append(
+                        _dry_run_result(
+                            file_path,
+                            pipeline=pipeline,
+                            mode=mode,
+                            forcing=dry_run_forcing,
+                            science_fixes=science_fixes,
+                            continue_on_error=continue_on_error,
+                        )
+                    )
 
-        result = [
-            {
-                "file": str(path),
-                "valid": is_valid,
-                "verdict": abc_verdict,
-                "errors": error_list if not is_valid else [],
-                "warnings": abc_warnings,
-                "error_count": len(errors) if not is_valid else 0,
-            }
-        ]
+        all_valid = all(r["valid"] for r in results)
         if out_format == "json":
-            started_at = _now_iso()
-            _emit_validation_envelope(result, target_version, started_at)
+            all_valid = _emit_validation_envelope(
+                results, target_version, _now_iso()
+            )
         else:
+            from ..data_model.validation.readiness import combine_verdicts
+
             table = Table(title="Validation Results", box=box.ASCII)
             table.add_column("File", style="cyan")
             table.add_column("Status", justify="center")
             table.add_column("Issues", style="yellow")
-            status = _status_text("Valid" if is_valid else "Invalid", is_valid)
-            issues = _validation_issues_text(
-                result[0]["errors"] if not is_valid else result[0]["warnings"]
-            )
-            table.add_row(_console_text(path.name), status, issues)
+            for r in results:
+                status = _status_text("Valid" if r["valid"] else "Invalid", r["valid"])
+                issues = _validation_issues_text(
+                    r["errors"] if not r["valid"] else r.get("warnings", [])
+                )
+                table.add_row(_console_text(Path(r["file"]).name), status, issues)
             console.print(table)
+            overall_verdict = combine_verdicts([r["verdict"] for r in results])
             console.print(
-                f"\n[bold]Summary:[/bold] {1 if is_valid else 0}/1 files valid (readiness: {abc_verdict})"
+                f"\n[bold]Summary:[/bold] {sum(1 for r in results if r['valid'])}/{len(results)} files valid (readiness: {overall_verdict})"
             )
-        ctx.exit(0 if is_valid else 1)
+        ctx.exit(0 if all_valid else 1)
 
     # Non-dry-run: execute pipeline with file writes
     if len(files) != 1:
@@ -1798,6 +1050,7 @@ def _render_pipeline_result(
             "updated_yaml": str(yaml_path) if yaml_path else None,
             "phases_run": [p.phase for p in phases],
         }
+        phase_partitions = [(p, *p.partition_findings()) for p in phases]
         warnings = [
             {
                 "phase": p.phase,
@@ -1806,9 +1059,8 @@ def _render_pipeline_result(
                 "severity": issue.severity,
                 "yaml_path": issue.yaml_path,
             }
-            for p in phases
-            for issue in p.issues
-            if issue.severity == "WARNING"
+            for p, _phase_errors, phase_warnings in phase_partitions
+            for issue in phase_warnings
         ]
         if evidence_dir:
             data["evidence_dir"] = str(evidence_dir)
@@ -1834,9 +1086,8 @@ def _render_pipeline_result(
                     "severity": issue.severity,
                     "yaml_path": issue.yaml_path,
                 }
-                for p in phases
-                for issue in p.issues
-                if issue.severity == "ERROR"
+                for p, phase_errors, _phase_warnings in phase_partitions
+                for issue in phase_errors
             ]
             Envelope.error(
                 errors=errors or [{"message": "Pipeline reported errors"}],

@@ -63,11 +63,14 @@ def test_real_cli_validate_config_valid_struct_science_and_public_mode(
 
     valid_env = validate_config(str(valid_cfg), project_root=str(valid_dir))
     assert set(valid_dir.rglob("*")) == before_valid
-    # The sample's faibldg sits below its building geometry, which the
-    # validator reports as one advisory (#753); the config still validates.
+    # The sample's faibldg sits below its building geometry (#753), and two
+    # of its surfaces have zero fraction; the dry run reports the full run's
+    # advisories as they are (gh#2680). The config still validates.
     assert valid_env["status"] == "warning", valid_env
     assert [w.get("issue_code") for w in valid_env["warnings"]] == [
-        "LAND_COVER.BLDGS_FAIBLDG"
+        "LAND_COVER.LAND_COVER_EVETR",
+        "LAND_COVER.LAND_COVER_BSOIL",
+        "LAND_COVER.BLDGS_FAIBLDG",
     ], valid_env["warnings"]
     assert valid_env["data"]["is_valid"] is True
     assert valid_env["data"]["verdict"] == "config_runnable"

@@ -625,13 +625,10 @@ def test_dry_run_respects_science_fixes_continue_on_error_and_two_site_identity(
     assert "B" in cont_phases, cont_phases
 
     # The model check comes after the structural and scientific checks, so
-    # --stop-on-error never reaches it once Phase A has failed.
+    # --stop-on-error never reaches it once Phase A has failed. The dry run
+    # reports the engine's model check, phase C (gh#2680).
     def _model_check_errors(errs):
-        return [
-            err
-            for err in errs
-            if "validation error for SUEWSConfig" in str(err.get("message", ""))
-        ]
+        return [err for err in errs if err.get("phase") == "C"]
 
     assert not _model_check_errors(stop_errors), stop_errors
     assert _model_check_errors(cont_errors), cont_errors

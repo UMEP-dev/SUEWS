@@ -514,28 +514,32 @@ def _assert_each_message_once(errors: list[dict[str, Any]], messages) -> None:
     assert any("Forcing file not found" in e.get("message", "") for e in errors)
 
 
+@_COMMAND_ROUTES
 @pytest.mark.parametrize(("keep", "remove"), _CLASH_CASES, ids=_CASE_IDS)
 def test_a_spelling_clash_is_reported_once_beside_a_missing_forcing_file_by_the_command(
-    tmp_path, keep: str, remove: str
+    tmp_path, keep: str, remove: str, extra: tuple[str, ...]
 ) -> None:
-    """The command reports the same two faults, the clash once (gh#2671).
+    """The command and both dry runs report the same two faults, the clash once.
 
-    The dry runs share one file check; all eight clashes in one file cover
-    both of them.
+    The full run since gh#2671; the dry runs, which carry the validator's
+    code as ``issue_code`` and its path as ``schema_path``, since gh#2680.
     """
     case = (keep, remove)
     path = _clash_file(tmp_path, case)
     message = str(_loader_refusal(_clash_config(case)))
 
-    errors = _command_errors(path, ())
+    errors = _command_errors(path, extra)
 
+    code_key, path_key = (
+        ("issue_code", "schema_path") if extra else ("code", "yaml_path")
+    )
     _assert_each_message_once(errors, [message])
     [clash] = [e for e in errors if message in e.get("message", "")]
-    assert (clash.get("code"), clash.get("yaml_path")) == (
+    assert (clash.get(code_key), clash.get(path_key)) == (
         "A.PIPELINE.SPELLING_CLASH",
         remove,
     )
-    assert not _REPEATS & {e.get("code") for e in errors}
+    assert not _REPEATS & {e.get(code_key) for e in errors}
 
 
 @_COMMAND_ROUTES
@@ -1036,12 +1040,47 @@ def test_command_reports_the_engine_contract_beside_a_missing_forcing_file(
     assert _issue_codes(stop) == {"A.FORCING"}
 
 
-def test_dry_run_apply_stop_on_error_waits_for_the_structural_check(tmp_path) -> None:
-    """With ``--science-fixes apply`` too, the model check waits for the structural stage.
+def _missing_switch(cfg: dict[str, Any]) -> None:
+    del cfg["model"]["physics"]["net_radiation"]
 
-    The structural stage reports the omitted switch itself
-    (``A.MISSING_PARAM.CRITICAL``); the model check's own missing-field error
-    must not appear before it has passed.
+
+def _wrong_type(cfg: dict[str, Any]) -> None:
+    cfg["name"] = 5
+
+
+def _restricted_feature(cfg: dict[str, Any]) -> None:
+    cfg["model"]["physics"]["stebbs"]["enabled"] = {"value": True}
+
+
+def _clash_beside_other_faults(cfg: dict[str, Any]) -> None:
+    keep, remove = _ONE_CASE_PER_FORM[0]
+    parent, leaf = _parent(cfg, keep)
+    removed_parent, removed_leaf = _parent(cfg, remove)
+    removed_parent[removed_leaf] = copy.deepcopy(parent[leaf])
+    _out_of_range_and_missing(cfg)
+
+
+# Each set of faults stops a run at a different stage.
+_STOP_CASES = {
+    "missing-switch": (_missing_switch, False),
+    "wrong-type": (_wrong_type, False),
+    "out-of-range-and-missing": (_out_of_range_and_missing, False),
+    "missing-drainage": (_missing_drainage, False),
+    "restricted-feature": (_restricted_feature, True),
+    "clash-beside-other-faults": (_clash_beside_other_faults, False),
+}
+
+
+@pytest.mark.parametrize("science_fixes", ["suggest", "apply"])
+@pytest.mark.parametrize("case", list(_STOP_CASES))
+def test_a_dry_run_stops_at_the_stage_the_library_stops_at(
+    tmp_path, case: str, science_fixes: str
+) -> None:
+    """``--dry-run --stop-on-error`` reports the library's first failure (gh#2680).
+
+    The dry run is the full run without publishing: it stops where
+    ``validate_config(..., continue_on_error=False)`` stops, with the same
+    findings, with and without ``--science-fixes apply``.
     """
     import json
 
@@ -1049,83 +1088,58 @@ def test_dry_run_apply_stop_on_error_waits_for_the_structural_check(tmp_path) ->
 
     from supy.cmd.suews_cli import cli
 
-    cfg = _config()
-    del cfg["model"]["physics"]["net_radiation"]
+    fault, sfr_off = _STOP_CASES[case]
+    cfg = _config(sfr_off=sfr_off)
+    fault(cfg)
     path = tmp_path / "config.yml"
     path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
-    args = [
-        "validate", str(path), "--forcing", "on", "--format", "json",
-        "--dry-run", "--science-fixes", "apply",
-    ]
 
-    stop = CliRunner().invoke(cli, [*args, "--stop-on-error"])
-    collect = CliRunner().invoke(cli, args)
-
-    stop_errors = json.loads(stop.stdout)["errors"]
-    assert stop.exit_code == 1, stop.output
-    assert {err.get("phase") for err in stop_errors} == {"A"}, stop_errors
-    assert {err.get("issue_code") for err in stop_errors} == {
-        "A.MISSING_PARAM.CRITICAL",
-        "A.FORCING",
-    }
-    # Collecting every issue still runs the model check alongside.
-    assert any(
-        err.get("phase") is None for err in json.loads(collect.stdout)["errors"]
+    result = CliRunner().invoke(
+        cli,
+        [
+            "validate", str(path), "--forcing", "on", "--format", "json",
+            "--dry-run", "--stop-on-error", "--science-fixes", science_fixes,
+        ],
+    )
+    library = validate_config(
+        path, forcing="on", science_fixes=science_fixes, continue_on_error=False
     )
 
+    assert result.exit_code == 1, result.output
+    dry_run = {
+        (err.get("phase"), err.get("issue_code"))
+        for err in json.loads(result.stdout)["errors"]
+    }
+    assert dry_run == {(issue.phase, issue.code) for issue in library.errors}
+    assert len({phase for phase, _ in dry_run}) == 1, dry_run
 
-def test_dry_run_stop_on_error_stops_at_the_file_check(tmp_path) -> None:
-    """A failed file check is the first failing stage under ``--stop-on-error``.
 
-    A value of the wrong type fails the file check, so neither the structural
-    nor the scientific check runs; collecting every issue still reports the
-    surface fractions too.
+def test_dry_run_refuses_an_unreadable_label_at_the_entry(tmp_path) -> None:
+    """A schema version this SUEWS cannot read is refused at the entry.
 
-    A schema version this SUEWS cannot read is different: no check can say
-    what such a file means, so it is refused at the entry and no check reads
-    its content, with or without ``--stop-on-error`` (gh#2671). (An older
-    readable label is converted in memory instead, gh#2690.)
+    No check can say what such a file means, so no check reads its content
+    (gh#2671); the dry run meets the same refusal (gh#2680). An older readable
+    label is converted in memory instead (gh#2690).
     """
     import json
 
     from click.testing import CliRunner
 
     from supy.cmd.suews_cli import cli
-    from supy.cmd.validate_config import ErrorCode
-
-    cfg = _config(sfr_off=True)
-    cfg["name"] = 5
-    path = tmp_path / "config.yml"
-    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
-    args = [
-        "validate", str(path), "--forcing", "off", "--format", "json", "--dry-run",
-    ]
-
-    stop = CliRunner().invoke(cli, [*args, "--stop-on-error"])
-    collect = CliRunner().invoke(cli, args)
-
-    type_error = ErrorCode.TYPE_ERROR.value
-    stop_errors = json.loads(stop.stdout)["errors"]
-    assert stop.exit_code == 1, stop.output
-    assert [err.get("code") for err in stop_errors] == [type_error], stop_errors
-    collect_errors = json.loads(collect.stdout)["errors"]
-    assert type_error in [err.get("code") for err in collect_errors]
-    assert any(
-        "SURFACE_FRACTIONS" in str(err.get("issue_code")) for err in collect_errors
-    ), collect_errors
 
     cfg = _config(sfr_off=True)
     cfg["schema_version"] = "2099.1"
+    path = tmp_path / "config.yml"
     path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
-    collect = CliRunner().invoke(cli, args)
-    collect_errors = json.loads(collect.stdout)["errors"]
-    assert collect.exit_code == 1, collect.output
-    assert ErrorCode.SCHEMA_VERSION_MISMATCH.value in [
-        err.get("code") for err in collect_errors
-    ]
-    assert not any(
-        "SURFACE_FRACTIONS" in str(err.get("issue_code")) for err in collect_errors
-    ), collect_errors
+
+    result = CliRunner().invoke(
+        cli,
+        ["validate", str(path), "--forcing", "off", "--format", "json", "--dry-run"],
+    )
+
+    assert result.exit_code == 1, result.output
+    errors = json.loads(result.stdout)["errors"]
+    assert [err.get("issue_code") for err in errors] == ["A.PIPELINE.SCHEMA_VERSION"]
 
 
 def test_dry_run_reports_a_missing_drainage_block_once(tmp_path) -> None:
@@ -1150,45 +1164,3 @@ def test_dry_run_reports_a_missing_drainage_block_once(tmp_path) -> None:
     errors = json.loads(result.stdout)["errors"]
     drainage = [err for err in errors if "storage_drain_params" in json.dumps(err)]
     assert len(drainage) == 1, errors
-
-
-def test_stop_on_error_dry_run_runs_the_deferred_model_check(
-    tmp_path, monkeypatch
-) -> None:
-    """Under ``--stop-on-error`` the command runs the model check once the others pass.
-
-    The first file check leaves the model check out; once the structural and
-    scientific checks report nothing, the command runs it.
-    """
-    import json
-
-    from click.testing import CliRunner
-
-    from supy.cmd import validate_config as command
-    from supy.cmd.suews_cli import cli
-
-    calls: list[dict[str, Any]] = []
-    real = command.validate_single_file
-
-    def recording(*args, **kwargs):
-        calls.append(kwargs)
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(command, "validate_single_file", recording)
-    path = tmp_path / "config.yml"
-    path.write_text(yaml.safe_dump(_config(), sort_keys=False), encoding="utf-8")
-
-    result = CliRunner().invoke(
-        cli,
-        [
-            "validate", str(path), "--forcing", "off", "--format", "json",
-            "--dry-run", "--stop-on-error",
-        ],
-    )
-
-    assert json.loads(result.stdout)["errors"] == [], result.output
-    assert [
-        (call.get("run_pydantic"), call.get("run_critical_physics", True))
-        for call in calls
-    ] == [(False, False), (True, True)]
-    assert calls[1].get("run_schema") is False

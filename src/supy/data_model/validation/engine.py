@@ -2372,6 +2372,7 @@ def validate_for_publication(
     science_fixes: str = "suggest",
     continue_on_error: bool = True,
     source_text: str | None = None,
+    pipeline: str = "ABC",
 ) -> tuple[ValidationReport, PublishedDocument | None]:
     """Validate a YAML file in memory and render the updated YAML it publishes.
 
@@ -2379,14 +2380,21 @@ def validate_for_publication(
     arguments; the document is what ``suews validate`` writes as
     ``updated_<name>.yml`` (``None`` when no check produced one). Nothing is
     written: :func:`~supy.data_model.validation.pipeline.orchestrator.publish_validation_outputs`
-    writes the files.
+    writes the files, and ``suews validate --dry-run`` reports the same
+    report without writing them.
 
     *source_text* is the file's text when the caller has already read it
     (the command does, once, at entry); the file is then not opened again.
+    *pipeline* is ``"ABC"`` except for the deprecated ``-p C --dry-run``.
     """
+    pipeline_norm = _normalise_pipeline_arg(pipeline)
+    if pipeline_norm not in {"ABC", "C"}:
+        raise ValueError(
+            f"validate_for_publication runs pipeline 'ABC' or 'C', not {pipeline!r}"
+        )
     return ValidationEngine()._validate_in_memory(
         source,
-        pipeline_norm="ABC",
+        pipeline_norm=pipeline_norm,
         mode_norm=_normalise_mode_arg(mode),
         forcing_norm=_normalise_forcing_arg(forcing),
         fixes_norm=_normalise_science_fixes_arg(science_fixes),

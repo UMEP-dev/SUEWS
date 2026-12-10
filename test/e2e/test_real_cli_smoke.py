@@ -58,14 +58,17 @@ def test_validate_sample_config_succeeds() -> None:
         project_root=str(REPO_ROOT),
     )
 
-    # The sample's faibldg sits below its building geometry, which the
-    # validator reports as one advisory (#753); the config still validates.
+    # The sample's faibldg sits below its building geometry (#753), and two
+    # of its surfaces have zero fraction; the dry run reports the full run's
+    # advisories as they are (gh#2680). The config still validates.
     assert envelope["status"] == "warning", (
         f"Sample config rejected with errors: {envelope.get('errors')}"
     )
     assert not envelope.get("errors"), envelope.get("errors")
     assert [w.get("issue_code") for w in envelope.get("warnings", [])] == [
-        "LAND_COVER.BLDGS_FAIBLDG"
+        "LAND_COVER.LAND_COVER_EVETR",
+        "LAND_COVER.LAND_COVER_BSOIL",
+        "LAND_COVER.BLDGS_FAIBLDG",
     ], envelope.get("warnings")
 
     data = envelope.get("data") or {}

@@ -1827,10 +1827,14 @@ def test_dst_timezone_lookup_exception_preserves_valid_pair_and_reports_half_pai
     ), rep_half.errors
 
 
-def test_reordered_land_cover_keys_deduplicate_small_drift_warning_in_dry_run(
+def test_reordered_land_cover_keys_give_the_library_small_drift_warnings_in_dry_run(
     sample_config_dict: dict, tmp_path: Path
 ) -> None:
-    """Reordering land_cover YAML keys still deduplicates Phase B/C small-drift warnings in dry-run."""
+    """Reordering land_cover YAML keys changes no small-drift warning in a dry run.
+
+    The dry run reports the library's warnings as they are (gh#2680); it no
+    longer merges the scientific and model checks' two warnings into one.
+    """
     cfg = copy.deepcopy(sample_config_dict)
     lc = cfg["sites"][0]["properties"]["land_cover"]
     lc["paved"]["sfr"]["value"] = float(lc["paved"]["sfr"]["value"]) + 5e-5
@@ -1853,7 +1857,14 @@ def test_reordered_land_cover_keys_deduplicate_small_drift_warning_in_dry_run(
             "LAND_COVER.SURFACE_FRACTIONS.SMALL_DRIFT"
         )
     ]
-    assert len(drift_warnings) == 1, envelope["warnings"]
+    library = supy.validate_config(cfg_path, forcing="off")
+    expected = [
+        w.code
+        for w in library.warnings
+        if w.code.endswith("LAND_COVER.SURFACE_FRACTIONS.SMALL_DRIFT")
+    ]
+    assert expected
+    assert [w["issue_code"] for w in drift_warnings] == expected, envelope["warnings"]
 
 
 def test_non_hourly_dst_lord_howe_reports_explicit_diagnostic_without_auto_patch(

@@ -2601,6 +2601,83 @@ def test_dry_run_rejects_blocking_evaluation_record_without_error_severity(
     ), payload["errors"]
 
 
+@pytest.mark.parametrize("route", ["dry_run", "full_run"])
+def test_blocking_warning_beside_an_error_is_listed_with_the_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, route: str
+) -> None:
+    """A rule that blocks on WARNING severity is an error entry even beside an ERROR."""
+
+    def _warn_blocking_rule(_ctx: ValidationContext) -> list[ValidationResult]:
+        return [
+            ValidationResult(
+                status="WARNING",
+                category="PHYSICS",
+                parameter="model.physics.storage_heat",
+                message="blocking record beside an error",
+                verdict="needs_input",
+            )
+        ]
+
+    meta = RuleMetadata(
+        rule_id="warn_needs_input_beside_error",
+        phase="B",
+        blocking_class="invariant",
+        fix="none",
+    )
+    monkeypatch.setitem(
+        RulesRegistry.rules, "warn_needs_input_beside_error", _warn_blocking_rule
+    )
+    monkeypatch.setitem(
+        RulesRegistry.rule_metadata, "warn_needs_input_beside_error", meta
+    )
+    data = _load_sample_dict()
+    data["model"]["control"]["tstep"] = "five minutes"
+    cfg_path = _write_yaml(tmp_path / "warn_and_error.yml", data)
+
+    args = ["--format", "json", "--forcing", "off", str(cfg_path)]
+    if route == "dry_run":
+        args = ["--dry-run", *args]
+    result = CliRunner().invoke(validate_cli, args)
+    payload = json.loads(result.stdout)
+
+    assert result.exit_code != 0, result.output
+    messages = [err["message"] for err in payload["errors"]]
+    assert "blocking record beside an error" in messages, payload["errors"]
+    assert not any(
+        "blocking record beside an error" in str(warn) for warn in payload["warnings"]
+    ), payload["warnings"]
+
+
+@pytest.mark.parametrize("route", ["dry_run", "full_run"])
+def test_rule_with_error_and_advisory_keeps_advisory_out_of_errors(
+    tmp_path: Path, route: str
+) -> None:
+    """A rule that emits an ERROR beside WARNING/INFO advisories never drags advisories into errors."""
+    data = _load_sample_dict()
+    # Trigger BOTH land-cover ERROR (sum != 1) alongside zero-fraction WARNING advisories
+    # AND pydantic EXTRA_FORBIDDEN ERROR alongside C.SCHEMA_DRIFT_HINT INFO.
+    data["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] = {"value": 0.9}
+    data["sites"][0]["properties"]["latt"] = 51.5
+    cfg_path = _write_yaml(tmp_path / "error_and_advisories.yml", data)
+
+    args = ["--format", "json", "--forcing", "off", str(cfg_path)]
+    if route == "dry_run":
+        args = ["--dry-run", *args]
+    result = CliRunner().invoke(validate_cli, args)
+    payload = json.loads(result.stdout)
+
+    assert result.exit_code != 0, result.output
+    error_codes = [
+        err.get("issue_code") or err.get("code") or "" for err in payload["errors"]
+    ]
+    assert not any("SCHEMA_DRIFT_HINT" in code for code in error_codes), payload["errors"]
+    assert not any("LAND_COVER_BSOIL" in code for code in error_codes), payload["errors"]
+    assert not any("LAND_COVER_EVETR" in code for code in error_codes), payload["errors"]
+    assert all(
+        err.get("severity") == "ERROR" for err in payload["errors"]
+    ), payload["errors"]
+
+
 def test_overflowing_numeric_physics_selector_returns_structured_report(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

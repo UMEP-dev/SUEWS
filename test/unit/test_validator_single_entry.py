@@ -23,8 +23,8 @@ What it sees, and what not:
 - How often spellings are normalised is not measured here: that is held by the
   field-name ledger's guard (gh#2690).
 
-The library (with and without ``write_outputs``) and the command open the
-file once; only the dry runs still open it more than once (gh#2680).
+Every route opens the file once: the library (with and without
+``write_outputs``), the command and its dry runs (gh#2671, gh#2680).
 """
 
 from __future__ import annotations
@@ -51,16 +51,17 @@ _FORCING_NAME = "Kc_2012_data_60.txt"
 _CONFIG_NAME = "config.yml"
 
 # Opens beyond the entry's one, per route. The command's entry is its input
-# check, which reads the whole file and hands the text on.
-_DRY_FILE = "#2680: the dry-run file check opens the file itself"
-_DRY_MAPPING = "#2680: the dry-run readiness check reads the file when given no mapping"
+# check, which reads the whole file and hands the text on; the dry runs use
+# the same entry (gh#2680).
 EXTRA_OPENS: dict[str, tuple[str, ...]] = {
     "library": (),
     "library_write_outputs": (),
     "command": (),
     "command_dev": (),
-    "dry_run": (_DRY_FILE, _DRY_FILE, _DRY_MAPPING),
-    "dry_run_apply": (_DRY_FILE,),
+    "dry_run": (),
+    "dry_run_apply": (),
+    "dry_run_model_check": (),
+    "single_file_library": (),
 }
 
 # What the library publishes with ``write_outputs=True``, beside its inputs.
@@ -143,6 +144,11 @@ def _outputs(folder: Path) -> list[str]:
 
 def _run(route: str, path: Path) -> tuple[str, list[str]]:
     """Run *route* on *path*; return how it ended and what it wrote."""
+    if route == "single_file_library":
+        from supy.cmd.validate_config import validate_single_file
+
+        ok, _ = validate_single_file(path, {})
+        return f"valid {ok}", _outputs(path.parent)
     if route.startswith("library"):
         report = validate_config(
             path, forcing="on", write_outputs=route == "library_write_outputs"
@@ -155,6 +161,8 @@ def _run(route: str, path: Path) -> tuple[str, list[str]]:
         args.append("--dry-run")
     elif route == "dry_run_apply":
         args += ["--dry-run", "--science-fixes", "apply"]
+    elif route == "dry_run_model_check":
+        args += ["-p", "C", "--dry-run"]
     result = CliRunner().invoke(cli, args)
     if result.exception is not None and not isinstance(result.exception, SystemExit):
         raise result.exception
@@ -168,6 +176,8 @@ _EXPECTED_END: dict[str, Callable[[], tuple[str, list[str]]]] = {
     "command_dev": lambda: ("exit 0", []),
     "dry_run": lambda: ("exit 0", []),
     "dry_run_apply": lambda: ("exit 0", []),
+    "dry_run_model_check": lambda: ("exit 0", []),
+    "single_file_library": lambda: ("valid True", []),
 }
 
 

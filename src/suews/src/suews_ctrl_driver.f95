@@ -298,7 +298,6 @@ CONTAINS
             ! radaition scheme flags
             use_beers => flagState%use_beers, &
             use_ehc => flagState%use_ehc, &
-            use_ehc => flagState%use_ehc, &
             ! flagState
             flag_converge => flagState%flag_converge, &
             i_iter => flagState%i_iter, &
@@ -1571,7 +1570,7 @@ CONTAINS
       ASSOCIATE ( &
          anthroEmisState => modState%anthroEmisState, &
          heatState => modState%heatState, &
-         atmstate => modState%atmstate &
+         atmstate => modState%atmstate, &
          flagState => modState%flagState &
          )
 
@@ -4482,7 +4481,7 @@ CONTAINS
          atmState => modState%atmState, &
          roughnessState => modState%roughnessState, &
          hydroState => modState%hydroState, &
-         heatState => modState%heatState &
+         heatState => modState%heatState, &
          flagState => modState%flagState &
          )
 

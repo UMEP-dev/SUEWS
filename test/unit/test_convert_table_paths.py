@@ -1704,6 +1704,17 @@ def test_convert_table_refuses_non_empty_to_dir_with_stale_optional_file_and_all
         )
     assert _snapshot_dir_bytes(populated_out) == before
 
+    # Same-release SUEWS_Converter_single inherits the non-empty toDir refusal.
+    if from_ver == to_ver:
+        with (
+            pytest.warns(FutureWarning, match="convert_table"),
+            pytest.raises(ValueError, match="not empty"),
+        ):
+            table_mod.SUEWS_Converter_single(
+                str(src_dir), str(populated_out), from_ver, to_ver
+            )
+        assert _snapshot_dir_bytes(populated_out) == before
+
     # 2. Existing empty toDir is allowed.
     empty_out = tmp_path / "empty_out"
     empty_out.mkdir()
@@ -1886,6 +1897,43 @@ def test_convert_table_same_version_2024a_plus_generates_missing_grid_layout(
     expected_grid = out_dir / "Input" / f"GridLayout{out_rc['filecode']}.nml"
     assert expected_grid.is_file()
     assert "Placeholder GridLayout" in expected_grid.read_text(encoding="utf-8")
+
+    # Same-release SUEWS_Converter_single also generates missing GridLayout for 2024a+.
+    single_out = tmp_path / f"single_out_{ver}"
+    with pytest.warns(FutureWarning, match="convert_table"):
+        table_mod.SUEWS_Converter_single(str(src_dir), str(single_out), ver, ver)
+    single_grid = single_out / "Input" / f"GridLayout{out_rc['filecode']}.nml"
+    assert single_grid.is_file()
+    assert "Placeholder GridLayout" in single_grid.read_text(encoding="utf-8")
+
+
+def test_convert_table_rejects_case_only_planned_collision_on_case_insensitive_fs(
+    tmp_path, monkeypatch
+):
+    """On a case-insensitive filesystem, ``FileOutputPath='./Input/gridlayouttest.nml/'``
+    collides with generated ``GridLayouttest.nml`` and fails before replacing ``RunControl.nml``."""
+    gen_dir = tmp_path / "run_case_collision"
+    _build_run_dir(
+        "2020a",
+        gen_dir,
+        tables_dir=gen_dir / "Input",
+        file_input_path="./Input/",
+        file_output_path="./Input/gridlayouttest.nml/",
+    )
+    gen_before = _snapshot_dir_bytes(gen_dir)
+
+    # Exercise both the live detector when running on a case-insensitive volume
+    # and the deterministic case-insensitive branch on case-sensitive Linux runners.
+    if not table_mod._is_case_insensitive_fs(gen_dir):
+        monkeypatch.setattr(table_mod, "_is_case_insensitive_fs", lambda _p: True)
+
+    with pytest.raises(
+        IsADirectoryError, match="collides with a planned output directory"
+    ):
+        convert_table(
+            str(gen_dir), str(gen_dir), "2020a", "2024a", validate_profiles=False
+        )
+    assert _snapshot_dir_bytes(gen_dir) == gen_before
 
 
 def test_convert_to_yaml_autodetects_2025a_with_padded_fileinputpath(tmp_path):

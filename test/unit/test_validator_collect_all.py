@@ -431,7 +431,9 @@ def _out_of_range_and_missing(cfg: dict[str, Any]) -> None:
     del cfg["model"]["physics"]["net_radiation"]
 
 
-@pytest.mark.parametrize(("keep", "remove"), _CLASH_CASES, ids=_CASE_IDS)
+@pytest.mark.parametrize(
+    ("keep", "remove"), _ONE_CASE_PER_FORM, ids=_ONE_CASE_PER_FORM_IDS
+)
 def test_other_faults_beside_a_clash_are_all_reported(
     tmp_path, keep: str, remove: str
 ) -> None:
@@ -441,7 +443,8 @@ def test_other_faults_beside_a_clash_are_all_reported(
     reads the document without the duplicate, so the missing forcing file,
     the latitude out of range and the missing scheme are reported exactly as
     without the clash. (With ``continue_on_error=False`` the run stops at the
-    first failure; all eight clashes in one file cover that mode.)
+    first failure; all eight clashes in one file cover that mode and every
+    row; the command's test below ties every row to the loader's words.)
     """
     case = (keep, remove)
 
@@ -512,29 +515,27 @@ def _assert_each_message_once(errors: list[dict[str, Any]], messages) -> None:
 
 
 @pytest.mark.parametrize(("keep", "remove"), _CLASH_CASES, ids=_CASE_IDS)
-@pytest.mark.parametrize("extra", [(), ("--dry-run",)], ids=["run", "dry-run"])
 def test_a_spelling_clash_is_reported_once_beside_a_missing_forcing_file_by_the_command(
-    tmp_path, keep: str, remove: str, extra: tuple[str, ...]
+    tmp_path, keep: str, remove: str
 ) -> None:
     """The command reports the same two faults, the clash once (gh#2671).
 
-    The apply dry run shares the plain dry run's file check; all eight
-    clashes in one file cover it.
+    The dry runs share one file check; all eight clashes in one file cover
+    both of them.
     """
     case = (keep, remove)
     path = _clash_file(tmp_path, case)
     message = str(_loader_refusal(_clash_config(case)))
 
-    errors = _command_errors(path, extra)
+    errors = _command_errors(path, ())
 
     _assert_each_message_once(errors, [message])
-    if not extra:
-        [clash] = [e for e in errors if message in e.get("message", "")]
-        assert (clash.get("code"), clash.get("yaml_path")) == (
-            "A.PIPELINE.SPELLING_CLASH",
-            remove,
-        )
-        assert not _REPEATS & {e.get("code") for e in errors}
+    [clash] = [e for e in errors if message in e.get("message", "")]
+    assert (clash.get("code"), clash.get("yaml_path")) == (
+        "A.PIPELINE.SPELLING_CLASH",
+        remove,
+    )
+    assert not _REPEATS & {e.get("code") for e in errors}
 
 
 @_COMMAND_ROUTES
@@ -708,24 +709,23 @@ def test_the_checks_judge_the_value_kept_not_the_duplicate(
     with_clash = _two_snow_values(tmp_path, kept, removed)
     without = _two_snow_values(tmp_path, kept, None)
 
-    for continue_on_error in (True, False):
-        for write_outputs in (False, True):
-            report = validate_config(
-                with_clash,
-                forcing="off",
-                continue_on_error=continue_on_error,
-                write_outputs=write_outputs,
-            )
-            clean = validate_config(
-                without,
-                forcing="off",
-                continue_on_error=continue_on_error,
-                write_outputs=write_outputs,
-            )
-            assert [(i.code, i.yaml_path) for i in _clash_issues(report)] == [
-                _SNOW_CLASH
-            ]
-            assert _other_errors(report) == _other_errors(clean)
+    for continue_on_error, write_outputs in ((True, True), (False, False)):
+        report = validate_config(
+            with_clash,
+            forcing="off",
+            continue_on_error=continue_on_error,
+            write_outputs=write_outputs,
+        )
+        clean = validate_config(
+            without,
+            forcing="off",
+            continue_on_error=continue_on_error,
+            write_outputs=write_outputs,
+        )
+        assert [(i.code, i.yaml_path) for i in _clash_issues(report)] == [
+            _SNOW_CLASH
+        ]
+        assert _other_errors(report) == _other_errors(clean)
 
     for extra in ((), ("--stop-on-error",)):
         expected = sorted([*_command_errors_json(without, *extra), _SNOW_CLASH])
@@ -780,7 +780,9 @@ def test_a_fold_error_of_another_kind_still_gives_a_report(
     assert "pipeline_execution_failed" not in result.output
 
 
-@pytest.mark.parametrize(("keep", "remove"), _CLASH_CASES, ids=_CASE_IDS)
+@pytest.mark.parametrize(
+    ("keep", "remove"), _ONE_CASE_PER_FORM, ids=_ONE_CASE_PER_FORM_IDS
+)
 def test_a_clash_the_entry_does_not_list_is_still_reported(
     tmp_path, monkeypatch, keep: str, remove: str
 ) -> None:

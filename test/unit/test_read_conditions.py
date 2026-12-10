@@ -522,12 +522,14 @@ _SOURCE_DIFFERENCES: dict[str, tuple[tuple[str, ...], str]] = {
     "land-cover material layers": (
         tuple(
             f"{_LC}.{s}.thermal_layers.{f}" for s in _ALL for f in ("dz", "k", "rho_cp")
-        ),
+        )
+        + tuple(f"{_LC}.{s}.thermal_layers" for s in _ALL),
         "dz only under the storage schemes that conduct through the layers; "
         "k and rho_cp also by the diagnostic DyOHM surface temperature, "
-        "except where the scheme reads no layer for the surface "
-        "(yaml_config.rs, surface thermal layers; suews_ctrl_driver.f95, "
-        "DyOHM surface temperature)",
+        "except where the scheme reads no layer for the surface, where the "
+        "block holding them is unread too (yaml_config.rs, surface thermal "
+        "layers; suews_ctrl_driver.f95, DyOHM surface temperature; "
+        "suews_phys_ohm.f95, OHM_yl_cal calls)",
     ),
 }
 
@@ -1681,6 +1683,34 @@ _SOURCE_WITNESSES = [
         {"model.physics.storage_heat": 8},
         False,
     ),
+    # The block itself: unread where the scheme reads none of its layers
+    # (STEBBS on the buildings, DyOHM-building on the other surfaces), read
+    # under the other of the two. Under storage heat 7 the kernel skips the
+    # buildings in the diagnostic DyOHM surface temperature
+    # (suews_ctrl_driver.f95:1424) and computes building DyOHM coefficients
+    # only for 6 and 8 (suews_phys_ohm.f95:197-206); under 8 the diagnostic
+    # update returns at once (suews_ctrl_driver.f95:1418) and the
+    # non-building coefficients are skipped (suews_phys_ohm.f95:207-242).
+    (
+        "sites[0].properties.land_cover.bldgs.thermal_layers",
+        _STEBBS_STORAGE,
+        False,
+    ),
+    (
+        "sites[0].properties.land_cover.paved.thermal_layers",
+        _STEBBS_STORAGE,
+        True,
+    ),
+    (
+        "sites[0].properties.land_cover.paved.thermal_layers",
+        {"model.physics.storage_heat": 8},
+        False,
+    ),
+    (
+        "sites[0].properties.land_cover.bldgs.thermal_layers",
+        {"model.physics.storage_heat": 8},
+        True,
+    ),
 ]
 
 
@@ -1742,20 +1772,6 @@ _DECLARED_OVER_INCLUSIONS = [
         "the roof column's first layer thickness is the -999 sentinel, so "
         "explicit EHC skips the conduction that uses tin as its inner "
         "boundary",
-    ),
-    (
-        "sites[0].properties.land_cover.bldgs.thermal_layers",
-        _STEBBS_STORAGE,
-        "src/suews_bridge/src/yaml_config.rs:3934-3950",
-        "under STEBBS storage heat the bridge reads no layer for the "
-        "buildings (surface depth 0) and does not require the block; the "
-        "block's own condition cannot see that each of its fields is unread",
-    ),
-    (
-        "sites[0].properties.land_cover.paved.thermal_layers",
-        {"model.physics.storage_heat": 8},
-        "src/suews_bridge/src/yaml_config.rs:3934-3950",
-        "as above, for the surfaces other than buildings under DyOHM-building",
     ),
 ]
 

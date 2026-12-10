@@ -1442,9 +1442,9 @@ def _migrate_2026_5_to_current(cfg: dict) -> dict:
     _apply_stebbs_straggler_renames(cfg)
     _apply_stebbs_physics_fold(cfg)
     _apply_fai_alias_canonicalisation(cfg)
-    _warn_if_legacy_anohm_selected(cfg)
     _apply_co2params_renames(cfg)
     _apply_legacy_nested_storage_heat_qf(cfg)
+    _warn_if_legacy_anohm_selected(cfg)
     cfg = _migrate_2026_5_to_2026_6_dev1(cfg)
     return _migrate_2026_6_dev3_to_current(cfg)
 
@@ -1613,6 +1613,9 @@ def _warn_if_legacy_anohm_selected(cfg: dict) -> None:
     heat. Commit 4fd706348d (gh#1573, schema ``2026.6.dev3``) revived AnOHM,
     so upgrading an older configuration with code 3 changes its physics.
     """
+    from ...data_model.core.physics_families import coerce_nested_to_flat
+    from ...data_model.core.physics_orthogonal import coerce_orthogonal_to_flat
+
     model = cfg.get("model")
     if not isinstance(model, dict):
         return
@@ -1622,7 +1625,15 @@ def _warn_if_legacy_anohm_selected(cfg: dict) -> None:
     for key in ("storage_heat", "storage_heat_method", "storageheatmethod"):
         if key not in physics:
             continue
-        val = physics[key]
+        raw = physics[key]
+        if isinstance(raw, bool):
+            continue
+        val = deepcopy(raw)
+        try:
+            val = coerce_orthogonal_to_flat("storage_heat", val)
+            val = coerce_nested_to_flat("storage_heat", val)
+        except (TypeError, ValueError):
+            pass
         seen: set[int] = set()
         while isinstance(val, dict) and id(val) not in seen:
             seen.add(id(val))
@@ -1632,9 +1643,16 @@ def _warn_if_legacy_anohm_selected(cfg: dict) -> None:
                 val = val["value"]
             else:
                 break
+        if isinstance(val, str):
+            try:
+                coerced = coerce_nested_to_flat("storage_heat", val)
+                if isinstance(coerced, dict) and "value" in coerced:
+                    val = coerced["value"]
+            except (TypeError, ValueError):
+                pass
         is_anohm = (
             isinstance(val, int) and not isinstance(val, bool) and val == 3
-        ) or (isinstance(val, str) and val.strip().lower() in {"3", "anohm"})
+        ) or (isinstance(val, str) and val.strip() == "3")
         if is_anohm:
             _log(
                 "[yaml-upgrade] WARNING: model.physics selects storage heat method 3 "

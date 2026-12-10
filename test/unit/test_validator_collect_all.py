@@ -31,7 +31,7 @@ from supy.data_model.core.physics_families import (
     STEBBS_PUBLIC_KEY_ALIASES,
     SpellingClashError,
 )
-from supy.data_model.validation import validate_config
+from supy.data_model.validation import engine, validate_config
 from supy.data_model.validation.pipeline.phase_b_rules.rules_core import (
     RuleEvaluationRecord,
     _has_full_config_completion_evidence,
@@ -372,21 +372,51 @@ def _clash_issues(report) -> list:
     return [i for i in report.errors if i.code.endswith(".PIPELINE.SPELLING_CLASH")]
 
 
-def _assert_each_clash_once_beside_the_forcing_fault(report, cases) -> None:
+def _other_errors(report) -> list[tuple[str, str | None, str]]:
+    """Every error but the clashes, as (code, path, message), sorted."""
+    clashes = {id(i) for i in _clash_issues(report)}
+    return sorted(
+        (i.code, i.yaml_path, i.message)
+        for i in report.errors
+        if id(i) not in clashes
+    )
+
+
+def _assert_each_clash_once_beside_the_other_faults(report, cases, without) -> None:
+    """*report* is *without* (the same file minus the clashes) plus each clash once."""
     clashes = _clash_issues(report)
     # One issue per case, at the place to remove.
     assert sorted(i.yaml_path for i in clashes) == sorted(r for _, r in cases)
     assert {i.code for i in clashes} == {"A.PIPELINE.SPELLING_CLASH"}
     for clash in clashes:
         assert [i for i in report.errors if clash.message in i.message] == [clash]
-    codes = [issue.code for issue in report.errors]
-    assert "A.FORCING" in codes
-    assert not _REPEATS & set(codes), codes
-    forcing = [r for r in _records(report) if r["rule_id"] == "forcing_data"]
-    assert forcing and forcing[0]["status"] == "completed"
-    # The science and model checks cannot read the physics block: not run.
-    assert [phase.phase for phase in report.phases] == ["A"]
+    assert not _REPEATS & {issue.code for issue in report.errors}
+    # Every other check ran and found exactly what it finds without the clash.
+    assert _other_errors(report) == _other_errors(without)
+    assert [p.phase for p in report.phases] == [p.phase for p in without.phases]
     assert report.verdict == "cannot_run"
+
+
+def _validate_with_and_without(tmp_path, cases, *, faults=None, **kwargs):
+    """Validate the clash file, then the same path with the clashes removed."""
+    path = _clash_file(tmp_path, *cases)
+    if faults is not None:
+        cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+        faults(cfg)
+        path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    report = validate_config(path, **kwargs)
+    cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+    for _, remove in cases:
+        block, leaf = _parent(cfg, remove)
+        del block[leaf]
+    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    return report, validate_config(path, **kwargs)
+
+
+def _out_of_range_and_missing(cfg: dict[str, Any]) -> None:
+    """Two faults no clash touches: a latitude out of range, a missing scheme."""
+    cfg["sites"][0]["properties"]["lat"] = {"value": 500.0}
+    del cfg["model"]["physics"]["net_radiation"]
 
 
 @pytest.mark.parametrize(("keep", "remove"), _CLASH_CASES, ids=_CASE_IDS)
@@ -396,18 +426,37 @@ def test_a_spelling_clash_is_reported_once_beside_a_missing_forcing_file_by_the_
 ) -> None:
     """Both faults are reported, and the clash only once (gh#2671).
 
-    The clash is found at the entry, in the loader's own words; the structure
-    check still reads the forcing entry, so the missing forcing file is
-    reported too.
+    The clash is found at the entry, in the loader's own words; every check
+    reads the document without the duplicate, so the missing forcing file is
+    reported exactly as without the clash.
     """
     case = (keep, remove)
-    path = _clash_file(tmp_path, case)
 
-    report = validate_config(path, forcing="on", continue_on_error=continue_on_error)
+    report, without = _validate_with_and_without(
+        tmp_path, [case], forcing="on", continue_on_error=continue_on_error
+    )
 
-    _assert_each_clash_once_beside_the_forcing_fault(report, [case])
+    _assert_each_clash_once_beside_the_other_faults(report, [case], without)
+    assert "A.FORCING" in {i.code for i in report.errors}
     [clash] = _clash_issues(report)
     assert clash.message == str(_loader_refusal(_clash_config(case)))
+
+
+@pytest.mark.parametrize(("keep", "remove"), _CLASH_CASES, ids=_CASE_IDS)
+def test_other_faults_beside_a_clash_are_all_reported(
+    tmp_path, keep: str, remove: str
+) -> None:
+    """A clash hides nothing: every check still judges the rest (gh#2671)."""
+    case = (keep, remove)
+
+    report, without = _validate_with_and_without(
+        tmp_path, [case], faults=_out_of_range_and_missing, forcing="on"
+    )
+
+    _assert_each_clash_once_beside_the_other_faults(report, [case], without)
+    paths = {i.yaml_path for i in report.errors}
+    assert "model.physics.net_radiation" in paths
+    assert any("lat" in (p or "") for p in paths), paths
 
 
 @pytest.mark.parametrize("continue_on_error", [True, False])
@@ -415,11 +464,11 @@ def test_every_clash_in_one_file_is_named_once_by_the_library(
     tmp_path, continue_on_error: bool
 ) -> None:
     """Every case in one file: the loader stops at the first; the entry names all."""
-    path = _clash_file(tmp_path, *_CLASH_CASES)
+    report, without = _validate_with_and_without(
+        tmp_path, _CLASH_CASES, forcing="on", continue_on_error=continue_on_error
+    )
 
-    report = validate_config(path, forcing="on", continue_on_error=continue_on_error)
-
-    _assert_each_clash_once_beside_the_forcing_fault(report, _CLASH_CASES)
+    _assert_each_clash_once_beside_the_other_faults(report, _CLASH_CASES, without)
 
 
 @pytest.mark.parametrize("pipeline", [None, "B", "C", "BC"])
@@ -557,12 +606,46 @@ def test_a_staged_selector_stopped_by_the_policy_reports_the_clash_as_before(
     assert not _clash_issues(report)
 
 
+@pytest.mark.parametrize(
+    "block",
+    [
+        {"storage_heat": {"ohm": {"include_qf": True}, 1: "x", "a": "y"}},
+        {"storage_heat": {"ohm": {"include_qf": True, 1: 2, "b": 3}}},
+        {"kdown_split_method": {"constant": {"sw_dn_direct_frac": 0.4, 1: 2, "b": 3}}},
+    ],
+    ids=["ohm-outer", "ohm-inner", "kdown-inner"],
+)
+@pytest.mark.parametrize("extra", [(), ("--dry-run",)], ids=["run", "dry-run"])
+def test_a_fold_error_of_another_kind_still_gives_a_report(
+    tmp_path, block: dict[str, Any], extra: tuple[str, ...]
+) -> None:
+    """A fold that fails with a ``TypeError`` (mixed-type keys) is no clash.
+
+    The entry's scan leaves it to the checks, which report it; validation
+    itself does not fail.
+    """
+    cfg = _config()
+    cfg["model"]["physics"].update(copy.deepcopy(block))
+    path = tmp_path / "config.yml"
+    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+
+    if not extra:
+        report = validate_config(path, forcing="on")
+        assert report.errors
+        assert not _clash_issues(report)
+    result = CliRunner().invoke(
+        cli, ["validate", str(path), "--forcing", "on", "--format", "json", *extra]
+    )
+    assert result.exit_code == 1, result.output
+    assert "pipeline_execution_failed" not in result.output
+
+
 @pytest.mark.parametrize(("keep", "remove"), _CLASH_CASES, ids=_CASE_IDS)
 def test_a_clash_the_entry_does_not_list_is_still_reported(
     tmp_path, monkeypatch, keep: str, remove: str
 ) -> None:
-    """Only a clash the entry reported is left unreported by the structure check."""
-    monkeypatch.setattr(physics_families, "find_spelling_clashes", lambda _: [])
+    """Nothing silences a clash: one the scan missed reaches the structure check."""
+    monkeypatch.setattr(engine, "find_spelling_clashes", lambda _: [])
     case = (keep, remove)
     path = _clash_file(tmp_path, case)
     message = str(_loader_refusal(_clash_config(case)))
@@ -570,7 +653,12 @@ def test_a_clash_the_entry_does_not_list_is_still_reported(
     report = validate_config(path, forcing="on")
 
     assert not _clash_issues(report)
-    assert any(message in issue.message for issue in report.errors)
+    structure = [p for p in report.phases if p.phase == "A"][0]
+    assert [
+        i.code
+        for i in structure.issues
+        if i.severity == "ERROR" and message in i.message
+    ] == ["A.PIPELINE.NORMALISATION_ERROR"]
 
 
 def test_a_checkpoint_does_not_hide_the_engine_contract(tmp_path) -> None:

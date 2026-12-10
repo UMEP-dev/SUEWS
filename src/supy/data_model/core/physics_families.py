@@ -397,7 +397,8 @@ def _block_clashes(block: Mapping, folds, class_name: str) -> list[SpellingClash
 
     After a clash the place it names for removal is dropped from the copy and
     the fold runs again, so every clash in the block is found; any other
-    refusal ends that fold (the loader reports it) and the next fold runs.
+    refusal (``ValueError`` or ``TypeError``, as ``flatten_physics_in_config``
+    tolerates) ends that fold, the loader reports it, and the next fold runs.
     """
     found: list[SpellingClashError] = []
     values = copy.deepcopy(dict(block))
@@ -409,7 +410,7 @@ def _block_clashes(block: Mapping, folds, class_name: str) -> list[SpellingClash
             except SpellingClashError as clash:
                 found.append(clash)
                 _drop_path(values, clash.remove)
-            except ValueError:
+            except (TypeError, ValueError):
                 break
     return found
 
@@ -438,6 +439,25 @@ def find_spelling_clashes(document: Any) -> list[tuple[str, SpellingClashError]]
             for clash in _block_clashes(stebbs, _STEBBS_SPELLING_FOLDS, "StebbsPhysics")
         ]
     return found
+
+
+def drop_spelling_clashes(
+    document: dict, clashes: list[tuple[str, SpellingClashError]]
+) -> dict:
+    """Remove from *document*, in place, the place each clash says to remove.
+
+    *clashes* come from :func:`find_spelling_clashes` on the same document.
+    What is left is the document as its author would write it after
+    following each clash's message ("Use only ..."): every value is written
+    once, so the validator's checks read it as loading would (gh#2671).
+    """
+    for path, _ in clashes:
+        *parents, leaf = path.split(".")
+        block: Any = document
+        for key in parents:
+            block = block[key]
+        block.pop(leaf, None)
+    return document
 
 
 _STEBBS_PUBLIC_NAMES = {v: k for k, v in STEBBS_PUBLIC_KEY_ALIASES.items()}

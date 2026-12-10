@@ -94,19 +94,26 @@ MODELPHYSICS_SUFFIX_RENAMES = {
 # changes (gh#1304) and how the retrospective audit settled on these
 # labels.
 #
-# * `2025.12` covers the 2025.10.15 / 2025.11.20 shape (pre-#879 STEBBS
-#   layout). 2025.10.15 lacks a few fields present in 2025.11.20, but
-#   those are additive so both tags share the schema.
+# * `2025.10` covers the 2025.10.15 shape and `2025.12` the 2025.11.20
+#   shape (both pre-#879 STEBBS layout). 2025.11.20 added fields and
+#   removed none, and its other changes (an enum split, tighter bounds,
+#   new defaults) leave the layout alone, so every `2025.12` route also
+#   serves `2025.10` (gh#2733 gave each release its own label). One
+#   meaning differs: a 2025.10 `Wall*` construction property (`Wallx1`,
+#   `WallThickness`, `WallDensity` and the rest) describes walls and
+#   roof together, and these routes carry it to the walls only (gh#2742;
+#   the two initial surface temperatures are dropped as runtime state).
 # * `2026.1` covers the 2026.1.28 shape (post-#879 STEBBS clean-up; still
 #   pre-#1261 setpoint split, still carries DeepSoilTemperature and the
 #   DHW volume bounds).
 # * `2026.4` is the current schema (post-#1240 / #1242 / #1261).
-# Historical literal kept as a fallback (and regression anchor) in case the
+# Literal kept as a fallback (and regression anchor; `2025.10` is a
+# retrospective label, not what 2025.10.15 carried) in case the
 # shipped registry is unavailable for any reason. The live mapping below is
 # DERIVED from src/supy/_model_registry/registry.yaml so the lineage has a
 # single source of truth; this fallback must stay equal to the derived map.
 _PACKAGE_TO_SCHEMA_FALLBACK: dict[str, str] = {
-    "2025.10.15": "2025.12",
+    "2025.10.15": "2025.10",
     "2025.11.20": "2025.12",
     "2026.1.28": "2026.1",
     "2026.4.3": "2026.4",
@@ -117,7 +124,7 @@ _PACKAGE_TO_SCHEMA_FALLBACK: dict[str, str] = {
 def _build_package_to_schema() -> dict[str, str]:
     """Derive the release-tag -> schema map from the shipped registry.
 
-    Falls back to the historical literal if the registry cannot be imported
+    Falls back to the retrospective literal if the registry cannot be imported
     (e.g. a partial install), so the upgrader never loses this mapping.
     """
     try:
@@ -168,6 +175,23 @@ def _schema_sort_key(label: str):
         return (1, _PkgVersion(label))
     except _InvalidVersion:
         return (0, _PkgVersion("0"))
+
+
+# The releases that wrote ``schema_version: 0.1`` into a saved file.
+_LABEL_0_1_RELEASES = ("2025.10.15", "2025.11.20")
+
+
+def _signature_agrees(signature: str, source_schema: str) -> bool:
+    """Say whether a file's label is consistent with the schema of ``--from``.
+
+    ``0.1`` was written by two releases with different schemas, so it agrees
+    with the schema of either; any other label agrees with its own schema.
+    """
+    if signature == "0.1":
+        return source_schema in {
+            _PACKAGE_TO_SCHEMA.get(release) for release in _LABEL_0_1_RELEASES
+        }
+    return _resolve_package_to_schema(signature) == source_schema
 
 
 # ---------------------------------------------------------------------------
@@ -708,10 +732,11 @@ def _migrate_2025_12_to_2026_1(cfg: dict) -> dict:
     surface-temperature runtime state, the split-profile precursors, and
     the physical-constant slots moved internal).
 
-    2025.10.15 YAMLs are a subset of 2025.11.20 YAMLs (only additive
-    differences between them), so both route through this handler and
-    pick up the same delta; rename/drop helpers no-op when the source
-    field is absent.
+    2025.10.15 YAMLs share the 2025.11.20 layout less the fields
+    2025.11.20 added (its other changes, an enum split, tighter bounds and
+    new defaults, leave the layout alone), so both route through this
+    handler and pick up the same delta; rename/drop helpers no-op when the
+    source field is absent.
     """
     cfg = _strip_internal_only_fields(cfg)
     for arch in _walk_site_container(cfg, "building_archetype"):
@@ -4194,6 +4219,15 @@ _HANDLERS["2026.6.dev24", "2026.6.dev24"] = _HANDLERS[
 ]
 _HANDLERS["2026.6.dev24", CURRENT_SCHEMA_VERSION] = _migrate_2026_6_dev24_to_2026_6_dev25
 
+# 2025.10 (the 2025.10.15 shape) has the 2025.12 layout less the fields
+# 2025.11.20 added, so it takes every 2025.12 route. Keep this the last
+# registration in the module: a route registered for 2025.12 after it would
+# not reach 2025.10, and a later block that rewraps the routes to the current
+# schema would give the two labels separate wrappers of the same handler.
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _source == "2025.12":
+        _HANDLERS.setdefault(("2025.10", _target), _handler)
+
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
@@ -4358,7 +4392,7 @@ def upgrade_yaml(
         _log(f"[yaml-upgrade] Detected schema version from file: {signature}")
     else:
         source_schema = _resolve_package_to_schema(from_ver)
-        if signature is not None and _resolve_package_to_schema(signature) != source_schema:
+        if signature is not None and not _signature_agrees(signature, source_schema):
             _log(
                 f"[yaml-upgrade] WARNING: user-supplied --from={from_ver} "
                 f"(schema {source_schema}) disagrees with file signature "

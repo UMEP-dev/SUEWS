@@ -29,6 +29,10 @@ from packaging.version import InvalidVersion as _InvalidVersion
 from packaging.version import Version as _PkgVersion
 
 from ...constants import C2K
+from ...data_model.core.field_names import (
+    SpellingClashError,
+    find_spelling_clashes,
+)
 from ...data_model.core.field_renames import (
     ALL_FIELD_RENAMES,
     ARCHETYPEPROPERTIES_RENAMES,
@@ -1440,6 +1444,7 @@ def _migrate_2026_5_to_current(cfg: dict) -> dict:
     _apply_fai_alias_canonicalisation(cfg)
     _apply_co2params_renames(cfg)
     _apply_legacy_nested_storage_heat_qf(cfg)
+    _warn_if_legacy_anohm_selected(cfg)
     cfg = _migrate_2026_5_to_2026_6_dev1(cfg)
     return _migrate_2026_6_dev3_to_current(cfg)
 
@@ -1600,8 +1605,69 @@ def _migrate_2026_6_dev1_to_2026_6_dev2(cfg: dict) -> dict:
     return cfg
 
 
+def _warn_if_legacy_anohm_selected(cfg: dict) -> None:
+    """Warn when an older config selects storage heat method 3 (AnOHM).
+
+    In releases up to 2026.6.5 (schema ``<= 2026.6.dev2``), Fortran dispatch
+    commented out ``StorageHeatMethod == 3`` so code 3 computed zero storage
+    heat. Commit 4fd706348d (gh#1573, schema ``2026.6.dev3``) revived AnOHM,
+    so upgrading an older configuration with code 3 changes its physics.
+    """
+    from ...data_model.core.physics_families import coerce_nested_to_flat
+    from ...data_model.core.physics_orthogonal import coerce_orthogonal_to_flat
+
+    model = cfg.get("model")
+    if not isinstance(model, dict):
+        return
+    physics = model.get("physics")
+    if not isinstance(physics, dict):
+        return
+    for key in ("storage_heat", "storage_heat_method", "storageheatmethod"):
+        if key not in physics:
+            continue
+        raw = physics[key]
+        if isinstance(raw, bool):
+            continue
+        val = deepcopy(raw)
+        try:
+            val = coerce_orthogonal_to_flat("storage_heat", val)
+            val = coerce_nested_to_flat("storage_heat", val)
+        except (TypeError, ValueError):
+            pass
+        seen: set[int] = set()
+        while isinstance(val, dict) and id(val) not in seen:
+            seen.add(id(val))
+            if "scheme" in val:
+                val = val["scheme"]
+            elif "value" in val:
+                val = val["value"]
+            else:
+                break
+        if isinstance(val, str):
+            try:
+                coerced = coerce_nested_to_flat("storage_heat", val)
+                if isinstance(coerced, dict) and "value" in coerced:
+                    val = coerced["value"]
+            except (TypeError, ValueError):
+                pass
+        is_anohm = (
+            isinstance(val, numbers.Real)
+            and not isinstance(val, bool)
+            and math.isfinite(val)
+            and val == 3
+        ) or (isinstance(val, str) and val.strip() == "3")
+        if is_anohm:
+            _log(
+                "[yaml-upgrade] WARNING: model.physics selects storage heat method 3 "
+                "(AnOHM), which was inactive in releases up to 2026.6.5 (computed zero "
+                "storage heat) and now runs AnOHM (#1573); verify this choice."
+            )
+            return
+
+
 def _migrate_2026_6_dev2_to_2026_6_dev3(cfg: dict) -> dict:
     """Rename the fourteen CO2Params fields omitted from the #1256 sweep."""
+    _warn_if_legacy_anohm_selected(cfg)
     _apply_co2params_renames(cfg)
     return cfg
 
@@ -4412,6 +4478,120 @@ class YamlUpgradeError(RuntimeError):
     """Raised when a YAML cannot be upgraded (no handler, missing signature, ...)."""
 
 
+class YamlSpellingClashError(SpellingClashError, YamlUpgradeError):
+    """Raised when the input YAML spells one field more than one way.
+
+    A document holds one spelling per field (Ting Sun, 6 Dec 2026), so the
+    converter refuses such a file before any step runs rather than choose
+    between two values; the message names every spelling and which is old.
+    """
+
+
+def _refuse_spelling_clashes(cfg: dict) -> None:
+    """Refuse *cfg*, as written, if it spells a field twice (by ledger identity)."""
+    clashes = find_spelling_clashes(cfg)
+    if clashes:
+        raise YamlSpellingClashError(clashes[0].location, clashes)
+
+
+# How many entries YAML aliases (and merge keys) may repeat when a document
+# is read. Sharing a few blocks between sites stays far below it; an alias
+# bomb (nested aliases that each repeat the last level many times) or a long
+# chain of merge keys passes it at once.
+_ALIAS_EXPANSION_LIMIT = 1_000_000
+
+
+def _expanded_size(root: yaml.Node) -> tuple[int, int]:
+    """Return (entries once every alias is expanded, distinct entries) of a node graph.
+
+    Counted on the composed graph, before any Python object is built, so
+    the count bounds the work of construction (merge keys included) as well
+    as of :func:`_detached`. Each node is sized once, so the count costs one
+    pass over the graph however far the aliases would expand; a node an
+    alias names again adds its size again. A recursive alias raises
+    :class:`YamlUpgradeError`.
+    """
+    sizes: dict[int, int] = {}
+    open_nodes: set[int] = set()
+
+    def size(node: yaml.Node) -> int:
+        key = id(node)
+        if key in sizes:
+            return sizes[key]
+        if key in open_nodes:
+            raise YamlUpgradeError(
+                "The YAML holds a recursive alias (a mapping or list that "
+                "contains itself); the converter cannot write it out."
+            )
+        open_nodes.add(key)
+        if isinstance(node, yaml.MappingNode):
+            children = [part for pair in node.value for part in pair]
+        elif isinstance(node, yaml.SequenceNode):
+            children = node.value
+        else:
+            children = []
+        total = 1 + sum(size(child) for child in children)
+        open_nodes.discard(key)
+        sizes[key] = total
+        return total
+
+    expanded = size(root)
+    return expanded, len(sizes)
+
+
+def load_yaml_bounded(text: str) -> object:
+    """Read YAML *text* as ``yaml.safe_load`` does, refusing an alias bomb first.
+
+    The document is composed and its expanded size measured on the node
+    graph before any Python object is built: more than
+    :data:`_ALIAS_EXPANSION_LIMIT` repeated entries (aliases and merge keys
+    included), or a recursive alias, raises :class:`YamlUpgradeError`.
+    Malformed YAML raises ``yaml.YAMLError`` as ``yaml.safe_load`` does.
+    Places an alias names still share one Python object.
+    """
+    loader = yaml.SafeLoader(text)
+    try:
+        root = loader.get_single_node()
+        if root is None:
+            return None
+        expanded, distinct = _expanded_size(root)
+        if expanded - distinct > _ALIAS_EXPANSION_LIMIT:
+            raise YamlUpgradeError(
+                "The YAML's aliases expand to more than "
+                f"{_ALIAS_EXPANSION_LIMIT:,} repeated entries; the converter "
+                "refuses it rather than expand it."
+            )
+        return loader.construct_document(root)
+    finally:
+        loader.dispose()
+
+
+def _load_detached(text: str) -> object:
+    """Read YAML *text* into Python objects in which no two places share a node.
+
+    ``yaml.safe_load`` gives every place a YAML alias names the same Python
+    object, so a step that edits one place in place (the frontal area index
+    selector, say) would also edit every other place the alias reaches. The
+    document is read by :func:`load_yaml_bounded`, which refuses an alias
+    bomb or a recursive alias before anything is built, then copied so each
+    alias gets nodes of its own.
+    """
+    return _detached(load_yaml_bounded(text))
+
+
+def _detached(cfg: object) -> object:
+    """Return a copy of *cfg* in which no two places share a mapping or list.
+
+    The size of the copy is bounded by the caller (:func:`load_yaml_bounded`
+    measures the document before it is built).
+    """
+    if isinstance(cfg, dict):
+        return {name: _detached(value) for name, value in cfg.items()}
+    if isinstance(cfg, list):
+        return [_detached(value) for value in cfg]
+    return cfg
+
+
 def _detect_signature(cfg: dict) -> str | None:
     """Return the raw schema signature from the YAML dict, or None if missing.
 
@@ -4552,9 +4732,10 @@ def upgrade_yaml(
     output_path = Path(output_path)
 
     with input_path.open("r", encoding="utf-8") as f:
-        cfg = yaml.safe_load(f) or {}
+        cfg = _load_detached(f.read()) or {}
 
     signature = _detect_signature(cfg)
+    _refuse_spelling_clashes(cfg)
 
     if from_ver is None:
         if signature is None:
@@ -4629,7 +4810,9 @@ __all__ = [
     "CurrentSchemaDocument",
     "to_current_schema",
     "SoilMigrationContext",
+    "YamlSpellingClashError",
     "YamlUpgradeError",
+    "load_yaml_bounded",
     "upgrade_yaml",
     "upgrade_soil_observation",
 ]

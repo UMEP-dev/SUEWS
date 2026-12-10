@@ -263,3 +263,111 @@ def test_embedded_path_uses_effective_narrower_root(project, no_cli):
         encoding="utf-8",
     )
     assert inspect_config("config.yml", project_root=str(case))["status"] == "error"
+
+
+# -- YAML aliases in the config preflight ---------------------------------------
+
+
+def _alias_bomb():
+    """Nine levels of ten-fold aliases: a billion entries once expanded."""
+    lines = ["a0: &a0 [x, x, x, x, x, x, x, x, x, x]"]
+    for level in range(1, 10):
+        refs = ", ".join([f"*a{level - 1}"] * 10)
+        lines.append(f"a{level}: &a{level} [{refs}]")
+    return "\n".join(lines) + "\n"
+
+
+def _merge_chain():
+    """Each mapping merges the one before: millions of entries once built."""
+    lines = ["m0: &m0 {k0: 1}"]
+    lines += [f"m{i}: &m{i} {{<<: *m{i - 1}, k{i}: 1}}" for i in range(1, 3000)]
+    return "\n".join(lines) + "\n"
+
+
+_UNSAFE_YAML = {
+    "alias bomb": (_alias_bomb, "aliases expand to more than"),
+    "merge-key chain": (_merge_chain, "aliases expand to more than"),
+    "recursive alias": (lambda: "model: &m\n  self: *m\n", "recursive alias"),
+}
+
+
+@pytest.fixture
+def built(monkeypatch):
+    """Record each document built from a composed YAML node, and build nothing.
+
+    The recorder returns an empty mapping rather than failing, so a failure
+    report never renders the composed node (an alias bomb's repr expands it).
+    The modules the preflight and its error envelope import lazily are
+    imported first, since importing supy reads YAML of its own.
+    """
+    import supy.cmd.json_envelope  # noqa: F401
+    import supy.util.converter.yaml_upgrade  # noqa: F401
+
+    calls = []
+
+    def record(self, node):
+        calls.append(type(node).__name__)
+        return {}
+
+    monkeypatch.setattr(yaml.SafeLoader, "construct_document", record)
+    return calls
+
+
+@pytest.mark.parametrize("kind", sorted(_UNSAFE_YAML))
+def test_check_config_refuses_unsafe_aliases_before_building(project, built, kind):
+    from suews_mcp.backend import ProjectRoot
+    from suews_mcp.backend.sandbox import SUEWSMCPSandboxError
+
+    text, reason = _UNSAFE_YAML[kind]
+    config = project / "config.yml"
+    config.write_text(text(), encoding="utf-8")
+
+    with pytest.raises(SUEWSMCPSandboxError, match=reason) as caught:
+        ProjectRoot(project).check_config(config)
+    assert str(config) in str(caught.value)
+    assert built == []
+
+
+@pytest.mark.parametrize("kind", sorted(_UNSAFE_YAML))
+@pytest.mark.parametrize(
+    "tool",
+    ["convert_config", "validate_config", "inspect_config", "assess_readiness"],
+)
+def test_config_tools_refuse_unsafe_aliases_before_the_cli(
+    project, no_cli, built, tool, kind
+):
+    from suews_mcp import tools
+
+    text, reason = _UNSAFE_YAML[kind]
+    (project / "config.yml").write_text(text(), encoding="utf-8")
+    args = ("config.yml", "out.yml") if tool == "convert_config" else ("config.yml",)
+
+    result = getattr(tools, tool)(*args, project_root=str(project))
+
+    assert result["status"] == "error"
+    assert reason in str(result["errors"])
+    assert built == []
+
+
+def test_check_config_reads_shared_anchors_and_confines_through_them(project):
+    from suews_mcp.backend import ProjectRoot
+    from suews_mcp.backend.sandbox import SUEWSMCPSandboxError
+
+    (project / "forcing.txt").write_text("header\n", encoding="utf-8")
+    config = project / "config.yml"
+    config.write_text(
+        "names:\n  inside: &inside forcing.txt\n  outside: &outside ../forcing.txt\n"
+        "model:\n  control:\n    forcing:\n      file: *inside\n"
+        "sites:\n  - properties: &shared {lat: 51.5}\n  - properties: *shared\n",
+        encoding="utf-8",
+    )
+    root = ProjectRoot(project)
+
+    root.check_config(config)
+
+    config.write_text(
+        config.read_text(encoding="utf-8").replace("file: *inside", "file: *outside"),
+        encoding="utf-8",
+    )
+    with pytest.raises(SUEWSMCPSandboxError):
+        root.check_config(config)

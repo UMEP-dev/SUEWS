@@ -1,0 +1,553 @@
+owner	at	kind	old	new	guard	reason	ref	source	note
+SurfaceProperties	2025.12	rename	chanohm	ch_anohm			#1723	table phase_a:RENAMED_PARAMS 6ba0615bb	AnOHM spellings (gh#1723 added the loader shim). Dated from git: commit 00b46c82 (12 Jun 2025) renamed them and is an ancestor of the 2025.10.15 release, the lineage root; the release fixture already spells ch_anohm / rho_cp_anohm / k_anohm. The fused forms come from the pre-YAML table era, so the rename is recorded at the root.
+SurfaceProperties	2025.12	rename	cpanohm	rho_cp_anohm			#1723	table phase_a_parameter_update:RENAMED_PARAMS 606644415	
+SurfaceProperties	2025.12	rename	kkanohm	k_anohm			#1723	table phase_a_parameter_update:RENAMED_PARAMS 606644415	
+ThermalLayers	2025.12	rename	cp	rho_cp				table uptodate_yaml:DEPRECATED_PARAMS 2a7788cdc	Thermal-layer heat capacity. Dated from git: the table entry (7a132d9f, 1 Aug 2025) is an ancestor of the 2025.10.15 release, and every release fixture from 2025.10.15 on spells rho_cp, so the rename is recorded at the lineage root. Only the key pre-check (validation/pipeline/phase_a.py) accepts cp today, and it does so at any depth; scoping it to thermal layers is settled in #2690 PR 2 (Ting Sun, 6 Dec 2026).
+ModelPhysics	2025.12	rename	diagmethod	rslmethod				table uptodate_yaml:DEPRECATED_PARAMS 2a7788cdc	Roughness-sublayer selectors. Dated from git: commit aac48daf (26 Jun 2025) renamed them and is an ancestor of the 2025.10.15 release, the lineage root; no release fixture spells diagmethod or localclimatemethod; the key pre-check (validation/pipeline/phase_a.py) and its notes (PHASE_A_DETAILED.md) map them to rslmethod and rsllevel, which every release up to 2026.4.3 uses.
+ModelPhysics	2025.12	rename	localclimatemethod	rsllevel				table uptodate_yaml:DEPRECATED_PARAMS 2a7788cdc	
+ArchetypeProperties	2025.12	add		RoofAbsorbtivity				schema 2025.11.20	
+ArchetypeProperties	2025.12	add		RoofCp				schema 2025.11.20	
+ArchetypeProperties	2025.12	add		RoofDensity				schema 2025.11.20	
+ArchetypeProperties	2025.12	add		RoofEffectiveConductivity				schema 2025.11.20	
+ArchetypeProperties	2025.12	add		RoofExternalEmissivity				schema 2025.11.20	
+ArchetypeProperties	2025.12	add		RoofInternalEmissivity				schema 2025.11.20	
+ArchetypeProperties	2025.12	add		RoofReflectivity				schema 2025.11.20	
+ArchetypeProperties	2025.12	add		RoofThickness				schema 2025.11.20	
+ArchetypeProperties	2025.12	add		RoofTransmissivity				schema 2025.11.20	
+ArchetypeProperties	2025.12	add		RoofextCp				schema 2025.11.20	
+ArchetypeProperties	2025.12	add		RoofextDensity				schema 2025.11.20	
+ArchetypeProperties	2025.12	add		RoofextEffectiveConductivity				schema 2025.11.20	
+ArchetypeProperties	2025.12	add		RoofextThickness				schema 2025.11.20	
+ArchetypeProperties	2025.12	add		Roofx1				schema 2025.11.20	
+ArchetypeProperties	2025.12	add		WallextCp				schema 2025.11.20	
+ArchetypeProperties	2025.12	add		WallextDensity				schema 2025.11.20	
+ArchetypeProperties	2025.12	add		WallextEffectiveConductivity				schema 2025.11.20	
+ArchetypeProperties	2025.12	add		WallextThickness				schema 2025.11.20	
+ModelPhysics	2025.12	add		rcmethod				schema 2025.11.20	
+OutputControl	2025.12	add		path				schema 2025.11.20	
+StebbsProperties	2025.12	add		OutdoorAirAnnualTemperature				schema 2025.11.20	
+StebbsProperties	2025.12	add		OutdoorAirStartTemperature				schema 2025.11.20	
+StebbsProperties	2025.12	add		RoofExternalConvectionCoefficient				schema 2025.11.20	
+StebbsProperties	2025.12	add		RoofIndoorSurfaceTemperature				schema 2025.11.20	
+StebbsProperties	2025.12	add		RoofInternalConvectionCoefficient				schema 2025.11.20	
+StebbsProperties	2025.12	add		RoofOutdoorSurfaceTemperature				schema 2025.11.20	
+ArchetypeProperties	2026.1	rename	Roofx1	RoofOuterCapFrac			#879	schema 2026.1.28	Source: yaml_upgrade._migrate_2025_12_to_2026_1 and SCHEMA_VERSIONS["2026.1"]; release fixtures 2025.11.20 (Wallx1) and 2026.1.28 (WallOuterCapFrac).
+ArchetypeProperties	2026.1	rename	Wallx1	WallOuterCapFrac			#879	schema 2026.1.28	
+VegetatedSurfaceProperties	2026.1	retire	alb			replaced by alb_min/alb_max and initial-state alb_id		schema 2026.1.28	Vegetated surfaces (evetr, dectr, grass) lost `alb` in the same handler. No issue or pull request is recorded for it.
+StebbsProperties	2026.1	retire	ApplianceUsageFactor			replaced by ApplianceProfile (#1038)	#1038	schema 2026.1.28	
+StebbsProperties	2026.1	retire	DHWDrainFlowRate			replaced by HotWaterFlowProfile (#1038)	#1038	schema 2026.1.28	
+StebbsProperties	2026.1	retire	DHWVesselEmissivity			removed during STEBBS clean-up Nov 2025 (commit ae53cd31d)		schema 2026.1.28	Drops in the same handler; each reason names its source. The first was a commit with no issue or pull request.
+StebbsProperties	2026.1	retire	DomesticHotWaterTemperatureInUseInBuilding			removed during STEBBS clean-up (#879)	#879	schema 2026.1.28	
+StebbsProperties	2026.1	retire	ExternalWallDHWVesselTemperature			moved to runtime solver state (#879)	#879	schema 2026.1.28	
+StebbsProperties	2026.1	retire	ExternalWallWaterTankTemperature			moved to runtime solver state (#879)	#879	schema 2026.1.28	
+StebbsProperties	2026.1	retire	GroundFloorIndoorSurfaceTemperature			moved to runtime solver state (#879)	#879	schema 2026.1.28	
+StebbsProperties	2026.1	retire	GroundFloorOutdoorSurfaceTemperature			moved to runtime solver state (#879)	#879	schema 2026.1.28	
+StebbsProperties	2026.1	retire	IndoorAirCp			moved to internal constant (#879)	#879	schema 2026.1.28	
+StebbsProperties	2026.1	retire	IndoorAirDensity			moved to internal constant (#879)	#879	schema 2026.1.28	
+StebbsProperties	2026.1	rename	IndoorAirStartTemperature	InitialIndoorTemperature			#879	schema 2026.1.28	
+StebbsProperties	2026.1	retire	IndoorMassStartTemperature			merged into InitialIndoorTemperature (#879)	#879	schema 2026.1.28	
+StebbsProperties	2026.1	retire	InternalWallDHWVesselTemperature			moved to runtime solver state (#879)	#879	schema 2026.1.28	
+StebbsProperties	2026.1	retire	InternalWallWaterTankTemperature			moved to runtime solver state (#879)	#879	schema 2026.1.28	
+StebbsProperties	2026.1	retire	OutdoorAirAnnualTemperature			no longer a user input (#879)	#879	schema 2026.1.28	
+StebbsProperties	2026.1	rename	OutdoorAirStartTemperature	InitialOutdoorTemperature			#879	schema 2026.1.28	
+StebbsProperties	2026.1	retire	RoofIndoorSurfaceTemperature			moved to runtime solver state (#879)	#879	schema 2026.1.28	
+StebbsProperties	2026.1	retire	RoofOutdoorSurfaceTemperature			moved to runtime solver state (#879)	#879	schema 2026.1.28	
+StebbsProperties	2026.1	retire	TotalNumberofAppliances			replaced by ApplianceProfile (#1038)	#1038	schema 2026.1.28	
+StebbsProperties	2026.1	retire	WallBuildingViewFactor			moved to runtime solver state (#879)	#879	schema 2026.1.28	
+StebbsProperties	2026.1	retire	WallGroundViewFactor			moved to runtime solver state (#879)	#879	schema 2026.1.28	
+StebbsProperties	2026.1	retire	WallIndoorSurfaceTemperature			moved to runtime solver state (#879)	#879	schema 2026.1.28	
+StebbsProperties	2026.1	retire	WallOutdoorSurfaceTemperature			moved to runtime solver state (#879)	#879	schema 2026.1.28	
+StebbsProperties	2026.1	retire	WallSkyViewFactor			moved to runtime solver state (#879)	#879	schema 2026.1.28	
+StebbsProperties	2026.1	retire	WaterTankTemperature			moved to runtime solver state (#879)	#879	schema 2026.1.28	
+StebbsProperties	2026.1	retire	WindowIndoorSurfaceTemperature			moved to runtime solver state (#879)	#879	schema 2026.1.28	
+StebbsProperties	2026.1	retire	WindowOutdoorSurfaceTemperature			moved to runtime solver state (#879)	#879	schema 2026.1.28	
+ArchetypeProperties	2026.1	add		OccupantsProfile				schema 2026.1.28	
+SurfaceProperties	2026.1	add		soildensity				schema 2026.1.28	
+InitialStates	2026.1	add		dqndt_surf				schema 2026.1.28	
+InitialStates	2026.1	add		l_mod				schema 2026.1.28	
+InitialStates	2026.1	add		qn_surfs				schema 2026.1.28	
+InitialStates	2026.1	add		ra_h				schema 2026.1.28	
+InitialStates	2026.1	add		rb				schema 2026.1.28	
+InitialStates	2026.1	add		rs				schema 2026.1.28	
+InitialStates	2026.1	add		ustar				schema 2026.1.28	
+SiteProperties	2026.1	add		soil_observation				schema 2026.1.28	
+SoilObservationConfig	2026.1	add		bulk_density				schema 2026.1.28	
+SoilObservationConfig	2026.1	add		depth				schema 2026.1.28	
+SoilObservationConfig	2026.1	add		ref				schema 2026.1.28	
+TenMinuteProfile	2026.1	add		ref				schema 2026.1.28	
+SoilObservationConfig	2026.1	add		smcap				schema 2026.1.28	
+SoilObservationConfig	2026.1	add		soil_not_rocks				schema 2026.1.28	
+StebbsProperties	2026.1	add		ApplianceProfile				schema 2026.1.28	
+StebbsProperties	2026.1	add		DeepSoilTemperature				schema 2026.1.28	
+StebbsProperties	2026.1	add		HotWaterFlowProfile				schema 2026.1.28	
+StebbsProperties	2026.1	add		MaximumVolumeOfDHWinUse				schema 2026.1.28	
+TenMinuteProfile	2026.1	add		holiday				schema 2026.1.28	
+TenMinuteProfile	2026.1	add		working_day				schema 2026.1.28	
+ArchetypeProperties	2026.4	retire	OccupantsProfile			replaced by MetabolismProfile		schema 2026.4.3	
+StebbsProperties	2026.4	retire	ApplianceRating			replaced by lighting/metabolism profiles		schema 2026.4.3	The yaml_upgrade table comment mentions #1245 for the next three drops but does not tie it to them, so no ref is recorded.
+StebbsProperties	2026.4	rename	DeepSoilTemperature	AnnualMeanAirTemperature			#1240	schema 2026.4.3	Source: yaml_upgrade._migrate_2026_1_to_current and SCHEMA_VERSIONS["2026.4"]; release fixtures 2026.1.28 (DeepSoilTemperature) and 2026.4.3.
+StebbsProperties	2026.4	retire	MaximumVolumeOfDHWinUse			removed in #1242	#1242	schema 2026.4.3	
+StebbsProperties	2026.4	retire	MetabolicRate			replaced by MetabolismProfile		schema 2026.4.3	The yaml_upgrade table comment mentions #1245 for the next three drops but does not tie it to them, so no ref is recorded.
+StebbsProperties	2026.4	retire	MinimumVolumeOfDHWinUse			removed in #1242	#1242	schema 2026.4.3	
+ArchetypeProperties	2026.4	add		CoolingSetpointTemperatureProfile				schema 2026.4.3	
+ArchetypeProperties	2026.4	add		HeatingSetpointTemperatureProfile				schema 2026.4.3	
+ArchetypeProperties	2026.4	add		MetabolismProfile				schema 2026.4.3	
+ModelPhysics	2026.4	add		same_albedo_roof				schema 2026.4.3	
+ModelPhysics	2026.4	add		same_albedo_wall				schema 2026.4.3	
+ModelPhysics	2026.4	add		same_emissivity_roof				schema 2026.4.3	
+ModelPhysics	2026.4	add		same_emissivity_wall				schema 2026.4.3	
+ModelPhysics	2026.4	add		setpointmethod				schema 2026.4.3	
+StebbsProperties	2026.4	add		DaylightControl				schema 2026.4.3	
+StebbsProperties	2026.4	add		LightingIlluminanceThreshold				schema 2026.4.3	
+StebbsProperties	2026.4	add		LightingPowerDensity				schema 2026.4.3	
+StebbsProperties	2026.4	add		MetabolismThreshold				schema 2026.4.3	
+StebbsProperties	2026.4	add		MonthMeanAirTemperature_diffmax				schema 2026.4.3	
+ArchetypeProperties	2026.5	rename	RoofextCp	RoofExternalCp			#1327	schema 2026.5.dev1	#1327 Category 5: archetype `ext` spelt out (yaml_upgrade _ARCH_EXT_RENAMES_2026_5_TO_DEV1).
+ArchetypeProperties	2026.5	rename	RoofextDensity	RoofExternalDensity			#1327	schema 2026.5.dev1	
+ArchetypeProperties	2026.5	rename	RoofextEffectiveConductivity	RoofExternalEffectiveConductivity			#1327	schema 2026.5.dev1	
+ArchetypeProperties	2026.5	rename	RoofextThickness	RoofExternalThickness			#1327	schema 2026.5.dev1	
+ArchetypeProperties	2026.5	rename	WallextCp	WallExternalCp			#1327	schema 2026.5.dev1	
+ArchetypeProperties	2026.5	rename	WallextDensity	WallExternalDensity			#1327	schema 2026.5.dev1	
+ArchetypeProperties	2026.5	rename	WallextEffectiveConductivity	WallExternalEffectiveConductivity			#1327	schema 2026.5.dev1	
+ArchetypeProperties	2026.5	rename	WallextThickness	WallExternalThickness			#1327	schema 2026.5.dev1	
+SurfaceProperties	2026.5	rename	irrfrac	irrigation_fraction			#1256	schema 2026.5.dev1	
+SurfaceProperties	2026.5	rename	ohm_threshsw	ohm_threshold_summer_winter			#1256	schema 2026.5.dev1	
+SurfaceProperties	2026.5	rename	ohm_threshwd	ohm_threshold_wet_dry			#1256	schema 2026.5.dev1	
+SurfaceProperties	2026.5	rename	sathydraulicconduct	saturated_hydraulic_conductivity			#1256	schema 2026.5.dev1	
+SurfaceProperties	2026.5	rename	snowpacklimit	snowpack_limit			#1256	schema 2026.5.dev1	
+SurfaceProperties	2026.5	rename	soildensity	soil_density			#1256	schema 2026.5.dev1	
+SurfaceProperties	2026.5	rename	soildepth	soil_depth			#1256	schema 2026.5.dev1	
+BuildingLayer	2026.5	rename	soilstorecap	soil_store_capacity			#1256	schema 2026.5.dev1	BuildingLayer reuses the SurfaceProperties renames for its own copies of these three fields (surface.py, _rename_building_layer_fields); the released fixtures show the roof and wall spellings moving at 2026.5.
+SurfaceProperties	2026.5	rename	soilstorecap	soil_store_capacity			#1256	schema 2026.5.dev1	
+BuildingLayer	2026.5	rename	statelimit	state_limit			#1256	schema 2026.5.dev1	
+SurfaceProperties	2026.5	rename	statelimit	state_limit			#1256	schema 2026.5.dev1	
+SurfaceProperties	2026.5	rename	storedrainprm	storage_drain_params			#1256	schema 2026.5.dev1	
+BuildingLayer	2026.5	rename	wetthresh	wet_threshold			#1256	schema 2026.5.dev1	
+SurfaceProperties	2026.5	rename	wetthresh	wet_threshold			#1256	schema 2026.5.dev1	
+VegetatedSurfaceProperties	2026.5	rename	alpha_bioco2	alpha_bio_co2			#1256	schema 2026.5.dev1	
+VegetatedSurfaceProperties	2026.5	rename	beta_bioco2	beta_bio_co2			#1256	schema 2026.5.dev1	
+DectrProperties	2026.5	rename	capmax_dec	capacity_max_deciduous			#1256	schema 2026.5.dev1	
+DectrProperties	2026.5	rename	capmin_dec	capacity_min_deciduous			#1256	schema 2026.5.dev1	
+DectrProperties	2026.5	rename	dectreeh	height_deciduous_tree			#1256	schema 2026.5.dev1	
+DectrProperties	2026.5	rename	faidectree	fai_deciduous_tree			#1256	schema 2026.5.dev1	
+VegetatedSurfaceProperties	2026.5	rename	maxconductance	max_conductance			#1256	schema 2026.5.dev1	
+DectrProperties	2026.5	rename	pormax_dec	porosity_max_deciduous			#1256	schema 2026.5.dev1	
+DectrProperties	2026.5	rename	pormin_dec	porosity_min_deciduous			#1256	schema 2026.5.dev1	
+VegetatedSurfaceProperties	2026.5	rename	theta_bioco2	theta_bio_co2			#1256	schema 2026.5.dev1	
+EvetrProperties	2026.5	rename	evetreeh	height_evergreen_tree			#1256	schema 2026.5.dev1	
+EvetrProperties	2026.5	rename	faievetree	fai_evergreen_tree			#1256	schema 2026.5.dev1	
+LAIParams	2026.5	rename	baset	base_temperature			#1256	schema 2026.5.dev1	
+LAIParams	2026.5	rename	basete	base_temperature_senescence			#1256	schema 2026.5.dev1	
+LAIParams	2026.5	rename	gddfull	gdd_full			#1256	schema 2026.5.dev1	
+LAIParams	2026.5	rename	laimax	lai_max			#1256	schema 2026.5.dev1	
+LAIParams	2026.5	rename	laimin	lai_min			#1256	schema 2026.5.dev1	
+LAIParams	2026.5	rename	laipower	lai_power			#1256	schema 2026.5.dev1	
+LAIParams	2026.5	rename	laitype	lai_type			#1256	schema 2026.5.dev1	
+LAIParams	2026.5	rename	sddfull	sdd_full			#1256	schema 2026.5.dev1	
+ModelPhysics	2026.5	rename	emissionsmethod	emissions_method			#1256	schema 2026.5.dev1	List position reproduces the order the (2026.4 -> 2026.5) handler applies the deltas in (yaml_upgrade._migrate_2026_4_to_2026_5, then _migrate_2026_5_to_current); SCHEMA_VERSIONS["2026.5"] lists the deltas.  #1256 Category 1: fused -> snake_case (59 names). ModelPhysics and SnowParams stop at the Category 1 spelling (yaml_upgrade._MODELPHYSICS_CAT1_RENAMES, _SNOWPARAMS_CAT1_RENAMES); `setpointmethod` was missed and renamed in #1321.
+ModelPhysics	2026.5	rename	faimethod	fai_method			#1256	schema 2026.5.dev1	
+ModelPhysics	2026.5	rename	gsmodel	gs_model			#1256	schema 2026.5.dev1	
+ModelPhysics	2026.5	rename	netradiationmethod	net_radiation_method			#1256	schema 2026.5.dev1	
+ModelPhysics	2026.5	rename	ohmincqf	ohm_inc_qf			#1256	schema 2026.5.dev1	
+ModelPhysics	2026.5	rename	rcmethod	rc_method			#1256	schema 2026.5.dev1	
+ModelPhysics	2026.5	rename	roughlenheatmethod	roughness_length_heat_method			#1256	schema 2026.5.dev1	
+ModelPhysics	2026.5	rename	roughlenmommethod	roughness_length_momentum_method			#1256	schema 2026.5.dev1	
+ModelPhysics	2026.5	rename	rsllevel	rsl_level			#1256	schema 2026.5.dev1	
+ModelPhysics	2026.5	rename	rslmethod	rsl_method			#1256	schema 2026.5.dev1	
+ModelPhysics	2026.5	rename	smdmethod	smd_method			#1256	schema 2026.5.dev1	
+ModelPhysics	2026.5	rename	snowuse	snow_use			#1256	schema 2026.5.dev1	
+ModelPhysics	2026.5	rename	stabilitymethod	stability_method			#1256	schema 2026.5.dev1	
+ModelPhysics	2026.5	rename	stebbsmethod	stebbs_method	stebbs_master_toggle	schemas: stebbsmethod is an integer code {0, 1, 2} in 2025.10.15 to 2026.4.3; its chain ends at stebbs, the StebbsPhysics block in 2026.6.5 and the source tree; the tri-state switch is split by value (field_renames.fold_stebbs_physics)	#1256	schema 2026.5.dev1	
+ModelPhysics	2026.5	rename	storageheatmethod	storage_heat_method			#1256	schema 2026.5.dev1	
+ModelPhysics	2026.5	rename	waterusemethod	water_use_method			#1256	schema 2026.5.dev1	
+SnowParams	2026.5	rename	crwmax	water_holding_capacity_max			#1256	schema 2026.5.dev1	
+SnowParams	2026.5	rename	crwmin	water_holding_capacity_min			#1256	schema 2026.5.dev1	
+SnowParams	2026.5	rename	preciplimit	precip_limit			#1256	schema 2026.5.dev1	
+SnowParams	2026.5	rename	preciplimitalb	precip_limit_albedo			#1256	schema 2026.5.dev1	
+SnowParams	2026.5	rename	radmeltfact	rad_melt_factor			#1256	schema 2026.5.dev1	
+SnowParams	2026.5	rename	snowalbmax	snow_albedo_max			#1256	schema 2026.5.dev1	
+SnowParams	2026.5	rename	snowalbmin	snow_albedo_min			#1256	schema 2026.5.dev1	
+SnowParams	2026.5	rename	snowdensmax	snow_density_max			#1256	schema 2026.5.dev1	
+SnowParams	2026.5	rename	snowdensmin	snow_density_min			#1256	schema 2026.5.dev1	
+SnowParams	2026.5	rename	snowlimbldg	snow_limit_building			#1256	schema 2026.5.dev1	
+SnowParams	2026.5	rename	snowlimpaved	snow_limit_paved			#1256	schema 2026.5.dev1	
+SnowParams	2026.5	rename	tempmeltfact	temp_melt_factor			#1256	schema 2026.5.dev1	
+ArchetypeProperties	2026.5	add		InternalMassArea				schema 2026.5.dev1	
+ModelPhysics	2026.5	add		laimethod				schema 2026.5.dev1	
+ModelPhysics	2026.5	rename	emissions_method	emissions			#1321	schema 2026.5.dev2	#1321 Categories 2+3: suffix dropped and abbreviations expanded. The soil selector became `soil_moisture_deficit` here (renamed again at 2026.6.dev9) and `rc_method` became `outer_cap_fraction` (renamed again by #1452).
+ModelPhysics	2026.5	rename	fai_method	frontal_area_index			#1321	schema 2026.5.dev2	
+ModelPhysics	2026.5	rename	gs_model	surface_conductance			#1321	schema 2026.5.dev2	
+ModelPhysics	2026.5	rename	net_radiation_method	net_radiation			#1321	schema 2026.5.dev2	
+ModelPhysics	2026.5	rename	rc_method	outer_cap_fraction			#1321	schema 2026.5.dev2	
+ModelPhysics	2026.5	rename	roughness_length_heat_method	roughness_length_heat			#1321	schema 2026.5.dev2	
+ModelPhysics	2026.5	rename	roughness_length_momentum_method	roughness_length_momentum			#1321	schema 2026.5.dev2	
+ModelPhysics	2026.5	rename	rsl_level	roughness_sublayer_level			#1321	schema 2026.5.dev2	
+ModelPhysics	2026.5	rename	rsl_method	roughness_sublayer			#1321	schema 2026.5.dev2	
+ModelPhysics	2026.5	rename	setpointmethod	setpoint			#1321	schema 2026.5.dev2	
+ModelPhysics	2026.5	rename	smd_method	soil_moisture_deficit			#1321	schema 2026.5.dev2	
+ModelPhysics	2026.5	rename	stability_method	stability			#1321	schema 2026.5.dev2	
+ModelPhysics	2026.5	rename	stebbs_method	stebbs			#1321	schema 2026.5.dev2	
+ModelPhysics	2026.5	rename	storage_heat_method	storage_heat			#1321	schema 2026.5.dev2	
+ModelPhysics	2026.5	rename	water_use_method	water_use			#1321	schema 2026.5.dev2	
+ArchetypeProperties	2026.5	rename	WaterTankWaterVolume	water_tank_water_volume			#1334	SCHEMA_VERSIONS["2026.5.dev3"] at dd0c2c9d2 (declared by #1337, never current on master); the DEV3 tables take these spellings as keys	#1334: STEBBS, archetype and snow PascalCase -> snake_case. The snake spellings are the keys of the later step tables in field_renames.py (ARCHETYPEPROPERTIES_DEV6/DEV7/DEV3_RENAMES, STEBBSPROPERTIES_DEV3_RENAMES, SNOWPARAMS_INTERMEDIATE_RENAMES); BuildingType and the two tank view factors come from the yaml_upgrade drop tables, which list both spellings.
+StebbsProperties	2026.5	rename	WaterTankWallThickness	water_tank_wall_thickness			#1334	SCHEMA_VERSIONS["2026.5.dev3"] at dd0c2c9d2 (declared by #1337, never current on master); the DEV3 tables take these spellings as keys	
+StebbsProperties	2026.5	rename	WaterTankSurfaceArea	water_tank_surface_area			#1334	SCHEMA_VERSIONS["2026.5.dev3"] at dd0c2c9d2 (declared by #1337, never current on master); the DEV3 tables take these spellings as keys	
+StebbsProperties	2026.5	rename	DHWVesselWallThickness	dhw_vessel_wall_thickness			#1334	SCHEMA_VERSIONS["2026.5.dev3"] at dd0c2c9d2 (declared by #1337, never current on master); the DEV3 tables take these spellings as keys	
+StebbsProperties	2026.5	rename	DHWWaterVolume	dhw_water_volume			#1334	SCHEMA_VERSIONS["2026.5.dev3"] at dd0c2c9d2 (declared by #1337, never current on master); the DEV3 tables take these spellings as keys	
+StebbsProperties	2026.5	rename	DHWSurfaceArea	dhw_surface_area			#1334	SCHEMA_VERSIONS["2026.5.dev3"] at dd0c2c9d2 (declared by #1337, never current on master); the DEV3 tables take these spellings as keys	
+StebbsProperties	2026.5	rename	DHWSpecificHeatCapacity	dhw_specific_heat_capacity			#1334	SCHEMA_VERSIONS["2026.5.dev3"] at dd0c2c9d2 (declared by #1337, never current on master); the DEV3 tables take these spellings as keys	
+StebbsProperties	2026.5	rename	DHWVesselSpecificHeatCapacity	dhw_vessel_specific_heat_capacity			#1334	SCHEMA_VERSIONS["2026.5.dev3"] at dd0c2c9d2 (declared by #1337, never current on master); the DEV3 tables take these spellings as keys	
+StebbsProperties	2026.5	rename	DHWDensity	dhw_density			#1334	SCHEMA_VERSIONS["2026.5.dev3"] at dd0c2c9d2 (declared by #1337, never current on master); the DEV3 tables take these spellings as keys	
+StebbsProperties	2026.5	rename	DHWVesselDensity	dhw_vessel_density			#1334	SCHEMA_VERSIONS["2026.5.dev3"] at dd0c2c9d2 (declared by #1337, never current on master); the DEV3 tables take these spellings as keys	
+StebbsProperties	2026.5	rename	DHWVesselWallConductivity	dhw_vessel_wall_conductivity			#1334	SCHEMA_VERSIONS["2026.5.dev3"] at dd0c2c9d2 (declared by #1337, never current on master); the DEV3 tables take these spellings as keys	
+StebbsProperties	2026.5	rename	DHWVesselInternalWallConvectionCoefficient	dhw_vessel_internal_wall_convection_coefficient			#1334	SCHEMA_VERSIONS["2026.5.dev3"] at dd0c2c9d2 (declared by #1337, never current on master); the DEV3 tables take these spellings as keys	
+StebbsProperties	2026.5	rename	DHWVesselExternalWallConvectionCoefficient	dhw_vessel_external_wall_convection_coefficient			#1334	SCHEMA_VERSIONS["2026.5.dev3"] at dd0c2c9d2 (declared by #1337, never current on master); the DEV3 tables take these spellings as keys	
+StebbsProperties	2026.5	rename	DHWVesselWallEmissivity	dhw_vessel_wall_emissivity			#1334	SCHEMA_VERSIONS["2026.5.dev3"] at dd0c2c9d2 (declared by #1337, never current on master); the DEV3 tables take these spellings as keys	
+ArchetypeProperties	2026.5	rename	BuildingCount	building_count			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	BuildingName	building_name			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	BuildingType	building_type			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	CoolingSetpointTemperature	cooling_setpoint_temperature	setpoint_profile_split	schemas: CoolingSetpointTemperature is a TenMinuteProfile in 2026.1.28 and a number (degC) from 2026.4.3; joined to the scalar setpoint_temperature_cooling_air in 2026.6.5; the profile moves to the Profile sibling by value (yaml_upgrade._split_profile_fields, #1261)	#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	CoolingSetpointTemperatureProfile	cooling_setpoint_temperature_profile			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	FloorThickness	ground_floor_thickness			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	FootprintArea	footprint_area			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	GroundFloorCp	ground_floor_specific_heat_capacity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	GroundFloorDensity	ground_floor_density			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	GroundFloorEffectiveConductivity	ground_floor_effective_conductivity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	HeatingSetpointTemperature	heating_setpoint_temperature	setpoint_profile_split	schemas: HeatingSetpointTemperature is a TenMinuteProfile in 2026.1.28 and a number (degC) from 2026.4.3; joined to the scalar setpoint_temperature_heating_air in 2026.6.5; the profile moves to the Profile sibling by value (yaml_upgrade._split_profile_fields, #1261)	#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	HeatingSetpointTemperatureProfile	heating_setpoint_temperature_profile			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	InternalMassArea	internal_mass_area			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	InternalMassCp	internal_mass_specific_heat_capacity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	InternalMassDensity	internal_mass_density			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	InternalMassEmissivity	internal_mass_emissivity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	MaxHeatingPower	max_heating_power			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	MaximumHotWaterHeatingPower	maximum_hot_water_heating_power			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	MetabolismProfile	metabolism_profile			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	Occupants	occupants			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	RatioInternalVolume	internal_volume_ratio			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	RoofAbsorbtivity	roof_absorptivity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	RoofCp	roof_specific_heat_capacity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	RoofDensity	roof_density			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	RoofEffectiveConductivity	roof_effective_conductivity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	RoofExternalCp	roof_external_specific_heat_capacity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	RoofExternalDensity	roof_external_density			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	RoofExternalEffectiveConductivity	roof_external_effective_conductivity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	RoofExternalEmissivity	roof_external_emissivity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	RoofExternalThickness	roof_external_thickness			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	RoofInternalEmissivity	roof_internal_emissivity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	RoofOuterCapFrac	roof_outer_heat_capacity_fraction			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	RoofReflectivity	roof_reflectivity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	RoofThickness	roof_thickness			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	RoofTransmissivity	roof_transmissivity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	WWR	window_to_wall_ratio			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	WallAbsorbtivity	wall_absorptivity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	WallCp	wall_specific_heat_capacity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	WallDensity	wall_density			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	WallEffectiveConductivity	wall_effective_conductivity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	WallExternalArea	wall_external_area			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	WallExternalCp	wall_external_specific_heat_capacity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	WallExternalDensity	wall_external_density			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	WallExternalEffectiveConductivity	wall_external_effective_conductivity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	WallExternalEmissivity	wall_external_emissivity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	WallExternalThickness	wall_external_thickness			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	WallInternalEmissivity	wall_internal_emissivity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	WallOuterCapFrac	wall_outer_heat_capacity_fraction			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	WallReflectivity	wall_reflectivity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	WallThickness	wall_thickness			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	WallTransmissivity	wall_transmissivity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	WindowAbsorbtivity	window_absorptivity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	WindowCp	window_specific_heat_capacity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	WindowDensity	window_density			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	WindowEffectiveConductivity	window_effective_conductivity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	WindowExternalEmissivity	window_external_emissivity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	WindowInternalEmissivity	window_internal_emissivity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	WindowReflectivity	window_reflectivity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	WindowThickness	window_thickness			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	WindowTransmissivity	window_transmissivity			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	stebbs_Height	building_height			#1334	schema 2026.5.dev4	
+SnowParams	2026.5	rename	narp_emis_snow	narp_emissivity_snow			#1334	schema 2026.5.dev4	
+SnowParams	2026.5	rename	precip_limit	temperature_rain_snow_threshold			#1334	schema 2026.5.dev4	
+SnowParams	2026.5	rename	precip_limit_albedo	precipitation_threshold_albedo_reset			#1334	schema 2026.5.dev4	
+SnowParams	2026.5	rename	rad_melt_factor	radiation_melt_factor			#1334	schema 2026.5.dev4	
+SnowParams	2026.5	rename	snow_limit_building	snow_depth_limit_building			#1334	schema 2026.5.dev4	
+SnowParams	2026.5	rename	snow_limit_paved	snow_depth_limit_paved			#1334	schema 2026.5.dev4	
+SnowParams	2026.5	rename	snowprof_24hr	snow_profile_24hr			#1334	schema 2026.5.dev4	
+SnowParams	2026.5	rename	tau_a	tau_cold_snow			#1334	schema 2026.5.dev4	
+SnowParams	2026.5	rename	tau_f	tau_melting_snow			#1334	schema 2026.5.dev4	
+SnowParams	2026.5	rename	tau_r	tau_refreezing_snow			#1334	schema 2026.5.dev4	
+SnowParams	2026.5	rename	temp_melt_factor	temperature_melt_factor			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	AnnualMeanAirTemperature	annual_mean_air_temperature			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	ApplianceProfile	appliance_profile			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	CoolingSystemCOP	cooling_system_cop			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	DaylightControl	daylight_control			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	ExternalGroundConductivity	external_ground_conductivity			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	FloorInternalConvectionCoefficient	floor_internal_convection_coefficient			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	GroundDepth	ground_depth			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	HeatingSystemEfficiency	heating_system_efficiency			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	HotWaterFlowProfile	hot_water_flow_profile			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	HotWaterFlowRate	hot_water_flow_rate			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	HotWaterHeatingEfficiency	hot_water_heating_efficiency			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	HotWaterHeatingSetpointTemperature	hot_water_heating_setpoint_temperature			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	HotWaterTankBuildingWallViewFactor	hot_water_tank_building_wall_view_factor			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	HotWaterTankExternalWallConvectionCoefficient	hot_water_tank_external_wall_convection_coefficient			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	HotWaterTankInternalMassViewFactor	hot_water_tank_internal_mass_view_factor			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	HotWaterTankInternalWallConvectionCoefficient	hot_water_tank_internal_wall_convection_coefficient			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	HotWaterTankSpecificHeatCapacity	hot_water_tank_specific_heat_capacity			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	HotWaterTankWallConductivity	hot_water_tank_wall_conductivity			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	HotWaterTankWallDensity	hot_water_tank_wall_density			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	HotWaterTankWallEmissivity	hot_water_tank_wall_emissivity			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	InitialIndoorTemperature	initial_indoor_temperature			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	InitialOutdoorTemperature	initial_outdoor_temperature			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	InternalMassConvectionCoefficient	internal_mass_convection_coefficient			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	LatentSensibleRatio	latent_sensible_ratio			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	LightingIlluminanceThreshold	lighting_illuminance_threshold			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	LightingPowerDensity	lighting_power_density			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	MainsWaterTemperature	mains_water_temperature			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	MaxCoolingPower	max_cooling_power			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	MetabolismThreshold	metabolism_threshold			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	MonthMeanAirTemperature_diffmax	month_mean_air_temperature_diffmax			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	RoofExternalConvectionCoefficient	roof_external_convection_coefficient			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	RoofInternalConvectionCoefficient	roof_internal_convection_coefficient			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	VentilationRate	ventilation_rate			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	WallExternalConvectionCoefficient	wall_external_convection_coefficient			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	WallInternalConvectionCoefficient	wall_internal_convection_coefficient			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	WindowExternalConvectionCoefficient	window_external_convection_coefficient			#1334	schema 2026.5.dev4	
+StebbsProperties	2026.5	rename	WindowInternalConvectionCoefficient	window_internal_convection_coefficient			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	water_tank_water_volume	hot_water_tank_volume			#1337	table field_renames:ARCHETYPEPROPERTIES_DEV3_RENAMES dd0c2c9d2	#1337: hot-water prefix unification (dhw_* / water_tank_* -> hot_water_*).
+StebbsProperties	2026.5	rename	water_tank_wall_thickness	hot_water_tank_wall_thickness			#1337	table field_renames:STEBBSPROPERTIES_DEV3_RENAMES dd0c2c9d2	
+StebbsProperties	2026.5	rename	water_tank_surface_area	hot_water_tank_surface_area			#1337	table field_renames:STEBBSPROPERTIES_DEV3_RENAMES dd0c2c9d2	
+StebbsProperties	2026.5	rename	dhw_vessel_wall_thickness	hot_water_vessel_wall_thickness			#1337	table field_renames:STEBBSPROPERTIES_DEV3_RENAMES dd0c2c9d2	
+StebbsProperties	2026.5	rename	dhw_water_volume	hot_water_volume			#1337	table field_renames:STEBBSPROPERTIES_DEV3_RENAMES dd0c2c9d2	
+StebbsProperties	2026.5	rename	dhw_surface_area	hot_water_surface_area			#1337	table field_renames:STEBBSPROPERTIES_DEV3_RENAMES dd0c2c9d2	
+StebbsProperties	2026.5	rename	dhw_specific_heat_capacity	hot_water_specific_heat_capacity			#1337	table field_renames:STEBBSPROPERTIES_DEV3_RENAMES dd0c2c9d2	
+StebbsProperties	2026.5	rename	dhw_vessel_specific_heat_capacity	hot_water_vessel_specific_heat_capacity			#1337	table field_renames:STEBBSPROPERTIES_DEV3_RENAMES dd0c2c9d2	
+StebbsProperties	2026.5	rename	dhw_density	hot_water_density			#1337	table field_renames:STEBBSPROPERTIES_DEV3_RENAMES dd0c2c9d2	
+StebbsProperties	2026.5	rename	dhw_vessel_density	hot_water_vessel_density			#1337	table field_renames:STEBBSPROPERTIES_DEV3_RENAMES dd0c2c9d2	
+StebbsProperties	2026.5	rename	dhw_vessel_wall_conductivity	hot_water_vessel_wall_conductivity			#1337	table field_renames:STEBBSPROPERTIES_DEV3_RENAMES dd0c2c9d2	
+StebbsProperties	2026.5	rename	dhw_vessel_internal_wall_convection_coefficient	hot_water_vessel_internal_wall_convection_coefficient			#1337	table field_renames:STEBBSPROPERTIES_DEV3_RENAMES dd0c2c9d2	
+StebbsProperties	2026.5	rename	dhw_vessel_external_wall_convection_coefficient	hot_water_vessel_external_wall_convection_coefficient			#1337	table field_renames:STEBBSPROPERTIES_DEV3_RENAMES dd0c2c9d2	
+StebbsProperties	2026.5	rename	dhw_vessel_wall_emissivity	hot_water_vessel_wall_emissivity			#1337	table field_renames:STEBBSPROPERTIES_DEV3_RENAMES dd0c2c9d2	
+ArchetypeProperties	2026.5	rename	ground_floor_density	density_ground_floor			#1395	schema 2026.5.dev7	#1395 (issue gh#1390): naming-convention Rule 2 on archetype materials and optics. The heat-capacity fractions first became fraction_*_heat_capacity_outer (the "gh#1390 final spelling" in ARCHETYPEPROPERTIES_DEV7_RENAMES); #1392 moved them on. field_renames.py dates this step dev6 -> dev7 and dev8 -> dev9 in two comments; after the collapse only its position matters.
+ArchetypeProperties	2026.5	rename	ground_floor_effective_conductivity	conductivity_ground_floor			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	ground_floor_specific_heat_capacity	specific_heat_capacity_ground_floor			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	ground_floor_thickness	thickness_ground_floor			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	internal_mass_density	density_internal_mass			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	internal_mass_emissivity	emissivity_internal_mass			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	internal_mass_specific_heat_capacity	specific_heat_capacity_internal_mass			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	roof_absorptivity	absorptivity_roof_external			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	roof_density	density_roof			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	roof_effective_conductivity	conductivity_roof			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	roof_external_density	density_roof_outer			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	roof_external_effective_conductivity	conductivity_roof_outer			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	roof_external_emissivity	emissivity_roof_external			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	roof_external_specific_heat_capacity	specific_heat_capacity_roof_outer			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	roof_external_thickness	thickness_roof_outer			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	roof_internal_emissivity	emissivity_roof_internal			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	roof_outer_heat_capacity_fraction	fraction_roof_heat_capacity_outer			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	roof_reflectivity	reflectivity_roof_external			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	roof_specific_heat_capacity	specific_heat_capacity_roof			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	roof_thickness	thickness_roof			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	roof_transmissivity	transmissivity_roof_external			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	wall_absorptivity	absorptivity_wall_external			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	wall_density	density_wall			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	wall_effective_conductivity	conductivity_wall			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	wall_external_density	density_wall_outer			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	wall_external_effective_conductivity	conductivity_wall_outer			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	wall_external_emissivity	emissivity_wall_external			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	wall_external_specific_heat_capacity	specific_heat_capacity_wall_outer			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	wall_external_thickness	thickness_wall_outer			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	wall_internal_emissivity	emissivity_wall_internal			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	wall_outer_heat_capacity_fraction	fraction_wall_heat_capacity_outer			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	wall_reflectivity	reflectivity_wall_external			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	wall_specific_heat_capacity	specific_heat_capacity_wall			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	wall_thickness	thickness_wall			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	wall_transmissivity	transmissivity_wall_external			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	window_absorptivity	absorptivity_window_external			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	window_density	density_window			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	window_effective_conductivity	conductivity_window			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	window_external_emissivity	emissivity_window_external			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	window_internal_emissivity	emissivity_window_internal			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	window_reflectivity	reflectivity_window_external			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	window_specific_heat_capacity	specific_heat_capacity_window			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	window_thickness	thickness_window			#1395	schema 2026.5.dev7	
+ArchetypeProperties	2026.5	rename	window_transmissivity	transmissivity_window_external			#1395	schema 2026.5.dev7	
+ModelControl	2026.5	add		forcing				schema 2026.5.dev9	
+ModelControl	2026.5	fold	forcing_file	forcing.file			#1372	code move: yaml_upgrade._apply_forcing_subobject_restructure (pop "forcing_file")	#1372: model.control file keys move under forcing/output sub-objects; the converter moves them as code.
+ModelControl	2026.5	rename	output_file	output	output_file_string_form		#1372	code move: yaml_upgrade._apply_output_subobject_restructure (pop "output_file")	
+OutputControl	2026.5	rename	path	dir			#1372	code move: yaml_upgrade._apply_output_subobject_restructure (path -> dir)	
+ArchetypeProperties	2026.5	rename	building_count	archetype_building_count			#1392	schema 2026.5.dev11	#1392 Tier 1 completion: archetype_* namespace, quantity-first geometry and HVAC names; building_type dropped (yaml_upgrade._ARCH_DROPS_TO_DEV11).
+ArchetypeProperties	2026.5	rename	building_height	archetype_height			#1392	schema 2026.5.dev11	
+ArchetypeProperties	2026.5	rename	building_name	archetype_name			#1392	schema 2026.5.dev11	
+ArchetypeProperties	2026.5	retire	building_type			unused by the STEBBS kernel (hardcoded to 'None'); removed per the Reading STEBBS team review (gh#1392)	#1392	schema 2026.5.dev11	
+ArchetypeProperties	2026.5	rename	cooling_setpoint_temperature	temperature_air_cooling_setpoint			#1392	schema 2026.5.dev11	
+ArchetypeProperties	2026.5	rename	cooling_setpoint_temperature_profile	profile_temperature_air_cooling_setpoint			#1392	schema 2026.5.dev11	
+ArchetypeProperties	2026.5	rename	footprint_area	area_footprint			#1392	schema 2026.5.dev11	
+ArchetypeProperties	2026.5	rename	fraction_roof_heat_capacity_outer	fraction_heat_capacity_roof_external			#1392	schema 2026.5.dev11	
+ArchetypeProperties	2026.5	rename	fraction_wall_heat_capacity_outer	fraction_heat_capacity_wall_external			#1392	schema 2026.5.dev11	
+ArchetypeProperties	2026.5	rename	heating_setpoint_temperature	temperature_air_heating_setpoint			#1392	schema 2026.5.dev11	
+ArchetypeProperties	2026.5	rename	heating_setpoint_temperature_profile	profile_temperature_air_heating_setpoint			#1392	schema 2026.5.dev11	
+ArchetypeProperties	2026.5	rename	hot_water_tank_volume	volume_hot_water_tank			#1392	schema 2026.5.dev11	
+ArchetypeProperties	2026.5	rename	internal_mass_area	area_internal_mass			#1392	schema 2026.5.dev11	
+ArchetypeProperties	2026.5	rename	internal_volume_ratio	ratio_internal_mass_volume			#1392	schema 2026.5.dev11	
+ArchetypeProperties	2026.5	rename	max_heating_power	power_air_heating_max			#1392	schema 2026.5.dev11	
+ArchetypeProperties	2026.5	rename	maximum_hot_water_heating_power	power_water_heating_max			#1392	schema 2026.5.dev11	
+ArchetypeProperties	2026.5	rename	metabolism_profile	profile_metabolism			#1392	schema 2026.5.dev11	
+ArchetypeProperties	2026.5	rename	wall_external_area	area_wall_external			#1392	schema 2026.5.dev11	
+ArchetypeProperties	2026.5	rename	window_to_wall_ratio	ratio_window_to_wall			#1392	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	annual_mean_air_temperature	temperature_air_annual_mean			#1394	schema 2026.5.dev11	Rule 2 on StebbsProperties (yaml_upgrade._STEBBS_RENAMES_RULE2_TO_DEV11). The ref is not settled: SCHEMA_VERSIONS cites "#1395 and gh#1392 / gh#1394" for both classes and yaml_upgrade pairs Stebbs with gh#1394. It includes daylight_control -> control_daylight, which #1452 reverses.
+StebbsProperties	2026.5	rename	appliance_profile	profile_appliance			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	cooling_system_cop	efficiency_cooling_system_air			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	daylight_control	control_daylight			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	external_ground_conductivity	thermal_conductivity_ground			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	floor_internal_convection_coefficient	convection_coefficient_ground_floor_internal			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	heating_system_efficiency	efficiency_heating_system_air			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	hot_water_density	density_hot_water			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	hot_water_flow_profile	profile_hot_water_flow			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	hot_water_flow_rate	rate_hot_water_flow			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	hot_water_heating_efficiency	efficiency_heating_system_water			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	hot_water_heating_setpoint_temperature	temperature_water_heating_setpoint			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	hot_water_specific_heat_capacity	specific_heat_capacity_hot_water			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	hot_water_surface_area	area_hot_water_surface			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	retire	hot_water_tank_building_wall_view_factor			dead input - STEBBS radiative transfer hardcodes the tank-wall view factor (BVF_tank=0.0); never consumed (gh#1392)	#1392	schema 2026.5.dev11	Tank view factors dropped in the same step (yaml_upgrade _STEBBS_DROPS_TO_DEV11).
+StebbsProperties	2026.5	rename	hot_water_tank_external_wall_convection_coefficient	convection_coefficient_hot_water_tank_wall_external			#1394	schema 2026.5.dev11	Rule 2 on StebbsProperties (yaml_upgrade._STEBBS_RENAMES_RULE2_TO_DEV11). The ref is not settled: SCHEMA_VERSIONS cites "#1395 and gh#1392 / gh#1394" for both classes and yaml_upgrade pairs Stebbs with gh#1394. It includes daylight_control -> control_daylight, which #1452 reverses.
+StebbsProperties	2026.5	retire	hot_water_tank_internal_mass_view_factor			dead input - STEBBS radiative transfer hardcodes the tank-internal-mass view factor (MVF_tank=1.0); never consumed (gh#1392)	#1392	schema 2026.5.dev11	Tank view factors dropped in the same step (yaml_upgrade _STEBBS_DROPS_TO_DEV11).
+StebbsProperties	2026.5	rename	hot_water_tank_internal_wall_convection_coefficient	convection_coefficient_hot_water_tank_wall_internal			#1394	schema 2026.5.dev11	Rule 2 on StebbsProperties (yaml_upgrade._STEBBS_RENAMES_RULE2_TO_DEV11). The ref is not settled: SCHEMA_VERSIONS cites "#1395 and gh#1392 / gh#1394" for both classes and yaml_upgrade pairs Stebbs with gh#1394. It includes daylight_control -> control_daylight, which #1452 reverses.
+StebbsProperties	2026.5	rename	hot_water_tank_specific_heat_capacity	specific_heat_capacity_hot_water_tank_wall			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	hot_water_tank_surface_area	area_hot_water_tank_surface			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	hot_water_tank_wall_conductivity	conductivity_hot_water_tank_wall			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	hot_water_tank_wall_density	density_hot_water_tank_wall			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	hot_water_tank_wall_emissivity	emissivity_hot_water_tank_wall			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	hot_water_tank_wall_thickness	thickness_hot_water_tank_wall			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	hot_water_vessel_density	density_hot_water_vessel_wall			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	hot_water_vessel_external_wall_convection_coefficient	convection_coefficient_hot_water_vessel_wall_external			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	hot_water_vessel_internal_wall_convection_coefficient	convection_coefficient_hot_water_vessel_wall_internal			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	hot_water_vessel_specific_heat_capacity	specific_heat_capacity_hot_water_vessel_wall			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	hot_water_vessel_wall_conductivity	conductivity_hot_water_vessel_wall			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	hot_water_vessel_wall_emissivity	emissivity_hot_water_vessel_wall			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	hot_water_vessel_wall_thickness	thickness_hot_water_vessel_wall			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	hot_water_volume	volume_hot_water			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	initial_indoor_temperature	temperature_air_indoor_initial			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	initial_outdoor_temperature	temperature_air_outdoor_initial			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	internal_mass_convection_coefficient	convection_coefficient_internal_mass			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	latent_sensible_ratio	ratio_latent_sensible			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	lighting_illuminance_threshold	threshold_lighting_illuminance			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	mains_water_temperature	temperature_water_mains			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	max_cooling_power	power_air_cooling_max			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	metabolism_threshold	threshold_metabolism			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	roof_external_convection_coefficient	convection_coefficient_roof_external			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	roof_internal_convection_coefficient	convection_coefficient_roof_internal			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	wall_external_convection_coefficient	convection_coefficient_wall_external			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	wall_internal_convection_coefficient	convection_coefficient_wall_internal			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	window_external_convection_coefficient	convection_coefficient_window_external			#1394	schema 2026.5.dev11	
+StebbsProperties	2026.5	rename	window_internal_convection_coefficient	convection_coefficient_window_internal			#1394	schema 2026.5.dev11	
+ArchetypeProperties	2026.5	rename	power_air_heating_max	max_power_heating_system_air			#1452	schema 2026.5.dev12	#1452 Reading STEBBS review "Column D" alignment.
+ArchetypeProperties	2026.5	rename	power_water_heating_max	max_power_heating_system_water			#1452	schema 2026.5.dev12	
+ArchetypeProperties	2026.5	rename	profile_temperature_air_cooling_setpoint	profile_setpoint_temperature_cooling_air			#1452	schema 2026.5.dev12	
+ArchetypeProperties	2026.5	rename	profile_temperature_air_heating_setpoint	profile_setpoint_temperature_heating_air			#1452	schema 2026.5.dev12	
+ArchetypeProperties	2026.5	rename	temperature_air_cooling_setpoint	setpoint_temperature_cooling_air			#1452	schema 2026.5.dev12	
+ArchetypeProperties	2026.5	rename	temperature_air_heating_setpoint	setpoint_temperature_heating_air			#1452	schema 2026.5.dev12	
+ModelPhysics	2026.5	rename	outer_cap_fraction	capacitance			#1452	schema 2026.5.dev12	
+StebbsProperties	2026.5	rename	area_hot_water_surface	surface_area_hot_water			#1452	schema 2026.5.dev12	
+StebbsProperties	2026.5	rename	area_hot_water_tank_surface	surface_area_hot_water_tank			#1452	schema 2026.5.dev12	
+StebbsProperties	2026.5	rename	control_daylight	daylight_control			#1452	schema 2026.5.dev12	
+StebbsProperties	2026.5	rename	convection_coefficient_hot_water_vessel_wall_external	convection_coefficient_hot_water_tank_vessel_external			#1452	schema 2026.5.dev12	
+StebbsProperties	2026.5	rename	convection_coefficient_hot_water_vessel_wall_internal	convection_coefficient_hot_water_tank_vessel_internal			#1452	schema 2026.5.dev12	
+StebbsProperties	2026.5	rename	ground_depth	depth_ground			#1452	schema 2026.5.dev12	
+StebbsProperties	2026.5	rename	lighting_power_density	power_density_lighting			#1452	schema 2026.5.dev12	
+StebbsProperties	2026.5	rename	month_mean_air_temperature_diffmax	temperature_air_month_mean_diffmax			#1452	schema 2026.5.dev12	
+StebbsProperties	2026.5	rename	power_air_cooling_max	max_power_cooling_system_air			#1452	schema 2026.5.dev12	
+StebbsProperties	2026.5	rename	profile_hot_water_flow	profile_flow_hot_water			#1452	schema 2026.5.dev12	
+StebbsProperties	2026.5	rename	rate_hot_water_flow	rate_flow_hot_water			#1452	schema 2026.5.dev12	
+StebbsProperties	2026.5	rename	temperature_water_heating_setpoint	setpoint_temperature_heating_water			#1452	schema 2026.5.dev12	
+StebbsProperties	2026.5	rename	temperature_water_mains	temperature_mains_water			#1452	schema 2026.5.dev12	
+StebbsProperties	2026.5	rename	ventilation_rate	rate_ventilation			#1452	schema 2026.5.dev12	
+ModelPhysics	2026.5	fold	capacitance	stebbs.capacitance			#1456	schema 2026.5.dev13	
+ModelPhysics	2026.5	fold	same_albedo_roof	stebbs.same_albedo_roof			#1456	schema 2026.5.dev13	
+ModelPhysics	2026.5	fold	same_albedo_wall	stebbs.same_albedo_wall			#1456	schema 2026.5.dev13	
+ModelPhysics	2026.5	fold	same_emissivity_roof	stebbs.same_emissivity_roof			#1456	schema 2026.5.dev13	
+ModelPhysics	2026.5	fold	same_emissivity_wall	stebbs.same_emissivity_wall			#1456	schema 2026.5.dev13	
+ModelPhysics	2026.5	fold	setpoint	stebbs.setpoint			#1456	schema 2026.5.dev13	
+StebbsPhysics	2026.5	add		parameters				schema 2026.5.dev13	
+StebbsPhysics	2026.5	add		ref				schema 2026.5.dev13	
+ModelPhysics	2026.5	fold	stebbs	stebbs.enabled	stebbs_master_toggle		#1456	code move: field_renames.fold_stebbs_physics (tri-state stebbs -> stebbs.enabled + stebbs.parameters); StebbsPhysics.enabled first in schema 2026.5.dev13	#1456: STEBBS switches folded under model.physics.stebbs. The tri-state master toggle splits by value into stebbs.enabled + stebbs.parameters; that split stays as code (field_renames.fold_stebbs_physics and yaml_upgrade._apply_stebbs_physics_fold).
+ModelPhysics	2026.5	alias	leaf_area_index	laimethod			#1483	table physics_families:PHYSICS_PUBLIC_KEY_ALIASES 341d58d01	#1483 public spellings (CHANGELOG, 1 Jun 2026, before the 5 Jun 2026 collapse into 2026.5).
+ModelPhysics	2026.5	alias	snow	snow_use			#1483	table physics_families:PHYSICS_PUBLIC_KEY_ALIASES 341d58d01	
+StebbsPhysics	2026.5	alias	parameter_source	parameters			#1483	table physics_families:STEBBS_PUBLIC_KEY_ALIASES 341d58d01	
+SUEWSConfig	2026.5	add		strict_initial_state_bounds				schema 2026.5	
+SnowParams	2026.5	add		ohm_coef				schema 2026.5	
+SnowParams	2026.5	add		ohm_threshold_summer_winter				schema 2026.5	
+SnowParams	2026.5	add		ohm_threshold_wet_dry				schema 2026.5	
+ModelPhysics	2026.6.dev1	add		kdown_split_method				schema 2026.6.dev1	
+ModelPhysics	2026.6.dev1	add		sw_dn_direct_frac				schema 2026.6.dev1	
+SPARTACUSParams	2026.6.dev1	add		n_stream_lw_forest				schema 2026.6.dev1	
+SPARTACUSParams	2026.6.dev1	add		n_stream_sw_forest				schema 2026.6.dev1	
+SPARTACUSParams	2026.6.dev1	add		n_vegetation_region_forest				schema 2026.6.dev1	
+VerticalLayers	2026.6.dev1	add		veg_ext				schema 2026.6.dev1	
+ForcingControl	2026.6.dev2	add		timestamp_reference				schema 2026.6.dev2	
+CO2Params	2026.6.dev3	rename	co2pointsource	emission_co2_point_source			#1688	schema 2026.6.dev3	Source: SCHEMA_VERSIONS and the matching _HANDLERS steps. #1688: CO2Params naming completion (2026.6.dev3).
+CO2Params	2026.6.dev3	rename	ef_umolco2perj	emission_factor_co2_fuel			#1688	schema 2026.6.dev3	
+CO2Params	2026.6.dev3	rename	enef_v_jkm	emission_factor_energy_vehicle			#1688	schema 2026.6.dev3	
+CO2Params	2026.6.dev3	rename	fcef_v_kgkm	emission_factor_co2_vehicle			#1688	schema 2026.6.dev3	
+CO2Params	2026.6.dev3	rename	frfossilfuel_heat	fraction_fossil_fuel_heating			#1688	schema 2026.6.dev3	
+CO2Params	2026.6.dev3	rename	frfossilfuel_nonheat	fraction_fossil_fuel_non_heating			#1688	schema 2026.6.dev3	
+CO2Params	2026.6.dev3	rename	humactivity_24hr	profile_human_activity_24hr	day_night_profile_scale	schemas: humactivity_24hr is an HourlyProfile in 2025.10.15 to 2026.6.5; profile_human_activity_24hr is a DayNightHourlyProfile bounded to [1.0, 2.0] in the source tree; by value, uniform 1/24 defaults become 1.0, known off-scale shipped profiles are replaced and any other off-scale profile is refused (yaml_upgrade._migrate_day_night_hourly_profiles, #2043)	#1688	schema 2026.6.dev3	
+CO2Params	2026.6.dev3	rename	maxfcmetab	emission_co2_metabolism_max			#1688	schema 2026.6.dev3	
+CO2Params	2026.6.dev3	rename	maxqfmetab	emission_heat_metabolism_max			#1688	schema 2026.6.dev3	
+CO2Params	2026.6.dev3	rename	minfcmetab	emission_co2_metabolism_min			#1688	schema 2026.6.dev3	
+CO2Params	2026.6.dev3	rename	minqfmetab	emission_heat_metabolism_min			#1688	schema 2026.6.dev3	
+CO2Params	2026.6.dev3	rename	trafficrate	traffic_rate			#1688	schema 2026.6.dev3	
+CO2Params	2026.6.dev3	rename	trafficunits	type_traffic_rate			#1688	schema 2026.6.dev3	
+CO2Params	2026.6.dev3	rename	traffprof_24hr	profile_traffic_24hr			#1688	schema 2026.6.dev3	
+OutputControl	2026.6.dev3	add		timestamp_reference				schema 2026.6.dev3	
+StebbsProperties	2026.6.dev4	add		destination_waste_heat			#1830	schema 2026.6.dev4	#1830 added these STEBBS shading and heating controls at 2026.6.dev4, spelled in snake_case in the schema; the (dev3 -> dev4) handler leaves documents unchanged. The loader also takes their PascalCase bridge column names (field_renames.STEBBSPROPERTIES_RENAMES from 6aae28c5c on), recorded as accepted spellings; the converter leaves them as written.
+StebbsProperties	2026.6.dev4	accept	DestinationWasteHeat	destination_waste_heat			#1830	table field_renames:STEBBSPROPERTIES_RENAMES 6aae28c5c	
+StebbsProperties	2026.6.dev4	add		fraction_convective_heating			#1830	schema 2026.6.dev4	
+StebbsProperties	2026.6.dev4	accept	FractionConvectiveHeating	fraction_convective_heating			#1830	table field_renames:STEBBSPROPERTIES_RENAMES 6aae28c5c	
+StebbsProperties	2026.6.dev4	add		internal_shading			#1830	schema 2026.6.dev4	
+StebbsProperties	2026.6.dev4	accept	InternalShading	internal_shading			#1830	table field_renames:STEBBSPROPERTIES_RENAMES 6aae28c5c	
+StebbsProperties	2026.6.dev4	add		radiation_threshold_shading			#1830	schema 2026.6.dev4	
+StebbsProperties	2026.6.dev4	accept	RadiationThresholdShading	radiation_threshold_shading			#1830	table field_renames:STEBBSPROPERTIES_RENAMES 6aae28c5c	
+StebbsProperties	2026.6.dev4	add		reduction_factor_shading			#1830	schema 2026.6.dev4	
+StebbsProperties	2026.6.dev4	accept	ReductionFactorShading	reduction_factor_shading			#1830	table field_renames:STEBBSPROPERTIES_RENAMES 6aae28c5c	
+StebbsProperties	2026.6.dev4	add		temperature_threshold_shading			#1830	schema 2026.6.dev4	
+StebbsProperties	2026.6.dev4	accept	TemperatureThresholdShading	temperature_threshold_shading			#1830	table field_renames:STEBBSPROPERTIES_RENAMES 6aae28c5c	
+OutputControl	2026.6.dev5	add		stream_chunk				schema 2026.6.dev5	
+ModelControl	2026.6.dev6	add		diag_qs				schema 2026.6.dev6	
+ModelControl	2026.6.dev6	add		flag_test				schema 2026.6.dev6	
+ModelPhysics	2026.6.dev6	add		evapmethod				schema 2026.6.dev6	
+OutputControl	2026.6.dev6	add		include_provisional				schema 2026.6.dev6	
+VerticalLayers	2026.6.dev6	add		ndepth				schema 2026.6.dev6	
+ArchetypeProperties	2026.6.dev7	add		age_0_4				schema 2026.6.dev7	
+ArchetypeProperties	2026.6.dev7	add		age_12_18				schema 2026.6.dev7	
+ArchetypeProperties	2026.6.dev7	add		age_19_64				schema 2026.6.dev7	
+ArchetypeProperties	2026.6.dev7	add		age_5_11				schema 2026.6.dev7	
+ArchetypeProperties	2026.6.dev7	add		age_65plus				schema 2026.6.dev7	
+ArchetypeProperties	2026.6.dev7	add		hhs0				schema 2026.6.dev7	
+ModelPhysics	2026.6.dev9	rename	soil_moisture_deficit	soil_moisture	soil_observed_contract		#1422	schema 2026.6.dev9	#1422: observed soil-water contract (2026.6.dev9). Value 2 is retired and the observation bounds are migrated by the guarded handler (yaml_upgrade._migrate_2026_6_dev8_to_2026_6_dev9).
+SoilObservationConfig	2026.6.dev9	retire	smcap		soil_observed_contract	sensor saturation capacity retired; the deficit uses the configured model soil-store capacity (#1422)	#1422	schema 2026.6.dev9	
+SurfaceProperties	2026.6.dev9	add		soil_field_capacity				schema 2026.6.dev9	
+SoilObservationConfig	2026.6.dev9	add		layer_top				schema 2026.6.dev9	
+SoilObservationConfig	2026.6.dev9	rename	depth	layer_depth	soil_observed_contract		#1422	code move: yaml_upgrade._migrate_2026_6_dev8_to_2026_6_dev9 (depth -> layer_depth, mm to m)	#1422: observation bounds move to layer_top/layer_depth through the guarded handler; the sensor saturation capacity is dropped.
+InitialStates	2026.6.dev13	retire	dqndt_surf		radiation_memory_placeholder	continuation state: formed internally on a cold start and restored only from a complete checkpoint	#2003	schema 2026.6.dev13	#2003: continuation-only initial states leave fresh-run YAML. Legacy placeholder values are dropped and any other value is refused; that value check stays in the handlers (yaml_upgrade._drop_legacy_radiation_memory_zeros and the dev13 -> dev14 step).
+InitialStates	2026.6.dev13	retire	qn_surfs		radiation_memory_placeholder	continuation state: formed internally on a cold start and restored only from a complete checkpoint	#2003	schema 2026.6.dev13	
+InitialStateVeg	2026.6.dev14	retire	wu		continuation_placeholder	continuation state: formed internally on a cold start and restored only from a complete checkpoint	#2003	schema 2026.6.dev14	
+InitialStates	2026.6.dev14	retire	dt_since_start		continuation_placeholder	continuation state: formed internally on a cold start and restored only from a complete checkpoint	#2003	schema 2026.6.dev14	
+InitialStates	2026.6.dev14	retire	l_mod		continuation_placeholder	continuation state: formed internally on a cold start and restored only from a complete checkpoint	#2003	schema 2026.6.dev14	
+InitialStates	2026.6.dev14	retire	ra_h		continuation_placeholder	continuation state: formed internally on a cold start and restored only from a complete checkpoint	#2003	schema 2026.6.dev14	
+InitialStates	2026.6.dev14	retire	rb		continuation_placeholder	continuation state: formed internally on a cold start and restored only from a complete checkpoint	#2003	schema 2026.6.dev14	
+InitialStates	2026.6.dev14	retire	rs		continuation_placeholder	continuation state: formed internally on a cold start and restored only from a complete checkpoint	#2003	schema 2026.6.dev14	
+InitialStates	2026.6.dev14	retire	tair_av		continuation_placeholder	continuation state: formed internally on a cold start and restored only from a complete checkpoint	#2003	schema 2026.6.dev14	
+InitialStates	2026.6.dev14	retire	tstep_prev		continuation_placeholder	continuation state: formed internally on a cold start and restored only from a complete checkpoint	#2003	schema 2026.6.dev14	
+InitialStates	2026.6.dev14	retire	ustar		continuation_placeholder	continuation state: formed internally on a cold start and restored only from a complete checkpoint	#2003	schema 2026.6.dev14	
+ModelPhysics	2026.6.dev18	add		control_ehc_initial_profile				schema 2026.6.dev18	
+ModelPhysics	2026.6.dev18	add		control_ehc_stability				schema 2026.6.dev18	
+ModelPhysics	2026.6.dev18	add		ehc_surface_coupling				schema 2026.6.dev18	
+ModelPhysics	2026.6.dev18	add		resistance_ehc_indoor_roof				schema 2026.6.dev18	
+ModelPhysics	2026.6.dev18	add		resistance_ehc_indoor_wall				schema 2026.6.dev18	
+WallLayer	2026.6.dev22	retire	roof_albedo_dir_mult_fact			belongs to roofs only (#2085)	#2085	schema 2026.6.dev22	
+RoofLayer	2026.6.dev22	retire	wall_specular_frac			belongs to walls only (#2085)	#2085	schema 2026.6.dev22	#2085: each SPARTACUS optical multiplier belongs to one facet; the cross-facet copy is dropped (2026.6.dev22).
+LAIParams	2026.6.dev22	add		gdd_base				schema 2026.6.dev22	
+LAIParams	2026.6.dev22	add		sdd_base				schema 2026.6.dev22	
+DayNightHourlyProfile	2026.6.dev24	add		holiday				schema 2026.6.dev24	
+DayNightHourlyProfile	2026.6.dev24	add		working_day				schema 2026.6.dev24	
+SPARTACUSParams	2026.6.dev25	retire	sw_dn_direct_frac			moved to model.physics at 2026.6.dev1 (#1570); legacy site copy removed by strict loader (#2743)	#2743	schema 2026.6.dev25	
+SiteProperties	2026.6.dev26	retire	narp_trans_site			never read by the model: only used by unreachable NARP longwave options 4/5 (#2651)	#2651	schema 2026.6.dev26	

@@ -30,6 +30,8 @@ import yaml
 # Import from validation package
 from .. import logger_supy
 from ...core._yaml_io import safe_load_yaml
+from ...core.field_errors import InvalidFieldValue
+from ..applicability import decide_catalogue_applicability
 from ..core.yaml_helpers import (
     DLSCheck,
     get_mean_annual_air_temperature as _get_mean_annual_air_temperature,
@@ -87,6 +89,8 @@ from ..catalogue.other_rules import (
 from ..catalogue.rules_core import (
     STATIC_RULE_CATALOGUE,
     _DEFAULT_RUN_VALIDATION,
+    invalid_field_result,
+    rule_blocked_result,
     rule_crash_result,
 )
 from .report_schema import PhaseReport
@@ -97,6 +101,12 @@ PHASE_B_PLANNER_RULE_IDS: Tuple[str, ...] = tuple(
     rid for rid, meta in STATIC_RULE_CATALOGUE.items() if meta.fix != "none"
 )
 
+_START_DATE_PLANNER_RULES: frozenset[str] = frozenset({
+    "initial_state_temperatures",
+    "seasonal_lai_albedo",
+    "dls_timezone_fix",
+})
+
 
 def _skipped_planner_records() -> List[RuleEvaluationRecord]:
     """Return ``skipped`` evaluation records for every Phase B planner catalogue rule."""
@@ -104,6 +114,55 @@ def _skipped_planner_records() -> List[RuleEvaluationRecord]:
         RuleEvaluationRecord(rule_id=rid, status="skipped")
         for rid in PHASE_B_PLANNER_RULE_IDS
     ]
+
+
+def evaluate_skipped_planner_applicability(
+    yaml_data: Any,
+    start_date: Optional[str],
+    *,
+    written_paths: Mapping[str, str] | None = None,
+    already_reported_paths: frozenset[str] = frozenset(),
+) -> Tuple[List[RuleEvaluationRecord], List[ValidationResult]]:
+    """Record three-valued applicability for planners when planner execution is skipped.
+
+    Planners whose applicability is ``"unknown"`` (because a switch they depend
+    on is invalid) still carry ``blocked_by`` and a skip notice; any invalid
+    switch not already reported by check rules is reported once.
+    """
+    if not isinstance(yaml_data, Mapping):
+        return _skipped_planner_records(), []
+
+    view = TypedConfigView.from_mapping(yaml_data)
+    planner_items = [
+        (rid, STATIC_RULE_CATALOGUE[rid]) for rid in PHASE_B_PLANNER_RULE_IDS
+    ]
+    decisions, invalid_fields = decide_catalogue_applicability(
+        planner_items,
+        view,
+        written_paths=written_paths,
+        has_start_date=(start_date is not None),
+        start_date_rules=_START_DATE_PLANNER_RULES,
+    )
+    records: List[RuleEvaluationRecord] = []
+    extra_results: List[ValidationResult] = []
+    for rid in PHASE_B_PLANNER_RULE_IDS:
+        decision = decisions[rid]
+        if decision.value == "unknown":
+            records.append(
+                RuleEvaluationRecord(
+                    rule_id=rid,
+                    status="skipped",
+                    issue_count=1,
+                    blocked_by=decision.blocked_by,
+                )
+            )
+            extra_results.append(rule_blocked_result(rid, decision.blocked_by))
+        else:
+            records.append(RuleEvaluationRecord(rule_id=rid, status="skipped"))
+    for path, exc in invalid_fields.items():
+        if path not in already_reported_paths:
+            extra_results.append(invalid_field_result(exc))
+    return records, extra_results
 
 DEFAULT_MAX_FIX_RECHECK_ROUNDS = 5
 
@@ -1183,6 +1242,8 @@ def _plan_all_scientific_patches(
     errors: Optional[List[ValidationResult]] = None,
     records: Optional[List[RuleEvaluationRecord]] = None,
     apply_changes: bool = False,
+    written_paths: Mapping[str, str] | None = None,
+    already_reported_paths: frozenset[str] = frozenset(),
 ) -> Tuple[Optional[dict], List[ScientificAdjustment]]:
     """Run all Phase B planners cleanly with optional bounded conflict-checked application.
 
@@ -1326,28 +1387,66 @@ def _plan_all_scientific_patches(
         for name, _, _, _, _ in steps
     )
 
+    planner_catalogue_items = [
+        (rid, STATIC_RULE_CATALOGUE[rid]) for rid in PHASE_B_PLANNER_RULE_IDS
+    ]
+    reported_invalid_paths: set[str] = set(already_reported_paths)
+    recorded_blocked_rids: set[str] = set()
+
+    def _emit_invalid_fields(invalid_fields: Mapping[str, InvalidFieldValue]) -> None:
+        if errors is None:
+            return
+        for path, exc in invalid_fields.items():
+            if path not in reported_invalid_paths:
+                reported_invalid_paths.add(path)
+                errors.append(invalid_field_result(exc))
+
+    def _record_step_blocked(
+        step_rule_ids: Tuple[str, ...],
+        blocked_by: Tuple[str, ...],
+    ) -> None:
+        for rid in step_rule_ids:
+            step_records[rid] = RuleEvaluationRecord(
+                rule_id=rid,
+                status="skipped",
+                issue_count=1,
+                blocked_by=blocked_by,
+            )
+            if errors is not None and rid not in recorded_blocked_rids:
+                recorded_blocked_rids.add(rid)
+                errors.append(rule_blocked_result(rid, blocked_by))
+
     if not any_override:
         def _build_plan_once(target_data: dict) -> PatchPlan:
             combined = PatchPlan()
-            view = (
-                TypedConfigView.from_mapping(target_data)
-                if isinstance(target_data, Mapping)
-                else None
-            )
+            decisions: dict[str, Any] = {}
+            invalid_fields: dict[str, InvalidFieldValue] = {}
+            if isinstance(target_data, Mapping):
+                view = TypedConfigView.from_mapping(target_data)
+                decisions, invalid_fields = decide_catalogue_applicability(
+                    planner_catalogue_items,
+                    view,
+                    written_paths=written_paths,
+                    has_start_date=has_start,
+                    start_date_rules=_START_DATE_PLANNER_RULES,
+                )
             for step_name, step_rule_ids, planner, _extra_args, needs_start in steps:
                 primary_rid = step_rule_ids[0]
-                if needs_start and not has_start:
+                if decisions:
+                    any_applies = False
                     for rid in step_rule_ids:
-                        step_records.setdefault(
-                            rid, RuleEvaluationRecord(rule_id=rid, status="skipped")
-                        )
-                    continue
-                if view is not None and all(
-                    (meta := STATIC_RULE_CATALOGUE.get(rid)) is not None
-                    and meta.when is not None
-                    and not meta.applies(view)
-                    for rid in step_rule_ids
-                ):
+                        decision = decisions[rid]
+                        if decision.value == "unknown":
+                            _record_step_blocked((rid,), decision.blocked_by)
+                        elif decision.value == "does_not_apply":
+                            step_records.setdefault(
+                                rid, RuleEvaluationRecord(rule_id=rid, status="skipped")
+                            )
+                        else:
+                            any_applies = True
+                    if not any_applies:
+                        continue
+                elif needs_start and not has_start:
                     for rid in step_rule_ids:
                         step_records.setdefault(
                             rid, RuleEvaluationRecord(rule_id=rid, status="skipped")
@@ -1360,6 +1459,10 @@ def _plan_all_scientific_patches(
                     continue
                 try:
                     step_plan = planner(target_data)
+                except InvalidFieldValue as exc:
+                    invalid_fields.setdefault(exc.path, exc)
+                    _record_step_blocked(step_rule_ids, (exc.path,))
+                    continue
                 except Exception as exc:
                     logger_supy.debug(
                         "Phase B adjustment %s (%s) failed",
@@ -1381,6 +1484,7 @@ def _plan_all_scientific_patches(
                     continue
                 combined.extend(step_plan)
                 _record_completed_step(step_rule_ids, step_plan.adjustments)
+            _emit_invalid_fields(invalid_fields)
             return combined
 
         if not apply_changes:
@@ -1410,9 +1514,33 @@ def _plan_all_scientific_patches(
     # Fallback path preserving test monkeypatches on phase_b.adjust_* with rollback.
     updated_data = thaw_copy(yaml_data)
     adjustments: List[ScientificAdjustment] = []
+    fallback_decisions: dict[str, Any] = {}
+    fallback_invalid: dict[str, InvalidFieldValue] = {}
+    if isinstance(updated_data, Mapping):
+        fallback_decisions, fallback_invalid = decide_catalogue_applicability(
+            planner_catalogue_items,
+            TypedConfigView.from_mapping(updated_data),
+            written_paths=written_paths,
+            has_start_date=has_start,
+            start_date_rules=_START_DATE_PLANNER_RULES,
+        )
     for step_name, step_rule_ids, _planner, extra_args, needs_start in steps:
         primary_rid = step_rule_ids[0]
-        if needs_start and not has_start:
+        if fallback_decisions:
+            any_applies = False
+            for rid in step_rule_ids:
+                decision = fallback_decisions[rid]
+                if decision.value == "unknown":
+                    _record_step_blocked((rid,), decision.blocked_by)
+                elif decision.value == "does_not_apply":
+                    step_records.setdefault(
+                        rid, RuleEvaluationRecord(rule_id=rid, status="skipped")
+                    )
+                else:
+                    any_applies = True
+            if not any_applies:
+                continue
+        elif needs_start and not has_start:
             for rid in step_rule_ids:
                 step_records.setdefault(
                     rid, RuleEvaluationRecord(rule_id=rid, status="skipped")
@@ -1427,6 +1555,11 @@ def _plan_all_scientific_patches(
         snapshot = deepcopy(updated_data)
         try:
             updated_data, adj = adjust_func(updated_data, *extra_args)
+        except InvalidFieldValue as exc:
+            updated_data = snapshot
+            fallback_invalid.setdefault(exc.path, exc)
+            _record_step_blocked(step_rule_ids, (exc.path,))
+            continue
         except Exception as exc:
             logger_supy.debug(
                 "Phase B adjustment %s (%s) failed",
@@ -1447,6 +1580,7 @@ def _plan_all_scientific_patches(
             continue
         adjustments.extend(adj)
         _record_completed_step(step_rule_ids, adj)
+    _emit_invalid_fields(fallback_invalid)
     _finalise_records()
     return (updated_data if apply_changes else None), adjustments
 
@@ -1457,6 +1591,9 @@ def run_scientific_adjustment_pipeline(
     model_year: Optional[int],
     errors: Optional[List[ValidationResult]] = None,
     records: Optional[List[RuleEvaluationRecord]] = None,
+    *,
+    written_paths: Mapping[str, str] | None = None,
+    already_reported_paths: frozenset[str] = frozenset(),
 ) -> Tuple[dict, List[ScientificAdjustment]]:
     """Apply automatic scientific corrections in a single patch pass."""
     updated_data, adjustments = _plan_all_scientific_patches(
@@ -1466,6 +1603,8 @@ def run_scientific_adjustment_pipeline(
         errors=errors,
         records=records,
         apply_changes=True,
+        written_paths=written_paths,
+        already_reported_paths=already_reported_paths,
     )
     assert updated_data is not None
     return updated_data, adjustments
@@ -1477,6 +1616,9 @@ def collect_science_suggestions(
     model_year: Optional[int],
     errors: Optional[List[ValidationResult]] = None,
     records: Optional[List[RuleEvaluationRecord]] = None,
+    *,
+    written_paths: Mapping[str, str] | None = None,
+    already_reported_paths: frozenset[str] = frozenset(),
 ) -> List[ScienceSuggestion]:
     """Collect scientific initialisation suggestions without copying or mutating *yaml_data*."""
     _, adjustments = _plan_all_scientific_patches(
@@ -1486,6 +1628,8 @@ def collect_science_suggestions(
         errors=errors,
         records=records,
         apply_changes=False,
+        written_paths=written_paths,
+        already_reported_paths=already_reported_paths,
     )
     return [_adjustment_to_suggestion(adjustment) for adjustment in adjustments]
 
@@ -2190,6 +2334,11 @@ def run_science_check(
         return {}, phase_report
 
     critical_errors = [r for r in validation_results if r.status == "ERROR"]
+    already_reported_paths = frozenset(
+        r.path or r.parameter
+        for r in validation_results
+        if r.code == "VALIDATOR.INVALID_FIELD_VALUE"
+    )
     suggestions = []
     adjustments = []
     # A crashing adjustment step is reported once (the apply path re-runs the
@@ -2204,10 +2353,11 @@ def run_science_check(
                 model_year,
                 errors=adjustment_errors,
                 records=planner_records,
+                already_reported_paths=already_reported_paths,
             )
             if (
                 adjustments
-                and not adjustment_errors
+                and not any(r.status == "ERROR" for r in adjustment_errors)
                 and RulesRegistry.run_validation is _DEFAULT_RUN_VALIDATION
             ):
                 post_ctx = ValidationContext(
@@ -2242,19 +2392,33 @@ def run_science_check(
                 model_year,
                 errors=adjustment_errors,
                 records=planner_records,
+                already_reported_paths=already_reported_paths,
             )
             science_checked_data = deepcopy(uptodate_data)
         else:
-            planner_records = _skipped_planner_records()
+            planner_records, planner_notices = evaluate_skipped_planner_applicability(
+                uptodate_data,
+                start_date,
+                already_reported_paths=already_reported_paths,
+            )
+            adjustment_errors.extend(planner_notices)
             science_checked_data = deepcopy(uptodate_data)
     else:
-        planner_records = _skipped_planner_records()
+        planner_records, planner_notices = evaluate_skipped_planner_applicability(
+            uptodate_data,
+            start_date,
+            already_reported_paths=already_reported_paths,
+        )
+        adjustment_errors.extend(planner_notices)
         science_checked_data = deepcopy(uptodate_data)
     if planner_records:
         eval_records = [*eval_records, *planner_records]
     if adjustment_errors:
         validation_results = [*validation_results, *adjustment_errors]
-        critical_errors = [*critical_errors, *adjustment_errors]
+        critical_errors = [
+            *critical_errors,
+            *(r for r in adjustment_errors if r.status == "ERROR"),
+        ]
     has_blocking_eval = any(
         rec.status == "incomplete"
         or (

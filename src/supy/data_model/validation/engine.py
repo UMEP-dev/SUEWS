@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 import types
 from typing import (
@@ -27,6 +27,7 @@ from pydantic import BaseModel
 import yaml
 
 from ..core._yaml_io import safe_load_yaml
+from ..core.field_errors import InvalidFieldValue
 from ..core.field_renames import read_physics_key
 from ..core.physics_families import drop_spelling_clashes, find_spelling_clashes
 from ..core.physics_orthogonal import SpellingClashError
@@ -34,14 +35,22 @@ from ..core.profile import (
     normalise_hourly_profile_keys_in_raw_config,
     normalise_ten_minute_profile_keys_in_raw_config,
 )
-from .core.yaml_helpers import get_stebbsmethod_value
+from .applicability import (
+    capture_written_switch_paths,
+    decide_rule_applicability,
+)
+from .core.yaml_helpers import (
+    _is_stebbs_nested_block,
+    _legacy_stebbs_master_value,
+    _parse_stebbs_enabled_value,
+)
 from .normalise import normalise_config
 from .pipeline import (
     consistency_checks as phase_c,
     science_checks as phase_b,
     structure_checks as phase_a,
 )
-from .pipeline.document import thaw_copy
+from .pipeline.document import thaw_copy, unwrap_entry
 from .pipeline.orchestrator import (
     VALID_PIPELINES,
     publish_validation_outputs,
@@ -57,6 +66,7 @@ from .readiness import (
 from .catalogue import (
     _DEFAULT_RUN_VALIDATION,
     CANONICAL_BLOCKING_TABLE,
+    STATIC_RULE_CATALOGUE,
     RuleEvaluationRecord,
     RulesRegistry,
     ValidationContext,
@@ -64,6 +74,11 @@ from .catalogue import (
     blocking_for_profile,
     compute_rule_verdict,
 )
+from .catalogue.rules_core import (
+    invalid_field_result,
+    rule_blocked_result,
+)
+from .rules.typed_view import TypedConfigView
 from .pipeline.report_schema import (
     SEVERITY_ERROR,
     SEVERITY_WARNING,
@@ -104,12 +119,23 @@ def check_public_mode_restrictions(raw_data: Any) -> list[str]:
         return []
 
     restrictions: list[str] = []
-    try:
-        stebbsmethod = get_stebbsmethod_value(physics)
-    except ValueError as exc:
-        restrictions.append(f"Invalid STEBBS physics configuration: {exc}")
-        stebbsmethod = None
-    if stebbsmethod is not None and stebbsmethod != 0:
+    stebbs_enabled = False
+    if "stebbs" in physics:
+        raw_stebbs = physics["stebbs"]
+        if _is_stebbs_nested_block(raw_stebbs):
+            if "enabled" in raw_stebbs:
+                try:
+                    stebbs_enabled = _parse_stebbs_enabled_value(
+                        unwrap_entry(raw_stebbs["enabled"])
+                    )
+                except ValueError:
+                    # Defer malformed stebbs.enabled to rule applicability /
+                    # VALIDATOR.INVALID_FIELD_VALUE rather than masking it as an
+                    # experimental-feature notice.
+                    stebbs_enabled = False
+        else:
+            stebbs_enabled = _legacy_stebbs_master_value(raw_stebbs) in (1, 2)
+    if stebbs_enabled:
         restrictions.append("STEBBS is enabled (stebbs.enabled is true)")
 
     try:
@@ -1060,6 +1086,8 @@ def _run_phase_a_in_memory(
     source_path: Path | None,
     forcing: str,
     findings_out: dict[str, Any] | None = None,
+    written_switch_paths: Mapping[str, str] | None = None,
+    invalid_fields_out: dict[str, InvalidFieldValue] | None = None,
 ) -> tuple[Any, PhaseReport]:
     """Run Phase A structural checks in memory without writing any files.
 
@@ -1141,8 +1169,24 @@ def _run_phase_a_in_memory(
         )
 
     try:
-        vl_active = phase_a._vertical_layers_active_in_phase_a(working)
-        nlayer_limit_errors = phase_a.validate_nlayer_limit(working)
+        if (
+            phase_a._vertical_layers_active_in_phase_a
+            is not phase_a._DEFAULT_VERTICAL_LAYERS_ACTIVE_IN_PHASE_A
+        ):
+            vl_active = bool(phase_a._vertical_layers_active_in_phase_a(working))
+            vl_blocked_by: tuple[str, ...] = ()
+        else:
+            vl_decision, vl_invalid = phase_a._vertical_layers_applicability_in_phase_a(
+                working, written_paths=written_switch_paths
+            )
+            if invalid_fields_out is not None:
+                for path, exc in vl_invalid.items():
+                    invalid_fields_out.setdefault(path, exc)
+            vl_active = vl_decision.value == "applies"
+            vl_blocked_by = vl_decision.blocked_by
+        nlayer_limit_errors = (
+            phase_a.validate_nlayer_limit(working) if vl_active else []
+        )
     except Exception as exc:
         from .catalogue.rules_core import (  # noqa: PLC0415
             RuleEvaluationRecord,
@@ -1188,7 +1232,7 @@ def _run_phase_a_in_memory(
             ),
         )
     dimension_errors = []
-    if nlayer is not None:
+    if vl_active and nlayer is not None:
         try:
             working, dimension_errors = phase_a.validate_nlayer_dimensions(
                 working, nlayer, per_site=True
@@ -1278,8 +1322,18 @@ def _run_phase_a_in_memory(
         forcing_warnings=forcing_warnings,
         migration_errors=migration_errors,
     )
+    if vl_blocked_by:
+        issues.append(
+            replace(
+                rule_blocked_result(
+                    "vertical_layer_dimensions", vl_blocked_by
+                ).to_issue(),
+                phase="A",
+            )
+        )
     phase_a_evals = phase_a._build_phase_a_rule_evaluations(
         vl_active=vl_active,
+        vl_blocked_by=vl_blocked_by,
         nlayer_limit_errors=nlayer_limit_errors,
         dimension_errors=dimension_errors,
         forcing_ran=forcing_ran,
@@ -1396,6 +1450,7 @@ def _run_phase_b_in_memory(
     mode: str = "public",
     base_dir: Path | None = None,
     typed_model: BaseModel | ReadOnlyModelProxy | None = None,
+    written_switch_paths: Mapping[str, str] | None = None,
 ) -> tuple[Any, PhaseReport]:
     """Run Phase B scientific checks and optional in-memory adjustments."""
     if not isinstance(working_data, Mapping):
@@ -1446,6 +1501,7 @@ def _run_phase_b_in_memory(
             effective_fixes=effective_fixes,
             typed_model=frozen_typed_model,
             profile=mode,
+            written_switch_paths=written_switch_paths,
         )
         registry = RulesRegistry(context=validation_context)
         if RulesRegistry.run_validation is not _DEFAULT_RUN_VALIDATION:
@@ -1481,6 +1537,11 @@ def _run_phase_b_in_memory(
         )
 
     critical_errors = [r for r in validation_results if r.status == "ERROR"]
+    already_reported_paths = frozenset(
+        r.path or r.parameter
+        for r in validation_results
+        if r.code == "VALIDATOR.INVALID_FIELD_VALUE"
+    )
     adjustments = []
     suggestions = []
     adjustment_errors: list[ValidationResult] = []
@@ -1493,10 +1554,12 @@ def _run_phase_b_in_memory(
                 model_year,
                 errors=adjustment_errors,
                 records=planner_records,
+                written_paths=written_switch_paths,
+                already_reported_paths=already_reported_paths,
             )
             if (
                 adjustments
-                and not adjustment_errors
+                and not any(r.status == "ERROR" for r in adjustment_errors)
                 and RulesRegistry.run_validation is _DEFAULT_RUN_VALIDATION
             ):
                 post_ctx = ValidationContext(
@@ -1506,6 +1569,7 @@ def _run_phase_b_in_memory(
                     effective_fixes=effective_fixes,
                     typed_model=None,
                     profile=mode,
+                    written_switch_paths=written_switch_paths,
                 )
                 post_results, eval_records = RulesRegistry(
                     context=post_ctx
@@ -1531,11 +1595,29 @@ def _run_phase_b_in_memory(
                 model_year,
                 errors=adjustment_errors,
                 records=planner_records,
+                written_paths=written_switch_paths,
+                already_reported_paths=already_reported_paths,
             )
         else:
-            planner_records = phase_b._skipped_planner_records()
+            planner_records, planner_notices = (
+                phase_b.evaluate_skipped_planner_applicability(
+                    data,
+                    start_date,
+                    written_paths=written_switch_paths,
+                    already_reported_paths=already_reported_paths,
+                )
+            )
+            adjustment_errors.extend(planner_notices)
     else:
-        planner_records = phase_b._skipped_planner_records()
+        planner_records, planner_notices = (
+            phase_b.evaluate_skipped_planner_applicability(
+                data,
+                start_date,
+                written_paths=written_switch_paths,
+                already_reported_paths=already_reported_paths,
+            )
+        )
+        adjustment_errors.extend(planner_notices)
     if planner_records:
         eval_records = [*eval_records, *planner_records]
     if adjustment_errors:
@@ -1549,7 +1631,7 @@ def _run_phase_b_in_memory(
         )
         for rec in eval_records
     )
-    if adjustment_errors or has_blocking_result or has_blocking_eval:
+    if has_blocking_result or has_blocking_eval:
         adjustments = []
         data = thaw_copy(working_data) if isinstance(working_data, Mapping) else {}
 
@@ -1670,6 +1752,89 @@ def _build_policy_issues(
     )
 
 
+def _evaluate_experimental_features_policy(
+    checked_data: Any,
+    *,
+    mode_norm: str,
+    first_phase: str,
+    written_paths: Mapping[str, str] | None = None,
+) -> tuple[list[Issue], RuleEvaluationRecord, dict[str, InvalidFieldValue]]:
+    """Decide applicability for ``experimental_features`` and build its issues/record."""
+    feature_issues = _build_policy_issues(
+        checked_data, mode_norm=mode_norm, first_phase=first_phase
+    )
+    invalid_fields: dict[str, InvalidFieldValue] = {}
+    if isinstance(checked_data, Mapping):
+        decision = decide_rule_applicability(
+            STATIC_RULE_CATALOGUE["experimental_features"],
+            TypedConfigView.from_mapping(checked_data),
+            written_paths=written_paths,
+            invalid_out=invalid_fields,
+        )
+        if decision.value == "unknown":
+            skip_issue = replace(
+                rule_blocked_result(
+                    "experimental_features", decision.blocked_by
+                ).to_issue(),
+                phase=first_phase,
+            )
+            return (
+                [*feature_issues, skip_issue],
+                RuleEvaluationRecord(
+                    rule_id="experimental_features",
+                    status="skipped",
+                    issue_count=len(feature_issues) + 1,
+                    blocked_by=decision.blocked_by,
+                ),
+                invalid_fields,
+            )
+    return (
+        feature_issues,
+        build_experimental_feature_record(feature_issues, mode=mode_norm),
+        invalid_fields,
+    )
+
+
+def _append_unreported_invalid_switches(
+    phases: list[PhaseReport],
+    invalid_fields: Mapping[str, InvalidFieldValue],
+    *,
+    first_phase: str,
+    yaml_in: str | None,
+) -> None:
+    """Emit each invalid switch once if Phase B did not already emit it."""
+    if not invalid_fields:
+        return
+    reported_paths = {
+        issue.yaml_path
+        for phase_rep in phases
+        for issue in phase_rep.issues
+        if issue.code == "VALIDATOR.INVALID_FIELD_VALUE"
+    }
+    missing = [
+        exc for path, exc in invalid_fields.items() if path not in reported_paths
+    ]
+    if not missing:
+        return
+    target_phase = next((p for p in phases if p.phase == "B"), None)
+    if target_phase is not None:
+        for exc in missing:
+            target_phase.issues.append(
+                replace(invalid_field_result(exc).to_issue(), phase="B")
+            )
+        return
+    issues_to_add = [
+        replace(invalid_field_result(exc).to_issue(), phase=first_phase)
+        for exc in missing
+    ]
+    if phases:
+        phases[0].issues.extend(issues_to_add)
+    else:
+        phases.append(
+            PhaseReport(phase=first_phase, issues=issues_to_add, yaml_in=yaml_in)
+        )
+
+
 def _prepend_phase_issues(
     phases: list[PhaseReport],
     issues: list[Issue],
@@ -1787,18 +1952,34 @@ class ValidationEngine:
         # without it, as in memory; the legacy staged selectors keep their
         # own reads.
         clashes = find_spelling_clashes(raw_for_policy) if pipeline_norm == "ABC" else []
-        policy_issues = _build_policy_issues(
-            _without_spelling_clashes(raw_for_policy, clashes),
-            mode_norm=mode_norm,
-            first_phase=pipeline_norm[0],
-        )
-        policy_record = build_experimental_feature_record(
-            policy_issues, mode=mode_norm
+        policy_doc = _without_spelling_clashes(raw_for_policy, clashes)
+        written_switch_paths = capture_written_switch_paths(policy_doc)
+        policy_issues, policy_record, policy_invalid_fields = (
+            _evaluate_experimental_features_policy(
+                policy_doc,
+                mode_norm=mode_norm,
+                first_phase=pipeline_norm[0],
+                written_paths=written_switch_paths,
+            )
         )
         has_policy_errors = any(
             issue.severity == SEVERITY_ERROR for issue in policy_issues
         )
         if has_policy_errors and not continue_on_error:
+            early_issues = [
+                *conversion_notices,
+                *_spelling_clash_issues(
+                    clashes, first_phase=pipeline_norm[0]
+                ),
+                *policy_issues,
+                *(
+                    replace(
+                        invalid_field_result(exc).to_issue(),
+                        phase=pipeline_norm[0],
+                    )
+                    for exc in policy_invalid_fields.values()
+                ),
+            ]
             return ValidationReport(
                 phases=[
                     PhaseReport(
@@ -1806,13 +1987,7 @@ class ValidationEngine:
                         # The run stops here, so the conversion notice and any
                         # clash (unified run only) are reported with the
                         # policy errors, as in memory.
-                        issues=[
-                            *conversion_notices,
-                            *_spelling_clash_issues(
-                                clashes, first_phase=pipeline_norm[0]
-                            ),
-                            *policy_issues,
-                        ],
+                        issues=early_issues,
                         yaml_in=path_str,
                         extra={"rule_evaluations": [policy_record.to_dict()]},
                     )
@@ -1860,6 +2035,13 @@ class ValidationEngine:
                 checkpoint=checkpoint,
             )
         staged_phases = list(staged.phases)
+        if pipeline_norm != "ABC" and policy_invalid_fields:
+            _append_unreported_invalid_switches(
+                staged_phases,
+                policy_invalid_fields,
+                first_phase=pipeline_norm[0],
+                yaml_in=path_str,
+            )
         if staged.cleanup_warning:
             evidence_note = (
                 f" Evidence preserved at: {staged.evidence_dir}"
@@ -2005,11 +2187,14 @@ class ValidationEngine:
         clashes = find_spelling_clashes(raw_data)
         clash_issues = _spelling_clash_issues(clashes, first_phase=first_phase)
         checked_data = _without_spelling_clashes(raw_data, clashes)
-        feature_issues = _build_policy_issues(
-            checked_data, mode_norm=mode_norm, first_phase=first_phase
-        )
-        policy_record = build_experimental_feature_record(
-            feature_issues, mode=mode_norm
+        written_switch_paths = capture_written_switch_paths(checked_data)
+        feature_issues, policy_record, policy_invalid_fields = (
+            _evaluate_experimental_features_policy(
+                checked_data,
+                mode_norm=mode_norm,
+                first_phase=first_phase,
+                written_paths=written_switch_paths,
+            )
         )
         has_policy_errors = any(
             issue.severity == SEVERITY_ERROR
@@ -2017,12 +2202,22 @@ class ValidationEngine:
         )
         policy_issues = conversion_issues + clash_issues + feature_issues
         if has_policy_errors and not continue_on_error:
+            early_issues = [
+                *policy_issues,
+                *(
+                    replace(
+                        invalid_field_result(exc).to_issue(),
+                        phase=first_phase,
+                    )
+                    for exc in policy_invalid_fields.values()
+                ),
+            ]
             return (
                 ValidationReport(
                     phases=[
                         PhaseReport(
                             phase=first_phase,
-                            issues=policy_issues,
+                            issues=early_issues,
                             yaml_in=str(source_path) if source_path else None,
                             extra={"rule_evaluations": [policy_record.to_dict()]},
                         )
@@ -2039,6 +2234,7 @@ class ValidationEngine:
         document_phases: list[str] = []
         working_data = checked_data
         has_errors = has_policy_errors or bool(clash_issues)
+        phase_a_invalid_fields: dict[str, InvalidFieldValue] = {}
 
         if "A" in pipeline_norm:
             findings: dict[str, Any] = {}
@@ -2047,6 +2243,8 @@ class ValidationEngine:
                 source_path=source_path,
                 forcing=forcing_norm,
                 findings_out=findings,
+                written_switch_paths=written_switch_paths,
+                invalid_fields_out=phase_a_invalid_fields,
             )
             phases.append(phase_a_report)
             if want_document:
@@ -2088,6 +2286,7 @@ class ValidationEngine:
                 mode=mode_norm,
                 base_dir=bound_base_dir,
                 typed_model=phase_b_typed_source,
+                written_switch_paths=written_switch_paths,
             )
             phases.append(phase_b_report)
             if not phase_b_report.has_errors:
@@ -2124,6 +2323,12 @@ class ValidationEngine:
                 str(source_path) if source_path else None,
             )
         _prepend_rule_evaluations(phases, [policy_record.to_dict()])
+        _append_unreported_invalid_switches(
+            phases,
+            {**policy_invalid_fields, **phase_a_invalid_fields},
+            first_phase=first_phase,
+            yaml_in=str(source_path) if source_path else None,
+        )
 
         checks_failed = any(p.has_errors for p in phases)
         if (

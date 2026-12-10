@@ -1,4 +1,6 @@
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
+from dataclasses import replace
 from functools import lru_cache
 import hashlib
 import io
@@ -536,6 +538,40 @@ def _phase_a_physics_read_view(user_data: object) -> object | None:
     return _phase_a_read_view(probe)
 
 
+def _vertical_layers_applicability_in_phase_a(
+    user_data: object,
+    *,
+    written_paths: Mapping[str, str] | None = None,
+):
+    """Decide three-valued applicability for ``vertical_layer_dimensions``.
+
+    Partial site-only mappings that omit ``model.physics`` altogether default to
+    ``"applies"`` so standalone unit calls to :func:`validate_nlayer_dimensions`
+    and :func:`validate_nlayer_limit` keep checking their sites; full configs
+    consult the compiled schema ``read_when`` graph via
+    :func:`~..applicability.decide_rule_applicability`.
+    """
+    from ..applicability import RuleApplicability, decide_rule_applicability
+    from ..catalogue.rules_core import STATIC_RULE_CATALOGUE
+    from ..rules.typed_view import TypedConfigView
+
+    if not isinstance(user_data, Mapping):
+        return RuleApplicability("applies"), {}
+    model = user_data.get("model")
+    physics = model.get("physics") if isinstance(model, Mapping) else None
+    if not isinstance(physics, Mapping) or not physics:
+        return RuleApplicability("applies"), {}
+
+    invalid: dict[str, Any] = {}
+    decision = decide_rule_applicability(
+        STATIC_RULE_CATALOGUE["vertical_layer_dimensions"],
+        TypedConfigView.from_mapping(user_data),
+        written_paths=written_paths,
+        invalid_out=invalid,
+    )
+    return decision, invalid
+
+
 def _vertical_layers_active_in_phase_a(user_data: object) -> bool:
     """Return True when ``vertical_layers`` dimension/limit checks apply in the pre-check.
 
@@ -544,10 +580,11 @@ def _vertical_layers_active_in_phase_a(user_data: object) -> bool:
     :func:`validate_nlayer_limit` keep checking their sites; full configs with
     ``model.physics`` consult the compiled schema ``read_when`` graph (gh#2687).
     """
-    view = _phase_a_physics_read_view(user_data)
-    if view is None:
-        return True
-    return not _phase_a_field_unread(view, "sites[0].properties.vertical_layers")
+    decision, _ = _vertical_layers_applicability_in_phase_a(user_data)
+    return decision.value == "applies"
+
+
+_DEFAULT_VERTICAL_LAYERS_ACTIVE_IN_PHASE_A = _vertical_layers_active_in_phase_a
 
 
 def _spartacus_active_in_phase_a(user_data: object) -> bool:
@@ -2717,6 +2754,9 @@ def annotate_missing_parameters(
         )
         legacy_soil = _uses_legacy_observed_soil(raw_user_data)
         soil_conflicts = _soil_contract_conflicts(raw_user_data)
+        from ..applicability import capture_written_switch_paths
+
+        written_switch_paths = capture_written_switch_paths(raw_user_data)
         original_yaml_content, user_data = prepare_structure_document(
             original_yaml_content, raw_user_data
         )
@@ -2741,13 +2781,20 @@ def annotate_missing_parameters(
             message=f"Invalid YAML: {e}",
         )
 
+    # Decide vertical_layer_dimensions applicability before running nlayer checks.
+    vl_decision, _ = _vertical_layers_applicability_in_phase_a(
+        user_data, written_paths=written_switch_paths
+    )
+    vl_active = vl_decision.value == "applies"
+    vl_blocked_by = vl_decision.blocked_by
+
     # Validate nlayer limit first so oversized nlayer values are reported cleanly
     # instead of triggering unbounded array padding.
-    nlayer_limit_errors = validate_nlayer_limit(user_data)
+    nlayer_limit_errors = validate_nlayer_limit(user_data) if vl_active else []
 
     # Validate nlayer dimensions if nlayer is provided
     dimension_errors = []
-    if nlayer is not None:
+    if vl_active and nlayer is not None:
         user_data, dimension_errors = validate_nlayer_dimensions(
             user_data, nlayer, per_site=nlayer_per_site
         )
@@ -2924,10 +2971,21 @@ def annotate_missing_parameters(
         forcing_warnings=forcing_warnings,
         migration_errors=migration_errors,
     )
-    vl_active = _vertical_layers_active_in_phase_a(user_data)
+    if vl_blocked_by:
+        from ..catalogue.rules_core import rule_blocked_result
+
+        issues.append(
+            replace(
+                rule_blocked_result(
+                    "vertical_layer_dimensions", vl_blocked_by
+                ).to_issue(),
+                phase="A",
+            )
+        )
     forcing_deferred = forcing == "on" and forcing_file_is_runtime(user_data)
     rule_evals = _build_phase_a_rule_evaluations(
         vl_active=vl_active,
+        vl_blocked_by=vl_blocked_by,
         nlayer_limit_errors=nlayer_limit_errors,
         dimension_errors=dimension_errors,
         forcing_ran=(forcing == "on"),
@@ -2952,6 +3010,7 @@ def annotate_missing_parameters(
 def _build_phase_a_rule_evaluations(
     *,
     vl_active: bool = False,
+    vl_blocked_by: Sequence[str] = (),
     nlayer_limit_errors=None,
     dimension_errors=None,
     dimension_error_exc: BaseException | None = None,
@@ -3016,6 +3075,15 @@ def _build_phase_a_rule_evaluations(
                 blocks=True,
                 issue_count=1,
                 error=f"{type(dimension_error_exc).__name__}: {dimension_error_exc}",
+            )
+        )
+    elif vl_blocked_by:
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="vertical_layer_dimensions",
+                status="skipped",
+                issue_count=1,
+                blocked_by=tuple(vl_blocked_by),
             )
         )
     elif not vl_active:

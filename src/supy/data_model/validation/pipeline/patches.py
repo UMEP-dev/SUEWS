@@ -20,6 +20,7 @@ from datetime import datetime
 import math
 from typing import Any
 
+from ...core.field_errors import InvalidFieldValue
 from ...core.model import RCMethod
 from ...core.state import SOILSTORE_DRY_START_MM
 from ...core.type import (
@@ -28,6 +29,9 @@ from ...core.type import (
 )
 from ..core.yaml_helpers import (
     DLSCheck,
+    _is_stebbs_nested_block,
+    _legacy_stebbs_master_value,
+    _parse_stebbs_enabled_value,
     get_ref_or_bare,
     get_stebbs_block,
     get_stebbsmethod_value,
@@ -700,6 +704,23 @@ def _read_physics_mapping(yaml_data: Mapping[str, Any]) -> Mapping[str, Any]:
     return physics if isinstance(physics, Mapping) else {}
 
 
+def _is_stebbs_enabled_for_temps(physics: Mapping[str, Any]) -> bool:
+    """Return True unless STEBBS is explicitly disabled, without reading ``parameter_source``.
+
+    When ``model.physics.stebbs`` is omitted (e.g. standalone site-only
+    initialisation fixtures), treat STEBBS as active to match
+    ``get_stebbsmethod_value({}) is None != 0``.
+    """
+    if "stebbs" not in physics:
+        return True
+    raw_stebbs = physics["stebbs"]
+    if _is_stebbs_nested_block(raw_stebbs):
+        if "enabled" not in raw_stebbs:
+            return False
+        return _parse_stebbs_enabled_value(unwrap_entry(raw_stebbs["enabled"]))
+    return _legacy_stebbs_master_value(raw_stebbs) != 0
+
+
 def plan_surface_temperature_patches(
     yaml_data: Mapping[str, Any],
     start_date: str,
@@ -712,7 +733,7 @@ def plan_surface_temperature_patches(
     plan = PatchPlan()
     month = datetime.strptime(start_date, "%Y-%m-%d").month
     physics = _read_physics_mapping(yaml_data)
-    stebbs_enabled = get_stebbsmethod_value(physics) != 0
+    stebbs_enabled = _is_stebbs_enabled_for_temps(physics)
 
     for site_idx, site in enumerate(_iter_sites(yaml_data)):
         if not isinstance(site, Mapping):
@@ -1704,11 +1725,14 @@ def detect_wwr_same_surface_contradictions(
     exact archetype properties to be non-null and equal to wall layers.
     """
     physics = _read_physics_mapping(yaml_data)
-    if get_stebbsmethod_value(physics) != 1:
+    try:
+        if get_stebbsmethod_value(physics) != 1:
+            return []
+        stebbs_phys = get_stebbs_block(physics)
+        same_albedo_wall = get_value_safe(stebbs_phys, "same_albedo_wall")
+        same_emissivity_wall = get_value_safe(stebbs_phys, "same_emissivity_wall")
+    except InvalidFieldValue:
         return []
-    stebbs_phys = get_stebbs_block(physics)
-    same_albedo_wall = get_value_safe(stebbs_phys, "same_albedo_wall")
-    same_emissivity_wall = get_value_safe(stebbs_phys, "same_emissivity_wall")
     if same_albedo_wall != 1 and same_emissivity_wall != 1:
         return []
 

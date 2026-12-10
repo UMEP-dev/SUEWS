@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 import pytz
 
 from ....constants import SEC_PER_HOUR
+from ...core.field_errors import InvalidFieldValue
 from ...core.field_renames import (
     RAW_YAML_FIELD_RENAMES,
     STEBBS_PHYSICS_LEAF_RENAMES,
@@ -289,10 +290,13 @@ def _parse_stebbs_enabled_value(raw):
             return True
         if lowered in _STEBBS_BOOL_FALSE:
             return False
-    raise ValueError("model.physics.stebbs.enabled expects a boolean value.")
+    raise InvalidFieldValue(
+        "model.physics.stebbs.enabled",
+        "model.physics.stebbs.enabled expects a boolean value.",
+    )
 
 
-def _parse_stebbs_parameters_value(raw):
+def _parse_stebbs_parameters_value(raw, *, path: str = "model.physics.stebbs.parameters"):
     """Parse ``stebbs.parameters`` with Pydantic-compatible enum coercion."""
     raw = _unwrap_enum_scalar(raw)
     if isinstance(raw, bool):
@@ -303,7 +307,7 @@ def _parse_stebbs_parameters_value(raw):
             return raw
     elif isinstance(raw, float) and raw in (1.0, 2.0):
         return int(raw)
-    raise ValueError("model.physics.stebbs.parameters expects integer 1 or 2.")
+    raise InvalidFieldValue(path, f"{path} expects integer 1 or 2.")
 
 
 def _fold_stebbs_public_keys(stebbs_block):
@@ -386,6 +390,11 @@ def get_stebbsmethod_value(physics):
     if stebbs_block:
         # Validate a present parameters value even when disabled, matching the
         # Pydantic field contract and the Rust bridge flattening pre-pass.
+        param_path = (
+            "model.physics.stebbs.parameter_source"
+            if "parameter_source" in stebbs_block and "parameters" not in stebbs_block
+            else "model.physics.stebbs.parameters"
+        )
         raw_parameters = get_value_safe(
             _fold_stebbs_public_keys(stebbs_block),
             "parameters",
@@ -394,7 +403,7 @@ def get_stebbsmethod_value(physics):
         parameters = (
             1
             if raw_parameters is _STEBBS_MISSING
-            else _parse_stebbs_parameters_value(raw_parameters)
+            else _parse_stebbs_parameters_value(raw_parameters, path=param_path)
         )
         enabled = _parse_stebbs_enabled_value(
             get_value_safe(stebbs_block, "enabled", False)

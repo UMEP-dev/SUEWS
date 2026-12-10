@@ -1,0 +1,533 @@
+"""Three-valued pre-execution rule applicability over schema read conditions (gh#2666).
+
+Before any rule body runs, the validator decides each rule's applicability in
+three values (``"applies"``, ``"does_not_apply"``, ``"unknown"``) from the
+schema read conditions of the switches it depends on plus its declared guards.
+A malformed or unreadable switch is reported once as a configuration error
+naming it as written, and every rule that depends on it is recorded as skipped
+(``blocked_by``) rather than reporting a validator fault.
+"""
+
+from __future__ import annotations
+
+import copy
+from functools import lru_cache
+from importlib.resources import files
+from typing import Any
+
+import pytest
+import yaml
+
+from supy.data_model.core.read_when import IRRIGATION_WEEKDAYS
+from supy.data_model.validation import validate_config
+from supy.data_model.validation.catalogue import rules_core
+from supy.data_model.validation.catalogue.rules_core import (
+    RulesRegistry,
+    ValidationContext,
+)
+from supy.data_model.validation.pipeline.science_checks import (
+    collect_science_suggestions,
+    run_scientific_adjustment_pipeline,
+)
+from supy.data_model.validation.read_conditions import ALWAYS, compile_activation_graph
+from supy.data_model.validation.rules.typed_view import TypedConfigView
+
+pytestmark = [
+    pytest.mark.unit,
+    pytest.mark.cfg,
+    pytest.mark.contract("C-VALID"),
+]
+
+_STEBBS_ENABLED_DEPENDENT_RULES: frozenset[str] = frozenset({
+    "experimental_features",
+    "physics_params",
+    "option_dependencies",
+    "archetype_properties",
+    "occupants_metabolism",
+    "daylight_control",
+    "internal_shading",
+    "stebbs_props",
+    "setpoint",
+    "rcmethod",
+    "same_albedo",
+    "same_emissivity",
+    "forcing_height",
+    "initial_state_temperatures",
+    "rcmethod_capacity_fix",
+    "disabled_scheme_nullification",
+    "setpoint_cleanup",
+    "wwr_wall_window_cleanup",
+})
+
+_STEBBS_PLANNER_RULES: frozenset[str] = frozenset({
+    "initial_state_temperatures",
+    "rcmethod_capacity_fix",
+    "disabled_scheme_nullification",
+    "setpoint_cleanup",
+    "wwr_wall_window_cleanup",
+})
+
+# Every canonical switch that gates or feeds rule applicability in the catalogue,
+# paired with the rules that must be held back (blocked_by) when that switch is
+# invalid in an active context.
+_EXPECTED_GATING_SWITCH_DEPENDENTS: dict[str, frozenset[str]] = {
+    "model.physics.net_radiation": frozenset({
+        "vertical_layer_dimensions",
+        "physics_params",
+        "option_dependencies",
+        "forcing_height",
+    }),
+    "model.physics.emissions": frozenset({
+        "physics_params",
+        "option_dependencies",
+        "disabled_scheme_nullification",
+    }),
+    "model.physics.storage_heat": frozenset({
+        "vertical_layer_dimensions",
+        "physics_params",
+        "option_dependencies",
+        "disabled_scheme_nullification",
+    }),
+    "model.physics.ohm_inc_qf": frozenset({
+        "physics_params",
+        "option_dependencies",
+    }),
+    "model.physics.ehc_surface_coupling": frozenset({
+        "disabled_scheme_nullification",
+    }),
+    "model.physics.roughness_length_momentum": frozenset({
+        "physics_params",
+    }),
+    "model.physics.roughness_length_heat": frozenset({
+        "physics_params",
+    }),
+    "model.physics.stability": frozenset({
+        "physics_params",
+        "option_dependencies",
+    }),
+    "model.physics.soil_moisture": frozenset({
+        "physics_params",
+        "option_dependencies",
+    }),
+    "model.physics.water_use": frozenset({
+        "physics_params",
+        "irrigation",
+    }),
+    "model.physics.roughness_sublayer": frozenset({
+        "physics_params",
+        "option_dependencies",
+    }),
+    "model.physics.frontal_area_index": frozenset({
+        "physics_params",
+        "morphology",
+    }),
+    "model.physics.roughness_sublayer_level": frozenset({
+        "physics_params",
+    }),
+    "model.physics.surface_conductance": frozenset({
+        "physics_params",
+    }),
+    "model.physics.snow_use": frozenset({
+        "experimental_features",
+        "physics_params",
+    }),
+    "model.physics.stebbs.enabled": _STEBBS_ENABLED_DEPENDENT_RULES,
+    "model.physics.stebbs.parameters": frozenset({
+        "option_dependencies",
+        "archetype_properties",
+        "occupants_metabolism",
+        "daylight_control",
+        "internal_shading",
+        "stebbs_props",
+        "setpoint",
+        "forcing_height",
+        "wwr_wall_window_cleanup",
+    }),
+    "model.physics.stebbs.capacitance": frozenset({
+        "physics_params",
+        "option_dependencies",
+        "rcmethod",
+        "rcmethod_capacity_fix",
+        "wwr_wall_window_cleanup",
+    }),
+    "model.physics.stebbs.setpoint": frozenset({
+        "physics_params",
+        "setpoint",
+        "setpoint_cleanup",
+    }),
+    "model.physics.stebbs.same_albedo_wall": frozenset({
+        "physics_params",
+        "same_albedo",
+        "wwr_wall_window_cleanup",
+    }),
+    "model.physics.stebbs.same_albedo_roof": frozenset({
+        "physics_params",
+        "same_albedo",
+    }),
+    "model.physics.stebbs.same_emissivity_wall": frozenset({
+        "physics_params",
+        "same_emissivity",
+        "wwr_wall_window_cleanup",
+    }),
+    "model.physics.stebbs.same_emissivity_roof": frozenset({
+        "physics_params",
+        "same_emissivity",
+    }),
+    **{
+        f"sites.*.properties.irrigation.daywat.{day}": frozenset({"irrigation"})
+        for day in IRRIGATION_WEEKDAYS
+    },
+}
+
+
+@lru_cache(maxsize=1)
+def _sample_config() -> dict[str, Any]:
+    text = (files("supy") / "sample_data" / "sample_config.yml").read_text(
+        encoding="utf-8"
+    )
+    return yaml.safe_load(text)
+
+
+def _fresh_sample() -> dict[str, Any]:
+    return copy.deepcopy(_sample_config())
+
+
+def _all_issues(report) -> list[Any]:
+    return [issue for phase in report.phases for issue in phase.issues]
+
+
+def _records_by_id(report) -> dict[str, dict[str, Any]]:
+    return {rec["rule_id"]: rec for rec in report.rule_evaluations}
+
+
+def _mutate_switch(
+    cfg: dict[str, Any], switch_pattern: str, invalid_value: Any
+) -> str:
+    """Place *invalid_value* on *switch_pattern* in an active parent context.
+
+    Returns the exact user-written dotted path expected in diagnostics.
+    """
+    physics = cfg["model"]["physics"]
+    written_path = switch_pattern
+    if switch_pattern == "model.physics.snow":
+        physics.pop("snow_use", None)
+        physics["snow"] = invalid_value
+    elif switch_pattern == "model.physics.snow_use":
+        physics.pop("snow", None)
+        physics["snow_use"] = invalid_value
+    elif switch_pattern == "model.physics.water_use":
+        physics["water_use"] = invalid_value
+        cfg["sites"][0]["properties"]["irrigation"]["daywat"]["monday"] = 1.0
+    elif switch_pattern == "model.physics.ohm_inc_qf":
+        physics["storage_heat"] = {"value": 1}
+        physics["ohm_inc_qf"] = invalid_value
+    elif switch_pattern == "model.physics.ehc_surface_coupling":
+        physics["storage_heat"] = {"value": 5}
+        physics["ehc_surface_coupling"] = invalid_value
+    elif switch_pattern == "model.physics.stebbs.parameter_source":
+        stebbs = physics["stebbs"]
+        stebbs["enabled"] = True
+        stebbs.pop("parameters", None)
+        stebbs["parameter_source"] = invalid_value
+    elif switch_pattern == "model.physics.stebbs.parameters":
+        stebbs = physics["stebbs"]
+        stebbs["enabled"] = True
+        stebbs.pop("parameter_source", None)
+        stebbs["parameters"] = invalid_value
+    elif switch_pattern == "model.physics.stebbs.enabled":
+        physics["stebbs"]["enabled"] = invalid_value
+    elif switch_pattern.startswith("model.physics.stebbs."):
+        leaf = switch_pattern.removeprefix("model.physics.stebbs.")
+        physics["stebbs"]["enabled"] = True
+        physics["stebbs"][leaf] = invalid_value
+    elif switch_pattern.startswith("model.physics."):
+        leaf = switch_pattern.removeprefix("model.physics.")
+        physics[leaf] = invalid_value
+    elif switch_pattern.startswith("sites.*.properties.irrigation.daywat."):
+        day = switch_pattern.removeprefix("sites.*.properties.irrigation.daywat.")
+        physics["water_use"] = {"value": 0}
+        cfg["sites"][0]["properties"]["irrigation"]["daywat"][day] = invalid_value
+        written_path = f"sites[0].properties.irrigation.daywat.{day}"
+    else:
+        raise AssertionError(f"Unhandled switch pattern: {switch_pattern}")
+    return written_path
+
+
+def test_applicability_decided_before_any_rule_body_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every rule's applicability is decided before the first rule body runs."""
+    events: list[tuple[str, str]] = []
+    orig_decide = rules_core.decide_rule_applicability
+
+    def _spy_decide(meta, view, **kwargs):
+        events.append(("decide", meta.rule_id))
+        return orig_decide(meta, view, **kwargs)
+
+    monkeypatch.setattr(rules_core, "decide_rule_applicability", _spy_decide)
+
+    wrapped_rules = {}
+    for rid, fn in RulesRegistry.rules.items():
+
+        def _make_wrapper(rule_id: str, orig_fn):
+            def _wrapped(ctx):
+                events.append(("run", rule_id))
+                return orig_fn(ctx)
+
+            return _wrapped
+
+        wrapped_rules[rid] = _make_wrapper(rid, fn)
+    monkeypatch.setattr(RulesRegistry, "rules", wrapped_rules)
+
+    cfg = _fresh_sample()
+    cfg["model"]["physics"]["stebbs"]["enabled"] = "maybe"
+    ctx = ValidationContext(yaml_data=cfg, start_date="2012-01-01", model_year=2012, profile="dev")
+    registry = RulesRegistry(context=ctx)
+    _, records = registry.run_validation_with_records(profile="dev")
+
+    decide_indices = [i for i, (kind, _) in enumerate(events) if kind == "decide"]
+    run_indices = [i for i, (kind, _) in enumerate(events) if kind == "run"]
+    assert decide_indices, "no applicability decisions were recorded"
+    assert run_indices, "expected unaffected rules to run"
+    assert max(decide_indices) < min(run_indices), (
+        "every rule's applicability must be decided before any rule body executes"
+    )
+
+    ran_ids = {rid for kind, rid in events if kind == "run"}
+    rec_by_id = {rec.rule_id: rec for rec in records}
+    # Rules with does_not_apply (irrigation) or unknown (STEBBS-dependent) never ran.
+    assert rec_by_id["irrigation"].status == "skipped"
+    assert rec_by_id["irrigation"].blocked_by == ()
+    assert "irrigation" not in ran_ids
+    for rid in ("physics_params", "option_dependencies", "rcmethod", "setpoint", "forcing_height"):
+        assert rec_by_id[rid].status == "skipped"
+        assert rec_by_id[rid].blocked_by == ("model.physics.stebbs.enabled",)
+        assert rid not in ran_ids
+
+
+def test_hand_written_read_condition_predicates_removed_and_read_when_paths_valid() -> None:
+    """Rules take schema read conditions from the activation graph, not hand-written clones."""
+    for legacy_name in (
+        "_when_stebbs_active",
+        "_when_snow_active",
+        "_when_spartacus_active",
+        "_when_stebbs_default",
+    ):
+        assert not hasattr(rules_core, legacy_name), (
+            f"legacy hand-written predicate {legacy_name} still exists on rules_core"
+        )
+
+    graph = compile_activation_graph()
+    catalogue = RulesRegistry.catalogue()
+    declared_paths = [
+        (rid, path)
+        for rid, meta in catalogue.items()
+        for path in meta.read_when_paths
+    ]
+    assert declared_paths, "expected rules to declare schema read_when_paths"
+    for rid, path in declared_paths:
+        assert path in graph.nodes, f"rule {rid!r} references unknown schema path {path!r}"
+        assert graph.condition(path) != ALWAYS, (
+            f"rule {rid!r} declares unconditional path {path!r} in read_when_paths"
+        )
+
+
+def test_gating_switches_table_matches_catalogue() -> None:
+    """Our parametrised switch table covers 100% of switches gating rules in the catalogue."""
+    from supy.data_model.validation import (  # ruff: ignore[import-outside-top-level]
+        gating_switches_for_catalogue,
+    )
+
+    discovered = gating_switches_for_catalogue(RulesRegistry.catalogue())
+    assert discovered == frozenset(_EXPECTED_GATING_SWITCH_DEPENDENTS)
+
+
+def test_stebbs_enabled_maybe_in_dev_mode_verdict_and_single_error() -> None:
+    """gh#2666 witness: stebbs.enabled='maybe' in dev mode gives cannot_run, 0 faults, 1 error."""
+    cfg = _fresh_sample()
+    cfg["model"]["physics"]["stebbs"]["enabled"] = "maybe"
+
+    report = validate_config(cfg, mode="dev")
+
+    assert report.verdict == "cannot_run"
+    issues = _all_issues(report)
+    codes = [issue.code for issue in issues]
+    assert not [c for c in codes if c.startswith("VALIDATOR.RULE_FAILED.")]
+    assert "MODE.DEV.EXPERIMENTAL_FEATURE" not in codes
+    assert not [r for r in report.rule_evaluations if r["status"] == "incomplete"]
+
+    invalid_issues = [i for i in issues if i.code == "VALIDATOR.INVALID_FIELD_VALUE"]
+    assert len(invalid_issues) == 1
+    assert invalid_issues[0].severity == "ERROR"
+    assert invalid_issues[0].yaml_path == "model.physics.stebbs.enabled"
+
+    records = _records_by_id(report)
+    for rid in _STEBBS_ENABLED_DEPENDENT_RULES:
+        assert rid in records, f"missing evaluation record for {rid}"
+        assert records[rid]["status"] == "skipped", (rid, records[rid])
+        assert "model.physics.stebbs.enabled" in records[rid].get("blocked_by", ()), (
+            rid,
+            records[rid],
+        )
+        assert f"VALIDATOR.RULE_SKIPPED.{rid}".upper() in codes
+
+
+@pytest.mark.parametrize("pipeline", ["A", "B", "AB", "ABC"])
+@pytest.mark.parametrize(
+    "switch_pattern",
+    ["model.physics.stebbs.enabled", "model.physics.net_radiation"],
+)
+def test_invalid_switch_reported_once_across_pipelines(
+    pipeline: str, switch_pattern: str
+) -> None:
+    """Every pipeline slice reports an invalid switch once as a blocking error."""
+    cfg = _fresh_sample()
+    written_path = _mutate_switch(cfg, switch_pattern, "maybe")
+
+    report = validate_config(cfg, mode="dev", pipeline=pipeline, _internal=True)
+
+    assert report.verdict == "cannot_run"
+    issues = _all_issues(report)
+    assert not [i for i in issues if i.code.startswith("VALIDATOR.RULE_FAILED.")]
+    invalid_issues = [i for i in issues if i.code == "VALIDATOR.INVALID_FIELD_VALUE"]
+    assert len(invalid_issues) == 1, [(i.phase, i.yaml_path) for i in invalid_issues]
+    assert invalid_issues[0].severity == "ERROR"
+    assert invalid_issues[0].yaml_path == written_path
+
+
+@pytest.mark.parametrize(
+    ("switch_pattern", "expected_dependents"),
+    [
+        *sorted(_EXPECTED_GATING_SWITCH_DEPENDENTS.items()),
+        ("model.physics.snow", _EXPECTED_GATING_SWITCH_DEPENDENTS["model.physics.snow_use"]),
+        (
+            "model.physics.stebbs.parameter_source",
+            _EXPECTED_GATING_SWITCH_DEPENDENTS["model.physics.stebbs.parameters"],
+        ),
+    ],
+    ids=lambda item: item if isinstance(item, str) else "dependents",
+)
+@pytest.mark.parametrize("invalid_value", ["maybe", 999])
+def test_every_gating_switch_invalid_holds_back_dependent_rules(
+    switch_pattern: str,
+    expected_dependents: frozenset[str],
+    invalid_value: Any,
+) -> None:
+    """Each switch that gates a rule gives cannot_run, 0 faults, 1 error, and holds back dependents."""
+    cfg = _fresh_sample()
+    written_path = _mutate_switch(cfg, switch_pattern, invalid_value)
+
+    report = validate_config(cfg, mode="dev")
+
+    assert report.verdict == "cannot_run"
+    issues = _all_issues(report)
+    codes = [issue.code for issue in issues]
+    assert not [c for c in codes if c.startswith("VALIDATOR.RULE_FAILED.")], codes
+    assert not [r for r in report.rule_evaluations if r["status"] == "incomplete"]
+
+    invalid_issues = [i for i in issues if i.code == "VALIDATOR.INVALID_FIELD_VALUE"]
+    assert len(invalid_issues) == 1, [(i.phase, i.yaml_path) for i in invalid_issues]
+    assert invalid_issues[0].severity == "ERROR"
+    assert invalid_issues[0].yaml_path == written_path
+
+    records = _records_by_id(report)
+    for rid in expected_dependents:
+        assert rid in records, f"{switch_pattern}: missing evaluation record for {rid}"
+        assert records[rid]["status"] == "skipped", (switch_pattern, rid, records[rid])
+        assert written_path in records[rid].get("blocked_by", ()), (
+            switch_pattern,
+            rid,
+            records[rid],
+        )
+        assert f"VALIDATOR.RULE_SKIPPED.{rid}".upper() in codes
+
+
+def test_decide_rule_and_catalogue_applicability_three_values() -> None:
+    """Direct API returns applies, does_not_apply, or unknown with blocked_by."""
+    from supy.data_model.validation import (  # ruff: ignore[import-outside-top-level]
+        RuleApplicability,
+        decide_catalogue_applicability,
+        decide_rule_applicability,
+    )
+
+    catalogue = RulesRegistry.catalogue()
+    rc_meta = catalogue["rcmethod"]
+
+    cfg_off = _fresh_sample()
+    assert (
+        decide_rule_applicability(rc_meta, TypedConfigView.from_mapping(cfg_off))
+        == RuleApplicability("does_not_apply")
+    )
+
+    cfg_on = _fresh_sample()
+    cfg_on["model"]["physics"]["stebbs"]["enabled"] = True
+    assert (
+        decide_rule_applicability(rc_meta, TypedConfigView.from_mapping(cfg_on))
+        == RuleApplicability("applies")
+    )
+
+    cfg_bad = _fresh_sample()
+    cfg_bad["model"]["physics"]["stebbs"]["enabled"] = "maybe"
+    decisions, invalid = decide_catalogue_applicability(
+        [("rcmethod", rc_meta), ("geographic", catalogue["geographic"])],
+        TypedConfigView.from_mapping(cfg_bad),
+    )
+    assert decisions["rcmethod"] == RuleApplicability(
+        "unknown", blocked_by=("model.physics.stebbs.enabled",)
+    )
+    assert decisions["geographic"] == RuleApplicability("applies")
+    assert list(invalid) == ["model.physics.stebbs.enabled"]
+
+    # Kleene three-valued short-circuiting: with every daywat == 0.0, irrigation
+    # does not apply even when water_use is invalid; with monday == 1.0 it is unknown.
+    irr_meta = catalogue["irrigation"]
+    cfg_irr_off = _fresh_sample()
+    cfg_irr_off["model"]["physics"]["water_use"] = "maybe"
+    assert (
+        decide_rule_applicability(irr_meta, TypedConfigView.from_mapping(cfg_irr_off))
+        == RuleApplicability("does_not_apply")
+    )
+    cfg_irr_on = _fresh_sample()
+    cfg_irr_on["model"]["physics"]["water_use"] = "maybe"
+    cfg_irr_on["sites"][0]["properties"]["irrigation"]["daywat"]["monday"] = 1.0
+    assert (
+        decide_rule_applicability(irr_meta, TypedConfigView.from_mapping(cfg_irr_on))
+        == RuleApplicability("unknown", blocked_by=("model.physics.water_use",))
+    )
+
+
+def test_direct_planner_entry_points_hold_back_on_malformed_switch() -> None:
+    """Direct calls to suggest/apply planners never crash on a malformed switch."""
+    cfg = _fresh_sample()
+    cfg["model"]["physics"]["stebbs"]["enabled"] = "maybe"
+
+    suggest_errors = []
+    suggest_records = []
+    collect_science_suggestions(
+        cfg, "2012-01-01", 2012, errors=suggest_errors, records=suggest_records
+    )
+
+    apply_errors = []
+    apply_records = []
+    run_scientific_adjustment_pipeline(
+        cfg, "2012-01-01", 2012, errors=apply_errors, records=apply_records
+    )
+
+    for label, err_list, rec_list in (
+        ("suggest", suggest_errors, suggest_records),
+        ("apply", apply_errors, apply_records),
+    ):
+        assert not [
+            r for r in err_list if str(r.code).startswith("VALIDATOR.RULE_FAILED.")
+        ], label
+        invalid = [r for r in err_list if r.code == "VALIDATOR.INVALID_FIELD_VALUE"]
+        assert len(invalid) == 1, (label, invalid)
+        assert invalid[0].path == "model.physics.stebbs.enabled"
+        by_id = {rec.rule_id: rec for rec in rec_list}
+        for rid in _STEBBS_PLANNER_RULES:
+            assert by_id[rid].status == "skipped", (label, rid, by_id[rid])
+            assert by_id[rid].blocked_by == ("model.physics.stebbs.enabled",), (
+                label,
+                rid,
+                by_id[rid],
+            )

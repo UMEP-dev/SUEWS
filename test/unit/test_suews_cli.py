@@ -343,6 +343,85 @@ def test_schema_migrate_exits_nonzero_on_unsupported_migration_path(
         assert "No migration path available" in result.output
 
 
+_RELEASE_2025_11_20 = (
+    Path(__file__).resolve().parents[1]
+    / "fixtures"
+    / "release_configs"
+    / "2025.11.20.yml"
+)
+
+
+def test_schema_migrate_reads_unquoted_schema_version_as_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unquoted ``schema_version: 2025.12`` migrates as the quoted label does (#2749)."""
+    import yaml as _yaml
+    from supy.cmd import schema_cli
+    from supy.cmd.suews_cli import cli
+    from supy.data_model.configuration.version import CURRENT_SCHEMA_VERSION
+
+    # ARRANGE: skip only the post-write JSON Schema generation; the real
+    # SchemaMigrator and file I/O run. The same release file is written twice,
+    # once with the label quoted and once without.
+    monkeypatch.setattr(
+        schema_cli, "validate_file_against_schema", lambda *a, **kw: (True, [])
+    )
+    body = _RELEASE_2025_11_20.read_text(encoding="utf-8")
+    quoted_dir = tmp_path / "quoted"
+    unquoted_dir = tmp_path / "unquoted"
+    quoted_dir.mkdir()
+    unquoted_dir.mkdir()
+    (quoted_dir / "site.yml").write_text(
+        "schema_version: '2025.12'\n" + body, encoding="utf-8"
+    )
+    (unquoted_dir / "site.yml").write_text(
+        "schema_version: 2025.12\n" + body, encoding="utf-8"
+    )
+
+    # ACT
+    results = {
+        name: CliRunner().invoke(
+            cli, ["schema", "--quiet", "migrate", str(folder / "site.yml")]
+        )
+        for name, folder in (("quoted", quoted_dir), ("unquoted", unquoted_dir))
+    }
+
+    # ASSERT
+    for name, result in results.items():
+        assert result.exit_code == 0, (name, result.output)
+    quoted_doc = _yaml.safe_load(
+        (quoted_dir / "site.migrated.yml").read_text(encoding="utf-8")
+    )
+    unquoted_doc = _yaml.safe_load(
+        (unquoted_dir / "site.migrated.yml").read_text(encoding="utf-8")
+    )
+    assert unquoted_doc["schema_version"] == CURRENT_SCHEMA_VERSION
+    assert unquoted_doc == quoted_doc
+
+
+def test_schema_migrate_refuses_unquoted_label_with_quoting_advice(
+    tmp_path: Path,
+) -> None:
+    """An unquoted ``2025.10`` reads as 2025.1; the refusal names it and says to quote (#2749)."""
+    from supy.cmd.suews_cli import cli
+
+    # ARRANGE
+    config = tmp_path / "site.yml"
+    config.write_text("name: test\nschema_version: 2025.10\n", encoding="utf-8")
+
+    # ACT
+    result = CliRunner().invoke(cli, ["schema", "--quiet", "migrate", str(config)])
+
+    # ASSERT
+    assert result.exit_code == 1
+    assert not (tmp_path / "site.migrated.yml").exists()
+    err = " ".join(_stderr_or_output(result).split())
+    assert "No migration path available from schema 2025.1 " in err
+    assert "written without quotes" in err
+    assert "number 2025.1" in err
+    assert "'float' object" not in err
+
+
 @pytest.mark.parametrize("quiet_flag", [[], ["--quiet"]])
 def test_schema_migrate_dry_run_valid_config_writes_nothing(
     tmp_path: Path, quiet_flag: list[str]

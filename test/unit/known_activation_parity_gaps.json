@@ -342,8 +342,7 @@
             "sites[0].initial_states.walls[2].state",
             "sites[0].initial_states.walls[2].tin",
             "sites[0].properties.land_cover.bldgs.ohm_coef",
-            "sites[0].properties.land_cover.bldgs.thermal_layers.k",
-            "sites[0].properties.land_cover.bldgs.thermal_layers.rho_cp",
+            "sites[0].properties.land_cover.bldgs.thermal_layers",
             "sites[0].properties.land_cover.bsoil.ohm_coef",
             "sites[0].properties.land_cover.dectr.ohm_coef",
             "sites[0].properties.land_cover.evetr.ohm_coef",
@@ -352,6 +351,7 @@
             "sites[0].properties.land_cover.water.ohm_coef"
           ],
           "removed": [
+            "sites[0].properties.land_cover.bldgs.thermal_layers.dz",
             "sites[0].properties.land_cover.bsoil.thermal_layers.dz",
             "sites[0].properties.land_cover.dectr.thermal_layers.dz",
             "sites[0].properties.land_cover.evetr.thermal_layers.dz",
@@ -532,21 +532,21 @@
         },
         "precheck_only_unread": {
           "added": [
-            "sites[0].properties.land_cover.bsoil.thermal_layers.k",
-            "sites[0].properties.land_cover.bsoil.thermal_layers.rho_cp",
-            "sites[0].properties.land_cover.dectr.thermal_layers.k",
-            "sites[0].properties.land_cover.dectr.thermal_layers.rho_cp",
-            "sites[0].properties.land_cover.evetr.thermal_layers.k",
-            "sites[0].properties.land_cover.evetr.thermal_layers.rho_cp",
-            "sites[0].properties.land_cover.grass.thermal_layers.k",
-            "sites[0].properties.land_cover.grass.thermal_layers.rho_cp",
-            "sites[0].properties.land_cover.paved.thermal_layers.k",
-            "sites[0].properties.land_cover.paved.thermal_layers.rho_cp",
-            "sites[0].properties.land_cover.water.thermal_layers.k",
-            "sites[0].properties.land_cover.water.thermal_layers.rho_cp"
+            "sites[0].properties.land_cover.bsoil.thermal_layers",
+            "sites[0].properties.land_cover.dectr.thermal_layers",
+            "sites[0].properties.land_cover.evetr.thermal_layers",
+            "sites[0].properties.land_cover.grass.thermal_layers",
+            "sites[0].properties.land_cover.paved.thermal_layers",
+            "sites[0].properties.land_cover.water.thermal_layers"
           ],
           "removed": [
-            "sites[0].properties.land_cover.bldgs.thermal_layers.dz"
+            "sites[0].properties.land_cover.bldgs.thermal_layers.dz",
+            "sites[0].properties.land_cover.bsoil.thermal_layers.dz",
+            "sites[0].properties.land_cover.dectr.thermal_layers.dz",
+            "sites[0].properties.land_cover.evetr.thermal_layers.dz",
+            "sites[0].properties.land_cover.grass.thermal_layers.dz",
+            "sites[0].properties.land_cover.paved.thermal_layers.dz",
+            "sites[0].properties.land_cover.water.thermal_layers.dz"
           ]
         }
       },
@@ -940,7 +940,6 @@
           "stability=HOEGSTROM",
           "stebbs.enabled=False",
           "storage_heat=ANOHM",
-          "storage_heat=DyOHM_BUILDING",
           "storage_heat=OHM_WITHOUT_QF",
           "surface_conductance=JARVI",
           "surface_conductance=WARD",
@@ -1008,6 +1007,9 @@
             "sites[0].properties.land_cover.bldgs.ohm_coef.summer_wet",
             "sites[0].properties.land_cover.bldgs.ohm_coef.winter_dry",
             "sites[0].properties.land_cover.bldgs.ohm_coef.winter_wet",
+            "sites[0].properties.land_cover.bldgs.thermal_layers.dz",
+            "sites[0].properties.land_cover.bldgs.thermal_layers.k",
+            "sites[0].properties.land_cover.bldgs.thermal_layers.rho_cp",
             "sites[0].properties.land_cover.bsoil.ohm_coef.summer_dry",
             "sites[0].properties.land_cover.bsoil.ohm_coef.summer_wet",
             "sites[0].properties.land_cover.bsoil.ohm_coef.winter_dry",
@@ -1327,6 +1329,38 @@
       },
       {
         "settings": [
+          "storage_heat=DyOHM_BUILDING"
+        ],
+        "engine_only_visited": {
+          "added": [
+            "sites[0].properties.land_cover.bsoil.thermal_layers.dz",
+            "sites[0].properties.land_cover.bsoil.thermal_layers.k",
+            "sites[0].properties.land_cover.bsoil.thermal_layers.rho_cp",
+            "sites[0].properties.land_cover.dectr.thermal_layers.dz",
+            "sites[0].properties.land_cover.dectr.thermal_layers.k",
+            "sites[0].properties.land_cover.dectr.thermal_layers.rho_cp",
+            "sites[0].properties.land_cover.evetr.thermal_layers.dz",
+            "sites[0].properties.land_cover.evetr.thermal_layers.k",
+            "sites[0].properties.land_cover.evetr.thermal_layers.rho_cp",
+            "sites[0].properties.land_cover.grass.thermal_layers.dz",
+            "sites[0].properties.land_cover.grass.thermal_layers.k",
+            "sites[0].properties.land_cover.grass.thermal_layers.rho_cp",
+            "sites[0].properties.land_cover.paved.thermal_layers.dz",
+            "sites[0].properties.land_cover.paved.thermal_layers.k",
+            "sites[0].properties.land_cover.paved.thermal_layers.rho_cp",
+            "sites[0].properties.land_cover.water.thermal_layers.dz",
+            "sites[0].properties.land_cover.water.thermal_layers.k",
+            "sites[0].properties.land_cover.water.thermal_layers.rho_cp"
+          ],
+          "removed": []
+        },
+        "precheck_only_visited": {
+          "added": [],
+          "removed": []
+        }
+      },
+      {
+        "settings": [
           "storage_heat=EHC"
         ],
         "engine_only_visited": {
@@ -1555,6 +1589,9 @@
             "sites[0].properties.land_cover.bldgs.ohm_coef.summer_wet",
             "sites[0].properties.land_cover.bldgs.ohm_coef.winter_dry",
             "sites[0].properties.land_cover.bldgs.ohm_coef.winter_wet",
+            "sites[0].properties.land_cover.bldgs.thermal_layers.dz",
+            "sites[0].properties.land_cover.bldgs.thermal_layers.k",
+            "sites[0].properties.land_cover.bldgs.thermal_layers.rho_cp",
             "sites[0].properties.land_cover.bsoil.ohm_coef.summer_dry",
             "sites[0].properties.land_cover.bsoil.ohm_coef.summer_wet",
             "sites[0].properties.land_cover.bsoil.ohm_coef.winter_dry",

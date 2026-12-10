@@ -101,8 +101,10 @@ MODELPHYSICS_SUFFIX_RENAMES = {
 #   serves `2025.10` (gh#2733 gave each release its own label). One
 #   meaning differs: a 2025.10 `Wall*` construction property (`Wallx1`,
 #   `WallThickness`, `WallDensity` and the rest) describes walls and
-#   roof together, and these routes carry it to the walls only (gh#2742;
-#   the two initial surface temperatures are dropped as runtime state).
+#   roof together; the 2025.10 routes copy `Wallx1` to both wall and
+#   roof (`Roofx1` -> `RoofOuterCapFrac`, gh#2742), while the remaining
+#   `Wall*` construction properties carry to the walls only (and the two
+#   initial surface temperatures are dropped as runtime state).
 # * `2026.1` covers the 2026.1.28 shape (post-#879 STEBBS clean-up; still
 #   pre-#1261 setpoint split, still carries DeepSoilTemperature and the
 #   DHW volume bounds).
@@ -696,16 +698,33 @@ def _split_profile_fields(building_archetype: dict) -> bool:
     `setpointmethod` silently replaces the user's constant setpoints with the
     off-default profiles baked into `HeatingSetpointProfile` /
     `CoolingSetpointProfile` (heating 0 C, cooling 100 C).
+
+    gh#2711: when the `*Profile` destination is already set, the split would
+    replace one profile the user wrote with another, so it stops with
+    `YamlUpgradeError` naming both values instead. Every pair is checked
+    before anything is moved.
     """
     if not isinstance(building_archetype, dict):
         return False
-    split_any = False
+    to_split: list[tuple[str, float, dict]] = []
     for name, default_scalar in _PROFILE_RENAME_PAIRS:
         old = building_archetype.get(name)
         if not isinstance(old, dict):
             continue
         if "working_day" not in old and "holiday" not in old:
             continue
+        destination = name + "Profile"
+        if building_archetype.get(destination) is not None:
+            raise YamlUpgradeError(
+                f"building_archetype: {name!r} holds a day profile, which the "
+                f"conversion moves to {destination!r}, but {destination!r} is "
+                f"already set. {name}: {old!r}; {destination}: "
+                f"{building_archetype[destination]!r}. Keep only one of the two "
+                "profiles and convert again."
+            )
+        to_split.append((name, default_scalar, old))
+    split_any = False
+    for name, default_scalar, old in to_split:
         building_archetype[name + "Profile"] = old
         scalar = default_scalar
         working_day = old.get("working_day")
@@ -720,6 +739,49 @@ def _split_profile_fields(building_archetype: dict) -> bool:
         )
         split_any = True
     return split_any
+
+
+_SETPOINT_METHOD_SCHEDULED = 2
+
+
+def _select_scheduled_setpoint_method(cfg: dict) -> None:
+    """Select the scheduled setpoint method after a profile split (gh#2711).
+
+    A split setpoint profile is only used when `model.physics.setpointmethod`
+    is 2 (scheduled). When the file does not set the method, it is set to 2.
+    When the file already sets it to 2, the entry (value and any `ref`) is
+    kept as written. Any other value the user wrote is not replaced: the
+    conversion stops with `YamlUpgradeError` naming both values.
+    """
+    physics = cfg.setdefault("model", {}).setdefault("physics", {})
+    existing = physics.get("setpointmethod")
+    raw = existing.get("value") if isinstance(existing, dict) else existing
+    if raw is None:
+        if isinstance(existing, dict):
+            existing["value"] = _SETPOINT_METHOD_SCHEDULED
+        else:
+            physics["setpointmethod"] = {"value": _SETPOINT_METHOD_SCHEDULED}
+        _log(
+            "[yaml-upgrade]   set 'model.physics.setpointmethod' to "
+            f"{_SETPOINT_METHOD_SCHEDULED} (scheduled) for the split setpoint "
+            "profile"
+        )
+        return
+    if (
+        isinstance(raw, (int, float))
+        and not isinstance(raw, bool)
+        and raw == _SETPOINT_METHOD_SCHEDULED
+    ):
+        return
+    raise YamlUpgradeError(
+        f"model.physics.setpointmethod is {raw!r}, but the heating or cooling "
+        "setpoint in building_archetype holds a day profile, which the "
+        f"conversion moves to a '*Profile' field that is only used with "
+        f"setpointmethod {_SETPOINT_METHOD_SCHEDULED} (scheduled). Keep one: "
+        f"set setpointmethod to {_SETPOINT_METHOD_SCHEDULED} to use the "
+        f"profile, or give the setpoint a single value to keep setpointmethod "
+        f"{raw!r}; then convert again."
+    )
 
 
 def _migrate_2025_12_to_2026_1(cfg: dict) -> dict:
@@ -1937,8 +1999,7 @@ def _migrate_2026_1_to_2026_4(cfg: dict) -> dict:
         for name, reason in _STEBBS_DROPS_2026_1_TO_CURRENT:
             _drop_obsolete_field(stebbs, name, reason)
     if any_profile_split:
-        physics = cfg.setdefault("model", {}).setdefault("physics", {})
-        physics["setpointmethod"] = {"value": 2}
+        _select_scheduled_setpoint_method(cfg)
     return cfg
 
 
@@ -4219,14 +4280,51 @@ _HANDLERS["2026.6.dev24", "2026.6.dev24"] = _HANDLERS[
 ]
 _HANDLERS["2026.6.dev24", CURRENT_SCHEMA_VERSION] = _migrate_2026_6_dev24_to_2026_6_dev25
 
+def _propagate_2025_10_wallx1_to_roof(cfg: dict) -> dict:
+    """Copy 2025.10 ``building_archetype.Wallx1`` to ``Roofx1`` when absent (gh#2742).
+
+    In release 2025.10.15, ``Wallx1`` populated ``weighting_factor_heatcapacity_wallroof``
+    for walls and roof together, and no ``Roofx1`` key existed. Copying it before
+    the 2025.12 -> 2026.1 rename step preserves the historical roof weighting
+    without affecting 2025.12 (2025.11.20) files or overwriting an explicit ``Roofx1``.
+    """
+    for arch in _walk_site_container(cfg, "building_archetype"):
+        if "Wallx1" in arch and arch["Wallx1"] is not None and "Roofx1" not in arch:
+            arch["Roofx1"] = deepcopy(arch["Wallx1"])
+            _log(
+                "[yaml-upgrade]   copied 2025.10 'building_archetype.Wallx1' to "
+                "'Roofx1' (shared walls-and-roof heat-capacity weighting in 2025.10.15)"
+            )
+    return cfg
+
+
+def _with_2025_10_wallx1_propagation(
+    handler: Callable[..., dict],
+) -> Callable[..., dict]:
+    """Wrap a 2025.12 route so 2025.10 configs propagate Wallx1 to Roofx1 first."""
+
+    def migrate(cfg: dict, *, migration_context=None) -> dict:
+        return apply_migration_handler(
+            handler,
+            _propagate_2025_10_wallx1_to_roof(cfg),
+            migration_context=migration_context,
+        )
+
+    migrate._base_handler = handler
+    return migrate
+
+
 # 2025.10 (the 2025.10.15 shape) has the 2025.12 layout less the fields
-# 2025.11.20 added, so it takes every 2025.12 route. Keep this the last
+# 2025.11.20 added, so it takes every 2025.12 route after propagating its
+# shared Wallx1 weighting to Roofx1 (gh#2742). Keep this the last
 # registration in the module: a route registered for 2025.12 after it would
 # not reach 2025.10, and a later block that rewraps the routes to the current
 # schema would give the two labels separate wrappers of the same handler.
 for (_source, _target), _handler in list(_HANDLERS.items()):
     if _source == "2025.12":
-        _HANDLERS.setdefault(("2025.10", _target), _handler)
+        _HANDLERS.setdefault(
+            ("2025.10", _target), _with_2025_10_wallx1_propagation(_handler)
+        )
 
 # ---------------------------------------------------------------------------
 # Public API

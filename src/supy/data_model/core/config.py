@@ -133,7 +133,7 @@ from .type import (
     site_rsl_may_run,
     site_runoff_to_water_active,
 )
-from .state import validate_sdd_id
+from .state import SOILSTORE_DRY_START_MM, validate_sdd_id
 
 from ..validation.core.yaml_helpers import unwrap_value as _unwrap_value
 from ..validation.required_fields import (
@@ -1849,6 +1849,88 @@ class SUEWSConfig(DataModelBase):
                 UserWarning,
                 stacklevel=2,
             )
+        return self
+
+    @model_validator(mode="after")
+    def warn_initial_soilstore_against_capacity(self) -> "SUEWSConfig":
+        """Warn when an explicit initial ``soilstore`` sits oddly against capacity.
+
+        Any initial ``soilstore`` from zero to ``soil_store_capacity`` loads
+        (gh#2697). For each active (``sfr > 0``) non-water surface whose
+        ``soilstore`` was supplied explicitly, this warns that the soil
+        starts dry when the capacity is positive and the store is below
+        :data:`SOILSTORE_DRY_START_MM`, and that the store is inconsistent
+        when the capacity is zero and the store is positive (zero is then
+        the only consistent value). The supplied value is kept in both
+        cases; omitted values (default 150 mm) are left to the validator's
+        ``soilstore_initialisation`` and ``land_cover`` rules.
+
+        Returns
+        -------
+        SUEWSConfig
+            The unchanged instance.
+
+        Warns
+        -----
+        UserWarning
+            For each surface that starts dry or holds soil water it has no
+            capacity for.
+        """
+        for i, site in enumerate(self.sites or []):
+            if not isinstance(site, Site):
+                continue
+            land_cover = getattr(site.properties, "land_cover", None)
+            initial_states = site.initial_states
+            if land_cover is None or initial_states is None:
+                continue
+            site_label = self._format_site_label(site, i)
+            for surface_name in NON_WATER_SURFACES:
+                surface = getattr(land_cover, surface_name, None)
+                state = getattr(initial_states, surface_name, None)
+                if surface is None or state is None:
+                    continue
+                if "soilstore" not in state.model_fields_set:
+                    continue
+                sfr = self._extract_numeric_scalar(getattr(surface, "sfr", None))
+                cap = self._extract_numeric_scalar(
+                    getattr(surface, "soil_store_capacity", None)
+                )
+                store = self._extract_numeric_scalar(state.soilstore)
+                if (
+                    sfr is None
+                    or cap is None
+                    or store is None
+                    or not (
+                        math.isfinite(sfr)
+                        and math.isfinite(cap)
+                        and math.isfinite(store)
+                    )
+                    or not (sfr > 0)
+                ):
+                    continue
+                path = f"{site_label}, initial_states.{surface_name}.soilstore"
+                if (
+                    cap > 0
+                    and 0.0 <= store <= cap
+                    and store < SOILSTORE_DRY_START_MM
+                ):
+                    warnings.warn(
+                        f"{path} = {store:g} mm is below "
+                        f"{SOILSTORE_DRY_START_MM:g} mm, so the {surface_name} "
+                        f"soil starts dry (soil_store_capacity = {cap:g} mm). "
+                        "The supplied value is kept.",
+                        UserWarning,
+                        stacklevel=2,
+                    )
+                elif cap == 0 and store > 0:
+                    warnings.warn(
+                        f"{path} = {store:g} mm exceeds soil_store_capacity = 0 "
+                        f"on {surface_name}; 0 is the only initial soilstore "
+                        "consistent with a zero capacity. The supplied value "
+                        "is kept.",
+                        UserWarning,
+                        stacklevel=2,
+                    )
         return self
 
     @model_validator(mode="after")

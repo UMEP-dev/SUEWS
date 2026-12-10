@@ -1135,11 +1135,12 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         rule_id="soilstore_initialisation",
         description=(
             "For each active non-water surface with a soil-store capacity of at "
-            "least 10 mm, inspects the initial ``soilstore``. A null value or one "
-            "below 10 mm gets a proposed value of half the capacity (at least 10 "
-            "mm); a value above capacity is reduced to the capacity. An omitted "
-            "value is reduced to the capacity only when the 150 mm default would "
-            "exceed it."
+            "least 10 mm, inspects the initial ``soilstore``. A null value gets a "
+            "proposed value of half the capacity (at least 10 mm); a value above "
+            "capacity is reduced to the capacity. An omitted value is reduced to "
+            "the capacity only when the 150 mm default would exceed it. A "
+            "supplied value from zero to the capacity is kept, including one "
+            "below 10 mm, which the ``land_cover`` rule reports as a dry start."
         ),
         phase="B",
         category="INITIAL_STATES",
@@ -1150,7 +1151,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         reads=("sites.*.properties.land_cover", "sites.*.initial_states"),
         writes=("sites.*.initial_states",),
         depends_on=("land_cover",),
-        when_description="active non-water surfaces with a null, low (< 10 mm) or over-capacity soilstore",
+        when_description="active non-water surfaces with a null or over-capacity soilstore",
         level="config_runnable",
     ),
     "hot_cold_run_switch": RuleMetadata(

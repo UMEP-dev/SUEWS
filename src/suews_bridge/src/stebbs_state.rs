@@ -1212,10 +1212,6 @@ impl StebbsBldg {
 }
 
 impl StebbsState {
-    pub fn buildings_count(&self) -> usize {
-        self.buildings.len()
-    }
-
     pub fn validate_layout(&self) -> Result<(), BridgeError> {
         if self.buildings.is_empty() {
             if self.bldg_nlayer != 0 {

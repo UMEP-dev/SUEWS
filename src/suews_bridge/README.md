@@ -214,7 +214,7 @@ Fortran facades under `c_api/`, and `47` bridged derived types in
 | `src/config.rs` | `SuewsConfig` codec (physics method switches and control flags matching `SUEWS_CONFIG`). |
 | `src/timer.rs` | `SuewsTimer` codec (calendar fields, timestep and elapsed counters matching `SUEWS_TIMER`). |
 | `src/codec.rs` | Shared `StateCodec` / `CompositeCodec` traits, `TypeSchema` / `ValuesPayload` / `ValuesPayloadWithDims` types, flat-length and dimension checks, and the `impl_state_module_fns!` macro generating per-type FFI helpers. |
-| `src/suews_site.rs` | Composite `SuewsSite` container aggregating all 18 site parameter members (`SUEWS_SITE_MEMBER_ORDER`) with a nested-payload codec and a dotted-map encoder. |
+| `src/suews_site.rs` | Composite `SuewsSite` container aggregating all 18 site parameter members (`SUEWS_SITE_MEMBER_ORDER`) with a dotted-map encoder. |
 | `src/suews_state.rs` | Composite `SuewsState` container aggregating all 13 model state members (`SUEWS_STATE_MEMBER_ORDER`), enforcing full-member restart validation and `NaN` <-> JSON `null` checkpoint encoding. |
 | `src/suews_debug.rs` | 15-stage intra-timestep `SuewsState` snapshot container (`SUEWS_DEBUG`). |
 | `src/checkpoint.rs` | Version-4 restart envelope (`CheckpointTimer` + `SuewsCheckpointData`) serialising/deserialising JSON with exact `float_roundtrip` parsing and strict version/timer checks. |
@@ -222,7 +222,7 @@ Fortran facades under `c_api/`, and `47` bridged derived types in
 | `src/forcing_io.rs` | Standalone engine (`suews-engine run`) meteorological forcing file reader, `kPa -> hPa` pressure conversion (`* 10.0`), optional-column `-999.0` sentinel handling and timestep interpolation (`physics`-gated; separate from SuPy's Python forcing preparation). |
 | `src/forcing_time.rs` | Gregorian leap-year and signed-second calendar conversions (`to_seconds` / `from_seconds`, `days_in_month` / `ymd_to_doy` / `doy_to_ymd`) and `TimeColumns` indices used by `forcing_io.rs` and `run_period.rs`. |
 | `src/run_period.rs` | Standalone file-run simulation period parsing (`model.control.start_time` / `end_time`), row selection and forcing-coverage checks on the forcing clock before kernel evolution. |
-| `src/output_line.rs` | Single-timestep `OutputLine` flat codec across datetime and all 11 output groups using build-time `$OUT_DIR/output_cols.rs` widths. |
+| `src/output_line.rs` | Single-timestep `OutputLine` flat decoder across datetime and all 11 output groups using build-time `$OUT_DIR/output_cols.rs` widths. |
 | `src/output_io.rs` | Optional Apache Arrow IPC file writer (`write_output_arrow` -> `suews_output.arrow`, gated by `physics` + `arrow-output`), encoding `SUEWS_OUTPUT_NAMES`, indexed non-SUEWS names and `group_layout` schema metadata, with a unit test pinning parity against `src/supy/data_model/output/`. |
 
 ### Per-type parameter and state codecs (40 modules under `src/suews_bridge/src/`)

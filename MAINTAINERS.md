@@ -33,7 +33,7 @@ File names below are relative to `src/suews/src/` unless stated otherwise. Modul
 |-----------------|--------------|----------------|-------------------------|------------|
 | BEERS | `beers` | `suews_phys_beers.f95` | Canyon geometry, shading assumptions, directional radiation and empirical surface temperatures | Fredrik Lindberg ([@biglimp](https://github.com/biglimp)) |
 | NARP | `narp` | `suews_phys_narp.f95` | Longwave assumptions, albedo treatment and interpretation of legacy radiation options | Sue for established formulations, Ting for newer developments |
-| SPARTACUS | `spartacus` | `suews_phys_spartacus.f95`, `suews_type_spartacus.f95`, `src/suews/ext_lib/spartacus-surface/` | Canopy radiative transfer and SUEWS coupling; facade/window properties; vegetation temperatures | Ting Sun ([@sunt05](https://github.com/sunt05)) for SUEWS integration; Yiqing Liu ([@yiqing1021](https://github.com/yiqing1021)) for the STEBBS facade interface; Vitor Lavor ([@vitorlavor](https://github.com/vitorlavor)) for RSL/vegetation-temperature coupling |
+| SPARTACUS | `spartacus` | `suews_phys_spartacus.f95`, `suews_type_spartacus.f95`, `src/suews/ext_lib/spartacus-surface/` | Canopy radiative transfer and SUEWS coupling; facade/window properties; vegetation temperatures | Ting Sun ([@sunt05](https://github.com/sunt05)) leads SPARTACUS and seeks specialist advice on radiative transfer as needed. Consult Yiqing Liu ([@yiqing1021](https://github.com/yiqing1021)) on facades, windows and STEBBS coupling, and Vitor Lavor ([@vitorlavor](https://github.com/vitorlavor)) on how vegetation temperatures couple to RSL profiles. |
 
 ### Heat storage, buildings and emissions
 
@@ -78,7 +78,7 @@ File names below are relative to `src/suews/src/` unless stated otherwise. Modul
 
 ### Cross-module questions
 
-For model-wide scientific questions, the maintainers can also consult Matthew Paskin (`@MatthewPaskin`). For a specific coupling question, use the contacts for the affected schemes above; this does not appoint a new owner for all participating modules.
+The maintainers coordinate model-wide scientific questions. For a question about how two schemes interact, consult the relevant contacts for those schemes.
 
 Direct/diffuse shortwave partitioning lives in the SPARTACUS wrapper and driver, with a separate calculation in BEERS. Consult Yiqing Liu for the STEBBS forcing interpretation, Ting Sun for the SPARTACUS integration and Fredrik Lindberg for the BEERS formulation as relevant to the question.
 

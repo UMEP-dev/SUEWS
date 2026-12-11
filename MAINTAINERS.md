@@ -59,7 +59,7 @@ File names below are relative to `src/suews/src/` unless stated otherwise. Modul
 | Module / scheme | Label suffix | Implementation | Key scientific question | Who to ask |
 |-----------------|--------------|----------------|-------------------------|------------|
 | LAI phenology (GDD/SDD) | `lai` | `suews_phys_lai.f95` | Growth/senescence formulation, vegetation applicability and parameter evidence | Flynn Ames ([@FlynnAmes](https://github.com/FlynnAmes)) for the current scheme; Ting Sun ([@sunt05](https://github.com/sunt05)) for maintenance; Sue Grimmond ([@suegrimmond](https://github.com/suegrimmond)) for legacy assumptions |
-| Biogenic CO2 | `biogenco2` | `suews_phys_biogenco2.f95` | Photosynthesis, respiration and conductance-based CO2 formulations | Minttu Havu ([@havum](https://github.com/havum)); Leena Jarvi ([@ljarvi](https://github.com/ljarvi)) |
+| Biogenic CO2 | `biogenco2` | `suews_phys_biogenco2.f95` | Photosynthesis, respiration and conductance-based CO2 formulations | Ask Minttu Havu ([@havum](https://github.com/havum)) first, particularly about how surface conductance affects photosynthesis. Consult Leena Jarvi ([@ljarvi](https://github.com/ljarvi)) as needed on earlier formulations, soil respiration and the effect of snow cover on active vegetation. |
 
 ### Turbulent exchange and profiles
 

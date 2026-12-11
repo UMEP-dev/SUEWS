@@ -86,8 +86,9 @@ Request scientific review when a PR:
 
 For draft PRs, request early advice only when the reviewer is being asked for
 design input. Otherwise wait until the PR is ready enough for a focused review.
-Scientific reviewers are requested by hand; they are not wired into GitHub
-automatic review requests, and their review is advisory.
+Request scientific advice manually. Consultation is advisory.
+For changes to STEBBS physics or behaviour, obtain and record the STEBBS
+owner's sign-off before merge as specified in [`MAINTAINERS.md`](../MAINTAINERS.md).
 
 For PRs requiring scientific validation:
 
@@ -99,8 +100,8 @@ For PRs requiring scientific validation:
 
 Example comment:
 ```
-<@reviewer> <@reviewer> - This PR modifies 2-module:stebbs temperature calculations.
-Please review for scientific validity, particularly the changes to surface temperature iteration in suews_phys_stebbs.f95.
+<@stebbs-owner> This PR changes the STEBBS surface temperature iteration in suews_phys_stebbs.f95.
+Please review the revised calculation and sign off before merge if you agree with it.
 ```
 
 ### 5. Code and Scientific Review (`/audit-pr`)

@@ -17,7 +17,7 @@ Routine implementation, review, documentation, examples and integration are hand
 
 ## Module contacts and scientific decisions
 
-Day-to-day sign-off falls to the software maintainer, including for modules not listed below. STEBBS retains its specific sign-off requirement, marked in its table entry. The evidence and sign-off requirements in [physics-change-evidence.md](.claude/rules/physics-change-evidence.md) still apply. Consultation does not add another approval gate or replace required sign-off. Review requests are made by hand as described in [REVIEW_PROCESS.md](dev-ref/REVIEW_PROCESS.md).
+Day-to-day sign-off falls to the software maintainer, including for modules not listed below. The STEBBS entry below specifies when the owner must sign off. The evidence and sign-off requirements in [physics-change-evidence.md](.claude/rules/physics-change-evidence.md) still apply. Consultation does not add another approval gate or replace required sign-off. Review requests are made by hand as described in [REVIEW_PROCESS.md](dev-ref/REVIEW_PROCESS.md).
 
 Use this directory when a specific equation, physical assumption, parameterisation choice or interpretation of a paper needs discussion. Bring the question, the relevant paper and code, and the evidence already available. Routine software work does not need a separate expert for each module.
 
@@ -43,7 +43,7 @@ File names below are relative to `src/suews/src/` unless stated otherwise. Modul
 | DyOHM | `dyohm` | `suews_phys_dyohm.f95` (coefficients and temperature); `suews_phys_ohm.f95` (shared flux assembly) | Dynamic coefficients, material-layer assumptions and methods 6/7/8 building/non-building partition | Yiqing Liu ([@yiqing1021](https://github.com/yiqing1021)) |
 | AnOHM | `anohm` | `suews_phys_anohm.f95` | Analytical coefficients, forcing assumptions and applicability | Ting Sun ([@sunt05](https://github.com/sunt05)) |
 | EHC | `ehc` | `suews_phys_ehc.f95` | Heat-conduction boundary conditions and lumped versus facet-resolved surface coupling | Ting Sun ([@sunt05](https://github.com/sunt05)) |
-| STEBBS | `stebbs` | `suews_phys_stebbs.f95` | Building heat balances, controls, thermal properties and energy exchange with SUEWS | **Sign-off required from:** Yiqing Liu ([@yiqing1021](https://github.com/yiqing1021)); Denise Hertwig ([@denisehertwig](https://github.com/denisehertwig)) for additional advice when needed |
+| STEBBS | `stebbs` | `suews_phys_stebbs.f95` | Building heat balances, controls, thermal properties and energy exchange with SUEWS | **Sign-off required from** Yiqing Liu ([@yiqing1021](https://github.com/yiqing1021)) before merging any change to STEBBS physics or behaviour. Consult Denise Hertwig ([@denisehertwig](https://github.com/denisehertwig)) for additional advice as needed. |
 | Anthropogenic heat and emissions | `anthro` | `suews_phys_anthro.f95` | Empirical heat/emission formulations and temperature or activity dependence | Sue Grimmond ([@suegrimmond](https://github.com/suegrimmond)) for legacy empirical schemes; Ting Sun ([@sunt05](https://github.com/sunt05)) for newer developments; Yiqing Liu ([@yiqing1021](https://github.com/yiqing1021)) for STEBBS-derived heat |
 
 ### Water and snow

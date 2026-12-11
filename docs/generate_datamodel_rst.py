@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 import re
 import sys
-from typing import Any
+from typing import Any, ClassVar
 
 # Try to import supy directly (if installed via make dev)
 # Fall back to sys.path manipulation if not installed
@@ -146,6 +146,15 @@ class RSTGenerator:
             "stebbs",
         }
     )
+
+    # Public YAML aliases whose name differs from the backing Pydantic field.
+    # Registered via `:aliases:` on `.. input:option::` so Sphinx search and
+    # `:input:option:` cross-references resolve directly to the backing field.
+    PUBLIC_OPTION_ALIASES: ClassVar[dict[tuple[str, str], tuple[str, ...]]] = {
+        ("ModelPhysics", "laimethod"): ("leaf_area_index",),
+        ("ModelPhysics", "snow_use"): ("snow",),
+        ("ModelPhysics", "ohm_inc_qf"): ("storage_heat.ohm.include_qf",),
+    }
 
     def __init__(self, doc_data: dict[str, Any]):
         """
@@ -310,10 +319,10 @@ class RSTGenerator:
             "",
             "The main method interactions are:",
             "",
-            "- ``snow_use`` -> ``net_radiation`` -> ``storage_heat`` -> ``energy_balance``",
-            "- ``emissions`` -> ``ohm_inc_qf`` -> ``storage_heat``",
-            "- ``storage_heat`` -> ``stebbs`` -> ``stebbs.capacitance``",
-            "- ``roughness_length_momentum`` -> ``roughness_length_heat`` -> ``stability`` -> ``roughness_sublayer`` -> ``roughness_sublayer_level`` -> ``surface_conductance``",
+            "- :input:option:`snow_use` -> :input:option:`net_radiation` -> :input:option:`storage_heat` -> ``energy_balance``",
+            "- :input:option:`emissions` -> :input:option:`ohm_inc_qf` -> :input:option:`storage_heat`",
+            "- :input:option:`storage_heat` -> :input:option:`stebbs <modelphysics.stebbs>` -> :input:option:`stebbs.capacitance <stebbsphysics.capacitance>`",
+            "- :input:option:`roughness_length_momentum` -> :input:option:`roughness_length_heat` -> :input:option:`stability` -> :input:option:`roughness_sublayer` -> :input:option:`roughness_sublayer_level` -> :input:option:`surface_conductance`",
             "",
             "Conditional compatibility checks enforce the critical branches: EHC "
             "and STEBBS storage heat require SPARTACUS net radiation, STEBBS "
@@ -327,16 +336,16 @@ class RSTGenerator:
             "   * - Public path",
             "     - Choices",
             "     - Notes",
-            "   * - ``net_radiation``",
+            "   * - :input:option:`net_radiation`",
             "     - ``forcing`` / ``observed``; nested ``narp``; nested ``spartacus``",
             "     - Selects observed net all-wave radiation, or a nested NARP/SPARTACUS form.",
-            "   * - ``net_radiation.narp.ldown``",
+            "   * - :input:option:`net_radiation.narp.ldown <net_radiation>`",
             "     - ``observed``; ``cloud``; ``air``",
             "     - Longwave-down source for NARP.",
-            "   * - ``net_radiation.narp.variant``",
+            "   * - :input:option:`net_radiation.narp.variant <net_radiation>`",
             "     - ``standard``; ``surface``; ``zenith``",
             "     - Optional NARP variant; ``standard`` is the default.",
-            "   * - ``net_radiation.spartacus.ldown``",
+            "   * - :input:option:`net_radiation.spartacus.ldown <net_radiation>`",
             "     - ``observed``; ``cloud``; ``air``",
             "     - Longwave-down source for SPARTACUS-Surface.",
             "",
@@ -347,13 +356,13 @@ class RSTGenerator:
             "   * - Public path",
             "     - Choices",
             "     - Notes",
-            "   * - ``emissions.heat``",
+            "   * - :input:option:`emissions.heat <emissions>`",
             "     - ``observed``; ``L11``; ``J11``; ``L11_updated``; ``stebbs``",
             "     - Observed and STEBBS heat require both CO2 axes to be ``none``.",
-            "   * - ``emissions.co2.anthropogenic``",
+            "   * - :input:option:`emissions.co2.anthropogenic <emissions>`",
             "     - ``none``; ``qf_linked``; ``detailed``",
             "     - Anthropogenic CO2 branch; use ``none`` only when biogenic is also ``none``.",
-            "   * - ``emissions.co2.biogenic``",
+            "   * - :input:option:`emissions.co2.biogenic <emissions>`",
             "     - ``none``; ``rectangular``; ``bellucco_local``; ``bellucco_general``; ``conductance``",
             "     - Biogenic CO2 family; a family requires anthropogenic ``qf_linked`` or ``detailed``.",
             "",
@@ -369,10 +378,10 @@ class RSTGenerator:
             "   * - Public path",
             "     - Choices",
             "     - Notes",
-            "   * - ``storage_heat``",
+            "   * - :input:option:`storage_heat`",
             "     - ``observed``; ``ohm``; ``anohm``; ``estm``; ``ehc``; ``dyohm``; ``stebbs``; ``dyohm_building``",
             "     - Storage heat source or model family.",
-            "   * - ``storage_heat.ohm.include_qf``",
+            "   * - :input:option:`storage_heat.ohm.include_qf <ohm_inc_qf>`",
             "     - ``true`` / ``false``; ``include`` / ``exclude``",
             "     - Public home for the OHM QF-inclusion switch.",
             "",
@@ -383,19 +392,19 @@ class RSTGenerator:
             "   * - Public path",
             "     - Choices",
             "     - Notes",
-            "   * - ``soil_moisture``",
+            "   * - :input:option:`soil_moisture`",
             "     - ``modelled``; ``observed``",
             "     - Selects water-balance SMD or forcing-file soil moisture.",
-            "   * - ``water_use``",
+            "   * - :input:option:`water_use`",
             "     - ``modelled``; ``observed``",
             "     - Selects modelled irrigation/water use or forcing-file values.",
-            "   * - ``leaf_area_index``",
+            "   * - :input:option:`leaf_area_index <laimethod>`",
             "     - ``observed``; ``modelled``",
             "     - Public alias for the LAI method selector.",
-            "   * - ``frontal_area_index``",
+            "   * - :input:option:`frontal_area_index`",
             "     - ``observed``; ``modelled``",
             "     - Selects observed or modelled frontal area index.",
-            "   * - ``snow``",
+            "   * - :input:option:`snow <snow_use>`",
             "     - ``disabled``; ``enabled``",
             "     - Public alias for the snow-process switch.",
             "",
@@ -421,25 +430,25 @@ class RSTGenerator:
             "   * - Public path",
             "     - Choices",
             "     - Notes",
-            "   * - ``roughness_length_momentum``",
+            "   * - :input:option:`roughness_length_momentum`",
             "     - ``fixed``; ``variable``; ``macdonald`` / ``M98``; ``lambdap_dependent`` / ``GO99``; ``alternative``",
             "     - Momentum roughness-length method. ``alternative`` (code 5) "
             "has no implemented formulation and is rejected at validation.",
-            "   * - ``roughness_length_heat``",
+            "   * - :input:option:`roughness_length_heat`",
             "     - ``brutsaert`` / ``B82``; ``kawai`` / ``K09``; ``voogt_grimmond`` / ``VG00``; ``kanda`` / ``K07``; ``adaptive``",
             "     - Heat roughness-length method.",
-            "   * - ``stability``",
+            "   * - :input:option:`stability`",
             "     - ``not_used``; ``not_used2``; ``hoegstrom``; ``CN98``; ``BH71``",
             "     - Atmospheric stability correction method. ``not_used`` and "
             "``not_used2`` (codes 0 and 1) are reserved and rejected at "
             "validation.",
-            "   * - ``roughness_sublayer``",
+            "   * - :input:option:`roughness_sublayer`",
             "     - ``most``; ``rst`` / ``T19``; ``variable``",
             "     - Roughness sublayer treatment.",
-            "   * - ``roughness_sublayer_level``",
+            "   * - :input:option:`roughness_sublayer_level`",
             "     - ``none``; ``basic``; ``detailed``",
             "     - Roughness sublayer detail level.",
-            "   * - ``surface_conductance``",
+            "   * - :input:option:`surface_conductance`",
             "     - ``J11``; ``W16``",
             "     - Surface conductance method.",
             "",
@@ -450,19 +459,19 @@ class RSTGenerator:
             "   * - Public path",
             "     - Choices",
             "     - Notes",
-            "   * - ``stebbs.enabled``",
+            "   * - :input:option:`stebbs.enabled <stebbsphysics.enabled>`",
             "     - ``false``; ``true``",
             "     - Master STEBBS switch.",
-            "   * - ``stebbs.capacitance``",
+            "   * - :input:option:`stebbs.capacitance <stebbsphysics.capacitance>`",
             "     - ``default``; ``provided``; ``parameterise``",
             "     - Reading/STEBBS public selector name for the RC-method choice.",
-            "   * - ``stebbs.setpoint``",
+            "   * - :input:option:`stebbs.setpoint <stebbsphysics.setpoint>`",
             "     - ``constant``; ``dependent``; ``scheduled``",
             "     - Space-heating/cooling setpoint method.",
-            "   * - ``stebbs.same_albedo_wall``; ``stebbs.same_albedo_roof``",
+            "   * - :input:option:`stebbs.same_albedo_wall <stebbsphysics.same_albedo_wall>`; :input:option:`stebbs.same_albedo_roof <stebbsphysics.same_albedo_roof>`",
             "     - ``disabled``; ``enabled``",
             "     - Wall and roof albedo assumptions.",
-            "   * - ``stebbs.same_emissivity_wall``; ``stebbs.same_emissivity_roof``",
+            "   * - :input:option:`stebbs.same_emissivity_wall <stebbsphysics.same_emissivity_wall>`; :input:option:`stebbs.same_emissivity_roof <stebbsphysics.same_emissivity_roof>`",
             "     - ``disabled``; ``enabled``",
             "     - Wall and roof emissivity assumptions.",
             "",
@@ -470,9 +479,10 @@ class RSTGenerator:
             "",
             "   The generated parameter list below still includes implementation field "
             "   names where they differ from public aliases. In user YAML, prefer "
-            "   ``leaf_area_index`` over ``laimethod``, ``snow`` over "
-            "   ``snow_use``, and ``storage_heat.ohm.include_qf`` over flat "
-            "   ``ohm_inc_qf``.",
+            "   :input:option:`leaf_area_index <laimethod>` over :input:option:`laimethod`, "
+            "   :input:option:`snow <snow_use>` over :input:option:`snow_use`, and "
+            "   :input:option:`storage_heat.ohm.include_qf <ohm_inc_qf>` over flat "
+            "   :input:option:`ohm_inc_qf`.",
             "",
         ]
 
@@ -918,6 +928,9 @@ class RSTGenerator:
 
         # Use input:option directive for YAML configuration options
         lines.append(f".. input:option:: {field_name}")
+        aliases = self.PUBLIC_OPTION_ALIASES.get((model_name, field_name))
+        if aliases:
+            lines.append(f"   :aliases: {', '.join(aliases)}")
         lines.append("")
 
         # Add description
@@ -2166,6 +2179,13 @@ class RSTGenerator:
             hierarchy, lines, level, tab_levels, max_level
         )
 
+    @staticmethod
+    def _format_option_ref(field_name: str, model_name: str | None = None) -> str:
+        """Format an :input:option: cross-reference qualified by owning model."""
+        if model_name and model_name not in {"RefValue", "Reference"}:
+            return f":input:option:`{field_name} <{model_name.lower()}.{field_name}>`"
+        return f":input:option:`{field_name}`"
+
     def _generate_hierarchy_rst_tabbed_hybrid(  # noqa: PLR0912, PLR0914, PLR0915
         self,
         hierarchy: dict,
@@ -2187,6 +2207,7 @@ class RSTGenerator:
         for _, model_info in hierarchy.items():  # noqa: PLR1702
             children = model_info.get("children", {})
             simple_fields = model_info.get("simple_fields", [])
+            parent_model = model_info.get("model")
 
             if level >= max_level:
                 return
@@ -2224,15 +2245,17 @@ class RSTGenerator:
                                 lines.append("")
                                 for field in tab_content:
                                     if field["name"] != "ref":
-                                        lines.append(
-                                            f"{indent}         * :input:option:`{field['name']}`"
+                                        ref = self._format_option_ref(
+                                            field["name"], parent_model
                                         )
+                                        lines.append(f"{indent}         * {ref}")
                             else:
                                 for field in tab_content:
                                     if field["name"] != "ref":
-                                        lines.append(
-                                            f"{indent}      * :input:option:`{field['name']}`"
+                                        ref = self._format_option_ref(
+                                            field["name"], parent_model
                                         )
+                                        lines.append(f"{indent}      * {ref}")
                             lines.append("")
                         else:
                             # Nested model tab
@@ -2290,14 +2313,20 @@ class RSTGenerator:
                                             lines.append("")
                                             for field in child_fields:
                                                 if field.get("name") != "ref":
+                                                    ref = self._format_option_ref(
+                                                        field["name"], child_model
+                                                    )
                                                     lines.append(
-                                                        f"{indent}{next_level_indent}   - :input:option:`{field['name']}`"
+                                                        f"{indent}{next_level_indent}   - {ref}"
                                                     )
                                         else:
                                             for field in child_fields:
                                                 if field.get("name") != "ref":
+                                                    ref = self._format_option_ref(
+                                                        field["name"], child_model
+                                                    )
                                                     lines.append(
-                                                        f"{indent}{next_level_indent}* :input:option:`{field['name']}`"
+                                                        f"{indent}{next_level_indent}* {ref}"
                                                     )
                                         lines.append("")
 
@@ -2339,15 +2368,21 @@ class RSTGenerator:
                                             lines.append("")
                                             for field in nested_fields:
                                                 if field.get("name") != "ref":
+                                                    ref = self._format_option_ref(
+                                                        field["name"], nested_model
+                                                    )
                                                     lines.append(
-                                                        f"{indent}{next_level_indent}     - :input:option:`{field['name']}`"
+                                                        f"{indent}{next_level_indent}     - {ref}"
                                                     )
                                             lines.append("")
                                         elif nested_field_count > 0:
                                             for field in nested_fields:
                                                 if field.get("name") != "ref":
+                                                    ref = self._format_option_ref(
+                                                        field["name"], nested_model
+                                                    )
                                                     lines.append(
-                                                        f"{indent}{next_level_indent}  - :input:option:`{field['name']}`"
+                                                        f"{indent}{next_level_indent}  - {ref}"
                                                     )
                                             lines.append("")
 

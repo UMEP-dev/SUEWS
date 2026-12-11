@@ -96,7 +96,10 @@ def test_modelphysics_selector_guide_includes_dependency_graph() -> None:
     guide = "\n".join(module.RSTGenerator._format_modelphysics_selector_guide())
 
     assert ".. rubric:: Method dependency graph" in guide
-    assert "``emissions`` -> ``ohm_inc_qf`` -> ``storage_heat``" in guide
+    assert (
+        ":input:option:`emissions` -> :input:option:`ohm_inc_qf`"
+        " -> :input:option:`storage_heat`"
+    ) in guide
     assert "EHC and STEBBS storage heat require SPARTACUS net radiation" in guide
 
 
@@ -169,11 +172,16 @@ def test_relationship_targets_ref_only_documented_fields() -> None:
 def _documented_choice_rows(lines: list[str]) -> list[tuple[str, str]]:
     rows: list[tuple[str, str]] = []
     for index, line in enumerate(lines[:-1]):
-        if not line.startswith("   * - ``"):
+        if not (
+            line.startswith("   * - ``")
+            or line.startswith("   * - :input:option:`")
+        ):
             continue
-        paths = re.findall(r"``([^`]+)``", line)
+        paths = re.findall(r":input:option:`([^`<]+?)(?:\s*<[^>]+>)?`", line)
+        if not paths:
+            paths = re.findall(r"``([^`]+)``", line)
         choices = re.findall(r"``([^`]+)``", lines[index + 1])
-        rows.extend((path, choice) for path in paths for choice in choices)
+        rows.extend((path.strip(), choice) for path in paths for choice in choices)
     return rows
 
 

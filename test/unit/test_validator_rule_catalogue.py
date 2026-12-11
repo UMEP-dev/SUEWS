@@ -462,7 +462,14 @@ def _backend_available_quiet(
     cfg_path = _copy_short_sample_case(
         tmp_path / "backend_available", _load_sample_dict()
     )
-    return supy.validate_config(cfg_path, forcing="on", science_fixes="off")
+    report = supy.validate_config(cfg_path, forcing="on", science_fixes="off")
+    for rid in ("forcing_data", "run_period", "restart_readiness", "backend_readiness"):
+        rec = _evaluation(report, rid)
+        assert rec is not None and rec["status"] == "completed", (rid, rec)
+        assert _rule_issues(report, rid) == [], rid
+    assert report.verdict == "run_ready"
+    assert report.is_run_ready
+    return report
 
 
 # ---------------------------------------------------------------------------

@@ -21,7 +21,7 @@ Day-to-day sign-off falls to the software maintainer, including for modules not 
 
 Use this directory when a specific equation, physical assumption, parameterisation choice or interpretation of a paper needs discussion. Bring the question, the relevant paper and code, and the evidence already available. Routine software work does not need a separate expert for each module.
 
-Use current team contacts, not a list of historical authors. Where no current module owner or specialist is available, Ting is the default contact. Newer schemes and developments, broadly from 2017-2018 onwards, route to Ting unless a current specialist is named. Questions about long-established formulations that have seen little scientific development route to Sue. This distinction concerns the formulation, not the date of a formatting change or bug fix. [decision: Ting Sun, 2026-12-11]
+Where no current specialist is listed, Ting coordinates scientific questions. Ask Sue about long-established formulations and Ting about scientific developments from around 2017-2018 onwards. Apply this distinction to the formulation itself, including for Evaporation, LUMPS, OHM, NARP and water distribution. Ting covers AnOHM and EHC. [decision: Ting Sun, 2026-12-11]
 
 Consultation is requested when a concrete scientific question arises; it is not a standing dependency for routine development. Continue work that does not depend on an unresolved scientific decision. A consultation contact is not a new sign-off requirement or a commitment to take on implementation work. Specific new assignments are agreed with the person concerned.
 
@@ -32,14 +32,14 @@ File names below are relative to `src/suews/src/` unless stated otherwise. Modul
 | Module / scheme | Label suffix | Implementation | Key scientific question | Who to ask |
 |-----------------|--------------|----------------|-------------------------|------------|
 | BEERS | `beers` | `suews_phys_beers.f95` | Canyon geometry, shading assumptions, directional radiation and empirical surface temperatures | Fredrik Lindberg ([@biglimp](https://github.com/biglimp)) |
-| NARP | `narp` | `suews_phys_narp.f95` | Longwave assumptions, albedo treatment and interpretation of legacy radiation options | Sue Grimmond ([@suegrimmond](https://github.com/suegrimmond)) for legacy formulations; Fredrik Lindberg ([@biglimp](https://github.com/biglimp)) for current radiation questions |
+| NARP | `narp` | `suews_phys_narp.f95` | Longwave assumptions, albedo treatment and interpretation of legacy radiation options | Sue for established formulations, Ting for newer developments |
 | SPARTACUS | `spartacus` | `suews_phys_spartacus.f95`, `suews_type_spartacus.f95`, `src/suews/ext_lib/spartacus-surface/` | Canopy radiative transfer and SUEWS coupling; facade/window properties; vegetation temperatures | Ting Sun ([@sunt05](https://github.com/sunt05)) for SUEWS integration; Yiqing Liu ([@yiqing1021](https://github.com/yiqing1021)) for the STEBBS facade interface; Vitor Lavor ([@vitorlavor](https://github.com/vitorlavor)) for RSL/vegetation-temperature coupling |
 
 ### Heat storage, buildings and emissions
 
 | Module / scheme | Label suffix | Implementation | Key scientific question | Who to ask |
 |-----------------|--------------|----------------|-------------------------|------------|
-| OHM | `ohm` | `suews_phys_ohm.f95` | Empirical storage-heat coefficients, their transitions and hysteresis | Sue Grimmond ([@suegrimmond](https://github.com/suegrimmond)) for the established formulation; Ting Sun ([@sunt05](https://github.com/sunt05)) for newer developments |
+| OHM | `ohm` | `suews_phys_ohm.f95` | Empirical storage-heat coefficients, their transitions and hysteresis | Sue for established formulations, Ting for newer developments |
 | DyOHM | `dyohm` | `suews_phys_dyohm.f95` (coefficients and temperature); `suews_phys_ohm.f95` (shared flux assembly) | Dynamic coefficients, material-layer assumptions and methods 6/7/8 building/non-building partition | Yiqing Liu ([@yiqing1021](https://github.com/yiqing1021)) |
 | AnOHM | `anohm` | `suews_phys_anohm.f95` | Analytical coefficients, forcing assumptions and applicability | Ting Sun ([@sunt05](https://github.com/sunt05)) |
 | EHC | `ehc` | `suews_phys_ehc.f95` | Heat-conduction boundary conditions and lumped versus facet-resolved surface coupling | Ting Sun ([@sunt05](https://github.com/sunt05)) |
@@ -50,8 +50,8 @@ File names below are relative to `src/suews/src/` unless stated otherwise. Modul
 
 | Module / scheme | Label suffix | Implementation | Key scientific question | Who to ask |
 |-----------------|--------------|----------------|-------------------------|------------|
-| Water distribution | `waterdist` | `suews_phys_waterdist.f95` | Drainage, redistribution, soil-water accounting and irrigation assumptions | Sue Grimmond ([@suegrimmond](https://github.com/suegrimmond)) for established water-balance assumptions; Ting Sun ([@sunt05](https://github.com/sunt05)) for newer developments |
-| Evaporation | `evap` | `suews_phys_evap.f95` | Wet/dry transitions, interception evaporation and the modified Penman-Monteith formulation | Sue Grimmond ([@suegrimmond](https://github.com/suegrimmond)) |
+| Water distribution | `waterdist` | `suews_phys_waterdist.f95` | Drainage, redistribution, soil-water accounting and irrigation assumptions | Sue for established formulations, Ting for newer developments |
+| Evaporation | `evap` | `suews_phys_evap.f95` | Wet/dry transitions, interception evaporation and the modified Penman-Monteith formulation | Sue for established formulations, Ting for newer developments |
 | Snow | `snow` | `suews_phys_snow.f95` | Snow mass/energy budgets, precipitation partition, melt and liquid-water transfer | Leena Jarvi ([@ljarvi](https://github.com/ljarvi)); Minttu Havu ([@havum](https://github.com/havum)) for additional advice when needed |
 
 ### Vegetation and carbon
@@ -68,7 +68,7 @@ File names below are relative to `src/suews/src/` unless stated otherwise. Modul
 | Atmospheric stability | `atmmoiststab` | `suews_phys_atmmoiststab.f95` | Stability functions, low-wind limits and consistency with aerodynamic resistance | Vitor Lavor ([@vitorlavor](https://github.com/vitorlavor)); Ting Sun ([@sunt05](https://github.com/sunt05)) for implementation and newer developments |
 | Resistance | `resist` | `suews_phys_resist.f95` | Aerodynamic resistance and roughness; vegetation surface-conductance formulations | Vitor Lavor ([@vitorlavor](https://github.com/vitorlavor)) for aerodynamic/RSL consistency; Sue Grimmond ([@suegrimmond](https://github.com/suegrimmond)) for legacy surface-conductance assumptions; Ting Sun ([@sunt05](https://github.com/sunt05)) for newer developments |
 | RSL Profiles | `rslprof` | `suews_phys_rslprof.f95` | Within-canopy profiles, roughness-sublayer corrections and consistency with surface fluxes | Vitor Lavor ([@vitorlavor](https://github.com/vitorlavor)); Ting Sun ([@sunt05](https://github.com/sunt05)) where no current specialist covers the question |
-| LUMPS | `lumps` | `suews_phys_lumps.f95` | Available-energy partition and applicability of the empirical coefficients | Sue Grimmond ([@suegrimmond](https://github.com/suegrimmond)) |
+| LUMPS | `lumps` | `suews_phys_lumps.f95` | Available-energy partition and applicability of the empirical coefficients | Sue for established formulations, Ting for newer developments |
 
 ### Daily state
 

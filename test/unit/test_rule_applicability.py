@@ -914,3 +914,73 @@ def test_invalid_snow_selector_direct_helpers_and_cli_stop_on_error(
         and err.get("yaml_path") == "model.physics.snow"
         for err in envelope.get("errors", [])
     ), envelope
+
+
+def test_planners_without_errors_collector_ignore_unused_parameter_source_and_block_dependents() -> (
+    None
+):
+    """Enabled-only STEBBS planners ignore ``parameter_source`` and ``errors=None`` never leaks ``InvalidFieldValue``."""
+    from supy.data_model.validation.pipeline.patches import (  # ruff: ignore[import-outside-top-level]
+        plan_model_dependent_nullification_patches,
+        plan_rcmethod_patches,
+        plan_setpointmethod_patches,
+    )
+
+    cfg = _fresh_sample()
+    stebbs = cfg["model"]["physics"]["stebbs"]
+    stebbs["enabled"] = True
+    stebbs["capacitance"] = 0
+    stebbs["setpoint"] = 2
+    stebbs["parameter_source"] = 999
+    archetype = cfg["sites"][0]["properties"]["building_archetype"]
+    archetype["fraction_heat_capacity_roof_external"] = 0.2
+    archetype["setpoint_temperature_heating_air"] = 20.0
+
+    rc_plan = plan_rcmethod_patches(cfg)
+    assert any(
+        p.path.endswith("fraction_heat_capacity_roof_external")
+        for p in rc_plan.patches
+    )
+    sp_plan = plan_setpointmethod_patches(cfg)
+    assert any(
+        p.path.endswith("setpoint_temperature_heating_air") for p in sp_plan.patches
+    )
+    null_plan = plan_model_dependent_nullification_patches(cfg)
+    assert not any(
+        adj.rule_id == "disabled_scheme_nullification"
+        and adj.parameter in {"stebbs", "building_archetype"}
+        for adj in null_plan.adjustments
+    )
+
+    suggest_records = []
+    collect_science_suggestions(
+        cfg, "2012-01-01", 2012, records=suggest_records
+    )
+    apply_records = []
+    run_scientific_adjustment_pipeline(
+        cfg, "2012-01-01", 2012, records=apply_records
+    )
+
+    for label, rec_list in (("suggest", suggest_records), ("apply", apply_records)):
+        by_id = {rec.rule_id: rec for rec in rec_list}
+        assert by_id["wwr_wall_window_cleanup"].status == "skipped", (label, by_id)
+        assert by_id["wwr_wall_window_cleanup"].blocked_by == (
+            "model.physics.stebbs.parameter_source",
+        ), (label, by_id["wwr_wall_window_cleanup"])
+        for rid in (
+            "rcmethod_capacity_fix",
+            "disabled_scheme_nullification",
+            "setpoint_cleanup",
+        ):
+            assert by_id[rid].status == "completed", (label, rid, by_id[rid])
+
+    for switch_pattern, bad_val in (
+        ("model.physics.stebbs.enabled", 999),
+        ("model.physics.stebbs.capacitance", 999),
+        ("model.physics.stebbs.setpoint", 999),
+        ("model.physics.stebbs.same_albedo_wall", "maybe"),
+    ):
+        bad_cfg = _fresh_sample()
+        _mutate_switch(bad_cfg, switch_pattern, bad_val)
+        collect_science_suggestions(bad_cfg, "2012-01-01", 2012)
+        run_scientific_adjustment_pipeline(bad_cfg, "2012-01-01", 2012)

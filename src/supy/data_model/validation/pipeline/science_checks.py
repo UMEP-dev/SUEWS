@@ -1459,11 +1459,6 @@ def _plan_all_scientific_patches(
                             rid, RuleEvaluationRecord(rule_id=rid, status="skipped")
                         )
                     continue
-                if errors is None:
-                    step_plan = planner(target_data)
-                    combined.extend(step_plan)
-                    _record_completed_step(step_rule_ids, step_plan.adjustments)
-                    continue
                 try:
                     step_plan = planner(target_data)
                 except InvalidFieldValue as exc:
@@ -1471,6 +1466,8 @@ def _plan_all_scientific_patches(
                     _record_step_blocked(step_rule_ids, (exc.path,))
                     continue
                 except Exception as exc:
+                    if errors is None:
+                        raise
                     logger_supy.debug(
                         "Phase B adjustment %s (%s) failed",
                         step_name,
@@ -1554,11 +1551,6 @@ def _plan_all_scientific_patches(
                 )
             continue
         adjust_func = globals()[step_name]
-        if errors is None:
-            updated_data, adj = adjust_func(updated_data, *extra_args)
-            adjustments.extend(adj)
-            _record_completed_step(step_rule_ids, adj)
-            continue
         snapshot = deepcopy(updated_data)
         try:
             updated_data, adj = adjust_func(updated_data, *extra_args)
@@ -1568,13 +1560,15 @@ def _plan_all_scientific_patches(
             _record_step_blocked(step_rule_ids, (exc.path,))
             continue
         except Exception as exc:
+            updated_data = snapshot
+            if errors is None:
+                raise
             logger_supy.debug(
                 "Phase B adjustment %s (%s) failed",
                 step_name,
                 primary_rid,
                 exc_info=True,
             )
-            updated_data = snapshot
             errors.append(
                 rule_crash_result(f"adjustment '{primary_rid}'", primary_rid, exc)
             )

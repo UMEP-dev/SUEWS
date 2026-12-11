@@ -105,7 +105,7 @@ class InputDomain(Domain):
     """Domain for input configuration."""
 
     name = "input"
-    label = "YAML"
+    label = "Input"
 
     # Priority 2 (unimportant) for ubiquitous metadata fields so they do not
     # crowd out configuration parameters in search results.

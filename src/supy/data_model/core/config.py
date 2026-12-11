@@ -1266,13 +1266,13 @@ class SUEWSConfig(DataModelBase):
     model: Model = Field(
         default_factory=Model,
         description="Model control and physics parameters",
-        json_schema_extra={"display_name": "Model Parameters"},
+        json_schema_extra={"display_name": "Model Parameters", "authored_when": {"any_of": [[]]}},
     )
     sites: List[Site] = Field(
         default_factory=list,
         description="List of sites to simulate",
         min_length=1,
-        json_schema_extra={"display_name": "Sites"},
+        json_schema_extra={"display_name": "Sites", "authored_when": {"any_of": [[]]}},
     )
 
     def _iter_drainage_coefficient_issues(

@@ -248,7 +248,7 @@ def test_schema_driven_phase_a_needs_no_sample_config_and_does_not_pad_optional_
         i.yaml_path for i in report.issues if i.code == "A.MISSING_PARAM"
     }
     extra_paths = {i.yaml_path for i in report.issues if i.code == "A.EXTRA_PARAM"}
-    assert "model.control.start_time" in missing_paths
+    assert "model.control.start_time" not in missing_paths
     assert "sites[0].properties.conductance.g_max" in missing_paths
     assert "sites[0].properties.bogus_extra_field" in extra_paths
 

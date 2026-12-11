@@ -888,7 +888,7 @@ class StebbsPhysics(DataModelBase):
     capacitance: FlexibleRefValue(RCMethod) = Field(
         default=RCMethod.DEFAULT,
         description=_enum_description(RCMethod),
-        json_schema_extra={
+        json_schema_extra={"authored_when": read_when(is_in(STEBBS_ENABLED, True)),
             "unit": None,
             "note": "Only meaningful when STEBBS is enabled; controls building-envelope heat-capacity splitting.",
         },
@@ -896,7 +896,7 @@ class StebbsPhysics(DataModelBase):
     setpoint: FlexibleRefValue(SetpointMethod) = Field(
         default=SetpointMethod.CONSTANT,
         description=_enum_description(SetpointMethod),
-        json_schema_extra={"unit": None},
+        json_schema_extra={"authored_when": read_when(is_in(STEBBS_ENABLED, True)), "unit": None},
     )
     same_albedo_wall: Optional[FlexibleRefValue(SameAlbedoWall)] = Field(
         default=SameAlbedoWall.DISABLED,
@@ -1580,7 +1580,7 @@ class ModelPhysics(DataModelBase):
     net_radiation: FlexibleRefValue(NetRadiationMethod) = Field(
         default=NetRadiationMethod.LDOWN_AIR,
         description=_enum_description(NetRadiationMethod),
-        json_schema_extra={
+        json_schema_extra={"authored_when": always(),
             "unit": None,
             "depends_on": ["snow_use"],
             "provides_to": ["storage_heat"],
@@ -1614,7 +1614,7 @@ class ModelPhysics(DataModelBase):
     emissions: FlexibleRefValue(EmissionsMethod) = Field(
         default=EmissionsMethod.J11,
         description=_enum_description(EmissionsMethod),
-        json_schema_extra={
+        json_schema_extra={"authored_when": always(),
             "unit": None,
             "provides_to": ["ohm_inc_qf", "energy_balance"],
             "note": "Determines anthropogenic heat flux (QF) used by the energy balance and OHM QF-inclusion switch.",
@@ -1623,7 +1623,7 @@ class ModelPhysics(DataModelBase):
     storage_heat: FlexibleRefValue(StorageHeatMethod) = Field(
         default=StorageHeatMethod.OHM_WITHOUT_QF,
         description=_enum_description(StorageHeatMethod),
-        json_schema_extra={
+        json_schema_extra={"authored_when": always(),
             "unit": None,
             "depends_on": ["net_radiation", "ohm_inc_qf", "snow_use", "stebbs"],
             "provides_to": ["energy_balance"],
@@ -1643,7 +1643,7 @@ class ModelPhysics(DataModelBase):
     ohm_inc_qf: FlexibleRefValue(OhmIncQf) = Field(
         default=OhmIncQf.EXCLUDE,
         description=_enum_description(OhmIncQf),
-        json_schema_extra={
+        json_schema_extra={"authored_when": always(),
             "unit": None,
             "read_when": read_when(not_in(STORAGE_HEAT, "observed", "ehc")),
             "depends_on": ["emissions"],
@@ -1853,7 +1853,7 @@ class ModelPhysics(DataModelBase):
     roughness_length_momentum: FlexibleRefValue(MomentumRoughnessMethod) = Field(
         default=MomentumRoughnessMethod.VARIABLE,
         description=_enum_description(MomentumRoughnessMethod),
-        json_schema_extra={
+        json_schema_extra={"authored_when": always(),
             "unit": None,
             "provides_to": ["roughness_length_heat", "stability"],
             "note": "Calculates momentum roughness length (z0m), which feeds heat roughness length and stability corrections.",
@@ -1862,7 +1862,7 @@ class ModelPhysics(DataModelBase):
     roughness_length_heat: FlexibleRefValue(HeatRoughnessMethod) = Field(
         default=HeatRoughnessMethod.KAWAI,
         description=_enum_description(HeatRoughnessMethod),
-        json_schema_extra={
+        json_schema_extra={"authored_when": always(),
             "unit": None,
             "depends_on": ["roughness_length_momentum"],
             "provides_to": ["stability"],
@@ -1872,7 +1872,7 @@ class ModelPhysics(DataModelBase):
     stability: FlexibleRefValue(StabilityMethod) = Field(
         default=StabilityMethod.CAMPBELL_NORMAN,
         description=_enum_description(StabilityMethod),
-        json_schema_extra={
+        json_schema_extra={"authored_when": always(),
             "unit": None,
             "provides_to": [
                 "roughness_length_momentum",
@@ -1885,12 +1885,12 @@ class ModelPhysics(DataModelBase):
     soil_moisture: FlexibleRefValue(SMDMethod) = Field(
         default=SMDMethod.MODELLED,
         description=_enum_description(SMDMethod),
-        json_schema_extra={"unit": None},
+        json_schema_extra={"authored_when": always(), "unit": None},
     )
     water_use: FlexibleRefValue(WaterUseMethod) = Field(
         default=WaterUseMethod.MODELLED,
         description=_enum_description(WaterUseMethod),
-        json_schema_extra={"unit": None},
+        json_schema_extra={"authored_when": always(), "unit": None},
     )
     laimethod: FlexibleRefValue(LAIMethod) = Field(
         default=LAIMethod.MODELLED,
@@ -1917,7 +1917,7 @@ class ModelPhysics(DataModelBase):
     roughness_sublayer: FlexibleRefValue(RSLMethod) = Field(
         default=RSLMethod.VARIABLE,
         description=_enum_description(RSLMethod),
-        json_schema_extra={
+        json_schema_extra={"authored_when": always(),
             "unit": None,
             "depends_on": ["stability"],
             "provides_to": ["roughness_sublayer_level"],
@@ -1927,12 +1927,12 @@ class ModelPhysics(DataModelBase):
     frontal_area_index: FlexibleRefValue(FAIMethod) = Field(
         default=FAIMethod.OBSERVED,
         description=_enum_description(FAIMethod),
-        json_schema_extra={"unit": None},
+        json_schema_extra={"authored_when": always(), "unit": None},
     )
     roughness_sublayer_level: FlexibleRefValue(RSLLevel) = Field(
         default=RSLLevel.NONE,
         description=_enum_description(RSLLevel),
-        json_schema_extra={
+        json_schema_extra={"authored_when": always(),
             "unit": None,
             "depends_on": ["roughness_sublayer"],
             "provides_to": ["surface_conductance"],
@@ -1942,7 +1942,7 @@ class ModelPhysics(DataModelBase):
     surface_conductance: FlexibleRefValue(GSModel) = Field(
         default=GSModel.WARD,
         description=_enum_description(GSModel),
-        json_schema_extra={
+        json_schema_extra={"authored_when": always(),
             "unit": None,
             "depends_on": ["roughness_sublayer_level"],
             "note": "Stomatal conductance model influenced by roughness_sublayer_level adjustments",
@@ -1951,7 +1951,7 @@ class ModelPhysics(DataModelBase):
     snow_use: FlexibleRefValue(SnowUse) = Field(
         default=SnowUse.DISABLED,
         description=_enum_description(SnowUse),
-        json_schema_extra={
+        json_schema_extra={"authored_when": always(),
             "unit": None,
             "provides_to": [
                 "net_radiation",
@@ -2415,10 +2415,12 @@ class OutputControl(DataModelBase):
     freq: Optional[int] = Field(
         default=None,
         description="Output frequency in seconds. Must be a multiple of the model timestep (tstep). If not specified, defaults to 3600 (hourly)",
+        json_schema_extra={"required_when": never()},
     )
     groups: Optional[List[str]] = Field(
         default=None,
         description="List of output groups to save (applies to txt format, and to parquet format when 'stream_chunk' is set; Parquet saved after an unstreamed run holds every group). Available groups: 'SUEWS', 'DailyState', 'snow', 'ESTM', 'RSL', 'BL', 'debug'. Provisional groups ('BEERS', 'EHC', 'NHood', 'SPARTACUS', 'STEBBS') are saved only with 'include_provisional' set. If not specified, defaults to ['SUEWS', 'DailyState']",
+        json_schema_extra={"required_when": never()},
     )
     include_provisional: bool = Field(
         default=False,
@@ -2427,6 +2429,7 @@ class OutputControl(DataModelBase):
     dir: Optional[str] = Field(
         default=None,
         description="Output directory where result files will be saved. If not specified, defaults to the current working directory.",
+        json_schema_extra={"required_when": never()},
     )
     timestamp_reference: OutputTimestampReference = Field(
         default=OutputTimestampReference.FOLLOW,
@@ -2468,7 +2471,7 @@ class OutputControl(DataModelBase):
             "reference). Unset (the default) keeps the whole output in memory "
             "until it is saved."
         ),
-        json_schema_extra={"unit": "d"},
+        json_schema_extra={"unit": "d", "required_when": never()},
     )
 
     @property
@@ -2619,6 +2622,7 @@ class ForcingControl(DataModelBase):
             "key is not the same as ``null`` and is still reported as an "
             "error. For details, see :ref:`met_input`."
         ),
+        json_schema_extra={"required_when": never()},
     )
 
     @field_validator("file", mode="before")
@@ -2663,7 +2667,7 @@ class ModelControl(DataModelBase):
     kdownzen: Optional[FlexibleRefValue(int)] = Field(
         default=None,
         description="Use zenithal correction for downward shortwave radiation",
-        json_schema_extra={"internal_only": True},
+        json_schema_extra={"internal_only": True, "read_when": never()},
     )
     output: OutputControl = Field(
         default_factory=OutputControl,
@@ -2717,6 +2721,7 @@ class ModelControl(DataModelBase):
             "at t1 - dt. See :ref:`timestamp_convention`. The forcing must "
             "cover the requested period. If None use forcing data bounds."
         ),
+        json_schema_extra={"required_when": never()},
     )
     end_time: Optional[str] = Field(
         default=None,
@@ -2730,6 +2735,7 @@ class ModelControl(DataModelBase):
             "forcing must cover the requested period. If None use forcing "
             "data bounds."
         ),
+        json_schema_extra={"required_when": never()},
     )
 
     ref: Optional[Reference] = None

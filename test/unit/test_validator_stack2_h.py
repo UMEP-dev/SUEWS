@@ -763,16 +763,16 @@ def test_live_model_shape_check_skips_inactive_schemes_and_rejects_active_nulls(
 
 
 @pytest.mark.parametrize("storage_heat_code", [0, 5])
-def test_phase_a_b_c_skip_ohm_inc_qf_when_storage_heat_is_observed_or_ehc(
+def test_phase_a_requires_authored_ohm_inc_qf_while_b_c_skip_unread_value(
     storage_heat_code: int,
 ) -> None:
-    """Phase A, Phase B, and Phase C skip ohm_inc_qf when storage_heat in {0, 5}."""
+    """Authored core choices stay required; B/C still ignore unread values (gh#2686)."""
     data = _load_sample_dict()
     data["model"]["physics"]["storage_heat"] = {"value": storage_heat_code}
     data["model"]["physics"].pop("ohm_inc_qf", None)
 
     missing_schema = find_missing_parameters_from_schema(data)
-    assert not any(path == "model.physics.ohm_inc_qf" for path, _, _ in missing_schema)
+    assert any(path == "model.physics.ohm_inc_qf" and critical for path, _, critical in missing_schema)
 
     missing_legacy = find_missing_parameters(deepcopy(data), _load_sample_dict())
     assert not any(path == "model.physics.ohm_inc_qf" for path, _, _ in missing_legacy)
@@ -1571,6 +1571,8 @@ def test_ehc_only_skips_spartacus_veg_and_facet_arrays_in_phase_a() -> None:
     # 1. EHC-only (storage_heat=5, net_radiation=3): empty veg_frac and short roofs/walls are ignored.
     ehc_only = _load_sample_dict()
     ehc_only["model"]["physics"]["storage_heat"] = {"value": 5}
+    # Replacing the OHM family removes its include_qf child; author the core choice.
+    ehc_only["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
     ehc_only["model"]["physics"]["net_radiation"] = {"value": 3}
     vl = ehc_only["sites"][0]["properties"]["vertical_layers"]
     vl["nlayer"] = {"value": 3}
@@ -1681,13 +1683,13 @@ def test_surface_specific_thermal_layers_gating_for_storage_heat_7_and_8() -> No
     ), rep_m8_b.errors
 
 
-def test_dry_run_accepts_inactive_bare_null_and_rejects_active_null(
+def test_dry_run_preserves_authored_choice_and_inactive_value_boundaries(
     tmp_path: Path,
 ) -> None:
-    """Dry-run (-p C and -p ABC) accepts inactive bare ohm_inc_qf: null and rejects active null."""
+    """Phase A requires authored core values; C alone still skips unread values."""
     runner = CliRunner()
 
-    # Inactive ohm_inc_qf: null under storage_heat=5 passes both -p C and -p ABC dry-run.
+    # The C-only compatibility path ignores unread nulls; ABC enforces authored input.
     inactive_data = _load_sample_dict()
     inactive_data["model"]["physics"]["storage_heat"] = {"value": 5}
     inactive_data["model"]["physics"]["ohm_inc_qf"] = None
@@ -1698,9 +1700,9 @@ def test_dry_run_accepts_inactive_bare_null_and_rejects_active_null(
             validate_cli,
             ["-p", pipeline, "--dry-run", "--format", "json", str(inactive_cfg)],
         )
-        assert res.exit_code == 0, (pipeline, res.output)
+        assert res.exit_code == (0 if pipeline == "C" else 1), (pipeline, res.output)
         env = json.loads(res.stdout)
-        assert env["data"]["is_valid"] is True
+        assert env["data"]["is_valid"] is (pipeline == "C")
 
     # Active ohm_inc_qf: null under storage_heat=1 (OHM) is still rejected in dry-run.
     active_data = _load_sample_dict()

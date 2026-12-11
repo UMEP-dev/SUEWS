@@ -23,6 +23,7 @@ from .read_when import (
     gt,
     is_in,
     not_in,
+    never,
     read_when,
     surface_present,
 )
@@ -57,6 +58,7 @@ from .type import (
     surface_thermal_layer_contract,
     unwrap_df_state_cell,
 )
+from ..validation.required_fields import WATER_DISTRIBUTION_REQUIRED
 from ..validation.core.utils import warn_missing_params, validate_only_when_complete
 from ..._env import logger_supy
 
@@ -102,6 +104,16 @@ OHM_STORAGE_HEAT = ("ohm", "anohm", "dyohm", "stebbs", "dyohm_building")
 STATIC_OHM_STORAGE_HEAT = ("ohm", "anohm", "dyohm_building")
 
 
+def _water_distribution_fields(surface: str) -> dict:
+    """Declare the destinations that this surface can route water to."""
+    required = WATER_DISTRIBUTION_REQUIRED[surface]
+    return {
+        name: never()
+        for name in WaterDistribution.model_fields
+        if name != "ref" and name not in required
+    }
+
+
 def _thermal_layer_fields(material_scheme: str, no_layers: str) -> dict:
     """Read conditions of a land-cover surface's material layers.
 
@@ -132,6 +144,11 @@ def _thermal_layers_block(material_scheme: str, no_layers: str) -> dict:
     return {
         "read_when": read_when(not_in(STORAGE_HEAT, no_layers)),
         "read_when_fields": _thermal_layer_fields(material_scheme, no_layers),
+        # Diagnostic temperature reads do not require user material data.
+        "required_when_fields": {
+            name: read_when(is_in(STORAGE_HEAT, "ehc", "dyohm", material_scheme))
+            for name in ("k", "rho_cp")
+        },
     }
 
 
@@ -568,6 +585,7 @@ class SurfaceProperties(DataModelBase):
         json_schema_extra={
             "unit": "g cm-3",
             "display_name": "Soil Density",
+            "read_when": never(),
         },
     )
     waterdist: Optional[WaterDistribution] = Field(
@@ -995,6 +1013,7 @@ class PavedProperties(
         json_schema_extra={
             "display_name": "Water Distribution",
             "read_when": surface_present(),
+            "read_when_fields": _water_distribution_fields("paved"),
         },
     )
 
@@ -1475,6 +1494,7 @@ class BldgsProperties(
         json_schema_extra={
             "display_name": "Water Distribution",
             "read_when": surface_present(),
+            "read_when_fields": _water_distribution_fields("bldgs"),
         },
     )
     thermal_layers: ThermalLayers = Field(
@@ -1580,6 +1600,7 @@ class BsoilProperties(
         json_schema_extra={
             "display_name": "Water Distribution",
             "read_when": surface_present(),
+            "read_when_fields": _water_distribution_fields("bsoil"),
         },
     )
 

@@ -67,7 +67,7 @@ File names below are relative to `src/suews/src/` unless stated otherwise. Modul
 |-----------------|--------------|----------------|-------------------------|------------|
 | Atmospheric stability | `atmmoiststab` | `suews_phys_atmmoiststab.f95` | Stability functions, low-wind limits and consistency with aerodynamic resistance | Vitor Lavor ([@vitorlavor](https://github.com/vitorlavor)); Ting Sun ([@sunt05](https://github.com/sunt05)) for implementation and newer developments |
 | Resistance | `resist` | `suews_phys_resist.f95` | Aerodynamic resistance and roughness; vegetation surface-conductance formulations | Vitor Lavor ([@vitorlavor](https://github.com/vitorlavor)) for aerodynamic/RSL consistency; Sue Grimmond ([@suegrimmond](https://github.com/suegrimmond)) for legacy surface-conductance assumptions; Ting Sun ([@sunt05](https://github.com/sunt05)) for newer developments |
-| RSL Profiles | `rslprof` | `suews_phys_rslprof.f95` | Within-canopy profiles, roughness-sublayer corrections and consistency with surface fluxes | Vitor Lavor ([@vitorlavor](https://github.com/vitorlavor)); Ting Sun ([@sunt05](https://github.com/sunt05)) where no current specialist covers the question |
+| RSL Profiles | `rslprof` | `suews_phys_rslprof.f95` | Within-canopy wind, temperature and humidity profiles, roughness-sublayer corrections and consistency with surface fluxes | Vitor Lavor ([@vitorlavor](https://github.com/vitorlavor)) |
 | LUMPS | `lumps` | `suews_phys_lumps.f95` | Available-energy partition and applicability of the empirical coefficients | Sue for established formulations, Ting for newer developments |
 
 ### Daily state

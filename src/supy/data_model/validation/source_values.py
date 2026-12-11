@@ -32,6 +32,9 @@ names, ``model.physics`` flattened to one value per switch.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from enum import Enum
+from functools import lru_cache
+import math
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
@@ -85,13 +88,23 @@ def _default(owner: type[BaseModel], name: str) -> Any:
     return value.value if isinstance(value, RefValue) else value
 
 
-def read_source(pattern: str, raw: Any) -> Any:
-    """Return the value the model holds for *raw* written at *pattern*, or :data:`REFUSED`.
+_CACHEABLE_SCALARS: frozenset[type[Any]] = frozenset({
+    type(None),
+    bool,
+    int,
+    float,
+    str,
+})
 
-    *pattern* is a field path with ``*`` for a list position. The value is
-    validated as the field's own value, then as part of the block that holds
-    it, by the model's classes; a refusal at either gives :data:`REFUSED`.
-    """
+
+def _is_cacheable_scalar(val: Any) -> bool:
+    """Return True when *val* is a hashable immutable scalar or Enum safe to memoise."""
+    if not (type(val) in _CACHEABLE_SCALARS or isinstance(val, Enum)):
+        return False
+    return not (isinstance(val, float) and not math.isfinite(val))
+
+
+def _read_source_uncached(pattern: str, raw: Any) -> Any:
     (parent, block), (owner, name) = _holders(pattern)
     try:
         held = owner.__pydantic_validator__.validate_assignment(
@@ -106,6 +119,57 @@ def read_source(pattern: str, raw: Any) -> Any:
     return value.value if isinstance(value, RefValue) else value
 
 
+@lru_cache(maxsize=4096)
+def _read_source_cached(
+    pattern: str, kind: int, _val_type: type[Any], val: Any
+) -> Any:
+    if kind == 0:
+        return _read_source_uncached(pattern, val)
+    if kind == 1:
+        return _read_source_uncached(pattern, {"value": val})
+    return _read_source_uncached(pattern, {"value": val, "ref": None})
+
+
+def read_source(pattern: str, raw: Any) -> Any:
+    """Return the value the model holds for *raw* written at *pattern*, or :data:`REFUSED`.
+
+    *pattern* is a field path with ``*`` for a list position. The value is
+    validated as the field's own value, then as part of the block that holds
+    it, by the model's classes; a refusal at either gives :data:`REFUSED`.
+    """
+    if _is_cacheable_scalar(raw):
+        return _read_source_cached(pattern, 0, type(raw), raw)
+    if isinstance(raw, Mapping):
+        length = len(raw)
+        if length == 1 and "value" in raw:
+            inner = raw["value"]
+            if _is_cacheable_scalar(inner):
+                return _read_source_cached(pattern, 1, type(inner), inner)
+        elif (
+            length == 2
+            and "value" in raw
+            and "ref" in raw
+            and raw["ref"] is None
+        ):
+            inner = raw["value"]
+            if _is_cacheable_scalar(inner):
+                return _read_source_cached(pattern, 2, type(inner), inner)
+    return _read_source_uncached(pattern, raw)
+
+
+@lru_cache(maxsize=8)
+def _compiled_source_specs(
+    extra: tuple[str, ...],
+) -> tuple[tuple[str, tuple[str, ...], Any], ...]:
+    """Precompute sorted ``(pattern, segments, default)`` tuples for :func:`source_view`."""
+    graph = compile_activation_graph()
+    specs: list[tuple[str, tuple[str, ...], Any]] = []
+    for pattern in sorted(set(graph.sources) | set(extra)):
+        (_, _), (owner, name) = _holders(pattern)
+        specs.append((pattern, tuple(pattern.split(".")), _default(owner, name)))
+    return tuple(specs)
+
+
 def source_view(mapping: Any, extra: tuple[str, ...] = (NLAYER,)) -> Any:
     """Return *mapping* with every source written as the model reads it.
 
@@ -117,11 +181,9 @@ def source_view(mapping: Any, extra: tuple[str, ...] = (NLAYER,)) -> Any:
     legacy ``stebbs: {value: 99}`` scalar included) is left as written, so
     the sources under it answer unknown.
     """
-    graph = compile_activation_graph()
     view = mapping
-    for pattern in sorted(set(graph.sources) | set(extra)):
-        (_, _), (owner, name) = _holders(pattern)
-        view = _set_state(view, pattern.split("."), pattern, _default(owner, name))
+    for pattern, segments, default in _compiled_source_specs(tuple(extra)):
+        view = _set_state(view, segments, pattern, default)
     return view
 
 
@@ -131,7 +193,9 @@ def _is_block(node: Any) -> bool:
     )
 
 
-def _set_state(node: Any, segments: list[str], pattern: str, default: Any) -> Any:
+def _set_state(
+    node: Any, segments: tuple[str, ...] | list[str], pattern: str, default: Any
+) -> Any:
     head, rest = segments[0], segments[1:]
     if head == "*":
         if not isinstance(node, list):

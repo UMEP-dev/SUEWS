@@ -16,6 +16,14 @@ from .core.utils import (
     warn_missing_params,
 )
 
+# Three-valued rule applicability
+from .applicability import (
+    RuleApplicability,
+    decide_catalogue_applicability,
+    decide_rule_applicability,
+    gating_switches_for_catalogue,
+)
+
 # Public validation engine & report schema
 from .engine import (
     ValidationEngine,
@@ -81,6 +89,7 @@ __all__ = [
     "PhaseReport",
     "RUN_READY_RULE_IDS",
     "ReadinessSummary",
+    "RuleApplicability",
     "RuleEvaluationRecord",
     "RuleMetadata",
     "STATIC_RULE_CATALOGUE",
@@ -97,8 +106,11 @@ __all__ = [
     "combine_verdicts",
     "compute_config_verdict",
     "compute_rule_verdict",
+    "decide_catalogue_applicability",
+    "decide_rule_applicability",
     "detect_patch_conflicts",
     "evaluate_runtime_readiness_for_config",
+    "gating_switches_for_catalogue",
     "logger_supy",
     "render_phase_compat_dict",
     "render_phase_compat_report",

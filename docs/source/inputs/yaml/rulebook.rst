@@ -456,9 +456,8 @@ that need supporting inputs.
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Checks whether ``model.physics`` enables an experimental scheme (STEBBS, or
-snow with ``snow_use`` not 0) or holds an unreadable STEBBS selector. Each one
-is a blocking error in the ``public`` profile and a non-blocking warning in the
-``dev`` profile.
+snow with ``snow_use`` not 0). Each one is a blocking error in the ``public``
+profile and a non-blocking warning in the ``dev`` profile.
 
 :Category: ``POLICY``
 :Blocking class: ``experimental_feature``

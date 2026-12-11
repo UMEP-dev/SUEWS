@@ -295,6 +295,7 @@ WITNESSES: dict[str, Witness] = {
         severity="ERROR",
         code="IRRIGATION.IE_END.OUT_OF_RANGE",
         verdict="cannot_run",
+        control_status="skipped",
     ),
     "forcing_height": Witness(
         trigger=_set(("z",), {"value": 2.0}, _props),

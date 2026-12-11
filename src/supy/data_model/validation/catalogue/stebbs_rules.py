@@ -1,7 +1,7 @@
 from .rules_core import (
     RulesRegistry,
     ValidationResult,
-    _when_stebbs_default,
+    _when_stebbs_parameter_source_default,
 )
 from collections.abc import Mapping
 from ..core.yaml_helpers import (
@@ -82,7 +82,9 @@ def check_archetype_radiation_properties(archetype_data, facet):
     fix="none",
     reads=("model.physics.stebbs", "sites.*.properties.building_archetype"),
     depends_on=("option_dependencies",),
-    when=_when_stebbs_default,
+    read_when_paths=("sites.*.properties.building_archetype",),
+    switch_paths=("model.physics.stebbs.parameters",),
+    when=_when_stebbs_parameter_source_default,
     when_description="STEBBS enabled (stebbs_method == 1)",
     level="config_runnable",
 )
@@ -131,7 +133,9 @@ def check_archetype_properties(context):
     fix="none",
     reads=("model.physics.stebbs", "sites.*.properties.building_archetype"),
     depends_on=("option_dependencies",),
-    when=_when_stebbs_default,
+    read_when_paths=("sites.*.properties.building_archetype",),
+    switch_paths=("model.physics.stebbs.parameters",),
+    when=_when_stebbs_parameter_source_default,
     when_description="STEBBS enabled (stebbs_method == 1)",
     level="config_runnable",
 )
@@ -198,7 +202,9 @@ def check_occupants_metabolism(context):
     fix="none",
     reads=("model.physics.stebbs", "sites.*.properties.stebbs"),
     depends_on=("option_dependencies",),
-    when=_when_stebbs_default,
+    read_when_paths=("sites.*.properties.stebbs.daylight_control",),
+    switch_paths=("model.physics.stebbs.parameters",),
+    when=_when_stebbs_parameter_source_default,
     when_description="STEBBS enabled (stebbs_method == 1)",
     level="config_runnable",
 )
@@ -272,7 +278,9 @@ def check_daylight_control(context):
     fix="none",
     reads=("model.physics.stebbs", "sites.*.properties.stebbs"),
     depends_on=("option_dependencies",),
-    when=_when_stebbs_default,
+    read_when_paths=("sites.*.properties.stebbs.internal_shading",),
+    switch_paths=("model.physics.stebbs.parameters",),
+    when=_when_stebbs_parameter_source_default,
     when_description="STEBBS enabled (stebbs_method == 1)",
     level="config_runnable",
 )
@@ -336,7 +344,9 @@ def check_internal_shading(context):
     fix="none",
     reads=("model.physics.stebbs", "sites.*.properties.stebbs"),
     depends_on=("option_dependencies",),
-    when=_when_stebbs_default,
+    read_when_paths=("sites.*.properties.stebbs.profile_flow_hot_water",),
+    switch_paths=("model.physics.stebbs.parameters",),
+    when=_when_stebbs_parameter_source_default,
     when_description="STEBBS enabled (stebbs_method == 1)",
     level="config_runnable",
 )
@@ -398,7 +408,12 @@ def check_stebbs_properties(context):
     fix="none",
     reads=("model.physics.stebbs", "sites.*.properties.building_archetype"),
     depends_on=("option_dependencies",),
-    when=_when_stebbs_default,
+    read_when_paths=("sites.*.properties.building_archetype",),
+    switch_paths=(
+        "model.physics.stebbs.parameters",
+        "model.physics.stebbs.setpoint",
+    ),
+    when=_when_stebbs_parameter_source_default,
     when_description="STEBBS enabled (stebbs_method == 1)",
     level="config_runnable",
 )

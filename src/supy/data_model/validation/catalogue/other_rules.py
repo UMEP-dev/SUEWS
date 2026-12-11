@@ -2,7 +2,11 @@ from .rules_core import (
     RulesRegistry,
     ValidationResult,
 )
+from ..applicability import extract_source_slice
 from ..pipeline.document import is_ref_only, is_ref_wrapper, unwrap_entry
+from ..read_conditions import compile_activation_graph
+from ..source_values import source_view
+from ...core.physics_families import flatten_physics_in_config
 from ...core.state import SOILSTORE_DRY_START_MM, SurfaceInitialState
 from ...core.type import (
     is_biogenic_co2_active,
@@ -968,6 +972,7 @@ def validate_irrigation_doy(
     fix="none",
     reads=("model.physics.water_use", "sites.*.properties.irrigation", "sites.*.properties.lat"),
     depends_on=("geographic",),
+    read_when_paths=("sites.*.properties.irrigation.ie_start",),
     when_description="active modelled irrigation (water_use == 0 and any daywat == 1)",
     level="config_runnable",
 )
@@ -1004,13 +1009,28 @@ def validate_irrigation_parameters(context) -> List[ValidationResult]:
     else:
         water_use = view.physics.read("water_use", 0)
 
+    sites_is_mapping = isinstance(context.yaml_data.get("sites"), Mapping)
+    graph = compile_activation_graph()
+    src_view = None
+    if not sites_is_mapping:
+        working_doc = extract_source_slice(context.yaml_data)
+        try:
+            flatten_physics_in_config(working_doc)
+        except (TypeError, ValueError):
+            pass
+        src_view = source_view(working_doc)
+
     results = []
     for site in view.sites:
-        if not is_modelled_irrigation_active(water_use, site.irrigation):
+        if sites_is_mapping:
+            if not is_modelled_irrigation_active(water_use, site.irrigation):
+                continue
+        elif (
+            graph.is_read(src_view, f"sites[{site.index}].properties.irrigation.ie_start")
+            is not True
+        ):
             continue
-        site_name = site.name if site.raw.get("name") is not None or isinstance(
-            context.yaml_data.get("sites"), Mapping
-        ) else f"site_{site.index}"
+        site_name = site.name if site.raw.get("name") is not None or sites_is_mapping else f"site_{site.index}"
         lat = site.scalar(site.properties, "lat", 0.0)
         ie_start = site.scalar(site.irrigation, "ie_start")
         ie_end = site.scalar(site.irrigation, "ie_end")

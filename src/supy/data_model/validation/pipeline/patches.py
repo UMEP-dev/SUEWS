@@ -20,14 +20,19 @@ from datetime import datetime
 import math
 from typing import Any
 
+from ...core.field_errors import InvalidFieldValue
 from ...core.model import RCMethod
 from ...core.state import SOILSTORE_DRY_START_MM
 from ...core.type import (
     resolve_emissions_code,
     resolve_stebbs_shared_temp_fields,
 )
+from ..applicability import thaw_for_source_view
 from ..core.yaml_helpers import (
     DLSCheck,
+    _is_stebbs_nested_block,
+    _legacy_stebbs_master_value,
+    _parse_stebbs_enabled_value,
     get_ref_or_bare,
     get_stebbs_block,
     get_stebbsmethod_value,
@@ -700,6 +705,31 @@ def _read_physics_mapping(yaml_data: Mapping[str, Any]) -> Mapping[str, Any]:
     return physics if isinstance(physics, Mapping) else {}
 
 
+def _stebbs_enabled_state(physics: Mapping[str, Any]) -> bool | None:
+    """Return ``True``/``False`` for STEBBS activation (or ``None`` when omitted), without reading ``parameter_source``."""
+    if not isinstance(physics, Mapping) or "stebbs" not in physics:
+        return None
+    raw_stebbs = thaw_for_source_view(physics["stebbs"])
+    if _is_stebbs_nested_block(raw_stebbs):
+        if not raw_stebbs:
+            return None
+        if "enabled" not in raw_stebbs:
+            return False
+        raw_enabled = raw_stebbs["enabled"]
+        if isinstance(raw_enabled, Mapping) and not (
+            "value" in raw_enabled and set(raw_enabled) <= {"value", "ref"}
+        ):
+            raise InvalidFieldValue(
+                "model.physics.stebbs.enabled",
+                "model.physics.stebbs.enabled expects a boolean value.",
+            )
+        return _parse_stebbs_enabled_value(unwrap_entry(raw_enabled))
+    legacy = _legacy_stebbs_master_value(raw_stebbs)
+    if legacy is None:
+        return None
+    return legacy != 0
+
+
 def plan_surface_temperature_patches(
     yaml_data: Mapping[str, Any],
     start_date: str,
@@ -712,7 +742,7 @@ def plan_surface_temperature_patches(
     plan = PatchPlan()
     month = datetime.strptime(start_date, "%Y-%m-%d").month
     physics = _read_physics_mapping(yaml_data)
-    stebbs_enabled = get_stebbsmethod_value(physics) != 0
+    stebbs_enabled = _stebbs_enabled_state(physics) is not False
 
     for site_idx, site in enumerate(_iter_sites(yaml_data)):
         if not isinstance(site, Mapping):
@@ -1100,7 +1130,7 @@ def plan_model_dependent_nullification_patches(
     physics = _read_physics_mapping(yaml_data)
     sites = _iter_sites(yaml_data)
 
-    if get_stebbsmethod_value(physics) == 0:
+    if _stebbs_enabled_state(physics) is False:
         shared_temps = resolve_stebbs_shared_temp_fields(physics)
         _plan_disabled_stebbs_patches(
             plan, sites, shared_temp_fields=shared_temps
@@ -1437,7 +1467,7 @@ def plan_rcmethod_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
     physics = _read_physics_mapping(yaml_data)
     rcmethod_value = get_value_safe(get_stebbs_block(physics), "capacitance")
 
-    if rcmethod_value == 0 and get_stebbsmethod_value(physics) != 0:
+    if rcmethod_value == 0 and _stebbs_enabled_state(physics) is not False:
         for site_idx, site in enumerate(_iter_sites(yaml_data)):
             if not isinstance(site, Mapping):
                 continue
@@ -1483,7 +1513,7 @@ def plan_setpointmethod_patches(
     """Plan setpoint scalar/profile cleanup patches based on ``stebbs.setpoint``."""
     plan = PatchPlan()
     physics = _read_physics_mapping(yaml_data)
-    if skip_when_stebbs_off and get_stebbsmethod_value(physics) == 0:
+    if skip_when_stebbs_off and _stebbs_enabled_state(physics) is False:
         return plan
 
     setpointmethod = get_value_safe(get_stebbs_block(physics), "setpoint")
@@ -1704,11 +1734,14 @@ def detect_wwr_same_surface_contradictions(
     exact archetype properties to be non-null and equal to wall layers.
     """
     physics = _read_physics_mapping(yaml_data)
-    if get_stebbsmethod_value(physics) != 1:
+    try:
+        if get_stebbsmethod_value(physics) != 1:
+            return []
+        stebbs_phys = get_stebbs_block(physics)
+        same_albedo_wall = get_value_safe(stebbs_phys, "same_albedo_wall")
+        same_emissivity_wall = get_value_safe(stebbs_phys, "same_emissivity_wall")
+    except (InvalidFieldValue, TypeError, ValueError):
         return []
-    stebbs_phys = get_stebbs_block(physics)
-    same_albedo_wall = get_value_safe(stebbs_phys, "same_albedo_wall")
-    same_emissivity_wall = get_value_safe(stebbs_phys, "same_emissivity_wall")
     if same_albedo_wall != 1 and same_emissivity_wall != 1:
         return []
 

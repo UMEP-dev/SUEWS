@@ -29,9 +29,23 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel
 
+from ..applicability import (
+    RuleApplicability,
+    canonical_switch_path,
+    decide_rule_applicability,
+    display_switch_path,
+    inspect_switches,
+)
+from ..core.yaml_helpers import (
+    _fold_stebbs_public_keys,
+    _is_stebbs_nested_block,
+    _legacy_stebbs_master_value,
+    _parse_stebbs_parameters_value,
+    get_value_safe,
+)
 from ..rules.readonly_model import ReadOnlyModelProxy, freeze_model
 from ...core.field_errors import InvalidFieldValue
-from ..rules.typed_view import TypedConfigView
+from ..rules.typed_view import TypedConfigView, method_code
 from ..pipeline.document import deep_freeze, thaw_copy
 
 
@@ -185,6 +199,8 @@ class RuleMetadata:
     reads: tuple[str, ...] = ()
     writes: tuple[str, ...] = ()
     depends_on: tuple[str, ...] = ()
+    read_when_paths: tuple[str, ...] = ()
+    switch_paths: tuple[str, ...] = ()
     when: Callable[[TypedConfigView], bool] | None = None
     when_description: str = "always"
     level: RuleLevel = "config_runnable"
@@ -208,16 +224,29 @@ class RuleMetadata:
         object.__setattr__(self, "reads", tuple(self.reads))
         object.__setattr__(self, "writes", tuple(self.writes))
         object.__setattr__(self, "depends_on", tuple(self.depends_on))
+        object.__setattr__(self, "read_when_paths", tuple(self.read_when_paths))
+        object.__setattr__(self, "switch_paths", tuple(self.switch_paths))
+
+    @property
+    def is_conditional(self) -> bool:
+        """Return True when this rule is gated by schema read conditions or a guard."""
+        return bool(self.read_when_paths or self.when is not None)
 
     def blocks(self, profile: str | ValidationProfile = "public") -> bool:
         """Return whether an issue emitted by this rule blocks under *profile*."""
         return blocking_for_profile(self.blocking_class, profile)
 
     def applies(self, view: TypedConfigView) -> bool:
-        """Evaluate ``when`` predicate against *view* (defaults to True)."""
-        if self.when is None:
-            return True
-        return bool(self.when(view))
+        """Evaluate schema read conditions, switch dependencies, and ``when`` guard."""
+        invalid: dict[str, InvalidFieldValue] = {}
+        decision = decide_rule_applicability(self, view, invalid_out=invalid)
+        if decision.value == "unknown":
+            first_path = decision.blocked_by[0]
+            raise invalid.get(
+                first_path,
+                InvalidFieldValue(first_path, f"{first_path} has an invalid value."),
+            )
+        return decision.value == "applies"
 
     def requires_consent(self) -> bool:
         """Return True when a fix from this rule requires explicit user consent."""
@@ -362,7 +391,7 @@ def _snapshot_required_config_rules() -> tuple[frozenset[str], frozenset[str]]:
         meta = RulesRegistry.get_metadata(rid)
         if meta.level != "config_runnable":
             continue
-        if meta.when is None:
+        if not meta.is_conditional:
             required_completed.add(rid)
         else:
             required_accounted.add(rid)
@@ -829,25 +858,37 @@ def resolve_rule_execution_order(
     return tuple(result)
 
 
-def _when_stebbs_active(view: TypedConfigView) -> bool:
-    """Predicate: STEBBS is active (``stebbs_method != 0``)."""
-    return view.physics.stebbs_method != 0
+def _when_stebbs_parameter_source_default(view: TypedConfigView) -> bool:
+    """Guard: STEBBS parameter source selects default mode (not ``provided``)."""
+    raw_stebbs = view.physics.raw.get("stebbs")
+    if isinstance(raw_stebbs, Mapping) and not _is_stebbs_nested_block(raw_stebbs):
+        return _legacy_stebbs_master_value(raw_stebbs) == 1
+    stebbs_block = view.physics.stebbs_block
+    if not stebbs_block:
+        return True
+    folded = _fold_stebbs_public_keys(stebbs_block)
+    raw_param = get_value_safe(folded, "parameters", 1)
+    param_path = (
+        "model.physics.stebbs.parameter_source"
+        if "parameter_source" in stebbs_block and "parameters" not in stebbs_block
+        else "model.physics.stebbs.parameters"
+    )
+    return _parse_stebbs_parameters_value(raw_param, path=param_path) == 1
 
 
-def _when_stebbs_default(view: TypedConfigView) -> bool:
-    """Predicate: STEBBS default/full mode (``stebbs_method == 1``)."""
-    return view.physics.stebbs_method == 1
-
-
-def _when_snow_active(view: TypedConfigView) -> bool:
-    """Predicate: snow scheme is enabled (``snow_use != 0``)."""
-    code = view.physics.code("snow_use", 0)
-    return code is None or code != 0
-
-
-def _when_spartacus_active(view: TypedConfigView) -> bool:
-    """Predicate: SPARTACUS radiation is enabled."""
-    return view.physics.is_spartacus_enabled
+def _when_stebbs_capacitance_default(view: TypedConfigView) -> bool:
+    """Guard: STEBBS capacitance selects default mode (``capacitance == 0``)."""
+    stebbs_block = view.physics.stebbs_block
+    if not stebbs_block:
+        return True
+    raw_cap = get_value_safe(stebbs_block, "capacitance", 0)
+    code = method_code(raw_cap, "capacitance")
+    if code is None:
+        raise InvalidFieldValue(
+            "model.physics.stebbs.capacitance",
+            f"model.physics.stebbs.capacitance has invalid value {raw_cap!r}.",
+        )
+    return code == 0
 
 
 def _when_never(_view: TypedConfigView) -> bool:
@@ -862,14 +903,15 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         rule_id="experimental_features",
         description=(
             "Checks whether ``model.physics`` enables an experimental scheme "
-            "(STEBBS, or snow with ``snow_use`` not 0) or holds an unreadable "
-            "STEBBS selector. Each one is a blocking error in the ``public`` "
-            "profile and a non-blocking warning in the ``dev`` profile."
+            "(STEBBS, or snow with ``snow_use`` not 0). Each one is a blocking "
+            "error in the ``public`` profile and a non-blocking warning in the "
+            "``dev`` profile."
         ),
         category="POLICY",
         blocking_class="experimental_feature",
         fix="none",
         reads=("model.physics.stebbs", "model.physics.snow_use"),
+        switch_paths=("model.physics.stebbs.enabled", "model.physics.snow_use"),
         when_description="always",
         level="config_runnable",
     ),
@@ -909,6 +951,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         blocking_class="invariant",
         fix="none",
         reads=("model.physics", "sites.*.properties.vertical_layers", "sites.*.initial_states"),
+        read_when_paths=("sites.*.properties.vertical_layers",),
         when_description="vertical_layers active (EHC or SPARTACUS)",
         level="config_runnable",
     ),
@@ -1079,6 +1122,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         ),
         writes=("sites.*.initial_states", "sites.*.properties.stebbs"),
         depends_on=("geographic",),
+        switch_paths=("model.physics.stebbs.enabled",),
         when_description="start_date and site coordinates available",
         level="config_runnable",
     ),
@@ -1185,7 +1229,9 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         reads=("model.physics.stebbs", "sites.*.properties.building_archetype"),
         writes=("sites.*.properties.building_archetype",),
         depends_on=("rcmethod",),
-        when=_when_stebbs_active,
+        read_when_paths=("sites.*.properties.building_archetype",),
+        switch_paths=("model.physics.stebbs.capacitance",),
+        when=_when_stebbs_capacitance_default,
         when_description="STEBBS active and capacitance == 0",
         level="config_runnable",
     ),
@@ -1207,6 +1253,12 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         reads=("model.physics", "sites.*.properties"),
         writes=("sites.*.properties.stebbs", "sites.*.properties.building_archetype", "sites.*.properties.anthropogenic_emissions.co2", "sites.*.properties.land_cover"),
         depends_on=("option_dependencies",),
+        switch_paths=(
+            "model.physics.stebbs.enabled",
+            "model.physics.storage_heat",
+            "model.physics.ehc_surface_coupling",
+            "model.physics.emissions",
+        ),
         when_description="disabled STEBBS or CO2 options with populated unused blocks",
         level="config_runnable",
     ),
@@ -1228,7 +1280,8 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         reads=("model.physics.stebbs", "sites.*.properties.building_archetype"),
         writes=("sites.*.properties.building_archetype",),
         depends_on=("setpoint",),
-        when=_when_stebbs_active,
+        read_when_paths=("sites.*.properties.building_archetype",),
+        switch_paths=("model.physics.stebbs.setpoint",),
         when_description="STEBBS active with unused setpoint scalars or profiles",
         level="config_runnable",
     ),
@@ -1252,7 +1305,14 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         reads=("model.physics.stebbs", "sites.*.properties.building_archetype", "sites.*.properties.stebbs"),
         writes=("sites.*.properties.building_archetype", "sites.*.properties.stebbs"),
         depends_on=("archetype_properties", "same_albedo", "same_emissivity"),
-        when=_when_stebbs_default,
+        read_when_paths=("sites.*.properties.building_archetype",),
+        switch_paths=(
+            "model.physics.stebbs.parameters",
+            "model.physics.stebbs.capacitance",
+            "model.physics.stebbs.same_albedo_wall",
+            "model.physics.stebbs.same_emissivity_wall",
+        ),
+        when=_when_stebbs_parameter_source_default,
         when_description="STEBBS default mode with WWR == 0 or WWR == 1",
         level="config_runnable",
     ),
@@ -1393,6 +1453,7 @@ class ValidationContext:
     effective_fixes: str = "suggest"
     typed_model: BaseModel | ReadOnlyModelProxy | None = None
     profile: str = "public"
+    written_switch_paths: Mapping[str, str] | None = None
     _cached_view: TypedConfigView = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):
@@ -1504,6 +1565,8 @@ class RulesRegistry:
         reads: Sequence[str] = (),
         writes: Sequence[str] = (),
         depends_on: Sequence[str] = (),
+        read_when_paths: Sequence[str] = (),
+        switch_paths: Sequence[str] = (),
         when: Callable[[TypedConfigView], bool] | None = None,
         when_description: str = "always",
         level: RuleLevel = "config_runnable",
@@ -1518,6 +1581,8 @@ class RulesRegistry:
             reads=tuple(reads),
             writes=tuple(writes),
             depends_on=tuple(depends_on),
+            read_when_paths=tuple(read_when_paths),
+            switch_paths=tuple(switch_paths),
             when=when,
             when_description=when_description,
             level=level,
@@ -1634,26 +1699,31 @@ class RulesRegistry:
                 (rid, self.rules[rid]) for rid in acyclic_ids if rid in self.rules
             ]
 
-        # Fields found invalid while running rules, first occurrence kept.
+        # Decide three-valued applicability for every rule BEFORE any rule body runs.
+        written_paths = getattr(context, "written_switch_paths", None)
+        inspection = inspect_switches(view.raw, written_paths=written_paths)
         invalid_fields: dict[str, InvalidFieldValue] = {}
-        for rule_id, rule_fn in ordered_items:
+        applicability_map: dict[str, RuleApplicability] = {}
+        predicate_crashes: dict[str, BaseException] = {}
+        has_start_date = getattr(context, "start_date", None) is not None
+        for rule_id, _ in ordered_items:
             meta = self.get_metadata(rule_id)
             try:
-                should_run = meta.applies(view)
-            except InvalidFieldValue as exc:
-                invalid_fields.setdefault(exc.path, exc)
-                validation_results.append(rule_blocked_result(rule_id, exc))
-                evaluation_records.append(
-                    RuleEvaluationRecord(
-                        rule_id=rule_id,
-                        status="skipped",
-                        issue_count=1,
-                        blocked_by=(exc.path,),
-                    )
+                applicability_map[rule_id] = decide_rule_applicability(
+                    meta,
+                    view,
+                    inspection=inspection,
+                    has_start_date=has_start_date,
+                    invalid_out=invalid_fields,
                 )
-                continue
             except Exception as exc:
-                logger.debug("Phase B rule %r predicate failed", rule_id, exc_info=True)
+                predicate_crashes[rule_id] = exc
+
+        for rule_id, rule_fn in ordered_items:
+            meta = self.get_metadata(rule_id)
+            if rule_id in predicate_crashes:
+                exc = predicate_crashes[rule_id]
+                logger.debug("Rule %r predicate failed", rule_id, exc_info=True)
                 crash = rule_crash_result(f"rule '{rule_id}'", rule_id, exc)
                 validation_results.append(crash)
                 evaluation_records.append(
@@ -1668,7 +1738,22 @@ class RulesRegistry:
                 )
                 continue
 
-            if not should_run:
+            decision = applicability_map[rule_id]
+            if decision.value == "unknown":
+                validation_results.append(
+                    rule_blocked_result(rule_id, decision.blocked_by)
+                )
+                evaluation_records.append(
+                    RuleEvaluationRecord(
+                        rule_id=rule_id,
+                        status="skipped",
+                        issue_count=1,
+                        blocked_by=decision.blocked_by,
+                    )
+                )
+                continue
+
+            if decision.value == "does_not_apply":
                 evaluation_records.append(
                     RuleEvaluationRecord(
                         rule_id=rule_id,
@@ -1731,8 +1816,19 @@ class RulesRegistry:
                 # The rule read a field whose own value is invalid: it cannot
                 # judge anything that depends on it. Findings it had already
                 # made stand; the field itself is reported once, below.
-                invalid_fields.setdefault(exc.path, exc)
-                validation_results.append(rule_blocked_result(rule_id, exc))
+                written_path = display_switch_path(exc.path, inspection.written_paths)
+                rewritten = (
+                    exc
+                    if written_path == exc.path
+                    else InvalidFieldValue(written_path, str(exc))
+                )
+                canonical_key = canonical_switch_path(rewritten.path)
+                if not any(
+                    canonical_switch_path(existing) == canonical_key
+                    for existing in invalid_fields
+                ):
+                    invalid_fields[rewritten.path] = rewritten
+                validation_results.append(rule_blocked_result(rule_id, rewritten))
                 evaluation_records.append(
                     RuleEvaluationRecord(
                         rule_id=rule_id,
@@ -1740,7 +1836,7 @@ class RulesRegistry:
                         issue_count=(
                             sum(1 for r in rule_outputs if r.status != "PASS") + 1
                         ),
-                        blocked_by=(exc.path,),
+                        blocked_by=(rewritten.path,),
                     )
                 )
                 continue
@@ -1832,13 +1928,20 @@ class RulesRegistry:
 _DEFAULT_RUN_VALIDATION = RulesRegistry.run_validation
 
 
-def rule_blocked_result(rule_id: str, exc: InvalidFieldValue) -> ValidationResult:
+def rule_blocked_result(
+    rule_id: str, blocked_by: InvalidFieldValue | Sequence[str]
+) -> ValidationResult:
     """Build the notice reported when a rule is skipped over an invalid field.
 
     The notice does not block: the invalid field is reported, and blocks,
     once (``invalid_field_result``). It tells the user which check could not
     run until that field is corrected.
     """
+    if isinstance(blocked_by, InvalidFieldValue):
+        paths: tuple[str, ...] = (blocked_by.path,)
+    else:
+        paths = tuple(blocked_by)
+    path_text = ", ".join(paths)
     return ValidationResult(
         status="WARNING",
         category="VALIDATOR",
@@ -1846,7 +1949,7 @@ def rule_blocked_result(rule_id: str, exc: InvalidFieldValue) -> ValidationResul
         code=f"VALIDATOR.RULE_SKIPPED.{rule_id}".upper(),
         message=(
             f"Check '{rule_id}' was skipped because it depends on "
-            f"{exc.path}, whose value is invalid (the error for that field "
+            f"{path_text}, whose value is invalid (the error for that field "
             "says why). Correct that field and validate again to run this "
             "check."
         ),

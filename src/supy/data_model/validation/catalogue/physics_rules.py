@@ -1,17 +1,23 @@
 from .rules_core import (
     RulesRegistry,
     ValidationResult,
-    _when_stebbs_active,
 )
+from ..applicability import thaw_for_source_view
 from ..pipeline.document import read_scalar, unwrap_entry
+from ..read_conditions import compile_activation_graph
+from ..source_values import source_view
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
+from ...core.physics_families import flatten_physics_in_config
 from ...core.type import (
     is_ohm_active_for_storage_heat,
     resolve_emissions_code,
-    resolve_stebbs_method_code,
-    resolve_storage_heat_code,
 )
-from ..core.yaml_helpers import get_value_safe
+from ..core.yaml_helpers import (
+    _is_stebbs_nested_block,
+    _legacy_stebbs_master_value,
+    _parse_stebbs_enabled_value,
+    get_value_safe,
+)
 from ..required_fields import BUILDING_PRESENT_SFR_TOL
 from ..rules.advisory import (
     check_building_fai_geometry_advisory,
@@ -33,6 +39,18 @@ from ..rules.typed_view import (
 from collections.abc import Mapping
 from dataclasses import replace
 from typing import List, Optional
+
+
+def _stebbs_enabled_flag(physics: Mapping) -> bool:
+    """Return True when STEBBS is enabled, without reading ``parameter_source``."""
+    if not isinstance(physics, Mapping) or "stebbs" not in physics:
+        return False
+    raw_stebbs = physics["stebbs"]
+    if _is_stebbs_nested_block(raw_stebbs):
+        if "enabled" not in raw_stebbs:
+            return False
+        return _parse_stebbs_enabled_value(unwrap_entry(raw_stebbs["enabled"]))
+    return _legacy_stebbs_master_value(raw_stebbs) in (1, 2)
 
 
 def _are_buildings_present(
@@ -84,6 +102,11 @@ def validate_spartacus_dependencies(
     blocking_class="invariant",
     fix="none",
     reads=("model.physics",),
+    switch_paths=(
+        *(f"model.physics.{opt}" for opt in REQUIRED_PHYSICS_OPTIONS),
+        "model.physics.stebbs.enabled",
+        *(f"model.physics.stebbs.{opt}" for opt in REQUIRED_STEBBS_SWITCHES),
+    ),
     when_description="always",
     level="config_runnable",
 )
@@ -129,10 +152,22 @@ def validate_physics_parameters(context) -> List[ValidationResult]:
         return results
 
     stebbs_block = view.physics.stebbs_block
-    sh_code = resolve_storage_heat_code(physics)
-    ohm_active = is_ohm_active_for_storage_heat(sh_code)
-    stebbs_code = resolve_stebbs_method_code(physics)
-    stebbs_active = stebbs_code is None or stebbs_code != 0
+    graph = compile_activation_graph()
+    physics_doc = {"model": {"physics": thaw_for_source_view(physics)}}
+    try:
+        flatten_physics_in_config(physics_doc)
+    except (TypeError, ValueError):
+        pass
+    src_view = source_view(physics_doc)
+    ohm_active = graph.is_read(src_view, "model.physics.ohm_inc_qf") is not False
+    raw_stebbs = physics.get("stebbs")
+    if "stebbs" in physics and not _is_stebbs_nested_block(raw_stebbs):
+        legacy_code = _legacy_stebbs_master_value(raw_stebbs)
+        stebbs_active = legacy_code is None or legacy_code != 0
+    else:
+        stebbs_active = (
+            graph.is_read(src_view, "model.physics.stebbs.capacitance") is not False
+        )
 
     # (display path, container, key) for every active required physics switch
     # (#2363: skip ohm_inc_qf when storage_heat in {0, 5} and skip STEBBS
@@ -590,6 +625,18 @@ def validate_smdmethod_dependency(smdmethod, yaml_data):
         "sites.*.properties.soil_observation",
     ),
     depends_on=("physics_params",),
+    switch_paths=(
+        "model.physics.roughness_sublayer",
+        "model.physics.stability",
+        "model.physics.storage_heat",
+        "model.physics.ohm_inc_qf",
+        "model.physics.soil_moisture",
+        "model.physics.net_radiation",
+        "model.physics.stebbs.enabled",
+        "model.physics.stebbs.parameters",
+        "model.physics.stebbs.capacitance",
+        "model.physics.emissions",
+    ),
     when_description="always",
     level="config_runnable",
 )
@@ -765,7 +812,8 @@ def check_outercapfrac_facet(building_archetype, facet, site_idx, site_gridid):
     fix="none",
     reads=("model.physics.stebbs", "sites.*.properties.building_archetype"),
     depends_on=("option_dependencies",),
-    when=_when_stebbs_active,
+    read_when_paths=("sites.*.properties.building_archetype",),
+    switch_paths=("model.physics.stebbs.capacitance",),
     when_description="STEBBS enabled",
     level="config_runnable",
 )
@@ -793,7 +841,7 @@ def validate_model_option_rcmethod(context) -> List[ValidationResult]:
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
     )
-    if view.physics.stebbs_method == 0:
+    if not _stebbs_enabled_flag(view.physics.raw):
         return []
     results = []
     rcmethod_value = view.physics.stebbs_value("capacitance")
@@ -876,7 +924,11 @@ def validate_model_option_same_albedo_facet(site_data, facet, *, site_view=None)
         "sites.*.properties.building_archetype",
     ),
     depends_on=("option_dependencies",),
-    when=_when_stebbs_active,
+    read_when_paths=("sites.*.properties.building_archetype",),
+    switch_paths=(
+        "model.physics.stebbs.same_albedo_wall",
+        "model.physics.stebbs.same_albedo_roof",
+    ),
     when_description="STEBBS enabled",
     level="config_runnable",
 )
@@ -902,7 +954,7 @@ def validate_model_option_same_albedo(context) -> List[ValidationResult]:
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
     )
-    if view.physics.stebbs_method == 0:
+    if not _stebbs_enabled_flag(view.physics.raw):
         return []
     results = []
     same_albedo_roof = view.physics.stebbs_value("same_albedo_roof")
@@ -933,7 +985,11 @@ def validate_model_option_same_albedo(context) -> List[ValidationResult]:
         "sites.*.properties.building_archetype",
     ),
     depends_on=("option_dependencies",),
-    when=_when_stebbs_active,
+    read_when_paths=("sites.*.properties.building_archetype",),
+    switch_paths=(
+        "model.physics.stebbs.same_emissivity_wall",
+        "model.physics.stebbs.same_emissivity_roof",
+    ),
     when_description="STEBBS enabled",
     level="config_runnable",
 )
@@ -959,7 +1015,7 @@ def validate_model_option_same_emissivity(context) -> List[ValidationResult]:
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
     )
-    if view.physics.stebbs_method == 0:
+    if not _stebbs_enabled_flag(view.physics.raw):
         return []
     results = []
     same_emissivity_roof = view.physics.stebbs_value("same_emissivity_roof")
@@ -1013,6 +1069,11 @@ def validate_model_option_same_emissivity(context) -> List[ValidationResult]:
         "sites.*.properties.vertical_layers",
     ),
     depends_on=("land_cover",),
+    switch_paths=(
+        "model.physics.net_radiation",
+        "model.physics.stebbs.enabled",
+        "model.physics.stebbs.parameters",
+    ),
     when_description="sites with buildings (bldgs.sfr > 0)",
     level="config_runnable",
 )
@@ -1211,6 +1272,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
         "sites.*.properties.n_buildings",
     ),
     depends_on=("land_cover",),
+    switch_paths=("model.physics.frontal_area_index",),
     when_description="sites with buildings or trees (sfr > 0)",
     level="config_runnable",
 )

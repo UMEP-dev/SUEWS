@@ -65,8 +65,8 @@ File names below are relative to `src/suews/src/` unless stated otherwise. Modul
 
 | Module / scheme | Label suffix | Implementation | Key scientific question | Who to ask |
 |-----------------|--------------|----------------|-------------------------|------------|
-| Atmospheric stability | `atmmoiststab` | `suews_phys_atmmoiststab.f95` | Stability functions, low-wind limits and consistency with aerodynamic resistance | Vitor Lavor ([@vitorlavor](https://github.com/vitorlavor)); Ting Sun ([@sunt05](https://github.com/sunt05)) for implementation and newer developments |
-| Resistance | `resist` | `suews_phys_resist.f95` | Aerodynamic resistance and roughness; vegetation surface-conductance formulations | Vitor Lavor ([@vitorlavor](https://github.com/vitorlavor)) for aerodynamic/RSL consistency; Sue Grimmond ([@suegrimmond](https://github.com/suegrimmond)) for legacy surface-conductance assumptions; Ting Sun ([@sunt05](https://github.com/sunt05)) for newer developments |
+| Atmospheric stability | `atmmoiststab` | `suews_phys_atmmoiststab.f95` | Monin-Obukhov stability functions, low-wind limits, free convection and consistency with RSL profiles and aerodynamic resistance | Vitor Lavor ([@vitorlavor](https://github.com/vitorlavor)) |
+| Resistance | `resist` | `suews_phys_resist.f95` | Aerodynamic and boundary-layer resistance, roughness and vegetation surface conductance | Consult Vitor Lavor ([@vitorlavor](https://github.com/vitorlavor)) on aerodynamic resistance, boundary-layer resistance and roughness. Ask Sue about established vegetation resistance and Jarvis-type conductance formulations, and Ting about newer conductance schemes. |
 | RSL Profiles | `rslprof` | `suews_phys_rslprof.f95` | Within-canopy wind, temperature and humidity profiles, roughness-sublayer corrections and consistency with surface fluxes | Vitor Lavor ([@vitorlavor](https://github.com/vitorlavor)) |
 | LUMPS | `lumps` | `suews_phys_lumps.f95` | Available-energy partition and applicability of the empirical coefficients | Sue for established formulations, Ting for newer developments |
 

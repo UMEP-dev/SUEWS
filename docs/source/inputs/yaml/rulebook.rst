@@ -811,7 +811,7 @@ short are padded with nulls for the user to fill in.
 
 Validate the radiation properties of the building archetype.
 
-Applies when STEBBS is enabled in its default mode. For the wall and the
+Applies when STEBBS is active. For the wall and the
 roof of each site's ``building_archetype``, the external reflectivity,
 absorptivity and transmissivity must sum to 1.
 
@@ -820,7 +820,7 @@ absorptivity and transmissivity must sum to 1.
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
-:Applies when: STEBBS enabled (stebbs_method == 1)
+:Applies when: STEBBS active
 :Readiness level: ``config_runnable``
 :Reads: ``model.physics.stebbs``, ``sites.*.properties.building_archetype``
 :Runs after: :ref:`option_dependencies <validation-rule-option-dependencies>`
@@ -833,7 +833,7 @@ absorptivity and transmissivity must sum to 1.
 
 Check that occupancy and the metabolism profile agree.
 
-Applies when STEBBS is enabled in its default mode. When a site's
+Applies when STEBBS is active. When a site's
 ``building_archetype.occupants`` is 0, every entry of
 ``profile_metabolism`` in the ``working_day`` and ``holiday`` profiles
 must be 0 or null; nonzero entries are errors.
@@ -843,7 +843,7 @@ must be 0 or null; nonzero entries are errors.
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
-:Applies when: STEBBS enabled (stebbs_method == 1)
+:Applies when: STEBBS active
 :Readiness level: ``config_runnable``
 :Reads: ``model.physics.stebbs``, ``sites.*.properties.building_archetype``
 :Runs after: :ref:`option_dependencies <validation-rule-option-dependencies>`
@@ -856,7 +856,7 @@ must be 0 or null; nonzero entries are errors.
 
 Validate the STEBBS daylight-control switch.
 
-Applies when STEBBS is enabled in its default mode. When set,
+Applies when STEBBS is active. When set,
 ``daylight_control`` must be 0 (off) or 1 (on); when it is 1,
 ``threshold_lighting_illuminance`` must be provided. An unset switch is
 not reported by this rule.
@@ -866,7 +866,7 @@ not reported by this rule.
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
-:Applies when: STEBBS enabled (stebbs_method == 1)
+:Applies when: STEBBS active
 :Readiness level: ``config_runnable``
 :Reads: ``model.physics.stebbs``, ``sites.*.properties.stebbs``
 :Runs after: :ref:`option_dependencies <validation-rule-option-dependencies>`
@@ -879,7 +879,7 @@ not reported by this rule.
 
 Validate the STEBBS internal window-shading controls.
 
-Applies when STEBBS is enabled in its default mode. When set,
+Applies when STEBBS is active. When set,
 ``internal_shading`` must be 0, 1 or 2, and the shading inputs the
 selected mode needs (``reduction_factor_shading``,
 ``temperature_threshold_shading`` and ``radiation_threshold_shading``)
@@ -892,7 +892,7 @@ An unset mode is not reported by this rule.
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
-:Applies when: STEBBS enabled (stebbs_method == 1)
+:Applies when: STEBBS active
 :Readiness level: ``config_runnable``
 :Reads: ``model.physics.stebbs``, ``sites.*.properties.stebbs``
 :Runs after: :ref:`option_dependencies <validation-rule-option-dependencies>`
@@ -905,7 +905,7 @@ An unset mode is not reported by this rule.
 
 Validate the STEBBS hot-water flow profile.
 
-Applies when STEBBS is enabled in its default mode. Every entry of
+Applies when STEBBS is active. Every entry of
 ``profile_flow_hot_water`` in the ``working_day`` and ``holiday`` profiles
 must be 0 or 1.
 
@@ -914,7 +914,7 @@ must be 0 or 1.
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
-:Applies when: STEBBS enabled (stebbs_method == 1)
+:Applies when: STEBBS active
 :Readiness level: ``config_runnable``
 :Reads: ``model.physics.stebbs``, ``sites.*.properties.stebbs``
 :Runs after: :ref:`option_dependencies <validation-rule-option-dependencies>`
@@ -927,7 +927,7 @@ must be 0 or 1.
 
 Validate the heating and cooling setpoint configuration.
 
-Applies when STEBBS is enabled in its default mode. The inputs checked
+Applies when STEBBS is active. The inputs checked
 depend on the STEBBS ``setpoint`` option.
 
 - With ``setpoint`` 0 or 1, ``setpoint_temperature_heating_air`` and
@@ -935,16 +935,17 @@ depend on the STEBBS ``setpoint`` option.
   ``building_archetype``.
 - With ``setpoint`` 2, every entry of
   ``profile_setpoint_temperature_heating_air`` and
-  ``profile_setpoint_temperature_cooling_air`` must be set for all 144
-  ten-minute slices of the ``working_day`` and ``holiday`` profiles, with
-  heating values below 30.0 and cooling values above 15.0.
+  ``profile_setpoint_temperature_cooling_air`` must be set to a finite
+  number for all 144 ten-minute slices of the ``working_day`` and
+  ``holiday`` profiles; finite heating values >= 30.0 degC and cooling
+  values <= 15.0 degC are reported as warnings.
 
 :Category: ``MODEL_OPTIONS``
 :Blocking class: ``invariant``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
-:Applies when: STEBBS enabled (stebbs_method == 1)
+:Applies when: STEBBS active
 :Readiness level: ``config_runnable``
 :Reads: ``model.physics.stebbs``, ``sites.*.properties.building_archetype``
 :Runs after: :ref:`option_dependencies <validation-rule-option-dependencies>`
@@ -1075,7 +1076,7 @@ corresponding ``profile_setpoint_temperature_*`` profiles.
 ``wwr_wall_window_cleanup``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-When STEBBS is in its default mode, reads each site's
+When STEBBS is active, reads each site's
 ``building_archetype.ratio_window_to_wall``. At 0 it proposes nulling the
 window properties; at 1 it proposes nulling the external-wall properties,
 except the wall thickness, density and specific heat capacity when
@@ -1091,7 +1092,7 @@ blocking contradiction, and no fixes are applied.
 :Changes physics: no
 :Removes values: yes
 :Needs consent: yes
-:Applies when: STEBBS default mode with WWR == 0 or WWR == 1
+:Applies when: STEBBS active with WWR == 0 or WWR == 1
 :Readiness level: ``config_runnable``
 :Reads: ``model.physics.stebbs``, ``sites.*.properties.building_archetype``, ``sites.*.properties.stebbs``
 :Writes: ``sites.*.properties.building_archetype``, ``sites.*.properties.stebbs``

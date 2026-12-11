@@ -301,8 +301,8 @@ class TestCoerceScalarNames:
         }
 
     def test_nested_stebbs_names_resolve(self):
-        assert coerce_nested_to_flat("parameters", "provided") == {"value": 2}
         assert coerce_nested_to_flat("capacitance", "parameterise") == {"value": 2}
+        assert coerce_nested_to_flat("setpoint", "scheduled") == {"value": 2}
         assert coerce_nested_to_flat("same_albedo_wall", "enabled") == {"value": 1}
 
     def test_emissions_current_hidden_and_biogenic_names_resolve(self):
@@ -386,25 +386,22 @@ class TestReadableNamesInModels:
         physics = ModelPhysics(
             stebbs={
                 "enabled": True,
-                "parameter_source": "provided",
                 "capacitance": "parameterise",
                 "setpoint": {"value": "scheduled"},
                 "same_albedo_wall": "enabled",
             }
         )
 
-        assert physics.stebbs.parameters.value.value == 2
         assert physics.stebbs.capacitance.value.value == 2
         assert physics.stebbs.setpoint.value.value == 2
         assert physics.stebbs.same_albedo_wall.value.value == 1
 
-    def test_nested_stebbs_public_alias_rejects_duplicate(self):
+    def test_nested_stebbs_retired_parameter_keys_rejected(self):
         from supy.data_model.core.model import ModelPhysics
 
-        with pytest.raises(ValueError, match="parameter_source"):
-            ModelPhysics(
-                stebbs={"parameter_source": "default", "parameters": "default"}
-            )
+        for retired in ("parameter_source", "parameters"):
+            with pytest.raises(ValueError, match=retired):
+                ModelPhysics(stebbs={"enabled": True, retired: "default"})
 
 
 class TestRegistryEnumParity:
@@ -433,7 +430,6 @@ class TestRegistryEnumParity:
             "surface_conductance": m.GSModel,
             "snow_use": m.SnowUse,
             "stebbs": m.StebbsMethod,
-            "parameters": m.StebbsParameterSource,
             "capacitance": m.RCMethod,
             "setpoint": m.SetpointMethod,
             "same_albedo_wall": m.SameAlbedoWall,
@@ -571,7 +567,6 @@ def test_sample_config_prefers_nested_readable_physics_defaults():
     }
     assert physics["stebbs"] == {
         "enabled": False,
-        "parameter_source": "default",
         "capacitance": "default",
         "setpoint": "constant",
         "same_albedo_wall": "disabled",
@@ -600,7 +595,6 @@ def test_sample_config_prefers_nested_readable_physics_defaults():
         "laimethod": int(_unwrap(parsed.laimethod)),
         "snow_use": int(_unwrap(parsed.snow_use)),
         "stebbs.enabled": bool(_unwrap(parsed.stebbs.enabled)),
-        "stebbs.parameters": int(_unwrap(parsed.stebbs.parameters)),
         "stebbs.capacitance": int(_unwrap(parsed.stebbs.capacitance)),
         "stebbs.setpoint": int(_unwrap(parsed.stebbs.setpoint)),
         "stebbs.same_albedo_wall": int(_unwrap(parsed.stebbs.same_albedo_wall)),
@@ -629,7 +623,6 @@ def test_sample_config_prefers_nested_readable_physics_defaults():
         "laimethod": 1,
         "snow_use": 0,
         "stebbs.enabled": False,
-        "stebbs.parameters": 1,
         "stebbs.capacitance": 0,
         "stebbs.setpoint": 0,
         "stebbs.same_albedo_wall": 0,

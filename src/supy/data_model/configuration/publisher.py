@@ -154,6 +154,10 @@ def generate_json_schema(
     if version in SCHEMA_VERSIONS and Version(version) < Version("2026.6.dev27"):
         _restore_historical_stebbs_same_switches(schema["$defs"])
 
+    # StebbsPhysics.parameters was retired in dev28 (gh#2694).
+    if version in SCHEMA_VERSIONS and Version(version) < Version("2026.6.dev28"):
+        _restore_historical_stebbs_parameters(schema["$defs"])
+
     # Add examples
     schema["examples"] = [_get_minimal_example(version)]
 
@@ -218,6 +222,82 @@ def _restore_historical_stebbs_same_switches(definitions: Dict[str, Any]) -> Non
                 branch for branch in field["anyOf"] if branch != {"type": "null"}
             ]
         field["description"] = _enum_description(enum_cls)
+
+
+def _restore_historical_stebbs_parameters(definitions: Dict[str, Any]) -> None:
+    """Restore ``StebbsPhysics.parameters`` as published before schema 2026.6.dev28."""
+    stebbs_def = definitions.get("StebbsPhysics")
+    if not isinstance(stebbs_def, dict):
+        return
+    props = stebbs_def.get("properties", {})
+    if "parameters" in props or "enabled" not in props:
+        return
+
+    definitions.setdefault(
+        "StebbsParameterSource",
+        {
+            "description": (
+                "Source of STEBBS parameters when STEBBS is enabled "
+                "(``stebbs.enabled=true``).\n\n"
+                "Only consulted when STEBBS is enabled; ignored otherwise. "
+                "The values equal\nthe non-zero ``StebbsMethod`` codes so the "
+                "composed ``stebbsmethod`` column\nis simply "
+                "``int(parameters)`` whenever STEBBS is enabled.\n\n"
+                "1: DEFAULT - STEBBS uses default parameters\n"
+                "2: PROVIDED - STEBBS uses user-specified parameters"
+            ),
+            "enum": [1, 2],
+            "title": "StebbsParameterSource",
+            "type": "integer",
+        },
+    )
+    definitions.setdefault(
+        "RefValue_StebbsParameterSource_",
+        {
+            "additionalProperties": False,
+            "properties": {
+                "value": {"$ref": "#/$defs/StebbsParameterSource"},
+                "ref": {
+                    "anyOf": [
+                        {"$ref": "#/$defs/Reference"},
+                        {"type": "null"},
+                    ],
+                    "default": None,
+                },
+            },
+            "required": ["value"],
+            "title": "RefValue[StebbsParameterSource]",
+            "type": "object",
+        },
+    )
+    parameters_field = {
+        "anyOf": [
+            {"$ref": "#/$defs/RefValue_StebbsParameterSource_"},
+            {"$ref": "#/$defs/StebbsParameterSource"},
+        ],
+        "default": 1,
+        "description": (
+            "Source of STEBBS parameters when STEBBS is enabled "
+            "(``stebbs.enabled=true``). Options: 1 (DEFAULT) = STEBBS uses "
+            "default parameters; 2 (PROVIDED) = STEBBS uses user-specified "
+            "parameters"
+        ),
+        "read_when": {"kind": "never"},
+        "title": "Parameters",
+        "unit": None,
+    }
+    enabled_field = props.get("enabled")
+    if isinstance(enabled_field, dict):
+        enabled_field["description"] = (
+            "Master on/off switch for STEBBS. When false, STEBBS calculations "
+            "are disabled and `parameters` is ignored."
+        )
+    restored: Dict[str, Any] = {}
+    for name, field in props.items():
+        restored[name] = field
+        if name == "enabled":
+            restored["parameters"] = parameters_field
+    stebbs_def["properties"] = restored
 
 
 def _restore_historical_day_night_profiles(definitions: Dict[str, Any]) -> None:

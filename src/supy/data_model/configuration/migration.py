@@ -234,6 +234,7 @@ class SchemaMigrator:
             _check_and_normalise_integer_doys,
             _check_and_normalise_ten_minute_profile_keys,
             _drop_narp_trans_site,
+            _drop_stebbs_parameters,
             _migrate_day_night_hourly_profiles,
             _strip_non_owning_vertical_layer_optical_keys,
             validate_active_soil_depth_raw,
@@ -259,6 +260,8 @@ class SchemaMigrator:
                 cfg = _migrate_day_night_hourly_profiles(cfg)
             if target_ver >= Version("2026.6.dev26"):
                 cfg = _drop_narp_trans_site(cfg)
+            if target_ver >= Version("2026.6.dev28"):
+                cfg = _drop_stebbs_parameters(cfg)
             return cfg
 
         return raw_checks

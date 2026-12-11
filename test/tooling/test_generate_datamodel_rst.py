@@ -253,7 +253,6 @@ CHOICE_RESOLVERS = {
         "surface_conductance", choice
     ),
     "stebbs.enabled": _resolve_boolean_choice,
-    "stebbs.parameter_source": lambda choice: resolve_scalar_name("parameters", choice),
     "stebbs.capacitance": lambda choice: resolve_scalar_name("capacitance", choice),
     "stebbs.setpoint": lambda choice: resolve_scalar_name("setpoint", choice),
     "stebbs.same_albedo_wall": lambda choice: resolve_scalar_name(

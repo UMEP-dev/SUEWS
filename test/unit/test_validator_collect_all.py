@@ -172,15 +172,15 @@ def test_an_invalid_nested_stebbs_selector_is_named_at_its_own_path() -> None:
     assert blocked == {"model.physics.stebbs.capacitance"}
 
 
-def test_an_invalid_public_stebbs_spelling_is_named_as_written() -> None:
-    """``parameter_source`` is reported under that name, not its internal field."""
+def test_an_invalid_stebbs_capacitance_is_named_as_written() -> None:
+    """An invalid STEBBS switch is reported once under its written path and blocks dependents."""
     cfg = _config()
-    assert "parameter_source" in cfg["model"]["physics"]["stebbs"]
-    cfg["model"]["physics"]["stebbs"]["parameter_source"] = "not_a_scheme"
+    cfg["model"]["physics"]["stebbs"]["enabled"] = True
+    cfg["model"]["physics"]["stebbs"]["capacitance"] = "not_a_scheme"
 
     report = validate_config(cfg, pipeline="B")
 
-    path = "model.physics.stebbs.parameter_source"
+    path = "model.physics.stebbs.capacitance"
     paths = {
         issue.yaml_path
         for phase in report.phases
@@ -276,12 +276,11 @@ _CLASH_CASES = [
     ),
 ]
 _CASE_IDS = [remove.removeprefix("model.physics.") for _, remove in _CLASH_CASES]
-# One row of each form, where every row behaves alike: a public alias, a
-# STEBBS alias, flat OHMIncQF beside the nested form, a second spelling inside
+# One row of each form, where every row behaves alike: a public alias,
+# flat OHMIncQF beside the nested form, a second spelling inside
 # ``storage_heat.ohm``, and the flat kdown fraction.
 _ONE_CASE_PER_FORM = [
     _CLASH_CASES[0],
-    next(c for c in _CLASH_CASES if ".stebbs." in c[1]),
     (_OHM, "model.physics.ohm_inc_qf"),
     (_OHM, "model.physics.storage_heat.ohm.ohm_inc_qf"),
     _CLASH_CASES[-1],
@@ -289,10 +288,6 @@ _ONE_CASE_PER_FORM = [
 _ONE_CASE_PER_FORM_IDS = [
     remove.removeprefix("model.physics.") for _, remove in _ONE_CASE_PER_FORM
 ]
-_STEBBS_CASE = (
-    "model.physics.stebbs.parameter_source",
-    "model.physics.stebbs.parameters",
-)
 
 
 def _parent(cfg: dict[str, Any], dotted: str) -> tuple[dict[str, Any], str]:
@@ -473,25 +468,6 @@ def test_every_clash_in_one_file_is_named_once_by_the_library(
     _assert_each_clash_once_beside_the_other_faults(report, _CLASH_CASES, without)
 
 
-@pytest.mark.parametrize("pipeline", [None, "B", "C", "BC"])
-def test_a_stebbs_clash_beside_a_value_key_is_still_reported(
-    tmp_path, pipeline: str | None
-) -> None:
-    """The entry's scan reads the STEBBS block as the loader's fold does."""
-    path = _clash_file(tmp_path, _STEBBS_CASE, stebbs_value=True)
-
-    report = (
-        validate_config(path, pipeline=pipeline) if pipeline else validate_config(path)
-    )
-
-    first = (pipeline or "A")[0]
-    clashes = _clash_issues(report)
-    assert [(i.code, i.yaml_path) for i in clashes] == [
-        (f"{first}.PIPELINE.SPELLING_CLASH", _STEBBS_CASE[1])
-    ]
-    assert report.verdict == "cannot_run"
-
-
 _COMMAND_ROUTES = pytest.mark.parametrize(
     "extra",
     [(), ("--dry-run",), ("--dry-run", "--science-fixes", "apply")],
@@ -560,17 +536,6 @@ def test_every_clash_in_one_file_is_named_once_by_the_command(
             for e in errors
             if e.get("code") == "A.PIPELINE.SPELLING_CLASH"
         ) == sorted(remove for _, remove in _CLASH_CASES)
-
-
-@_COMMAND_ROUTES
-def test_a_stebbs_clash_beside_a_value_key_is_reported_once_by_the_command(
-    tmp_path, extra: tuple[str, ...]
-) -> None:
-    """The dry run's file check meets this clash in the loader's own words."""
-    path = _clash_file(tmp_path, _STEBBS_CASE, stebbs_value=True)
-    message = str(_loader_refusal(_clash_config(_STEBBS_CASE, stebbs_value=True)))
-
-    _assert_each_message_once(_command_errors(path, extra), [message])
 
 
 @pytest.mark.parametrize(("keep", "remove"), _ONE_CASE_PER_FORM, ids=_ONE_CASE_PER_FORM_IDS)

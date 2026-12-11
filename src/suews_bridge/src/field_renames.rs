@@ -912,13 +912,6 @@ pub const PHYSICS_NAME_ALIASES_RS: &[(&str, &[(&str, i64)])] = &[
         ],
     ),
     (
-        "parameters",
-        &[
-            ("default", StebbsMethod::Default.as_i32() as i64),
-            ("provided", StebbsMethod::Provided.as_i32() as i64),
-        ],
-    ),
-    (
         "capacitance",
         &[
             ("default", RcMethod::Default.as_i32() as i64),
@@ -1918,7 +1911,6 @@ const STEBBS_NESTED_KEYS: &[&str] = &[
 /// object. The Python raw validator accepts these via `RAW_YAML_FIELD_RENAMES`,
 /// so the bridge flatten pre-pass must normalise them too.
 const STEBBS_NESTED_ALIAS_TO_LEAF: &[(&str, &str)] = &[
-    ("parameter_source", "parameters"),
     ("outer_cap_fraction", "capacitance"),
     ("rcmethod", "capacitance"),
     ("rc_method", "capacitance"),
@@ -2050,51 +2042,6 @@ fn read_enabled_flag(entry: &Value) -> Result<bool, String> {
     }
 }
 
-/// Interpret a `stebbs.parameters` scalar as the non-zero `StebbsMethod`
-/// integer code. Accepts the numeric enum codes `1`/`2` (and YAML `true`,
-/// matching Pydantic's bool-as-1 coercion). Reject strings and unknown values so
-/// the bridge does not run configs the Python/schema path would reject.
-fn read_parameters_code(entry: &Value) -> Result<i64, String> {
-    match unwrap_ref_scalar(entry) {
-        Value::Number(n) => {
-            if let Some(code) = n.as_i64() {
-                match code {
-                    code if code == i64::from(StebbsMethod::Default.as_i32())
-                        || code == i64::from(StebbsMethod::Provided.as_i32()) =>
-                    {
-                        Ok(code)
-                    }
-                    _ => Err(format!(
-                        "model.physics.stebbs.parameters expects 1 or 2, got {code}"
-                    )),
-                }
-            } else if let Some(code) = n.as_f64() {
-                if code == f64::from(StebbsMethod::Default.as_i32()) {
-                    Ok(i64::from(StebbsMethod::Default.as_i32()))
-                } else if code == f64::from(StebbsMethod::Provided.as_i32()) {
-                    Ok(i64::from(StebbsMethod::Provided.as_i32()))
-                } else {
-                    Err(format!(
-                        "model.physics.stebbs.parameters expects 1 or 2, got {code}"
-                    ))
-                }
-            } else {
-                Err("model.physics.stebbs.parameters expects 1 or 2".to_string())
-            }
-        }
-        Value::Bool(true) => Ok(i64::from(StebbsMethod::Default.as_i32())),
-        Value::Bool(false) => {
-            Err("model.physics.stebbs.parameters expects 1 or 2, got false".to_string())
-        }
-        Value::String(s) => physics_name_to_code("parameters", s).ok_or_else(|| {
-            format!("model.physics.stebbs.parameters got unknown scheme name {s:?}")
-        }),
-        other => Err(format!(
-            "model.physics.stebbs.parameters expects numeric 1 or 2, got {other:?}"
-        )),
-    }
-}
-
 /// Flatten a nested `model.physics.stebbs` object back to the fused flat keys
 /// the hand-written parser indexes (`stebbsmethod`, `rcmethod`,
 /// `setpointmethod`, `same_*`). MUST run before `collapse_nested_physics` and
@@ -2102,11 +2049,11 @@ fn read_parameters_code(entry: &Value) -> Result<i64, String> {
 /// can misread it (the walker would otherwise rename the whole `stebbs`
 /// mapping to `stebbsmethod`; see `should_rename_key_at_path`).
 ///
-/// Composition mirrors `StebbsPhysics.to_df_state` / `fold_stebbs_physics` in
-/// `src/supy/data_model/core/model.py` + `field_renames.py` (gh#1456):
-/// `stebbsmethod = 0 if not enabled else int(parameters)`. `enabled` defaults
-/// to `false` (STEBBS off) and `parameters` to `1` (DEFAULT) when omitted,
-/// matching the Python `StebbsPhysics` field defaults.
+/// Composition mirrors `ModelPhysics._to_df_state_cols` in
+/// `src/supy/data_model/core/model.py` (gh#2694): `stebbsmethod = 1` when
+/// `enabled` is `true` and `0` when `false` (`enabled` defaults to `false`).
+/// Retired `parameters` and `parameter_source` keys are rejected explicitly
+/// to match Python strict validation.
 ///
 /// The legacy flat form (`stebbs: {value: N}` master toggle, plus flat
 /// `outer_cap_fraction` / `setpoint` / `same_*` siblings) is untouched here and
@@ -2192,23 +2139,27 @@ fn flatten_stebbs_physics(root: &mut Value) -> Result<(), String> {
         }
     }
 
-    // Compose the master toggle: 0 if disabled, else int(parameters). Validate
-    // a present `parameters` value even when disabled, matching Pydantic field
-    // validation rather than silently ignoring malformed input.
-    let parameters_key = Value::String("parameters".into());
-    let parameters_code = match stebbs_block.get(&parameters_key) {
-        Some(value) => read_parameters_code(value)?,
-        None => i64::from(StebbsMethod::Default.as_i32()),
-    };
+    // Reject retired `parameters` / `parameter_source` keys explicitly (gh#2694)
+    // so standalone engine loading matches Python strict schema validation.
+    for retired_key in ["parameters", "parameter_source"] {
+        if stebbs_block.contains_key(Value::String(retired_key.to_string())) {
+            return Err(format!(
+                "model.physics.stebbs.{retired_key} has been retired (gh#2694); \
+                 remove it and use model.physics.stebbs.enabled."
+            ));
+        }
+    }
+
+    // Compose the master toggle: 0 if disabled, else 1 (gh#2694).
     let enabled = stebbs_block
         .get(Value::String("enabled".into()))
         .map(read_enabled_flag)
         .transpose()?
         .unwrap_or(false);
-    let stebbsmethod_value = if !enabled {
-        i64::from(StebbsMethod::None.as_i32())
+    let stebbsmethod_value = if enabled {
+        i64::from(StebbsMethod::Default.as_i32())
     } else {
-        parameters_code
+        i64::from(StebbsMethod::None.as_i32())
     };
     let mut stebbsmethod_flat = serde_yaml::Mapping::new();
     stebbsmethod_flat.insert(
@@ -3169,7 +3120,6 @@ model:
   physics:
     stebbs:
       enabled: true
-      parameters: provided
       capacitance: parameterise
       setpoint:
         value: scheduled
@@ -3177,7 +3127,7 @@ model:
 ";
         let mut root: Value = from_str(yaml).unwrap();
         normalize_field_names(&mut root).unwrap();
-        assert_eq!(physics_i64(&root, "stebbsmethod"), Some(2));
+        assert_eq!(physics_i64(&root, "stebbsmethod"), Some(1));
         assert_eq!(physics_i64(&root, "rcmethod"), Some(2));
         assert_eq!(physics_i64(&root, "setpointmethod"), Some(2));
         assert_eq!(physics_i64(&root, "same_albedo_wall"), Some(1));
@@ -3194,13 +3144,12 @@ model:
 
     #[test]
     fn nested_stebbs_disabled_composes_method_zero() {
-        // enabled=false -> stebbsmethod 0 (parameters ignored).
+        // enabled=false -> stebbsmethod 0.
         let yaml = "\
 model:
   physics:
     stebbs:
       enabled: {value: false}
-      parameters: {value: 2}
       capacitance: {value: 1}
       setpoint: {value: 3}
       same_albedo_wall: {value: 1}
@@ -3221,14 +3170,13 @@ model:
     }
 
     #[test]
-    fn nested_stebbs_enabled_default_composes_method_one() {
-        // enabled=true, parameters=1 (DEFAULT) -> stebbsmethod 1.
+    fn nested_stebbs_enabled_composes_method_one() {
+        // enabled=true -> stebbsmethod 1 (gh#2694).
         let yaml = "\
 model:
   physics:
     stebbs:
       enabled: {value: true}
-      parameters: {value: 1}
       capacitance: {value: 0}
 ";
         let mut root: Value = from_str(yaml).unwrap();
@@ -3239,14 +3187,13 @@ model:
 
     #[test]
     fn nested_stebbs_legacy_aliases_flatten_to_fused_keys() {
-        // Raw Phase B accepts legacy aliases inside `model.physics.stebbs`; the
+        // Raw validation accepts legacy aliases inside `model.physics.stebbs`; the
         // bridge must normalise the same shape before handing keys to the parser.
         let yaml = "\
 model:
   physics:
     stebbs:
       enabled: {value: true}
-      parameters: {value: 2}
       outer_cap_fraction: {value: 2}
       setpointmethod: {value: 2}
 ";
@@ -3257,7 +3204,7 @@ model:
             physics.get(Value::String("stebbs".into())).is_none(),
             "nested stebbs object must be consumed"
         );
-        assert_eq!(physics_i64(&root, "stebbsmethod"), Some(2));
+        assert_eq!(physics_i64(&root, "stebbsmethod"), Some(1));
         assert_eq!(physics_i64(&root, "rcmethod"), Some(2));
         assert_eq!(physics_i64(&root, "setpointmethod"), Some(2));
     }
@@ -3293,52 +3240,32 @@ model:
     }
 
     #[test]
-    fn nested_stebbs_enabled_provided_composes_method_two() {
-        // enabled=true, parameters=2 (PROVIDED) -> stebbsmethod 2.
-        let yaml = "\
+    fn nested_stebbs_retired_parameters_and_parameter_source_rejected() {
+        for (enabled, key, val) in [
+            ("true", "parameters", "{value: 1}"),
+            ("true", "parameters", "{value: 2}"),
+            ("true", "parameters", "{value: provided}"),
+            ("true", "parameter_source", "default"),
+            ("false", "parameters", "{value: 99}"),
+            ("false", "parameter_source", "provided"),
+        ] {
+            let yaml = format!(
+                "\
 model:
   physics:
     stebbs:
-      enabled: {value: true}
-      parameters: {value: 2}
-";
-        let mut root: Value = from_str(yaml).unwrap();
-        normalize_field_names(&mut root).unwrap();
-        assert_eq!(physics_i64(&root, "stebbsmethod"), Some(2));
-    }
-
-    #[test]
-    fn nested_stebbs_refvalue_string_parameters_compose_method_two() {
-        // Readable enum-name strings are accepted on input and collapse to the
-        // numeric code before the bridge writes the legacy fused key.
-        let yaml = "\
-model:
-  physics:
-    stebbs:
-      enabled: {value: true}
-      parameters: {value: provided}
-";
-        let mut root: Value = from_str(yaml).unwrap();
-        normalize_field_names(&mut root).unwrap();
-        assert_eq!(physics_i64(&root, "stebbsmethod"), Some(2));
-    }
-
-    #[test]
-    fn nested_stebbs_unknown_string_parameters_rejected() {
-        let yaml = "\
-model:
-  physics:
-    stebbs:
-      enabled: {value: true}
-      parameters: {value: custom}
-";
-        let mut root: Value = from_str(yaml).unwrap();
-        let err =
-            normalize_field_names(&mut root).expect_err("unknown string parameters must fail");
-        assert!(
-            err.contains("unknown scheme name"),
-            "unexpected error message: {err}"
-        );
+      enabled: {{value: {enabled}}}
+      {key}: {val}
+"
+            );
+            let mut root: Value = from_str(&yaml).unwrap();
+            let err = normalize_field_names(&mut root)
+                .expect_err(&format!("retired {key} must be rejected"));
+            assert!(
+                err.contains("has been retired (gh#2694)"),
+                "unexpected error message for {key}: {err}"
+            );
+        }
     }
 
     #[test]
@@ -3357,28 +3284,7 @@ model:
     }
 
     #[test]
-    fn nested_stebbs_unknown_numeric_parameters_rejected_even_when_disabled() {
-        // Pydantic validates the parameters field even when enabled=false, so
-        // the bridge pre-pass must reject malformed values before flattening.
-        let yaml = "\
-model:
-  physics:
-    stebbs:
-      enabled: {value: false}
-      parameters: {value: 99}
-";
-        let mut root: Value = from_str(yaml).unwrap();
-        let err = normalize_field_names(&mut root).expect_err("unknown parameters must fail");
-        assert!(
-            err.contains("expects 1 or 2"),
-            "unexpected error message: {err}"
-        );
-    }
-
-    #[test]
-    fn nested_stebbs_omitted_parameters_defaults_when_enabled() {
-        // enabled with no `parameters` key -> DEFAULT (1), matching the
-        // StebbsPhysics field default.
+    fn nested_stebbs_enabled_alone_composes_method_one() {
         let yaml = "model:\n  physics:\n    stebbs:\n      enabled: {value: true}\n";
         let mut root: Value = from_str(yaml).unwrap();
         normalize_field_names(&mut root).unwrap();
@@ -3457,7 +3363,6 @@ model:
   physics:
     stebbs:
       enabled: {value: true}
-      parameters: {value: 2}
       capacitance: {value: 1}
 ";
         let mut root: Value = from_str(yaml).unwrap();
@@ -3552,7 +3457,6 @@ model:
   physics:
     stebbs:
       enabled: {value: true}
-      parameters: {value: 1}
 sites:
   - properties:
       stebbs:

@@ -1684,9 +1684,10 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
             candidate = _migrate_2026_6_dev24_to_2026_6_dev25(candidate)
         finally:
             _LOG_SINK.reset(token)
-        # Removed in dev26; the dev26 step drops (and logs) it on the real
+        # Removed in dev26 / dev28; those steps drop (and log) them on the real
         # result, so only this throwaway candidate is cleaned silently here.
         _clear_narp_trans_site_for_candidate(candidate)
+        _clear_stebbs_parameters_for_candidate(candidate)
         candidate["schema_version"] = CURRENT_SCHEMA_VERSION
         from pydantic import ValidationError
 
@@ -4110,6 +4111,86 @@ for (_source, _target), _handler in list(_HANDLERS.items()):
 _prev_same_version = _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
 _HANDLERS["2026.6.dev26", "2026.6.dev26"] = _prev_same_version
 _HANDLERS["2026.6.dev26", CURRENT_SCHEMA_VERSION] = _prev_same_version
+
+
+_STEBBS_PARAMETERS_DROP_REASON = (
+    "never read by the model: the kernel runs YAML building parameters "
+    "identically for default and provided; retired in schema 2026.6.dev28 "
+    "(gh#2694)"
+)
+
+
+def _drop_stebbs_parameters(cfg: dict) -> dict:
+    """Drop retired ``model.physics.stebbs.parameters`` / ``parameter_source`` (gh#2694).
+
+    STEBBS activation is controlled solely by ``model.physics.stebbs.enabled``.
+    The input is not modified: a copy is returned when a key is dropped, so
+    callers can compare before and after (``suews schema migrate`` does).
+    Simultaneous ``parameters`` and ``parameter_source`` keys raise
+    :class:`YamlSpellingClashError` via :func:`_drop_obsolete_field`.
+    """
+    if not isinstance(cfg, dict):
+        return cfg
+    model = cfg.get("model")
+    physics = model.get("physics") if isinstance(model, dict) else None
+    stebbs = physics.get("stebbs") if isinstance(physics, dict) else None
+    if not isinstance(stebbs, dict) or (
+        "value" in stebbs and set(stebbs) <= {"value", "ref"}
+    ):
+        return cfg
+    if "parameters" not in stebbs and "parameter_source" not in stebbs:
+        return cfg
+    cfg = deepcopy(cfg)
+    cfg["model"] = model = dict(cfg["model"])
+    model["physics"] = physics = dict(model["physics"])
+    physics["stebbs"] = stebbs = dict(physics["stebbs"])
+    for key in ("parameters", "parameter_source"):
+        if key in stebbs:
+            _drop_obsolete_field(
+                stebbs,
+                key,
+                f"model.physics.stebbs: {_STEBBS_PARAMETERS_DROP_REASON}",
+                "StebbsPhysics",
+                "model.physics.stebbs",
+            )
+    return cfg
+
+
+def _clear_stebbs_parameters_for_candidate(candidate: dict) -> None:
+    """Silently drop retired ``stebbs.parameters`` / ``parameter_source`` from a throwaway candidate."""
+    model = candidate.get("model") if isinstance(candidate, dict) else None
+    physics = model.get("physics") if isinstance(model, dict) else None
+    stebbs = physics.get("stebbs") if isinstance(physics, dict) else None
+    if isinstance(stebbs, dict) and not (
+        "value" in stebbs and set(stebbs) <= {"value", "ref"}
+    ):
+        stebbs.pop("parameters", None)
+        stebbs.pop("parameter_source", None)
+
+
+def _with_stebbs_parameters_drop_delta(handler):
+    @wraps(handler)
+    def migrate(cfg, *, migration_context=None):
+        cfg = apply_migration_handler(
+            handler, deepcopy(cfg), migration_context=migration_context
+        )
+        return _drop_stebbs_parameters(cfg)
+
+    return migrate
+
+
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+        _HANDLERS[_source, "2026.6.dev27"] = _handler
+        _HANDLERS[_source, _target] = _with_stebbs_parameters_drop_delta(_handler)
+_prev_same_version = _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
+_HANDLERS["2026.6.dev27", "2026.6.dev27"] = _prev_same_version
+_HANDLERS["2026.6.dev27", CURRENT_SCHEMA_VERSION] = _with_stebbs_parameters_drop_delta(
+    _prev_same_version
+)
+_HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = (
+    _with_stebbs_parameters_drop_delta(_prev_same_version)
+)
 
 
 def _propagate_2025_10_wallx1_to_roof(cfg: dict) -> dict:

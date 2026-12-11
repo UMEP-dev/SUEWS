@@ -1040,10 +1040,6 @@ _STEBBS_METHOD_NAME_CODES: dict[str, int] = {
     "default": 1,
     "provided": 2,
 }
-_STEBBS_PARAM_SOURCE_CODES: dict[str, int] = {
-    "default": 1,
-    "provided": 2,
-}
 
 
 def _unwrap_selector_raw(value: Any) -> Any:
@@ -1127,27 +1123,6 @@ def resolve_stebbs_enabled_bool(value: Any) -> bool | None:
     return None
 
 
-def _resolve_stebbs_param_source_code(value: Any) -> int | None:
-    """Resolve ``stebbs.parameters`` to 1 (DEFAULT) or 2 (PROVIDED); ``None`` if invalid."""
-    raw = _unwrap_selector_raw(value)
-    if isinstance(raw, bool):
-        return None
-    if isinstance(raw, str):
-        text = raw.strip().lower()
-        try:
-            num = float(text)
-        except ValueError:
-            return _STEBBS_PARAM_SOURCE_CODES.get(text.rsplit(".", 1)[-1])
-        if math.isfinite(num) and num.is_integer() and int(num) in (1, 2):
-            return int(num)
-        return None
-    if isinstance(raw, (int, float)) and math.isfinite(float(raw)):
-        fval = float(raw)
-        if fval.is_integer() and int(fval) in (1, 2):
-            return int(fval)
-    return None
-
-
 def _resolve_legacy_stebbs_scalar(value: Any) -> int | None:
     """Resolve legacy flat ``stebbs`` / ``stebbsmethod`` scalar to 0, 1, or 2."""
     if isinstance(value, Mapping) and not (
@@ -1207,9 +1182,7 @@ def resolve_stebbs_method_code(physics: Any) -> int | None:
                 return 0
             if enabled_bool is None:
                 return None
-            return _resolve_stebbs_param_source_code(
-                getattr(entry, "parameters", None)
-            )
+            return 1
         if isinstance(entry, Mapping):
             is_ref_scalar = "value" in entry and set(entry.keys()) <= {"value", "ref"}
             if is_ref_scalar:
@@ -1223,17 +1196,8 @@ def resolve_stebbs_method_code(physics: Any) -> int | None:
                     return 0
                 if enabled_bool is None:
                     return None
-            else:
-                return 0
-            has_params = "parameters" in entry
-            has_source = "parameter_source" in entry
-            if has_params and has_source:
-                return None
-            if has_params:
-                return _resolve_stebbs_param_source_code(entry["parameters"])
-            if has_source:
-                return _resolve_stebbs_param_source_code(entry["parameter_source"])
-            return 1
+                return 1
+            return 0
         return _resolve_legacy_stebbs_scalar(entry)
 
     stebbs = getattr(physics, "stebbs", None)
@@ -1244,7 +1208,7 @@ def resolve_stebbs_method_code(physics: Any) -> int | None:
         return 0
     if enabled_bool is None:
         return None
-    return _resolve_stebbs_param_source_code(getattr(stebbs, "parameters", None))
+    return 1
 
 
 def is_finite_real_number(value: Any) -> bool:

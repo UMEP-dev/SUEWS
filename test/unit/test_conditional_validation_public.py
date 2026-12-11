@@ -79,7 +79,6 @@ def test_stebbs_storage_heat_loads_with_spartacus_radiation():
     _enable_spartacus(data, storage_heat=StorageHeatMethod.STEBBS.value)
     data["model"]["physics"]["stebbs"] = {
         "enabled": True,
-        "parameter_source": "default",
     }
 
     SUEWSConfig.from_dict(data)
@@ -99,7 +98,6 @@ def test_stebbs_missing_required_parameter_is_rejected():
     data = _sample_config()
     data["model"]["physics"]["stebbs"] = {
         "enabled": True,
-        "parameter_source": "default",
     }
     _site_properties(data)["stebbs"]["convection_coefficient_wall_internal"] = {
         "value": None
@@ -129,7 +127,6 @@ def test_internal_shading_rejects_invalid_mode():
     data = _sample_config()
     data["model"]["physics"]["stebbs"] = {
         "enabled": True,
-        "parameter_source": "default",
     }
     _site_properties(data)["stebbs"]["internal_shading"] = {"value": 3}
 
@@ -146,7 +143,6 @@ def test_constant_internal_shading_requires_reduction_factor(input_route, tmp_pa
     data = _sample_config()
     data["model"]["physics"]["stebbs"] = {
         "enabled": True,
-        "parameter_source": "default",
     }
     stebbs = _site_properties(data)["stebbs"]
     stebbs["internal_shading"] = {"value": 1}
@@ -176,7 +172,6 @@ def test_controlled_internal_shading_requires_both_thresholds(missing_field):
     data = _sample_config()
     data["model"]["physics"]["stebbs"] = {
         "enabled": True,
-        "parameter_source": "default",
     }
     stebbs = _site_properties(data)["stebbs"]
     stebbs.update({
@@ -227,7 +222,6 @@ def test_internal_shading_rejects_out_of_range_parameters(field, value):
     data = _sample_config()
     data["model"]["physics"]["stebbs"] = {
         "enabled": True,
-        "parameter_source": "default",
     }
     stebbs = _site_properties(data)["stebbs"]
     stebbs.update({
@@ -296,7 +290,6 @@ def test_destination_waste_heat_rejects_invalid_value(destination):
     data = _sample_config()
     data["model"]["physics"]["stebbs"] = {
         "enabled": True,
-        "parameter_source": "default",
     }
     _site_properties(data)["stebbs"]["destination_waste_heat"] = {"value": destination}
 
@@ -364,7 +357,6 @@ def test_fraction_convective_heating_rejects_invalid_fraction(fraction):
     data = _sample_config()
     data["model"]["physics"]["stebbs"] = {
         "enabled": True,
-        "parameter_source": "default",
     }
     _site_properties(data)["stebbs"]["fraction_convective_heating"] = {
         "value": fraction
@@ -380,7 +372,6 @@ def test_fraction_convective_heating_rejects_null_when_stebbs_enabled():
     data = _sample_config()
     data["model"]["physics"]["stebbs"] = {
         "enabled": True,
-        "parameter_source": "default",
     }
     _site_properties(data)["stebbs"]["fraction_convective_heating"] = {"value": None}
 
@@ -456,7 +447,6 @@ SAME_SURFACE_CASES = [
 def _enable_same_surface(data, flag, value="enabled"):
     data["model"]["physics"]["stebbs"] = {
         "enabled": True,
-        "parameter_source": "default",
         "capacitance": 0,
         "setpoint": 0,
         flag: value,
@@ -527,7 +517,6 @@ def test_spartacus_rejects_archetype_above_domain():
     _enable_spartacus(data)
     data["model"]["physics"]["stebbs"] = {
         "enabled": True,
-        "parameter_source": "default",
     }
     _site_properties(data)["building_archetype"]["archetype_height"] = {"value": 999.0}
 
@@ -674,7 +663,7 @@ def test_spartacus_without_buildings_still_rejects_observed_storage_heat():
 def test_optional_same_switches_load_and_validate_without_deprecation(value, tmp_path):
     """Unread switches may be omitted, null or disabled even with STEBBS enabled."""
     data = _sample_config()
-    stebbs = {"enabled": True, "parameters": 1, "capacitance": 0, "setpoint": 0}
+    stebbs = {"enabled": True, "capacitance": 0, "setpoint": 0}
     if value != "omitted":
         for case in SAME_SURFACE_CASES:
             stebbs[case.values[0]] = value

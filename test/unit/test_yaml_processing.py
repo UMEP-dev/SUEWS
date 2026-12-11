@@ -198,27 +198,23 @@ sites:
             self.assertTrue(is_physics_option(f"model.physics.{physics_param}"))
 
     def test_stebbs_toggle_omission_not_flagged_critical(self):
-        """gh#1456 regression: omitting stebbs.enabled/.parameters is fine.
+        """gh#1456 regression: omitting stebbs.enabled is fine.
 
-        ``enabled`` (default false) and ``parameters`` (default DEFAULT) carry
-        safe model defaults. A user who provides a nested ``stebbs`` block but
-        leaves the master toggle out must NOT have those two flagged as missing
-        critical physics parameters. This keeps Phase A consistent with Phase B
-        (physics_rules.py), which deliberately requires only the relocated
-        leaves (capacitance / setpoint / same_*), not the toggle.
+        ``enabled`` (default false) carries a safe model default. A user who
+        provides a nested ``stebbs`` block but leaves the master toggle out
+        must NOT have it flagged as a missing critical physics parameter. This
+        keeps Phase A consistent with Phase B (physics_rules.py), which
+        deliberately requires only the relocated leaves
+        (capacitance / setpoint / same_*), not the toggle.
         """
-        # Both toggle keys are recognised physics-option paths...
+        # The toggle key is a recognised physics-option path...
         self.assertTrue(is_physics_option("model.physics.stebbs.enabled"))
-        self.assertTrue(is_physics_option("model.physics.stebbs.parameters"))
-        # ...but they are treated as default-backed, so omission is not required.
+        # ...but it is treated as default-backed, so omission is not required.
         self.assertTrue(
             _is_default_backed_control_path("model.physics.stebbs.enabled")
         )
-        self.assertTrue(
-            _is_default_backed_control_path("model.physics.stebbs.parameters")
-        )
 
-        # A nested stebbs block that omits enabled/parameters but provides the
+        # A nested stebbs block that omits enabled but provides the
         # relocated leaves.
         user_yaml = {
             "name": "test config",
@@ -245,7 +241,7 @@ sites:
                         )
                     },
                     "stebbs": {
-                        # enabled / parameters deliberately omitted.
+                        # enabled deliberately omitted.
                         "capacitance": {"value": 1},
                         "setpoint": {"value": 0},
                         "same_albedo_wall": {"value": 1},
@@ -264,11 +260,6 @@ sites:
             "model.physics.stebbs.enabled",
             missing_paths,
             "stebbs.enabled is default-backed; omitting it must not be flagged",
-        )
-        self.assertNotIn(
-            "model.physics.stebbs.parameters",
-            missing_paths,
-            "stebbs.parameters is default-backed; omitting it must not be flagged",
         )
 
         # Sanity: a genuinely missing required physics option IS still flagged
@@ -501,35 +492,17 @@ sites:
             return updated, report_file.read_text(encoding="utf-8")
 
     def test_packaged_sample_phase_a_reports_no_renames(self):
-        """The packaged sample is current, so Phase A must rename nothing in it.
-
-        ``stebbs.parameter_source`` is the public spelling (#1487); Phase A used
-        to rewrite it to the internal ``stebbs.parameters`` and report it as a
-        rename on every run of the sample.
-        """
-        self.assertIn("parameter_source", self.standard_data["model"]["physics"]["stebbs"])
+        """The packaged sample is current, so Phase A must rename nothing in it."""
+        self.assertNotIn("parameter_source", self.standard_data["model"]["physics"]["stebbs"])
+        self.assertNotIn("parameters", self.standard_data["model"]["physics"]["stebbs"])
 
         updated, report = self._run_phase_a_on(deepcopy(self.standard_data))
 
         self.assertNotIn("renamed parameter", report)
         self.assertNotIn("changed to", report)
         updated_stebbs = updated["model"]["physics"]["stebbs"]
-        self.assertEqual(updated_stebbs["parameter_source"], "default")
-        self.assertNotIn("parameters", updated_stebbs)
-
-    def test_stebbs_internal_parameters_spelling_also_kept(self):
-        """Both accepted spellings pass Phase A unchanged and unreported."""
-        data = deepcopy(self.standard_data)
-        stebbs = data["model"]["physics"]["stebbs"]
-        stebbs["parameters"] = stebbs.pop("parameter_source")
-
-        updated, report = self._run_phase_a_on(data)
-
-        self.assertNotIn("changed to", report)
-        self.assertNotIn("model.physics.stebbs.parameter_source", report)
-        updated_stebbs = updated["model"]["physics"]["stebbs"]
-        self.assertEqual(updated_stebbs["parameters"], "default")
         self.assertNotIn("parameter_source", updated_stebbs)
+        self.assertNotIn("parameters", updated_stebbs)
 
     def test_older_stebbs_shapes_are_not_repaired(self):
         """Neither an older master value nor an older flat leaf is repaired."""
@@ -542,7 +515,6 @@ sites:
         normalised_physics = normalised["model"]["physics"]
 
         self.assertEqual(normalised_physics["stebbs"]["value"], 1)
-        self.assertIn("parameter_source", normalised_physics["stebbs"])
         self.assertEqual(normalised_physics["outer_cap_fraction"], {"value": 0})
         self.assertEqual(normalised_physics["stebbs"]["capacitance"], "default")
 
@@ -2141,7 +2113,6 @@ class TestPhaseAUptoDateYaml(TestProcessorFixtures):
             # names so is_physics_option matches the new paths.
             "stebbs",
             "enabled",
-            "parameters",
             "capacitance",
             "same_albedo_wall",
             "same_albedo_roof",
@@ -2179,7 +2150,6 @@ class TestPhaseBScienceCheck(TestProcessorFixtures):
         }
         stebbs_options = {
             "enabled",
-            "parameters",
             "capacitance",
             "setpoint",
             "same_albedo_wall",
@@ -2669,7 +2639,6 @@ class TestPhaseCPydanticValidation(TestProcessorFixtures):
                 | {
                     "stebbs": {
                         "enabled": {"value": True},
-                        "parameter_source": {"value": "default"},
                         "capacitance": {"value": 1},
                     }
                 },

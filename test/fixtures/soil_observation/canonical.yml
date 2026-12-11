@@ -49,7 +49,6 @@ model:
     snow: disabled
     stebbs:
       enabled: false
-      parameter_source: default
       capacitance: default
       setpoint: constant
       same_albedo_wall: disabled

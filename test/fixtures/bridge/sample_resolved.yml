@@ -1,5 +1,5 @@
 name: sample_config
-schema_version: 2026.6.dev27
+schema_version: 2026.6.dev28
 description: Sample configuration built from benchmark 1a (Ward et al. 2016) model
   configuration
 strict_initial_state_bounds: true
@@ -72,8 +72,6 @@ model:
       value: 0
     stebbs:
       enabled: false
-      parameters:
-        value: 1
       capacitance:
         value: 0
       setpoint:
@@ -5961,7 +5959,7 @@ sites:
 _auto_generate_annotated: false
 _yaml_raw:
   name: sample_config
-  schema_version: 2026.6.dev27
+  schema_version: 2026.6.dev28
   description: Sample configuration built from benchmark 1a (Ward et al. 2016) model
     configuration
   model:
@@ -6019,7 +6017,6 @@ _yaml_raw:
       snow: disabled
       stebbs:
         enabled: false
-        parameter_source: default
         capacitance: default
         setpoint: constant
         same_albedo_wall: disabled

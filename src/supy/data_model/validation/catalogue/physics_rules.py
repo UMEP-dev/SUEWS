@@ -633,7 +633,6 @@ def validate_smdmethod_dependency(smdmethod, yaml_data):
         "model.physics.soil_moisture",
         "model.physics.net_radiation",
         "model.physics.stebbs.enabled",
-        "model.physics.stebbs.parameters",
         "model.physics.stebbs.capacitance",
         "model.physics.emissions",
     ),
@@ -1072,7 +1071,6 @@ def validate_model_option_same_emissivity(context) -> List[ValidationResult]:
     switch_paths=(
         "model.physics.net_radiation",
         "model.physics.stebbs.enabled",
-        "model.physics.stebbs.parameters",
     ),
     when_description="sites with buildings (bldgs.sfr > 0)",
     level="config_runnable",

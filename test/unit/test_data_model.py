@@ -30,7 +30,6 @@ from supy.data_model.core.model import (
     ModelControl,
     ModelPhysics,
     SetpointMethod,
-    StebbsParameterSource,
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-ROUNDTRIP", "C-VALID")]
@@ -383,7 +382,7 @@ class TestLegacyDfStateStebbsDefaults(unittest.TestCase):
         df = self.df_physics.drop(columns=[("stebbsmethod", "0")])
         phys = ModelPhysics.from_df_state(df, grid_id=1)
         self.assertFalse(phys.stebbs.enabled.value)
-        self.assertEqual(phys.stebbs.parameters.value, StebbsParameterSource.DEFAULT)
+        self.assertFalse(hasattr(phys.stebbs, "parameters"))
 
     def test_invalid_stebbsmethod_still_rejected(self):
         """A present-but-invalid ``stebbsmethod`` value is still rejected; only

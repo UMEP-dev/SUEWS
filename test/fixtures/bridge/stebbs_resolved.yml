@@ -1,5 +1,5 @@
 name: test
-schema_version: 2026.6.dev27
+schema_version: 2026.6.dev28
 description: grid 21_25_00_00
 strict_initial_state_bounds: true
 model:
@@ -63,8 +63,6 @@ model:
     stebbs:
       enabled:
         value: true
-      parameters:
-        value: 1
       capacitance:
         value: 2
       setpoint:
@@ -3900,8 +3898,6 @@ _yaml_raw:
       stebbs:
         enabled:
           value: true
-        parameters:
-          value: 1
         capacitance:
           value: 2
         setpoint:

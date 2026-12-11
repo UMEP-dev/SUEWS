@@ -167,7 +167,6 @@ def _build_spartacus_ehc_stebbs() -> dict[str, Any]:
     physics["net_radiation"] = {"value": 1003}
     physics["storage_heat"] = {"value": 5}
     physics["stebbs"]["enabled"] = True
-    physics["stebbs"]["parameter_source"] = "default"
 
     vl = data["sites"][0]["properties"]["vertical_layers"]
     vl["veg_ext"] = {"value": [0.5, 0.5, 0.0]}
@@ -310,7 +309,7 @@ ANCHOR_SPECS: dict[str, AnchorSpec] = {
     ),
     "spartacus_ehc_stebbs": AnchorSpec(
         name="spartacus_ehc_stebbs",
-        description="Coupled SPARTACUS (1003), EHC (5), and STEBBS (enabled, default parameter source).",
+        description="Coupled SPARTACUS (1003), EHC (5), and STEBBS (enabled).",
         builder=_build_spartacus_ehc_stebbs,
         expected_physics={
             "net_radiation": 1003,
@@ -321,7 +320,6 @@ ANCHOR_SPECS: dict[str, AnchorSpec] = {
             "water_use": 0,
             "laimethod": 1,
             "stebbs.enabled": True,
-            "stebbs.parameters": 1,
         },
         active_subtrees=(
             "properties.spartacus",

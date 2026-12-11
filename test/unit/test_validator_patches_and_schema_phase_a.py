@@ -153,7 +153,6 @@ def test_plan_patches_are_pure_and_apply_via_config_document() -> None:
             "physics": {
                 "stebbs": {
                     "enabled": True,
-                    "parameters": "default",
                     "capacitance": 0,
                     "setpoint": 0,
                 },

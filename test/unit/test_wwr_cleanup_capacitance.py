@@ -70,7 +70,6 @@ def _all_glass_config(capacitance) -> dict:
     config = safe_load_yaml(sample.read_text(encoding="utf-8"))
     stebbs = config["model"]["physics"]["stebbs"]
     stebbs["enabled"] = True
-    stebbs["parameter_source"] = "default"
     stebbs["capacitance"] = capacitance
     archetype = config["sites"][0]["properties"]["building_archetype"]
     archetype["ratio_window_to_wall"] = {"value": 1.0}

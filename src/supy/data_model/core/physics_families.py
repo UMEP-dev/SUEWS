@@ -72,9 +72,7 @@ PHYSICS_PUBLIC_KEY_ALIASES: dict[str, str] = {
     "snow": "snow_use",
 }
 
-STEBBS_PUBLIC_KEY_ALIASES: dict[str, str] = {
-    "parameter_source": "parameters",
-}
+STEBBS_PUBLIC_KEY_ALIASES: dict[str, str] = {}
 
 _PHYSICS_NAME_SPECS: dict[str, list[tuple[int, str, tuple[str, ...]]]] = {
     "net_radiation": [
@@ -193,9 +191,8 @@ _PHYSICS_NAME_SPECS: dict[str, list[tuple[int, str, tuple[str, ...]]]] = {
     ],
     "snow_use": [(0, "disabled", ()), (1, "enabled", ())],
     # Legacy flat STEBBS master toggle; the current public surface is the
-    # nested `stebbs.enabled` + `stebbs.parameters` object.
+    # nested `stebbs.enabled` boolean (gh#2694 retired `stebbs.parameters`).
     "stebbs": [(0, "none", ()), (1, "default", ()), (2, "provided", ())],
-    "parameters": [(1, "default", ()), (2, "provided", ())],
     # Reading/STEBBS Column-D public selector name: `capacitance`, not
     # `capacitance_method` (Silvia Rognone mapping_names_28May.xlsx, row 115).
     "capacitance": [
@@ -238,7 +235,6 @@ MODEL_PHYSICS_ENUM_FIELDS: tuple[str, ...] = (
 )
 
 STEBBS_PHYSICS_ENUM_FIELDS: tuple[str, ...] = (
-    "parameters",
     "capacitance",
     "setpoint",
     "same_albedo_wall",

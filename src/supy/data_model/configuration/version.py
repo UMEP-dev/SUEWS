@@ -23,7 +23,7 @@ import warnings
 # between releases bumps the dev counter instead of consuming a new
 # CalVer label. The 2026.5 cycle (dev1..dev14) was collapsed to the
 # plain `2026.5` label in the 2026.6.5 release PR.
-CURRENT_SCHEMA_VERSION = "2026.6.dev27"
+CURRENT_SCHEMA_VERSION = "2026.6.dev28"
 
 # Schema version history and descriptions.
 #
@@ -400,6 +400,19 @@ SCHEMA_VERSIONS: dict[str, str] = {
         "at the next formal release; omitted, null and disabled values "
         "do not warn. The (2026.6.dev26 -> 2026.6.dev27) migration "
         "preserves configurations unchanged."
+    ),
+    "2026.6.dev28": (
+        "Retire model.physics.stebbs.parameters (and its public alias "
+        "parameter_source) (#2694). The kernel runs YAML building parameters "
+        "identically regardless of whether default or provided was selected, "
+        "so STEBBS activation is now controlled solely by "
+        "model.physics.stebbs.enabled; legacy table stebbsmethod codes 1 and "
+        "2 both map to stebbs.enabled=true. All STEBBS validation checks now "
+        "run whenever STEBBS is enabled, and finite numeric scheduled heating "
+        "(>= 30 degC) and cooling (<= 15 degC) setpoint bounds warn instead "
+        "of blocking. The (2026.6.dev27 -> 2026.6.dev28) migration drops "
+        "parameters and parameter_source from model.physics.stebbs with an "
+        "explicit log; model output is unchanged."
     ),
 }
 

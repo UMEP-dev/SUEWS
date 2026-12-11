@@ -40,7 +40,6 @@ from ..core.physics_families import (
     PHYSICS_ENUM_FIELDS,
     PHYSICS_PUBLIC_KEY_ALIASES,
     STEBBS_PUBLIC_KEY_ALIASES,
-    _physics_field_path,
     coerce_nested_to_flat,
     flatten_physics_in_config,
 )
@@ -54,7 +53,6 @@ from .core.yaml_helpers import (
     _is_stebbs_nested_block,
     _legacy_stebbs_master_value,
     _parse_stebbs_enabled_value,
-    _parse_stebbs_parameters_value,
     is_ref_only,
 )
 from .read_conditions import ALWAYS, _sources_of, compile_activation_graph
@@ -319,8 +317,6 @@ def _display_switch_path(
     """Return the user-written path for *canonical_path*."""
     if canonical_path in written_paths:
         return written_paths[canonical_path]
-    if canonical_path == "model.physics.stebbs.parameters":
-        return _physics_field_path("parameters")
     return canonical_path
 
 
@@ -405,28 +401,6 @@ def _check_stebbs_enabled_entry(raw_entry: Any) -> InvalidFieldValue | None:
     return None
 
 
-def _check_stebbs_parameters_entry(
-    raw_entry: Any, written_path: str
-) -> InvalidFieldValue | None:
-    """Validate ``model.physics.stebbs.parameter_source`` / ``parameters``."""
-    pattern = "model.physics.stebbs.parameters"
-    if _is_explicit_null(raw_entry):
-        return InvalidFieldValue(
-            written_path, f"{written_path} expects integer 1 or 2."
-        )
-    err = _check_physics_enum_entry(pattern, "parameters", raw_entry, written_path)
-    if err is not None:
-        return err
-    inner = _unwrap_entry(coerce_nested_to_flat("parameters", raw_entry))
-    try:
-        _parse_stebbs_parameters_value(inner, path=written_path)
-    except InvalidFieldValue as exc:
-        return exc
-    except ValueError as exc:
-        return InvalidFieldValue(written_path, str(exc))
-    return None
-
-
 def _prepare_read_doc(
     working: Mapping[str, Any],
 ) -> tuple[dict[str, Any], bool]:
@@ -446,7 +420,6 @@ def _prepare_read_doc(
         if legacy_code in {0, 1, 2}:
             physics["stebbs"] = {
                 "enabled": legacy_code != 0,
-                "parameters": 2 if legacy_code == 2 else 1,
             }
             return read_doc, True
     return read_doc, False
@@ -496,18 +469,6 @@ def _inspect_stebbs_switches(
         err = _check_stebbs_enabled_entry(raw_stebbs["enabled"])
         if err is not None:
             switch_errors["model.physics.stebbs.enabled"] = err
-
-    param_key = (
-        "parameters"
-        if "parameters" in raw_stebbs
-        else ("parameter_source" if "parameter_source" in raw_stebbs else None)
-    )
-    if param_key is not None:
-        canonical = "model.physics.stebbs.parameters"
-        written = _display_switch_path(canonical, effective_written)
-        err = _check_stebbs_parameters_entry(raw_stebbs[param_key], written)
-        if err is not None:
-            switch_errors[canonical] = err
 
     for leaf in _STEBBS_SUBORDINATE_SWITCHES:
         if leaf not in raw_stebbs:
@@ -565,8 +526,8 @@ def inspect_switches(
     """Inspect every gating switch in *data* once, returning ``source_view`` and errors.
 
     ``switch_errors`` holds every present switch whose non-null value is invalid
-    (plus explicit nulls on non-required switches such as ``stebbs.enabled``,
-    ``stebbs.parameter_source`` and ``irrigation.daywat.*``).
+    (plus explicit nulls on non-required switches such as ``stebbs.enabled``
+    and ``irrigation.daywat.*``).
     ``null_switch_errors`` holds explicit nulls on ``REQUIRED_PHYSICS_OPTIONS``
     and ``REQUIRED_STEBBS_SWITCHES`` so schema-gated rules can still report
     ``unknown`` applicability while ``physics_params`` continues to report the

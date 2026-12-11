@@ -453,9 +453,6 @@ class RSTGenerator:
             "   * - ``stebbs.enabled``",
             "     - ``false``; ``true``",
             "     - Master STEBBS switch.",
-            "   * - ``stebbs.parameter_source``",
-            "     - ``default``; ``provided``",
-            "     - Public alias for the STEBBS parameter-source selector.",
             "   * - ``stebbs.capacitance``",
             "     - ``default``; ``provided``; ``parameterise``",
             "     - Reading/STEBBS public selector name for the RC-method choice.",
@@ -474,9 +471,8 @@ class RSTGenerator:
             "   The generated parameter list below still includes implementation field "
             "   names where they differ from public aliases. In user YAML, prefer "
             "   ``leaf_area_index`` over ``laimethod``, ``snow`` over "
-            "   ``snow_use``, ``storage_heat.ohm.include_qf`` over flat "
-            "   ``ohm_inc_qf``, and ``stebbs.parameter_source`` over "
-            "   ``stebbs.parameters``.",
+            "   ``snow_use``, and ``storage_heat.ohm.include_qf`` over flat "
+            "   ``ohm_inc_qf``.",
             "",
         ]
 

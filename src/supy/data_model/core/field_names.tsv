@@ -551,3 +551,4 @@ DayNightHourlyProfile	2026.6.dev24	add		holiday				schema 2026.6.dev24
 DayNightHourlyProfile	2026.6.dev24	add		working_day				schema 2026.6.dev24	
 SPARTACUSParams	2026.6.dev25	retire	sw_dn_direct_frac			moved to model.physics at 2026.6.dev1 (#1570); legacy site copy removed by strict loader (#2743)	#2743	schema 2026.6.dev25	
 SiteProperties	2026.6.dev26	retire	narp_trans_site			never read by the model: only used by unreachable NARP longwave options 4/5 (#2651)	#2651	schema 2026.6.dev26	
+StebbsPhysics	2026.6.dev28	retire	parameters			never read by the model: the kernel runs YAML building parameters identically for default and provided (#2694)	#2694	schema 2026.6.dev28	

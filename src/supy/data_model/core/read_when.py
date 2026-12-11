@@ -41,7 +41,7 @@ proof that there are no others.
 (for structural roots and core physics choices); it uses the same condition
 vocabulary and is not inherited by descendants.
 
-Other presence is evaluated after model defaults (gh#2686): Phase A reports a
+Other presence is evaluated after model defaults (gh#2686): the structure pre-check reports a
 missing/null value only when it is read AND required by the schema. A field's
 ``required_when`` narrows its read condition; when omitted it defaults to
 ``read_when``. ``required_when_fields`` narrows children at a particular model

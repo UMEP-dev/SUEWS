@@ -763,10 +763,10 @@ def test_live_model_shape_check_skips_inactive_schemes_and_rejects_active_nulls(
 
 
 @pytest.mark.parametrize("storage_heat_code", [0, 5])
-def test_phase_a_requires_authored_ohm_inc_qf_while_b_c_skip_unread_value(
+def test_precheck_requires_authored_ohm_inc_qf_while_later_checks_skip_unread_value(
     storage_heat_code: int,
 ) -> None:
-    """Authored core choices stay required; B/C still ignore unread values (gh#2686)."""
+    """The structure pre-check requires authored core choices. Later checks ignore unread values (gh#2686)."""
     data = _load_sample_dict()
     data["model"]["physics"]["storage_heat"] = {"value": storage_heat_code}
     data["model"]["physics"].pop("ohm_inc_qf", None)
@@ -1686,7 +1686,7 @@ def test_surface_specific_thermal_layers_gating_for_storage_heat_7_and_8() -> No
 def test_dry_run_preserves_authored_choice_and_inactive_value_boundaries(
     tmp_path: Path,
 ) -> None:
-    """Phase A requires authored core values; C alone still skips unread values."""
+    """The structure pre-check requires authored core values. `-p C` alone skips unread values."""
     runner = CliRunner()
 
     # The C-only compatibility path ignores unread nulls; ABC enforces authored input.

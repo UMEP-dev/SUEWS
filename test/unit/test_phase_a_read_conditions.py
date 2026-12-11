@@ -116,7 +116,7 @@ def _missing(report) -> set[str]:
     }
 
 
-def test_phase_a_returns_report_when_model_defaults_raise_arithmetic_error(sample):
+def test_precheck_returns_report_when_model_defaults_raise_arithmetic_error(sample):
     """A zero timestep must not crash best-effort model-default resolution."""
     mapping = copy.deepcopy(sample)
     mapping["model"]["control"]["tstep"] = 0

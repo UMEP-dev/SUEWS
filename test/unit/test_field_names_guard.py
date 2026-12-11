@@ -18,8 +18,8 @@ from collections import Counter
 from contextlib import contextmanager
 from copy import deepcopy
 import importlib.util
-from pathlib import Path
 import json
+from pathlib import Path
 import sys
 from typing import Iterator
 

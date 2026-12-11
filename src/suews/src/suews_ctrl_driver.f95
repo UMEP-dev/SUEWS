@@ -145,7 +145,11 @@ CONTAINS
 
       flags%use_observed_Qstar = config%NetRadiationMethod == 0
 
-      flags%use_narp_lup = config%NetRadiationMethod /= 0
+      flags%use_observed_ldown = config%NetRadiationMethod == 0 .OR. &
+                                    config%NetRadiationMethod == 1 .OR. &
+                                       config%NetRadiationMethod == 1001
+
+      flags%use_narp_ldown = config%NetRadiationMethod /= 0
 
       flags%use_narp_all = config%NetRadiationMethod > 0 .AND. &
                        config%NetRadiationMethod < 1000

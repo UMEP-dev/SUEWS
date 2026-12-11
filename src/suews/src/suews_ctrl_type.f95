@@ -161,10 +161,11 @@ MODULE module_ctrl_type
       LOGICAL :: use_ehc = .FALSE.
       LOGICAL :: use_stebbs = .FALSE.
       LOGICAL :: use_narp_all = .FALSE.
-      LOGICAL :: use_narp_lup = .FALSE.
+      LOGICAL :: use_narp_ldown = .FALSE.
       LOGICAL :: use_spartacus = .FALSE.
       LOGICAL :: use_beers = .FALSE.
       LOGICAL :: use_observed_Qstar = .FALSE.
+      LOGICAL :: use_observed_ldown = .FALSE.
 
       ! Integer flag for explicit choice of STEBBS wall/roof irradiance, for now a function of 
       ! radiation scheme choice, later a user option. Default to zero for now.

@@ -2,15 +2,16 @@ name: Rust YAML aliases audit
 
 # Enforce that the Rust YAML preprocessor registry in
 # `src/suews_bridge/src/field_renames.rs` stays in lockstep with the
-# Python-side `ALL_FIELD_RENAMES` in
-# `src/supy/data_model/core/field_renames.py` and the `PHYSICS_FAMILIES`
+# Python-side field-name ledger in
+# `src/supy/data_model/core/field_names.tsv` and the `PHYSICS_FAMILIES`
 # table in `src/supy/data_model/core/physics_families.py`. Drift between
 # the two reopens the silent-fallback hole gh#1322 closed.
 
 on:
   pull_request:
     paths:
-      - 'src/supy/data_model/core/field_renames.py'
+      - 'src/supy/data_model/core/field_names.tsv'
+      - 'src/supy/data_model/core/field_names.py'
       - 'src/supy/data_model/core/physics_families.py'
       - 'src/suews_bridge/src/field_renames.rs'
       - 'scripts/lint/check_rust_yaml_aliases.py'

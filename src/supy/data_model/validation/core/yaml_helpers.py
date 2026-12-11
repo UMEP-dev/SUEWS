@@ -15,15 +15,12 @@ import pytz
 
 from ....constants import SEC_PER_HOUR
 from ...core.field_errors import InvalidFieldValue
-from ...core.field_renames import (
-    RAW_YAML_FIELD_RENAMES,
-    STEBBS_PHYSICS_LEAF_RENAMES,
-    read_renamed_key,
-    unwrap_read_entry,
-)
+from ...core.field_names import folded_leaves, unguarded_renames
 from ...core.physics_families import (
     STEBBS_PUBLIC_KEY_ALIASES,
     coerce_nested_to_flat,
+    read_renamed_key,
+    unwrap_read_entry,
 )
 from ...core.profile import (
     normalise_hourly_profile_keys_in_raw_config,
@@ -136,7 +133,7 @@ def get_value_safe(param_dict, param_key, default=None):
     param = read_renamed_key(
         param_dict,
         param_key,
-        renames=RAW_YAML_FIELD_RENAMES,
+        renames=unguarded_renames(None),
         default=default,
     )
     return unwrap_read_entry(param_dict, param_key, param, default)
@@ -193,14 +190,15 @@ def set_ref_or_bare(container: dict, key: str, new_value) -> None:
 
 _STEBBS_MISSING = object()
 _STEBBS_REFVALUE_KEYS = frozenset({"value", "ref"})
+_STEBBS_LEAF_RENAMES = folded_leaves("ModelPhysics", "stebbs", own_only=True)
 _STEBBS_NESTED_KEYS = frozenset(
     {
         "enabled",
         "parameters",
         "parameter_source",
         *STEBBS_PUBLIC_KEY_ALIASES,
-        *STEBBS_PHYSICS_LEAF_RENAMES.keys(),
-        *STEBBS_PHYSICS_LEAF_RENAMES.values(),
+        *_STEBBS_LEAF_RENAMES.keys(),
+        *_STEBBS_LEAF_RENAMES.values(),
     }
 )
 _STEBBS_BOOL_TRUE = frozenset({"1", "true", "t", "yes", "y", "on"})

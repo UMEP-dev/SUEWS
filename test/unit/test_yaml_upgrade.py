@@ -23,7 +23,9 @@ from supy.cmd.table_converter import convert_table_cmd
 from supy.data_model.configuration import CURRENT_SCHEMA_VERSION
 from supy.data_model.configuration.migration import SchemaMigrator
 from supy.data_model.core.config import SUEWSConfig
-from supy.data_model.core.field_renames import CO2PARAMS_RENAMES
+from supy.data_model.core.field_names import bridge_renames
+
+CO2PARAMS_RENAMES = bridge_renames("CO2Params", own_only=True)
 from supy.util.converter.yaml_upgrade import (
     YamlUpgradeError,
     to_current_schema,

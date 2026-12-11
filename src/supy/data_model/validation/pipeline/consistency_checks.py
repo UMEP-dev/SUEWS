@@ -14,10 +14,8 @@ from pydantic import BaseModel
 import yaml
 
 from ...core._yaml_io import safe_load_yaml
-from ...core.field_renames import (
-    STEBBS_PHYSICS_LEAF_RENAMES,
-    read_physics_key,
-)
+from ...core.field_names import folded_leaves
+from ...core.physics_families import read_physics_key
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
 from ...core.type import (
     is_ohm_active_for_storage_heat,
@@ -50,7 +48,9 @@ _INTERNAL_DEFAULT_SKIP = frozenset({
 })
 
 _CRITICAL_PHYSICS_PARAMS = REQUIRED_PHYSICS_OPTIONS + REQUIRED_STEBBS_SWITCHES
-_STEBBS_LEAF_NAMES = frozenset(STEBBS_PHYSICS_LEAF_RENAMES.values())
+_STEBBS_LEAF_NAMES = frozenset(
+    folded_leaves("ModelPhysics", "stebbs", own_only=True).values()
+)
 
 
 @dataclass

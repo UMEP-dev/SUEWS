@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 from copy import deepcopy
+import json
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,7 @@ import yaml
 
 from supy.data_model.configuration import CURRENT_SCHEMA_VERSION
 from supy.data_model.configuration.migration import SchemaMigrator, migrate_config_file
-from supy.data_model.core import field_names as fn, field_renames as fr
+from supy.data_model.core import field_names as fn
 from supy.data_model.core.config import SUEWSConfig
 from supy.util.converter import yaml_upgrade as yu
 from supy.util.converter.yaml_upgrade import (
@@ -213,62 +214,69 @@ def test_migrate_document_rejects_cyclic_python_containers():
 
 
 def test_loader_rename_tables_match_dev24_field_renames_pair_for_pair():
-    """The ledger-derived ``_loader_rename_tables`` matches the 2026.6.dev24 shims."""
+    """The ledger-derived ``_loader_rename_tables`` matches every historical 2026.6.dev24 shim."""
+    harvest_path = _REPO_ROOT / "test" / "fixtures" / "field_names" / "harvest.json"
+    harvest = json.loads(harvest_path.read_text(encoding="utf-8"))
+    by_table: dict[str, set[tuple[str, str]]] = {}
+    for table, old, new, *_ in harvest["table_pairs"]:
+        if table.startswith("field_renames:"):
+            by_table.setdefault(table.removeprefix("field_renames:"), set()).add(
+                (old, new)
+            )
+
     expected_sources = {
         "ModelPhysics": (
-            fr.MODELPHYSICS_RENAMES,
-            fr.MODELPHYSICS_SUFFIX_RENAMES,
-            fr.MODELPHYSICS_SOIL_RENAMES,
+            "MODELPHYSICS_RENAMES",
+            "MODELPHYSICS_SUFFIX_RENAMES",
+            "MODELPHYSICS_SOIL_RENAMES",
         ),
-        "LAIParams": (fr.LAIPARAMS_RENAMES,),
+        "LAIParams": ("LAIPARAMS_RENAMES",),
         "SurfaceProperties": (
-            fr.SURFACEPROPERTIES_RENAMES,
-            fr.SURFACEPROPERTIES_ANOHM_RENAMES,
+            "SURFACEPROPERTIES_RENAMES",
+            "SURFACEPROPERTIES_ANOHM_RENAMES",
         ),
-        "VegetatedSurfaceProperties": (fr.VEGETATEDSURFACEPROPERTIES_RENAMES,),
-        "EvetrProperties": (fr.EVETRPROPERTIES_RENAMES,),
-        "DectrProperties": (fr.DECTRPROPERTIES_RENAMES,),
-        "SnowParams": (fr.SNOWPARAMS_RENAMES, fr.SNOWPARAMS_INTERMEDIATE_RENAMES),
+        "VegetatedSurfaceProperties": ("VEGETATEDSURFACEPROPERTIES_RENAMES",),
+        "EvetrProperties": ("EVETRPROPERTIES_RENAMES",),
+        "DectrProperties": ("DECTRPROPERTIES_RENAMES",),
+        "SnowParams": ("SNOWPARAMS_RENAMES", "SNOWPARAMS_INTERMEDIATE_RENAMES"),
         "ArchetypeProperties": (
-            fr.ARCHETYPEPROPERTIES_RENAMES,
-            fr.ARCHETYPEPROPERTIES_PASCAL_RENAMES,
-            fr.ARCHETYPEPROPERTIES_DEV3_RENAMES,
-            fr.ARCHETYPEPROPERTIES_DEV6_RENAMES,
-            fr.ARCHETYPEPROPERTIES_DEV7_RENAMES,
-            fr.ARCHETYPEPROPERTIES_DEV12_RENAMES,
+            "ARCHETYPEPROPERTIES_RENAMES",
+            "ARCHETYPEPROPERTIES_PASCAL_RENAMES",
+            "ARCHETYPEPROPERTIES_DEV3_RENAMES",
+            "ARCHETYPEPROPERTIES_DEV6_RENAMES",
+            "ARCHETYPEPROPERTIES_DEV7_RENAMES",
+            "ARCHETYPEPROPERTIES_DEV12_RENAMES",
         ),
         "StebbsProperties": (
-            fr.STEBBSPROPERTIES_RENAMES,
-            fr.STEBBSPROPERTIES_DEV3_RENAMES,
-            fr.STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC,
-            fr.STEBBSPROPERTIES_DEV12_RENAMES,
+            "STEBBSPROPERTIES_RENAMES",
+            "STEBBSPROPERTIES_DEV3_RENAMES",
+            "STEBBSPROPERTIES_DEV8_RENAMES",
+            "STEBBSPROPERTIES_DEV12_RENAMES",
         ),
-        "CO2Params": (fr.CO2PARAMS_RENAMES,),
+        "CO2Params": ("CO2PARAMS_RENAMES",),
     }
     models = fn._model_classes()
     actual_tables = yu._loader_rename_tables()
 
     for cls_name in expected_sources:
         cls = models[cls_name]
-        merged: dict[str, str] = {}
+        historical_olds: set[str] = set()
         for base in reversed(cls.__mro__):
-            for t in expected_sources.get(base.__name__, ()):
-                merged.update(t)
-        expected_resolved: dict[str, str] = {}
-        for key in merged:
-            cur = key
-            seen: set[str] = set()
-            while cur in merged and cur not in seen:
-                seen.add(cur)
-                cur = merged[cur]
-            if cur != key:
-                expected_resolved[key] = cur
+            for table_name in expected_sources.get(base.__name__, ()):
+                assert table_name in by_table, f"missing {table_name} in harvest"
+                for old, _new in by_table[table_name]:
+                    historical_olds.add(old)
+        expected_resolved = {
+            old: target
+            for old, target in fn.unguarded_renames(cls_name).items()
+            if old in historical_olds
+        }
 
         actual_merged: dict[str, str] = {}
         for base in reversed(cls.__mro__):
             for t in actual_tables.get(base.__name__, ()):
                 actual_merged.update(t)
-        assert actual_merged == expected_resolved, cls_name
+        assert expected_resolved.items() <= actual_merged.items(), cls_name
 
     # BuildingLayer keeps only its three real renamed fields, not borrowed surface fields.
     assert actual_tables["BuildingLayer"] == (

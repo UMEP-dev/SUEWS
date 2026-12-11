@@ -833,14 +833,26 @@ def resolve_physics_option_code(field_name: str, value: Any) -> int | None:
     return None
 
 
+def _physics_selector_aliases(canonical: str) -> tuple[str, ...]:
+    """Return every older or public spelling of *canonical* from the field-name ledger."""
+    from .field_names import known_spellings
+
+    return tuple(
+        name
+        for name in known_spellings("ModelPhysics", canonical, own_only=True)
+        if name != canonical
+    )
+
+
 def _extract_physics_raw_field(
-    physics: Any, canonical: str, aliases: tuple[str, ...] = ()
+    physics: Any, canonical: str, aliases: tuple[str, ...] | None = None
 ) -> tuple[bool, Any]:
     """Read a physics selector from a ``ModelPhysics`` instance or raw mapping."""
     if physics is None:
         return (False, None)
     if isinstance(physics, Mapping):
-        for key in (canonical, *aliases):
+        extra = _physics_selector_aliases(canonical) if aliases is None else aliases
+        for key in (canonical, *extra):
             if key in physics:
                 return (True, physics[key])
         return (False, None)
@@ -851,9 +863,7 @@ def _extract_physics_raw_field(
 
 def resolve_storage_heat_code(physics: Any) -> int | None:
     """Resolve ``model.physics.storage_heat`` to its integer code; ``1`` when omitted."""
-    found, raw = _extract_physics_raw_field(
-        physics, "storage_heat", ("storageheatmethod", "storage_heat_method")
-    )
+    found, raw = _extract_physics_raw_field(physics, "storage_heat")
     if not found:
         return 1
     return resolve_physics_option_code("storage_heat", raw)
@@ -861,7 +871,7 @@ def resolve_storage_heat_code(physics: Any) -> int | None:
 
 def resolve_ehc_coupling_code(physics: Any) -> int | None:
     """Resolve ``model.physics.ehc_surface_coupling`` to 0/1; ``1`` (implicit) when omitted."""
-    found, raw = _extract_physics_raw_field(physics, "ehc_surface_coupling")
+    found, raw = _extract_physics_raw_field(physics, "ehc_surface_coupling", ())
     if not found:
         return 1
     unwrapped = _unwrap_selector_raw(raw)
@@ -873,9 +883,7 @@ def resolve_ehc_coupling_code(physics: Any) -> int | None:
 
 def resolve_net_radiation_code(physics: Any) -> int | None:
     """Resolve ``model.physics.net_radiation`` to its integer code; ``3`` when omitted."""
-    found, raw = _extract_physics_raw_field(
-        physics, "net_radiation", ("netradiationmethod", "net_radiation_method")
-    )
+    found, raw = _extract_physics_raw_field(physics, "net_radiation")
     if not found:
         return 3
     return resolve_physics_option_code("net_radiation", raw)
@@ -883,9 +891,7 @@ def resolve_net_radiation_code(physics: Any) -> int | None:
 
 def resolve_emissions_code(physics: Any) -> int | None:
     """Resolve ``model.physics.emissions`` to its integer code; ``2`` when omitted."""
-    found, raw = _extract_physics_raw_field(
-        physics, "emissions", ("emissionsmethod", "emissions_method")
-    )
+    found, raw = _extract_physics_raw_field(physics, "emissions")
     if not found:
         return 2
     return resolve_physics_option_code("emissions", raw)
@@ -893,11 +899,7 @@ def resolve_emissions_code(physics: Any) -> int | None:
 
 def resolve_roughness_mom_code(physics: Any) -> int | None:
     """Resolve ``model.physics.roughness_length_momentum`` to its integer code; ``2`` when omitted."""
-    found, raw = _extract_physics_raw_field(
-        physics,
-        "roughness_length_momentum",
-        ("roughlenmommethod", "roughlen_mom_method", "roughness_length_mom"),
-    )
+    found, raw = _extract_physics_raw_field(physics, "roughness_length_momentum")
     if not found:
         return 2
     return resolve_physics_option_code("roughness_length_momentum", raw)
@@ -905,11 +907,7 @@ def resolve_roughness_mom_code(physics: Any) -> int | None:
 
 def resolve_rsl_code(physics: Any) -> int | None:
     """Resolve ``model.physics.roughness_sublayer`` to its integer code; ``2`` when omitted."""
-    found, raw = _extract_physics_raw_field(
-        physics,
-        "roughness_sublayer",
-        ("rslmethod", "rsl_method"),
-    )
+    found, raw = _extract_physics_raw_field(physics, "roughness_sublayer")
     if not found:
         return 2
     return resolve_physics_option_code("roughness_sublayer", raw)

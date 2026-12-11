@@ -24,7 +24,7 @@ import pytest
 import yaml
 
 from supy.data_model.core.config import SUEWSConfig
-from supy.data_model.core.field_renames import read_physics_key
+from supy.data_model.core.physics_families import read_physics_key
 from supy.data_model.core.model import (
     ModelPhysics,
     MomentumRoughnessMethod,

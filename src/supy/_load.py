@@ -1823,10 +1823,24 @@ dict_RunControl_default = {
 }
 
 
-# Pre-#864 RunControl.nml parameter names mapped to their canonical spellings.
+# Pre-#864 RunControl.nml parameter names mapped to their canonical spellings,
+# derived from the root-era ModelPhysics events in the field-name ledger.
+def _derive_legacy_runcontrol_key_aliases() -> tuple[tuple[str, str], ...]:
+    from .data_model.core.field_names import EVENTS
+
+    return tuple(
+        (event.old, event.new)
+        for event in EVENTS
+        if event.owner == "ModelPhysics"
+        and event.at == "2025.10"
+        and event.kind == "rename"
+        and event.old is not None
+        and event.new is not None
+    )
+
+
 LEGACY_RUNCONTROL_KEY_ALIASES: tuple[tuple[str, str], ...] = (
-    ("diagmethod", "rslmethod"),
-    ("localclimatemethod", "rsllevel"),
+    _derive_legacy_runcontrol_key_aliases()
 )
 
 

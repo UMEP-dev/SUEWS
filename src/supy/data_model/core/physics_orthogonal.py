@@ -171,7 +171,13 @@ def fold_legacy_nested_storage_heat_qf(values: dict, class_name: str) -> dict:
     if not isinstance(storage, Mapping):
         return values
 
-    qf_keys = [key for key in ("ohm_inc_qf", "ohmincqf") if key in storage]
+    from .field_names import known_spellings
+
+    qf_keys = [
+        key
+        for key in known_spellings("ModelPhysics", "ohm_inc_qf", own_only=True)
+        if key in storage
+    ]
     if not qf_keys:
         return values
     if len(qf_keys) > 1:
@@ -301,7 +307,13 @@ def _refuse_flat_beside_nested_qf(
     values: Mapping, nested: str, class_name: str
 ) -> None:
     """Refuse a flat OHMIncQF spelling beside the nested one at *nested*."""
-    flat_qf_keys = [key for key in ("ohm_inc_qf", "ohmincqf") if key in values]
+    from .field_names import known_spellings
+
+    flat_qf_keys = [
+        key
+        for key in known_spellings("ModelPhysics", "ohm_inc_qf", own_only=True)
+        if key in values
+    ]
     if flat_qf_keys:
         raise SpellingClashError(
             class_name,

@@ -15,7 +15,7 @@ from pydantic import (
     model_validator,
 )
 
-from .field_renames import RAW_YAML_FIELD_RENAMES
+from .field_names import unguarded_renames
 from .type import (
     _STEBBS_ACTIVE_CONTEXT,
     _STEBBS_SETPOINT_PROFILE_ACTIVE_CONTEXT,
@@ -38,18 +38,32 @@ DAY_NIGHT_HOURLY_PROFILE_NAMES: frozenset[str] = frozenset({
 CANONICAL_TEN_MINUTE_KEYS: tuple[str, ...] = tuple(str(step) for step in range(1, 145))
 _CANONICAL_TEN_MINUTE_KEY_SET: frozenset[str] = frozenset(CANONICAL_TEN_MINUTE_KEYS)
 
-_HOURLY_PROFILE_PATHS: tuple[tuple[str, ...], ...] = (
+_CANONICAL_HOURLY_PROFILE_PATHS: tuple[tuple[str, ...], ...] = (
     ("snow", "snow_profile_24hr"),
-    ("snow", "snowprof_24hr"),
     ("irrigation", "wuprofa_24hr"),
     ("irrigation", "wuprofm_24hr"),
     ("anthropogenic_emissions", "heat", "ahprof_24hr"),
     ("anthropogenic_emissions", "heat", "popprof_24hr"),
     ("anthropogenic_emissions", "co2", "profile_traffic_24hr"),
-    ("anthropogenic_emissions", "co2", "traffprof_24hr"),
     ("anthropogenic_emissions", "co2", "profile_human_activity_24hr"),
-    ("anthropogenic_emissions", "co2", "humactivity_24hr"),
 )
+
+
+def _build_hourly_profile_paths() -> tuple[tuple[str, ...], ...]:
+    """Derive canonical and legacy hourly profile paths from the field-name ledger."""
+    renames = unguarded_renames(None)
+    paths: list[tuple[str, ...]] = []
+    for path in _CANONICAL_HOURLY_PROFILE_PATHS:
+        paths.append(path)
+        prefix, canonical = path[:-1], path[-1]
+        for old_name in sorted(
+            old for old, target in renames.items() if target == canonical and old != canonical
+        ):
+            paths.append((*prefix, old_name))
+    return tuple(paths)
+
+
+_HOURLY_PROFILE_PATHS: tuple[tuple[str, ...], ...] = _build_hourly_profile_paths()
 HOURLY_PROFILE_FIELD_NAMES: frozenset[str] = frozenset(
     path[-1] for path in _HOURLY_PROFILE_PATHS
 )
@@ -66,13 +80,14 @@ TEN_MINUTE_PROFILE_PATHS: tuple[tuple[str, str], ...] = (
 def _build_ten_minute_profile_alias_groups() -> tuple[
     tuple[str, str, tuple[str, ...]], ...
 ]:
-    """Derive ``(section, canonical_field, (canonical, *aliases))`` from ``RAW_YAML_FIELD_RENAMES``."""
+    """Derive ``(section, canonical_field, (canonical, *aliases))`` from the field-name ledger."""
+    renames = unguarded_renames(None)
     groups: list[tuple[str, str, tuple[str, ...]]] = []
     for section_name, canonical_field in TEN_MINUTE_PROFILE_PATHS:
         aliases = tuple(
             sorted(
                 old_name
-                for old_name, target in RAW_YAML_FIELD_RENAMES.items()
+                for old_name, target in renames.items()
                 if target == canonical_field and old_name != canonical_field
             )
         )

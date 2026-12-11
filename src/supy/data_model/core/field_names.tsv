@@ -157,7 +157,7 @@ ModelPhysics	2026.5	rename	rslmethod	rsl_method			#1256	schema 2026.5.dev1
 ModelPhysics	2026.5	rename	smdmethod	smd_method			#1256	schema 2026.5.dev1	
 ModelPhysics	2026.5	rename	snowuse	snow_use			#1256	schema 2026.5.dev1	
 ModelPhysics	2026.5	rename	stabilitymethod	stability_method			#1256	schema 2026.5.dev1	
-ModelPhysics	2026.5	rename	stebbsmethod	stebbs_method	stebbs_master_toggle	schemas: stebbsmethod is an integer code {0, 1, 2} in 2025.10.15 to 2026.4.3; its chain ends at stebbs, the StebbsPhysics block in 2026.6.5 and the source tree; the tri-state switch is split by value (field_renames.fold_stebbs_physics)	#1256	schema 2026.5.dev1	
+ModelPhysics	2026.5	rename	stebbsmethod	stebbs_method	stebbs_master_toggle	schemas: stebbsmethod is an integer code {0, 1, 2} in 2025.10.15 to 2026.4.3; its chain ends at stebbs, the StebbsPhysics block in 2026.6.5 and the source tree; the tri-state switch is split by value (yaml_upgrade.fold_stebbs_physics)	#1256	schema 2026.5.dev1	
 ModelPhysics	2026.5	rename	storageheatmethod	storage_heat_method			#1256	schema 2026.5.dev1	
 ModelPhysics	2026.5	rename	waterusemethod	water_use_method			#1256	schema 2026.5.dev1	
 SnowParams	2026.5	rename	crwmax	water_holding_capacity_max			#1256	schema 2026.5.dev1	
@@ -468,7 +468,7 @@ ModelPhysics	2026.5	fold	same_emissivity_wall	stebbs.same_emissivity_wall			#145
 ModelPhysics	2026.5	fold	setpoint	stebbs.setpoint			#1456	schema 2026.5.dev13	
 StebbsPhysics	2026.5	add		parameters				schema 2026.5.dev13	
 StebbsPhysics	2026.5	add		ref				schema 2026.5.dev13	
-ModelPhysics	2026.5	fold	stebbs	stebbs.enabled	stebbs_master_toggle		#1456	code move: field_renames.fold_stebbs_physics (tri-state stebbs -> stebbs.enabled + stebbs.parameters); StebbsPhysics.enabled first in schema 2026.5.dev13	#1456: STEBBS switches folded under model.physics.stebbs. The tri-state master toggle splits by value into stebbs.enabled + stebbs.parameters; that split stays as code (field_renames.fold_stebbs_physics and yaml_upgrade._apply_stebbs_physics_fold).
+ModelPhysics	2026.5	fold	stebbs	stebbs.enabled	stebbs_master_toggle		#1456	code move: yaml_upgrade.fold_stebbs_physics (tri-state stebbs -> stebbs.enabled + stebbs.parameters); StebbsPhysics.enabled first in schema 2026.5.dev13	#1456: STEBBS switches folded under model.physics.stebbs. The tri-state master toggle splits by value into stebbs.enabled + stebbs.parameters; that split stays as code (yaml_upgrade.fold_stebbs_physics and yaml_upgrade._apply_stebbs_physics_fold).
 ModelPhysics	2026.5	alias	leaf_area_index	laimethod			#1483	table physics_families:PHYSICS_PUBLIC_KEY_ALIASES 341d58d01	#1483 public spellings (CHANGELOG, 1 Jun 2026, before the 5 Jun 2026 collapse into 2026.5).
 ModelPhysics	2026.5	alias	snow	snow_use			#1483	table physics_families:PHYSICS_PUBLIC_KEY_ALIASES 341d58d01	
 StebbsPhysics	2026.5	alias	parameter_source	parameters			#1483	table physics_families:STEBBS_PUBLIC_KEY_ALIASES 341d58d01	

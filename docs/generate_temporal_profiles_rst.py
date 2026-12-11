@@ -25,14 +25,7 @@ import typing
 from pydantic import BaseModel
 
 from supy.data_model.core import profile
-from supy.data_model.core.field_renames import (
-    ARCHETYPEPROPERTIES_DEV7_RENAMES,
-    ARCHETYPEPROPERTIES_DEV12_RENAMES,
-    CO2PARAMS_RENAMES,
-    SNOWPARAMS_RENAMES,
-    STEBBSPROPERTIES_DEV8_RENAMES,
-    STEBBSPROPERTIES_DEV12_RENAMES,
-)
+from supy.data_model.core.field_names import unguarded_renames
 from supy.data_model.core.site import SiteProperties
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -67,14 +60,7 @@ ABBREVIATIONS: dict[str, str] = {
     "anthropogenic_emissions.co2.": "co2.",
 }
 
-_ALL_RENAMES: dict[str, str] = {
-    **CO2PARAMS_RENAMES,
-    **SNOWPARAMS_RENAMES,
-    **ARCHETYPEPROPERTIES_DEV7_RENAMES,
-    **ARCHETYPEPROPERTIES_DEV12_RENAMES,
-    **STEBBSPROPERTIES_DEV8_RENAMES,
-    **STEBBSPROPERTIES_DEV12_RENAMES,
-}
+_ALL_RENAMES: dict[str, str] = unguarded_renames(None)
 
 
 @dataclass(frozen=True)
@@ -360,7 +346,7 @@ def _validate_former_name(path: str, former_name: str | None) -> None:
     leaf = path.rsplit(".", 1)[-1]
     if _ALL_RENAMES.get(former_name) != leaf:
         raise ValueError(
-            f"{path}: former name {former_name!r} does not map to {leaf!r} in field_renames.py"
+            f"{path}: former name {former_name!r} does not map to {leaf!r} in field_names.tsv"
         )
 
 

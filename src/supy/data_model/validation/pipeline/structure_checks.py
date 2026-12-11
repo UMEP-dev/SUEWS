@@ -13,13 +13,14 @@ import yaml
 
 from .report_writer import REPORT_WRITER
 from ...core._yaml_io import safe_dump_yaml, safe_load_yaml
-from ...core.field_renames import (
-    normalise_vertical_layer_optical_keys_in_raw_config,
-)
+from ...core.field_names import public_aliases
 from ...core.model import (
     DEPRECATED_STEBBS_SWITCHES,
     REQUIRED_PHYSICS_OPTIONS,
     REQUIRED_STEBBS_SWITCHES,
+)
+from ...core.surface import (
+    normalise_vertical_layer_optical_keys_in_raw_config,
 )
 from ...core.type import NULL_REJECTED_FIELDS
 from ...core.physics_families import (
@@ -44,9 +45,13 @@ PHYSICS_OPTIONS = {
 }
 
 _PUBLIC_PHYSICS_DISPLAY_NAMES = {
-    "snow_use": "snow",
+    **{
+        internal: public
+        for public, internal in public_aliases(
+            "ModelPhysics", own_only=True
+        ).items()
+    },
     "ohm_inc_qf": "storage_heat.ohm.include_qf",
-    "laimethod": "leaf_area_index",
 }
 
 
@@ -770,8 +775,13 @@ def find_missing_parameters_from_schema(
     return missing
 
 
-LEGACY_SOIL_SELECTORS = ("soil_moisture_deficit", "smdmethod", "smd_method")
-LEGACY_SOIL_OBSERVATION_KEYS = ("depth", "smcap", "obs_sm_depth", "obs_sm_smcap")
+from ...core.field_names import (
+    legacy_soil_observation_keys as _legacy_soil_observation_keys,
+    legacy_soil_selectors as _legacy_soil_selectors,
+)
+
+LEGACY_SOIL_SELECTORS = _legacy_soil_selectors()
+LEGACY_SOIL_OBSERVATION_KEYS = _legacy_soil_observation_keys()
 LEGACY_OBSERVED_SOIL_MESSAGE = (
     "Legacy observed soil moisture: this YAML selects observed soil moisture "
     "the legacy way (soil_moisture_deficit/smdmethod with legacy "

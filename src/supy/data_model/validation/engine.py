@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path
+import re
 import types
 from typing import (
     TYPE_CHECKING,
@@ -28,11 +29,16 @@ import yaml
 
 from ..core._yaml_io import safe_load_yaml
 from ..core.field_errors import InvalidFieldValue
-from ..core.field_renames import read_physics_key
+from ..core.field_names import (
+    SpellingClash as LedgerSpellingClash,
+    SpellingClashError as LedgerSpellingClashError,
+    find_spelling_clashes as _find_ledger_spelling_clashes,
+)
 from ..core.physics_families import (
     coerce_nested_to_flat,
-    drop_spelling_clashes,
-    find_spelling_clashes,
+    drop_spelling_clashes as _drop_physics_spelling_clashes,
+    find_spelling_clashes as _find_physics_spelling_clashes,
+    read_physics_key,
 )
 from ..core.physics_orthogonal import SpellingClashError, coerce_orthogonal_to_flat
 from ..core.profile import (
@@ -980,28 +986,116 @@ def _convert_source_to_current(
     )
 
 
+_LOCATION_SEGMENT_RE = re.compile(r"([^\.\[\]]+)|\[(\d+)\]")
+
+
+def find_spelling_clashes(
+    document: Any,
+) -> list[tuple[str | None, SpellingClashError | LedgerSpellingClashError]]:
+    """Collect physics-fold and ledger spelling clashes once at the entry.
+
+    Physics-fold clashes (public aliases and orthogonal/family value folds)
+    keep the loader's exact messages and removal paths; the ledger scan then
+    runs once on the remaining document to catch and rank every other
+    multi-spelling field across the configuration (gh#2671, gh#2690).
+    """
+    physics_clashes = _find_physics_spelling_clashes(document)
+    found: list[tuple[str | None, SpellingClashError | LedgerSpellingClashError]] = list(
+        physics_clashes
+    )
+    after_physics = (
+        _drop_physics_spelling_clashes(thaw_copy(document), physics_clashes)
+        if physics_clashes
+        else document
+    )
+    ledger_clashes = (
+        _find_ledger_spelling_clashes(after_physics)
+        if isinstance(after_physics, dict)
+        else ()
+    )
+    for clash in ledger_clashes:
+        if len(clash.spellings) >= 2 and clash.spellings[0].role in {
+            "public",
+            "newer",
+        }:
+            rem = clash.spellings[1].spelling
+            yaml_path: str | None = (
+                f"{clash.location}.{rem}" if clash.location else rem
+            )
+        else:
+            yaml_path = clash.location or None
+        found.append((yaml_path, LedgerSpellingClashError(clash.location, (clash,))))
+    return found
+
+
 def _without_spelling_clashes(
-    document: Any, clashes: list[tuple[str, SpellingClashError]]
+    document: Any,
+    clashes: list[tuple[str | None, SpellingClashError | LedgerSpellingClashError]],
 ) -> Any:
     """*document* as every check reads it: each clash's duplicate removed.
 
     The entry reports each clash once (:func:`_spelling_clash_issues`); the
     checks then read a copy with the place each clash says to remove taken
     out, so they judge the rest of the document as loading would after the
-    fix, and none of them meets the clash again (gh#2671).
+    fix, and none of them meets the clash again (gh#2671, gh#2690).
     """
     if not clashes:
         return document
-    return drop_spelling_clashes(thaw_copy(document), clashes)
+    working = thaw_copy(document)
+    physics_clashes = [
+        (path, clash)
+        for path, clash in clashes
+        if isinstance(clash, SpellingClashError) and path is not None
+    ]
+    if physics_clashes:
+        working = _drop_physics_spelling_clashes(working, physics_clashes)
+    for _, clash in clashes:
+        if isinstance(clash, LedgerSpellingClashError):
+            for entry in clash.clashes:
+                _drop_ledger_clash_duplicates(working, entry)
+    return working
+
+
+def _drop_ledger_clash_duplicates(
+    document: dict, clash: LedgerSpellingClash
+) -> None:
+    """Remove lower-ranked duplicate spellings of *clash* from *document* in place."""
+    if not clash.spellings or clash.spellings[0].role not in {"public", "newer"}:
+        return
+    node: Any = document
+    if clash.location:
+        for match in _LOCATION_SEGMENT_RE.finditer(clash.location):
+            key, index = match.group(1), match.group(2)
+            if key is not None:
+                if not isinstance(node, dict) or key not in node:
+                    return
+                node = node[key]
+            else:
+                idx = int(index)
+                if not isinstance(node, list) or idx >= len(node):
+                    return
+                node = node[idx]
+    if not isinstance(node, dict):
+        return
+    for sp in clash.spellings[1:]:
+        if sp.spelling in node:
+            node.pop(sp.spelling, None)
+        elif "." in sp.spelling:
+            block, leaf = sp.spelling.split(".", 1)
+            sub = node.get(block)
+            if isinstance(sub, dict):
+                sub.pop(leaf, None)
 
 
 def _spelling_clash_issues(
-    clashes: list[tuple[str, SpellingClashError]], *, first_phase: str
+    clashes: list[tuple[str | None, SpellingClashError | LedgerSpellingClashError]],
+    *,
+    first_phase: str,
 ) -> list[Issue]:
     """One error for each clash in *clashes* (from :func:`find_spelling_clashes`).
 
-    The entry reports every clash here, once (gh#2671); the checks read the
-    document without the duplicates (:func:`_without_spelling_clashes`).
+    The entry reports every clash here, once (gh#2671, gh#2690); the checks
+    read the document without the duplicates (:func:`_without_spelling_clashes`).
     """
     return [
         Issue(
@@ -2222,8 +2316,8 @@ class ValidationEngine:
 
         # A value written in two places is reported once, here, and every
         # check reads the document without the duplicate, so each still
-        # judges the rest of it (gh#2671). A clash is an error, not a policy
-        # stop.
+        # judges the rest of it (gh#2671, gh#2690). A clash is an error, not a
+        # policy stop.
         clashes = find_spelling_clashes(raw_data)
         clash_issues = _spelling_clash_issues(clashes, first_phase=first_phase)
         checked_data = _without_spelling_clashes(raw_data, clashes)

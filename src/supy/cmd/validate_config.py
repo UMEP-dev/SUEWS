@@ -1241,7 +1241,7 @@ def _execute_pipeline(
         user_yaml_file,
         mode,
         source_text=source_text,
-        declash=pipeline == "ABC",
+        declash=pipeline == "ABC" and not continue_on_error,
         clash_issues_out=gate_clash_issues,
     )
     policy_issues = []

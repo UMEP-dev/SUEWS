@@ -34,7 +34,7 @@ from ...data_model.core.field_names import (
     SpellingClashError,
     find_spelling_clashes,
 )
-from ...data_model.core.field_renames import (
+from ...data_model.core.surface import (
     collect_and_clear_vertical_layer_optical_nulls_in_raw_config,
     strip_vertical_layer_cross_facet_keys_in_raw_config,
 )
@@ -1250,7 +1250,8 @@ def _apply_legacy_nested_storage_heat_qf(cfg: dict) -> dict:
         return cfg
     storage = physics.get("storage_heat")
     if not isinstance(storage, Mapping) or not any(
-        key in storage for key in ("ohm_inc_qf", "ohmincqf")
+        key in storage
+        for key in ledger.known_spellings("ModelPhysics", "ohm_inc_qf", own_only=True)
     ):
         return cfg
     try:
@@ -1594,7 +1595,9 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
         props = site.get("properties", {})
         old = props.get("soil_observation")
         if not active:
-            if old is not None and any(k in old for k in ("depth", "smcap", "obs_sm_depth", "obs_sm_smcap")):
+            if old is not None and any(
+                k in old for k in ledger.legacy_soil_observation_keys()
+            ):
                 if "smcap" in old:
                     logs.append("Sensor saturation capacity is retired; deficit now uses the configured model soil-store capacity")
                 props.pop("soil_observation")
@@ -1770,10 +1773,13 @@ def _migrate_2026_6_dev9_to_2026_6_dev10(cfg: dict) -> dict:
     return cfg
 
 
-_SOIL_PARAMS_REQUIRED_DEV11: tuple[tuple[str, str], ...] = (
-    ("soil_depth", "soildepth"),
-    ("soil_store_capacity", "soilstorecap"),
-    ("saturated_hydraulic_conductivity", "sathydraulicconduct"),
+_SOIL_PARAMS_REQUIRED_DEV11: tuple[tuple[str, str], ...] = tuple(
+    (name, ledger.bridge_columns("SurfaceProperties").get(name, name))
+    for name in (
+        "soil_depth",
+        "soil_store_capacity",
+        "saturated_hydraulic_conductivity",
+    )
 )
 
 
@@ -1793,7 +1799,9 @@ def _format_site_label(site_idx: int, site: dict) -> str:
 
 def _positive_soil_capacity(surface: dict) -> float | None:
     """Return a finite or infinite positive soil store capacity, or None."""
-    for name in ("soil_store_capacity", "soilstorecap"):
+    for name in ledger.known_spellings(
+        "SurfaceProperties", "soil_store_capacity", own_only=True
+    ):
         if name not in surface:
             continue
         raw = _unwrap_scalar(surface.get(name))
@@ -1857,7 +1865,7 @@ def _zero_soil_depth_reason(
     positive_cap: float,
 ) -> str | None:
     """Return an error reason when *surface* supplies explicit zero ``soil_depth``."""
-    for name in ("soil_depth", "soildepth"):
+    for name in ledger.known_spellings("SurfaceProperties", "soil_depth", own_only=True):
         if name not in surface:
             continue
         raw = _unwrap_scalar(surface.get(name))
@@ -3261,7 +3269,7 @@ def _is_observed_lai_mode(cfg: Mapping) -> bool:
     physics = model.get("physics") if isinstance(model, Mapping) else None
     if not isinstance(physics, Mapping):
         return False
-    for key in ("leaf_area_index", "laimethod"):
+    for key in ledger.known_spellings("ModelPhysics", "laimethod", own_only=True):
         if key not in physics:
             continue
         raw = physics[key]
@@ -3475,7 +3483,12 @@ def _clear_pre_dev24_day_night_profiles_for_dev9_candidate(candidate: dict) -> d
         new_anthro = dict(anthro)
         for section_name, field_names in (
             ("heat", ("popprof_24hr",)),
-            ("co2", ("profile_human_activity_24hr", "humactivity_24hr")),
+            (
+                "co2",
+                ledger.known_spellings(
+                    "CO2Params", "profile_human_activity_24hr", own_only=True
+                ),
+            ),
         ):
             section = new_anthro.get(section_name)
             if not isinstance(section, dict):
@@ -3854,9 +3867,221 @@ def _walk_loader_renames(node, cls, tables: dict, path: str) -> None:
             _walk_loader_renames(value, child_cls, tables, child)
 
 
+_LOADER_STEBBS_REFVALUE_KEYS = frozenset({"value", "ref"})
+
+
+def _loader_stebbs_leaf_renames() -> dict[str, str]:
+    """Return ``{flat_or_legacy_key: nested_leaf}`` for STEBBS switches from the ledger."""
+    return ledger.folded_leaves("ModelPhysics", "stebbs", own_only=True)
+
+
+def _loader_stebbs_nested_keys() -> frozenset[str]:
+    """Keys that identify a nested ``stebbs`` block (``ref`` deliberately excluded)."""
+    from ...data_model.core.physics_families import STEBBS_PUBLIC_KEY_ALIASES
+
+    leaf_renames = _loader_stebbs_leaf_renames()
+    return frozenset(
+        {
+            "enabled",
+            "parameters",
+            "parameter_source",
+            *STEBBS_PUBLIC_KEY_ALIASES,
+            *leaf_renames.keys(),
+            *leaf_renames.values(),
+        }
+    )
+
+
+def _loader_is_stebbs_refvalue_scalar(entry: object) -> bool:
+    return (
+        isinstance(entry, Mapping)
+        and "value" in entry
+        and set(entry) <= _LOADER_STEBBS_REFVALUE_KEYS
+    )
+
+
+def _loader_decompose_stebbs_master(entry: object) -> tuple[object, object]:
+    """Split a legacy ``stebbs`` master toggle into (enabled, parameters) dicts."""
+    from ...data_model.core.physics_families import coerce_nested_to_flat
+
+    ref = entry.get("ref") if isinstance(entry, Mapping) else None
+
+    def _wrapped(value: object, *, carry_ref: bool = False) -> dict:
+        wrapped = {"value": value}
+        if carry_ref and ref is not None:
+            wrapped["ref"] = ref
+        return wrapped
+
+    if isinstance(entry, Mapping) and "value" not in entry:
+        raise ValueError(
+            "Legacy 'stebbs' mappings must use a 'value' key; use "
+            "'stebbs.enabled' / 'stebbs.parameters' for the nested form."
+        )
+
+    entry = coerce_nested_to_flat("stebbs", entry)
+    raw = entry["value"] if isinstance(entry, Mapping) and "value" in entry else entry
+    if isinstance(raw, bool):
+        code = int(raw)
+    elif isinstance(raw, int):
+        code = raw
+    elif isinstance(raw, float) and raw.is_integer():
+        code = int(raw)
+    else:
+        raise ValueError(
+            "Legacy 'stebbs' master toggle expects integer 0, 1, or 2."
+        )
+    if code == 0:
+        return _wrapped(False, carry_ref=True), _wrapped(1)
+    if code == 1:
+        return _wrapped(True, carry_ref=True), _wrapped(1)
+    if code == 2:
+        return _wrapped(True, carry_ref=True), _wrapped(2)
+    raise ValueError("Legacy 'stebbs' master toggle expects integer 0, 1, or 2.")
+
+
+def _loader_stebbs_leaf_alias_conflicts(
+    values: Mapping[str, object],
+) -> list[tuple[str, list[str]]]:
+    present_by_leaf: dict[str, list[str]] = {}
+    for old_key, nested_leaf in _loader_stebbs_leaf_renames().items():
+        if old_key in values:
+            present_by_leaf.setdefault(nested_leaf, []).append(old_key)
+    return [
+        (leaf, sorted(keys))
+        for leaf, keys in sorted(present_by_leaf.items())
+        if len(keys) > 1
+    ]
+
+
+def _loader_format_stebbs_leaf_alias_conflicts(
+    conflicts: list[tuple[str, list[str]]],
+) -> str:
+    return "; ".join(
+        f"{', '.join(keys)} -> stebbs.{leaf}" for leaf, keys in conflicts
+    )
+
+
+def _loader_normalise_stebbs_block_aliases(
+    stebbs_block: dict,
+) -> tuple[dict, list[str]]:
+    from ...data_model.core.physics_families import STEBBS_PUBLIC_KEY_ALIASES
+
+    for old_key, nested_leaf in STEBBS_PUBLIC_KEY_ALIASES.items():
+        if old_key not in stebbs_block:
+            continue
+        if nested_leaf in stebbs_block:
+            raise ValueError(
+                "Multiple nested STEBBS physics switches map to the same nested leaf "
+                f"({old_key}, {nested_leaf} -> stebbs.{nested_leaf}). Use only one "
+                "spelling."
+            )
+        stebbs_block[nested_leaf] = stebbs_block.pop(old_key)
+
+    leaf_conflicts = _loader_stebbs_leaf_alias_conflicts(stebbs_block)
+    if leaf_conflicts:
+        raise ValueError(
+            "Multiple nested STEBBS physics switches map to the same nested leaf "
+            f"({_loader_format_stebbs_leaf_alias_conflicts(leaf_conflicts)}). Use only "
+            "one spelling."
+        )
+
+    moved: list[str] = []
+    for old_key, nested_leaf in _loader_stebbs_leaf_renames().items():
+        if old_key == nested_leaf or old_key not in stebbs_block:
+            continue
+        value = stebbs_block.pop(old_key)
+        if nested_leaf not in stebbs_block:
+            stebbs_block[nested_leaf] = value
+        moved.append(f"stebbs.{old_key}")
+    return stebbs_block, moved
+
+
+def fold_stebbs_physics(
+    values: dict, class_name: str, *, warn: bool = True
+) -> dict:
+    """Fold legacy flat STEBBS switches under a nested ``stebbs`` object."""
+    if not isinstance(values, dict):
+        return values
+
+    existing = values.get("stebbs")
+    if existing is not None and not isinstance(
+        existing, (Mapping, int, float, bool, str)
+    ):
+        if hasattr(existing, "enabled") or hasattr(existing, "parameters"):
+            flat_conflicts = _stebbs_flat_leaf_siblings(values)
+            if flat_conflicts:
+                raise ValueError(
+                    f"{class_name}: both nested 'stebbs' and flat STEBBS physics "
+                    f"switches ({', '.join(flat_conflicts)}) are present. Use only "
+                    "the nested 'stebbs' form."
+                )
+            return values
+
+    nested_keys = _loader_stebbs_nested_keys()
+    nested_already = (
+        isinstance(existing, Mapping)
+        and not _loader_is_stebbs_refvalue_scalar(existing)
+        and any(k in existing for k in nested_keys)
+    )
+
+    moved: list[str] = []
+    if nested_already:
+        stebbs_block, nested_moves = _loader_normalise_stebbs_block_aliases(
+            dict(existing)
+        )
+        moved.extend(nested_moves)
+        flat_conflicts = _stebbs_flat_leaf_siblings(values)
+        if flat_conflicts:
+            raise ValueError(
+                f"{class_name}: both nested 'stebbs' and flat STEBBS physics "
+                f"switches ({', '.join(flat_conflicts)}) are present. Use only "
+                "the nested 'stebbs' form."
+            )
+    else:
+        stebbs_block = {}
+        if "stebbs" in values:
+            enabled, parameters = _loader_decompose_stebbs_master(values.pop("stebbs"))
+            stebbs_block["enabled"] = enabled
+            stebbs_block["parameters"] = parameters
+            moved.append("stebbs")
+
+    leaf_conflicts = _loader_stebbs_leaf_alias_conflicts(values)
+    if leaf_conflicts:
+        raise ValueError(
+            f"{class_name}: multiple flat STEBBS physics switches map to the "
+            f"same nested leaf ({_loader_format_stebbs_leaf_alias_conflicts(leaf_conflicts)}). "
+            "Use only one spelling."
+        )
+
+    for flat_key, nested_leaf in _loader_stebbs_leaf_renames().items():
+        if flat_key in values:
+            if nested_leaf in stebbs_block:
+                values.pop(flat_key)
+            else:
+                stebbs_block[nested_leaf] = values.pop(flat_key)
+            moved.append(flat_key)
+
+    if not nested_already and not stebbs_block and not moved:
+        return values
+
+    if stebbs_block:
+        values["stebbs"] = stebbs_block
+
+    if moved and warn:
+        warnings.warn(
+            f"{class_name}: flat STEBBS physics switches "
+            f"({', '.join(sorted(set(moved)))}) are deprecated; they now live "
+            "under the nested 'stebbs' object (e.g. "
+            "'stebbs.enabled', 'stebbs.capacitance'). See gh#1456.",
+            DeprecationWarning,
+            stacklevel=4,
+        )
+
+    return values
+
+
 def _fold_loader_physics(physics: dict, path: str) -> None:
     """Fold the 2026.5 nested OHMIncQF and the flat STEBBS switches."""
-    from ...data_model.core.field_renames import fold_stebbs_physics
     from ...data_model.core.physics_orthogonal import (
         fold_legacy_nested_storage_heat_qf,
     )
@@ -3864,7 +4089,10 @@ def _fold_loader_physics(physics: dict, path: str) -> None:
     try:
         storage = physics.get("storage_heat")
         if isinstance(storage, Mapping) and any(
-            key in storage for key in ("ohm_inc_qf", "ohmincqf")
+            key in storage
+            for key in ledger.known_spellings(
+                "ModelPhysics", "ohm_inc_qf", own_only=True
+            )
         ):
             fold_legacy_nested_storage_heat_qf(physics, "ModelPhysics")
             _log(f"[yaml-upgrade]   moved {path}.storage_heat.ohm_inc_qf -> {path}.ohm_inc_qf")
@@ -4138,13 +4366,16 @@ def _drop_stebbs_parameters(cfg: dict) -> dict:
         "value" in stebbs and set(stebbs) <= {"value", "ref"}
     ):
         return cfg
-    if "parameters" not in stebbs and "parameter_source" not in stebbs:
+    stebbs_param_keys = ledger.known_spellings(
+        "StebbsPhysics", "parameters", own_only=True
+    )
+    if not any(key in stebbs for key in stebbs_param_keys):
         return cfg
     cfg = deepcopy(cfg)
     cfg["model"] = model = dict(cfg["model"])
     model["physics"] = physics = dict(model["physics"])
     physics["stebbs"] = stebbs = dict(physics["stebbs"])
-    for key in ("parameters", "parameter_source"):
+    for key in stebbs_param_keys:
         if key in stebbs:
             _drop_obsolete_field(
                 stebbs,
@@ -4553,6 +4784,7 @@ def migrate_document(
     steps: Iterable[tuple[tuple[str, str], Handler]] | None = None,
     migration_context: object = None,
     log: Callable[[str], None] | None = None,
+    _clashes_checked: bool = False,
 ) -> dict:
     """Migrate *document* from schema *from_schema* to *to_schema*.
 
@@ -4568,7 +4800,8 @@ def migrate_document(
     stamps ``schema_version`` to *to_schema* on mapping results.
     """
     document = _detached(document)
-    _refuse_spelling_clashes(document)
+    if not _clashes_checked:
+        _refuse_spelling_clashes(document)
     if callable(migration_context):
         migration_context = migration_context(document)
     if steps is None:
@@ -4652,6 +4885,7 @@ def upgrade_yaml(
         target_schema,
         migration_context=migration_context,
         log=lambda step: _log(f"[yaml-upgrade] Applying handler {step}"),
+        _clashes_checked=True,
     )
 
     cfg["schema_version"] = target_schema

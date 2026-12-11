@@ -31,6 +31,11 @@ import re
 from typing import Any
 
 from .field_errors import InvalidFieldValue
+from .field_names import (
+    bridge_renames,
+    public_aliases,
+    unguarded_renames,
+)
 from .physics_orthogonal import (
     SpellingClashError,
     coerce_orthogonal_to_flat,
@@ -65,14 +70,15 @@ PHYSICS_FAMILIES: dict[str, dict[str, frozenset[int]]] = {
     },
 }
 
-PHYSICS_PUBLIC_KEY_ALIASES: dict[str, str] = {
-    # Public sample/config surface names that fold to long-standing internal
-    # ModelPhysics fields without changing the Fortran-facing state columns.
-    "leaf_area_index": "laimethod",
-    "snow": "snow_use",
-}
-
-STEBBS_PUBLIC_KEY_ALIASES: dict[str, str] = {}
+# Public sample/config surface names that fold to long-standing internal
+# ModelPhysics / StebbsPhysics fields without changing Fortran state columns.
+# Derived directly from the field-name ledger (#2690).
+PHYSICS_PUBLIC_KEY_ALIASES: dict[str, str] = public_aliases(
+    "ModelPhysics", own_only=True
+)
+STEBBS_PUBLIC_KEY_ALIASES: dict[str, str] = public_aliases(
+    "StebbsPhysics", own_only=True
+)
 
 _PHYSICS_NAME_SPECS: dict[str, list[tuple[int, str, tuple[str, ...]]]] = {
     "net_radiation": [
@@ -687,3 +693,101 @@ def coerce_nested_to_flat(field_name: str, value: Any) -> Any:
         return _coerce_family_tag(field_name, value)
 
     return value
+
+
+# -- Ledger-backed raw physics readers (#2690) --
+
+_MISSING = object()
+
+
+def _modelphysics_all_renames() -> tuple[dict[str, str], dict[str, str]]:
+    """Return ``(old -> current, current -> preferred_legacy)`` for ModelPhysics."""
+    merged = {
+        **unguarded_renames("ModelPhysics", include_public=True, own_only=True),
+        **bridge_renames("ModelPhysics", own_only=True),
+    }
+    reverse = {new: old for old, new in merged.items()}
+    return merged, reverse
+
+
+def read_renamed_key(
+    data: Mapping[str, Any],
+    name: str,
+    *,
+    renames: Mapping[str, str] | None = None,
+    reverse_renames: Mapping[str, str] | None = None,
+    default: Any = None,
+):
+    """Read a renamed key from a raw mapping, accepting current or ledger aliases."""
+    if not isinstance(data, Mapping):
+        return default
+
+    if renames is None:
+        renames = unguarded_renames(None)
+    reverse = (
+        reverse_renames
+        if reverse_renames is not None
+        else {v: k for k, v in renames.items()}
+    )
+
+    entry = data.get(name, _MISSING)
+    if entry is not _MISSING:
+        return entry
+
+    legacy_name = reverse.get(name)
+    if legacy_name is not None and legacy_name in data:
+        return data[legacy_name]
+
+    renamed_name = renames.get(name)
+    if renamed_name is not None and renamed_name in data:
+        return data[renamed_name]
+
+    for old_key, new_key in renames.items():
+        if new_key == name and old_key in data:
+            return data[old_key]
+
+    return default
+
+
+def unwrap_read_entry(
+    container: Any, name: str, entry: Any, default: Any = None
+):
+    """Unwrap a value read by name (orthogonal/family physics forms and RefValue)."""
+    try:
+        entry = coerce_orthogonal_to_flat(name, entry)
+        entry = coerce_nested_to_flat(name, entry)
+    except ValueError:
+        if isinstance(container, Mapping) and name in container:
+            raise
+        return default
+    if isinstance(entry, Mapping) and "value" in entry:
+        return entry["value"]
+    return entry
+
+
+def read_physics_key(
+    physics: Mapping[str, Any], new_name: str, default: Any = None
+):
+    """Read a physics key from raw YAML, accepting current name or ledger alias."""
+    if new_name in {"storage_heat", "ohm_inc_qf"} and isinstance(
+        physics, Mapping
+    ):
+        physics = dict(physics)
+        fold_storage_heat_ohm_inc_qf(
+            physics, "ModelPhysics", legacy_nested=False
+        )
+    if new_name == "kdown_split_method" and isinstance(physics, Mapping):
+        physics = dict(physics)
+        fold_kdown_split_constant_direct_fraction(
+            physics, "ModelPhysics", store_fraction=False
+        )
+
+    renames, reverse = _modelphysics_all_renames()
+    entry = read_renamed_key(
+        physics,
+        new_name,
+        renames=renames,
+        reverse_renames=reverse,
+        default=default,
+    )
+    return unwrap_read_entry(physics, new_name, entry, default)

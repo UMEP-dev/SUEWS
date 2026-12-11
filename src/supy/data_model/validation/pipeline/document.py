@@ -33,9 +33,7 @@ import numpy as np
 from pydantic import BaseModel
 
 from ...core._yaml_io import safe_load_yaml
-from ...core.field_renames import (
-    STEBBS_PHYSICS_LEAF_RENAMES,
-)
+from ...core.field_names import folded_leaves
 from ...core.physics_families import (
     PHYSICS_PUBLIC_KEY_ALIASES,
     STEBBS_PUBLIC_KEY_ALIASES,
@@ -2193,7 +2191,9 @@ def _collect_stebbs_physics_relocations(
     relocations: dict[str, str] = {}
     stebbs = physics.get("stebbs")
     if isinstance(stebbs, Mapping):
-        for flat_key, target_leaf in STEBBS_PHYSICS_LEAF_RENAMES.items():
+        for flat_key, target_leaf in folded_leaves(
+            "ModelPhysics", "stebbs", own_only=True
+        ).items():
             if target_leaf not in stebbs:
                 continue
             old_path = f"model.physics.{flat_key}"

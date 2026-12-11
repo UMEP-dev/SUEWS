@@ -433,11 +433,11 @@ def _mapping_to_current_schema(config_data: Any, yaml_path: Optional[str]) -> An
 
 def _legacy_yaml_key_suggestion(key: object) -> Optional[str]:
     """Return an unambiguous current name for a legacy YAML key."""
-    from .field_renames import RAW_YAML_FIELD_RENAMES
+    from .field_names import unguarded_renames
 
     matches = {
         current
-        for legacy, current in RAW_YAML_FIELD_RENAMES.items()
+        for legacy, current in unguarded_renames(None).items()
         if legacy.casefold() == str(key).casefold()
     }
     return matches.pop() if len(matches) == 1 else None
@@ -454,8 +454,14 @@ def _moved_input_location(loc: tuple) -> Optional[str]:
     return None
 
 
-_LEGACY_SOIL_SELECTORS = ("soil_moisture_deficit", "smdmethod", "smd_method")
-_LEGACY_SOIL_OBSERVATION_KEYS = ("depth", "smcap", "obs_sm_depth", "obs_sm_smcap")
+from .field_names import (
+    legacy_soil_observation_keys as _derive_legacy_soil_observation_keys,
+    legacy_soil_selectors as _derive_legacy_soil_selectors,
+)
+
+
+_LEGACY_SOIL_SELECTORS: tuple[str, ...] = _derive_legacy_soil_selectors()
+_LEGACY_SOIL_OBSERVATION_KEYS: tuple[str, ...] = _derive_legacy_soil_observation_keys()
 
 
 _SOIL_SELECTOR_NAMES = {

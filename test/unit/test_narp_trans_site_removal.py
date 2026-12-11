@@ -309,7 +309,10 @@ def test_dev25_profile_keys_normalised_on_first_api_migration(
     err = capsys.readouterr().err
 
     assert cfg == before
-    assert migrated["schema_version"] == "2026.6.dev26"
+    expected_version = (
+        "2026.6.dev26" if api == "SchemaMigrator" else CURRENT_SCHEMA_VERSION
+    )
+    assert migrated["schema_version"] == expected_version
     props = migrated["sites"][0]["properties"]
     assert props["building_archetype"]["profile_metabolism"]["working_day"] == {
         "1": 0.5

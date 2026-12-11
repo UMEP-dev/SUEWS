@@ -21,6 +21,7 @@ import yaml
 from supy._run_rust import config_to_engine_yaml
 from supy.data_model.core import SUEWSConfig
 from supy.data_model.core.model import (
+    DEPRECATED_STEBBS_SWITCHES,
     REQUIRED_STEBBS_SWITCHES,
     ModelPhysics,
     RCMethod,
@@ -102,6 +103,9 @@ def _disable_stebbs(data: dict) -> None:
 # =============================================================================
 
 
+ALL_STEBBS_SWITCHES = REQUIRED_STEBBS_SWITCHES + DEPRECATED_STEBBS_SWITCHES
+
+
 _RELAXED_SWITCH_VALUES = (
     None,
     {"value": None},
@@ -129,7 +133,7 @@ _RELAXED_VALUE_IDS = (
 # valid siblings: 13 cases instead of the 42 of the full product. The test
 # after it checks each switch's lone null forms by YAML round trip alone.
 _STEBBS_RELAX_CASES = [
-    pytest.param(tuple(REQUIRED_STEBBS_SWITCHES), value, id=f"all-{value_id}")
+    pytest.param(tuple(ALL_STEBBS_SWITCHES), value, id=f"all-{value_id}")
     for value, value_id in zip(
         _RELAXED_SWITCH_VALUES,
         ("null", "wrapped-null", "tbd", "wrapped-tbd", "empty", "neg999", "wrapped-99"),
@@ -141,7 +145,7 @@ _STEBBS_RELAX_CASES = [
         _RELAXED_SWITCH_VALUES[i % len(_RELAXED_SWITCH_VALUES)],
         id=f"{_RELAXED_VALUE_IDS[i % len(_RELAXED_VALUE_IDS)]}-{switch_name}",
     )
-    for i, switch_name in enumerate(REQUIRED_STEBBS_SWITCHES)
+    for i, switch_name in enumerate(ALL_STEBBS_SWITCHES)
 ]
 
 
@@ -157,12 +161,12 @@ def test_stebbs_relax_cases_cover_every_switch_value_pair_and_lone_switch():
             lone.add(switch_names[0])
     assert pairs == {
         (name, i)
-        for name in REQUIRED_STEBBS_SWITCHES
+        for name in ALL_STEBBS_SWITCHES
         for i in range(len(_RELAXED_SWITCH_VALUES))
     }
-    assert lone == set(REQUIRED_STEBBS_SWITCHES)
+    assert lone == set(ALL_STEBBS_SWITCHES)
     assert len(_STEBBS_RELAX_CASES) == len(_RELAXED_SWITCH_VALUES) + len(
-        REQUIRED_STEBBS_SWITCHES
+        ALL_STEBBS_SWITCHES
     )
 
 
@@ -205,7 +209,7 @@ def test_inactive_stebbs_relaxes_subordinate_switches(
 
 
 @pytest.mark.parametrize("null_form", ["null", "wrapped-null"])
-@pytest.mark.parametrize("switch_name", REQUIRED_STEBBS_SWITCHES)
+@pytest.mark.parametrize("switch_name", ALL_STEBBS_SWITCHES)
 def test_inactive_stebbs_null_switch_survives_yaml_round_trip_alone(
     sample_dict: dict, tmp_path: Path, switch_name: str, null_form: str
 ) -> None:
@@ -223,7 +227,7 @@ def test_inactive_stebbs_null_switch_survives_yaml_round_trip_alone(
     out_yaml = tmp_path / "stebbs.yml"
     SUEWSConfig.from_dict(data).to_yaml(str(out_yaml))
     stebbs = SUEWSConfig.from_yaml(str(out_yaml)).model.physics.stebbs
-    for name in REQUIRED_STEBBS_SWITCHES:
+    for name in ALL_STEBBS_SWITCHES:
         raw_val = getattr(stebbs, name)
         value = raw_val.value if isinstance(raw_val, RefValue) else raw_val
         if name == switch_name:

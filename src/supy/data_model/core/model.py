@@ -863,6 +863,14 @@ def _implicit_ehc_read_when() -> dict:
     )
 
 
+DEPRECATED_STEBBS_SWITCHES: tuple[str, ...] = (
+    "same_albedo_wall",
+    "same_albedo_roof",
+    "same_emissivity_wall",
+    "same_emissivity_roof",
+)
+
+
 class StebbsPhysics(DataModelBase):
     """
     STEBBS (Surface Temperature Energy Balance Based Scheme) physics switches.
@@ -873,6 +881,11 @@ class StebbsPhysics(DataModelBase):
     compose back to the single legacy ``stebbsmethod`` integer column on
     ``ModelPhysics.to_df_state`` and are decomposed on ``from_df_state``. The
     DataFrame / Fortran column names are unchanged.
+
+    The four optional ``same_*`` switches are deprecated. Explicitly enabling
+    one emits ``FutureWarning`` and retains the vertical-layer consistency
+    check until removal via ``yaml_upgrade`` at the next formal release.
+    Omission, null and disabled values do not emit this warning.
     """
 
     # Every STEBBS switch is read only when STEBBS is enabled, except the
@@ -915,27 +928,51 @@ class StebbsPhysics(DataModelBase):
         description=_enum_description(SetpointMethod),
         json_schema_extra={"unit": None},
     )
-    same_albedo_wall: FlexibleRefValue(SameAlbedoWall) = Field(
+    same_albedo_wall: Optional[FlexibleRefValue(SameAlbedoWall)] = Field(
         default=SameAlbedoWall.DISABLED,
-        description=_enum_description(SameAlbedoWall),
+        description=(
+            "Deprecated optional switch; the model does not read it. "
+            "Enabling it warns and retains the vertical-layer consistency check "
+            "until removal via yaml_upgrade at the next formal release. "
+            "Omitted, null and disabled values do not warn. "
+            + _enum_description(SameAlbedoWall)
+        ),
         # Not read: the model has no consumer for it.
         json_schema_extra={"unit": None, "read_when": never()},
     )
-    same_albedo_roof: FlexibleRefValue(SameAlbedoRoof) = Field(
+    same_albedo_roof: Optional[FlexibleRefValue(SameAlbedoRoof)] = Field(
         default=SameAlbedoRoof.DISABLED,
-        description=_enum_description(SameAlbedoRoof),
+        description=(
+            "Deprecated optional switch; the model does not read it. "
+            "Enabling it warns and retains the vertical-layer consistency check "
+            "until removal via yaml_upgrade at the next formal release. "
+            "Omitted, null and disabled values do not warn. "
+            + _enum_description(SameAlbedoRoof)
+        ),
         # Not read: the model has no consumer for it.
         json_schema_extra={"unit": None, "read_when": never()},
     )
-    same_emissivity_wall: FlexibleRefValue(SameEmissivityWall) = Field(
+    same_emissivity_wall: Optional[FlexibleRefValue(SameEmissivityWall)] = Field(
         default=SameEmissivityWall.DISABLED,
-        description=_enum_description(SameEmissivityWall),
+        description=(
+            "Deprecated optional switch; the model does not read it. "
+            "Enabling it warns and retains the vertical-layer consistency check "
+            "until removal via yaml_upgrade at the next formal release. "
+            "Omitted, null and disabled values do not warn. "
+            + _enum_description(SameEmissivityWall)
+        ),
         # Not read: the model has no consumer for it.
         json_schema_extra={"unit": None, "read_when": never()},
     )
-    same_emissivity_roof: FlexibleRefValue(SameEmissivityRoof) = Field(
+    same_emissivity_roof: Optional[FlexibleRefValue(SameEmissivityRoof)] = Field(
         default=SameEmissivityRoof.DISABLED,
-        description=_enum_description(SameEmissivityRoof),
+        description=(
+            "Deprecated optional switch; the model does not read it. "
+            "Enabling it warns and retains the vertical-layer consistency check "
+            "until removal via yaml_upgrade at the next formal release. "
+            "Omitted, null and disabled values do not warn. "
+            + _enum_description(SameEmissivityRoof)
+        ),
         # Not read: the model has no consumer for it.
         json_schema_extra={"unit": None, "read_when": never()},
     )
@@ -988,7 +1025,10 @@ class StebbsPhysics(DataModelBase):
         guard = self._make_stebbs_guard()
         for field_name in type(self)._STEBBS_SUBORDINATE_SWITCH_ENUMS:
             current = getattr(self, field_name, None)
-            if isinstance(current, RefValue):
+            if (
+                isinstance(current, RefValue)
+                and field_name not in DEPRECATED_STEBBS_SWITCHES
+            ):
                 expected_kind = type(self)._non_optional_ref_fields.get(
                     field_name, "value"
                 )
@@ -1032,7 +1072,7 @@ class StebbsPhysics(DataModelBase):
         if isinstance(inner, enum_cls):
             return True
         if isinstance(inner, bool):
-            return False
+            return field_name in DEPRECATED_STEBBS_SWITCHES
         if isinstance(inner, (int, float)):
             try:
                 fval = float(inner)
@@ -1067,7 +1107,10 @@ class StebbsPhysics(DataModelBase):
         stripped: dict[str, Any] = {}
         for key, val in values.items():
             if key in cls._STEBBS_SUBORDINATE_SWITCH_ENUMS:
-                if is_bool_scalar_or_wrapped(val):
+                if (
+                    key not in DEPRECATED_STEBBS_SWITCHES
+                    and is_bool_scalar_or_wrapped(val)
+                ):
                     raise ValueError(
                         f"{cls.__name__}.{key} cannot be a boolean, got {val!r}"
                     )
@@ -1117,6 +1160,24 @@ class StebbsPhysics(DataModelBase):
         # keeping the canonical stored shape as the existing enum code.
         return coerce_nested_to_flat(info.field_name, value)
 
+    @field_validator(*DEPRECATED_STEBBS_SWITCHES, mode="after")
+    @classmethod
+    def _warn_deprecated_same_switch(cls, value, info):
+        """Warn on enabled compatibility switches until the next formal release."""
+        inner = value.value if isinstance(value, RefValue) else value
+        if isinstance(inner, Enum):
+            inner = inner.value
+        if inner == 1:
+            warnings.warn(
+                f"model.physics.stebbs.{info.field_name} is deprecated and will "
+                "be removed via yaml_upgrade at the next formal release. "
+                "Omit this optional switch; the model does not read it. "
+                "While enabled, its vertical-layer consistency check remains enforced.",
+                FutureWarning,
+                stacklevel=_user_warning_stacklevel(),
+            )
+        return value
+
     @field_serializer(
         "capacitance",
         "setpoint",
@@ -1136,7 +1197,10 @@ class StebbsPhysics(DataModelBase):
 
     def __setattr__(self, name: str, value: Any) -> None:
         if name in type(self)._STEBBS_SUBORDINATE_SWITCH_ENUMS:
-            if is_bool_scalar_or_wrapped(value):
+            if (
+                name not in DEPRECATED_STEBBS_SWITCHES
+                and is_bool_scalar_or_wrapped(value)
+            ):
                 raise ValueError(
                     f"{type(self).__name__}.{name} cannot be a boolean, got {value!r}"
                 )
@@ -1149,7 +1213,10 @@ class StebbsPhysics(DataModelBase):
                         int_preferred=True,
                     )
                     if ok:
-                        if isinstance(normalised, RefValue):
+                        if (
+                            isinstance(normalised, RefValue)
+                            and name not in DEPRECATED_STEBBS_SWITCHES
+                        ):
                             expected_kind = type(self)._non_optional_ref_fields.get(
                                 name, "value"
                             )
@@ -1161,7 +1228,7 @@ class StebbsPhysics(DataModelBase):
                         return
             super().__setattr__(name, value)
             bound = getattr(self, name, None)
-            if isinstance(bound, RefValue):
+            if isinstance(bound, RefValue) and name not in DEPRECATED_STEBBS_SWITCHES:
                 expected_kind = type(self)._non_optional_ref_fields.get(name, "value")
                 bound._bind_non_optional(
                     name, expected_kind, guard=self._make_stebbs_guard()
@@ -1223,10 +1290,6 @@ REQUIRED_PHYSICS_OPTIONS: tuple[str, ...] = (
 REQUIRED_STEBBS_SWITCHES: tuple[str, ...] = (
     "capacitance",
     "setpoint",
-    "same_albedo_wall",
-    "same_albedo_roof",
-    "same_emissivity_wall",
-    "same_emissivity_roof",
 )
 
 

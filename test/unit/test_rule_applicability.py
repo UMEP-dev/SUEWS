@@ -161,21 +161,17 @@ _EXPECTED_GATING_SWITCH_DEPENDENTS: dict[str, frozenset[str]] = {
         "setpoint_cleanup",
     }),
     "model.physics.stebbs.same_albedo_wall": frozenset({
-        "physics_params",
         "same_albedo",
         "wwr_wall_window_cleanup",
     }),
     "model.physics.stebbs.same_albedo_roof": frozenset({
-        "physics_params",
         "same_albedo",
     }),
     "model.physics.stebbs.same_emissivity_wall": frozenset({
-        "physics_params",
         "same_emissivity",
         "wwr_wall_window_cleanup",
     }),
     "model.physics.stebbs.same_emissivity_roof": frozenset({
-        "physics_params",
         "same_emissivity",
     }),
     **{
@@ -984,3 +980,46 @@ def test_planners_without_errors_collector_ignore_unused_parameter_source_and_bl
         _mutate_switch(bad_cfg, switch_pattern, bad_val)
         collect_science_suggestions(bad_cfg, "2012-01-01", 2012)
         run_scientific_adjustment_pipeline(bad_cfg, "2012-01-01", 2012)
+
+
+def test_deprecated_stebbs_same_switches_allow_null_and_block_on_malformed() -> None:
+    """Deprecated optional STEBBS ``same_*`` switches accept null and still block dependents on malformed values."""
+    same_keys = (
+        "same_albedo_wall",
+        "same_albedo_roof",
+        "same_emissivity_wall",
+        "same_emissivity_roof",
+    )
+    for null_val in (None, {"value": None}):
+        cfg = _fresh_sample()
+        stebbs = cfg["model"]["physics"]["stebbs"]
+        stebbs["enabled"] = True
+        for key in same_keys:
+            stebbs[key] = null_val
+        report = validate_config(cfg, mode="dev")
+        assert report.verdict == "config_runnable", (
+            null_val,
+            [(i.code, i.yaml_path, i.message) for i in report.errors],
+        )
+        assert not [
+            i for i in _all_issues(report) if i.code == "VALIDATOR.INVALID_FIELD_VALUE"
+        ]
+
+    for bad_val in ("maybe", 999):
+        cfg = _fresh_sample()
+        stebbs = cfg["model"]["physics"]["stebbs"]
+        stebbs["enabled"] = True
+        stebbs["same_albedo_wall"] = bad_val
+        report = validate_config(cfg, mode="dev")
+        assert report.verdict == "cannot_run", bad_val
+        issues = _all_issues(report)
+        invalid = [i for i in issues if i.code == "VALIDATOR.INVALID_FIELD_VALUE"]
+        assert len(invalid) == 1, (bad_val, invalid)
+        assert invalid[0].yaml_path == "model.physics.stebbs.same_albedo_wall"
+        records = _records_by_id(report)
+        assert records["physics_params"]["status"] == "completed", bad_val
+        for rid in ("same_albedo", "wwr_wall_window_cleanup"):
+            assert records[rid]["status"] == "skipped", (bad_val, rid, records[rid])
+            assert records[rid]["blocked_by"] == [
+                "model.physics.stebbs.same_albedo_wall"
+            ], (bad_val, rid, records[rid])

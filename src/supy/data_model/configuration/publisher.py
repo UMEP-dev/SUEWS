@@ -150,6 +150,10 @@ def generate_json_schema(
     if version in SCHEMA_VERSIONS and Version(version) < Version("2026.6.dev26"):
         _restore_historical_narp_trans_site(schema["$defs"])
 
+    # StebbsPhysics.same_* became optional/nullable in dev27 (gh#2695).
+    if version in SCHEMA_VERSIONS and Version(version) < Version("2026.6.dev27"):
+        _restore_historical_stebbs_same_switches(schema["$defs"])
+
     # Add examples
     schema["examples"] = [_get_minimal_example(version)]
 
@@ -183,6 +187,37 @@ def _restore_historical_narp_trans_site(definitions: Dict[str, Any]) -> None:
         if name == "runofftowater":
             restored["narp_trans_site"] = narp_field
     site_def["properties"] = restored
+
+
+def _restore_historical_stebbs_same_switches(definitions: Dict[str, Any]) -> None:
+    """Restore non-nullable ``StebbsPhysics.same_*`` definitions before schema 2026.6.dev27."""
+    from ..core.model import (  # noqa: PLC0415
+        SameAlbedoRoof,
+        SameAlbedoWall,
+        SameEmissivityRoof,
+        SameEmissivityWall,
+        _enum_description,
+    )
+
+    stebbs_def = definitions.get("StebbsPhysics")
+    if not isinstance(stebbs_def, dict):
+        return
+    props = stebbs_def.get("properties", {})
+    historical = {
+        "same_albedo_wall": SameAlbedoWall,
+        "same_albedo_roof": SameAlbedoRoof,
+        "same_emissivity_wall": SameEmissivityWall,
+        "same_emissivity_roof": SameEmissivityRoof,
+    }
+    for name, enum_cls in historical.items():
+        field = props.get(name)
+        if not isinstance(field, dict):
+            continue
+        if isinstance(field.get("anyOf"), list):
+            field["anyOf"] = [
+                branch for branch in field["anyOf"] if branch != {"type": "null"}
+            ]
+        field["description"] = _enum_description(enum_cls)
 
 
 def _restore_historical_day_night_profiles(definitions: Dict[str, Any]) -> None:

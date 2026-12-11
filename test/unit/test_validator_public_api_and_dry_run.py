@@ -945,15 +945,8 @@ def test_suews_config_child_edits_repair_omitted_stebbs_block() -> None:
     cfg = SUEWSConfig.from_dict(copy.deepcopy(data))
     assert not validate_config(cfg, pipeline="C", mode="dev", forcing="off").is_valid
 
-    # Explicitly setting all six required switches on the enabled child repairs it.
-    for leaf in (
-        "capacitance",
-        "setpoint",
-        "same_albedo_wall",
-        "same_albedo_roof",
-        "same_emissivity_wall",
-        "same_emissivity_roof",
-    ):
+    # Only capacitance and setpoint are required; deprecated same_* may stay omitted.
+    for leaf in ("capacitance", "setpoint"):
         setattr(
             cfg.model.physics.stebbs,
             leaf,

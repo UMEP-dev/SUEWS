@@ -72,6 +72,9 @@
     },
     "nullable_stebbs_archetype_name_gated": {
       "reason": "STEBBS ArchetypeProperties.archetype_name (plain Optional[str] with default 'SampleBuilding'; unread by the kernel and engine bridge). SUEWSConfig._validate_stebbs rejects an explicit null when STEBBS is enabled (ARCHETYPE_REQUIRED_PARAMS) and accepts it while STEBBS is off (gh#2363, gh#2309; witness: test_schema_contract_nullable_witnesses.py)."
+    },
+    "nullable_deprecated_stebbs_same_switches": {
+      "reason": "Deprecated optional STEBBS same_* validation-only switches (read_when: never(), unread by the kernel and engine bridge, scheduled for removal via yaml_upgrade at the next formal release); explicit null is accepted whether STEBBS is enabled or disabled (gh#2695; witness: test_schema_contract_nullable_witnesses.py and test_conditional_validation_public.py)."
     }
   },
   "status_no_default": {
@@ -90,9 +93,9 @@
   "optional_ref_with_default": {
     "summary_counts": {
       "documented_conditional": 3,
-      "legitimately_optional_nullable": 192,
+      "legitimately_optional_nullable": 196,
       "unclassified_debt": 32,
-      "total": 227
+      "total": 231
     },
     "documented_conditional": {
       "StebbsProperties.radiation_threshold_shading": "cond_stebbs_shading",
@@ -229,6 +232,10 @@
       "PavedProperties.snowpack_limit": "nullable_snowpack_limit_gated",
       "SnowParams.ohm_threshold_summer_winter": "nullable_unread_at_position",
       "SnowParams.ohm_threshold_wet_dry": "nullable_unread_at_position",
+      "StebbsPhysics.same_albedo_roof": "nullable_deprecated_stebbs_same_switches",
+      "StebbsPhysics.same_albedo_wall": "nullable_deprecated_stebbs_same_switches",
+      "StebbsPhysics.same_emissivity_roof": "nullable_deprecated_stebbs_same_switches",
+      "StebbsPhysics.same_emissivity_wall": "nullable_deprecated_stebbs_same_switches",
       "StebbsProperties.conductivity_hot_water_tank_wall": "nullable_stebbs_props_gated",
       "StebbsProperties.conductivity_hot_water_vessel_wall": "nullable_stebbs_props_gated",
       "StebbsProperties.convection_coefficient_ground_floor_internal": "nullable_stebbs_props_gated",

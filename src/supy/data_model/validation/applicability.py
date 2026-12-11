@@ -31,7 +31,11 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import BaseModel, ValidationError
 
 from ..core.field_errors import InvalidFieldValue
-from ..core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
+from ..core.model import (
+    DEPRECATED_STEBBS_SWITCHES,
+    REQUIRED_PHYSICS_OPTIONS,
+    REQUIRED_STEBBS_SWITCHES,
+)
 from ..core.physics_families import (
     PHYSICS_ENUM_FIELDS,
     PHYSICS_PUBLIC_KEY_ALIASES,
@@ -194,7 +198,10 @@ _TOP_LEVEL_PHYSICS_SWITCHES: tuple[str, ...] = tuple(
     dict.fromkeys((*REQUIRED_PHYSICS_OPTIONS, "ehc_surface_coupling"))
 )
 
-_STEBBS_SUBORDINATE_SWITCHES: tuple[str, ...] = REQUIRED_STEBBS_SWITCHES
+_STEBBS_SUBORDINATE_SWITCHES: tuple[str, ...] = (
+    *REQUIRED_STEBBS_SWITCHES,
+    *DEPRECATED_STEBBS_SWITCHES,
+)
 
 _REQUIRED_PHYSICS_SWITCH_PATHS: frozenset[str] = frozenset(
     {
@@ -509,6 +516,8 @@ def _inspect_stebbs_switches(
         written = _display_switch_path(canonical, effective_written)
         raw_entry = raw_stebbs[leaf]
         if _is_explicit_null(raw_entry):
+            if leaf in DEPRECATED_STEBBS_SWITCHES:
+                continue
             null_switch_errors[canonical] = InvalidFieldValue(
                 written, f"{written} has null value and cannot be evaluated."
             )

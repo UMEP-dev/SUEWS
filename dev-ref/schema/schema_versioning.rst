@@ -32,7 +32,7 @@ the structure and format of the configuration file:
   compatibility matrix.
 
 Schema version is distinct from the SUEWS model version. A line such as
-``schema_version: "2026.6.dev26"`` describes the shape of the configuration
+``schema_version: "2026.6.dev27"`` describes the shape of the configuration
 file, while the SUEWS version you installed (for example
 ``2026.4.3``) describes the model code. One schema may validate many
 model releases.
@@ -45,7 +45,7 @@ Add the ``schema_version`` field to the top level of your configuration:
 .. code-block:: yaml
 
    name: my_urban_config
-   schema_version: "2026.6.dev26"
+   schema_version: "2026.6.dev27"
    description: Urban climate simulation for central London
    model:
      # ... model configuration ...
@@ -191,7 +191,17 @@ the schema that shipped with it in the model-version registry,
 ``src/supy/_model_registry/registry.yaml`` (queryable with
 ``supy.schema_for``; see :ref:`benchmark_drift`).
 
-**Schema 2026.6.dev26** (current development version)
+**Schema 2026.6.dev27** (current development version)
+
+   Deprecates the four unread STEBBS physics switches ``same_albedo_wall``,
+   ``same_albedo_roof``, ``same_emissivity_wall`` and
+   ``same_emissivity_roof`` as optional, nullable fields (#2695). Enabling
+   any of them emits a ``FutureWarning`` and retains the vertical-layer
+   consistency check until removal via ``yaml_upgrade`` at the next formal
+   release; omitted, ``null`` and disabled values do not warn. Migration
+   from ``2026.6.dev26`` preserves configurations unchanged.
+
+**Schema 2026.6.dev26** (development)
 
    Removes the unused site property ``narp_trans_site`` (#2651). The kernel
    read it only in unreachable NARP longwave options 4 and 5. Migration from

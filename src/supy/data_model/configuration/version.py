@@ -23,7 +23,7 @@ import warnings
 # between releases bumps the dev counter instead of consuming a new
 # CalVer label. The 2026.5 cycle (dev1..dev14) was collapsed to the
 # plain `2026.5` label in the 2026.6.5 release PR.
-CURRENT_SCHEMA_VERSION = "2026.6.dev26"
+CURRENT_SCHEMA_VERSION = "2026.6.dev27"
 
 # Schema version history and descriptions.
 #
@@ -390,6 +390,16 @@ SCHEMA_VERSIONS: dict[str, str] = {
         "it. The (2026.6.dev25 -> 2026.6.dev26) migration drops "
         "sites[*].properties.narp_trans_site with an explicit log; model "
         "output is unchanged."
+    ),
+    "2026.6.dev27": (
+        "Deprecate the four unread STEBBS physics switches "
+        "same_albedo_wall, same_albedo_roof, same_emissivity_wall and "
+        "same_emissivity_roof as optional, nullable fields (#2695). "
+        "Enabling any of them emits a FutureWarning and retains the "
+        "vertical-layer consistency check until removal via yaml_upgrade "
+        "at the next formal release; omitted, null and disabled values "
+        "do not warn. The (2026.6.dev26 -> 2026.6.dev27) migration "
+        "preserves configurations unchanged."
     ),
 }
 

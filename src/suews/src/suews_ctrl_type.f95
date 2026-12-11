@@ -166,6 +166,10 @@ MODULE module_ctrl_type
       LOGICAL :: use_beers = .FALSE.
       LOGICAL :: use_observed_Qstar = .FALSE.
 
+      ! Integer flag for explicit choice of STEBBS wall/roof irradiance, for now a function of 
+      ! radiation scheme choice, later a user option. Default to zero for now.
+      INTEGER :: stebbs_irradiance_source = 0
+
    END TYPE flag_STATE
 
    ! Error state for thread-safe error handling (replaces module-level SAVE variables)

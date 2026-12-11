@@ -128,7 +128,9 @@ CONTAINS
    ! sets flags that, given user defined config options, turn on/off the 
    ! various radiation schemes used in SUEWS 
 
-   USE module_ctrl_const_options, ONLY: SHM_EHC, STEBBS_NONE
+   USE module_ctrl_const_options, ONLY: SHM_EHC, STEBBS_NONE, &
+                                       SPARTACUS_FOR_STEBBS_IRRADIANCE, &
+                                       BEERS_FOR_STEBBS_IRRADIANCE
    IMPLICIT NONE
 
    TYPE(SUEWS_CONFIG), INTENT(IN) :: config
@@ -152,6 +154,14 @@ CONTAINS
 
       flags%use_beers = flags%beers_requested .OR. &
                         (flags%use_stebbs .AND. .NOT. flags%use_spartacus)
+      
+      !FA stebbs wall/roof irradiance option currently controlled by whetehr spartacus is used,
+      ! will change to allow user config param in later PR
+      IF (flags%use_spartacus) THEN
+         flags%stebbs_irradiance_source = SPARTACUS_FOR_STEBBS_IRRADIANCE
+      ELSE
+         flags%stebbs_irradiance_source = BEERS_FOR_STEBBS_IRRADIANCE
+      END IF
 
    END ASSOCIATE
    

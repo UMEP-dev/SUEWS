@@ -24,6 +24,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
+from functools import lru_cache
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -53,7 +54,7 @@ from .core.yaml_helpers import (
     is_ref_only,
 )
 from .read_conditions import ALWAYS, _sources_of, compile_activation_graph
-from .source_values import REFUSED, _holders, read_source, source_view
+from .source_values import NLAYER, REFUSED, _holders, read_source, source_view
 
 
 def thaw_for_source_view(value: Any) -> Any:
@@ -102,6 +103,65 @@ def thaw_for_source_view(value: Any) -> Any:
 _thaw_copy = thaw_for_source_view
 
 
+def _is_block_mapping(node: Any) -> bool:
+    """Return True for a container mapping that is not a ``{value, ref}`` wrapper."""
+    return isinstance(node, Mapping) and not (
+        "value" in node and set(node) <= {"value", "ref"}
+    )
+
+
+@lru_cache(maxsize=1)
+def _source_slice_trie() -> dict[str, Any]:
+    """Build a path trie over ``model.physics`` and all read-condition source paths."""
+    graph = compile_activation_graph()
+    trie: dict[str, Any] = {}
+    for pattern in sorted(set(graph.sources) | {NLAYER} | {"model.physics"}):
+        parts = pattern.split(".")
+        cursor: dict[str, Any] = trie
+        for idx, part in enumerate(parts):
+            is_last = idx == len(parts) - 1
+            existing = cursor.get(part)
+            if existing is True:
+                break
+            if is_last:
+                cursor[part] = True
+            else:
+                if not isinstance(existing, dict):
+                    existing = {}
+                    cursor[part] = existing
+                cursor = existing
+    return trie
+
+
+def _slice_with_trie(node: Any, trie: Any) -> Any:
+    """Extract and thaw only the sub-paths present in *trie*, preserving non-block nodes."""
+    if trie is True:
+        return thaw_for_source_view(node)
+    if "*" in trie:
+        if isinstance(node, (list, tuple)):
+            sub_trie = trie["*"]
+            return [_slice_with_trie(item, sub_trie) for item in node]
+        return thaw_for_source_view(node)
+    if _is_block_mapping(node):
+        return {
+            key: _slice_with_trie(node[key], sub_trie)
+            for key, sub_trie in trie.items()
+            if key in node
+        }
+    return thaw_for_source_view(node)
+
+
+def extract_source_slice(data: Any) -> Any:
+    """Return a mutable copy of *data* containing only ``model.physics`` and source paths.
+
+    Avoids deep-copying unrelated configuration sections (hourly/ten-minute
+    profiles, archetypes, thermal layers) when preparing input for
+    :func:`source_view` and :func:`inspect_switches`, while preserving every
+    non-block node along those paths verbatim.
+    """
+    return _slice_with_trie(data, _source_slice_trie())
+
+
 def _unwrap_entry(entry: Any) -> Any:
     """Unwrap a ``{value: X}`` / ``{value: X, ref: ...}`` mapping to ``X``."""
     if isinstance(entry, Mapping) and "value" in entry and set(entry) <= {"value", "ref"}:
@@ -122,6 +182,7 @@ __all__ = [
     "decide_catalogue_applicability",
     "decide_rule_applicability",
     "display_switch_path",
+    "extract_source_slice",
     "gating_switches_for_catalogue",
     "inspect_switches",
     "thaw_for_source_view",
@@ -515,7 +576,7 @@ def inspect_switches(
     if written_paths:
         effective_written.update(written_paths)
 
-    working = _thaw_copy(data)
+    working = extract_source_slice(data)
     if not pre_normalised:
         with suppress(SpellingClashError, TypeError, ValueError):
             flatten_physics_in_config(working)
@@ -707,9 +768,23 @@ def _switch_is_inactive_for_rule(
     return False
 
 
+def _resolve_guard_view(
+    view: TypedConfigView | Mapping[str, Any],
+    raw_mapping: Mapping[str, Any],
+) -> TypedConfigView:
+    """Return *view* if already a :class:`TypedConfigView`, else freeze only source slices."""
+    if not isinstance(view, Mapping):
+        return view
+    from .rules.typed_view import (  # ruff: ignore[import-outside-top-level]
+        TypedConfigView as _TypedConfigView,
+    )
+
+    return _TypedConfigView.from_mapping(extract_source_slice(raw_mapping))
+
+
 def decide_rule_applicability(
     meta: RuleMetadata,
-    view: TypedConfigView,
+    view: TypedConfigView | Mapping[str, Any],
     *,
     inspection: SwitchInspection | None = None,
     written_paths: Mapping[str, str] | None = None,
@@ -718,8 +793,9 @@ def decide_rule_applicability(
     invalid_out: dict[str, InvalidFieldValue] | None = None,
 ) -> RuleApplicability:
     """Decide one rule's applicability in three values before its body runs."""
+    raw_mapping = view if isinstance(view, Mapping) else view.raw
     if inspection is None:
-        inspection = inspect_switches(view.raw, written_paths=written_paths)
+        inspection = inspect_switches(raw_mapping, written_paths=written_paths)
     extra_errors: dict[str, InvalidFieldValue] = (
         invalid_out if invalid_out is not None else {}
     )
@@ -755,8 +831,9 @@ def decide_rule_applicability(
 
     # 4. Declared rule-specific guard predicate.
     if meta.when is not None:
+        guard_view = _resolve_guard_view(view, raw_mapping)
         try:
-            applies = bool(meta.when(view))
+            applies = bool(meta.when(guard_view))
         except InvalidFieldValue as exc:
             written = _display_switch_path(exc.path, inspection.written_paths)
             rewritten = (
@@ -772,7 +849,7 @@ def decide_rule_applicability(
 
 def decide_catalogue_applicability(
     rules: Sequence[tuple[str, RuleMetadata]],
-    view: TypedConfigView,
+    view: TypedConfigView | Mapping[str, Any],
     *,
     written_paths: Mapping[str, str] | None = None,
     has_start_date: bool = True,
@@ -780,17 +857,26 @@ def decide_catalogue_applicability(
     pre_normalised: bool = False,
 ) -> tuple[dict[str, RuleApplicability], dict[str, InvalidFieldValue]]:
     """Decide applicability for every rule in *rules* before any rule body runs."""
+    raw_mapping = view if isinstance(view, Mapping) else view.raw
     inspection = inspect_switches(
-        view.raw,
+        raw_mapping,
         written_paths=written_paths,
         pre_normalised=pre_normalised,
+    )
+    cached_view: TypedConfigView | None = (
+        None if isinstance(view, Mapping) else view
     )
     decisions: dict[str, RuleApplicability] = {}
     invalid_fields: dict[str, InvalidFieldValue] = {}
     for rule_id, meta in rules:
+        rule_view: TypedConfigView | Mapping[str, Any] = raw_mapping
+        if meta.when is not None:
+            if cached_view is None:
+                cached_view = _resolve_guard_view(raw_mapping, raw_mapping)
+            rule_view = cached_view
         decisions[rule_id] = decide_rule_applicability(
             meta,
-            view,
+            rule_view,
             inspection=inspection,
             has_start_date=has_start_date,
             requires_start_date=(rule_id in start_date_rules),

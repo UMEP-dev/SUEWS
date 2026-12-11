@@ -2,7 +2,7 @@ from .rules_core import (
     RulesRegistry,
     ValidationResult,
 )
-from ..applicability import thaw_for_source_view
+from ..applicability import extract_source_slice
 from ..pipeline.document import is_ref_only, is_ref_wrapper, unwrap_entry
 from ..read_conditions import compile_activation_graph
 from ..source_values import source_view
@@ -1013,7 +1013,7 @@ def validate_irrigation_parameters(context) -> List[ValidationResult]:
     graph = compile_activation_graph()
     src_view = None
     if not sites_is_mapping:
-        working_doc = thaw_for_source_view(context.yaml_data)
+        working_doc = extract_source_slice(context.yaml_data)
         try:
             flatten_physics_in_config(working_doc)
         except (TypeError, ValueError):

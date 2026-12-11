@@ -137,13 +137,12 @@ def evaluate_skipped_planner_applicability(
     if not isinstance(yaml_data, Mapping):
         return _skipped_planner_records(), []
 
-    view = TypedConfigView.from_mapping(yaml_data)
     planner_items = [
         (rid, STATIC_RULE_CATALOGUE[rid]) for rid in PHASE_B_PLANNER_RULE_IDS
     ]
     decisions, invalid_fields = decide_catalogue_applicability(
         planner_items,
-        view,
+        yaml_data,
         written_paths=written_paths,
         has_start_date=(start_date is not None),
         start_date_rules=_START_DATE_PLANNER_RULES,
@@ -1431,10 +1430,9 @@ def _plan_all_scientific_patches(
             decisions: dict[str, Any] = {}
             invalid_fields: dict[str, InvalidFieldValue] = {}
             if isinstance(target_data, Mapping):
-                view = TypedConfigView.from_mapping(target_data)
                 decisions, invalid_fields = decide_catalogue_applicability(
                     planner_catalogue_items,
-                    view,
+                    target_data,
                     written_paths=written_paths,
                     has_start_date=has_start,
                     start_date_rules=_START_DATE_PLANNER_RULES,
@@ -1528,7 +1526,7 @@ def _plan_all_scientific_patches(
     if isinstance(updated_data, Mapping):
         fallback_decisions, fallback_invalid = decide_catalogue_applicability(
             planner_catalogue_items,
-            TypedConfigView.from_mapping(updated_data),
+            updated_data,
             written_paths=written_paths,
             has_start_date=has_start,
             start_date_rules=_START_DATE_PLANNER_RULES,

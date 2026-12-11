@@ -390,19 +390,45 @@ def test_invalid_switch_reported_once_across_pipelines(
     assert invalid_issues[0].yaml_path == written_path
 
 
+_ALL_GATING_SWITCH_CASES: tuple[tuple[str, frozenset[str]], ...] = (
+    *sorted(_EXPECTED_GATING_SWITCH_DEPENDENTS.items()),
+    ("model.physics.snow", _EXPECTED_GATING_SWITCH_DEPENDENTS["model.physics.snow_use"]),
+    (
+        "model.physics.stebbs.parameter_source",
+        _EXPECTED_GATING_SWITCH_DEPENDENTS["model.physics.stebbs.parameters"],
+    ),
+)
+
+_REPRESENTATIVE_INT_SWITCHES: frozenset[str] = frozenset({
+    "model.physics.net_radiation",
+    "model.physics.stebbs.enabled",
+    "model.physics.stebbs.capacitance",
+    "sites.*.properties.irrigation.daywat.monday",
+})
+
+
 @pytest.mark.parametrize(
-    ("switch_pattern", "expected_dependents"),
+    ("switch_pattern", "expected_dependents", "invalid_value"),
     [
-        *sorted(_EXPECTED_GATING_SWITCH_DEPENDENTS.items()),
-        ("model.physics.snow", _EXPECTED_GATING_SWITCH_DEPENDENTS["model.physics.snow_use"]),
-        (
-            "model.physics.stebbs.parameter_source",
-            _EXPECTED_GATING_SWITCH_DEPENDENTS["model.physics.stebbs.parameters"],
+        *(
+            (switch_pattern, expected_dependents, "maybe")
+            for switch_pattern, expected_dependents in _ALL_GATING_SWITCH_CASES
+        ),
+        *(
+            (switch_pattern, expected_dependents, 999)
+            for switch_pattern, expected_dependents in _ALL_GATING_SWITCH_CASES
+            if switch_pattern in _REPRESENTATIVE_INT_SWITCHES
         ),
     ],
-    ids=lambda item: item if isinstance(item, str) else "dependents",
+    ids=[
+        *(f"{sw}-maybe" for sw, _ in _ALL_GATING_SWITCH_CASES),
+        *(
+            f"{sw}-999"
+            for sw, _ in _ALL_GATING_SWITCH_CASES
+            if sw in _REPRESENTATIVE_INT_SWITCHES
+        ),
+    ],
 )
-@pytest.mark.parametrize("invalid_value", ["maybe", 999])
 def test_every_gating_switch_invalid_holds_back_dependent_rules(
     switch_pattern: str,
     expected_dependents: frozenset[str],
@@ -435,6 +461,25 @@ def test_every_gating_switch_invalid_holds_back_dependent_rules(
             records[rid],
         )
         assert f"VALIDATOR.RULE_SKIPPED.{rid}".upper() in codes
+
+
+def test_every_gating_switch_out_of_range_integer_blocks_in_catalogue() -> None:
+    """Every gating switch rejects out-of-range integer 999 and blocks its dependents."""
+    from supy.data_model.validation import (  # ruff: ignore[import-outside-top-level]
+        RuleApplicability,
+        decide_catalogue_applicability,
+    )
+
+    catalogue_items = list(RulesRegistry.catalogue().items())
+    for switch_pattern, expected_dependents in _ALL_GATING_SWITCH_CASES:
+        cfg = _fresh_sample()
+        written_path = _mutate_switch(cfg, switch_pattern, 999)
+        decisions, invalid = decide_catalogue_applicability(catalogue_items, cfg)
+        assert list(invalid) == [written_path], (switch_pattern, invalid)
+        for rid in expected_dependents:
+            assert decisions[rid] == RuleApplicability(
+                "unknown", blocked_by=(written_path,)
+            ), (switch_pattern, rid, decisions[rid])
 
 
 def test_decide_rule_and_catalogue_applicability_three_values() -> None:

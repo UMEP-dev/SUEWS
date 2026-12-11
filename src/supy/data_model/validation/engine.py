@@ -79,7 +79,6 @@ from .catalogue.rules_core import (
     invalid_field_result,
     rule_blocked_result,
 )
-from .rules.typed_view import TypedConfigView
 from .pipeline.report_schema import (
     SEVERITY_ERROR,
     SEVERITY_WARNING,
@@ -1768,7 +1767,7 @@ def _evaluate_experimental_features_policy(
     if isinstance(checked_data, Mapping):
         decision = decide_rule_applicability(
             STATIC_RULE_CATALOGUE["experimental_features"],
-            TypedConfigView.from_mapping(checked_data),
+            checked_data,
             written_paths=written_paths,
             invalid_out=invalid_fields,
         )

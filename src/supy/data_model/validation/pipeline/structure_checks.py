@@ -553,7 +553,6 @@ def _vertical_layers_applicability_in_phase_a(
     """
     from ..applicability import RuleApplicability, decide_rule_applicability
     from ..catalogue.rules_core import STATIC_RULE_CATALOGUE
-    from ..rules.typed_view import TypedConfigView
 
     if not isinstance(user_data, Mapping):
         return RuleApplicability("applies"), {}
@@ -565,7 +564,7 @@ def _vertical_layers_applicability_in_phase_a(
     invalid: dict[str, Any] = {}
     decision = decide_rule_applicability(
         STATIC_RULE_CATALOGUE["vertical_layer_dimensions"],
-        TypedConfigView.from_mapping(user_data),
+        user_data,
         written_paths=written_paths,
         invalid_out=invalid,
     )

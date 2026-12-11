@@ -95,7 +95,8 @@ Before marking an issue `4-ready`, verify that it represents a single, reviewabl
 - `2-module:beers` - Building radiation
 - `2-module:biogenco2` - Biogenic CO2
 - `2-module:bluews` - Building water balance
-- `2-module:dailystate` - Daily state updates and LAI phenology
+- `2-module:dailystate` - Daily state updates
+- `2-module:lai` - LAI phenology (suews_phys_lai.f95)
 - `2-module:ehc` - Explicit Heat Conduction
 - `2-module:estm` - Element Surface Temperature Method (currently disabled; see `ESTM_REACTIVATION.md`)
 - `2-module:evap` - Evaporation processes

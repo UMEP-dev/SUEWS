@@ -33,6 +33,7 @@ from pydantic import ValidationError
 import pytest
 import yaml
 
+import supy
 from supy.cmd.schema_cli import validate_file_against_schema
 from supy.cmd.suews_cli import cli
 from supy.data_model import SUEWSConfig
@@ -487,3 +488,95 @@ def test_setpoint_scheduled_bounds_warn_while_invalid_values_error() -> None:
         )
         assert len(bad_results) == 2
         assert all(r.status == "ERROR" for r in bad_results)
+
+
+def _load_stebbs_fixture_raw() -> dict:
+    fixture = (
+        Path(__file__).resolve().parents[1]
+        / "fixtures"
+        / "data_test"
+        / "stebbs_test"
+        / "sample_config.yml"
+    )
+    return yaml.safe_load(fixture.read_text(encoding="utf-8"))
+
+
+def test_validate_config_scheduled_setpoint_bounds_warn_without_blocking(
+    tmp_path: Path,
+) -> None:
+    """Public validate_config witness for scheduled setpoint warnings vs errors."""
+    base = _load_stebbs_fixture_raw()
+    base["model"]["physics"]["stebbs"]["setpoint"] = {"value": 2}
+
+    # Finite boundary temperatures (30.0 degC heating, 15.0 degC cooling) warn
+    # without blocking config_runnable readiness.
+    warn_cfg = deepcopy(base)
+    warn_arch = warn_cfg["sites"][0]["properties"]["building_archetype"]
+    warn_arch["profile_setpoint_temperature_heating_air"] = _full_144_profile(30.0)
+    warn_arch["profile_setpoint_temperature_cooling_air"] = _full_144_profile(15.0)
+    warn_path = tmp_path / "scheduled_warn.yml"
+    warn_path.write_text(yaml.safe_dump(warn_cfg, sort_keys=False), encoding="utf-8")
+
+    warn_report = supy.validate_config(warn_path, mode="dev", forcing="off")
+    assert warn_report.is_valid, warn_report.to_text()
+    assert warn_report.is_config_runnable, warn_report.to_text()
+    assert warn_report.verdict == "config_runnable"
+    assert not warn_report.has_errors
+    warning_issues = [i for i in warn_report.issues if i.severity == "WARNING"]
+    assert any(
+        "profile_setpoint_temperature_heating_air"
+        in f"{i.yaml_path or ''} {i.code} {i.message}"
+        for i in warning_issues
+    ), warning_issues
+    assert any(
+        "profile_setpoint_temperature_cooling_air"
+        in f"{i.yaml_path or ''} {i.code} {i.message}"
+        for i in warning_issues
+    ), warning_issues
+
+    # Boolean, non-finite, and missing profile slices remain blocking errors.
+    bad_cases: list[tuple[str, object]] = [
+        ("bool", True),
+        ("nan", float("nan")),
+        ("missing_slice", None),
+    ]
+    for label, mutation in bad_cases:
+        bad_cfg = deepcopy(base)
+        bad_arch = bad_cfg["sites"][0]["properties"]["building_archetype"]
+        bad_arch["profile_setpoint_temperature_heating_air"] = _full_144_profile(20.0)
+        bad_arch["profile_setpoint_temperature_cooling_air"] = _full_144_profile(25.0)
+        if label == "missing_slice":
+            del bad_arch["profile_setpoint_temperature_heating_air"]["working_day"][
+                "144"
+            ]
+        else:
+            bad_arch["profile_setpoint_temperature_heating_air"]["working_day"]["1"] = (
+                mutation
+            )
+        bad_path = tmp_path / f"scheduled_bad_{label}.yml"
+        bad_path.write_text(yaml.safe_dump(bad_cfg, sort_keys=False), encoding="utf-8")
+
+        bad_report = supy.validate_config(bad_path, mode="dev", forcing="off")
+        assert not bad_report.is_valid, (label, bad_report.to_text())
+        assert bad_report.verdict == "cannot_run", (label, bad_report.verdict)
+        assert any(i.severity == "ERROR" for i in bad_report.issues), (
+            label,
+            bad_report.issues,
+        )
+
+    # Active STEBBS physically inconsistent input stays a blocking ERROR.
+    inconsistent_cfg = deepcopy(base)
+    inconsistent_cfg["model"]["physics"]["stebbs"]["setpoint"] = {"value": 0}
+    inconsistent_cfg["sites"][0]["properties"]["building_archetype"][
+        "ratio_building_footprint"
+    ] = {"value": 1.5}
+    inconsistent_path = tmp_path / "stebbs_inconsistent.yml"
+    inconsistent_path.write_text(
+        yaml.safe_dump(inconsistent_cfg, sort_keys=False), encoding="utf-8"
+    )
+    inconsistent_report = supy.validate_config(
+        inconsistent_path, mode="dev", forcing="off"
+    )
+    assert not inconsistent_report.is_valid, inconsistent_report.to_text()
+    assert inconsistent_report.verdict == "cannot_run"
+    assert any(i.severity == "ERROR" for i in inconsistent_report.issues)

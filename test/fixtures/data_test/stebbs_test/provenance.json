@@ -26,7 +26,8 @@
     },
     {
       "file": "sample_config.yml",
-      "digest_at_source_commit": "1dc3af2a2b2a20fffcf63865d8d60d64ac2d4d8a15447f8af92116dfa71d43cc",
+      "digest_at_source_commit": "0219ab9818855e55b1f0bf96ac23ab5e43218c12e2d2ef2ca6b7cd2d50ceada2",
+      "digest_before_revision": "1dc3af2a2b2a20fffcf63865d8d60d64ac2d4d8a15447f8af92116dfa71d43cc",
       "change": "Removed the retired model.physics.stebbs.parameters key (gh#2694) after the reference was generated. The kernel never distinguished default vs provided for YAML inputs, so the reference output is unchanged; files.sample_config.yml is the digest of the edited file."
     }
   ]

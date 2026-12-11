@@ -499,12 +499,16 @@ html_static_path = ["_static"]
 # Chip-based topic filter for related_publications / community_publications.
 # Paired with the `publications_topic_annotate` extension, which stamps each
 # bibliography <li> with pub-entry + pub-kw-<slug> classes the JS reads.
+# `search-enhance.js` is loaded without `defer` so `window.Scorer` is defined
+# before Sphinx's `searchtools.js` runs on `search.html`.
 html_css_files = [
     "https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap",
     "publications-filter.css",
+    "search-enhance.css",
 ]
 html_js_files = [
     ("publications-filter.js", {"defer": "defer"}),
+    "search-enhance.js",
 ]
 
 # Custom sidebar templates, must be a dictionary that maps document names

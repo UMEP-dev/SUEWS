@@ -5,12 +5,13 @@ This creates a separate namespace for output variables,
 preventing collisions with YAML configuration options in the documentation.
 """
 
+from typing import Any, ClassVar
+
 from sphinx import addnodes
 from sphinx.directives import ObjectDescription
 from sphinx.domains import Domain, Index, ObjType
 from sphinx.roles import XRefRole
 from sphinx.util.nodes import make_refnode
-from typing import Any
 
 
 class OutputVariable(ObjectDescription):
@@ -35,7 +36,7 @@ class OutputVariable(ObjectDescription):
 
             # Add to domain data
             domain = self.env.get_domain("output")
-            domain.add_variable(sig, self.env.docname)
+            domain.add_variable(sig, self.env.docname, targetname)
 
             # Add index entry
             indextext = f"{sig} (output variable)"
@@ -58,22 +59,32 @@ class OutputVariableIndex(Index):
         content = {}
         variables = self.domain.data["variables"]
 
-        for name, docname in variables.items():
+        for name, entries in variables.items():
+            filtered = [
+                (docname, targetid)
+                for docname, targetid in sorted(entries)
+                if docnames is None or docname in docnames
+            ]
+            if not filtered:
+                continue
             letter = name[0].upper()
-            entries = content.setdefault(letter, [])
-            entries.append((
-                name,  # name
-                0,  # subtype
-                docname,  # docname
-                f"output-variable-{name}",  # target
-                "",  # extra
-                "",  # qualifier
-                "",  # description
-            ))
+            bucket = content.setdefault(letter, [])
+            multi = len(filtered) > 1
+            for docname, targetid in filtered:
+                extra = docname.rsplit("/", 1)[-1] if multi else ""
+                bucket.append((
+                    name,  # name
+                    0,  # subtype
+                    docname,  # docname
+                    targetid,  # target
+                    extra,  # extra
+                    "",  # qualifier
+                    "",  # description
+                ))
 
         # Sort entries
-        for letter in content:
-            content[letter].sort(key=lambda x: x[0].lower())
+        for entries in content.values():
+            entries.sort(key=lambda x: (x[0].lower(), x[4].lower()))
 
         # Return content and collapse flag (True = collapse same sub-entries)
         return sorted(content.items()), True
@@ -83,39 +94,74 @@ class OutputDomain(Domain):
     """Domain for SUEWS output variables."""
 
     name = "output"
-    label = "Output Variables"
+    label = "Output"
 
-    object_types = {
+    object_types: ClassVar[dict[str, ObjType]] = {
         "variable": ObjType("variable", "variable"),
     }
 
-    directives = {
+    directives: ClassVar[dict[str, Any]] = {
         "variable": OutputVariable,
     }
 
-    roles = {
+    roles: ClassVar[dict[str, Any]] = {
         "variable": XRefRole(),
     }
 
-    indices = [OutputVariableIndex]
+    indices: ClassVar[list[type[Index]]] = [OutputVariableIndex]
 
-    initial_data: dict[str, Any] = {
-        "variables": {},  # name -> docname
+    initial_data: ClassVar[dict[str, Any]] = {
+        "variables": {},  # name -> list[(docname, targetid)]
     }
 
-    def add_variable(self, name, docname):
+    def add_variable(
+        self, name: str, docname: str, targetid: str | None = None
+    ) -> None:
         """Add a variable to the domain."""
-        self.data["variables"][name] = docname
+        target = targetid or f"output-variable-{name}"
+        entries = self.data["variables"].setdefault(name, [])
+        entry = (docname, target)
+        if entry not in entries:
+            entries.append(entry)
+
+    def get_objects(self):
+        """Yield searchable output variables for Sphinx searchindex.js."""
+        for name, entries in sorted(self.data["variables"].items()):
+            sorted_entries = sorted(entries)
+            if len(sorted_entries) == 1:
+                docname, targetid = sorted_entries[0]
+                yield (name, name, "variable", docname, targetid, 1)
+            else:
+                for docname, targetid in sorted_entries:
+                    group = docname.rsplit("/", 1)[-1]
+                    qualified = f"{group}.{name}"
+                    yield (qualified, name, "variable", docname, targetid, 1)
 
     def resolve_xref(self, env, fromdocname, builder, typ, target, node, contnode):
         """Resolve cross-references."""
-        if typ == "variable":
-            docname = self.data["variables"].get(target)
-            if docname:
-                targetid = f"output-variable-{target}"
-                return make_refnode(
-                    builder, fromdocname, docname, targetid, contnode, target
-                )
+        if typ != "variable":
+            return None
+
+        entries = self.data["variables"].get(target)
+        if entries:
+            for docname, targetid in entries:
+                if docname == fromdocname:
+                    return make_refnode(
+                        builder, fromdocname, docname, targetid, contnode, target
+                    )
+            docname, targetid = sorted(entries)[0]
+            return make_refnode(
+                builder, fromdocname, docname, targetid, contnode, target
+            )
+
+        if "." in target:
+            group, _, var_name = target.partition(".")
+            for docname, targetid in sorted(self.data["variables"].get(var_name, [])):
+                if docname.rsplit("/", 1)[-1] == group:
+                    return make_refnode(
+                        builder, fromdocname, docname, targetid, contnode, var_name
+                    )
+
         return None
 
     def resolve_any_xref(self, env, fromdocname, builder, target, node, contnode):
@@ -129,15 +175,19 @@ class OutputDomain(Domain):
 
     def clear_doc(self, docname):
         """Clear all variables from a document."""
-        for name, doc in list(self.data["variables"].items()):
-            if doc == docname:
+        for name, entries in list(self.data["variables"].items()):
+            remaining = [entry for entry in entries if entry[0] != docname]
+            if remaining:
+                self.data["variables"][name] = remaining
+            else:
                 del self.data["variables"][name]
 
     def merge_domaindata(self, docnames, otherdata):
         """Merge data from parallel builds."""
-        for name, docname in otherdata["variables"].items():
-            if docname in docnames:
-                self.data["variables"][name] = docname
+        for name, entries in otherdata["variables"].items():
+            for docname, targetid in entries:
+                if docname in docnames:
+                    self.add_variable(name, docname, targetid)
 
 
 def setup(app):

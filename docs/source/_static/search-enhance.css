@@ -1,0 +1,74 @@
+/*
+ * search-enhance.css — Category badges for SUEWS Sphinx search results.
+ *
+ * Uses the SUEWS brand palette and pydata-sphinx-theme CSS custom properties
+ * defined in brand.css for light and dark theme parity (WCAG 2.2 AA).
+ */
+
+.suews-search-badge {
+  display: inline-block;
+  margin-left: 0.5rem;
+  padding: 0.1rem 0.5rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: 0.01em;
+  vertical-align: middle;
+  border-radius: 999px;
+  border: 1px solid var(--pst-color-border, #cbd5e1);
+  background: var(--pst-color-surface, #f1f5f9);
+  color: var(--pst-color-text-muted, #475569);
+  white-space: nowrap;
+}
+
+.suews-search-badge--yaml {
+  border-color: color-mix(in srgb, var(--suews-veg-green, #09a25c) 45%, transparent);
+  background: color-mix(in srgb, var(--suews-veg-green, #09a25c) 12%, transparent);
+  color: #066e3e;
+}
+
+.suews-search-badge--forcing,
+.suews-search-badge--output {
+  border-color: color-mix(in srgb, var(--suews-water-blue, #0077b6) 45%, transparent);
+  background: color-mix(in srgb, var(--suews-water-blue, #0077b6) 12%, transparent);
+  color: var(--suews-wave-blue, #0558a5);
+}
+
+.suews-search-badge--physics {
+  border-color: color-mix(in srgb, var(--suews-wave-blue, #0558a5) 45%, transparent);
+  background: color-mix(in srgb, var(--suews-wave-blue, #0558a5) 12%, transparent);
+  color: var(--suews-wave-blue, #0558a5);
+}
+
+.suews-search-badge--guide,
+.suews-search-badge--overview {
+  border-color: var(--pst-color-border-muted, #cbd5e1);
+  background: var(--pst-color-surface, #f1f5f9);
+  color: var(--pst-color-text-muted, #475569);
+}
+
+.suews-search-badge--api {
+  border-color: var(--pst-color-border-muted, #cbd5e1);
+  background: transparent;
+  color: var(--pst-color-text-muted, #475569);
+}
+
+.suews-search-badge--legacy {
+  border-color: color-mix(in srgb, var(--suews-energy-orange, #e85d04) 45%, transparent);
+  background: color-mix(in srgb, var(--suews-energy-orange, #e85d04) 12%, transparent);
+  color: #b44703;
+}
+
+html[data-theme="dark"] .suews-search-badge--yaml {
+  color: #4ade80;
+}
+
+html[data-theme="dark"] .suews-search-badge--forcing,
+html[data-theme="dark"] .suews-search-badge--output,
+html[data-theme="dark"] .suews-search-badge--physics {
+  color: var(--suews-sky-blue, #5dade2);
+}
+
+html[data-theme="dark"] .suews-search-badge--legacy {
+  color: var(--suews-sun-gold, #f7b538);
+}

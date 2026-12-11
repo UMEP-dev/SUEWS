@@ -125,8 +125,7 @@ lists, units, and descriptions.
    - Water balance components (rain, irrigation, runoff)
    - Meteorological variables (temperature, humidity, wind)
    - Surface state variables
-   - **Ts**: Grid-scale surface temperature: the aerodynamic surface temperature diagnosed from QH (with EHC, the area-weighted solved surface temperature); not a radiometric temperature
-   - **Tsurf** (deprecated): Internal surface temperature of the net radiation scheme, to be removed in a future release; use ``Ts`` instead. From output contract ``3.0.0`` it is assigned to the extended output level and omitted from legacy ``output_level=2`` text output (levels ``0`` and ``1`` still include it)
+   - **Ts**: Grid-scale surface temperature: the aerodynamic surface temperature diagnosed from QH (with EHC, the area-weighted solved surface temperature); not a radiometric temperature. Replaces the retired ``Tsurf`` column removed in output contract ``4.0.0``
    - **Ts_[Surface]**: Surface-specific temperatures (e.g., Ts_Paved, Ts_Bldgs)
 
 .. _output-dailystate:

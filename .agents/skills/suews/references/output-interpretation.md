@@ -62,9 +62,9 @@ Useful summary by surface type and season:
 - B ~ 1: mixed surfaces, transition seasons.
 - B << 1: wet, vegetated, irrigated.
 
-## Temperature diagnostics (`T2`, `Tsurf`)
+## Temperature diagnostics (`T2`, `Ts`)
 
-`Tsurf - T2` gives the surface-air temperature difference. A persistent
+`Ts - T2` gives the surface-air temperature difference. A persistent
 negative value at noon suggests evaporative cooling is overactive (often
 an irrigation parameter issue).
 

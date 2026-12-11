@@ -4728,7 +4728,6 @@ CONTAINS
             t2_C => atmState%t2_C, &
             tsfc_C => heatState%tsfc_C, &
             tot_chang_per_tstep => hydroState%tot_chang_per_tstep, &
-            tsurf => heatState%tsurf, &
             Tsfc_surf => heatState%Tsfc_surf, &
             Tsfc_surf_dyohm => heatState%Tsfc_surf_dyohm, &
             UStar => atmState%u_star, &
@@ -4781,7 +4780,6 @@ CONTAINS
             CALL push_scalar(kup)
             CALL push_scalar(ldown)
             CALL push_scalar(lup)
-            CALL push_scalar(tsurf)
             CALL push_scalar(qn)
             CALL push_scalar(qf)
             CALL push_scalar(qs)

@@ -143,21 +143,32 @@ def test_non_urban_spartacus_direct_albedo_runs_without_urban_arrays(
             kdown * fraction_direct * (1 - albedo_diffuse * albedo_direct_factor)
             + kdown * (1 - fraction_direct) * (1 - albedo_diffuse)
         )
-        # Tsurf is the area-weighted temperature used in radiation, before
-        # the subsequent turbulent-flux temperature update. Here it is grass.
-        temperature_ground = df_output["SUEWS", "Tsurf"].to_numpy() + 273.15
-        expected_longwave = emissivity * (
-            df_forcing_daytime["ldown"].to_numpy()
-            - STEFAN_BOLTZMANN * temperature_ground**4
-        )
-        # Shortwave should agree to double-precision round-off.
+        # Flat-tile longwave laws: exact Kirchhoff/energy closure to round-off,
+        # plus Stefan-Boltzmann emission consistent with the converged grass
+        # temperature Ts_Grass (which updates by up to 0.3 * 0.05 K in the
+        # post-radiation relaxation pass, ~0.07 W m-2).
+        ldown = df_forcing_daytime["ldown"].to_numpy()
+        temperature_ground = df_output["SUEWS", "Ts_Grass"].to_numpy() + 273.15
+        expected_emission = emissivity * STEFAN_BOLTZMANN * temperature_ground**4
+        expected_longwave_exact = emissivity * ldown - spartacus["LUp_Grnd"].to_numpy()
+        expected_longwave_from_ts = emissivity * ldown - expected_emission
+        # Shortwave and flat-tile longwave closure should agree to double-precision round-off.
         for column in ("KTopNet", "KNet_Grnd"):
             np.testing.assert_allclose(
                 spartacus[column], expected_shortwave, rtol=0, atol=1e-10
             )
+        np.testing.assert_allclose(
+            spartacus["Lup"],
+            (1.0 - emissivity) * ldown + spartacus["LUp_Grnd"].to_numpy(),
+            rtol=0,
+            atol=1e-10,
+        )
         for column in ("LTopNet", "LNet_Grnd"):
             np.testing.assert_allclose(
-                spartacus[column], expected_longwave, rtol=0, atol=1e-10
+                spartacus[column], expected_longwave_exact, rtol=0, atol=1e-10
+            )
+            np.testing.assert_allclose(
+                spartacus[column], expected_longwave_from_ts, rtol=0, atol=0.25
             )
 
 

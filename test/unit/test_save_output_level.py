@@ -8,8 +8,16 @@ import pandas as pd
 import pytest
 
 from supy._save import save_df_output  # ruff: ignore[import-private-name]
+from supy.data_model.output import OUTPUT_REGISTRY, OutputGroup
 
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-SAVE", "C-OUTPUT")]
+
+
+def test_tsurf_is_absent_from_suews_output_registry() -> None:
+    """``Tsurf`` is retired from the ``SUEWS`` output registry in contract 4.0.0."""
+    suews_names = {v.name for v in OUTPUT_REGISTRY.by_group(OutputGroup.SUEWS)}
+    assert "Tsurf" not in suews_names
+    assert "Ts" in suews_names
 
 
 def _make_suews_frame(columns: dict[str, list[float]]) -> pd.DataFrame:
@@ -29,20 +37,20 @@ def _make_suews_frame(columns: dict[str, list[float]]) -> pd.DataFrame:
 @pytest.mark.parametrize(
     ("output_level", "expected_cols"),
     [
-        (0, ["Tsurf", "QN", "Ts"]),
-        (1, ["Tsurf", "QN", "SWE", "Ts"]),
+        (0, ["QN", "QHlumps", "Ts"]),
+        (1, ["QN", "QHlumps", "SWE", "Ts"]),
         (2, ["QN", "Ts"]),
     ],
 )
-def test_save_df_output_filters_tsurf_by_output_level(
+def test_save_df_output_filters_extended_vars_by_output_level(
     tmp_path: Path,
     output_level: int,
     expected_cols: list[str],
 ) -> None:
-    """``Tsurf`` is written at levels 0 and 1, omitted at level 2, while ``Ts`` stays in all three."""
+    """Extended variables are written at levels 0 and 1, omitted at level 2, while ``Ts`` stays in all three."""
     # ARRANGE
     df_output = _make_suews_frame({
-        "Tsurf": [11.25, 12.5, 13.75],
+        "QHlumps": [11.25, 12.5, 13.75],
         "QN": [100.0, 200.0, 300.0],
         "SWE": [0.0, 0.5, 1.0],
         "Ts": [21.5, 24.0, 26.25],
@@ -68,26 +76,26 @@ def test_save_df_output_filters_tsurf_by_output_level(
     np.testing.assert_allclose(df_saved["Ts"].to_numpy(), [21.5, 24.0, 26.25])
     np.testing.assert_allclose(df_saved["QN"].to_numpy(), [100.0, 200.0, 300.0])
     if output_level in {0, 1}:
-        assert "Tsurf" in df_saved.columns
-        np.testing.assert_allclose(df_saved["Tsurf"].to_numpy(), [11.25, 12.5, 13.75])
+        assert "QHlumps" in df_saved.columns
+        np.testing.assert_allclose(df_saved["QHlumps"].to_numpy(), [11.25, 12.5, 13.75])
     else:
-        assert "Tsurf" not in df_saved.columns
+        assert "QHlumps" not in df_saved.columns
 
     meta = json.loads(
         (tmp_path / "Kc1_2012_SUEWS_60.txt.units.json").read_text(encoding="utf-8")
     )
-    assert meta["output_contract_version"] == "3.1.1"
-    assert ("Tsurf" in meta["columns"]) is (output_level in {0, 1})
+    assert meta["output_contract_version"] == "4.0.0"
+    assert ("QHlumps" in meta["columns"]) is (output_level in {0, 1})
     assert "Ts" in meta["columns"]
 
 
 @pytest.mark.parametrize("output_level", [0, 1])
-def test_save_df_output_tsurf_only_subset_written_at_levels_0_and_1(
+def test_save_df_output_extended_only_subset_written_at_levels_0_and_1(
     tmp_path: Path,
     output_level: int,
 ) -> None:
-    """A ``Tsurf``-only ``SUEWS`` frame is still written at levels 0 and 1."""
-    df_output = _make_suews_frame({"Tsurf": [14.25, 15.5, 16.75]})
+    """An extended-only ``SUEWS`` frame is still written at levels 0 and 1."""
+    df_output = _make_suews_frame({"QHlumps": [14.25, 15.5, 16.75]})
 
     list_paths = save_df_output(
         df_output,
@@ -100,13 +108,13 @@ def test_save_df_output_tsurf_only_subset_written_at_levels_0_and_1(
 
     assert [p.name for p in list_paths] == ["Kc1_2012_SUEWS_60.txt"]
     df_saved = pd.read_csv(list_paths[0], sep=r"\s+")
-    assert list(df_saved.columns) == ["Year", "DOY", "Hour", "Min", "Dectime", "Tsurf"]
-    np.testing.assert_allclose(df_saved["Tsurf"].to_numpy(), [14.25, 15.5, 16.75])
+    assert list(df_saved.columns) == ["Year", "DOY", "Hour", "Min", "Dectime", "QHlumps"]
+    np.testing.assert_allclose(df_saved["QHlumps"].to_numpy(), [14.25, 15.5, 16.75])
 
 
-def test_save_df_output_tsurf_only_subset_excluded_at_level_2(tmp_path: Path) -> None:
+def test_save_df_output_extended_only_subset_excluded_at_level_2(tmp_path: Path) -> None:
     """A ``SUEWS`` frame holding only excluded known variables writes nothing at level 2."""
-    df_output = _make_suews_frame({"Tsurf": [14.25, 15.5, 16.75]})
+    df_output = _make_suews_frame({"QHlumps": [14.25, 15.5, 16.75]})
 
     list_paths = save_df_output(
         df_output,
@@ -152,7 +160,7 @@ def test_save_df_output_preserves_custom_unknown_suews_columns(tmp_path: Path) -
     np.testing.assert_allclose(df_saved["CustomB"].to_numpy(), [4.0, 5.0, 6.0])
 
 
-@pytest.mark.parametrize("excluded_var", ["Tsurf", "SWE"])
+@pytest.mark.parametrize("excluded_var", ["QHlumps", "SWE"])
 def test_save_df_output_mixed_excluded_and_custom_suews_columns(
     tmp_path: Path,
     excluded_var: str,
@@ -190,7 +198,7 @@ def test_save_df_output_mixed_allowed_excluded_and_custom_suews_columns(
 ) -> None:
     """At level 2, allowed known columns and custom columns are both kept."""
     df_output = _make_suews_frame({
-        "Tsurf": [11.25, 12.5, 13.75],
+        "QHlumps": [11.25, 12.5, 13.75],
         "Ts": [21.5, 24.0, 26.25],
         "CustomA": [1.25, 2.5, 3.75],
     })

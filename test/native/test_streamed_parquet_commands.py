@@ -726,7 +726,7 @@ def _assert_full_summary_matches_monolithic(dir_whole: Path, dir_stream: Path) -
     whole_by_key = {
         (v.get("group"), v["name"]): v for v in env_whole["data"]["variables"]
     }
-    assert len(env_stream["data"]["variables"]) == 169  # 160 before output contract 3.1.0 added nine DailyState WU columns (gh#2626)
+    assert len(env_stream["data"]["variables"]) == 168  # 169 before output contract 4.0.0 removed Tsurf (gh#2448)
     for entry_stream in env_stream["data"]["variables"]:
         key = (entry_stream.get("group"), entry_stream["name"])
         entry_whole = whole_by_key[key]

@@ -1267,7 +1267,7 @@ def test_observed_qn_finiteness_guard_respects_snow_use(sample_sweep_base, tmp_p
         work_dir=snow_dir,
     )
 
-    # ASSERT: snow_use=0 keeps Kup/Ldown/Lup/Tsurf all-NaN; snow_use=1 populates them
+    # ASSERT: snow_use=0 keeps Kup/Ldown/Lup all-NaN; snow_use=1 populates them
     assert_simulation_output_finiteness(
         df_no_snow,
         expected_grids=(1,),

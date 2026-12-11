@@ -1675,7 +1675,8 @@ Contract version progression:
   ``units_metadata`` without changing values; ``2.0.0`` switches saved water
   fluxes to interval-mean rates; ``2.1.0`` appends seven EHC diagnostics;
   ``3.0.0`` deprecates ``Tsurf`` in favour of ``Ts`` and moves ``Tsurf`` to
-  the extended output level. See
+  the extended output level; ``4.0.0`` removes ``Tsurf`` from the ``SUEWS``
+  output group (breaking change; use ``Ts``). See
   `data interface versioning <https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/schema/data_interface_versioning.rst>`_
   for the full contract history.
 

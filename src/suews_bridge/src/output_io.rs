@@ -8,13 +8,13 @@
 //!   `sim::OUTPUT_GROUP_LAYOUT`.
 //! - Group widths come from build-time `$OUT_DIR/output_cols.rs`, emitted by
 //!   `build.rs` from `src/suews/src/suews_ctrl_const.f95`.
-//! - The 118 `SUEWS` columns use named variables from [`SUEWS_OUTPUT_NAMES`]
-//!   (5 time columns + 113 physics columns, verified in unit tests against the
+//! - The 117 `SUEWS` columns use named variables from [`SUEWS_OUTPUT_NAMES`]
+//!   (5 time columns + 112 physics columns, verified in unit tests against the
 //!   published canonical output catalogue under `src/supy/data_model/output/`);
 //!   the other 10 groups currently use `{group}_{idx}` indexed names.
 //! - Every Arrow field is non-nullable `Float64`, preserving `-999.0` sentinels
 //!   and `NaN` values literally rather than turning them into Arrow nulls.
-//! - Schema metadata carries `"group_layout"` (`"SUEWS:118,snow:103,..."`) so
+//! - Schema metadata carries `"group_layout"` (`"SUEWS:117,snow:103,..."`) so
 //!   downstream readers can partition the flat column space by group.
 //!
 //! This writer serialises existing kernel results without reinterpreting
@@ -30,48 +30,48 @@ use arrow::datatypes::{DataType, Field, Schema};
 use arrow::ipc::writer::FileWriter;
 use arrow::record_batch::RecordBatch;
 
-/// 118 SUEWS output column names, positionally mapped 1:1 to the Fortran
-/// output block `dataOutBlockSUEWS(ir, 1:118)`.
+/// 117 SUEWS output column names, positionally mapped 1:1 to the Fortran
+/// output block `dataOutBlockSUEWS(ir, 1:117)`.
 ///
-/// Structure: 5 time columns + 113 physics columns.
-const SUEWS_OUTPUT_NAMES: [&str; 118] = [
+/// Structure: 5 time columns + 112 physics columns.
+const SUEWS_OUTPUT_NAMES: [&str; 117] = [
     // Time columns (0-4)
     "iy", "id", "it", "imin", "dectime",
-    // Radiation (5-9)
-    "Kdown", "Kup", "Ldown", "Lup", "Tsurf",
-    // Energy balance (10-18)
+    // Radiation (5-8)
+    "Kdown", "Kup", "Ldown", "Lup",
+    // Energy balance (9-17)
     "QN", "QF", "QS", "QH", "QE",
     "QHlumps", "QElumps", "QHinit", "QHresis",
-    // Water balance - core (19-28)
+    // Water balance - core (18-27)
     "Rain", "Irr", "Evap", "RO", "TotCh", "SurfCh",
     "State", "NWtrState", "Drainage", "SMD",
-    // Water balance - extended (29-35)
+    // Water balance - extended (28-34)
     "FlowCh", "AddWater", "ROSoil", "ROPipe", "ROImp", "ROVeg", "ROWater",
-    // Water use by vegetation (36-39)
+    // Water use by vegetation (35-38)
     "WUInt", "WUEveTr", "WUDecTr", "WUGrass",
-    // SMD by surface (40-45)
+    // SMD by surface (39-44)
     "SMDPaved", "SMDBldgs", "SMDEveTr", "SMDDecTr", "SMDGrass", "SMDBSoil",
-    // Surface wetness state by surface (46-52)
+    // Surface wetness state by surface (45-51)
     "StPaved", "StBldgs", "StEveTr", "StDecTr", "StGrass", "StBSoil", "StWater",
-    // Solar geometry and surface properties (53-57)
+    // Solar geometry and surface properties (52-56)
     "Zenith", "Azimuth", "AlbBulk", "Fcld", "LAI",
-    // Turbulence and surface characteristics (58-65)
+    // Turbulence and surface characteristics (57-64)
     "z0m", "zdm", "zL", "UStar", "TStar", "Lob", "RA", "RS",
-    // Carbon fluxes (66-72)
+    // Carbon fluxes (65-71)
     "Fc", "FcPhoto", "FcRespi", "FcMetab", "FcTraff", "FcBuild", "FcPoint",
-    // Snow-related (73-84)
+    // Snow-related (72-83)
     "QNSnowFr", "QNSnow", "AlbSnow", "QM", "QMFreeze", "QMRain",
     "SWE", "MeltWater", "MeltWStore", "SnowCh", "SnowRPaved", "SnowRBldgs",
-    // Meteorological at standard heights (85-89)
+    // Meteorological at standard heights (84-88)
     "Ts", "T2", "Q2", "U10", "RH2",
-    // Surface temperature by type (90-96)
+    // Surface temperature by type (89-95)
     "Ts_Paved", "Ts_Bldgs", "Ts_EveTr", "Ts_DecTr", "Ts_Grass", "Ts_BSoil", "Ts_Water",
-    // Surface temperature dynamic OHM (97-103)
+    // Surface temperature dynamic OHM (96-102)
     "Ts_Paved_dyohm", "Ts_Bldgs_dyohm", "Ts_EveTr_dyohm", "Ts_DecTr_dyohm",
     "Ts_Grass_dyohm", "Ts_BSoil_dyohm", "Ts_Water_dyohm",
-    // Net all-wave radiation by surface (104-110)
+    // Net all-wave radiation by surface (103-109)
     "QN_Paved", "QN_Bldgs", "QN_EveTr", "QN_DecTr", "QN_Grass", "QN_BSoil", "QN_Water",
-    // Storage heat flux by surface (111-117)
+    // Storage heat flux by surface (110-116)
     "QS_Paved", "QS_Bldgs", "QS_EveTr", "QS_DecTr", "QS_Grass", "QS_BSoil", "QS_Water",
 ];
 
@@ -103,7 +103,7 @@ fn build_all_column_names() -> Vec<String> {
 /// Build Arrow schema metadata encoding the group layout.
 ///
 /// Stored as `group_layout` key with value
-/// `"SUEWS:118,snow:103,BEERS:34,..."` so downstream consumers
+/// `"SUEWS:117,snow:103,BEERS:34,..."` so downstream consumers
 /// can split the flat column space into groups.
 fn group_layout_metadata() -> HashMap<String, String> {
     let layout_str: String = OUTPUT_GROUP_LAYOUT

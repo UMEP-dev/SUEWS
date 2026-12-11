@@ -95,13 +95,15 @@ Before marking an issue `4-ready`, verify that it represents a single, reviewabl
 - `2-module:beers` - Building radiation
 - `2-module:biogenco2` - Biogenic CO2
 - `2-module:bluews` - Building water balance
-- `2-module:dailystate` - Daily state updates and LAI phenology
+- `2-module:dailystate` - Daily state updates
+- `2-module:lai` - LAI phenology (suews_phys_lai.f95)
 - `2-module:ehc` - Explicit Heat Conduction
 - `2-module:estm` - Element Surface Temperature Method (currently disabled; see `ESTM_REACTIVATION.md`)
 - `2-module:evap` - Evaporation processes
 - `2-module:lumps` - LUMPS energy balance
 - `2-module:narp` - Net All-wave Radiation Parameterisation
 - `2-module:ohm` - Objective Hysteresis Model
+- `2-module:dyohm` - Dynamic OHM (suews_phys_dyohm.f95; apply both OHM labels for shared flux assembly)
 - `2-module:resist` - Resistance calculations
 - `2-module:rslprof` - Roughness sublayer profiles
 - `2-module:snow` - Snow processes

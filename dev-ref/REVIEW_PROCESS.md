@@ -68,7 +68,7 @@ Every PR carries:
 Per [`.claude/rules/physics-change-evidence.md`](../.claude/rules/physics-change-evidence.md):
 - **Every `0-physics:change` PR** MUST include:
   1. **A `## Scientific evidence` section in the PR body** following the tiered presentation, figure-hosting, data-licensing, and commit-provenance protocol in [`.claude/rules/physics-change-evidence.md`](../.claude/rules/physics-change-evidence.md) (narrow fixes complete in the body; formulation or multi-site changes use an executive summary plus linked PR comments for figures and full tables).
-  2. **Domain-owner sign-off** where the rule requires it: the person in the "Sign-off required from" column of [`MAINTAINERS.md`](../MAINTAINERS.md), or the software maintainer for a module with no named owner, plus manual requests to the advisory reviewers listed there (see "Scientific Review Request" below).
+  2. **Domain-owner sign-off** where the rule requires it: the person explicitly marked "Sign-off required from" in [`MAINTAINERS.md`](../MAINTAINERS.md), or the software maintainer for a module with no named owner, plus manual requests to the advisory reviewers listed there (see "Scientific Review Request" below).
   3. **Reference-fixture refresh in the same PR**, generated from the CI `reference-regenerated-cp312-manylinux-x86_64` artefact (`scripts/suews/gen_sample_output.py`, updating both the shards and `test/fixtures/data_test/provenance.json`).
   4. **Green `physics-full` CI tier** before merge (`determine-matrix.sh` automatically selects `test_tier=physics-full` on ready PRs and merge-queue runs carrying `0-physics:change` or `0-numerics:change`).
 - **Every `0-numerics:change` PR** (no process-formulation change; constant precision, unit conversions, or floating-point representation strictly within the threshold in [`.claude/rules/physics-change-evidence.md`](../.claude/rules/physics-change-evidence.md)) MUST include same-PR fixture refresh, a per-variable numerical change table in the PR body, and green `physics-full` CI, without requiring `## Scientific evidence` or domain-owner sign-off.
@@ -130,6 +130,7 @@ For PRs authored or reviewed with coding agents:
 ## Physics Module Labels (`2-module:*`)
 
 - `2-module:ohm` - Objective Hysteresis Model
+- `2-module:dyohm` - Dynamic OHM (suews_phys_dyohm.f95; apply both OHM labels for shared flux assembly)
 - `2-module:anohm` - Analytical OHM
 - `2-module:ehc` - Explicit Heat Conduction
 - `2-module:estm` - Element Surface Temperature Method (disabled; see `ESTM_REACTIVATION.md`)
@@ -148,7 +149,8 @@ For PRs authored or reviewed with coding agents:
 - `2-module:rslprof` - Roughness sublayer profiles
 - `2-module:anthro` - Anthropogenic heat
 - `2-module:biogenco2` - Biogenic CO2
-- `2-module:dailystate` - Daily state updates and LAI phenology
+- `2-module:dailystate` - Daily state updates
+- `2-module:lai` - LAI phenology (suews_phys_lai.f95)
 
 ## Escalation
 

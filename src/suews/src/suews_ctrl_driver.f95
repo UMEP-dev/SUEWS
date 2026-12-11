@@ -39,6 +39,7 @@ MODULE module_ctrl_driver
    USE module_phys_resist, ONLY: AerodynamicResistance, BoundaryLayerResistance, SurfaceResistance, &
                             SUEWS_cal_RoughnessParameters
    USE module_phys_ohm, ONLY: OHM
+   USE module_phys_dyohm, ONLY: suews_update_tsurf_dyohm, cal_tsfc_dyohm
    USE module_phys_ehc, ONLY: EHC, dts_ehc_implicit, ehc_init_profile
    USE module_phys_snow, ONLY: SnowCalc, MeltHeat, SnowUpdate, update_snow_albedo, update_snow_dens
    USE module_phys_dailystate, ONLY: update_DailyStateLine, SUEWS_cal_DailyState
@@ -1367,82 +1368,6 @@ CONTAINS
 
    END SUBROUTINE suews_update_tsurf
 
-   SUBROUTINE suews_update_tsurf_dyohm( &
-      clock, config, forcing, siteInfo, & ! input
-      modState) ! input/output:
-
-      USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_FORCING, SUEWS_CLOCK, SUEWS_SITE, LC_PAVED_PRM, LC_BLDG_PRM, &
-                               LC_EVETR_PRM, LC_DECTR_PRM, LC_GRASS_PRM, &
-                               LC_BSOIL_PRM, LC_WATER_PRM, HEAT_STATE, flag_STATE, &
-                               SUEWS_STATE
-      TYPE(SUEWS_CONFIG), INTENT(IN) :: config
-      TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
-      TYPE(SUEWS_FORCING), INTENT(IN) :: forcing
-      TYPE(SUEWS_SITE), INTENT(IN) :: siteInfo
-
-      TYPE(SUEWS_STATE), INTENT(inout) :: modState
-
-      INTEGER :: i_surf, i_layer, nz
-      REAL(KIND(1D0)) :: dif_tsfc_iter, ratio_iter
-      REAL(KIND(1D0)), DIMENSION(5) :: z
-      REAL(KIND(1D0)), ALLOCATABLE :: prev_profile(:), next_profile(:)
-      ASSOCIATE ( &
-         timestep => clock%timer%tstep, &
-         flagState => modState%flagState, &
-         heatState => modState%heatState, &
-         atmState => modState%atmState, &
-         stebbsState => modState%stebbsState, &
-         ehcPrm => siteInfo%ehc &
-         )
-
-         ASSOCIATE ( &
-            flag_converge => flagState%flag_converge, &
-            diagnose => config%diagnose, &
-            StorageHeatMethod => config%StorageHeatMethod, &
-            nlayer => siteInfo%nlayer, &
-            temp_surf_in => heatState%temp_surf_dyohm, &
-            temp_surf_dyohm => heatState%temp_surf_dyohm, &
-            temp_c => forcing%temp_c, &
-            QS_surf => heatState%qs_surf, &
-            k_surf => ehcPrm%k_surf, &
-            cp_surf => ehcPrm%cp_surf, &
-            T_bottom => stebbsState%deep_soil_temperature &
-            )
-
-            !============= calculate surface temperature based on QS ===============
-            ! Method 8 (dyohm_building) does not calculate DyOHM conductive
-            ! surface temperatures. Method 7 leaves the building temperature
-            ! to STEBBS and updates only its non-building DyOHM surfaces.
-            ! Method 6 updates every surface. Other methods retain the
-            ! pre-existing diagnostic update.
-            IF (StorageHeatMethod == SHM_DYOHM_BUILDING) RETURN
-
-            nz = 5
-            z = (/ 0.0D0, 0.03D0, 0.1D0, 1.5D0, 3.0D0 /)
-            ! Loop over surfaces
-            DO i_surf = 1, nsurf
-               IF (StorageHeatMethod == SHM_STEBBS .AND. i_surf == BldgSurf) CYCLE
-               ALLOCATE(prev_profile(nz), next_profile(nz))
-               prev_profile = heatState%temp_surf_dyohm(i_surf, :)
-
-               next_profile = cal_tsfc_dyohm( &
-                  Temp_in = prev_profile, &
-                  Qs      = QS_surf(i_surf), &
-                  K       = k_surf(i_surf, 1), &
-                  C       = cp_surf(i_surf, 1), &
-                  z       = z, nz = nz, &
-                  T_bottom = T_bottom, dt = timestep, &
-                  errorState = modState%errorState )
-
-               heatState%temp_surf_dyohm(i_surf, :) = next_profile
-               !save the surface temperature
-               heatState%tsfc_surf_dyohm(i_surf) = next_profile(1)
-               DEALLOCATE(prev_profile, next_profile)
-            END DO
-         END ASSOCIATE
-      END ASSOCIATE
-
-   END SUBROUTINE suews_update_tsurf_dyohm
 
 ! ===================ANTHROPOGENIC HEAT + CO2 FLUX================================
    SUBROUTINE SUEWS_cal_AnthropogenicEmission( &
@@ -5334,84 +5259,6 @@ CONTAINS
       END IF
    END FUNCTION cal_ehc_ground_mean
 
-FUNCTION cal_tsfc_dyohm(Temp_in, Qs, K, C, z, nz, T_bottom, dt, errorState) RESULT(Temp_out)
-    !--------------------------------------------------------------------
-    ! Updates the soil temperature profile for one timestep using an
-    ! explicit finite-difference scheme under prescribed surface heat flux
-    ! and fixed deep-soil temperature.
-    !
-    ! Inputs:
-    !   Temp_in(nz) - soil temperature profile from previous timestep [degC]
-    !   Qs          - storage heat flux/conductive heat flux at top [W m-2], positive downward
-    !   K           - thermal conductivity [W m-1 K-1]
-    !   C           - volumetric heat capacity [J m-3 K-1]
-    !   z(nz)       - depth coordinates [m], start=0, increasing downward
-    !   nz          - number of depth nodes [-]
-    !   T_bottom    - fixed temperature of deep ground [degC]
-    !   dt          - timestep [s]
-    !   errorState  - optional per-grid warning log (INOUT); receives the
-    !                 stability warning below
-    !
-    ! Result:
-    !   Temp_out(nz) - soil temperature profile for next timestep [degC]
-    !
-    ! Notes:
-    !   Thermal diffusivity alpha = K/C [m2 s-1]
-    !   Stability criterion: alpha*dt/dz_min^2 <= 0.5 [-]
-    !--------------------------------------------------------------------
-    IMPLICIT NONE
-    INTEGER, INTENT(IN) :: nz, dt
-    REAL(KIND(1D0)), INTENT(IN) :: Temp_in(nz)
-    REAL(KIND(1D0)), INTENT(IN) :: K, C, z(nz), Qs, T_bottom
-    TYPE(error_state), INTENT(INOUT), OPTIONAL :: errorState ! per-grid warning log (GH#1737)
-    REAL(KIND(1D0)) :: Temp_out(nz)
-    REAL(KIND(1D0)) :: alpha, dz_up, dz_down, dz_tot, dz_surface, dz_min, d2Tdz2
-    INTEGER :: i
-
-    !----------------------------------------------------------
-    ! Compute thermal diffusivity [m2 s-1]
-    !----------------------------------------------------------
-    alpha = K / C
-
-    !----------------------------------------------------------
-    ! Stability check
-    !----------------------------------------------------------
-    dz_min = MINVAL(z(2:nz) - z(1:nz-1))
-    IF (alpha * dt / (dz_min**2) > 0.5D0) THEN
-       IF (PRESENT(errorState)) CALL errorState%report( &
-          message='time step may be too large for stability', &
-          location='cal_tsfc_dyohm', is_fatal=.FALSE.)
-    END IF
-
-    ! Initialize output
-    Temp_out = Temp_in
-
-    !----------------------------------------------------------
-    ! Interior nodes
-    !----------------------------------------------------------
-    DO i = 2, nz - 1
-        dz_up   = z(i)   - z(i - 1)
-        dz_down = z(i+1) - z(i)
-        dz_tot  = z(i+1) - z(i-1)
-
-        d2Tdz2 = (2.0D0 / dz_tot) * ((Temp_in(i+1) - Temp_in(i)) / dz_down - &
-                                     (Temp_in(i) - Temp_in(i-1)) / dz_up)
-
-        Temp_out(i) = Temp_in(i) + alpha * dt * d2Tdz2
-    END DO
-
-    !----------------------------------------------------------
-    ! Top boundary: prescribed flux (positive downward)
-    !----------------------------------------------------------
-    dz_surface = z(2) - z(1)
-    Temp_out(1) = Temp_out(2) + (Qs * dz_surface / K)
-
-    !----------------------------------------------------------
-    ! Bottom boundary: fixed deep-soil temperature
-    !----------------------------------------------------------
-    Temp_out(nz) = T_bottom
-
-END FUNCTION cal_tsfc_dyohm
 
    !==============================================================================
    ! Synchronise the thread-local fatal error state to modState%errorState

@@ -84,6 +84,7 @@ KERNEL_SRC := \
 	suews_util_meteo \
 	suews_phys_atmmoiststab \
 	suews_phys_lumps \
+	suews_phys_dyohm \
 	suews_phys_ohm
 
 KERNEL_OBJS := $(OBJ_DIR)/suews_ctrl_error_tls.o \

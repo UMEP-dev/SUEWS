@@ -203,6 +203,7 @@ PHYS =	\
 	suews_phys_dailystate.o \
 	suews_phys_ehc.o \
 	suews_ctrl_ver.o \
+	suews_phys_dyohm.o \
 	suews_phys_ohm.o \
 	suews_phys_anohm.o \
 	suews_phys_lumps.o \

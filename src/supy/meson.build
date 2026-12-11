@@ -294,6 +294,7 @@ src_f95_all = [
   'suews_phys_lai.f95',
   'suews_phys_lumps.f95',
   'suews_phys_narp.f95',
+  'suews_phys_dyohm.f95',
   'suews_phys_ohm.f95',
   'suews_phys_resist.f95',
   'suews_phys_rslprof.f95',

@@ -130,6 +130,7 @@ For PRs authored or reviewed with coding agents:
 ## Physics Module Labels (`2-module:*`)
 
 - `2-module:ohm` - Objective Hysteresis Model
+- `2-module:dyohm` - Dynamic OHM (suews_phys_dyohm.f95; apply both OHM labels for shared flux assembly)
 - `2-module:anohm` - Analytical OHM
 - `2-module:ehc` - Explicit Heat Conduction
 - `2-module:estm` - Element Surface Temperature Method (disabled; see `ESTM_REACTIVATION.md`)

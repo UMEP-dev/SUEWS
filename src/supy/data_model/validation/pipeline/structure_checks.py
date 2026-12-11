@@ -16,7 +16,11 @@ from ...core._yaml_io import safe_dump_yaml, safe_load_yaml
 from ...core.field_renames import (
     normalise_vertical_layer_optical_keys_in_raw_config,
 )
-from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
+from ...core.model import (
+    DEPRECATED_STEBBS_SWITCHES,
+    REQUIRED_PHYSICS_OPTIONS,
+    REQUIRED_STEBBS_SWITCHES,
+)
 from ...core.type import NULL_REJECTED_FIELDS
 from ...core.physics_families import (
     flatten_physics_in_config,
@@ -37,6 +41,7 @@ PHYSICS_OPTIONS = {
     "enabled",
     "parameters",
     *REQUIRED_STEBBS_SWITCHES,
+    *DEPRECATED_STEBBS_SWITCHES,
 }
 
 _PUBLIC_PHYSICS_DISPLAY_NAMES = {

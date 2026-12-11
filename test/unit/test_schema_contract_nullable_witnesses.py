@@ -647,6 +647,47 @@ def _store_max_optional(key: str) -> list[Case]:
     ]
 
 
+def _deprecated_stebbs_same_switches(key: str) -> list[Case]:
+    _, field = key.split(".")
+    path = ("model", "physics", "stebbs", field)
+    return [
+        Case(
+            key,
+            "stebbs on, wrapped null",
+            EHC_SPARTACUS,
+            _stebbs(enabled=True),
+            path,
+            False,
+        ),
+        Case(
+            key,
+            "stebbs on, bare null",
+            EHC_SPARTACUS,
+            _stebbs(enabled=True),
+            path,
+            False,
+            bare_null=True,
+        ),
+        Case(
+            key,
+            "stebbs off, wrapped null",
+            BASE,
+            _stebbs(enabled=False),
+            path,
+            False,
+        ),
+        Case(
+            key,
+            "stebbs off, bare null",
+            BASE,
+            _stebbs(enabled=False),
+            path,
+            False,
+            bare_null=True,
+        ),
+    ]
+
+
 # group -> (ledger section, case builder, whether some case must reject null)
 WITNESS_GROUPS: dict[str, tuple[str, Callable[[str], list[Case]], bool]] = {
     "nullable_irrigation_fraction_gated": (
@@ -698,6 +739,11 @@ WITNESS_GROUPS: dict[str, tuple[str, Callable[[str], list[Case]], bool]] = {
         "optional_plain_with_default",
         _stebbs_archetype_name,
         True,
+    ),
+    "nullable_deprecated_stebbs_same_switches": (
+        "optional_ref_with_default",
+        _deprecated_stebbs_same_switches,
+        False,
     ),
 }
 

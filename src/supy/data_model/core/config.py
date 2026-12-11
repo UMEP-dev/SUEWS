@@ -38,6 +38,7 @@ import warnings
 
 from ._yaml_io import safe_load_yaml
 from .model import (
+    DEPRECATED_STEBBS_SWITCHES,
     FAIMethod,
     LAIMethod,
     Model,
@@ -2309,7 +2310,7 @@ class SUEWSConfig(DataModelBase):
             shared_active = resolve_stebbs_shared_temp_fields(physics)
             non_finite_errors: list[str] = []
             if stebbs_phys is not None:
-                for switch_name in REQUIRED_STEBBS_SWITCHES:
+                for switch_name in REQUIRED_STEBBS_SWITCHES + DEPRECATED_STEBBS_SWITCHES:
                     raw_switch = getattr(stebbs_phys, switch_name, None)
                     ok, _ = normalise_inactive_stebbs_scalar(
                         raw_switch,
@@ -2501,12 +2502,13 @@ class SUEWSConfig(DataModelBase):
                         )
                         if isinstance(orig_val, RefValue):
                             synced = RefValue(value=coerced_inner, ref=orig_val.ref)
-                            expected_kind = StebbsPhysics._non_optional_ref_fields.get(
-                                switch_name, "value"
-                            )
-                            synced._bind_non_optional(
-                                switch_name, expected_kind, guard=guard
-                            )
+                            if switch_name not in DEPRECATED_STEBBS_SWITCHES:
+                                expected_kind = StebbsPhysics._non_optional_ref_fields.get(
+                                    switch_name, "value"
+                                )
+                                synced._bind_non_optional(
+                                    switch_name, expected_kind, guard=guard
+                                )
                             object.__setattr__(stebbs_phys, switch_name, synced)
                         elif orig_val is not None:
                             object.__setattr__(stebbs_phys, switch_name, coerced_val)
@@ -10210,13 +10212,16 @@ class SUEWSConfig(DataModelBase):
             and _unwrap_value(getattr(stebbs_phys_obj, "setpoint", None))
             not in (SetpointMethod.SCHEDULED, SetpointMethod.SCHEDULED.value)
         )
-        if stebbs_inactive_for_yaml and isinstance(stebbs_phys_obj, StebbsPhysics):
+        if isinstance(stebbs_phys_obj, StebbsPhysics):
             stebbs_phys_dict = (
                 config_dict.setdefault("model", {})
                 .setdefault("physics", {})
                 .setdefault("stebbs", {})
             )
-            for switch_name in REQUIRED_STEBBS_SWITCHES:
+            nullable_switches = DEPRECATED_STEBBS_SWITCHES + (
+                REQUIRED_STEBBS_SWITCHES if stebbs_inactive_for_yaml else ()
+            )
+            for switch_name in nullable_switches:
                 raw = getattr(stebbs_phys_obj, switch_name, None)
                 if raw is None:
                     stebbs_phys_dict[switch_name] = None

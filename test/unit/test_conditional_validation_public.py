@@ -1,13 +1,21 @@
 """Public-path contracts for conditional configuration validation."""
 
 from importlib.resources import files
+import warnings
 
 import pytest
 import yaml
 
+from supy import validate_config
 from supy.data_model.core import SUEWSConfig
-from supy.data_model.core.model import NetRadiationMethod, StorageHeatMethod
+from supy.data_model.core.model import (
+    NetRadiationMethod,
+    StebbsPhysics,
+    StorageHeatMethod,
+)
+from supy.data_model.core.read_when import never
 from supy.data_model.core.site import StebbsProperties
+from supy.data_model.core.type import RefValue
 
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-VALID", "C-ROUNDTRIP")]
 
@@ -445,11 +453,13 @@ SAME_SURFACE_CASES = [
 ]
 
 
-def _enable_same_surface(data, flag):
+def _enable_same_surface(data, flag, value="enabled"):
     data["model"]["physics"]["stebbs"] = {
         "enabled": True,
         "parameter_source": "default",
-        flag: "enabled",
+        "capacitance": 0,
+        "setpoint": 0,
+        flag: value,
     }
 
 
@@ -457,7 +467,11 @@ def _enable_same_surface(data, flag):
     "flag,surfaces_field,property_field,_archetype_field,property_name",
     SAME_SURFACE_CASES,
 )
+@pytest.mark.parametrize(
+    "enabled_value", [1, "enabled", True, {"value": 1}, {"value": True}]
+)
 def test_same_surface_requires_identical_values(
+    enabled_value,
     flag,
     surfaces_field,
     property_field,
@@ -465,15 +479,23 @@ def test_same_surface_requires_identical_values(
     property_name,
 ):
     data = _sample_config()
-    _enable_same_surface(data, flag)
+    _enable_same_surface(data, flag, enabled_value)
     surfaces = _site_properties(data)["vertical_layers"][surfaces_field]
     surfaces[0][property_field] = {"value": 0.5}
     surfaces[1][property_field] = {"value": 0.6}
 
-    _assert_public_rejection(
-        data,
-        f"so all {surfaces_field} {property_name} values must be identical",
-    )
+    with pytest.warns(FutureWarning, match=rf"{flag} is deprecated"):
+        _assert_public_rejection(
+            data,
+            f"so all {surfaces_field} {property_name} values must be identical",
+        )
+    with pytest.warns(FutureWarning, match=rf"{flag} is deprecated"):
+        report = validate_config(data, pipeline="ABC", forcing="off")
+    assert not report.is_valid
+    assert any(
+        f"so all {surfaces_field} {property_name} values must be identical" in issue.message
+        for issue in report.errors
+    ), report.to_text()
 
 
 @pytest.mark.parametrize(
@@ -493,10 +515,11 @@ def test_same_surface_requires_archetype_match(
         surface[property_field] = {"value": 0.5}
     _site_properties(data)["building_archetype"][archetype_field] = {"value": 0.222}
 
-    _assert_public_rejection(
-        data,
-        f"must equal properties.building_archetype.{archetype_field}",
-    )
+    with pytest.warns(FutureWarning, match=rf"{flag} is deprecated"):
+        _assert_public_rejection(
+            data,
+            f"must equal properties.building_archetype.{archetype_field}",
+        )
 
 
 def test_spartacus_rejects_archetype_above_domain():
@@ -645,3 +668,122 @@ def test_spartacus_without_buildings_still_rejects_observed_storage_heat():
     _remove_buildings(data)
 
     _assert_public_rejection(data, "observed storage heat fluxes")
+
+
+@pytest.mark.parametrize("value", ["omitted", None, {"value": None}, 0, "disabled", False])
+def test_optional_same_switches_load_and_validate_without_deprecation(value, tmp_path):
+    """Unread switches may be omitted, null or disabled even with STEBBS enabled."""
+    data = _sample_config()
+    stebbs = {"enabled": True, "parameters": 1, "capacitance": 0, "setpoint": 0}
+    if value != "omitted":
+        for case in SAME_SURFACE_CASES:
+            stebbs[case.values[0]] = value
+    data["model"]["physics"]["stebbs"] = stebbs
+    path = tmp_path / "optional_same.yml"
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", FutureWarning)
+        config = SUEWSConfig.from_yaml(path)
+        config.validate_for_engine()
+        roundtrip_path = tmp_path / "optional_same_roundtrip.yml"
+        config.to_yaml(roundtrip_path)
+        reloaded = SUEWSConfig.from_yaml(roundtrip_path)
+        if value is None or value == {"value": None}:
+            for case in SAME_SURFACE_CASES:
+                raw = getattr(reloaded.model.physics.stebbs, case.values[0])
+                assert getattr(raw, "value", raw) is None
+        for source in (data, path, config, reloaded):
+            # Enabled STEBBS is an experimental feature requiring dev mode.
+            report = validate_config(source, pipeline="ABC", forcing="off", mode="dev")
+            assert report.is_valid, report.to_text()
+    assert not [
+        warning
+        for warning in caught
+        if issubclass(warning.category, FutureWarning)
+        and "model.physics.stebbs.same_" in str(warning.message)
+    ]
+
+
+@pytest.mark.parametrize(
+    "flag,surfaces_field,property_field,archetype_field,_property_name",
+    SAME_SURFACE_CASES,
+)
+@pytest.mark.parametrize("enabled_value", [1, "enabled", True])
+def test_deprecated_same_switch_warns_and_accepts_consistent_layers(
+    flag, surfaces_field, property_field, archetype_field, _property_name, enabled_value
+):
+    """A deprecated enabled switch remains usable when its consistency check passes."""
+    data = _sample_config()
+    _enable_same_surface(data, flag, enabled_value)
+    properties = _site_properties(data)
+    target = properties["building_archetype"][archetype_field]
+    target_val = target["value"] if isinstance(target, dict) else target
+    for surface in properties["vertical_layers"][surfaces_field]:
+        surface[property_field] = {"value": target_val}
+    with pytest.warns(FutureWarning, match=rf"{flag}.*next formal release"):
+        config = SUEWSConfig.from_dict(data)
+    config.validate_for_engine()
+    with pytest.warns(FutureWarning, match=rf"{flag}.*next formal release"):
+        # Enabled STEBBS is an experimental feature requiring dev mode.
+        report = validate_config(data, pipeline="ABC", forcing="off", mode="dev")
+    assert report.is_valid, report.to_text()
+
+
+def test_same_switch_schema_documents_optional_deprecation_and_unread_status():
+    """Published schema retains unread optional compatibility fields and removal guidance."""
+    schema = StebbsPhysics.model_json_schema()
+    for case in SAME_SURFACE_CASES:
+        name = case.values[0]
+        field = schema["properties"][name]
+        assert field["read_when"] == never()
+        assert name not in schema.get("required", [])
+        assert {"type": "null"} in field["anyOf"]
+        assert "Deprecated optional" in field["description"]
+        assert "yaml_upgrade at the next formal release" in field["description"]
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_optional_same_switches_accept_live_null_assignments(enabled):
+    """Optional wrappers remain nullable on initial load and after validate_for_engine()."""
+    data = _sample_config()
+    data["model"]["physics"]["stebbs"]["enabled"] = enabled
+    for case in SAME_SURFACE_CASES:
+        data["model"]["physics"]["stebbs"][case.values[0]] = {"value": 0}
+    config = SUEWSConfig.from_dict(data)
+    for case in SAME_SURFACE_CASES:
+        name = case.values[0]
+        wrapper = getattr(config.model.physics.stebbs, name)
+        assert isinstance(wrapper, RefValue)
+        wrapper.value = None
+    config.validate_for_engine()
+    for case in SAME_SURFACE_CASES:
+        setattr(config.model.physics.stebbs, case.values[0], RefValue(0))
+    config.validate_for_engine()
+    for case in SAME_SURFACE_CASES:
+        name = case.values[0]
+        synced = getattr(config.model.physics.stebbs, name)
+        assert isinstance(synced, RefValue)
+        synced.value = None
+    config.validate_for_engine()
+    for case in SAME_SURFACE_CASES:
+        setattr(config.model.physics.stebbs, case.values[0], None)
+    config.validate_for_engine()
+
+
+def test_historical_schema_export_restores_non_nullable_same_switches():
+    """Pre-dev27 exported schemas retain non-nullable same_* definitions."""
+    from supy.data_model.configuration.publisher import generate_json_schema
+
+    dev26 = generate_json_schema("2026.6.dev26")["$defs"]["StebbsPhysics"][
+        "properties"
+    ]
+    dev27 = generate_json_schema("2026.6.dev27")["$defs"]["StebbsPhysics"][
+        "properties"
+    ]
+    for case in SAME_SURFACE_CASES:
+        name = case.values[0]
+        assert {"type": "null"} not in dev26[name]["anyOf"]
+        assert "Deprecated optional" not in dev26[name]["description"]
+        assert {"type": "null"} in dev27[name]["anyOf"]
+        assert "Deprecated optional" in dev27[name]["description"]

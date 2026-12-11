@@ -5202,9 +5202,8 @@ class TestPhaseBRenameAwareLookups:
         "frontal_area_index", "roughness_sublayer_level", "surface_conductance",
         "snow_use",
     ]
-    # gh#1456: the STEBBS switches are required under the nested
-    # model.physics.stebbs sub-object.
-    _REQUIRED_STEBBS = [
+    # Include the deprecated compatibility switches in this legacy fixture.
+    _STEBBS_OPTIONS = [
         "capacitance", "setpoint", "same_albedo_wall", "same_albedo_roof",
         "same_emissivity_wall", "same_emissivity_roof",
     ]
@@ -5212,7 +5211,7 @@ class TestPhaseBRenameAwareLookups:
     def _build_physics(self):
         """A complete model.physics dict in the nested gh#1456 shape."""
         physics = {k: {"value": 1} for k in self._REQUIRED_FLAT_PHYSICS}
-        physics["stebbs"] = {k: {"value": 1} for k in self._REQUIRED_STEBBS}
+        physics["stebbs"] = {k: {"value": 1} for k in self._STEBBS_OPTIONS}
         return physics
 
     def _physics_ctx(self, physics):

@@ -62,10 +62,10 @@
     const doc = normaliseDocName(docName);
 
     if (doc === "inputs/yaml/config-reference/index") {
-      return { label: "YAML Overview", variant: "overview", boost: -2 };
+      return { label: "Input Overview", variant: "overview", boost: -2 };
     }
     if (doc.startsWith("inputs/yaml/config-reference/")) {
-      return { label: "YAML Parameter", variant: "yaml", boost: 6 };
+      return { label: "Input Parameter", variant: "yaml", boost: 6 };
     }
     if (doc === "inputs/forcing-data" || doc === "data-structures/df_forcing") {
       return { label: "Forcing", variant: "forcing", boost: 4 };
@@ -74,7 +74,7 @@
       return { label: "Physics", variant: "physics", boost: 4 };
     }
     if (doc === "inputs/transition_guide") {
-      return { label: "Migration / Legacy", variant: "legacy", boost: -3 };
+      return { label: "Migration", variant: "legacy", boost: -3 };
     }
     if (
       doc.startsWith("inputs/tables/") ||
@@ -90,13 +90,13 @@
       return { label: "Archive", variant: "legacy", boost: -4 };
     }
     if (doc.startsWith("inputs/")) {
-      return { label: "YAML Guide", variant: "guide", boost: 2 };
+      return { label: "Input Guide", variant: "guide", boost: 2 };
     }
     if (doc.startsWith("outputs/variables/")) {
       return { label: "Output Variable", variant: "output", boost: 2 };
     }
     if (doc.startsWith("outputs/")) {
-      return { label: "Outputs", variant: "output", boost: 1 };
+      return { label: "Output Guide", variant: "output", boost: 1 };
     }
     if (doc.startsWith("auto_examples/") || doc.startsWith("tutorials/")) {
       return { label: "Tutorial", variant: "guide", boost: 1 };
@@ -140,6 +140,9 @@
     return baseScore + info.boost;
   }
 
+  const REDUNDANT_DESCR_PREFIX =
+    /^\s*\((?:Input parameter|YAML parameter|Output variable|program option),\s*(in\s+)/i;
+
   function decorateListItem(li, doc) {
     if (!li || li.nodeType !== 1 || li.querySelector(".suews-search-badge")) {
       return;
@@ -148,9 +151,25 @@
     if (!link) return;
 
     const href = link.getAttribute("href") || "";
-    const kind = li.classList.contains("kind-object") ? "object" : "text";
+    const isObject = li.classList.contains("kind-object");
+    const kind = isObject ? "object" : "text";
     const info = classifyDoc(href, kind);
     if (!info.label) return;
+
+    if (isObject) {
+      const descrSpan = link.nextElementSibling;
+      if (
+        descrSpan &&
+        descrSpan.tagName === "SPAN" &&
+        typeof descrSpan.innerHTML === "string" &&
+        REDUNDANT_DESCR_PREFIX.test(descrSpan.innerHTML)
+      ) {
+        descrSpan.innerHTML = descrSpan.innerHTML.replace(
+          REDUNDANT_DESCR_PREFIX,
+          " ($1"
+        );
+      }
+    }
 
     const badge = doc.createElement("span");
     badge.className =
@@ -167,8 +186,18 @@
     }
   }
 
+  function getDocumentationOptions(win) {
+    // Sphinx 8 declares `const DOCUMENTATION_OPTIONS = {...}` in
+    // documentation_options.js, which is a global lexical binding and is NOT
+    // exposed as `window.DOCUMENTATION_OPTIONS`.
+    if (typeof DOCUMENTATION_OPTIONS !== "undefined") {
+      return DOCUMENTATION_OPTIONS;
+    }
+    return win && win.DOCUMENTATION_OPTIONS ? win.DOCUMENTATION_OPTIONS : null;
+  }
+
   function initBrowser(win, doc) {
-    const opts = win.DOCUMENTATION_OPTIONS;
+    const opts = getDocumentationOptions(win);
     if (!opts || opts.pagename !== "search") {
       return;
     }

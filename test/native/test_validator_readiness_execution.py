@@ -188,6 +188,8 @@ def test_building_dyohm_zero_lambda_c_is_not_ready_and_does_not_run(
 
 def _ehc(data: dict) -> None:
     data["model"]["physics"]["storage_heat"] = {"value": 5}
+    # Replacing the storage family drops include_qf; retain the authored core choice.
+    data["model"]["physics"]["ohm_inc_qf"] = "exclude"
     data["model"]["physics"]["ehc_surface_coupling"] = {"value": 1}
 
 

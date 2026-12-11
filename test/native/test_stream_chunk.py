@@ -2106,7 +2106,7 @@ def test_stream_chunk_must_be_a_number_of_days(value, match):
 def test_stream_chunk_unit_is_days():
     """The field carries its unit in the schema metadata, not in its name."""
     extra = OutputControl.model_fields["stream_chunk"].json_schema_extra
-    assert extra == {"unit": "d"}
+    assert extra == {"unit": "d", "required_when": {"any_of": []}}
     assert OutputControl(stream_chunk=1).stream_chunk == 1
     assert OutputControl(stream_chunk=366).stream_chunk == 366
     assert OutputControl().stream_chunk is None

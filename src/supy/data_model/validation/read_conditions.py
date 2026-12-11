@@ -27,7 +27,13 @@ from typing import Annotated, Any, Union, get_args, get_origin
 from pydantic import BaseModel
 
 from ..core.physics_families import resolve_scalar_name
-from ..core.read_when import READ_WHEN_FIELDS_KEY, READ_WHEN_KEY
+from ..core.read_when import (
+    AUTHORED_WHEN_KEY,
+    READ_WHEN_FIELDS_KEY,
+    READ_WHEN_KEY,
+    REQUIRED_WHEN_FIELDS_KEY,
+    REQUIRED_WHEN_KEY,
+)
 from ..core.type import RefValue
 
 __all__ = [
@@ -199,6 +205,9 @@ class ClassDeclarations:
     default: tuple | None
     fields: dict[str, tuple]
     child_overrides: dict[str, dict[str, tuple]]
+    authored: dict[str, tuple]
+    required: dict[str, tuple]
+    required_children: dict[str, dict[str, tuple]]
 
 
 def _extra(info: Any) -> Mapping[str, Any]:
@@ -224,8 +233,11 @@ def _base_declaration(
         ):
             decl = compile_class(base)
             found = {
+                AUTHORED_WHEN_KEY: decl.authored,
                 READ_WHEN_KEY: decl.fields,
                 READ_WHEN_FIELDS_KEY: decl.child_overrides,
+                REQUIRED_WHEN_KEY: decl.required,
+                REQUIRED_WHEN_FIELDS_KEY: decl.required_children,
             }[key]
             return found.get(name)
     return None
@@ -254,7 +266,10 @@ def _child_overrides(
     }
 
 
-_DECLARATION_KEYS = (READ_WHEN_KEY, READ_WHEN_FIELDS_KEY)
+_DECLARATION_KEYS = (
+    AUTHORED_WHEN_KEY,
+    READ_WHEN_KEY, READ_WHEN_FIELDS_KEY, REQUIRED_WHEN_KEY, REQUIRED_WHEN_FIELDS_KEY,
+)
 
 
 @cache
@@ -266,11 +281,21 @@ def compile_class(cls: type[BaseModel]) -> ClassDeclarations:
         default = _parse(class_extra[READ_WHEN_KEY], _where(cls, None))
     fields: dict[str, tuple] = {}
     overrides: dict[str, dict[str, tuple]] = {}
+    authored: dict[str, tuple] = {}
+    required: dict[str, tuple] = {}
+    required_children: dict[str, dict[str, tuple]] = {}
     for name, info in cls.model_fields.items():
         extra = _extra(info)
         where = _where(cls, name)
+        if AUTHORED_WHEN_KEY in extra:
+            authored[name] = _parse(extra[AUTHORED_WHEN_KEY], f"{where}.authored_when")
         if READ_WHEN_KEY in extra:
             fields[name] = _parse(extra[READ_WHEN_KEY], where)
+        if REQUIRED_WHEN_KEY in extra:
+            required[name] = _parse(extra[REQUIRED_WHEN_KEY], f"{where}.required_when")
+        presence = _child_overrides(info, extra, REQUIRED_WHEN_FIELDS_KEY, where)
+        if presence is not None:
+            required_children[name] = presence
         parsed = _child_overrides(info, extra, READ_WHEN_FIELDS_KEY, where)
         if parsed is not None:
             overrides[name] = parsed
@@ -283,14 +308,15 @@ def compile_class(cls: type[BaseModel]) -> ClassDeclarations:
                     f"{where}: redefines a field whose base class declares {key}; "
                     "declare it on this field too, so the exported schema carries it"
                 )
-            if key == READ_WHEN_FIELDS_KEY:
-                dropped = sorted(set(base) - set(overrides.get(name, {})))
+            if key in {READ_WHEN_FIELDS_KEY, REQUIRED_WHEN_FIELDS_KEY}:
+                entries = overrides if key == READ_WHEN_FIELDS_KEY else required_children
+                dropped = sorted(set(base) - set(entries.get(name, {})))
                 if dropped:
                     raise ReadConditionError(
                         f"{where}: redefines a field whose base class declares {key} "
                         f"for {dropped}; declare those entries on this field too"
                     )
-    return ClassDeclarations(default, fields, overrides)
+    return ClassDeclarations(default, fields, overrides, authored, required, required_children)
 
 
 # --- resolving paths and values against the schema -----------------------
@@ -454,6 +480,8 @@ class FieldNode:
     owner_path: str = ""
     site: DeclarationSite | None = None
     override: DeclarationSite | None = None
+    presence_condition: Condition = ALWAYS
+    authored_condition: Condition = NEVER
 
 
 @dataclass
@@ -462,6 +490,7 @@ class ActivationGraph:
 
     nodes: dict[str, FieldNode]
     sources: frozenset[str] = field(default_factory=frozenset)
+    authored_containers: frozenset[str] = field(default_factory=frozenset)
     edges: dict[str, frozenset[str]] = field(default_factory=dict)
     # Every declaration the compiler read, once each, in walk order.
     sites: tuple[DeclarationSite, ...] = ()
@@ -497,6 +526,20 @@ class ActivationGraph:
         """
         segments, pattern = _parse_path(path)
         return _evaluate(self.nodes[pattern].condition, config, list(segments))
+
+    def is_authored_required(self, config: Any, path: str) -> bool | None:
+        """Return whether the schema requires this field in authored input."""
+        segments, pattern = _parse_path(path)
+        return _evaluate(self.nodes[pattern].authored_condition, config, list(segments))
+
+    def is_required(self, config: Any, path: str) -> bool | None:
+        """Return whether a missing/null post-model-defaults value must be reported.
+
+        Combines read activation with schema presence requirements. Unknown
+        sources give None, never a claim that a value is required.
+        """
+        segments, pattern = _parse_path(path)
+        return _evaluate(self.nodes[pattern].presence_condition, config, list(segments))
 
 
 def pattern_of(path: str) -> str:
@@ -547,6 +590,8 @@ def _walk(
     # inherited[owner path] = condition contributed by everything above it;
     # additions[(owner path, child)] = read_when_fields override for that child.
     inherited: dict[str, Condition] = {"": ALWAYS}
+    # Owner paths hold inherited requirements; (owner, child) keys hold overrides.
+    requirements: dict[str | tuple[str, str], Condition] = {"": ALWAYS}
     additions: dict[tuple[str, str], tuple[Condition, DeclarationSite]] = {}
     for owner_path, cls, name, _info, held, is_list in _positions(root):
         decl = compile_class(cls)
@@ -563,13 +608,25 @@ def _walk(
             extra, override = additions[owner_path, name]
             cond = _and(cond, extra)
         path = f"{owner_path}{'.' if owner_path else ''}{name}"
-        parent = owner_path.removesuffix(".*")
+        presence = _and(cond, requirements[owner_path])
+        if name in decl.required:
+            presence = _and(presence, _resolve(
+                root, decl.required[name], owner_path, f"{where}.required_when"
+            ))
+        presence = _and(presence, requirements.get((owner_path, name), ALWAYS))
         nodes[path] = FieldNode(
-            path, cls, name, cond, parent, owner_path, site, override
+            path, cls, name, cond, owner_path.removesuffix(".*"), owner_path, site, override, presence,
+            _resolve(root, decl.authored[name], owner_path, f"{where}.authored_when")
+            if name in decl.authored else NEVER,
         )
         if held is not None:
             child_owner = f"{path}.*" if is_list else path
             inherited.setdefault(child_owner, cond)
+            requirements.setdefault(child_owner, presence)
+            for child, raw in decl.required_children.get(name, {}).items():
+                requirements[child_owner, child] = _resolve(
+                    root, raw, child_owner, f"{where}.required_when_fields.{child}"
+                )
             for child, raw in decl.child_overrides.get(name, {}).items():
                 additions[child_owner, child] = (
                     _resolve(
@@ -589,7 +646,7 @@ def _check_wildcards(nodes: dict[str, FieldNode]) -> None:
     """Each ``*`` in a source path must stand for an index the node path also has."""
     for node in nodes.values():
         node_segments = node.path.split(".")
-        for source in _sources_of(node.condition):
+        for source in _sources_of(node.condition) | _sources_of(node.presence_condition) | _sources_of(node.authored_condition):
             source_segments = source.split(".")
             for i, seg in enumerate(source_segments):
                 if seg == "*" and node_segments[: i + 1] != source_segments[: i + 1]:
@@ -605,7 +662,7 @@ def _check_cycles(nodes: dict[str, FieldNode], sources: frozenset[str]) -> None:
     for source in sources:
         node = nodes.get(source)
         if node is not None:
-            depends[source] = _sources_of(node.condition)
+            depends[source] = _sources_of(node.condition) | _sources_of(node.presence_condition) | _sources_of(node.authored_condition)
     state: dict[str, int] = {}
 
     def visit(path: str, trail: list[str]) -> None:
@@ -645,12 +702,19 @@ def compile_activation_graph(root: type[BaseModel] | None = None) -> ActivationG
     _check_wildcards(nodes)
     edges: dict[str, set[str]] = {}
     for node in nodes.values():
-        for source in _sources_of(node.condition):
+        for source in _sources_of(node.condition) | _sources_of(node.presence_condition) | _sources_of(node.authored_condition):
             edges.setdefault(source, set()).add(node.path)
     sources = frozenset(edges)
     _check_cycles(nodes, sources)
+    authored_containers = {
+        ".".join(node.path.split(".")[:depth])
+        for node in nodes.values()
+        if node.authored_condition != NEVER
+        for depth in range(1, len(node.path.split(".")))
+    }
     return ActivationGraph(
         nodes=nodes,
+        authored_containers=frozenset(authored_containers),
         sources=sources,
         edges={s: frozenset(t) for s, t in edges.items()},
         sites=sites,

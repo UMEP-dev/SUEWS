@@ -9,6 +9,8 @@ from pathlib import Path
 import re
 from typing import Any
 import pandas as pd
+from pydantic import BaseModel, ValidationError
+from pydantic_core import PydanticUndefined
 import yaml
 
 from .report_writer import REPORT_WRITER
@@ -21,7 +23,8 @@ from ...core.model import (
     REQUIRED_PHYSICS_OPTIONS,
     REQUIRED_STEBBS_SWITCHES,
 )
-from ...core.type import NULL_REJECTED_FIELDS
+from ...core.type import NULL_REJECTED_FIELDS, RefValue
+from ..read_conditions import compile_activation_graph, pattern_of
 from ...core.physics_families import (
     flatten_physics_in_config,
 )
@@ -441,22 +444,6 @@ def _undeclared_schema_paths(value, model, path: str) -> list:
     return paths
 
 
-# Optional fields declared with ``default=None`` on ``SUEWSConfig`` that are
-# mode-gated or diagnostic-only and must not be reported as omitted when absent.
-_SCHEMA_SKIP_OPTIONAL_FIELDS = frozenset(
-    {
-        "kdownzen",
-        "soil_observation",
-        "soil_field_capacity",
-        "soil_density",
-    }
-)
-
-# Structural root containers that Phase A flags when absent from an empty or
-# incomplete top-level YAML document (even though Pydantic supplies factories).
-_REQUIRED_STRUCTURAL_ROOT_KEYS = frozenset({"model", "sites"})
-
-
 def _is_refvalue_model(model_cls) -> bool:
     """Return True when *model_cls* is ``RefValue`` or a parametrised ``RefValue[T]``."""
     if model_cls is None:
@@ -466,44 +453,6 @@ def _is_refvalue_model(model_cls) -> bool:
     return name.startswith("RefValue") or (
         fields is not None and set(fields.keys()) == {"value", "ref"}
     )
-
-
-def _field_has_non_none_default(field_info) -> bool:
-    """Return True when *field_info* resolves to a non-None default value."""
-    import inspect
-
-    from pydantic_core import PydanticUndefined
-
-    from ...core.type import RefValue
-
-    if field_info.is_required():
-        return False
-    if field_info.default is not PydanticUndefined:
-        val = field_info.default
-    elif callable(field_info.default_factory):
-        factory = field_info.default_factory
-        try:
-            sig = inspect.signature(factory)
-            needs_args = any(
-                param.default is inspect.Parameter.empty
-                and param.kind
-                in (
-                    inspect.Parameter.POSITIONAL_ONLY,
-                    inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                    inspect.Parameter.KEYWORD_ONLY,
-                )
-                for param in sig.parameters.values()
-            )
-        except (TypeError, ValueError):
-            needs_args = False
-        if needs_args:
-            return False
-        val = factory()
-    else:
-        return False
-    if isinstance(val, RefValue):
-        return val.value is not None
-    return val is not None
 
 
 def _critical_physics_placeholder(field_info):
@@ -633,8 +582,6 @@ def _phase_a_field_unread(view: object, full_path: str) -> bool:
     "not read" skips a field: when a switch it depends on is malformed, the
     answer is unknown and the field is treated as read.
     """
-    from ..read_conditions import compile_activation_graph, pattern_of  # ruff: ignore[import-outside-top-level]
-
     graph = compile_activation_graph()
     if pattern_of(full_path) not in graph.nodes:
         return False  # not a field position (a ``value`` leaf, an unknown key)
@@ -665,108 +612,90 @@ def _read_positions(full_path: str, view: object, length: int) -> int:
     return min(length, nlayer)
 
 
+def _presence_value_missing(value: object) -> bool:
+    """Recognise an omitted or null value, including RefValue wrappers."""
+    if isinstance(value, RefValue):
+        value = value.value
+    elif isinstance(value, dict) and "value" in value:
+        value = value["value"]
+    return value is PydanticUndefined or value is None
+
+
 def find_missing_parameters_from_schema(
     user_data, *, _normalised: bool = False
 ) -> list:
-    """Find missing critical physics and non-defaulted optional fields via ``SUEWSConfig``.
+    """Report read, schema-required values missing after model defaults.
 
-    Replaces template-diffing against ``sample_config.yml`` with direct Pydantic
-    schema introspection so Phase A never relies on the sample fixture as a
-    schema oracle. Inactive physical-scheme parameters are skipped across all
-    profiles (gh#2363).
+    The compiled presence condition includes ``read_when`` and any narrower
+    ``required_when`` declarations. A malformed activation source is unknown,
+    not True; its invalid value is reported by the type/physics checks.
+    Model validation supplies derived defaults when the document is accepted.
+    For an incomplete document, the owning field's defaults remain available
+    without replacing explicit nulls or accepting invalid user values.
     """
     from ...core.config import SUEWSConfig
-    from ..required_fields import WATER_DISTRIBUTION_REQUIRED
 
     if not _normalised:
-        user_data = deepcopy(user_data)
-        user_data = _strip_ref_blocks(user_data)
+        user_data = _strip_ref_blocks(deepcopy(user_data))
         user_data = _normalise_phase_a_compatibility(user_data)
         flatten_physics_in_config(user_data)
-
+    graph = compile_activation_graph()
     if not isinstance(user_data, dict):
+        # Empty/non-mapping documents still lack the schema's authored roots.
+        # Their invalid shape is handled by the type checks, without inventing sites.
         return [
-            ("model", None, False),
-            ("sites", None, False),
+            (name, None, False) for name in SUEWSConfig.model_fields
+            if graph.is_authored_required({}, name) is True
         ]
 
     read_view = _phase_a_read_view(user_data)
+    try:
+        values = SUEWSConfig.model_validate(deepcopy(user_data))
+    except (ValidationError, TypeError, ValueError):
+        # Malformed input remains available to the later type checks.
+        values = user_data
     missing: list = []
 
-    def _walk(node: dict, model_cls, path: str) -> None:
+    def _walk(node, authored, model_cls, path: str) -> None:
         if model_cls is None or _is_refvalue_model(model_cls):
             return
-        fields = getattr(model_cls, "model_fields", None)
-        if not fields:
-            return
-        for field_name, field_info in fields.items():
-            if field_name.startswith("_") or field_name == "ref":
+        for name, info in model_cls.model_fields.items():
+            if name.startswith("_") or name == "ref":
                 continue
-            full_path = f"{path}.{field_name}" if path else field_name
-            if _is_default_backed_control_path(full_path):
+            full_path = f"{path}.{name}" if path else name
+            authored_required = graph.is_authored_required(read_view, full_path) is True
+            if not authored_required and graph.is_required(read_view, full_path) is not True:
                 continue
-            if _phase_a_field_unread(read_view, full_path):
-                continue
-            is_physics = is_physics_option(full_path)
-            if not is_physics and (
-                field_name in NULL_REJECTED_FIELDS
-                or field_name in _SCHEMA_SKIP_OPTIONAL_FIELDS
+            if isinstance(node, BaseModel):
+                child = getattr(node, name, PydanticUndefined)
+            elif name in node:
+                child = node[name]
+            else:
+                child = info.get_default(call_default_factory=True, validated_data=node)
+            raw_child = authored.get(name, PydanticUndefined) if isinstance(authored, dict) else PydanticUndefined
+            nested = _extract_nested_model_type(info.annotation)
+            if authored_required and (
+                nested is None or _is_refvalue_model(nested)
+                or _presence_value_missing(raw_child)
             ):
+                child = raw_child
+            if _presence_value_missing(child):
+                is_physics = is_physics_option(full_path)
+                placeholder = _critical_physics_placeholder(info) if is_physics else None
+                missing.append((full_path, placeholder, is_physics))
+                if nested is not None and pattern_of(full_path) in graph.authored_containers:
+                    _walk({}, {}, nested, full_path)
                 continue
-            # Water surface has no waterdist; per-surface waterdist omits
-            # structurally inapplicable destinations (e.g. paved -> paved).
-            if not is_physics and field_name == "waterdist" and path.endswith(".water"):
-                continue
-            if not is_physics and path.endswith(".waterdist"):
-                surface_name = path.rsplit(".", 2)[-2]
-                allowed_dests = WATER_DISTRIBUTION_REQUIRED.get(surface_name)
-                if allowed_dests is not None and field_name not in allowed_dests:
-                    continue
-
-            nested_model = _extract_nested_model_type(field_info.annotation)
-            nested_is_model = nested_model is not None and not _is_refvalue_model(
-                nested_model
-            )
-
-            if field_name not in node:
-                if full_path == "model" and nested_is_model:
-                    missing.append((full_path, None, False))
-                    _walk({}, nested_model, full_path)
-                    continue
-                if (
-                    full_path in ("model.physics", "model.physics.stebbs")
-                    and nested_is_model
-                ):
-                    # The model builds an omitted block from its defaults, so
-                    # each field in it is judged on its own: the STEBBS block
-                    # is reported only through a field it holds that is read.
-                    _walk({}, nested_model, full_path)
-                    continue
-                is_structural_root = (
-                    path == "" and field_name in _REQUIRED_STRUCTURAL_ROOT_KEYS
-                )
-                if is_physics:
-                    missing.append(
-                        (
-                            full_path,
-                            _critical_physics_placeholder(field_info),
-                            True,
-                        )
-                    )
-                elif is_structural_root or not _field_has_non_none_default(field_info):
-                    missing.append((full_path, None, False))
-                continue
-
-            child = node[field_name]
-            if isinstance(child, list) and nested_is_model:
+            if isinstance(child, list) and nested is not None:
                 read = _read_positions(full_path, read_view, len(child))
                 for index, item in enumerate(child[:read]):
-                    if isinstance(item, dict):
-                        _walk(item, nested_model, f"{full_path}[{index}]")
-            elif isinstance(child, dict) and nested_is_model:
-                _walk(child, nested_model, full_path)
+                    if isinstance(item, (dict, BaseModel)):
+                        raw_item = raw_child[index] if isinstance(raw_child, list) and index < len(raw_child) else {}
+                        _walk(item, raw_item, nested, f"{full_path}[{index}]")
+            elif isinstance(child, (dict, BaseModel)) and nested is not None:
+                _walk(child, raw_child, nested, full_path)
 
-    _walk(user_data, SUEWSConfig, "")
+    _walk(values, user_data, SUEWSConfig, "")
     return missing
 
 

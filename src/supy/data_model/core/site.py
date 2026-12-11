@@ -112,6 +112,7 @@ from ..validation.core.utils import (
 )
 from ..validation.required_fields import stebbs_shading_requirements
 from .surface import (
+    _water_distribution_fields,
     SurfaceType,
     SurfaceProperties,
     PavedProperties,
@@ -1137,6 +1138,7 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
         json_schema_extra={
             "display_name": "Water Distribution",
             "read_when": surface_present(),
+            "read_when_fields": _water_distribution_fields("evetr"),
         },
     )
 
@@ -1256,6 +1258,7 @@ class DectrProperties(VegetatedSurfaceProperties):
         json_schema_extra={
             "display_name": "Water Distribution",
             "read_when": surface_present(),
+            "read_when_fields": _water_distribution_fields("dectr"),
         },
     )
 
@@ -1341,6 +1344,7 @@ class GrassProperties(VegetatedSurfaceProperties):
         json_schema_extra={
             "display_name": "Water Distribution",
             "read_when": surface_present(),
+            "read_when_fields": _water_distribution_fields("grass"),
         },
     )
 
@@ -2018,6 +2022,7 @@ class LandCover(DataModelBase):
                 "ohm_threshold_wet_dry": never(),
                 "snowpack_limit": never(),
                 "soil_field_capacity": never(),
+                "waterdist": never(),
             },
         },
     )
@@ -4393,7 +4398,7 @@ class SoilObservationConfig(DataModelBase):
     bulk_density: Optional[FlexibleRefValue(float)] = Field(
         default=None, gt=0,
         description="Dry fine-earth bulk density, used only for source conversion",
-        json_schema_extra={"unit": "kg m-3"},
+        json_schema_extra={"unit": "kg m-3", "required_when": never()},
     )
     soil_not_rocks: FlexibleRefValue(float) = Field(
         default=1.0, gt=0, le=1,

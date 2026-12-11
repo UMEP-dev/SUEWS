@@ -37,8 +37,17 @@ source line it rests on, in ``test/unit/test_read_conditions.py``
 (``_DECLARED_OVER_INCLUSIONS``); the list is what review has found, not a
 proof that there are no others.
 
-Where leaving a value out certainly stops the run (a presence layer) is not declared
-here; it is designed with its first reader, the Phase A pre-check (gh#2686).
+``authored_when`` requires explicit authored input independently of read activation
+(for structural roots and core physics choices); it uses the same condition
+vocabulary and is not inherited by descendants.
+
+Other presence is evaluated after model defaults (gh#2686): Phase A reports a
+missing/null value only when it is read AND required by the schema. A field's
+``required_when`` narrows its read condition; when omitted it defaults to
+``read_when``. ``required_when_fields`` narrows children at a particular model
+position, using the same condition vocabulary as ``read_when_fields``.
+Parent requirements also apply to children. Neither declaration changes model
+reads, accepted YAML types, or defaults. Unknown activation is not True.
 
 The reference is the model source, not the validator. The
 validator's in-memory engine and its Phase A pre-check keep predicates of
@@ -99,8 +108,11 @@ import numpy as np
 
 from .physics_families import canonical_physics_name
 
+AUTHORED_WHEN_KEY = "authored_when"
 READ_WHEN_KEY = "read_when"
 READ_WHEN_FIELDS_KEY = "read_when_fields"
+REQUIRED_WHEN_KEY = "required_when"
+REQUIRED_WHEN_FIELDS_KEY = "required_when_fields"
 
 # Switch paths, in the rule-footprint vocabulary.
 STORAGE_HEAT = "model.physics.storage_heat"

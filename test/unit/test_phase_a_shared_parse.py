@@ -222,8 +222,8 @@ def test_experimental_restriction_helper_does_not_mutate_parsed_dict(
 def test_cli_phase_a_annotates_missing_optional_and_critical_params(
     sample_yaml_dict: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Missing optional and critical parameters are detected and annotated."""
-    # Optional nullable parameter -> warning, exit 0, annotated with null
+    """Runtime defaults stay omitted; critical authored physics is annotated."""
+    # Runtime-defaulted nullable parameter -> no presence warning, exit 0.
     opt_dir = tmp_path / "opt"
     opt_dir.mkdir()
     opt_payload = copy.deepcopy(sample_yaml_dict)
@@ -238,8 +238,8 @@ def test_cli_phase_a_annotates_missing_optional_and_critical_params(
     assert opt_code == 0, opt_env
     opt_issues = opt_env["data"]["validation_report"]["phases"][0]["issues"]
     opt_codes = {issue["code"] for issue in opt_issues}
-    assert "A.MISSING_PARAM" in opt_codes
-    assert any(
+    assert "A.MISSING_PARAM" not in opt_codes
+    assert not any(
         issue["code"] == "A.MISSING_PARAM"
         and issue.get("yaml_path") == "model.control.start_time"
         for issue in opt_issues
@@ -248,7 +248,7 @@ def test_cli_phase_a_annotates_missing_optional_and_critical_params(
         Path(opt_env["data"]["updated_yaml"]).read_text(encoding="utf-8"),
         Loader=yaml.SafeLoader,
     )
-    # Omitted optional fields are reported as A.MISSING_PARAM but not padded with null.
+    # Runtime-defaulted fields are neither reported missing nor padded with null.
     assert "start_time" not in opt_updated["model"]["control"]
 
     # Critical missing physics parameter -> error, exit 1, annotated with null

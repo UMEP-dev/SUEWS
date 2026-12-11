@@ -236,9 +236,9 @@ class NetRadiationMethod(Enum):
     100: LDOWN_ZENITH - Zenith angle correction variant of method 1 (not recommended)
     200: LDOWN_CLOUD_ZENITH - Zenith angle correction variant of method 2 (not recommended)
     300: LDOWN_AIR_ZENITH - Zenith angle correction variant of method 3 (not recommended)
-    1001: LDOWN_SS_OBSERVED - SPARTACUS-Surface integration with observed L↓ (experimental)
-    1002: LDOWN_SS_CLOUD - SPARTACUS-Surface integration with L↓ from cloud fraction (experimental)
-    1003: LDOWN_SS_AIR - SPARTACUS-Surface integration with L↓ from air temperature/humidity (experimental)
+    1001: LDOWN_SS_OBSERVED - SPARTACUS-Surface with observed incoming longwave radiation from ``ldown``, supplied by NARP as in option 1 (experimental)
+    1002: LDOWN_SS_CLOUD - SPARTACUS-Surface with incoming longwave radiation estimated by NARP from observed cloud fraction ``fcld``, air temperature and humidity, as in option 2 (experimental)
+    1003: LDOWN_SS_AIR - SPARTACUS-Surface with incoming longwave radiation estimated by NARP using cloud fraction derived from air temperature ``Tair`` and relative humidity ``RH``, as in option 3. Observed ``ldown`` and ``fcld`` are not used (experimental)
     """
 
     OBSERVED = 0
@@ -258,8 +258,8 @@ class NetRadiationMethod(Enum):
     def __new__(cls, value):
         obj = object.__new__(cls)
         obj._value_ = value
-        # Mark internal options (not recommended/experimental)
-        if value in [11, 12, 13, 100, 200, 300, 1001, 1002, 1003]:
+        # Hide non-recommended variants, but document experimental SPARTACUS options.
+        if value in [11, 12, 13, 100, 200, 300]:
             obj._internal = True
         else:
             obj._internal = False

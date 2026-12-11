@@ -844,7 +844,7 @@ class RSTGenerator:
                 lines.append("")
                 lines.append(
                     "      Some options below are marked as **experimental**. "
-                    "While scientifically validated, users should verify results "
+                    "Users should verify results "
                     "for their specific applications."
                 )
                 lines.append("")

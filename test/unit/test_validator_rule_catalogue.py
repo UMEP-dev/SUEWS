@@ -383,7 +383,10 @@ def _forcing_missing_reports(
     data = _load_sample_dict()
     data["model"]["control"]["forcing"]["file"] = {"value": "no_such_forcing.txt"}
     cfg_path = _copy_short_sample_case(tmp_path / "forcing_missing", data)
-    return supy.validate_config(cfg_path, forcing="on", science_fixes="off")
+    report = supy.validate_config(cfg_path, forcing="on", science_fixes="off")
+    forcing_hits = _rule_issues(report, "forcing_data")
+    assert forcing_hits and {i.code for i in forcing_hits} == {"A.FORCING"}
+    return report
 
 
 def _forcing_on_clean(
@@ -428,12 +431,17 @@ def _restart_missing_checkpoint_reports(
     cfg_path = _copy_short_sample_case(
         tmp_path / "restart_missing", _load_sample_dict()
     )
-    return supy.validate_config(
+    report = supy.validate_config(
         cfg_path,
         forcing="on",
         science_fixes="off",
         checkpoint=tmp_path / "missing_checkpoint.json",
     )
+    restart_hits = _rule_issues(report, "restart_readiness")
+    assert [(i.code, i.yaml_path) for i in restart_hits] == [
+        ("C.RUNTIME.RESTART_INVALID", "checkpoint")
+    ]
+    return report
 
 
 def _backend_unavailable_reports(

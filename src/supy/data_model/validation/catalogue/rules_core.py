@@ -869,11 +869,6 @@ def _when_stebbs_capacitance_default(view: TypedConfigView) -> bool:
     return code == 0
 
 
-def _when_never(_view: TypedConfigView) -> bool:
-    """Predicate: reserved catalogue rule with no active implementation yet."""
-    return False
-
-
 # Canonical catalogue metadata for built-in structural, forcing,
 # model-compatibility, and scientific fix rules.
 STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
@@ -1149,25 +1144,6 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         writes=("sites.*.initial_states",),
         depends_on=("land_cover",),
         when_description="active non-water surfaces with a null or over-capacity soilstore",
-        level="config_runnable",
-    ),
-    "hot_cold_run_switch": RuleMetadata(
-        rule_id="hot_cold_run_switch",
-        description=(
-            "Reserved catalogue entry for aligning initial states with a warm or "
-            "cold start. No check or fix implements it yet, so it is always "
-            "recorded as skipped and changes nothing."
-        ),
-        category="INITIAL_STATES",
-        blocking_class="advisory",
-        fix="multiple",
-        physics=True,
-        destructive=False,
-        reads=("model.control.start_time", "sites.*.initial_states"),
-        writes=("sites.*.initial_states",),
-        depends_on=("geographic",),
-        when=_when_never,
-        when_description="never (reserved; no planner implemented yet)",
         level="config_runnable",
     ),
     "dls_timezone_fix": RuleMetadata(

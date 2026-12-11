@@ -1,24 +1,19 @@
-"""Rule-by-rule witnesses for the unified validator catalogue (#2367 W2A-1, #2103 F-15b).
+"""Rule-by-rule reporting, quiet, and non-applicable cases for the validator catalogue (#2753).
 
-Every rule in ``RulesRegistry.catalogue()`` has a witness here: a small, named
-mutation of the bundled sample configuration that makes the rule fire through
-the public ``supy.validate_config`` entry point, and a control that leaves it
-quiet. Each witness asserts the rule's own ``Issue`` (``rule_id``, severity,
-code, path), the report verdict, and the rule's ``rule_evaluations`` record, so
-a rule that stops firing, fires under another rule's name, stops blocking, or is
-silently skipped fails here rather than passing on a mock.
+Every rule in ``RulesRegistry.catalogue()`` is enumerated directly and tested
+through public entry points for:
 
-``test_every_catalogue_rule_has_a_witness`` keeps the table complete: adding a
-rule to the catalogue without a witness fails it. Rules only reachable through a
-compiled ``SUEWSSimulation`` (``run_period`` with a blocking backend) are
-witnessed in ``test_validator_readiness_execution.py`` and named in
-``NATIVE_WITNESSES``.
+1. a case where it reports under its own ``rule_id`` at the expected severity,
+   code, and verdict;
+2. a case where it applies (``status == "completed"``) and does not report any
+   non-``PASS`` finding (``issue_count == 0``); and
+3. for every rule with a schema read condition or guard, a case where it does
+   not apply (``status == "skipped"``, empty ``blocked_by``, zero findings).
 """
 
 from __future__ import annotations
 
-import ast
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import copy
 from dataclasses import dataclass, field, fields
 from functools import lru_cache
@@ -32,15 +27,32 @@ import pytest
 import yaml
 
 import supy
+from supy import SUEWSSimulation
 import supy.data_model.validation as validation_pkg
 from supy.data_model.validation import (
+    RuleApplicability,
     RuleMetadata,
     ValidationReport,
     build_recheck_dependency_graph,
+    decide_rule_applicability,
     resolve_rule_execution_order,
 )
 from supy.data_model.validation.catalogue import RulesRegistry
-from supy.data_model.validation.pipeline.patches import plan_seasonal_patches
+from supy.data_model.validation.core.yaml_helpers import (
+    get_mean_annual_air_temperature,
+    get_mean_monthly_air_temperature,
+    get_monthly_air_temperature_diffmax,
+)
+from supy.data_model.validation.pipeline.document import apply_patches_in_place
+from supy.data_model.validation.pipeline.patches import (
+    plan_model_dependent_nullification_patches,
+    plan_seasonal_patches,
+    plan_setpointmethod_patches,
+    plan_surface_temperature_patches,
+)
+from supy.data_model.validation.pipeline.science_checks import (
+    _START_DATE_PLANNER_RULES,
+)
 from supy.data_model.validation.rules.typed_view import TypedConfigView
 
 pytestmark = [
@@ -49,7 +61,8 @@ pytestmark = [
     pytest.mark.contract("C-VALID"),
 ]
 
-Mutation = Callable[[dict], None]
+Mutation = Callable[[dict[str, Any]], None]
+CaseRunner = Callable[[Path, pytest.MonkeyPatch], ValidationReport]
 
 
 # ---------------------------------------------------------------------------
@@ -59,6 +72,7 @@ Mutation = Callable[[dict], None]
 
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 _YAML_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
+_SHORT_FORCING_ROWS = 48  # 2 hourly days (2012-01-01 .. 2012-01-02)
 
 
 @lru_cache(maxsize=1)
@@ -72,52 +86,89 @@ def _sample_data_files() -> dict[str, bytes]:
 
 
 @lru_cache(maxsize=1)
-def _sample_dict_template() -> dict:
+def _short_forcing_lines() -> list[str]:
+    """Return header + first 48 hourly rows of the bundled forcing file."""
+    raw_lines = (
+        _sample_data_files()["Kc_2012_data_60.txt"]
+        .decode("utf-8")
+        .splitlines(keepends=True)
+    )
+    return raw_lines[: 1 + _SHORT_FORCING_ROWS]
+
+
+@lru_cache(maxsize=1)
+def _sample_dict_template() -> dict[str, Any]:
     text = _sample_data_files()["sample_config.yml"].decode("utf-8")
     return yaml.load(text, Loader=_YAML_LOADER)
 
 
-def _load_sample_dict() -> dict:
+def _load_sample_dict() -> dict[str, Any]:
     return copy.deepcopy(_sample_dict_template())
 
 
-def _copy_sample_case(dest_dir: Path, data: dict) -> Path:
-    """Copy the bundled sample case (config + forcing) and write *data* as its config."""
+def _copy_short_sample_case(dest_dir: Path, data: dict[str, Any]) -> Path:
+    """Write *data* beside a 2-day forcing slice so file-backed checks stay fast."""
     dest_dir.mkdir(parents=True, exist_ok=True)
     for name, content in _sample_data_files().items():
-        (dest_dir / name).write_bytes(content)
+        if name == "Kc_2012_data_60.txt":
+            (dest_dir / name).write_text(
+                "".join(_short_forcing_lines()), encoding="utf-8"
+            )
+        else:
+            (dest_dir / name).write_bytes(content)
+    cfg = copy.deepcopy(data)
+    cfg["model"]["control"]["start_time"] = "2012-01-01"
+    cfg["model"]["control"]["end_time"] = "2012-01-02"
     cfg_path = dest_dir / "sample_config.yml"
     cfg_path.write_text(
-        yaml.dump(data, Dumper=_YAML_DUMPER, default_flow_style=False, sort_keys=False),
+        yaml.dump(cfg, Dumper=_YAML_DUMPER, default_flow_style=False, sort_keys=False),
         encoding="utf-8",
     )
     return cfg_path
 
 
-def _physics(data: dict) -> dict:
+def _physics(data: dict[str, Any]) -> dict[str, Any]:
     return data["model"]["physics"]
 
 
-def _props(data: dict) -> dict:
+def _props(data: dict[str, Any]) -> dict[str, Any]:
     return data["sites"][0]["properties"]
 
 
-def _states(data: dict) -> dict:
+def _states(data: dict[str, Any]) -> dict[str, Any]:
     return data["sites"][0]["initial_states"]
 
 
-def _enable_stebbs(data: dict) -> None:
+def _enable_stebbs(data: dict[str, Any]) -> None:
     _physics(data)["stebbs"]["enabled"] = True
+
+
+def _disable_stebbs(data: dict[str, Any]) -> None:
+    _physics(data)["stebbs"]["enabled"] = False
 
 
 def _evaluation(report: ValidationReport, rule_id: str) -> dict[str, Any] | None:
     records = [r for r in report.rule_evaluations if r["rule_id"] == rule_id]
+    # ``SUEWSSimulation.check_readiness()`` runs an inner ``forcing="off"``
+    # config pass (recording runtime rules as ``skipped``) before appending
+    # the live simulation readiness record for the same ``rule_id``.
+    if (
+        len(records) == 2
+        and records[0]["status"] == "skipped"
+        and records[0]["issue_count"] == 0
+        and not records[0].get("blocked_by")
+    ):
+        return records[1]
     assert len(records) <= 1, f"{rule_id} evaluated more than once: {records}"
     return records[0] if records else None
 
 
-def _rule_issues(report: ValidationReport, rule_id: str) -> list:
+def _rule_issues(report: ValidationReport, rule_id: str) -> list[Any]:
     return [i for i in report.issues if i.rule_id == rule_id]
+
+
+def _non_pass_rule_issues(report: ValidationReport, rule_id: str) -> list[Any]:
+    return [i for i in _rule_issues(report, rule_id) if i.severity != "PASS"]
 
 
 def _matches(issue: Any, severity: str, code: str) -> bool:
@@ -126,58 +177,67 @@ def _matches(issue: Any, severity: str, code: str) -> bool:
     )
 
 
+def _has_read_condition_or_guard(rule_id: str, meta: RuleMetadata) -> bool:
+    """Return True when *rule_id* is gated by schema read conditions or a guard."""
+    return bool(
+        meta.is_conditional
+        or rule_id in _START_DATE_PLANNER_RULES
+        or meta.level == "run_ready"
+    )
+
+
 # ---------------------------------------------------------------------------
-# Witness table
+# Mutations and cached in-memory runners
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class Witness:
-    """One rule's trigger and control through ``supy.validate_config``.
+_IN_MEMORY_REPORT_CACHE: dict[
+    tuple[bool, Mutation | None, tuple[tuple[str, Any], ...]], ValidationReport
+] = {}
 
-    Parameters
-    ----------
-    trigger : Mutation
-        Edit applied to the sample dict that makes the rule fire.
-    severity, code : str
-        Severity and issue code the rule must emit under its own ``rule_id``.
-        ``code`` matches exactly, or as the first element of a comma-joined code.
-    verdict : str
-        Report verdict after the trigger.
-    yaml_path : str or None
-        Expected ``Issue.yaml_path`` of the matching issue (``None`` skips the check).
-    control : Mutation or None
-        Edit producing the quiet case; ``None`` uses the unmutated sample.
-    control_status : str
-        Expected ``rule_evaluations`` status in the control (``completed`` or
-        ``skipped`` for ``when``-gated rules).
-    stebbs : bool
-        Enable STEBBS (dev mode) before both trigger and control.
-    kwargs : dict
-        Extra ``validate_config`` keyword arguments.
-    """
 
-    trigger: Mutation
-    severity: str
-    code: str
-    verdict: str
-    yaml_path: str | None = None
-    control: Mutation | None = None
-    control_status: str = "completed"
-    stebbs: bool = False
-    kwargs: dict = field(default_factory=dict)
+def _run_in_memory(
+    mutate: Mutation | None = None,
+    *,
+    stebbs: bool = False,
+    kwargs: Mapping[str, Any] | None = None,
+    cacheable: bool = False,
+) -> CaseRunner:
+    """Build a ``CaseRunner`` calling ``supy.validate_config`` on an in-memory dict."""
+    extra_kwargs = dict(kwargs or {})
+
+    def _run(_tmp_path: Path, _monkeypatch: pytest.MonkeyPatch) -> ValidationReport:
+        if cacheable:
+            cache_key = (stebbs, mutate, tuple(sorted(extra_kwargs.items())))
+            cached = _IN_MEMORY_REPORT_CACHE.get(cache_key)
+            if cached is not None:
+                return cached
+        data = _load_sample_dict()
+        if stebbs:
+            _enable_stebbs(data)
+        if mutate is not None:
+            mutate(data)
+        call_kwargs = {"mode": "dev", "science_fixes": "suggest", **extra_kwargs}
+        report = supy.validate_config(data, **call_kwargs)
+        if cacheable:
+            _IN_MEMORY_REPORT_CACHE[cache_key] = report
+        return report
+
+    return _run
 
 
 def _bump_paved_sfr(delta: float) -> Mutation:
-    def _mutate(data: dict) -> None:
+    def _mutate(data: dict[str, Any]) -> None:
         sfr = _props(data)["land_cover"]["paved"]["sfr"]
         sfr["value"] += delta
 
     return _mutate
 
 
-def _set(path: tuple[str, ...], value: Any, root: Callable[[dict], dict]) -> Mutation:
-    def _mutate(data: dict) -> None:
+def _set(
+    path: tuple[str, ...], value: Any, root: Callable[[dict[str, Any]], dict[str, Any]]
+) -> Mutation:
+    def _mutate(data: dict[str, Any]) -> None:
         node = root(data)
         for key in path[:-1]:
             node = node[key]
@@ -186,19 +246,23 @@ def _set(path: tuple[str, ...], value: Any, root: Callable[[dict], dict]) -> Mut
     return _mutate
 
 
-def _pop(key: str, root: Callable[[dict], dict]) -> Mutation:
-    def _mutate(data: dict) -> None:
+def _pop(key: str, root: Callable[[dict[str, Any]], dict[str, Any]]) -> Mutation:
+    def _mutate(data: dict[str, Any]) -> None:
         root(data).pop(key)
 
     return _mutate
 
 
-def _vertical_layer_mismatch(data: dict) -> None:
+def _vertical_layer_mismatch(data: dict[str, Any]) -> None:
     _physics(data)["net_radiation"] = {"value": 1003}
     _props(data)["vertical_layers"]["nlayer"] = {"value": 5}
 
 
-def _active_irrigation_unpaired_end(data: dict) -> None:
+def _enable_spartacus(data: dict[str, Any]) -> None:
+    _physics(data)["net_radiation"] = {"value": 1003}
+
+
+def _active_irrigation_unpaired_end(data: dict[str, Any]) -> None:
     _physics(data)["water_use"] = {"value": 0}
     irrigation = _props(data)["irrigation"]
     for day in irrigation["daywat"]:
@@ -207,337 +271,619 @@ def _active_irrigation_unpaired_end(data: dict) -> None:
     irrigation["ie_end"] = {"value": 0}
 
 
-def _alb_min_above_alb_max(data: dict) -> None:
+def _active_irrigation_valid_window(data: dict[str, Any]) -> None:
+    _physics(data)["water_use"] = {"value": 0}
+    irrigation = _props(data)["irrigation"]
+    irrigation["daywat"]["monday"] = 1.0
+    irrigation["ie_start"] = {"value": 152}
+    irrigation["ie_end"] = {"value": 243}
+
+
+def _all_surfaces_active_clean_land_cover(data: dict[str, Any]) -> None:
+    """Give every land-cover surface a positive fraction summing to 1.0 with valid soilstore."""
+    land_cover = _props(data)["land_cover"]
+    initial_states = _states(data)
+    transferred = 0.0
+    for surf in ("bldgs", "evetr", "dectr", "grass", "bsoil", "water"):
+        props = land_cover[surf]
+        if float(props["sfr"]["value"]) <= 0.0:
+            props["sfr"]["value"] = 0.01
+            transferred += 0.01
+            if surf != "water" and surf in initial_states:
+                initial_states[surf]["soilstore"] = {"value": 50.0}
+    land_cover["paved"]["sfr"]["value"] = round(
+        float(land_cover["paved"]["sfr"]["value"]) - transferred, 6
+    )
+
+
+def _geometry_consistent_faibldg(data: dict[str, Any]) -> None:
+    """Set ``bldgs.faibldg`` inside the geometry-advisory band for the sample site."""
+    _props(data)["land_cover"]["bldgs"]["faibldg"] = {"value": 0.19}
+
+
+def _alb_min_above_alb_max(data: dict[str, Any]) -> None:
     dectr = _props(data)["land_cover"]["dectr"]
     dectr["alb_min"] = {"value": 0.3}
     dectr["alb_max"] = {"value": 0.1}
 
 
-def _provided_capacitance_with_unit_fraction(data: dict) -> None:
+def _provided_capacitance_with_unit_fraction(data: dict[str, Any]) -> None:
     _physics(data)["stebbs"]["capacitance"] = "provided"
     _props(data)["building_archetype"]["fraction_heat_capacity_wall_external"] = {
         "value": 1.0
     }
 
 
-def _non_binary_hot_water_profile(data: dict) -> None:
+def _stebbs_capacitance_provided(data: dict[str, Any]) -> None:
+    _enable_stebbs(data)
+    _physics(data)["stebbs"]["capacitance"] = "provided"
+
+
+def _enable_stebbs_same_albedo_checked(data: dict[str, Any]) -> None:
+    _enable_stebbs(data)
+    _physics(data)["stebbs"]["same_albedo_wall"] = {"value": 1}
+    _physics(data)["stebbs"]["same_albedo_roof"] = {"value": 1}
+
+
+def _enable_stebbs_same_emissivity_checked(data: dict[str, Any]) -> None:
+    _enable_stebbs(data)
+    _physics(data)["stebbs"]["same_emissivity_wall"] = {"value": 1}
+    _physics(data)["stebbs"]["same_emissivity_roof"] = {"value": 1}
+
+
+def _non_binary_hot_water_profile(data: dict[str, Any]) -> None:
     profile = _props(data)["stebbs"]["profile_flow_hot_water"]["working_day"]
     profile[next(iter(profile))] = 0.5
 
 
-def _internal_shading_out_of_range(data: dict) -> None:
+def _internal_shading_out_of_range(data: dict[str, Any]) -> None:
     _props(data)["stebbs"]["internal_shading"] = {"value": 1}
     _props(data)["stebbs"]["reduction_factor_shading"] = {"value": 5.0}
 
 
-def _no_start_time(data: dict) -> None:
+def _no_start_time(data: dict[str, Any]) -> None:
     data["model"]["control"]["start_time"] = None
 
 
-def _disable_stebbs(data: dict) -> None:
-    _physics(data)["stebbs"]["enabled"] = False
+def _aligned_surface_temperatures(data: dict[str, Any]) -> None:
+    plan = plan_surface_temperature_patches(
+        data,
+        start_date="2012-01-01",
+        get_monthly_temp=get_mean_monthly_air_temperature,
+        get_diffmax_temp=get_monthly_air_temperature_diffmax,
+        get_annual_temp=get_mean_annual_air_temperature,
+    )
+    apply_patches_in_place(data, plan.patches)
 
 
-WITNESSES: dict[str, Witness] = {
-    # --- Phase A ------------------------------------------------------------
-    "experimental_features": Witness(
-        trigger=_enable_stebbs,
+def _aligned_seasonal_lai_albedo(data: dict[str, Any]) -> None:
+    plan = plan_seasonal_patches(data, start_date="2012-01-01", model_year=2012)
+    apply_patches_in_place(data, plan.patches)
+
+
+def _nulled_disabled_schemes(data: dict[str, Any]) -> None:
+    plan = plan_model_dependent_nullification_patches(data)
+    apply_patches_in_place(data, plan.patches)
+
+
+def _cleaned_stebbs_setpoints(data: dict[str, Any]) -> None:
+    _enable_stebbs(data)
+    plan = plan_setpointmethod_patches(data)
+    apply_patches_in_place(data, plan.patches)
+
+
+# ---------------------------------------------------------------------------
+# File-backed runtime-readiness runners (short 2-day forcing slice)
+# ---------------------------------------------------------------------------
+
+
+def _forcing_missing_reports(
+    tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+) -> ValidationReport:
+    data = _load_sample_dict()
+    data["model"]["control"]["forcing"]["file"] = {"value": "no_such_forcing.txt"}
+    cfg_path = _copy_short_sample_case(tmp_path / "forcing_missing", data)
+    return supy.validate_config(cfg_path, forcing="on", science_fixes="off")
+
+
+def _forcing_on_clean(
+    tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+) -> ValidationReport:
+    cfg_path = _copy_short_sample_case(tmp_path / "forcing_clean", _load_sample_dict())
+    return supy.validate_config(cfg_path, forcing="on", science_fixes="off")
+
+
+def _forcing_off_skipped(
+    tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+) -> ValidationReport:
+    cfg_path = _copy_short_sample_case(tmp_path / "forcing_off", _load_sample_dict())
+    return supy.validate_config(cfg_path, forcing="off", science_fixes="off")
+
+
+def _critical_physics_missing_reports(
+    _tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+) -> ValidationReport:
+    """Missing critical physics reports via ``critical_physics_nulls`` when schema_completeness is bypassed."""
+    data = _load_sample_dict()
+    _physics(data).pop("net_radiation")
+    with pytest.warns(DeprecationWarning, match="next formal release"):
+        return supy.validate_config(data, mode="dev", pipeline="C")
+
+
+def _run_period_outside_forcing_reports(
+    tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+) -> ValidationReport:
+    """A run period outside the short forcing file makes ``run_period`` report."""
+    cfg_path = _copy_short_sample_case(
+        tmp_path / "run_period_outside", _load_sample_dict()
+    )
+    return SUEWSSimulation(cfg_path).check_readiness(
+        start_date="2030-01-01", end_date="2030-02-01"
+    )
+
+
+def _restart_missing_checkpoint_reports(
+    tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+) -> ValidationReport:
+    cfg_path = _copy_short_sample_case(
+        tmp_path / "restart_missing", _load_sample_dict()
+    )
+    return supy.validate_config(
+        cfg_path,
+        forcing="on",
+        science_fixes="off",
+        checkpoint=tmp_path / "missing_checkpoint.json",
+    )
+
+
+def _backend_unavailable_reports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> ValidationReport:
+    """Stub only the compiled Rust extension loader so the unit lane is deterministic."""
+    run_rust = import_module("supy._run_rust")
+
+    def _unavailable() -> object:
+        raise RuntimeError("backend deliberately unavailable")
+
+    monkeypatch.setattr(run_rust, "_check_rust_available", _unavailable)
+    cfg_path = _copy_short_sample_case(
+        tmp_path / "backend_unavailable", _load_sample_dict()
+    )
+    return SUEWSSimulation(cfg_path).check_readiness()
+
+
+def _backend_available_quiet(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> ValidationReport:
+    """Stub only the compiled Rust extension loader so the unit lane is deterministic."""
+    run_rust = import_module("supy._run_rust")
+    monkeypatch.setattr(run_rust, "_check_rust_available", object)
+    monkeypatch.setattr(run_rust, "_validate_output_layout", lambda *_a, **_k: None)
+    cfg_path = _copy_short_sample_case(
+        tmp_path / "backend_available", _load_sample_dict()
+    )
+    return supy.validate_config(cfg_path, forcing="on", science_fixes="off")
+
+
+# ---------------------------------------------------------------------------
+# Unified catalogue case table (100% of RulesRegistry.catalogue())
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RuleCaseSpec:
+    """Reporting, applicable-quiet, and optional non-applicable cases for one rule."""
+
+    reports: CaseRunner
+    severity: str
+    code: str
+    verdict: str
+    applies_quiet: CaseRunner
+    yaml_path: str | None = None
+    not_applicable: CaseRunner | None = None
+    extra_not_applicable: tuple[CaseRunner, ...] = field(default_factory=tuple)
+
+
+_QUIET_DEFAULT = _run_in_memory(cacheable=True)
+_QUIET_STEBBS = _run_in_memory(stebbs=True, cacheable=True)
+_SKIP_STEBBS_OFF = _run_in_memory(_disable_stebbs, cacheable=True)
+_SKIP_NO_START_TIME = _run_in_memory(_no_start_time, cacheable=True)
+
+
+RULE_CASES: dict[str, RuleCaseSpec] = {
+    # --- Policy and structure -----------------------------------------------
+    "experimental_features": RuleCaseSpec(
+        reports=_run_in_memory(_enable_stebbs, kwargs={"mode": "public"}),
         severity="ERROR",
         code="MODE.PUBLIC.RESTRICTED_FEATURE",
         verdict="cannot_run",
         yaml_path="model.physics",
-        kwargs={"mode": "public"},
+        applies_quiet=_run_in_memory(kwargs={"mode": "public"}, cacheable=True),
     ),
-    "schema_completeness": Witness(
-        trigger=_pop("net_radiation", _physics),
+    "schema_completeness": RuleCaseSpec(
+        reports=_run_in_memory(_pop("net_radiation", _physics)),
         severity="ERROR",
         code="A.MISSING_PARAM.CRITICAL",
         verdict="cannot_run",
         yaml_path="model.physics.net_radiation",
+        applies_quiet=_QUIET_DEFAULT,
     ),
-    "vertical_layer_dimensions": Witness(
-        trigger=_vertical_layer_mismatch,
+    "vertical_layer_dimensions": RuleCaseSpec(
+        reports=_run_in_memory(_vertical_layer_mismatch),
         severity="ERROR",
         code="A.DIMENSION_MISMATCH",
         verdict="cannot_run",
         yaml_path="sites[0].properties.vertical_layers.veg_frac",
-        control_status="skipped",
+        applies_quiet=_run_in_memory(_enable_spartacus, cacheable=True),
+        not_applicable=_QUIET_DEFAULT,
     ),
-    # --- Phase B invariants -------------------------------------------------
-    "physics_params": Witness(
-        trigger=_set(("roughness_sublayer",), {"value": None}, _physics),
+    # --- Core configuration checks ------------------------------------------
+    "physics_params": RuleCaseSpec(
+        reports=_run_in_memory(
+            _set(("roughness_sublayer",), {"value": None}, _physics)
+        ),
         severity="ERROR",
         code="PHYSICS.MODEL_PHYSICS_ROUGHNESS_SUBLAYER",
         verdict="cannot_run",
         yaml_path="model.physics.roughness_sublayer",
+        applies_quiet=_QUIET_DEFAULT,
     ),
-    "option_dependencies": Witness(
-        trigger=_set(("stability",), {"value": 4}, _physics),
+    "option_dependencies": RuleCaseSpec(
+        reports=_run_in_memory(_set(("stability",), {"value": 4}, _physics)),
         severity="ERROR",
         code="MODEL_OPTIONS.RSLMETHOD-STABILITYMETHOD",
         verdict="cannot_run",
+        applies_quiet=_QUIET_DEFAULT,
     ),
-    "land_cover": Witness(
-        trigger=_bump_paved_sfr(0.2),
+    "land_cover": RuleCaseSpec(
+        reports=_run_in_memory(_bump_paved_sfr(0.2)),
         severity="ERROR",
         code="LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR",
         verdict="cannot_run",
         yaml_path="paved.sfr",
+        applies_quiet=_run_in_memory(
+            _all_surfaces_active_clean_land_cover, cacheable=True
+        ),
     ),
-    "geographic": Witness(
-        trigger=_set(("lat",), {"value": None}, _props),
+    "geographic": RuleCaseSpec(
+        reports=_run_in_memory(_set(("lat",), {"value": None}, _props)),
         severity="ERROR",
         code="GEOGRAPHY.LAT",
         verdict="cannot_run",
+        applies_quiet=_QUIET_DEFAULT,
     ),
-    "irrigation": Witness(
-        trigger=_active_irrigation_unpaired_end,
+    "irrigation": RuleCaseSpec(
+        reports=_run_in_memory(_active_irrigation_unpaired_end),
         severity="ERROR",
         code="IRRIGATION.IE_END.OUT_OF_RANGE",
         verdict="cannot_run",
-        control_status="skipped",
+        applies_quiet=_run_in_memory(
+            _active_irrigation_valid_window, cacheable=True
+        ),
+        not_applicable=_QUIET_DEFAULT,
     ),
-    "forcing_height": Witness(
-        trigger=_set(("z",), {"value": 2.0}, _props),
+    "forcing_height": RuleCaseSpec(
+        reports=_run_in_memory(_set(("z",), {"value": 2.0}, _props)),
         severity="ERROR",
         code="FORCING.PROPERTIES_Z",
         verdict="cannot_run",
         yaml_path="properties.z",
+        applies_quiet=_QUIET_DEFAULT,
     ),
-    "morphology": Witness(
-        trigger=_set(("land_cover", "bldgs", "faibldg"), {"value": 0.0}, _props),
+    "morphology": RuleCaseSpec(
+        reports=_run_in_memory(
+            _set(("land_cover", "bldgs", "faibldg"), {"value": 0.0}, _props)
+        ),
         severity="ERROR",
         code="LAND_COVER.MORPHOLOGY.FAI_NOT_POSITIVE",
         verdict="cannot_run",
         yaml_path="bldgs.faibldg",
+        applies_quiet=_run_in_memory(_geometry_consistent_faibldg, cacheable=True),
     ),
-    "veg_albedo": Witness(
-        trigger=_set(("dectr", "alb_id"), {"value": None}, _states),
+    "veg_albedo": RuleCaseSpec(
+        reports=_run_in_memory(_set(("dectr", "alb_id"), {"value": None}, _states)),
         severity="INFO",
         code="SEASONAL.DECTR_ALB_ID",
         verdict="config_runnable",
         yaml_path="dectr.alb_id",
+        applies_quiet=_QUIET_DEFAULT,
     ),
-    "archetype_properties": Witness(
-        trigger=_set(
-            ("building_archetype", "reflectivity_wall_external"),
-            {"value": 0.9},
-            _props,
+    # --- STEBBS and building archetype checks -------------------------------
+    "archetype_properties": RuleCaseSpec(
+        reports=_run_in_memory(
+            _set(
+                ("building_archetype", "reflectivity_wall_external"),
+                {"value": 0.9},
+                _props,
+            ),
+            stebbs=True,
         ),
         severity="ERROR",
         code="ARCHETYPE.REFLECTIVITY_WALL_EXTERNAL",
         verdict="cannot_run",
-        stebbs=True,
+        applies_quiet=_QUIET_STEBBS,
+        not_applicable=_SKIP_STEBBS_OFF,
     ),
-    "occupants_metabolism": Witness(
-        trigger=_set(("building_archetype", "occupants"), {"value": 0.0}, _props),
+    "occupants_metabolism": RuleCaseSpec(
+        reports=_run_in_memory(
+            _set(("building_archetype", "occupants"), {"value": 0.0}, _props),
+            stebbs=True,
+        ),
         severity="ERROR",
         code="MODEL_OPTIONS.BUILDING_ARCHETYPE_PROFILE_METABOLISM",
         verdict="cannot_run",
         yaml_path="building_archetype.profile_metabolism",
-        stebbs=True,
+        applies_quiet=_QUIET_STEBBS,
+        not_applicable=_SKIP_STEBBS_OFF,
     ),
-    "daylight_control": Witness(
-        trigger=_set(("stebbs", "daylight_control"), {"value": 2}, _props),
+    "daylight_control": RuleCaseSpec(
+        reports=_run_in_memory(
+            _set(("stebbs", "daylight_control"), {"value": 2}, _props),
+            stebbs=True,
+        ),
         severity="ERROR",
         code="MODEL_OPTIONS.STEBBS_DAYLIGHT_CONTROL",
         verdict="cannot_run",
         yaml_path="stebbs.daylight_control",
-        stebbs=True,
+        applies_quiet=_QUIET_STEBBS,
+        not_applicable=_SKIP_STEBBS_OFF,
     ),
-    "internal_shading": Witness(
-        trigger=_internal_shading_out_of_range,
+    "internal_shading": RuleCaseSpec(
+        reports=_run_in_memory(_internal_shading_out_of_range, stebbs=True),
         severity="ERROR",
         code="STEBBS.REDUCTION_FACTOR_SHADING.OUT_OF_RANGE",
         verdict="cannot_run",
         yaml_path="stebbs.reduction_factor_shading",
-        stebbs=True,
+        applies_quiet=_QUIET_STEBBS,
+        not_applicable=_SKIP_STEBBS_OFF,
     ),
-    "stebbs_props": Witness(
-        trigger=_non_binary_hot_water_profile,
+    "stebbs_props": RuleCaseSpec(
+        reports=_run_in_memory(_non_binary_hot_water_profile, stebbs=True),
         severity="ERROR",
         code="MODEL_OPTIONS.STEBBS_PROFILE_FLOW_HOT_WATER_WORKING_DAY_1",
         verdict="cannot_run",
-        stebbs=True,
+        applies_quiet=_QUIET_STEBBS,
+        not_applicable=_SKIP_STEBBS_OFF,
     ),
-    "setpoint": Witness(
-        trigger=_pop(
-            "setpoint_temperature_cooling_air",
-            lambda d: _props(d)["building_archetype"],
+    "setpoint": RuleCaseSpec(
+        reports=_run_in_memory(
+            _pop(
+                "setpoint_temperature_cooling_air",
+                lambda d: _props(d)["building_archetype"],
+            ),
+            stebbs=True,
         ),
         severity="ERROR",
         code="MODEL_OPTIONS.SETPOINT_TEMPERATURE_COOLING_AIR",
         verdict="cannot_run",
-        stebbs=True,
+        applies_quiet=_QUIET_STEBBS,
+        not_applicable=_SKIP_STEBBS_OFF,
     ),
-    "rcmethod": Witness(
-        trigger=_provided_capacitance_with_unit_fraction,
+    "rcmethod": RuleCaseSpec(
+        reports=_run_in_memory(
+            _provided_capacitance_with_unit_fraction, stebbs=True
+        ),
         severity="ERROR",
         code="MODEL_OPTIONS.BUILDING_ARCHETYPE_FRACTION_HEAT_CAPACITY_WALL_EXTERNAL",
         verdict="cannot_run",
-        stebbs=True,
+        applies_quiet=_QUIET_STEBBS,
+        not_applicable=_SKIP_STEBBS_OFF,
     ),
-    # Same-surface advisories fire on the STEBBS sample (same_* disabled) and
-    # are skipped while STEBBS is off.
-    "same_albedo": Witness(
-        trigger=_enable_stebbs,
+    "same_albedo": RuleCaseSpec(
+        reports=_run_in_memory(_enable_stebbs),
         severity="WARNING",
         code="MODEL_OPTIONS.SAME_ALBEDO_WALL",
         verdict="config_runnable",
         yaml_path="same_albedo_wall",
-        control=_disable_stebbs,
-        control_status="skipped",
+        applies_quiet=_run_in_memory(
+            _enable_stebbs_same_albedo_checked, cacheable=True
+        ),
+        not_applicable=_SKIP_STEBBS_OFF,
     ),
-    "same_emissivity": Witness(
-        trigger=_enable_stebbs,
+    "same_emissivity": RuleCaseSpec(
+        reports=_run_in_memory(_enable_stebbs),
         severity="WARNING",
         code="MODEL_OPTIONS.SAME_EMISSIVITY_WALL",
         verdict="config_runnable",
         yaml_path="same_emissivity_wall",
-        control=_disable_stebbs,
-        control_status="skipped",
+        applies_quiet=_run_in_memory(
+            _enable_stebbs_same_emissivity_checked, cacheable=True
+        ),
+        not_applicable=_SKIP_STEBBS_OFF,
     ),
-    # --- Phase B scientific fix planners (suggest mode) ---------------------
-    "land_cover_fraction_fix": Witness(
-        trigger=_bump_paved_sfr(5e-5),
+    # --- Scientific fix planners (suggest mode) -----------------------------
+    "land_cover_fraction_fix": RuleCaseSpec(
+        reports=_run_in_memory(_bump_paved_sfr(5e-5)),
         severity="SUGGESTION",
         code="SCIENCE.PAVED_SFR",
         verdict="config_runnable",
         yaml_path="paved.sfr",
+        applies_quiet=_QUIET_DEFAULT,
     ),
-    "initial_state_temperatures": Witness(
-        trigger=_enable_stebbs,
+    "initial_state_temperatures": RuleCaseSpec(
+        reports=_run_in_memory(_enable_stebbs),
         severity="SUGGESTION",
         code="SCIENCE.STEBBS_TEMPERATURE_AIR_OUTDOOR_INITIAL",
         verdict="config_runnable",
         yaml_path="stebbs.temperature_air_outdoor_initial",
-        control=_no_start_time,
-        control_status="skipped",
+        applies_quiet=_run_in_memory(
+            _aligned_surface_temperatures, cacheable=True
+        ),
+        not_applicable=_SKIP_NO_START_TIME,
     ),
-    "seasonal_lai_albedo": Witness(
-        trigger=lambda data: None,
+    "seasonal_lai_albedo": RuleCaseSpec(
+        reports=_run_in_memory(),
         severity="SUGGESTION",
         code="SCIENCE.GRASS_ALB_ID",
         verdict="config_runnable",
         yaml_path="grass.alb_id",
-        control=_no_start_time,
-        control_status="skipped",
+        applies_quiet=_run_in_memory(_aligned_seasonal_lai_albedo, cacheable=True),
+        not_applicable=_SKIP_NO_START_TIME,
     ),
-    "soilstore_initialisation": Witness(
-        trigger=_set(("paved", "soilstore"), {"value": 1.0e6}, _states),
+    "soilstore_initialisation": RuleCaseSpec(
+        reports=_run_in_memory(
+            _set(("paved", "soilstore"), {"value": 1.0e6}, _states)
+        ),
         severity="SUGGESTION",
         code="SCIENCE.INITIAL_STATES_PAVED_SOILSTORE",
         verdict="config_runnable",
         yaml_path="initial_states.paved.soilstore",
+        applies_quiet=_QUIET_DEFAULT,
     ),
-    "dls_timezone_fix": Witness(
-        trigger=_pop("timezone", _props),
+    "dls_timezone_fix": RuleCaseSpec(
+        reports=_run_in_memory(_pop("timezone", _props)),
         severity="SUGGESTION",
         code="SCIENCE.TIMEZONE",
         verdict="config_runnable",
         yaml_path="timezone",
+        applies_quiet=_QUIET_DEFAULT,
+        not_applicable=_SKIP_NO_START_TIME,
     ),
-    "rcmethod_capacity_fix": Witness(
-        trigger=_set(
-            ("building_archetype", "fraction_heat_capacity_wall_external"),
-            {"value": 0.3},
-            _props,
+    "rcmethod_capacity_fix": RuleCaseSpec(
+        reports=_run_in_memory(
+            _set(
+                ("building_archetype", "fraction_heat_capacity_wall_external"),
+                {"value": 0.3},
+                _props,
+            ),
+            stebbs=True,
         ),
         severity="SUGGESTION",
         code="SCIENCE.BUILDING_ARCHETYPE_FRACTION_HEAT_CAPACITY_WALL_EXTERNAL",
         verdict="config_runnable",
-        stebbs=True,
+        applies_quiet=_QUIET_STEBBS,
+        not_applicable=_SKIP_STEBBS_OFF,
+        extra_not_applicable=(
+            _run_in_memory(_stebbs_capacitance_provided, cacheable=True),
+        ),
     ),
-    "disabled_scheme_nullification": Witness(
-        trigger=lambda data: None,
+    "disabled_scheme_nullification": RuleCaseSpec(
+        reports=_run_in_memory(),
         severity="SUGGESTION",
         code="SCIENCE.STEBBS",
         verdict="config_runnable",
         yaml_path="stebbs",
-        control=_enable_stebbs,
+        applies_quiet=_run_in_memory(_nulled_disabled_schemes, cacheable=True),
     ),
-    "setpoint_cleanup": Witness(
-        trigger=_enable_stebbs,
+    "setpoint_cleanup": RuleCaseSpec(
+        reports=_run_in_memory(_enable_stebbs),
         severity="SUGGESTION",
         code=(
             "SCIENCE.BUILDING_ARCHETYPE_PROFILE_SETPOINT_TEMPERATURE_HEATING_AIR_"
             "WORKING_DAY"
         ),
         verdict="config_runnable",
-        control=_disable_stebbs,
-        control_status="skipped",
+        applies_quiet=_run_in_memory(_cleaned_stebbs_setpoints, cacheable=True),
+        not_applicable=_SKIP_STEBBS_OFF,
     ),
-    "wwr_wall_window_cleanup": Witness(
-        trigger=_set(
-            ("building_archetype", "ratio_window_to_wall"), {"value": 0.0}, _props
+    "wwr_wall_window_cleanup": RuleCaseSpec(
+        reports=_run_in_memory(
+            _set(
+                ("building_archetype", "ratio_window_to_wall"),
+                {"value": 0.0},
+                _props,
+            ),
+            stebbs=True,
         ),
         severity="SUGGESTION",
         code="SCIENCE.STEBBS_CONVECTION_COEFFICIENT_WINDOW_INTERNAL",
         verdict="config_runnable",
         yaml_path="stebbs.convection_coefficient_window_internal",
-        stebbs=True,
+        applies_quiet=_QUIET_STEBBS,
+        not_applicable=_SKIP_STEBBS_OFF,
     ),
-    # --- Phase C ------------------------------------------------------------
-    "pydantic_model": Witness(
-        trigger=_alb_min_above_alb_max,
+    # --- Consistency and model checks ---------------------------------------
+    "pydantic_model": RuleCaseSpec(
+        reports=_run_in_memory(_alb_min_above_alb_max),
         severity="ERROR",
         code="C.PYDANTIC.VALUE_ERROR",
         verdict="cannot_run",
+        applies_quiet=_QUIET_DEFAULT,
+    ),
+    "critical_physics_nulls": RuleCaseSpec(
+        reports=_critical_physics_missing_reports,
+        severity="ERROR",
+        code="C.MISSING_PARAM.NET_RADIATION",
+        verdict="cannot_run",
+        yaml_path="model.physics.net_radiation",
+        applies_quiet=_QUIET_DEFAULT,
+    ),
+    "land_cover_sum_kernel": RuleCaseSpec(
+        reports=_run_in_memory(_bump_paved_sfr(0.2)),
+        severity="ERROR",
+        code="C.LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR",
+        verdict="cannot_run",
+        applies_quiet=_QUIET_DEFAULT,
+    ),
+    # --- Runtime readiness checks -------------------------------------------
+    "forcing_data": RuleCaseSpec(
+        reports=_forcing_missing_reports,
+        severity="ERROR",
+        code="A.FORCING",
+        verdict="cannot_run",
+        applies_quiet=_forcing_on_clean,
+        not_applicable=_forcing_off_skipped,
+    ),
+    "run_period": RuleCaseSpec(
+        reports=_run_period_outside_forcing_reports,
+        severity="ERROR",
+        code="A.FORCING.RUN_PERIOD",
+        verdict="cannot_run",
+        yaml_path="model.control.start_time",
+        applies_quiet=_forcing_on_clean,
+        not_applicable=_forcing_off_skipped,
+    ),
+    "restart_readiness": RuleCaseSpec(
+        reports=_restart_missing_checkpoint_reports,
+        severity="ERROR",
+        code="C.RUNTIME.RESTART_INVALID",
+        verdict="cannot_run",
+        yaml_path="checkpoint",
+        applies_quiet=_forcing_on_clean,
+        not_applicable=_forcing_off_skipped,
+    ),
+    "backend_readiness": RuleCaseSpec(
+        reports=_backend_unavailable_reports,
+        severity="ERROR",
+        code="C.RUNTIME.BACKEND_UNAVAILABLE",
+        verdict="cannot_run",
+        yaml_path="model.physics",
+        applies_quiet=_backend_available_quiet,
+        not_applicable=_forcing_off_skipped,
     ),
 }
 
-# Rules whose witness needs a different public entry point than a plain
-# in-memory ``validate_config`` call; each has a dedicated test below or in the
-# native file, and the completeness test checks the named test exists.
-SPECIAL_WITNESSES: dict[str, str] = {
-    "critical_physics_nulls": "test_critical_physics_nulls_and_sum_kernel_fire_in_phase_c_only_runs",
-    "land_cover_sum_kernel": "test_critical_physics_nulls_and_sum_kernel_fire_in_phase_c_only_runs",
-    "forcing_data": "test_file_based_runtime_rules_forcing_restart_and_backend",
-    "restart_readiness": "test_file_based_runtime_rules_forcing_restart_and_backend",
-    "backend_readiness": "test_file_based_runtime_rules_forcing_restart_and_backend",
-    "hot_cold_run_switch": "test_hot_cold_run_switch_is_declared_but_never_evaluated",
-}
-NATIVE_WITNESSES: dict[str, str] = {
-    "run_period": "test_check_readiness_run_period_and_blocking_backend",
-}
-_NATIVE_FILE = (
-    Path(__file__).resolve().parents[1]
-    / "native"
-    / "test_validator_readiness_execution.py"
-)
 
-
-_CONTROL_REPORT_CACHE: dict[
-    tuple[bool, Mutation | None, tuple[tuple[str, Any], ...]], ValidationReport
-] = {}
-
-
-def _validate_control(witness: Witness) -> ValidationReport:
-    """Validate and cache read-only control reports shared across catalogue witnesses."""
-    try:
-        cache_key = (
-            witness.stebbs,
-            witness.control,
-            tuple(sorted(witness.kwargs.items())),
+def verify_catalogue_case_table(
+    catalogue: Mapping[str, RuleMetadata],
+    cases: Mapping[str, RuleCaseSpec],
+) -> None:
+    """Assert that *cases* covers every rule in *catalogue* with all required cases."""
+    catalogue_ids = set(catalogue)
+    case_ids = set(cases)
+    assert case_ids == catalogue_ids, {
+        "missing_cases": sorted(catalogue_ids - case_ids),
+        "stale_cases": sorted(case_ids - catalogue_ids),
+    }
+    for rule_id, meta in catalogue.items():
+        spec = cases[rule_id]
+        assert callable(spec.reports), f"{rule_id}: missing reporting case"
+        assert callable(spec.applies_quiet), (
+            f"{rule_id}: missing applicable non-reporting case"
         )
-        hash(cache_key)
-    except TypeError:
-        return _validate(witness, witness.control)
-    cached = _CONTROL_REPORT_CACHE.get(cache_key)
-    if cached is None:
-        cached = _validate(witness, witness.control)
-        _CONTROL_REPORT_CACHE[cache_key] = cached
-    return cached
-
-
-def _validate(witness: Witness, mutate: Mutation | None) -> ValidationReport:
-    data = _load_sample_dict()
-    if witness.stebbs:
-        _enable_stebbs(data)
-    if mutate is not None:
-        mutate(data)
-    kwargs = {"mode": "dev", "science_fixes": "suggest", **witness.kwargs}
-    return supy.validate_config(data, **kwargs)
+        expected_conditional = _has_read_condition_or_guard(rule_id, meta)
+        if expected_conditional:
+            assert callable(spec.not_applicable), (
+                f"{rule_id}: rule has a read condition or guard and must have a "
+                "non-applicable case"
+            )
+        else:
+            assert spec.not_applicable is None, (
+                f"{rule_id}: unconditional rule should not declare a non-applicable case"
+            )
+            assert not spec.extra_not_applicable, (
+                f"{rule_id}: unconditional rule should not declare extra non-applicable cases"
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -545,94 +891,202 @@ def _validate(witness: Witness, mutate: Mutation | None) -> ValidationReport:
 # ---------------------------------------------------------------------------
 
 
-def test_every_catalogue_rule_has_a_witness() -> None:
-    """The witness tables cover the whole catalogue, and nothing outside it."""
-    catalogue = set(RulesRegistry.catalogue())
-    witnessed = set(WITNESSES) | set(SPECIAL_WITNESSES) | set(NATIVE_WITNESSES)
-    assert witnessed == catalogue, {
-        "missing_witness": sorted(catalogue - witnessed),
-        "stale_witness": sorted(witnessed - catalogue),
-    }
-    assert not set(WITNESSES) & (set(SPECIAL_WITNESSES) | set(NATIVE_WITNESSES))
+def test_every_catalogue_rule_has_required_cases() -> None:
+    """Every rule in ``RulesRegistry.catalogue()`` has reporting, quiet, and guard cases."""
+    catalogue = RulesRegistry.catalogue()
+    verify_catalogue_case_table(catalogue, RULE_CASES)
 
-    local_tests = {
-        node.name
-        for node in ast.parse(Path(__file__).read_text(encoding="utf-8")).body
-        if isinstance(node, ast.FunctionDef)
-    }
-    assert set(SPECIAL_WITNESSES.values()) <= local_tests
-    native_tests = {
-        node.name
-        for node in ast.parse(_NATIVE_FILE.read_text(encoding="utf-8")).body
-        if isinstance(node, ast.FunctionDef)
-    }
-    assert set(NATIVE_WITNESSES.values()) <= native_tests
+    sample_view = TypedConfigView.from_mapping(_load_sample_dict())
+    for rule_id, meta in catalogue.items():
+        if not _has_read_condition_or_guard(rule_id, meta):
+            assert decide_rule_applicability(meta, sample_view) == RuleApplicability(
+                "applies"
+            ), rule_id
 
 
-@pytest.mark.parametrize("rule_id", sorted(WITNESSES))
-def test_rule_fires_under_its_own_id_and_stays_quiet_in_control(rule_id: str) -> None:
-    """Trigger emits the rule's issue, verdict and evaluation; the control does not."""
-    witness = WITNESSES[rule_id]
-    blocking = witness.severity == "ERROR"
+def test_verify_catalogue_case_table_rejects_omissions() -> None:
+    """The completeness verifier fails when any required rule or case is omitted."""
+    unconditional = RuleMetadata(rule_id="uncond_rule")
+    read_when_rule = RuleMetadata(
+        rule_id="read_when_rule",
+        read_when_paths=("sites.*.properties.building_archetype",),
+    )
+    guarded_rule = RuleMetadata(
+        rule_id="guarded_rule",
+        when=lambda _view: True,
+    )
+    run_ready_rule = RuleMetadata(
+        rule_id="run_ready_rule",
+        level="run_ready",
+    )
+    stub_runner: CaseRunner = _QUIET_DEFAULT
+    full_spec = RuleCaseSpec(
+        reports=stub_runner,
+        severity="ERROR",
+        code="TEST.CODE",
+        verdict="cannot_run",
+        applies_quiet=stub_runner,
+        not_applicable=stub_runner,
+    )
+    uncond_spec = RuleCaseSpec(
+        reports=stub_runner,
+        severity="ERROR",
+        code="TEST.CODE",
+        verdict="cannot_run",
+        applies_quiet=stub_runner,
+    )
 
-    # ACT: trigger
-    report = _validate(witness, witness.trigger)
+    # Missing rule ID
+    with pytest.raises(AssertionError):
+        verify_catalogue_case_table({"uncond_rule": unconditional}, {})
 
-    # ASSERT: the rule's own issue, at the expected severity, code and path
-    hits = [
-        i
-        for i in _rule_issues(report, rule_id)
-        if _matches(i, witness.severity, witness.code)
-    ]
+    # Stale rule ID
+    with pytest.raises(AssertionError):
+        verify_catalogue_case_table({}, {"uncond_rule": uncond_spec})
+
+    # Missing reporting case
+    with pytest.raises(AssertionError, match="reporting"):
+        verify_catalogue_case_table(
+            {"uncond_rule": unconditional},
+            {
+                "uncond_rule": RuleCaseSpec(
+                    reports=None,  # type: ignore[arg-type]
+                    severity="ERROR",
+                    code="TEST.CODE",
+                    verdict="cannot_run",
+                    applies_quiet=stub_runner,
+                )
+            },
+        )
+
+    # Missing applicable non-reporting case
+    with pytest.raises(AssertionError, match="applicable non-reporting"):
+        verify_catalogue_case_table(
+            {"uncond_rule": unconditional},
+            {
+                "uncond_rule": RuleCaseSpec(
+                    reports=stub_runner,
+                    severity="ERROR",
+                    code="TEST.CODE",
+                    verdict="cannot_run",
+                    applies_quiet=None,  # type: ignore[arg-type]
+                )
+            },
+        )
+
+    # Missing non-applicable case on rules with read_when_paths, when guard, or run_ready level
+    for meta in (read_when_rule, guarded_rule, run_ready_rule):
+        with pytest.raises(AssertionError, match="non-applicable"):
+            verify_catalogue_case_table(
+                {meta.rule_id: meta},
+                {meta.rule_id: uncond_spec},
+            )
+
+    # Unexpected non-applicable case on an unconditional rule
+    with pytest.raises(AssertionError, match="unconditional"):
+        verify_catalogue_case_table(
+            {"uncond_rule": unconditional},
+            {"uncond_rule": full_spec},
+        )
+
+    # Complete synthetic table passes
+    verify_catalogue_case_table(
+        {
+            "uncond_rule": unconditional,
+            "read_when_rule": read_when_rule,
+            "guarded_rule": guarded_rule,
+            "run_ready_rule": run_ready_rule,
+        },
+        {
+            "uncond_rule": uncond_spec,
+            "read_when_rule": full_spec,
+            "guarded_rule": full_spec,
+            "run_ready_rule": full_spec,
+        },
+    )
+
+
+@pytest.mark.parametrize("rule_id", sorted(RulesRegistry.catalogue()))
+def test_every_catalogue_rule_reports_applies_quietly_and_respects_guards(
+    rule_id: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every catalogue rule reports when triggered, stays quiet when applicable, and skips when not applicable."""
+    catalogue = RulesRegistry.catalogue()
+    assert rule_id in RULE_CASES, f"Missing RULE_CASES entry for {rule_id!r}"
+    meta = catalogue[rule_id]
+    spec = RULE_CASES[rule_id]
+    blocking = spec.severity == "ERROR"
+
+    # 1. Case where the rule reports
+    report = spec.reports(tmp_path / "reports", monkeypatch)
+    non_pass = _non_pass_rule_issues(report, rule_id)
+    hits = [i for i in non_pass if _matches(i, spec.severity, spec.code)]
     assert hits, (
         rule_id,
         [(i.rule_id, i.severity, i.code, i.yaml_path) for i in report.issues],
     )
-    if witness.yaml_path is not None:
-        assert witness.yaml_path in {i.yaml_path for i in hits}
-    assert report.verdict == witness.verdict
+    if spec.yaml_path is not None:
+        assert spec.yaml_path in {i.yaml_path for i in hits}
+    assert report.verdict == spec.verdict, (rule_id, report.verdict, report.errors)
     if blocking:
         assert any(e.rule_id == rule_id for e in report.errors)
-    if witness.severity == "SUGGESTION":
+    if spec.severity == "SUGGESTION":
         assert all(i.suggested_value is not None for i in hits)
         assert all(not i.applied_fix for i in hits)
 
     record = _evaluation(report, rule_id)
-    assert record is not None and record["status"] == "completed", record
-    assert record["issue_count"] >= len([i for i in hits if i.severity != "PASS"]), (
-        record
+    assert record is not None and record["status"] == "completed", (rule_id, record)
+    assert record["issue_count"] >= len(hits) >= 1, (rule_id, record)
+    assert record["blocks"] is blocking, (rule_id, record)
+
+    # 2. Case where the rule applies and does not report
+    quiet_report = spec.applies_quiet(tmp_path / "quiet", monkeypatch)
+    quiet_findings = _non_pass_rule_issues(quiet_report, rule_id)
+    assert quiet_findings == [], (
+        rule_id,
+        [(i.severity, i.code, i.yaml_path, i.message) for i in quiet_findings],
     )
-    assert record["blocks"] is blocking, record
+    quiet_record = _evaluation(quiet_report, rule_id)
+    assert quiet_record is not None and quiet_record["status"] == "completed", (
+        rule_id,
+        quiet_record,
+    )
+    assert quiet_record["issue_count"] == 0, (rule_id, quiet_record)
+    assert quiet_record["verdict"] is None, (rule_id, quiet_record)
+    assert quiet_record["blocks"] is False, (rule_id, quiet_record)
 
-    # ACT: control (read-only; identical control inputs share one validated report)
-    control = _validate_control(witness)
+    # 3. For a rule with a read condition or guard, case(s) where it does not apply
+    if _has_read_condition_or_guard(rule_id, meta):
+        assert spec.not_applicable is not None, rule_id
+        for idx, skip_runner in enumerate(
+            (spec.not_applicable, *spec.extra_not_applicable)
+        ):
+            skip_report = skip_runner(tmp_path / f"skip_{idx}", monkeypatch)
+            assert _rule_issues(skip_report, rule_id) == [], (
+                rule_id,
+                idx,
+                _rule_issues(skip_report, rule_id),
+            )
+            skip_record = _evaluation(skip_report, rule_id)
+            assert skip_record is not None and skip_record["status"] == "skipped", (
+                rule_id,
+                idx,
+                skip_record,
+            )
+            assert not skip_record.get("blocked_by"), (rule_id, idx, skip_record)
+            assert skip_record["issue_count"] == 0, (rule_id, idx, skip_record)
+            assert skip_record["blocks"] is False, (rule_id, idx, skip_record)
 
-    # ASSERT: no matching issue; the rule ran (or was gated off) as declared
-    assert not [
-        i
-        for i in _rule_issues(control, rule_id)
-        if _matches(i, witness.severity, witness.code)
-    ]
-    control_record = _evaluation(control, rule_id)
-    assert control_record is not None
-    assert control_record["status"] == witness.control_status, control_record
-    assert control_record["blocks"] is False
 
-
-def test_critical_physics_nulls_and_sum_kernel_fire_in_phase_c_only_runs() -> None:
-    """Phase C's own rules fire when Phase B did not run (deprecated ``pipeline='C'``).
-
-    In the full pipeline Phase B's ``physics_params``/``land_cover`` report the
-    same faults first; the Phase C kernels are what the legacy single-phase
-    selector, the ``-p C --dry-run`` schema check and UMEP still reach.
-    """
-    # ARRANGE
+def test_critical_physics_nulls_and_sum_kernel_fire_in_consistency_only_runs() -> None:
+    """Consistency-only runs (deprecated ``pipeline='C'``) also report missing physics and bad sums."""
     missing_physics = _load_sample_dict()
     _physics(missing_physics).pop("net_radiation")
     bad_sum = _load_sample_dict()
     _props(bad_sum)["land_cover"]["paved"]["sfr"] = {"value": 0.9}
 
-    # ACT
     with pytest.warns(DeprecationWarning, match="next formal release"):
         rep_null = supy.validate_config(missing_physics, mode="dev", pipeline="C")
     with pytest.warns(DeprecationWarning, match="next formal release"):
@@ -640,7 +1094,6 @@ def test_critical_physics_nulls_and_sum_kernel_fire_in_phase_c_only_runs() -> No
     with pytest.warns(DeprecationWarning, match="next formal release"):
         rep_clean = supy.validate_config(_load_sample_dict(), mode="dev", pipeline="C")
 
-    # ASSERT: missing critical physics is named by path, not defaulted
     null_hits = _rule_issues(rep_null, "critical_physics_nulls")
     assert [(i.severity, i.code, i.yaml_path) for i in null_hits] == [
         ("ERROR", "C.MISSING_PARAM.NET_RADIATION", "model.physics.net_radiation")
@@ -648,104 +1101,38 @@ def test_critical_physics_nulls_and_sum_kernel_fire_in_phase_c_only_runs() -> No
     assert _evaluation(rep_null, "critical_physics_nulls")["blocks"] is True
     assert rep_null.verdict == "cannot_run"
 
-    # ASSERT: the Phase C sum kernel blocks a 1.47 total
     sum_hits = _rule_issues(rep_sum, "land_cover_sum_kernel")
     assert sum_hits and all(i.severity == "ERROR" for i in sum_hits)
     assert {i.code for i in sum_hits} == {"C.LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"}
     assert "1.4700" in sum_hits[0].message
     assert _evaluation(rep_sum, "land_cover_sum_kernel")["blocks"] is True
 
-    # ASSERT: control runs both kernels and finds nothing
     for rid in ("critical_physics_nulls", "land_cover_sum_kernel"):
         assert _rule_issues(rep_clean, rid) == []
         assert _evaluation(rep_clean, rid)["status"] == "completed"
     assert rep_clean.verdict == "partial"
 
 
-def test_file_based_runtime_rules_forcing_restart_and_backend(
+def test_backend_readiness_non_blocking_on_yaml_validation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``forcing_data``, ``restart_readiness`` and ``backend_readiness`` through a YAML path.
-
-    ``validate_config`` treats an unavailable backend as non-blocking (a
-    pure-Python install can still validate), so it records ``skipped`` with the
-    error; an available backend completes and promotes the verdict to
-    ``run_ready``. The blocking form is witnessed through
-    ``SUEWSSimulation.check_readiness`` in the native file.
-    """
+    """``validate_config`` treats an unavailable backend as non-blocking ``skipped``."""
     run_rust = import_module("supy._run_rust")
-    monkeypatch.setattr(run_rust, "_validate_output_layout", lambda *_a, **_k: None)
 
-    # forcing_data: a forcing file that does not exist blocks run-readiness
-    no_forcing = _load_sample_dict()
-    no_forcing["model"]["control"]["forcing"]["file"] = {"value": "no_such_forcing.txt"}
-    rep_forcing = supy.validate_config(
-        _copy_sample_case(tmp_path / "no_forcing", no_forcing),
-        forcing="on",
-        science_fixes="off",
-    )
-    forcing_hits = _rule_issues(rep_forcing, "forcing_data")
-    assert forcing_hits and {i.code for i in forcing_hits} == {"A.FORCING"}
-    assert rep_forcing.verdict == "cannot_run"
-    assert _evaluation(rep_forcing, "forcing_data")["status"] == "completed"
-
-    # restart_readiness: a missing checkpoint file blocks restart
-    rep_restart = supy.validate_config(
-        _copy_sample_case(tmp_path / "restart", _load_sample_dict()),
-        forcing="on",
-        science_fixes="off",
-        checkpoint=tmp_path / "missing_checkpoint.json",
-    )
-    restart_hits = _rule_issues(rep_restart, "restart_readiness")
-    assert [(i.code, i.yaml_path) for i in restart_hits] == [
-        ("C.RUNTIME.RESTART_INVALID", "checkpoint")
-    ]
-    assert _evaluation(rep_restart, "restart_readiness")["blocks"] is True
-
-    # backend_readiness: unavailable -> skipped (non-blocking) with the reason kept
     def _unavailable() -> object:
         raise RuntimeError("backend deliberately unavailable")
 
     monkeypatch.setattr(run_rust, "_check_rust_available", _unavailable)
-    clean_case = _copy_sample_case(tmp_path / "clean", _load_sample_dict())
-    rep_no_backend = supy.validate_config(clean_case, forcing="on", science_fixes="off")
+    clean_case = _copy_short_sample_case(tmp_path / "clean", _load_sample_dict())
+    rep_no_backend = supy.validate_config(
+        clean_case, forcing="on", science_fixes="off"
+    )
     no_backend = _evaluation(rep_no_backend, "backend_readiness")
+    assert no_backend is not None
     assert no_backend["status"] == "skipped"
     assert "deliberately unavailable" in no_backend["error"]
     assert rep_no_backend.verdict == "config_runnable"
     assert _rule_issues(rep_no_backend, "backend_readiness") == []
-
-    # backend_readiness: available -> completed, all runtime rules pass, run_ready
-    monkeypatch.setattr(run_rust, "_check_rust_available", object)
-    rep_ready = supy.validate_config(clean_case, forcing="on", science_fixes="off")
-    for rid in ("forcing_data", "restart_readiness", "backend_readiness"):
-        assert _evaluation(rep_ready, rid)["status"] == "completed", rid
-        assert _rule_issues(rep_ready, rid) == [], rid
-    assert rep_ready.verdict == "run_ready"
-    assert rep_ready.is_run_ready
-
-
-def test_hot_cold_run_switch_is_declared_but_never_evaluated() -> None:
-    """``hot_cold_run_switch`` has catalogue metadata but no planner behind it.
-
-    Recorded as a known gap (reported on the PR): the rule's ``when`` predicate
-    returns False so metadata matches its runtime ``skipped`` status, and it
-    emits nothing whatever the initial states. If a planner is wired up, this
-    test fails and the rule moves into ``WITNESSES``.
-    """
-    meta = RulesRegistry.catalogue()["hot_cold_run_switch"]
-    assert meta.fix == "multiple" and "sites.*.initial_states" in meta.writes
-    assert meta.when is not None
-    assert "never" in meta.when_description.lower()
-
-    for mutate in (None, _enable_stebbs):
-        data = _load_sample_dict()
-        if mutate is not None:
-            mutate(data)
-        assert meta.applies(TypedConfigView.from_mapping(data)) is False
-        report = supy.validate_config(data, mode="dev", science_fixes="suggest")
-        assert _rule_issues(report, "hot_cold_run_switch") == []
-        assert _evaluation(report, "hot_cold_run_switch")["status"] == "skipped"
 
 
 def test_seasonal_lai_albedo_snowalb_deletion_matches_destructive_metadata() -> None:
@@ -770,12 +1157,7 @@ def test_seasonal_lai_albedo_snowalb_deletion_matches_destructive_metadata() -> 
 
 
 def test_schema_completeness_declares_writes_and_does_not_rename() -> None:
-    """``schema_completeness`` keeps ``fix='none'`` and renames nothing (gh#2671).
-
-    It writes missing keys into the updated YAML, so it declares ``writes``.
-    An outdated name in a current file is not renamed: no applied rename is
-    reported, and the verdict is the loader's refusal.
-    """
+    """``schema_completeness`` keeps ``fix='none'`` and renames nothing (gh#2671)."""
     catalogue = RulesRegistry.catalogue()
     meta = catalogue["schema_completeness"]
     assert meta.fix == "none"
@@ -797,12 +1179,7 @@ def test_schema_completeness_declares_writes_and_does_not_rename() -> None:
 
 
 def test_stebbs_reads_drive_initial_state_temperature_suggestions() -> None:
-    """``initial_state_temperatures`` reads ``model.physics.stebbs`` and ``properties.stebbs``.
-
-    Behavioural replacement for literal ``reads`` membership checks: the STEBBS
-    switch decides whether STEBBS temperatures are suggested at all, and each
-    suggested key exists only while it is present in ``properties.stebbs``.
-    """
+    """``initial_state_temperatures`` reads ``model.physics.stebbs`` and ``properties.stebbs``."""
     stebbs_keys = {
         "temperature_air_outdoor_initial",
         "temperature_air_indoor_initial",
@@ -810,7 +1187,7 @@ def test_stebbs_reads_drive_initial_state_temperature_suggestions() -> None:
         "temperature_air_annual_mean",
     }
 
-    def _stebbs_suggestions(data: dict) -> set[str]:
+    def _stebbs_suggestions(data: dict[str, Any]) -> set[str]:
         report = supy.validate_config(data, mode="dev", science_fixes="suggest")
         return {
             i.yaml_path.removeprefix("stebbs.")
@@ -830,8 +1207,6 @@ def test_stebbs_reads_drive_initial_state_temperature_suggestions() -> None:
         "temperature_air_outdoor_initial"
     }
 
-    # Derived invariant: every rule that writes STEBBS properties is followed by
-    # a recheck of initial_state_temperatures.
     catalogue = RulesRegistry.catalogue()
     recheck = build_recheck_dependency_graph(catalogue)
     stebbs_writers = sorted(
@@ -844,11 +1219,6 @@ def test_stebbs_reads_drive_initial_state_temperature_suggestions() -> None:
     for writer in stebbs_writers:
         assert "initial_state_temperatures" in recheck.get(writer, ()), writer
 
-    # Derived invariant for both STEBBS reads, including the physics switch that
-    # no catalogue rule writes today: a fix that writes either path must
-    # schedule a recheck of initial_state_temperatures. A probe writer stands in
-    # for that future fix, so dropping either path from the rule's ``reads``
-    # breaks the recheck graph here.
     for written_path in ("model.physics.stebbs", "sites.*.properties.stebbs"):
         probe = RuleMetadata(
             rule_id="probe_stebbs_writer",
@@ -888,7 +1258,10 @@ def test_catalogue_lives_under_validation_catalogue_without_phase_metadata_or_mo
     phase_files = [
         path.relative_to(validation_root).as_posix()
         for path in sorted(validation_root.rglob("*.py"))
-        if any("phase" in part.lower() for part in path.relative_to(validation_root).parts)
+        if any(
+            "phase" in part.lower()
+            for part in path.relative_to(validation_root).parts
+        )
     ]
     assert phase_files == []
 

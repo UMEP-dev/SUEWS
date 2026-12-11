@@ -2,7 +2,8 @@ from .rules_core import (
     RulesRegistry,
     ValidationResult,
 )
-from ..pipeline.document import read_scalar, thaw_copy, unwrap_entry
+from ..applicability import thaw_for_source_view
+from ..pipeline.document import read_scalar, unwrap_entry
 from ..read_conditions import compile_activation_graph
 from ..source_values import source_view
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
@@ -152,7 +153,7 @@ def validate_physics_parameters(context) -> List[ValidationResult]:
 
     stebbs_block = view.physics.stebbs_block
     graph = compile_activation_graph()
-    physics_doc = {"model": {"physics": thaw_copy(physics)}}
+    physics_doc = {"model": {"physics": thaw_for_source_view(physics)}}
     try:
         flatten_physics_in_config(physics_doc)
     except (TypeError, ValueError):

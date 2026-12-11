@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from ..core.field_errors import InvalidFieldValue
 from ..core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
@@ -44,6 +44,7 @@ from ..core.physics_orthogonal import (
     coerce_orthogonal_to_flat,
 )
 from ..core.read_when import IRRIGATION_WEEKDAYS
+from ..core.type import RefValue
 from .core.yaml_helpers import (
     _is_stebbs_nested_block,
     _legacy_stebbs_master_value,
@@ -55,13 +56,50 @@ from .read_conditions import ALWAYS, _sources_of, compile_activation_graph
 from .source_values import REFUSED, _holders, read_source, source_view
 
 
-def _thaw_copy(value: Any) -> Any:
-    """Return a mutable copy with read-only mappings/tuples converted to dicts/lists."""
+def thaw_for_source_view(value: Any) -> Any:
+    """Return a mutable copy with read-only proxies and ``RefValue`` wrappers unpacked.
+
+    Converts read-only mappings and tuples into plain dicts and lists,
+    unwraps ``ReadOnlyEnumProxy`` back to its ``Enum`` member, and turns
+    ``RefValue`` instances (whether bare or wrapped in ``ReadOnlyModelProxy``)
+    into plain ``{"value": ...}`` mappings without calling ``unwrap_copy()``.
+    """
     if isinstance(value, Mapping):
-        return {k: _thaw_copy(v) for k, v in value.items()}
+        return {k: thaw_for_source_view(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
-        return [_thaw_copy(item) for item in value]
+        return [thaw_for_source_view(item) for item in value]
+    if isinstance(value, RefValue):
+        out: dict[str, Any] = {"value": thaw_for_source_view(value.value)}
+        if value.ref is not None:
+            out["ref"] = (
+                value.ref.model_dump(exclude_none=True)
+                if isinstance(value.ref, BaseModel)
+                else thaw_for_source_view(value.ref)
+            )
+        return out
+    type_name = type(value).__name__
+    if type_name == "ReadOnlyEnumProxy":
+        from .rules.readonly_model import (  # ruff: ignore[import-outside-top-level]
+            _ENUM_STATE,
+            ReadOnlyEnumProxy,
+        )
+
+        if isinstance(value, ReadOnlyEnumProxy):
+            return _ENUM_STATE[id(value)][0]
+    if type_name == "ReadOnlyModelProxy":
+        from .rules.readonly_model import (  # ruff: ignore[import-outside-top-level]
+            _PROXY_STATE,
+            ReadOnlyModelProxy,
+        )
+
+        if isinstance(value, ReadOnlyModelProxy):
+            underlying = _PROXY_STATE[id(value)][0]
+            if isinstance(underlying, RefValue):
+                return thaw_for_source_view(underlying)
     return value
+
+
+_thaw_copy = thaw_for_source_view
 
 
 def _unwrap_entry(entry: Any) -> Any:
@@ -86,6 +124,7 @@ __all__ = [
     "display_switch_path",
     "gating_switches_for_catalogue",
     "inspect_switches",
+    "thaw_for_source_view",
 ]
 
 ApplicabilityValue = Literal["applies", "does_not_apply", "unknown"]

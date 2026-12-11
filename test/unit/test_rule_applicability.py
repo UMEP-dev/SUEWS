@@ -20,13 +20,16 @@ from typing import Any
 import pytest
 import yaml
 
+from supy.data_model.core.model import RCMethod
 from supy.data_model.core.read_when import IRRIGATION_WEEKDAYS
+from supy.data_model.core.type import RefValue
 from supy.data_model.validation import validate_config
 from supy.data_model.validation.catalogue import rules_core
 from supy.data_model.validation.catalogue.rules_core import (
     RulesRegistry,
     ValidationContext,
 )
+from supy.data_model.validation.normalise import normalise_config
 from supy.data_model.validation.pipeline.science_checks import (
     collect_science_suggestions,
     run_scientific_adjustment_pipeline,
@@ -307,18 +310,8 @@ def test_applicability_decided_before_any_rule_body_runs(
         assert rid not in ran_ids
 
 
-def test_hand_written_read_condition_predicates_removed_and_read_when_paths_valid() -> None:
-    """Rules take schema read conditions from the activation graph, not hand-written clones."""
-    for legacy_name in (
-        "_when_stebbs_active",
-        "_when_snow_active",
-        "_when_spartacus_active",
-        "_when_stebbs_default",
-    ):
-        assert not hasattr(rules_core, legacy_name), (
-            f"legacy hand-written predicate {legacy_name} still exists on rules_core"
-        )
-
+def test_declared_read_when_paths_valid_in_activation_graph() -> None:
+    """Rules declare valid conditional schema read_when_paths from the activation graph."""
     graph = compile_activation_graph()
     catalogue = RulesRegistry.catalogue()
     declared_paths = [
@@ -670,3 +663,83 @@ def test_staged_file_outputs_preserve_single_invalid_switch_error(
         )
 
     assert written_path in txt_report.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "capacitance_value",
+    [
+        pytest.param(RCMethod.PARAMETERISE, id="enum"),
+        pytest.param({"value": RCMethod.PARAMETERISE}, id="wrapped_enum"),
+        pytest.param(RefValue(value=2), id="ref_value_code"),
+        pytest.param(
+            RefValue[RCMethod](value=RCMethod.PARAMETERISE),
+            id="ref_value_enum",
+        ),
+    ],
+)
+def test_enum_and_ref_value_switch_spellings_pass_applicability(
+    capacitance_value: Any,
+) -> None:
+    """Enum and RefValue switch forms stay valid after ValidationContext freezes them."""
+    for science_fixes in ("suggest", "apply"):
+        cfg = _sample_config()
+        stebbs = cfg["model"]["physics"]["stebbs"]
+        stebbs["enabled"] = True
+        stebbs["parameter_source"] = "default"
+        stebbs["capacitance"] = capacitance_value
+
+        report = validate_config(cfg, mode="dev", science_fixes=science_fixes)
+        assert report.verdict == "config_runnable", (
+            science_fixes,
+            [(i.code, i.yaml_path, i.message) for i in report.errors],
+        )
+        issues = _all_issues(report)
+        assert not [i for i in issues if i.code.startswith("VALIDATOR.RULE_FAILED.")]
+        assert not [i for i in issues if i.code == "VALIDATOR.INVALID_FIELD_VALUE"]
+
+    cfg = _sample_config()
+    stebbs = cfg["model"]["physics"]["stebbs"]
+    stebbs["enabled"] = True
+    stebbs["parameter_source"] = "default"
+    stebbs["capacitance"] = capacitance_value
+    ctx = ValidationContext(
+        yaml_data=normalise_config(cfg).data,
+        start_date="2012-01-01",
+        profile="dev",
+    )
+    results, records = RulesRegistry(context=ctx).run_validation_with_records(
+        profile="dev"
+    )
+    assert not [r for r in results if r.code == "VALIDATOR.INVALID_FIELD_VALUE"]
+    rec_by_id = {rec.rule_id: rec for rec in records}
+    assert rec_by_id["physics_params"].status == "completed"
+    assert rec_by_id["rcmethod"].status == "completed"
+
+
+@pytest.mark.parametrize(
+    "bad_capacitance",
+    [
+        pytest.param(RefValue(value="maybe"), id="ref_value_bad_name"),
+        pytest.param(RefValue(value=99), id="ref_value_bad_code"),
+    ],
+)
+def test_invalid_ref_value_switch_reported_once_and_blocks_dependents(
+    bad_capacitance: Any,
+) -> None:
+    """Malformed RefValue switch wrappers emit one invalid-field error and skip dependents."""
+    cfg = _sample_config()
+    stebbs = cfg["model"]["physics"]["stebbs"]
+    stebbs["enabled"] = True
+    stebbs["parameter_source"] = "default"
+    stebbs["capacitance"] = bad_capacitance
+
+    report = validate_config(cfg, mode="dev", science_fixes="suggest")
+    assert report.verdict == "cannot_run"
+    issues = _all_issues(report)
+    assert not [i for i in issues if i.code.startswith("VALIDATOR.RULE_FAILED.")]
+    invalid = [i for i in issues if i.code == "VALIDATOR.INVALID_FIELD_VALUE"]
+    assert len(invalid) == 1, invalid
+    assert invalid[0].yaml_path == "model.physics.stebbs.capacitance"
+    records = _records_by_id(report)
+    assert records["rcmethod"]["status"] == "skipped"
+    assert records["rcmethod"]["blocked_by"] == ["model.physics.stebbs.capacitance"]

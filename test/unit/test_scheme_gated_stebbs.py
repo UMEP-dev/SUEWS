@@ -14,10 +14,12 @@ from importlib.resources import files
 from pathlib import Path
 import warnings
 
+import pandas as pd
 from pydantic import ValidationError
 import pytest
 import yaml
 
+from supy import SUEWSSimulation
 from supy._run_rust import config_to_engine_yaml
 from supy.data_model.core import SUEWSConfig
 from supy.data_model.core.model import (
@@ -2009,3 +2011,65 @@ def test_inactive_stebbs_rejects_boolean_scalars_and_switches_on_load_and_mutati
         cfg.sites[0].properties.building_archetype.occupants = bad_bool
     with pytest.raises(ValueError, match="capacitance"):
         cfg.model.physics.stebbs.capacitance = bad_bool
+
+
+@pytest.mark.parametrize("parameters", [1, 2])
+@pytest.mark.parametrize("null_form", [None, {"value": None}])
+def test_active_stebbs_null_deprecated_same_switches_roundtrip_df_state_and_sim(
+    sample_dict: dict, tmp_path: Path, parameters: int, null_form
+) -> None:
+    """Active STEBBS with null deprecated same_* switches exports, reloads, and initialises SUEWSSimulation."""
+    data = copy.deepcopy(sample_dict)
+    _enable_stebbs(data, parameters=parameters)
+    for switch_name in DEPRECATED_STEBBS_SWITCHES:
+        data["model"]["physics"]["stebbs"][switch_name] = copy.deepcopy(null_form)
+
+    cfg = SUEWSConfig.from_dict(data)
+    cfg.validate_for_engine()
+
+    df_state = cfg.to_df_state()
+    assert int(df_state.loc[1, ("stebbsmethod", "0")]) == parameters
+    assert int(df_state.loc[1, ("rcmethod", "0")]) == int(RCMethod.DEFAULT)
+    assert int(df_state.loc[1, ("setpointmethod", "0")]) == int(SetpointMethod.CONSTANT)
+    for switch_name in DEPRECATED_STEBBS_SWITCHES:
+        assert pd.isna(df_state.loc[1, (switch_name, "0")])
+
+    rebuilt = SUEWSConfig.from_df_state(df_state)
+    for switch_name in DEPRECATED_STEBBS_SWITCHES:
+        assert getattr(rebuilt.model.physics.stebbs, switch_name) is None
+    rebuilt.validate_for_engine()
+    rebuilt_df = rebuilt.to_df_state()
+    for switch_name in DEPRECATED_STEBBS_SWITCHES:
+        assert pd.isna(rebuilt_df.loc[1, (switch_name, "0")])
+
+    sim_from_cfg = SUEWSSimulation(cfg)
+    assert sim_from_cfg._df_state_init is not None
+
+    sim_from_dict = SUEWSSimulation()
+    sim_from_dict.update_config(data, auto_load_forcing=False)
+    assert sim_from_dict._df_state_init is not None
+
+    yaml_path = tmp_path / "active_stebbs_null_same.yml"
+    cfg.to_yaml(yaml_path)
+    sim_from_yaml = SUEWSSimulation()
+    sim_from_yaml.update_config(yaml_path, auto_load_forcing=False)
+    assert sim_from_yaml._df_state_init is not None
+
+
+@pytest.mark.parametrize(
+    ("col_name", "expected_field"),
+    [("rcmethod", "capacitance"), ("setpointmethod", "setpoint")],
+)
+@pytest.mark.parametrize("null_val", [None, float("nan")])
+def test_active_stebbs_df_state_still_rejects_null_required_subordinate_switches(
+    sample_dict: dict, col_name: str, expected_field: str, null_val
+) -> None:
+    """Active STEBBS from_df_state keeps strict integer checks for capacitance and setpoint."""
+    data = copy.deepcopy(sample_dict)
+    _enable_stebbs(data, parameters=1)
+    df_state = SUEWSConfig.from_dict(data).to_df_state()
+    df_state[col_name, "0"] = df_state[col_name, "0"].astype(object)
+    df_state.loc[1, (col_name, "0")] = null_val
+
+    with pytest.raises(ValueError, match=rf"stebbs\.{expected_field}"):
+        ModelPhysics.from_df_state(df_state, 1)

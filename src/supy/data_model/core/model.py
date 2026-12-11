@@ -2117,7 +2117,10 @@ class ModelPhysics(DataModelBase):
             for member_name, col_name in self._STEBBS_FIELD_COL_PAIRS:
                 value = getattr(validated_stebbs, member_name)
                 val = value.value if isinstance(value, RefValue) else value
-                cols[(col_name, "0")] = int(val)
+                if val is None and member_name in DEPRECATED_STEBBS_SWITCHES:
+                    cols[(col_name, "0")] = None
+                else:
+                    cols[(col_name, "0")] = int(val)
         else:
             for member_name, col_name in self._STEBBS_FIELD_COL_PAIRS:
                 value = getattr(stebbs, member_name)
@@ -2358,14 +2361,17 @@ class ModelPhysics(DataModelBase):
             except KeyError:
                 stebbs_props[member_name] = RefValue(int(default_enum))
                 continue
-            if stebbsmethod == 0:
-                if value is None or (
+            is_null_df_val = (
+                value is None
+                or (
                     isinstance(value, numbers.Real)
                     and not isinstance(value, bool)
                     and math.isnan(float(value))
-                ):
-                    stebbs_props[member_name] = None
-                elif pd.isna(value):
+                )
+                or bool(pd.isna(value))
+            )
+            if stebbsmethod == 0:
+                if is_null_df_val:
                     stebbs_props[member_name] = None
                 elif isinstance(value, str):
                     stebbs_props[member_name] = RefValue(value)
@@ -2378,6 +2384,8 @@ class ModelPhysics(DataModelBase):
                     stebbs_props[member_name] = RefValue(int(value))
                 else:
                     stebbs_props[member_name] = RefValue(value)
+            elif member_name in DEPRECATED_STEBBS_SWITCHES and is_null_df_val:
+                stebbs_props[member_name] = None
             else:
                 stebbs_props[member_name] = RefValue(
                     _parse_strict_df_int(value, f"stebbs.{member_name}")

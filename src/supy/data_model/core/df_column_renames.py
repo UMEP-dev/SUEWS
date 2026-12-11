@@ -107,8 +107,9 @@ _REVERSE_DF_COLUMN_RENAMES: Dict[str, str] = {
 
 # -- Registry integrity (import-time assertions) -----------------------------
 #
-# Mirrors the invariants in ``field_renames.py`` so drift between the two
-# registries fails at import time rather than at simulation time.
+# Checks one-to-one invariants on the bridge column views derived from
+# ``field_names.tsv`` so drift fails at import time rather than at simulation
+# time.
 
 def _assert_registry_invariants() -> None:
     per_class_total = (

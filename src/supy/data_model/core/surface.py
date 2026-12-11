@@ -927,9 +927,18 @@ class SurfaceProperties(DataModelBase):
         surf_name = self.get_surface_name()
         cols = {("gridiv", "0"): grid_id}
 
-        from .field_names import bridge_columns
+        from .field_names import bridge_columns, unguarded_renames
 
-        col_by_field = bridge_columns("SurfaceProperties")
+        col_by_field = {
+            **{
+                new: old
+                for old, new in unguarded_renames(
+                    "SurfaceProperties", own_only=True
+                ).items()
+                if new in ("rho_cp_anohm", "ch_anohm", "k_anohm")
+            },
+            **bridge_columns("SurfaceProperties"),
+        }
         _surface_df_fields = (
             "sfr",
             "emis",
@@ -998,18 +1007,10 @@ class SurfaceProperties(DataModelBase):
                     )
                     if fc_val is not None:
                         cols[(col_name, f"({surf_idx},)")] = fc_val
-            elif field_name == "rho_cp_anohm":
+            elif field_name in ("rho_cp_anohm", "ch_anohm", "k_anohm"):
                 value = getattr(self, field_name)
                 value = value.value if isinstance(value, RefValue) else value
-                cols[("cpanohm", f"({surf_idx},)")] = value
-            elif field_name == "ch_anohm":
-                value = getattr(self, field_name)
-                value = value.value if isinstance(value, RefValue) else value
-                cols[("chanohm", f"({surf_idx},)")] = value
-            elif field_name == "k_anohm":
-                value = getattr(self, field_name)
-                value = value.value if isinstance(value, RefValue) else value
-                cols[("kkanohm", f"({surf_idx},)")] = value
+                cols[(col_name, f"({surf_idx},)")] = value
             else:
                 value = getattr(self, field_name)
                 if value is not None:
@@ -1060,9 +1061,18 @@ class SurfaceProperties(DataModelBase):
 
         # (DataFrame column name, Python field name) pairs derived from the
         # ledger bridge column view.
-        from .field_names import bridge_columns
+        from .field_names import bridge_columns, unguarded_renames
 
-        col_by_field = bridge_columns("SurfaceProperties")
+        col_by_field = {
+            **{
+                new: old
+                for old, new in unguarded_renames(
+                    "SurfaceProperties", own_only=True
+                ).items()
+                if new in ("rho_cp_anohm", "ch_anohm", "k_anohm")
+            },
+            **bridge_columns("SurfaceProperties"),
+        }
         _surface_df_fields = (
             "sfr",
             "emis",
@@ -1097,61 +1107,60 @@ class SurfaceProperties(DataModelBase):
         # Process each property
         for col_name, field_name in _from_df_mapping:
             # Handle nested properties with their own from_df_state methods
-            if col_name in [
+            if field_name in (
                 "waterdist",
-                "storedrainprm",
+                "storage_drain_params",
                 # "ohm_coef",
                 # "lai",
-            ]:
+            ):
                 nested_obj = cls.model_fields[field_name].annotation
                 if nested_obj is not None and hasattr(nested_obj, "from_df_state"):
                     property_values[field_name] = nested_obj.from_df_state(
                         df, grid_id, surf_idx
                     )
                 continue
-            elif col_name == "ohm_coef":  # moved seperately as optional fails hasattr()
+            elif field_name == "ohm_coef":  # moved seperately as optional fails hasattr()
                 if cls.model_fields[field_name].annotation is not None:
                     property_values[field_name] = (
                         OHM_Coefficient_season_wetness.from_df_state(
                             df, grid_id, surf_idx
                         )
                     )
-            elif col_name == "thermal_layers":
+            elif field_name == "thermal_layers":
                 property_values[field_name] = cls.model_fields[
                     field_name
                 ].annotation.from_df_state(df, grid_id, surf_idx, surf_name)
-            elif col_name == "irrfrac":
+            elif field_name == "irrigation_fraction":
                 value = df.loc[grid_id, (f"{col_name}{surf_name}", "0")]
                 property_values[field_name] = RefValue(value)
-            elif col_name in ["sfr", "soilstorecap", "statelimit", "wetthresh"]:
+            elif field_name in (
+                "sfr",
+                "soil_store_capacity",
+                "state_limit",
+                "wet_threshold",
+            ):
                 value = df.loc[grid_id, (f"{col_name}_surf", f"({surf_idx},)")]
-                if col_name == "soilstorecap" and pd.isna(value):
+                if field_name == "soil_store_capacity" and pd.isna(value):
                     property_values[field_name] = None
                 else:
                     property_values[field_name] = RefValue(value)
-            elif col_name == "rho_cp_anohm":  # Moved to cp in df_state
-                value = df.loc[grid_id, ("cpanohm", f"({surf_idx},)")]
-                property_values[field_name] = RefValue(value)
-            elif col_name == "ch_anohm":  # Moved to ch in df_state
-                value = df.loc[grid_id, ("chanohm", f"({surf_idx},)")]
-                property_values[field_name] = RefValue(value)
-            elif col_name == "k_anohm":  # Moved to k in df_state
-                value = df.loc[grid_id, ("kkanohm", f"({surf_idx},)")]
+            elif field_name in ("rho_cp_anohm", "ch_anohm", "k_anohm"):
+                value = df.loc[grid_id, (col_name, f"({surf_idx},)")]
                 property_values[field_name] = RefValue(value)
             else:
                 # Check if column exists (for backwards compatibility with old tables)
                 col_key = (col_name, f"({surf_idx},)")
                 if col_key in df.columns:
                     value = unwrap_df_state_cell(df.loc[grid_id, col_key])
-                    if col_name == "soildensity" and pd.isna(value):
+                    if field_name == "soil_density" and pd.isna(value):
                         # soil_density is not read by the model: a missing
                         # value stays unset, as when the YAML omits it, so
                         # the validator does not see an authored null
                         # (gh#2575).
                         continue
-                    if col_name in (
-                        "soildepth",
-                        "sathydraulicconduct",
+                    if field_name in (
+                        "soil_depth",
+                        "saturated_hydraulic_conductivity",
                     ) and pd.isna(value):
                         property_values[field_name] = None
                     else:

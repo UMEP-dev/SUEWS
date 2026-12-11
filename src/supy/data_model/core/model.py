@@ -2065,6 +2065,9 @@ class ModelPhysics(DataModelBase):
         )
         cols[("sw_dn_direct_frac", "0")] = float(direct_fraction)
 
+        from .field_names import bridge_columns
+
+        stebbs_col = bridge_columns("ModelPhysics")["stebbs"]
         stebbs = self.stebbs
         stebbs_code = resolve_stebbs_method_code(self)
         if stebbs_code is None:
@@ -2072,7 +2075,7 @@ class ModelPhysics(DataModelBase):
                 "Invalid STEBBS master switch (model.physics.stebbs.enabled)"
             )
         stebbs_enabled = stebbs_code != 0
-        cols[("stebbsmethod", "0")] = stebbs_code
+        cols[(stebbs_col, "0")] = stebbs_code
 
         if stebbs_enabled:
             tok = _STEBBS_ACTIVE_CONTEXT.set(True)
@@ -2138,7 +2141,7 @@ class ModelPhysics(DataModelBase):
         # ledger bridge column view. The DataFrame keeps the legacy fused column
         # spellings for the Fortran bridge; the constructor is fed canonical
         # field names.
-        from .field_names import bridge_columns
+        from .field_names import bridge_columns, folded_bridge_columns
 
         col_by_field = bridge_columns("ModelPhysics")
         required_fields = (
@@ -2199,10 +2202,11 @@ class ModelPhysics(DataModelBase):
             return RefValue(raw)
 
         # Read storage_heat first so inactive OHM/EHC columns reconstruct cleanly.
+        sh_col = col_by_field.get("storage_heat", "storage_heat")
         try:
-            sh_val = int(df.loc[grid_id, ("storageheatmethod", "0")])
+            sh_val = int(df.loc[grid_id, (sh_col, "0")])
         except KeyError:
-            raise ValueError("Missing attribute 'storageheatmethod' in the DataFrame")
+            raise ValueError(f"Missing attribute '{sh_col}' in the DataFrame")
         ohm_active_df = is_ohm_active_for_storage_heat(sh_val)
         ehc_active_df = sh_val == 5
 
@@ -2301,33 +2305,32 @@ class ModelPhysics(DataModelBase):
                     ) from exc
             raise ValueError(f"Invalid {label} value {raw!r}; expected an integer")
 
+        stebbs_col = col_by_field["stebbs"]
         try:
-            raw_stebbsmethod = df.loc[grid_id, ("stebbsmethod", "0")]
+            raw_stebbsmethod = df.loc[grid_id, (stebbs_col, "0")]
         except KeyError:
             stebbsmethod = int(StebbsMethod.NONE)
         else:
-            stebbsmethod = _parse_strict_df_int(raw_stebbsmethod, "stebbsmethod")
+            stebbsmethod = _parse_strict_df_int(raw_stebbsmethod, stebbs_col)
         if stebbsmethod not in (0, 1, 2):
             raise ValueError(
-                f"Invalid stebbsmethod value {stebbsmethod}; expected 0, 1, or 2"
+                f"Invalid {stebbs_col} value {stebbsmethod}; expected 0, 1, or 2"
             )
         # Both legacy stebbsmethod codes 1 and 2 enable STEBBS (gh#2694).
         stebbs_props: dict = {
             "enabled": RefValue(stebbsmethod != 0),
         }
+        stebbs_cols = folded_bridge_columns("ModelPhysics", "stebbs")
         stebbs_col_defaults = {
-            "capacitance": ("rcmethod", RCMethod.DEFAULT),
-            "setpoint": ("setpointmethod", SetpointMethod.CONSTANT),
-            "same_albedo_wall": ("same_albedo_wall", SameAlbedoWall.DISABLED),
-            "same_albedo_roof": ("same_albedo_roof", SameAlbedoRoof.DISABLED),
-            "same_emissivity_wall": (
-                "same_emissivity_wall",
-                SameEmissivityWall.DISABLED,
-            ),
-            "same_emissivity_roof": (
-                "same_emissivity_roof",
-                SameEmissivityRoof.DISABLED,
-            ),
+            member_name: (stebbs_cols.get(member_name, member_name), default_enum)
+            for member_name, default_enum in (
+                ("capacitance", RCMethod.DEFAULT),
+                ("setpoint", SetpointMethod.CONSTANT),
+                ("same_albedo_wall", SameAlbedoWall.DISABLED),
+                ("same_albedo_roof", SameAlbedoRoof.DISABLED),
+                ("same_emissivity_wall", SameEmissivityWall.DISABLED),
+                ("same_emissivity_roof", SameEmissivityRoof.DISABLED),
+            )
         }
         for member_name, (col_name, default_enum) in stebbs_col_defaults.items():
             try:

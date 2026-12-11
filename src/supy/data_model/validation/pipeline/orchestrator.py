@@ -797,6 +797,7 @@ def run_pipeline(
     prepend_invalid_fields: Mapping[str, Any] | None = None,
     written_switch_paths: Mapping[str, str] | None = None,
     checkpoint: object | None = None,
+    _already_converted: bool = False,
 ) -> ABCPipelineResult:
     """Run any phase combination in private staging, then publish atomically.
 
@@ -827,6 +828,7 @@ def run_pipeline(
             and not prepend_issues
             and not prepend_invalid_fields
             and not written_switch_paths
+            and not _already_converted
         ):
             return _run_abc_staged(
                 user_yaml_file,
@@ -858,6 +860,7 @@ def run_pipeline(
             prepend_invalid_fields=prepend_invalid_fields,
             written_switch_paths=written_switch_paths,
             checkpoint=checkpoint,
+            _already_converted=_already_converted,
         )
     except OSError as exc:
         raise ABCOutputError(exc, workspace) from exc
@@ -991,12 +994,15 @@ def _run_pipeline_staged(
     prepend_invalid_fields: Mapping[str, Any] | None = None,
     written_switch_paths: Mapping[str, str] | None = None,
     checkpoint: object | None = None,
+    _already_converted: bool = False,
 ) -> ABCPipelineResult:
     """Execute any phase combination within one invocation staging directory."""
+    from ..engine import read_without_spelling_clashes  # noqa: PLC0415
     from ..readiness import evaluate_runtime_readiness_for_config
     from .renderers import render_text_report
     from .report_schema import JSON_REPORT_WRITER, SEVERITY_ERROR, ValidationReport
     from .report_writer import format_report_stopping_phase
+    from .structure_checks import _dump_yaml_text  # noqa: PLC0415
 
     user_path = Path(user_yaml_file)
     basename = user_path.name
@@ -1023,8 +1029,12 @@ def _run_pipeline_staged(
     # an older label is brought to the current schema before any phase reads
     # the document, and nothing later renames a field (gh#2671).
     converted_text = _PHASE_A_MISSING
-    conversion = _convert_staged_input(
-        user_yaml_file, _preloaded_user_data, first_phase=phases_requested[0]
+    conversion = (
+        _StagedConversion()
+        if _already_converted
+        else _convert_staged_input(
+            user_yaml_file, _preloaded_user_data, first_phase=phases_requested[0]
+        )
     )
     conversion_failed = conversion.error is not None
     if conversion_failed:
@@ -1038,19 +1048,46 @@ def _run_pipeline_staged(
         current_input = str(converted_path)
     upstream_policy_error = any(i.severity == SEVERITY_ERROR for i in extra_issues)
 
+    # Detect ledger-ranked spelling clashes once at staged entry so non-ABC
+    # selectors (A, B, C, AB, AC, BC) report clashes and declash the parsed
+    # document consistently with the in-memory route (gh#2690).
+    has_clash_errors = False
+    raw_for_clash: Any = _PHASE_A_MISSING
+    if not conversion_failed:
+        if conversion.document is not None:
+            raw_for_clash = conversion.document
+        elif _preloaded_user_data is not _PHASE_A_MISSING:
+            raw_for_clash = _preloaded_user_data
+        else:
+            with suppress(OSError, UnicodeDecodeError, yaml.YAMLError, ValueError):
+                raw_for_clash = safe_load_yaml(
+                    Path(user_yaml_file).read_text(encoding="utf-8")
+                )
+    if isinstance(raw_for_clash, Mapping):
+        declashed_doc, clash_issues = read_without_spelling_clashes(
+            raw_for_clash, first_phase=phases_requested[0]
+        )
+        if clash_issues:
+            has_clash_errors = True
+            extra_issues = [
+                *(conversion.notices if not _already_converted else ()),
+                *clash_issues,
+                *(prepend_issues or ()),
+            ]
+            _preloaded_user_data = declashed_doc
+            declashed_path = workspace / f"declashed_{basename}"
+            declashed_path.write_text(
+                _dump_yaml_text(declashed_doc), encoding="utf-8"
+            )
+            current_input = str(declashed_path)
+            raw_for_clash = declashed_doc
+
     effective_written_paths: Mapping[str, str] | None = written_switch_paths
     if effective_written_paths is None and not conversion_failed:
         from ..applicability import capture_written_switch_paths  # noqa: PLC0415
 
-        if conversion.document is not None:
-            effective_written_paths = capture_written_switch_paths(conversion.document)
-        elif _preloaded_user_data is not _PHASE_A_MISSING:
-            effective_written_paths = capture_written_switch_paths(_preloaded_user_data)
-        else:
-            with suppress(OSError, UnicodeDecodeError, yaml.YAMLError, ValueError):
-                effective_written_paths = capture_written_switch_paths(
-                    safe_load_yaml(Path(user_yaml_file).read_text(encoding="utf-8"))
-                )
+        if isinstance(raw_for_clash, Mapping):
+            effective_written_paths = capture_written_switch_paths(raw_for_clash)
 
     phase_a_invalid_fields: dict[str, Any] = {}
     if "A" in phases_requested and not conversion_failed:
@@ -1073,13 +1110,25 @@ def _run_pipeline_staged(
         reports.append(phase_a_report)
         source_yaml = uptodate_file
         phase_a_ran = True
-        if not phase_a_report.has_errors and Path(uptodate_file).is_file():
+        if (
+            not phase_a_report.has_errors
+            and not has_clash_errors
+            and Path(uptodate_file).is_file()
+        ):
             current_input = uptodate_file
 
     # A label the converter cannot read stops every phase: no check reads
     # content whose schema is unknown, whatever continue_on_error says.
+    # A spelling clash is a stage error rather than a pre-first-stage policy
+    # stop, so the first requested stage still runs and reports alongside it.
     can_continue = not conversion_failed and (
-        (not upstream_policy_error and not any(r.has_errors for r in reports))
+        (
+            not upstream_policy_error
+            and (
+                not reports
+                or (not has_clash_errors and not any(r.has_errors for r in reports))
+            )
+        )
         or continue_on_error
     )
     if "B" in phases_requested and can_continue:
@@ -1088,7 +1137,8 @@ def _run_pipeline_staged(
         b_input = current_input if Path(current_input).is_file() else user_yaml_file
         effective_science_fixes = (
             "off"
-            if (upstream_policy_error or upstream_failed) and science_fixes == "apply"
+            if (upstream_policy_error or has_clash_errors or upstream_failed)
+            and science_fixes == "apply"
             else science_fixes
         )
         phase_b_report = run_phase_b(
@@ -1107,7 +1157,7 @@ def _run_pipeline_staged(
             _internal=True,
         )
         reports.append(phase_b_report)
-        if phase_b_report.has_errors:
+        if phase_b_report.has_errors or has_clash_errors:
             if not phase_a_ran:
                 source_yaml = science_yaml_file
         elif not upstream_failed:
@@ -1116,7 +1166,13 @@ def _run_pipeline_staged(
             progress("[OK] Phase B completed")
 
     can_continue = not conversion_failed and (
-        (not upstream_policy_error and not any(r.has_errors for r in reports))
+        (
+            not upstream_policy_error
+            and (
+                not reports
+                or (not has_clash_errors and not any(r.has_errors for r in reports))
+            )
+        )
         or continue_on_error
     )
     if "C" in phases_requested and can_continue:
@@ -1142,7 +1198,7 @@ def _run_pipeline_staged(
                 phase_c_report.yaml_out = None
             else:
                 source_yaml = c_staged_yaml
-        elif not upstream_policy_error and not upstream_failed:
+        elif not upstream_policy_error and not has_clash_errors and not upstream_failed:
             source_yaml = c_staged_yaml
 
     if extra_issues:

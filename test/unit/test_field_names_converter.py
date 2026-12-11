@@ -217,12 +217,34 @@ def test_loader_rename_tables_match_dev24_field_renames_pair_for_pair():
     """The ledger-derived ``_loader_rename_tables`` matches every historical 2026.6.dev24 shim."""
     harvest_path = _REPO_ROOT / "test" / "fixtures" / "field_names" / "harvest.json"
     harvest = json.loads(harvest_path.read_text(encoding="utf-8"))
-    by_table: dict[str, set[tuple[str, str]]] = {}
-    for table, old, new, *_ in harvest["table_pairs"]:
-        if table.startswith("field_renames:"):
-            by_table.setdefault(table.removeprefix("field_renames:"), set()).add(
-                (old, new)
-            )
+    version_rank = {ver: idx for idx, (ver, *_rest) in enumerate(harvest["points"])}
+
+    by_table: dict[str, dict[str, str]] = {}
+    best_rank: dict[tuple[str, str], int] = {}
+    dropped_by_domain: dict[str, set[str]] = {
+        "ArchetypeProperties": set(),
+        "StebbsProperties": set(),
+    }
+    for table, old, new, _commit, ver, _in_head in harvest["table_pairs"]:
+        if table == "yaml_upgrade:_ARCH_DROPS_TO_DEV11":
+            dropped_by_domain["ArchetypeProperties"].add(old)
+        elif table == "yaml_upgrade:_STEBBS_DROPS_TO_DEV11":
+            dropped_by_domain["StebbsProperties"].add(old)
+        elif table.startswith("field_renames:"):
+            table_name = table.removeprefix("field_renames:")
+            rank = version_rank.get(ver, -1)
+            if rank >= best_rank.get((table_name, old), -2):
+                best_rank[(table_name, old)] = rank
+                by_table.setdefault(table_name, {})[old] = new
+
+    # Historical STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC pruned the 2-cycle
+    # against STEBBSPROPERTIES_DEV12_RENAMES (daylight_control <-> control_daylight).
+    dev12 = by_table["STEBBSPROPERTIES_DEV12_RENAMES"]
+    by_table["STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC"] = {
+        old: new
+        for old, new in by_table["STEBBSPROPERTIES_DEV8_RENAMES"].items()
+        if dev12.get(new) != old
+    }
 
     expected_sources = {
         "ModelPhysics": (
@@ -250,7 +272,7 @@ def test_loader_rename_tables_match_dev24_field_renames_pair_for_pair():
         "StebbsProperties": (
             "STEBBSPROPERTIES_RENAMES",
             "STEBBSPROPERTIES_DEV3_RENAMES",
-            "STEBBSPROPERTIES_DEV8_RENAMES",
+            "STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC",
             "STEBBSPROPERTIES_DEV12_RENAMES",
         ),
         "CO2Params": ("CO2PARAMS_RENAMES",),
@@ -260,23 +282,29 @@ def test_loader_rename_tables_match_dev24_field_renames_pair_for_pair():
 
     for cls_name in expected_sources:
         cls = models[cls_name]
-        historical_olds: set[str] = set()
+        merged: dict[str, str] = {}
         for base in reversed(cls.__mro__):
             for table_name in expected_sources.get(base.__name__, ()):
                 assert table_name in by_table, f"missing {table_name} in harvest"
-                for old, _new in by_table[table_name]:
-                    historical_olds.add(old)
-        expected_resolved = {
-            old: target
-            for old, target in fn.unguarded_renames(cls_name).items()
-            if old in historical_olds
-        }
+                merged.update(by_table[table_name])
+        for dropped in dropped_by_domain.get(cls_name, ()):
+            merged.pop(dropped, None)
+
+        expected_resolved: dict[str, str] = {}
+        for key in merged:
+            cur = key
+            seen: set[str] = set()
+            while cur in merged and cur not in seen:
+                seen.add(cur)
+                cur = merged[cur]
+            if cur != key:
+                expected_resolved[key] = cur
 
         actual_merged: dict[str, str] = {}
         for base in reversed(cls.__mro__):
             for t in actual_tables.get(base.__name__, ()):
                 actual_merged.update(t)
-        assert expected_resolved.items() <= actual_merged.items(), cls_name
+        assert actual_merged == expected_resolved, cls_name
 
     # BuildingLayer keeps only its three real renamed fields, not borrowed surface fields.
     assert actual_tables["BuildingLayer"] == (

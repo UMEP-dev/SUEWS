@@ -2066,77 +2066,10 @@ class ValidationEngine:
                 "write_outputs=True requires a YAML file path (str or Path)."
             )
         path_str = str(Path(source).resolve())
-        entry_text: list[str] = []
-        raw_for_policy, _, load_err = _load_source_in_memory(
-            path_str, first_phase=pipeline_norm[0], text_out=entry_text
-        )
-        conversion_notices: list[Issue] = []
-        if load_err is None:
-            raw_for_policy, _, conversion_notices, load_err = (
-                _convert_source_to_current(
-                    raw_for_policy,
-                    path_str,
-                    Path(path_str),
-                    first_phase=pipeline_norm[0],
-                )
-            )
-        if load_err is not None:
-            return ValidationReport(
-                phases=[load_err],
-                _render_mode=mode_norm,
-                _render_science_fixes=fixes_norm,
-                _run_ready_checked=False,
-            )
-        # The unified run reports a clash once and reads the document
-        # without it, as in memory; the legacy staged selectors keep their
-        # own reads.
-        clashes = find_spelling_clashes(raw_for_policy) if pipeline_norm == "ABC" else []
-        policy_doc = _without_spelling_clashes(raw_for_policy, clashes)
-        written_switch_paths = capture_written_switch_paths(policy_doc)
-        policy_issues, policy_record, policy_invalid_fields = (
-            _evaluate_experimental_features_policy(
-                policy_doc,
-                mode_norm=mode_norm,
-                first_phase=pipeline_norm[0],
-                written_paths=written_switch_paths,
-            )
-        )
-        has_policy_errors = any(
-            issue.severity == SEVERITY_ERROR for issue in policy_issues
-        )
-        if has_policy_errors and not continue_on_error:
-            early_issues = [
-                *conversion_notices,
-                *_spelling_clash_issues(
-                    clashes, first_phase=pipeline_norm[0]
-                ),
-                *policy_issues,
-                *(
-                    replace(
-                        invalid_field_result(exc).to_issue(),
-                        phase=pipeline_norm[0],
-                    )
-                    for exc in policy_invalid_fields.values()
-                ),
-            ]
-            return ValidationReport(
-                phases=[
-                    PhaseReport(
-                        phase=pipeline_norm[0],
-                        # The run stops here, so the conversion notice and any
-                        # clash (unified run only) are reported with the
-                        # policy errors, as in memory.
-                        issues=early_issues,
-                        yaml_in=path_str,
-                        extra={"rule_evaluations": [policy_record.to_dict()]},
-                    )
-                ],
-                _render_mode=mode_norm,
-                _render_science_fixes=fixes_norm,
-                _run_ready_checked=False,
-            )
         if pipeline_norm == "ABC":
-            # The unified run: checked in memory, published once.
+            # The unified run: load, convert, scan clashes, check policy and
+            # validate once in memory, then publish outputs once (gh#2690).
+            early_stop: list[bool] = []
             report, document = self._validate_in_memory(
                 path_str,
                 pipeline_norm=pipeline_norm,
@@ -2146,9 +2079,10 @@ class ValidationEngine:
                 continue_on_error=continue_on_error,
                 checkpoint=checkpoint,
                 want_document=True,
-                # The file was read above; the run uses that text.
-                source_text=entry_text[0] if entry_text else None,
+                _early_stop_out=early_stop,
             )
+            if early_stop:
+                return report
             staged = publish_validation_outputs(
                 path_str,
                 report.phases,
@@ -2158,6 +2092,69 @@ class ValidationEngine:
                 science_fixes=fixes_norm,
             )
         else:
+            entry_text: list[str] = []
+            raw_for_policy, _, load_err = _load_source_in_memory(
+                path_str, first_phase=pipeline_norm[0], text_out=entry_text
+            )
+            conversion_notices: list[Issue] = []
+            if load_err is None:
+                raw_for_policy, _, conversion_notices, load_err = (
+                    _convert_source_to_current(
+                        raw_for_policy,
+                        path_str,
+                        Path(path_str),
+                        first_phase=pipeline_norm[0],
+                    )
+                )
+            if load_err is not None:
+                return ValidationReport(
+                    phases=[load_err],
+                    _render_mode=mode_norm,
+                    _render_science_fixes=fixes_norm,
+                    _run_ready_checked=False,
+                )
+            # Legacy staged selectors keep their pre-policy-stop behaviour
+            # untouched; clash detection runs once inside run_pipeline below.
+            clashes: list[Any] = []
+            policy_doc = _without_spelling_clashes(raw_for_policy, clashes)
+            written_switch_paths = capture_written_switch_paths(policy_doc)
+            policy_issues, policy_record, policy_invalid_fields = (
+                _evaluate_experimental_features_policy(
+                    policy_doc,
+                    mode_norm=mode_norm,
+                    first_phase=pipeline_norm[0],
+                    written_paths=written_switch_paths,
+                )
+            )
+            has_policy_errors = any(
+                issue.severity == SEVERITY_ERROR for issue in policy_issues
+            )
+            if has_policy_errors and not continue_on_error:
+                early_issues = [
+                    *conversion_notices,
+                    *policy_issues,
+                    *(
+                        replace(
+                            invalid_field_result(exc).to_issue(),
+                            phase=pipeline_norm[0],
+                        )
+                        for exc in policy_invalid_fields.values()
+                    ),
+                ]
+                return ValidationReport(
+                    phases=[
+                        PhaseReport(
+                            phase=pipeline_norm[0],
+                            issues=early_issues,
+                            yaml_in=path_str,
+                            extra={"rule_evaluations": [policy_record.to_dict()]},
+                        )
+                    ],
+                    _render_mode=mode_norm,
+                    _render_science_fixes=fixes_norm,
+                    _run_ready_checked=False,
+                )
+            combined_prepend = [*conversion_notices, *policy_issues]
             staged = run_pipeline(
                 path_str,
                 pipeline=pipeline_norm,
@@ -2169,11 +2166,13 @@ class ValidationEngine:
                     else fixes_norm
                 ),
                 continue_on_error=continue_on_error,
-                prepend_issues=policy_issues or None,
+                prepend_issues=combined_prepend or None,
                 prepend_rule_evaluations=[policy_record.to_dict()],
                 prepend_invalid_fields=policy_invalid_fields or None,
                 written_switch_paths=written_switch_paths or None,
                 checkpoint=checkpoint,
+                _preloaded_user_data=raw_for_policy,
+                _already_converted=True,
             )
         staged_phases = list(staged.phases)
         if staged.cleanup_warning:
@@ -2266,6 +2265,9 @@ class ValidationEngine:
         preserve_resolved_defaults: bool = False,
         want_document: bool = False,
         source_text: str | None = None,
+        _prepared_entry: tuple[Any, str | None, list[Issue], PhaseReport | None, list[Any]]
+        | None = None,
+        _early_stop_out: list[bool] | None = None,
     ) -> tuple[ValidationReport, PublishedDocument | None]:
         """Run every requested check in memory, writing nothing.
 
@@ -2279,26 +2281,45 @@ class ValidationEngine:
         """
         first_phase = pipeline_norm[0]
         entry_text: list[str] = []
-        raw_data, source_path, load_error = _load_source_in_memory(
-            source,
-            first_phase=first_phase,
-            preserve_resolved_defaults=preserve_resolved_defaults,
-            text_out=entry_text,
-            source_text=source_text,
-        )
-        if load_error is None:
+        source_label: str | None = None
+        conversion_issues: list[Issue] = []
+        precomputed_clashes: list[Any] | None = None
+        if _prepared_entry is not None:
             (
                 raw_data,
                 source_label,
                 conversion_issues,
                 load_error,
-            ) = _convert_source_to_current(
-                raw_data, source, source_path, first_phase=first_phase
-            )
-            if source_label is not None and entry_text:
-                # The published document is built from the converted one.
+                precomputed_clashes,
+            ) = _prepared_entry
+            source_path = Path(source).resolve() if isinstance(source, (str, Path)) else None
+            if source_text is not None:
+                entry_text.append(source_text)
+            if load_error is None and source_label is not None and entry_text:
                 entry_text[0] = phase_a._dump_yaml_text(raw_data)
+        else:
+            raw_data, source_path, load_error = _load_source_in_memory(
+                source,
+                first_phase=first_phase,
+                preserve_resolved_defaults=preserve_resolved_defaults,
+                text_out=entry_text,
+                source_text=source_text,
+            )
+            if load_error is None:
+                (
+                    raw_data,
+                    source_label,
+                    conversion_issues,
+                    load_error,
+                ) = _convert_source_to_current(
+                    raw_data, source, source_path, first_phase=first_phase
+                )
+                if source_label is not None and entry_text:
+                    # The published document is built from the converted one.
+                    entry_text[0] = phase_a._dump_yaml_text(raw_data)
         if load_error is not None:
+            if _early_stop_out is not None:
+                _early_stop_out.append(True)
             return (
                 ValidationReport(
                     phases=[load_error],
@@ -2318,7 +2339,11 @@ class ValidationEngine:
         # check reads the document without the duplicate, so each still
         # judges the rest of it (gh#2671, gh#2690). A clash is an error, not a
         # policy stop.
-        clashes = find_spelling_clashes(raw_data)
+        clashes = (
+            precomputed_clashes
+            if precomputed_clashes is not None
+            else find_spelling_clashes(raw_data)
+        )
         clash_issues = _spelling_clash_issues(clashes, first_phase=first_phase)
         checked_data = _without_spelling_clashes(raw_data, clashes)
         written_switch_paths = capture_written_switch_paths(checked_data)
@@ -2336,6 +2361,8 @@ class ValidationEngine:
         )
         policy_issues = conversion_issues + clash_issues + feature_issues
         if has_policy_errors and not continue_on_error:
+            if _early_stop_out is not None:
+                _early_stop_out.append(True)
             early_issues = [
                 *policy_issues,
                 *(
@@ -2543,6 +2570,8 @@ def validate_for_publication(
     continue_on_error: bool = True,
     source_text: str | None = None,
     pipeline: str = "ABC",
+    _prepared_entry: tuple[Any, str | None, list[Issue], PhaseReport | None, list[Any]]
+    | None = None,
 ) -> tuple[ValidationReport, PublishedDocument | None]:
     """Validate a YAML file in memory and render the updated YAML it publishes.
 
@@ -2571,6 +2600,7 @@ def validate_for_publication(
         continue_on_error=continue_on_error,
         want_document=True,
         source_text=source_text,
+        _prepared_entry=_prepared_entry,
     )
 
 

@@ -98,19 +98,83 @@ def _str_literal(node: ast.AST | None) -> str | None:
 
 
 def _extract_string_pairs(source: str, filename: str) -> list[tuple[int, str, str]]:
-    """Return ``(lineno, left, right)`` for every string-to-string dict/pair literal."""
+    """Return ``(lineno, left, right)`` for every AST mapping shape in *source*.
+
+    Inspects five mapping shapes:
+    1. Dict literals ``{"old": "new"}`` (string-to-string).
+    2. Dict literals ``{"old": <expr referencing .new or "new">}``.
+    3. 2-element tuple/list literals ``("old", "new")`` or ``("old", <expr referencing .new>)``.
+    4. Calls pairing an attribute access argument with a string literal argument.
+    5. Assignments ``obj.<field> = <expr referencing "legacy">``.
+    """
     found: list[tuple[int, str, str]] = []
     tree = ast.parse(source, filename=filename)
     for node in ast.walk(tree):
         if isinstance(node, ast.Dict):
             for key, value in zip(node.keys, node.values):
-                left, right = _str_literal(key), _str_literal(value)
-                if left and right and left != right:
-                    found.append((node.lineno, left, right))
+                left = _str_literal(key)
+                if not left or value is None:
+                    continue
+                right = _str_literal(value)
+                if right is not None:
+                    if left != right:
+                        found.append((key.lineno, left, right))
+                else:
+                    for sub in ast.walk(value):
+                        if isinstance(sub, ast.Attribute) and sub.attr != left:
+                            found.append((key.lineno, left, sub.attr))
+                        else:
+                            sub_str = _str_literal(sub)
+                            if sub_str and sub_str != left:
+                                found.append((key.lineno, left, sub_str))
         elif isinstance(node, (ast.Tuple, ast.List)) and len(node.elts) == 2:
-            left, right = _str_literal(node.elts[0]), _str_literal(node.elts[1])
-            if left and right and left != right:
-                found.append((node.lineno, left, right))
+            first, second = node.elts
+            left = _str_literal(first)
+            right = _str_literal(second)
+            if left and right:
+                if left != right:
+                    found.append((node.lineno, left, right))
+            elif left:
+                for sub in ast.walk(second):
+                    if isinstance(sub, ast.Attribute) and sub.attr != left:
+                        found.append((node.lineno, left, sub.attr))
+            elif right:
+                for sub in ast.walk(first):
+                    if isinstance(sub, ast.Attribute) and sub.attr != right:
+                        found.append((node.lineno, sub.attr, right))
+        elif isinstance(node, ast.Call):
+            attrs = [
+                sub.attr
+                for arg in node.args
+                for sub in ast.walk(arg)
+                if isinstance(sub, ast.Attribute)
+            ]
+            strs = [
+                sub.value
+                for arg in node.args
+                for sub in ast.walk(arg)
+                if isinstance(sub, ast.Constant) and isinstance(sub.value, str)
+            ]
+            for attr in attrs:
+                for text in strs:
+                    if attr != text:
+                        found.append((node.lineno, attr, text))
+        elif isinstance(node, ast.Assign):
+            target_attrs = [
+                target.attr
+                for target in node.targets
+                if isinstance(target, ast.Attribute)
+            ]
+            if target_attrs:
+                strs = [
+                    sub.value
+                    for sub in ast.walk(node.value)
+                    if isinstance(sub, ast.Constant) and isinstance(sub.value, str)
+                ]
+                for attr in target_attrs:
+                    for text in strs:
+                        if attr != text:
+                            found.append((node.lineno, attr, text))
     return found
 
 
@@ -177,6 +241,38 @@ def test_no_old_to_new_field_name_mapping_outside_ledger() -> None:
 
     assert violations == [], (
         "Old-to-new field-name mapping literal found outside field_names.tsv:\n"
+        + "\n".join(violations)
+    )
+
+
+def test_df_state_methods_contain_no_legacy_bridge_column_literals() -> None:
+    """No ``df_state`` method in ``data_model/core`` hardcodes a legacy bridge column name."""
+    legacy_bridge_cols = {
+        old for old, new in fn.bridge_renames(None).items() if old != new
+    }
+    df_state_methods = {
+        "_to_df_state_cols",
+        "_to_df_state_items",
+        "to_df_state",
+        "from_df_state",
+    }
+    violations: list[str] = []
+    core_dir = _SRC_SUPY / "data_model" / "core"
+    for py_file in sorted(core_dir.rglob("*.py")):
+        rel = py_file.relative_to(_REPO_ROOT).as_posix()
+        if rel == "src/supy/data_model/core/field_names.py":
+            continue
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=rel)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef) and node.name in df_state_methods:
+                for sub in ast.walk(node):
+                    literal = _str_literal(sub)
+                    if literal in legacy_bridge_cols:
+                        violations.append(
+                            f"{rel}:{sub.lineno} ({node.name}): {literal!r}"
+                        )
+    assert violations == [], (
+        "Hardcoded legacy bridge column literal in df_state method:\n"
         + "\n".join(violations)
     )
 
@@ -419,6 +515,71 @@ def test_public_routes_apply_ledger_views_once(tmp_path: Path) -> None:
     assert counts[fn.find_spelling_clashes] == 1
     assert counts[yu.migrate_document] == 0
 
+    # 8. Validation library published route (validate_config(..., write_outputs=True))
+    pub_older_dir = tmp_path / "pub_older"
+    pub_older_dir.mkdir()
+    pub_older_path = pub_older_dir / "older_dev24.yml"
+    pub_older_path.write_text(
+        yaml.safe_dump(labelled_older_doc, sort_keys=False), encoding="utf-8"
+    )
+    with _profile_calls(*targets) as counts:
+        pub_report = validate_config(str(pub_older_path), write_outputs=True)
+    assert pub_report.is_valid is True
+    assert counts[yu._migrate_2026_6_dev24_to_2026_6_dev25] == 1
+    assert counts[engine.find_spelling_clashes] == 1
+    assert counts[fn.find_spelling_clashes] == 1
+    assert counts[yu.migrate_document] == 0
+
+    # 9. CLI --stop-on-error on current config
+    cli_stop_dir = tmp_path / "cli_stop_current"
+    cli_stop_dir.mkdir()
+    cli_stop_path = cli_stop_dir / "current.yml"
+    cli_stop_path.write_text(
+        _SAMPLE_CONFIG.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    with _profile_calls(*targets) as counts:
+        result = CliRunner().invoke(
+            validate_cli,
+            [
+                "--stop-on-error",
+                "--forcing",
+                "off",
+                "--format",
+                "json",
+                str(cli_stop_path),
+            ],
+        )
+    assert result.exit_code == 0, result.output
+    assert counts[yu._migrate_2026_6_dev24_to_2026_6_dev25] == 0
+    assert counts[engine.find_spelling_clashes] == 1
+    assert counts[fn.find_spelling_clashes] == 1
+    assert counts[yu.migrate_document] == 0
+
+    # 10. CLI --stop-on-error on older labelled config
+    cli_stop_older_dir = tmp_path / "cli_stop_older"
+    cli_stop_older_dir.mkdir()
+    cli_stop_older_path = cli_stop_older_dir / "older_dev24.yml"
+    cli_stop_older_path.write_text(
+        yaml.safe_dump(labelled_older_doc, sort_keys=False), encoding="utf-8"
+    )
+    with _profile_calls(*targets) as counts:
+        result = CliRunner().invoke(
+            validate_cli,
+            [
+                "--stop-on-error",
+                "--forcing",
+                "off",
+                "--format",
+                "json",
+                str(cli_stop_older_path),
+            ],
+        )
+    assert result.exit_code == 0, result.output
+    assert counts[yu._migrate_2026_6_dev24_to_2026_6_dev25] == 1
+    assert counts[engine.find_spelling_clashes] == 1
+    assert counts[fn.find_spelling_clashes] == 1
+    assert counts[yu.migrate_document] == 0
+
 
 # ---------------------------------------------------------------------------
 # Guard 4: Published updated YAML keeps every spelling the report names
@@ -584,3 +745,85 @@ def test_published_updated_yaml_writes_current_spelling_after_older_schema_conve
     assert published_doc["schema_version"] == CURRENT_SCHEMA_VERSION
     assert "net_radiation" in published_doc["model"]["physics"]
     assert "netradiationmethod" not in published_doc["model"]["physics"]
+
+
+def test_non_abc_pipelines_report_ledger_ranked_clashes(tmp_path: Path) -> None:
+    """Published ``--pipeline A`` and ``--pipeline B`` report ledger-ranked clashes."""
+    base = deepcopy(_load_sample())
+    base["model"]["physics"]["netradiationmethod"] = 3
+    base["model"]["physics"]["net_radiation"] = 3
+
+    # Library in-memory pipeline="A" and pipeline="B"
+    mem_path = tmp_path / "clash_mem.yml"
+    mem_path.write_text(yaml.safe_dump(base, sort_keys=False), encoding="utf-8")
+    with pytest.warns(DeprecationWarning):
+        rep_a = validate_config(mem_path, pipeline="A")
+    assert any(i.code == "A.PIPELINE.SPELLING_CLASH" for i in rep_a.errors)
+
+    with pytest.warns(DeprecationWarning):
+        rep_b = validate_config(mem_path, pipeline="B")
+    assert any(i.code == "B.PIPELINE.SPELLING_CLASH" for i in rep_b.errors)
+
+    # CLI published -p A reports A.PIPELINE.SPELLING_CLASH and preserves both keys
+    dir_a = tmp_path / "cli_a"
+    dir_a.mkdir()
+    path_a = dir_a / "clash_a.yml"
+    path_a.write_text(yaml.safe_dump(base, sort_keys=False), encoding="utf-8")
+    res_a = CliRunner().invoke(
+        validate_cli,
+        ["-p", "A", "--forcing", "off", "--format", "json", str(path_a)],
+    )
+    assert res_a.exit_code != 0, res_a.output
+    report_a_json = json.loads(
+        path_a.with_name(f"report_{path_a.stem}.json").read_text(encoding="utf-8")
+    )
+    codes_a = {
+        issue.get("code")
+        for phase in report_a_json.get("phases", [])
+        for issue in phase.get("issues", [])
+    }
+    assert "A.PIPELINE.SPELLING_CLASH" in codes_a, codes_a
+    updated_a = yaml.safe_load(
+        path_a.with_name(f"updatedA_{path_a.name}").read_text(encoding="utf-8")
+    )
+    assert "netradiationmethod" in updated_a["model"]["physics"]
+    assert "net_radiation" in updated_a["model"]["physics"]
+
+    # CLI published -p B --science-fixes apply reports B.PIPELINE.SPELLING_CLASH
+    # and suppresses science-fix application on a clashing file.
+    dir_b = tmp_path / "cli_b"
+    dir_b.mkdir()
+    path_b = dir_b / "clash_b.yml"
+    cfg_b = deepcopy(base)
+    # Introduce a Phase B auto-fixable issue (sfr sum != 1) alongside the clash.
+    cfg_b["sites"][0]["properties"]["land_cover"]["paved"]["sfr"]["value"] = 0.99
+    path_b.write_text(yaml.safe_dump(cfg_b, sort_keys=False), encoding="utf-8")
+    res_b = CliRunner().invoke(
+        validate_cli,
+        [
+            "-p",
+            "B",
+            "--science-fixes",
+            "apply",
+            "--format",
+            "json",
+            str(path_b),
+        ],
+    )
+    assert res_b.exit_code != 0, res_b.output
+    report_b_json = json.loads(
+        path_b.with_name(f"report_{path_b.stem}.json").read_text(encoding="utf-8")
+    )
+    codes_b = {
+        issue.get("code")
+        for phase in report_b_json.get("phases", [])
+        for issue in phase.get("issues", [])
+    }
+    assert "B.PIPELINE.SPELLING_CLASH" in codes_b, codes_b
+    applied_fixes_b = [
+        issue
+        for phase in report_b_json.get("phases", [])
+        for issue in phase.get("issues", [])
+        if issue.get("fix_applied") is True
+    ]
+    assert applied_fixes_b == [], applied_fixes_b

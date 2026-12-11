@@ -728,8 +728,9 @@ All-zero, non-finite or out-of-range fractions are also blocking errors.
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 When a site's surface fractions sum to within 1e-4 of 1.0 but not within 1e-6,
-proposes adding the remainder to the ``sfr`` of the surface with the largest
-fraction, so that the fractions sum to exactly 1.0.
+proposes adding the remainder to the ``sfr`` of the largest surface whose
+adjustment does not cross a building- or canopy-fraction threshold, so that the
+fractions sum to exactly 1.0.
 
 :Category: ``LAND_COVER``
 :Blocking class: ``advisory``

@@ -50,6 +50,55 @@ _WATER_USE_STRING_CODES: dict[str, int] = {
 LAND_COVER_SUM_PASS_TOL: float = 1e-6
 LAND_COVER_SUM_AUTO_FIX_TOL: float = 1e-4
 
+# Surface-fraction regime thresholds that auto-normalisation must not cross
+# (gh#2667): mirrors ``type.py`` / ``site.py`` (single-precision RSL and water
+# bounds), ``physics_rules.py`` (forcing-height lower-multiple boundary), and
+# ``config.py`` (building-summary threshold).
+_WATER_ACTIVE_THRESHOLD: float = float(np.float32(1e-7))
+_BLDG_SUMMARY_THRESHOLD: float = 0.05
+_FORCING_HEIGHT_BLDG_THRESHOLD: float = 0.35
+_RSL_PAI_LOWER_THRESHOLD: float = float(np.float32(0.1))
+_RSL_BLDG_UPPER_THRESHOLD: float = float(np.float32(0.68))
+
+
+def _is_threshold_safe_sfr_adjustment(
+    clean: Mapping[str, float],
+    surf: str,
+    correction: float,
+) -> bool:
+    """Return True if shifting *surf* by *correction* crosses no regime boundary."""
+    old_val = clean[surf]
+    new_val = old_val + correction
+    if not (old_val > 0.0 and 0.0 < new_val <= 1.0):
+        return False
+    if surf == "water" and (
+        (old_val > _WATER_ACTIVE_THRESHOLD) != (new_val > _WATER_ACTIVE_THRESHOLD)
+    ):
+        return False
+    if surf == "bldgs":
+        if (old_val > _BLDG_SUMMARY_THRESHOLD) != (new_val > _BLDG_SUMMARY_THRESHOLD):
+            return False
+        if (old_val < _FORCING_HEIGHT_BLDG_THRESHOLD) != (
+            new_val < _FORCING_HEIGHT_BLDG_THRESHOLD
+        ):
+            return False
+        if (old_val < _RSL_BLDG_UPPER_THRESHOLD) != (
+            new_val < _RSL_BLDG_UPPER_THRESHOLD
+        ):
+            return False
+    if surf in ("bldgs", "evetr", "dectr"):
+        old_pai = (
+            clean.get("bldgs", 0.0)
+            + clean.get("evetr", 0.0)
+            + clean.get("dectr", 0.0)
+        )
+        new_pai = old_pai + correction
+        if (old_pai > _RSL_PAI_LOWER_THRESHOLD) != (
+            new_pai > _RSL_PAI_LOWER_THRESHOLD
+        ):
+            return False
+    return True
+
 _SHADING_MISSING_SUGGESTIONS: dict[str, str] = {
     "reduction_factor_shading": "Provide a value between 0 and 1",
     "temperature_threshold_shading": "Provide temperature_threshold_shading in degC",
@@ -1037,13 +1086,47 @@ def check_land_cover_fraction_sum(
 
     surface_list = ", ".join(f"{surf}={val:.4f}" for surf, val in ordered_clean)
     if difference <= LAND_COVER_SUM_AUTO_FIX_TOL:
+        correction = 1.0 - total
+        target_surface = next(
+            (
+                surf
+                for surf, _ in sorted(ordered_clean, key=lambda item: -item[1])
+                if _is_threshold_safe_sfr_adjustment(clean, surf, correction)
+            ),
+            None,
+        )
+        if target_surface is not None:
+            return LandCoverSumResult(
+                band="auto_fix",
+                severity="WARNING",
+                total=total,
+                difference=difference,
+                max_surface=target_surface,
+                correction=correction,
+                violation=InvariantViolation(
+                    code="LAND_COVER.SURFACE_FRACTIONS.SMALL_DRIFT",
+                    category="LAND_COVER",
+                    parameter=f"{target_surface}.sfr",
+                    message=(
+                        f"Surface fractions sum to {total:.6f} (difference "
+                        f"{difference:.2e} within auto-normalisation tolerance "
+                        f"{LAND_COVER_SUM_AUTO_FIX_TOL:.1e}: {surface_list}). "
+                        f"Re-run with --science-fixes apply to auto-normalise "
+                        f"{target_surface}.sfr."
+                    ),
+                    suggested_value=(
+                        f"Normalise {target_surface}.sfr (or adjust surface fractions) "
+                        "so they sum to 1.0"
+                    ),
+                ),
+            )
         return LandCoverSumResult(
             band="auto_fix",
             severity="WARNING",
             total=total,
             difference=difference,
             max_surface=max_surface,
-            correction=1.0 - total,
+            correction=None,
             violation=InvariantViolation(
                 code="LAND_COVER.SURFACE_FRACTIONS.SMALL_DRIFT",
                 category="LAND_COVER",
@@ -1051,13 +1134,13 @@ def check_land_cover_fraction_sum(
                 message=(
                     f"Surface fractions sum to {total:.6f} (difference "
                     f"{difference:.2e} within auto-normalisation tolerance "
-                    f"{LAND_COVER_SUM_AUTO_FIX_TOL:.1e}: {surface_list}). "
-                    f"Re-run with --science-fixes apply to auto-normalise "
-                    f"{max_surface}.sfr."
+                    f"{LAND_COVER_SUM_AUTO_FIX_TOL:.1e}: {surface_list}), "
+                    "but no single surface can absorb the remainder without "
+                    "crossing a regime threshold; adjust surface fractions manually."
                 ),
                 suggested_value=(
-                    f"Normalise {max_surface}.sfr (or adjust surface fractions) "
-                    "so they sum to 1.0"
+                    "Adjust surface fractions manually so they sum to 1.0 "
+                    "without crossing a building- or canopy-fraction threshold"
                 ),
             ),
         )

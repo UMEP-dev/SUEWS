@@ -401,6 +401,8 @@ _ALL_GATING_SWITCH_CASES: tuple[tuple[str, frozenset[str]], ...] = (
 
 _REPRESENTATIVE_INT_SWITCHES: frozenset[str] = frozenset({
     "model.physics.net_radiation",
+    "model.physics.snow_use",
+    "model.physics.snow",
     "model.physics.stebbs.enabled",
     "model.physics.stebbs.capacitance",
     "sites.*.properties.irrigation.daywat.monday",
@@ -444,6 +446,9 @@ def test_every_gating_switch_invalid_holds_back_dependent_rules(
     issues = _all_issues(report)
     codes = [issue.code for issue in issues]
     assert not [c for c in codes if c.startswith("VALIDATOR.RULE_FAILED.")], codes
+    if "experimental_features" in expected_dependents:
+        assert "MODE.DEV.EXPERIMENTAL_FEATURE" not in codes, codes
+        assert "MODE.PUBLIC.RESTRICTED_FEATURE" not in codes, codes
     assert not [r for r in report.rule_evaluations if r["status"] == "incomplete"]
 
     invalid_issues = [i for i in issues if i.code == "VALIDATOR.INVALID_FIELD_VALUE"]
@@ -788,3 +793,124 @@ def test_invalid_ref_value_switch_reported_once_and_blocks_dependents(
     records = _records_by_id(report)
     assert records["rcmethod"]["status"] == "skipped"
     assert records["rcmethod"]["blocked_by"] == ["model.physics.stebbs.capacitance"]
+
+
+def test_policy_rule_applicability_decided_before_policy_body_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``experimental_features`` does not execute its body when a governing switch is invalid."""
+    from supy.data_model.validation import (  # ruff: ignore[import-outside-top-level]
+        engine as validation_engine,
+    )
+
+    def _fail_if_called(*args: Any, **kwargs: Any) -> list[Any]:
+        raise AssertionError("policy body must not run when applicability is unknown")
+
+    monkeypatch.setattr(validation_engine, "_build_policy_issues", _fail_if_called)
+
+    for mode, continue_on_error in (("dev", True), ("public", False)):
+        cfg = _fresh_sample()
+        _mutate_switch(cfg, "model.physics.snow_use", 999)
+        report = validate_config(
+            cfg, mode=mode, continue_on_error=continue_on_error
+        )
+        assert report.verdict == "cannot_run", (mode, continue_on_error)
+        records = _records_by_id(report)
+        assert records["experimental_features"]["status"] == "skipped"
+        assert records["experimental_features"]["blocked_by"] == [
+            "model.physics.snow_use"
+        ]
+
+
+@pytest.mark.parametrize(
+    "switch_pattern",
+    ["model.physics.snow_use", "model.physics.snow"],
+)
+@pytest.mark.parametrize("mode", ["public", "dev"])
+@pytest.mark.parametrize("continue_on_error", [True, False])
+def test_invalid_snow_selector_never_emits_experimental_feature_notices(
+    switch_pattern: str,
+    mode: str,
+    continue_on_error: bool,
+) -> None:
+    """Out-of-range ``snow_use``/``snow`` integer 999 never emits policy notices in any mode."""
+    cfg = _fresh_sample()
+    written_path = _mutate_switch(cfg, switch_pattern, 999)
+
+    report = validate_config(
+        cfg, mode=mode, continue_on_error=continue_on_error
+    )
+
+    assert report.verdict == "cannot_run"
+    issues = _all_issues(report)
+    codes = [issue.code for issue in issues]
+    assert "MODE.PUBLIC.RESTRICTED_FEATURE" not in codes, codes
+    assert "MODE.DEV.EXPERIMENTAL_FEATURE" not in codes, codes
+    assert not [c for c in codes if c.startswith("VALIDATOR.RULE_FAILED.")], codes
+    assert not [r for r in report.rule_evaluations if r["status"] == "incomplete"]
+
+    invalid_issues = [i for i in issues if i.code == "VALIDATOR.INVALID_FIELD_VALUE"]
+    assert len(invalid_issues) == 1, [(i.phase, i.yaml_path) for i in invalid_issues]
+    assert invalid_issues[0].severity == "ERROR"
+    assert invalid_issues[0].yaml_path == written_path
+
+    records = _records_by_id(report)
+    assert records["experimental_features"]["status"] == "skipped"
+    assert records["experimental_features"]["blocked_by"] == [written_path]
+
+
+def test_invalid_snow_selector_direct_helpers_and_cli_stop_on_error(
+    tmp_path: Path,
+) -> None:
+    """Direct policy helpers and CLI ``--stop-on-error`` ignore invalid snow selectors."""
+    from click.testing import CliRunner  # ruff: ignore[import-outside-top-level]
+
+    from supy.cmd.suews_cli import cli  # ruff: ignore[import-outside-top-level]
+    from supy.data_model.validation import (  # ruff: ignore[import-outside-top-level]
+        build_experimental_feature_issues,
+        check_public_mode_restrictions,
+    )
+
+    for switch_pattern, bad_val in (
+        ("model.physics.snow_use", 999),
+        ("model.physics.snow", 999),
+        ("model.physics.snow_use", {"value": 999}),
+        ("model.physics.snow_use", {"value": 1, "extra": 2}),
+    ):
+        cfg = _fresh_sample()
+        _mutate_switch(cfg, switch_pattern, bad_val)
+        assert check_public_mode_restrictions(cfg) == [], (switch_pattern, bad_val)
+        for mode in ("public", "dev"):
+            assert (
+                build_experimental_feature_issues(cfg, mode=mode, phase="A") == []
+            ), (switch_pattern, bad_val, mode)
+
+    cfg = _fresh_sample()
+    _mutate_switch(cfg, "model.physics.snow", 999)
+    yaml_path = tmp_path / "bad_snow.yml"
+    yaml_path.write_text(
+        yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8"
+    )
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "validate",
+            str(yaml_path),
+            "--forcing",
+            "off",
+            "--stop-on-error",
+            "--format",
+            "json",
+        ],
+    )
+    assert result.exit_code == 1, result.output
+    envelope = json.loads(result.output)
+    error_codes = [err.get("code") for err in envelope.get("errors", [])]
+    assert "experimental_features_restricted" not in error_codes, envelope
+    assert "MODE.PUBLIC.RESTRICTED_FEATURE" not in error_codes, envelope
+    assert any(
+        err.get("code") == "VALIDATOR.INVALID_FIELD_VALUE"
+        and err.get("yaml_path") == "model.physics.snow"
+        for err in envelope.get("errors", [])
+    ), envelope

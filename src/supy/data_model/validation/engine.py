@@ -29,8 +29,12 @@ import yaml
 from ..core._yaml_io import safe_load_yaml
 from ..core.field_errors import InvalidFieldValue
 from ..core.field_renames import read_physics_key
-from ..core.physics_families import drop_spelling_clashes, find_spelling_clashes
-from ..core.physics_orthogonal import SpellingClashError
+from ..core.physics_families import (
+    coerce_nested_to_flat,
+    drop_spelling_clashes,
+    find_spelling_clashes,
+)
+from ..core.physics_orthogonal import SpellingClashError, coerce_orthogonal_to_flat
 from ..core.profile import (
     normalise_hourly_profile_keys_in_raw_config,
     normalise_ten_minute_profile_keys_in_raw_config,
@@ -39,6 +43,7 @@ from .applicability import (
     canonical_switch_path,
     capture_written_switch_paths,
     decide_rule_applicability,
+    thaw_for_source_view,
 )
 from .core.yaml_helpers import (
     _is_stebbs_nested_block,
@@ -46,6 +51,7 @@ from .core.yaml_helpers import (
     _parse_stebbs_enabled_value,
 )
 from .normalise import normalise_config
+from .source_values import REFUSED, read_source
 from .pipeline import (
     consistency_checks as phase_c,
     science_checks as phase_b,
@@ -118,34 +124,62 @@ def check_public_mode_restrictions(raw_data: Any) -> list[str]:
     if not isinstance(physics, Mapping):
         return []
 
+    thawed_physics = thaw_for_source_view(physics)
     restrictions: list[str] = []
     stebbs_enabled = False
-    if "stebbs" in physics:
-        raw_stebbs = physics["stebbs"]
+    if "stebbs" in thawed_physics:
+        raw_stebbs = thawed_physics["stebbs"]
         if _is_stebbs_nested_block(raw_stebbs):
             if "enabled" in raw_stebbs:
-                try:
-                    stebbs_enabled = _parse_stebbs_enabled_value(
-                        unwrap_entry(raw_stebbs["enabled"])
-                    )
-                except ValueError:
-                    # Defer malformed stebbs.enabled to rule applicability /
-                    # VALIDATOR.INVALID_FIELD_VALUE rather than masking it as an
-                    # experimental-feature notice.
+                raw_enabled = raw_stebbs["enabled"]
+                if isinstance(raw_enabled, Mapping) and not (
+                    "value" in raw_enabled and set(raw_enabled) <= {"value", "ref"}
+                ):
                     stebbs_enabled = False
+                else:
+                    try:
+                        parsed_enabled = _parse_stebbs_enabled_value(
+                            unwrap_entry(raw_enabled)
+                        )
+                        if (
+                            read_source("model.physics.stebbs.enabled", raw_enabled)
+                            is not REFUSED
+                        ):
+                            stebbs_enabled = bool(parsed_enabled)
+                    except (ValueError, TypeError):
+                        # Defer malformed stebbs.enabled to rule applicability /
+                        # VALIDATOR.INVALID_FIELD_VALUE rather than masking it as an
+                        # experimental-feature notice.
+                        stebbs_enabled = False
         else:
             stebbs_enabled = _legacy_stebbs_master_value(raw_stebbs) in (1, 2)
     if stebbs_enabled:
         restrictions.append("STEBBS is enabled (stebbs.enabled is true)")
 
-    try:
-        snowuse = read_physics_key(physics, "snow_use")
-    except (ValueError, TypeError):
-        # Defer invalid snow_use/snow values to downstream structural/Pydantic
-        # validation instead of crashing public-mode policy checks.
-        snowuse = None
-    if snowuse is not None and snowuse != 0:
-        restrictions.append("Snow calculations are enabled (snow_use != 0)")
+    snow_candidate: Any = None
+    if "snow_use" in thawed_physics or "snow" in thawed_physics:
+        raw_snow = (
+            thawed_physics["snow_use"]
+            if "snow_use" in thawed_physics
+            else thawed_physics["snow"]
+        )
+        try:
+            snow_candidate = coerce_nested_to_flat(
+                "snow_use", coerce_orthogonal_to_flat("snow_use", raw_snow)
+            )
+        except (ValueError, TypeError):
+            # Defer invalid snow_use/snow values to rule applicability /
+            # VALIDATOR.INVALID_FIELD_VALUE rather than emitting policy notices.
+            snow_candidate = None
+    else:
+        try:
+            snow_candidate = read_physics_key(thawed_physics, "snow_use")
+        except (ValueError, TypeError):
+            snow_candidate = None
+    if snow_candidate is not None:
+        parsed_snow = read_source("model.physics.snow_use", snow_candidate)
+        if parsed_snow is not REFUSED and int(parsed_snow) != 0:
+            restrictions.append("Snow calculations are enabled (snow_use != 0)")
 
     return restrictions
 
@@ -1759,10 +1793,7 @@ def _evaluate_experimental_features_policy(
     first_phase: str,
     written_paths: Mapping[str, str] | None = None,
 ) -> tuple[list[Issue], RuleEvaluationRecord, dict[str, InvalidFieldValue]]:
-    """Decide applicability for ``experimental_features`` and build its issues/record."""
-    feature_issues = _build_policy_issues(
-        checked_data, mode_norm=mode_norm, first_phase=first_phase
-    )
+    """Decide applicability for ``experimental_features`` before running its check."""
     invalid_fields: dict[str, InvalidFieldValue] = {}
     if isinstance(checked_data, Mapping):
         decision = decide_rule_applicability(
@@ -1779,15 +1810,27 @@ def _evaluate_experimental_features_policy(
                 phase=first_phase,
             )
             return (
-                [*feature_issues, skip_issue],
+                [skip_issue],
                 RuleEvaluationRecord(
                     rule_id="experimental_features",
                     status="skipped",
-                    issue_count=len(feature_issues) + 1,
+                    issue_count=1,
                     blocked_by=decision.blocked_by,
                 ),
                 invalid_fields,
             )
+        if decision.value == "does_not_apply":
+            return (
+                [],
+                RuleEvaluationRecord(
+                    rule_id="experimental_features",
+                    status="skipped",
+                ),
+                invalid_fields,
+            )
+    feature_issues = _build_policy_issues(
+        checked_data, mode_norm=mode_norm, first_phase=first_phase
+    )
     return (
         feature_issues,
         build_experimental_feature_record(feature_issues, mode=mode_norm),

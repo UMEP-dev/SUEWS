@@ -651,7 +651,7 @@ def find_missing_parameters_from_schema(
     read_view = _phase_a_read_view(user_data)
     try:
         values = SUEWSConfig.model_validate(deepcopy(user_data))
-    except (ValidationError, TypeError, ValueError):
+    except (ValidationError, TypeError, ValueError, ArithmeticError):
         # Malformed input remains available to the later type checks.
         values = user_data
     missing: list = []

@@ -52,6 +52,7 @@ from supy.data_model.core.model import (
 from supy.data_model.core.physics_families import flatten_physics_in_config
 from supy.data_model.core.read_when import is_in, never, read_when
 from supy.data_model.validation.engine import validate_config
+from supy.data_model.validation.pipeline.report_schema import ValidationReport
 from supy.data_model.validation.pipeline.structure_checks import (
     find_missing_parameters_from_schema,
 )
@@ -113,6 +114,18 @@ def _missing(report) -> set[str]:
         for issue in [*report.errors, *report.warnings]
         if issue.code in _MISSING_CODES
     }
+
+
+def test_phase_a_returns_report_when_model_defaults_raise_arithmetic_error(sample):
+    """A zero timestep must not crash best-effort model-default resolution."""
+    mapping = copy.deepcopy(sample)
+    mapping["model"]["control"]["tstep"] = 0
+    mapping["model"]["control"]["output"]["freq"] = 3600
+
+    report = validate_config(mapping, pipeline="A", forcing="off")
+
+    assert isinstance(report, ValidationReport)
+    assert report.phases
 
 
 @pytest.mark.parametrize(

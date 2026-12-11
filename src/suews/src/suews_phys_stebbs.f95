@@ -559,7 +559,7 @@ MODULE module_phys_stebbs
    USE module_ctrl_const_options, ONLY: &
       SETPOINT_CONSTANT, SETPOINT_DEPENDENT, SETPOINT_SCHEDULED, &
       STEBBS_DEFAULT, STEBBS_PROVIDED
-   USE module_ctrl_error_state, ONLY: supy_error_flag
+   USE module_ctrl_error_state, ONLY: supy_error_flag, set_supy_error
 
    USE module_phys_stebbs_precision, ONLY: rprc
    ! use modulestebbs, ONLY: blds, cases, resolution
@@ -808,6 +808,7 @@ CONTAINS
 
             ! only for the BEERS scheme, Todo: remove other schemes, <1000 need to be just BEERS code. 
             IF (stebbs_irradiance_source == BEERS_FOR_STEBBS_IRRADIANCE) THEN
+               ! use wall irradiances computed in BEERS
                wallStatesK(1) = Knorth
                wallStatesK(2) = Ksouth
                wallStatesK(3) = Keast
@@ -822,8 +823,8 @@ CONTAINS
                wallStatesL(4) = Lwest
                Lwall_sout = SUM(wallStatesL)/SIZE(wallStatesL)
 
-            ELSE IF (stebbs_irradiance_source == SPARTACUS_FOR_STEBBS_IRRADIANCE)
-               ! If the NetRadiationMethod is 1000 or greater, use the values from SPARTACUS
+            ELSE IF (stebbs_irradiance_source == SPARTACUS_FOR_STEBBS_IRRADIANCE) THEN
+               ! use wall/roof irradiances in SPARATCUS
                ! Here testing with layer 1 for walls and layer 2 for roofs (dimension up to 15)
 
                ! select the spartacus layers for wall and roof by height
@@ -839,7 +840,7 @@ CONTAINS
                CALL set_supy_error(122, &
                   'stebbsonlinecouple: STEBBS requires BEERS or SPARTACUS-Surface for roof and wall irradiance')
                RETURN
-               
+
             END IF
             
             sout%Tair = Tair_sout

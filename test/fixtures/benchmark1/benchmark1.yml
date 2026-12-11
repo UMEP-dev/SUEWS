@@ -43,8 +43,6 @@ model:
     stebbs:
       enabled:
         value: false
-      parameters:
-        value: 1
       capacitance:
         value: 0
       setpoint:

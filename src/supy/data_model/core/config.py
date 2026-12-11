@@ -2270,7 +2270,7 @@ class SUEWSConfig(DataModelBase):
         stebbs_phys = getattr(physics, "stebbs", None) if physics is not None else None
         stebbs_code = resolve_stebbs_method_code(physics)
 
-        # Always validate STEBBS master switches (enabled and parameters) strictly,
+        # Always validate the STEBBS master switch (enabled) strictly,
         # even when STEBBS is disabled, matching Rust field_renames.rs.
         if stebbs_phys is not None:
             master_tok = _STEBBS_ACTIVE_CONTEXT.set(True)
@@ -2280,16 +2280,13 @@ class SUEWSConfig(DataModelBase):
                         "enabled": self._unwrap_ref_for_strict_validation(
                             getattr(stebbs_phys, "enabled", None)
                         ),
-                        "parameters": self._unwrap_ref_for_strict_validation(
-                            getattr(stebbs_phys, "parameters", None)
-                        ),
                     }
                 )
             except (ValidationError, ValueError) as exc:
                 raise ValueError(f"model.physics.stebbs: {exc}") from exc
             finally:
                 _STEBBS_ACTIVE_CONTEXT.reset(master_tok)
-            for master_name in ("enabled", "parameters"):
+            for master_name in ("enabled",):
                 orig_m = getattr(stebbs_phys, master_name, None)
                 coerced_m = getattr(validated_master, master_name)
                 coerced_inner = (
@@ -4134,10 +4131,8 @@ class SUEWSConfig(DataModelBase):
         """
         Compose the legacy ``stebbsmethod`` integer from the nested STEBBS block.
 
-        gh#1456: the STEBBS master toggle is now nested as
-        ``model.physics.stebbs.enabled`` + ``.parameters``. These compose back
-        to the single legacy ``stebbsmethod`` code: ``0`` when disabled,
-        otherwise ``int(parameters)`` (1 for DEFAULT, 2 for PROVIDED).
+        ``model.physics.stebbs.enabled`` maps to ``0`` when disabled and ``1``
+        when enabled (gh#2694 retired ``stebbs.parameters``).
 
         Returns
         -------
@@ -4989,12 +4984,10 @@ class SUEWSConfig(DataModelBase):
                     f"Site '{site_name}' has bldgh={bldgh} exceeding SPARTACUS domain top (height[{nlayer}]={spartacus_top})."
                 )
 
-            # If stebbs == 1, also check archetype_height
-            # gh#1456: compose the legacy stebbsmethod from the nested
-            # model.physics.stebbs (enabled + parameters) block.
+            # Whenever STEBBS is enabled, also check archetype_height (gh#2694).
             stebbs_method_val = self._composed_stebbsmethod()
 
-            if stebbs_method_val == 1:
+            if stebbs_method_val in (1, 2):
                 building_archetype = getattr(props, "building_archetype", None)
                 building_height = _unwrap_value(getattr(building_archetype, "archetype_height", None)) if building_archetype else None
                 if building_height is not None and building_height > spartacus_top:

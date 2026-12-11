@@ -37,10 +37,6 @@ from ..applicability import (
     inspect_switches,
 )
 from ..core.yaml_helpers import (
-    _fold_stebbs_public_keys,
-    _is_stebbs_nested_block,
-    _legacy_stebbs_master_value,
-    _parse_stebbs_parameters_value,
     get_value_safe,
 )
 from ..rules.readonly_model import ReadOnlyModelProxy, freeze_model
@@ -858,24 +854,6 @@ def resolve_rule_execution_order(
     return tuple(result)
 
 
-def _when_stebbs_parameter_source_default(view: TypedConfigView) -> bool:
-    """Guard: STEBBS parameter source selects default mode (not ``provided``)."""
-    raw_stebbs = view.physics.raw.get("stebbs")
-    if isinstance(raw_stebbs, Mapping) and not _is_stebbs_nested_block(raw_stebbs):
-        return _legacy_stebbs_master_value(raw_stebbs) == 1
-    stebbs_block = view.physics.stebbs_block
-    if not stebbs_block:
-        return True
-    folded = _fold_stebbs_public_keys(stebbs_block)
-    raw_param = get_value_safe(folded, "parameters", 1)
-    param_path = (
-        "model.physics.stebbs.parameter_source"
-        if "parameter_source" in stebbs_block and "parameters" not in stebbs_block
-        else "model.physics.stebbs.parameters"
-    )
-    return _parse_stebbs_parameters_value(raw_param, path=param_path) == 1
-
-
 def _when_stebbs_capacitance_default(view: TypedConfigView) -> bool:
     """Guard: STEBBS capacitance selects default mode (``capacitance == 0``)."""
     stebbs_block = view.physics.stebbs_block
@@ -1288,7 +1266,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     "wwr_wall_window_cleanup": RuleMetadata(
         rule_id="wwr_wall_window_cleanup",
         description=(
-            "When STEBBS is in its default mode, reads each site's "
+            "When STEBBS is active, reads each site's "
             "``building_archetype.ratio_window_to_wall``. At 0 it proposes nulling "
             "the window properties; at 1 it proposes nulling the external-wall "
             "properties, except the wall thickness, density and specific heat "
@@ -1307,13 +1285,11 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         depends_on=("archetype_properties", "same_albedo", "same_emissivity"),
         read_when_paths=("sites.*.properties.building_archetype",),
         switch_paths=(
-            "model.physics.stebbs.parameters",
             "model.physics.stebbs.capacitance",
             "model.physics.stebbs.same_albedo_wall",
             "model.physics.stebbs.same_emissivity_wall",
         ),
-        when=_when_stebbs_parameter_source_default,
-        when_description="STEBBS default mode with WWR == 0 or WWR == 1",
+        when_description="STEBBS active with WWR == 0 or WWR == 1",
         level="config_runnable",
     ),
 })

@@ -517,7 +517,7 @@ def _make_shading_spec(
         base: dict[str, Any], mode: int
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         d = copy.deepcopy(base)
-        d["model"]["physics"]["stebbs"] = {"enabled": True, "parameters": 1}
+        d["model"]["physics"]["stebbs"] = {"enabled": True}
         props = d["sites"][0]["properties"]
         props.pop("building_archetype", None)
         stebbs = copy.deepcopy(_stebbs_block_template())

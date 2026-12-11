@@ -69,16 +69,16 @@
   },
   {
    "release": "source",
-   "lineage_point": "2026.6.dev27",
-   "commit": "5d4d3d966",
-   "label": "2026.6.dev27",
-   "supy": "2026.12.11.dev3",
+   "lineage_point": "2026.6.dev28",
+   "commit": "bcbbd86ae",
+   "label": "2026.6.dev28",
+   "supy": "2026.12.11.dev2",
    "pydantic": "2.14.4",
    "pypi_cutoff": null,
    "schema_from": "export",
-   "schema_sha256": "5271920f2cdcfcc4eae4abebb95876389a43888ef3b994620f94fed74e62a5cf",
+   "schema_sha256": "7842ae5e67e6b9273af8b2f3e330bc965fc2365ca2bcc50db4b40a860290750c",
    "models": 56,
-   "fields": 764
+   "fields": 763
   }
  ],
  "verdict_counts": {
@@ -4667,9 +4667,9 @@
     "added": 64,
     "default": 5,
     "enum": 2,
-    "removed": 38,
+    "removed": 39,
     "type": 5,
-    "unit": 133,
+    "unit": 132,
     "unit notation": 296
    },
    "input_forms": "not available",
@@ -7299,8 +7299,8 @@
     [
      "StebbsPhysics",
      "parameters",
-     "unit",
-     "dimensionless -> none"
+     "removed",
+     "enum:integer"
     ],
     [
      "StebbsPhysics",

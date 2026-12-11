@@ -433,7 +433,6 @@ def test_patch_plan_normalised_and_phase_b_planners_carry_original_values() -> N
             "physics": {
                 "stebbs": {
                     "enabled": False,
-                    "parameters": "default",
                     "capacitance": 0,
                     "setpoint": 0,
                 },
@@ -553,7 +552,7 @@ def test_typed_config_view_is_deeply_immutable_and_provides_typed_subviews() -> 
             "physics": {
                 "net_radiation": 1003,
                 "storage_heat": 5,
-                "stebbs": {"enabled": True, "parameters": "default", "capacitance": 0},
+                "stebbs": {"enabled": True, "capacitance": 0},
             },
         },
         "sites": [
@@ -3486,7 +3485,7 @@ def test_r10_r9_composite_hash_enum_type_drift_stebbs_intenum_doc_tuples_and_tem
 
     assert (
         PhysicsView({
-            "stebbs": {"enabled": True, "parameters": _Choice.DEFAULT}
+            "stebbs": {"enabled": True}
         }).stebbs_method
         == 1
     )

@@ -137,17 +137,6 @@ _EXPECTED_GATING_SWITCH_DEPENDENTS: dict[str, frozenset[str]] = {
         "physics_params",
     }),
     "model.physics.stebbs.enabled": _STEBBS_ENABLED_DEPENDENT_RULES,
-    "model.physics.stebbs.parameters": frozenset({
-        "option_dependencies",
-        "archetype_properties",
-        "occupants_metabolism",
-        "daylight_control",
-        "internal_shading",
-        "stebbs_props",
-        "setpoint",
-        "forcing_height",
-        "wwr_wall_window_cleanup",
-    }),
     "model.physics.stebbs.capacitance": frozenset({
         "physics_params",
         "option_dependencies",
@@ -225,16 +214,6 @@ def _mutate_switch(
     elif switch_pattern == "model.physics.ehc_surface_coupling":
         physics["storage_heat"] = {"value": 5}
         physics["ehc_surface_coupling"] = invalid_value
-    elif switch_pattern == "model.physics.stebbs.parameter_source":
-        stebbs = physics["stebbs"]
-        stebbs["enabled"] = True
-        stebbs.pop("parameters", None)
-        stebbs["parameter_source"] = invalid_value
-    elif switch_pattern == "model.physics.stebbs.parameters":
-        stebbs = physics["stebbs"]
-        stebbs["enabled"] = True
-        stebbs.pop("parameter_source", None)
-        stebbs["parameters"] = invalid_value
     elif switch_pattern == "model.physics.stebbs.enabled":
         physics["stebbs"]["enabled"] = invalid_value
     elif switch_pattern.startswith("model.physics.stebbs."):
@@ -389,10 +368,6 @@ def test_invalid_switch_reported_once_across_pipelines(
 _ALL_GATING_SWITCH_CASES: tuple[tuple[str, frozenset[str]], ...] = (
     *sorted(_EXPECTED_GATING_SWITCH_DEPENDENTS.items()),
     ("model.physics.snow", _EXPECTED_GATING_SWITCH_DEPENDENTS["model.physics.snow_use"]),
-    (
-        "model.physics.stebbs.parameter_source",
-        _EXPECTED_GATING_SWITCH_DEPENDENTS["model.physics.stebbs.parameters"],
-    ),
 )
 
 _REPRESENTATIVE_INT_SWITCHES: frozenset[str] = frozenset({
@@ -599,15 +574,15 @@ def test_direct_planner_entry_points_hold_back_on_malformed_switch() -> None:
         ),
         (
             "AB",
-            "model.physics.stebbs.parameter_source",
+            "model.physics.stebbs.capacitance",
             "maybe",
-            _EXPECTED_GATING_SWITCH_DEPENDENTS["model.physics.stebbs.parameters"],
+            _EXPECTED_GATING_SWITCH_DEPENDENTS["model.physics.stebbs.capacitance"],
         ),
         (
             "B",
-            "model.physics.stebbs.parameter_source",
+            "model.physics.stebbs.capacitance",
             "maybe",
-            _EXPECTED_GATING_SWITCH_DEPENDENTS["model.physics.stebbs.parameters"],
+            _EXPECTED_GATING_SWITCH_DEPENDENTS["model.physics.stebbs.capacitance"],
         ),
         (
             "ABC",
@@ -617,9 +592,9 @@ def test_direct_planner_entry_points_hold_back_on_malformed_switch() -> None:
         ),
         (
             "ABC",
-            "model.physics.stebbs.parameter_source",
+            "model.physics.stebbs.capacitance",
             "maybe",
-            _EXPECTED_GATING_SWITCH_DEPENDENTS["model.physics.stebbs.parameters"],
+            _EXPECTED_GATING_SWITCH_DEPENDENTS["model.physics.stebbs.capacitance"],
         ),
         (
             "ABC",
@@ -731,7 +706,6 @@ def test_enum_and_ref_value_switch_spellings_pass_applicability(
         cfg = _fresh_sample()
         stebbs = cfg["model"]["physics"]["stebbs"]
         stebbs["enabled"] = True
-        stebbs["parameter_source"] = "default"
         stebbs["capacitance"] = capacitance_value
 
         report = validate_config(cfg, mode="dev", science_fixes=science_fixes)
@@ -746,7 +720,6 @@ def test_enum_and_ref_value_switch_spellings_pass_applicability(
     cfg = _fresh_sample()
     stebbs = cfg["model"]["physics"]["stebbs"]
     stebbs["enabled"] = True
-    stebbs["parameter_source"] = "default"
     stebbs["capacitance"] = capacitance_value
     ctx = ValidationContext(
         yaml_data=normalise_config(cfg).data,
@@ -776,7 +749,6 @@ def test_invalid_ref_value_switch_reported_once_and_blocks_dependents(
     cfg = _fresh_sample()
     stebbs = cfg["model"]["physics"]["stebbs"]
     stebbs["enabled"] = True
-    stebbs["parameter_source"] = "default"
     stebbs["capacitance"] = bad_capacitance
 
     report = validate_config(cfg, mode="dev", science_fixes="suggest")
@@ -912,10 +884,10 @@ def test_invalid_snow_selector_direct_helpers_and_cli_stop_on_error(
     ), envelope
 
 
-def test_planners_without_errors_collector_ignore_unused_parameter_source_and_block_dependents() -> (
+def test_planners_without_errors_collector_run_when_enabled_and_block_invalid_switches() -> (
     None
 ):
-    """Enabled-only STEBBS planners ignore ``parameter_source`` and ``errors=None`` never leaks ``InvalidFieldValue``."""
+    """Enabled-only STEBBS planners run cleanly and ``errors=None`` never leaks ``InvalidFieldValue``."""
     from supy.data_model.validation.pipeline.patches import (  # ruff: ignore[import-outside-top-level]
         plan_model_dependent_nullification_patches,
         plan_rcmethod_patches,
@@ -927,7 +899,6 @@ def test_planners_without_errors_collector_ignore_unused_parameter_source_and_bl
     stebbs["enabled"] = True
     stebbs["capacitance"] = 0
     stebbs["setpoint"] = 2
-    stebbs["parameter_source"] = 999
     archetype = cfg["sites"][0]["properties"]["building_archetype"]
     archetype["fraction_heat_capacity_roof_external"] = 0.2
     archetype["setpoint_temperature_heating_air"] = 20.0
@@ -959,14 +930,11 @@ def test_planners_without_errors_collector_ignore_unused_parameter_source_and_bl
 
     for label, rec_list in (("suggest", suggest_records), ("apply", apply_records)):
         by_id = {rec.rule_id: rec for rec in rec_list}
-        assert by_id["wwr_wall_window_cleanup"].status == "skipped", (label, by_id)
-        assert by_id["wwr_wall_window_cleanup"].blocked_by == (
-            "model.physics.stebbs.parameter_source",
-        ), (label, by_id["wwr_wall_window_cleanup"])
         for rid in (
             "rcmethod_capacity_fix",
             "disabled_scheme_nullification",
             "setpoint_cleanup",
+            "wwr_wall_window_cleanup",
         ):
             assert by_id[rid].status == "completed", (label, rid, by_id[rid])
 

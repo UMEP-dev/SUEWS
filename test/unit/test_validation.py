@@ -99,7 +99,6 @@ def make_cfg(**physics_kwargs):
             # Decompose the legacy tri-state master toggle.
             code = int(value)
             stebbs_members["enabled"] = SimpleNamespace(value=(code != 0))
-            stebbs_members["parameters"] = SimpleNamespace(value=(2 if code == 2 else 1))
         elif key in _stebbs_leaf:
             stebbs_members[_stebbs_leaf[key]] = SimpleNamespace(value=value)
         else:
@@ -576,7 +575,6 @@ def test_phase_b_stebbs_rules_fire_with_nested_enabled_form(registry):
     """
     nested_enabled = {
         "enabled": {"value": True},
-        "parameters": {"value": 1},
         "setpoint": {"value": 0},
     }
     # archetype radiation properties that violate the sum-to-1 rule.
@@ -1306,7 +1304,7 @@ def test_validate_model_option_setpointmethod_0_or_1_all_params(registry):
 def test_validate_model_option_setpointmethod_0_or_1_missing_params(registry):
     # gh#1456: STEBBS master toggle + setpoint method nested under model.physics.stebbs.
     yaml_data = {
-        "model": {"physics": {"stebbs": {"enabled": {"value": True}, "parameters": {"value": 1}, "setpoint": {"value": 1}}}},
+        "model": {"physics": {"stebbs": {"enabled": {"value": True}, "setpoint": {"value": 1}}}},
         "sites": [{
             "name": "site1",
             "properties": {
@@ -1329,7 +1327,7 @@ def test_validate_model_option_setpointmethod_2_all_profiles_valid(registry):
     cooling_holiday = {str(i): 25.5 for i in range(1, 145)}
     # gh#1456: STEBBS master toggle + setpoint method nested under model.physics.stebbs.
     yaml_data = {
-        "model": {"physics": {"stebbs": {"enabled": {"value": True}, "parameters": {"value": 1}, "setpoint": {"value": 2}}}},
+        "model": {"physics": {"stebbs": {"enabled": {"value": True}, "setpoint": {"value": 2}}}},
         "sites": [{
             "name": "site1",
             "properties": {
@@ -1352,7 +1350,7 @@ def test_validate_model_option_setpointmethod_2_all_profiles_valid(registry):
 def test_validate_model_option_setpointmethod_2_missing_profile_entries(registry):
     # gh#1456: STEBBS master toggle + setpoint method nested under model.physics.stebbs.
     yaml_data = {
-        "model": {"physics": {"stebbs": {"enabled": {"value": True}, "parameters": {"value": 1}, "setpoint": {"value": 2}}}},
+        "model": {"physics": {"stebbs": {"enabled": {"value": True}, "setpoint": {"value": 2}}}},
         "sites": [{
             "name": "site1",
             "properties": {
@@ -1378,7 +1376,7 @@ def test_validate_model_option_setpointmethod_2_missing_profile_entries(registry
 def test_validate_model_option_setpointmethod_2_out_of_range(registry):
     # gh#1456: STEBBS master toggle + setpoint method nested under model.physics.stebbs.
     yaml_data = {
-        "model": {"physics": {"stebbs": {"enabled": {"value": True}, "parameters": {"value": 1}, "setpoint": {"value": 2}}}},
+        "model": {"physics": {"stebbs": {"enabled": {"value": True}, "setpoint": {"value": 2}}}},
         "sites": [{
             "name": "site1",
             "properties": {
@@ -1396,15 +1394,15 @@ def test_validate_model_option_setpointmethod_2_out_of_range(registry):
         }],
     }
     results = registry["setpoint"](ValidationContext(yaml_data=yaml_data))
-    heating_errors = [r for r in results if r.parameter == "profile_setpoint_temperature_heating_air" and r.status == "ERROR"]
-    cooling_errors = [r for r in results if r.parameter == "profile_setpoint_temperature_cooling_air" and r.status == "ERROR"]
-    assert any("values >= 30.0" in r.message for r in heating_errors)
-    assert any("values <= 15.0" in r.message for r in cooling_errors)
+    heating_warnings = [r for r in results if r.parameter == "profile_setpoint_temperature_heating_air" and r.status == "WARNING"]
+    cooling_warnings = [r for r in results if r.parameter == "profile_setpoint_temperature_cooling_air" and r.status == "WARNING"]
+    assert any("values >= 30.0" in r.message for r in heating_warnings)
+    assert any("values <= 15.0" in r.message for r in cooling_warnings)
 
 def test_validate_model_option_setpointmethod_2_invalid_slice_keys(registry):
     # gh#1456: STEBBS master toggle + setpoint method nested under model.physics.stebbs.
     yaml_data = {
-        "model": {"physics": {"stebbs": {"enabled": {"value": True}, "parameters": {"value": 1}, "setpoint": {"value": 2}}}},
+        "model": {"physics": {"stebbs": {"enabled": {"value": True}, "setpoint": {"value": 2}}}},
         "sites": [{
             "name": "site1",
             "properties": {
@@ -2710,7 +2708,7 @@ def test_phase_b_storageheatmethod_stebbs_requires_stebbs_enabled(registry):
                 "storage_heat": "stebbs",
                 "net_radiation": {"spartacus": {"ldown": "air"}},
                 "ohm_inc_qf": "include",
-                "stebbs": {"enabled": True, "parameters": "default"},
+                "stebbs": {"enabled": True},
             }
         }
     }
@@ -2812,7 +2810,7 @@ def test_phase_b_storageheatmethod_stebbs_requires_spartacus(registry):
                 "storage_heat": "stebbs",
                 "net_radiation": {"narp": {"ldown": "air"}},
                 "ohm_inc_qf": "include",
-                "stebbs": {"enabled": True, "parameters": "default"},
+                "stebbs": {"enabled": True},
             }
         }
     }
@@ -2902,7 +2900,6 @@ def test_phase_b_rcmethod_requires_stebbs_enabled(registry):
             "physics": {
                 "stebbs": {
                     "enabled": True,
-                    "parameters": "provided",
                     "capacitance": "provided",
                 }
             }
@@ -4687,7 +4684,6 @@ model:
     snow_use: {value: 0}
     stebbs:
       enabled: {value: false}
-      parameters: {value: 1}
       capacitance: {value: 0}
       setpoint: {value: 0}
       same_albedo_wall: {value: 0}
@@ -4765,7 +4761,6 @@ model:
     snow_use: {value: 0}
     stebbs:
       enabled: {value: false}
-      parameters: {value: 1}
       capacitance: {value: 0}
       setpoint: {value: 0}
       same_albedo_wall: {value: 0}
@@ -4854,7 +4849,6 @@ model:
     snow_use: {value: 0}
     stebbs:
       enabled: {value: false}
-      parameters: {value: 1}
       capacitance: {value: 0}
       setpoint: {value: 0}
       same_albedo_wall: {value: 0}
@@ -5394,35 +5388,8 @@ class TestPhaseBRenameAwareLookups:
     def test_stebbsmethod_helper_rejects_invalid_nested_switch_values(self):
         from supy.data_model.validation.core.yaml_helpers import get_stebbsmethod_value
 
-        assert (
-            get_stebbsmethod_value(
-                {
-                    "stebbs": {
-                        "enabled": {"value": True},
-                        "parameters": {"value": "provided"},
-                    }
-                }
-            )
-            == 2
-        )
-        with pytest.raises(ValueError, match="unknown scheme name"):
-            get_stebbsmethod_value(
-                {
-                    "stebbs": {
-                        "enabled": {"value": True},
-                        "parameters": {"value": "custom"},
-                    }
-                }
-            )
-        with pytest.raises(ValueError, match="stebbs.parameters"):
-            get_stebbsmethod_value(
-                {
-                    "stebbs": {
-                        "enabled": {"value": False},
-                        "parameters": {"value": 99},
-                    }
-                }
-            )
+        assert get_stebbsmethod_value({"stebbs": {"enabled": {"value": True}}}) == 1
+        assert get_stebbsmethod_value({"stebbs": {"enabled": {"value": False}}}) == 0
         with pytest.raises(ValueError, match="stebbs.enabled"):
             get_stebbsmethod_value({"stebbs": {"enabled": {"value": 2}}})
 

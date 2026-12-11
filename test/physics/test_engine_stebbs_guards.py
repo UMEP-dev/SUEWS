@@ -128,7 +128,6 @@ def test_active_constant_setpoint_nullified_profiles_run_bit_identically(
     df_forcing = control_sim.forcing.df.iloc[:12].copy()
     base_dict = control_sim.config.model_dump(mode="json", round_trip=True)
     base_dict["model"]["physics"]["stebbs"]["enabled"] = True
-    base_dict["model"]["physics"]["stebbs"]["parameters"] = 1
     base_dict["model"]["physics"]["stebbs"]["setpoint"] = 0
 
     baseline_active = _run_variant(base_dict, df_forcing)

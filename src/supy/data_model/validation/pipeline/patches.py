@@ -1727,7 +1727,7 @@ def detect_wwr_same_surface_contradictions(
 ) -> list[tuple[int, Any, str]]:
     """Detect non-converging WWR=1 vs ``same_*_wall=1`` cycles before applying patches.
 
-    When STEBBS is active (``stebbs_method == 1``), a site with
+    When STEBBS is active, a site with
     ``ratio_window_to_wall == 1.0`` asks ``plan_stebbsmethod_wwr_patches`` to
     nullify external wall albedo/emissivity properties, while
     ``same_albedo_wall == 1`` or ``same_emissivity_wall == 1`` requires those
@@ -1735,7 +1735,7 @@ def detect_wwr_same_surface_contradictions(
     """
     physics = _read_physics_mapping(yaml_data)
     try:
-        if get_stebbsmethod_value(physics) != 1:
+        if _stebbs_enabled_state(physics) is not True:
             return []
         stebbs_phys = get_stebbs_block(physics)
         same_albedo_wall = get_value_safe(stebbs_phys, "same_albedo_wall")
@@ -1785,7 +1785,7 @@ def plan_stebbsmethod_wwr_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
     """
     plan = PatchPlan()
     physics = _read_physics_mapping(yaml_data)
-    if get_stebbsmethod_value(physics) != 1:
+    if _stebbs_enabled_state(physics) is not True:
         return plan
     wall_arch_params = WALL_PARAMS_ARCHETYPE
     # ``method_code`` reads every accepted spelling of the selector: its number,

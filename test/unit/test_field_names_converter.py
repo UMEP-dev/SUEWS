@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -194,8 +195,10 @@ def test_stebbs_block_holding_only_parameters_upgrades_cleanly():
         "model": {"physics": {"stebbs": {"parameters": {"value": 2}}}},
         "sites": [],
     }
+    to_dev27 = migrate_document(deepcopy(cfg), "2026.5", "2026.6.dev27")
+    assert to_dev27["model"]["physics"]["stebbs"] == {"parameters": {"value": 2}}
     migrated = migrate_document(cfg, "2026.5", CURRENT_SCHEMA_VERSION)
-    assert migrated["model"]["physics"]["stebbs"] == {"parameters": {"value": 2}}
+    assert migrated["model"]["physics"]["stebbs"] == {}
 
 
 def test_migrate_document_rejects_cyclic_python_containers():

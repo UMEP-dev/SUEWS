@@ -73,8 +73,8 @@ def test_inspect_sample_config_returns_surface_fractions_summing_to_one() -> Non
     assert physics["leaf_area_index"]["selected"] == "modelled"
     assert physics["snow"]["internal_key"] == "snow_use"
     assert physics["snow"]["selected"] == "disabled"
-    assert physics["stebbs"]["parameter_source"]["internal_key"] == "parameters"
-    assert physics["stebbs"]["parameter_source"]["selected"] == "default"
+    assert "parameter_source" not in physics["stebbs"]
+    assert "parameters" not in physics["stebbs"]
 
     fractions = data["surface_cover_fraction"]
     assert set(fractions) == {

@@ -402,10 +402,10 @@ class TestStebbsPhysicsFold:
 
     def test_nested_block_composes_back_to_legacy_columns(self):
         mp = ModelPhysics(
-            stebbs={"enabled": True, "parameters": 2, "capacitance": {"value": 2}}
+            stebbs={"enabled": True, "capacitance": {"value": 2}}
         )
         df = mp.to_df_state(grid_id=1)
-        assert int(df.loc[1, ("stebbsmethod", "0")]) == 2
+        assert int(df.loc[1, ("stebbsmethod", "0")]) == 1
         assert int(df.loc[1, ("rcmethod", "0")]) == 2
 
     def test_disabled_master_composes_to_zero(self):
@@ -420,7 +420,6 @@ class TestStebbsPhysicsFold:
             mp = ModelPhysics(
                 stebbs={
                     "enabled": {"value": True},
-                    "parameters": {"value": 2},
                     "capacitance": {"value": 1},
                 }
             )
@@ -525,12 +524,10 @@ class TestStebbsPhysicsFold:
             ModelPhysics(stebbs=master)
 
     def test_null_stebbs_master_switch_values_are_rejected(self):
-        with pytest.raises(ValueError, match="enabled/parameters"):
+        with pytest.raises(ValueError, match="enabled"):
             ModelPhysics(stebbs={"enabled": {"value": None}})
-        with pytest.raises(ValueError, match="enabled/parameters"):
-            ModelPhysics(
-                stebbs={"enabled": {"value": True}, "parameters": {"value": None}}
-            )
+        with pytest.raises(ValueError, match="enabled"):
+            ModelPhysics(stebbs={"enabled": None})
 
     def test_from_df_state_rejects_invalid_stebbsmethod_code(self):
         df = ModelPhysics().to_df_state(grid_id=1)

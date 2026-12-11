@@ -197,6 +197,7 @@ _STEBBS_NESTED_KEYS = frozenset(
     {
         "enabled",
         "parameters",
+        "parameter_source",
         *STEBBS_PUBLIC_KEY_ALIASES,
         *STEBBS_PHYSICS_LEAF_RENAMES.keys(),
         *STEBBS_PHYSICS_LEAF_RENAMES.values(),
@@ -296,29 +297,11 @@ def _parse_stebbs_enabled_value(raw):
     )
 
 
-def _parse_stebbs_parameters_value(raw, *, path: str = "model.physics.stebbs.parameters"):
-    """Parse ``stebbs.parameters`` with Pydantic-compatible enum coercion."""
-    raw = _unwrap_enum_scalar(raw)
-    if isinstance(raw, bool):
-        if raw:
-            return 1
-    elif isinstance(raw, int):
-        if raw in (1, 2):
-            return raw
-    elif isinstance(raw, float) and raw in (1.0, 2.0):
-        return int(raw)
-    raise InvalidFieldValue(path, f"{path} expects integer 1 or 2.")
-
-
 def _fold_stebbs_public_keys(stebbs_block):
     """Return ``stebbs_block`` with its public key spellings under the internal ones.
 
-    gh#2668: ``parameter_source`` is the public spelling of the internal
-    ``parameters`` leaf (``STEBBS_PUBLIC_KEY_ALIASES``), and the bundled sample
-    writes it. The value is moved under the internal key, the name the
-    readers resolve, so ``parameter_source: provided`` reads as
-    ``parameters: provided``. When both spellings are present the internal
-    one is kept as written; the model check refuses that block.
+    Kept as a thin pass-through over ``STEBBS_PUBLIC_KEY_ALIASES`` (now empty
+    after ``parameters`` / ``parameter_source`` retirement in gh#2694).
     """
     folded = dict(stebbs_block)
     for public_key, internal_key in STEBBS_PUBLIC_KEY_ALIASES.items():
@@ -388,29 +371,10 @@ def get_stebbsmethod_value(physics):
         return _legacy_stebbs_master_value(raw_stebbs)
 
     if stebbs_block:
-        # Validate a present parameters value even when disabled, matching the
-        # Pydantic field contract and the Rust bridge flattening pre-pass.
-        param_path = (
-            "model.physics.stebbs.parameter_source"
-            if "parameter_source" in stebbs_block and "parameters" not in stebbs_block
-            else "model.physics.stebbs.parameters"
-        )
-        raw_parameters = get_value_safe(
-            _fold_stebbs_public_keys(stebbs_block),
-            "parameters",
-            _STEBBS_MISSING,
-        )
-        parameters = (
-            1
-            if raw_parameters is _STEBBS_MISSING
-            else _parse_stebbs_parameters_value(raw_parameters, path=param_path)
-        )
         enabled = _parse_stebbs_enabled_value(
             get_value_safe(stebbs_block, "enabled", False)
         )
-        if not enabled:
-            return 0
-        return parameters
+        return 1 if enabled else 0
 
     return None
 

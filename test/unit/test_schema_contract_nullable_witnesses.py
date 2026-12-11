@@ -161,7 +161,6 @@ def _stebbs(*, enabled: bool, capacitance: int = 0) -> Mutator:
         physics.pop("stebbsmethod", None)
         physics["stebbs"] = {
             "enabled": enabled,
-            "parameters": 1,
             "capacitance": capacitance,
             "setpoint": 0,
             "same_albedo_wall": 0,

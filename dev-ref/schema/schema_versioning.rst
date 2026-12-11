@@ -32,7 +32,7 @@ the structure and format of the configuration file:
   compatibility matrix.
 
 Schema version is distinct from the SUEWS model version. A line such as
-``schema_version: "2026.6.dev27"`` describes the shape of the configuration
+``schema_version: "2026.6.dev28"`` describes the shape of the configuration
 file, while the SUEWS version you installed (for example
 ``2026.4.3``) describes the model code. One schema may validate many
 model releases.
@@ -45,7 +45,7 @@ Add the ``schema_version`` field to the top level of your configuration:
 .. code-block:: yaml
 
    name: my_urban_config
-   schema_version: "2026.6.dev27"
+   schema_version: "2026.6.dev28"
    description: Urban climate simulation for central London
    model:
      # ... model configuration ...
@@ -191,7 +191,20 @@ the schema that shipped with it in the model-version registry,
 ``src/supy/_model_registry/registry.yaml`` (queryable with
 ``supy.schema_for``; see :ref:`benchmark_drift`).
 
-**Schema 2026.6.dev27** (current development version)
+**Schema 2026.6.dev28** (current development version)
+
+   Retires ``model.physics.stebbs.parameters`` and its public alias
+   ``parameter_source`` (#2694). The kernel runs YAML building parameters
+   identically for ``default`` and ``provided``, so STEBBS activation is now
+   controlled solely by ``model.physics.stebbs.enabled``; legacy table
+   ``stebbsmethod`` codes 1 and 2 both map to ``stebbs.enabled: true``. All
+   STEBBS validation checks now run whenever STEBBS is enabled, with finite
+   numeric scheduled heating (>= 30 degC) and cooling (<= 15 degC) setpoint
+   bounds reported as warnings instead of errors. The ``2026.6.dev27 ->
+   2026.6.dev28`` migration drops ``parameters`` / ``parameter_source`` from
+   ``model.physics.stebbs`` with an explicit log; model output is unchanged.
+
+**Schema 2026.6.dev27**
 
    Deprecates the four unread STEBBS physics switches ``same_albedo_wall``,
    ``same_albedo_roof``, ``same_emissivity_wall`` and

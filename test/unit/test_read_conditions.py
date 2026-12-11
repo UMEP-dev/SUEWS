@@ -428,9 +428,9 @@ def _admissible(edits: dict) -> SUEWSConfig:
 # side is read from the code, not observed by running the kernel; sources are
 # cited in the pull request that added each row.
 _SOURCE_WITNESSES = [
-    # STEBBS block: parameters never read; capacitance read with STEBBS on.
+    # STEBBS block: deprecated same_* switches never read; capacitance read with STEBBS on.
     (
-        "model.physics.stebbs.parameters",
+        "model.physics.stebbs.same_albedo_wall",
         {"model.physics.stebbs.enabled": True},
         False,
     ),

@@ -143,7 +143,7 @@ def _bad_rsl_name(cfg: dict) -> None:
 
 def _legacy_stebbs_parameters(cfg: dict) -> None:
     stebbs = cfg["model"]["physics"]["stebbs"]
-    stebbs["parameters"] = stebbs.pop("parameter_source")
+    stebbs["parameters"] = "default"
 
 
 def _negative_alt(cfg: dict) -> None:

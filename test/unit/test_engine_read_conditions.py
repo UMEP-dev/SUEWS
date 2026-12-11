@@ -141,11 +141,11 @@ def test_engine_and_precheck_carry_no_activation_predicate_of_their_own() -> Non
     assert "_is_live_model_entirely_inactive" not in rc_test_text
 
 
-def test_never_read_stebbs_parameter_source_skipped_while_active_switch_checked() -> None:
-    """``stebbs.parameters`` (read_when: never) skips the shape check; active ``capacitance`` does not."""
+def test_never_read_stebbs_same_switch_skipped_while_active_switch_checked() -> None:
+    """``stebbs.same_albedo_wall`` (read_when: never) skips the shape check; active ``capacitance`` does not."""
     cfg_param = SUEWSConfig(**_load_flat(_SAMPLE_PATH))
     object.__setattr__(  # ruff: ignore[unnecessary-dunder-call]
-        cfg_param.model.physics.stebbs, "parameters", None
+        cfg_param.model.physics.stebbs, "same_albedo_wall", None
     )
     rep_param = validate_config(
         cfg_param, mode="dev", forcing="off", science_fixes="off"

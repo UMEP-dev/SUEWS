@@ -3545,31 +3545,44 @@ fn model_switches_and_structural_dims_wiring() {
         );
     }
 
-    // 2. `model.physics.stebbs.parameters` drives `config.stebbs_method` when
-    //    `stebbs.enabled` is true (verified on `stebbs_resolved.yml`).
+    // 2. `model.physics.stebbs.enabled` drives `config.stebbs_method`
+    //    (1 when enabled, 0 when disabled; gh#2694 retired `stebbs.parameters`
+    //    and `parameter_source`, which are now rejected).
     let mut base_stebbs_mut = stebbs_root.clone();
     let base_stebbs_map =
         flatten_run_config_map(&load_run_config_from_value(&mut base_stebbs_mut).expect("stebbs"));
-    let mut pert_stebbs_prm = stebbs_root.clone();
+    let mut pert_stebbs_off = stebbs_root.clone();
     assert!(set_scalar_or_ref_value(
-        &mut pert_stebbs_prm,
+        &mut pert_stebbs_off,
         &[
             Step::Key("model".into()),
             Step::Key("physics".into()),
             Step::Key("stebbs".into()),
-            Step::Key("parameters".into()),
+            Step::Key("enabled".into()),
         ],
-        Value::Number(2.into()),
+        Value::Bool(false),
     ));
-    let stebbs_prm_diffs = diff_maps(
-        &base_stebbs_map,
-        &flatten_run_config_map(
-            &load_run_config_from_value(&mut pert_stebbs_prm).expect("stebbs parameters=2"),
-        ),
-    );
-    assert_eq!(stebbs_prm_diffs.len(), 1);
-    assert_eq!(stebbs_prm_diffs[0].0, "config.stebbs_method");
-    assert!((stebbs_prm_diffs[0].2 - 2.0).abs() < DELTA_TOL);
+    let stebbs_off_cfg =
+        load_run_config_from_value(&mut pert_stebbs_off).expect("stebbs enabled=false");
+    assert_eq!(stebbs_off_cfg.config.stebbs_method, 0);
+    assert!((base_stebbs_map["config.stebbs_method"] - 1.0).abs() < DELTA_TOL);
+
+    for retired_key in ["parameters", "parameter_source"] {
+        let mut pert_retired = stebbs_root.clone();
+        pert_retired["model"]["physics"]["stebbs"]
+            .as_mapping_mut()
+            .expect("stebbs mapping")
+            .insert(
+                Value::String(retired_key.to_string()),
+                Value::Number(2.into()),
+            );
+        let err = load_run_config_from_value(&mut pert_retired)
+            .expect_err(&format!("retired {retired_key} must be rejected"));
+        assert!(
+            err.contains("has been retired (gh#2694)"),
+            "unexpected error for {retired_key}: {err}"
+        );
+    }
 
     // 3. `properties.spartacus.use_sw_direct_albedo` threshold flip (0.0 -> 1.0)
     //    updates BOTH `config.use_sw_direct_albedo` and `site.spartacus.use_sw_direct_albedo`.

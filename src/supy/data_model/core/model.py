@@ -635,35 +635,13 @@ class StebbsMethod(Enum):
     2: PROVIDED - STEBBS enabled with user-specified parameters
 
     Retained for the integer DataFrame-column semantics (the ``stebbsmethod``
-    column the Fortran bridge reads). On the YAML / data-model surface this
-    tri-state is split into ``stebbs.enabled`` (bool) and ``stebbs.parameters``
-    (StebbsParameterSource); the two compose back to this integer code via
-    ``to_df_state`` / decompose on ``from_df_state``.
+    column the Fortran bridge reads). On the YAML / data-model surface STEBBS
+    activation is a single boolean ``stebbs.enabled`` (``False -> 0``,
+    ``True -> 1`` on ``to_df_state``; both legacy ``stebbsmethod`` codes ``1``
+    and ``2`` map to ``enabled=True`` on ``from_df_state``, gh#2694).
     """
 
     NONE = 0
-    DEFAULT = 1
-    PROVIDED = 2
-
-    def __int__(self):
-        return self.value
-
-    def __repr__(self):
-        return str(self.value)
-
-
-class StebbsParameterSource(Enum):
-    """
-    Source of STEBBS parameters when STEBBS is enabled (``stebbs.enabled=true``).
-
-    Only consulted when STEBBS is enabled; ignored otherwise. The values equal
-    the non-zero ``StebbsMethod`` codes so the composed ``stebbsmethod`` column
-    is simply ``int(parameters)`` whenever STEBBS is enabled.
-
-    1: DEFAULT - STEBBS uses default parameters
-    2: PROVIDED - STEBBS uses user-specified parameters
-    """
-
     DEFAULT = 1
     PROVIDED = 2
 
@@ -841,7 +819,6 @@ for enum_class in [
     RSLLevel,
     GSModel,
     StebbsMethod,
-    StebbsParameterSource,
     RCMethod,
     SetpointMethod,
     SnowUse,
@@ -875,11 +852,11 @@ class StebbsPhysics(DataModelBase):
     """
     STEBBS (Surface Temperature Energy Balance Based Scheme) physics switches.
 
-    Groups the six STEBBS-scoped method switches that previously sat flat on
-    ``model.physics``. The master on/off toggle is split into
-    ``enabled`` (bool) and ``parameters`` (StebbsParameterSource); the two
-    compose back to the single legacy ``stebbsmethod`` integer column on
-    ``ModelPhysics.to_df_state`` and are decomposed on ``from_df_state``. The
+    Groups the STEBBS-scoped method switches that previously sat flat on
+    ``model.physics``. The master on/off toggle ``enabled`` (bool) maps to
+    the legacy ``stebbsmethod`` integer column (``0`` when disabled, ``1``
+    when enabled on ``ModelPhysics.to_df_state``; both legacy codes ``1`` and
+    ``2`` map to ``enabled=True`` on ``from_df_state``, gh#2694). The
     DataFrame / Fortran column names are unchanged.
 
     The four optional ``same_*`` switches are deprecated. Explicitly enabling
@@ -889,8 +866,7 @@ class StebbsPhysics(DataModelBase):
     """
 
     # Every STEBBS switch is read only when STEBBS is enabled, except the
-    # toggle itself, the parameter source and the four "same" switches,
-    # which declare their own.
+    # toggle itself and the four "same" switches, which declare their own.
     model_config = ConfigDict(
         title="STEBBS Physics Methods",
         json_schema_extra={"read_when": read_when(is_in(STEBBS_ENABLED, True))},
@@ -900,7 +876,7 @@ class StebbsPhysics(DataModelBase):
         default=False,
         description=(
             "Master on/off switch for STEBBS. When false, STEBBS calculations "
-            "are disabled and `parameters` is ignored."
+            "are disabled."
         ),
         json_schema_extra={
             "unit": None,
@@ -908,12 +884,6 @@ class StebbsPhysics(DataModelBase):
             "provides_to": ["stebbs.capacitance"],
             "note": "Enables the STEBBS branch; capacitance/RC options are only meaningful when STEBBS is enabled.",
         },
-    )
-    parameters: FlexibleRefValue(StebbsParameterSource) = Field(
-        default=StebbsParameterSource.DEFAULT,
-        description=_enum_description(StebbsParameterSource),
-        # Not read: with STEBBS on, the model runs the same for either value.
-        json_schema_extra={"unit": None, "read_when": never()},
     )
     capacitance: FlexibleRefValue(RCMethod) = Field(
         default=RCMethod.DEFAULT,
@@ -1142,15 +1112,15 @@ class StebbsPhysics(DataModelBase):
             return fold_stebbs_public_key_aliases(values, cls.__name__)
         return values
 
-    @field_validator("enabled", "parameters", mode="before")
+    @field_validator("enabled", mode="before")
     @classmethod
     def _require_master_switch_values(cls, value):
         if value is None:
-            raise ValueError("STEBBS enabled/parameters switches cannot be null")
+            raise ValueError("STEBBS enabled switch cannot be null")
         if isinstance(value, RefValue) and value.value is None:
-            raise ValueError("STEBBS enabled/parameters switches cannot be null")
+            raise ValueError("STEBBS enabled switch cannot be null")
         if isinstance(value, dict) and "value" in value and value["value"] is None:
-            raise ValueError("STEBBS enabled/parameters switches cannot be null")
+            raise ValueError("STEBBS enabled switch cannot be null")
         return value
 
     @field_validator(*STEBBS_PHYSICS_ENUM_FIELDS, mode="before")
@@ -1234,7 +1204,7 @@ class StebbsPhysics(DataModelBase):
                     name, expected_kind, guard=self._make_stebbs_guard()
                 )
             return
-        if name in ("enabled", "parameters"):
+        if name == "enabled":
             tok = _STEBBS_ACTIVE_CONTEXT.set(True)
             try:
                 validated_master = type(self).model_validate({name: value})
@@ -1242,11 +1212,10 @@ class StebbsPhysics(DataModelBase):
                 _STEBBS_ACTIVE_CONTEXT.reset(tok)
             coerced = getattr(validated_master, name)
             super().__setattr__(name, coerced)
-            if name == "enabled":
-                enabled_bool = resolve_stebbs_enabled_bool(
-                    getattr(self, "enabled", None)
-                )
-                self._sync_stebbs_validation_state(active=(enabled_bool is not False))
+            enabled_bool = resolve_stebbs_enabled_bool(
+                getattr(self, "enabled", None)
+            )
+            self._sync_stebbs_validation_state(active=(enabled_bool is not False))
             return
         super().__setattr__(name, value)
 
@@ -1256,7 +1225,7 @@ class StebbsPhysics(DataModelBase):
             super().validate_non_null_ref_values(_path)
             return
         non_opt = type(self)._non_optional_ref_fields
-        for field_name in ("enabled", "parameters"):
+        for field_name in ("enabled",):
             val = getattr(self, field_name, None)
             field_path = f"{_path}.{field_name}" if _path else field_name
             expected_kind = non_opt.get(field_name, "value")
@@ -1269,7 +1238,7 @@ class StebbsPhysics(DataModelBase):
 # Required physics switches under ``model.physics`` and nested
 # ``model.physics.stebbs`` that users must declare explicitly (Pydantic backs
 # them with enum defaults, so validators check raw presence explicitly;
-# ``stebbs.enabled`` and ``stebbs.parameters`` default safely when omitted).
+# ``stebbs.enabled`` defaults safely to False when omitted).
 REQUIRED_PHYSICS_OPTIONS: tuple[str, ...] = (
     "net_radiation",
     "emissions",
@@ -2091,7 +2060,7 @@ class ModelPhysics(DataModelBase):
         stebbs_code = resolve_stebbs_method_code(self)
         if stebbs_code is None:
             raise ValueError(
-                "Invalid STEBBS master switch (model.physics.stebbs.enabled / parameters)"
+                "Invalid STEBBS master switch (model.physics.stebbs.enabled)"
             )
         stebbs_enabled = stebbs_code != 0
         cols[("stebbsmethod", "0")] = stebbs_code
@@ -2331,15 +2300,9 @@ class ModelPhysics(DataModelBase):
             raise ValueError(
                 f"Invalid stebbsmethod value {stebbsmethod}; expected 0, 1, or 2"
             )
-        # Decompose: 0 -> (disabled, default); 1 -> (enabled, default);
-        # 2 -> (enabled, provided).
+        # Both legacy stebbsmethod codes 1 and 2 enable STEBBS (gh#2694).
         stebbs_props: dict = {
             "enabled": RefValue(stebbsmethod != 0),
-            "parameters": RefValue(
-                StebbsParameterSource.PROVIDED
-                if stebbsmethod == 2
-                else StebbsParameterSource.DEFAULT
-            ),
         }
         stebbs_col_defaults = {
             "capacitance": ("rcmethod", RCMethod.DEFAULT),

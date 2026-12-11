@@ -512,7 +512,8 @@ class TestYamlUpgradeModule:
         reloaded = yaml.safe_load(target.read_text(encoding="utf-8"))
         stebbs = reloaded["model"]["physics"]["stebbs"]
         assert stebbs["enabled"]["value"] is True
-        assert stebbs["parameters"]["value"] == 2
+        assert "parameters" not in stebbs
+        assert "parameter_source" not in stebbs
         assert master_key not in reloaded["model"]["physics"]
 
     def test_missing_signature_raises_error_message_points_at_from_flag(

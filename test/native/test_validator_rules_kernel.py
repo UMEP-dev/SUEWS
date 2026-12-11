@@ -129,7 +129,7 @@ def test_typed_config_view_normalises_bare_and_refvalue_equivalently() -> None:
             "physics": {
                 "net_radiation": 1003,
                 "storage_heat": 5,
-                "stebbs": {"enabled": True, "parameters": "provided", "same_albedo_wall": 0},
+                "stebbs": {"enabled": True, "same_albedo_wall": 0},
             },
         },
         "sites": [
@@ -157,7 +157,6 @@ def test_typed_config_view_normalises_bare_and_refvalue_equivalently() -> None:
                 "storage_heat": {"value": 5},
                 "stebbs": {
                     "enabled": {"value": True},
-                    "parameters": {"value": "provided"},
                     "same_albedo_wall": {"value": 0},
                 },
             },
@@ -186,7 +185,7 @@ def test_typed_config_view_normalises_bare_and_refvalue_equivalently() -> None:
     assert v_bare.physics.is_spartacus_enabled is True
     assert v_wrap.physics.is_spartacus_enabled is True
     assert v_bare.physics.code("storage_heat") == v_wrap.physics.code("storage_heat") == 5
-    assert v_bare.physics.stebbs_method == v_wrap.physics.stebbs_method == 2
+    assert v_bare.physics.stebbs_method == v_wrap.physics.stebbs_method == 1
     assert v_bare.any_buildings_present() is True
     assert v_wrap.any_buildings_present() is True
     assert v_bare.sites[0].gridid == v_wrap.sites[0].gridid == 42
@@ -457,7 +456,7 @@ def test_shared_spartacus_and_shading_invariants_match_phase_b_and_models() -> N
 
     ctx = ValidationContext(
         yaml_data={
-            "model": {"physics": {"stebbs": {"enabled": True, "parameters": "default"}}},
+            "model": {"physics": {"stebbs": {"enabled": True}}},
             "sites": [
                 {
                     "gridiv": 1,

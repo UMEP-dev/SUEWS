@@ -67,14 +67,13 @@ def _assert_clean_json_dump(cfg: SUEWSConfig) -> dict:
     return dumped
 
 
-def _enable_stebbs(data: dict, *, parameters: int = 1) -> None:
-    """Enable STEBBS cleanly on *data* with default or provided parameters."""
+def _enable_stebbs(data: dict) -> None:
+    """Enable STEBBS cleanly on *data*."""
     physics = data["model"]["physics"]
     physics.pop("stebbsmethod", None)
     physics.pop("stebbs_method", None)
     physics["stebbs"] = {
         "enabled": True,
-        "parameters": parameters,
         "capacitance": 0,
         "setpoint": 0,
         "same_albedo_wall": 0,
@@ -90,7 +89,6 @@ def _disable_stebbs(data: dict) -> None:
     physics.pop("stebbs_method", None)
     physics["stebbs"] = {
         "enabled": False,
-        "parameters": 1,
         "capacitance": 0,
         "setpoint": 0,
         "same_albedo_wall": 0,
@@ -494,10 +492,6 @@ def test_inactive_stebbs_preserves_explicit_null_blocks_across_yaml_roundtrip(
             r"enabled",
         ),
         (
-            lambda d: d["model"]["physics"]["stebbs"].__setitem__("parameters", None),
-            r"parameters",
-        ),
-        (
             lambda d: d["model"]["physics"]["stebbs"].__setitem__(
                 "capacitance", float("nan")
             ),
@@ -558,7 +552,6 @@ def test_inactive_stebbs_still_rejects_master_nulls_nonfinite_and_structural_err
 # =============================================================================
 
 
-@pytest.mark.parametrize("parameters", [1, 2])
 @pytest.mark.parametrize(
     ("mutator", "pattern"),
     [
@@ -652,11 +645,11 @@ def test_inactive_stebbs_still_rejects_master_nulls_nonfinite_and_structural_err
     ],
 )
 def test_active_stebbs_enforces_strict_validation(
-    sample_dict: dict, parameters: int, mutator, pattern: str
+    sample_dict: dict, mutator, pattern: str
 ) -> None:
-    """When STEBBS is active (parameters=1 or 2), all switch/property/archetype rules remain strict."""
+    """When STEBBS is active, all switch/property/archetype rules remain strict."""
     data = copy.deepcopy(sample_dict)
-    _enable_stebbs(data, parameters=parameters)
+    _enable_stebbs(data)
     mutator(data)
 
     with pytest.raises(ValueError, match=pattern):
@@ -668,7 +661,7 @@ def test_active_stebbs_same_albedo_and_emissivity_checks_remain_strict(
 ) -> None:
     """When STEBBS is active, ``same_albedo_*`` / ``same_emissivity_*`` mismatches are rejected."""
     data = copy.deepcopy(sample_dict)
-    _enable_stebbs(data, parameters=1)
+    _enable_stebbs(data)
     data["model"]["physics"]["stebbs"]["same_albedo_wall"] = 1
     data["sites"][0]["properties"]["vertical_layers"]["walls"][0]["alb"] = {
         "value": 0.1
@@ -716,7 +709,6 @@ def test_standalone_models_remain_strict() -> None:
 # =============================================================================
 
 
-@pytest.mark.parametrize("parameters", [1, 2])
 @pytest.mark.parametrize(
     ("setup_inactive", "pattern"),
     [
@@ -772,12 +764,11 @@ def test_standalone_models_remain_strict() -> None:
     ],
 )
 def test_live_inactive_to_active_transition_rejects_relaxed_values(
-    sample_dict: dict, parameters: int, setup_inactive, pattern: str
+    sample_dict: dict, setup_inactive, pattern: str
 ) -> None:
     """Flipping ``stebbs.enabled`` False -> True blocks engine handoff on previously relaxed values."""
     data = copy.deepcopy(sample_dict)
     _disable_stebbs(data)
-    data["model"]["physics"]["stebbs"]["parameters"] = parameters
     setup_inactive(data)
 
     cfg = SUEWSConfig.from_dict(data)
@@ -880,7 +871,6 @@ def test_inactive_numeric_strings_preserve_numeric_values_before_and_after_activ
     assert isinstance(emitted_val, float)
 
 
-@pytest.mark.parametrize("parameters", [1, 2])
 @pytest.mark.parametrize(
     ("section", "field_name"),
     [
@@ -890,13 +880,13 @@ def test_inactive_numeric_strings_preserve_numeric_values_before_and_after_activ
         ("building_archetype", "thickness_roof"),
     ],
 )
-def test_active_stebbs_rejects_consumed_nulls_for_both_parameter_sources(
-    sample_dict: dict, parameters: int, section: str, field_name: str
+def test_active_stebbs_rejects_consumed_nulls(
+    sample_dict: dict, section: str, field_name: str
 ) -> None:
-    """Consumed STEBBS/roof null parameters are rejected for both parameters=1 and 2."""
+    """Consumed STEBBS/roof null parameters are rejected when STEBBS is active."""
     # Direct active construction
     data = copy.deepcopy(sample_dict)
-    _enable_stebbs(data, parameters=parameters)
+    _enable_stebbs(data)
     data["sites"][0]["properties"][section][field_name] = None
     with pytest.raises((ValidationError, ValueError), match=field_name):
         SUEWSConfig.from_dict(data)
@@ -904,7 +894,6 @@ def test_active_stebbs_rejects_consumed_nulls_for_both_parameter_sources(
     # Inactive load -> live False -> True activation
     inactive = copy.deepcopy(sample_dict)
     _disable_stebbs(inactive)
-    inactive["model"]["physics"]["stebbs"]["parameters"] = parameters
     inactive["sites"][0]["properties"][section][field_name] = None
     cfg = SUEWSConfig.from_dict(inactive)
     cfg.validate_for_engine()
@@ -916,7 +905,7 @@ def test_active_stebbs_rejects_consumed_nulls_for_both_parameter_sources(
 def test_active_stebbs_capacitance_dependent_nulls_rejected(sample_dict: dict) -> None:
     """Active capacitance=1/2 rejects null roof-fraction / outer-layer parameters."""
     data_rc1 = copy.deepcopy(sample_dict)
-    _enable_stebbs(data_rc1, parameters=1)
+    _enable_stebbs(data_rc1)
     data_rc1["model"]["physics"]["stebbs"]["capacitance"] = 1
     data_rc1["sites"][0]["properties"]["building_archetype"][
         "fraction_heat_capacity_roof_external"
@@ -927,7 +916,7 @@ def test_active_stebbs_capacitance_dependent_nulls_rejected(sample_dict: dict) -
         SUEWSConfig.from_dict(data_rc1)
 
     data_rc2 = copy.deepcopy(sample_dict)
-    _enable_stebbs(data_rc2, parameters=2)
+    _enable_stebbs(data_rc2)
     data_rc2["model"]["physics"]["stebbs"]["capacitance"] = 2
     data_rc2["sites"][0]["properties"]["building_archetype"]["thickness_roof_outer"] = (
         None
@@ -1128,12 +1117,10 @@ def test_live_master_switch_assignments_normalised_and_validated(
     assert int(df_state.loc[1, ("stebbsmethod", "0")]) == 0
 
     with pytest.raises((ValidationError, ValueError)):
-        cfg.model.physics.stebbs.parameters = 99
-    with pytest.raises((ValidationError, ValueError)):
         cfg.model.physics.stebbs.enabled = "bogus"
 
-    # Even if bypassed with object.__setattr__, engine/YAML/DataFrame export rejects parameters=99.
-    object.__setattr__(cfg.model.physics.stebbs, "parameters", 99)
+    # Even if bypassed with object.__setattr__, engine/YAML/DataFrame export rejects enabled="bogus".
+    object.__setattr__(cfg.model.physics.stebbs, "enabled", "bogus")
     with pytest.raises(ValueError, match="stebbs"):
         cfg.validate_for_engine()
     with pytest.raises(ValueError, match="stebbs"):
@@ -1142,7 +1129,6 @@ def test_live_master_switch_assignments_normalised_and_validated(
         cfg.to_df_state()
 
 
-@pytest.mark.parametrize("parameters", [1, 2])
 @pytest.mark.parametrize(
     ("section", "profile_field"),
     [
@@ -1152,15 +1138,15 @@ def test_live_master_switch_assignments_normalised_and_validated(
 )
 @pytest.mark.parametrize("bad_slot", [None, float("nan"), float("inf")])
 def test_active_stebbs_rejects_null_and_non_finite_ten_minute_profile_slots(
-    sample_dict: dict, parameters: int, section: str, profile_field: str, bad_slot
+    sample_dict: dict, section: str, profile_field: str, bad_slot
 ) -> None:
-    """Active STEBBS rejects null and non-finite 10-minute profile slots for parameters=1 and 2."""
+    """Active STEBBS rejects null and non-finite 10-minute profile slots."""
     profile = {
         "working_day": {str(i): (0.0 if i != 1 else bad_slot) for i in range(1, 145)},
         "holiday": {str(i): 0.0 for i in range(1, 145)},
     }
     data = copy.deepcopy(sample_dict)
-    _enable_stebbs(data, parameters=parameters)
+    _enable_stebbs(data)
     data["sites"][0]["properties"][section][profile_field] = copy.deepcopy(profile)
     with pytest.raises((ValidationError, ValueError), match=profile_field):
         SUEWSConfig.from_dict(data)
@@ -1169,7 +1155,6 @@ def test_active_stebbs_rejects_null_and_non_finite_ten_minute_profile_slots(
         # Inactive load -> live activation must also reject null profile slots.
         inactive = copy.deepcopy(sample_dict)
         _disable_stebbs(inactive)
-        inactive["model"]["physics"]["stebbs"]["parameters"] = parameters
         inactive["sites"][0]["properties"][section][profile_field] = copy.deepcopy(
             profile
         )
@@ -1257,13 +1242,12 @@ def test_inactive_stebbs_reference_rejects_extra_keys(sample_dict: dict) -> None
         SUEWSConfig.from_dict(data)
 
 
-@pytest.mark.parametrize("parameters", [1, 2])
 def test_active_capacitance_2_requires_wall_outer_even_when_wwr_is_one(
-    sample_dict: dict, parameters: int
+    sample_dict: dict,
 ) -> None:
     """``capacitance=2`` rejects null wall-outer params even when ``ratio_window_to_wall == 1.0``."""
     data = copy.deepcopy(sample_dict)
-    _enable_stebbs(data, parameters=parameters)
+    _enable_stebbs(data)
     data["model"]["physics"]["stebbs"]["capacitance"] = 2
     data["sites"][0]["properties"]["building_archetype"]["ratio_window_to_wall"] = 1.0
     data["sites"][0]["properties"]["building_archetype"]["thickness_wall_outer"] = None
@@ -1319,17 +1303,14 @@ def test_boolean_explicit_ehc_coupling_consistent_across_constructors(
 def test_wrapped_master_switches_retain_non_null_guards_after_config_load(
     sample_dict: dict,
 ) -> None:
-    """Wrapped ``stebbs.enabled`` and ``stebbs.parameters`` reject ``.value = None`` immediately."""
+    """Wrapped ``stebbs.enabled`` rejects ``.value = None`` immediately."""
     data = copy.deepcopy(sample_dict)
     _disable_stebbs(data)
     data["model"]["physics"]["stebbs"]["enabled"] = {"value": False}
-    data["model"]["physics"]["stebbs"]["parameters"] = {"value": 1}
 
     cfg = SUEWSConfig.from_dict(data)
     with pytest.raises(ValueError, match="enabled"):
         cfg.model.physics.stebbs.enabled.value = None
-    with pytest.raises(ValueError, match="parameters"):
-        cfg.model.physics.stebbs.parameters.value = None
 
 
 def test_standalone_stebbs_physics_deepcopy_preserves_live_guard_owner() -> None:
@@ -1577,13 +1558,12 @@ def test_live_non_finite_string_mutations_rejected_when_stebbs_inactive(
         cfg.to_yaml(tmp_path / "bad_inf_scalar.yml")
 
 
-@pytest.mark.parametrize("parameters", [1, 2])
 def test_active_constant_setpoint_with_null_setpoint_profiles_roundtrips_df_state(
-    sample_dict: dict, parameters: int
+    sample_dict: dict,
 ) -> None:
     """Active STEBBS with ``setpoint=0`` and null setpoint profiles round-trips cleanly via df_state."""
     data = copy.deepcopy(sample_dict)
-    _enable_stebbs(data, parameters=parameters)
+    _enable_stebbs(data)
     data["model"]["physics"]["stebbs"]["setpoint"] = 0
     data["sites"][0]["properties"]["building_archetype"][
         "profile_setpoint_temperature_heating_air"
@@ -1611,16 +1591,16 @@ def test_active_constant_setpoint_with_null_setpoint_profiles_roundtrips_df_stat
     rebuilt.validate_for_engine()
 
 
-@pytest.mark.parametrize("parameters", [1, 2])
+@pytest.mark.parametrize("legacy_stebbsmethod", [1, 2])
 def test_active_stebbs_requires_complete_144_slot_ten_minute_profiles(
-    sample_dict: dict, parameters: int
+    sample_dict: dict, legacy_stebbsmethod: int
 ) -> None:
     """Active STEBBS rejects incomplete 10-minute profiles on load, live activation, and df_state."""
     sparse_profile = {"working_day": {"1": 0.0}, "holiday": {"1": 0.0}}
 
     # Direct active construction
     active_data = copy.deepcopy(sample_dict)
-    _enable_stebbs(active_data, parameters=parameters)
+    _enable_stebbs(active_data)
     active_data["sites"][0]["properties"]["stebbs"]["profile_flow_hot_water"] = (
         copy.deepcopy(sparse_profile)
     )
@@ -1630,13 +1610,12 @@ def test_active_stebbs_requires_complete_144_slot_ten_minute_profiles(
     # Inactive load -> live activation
     inactive_data = copy.deepcopy(sample_dict)
     _disable_stebbs(inactive_data)
-    inactive_data["model"]["physics"]["stebbs"]["parameters"] = parameters
     inactive_data["sites"][0]["properties"]["stebbs"]["profile_flow_hot_water"] = (
         copy.deepcopy(sparse_profile)
     )
     cfg = SUEWSConfig.from_dict(inactive_data)
     df_state = cfg.to_df_state()
-    df_state.loc[1, ("stebbsmethod", "0")] = parameters
+    df_state.loc[1, ("stebbsmethod", "0")] = legacy_stebbsmethod
     rebuilt = SUEWSConfig.from_df_state(df_state)
     assert rebuilt.sites[0].properties.stebbs.profile_flow_hot_water.working_day == {
         "1": 0.0
@@ -1649,7 +1628,6 @@ def test_active_stebbs_requires_complete_144_slot_ten_minute_profiles(
         cfg.validate_for_engine()
 
 
-@pytest.mark.parametrize("parameters", [1, 2])
 @pytest.mark.parametrize(
     ("col_name", "expected_field"),
     [
@@ -1658,11 +1636,11 @@ def test_active_stebbs_requires_complete_144_slot_ten_minute_profiles(
     ],
 )
 def test_active_df_state_explicit_nan_not_replaced_with_default(
-    sample_dict: dict, parameters: int, col_name: str, expected_field: str
+    sample_dict: dict, col_name: str, expected_field: str
 ) -> None:
     """Active ``from_df_state()`` keeps explicit NaN cells as None so engine validation rejects them."""
     data = copy.deepcopy(sample_dict)
-    _enable_stebbs(data, parameters=parameters)
+    _enable_stebbs(data)
     cfg = SUEWSConfig.from_dict(data)
     df_state = cfg.to_df_state()
     df_state.loc[1, (col_name, "0")] = float("nan")
@@ -1672,9 +1650,9 @@ def test_active_df_state_explicit_nan_not_replaced_with_default(
         rebuilt.validate_for_engine()
 
 
-@pytest.mark.parametrize("parameters", [1, 2])
+@pytest.mark.parametrize("legacy_stebbsmethod", [1, 2])
 def test_df_state_activation_rejects_non_integer_subordinate_and_master_switches(
-    sample_dict: dict, parameters: int
+    sample_dict: dict, legacy_stebbsmethod: int
 ) -> None:
     """``from_df_state()`` rejects fractional floats instead of silently truncating via ``int()``."""
     data = copy.deepcopy(sample_dict)
@@ -1687,7 +1665,7 @@ def test_df_state_activation_rejects_non_integer_subordinate_and_master_switches
 
     # Activating STEBBS in df_state with fractional rcmethod=1.5 must raise, not truncate to 1.
     df_active = df_state.copy()
-    df_active.loc[1, ("stebbsmethod", "0")] = parameters
+    df_active.loc[1, ("stebbsmethod", "0")] = legacy_stebbsmethod
     with pytest.raises(ValueError, match="capacitance"):
         SUEWSConfig.from_df_state(df_active)
 
@@ -1709,22 +1687,21 @@ def test_standalone_model_physics_to_df_state_rejects_invalid_active_subordinate
 ) -> None:
     """Standalone ``ModelPhysics.to_df_state()`` validates active switches instead of truncating."""
     physics = ModelPhysics(
-        stebbs={"enabled": False, "parameters": 2, "capacitance": bad_cap}
+        stebbs={"enabled": False, "capacitance": bad_cap}
     )
     physics.stebbs.enabled = True
     with pytest.raises(ValueError, match="capacitance"):
         physics.to_df_state(1)
 
 
-@pytest.mark.parametrize("parameters", [1, 2])
 @pytest.mark.parametrize("setpoint_mode", [0, 1])
 def test_active_non_scheduled_setpoint_allows_nullified_setpoint_profile_slots(
-    sample_dict: dict, tmp_path: Path, parameters: int, setpoint_mode: int
+    sample_dict: dict, tmp_path: Path, setpoint_mode: int
 ) -> None:
     """Active STEBBS with ``setpoint`` 0/1 accepts Phase-B-nullified setpoint profile slots but rejects NaN/Inf."""
     null_day = {str(i): None for i in range(1, 145)}
     data = copy.deepcopy(sample_dict)
-    _enable_stebbs(data, parameters=parameters)
+    _enable_stebbs(data)
     data["model"]["physics"]["stebbs"]["setpoint"] = setpoint_mode
     arch = data["sites"][0]["properties"]["building_archetype"]
     arch["profile_setpoint_temperature_heating_air"] = {
@@ -1738,7 +1715,7 @@ def test_active_non_scheduled_setpoint_allows_nullified_setpoint_profile_slots(
 
     cfg = SUEWSConfig.from_dict(data)
     cfg.validate_for_engine()
-    exported = tmp_path / f"stebbs_setpoint_{setpoint_mode}_p{parameters}.yml"
+    exported = tmp_path / f"stebbs_setpoint_{setpoint_mode}.yml"
     cfg.to_yaml(exported)
     reloaded = SUEWSConfig.from_yaml(str(exported))
     assert (
@@ -1782,7 +1759,6 @@ def test_active_non_scheduled_setpoint_allows_nullified_setpoint_profile_slots(
         reloaded.to_yaml(tmp_path / "should_fail_scheduled.yml")
 
 
-@pytest.mark.parametrize("parameters", [1, 2])
 @pytest.mark.parametrize(
     "profile_field",
     [
@@ -1791,12 +1767,12 @@ def test_active_non_scheduled_setpoint_allows_nullified_setpoint_profile_slots(
     ],
 )
 def test_active_scheduled_setpoint_rejects_null_and_incomplete_setpoint_profiles(
-    sample_dict: dict, parameters: int, profile_field: str
+    sample_dict: dict, profile_field: str
 ) -> None:
     """Active STEBBS with ``setpoint=2`` (scheduled) requires complete finite 144-slot setpoint profiles."""
     # Null slot rejected
     data_null = copy.deepcopy(sample_dict)
-    _enable_stebbs(data_null, parameters=parameters)
+    _enable_stebbs(data_null)
     data_null["model"]["physics"]["stebbs"]["setpoint"] = 2
     data_null["sites"][0]["properties"]["building_archetype"][profile_field][
         "working_day"
@@ -1806,7 +1782,7 @@ def test_active_scheduled_setpoint_rejects_null_and_incomplete_setpoint_profiles
 
     # Incomplete (< 144 slots) rejected
     data_sparse = copy.deepcopy(sample_dict)
-    _enable_stebbs(data_sparse, parameters=parameters)
+    _enable_stebbs(data_sparse)
     data_sparse["model"]["physics"]["stebbs"]["setpoint"] = 2
     data_sparse["sites"][0]["properties"]["building_archetype"][profile_field][
         "holiday"
@@ -1815,20 +1791,19 @@ def test_active_scheduled_setpoint_rejects_null_and_incomplete_setpoint_profiles
         SUEWSConfig.from_dict(data_sparse)
 
 
-@pytest.mark.parametrize("parameters", [1, 2])
 def test_active_constant_setpoint_explicit_null_profiles_survive_yaml_roundtrip(
-    sample_dict: dict, tmp_path: Path, parameters: int
+    sample_dict: dict, tmp_path: Path
 ) -> None:
     """Explicit ``None`` setpoint profiles stay ``None`` across ``to_yaml()`` and reject live ``setpoint=2``."""
     data = copy.deepcopy(sample_dict)
-    _enable_stebbs(data, parameters=parameters)
+    _enable_stebbs(data)
     data["model"]["physics"]["stebbs"]["setpoint"] = 0
     arch = data["sites"][0]["properties"]["building_archetype"]
     arch["profile_setpoint_temperature_heating_air"] = None
     arch["profile_setpoint_temperature_cooling_air"] = None
 
     cfg = SUEWSConfig.from_dict(data)
-    exported = tmp_path / f"active_const_null_setpoint_p{parameters}.yml"
+    exported = tmp_path / "active_const_null_setpoint.yml"
     cfg.to_yaml(exported)
     reloaded = SUEWSConfig.from_yaml(str(exported))
     reloaded_arch = reloaded.sites[0].properties.building_archetype
@@ -1940,7 +1915,7 @@ def test_active_non_scheduled_multi_site_partial_null_and_null_day_setpoint_df_s
 ) -> None:
     """Multi-site partial-null and null-day unscheduled setpoint profiles survive ``df_state`` round-trips."""
     data = copy.deepcopy(sample_dict)
-    _enable_stebbs(data, parameters=1)
+    _enable_stebbs(data)
     data["model"]["physics"]["stebbs"]["setpoint"] = setpoint_mode
     site1 = copy.deepcopy(data["sites"][0])
     site2 = copy.deepcopy(data["sites"][0])
@@ -2013,14 +1988,13 @@ def test_inactive_stebbs_rejects_boolean_scalars_and_switches_on_load_and_mutati
         cfg.model.physics.stebbs.capacitance = bad_bool
 
 
-@pytest.mark.parametrize("parameters", [1, 2])
 @pytest.mark.parametrize("null_form", [None, {"value": None}])
 def test_active_stebbs_null_deprecated_same_switches_roundtrip_df_state_and_sim(
-    sample_dict: dict, tmp_path: Path, parameters: int, null_form
+    sample_dict: dict, tmp_path: Path, null_form
 ) -> None:
     """Active STEBBS with null deprecated same_* switches exports, reloads, and initialises SUEWSSimulation."""
     data = copy.deepcopy(sample_dict)
-    _enable_stebbs(data, parameters=parameters)
+    _enable_stebbs(data)
     for switch_name in DEPRECATED_STEBBS_SWITCHES:
         data["model"]["physics"]["stebbs"][switch_name] = copy.deepcopy(null_form)
 
@@ -2028,7 +2002,7 @@ def test_active_stebbs_null_deprecated_same_switches_roundtrip_df_state_and_sim(
     cfg.validate_for_engine()
 
     df_state = cfg.to_df_state()
-    assert int(df_state.loc[1, ("stebbsmethod", "0")]) == parameters
+    assert int(df_state.loc[1, ("stebbsmethod", "0")]) == 1
     assert int(df_state.loc[1, ("rcmethod", "0")]) == int(RCMethod.DEFAULT)
     assert int(df_state.loc[1, ("setpointmethod", "0")]) == int(SetpointMethod.CONSTANT)
     for switch_name in DEPRECATED_STEBBS_SWITCHES:
@@ -2066,7 +2040,7 @@ def test_active_stebbs_df_state_still_rejects_null_required_subordinate_switches
 ) -> None:
     """Active STEBBS from_df_state keeps strict integer checks for capacitance and setpoint."""
     data = copy.deepcopy(sample_dict)
-    _enable_stebbs(data, parameters=1)
+    _enable_stebbs(data)
     df_state = SUEWSConfig.from_dict(data).to_df_state()
     df_state[col_name, "0"] = df_state[col_name, "0"].astype(object)
     df_state.loc[1, (col_name, "0")] = null_val

@@ -1,215 +1,484 @@
 #!/usr/bin/env python3
-"""Guard: Rust YAML preprocessor registry must mirror the Python registry,
-AND Rust parameter struct field identifiers must use the canonical
-snake_case names (no legacy fused spellings leaking into Rust internals).
+"""Guard: Rust YAML preprocessor registry must match the field-name ledger.
+
+Also verifies that Rust parameter struct field identifiers use canonical
+``snake_case`` names (no legacy fused spellings leaking into Rust internals)
+and that ``PHYSICS_FAMILIES_RS`` matches Python ``PHYSICS_FAMILIES``.
 
 Usage
 -----
     python scripts/lint/check_rust_yaml_aliases.py
 
-Check 1 -- preprocessor parity (gh#1322)
-......................................
+Check 1 -- preprocessor parity with the field-name ledger (gh#1322, gh#2690)
+............................................................................
 
-The Rust bridge (`src/suews_bridge/src/field_renames.rs`) keeps a
-`FIELD_RENAMES` constant that the YAML preprocessor consults to fold
-new-style snake_case keys back to the legacy fused spellings the
-hand-written parser indexes by. That constant must stay in lockstep
-with the Python-side source of truth, `ALL_FIELD_RENAMES` in
-`src/supy/data_model/core/field_renames.py`. If either side drifts,
-the CLI and the SuPy/Pydantic pipeline disagree about which YAML
-spellings are accepted -- exactly the silent-fallback hole gh#1322
-closes.
+The Rust bridge (``src/suews_bridge/src/field_renames.rs``) keeps two tables,
+``FIELD_RENAMES`` and ``FIELD_COMPAT_ALIASES``, that ``legacy_name_for``
+chains together to fold YAML keys back to the 2026.4 legacy spellings the
+hand-written parser in ``yaml_config.rs`` indexes by. Both tables are audited
+directly against the single field-name ledger
+(``src/supy/data_model/core/field_names.tsv``) without importing ``supy`` or
+invoking ``cargo``:
 
-This check imports the Python registry directly (no regex) and
-regex-parses the Rust constant (no `cargo` required). It compares
-the two as sets of ``(new_name, old_name)`` pairs and exits non-zero
-with a per-pair diff when they differ.
+* Every live post-2026.4 field rename/accept root across the Rust-bridged
+  YAML owners must appear once in ``FIELD_RENAMES`` with its exact
+  case-preserving 2026.4 root spelling.
+* The effective lookup across ``FIELD_RENAMES`` followed by
+  ``FIELD_COMPAT_ALIASES`` must match the full set of live post-2026.4 YAML
+  spellings in ``field_names.tsv`` (current canonical names, master
+  intermediates, public aliases, and accepted aliases, excluding retired
+  fields and the 14 never-current ``2026.5.dev3`` intermediates), with no
+  missing, extra, duplicate, or conflicting entries.
+* Current canonical spellings whose downstream handler in ``yaml_config.rs``
+  matches ``normalise_field_name`` by exact string equality (the profile
+  handlers and ``power_density_lighting``) must map to their exact
+  PascalCase 2026.4 root.
 
 Check 2 -- Rust struct identifier parity (gh#1324)
-................................................
+..................................................
 
-With the preprocessor layer in place, the next cognitive-tax source
-is Rust parameter structs still exposing legacy fused identifiers
-(``pub soildepth: f64``, ``pub laimax: f64``, etc.). Any `pub <ident>`
-that appears in the Python registry as an ``old_name`` is a failure:
-the Rust internals should use the canonical snake_case name instead.
-The preprocessor keeps YAML keys tolerant -- this check keeps Rust
-source-reading honest.
+Rust parameter structs must not expose legacy fused identifiers
+(``pub soildepth: f64``, ``pub laimax: f64``, etc.). Any ``pub <ident>``
+matching a legacy 2026.4 root spelling (or its lowercased form where that
+differs from the canonical name) fails with the canonical snake_case target.
+
+Check 3 -- physics family registry parity (gh#972)
+..................................................
+
+``PHYSICS_FAMILIES_RS`` in ``src/suews_bridge/src/field_renames.rs`` must
+stay in lockstep with ``PHYSICS_FAMILIES`` in
+``src/supy/data_model/core/physics_families.py``.
 
 Exit codes
 ----------
-* 0 -- both checks pass.
-* 1 -- drift detected in either check.
-* 2 -- script failure (Python import error, Rust constant missing).
+* 0 -- all checks pass.
+* 1 -- drift detected in any check.
+* 2 -- script or input failure (missing/malformed file or missing constant).
 """
 
 from __future__ import annotations
 
 import argparse
-import ast
+from collections import defaultdict
+import csv
+from dataclasses import dataclass
+import io
 import os
 from pathlib import Path
 import re
 import sys
 
-
-_PY_REGISTRY_FILE = Path("src/supy/data_model/core/field_renames.py")
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_PY_LEDGER_FILE = Path("src/supy/data_model/core/field_names.tsv")
 _RUST_REGISTRY_FILE = Path("src/suews_bridge/src/field_renames.rs")
 _PY_FAMILIES_FILE = Path("src/supy/data_model/core/physics_families.py")
 
+_REQUIRED_LEDGER_COLUMNS = frozenset({"owner", "at", "kind", "old", "new", "source"})
 
-def _collect_str_dict_assignments(tree: ast.Module) -> dict[str, dict[str, str]]:
-    """Return every top-level ``NAME = {str: str, ...}`` assignment.
+# Schema versions at or before the 2026.4.3 layout that the hand-written
+# Rust parser in `yaml_config.rs` natively indexes by.
+_PRE_RUST_BRIDGE_VERSIONS: frozenset[str] = frozenset({
+    "2025.10",
+    "2025.12",
+    "2026.1",
+    "2026.4",
+})
 
-    Walks the module's top-level body (not nested scopes) and collects
-    any assignment whose value is a flat mapping from string literals
-    to string literals. Handles both ``Assign`` and ``AnnAssign`` nodes
-    so the ``NAME: Dict[str, str] = {...}`` idiom used in the registry
-    is picked up.
-    """
-    result: dict[str, dict[str, str]] = {}
-    for node in tree.body:
-        if isinstance(node, ast.AnnAssign):
-            target, value = node.target, node.value
-        elif isinstance(node, ast.Assign) and len(node.targets) == 1:
-            target, value = node.targets[0], node.value
-        else:
-            continue
-        if not isinstance(target, ast.Name) or not isinstance(value, ast.Dict):
-            continue
-        pairs: dict[str, str] = {}
-        literal = True
-        for key_node, value_node in zip(value.keys, value.values):
-            if (
-                isinstance(key_node, ast.Constant)
-                and isinstance(key_node.value, str)
-                and isinstance(value_node, ast.Constant)
-                and isinstance(value_node.value, str)
-            ):
-                pairs[key_node.value] = value_node.value
-            else:
-                literal = False
-                break
-        if literal:
-            result[target.id] = pairs
-    return result
+# YAML model owners whose keys cross `FIELD_RENAMES` / `FIELD_COMPAT_ALIASES`.
+# The four other owners with post-2026.4 ledger entries stay outside this set:
+# - `ModelControl` and `OutputControl` are parsed directly by `yaml_config.rs`
+#   in their current nested `forcing.file` / `output.dir` structure;
+# - `SoilObservationConfig` is consumed only by Python pre-run forcing
+#   conversion (`supy.util._forcing`), never by the Rust YAML parser;
+# - `StebbsPhysics` is flattened ahead of the key-rename walk by
+#   `flatten_stebbs_physics` (and `parameters`/`parameter_source` were retired
+#   in schema `2026.6.dev28`).
+_RUST_BRIDGE_OWNERS: frozenset[str] = frozenset({
+    "ModelPhysics",
+    "SurfaceProperties",
+    "BuildingLayer",
+    "LAIParams",
+    "VegetatedSurfaceProperties",
+    "EvetrProperties",
+    "DectrProperties",
+    "ArchetypeProperties",
+    "StebbsProperties",
+    "SnowParams",
+    "CO2Params",
+})
+
+# Roots whose de-camelCased key is matched by exact string equality after
+# `normalise_field_name` in `src/suews_bridge/src/yaml_config.rs`
+# (profile handlers and `lighting_power_density`, excluding `ApplianceProfile`
+# where `yaml_config.rs` explicitly matches `"applianceprofile"` too).
+_EXACT_PASCAL_BRIDGE_ROOTS: frozenset[str] = frozenset({
+    "MetabolismProfile",
+    "HeatingSetpointTemperatureProfile",
+    "CoolingSetpointTemperatureProfile",
+    "HotWaterFlowProfile",
+    "LightingPowerDensity",
+})
 
 
-def _load_python_registry() -> dict[str, str]:
-    """Return Python ALL_FIELD_RENAMES as a {new_name: old_name} dict.
+class _ScriptError(RuntimeError):
+    """Raised on missing/malformed inputs so `main()` exits with code 2."""
 
-    Parses ``src/supy/data_model/core/field_renames.py`` with :mod:`ast`
-    rather than importing ``supy``. Importing the package pulls in
-    ``supy._version_scm`` (generated at build time via ``make dev``),
-    which is absent in a bare CI checkout and would make this lint
-    depend on a full Rust+Fortran build -- well out of scope for a
-    registry-parity check.
 
-    The Python registry stores ``{old_name: new_name}`` and composes
-    ``ALL_FIELD_RENAMES`` from per-class sub-dicts via ``**`` unpacking.
-    This function resolves each ``**SUBDICT`` reference and inverts
-    the combined mapping to ``{new_name: old_name}`` to match the
-    Rust constant's pair direction.
-    """
+@dataclass(frozen=True)
+class LedgerView:
+    """Post-2026.4 rename view derived from ``field_names.tsv``."""
+
+    roots: frozenset[str]
+    curr_to_root: dict[str, str]
+    root_to_curr: dict[str, str]
+    all_to_root: dict[str, str]
+
+
+@dataclass(frozen=True)
+class RustRegistries:
+    """Raw ordered pairs parsed from ``field_renames.rs``."""
+
+    field_renames: list[tuple[str, str]]
+    compat_aliases: list[tuple[str, str]]
+
+
+@dataclass(frozen=True)
+class _LoadedInputs:
+    """All inputs loaded before running the three parity checks."""
+
+    ledger: LedgerView
+    rust: RustRegistries
+    rust_struct_fields: dict[str, list[tuple[str, int]]]
+    python_families: dict[str, dict[str, frozenset[int]]]
+    rust_families: dict[str, dict[str, frozenset[int]]]
+
+
+def _read_ledger_rows_by_owner(ledger_path: Path) -> dict[str, list[dict[str, str]]]:
+    """Read post-2026.4 rows for Rust-bridged owners from ``field_names.tsv``."""
     try:
-        source = _PY_REGISTRY_FILE.read_text(encoding="utf-8")
-    except FileNotFoundError as exc:
-        raise SystemExit(
-            f"[rust-yaml-aliases-audit] missing Python registry file: {_PY_REGISTRY_FILE}"
+        raw_text = ledger_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise _ScriptError(
+            f"[rust-yaml-aliases-audit] missing Python field-name ledger: {ledger_path}"
         ) from exc
 
-    tree = ast.parse(source, filename=str(_PY_REGISTRY_FILE))
-    subdicts = _collect_str_dict_assignments(tree)
-
-    all_renames_node: ast.Dict | None = None
-    for node in tree.body:
-        if (
-            isinstance(node, ast.AnnAssign)
-            and isinstance(node.target, ast.Name)
-            and node.target.id == "ALL_FIELD_RENAMES"
-            and isinstance(node.value, ast.Dict)
-        ):
-            all_renames_node = node.value
-            break
-    if all_renames_node is None:
-        raise SystemExit(
-            f"[rust-yaml-aliases-audit] could not locate ALL_FIELD_RENAMES in "
-            f"{_PY_REGISTRY_FILE}."
+    non_comment_lines = [
+        line
+        for line in raw_text.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    if not non_comment_lines:
+        raise _ScriptError(
+            f"[rust-yaml-aliases-audit] field-name ledger is empty: {ledger_path}"
         )
 
-    combined: dict[str, str] = {}
-    for key_node, value_node in zip(all_renames_node.keys, all_renames_node.values):
-        if key_node is not None:
-            raise SystemExit(
-                "[rust-yaml-aliases-audit] unexpected direct entry in "
-                "ALL_FIELD_RENAMES -- the lint only supports the documented "
-                "`**SUBDICT` unpacking pattern."
-            )
-        if not isinstance(value_node, ast.Name):
-            raise SystemExit(
-                "[rust-yaml-aliases-audit] ALL_FIELD_RENAMES must unpack "
-                "named sub-dicts only."
-            )
-        sub_pairs = subdicts.get(value_node.id)
-        if sub_pairs is None:
-            raise SystemExit(
-                f"[rust-yaml-aliases-audit] could not resolve sub-dict "
-                f"{value_node.id!r} referenced from ALL_FIELD_RENAMES."
-            )
-        combined.update(sub_pairs)
-
-    if not combined:
-        raise SystemExit(
-            "[rust-yaml-aliases-audit] ALL_FIELD_RENAMES resolved to an empty "
-            "mapping -- check the Python registry source."
+    reader = csv.DictReader(io.StringIO("\n".join(non_comment_lines)), delimiter="\t")
+    missing_cols = sorted(_REQUIRED_LEDGER_COLUMNS - set(reader.fieldnames or ()))
+    if missing_cols:
+        raise _ScriptError(
+            f"[rust-yaml-aliases-audit] field-name ledger {ledger_path} is missing "
+            f"required columns: {', '.join(missing_cols)}"
         )
 
-    # Invert: Python stores {old: new}; we want {new: old}.
-    return {new: old for old, new in combined.items()}
+    by_owner: dict[str, list[dict[str, str]]] = defaultdict(list)
+    for row_idx, row in enumerate(reader, start=2):
+        owner = (row.get("owner") or "").strip()
+        at = (row.get("at") or "").strip()
+        if owner not in _RUST_BRIDGE_OWNERS or at in _PRE_RUST_BRIDGE_VERSIONS:
+            continue
+        if None in row:
+            raise _ScriptError(
+                f"[rust-yaml-aliases-audit] malformed TSV row {row_idx} in "
+                f"{ledger_path}: extra columns present"
+            )
+        by_owner[owner].append({k: (v or "").strip() for k, v in row.items()})
+    return by_owner
 
 
-_RUST_CONST_PATTERN = re.compile(
+def _replay_owner_rows(
+    owner: str,
+    rows: list[dict[str, str]],
+    ledger_path: Path,
+) -> tuple[dict[str, str], dict[str, set[str]], set[str]]:
+    """Replay one owner's post-2026.4 events into ``(curr, spellings, retired)``."""
+    orig: dict[str, str] = {}
+    curr: dict[str, str] = {}
+    retired: set[str] = set()
+    spellings_for_root: dict[str, set[str]] = defaultdict(set)
+
+    for row in rows:
+        kind, old, new, source = row["kind"], row["old"], row["new"], row["source"]
+        if kind in {"rename", "alias", "accept"} and (not old or not new):
+            raise _ScriptError(
+                f"[rust-yaml-aliases-audit] incomplete {kind} row for {owner} "
+                f"in {ledger_path}: old={old!r}, new={new!r}"
+            )
+        if kind == "rename":
+            root = orig.get(old, old)
+            orig[old] = root
+            orig[new] = root
+            curr[root] = new
+            # Exclude the 14 never-current 2026.5.dev3 intermediates declared
+            # by #1337 (present only as DEV3_RENAMES left-hand sides).
+            if "2026.5.dev3" not in source:
+                spellings_for_root[root].add(new)
+        elif kind == "alias":
+            spellings_for_root[orig.get(new, new)].add(old)
+        elif kind == "accept":
+            orig[old] = old
+            orig[new] = old
+            curr[old] = new
+            spellings_for_root[old].add(new)
+        elif kind == "retire" and old:
+            retired.add(orig.get(old, old))
+
+    return curr, spellings_for_root, retired
+
+
+def _record_consistent(
+    mapping: dict[str, str],
+    key: str,
+    value: str,
+    label: str,
+    ledger_path: Path,
+) -> None:
+    prev = mapping.get(key)
+    if prev is not None and prev != value:
+        raise _ScriptError(
+            f"[rust-yaml-aliases-audit] conflicting {label} in "
+            f"{ledger_path}: {key!r} -> ({prev!r}, {value!r})"
+        )
+    mapping[key] = value
+
+
+def _load_python_ledger(ledger_path: Path) -> LedgerView:
+    """Replay post-2026.4 events in ``field_names.tsv`` for Rust-bridged owners.
+
+    Reads the TSV directly with :mod:`csv` rather than importing ``supy`` so
+    this lint runs in a bare CI checkout without a Rust+Fortran build.
+    """
+    by_owner = _read_ledger_rows_by_owner(ledger_path)
+
+    roots: set[str] = set()
+    curr_to_root: dict[str, str] = {}
+    root_to_curr: dict[str, str] = {}
+    all_to_root: dict[str, str] = {}
+
+    for owner in sorted(by_owner):
+        curr, spellings_for_root, retired = _replay_owner_rows(
+            owner, by_owner[owner], ledger_path
+        )
+        for root, canonical in curr.items():
+            if root in retired or canonical == root:
+                continue
+            _record_consistent(
+                curr_to_root, canonical, root, "canonical target", ledger_path
+            )
+            _record_consistent(
+                root_to_curr, root, canonical, "root target", ledger_path
+            )
+            roots.add(root)
+        for root, spellings in spellings_for_root.items():
+            if root in retired:
+                continue
+            for spelling in spellings:
+                if spelling != root:
+                    _record_consistent(
+                        all_to_root, spelling, root, "spelling", ledger_path
+                    )
+
+    if not roots or not all_to_root:
+        raise _ScriptError(
+            f"[rust-yaml-aliases-audit] field-name ledger {ledger_path} produced "
+            "no post-2026.4 Rust-bridged rename entries"
+        )
+
+    return LedgerView(
+        roots=frozenset(roots),
+        curr_to_root=curr_to_root,
+        root_to_curr=root_to_curr,
+        all_to_root=all_to_root,
+    )
+
+
+_RUST_FIELD_RENAMES_PATTERN = re.compile(
     r"pub\s+const\s+FIELD_RENAMES\s*:\s*&\[\(&str,\s*&str\)\]\s*=\s*&\[(?P<body>.*?)\];",
+    re.DOTALL,
+)
+_RUST_COMPAT_ALIASES_PATTERN = re.compile(
+    r"pub\s+const\s+FIELD_COMPAT_ALIASES\s*:\s*&\[\(&str,\s*&str\)\]\s*=\s*&\[(?P<body>.*?)\];",
     re.DOTALL,
 )
 _RUST_PAIR_PATTERN = re.compile(
     r'\(\s*"(?P<new>[^"]+)"\s*,\s*"(?P<old>[^"]+)"\s*,?\s*\)'
 )
+_RUST_LINE_COMMENT_PATTERN = re.compile(r"//[^\n]*")
 
 
-def _load_rust_registry() -> dict[str, str]:
-    """Return the Rust FIELD_RENAMES constant as a {new_name: old_name} dict.
+def _parse_rust_pair_table(
+    source: str, pattern: re.Pattern[str], const_name: str, rust_path: Path
+) -> list[tuple[str, str]]:
+    match = pattern.search(source)
+    if match is None:
+        raise _ScriptError(
+            f"[rust-yaml-aliases-audit] could not locate {const_name} constant in "
+            f"{rust_path}. Check that the declaration still starts with "
+            f"`pub const {const_name}: &[(&str, &str)] = &[` and ends with `];`."
+        )
+    body = _RUST_LINE_COMMENT_PATTERN.sub("", match.group("body"))
+    return list(_RUST_PAIR_PATTERN.findall(body))
 
-    The constant body is parsed with a regex rather than executed -- that
-    keeps the lint free of a Rust toolchain dependency and unambiguous
-    for CI environments that only ship Python.
+
+def _load_rust_registries(rust_path: Path) -> RustRegistries:
+    """Parse ``FIELD_RENAMES`` and ``FIELD_COMPAT_ALIASES`` from Rust source.
+
+    The constant bodies are parsed with regex rather than compiled so this
+    lint runs in Python-only CI environments without a Rust toolchain.
     """
     try:
-        source = _RUST_REGISTRY_FILE.read_text(encoding="utf-8")
-    except FileNotFoundError as exc:
-        raise SystemExit(
-            f"[rust-yaml-aliases-audit] missing Rust registry file: {_RUST_REGISTRY_FILE}"
+        source = rust_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise _ScriptError(
+            f"[rust-yaml-aliases-audit] missing Rust registry file: {rust_path}"
         ) from exc
 
-    match = _RUST_CONST_PATTERN.search(source)
-    if match is None:
-        raise SystemExit(
-            f"[rust-yaml-aliases-audit] could not locate FIELD_RENAMES constant in "
-            f"{_RUST_REGISTRY_FILE}. Check that the declaration still starts with "
-            "`pub const FIELD_RENAMES: &[(&str, &str)] = &[` and ends with `];`."
-        )
+    return RustRegistries(
+        field_renames=_parse_rust_pair_table(
+            source, _RUST_FIELD_RENAMES_PATTERN, "FIELD_RENAMES", rust_path
+        ),
+        compat_aliases=_parse_rust_pair_table(
+            source, _RUST_COMPAT_ALIASES_PATTERN, "FIELD_COMPAT_ALIASES", rust_path
+        ),
+    )
 
-    body = match.group("body")
-    pairs = _RUST_PAIR_PATTERN.findall(body)
-    rust_renames: dict[str, str] = {}
+
+def _index_unique_pairs(
+    pairs: list[tuple[str, str]], const_name: str
+) -> tuple[dict[str, str], list[str]]:
+    indexed: dict[str, str] = {}
+    duplicates: list[str] = []
     for new, old in pairs:
-        if new in rust_renames and rust_renames[new] != old:
-            raise SystemExit(
-                f"[rust-yaml-aliases-audit] duplicate new-name entry in Rust "
-                f"registry: {new!r} -> ({rust_renames[new]!r}, {old!r})"
+        if new in indexed:
+            duplicates.append(f"  ! {new!r}: duplicate key in {const_name}")
+        else:
+            indexed[new] = old
+    return indexed, sorted(duplicates)
+
+
+def _check_primary_table(ledger: LedgerView, fr_map: dict[str, str]) -> list[str]:
+    """Check 1a: ``FIELD_RENAMES`` covers every 2026.4 root once with exact case."""
+    lines: list[str] = []
+    fr_roots_seen: dict[str, list[str]] = defaultdict(list)
+    bad_entries: list[str] = []
+    for new, old in sorted(fr_map.items()):
+        fr_roots_seen[old].append(new)
+        expected_root = ledger.all_to_root.get(new)
+        if expected_root is None:
+            bad_entries.append(
+                f"  - {new!r} -> {old!r} (not a live post-2026.4 ledger spelling)"
             )
-        rust_renames[new] = old
-    return rust_renames
+        elif old != expected_root:
+            bad_entries.append(
+                f"  ! {new!r}: FIELD_RENAMES -> {old!r}, "
+                f"ledger requires exact root {expected_root!r}"
+            )
+
+    missing_roots = sorted(ledger.roots - set(fr_roots_seen))
+    dup_roots = sorted(
+        (root, sorted(keys)) for root, keys in fr_roots_seen.items() if len(keys) > 1
+    )
+
+    if missing_roots:
+        lines.append("2026.4 roots present in ledger, missing from Rust FIELD_RENAMES:")
+        for root in missing_roots:
+            lines.append(f"  + {ledger.root_to_curr[root]!r} -> {root!r}")
+    if dup_roots:
+        lines.append("Duplicate 2026.4 roots in Rust FIELD_RENAMES:")
+        for root, keys in dup_roots:
+            lines.append(f"  ! {root!r} targeted by {', '.join(repr(k) for k in keys)}")
+    if bad_entries:
+        lines.append("Invalid or case-mismatched entries in Rust FIELD_RENAMES:")
+        lines.extend(bad_entries)
+    return lines
+
+
+def _check_effective_lookup(
+    ledger: LedgerView, rust_effective: dict[str, str]
+) -> list[str]:
+    """Check 1b: chained ``FIELD_RENAMES`` + ``FIELD_COMPAT_ALIASES`` coverage."""
+    lines: list[str] = []
+    missing_from_rust = sorted(set(ledger.all_to_root) - set(rust_effective))
+    extra_in_rust = sorted(set(rust_effective) - set(ledger.all_to_root))
+
+    mismatched: list[str] = []
+    for name in sorted(set(ledger.all_to_root) & set(rust_effective)):
+        expected_root = ledger.all_to_root[name]
+        actual_old = rust_effective[name]
+        needs_exact_pascal = (
+            expected_root in _EXACT_PASCAL_BRIDGE_ROOTS
+            and ledger.curr_to_root.get(name) == expected_root
+        )
+        if needs_exact_pascal and actual_old != expected_root:
+            mismatched.append(
+                f"  ! {name!r}: rust -> {actual_old!r}, "
+                f"must preserve PascalCase root {expected_root!r} for yaml_config.rs"
+            )
+        elif actual_old not in {expected_root, expected_root.lower()}:
+            mismatched.append(
+                f"  ! {name!r}: ledger -> {expected_root!r}, rust -> {actual_old!r}"
+            )
+
+    if missing_from_rust:
+        lines.append("Present in field_names.tsv ledger, missing in Rust:")
+        for name in missing_from_rust:
+            lines.append(f"  + {name!r} -> {ledger.all_to_root[name]!r}")
+    if extra_in_rust:
+        lines.append("Present in Rust, missing or retired in field_names.tsv ledger:")
+        for name in extra_in_rust:
+            lines.append(f"  - {name!r} -> {rust_effective[name]!r}")
+    if mismatched:
+        lines.append("Legacy-name target mismatch between ledger and Rust:")
+        lines.extend(mismatched)
+    return lines
+
+
+def _check_registry_parity(
+    ledger: LedgerView, rust: RustRegistries
+) -> tuple[list[str], dict[str, str]]:
+    """Compare ``field_names.tsv`` against Rust ``FIELD_RENAMES`` + ``FIELD_COMPAT_ALIASES``.
+
+    Returns ``(diff_lines, rust_effective)`` where ``diff_lines`` is empty on
+    an exact match and ``rust_effective`` is the chained lookup table used by
+    ``legacy_name_for`` in ``field_renames.rs``.
+    """
+    fr_map, fr_dup_new = _index_unique_pairs(rust.field_renames, "FIELD_RENAMES")
+    fca_map, fca_dup_new = _index_unique_pairs(
+        rust.compat_aliases, "FIELD_COMPAT_ALIASES"
+    )
+    cross_conflicts = [
+        f"  ! {new!r}: FIELD_RENAMES -> {fr_map[new]!r}, "
+        f"FIELD_COMPAT_ALIASES -> {fca_map[new]!r}"
+        for new in sorted(set(fr_map) & set(fca_map))
+        if fr_map[new] != fca_map[new]
+    ]
+
+    lines: list[str] = []
+    if fr_dup_new:
+        lines.append("Duplicate keys inside Rust FIELD_RENAMES:")
+        lines.extend(fr_dup_new)
+    if fca_dup_new:
+        lines.append("Duplicate keys inside Rust FIELD_COMPAT_ALIASES:")
+        lines.extend(fca_dup_new)
+    if cross_conflicts:
+        lines.append(
+            "Conflicting targets between FIELD_RENAMES and FIELD_COMPAT_ALIASES:"
+        )
+        lines.extend(cross_conflicts)
+
+    rust_effective: dict[str, str] = {**fca_map, **fr_map}
+    lines.extend(_check_primary_table(ledger, fr_map))
+    lines.extend(_check_effective_lookup(ledger, rust_effective))
+    return lines, rust_effective
 
 
 _RUST_PARAM_MODULES = (
@@ -239,18 +508,18 @@ _RUST_PUB_FIELD_PATTERN = re.compile(
 
 def _collect_rust_struct_fields(
     module_paths: tuple[str, ...],
+    rust_root: Path = Path("."),
 ) -> dict[str, list[tuple[str, int]]]:
     """Return ``{module_path: [(field_ident, line_no), ...]}``.
 
-    Skips files that do not exist -- the check should tolerate the module
-    list drifting ahead of the repository layout during refactoring.
-    Identifiers matching Rust keywords or types (``self``, ``Self``, ...)
-    would never survive the ``pub <ident>:`` shape so no extra filtering
-    is needed.
+    Skips files that do not exist -- the check tolerates the module list
+    drifting ahead of the repository layout during refactoring. Identifiers
+    matching Rust keywords or types (``self``, ``Self``, ...) never survive
+    the ``pub <ident>:`` shape so no extra filtering is needed.
     """
     collected: dict[str, list[tuple[str, int]]] = {}
     for rel_path in module_paths:
-        path = Path(rel_path)
+        path = rust_root / rel_path
         try:
             source = path.read_text(encoding="utf-8")
         except FileNotFoundError:
@@ -265,18 +534,26 @@ def _collect_rust_struct_fields(
 
 
 def _find_rust_legacy_identifiers(
-    python_renames: dict[str, str],
+    root_to_curr: dict[str, str],
     rust_struct_fields: dict[str, list[tuple[str, int]]],
 ) -> list[tuple[str, int, str, str]]:
-    """Flag Rust struct fields whose identifier is the legacy fused spelling.
+    """Flag Rust struct fields whose identifier is a legacy 2026.4 spelling.
 
-    ``python_renames`` is ``{new_name: old_name}``. Any Rust identifier
-    that matches an ``old_name`` in the Python registry is a failure:
-    the canonical snake_case ``new_name`` should be used instead.
+    ``root_to_curr`` maps each live 2026.4 root spelling to its current
+    canonical ``snake_case`` name. Both the exact root spelling and its
+    lowercased form (whenever that differs from the lowercased canonical
+    name, excluding single-word pairs like ``Occupants`` -> ``occupants``)
+    are flagged.
 
     Returns a list of ``(path, line_no, legacy_ident, canonical_ident)``.
     """
-    legacy_to_canonical = {old: new for new, old in python_renames.items()}
+    legacy_to_canonical: dict[str, str] = {}
+    for root, canonical in root_to_curr.items():
+        legacy_to_canonical[root] = canonical
+        lowered = root.lower()
+        if lowered != canonical.lower():
+            legacy_to_canonical[lowered] = canonical
+
     findings: list[tuple[str, int, str, str]] = []
     for path, fields in rust_struct_fields.items():
         for ident, line_no in fields:
@@ -303,30 +580,30 @@ _RUST_FAMILIES_FAMILY_PATTERN = re.compile(
 )
 
 
-def _load_python_physics_families() -> dict[str, dict[str, frozenset[int]]]:
-    """Parse PHYSICS_FAMILIES from the Python module via regex.
+def _load_python_physics_families(
+    families_path: Path,
+) -> dict[str, dict[str, frozenset[int]]]:
+    """Parse ``PHYSICS_FAMILIES`` from the Python module via regex.
 
     Avoids importing ``supy`` so this lint stays runnable in a bare CI
-    checkout without a Rust+Fortran build (same rationale as
-    ``_load_python_registry``).
+    checkout without a Rust+Fortran build.
     """
     try:
-        source = _PY_FAMILIES_FILE.read_text(encoding="utf-8")
-    except FileNotFoundError as exc:
-        raise SystemExit(
-            f"[rust-yaml-aliases-audit] missing Python families file: {_PY_FAMILIES_FILE}"
+        source = families_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise _ScriptError(
+            f"[rust-yaml-aliases-audit] missing Python families file: {families_path}"
         ) from exc
 
-    # Find the PHYSICS_FAMILIES literal body.
     body_match = re.search(
         r"PHYSICS_FAMILIES\s*:\s*[^=]*=\s*\{(?P<body>.*?)^\}",
         source,
         re.DOTALL | re.MULTILINE,
     )
     if body_match is None:
-        raise SystemExit(
+        raise _ScriptError(
             "[rust-yaml-aliases-audit] could not locate PHYSICS_FAMILIES in "
-            f"{_PY_FAMILIES_FILE}."
+            f"{families_path}."
         )
 
     body = body_match.group("body")
@@ -343,13 +620,15 @@ def _load_python_physics_families() -> dict[str, dict[str, frozenset[int]]]:
     return result
 
 
-def _load_rust_physics_families() -> dict[str, dict[str, frozenset[int]]]:
-    """Parse PHYSICS_FAMILIES_RS from the Rust source via regex."""
+def _load_rust_physics_families(
+    rust_path: Path,
+) -> dict[str, dict[str, frozenset[int]]]:
+    """Parse ``PHYSICS_FAMILIES_RS`` from the Rust source via regex."""
     try:
-        source = _RUST_REGISTRY_FILE.read_text(encoding="utf-8")
-    except FileNotFoundError as exc:
-        raise SystemExit(
-            f"[rust-yaml-aliases-audit] missing Rust registry file: {_RUST_REGISTRY_FILE}"
+        source = rust_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise _ScriptError(
+            f"[rust-yaml-aliases-audit] missing Rust registry file: {rust_path}"
         ) from exc
 
     body_match = re.search(
@@ -358,9 +637,9 @@ def _load_rust_physics_families() -> dict[str, dict[str, frozenset[int]]]:
         re.DOTALL,
     )
     if body_match is None:
-        raise SystemExit(
+        raise _ScriptError(
             "[rust-yaml-aliases-audit] could not locate PHYSICS_FAMILIES_RS in "
-            f"{_RUST_REGISTRY_FILE}."
+            f"{rust_path}."
         )
 
     body = body_match.group("body")
@@ -426,92 +705,104 @@ def _format_struct_diff(findings: list[tuple[str, int, str, str]]) -> str:
     return "\n".join(lines)
 
 
-def _format_diff(
-    python_renames: dict[str, str], rust_renames: dict[str, str]
-) -> str:
-    """Return a human-readable per-pair diff between the two registries."""
-    lines: list[str] = []
-    missing_from_rust = sorted(set(python_renames) - set(rust_renames))
-    missing_from_python = sorted(set(rust_renames) - set(python_renames))
-    mismatched = sorted(
-        name
-        for name in set(python_renames) & set(rust_renames)
-        if python_renames[name] != rust_renames[name]
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--ledger",
+        type=Path,
+        default=_REPO_ROOT / _PY_LEDGER_FILE,
+        help="Path to the Python field-name ledger TSV.",
+    )
+    parser.add_argument(
+        "--rust-registry",
+        type=Path,
+        default=_REPO_ROOT / _RUST_REGISTRY_FILE,
+        help="Path to Rust field_renames.rs.",
+    )
+    parser.add_argument(
+        "--python-families",
+        type=Path,
+        default=_REPO_ROOT / _PY_FAMILIES_FILE,
+        help="Path to Python physics_families.py.",
+    )
+    parser.add_argument(
+        "--rust-root",
+        type=Path,
+        default=_REPO_ROOT,
+        help="Repository root used to locate Rust parameter struct modules.",
+    )
+    return parser
+
+
+def _load_inputs(args: argparse.Namespace) -> _LoadedInputs:
+    return _LoadedInputs(
+        ledger=_load_python_ledger(args.ledger),
+        rust=_load_rust_registries(args.rust_registry),
+        rust_struct_fields=_collect_rust_struct_fields(
+            _RUST_PARAM_MODULES, rust_root=args.rust_root
+        ),
+        python_families=_load_python_physics_families(args.python_families),
+        rust_families=_load_rust_physics_families(args.rust_registry),
     )
 
-    if missing_from_rust:
-        lines.append("Present in Python, missing in Rust:")
-        for name in missing_from_rust:
-            lines.append(f"  + {name!r} -> {python_renames[name]!r}")
-    if missing_from_python:
-        lines.append("Present in Rust, missing in Python:")
-        for name in missing_from_python:
-            lines.append(f"  - {name!r} -> {rust_renames[name]!r}")
-    if mismatched:
-        lines.append("Legacy-name mismatch:")
-        for name in mismatched:
-            lines.append(
-                f"  ! {name!r}: python -> {python_renames[name]!r}, "
-                f"rust -> {rust_renames[name]!r}"
-            )
-    return "\n".join(lines)
+
+def _families_as_sets(
+    families: dict[str, dict[str, frozenset[int]]],
+) -> dict[str, dict[str, set[int]]]:
+    return {
+        field: {k: set(v) for k, v in fams.items()} for field, fams in families.items()
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point -- returns a process exit code (0/1/2)."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.parse_args(argv)
+    args = _build_parser().parse_args(argv)
 
-    python_renames = _load_python_registry()
-    rust_renames = _load_rust_registry()
-    rust_struct_fields = _collect_rust_struct_fields(_RUST_PARAM_MODULES)
-    struct_findings = _find_rust_legacy_identifiers(
-        python_renames, rust_struct_fields
+    try:
+        loaded = _load_inputs(args)
+    except _ScriptError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+
+    registry_diff_lines, rust_effective = _check_registry_parity(
+        loaded.ledger, loaded.rust
     )
-    python_families = _load_python_physics_families()
-    rust_families = _load_rust_physics_families()
-
-    registries_match = python_renames == rust_renames
-    structs_clean = not struct_findings
+    struct_findings = _find_rust_legacy_identifiers(
+        loaded.ledger.root_to_curr, loaded.rust_struct_fields
+    )
     # Families: both sides keyed by snake_case field names (Rust collapse
     # runs before the legacy-name rewrite, so family tags like `stebbs`
-    # don't collide with ModelPhysics field names — gh#972).
-    py_fams_as_sets = {
-        field: {k: set(v) for k, v in fams.items()}
-        for field, fams in python_families.items()
-    }
-    rs_fams_as_sets = {
-        field: {k: set(v) for k, v in fams.items()}
-        for field, fams in rust_families.items()
-    }
-    families_match = py_fams_as_sets == rs_fams_as_sets
+    # do not collide with ModelPhysics field names -- gh#972).
+    families_match = _families_as_sets(loaded.python_families) == _families_as_sets(
+        loaded.rust_families
+    )
 
-    if registries_match and structs_clean and families_match:
+    if not registry_diff_lines and not struct_findings and families_match:
         print(
             "[rust-yaml-aliases-audit] OK: "
-            f"{len(python_renames)} (new, old) pairs match; "
-            f"{sum(len(f) for f in rust_struct_fields.values())} "
+            f"{len(loaded.ledger.roots)} roots / {len(rust_effective)} effective "
+            "(new, old) alias pairs match; "
+            f"{sum(len(f) for f in loaded.rust_struct_fields.values())} "
             "Rust struct fields all use canonical identifiers; "
-            f"{len(python_families)} physics-family entries match."
+            f"{len(loaded.python_families)} physics-family entries match."
         )
         return 0
 
-    if not registries_match:
-        diff = _format_diff(python_renames, rust_renames)
+    if registry_diff_lines:
+        diff = "\n".join(registry_diff_lines)
         print(
-            "[rust-yaml-aliases-audit] FAILED -- Python ALL_FIELD_RENAMES "
-            "and Rust FIELD_RENAMES are out of sync.\n"
+            "[rust-yaml-aliases-audit] FAILED -- Python field_names.tsv ledger "
+            "and Rust FIELD_RENAMES / FIELD_COMPAT_ALIASES are out of sync.\n"
             "\n"
             f"{diff}\n"
             "\n"
-            "Update the smaller registry to match the larger one, or add "
-            "matching entries on both sides. The Python registry lives at "
-            "src/supy/data_model/core/field_renames.py; the Rust registry "
+            "Update the field-name ledger or Rust preprocessor tables to match. "
+            f"The Python ledger lives at {_PY_LEDGER_FILE}; the Rust registry "
             f"lives at {_RUST_REGISTRY_FILE}.",
             file=sys.stderr,
         )
 
-    if not structs_clean:
+    if struct_findings:
         struct_diff = _format_struct_diff(struct_findings)
         print(
             "[rust-yaml-aliases-audit] FAILED -- Rust parameter structs "
@@ -528,7 +819,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if not families_match:
         families_diff = _format_physics_families_diff(
-            python_families, rust_families
+            loaded.python_families, loaded.rust_families
         )
         print(
             "[rust-yaml-aliases-audit] FAILED -- Python PHYSICS_FAMILIES and "
@@ -536,7 +827,7 @@ def main(argv: list[str] | None = None) -> int:
             "\n"
             f"{families_diff}\n"
             "\n"
-            "Python registry: src/supy/data_model/core/physics_families.py; "
+            f"Python registry: {_PY_FAMILIES_FILE}; "
             f"Rust registry: {_RUST_REGISTRY_FILE}. "
             "Both sides key by the canonical snake_case field name.",
             file=sys.stderr,
@@ -546,9 +837,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    # Pin CWD to the repo root so the relative paths to the Python and
-    # Rust registry files resolve correctly even when the script is
-    # invoked from a subdirectory.
-    repo_root = Path(__file__).resolve().parent.parent.parent
-    os.chdir(repo_root)
+    # Pin CWD to the repo root so relative invocations behave consistently
+    # even when invoked from a subdirectory.
+    os.chdir(_REPO_ROOT)
     sys.exit(main())

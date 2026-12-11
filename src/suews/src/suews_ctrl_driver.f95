@@ -2497,14 +2497,14 @@ CONTAINS
          anthroEmisState => modState%anthroEmisState, &
          phenState => modState%phenState, &
          stebbsState => modState%stebbsState, &
-         ohmState => modState%ohmState &
-         flagState => modState%flagState
+         ohmState => modState%ohmState, &
+         flagState => modState%flagState &
          )
 
          ASSOCIATE ( &
-            use_stebbs => flagState%use_stebbs
-            use_beers => flagState%use_beers
-            use_spartacus => flagState%use_spartacus
+            use_stebbs => flagState%use_stebbs, &
+            use_beers => flagState%use_beers, &
+            use_spartacus => flagState%use_spartacus, &
             nlayer => siteInfo%nlayer, &
             ehcPrm => siteInfo%ehc, &
             pavedPrm => siteInfo%lc_paved, &
@@ -2841,7 +2841,7 @@ CONTAINS
                   ELSE
                      IF (Diagnose == 1) WRITE (*, *) 'Calling STEBBS...'
                      CALL stebbsonlinecouple( &
-                        clock, config, forcing, siteInfo, & ! input
+                        clock, config, forcing, siteInfo, & ! inputq
                         modState, & ! input/output:
                         datetimeLine, nlayer, & ! input
                         dataOutLineSTEBBS) ! output

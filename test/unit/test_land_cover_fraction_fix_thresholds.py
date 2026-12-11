@@ -1,0 +1,336 @@
+"""Threshold-preserving land-cover auto-normalisation and multi-round planner convergence (gh#2667).
+
+Verifies:
+1. When ``sum(sfr)`` lies within the ``1e-4`` auto-fix band and ``bldgs.sfr``
+   is within the correction of ``0.68`` (``rslmethod == 2`` RST boundary) or
+   ``0.35`` (forcing-height lower-multiple boundary), ``validate_config``
+   returns the same verdict under ``science_fixes="suggest"`` and
+   ``science_fixes="apply"`` in both crossing directions.
+2. When ``bldgs.sfr`` is far from regime thresholds, ``bldgs.sfr`` remains the
+   normalisation target when it is the largest fraction.
+3. Multi-round planner convergence without monkeypatching the system under
+   test:
+   - Through ``run_fix_recheck_loop``'s callable ``planner_fn`` interface, a
+     first planner's round-1 patch enables a second planner on round 2, and
+     round 3 emits an empty ``PatchPlan`` (no further change).
+   - Through un-mocked ``supy.validate_config(..., science_fixes="apply")``, a
+     real configuration triggering multiple production planners converges to a
+     fixed point whose written YAML yields zero remaining suggestions or
+     applied fixes on re-validation.
+"""
+
+from __future__ import annotations
+
+from importlib.resources import files
+import math
+from pathlib import Path
+
+import numpy as np
+import pytest
+import yaml
+
+import supy
+from supy.data_model import SUEWSConfig
+from supy.data_model.validation.catalogue import ValidationResult
+from supy.data_model.validation.pipeline.patches import (
+    PatchPlan,
+    plan_land_cover_fraction_patches,
+    plan_soilstore_initialisation_patches,
+)
+from supy.data_model.validation.pipeline.science_checks import run_fix_recheck_loop
+from supy.data_model.validation.rules.hard_invariants import (
+    check_land_cover_fraction_sum,
+)
+
+pytestmark = [
+    pytest.mark.unit,
+    pytest.mark.cfg,
+    pytest.mark.contract("C-VALID"),
+]
+
+_SURFACES = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
+
+
+def _load_sample_raw() -> dict:
+    sample_path = files("supy") / "sample_data" / "sample_config.yml"
+    return yaml.safe_load(sample_path.read_text(encoding="utf-8"))
+
+
+def _set_sfrs(cfg: dict, fractions: dict[str, float]) -> None:
+    lc = cfg["sites"][0]["properties"]["land_cover"]
+    for surf in _SURFACES:
+        lc[surf]["sfr"] = {"value": fractions.get(surf, 0.0)}
+
+
+def _write_yaml(path: Path, data: dict) -> Path:
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def _updated_yaml_path(source_path: Path) -> Path:
+    return source_path.parent / f"updated_{source_path.name}"
+
+
+@pytest.mark.parametrize(
+    ("bldgs_sfr", "paved_sfr", "expected_verdict"),
+    [
+        # 0.68004 - 0.00008 would drop bldgs.sfr below float32(0.68), making
+        # h_std=-1 active and turning config_runnable into cannot_run.
+        (0.68004, 0.32004, "config_runnable"),
+        # Reverse crossing: 0.67996 + 0.00008 would push bldgs.sfr above
+        # float32(0.68), hiding h_std=-1 and turning cannot_run into runnable.
+        (0.67996, 0.31996, "cannot_run"),
+    ],
+    ids=["above_0p68_runnable", "below_0p68_cannot_run"],
+)
+def test_land_cover_fix_preserves_verdict_across_rsl_0p68_threshold(
+    tmp_path: Path,
+    bldgs_sfr: float,
+    paved_sfr: float,
+    expected_verdict: str,
+) -> None:
+    cfg = _load_sample_raw()
+    cfg["model"]["physics"]["roughness_sublayer"] = {"value": 2}
+    _set_sfrs(cfg, {"bldgs": bldgs_sfr, "paved": paved_sfr})
+    cfg["sites"][0]["properties"]["h_std"] = {"value": -1.0}
+
+    cfg_path = _write_yaml(tmp_path / "rsl_0p68.yml", cfg)
+    suggest_report = supy.validate_config(
+        cfg_path, science_fixes="suggest", forcing="off"
+    )
+    apply_report = supy.validate_config(
+        cfg_path,
+        science_fixes="apply",
+        forcing="off",
+        write_outputs=(expected_verdict == "config_runnable"),
+    )
+
+    assert suggest_report.verdict == expected_verdict, suggest_report.to_text()
+    assert apply_report.verdict == suggest_report.verdict, apply_report.to_text()
+
+    if expected_verdict == "config_runnable":
+        assert any(
+            i.yaml_path == "paved.sfr" and i.severity == "SUGGESTION"
+            for i in suggest_report.issues
+        ), suggest_report.issues
+        assert any(
+            i.yaml_path == "paved.sfr" and i.severity == "APPLIED_FIX"
+            for i in apply_report.issues
+        ), apply_report.issues
+        updated = yaml.safe_load(
+            _updated_yaml_path(cfg_path).read_text(encoding="utf-8")
+        )
+        lc = updated["sites"][0]["properties"]["land_cover"]
+        assert lc["bldgs"]["sfr"]["value"] == pytest.approx(bldgs_sfr)
+        assert lc["bldgs"]["sfr"]["value"] >= float(np.float32(0.68))
+        total = sum(lc[s]["sfr"]["value"] for s in _SURFACES)
+        assert math.isclose(total, 1.0, abs_tol=1e-9)
+        loaded = SUEWSConfig.from_yaml(str(_updated_yaml_path(cfg_path)))
+        loaded.validate_for_engine()
+
+
+@pytest.mark.parametrize(
+    ("bldgs_sfr", "paved_sfr", "grass_sfr", "expected_verdict"),
+    [
+        # 0.35004 - 0.00008 would drop bldgs.sfr below 0.35, raising the lower
+        # forcing-height multiple from 1.5*22=33 to 2.0*22=44 (> z=40).
+        (0.35004, 0.34004, 0.31, "config_runnable"),
+        # Reverse crossing: 0.34996 + 0.00008 would push bldgs.sfr above 0.35.
+        (0.34996, 0.33996, 0.31, "cannot_run"),
+    ],
+    ids=["above_0p35_runnable", "below_0p35_cannot_run"],
+)
+def test_land_cover_fix_preserves_verdict_across_forcing_height_0p35_threshold(
+    tmp_path: Path,
+    bldgs_sfr: float,
+    paved_sfr: float,
+    grass_sfr: float,
+    expected_verdict: str,
+) -> None:
+    cfg = _load_sample_raw()
+    _set_sfrs(cfg, {"bldgs": bldgs_sfr, "paved": paved_sfr, "grass": grass_sfr})
+    cfg["sites"][0]["properties"]["land_cover"]["bldgs"]["bldgh"] = {"value": 22.0}
+    cfg["sites"][0]["properties"]["z"] = {"value": 40.0}
+
+    cfg_path = _write_yaml(tmp_path / "forcing_0p35.yml", cfg)
+    suggest_report = supy.validate_config(
+        cfg_path, science_fixes="suggest", forcing="off"
+    )
+    apply_report = supy.validate_config(
+        cfg_path,
+        science_fixes="apply",
+        forcing="off",
+        write_outputs=(expected_verdict == "config_runnable"),
+    )
+
+    assert suggest_report.verdict == expected_verdict, suggest_report.to_text()
+    assert apply_report.verdict == suggest_report.verdict, apply_report.to_text()
+
+    if expected_verdict == "config_runnable":
+        assert any(
+            i.yaml_path == "paved.sfr" and i.severity == "SUGGESTION"
+            for i in suggest_report.issues
+        ), suggest_report.issues
+        assert any(
+            i.yaml_path == "paved.sfr" and i.severity == "APPLIED_FIX"
+            for i in apply_report.issues
+        ), apply_report.issues
+        updated = yaml.safe_load(
+            _updated_yaml_path(cfg_path).read_text(encoding="utf-8")
+        )
+        lc = updated["sites"][0]["properties"]["land_cover"]
+        assert lc["bldgs"]["sfr"]["value"] == pytest.approx(bldgs_sfr)
+        assert lc["bldgs"]["sfr"]["value"] >= 0.35
+        total = sum(lc[s]["sfr"]["value"] for s in _SURFACES)
+        assert math.isclose(total, 1.0, abs_tol=1e-9)
+
+
+def test_land_cover_fix_still_targets_bldgs_away_from_thresholds() -> None:
+    result = check_land_cover_fraction_sum({
+        "paved": 0.30004,
+        "bldgs": 0.50004,
+        "evetr": 0.0,
+        "dectr": 0.0,
+        "grass": 0.20,
+        "bsoil": 0.0,
+        "water": 0.0,
+    })
+    assert result.band == "auto_fix"
+    assert result.max_surface == "bldgs"
+    assert result.correction == pytest.approx(-0.00008)
+
+
+def test_land_cover_fix_skips_threshold_crossing_surfaces_for_next_safe_surface() -> (
+    None
+):
+    # Near 1.0 with only bldgs active (far from 0.68/0.35), bldgs absorbs +5e-5.
+    result_single = check_land_cover_fraction_sum({"bldgs": 0.99995, "paved": 0.0})
+    assert result_single.band == "auto_fix"
+    assert result_single.max_surface == "bldgs"
+    assert result_single.correction == pytest.approx(0.00005)
+
+    # When bldgs would cross 0.68 and water would drop below float32(1e-7),
+    # the next-largest threshold-safe surface (paved) absorbs the remainder.
+    barely_active_water = float(np.float32(1e-7)) * 1.2
+    result_guarded = check_land_cover_fraction_sum({
+        "bldgs": 0.68004,
+        "water": barely_active_water,
+        "paved": 1.00008 - 0.68004 - barely_active_water,
+    })
+    assert result_guarded.band == "auto_fix"
+    assert result_guarded.max_surface == "paved"
+    assert result_guarded.correction == pytest.approx(-0.00008)
+
+
+def test_run_fix_recheck_loop_reaches_no_change_round_when_first_fix_enables_second_planner() -> (
+    None
+):
+    """First planner enables a second planner on round 2; round 3 emits no patches.
+
+    Today's eight production planners in ``patches.py`` have pairwise disjoint
+    write targets and activation preconditions, so ``run_fix_recheck_loop`` is
+    exercised directly through its public ``planner_fn`` parameter (without
+    monkeypatching any module) to compose two production planners across rounds.
+    """
+    cfg = _load_sample_raw()
+    lc = cfg["sites"][0]["properties"]["land_cover"]
+    lc["paved"]["sfr"]["value"] = float(lc["paved"]["sfr"]["value"]) + 5e-5
+    cap = float(lc["paved"]["soil_store_capacity"]["value"])
+    cfg["sites"][0]["initial_states"]["paved"]["soilstore"] = {"value": cap + 25.0}
+
+    round_patch_counts: list[int] = []
+
+    def _composed_two_planner_pass(doc: dict) -> PatchPlan:
+        combined = PatchPlan()
+        lc_plan = plan_land_cover_fraction_patches(doc)
+        combined.extend(lc_plan)
+
+        site_lc = doc["sites"][0]["properties"]["land_cover"]
+        fractions = {
+            s: float(
+                site_lc[s]["sfr"]["value"]
+                if isinstance(site_lc[s]["sfr"], dict)
+                else site_lc[s]["sfr"]
+            )
+            for s in _SURFACES
+        }
+        # Second planner is enabled only once round 1 brings sum(sfr) to pass.
+        if check_land_cover_fraction_sum(fractions).band == "pass":
+            combined.extend(plan_soilstore_initialisation_patches(doc))
+
+        round_patch_counts.append(len(combined.patches))
+        return combined
+
+    errs: list[ValidationResult] = []
+    updated, applied = run_fix_recheck_loop(
+        cfg,
+        _composed_two_planner_pass,
+        max_rounds=5,
+        errors=errs,
+    )
+
+    assert errs == []
+    # Round 1: land_cover_fraction_fix emits 1 patch (sum(sfr) -> 1.0).
+    # Round 2: soilstore_initialisation is now enabled and emits 1 clamp patch.
+    # Round 3: both planners emit 0 patches -> fixed point reached.
+    assert round_patch_counts == [1, 1, 0], round_patch_counts
+    applied_rule_ids = [adj.rule_id for adj in applied]
+    assert applied_rule_ids == ["land_cover_fraction_fix", "soilstore_initialisation"]
+
+    updated_lc = updated["sites"][0]["properties"]["land_cover"]
+    assert math.isclose(
+        sum(updated_lc[s]["sfr"]["value"] for s in _SURFACES), 1.0, abs_tol=1e-9
+    )
+    assert updated["sites"][0]["initial_states"]["paved"]["soilstore"][
+        "value"
+    ] == pytest.approx(cap)
+
+
+def test_validate_config_apply_converges_to_fixed_point_across_production_planners(
+    tmp_path: Path,
+) -> None:
+    """Un-mocked validate_config(..., science_fixes='apply') settles to a no-change state."""
+    cfg = _load_sample_raw()
+    lc = cfg["sites"][0]["properties"]["land_cover"]
+    lc["paved"]["sfr"]["value"] = float(lc["paved"]["sfr"]["value"]) + 5e-5
+    cap = float(lc["paved"]["soil_store_capacity"]["value"])
+    cfg["sites"][0]["initial_states"]["paved"]["soilstore"] = {"value": cap + 25.0}
+    cfg["sites"][0]["properties"]["timezone"] = {"value": 5}
+
+    cfg_path = _write_yaml(tmp_path / "multi_planner.yml", cfg)
+    apply_report = supy.validate_config(
+        cfg_path,
+        science_fixes="apply",
+        forcing="off",
+        write_outputs=True,
+    )
+    assert apply_report.verdict == "config_runnable", apply_report.to_text()
+    applied_paths = {
+        i.yaml_path for i in apply_report.issues if i.severity == "APPLIED_FIX"
+    }
+    assert "paved.sfr" in applied_paths
+    assert "initial_states.paved.soilstore" in applied_paths
+    assert "timezone" in applied_paths
+
+    updated_path = _updated_yaml_path(cfg_path)
+    updated = yaml.safe_load(updated_path.read_text(encoding="utf-8"))
+    updated_lc = updated["sites"][0]["properties"]["land_cover"]
+    assert math.isclose(
+        sum(updated_lc[s]["sfr"]["value"] for s in _SURFACES), 1.0, abs_tol=1e-9
+    )
+    assert updated["sites"][0]["initial_states"]["paved"]["soilstore"][
+        "value"
+    ] == pytest.approx(cap)
+
+    # Re-validating the written config in both suggest and apply modes emits no
+    # further scientific suggestions or applied fixes (fixed point reached).
+    recheck_suggest = supy.validate_config(
+        updated_path, science_fixes="suggest", forcing="off"
+    )
+    recheck_apply = supy.validate_config(
+        updated_path, science_fixes="apply", forcing="off"
+    )
+    assert recheck_suggest.verdict == "config_runnable", recheck_suggest.to_text()
+    assert recheck_apply.verdict == "config_runnable", recheck_apply.to_text()
+    assert not [i for i in recheck_suggest.issues if i.severity == "SUGGESTION"]
+    assert not [i for i in recheck_apply.issues if i.severity == "APPLIED_FIX"]

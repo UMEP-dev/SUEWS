@@ -15,7 +15,7 @@ import pytz
 
 from ....constants import SEC_PER_HOUR
 from ...core.field_errors import InvalidFieldValue
-from ...core.field_names import folded_leaves, unguarded_renames
+from ...core.field_names import folded_leaves, spellings_of, unguarded_renames
 from ...core.physics_families import (
     STEBBS_PUBLIC_KEY_ALIASES,
     coerce_nested_to_flat,
@@ -191,16 +191,13 @@ def set_ref_or_bare(container: dict, key: str, new_value) -> None:
 _STEBBS_MISSING = object()
 _STEBBS_REFVALUE_KEYS = frozenset({"value", "ref"})
 _STEBBS_LEAF_RENAMES = folded_leaves("ModelPhysics", "stebbs", own_only=True)
-_STEBBS_NESTED_KEYS = frozenset(
-    {
-        "enabled",
-        "parameters",
-        "parameter_source",
-        *STEBBS_PUBLIC_KEY_ALIASES,
-        *_STEBBS_LEAF_RENAMES.keys(),
-        *_STEBBS_LEAF_RENAMES.values(),
-    }
-)
+_STEBBS_NESTED_KEYS = frozenset({
+    "enabled",
+    *spellings_of("StebbsPhysics", "parameters", include_retired=True),
+    *STEBBS_PUBLIC_KEY_ALIASES,
+    *_STEBBS_LEAF_RENAMES.keys(),
+    *_STEBBS_LEAF_RENAMES.values(),
+})
 _STEBBS_BOOL_TRUE = frozenset({"1", "true", "t", "yes", "y", "on"})
 _STEBBS_BOOL_FALSE = frozenset({"0", "false", "f", "no", "n", "off"})
 
@@ -817,15 +814,12 @@ def _nullify_biogenic_in_props(props: dict) -> bool:
         return False
 
     params = (
-        "alpha_bioco2",
-        "alpha_bio_co2",
+        *spellings_of("VegetatedSurfaceProperties", "alpha_bio_co2"),
         "alpha_enh_bioco2",
-        "beta_bioco2",
-        "beta_bio_co2",
+        *spellings_of("VegetatedSurfaceProperties", "beta_bio_co2"),
         "beta_enh_bioco2",
         "min_res_bioco2",
-        "theta_bioco2",
-        "theta_bio_co2",
+        *spellings_of("VegetatedSurfaceProperties", "theta_bio_co2"),
         "resp_a",
         "resp_b",
     )

@@ -17,6 +17,8 @@ from numbers import Integral, Real
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
+from supy.data_model.core.field_names import spellings_of
+
 from ...core.physics_families import read_physics_key, resolve_scalar_name
 from ..core.yaml_helpers import (
     get_ref_or_bare,
@@ -192,8 +194,13 @@ class PhysicsView:
         try:
             net_radiation = self.read("net_radiation", 0)
         except (TypeError, ValueError):
-            net_radiation = self.raw.get(
-                "net_radiation", self.raw.get("netradiationmethod", 0)
+            net_radiation = next(
+                (
+                    self.raw[key]
+                    for key in spellings_of("ModelPhysics", "net_radiation")
+                    if key in self.raw
+                ),
+                0,
             )
         if isinstance(net_radiation, Mapping):
             unwrapped = unwrap_entry(net_radiation)

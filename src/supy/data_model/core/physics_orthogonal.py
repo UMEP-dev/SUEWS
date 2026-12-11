@@ -11,6 +11,8 @@ from collections.abc import Mapping
 from enum import Enum
 from typing import Any
 
+from supy.data_model.core.field_names import spellings_of
+
 _MISSING = object()
 
 _NARP_CODES: dict[tuple[str, str], int] = {
@@ -62,7 +64,7 @@ _STORAGE_HEAT_FAMILIES = frozenset({
     "dyohm_building",
 })
 _REFVALUE_KEYS = frozenset({"value", "ref"})
-_STORAGE_HEAT_QF_KEYS = ("include_qf", "ohm_inc_qf", "ohmincqf")
+_STORAGE_HEAT_QF_KEYS = ("include_qf", *spellings_of("ModelPhysics", "ohm_inc_qf"))
 _KDOWN_CONSTANT_FRACTION_KEY = "sw_dn_direct_frac"
 
 

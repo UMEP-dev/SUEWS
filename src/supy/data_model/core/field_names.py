@@ -817,6 +817,35 @@ def renames_for(
 
 
 @cache
+def spellings_of(
+    owner: str | None, canonical: str, *, include_retired: bool = False
+) -> tuple[str, ...]:
+    """Return the requested name first, followed by its ledger spellings.
+
+    Follow rename/alias chains, including guarded names used by migration
+    handlers. An owner selects its own events; ``None`` combines all owners.
+    Fold targets use dotted paths rather than bare child names.
+    Retired fields are opt-in for historical readers.
+    """
+    selected = owners() if owner is None else (owner,)
+    alternatives: set[str] = set()
+    for name in selected:
+        replayed = _replay(
+            name, CURRENT_SCHEMA_VERSION, "." in canonical, own_only=True
+        )
+        identity = replayed.fields.get(canonical)
+        if identity is None:
+            continue
+        alternatives.update(
+            spelling
+            for spelling, field in replayed.fields.items()
+            if field == identity
+            and (include_retired or replayed.names.get(spelling) is not None)
+        )
+    return (canonical, *sorted(alternatives - {canonical}))
+
+
+@cache
 def old_spellings(owner: str) -> dict[str, str]:
     """Map every older spelling of a field of *owner* to its name today.
 

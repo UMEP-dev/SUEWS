@@ -797,7 +797,7 @@ def run_pipeline(
     prepend_invalid_fields: Mapping[str, Any] | None = None,
     written_switch_paths: Mapping[str, str] | None = None,
     checkpoint: object | None = None,
-    _already_converted: bool = False,
+    _prepared_conversion: _StagedConversion | None = None,
 ) -> ABCPipelineResult:
     """Run any phase combination in private staging, then publish atomically.
 
@@ -828,7 +828,7 @@ def run_pipeline(
             and not prepend_issues
             and not prepend_invalid_fields
             and not written_switch_paths
-            and not _already_converted
+            and _prepared_conversion is None
         ):
             return _run_abc_staged(
                 user_yaml_file,
@@ -860,7 +860,7 @@ def run_pipeline(
             prepend_invalid_fields=prepend_invalid_fields,
             written_switch_paths=written_switch_paths,
             checkpoint=checkpoint,
-            _already_converted=_already_converted,
+            _prepared_conversion=_prepared_conversion,
         )
     except OSError as exc:
         raise ABCOutputError(exc, workspace) from exc
@@ -994,7 +994,7 @@ def _run_pipeline_staged(
     prepend_invalid_fields: Mapping[str, Any] | None = None,
     written_switch_paths: Mapping[str, str] | None = None,
     checkpoint: object | None = None,
-    _already_converted: bool = False,
+    _prepared_conversion: _StagedConversion | None = None,
 ) -> ABCPipelineResult:
     """Execute any phase combination within one invocation staging directory."""
     from ..engine import read_without_spelling_clashes  # noqa: PLC0415
@@ -1030,8 +1030,8 @@ def _run_pipeline_staged(
     # the document, and nothing later renames a field (gh#2671).
     converted_text = _PHASE_A_MISSING
     conversion = (
-        _StagedConversion()
-        if _already_converted
+        _prepared_conversion
+        if _prepared_conversion is not None
         else _convert_staged_input(
             user_yaml_file, _preloaded_user_data, first_phase=phases_requested[0]
         )
@@ -1039,7 +1039,7 @@ def _run_pipeline_staged(
     conversion_failed = conversion.error is not None
     if conversion_failed:
         extra_issues = [*conversion.error.issues, *extra_issues]
-    elif conversion.notices:
+    elif conversion.notices or conversion.source_label is not None:
         extra_issues = [*conversion.notices, *extra_issues]
         _preloaded_user_data = conversion.document
         converted_text = conversion.text
@@ -1070,10 +1070,15 @@ def _run_pipeline_staged(
         if clash_issues:
             has_clash_errors = True
             extra_issues = [
-                *(conversion.notices if not _already_converted else ()),
+                *conversion.notices,
                 *clash_issues,
                 *(prepend_issues or ()),
             ]
+            clash_pub_path = workspace / f"clash_published_{basename}"
+            clash_pub_path.write_text(
+                conversion.text or Path(user_yaml_file).read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
             _preloaded_user_data = declashed_doc
             declashed_path = workspace / f"declashed_{basename}"
             declashed_path.write_text(
@@ -1200,6 +1205,9 @@ def _run_pipeline_staged(
                 source_yaml = c_staged_yaml
         elif not upstream_policy_error and not has_clash_errors and not upstream_failed:
             source_yaml = c_staged_yaml
+
+    if has_clash_errors and not phase_a_ran:
+        source_yaml = str(clash_pub_path)
 
     if extra_issues:
         if reports:

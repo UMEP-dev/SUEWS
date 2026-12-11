@@ -21,6 +21,8 @@ import pandas as pd
 from pydantic import ValidationError
 import yaml
 
+from supy.data_model.core.field_names import spellings_of
+
 from ...data_model.core.config import SUEWSConfig, _predates_observed_soil_layers
 from .._forcing import (
     SOIL_CONTRACT_CONFLICT,
@@ -229,9 +231,7 @@ def _prepare(  # ruff: ignore[too-many-statements]
         lines, header_line, rows, header, frame = _read_table(text, source_contract)
         physics = checked_cfg.get("model", {}).get("physics", {})
         names = [
-            k
-            for k in ("soil_moisture", "soil_moisture_deficit", "smdmethod", "smd_method")
-            if k in physics
+            k for k in spellings_of("ModelPhysics", "soil_moisture") if k in physics
         ]
         if len(names) > 1:
             raise YamlUpgradeError(CONFLICT)

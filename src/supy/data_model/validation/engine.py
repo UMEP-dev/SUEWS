@@ -33,6 +33,7 @@ from ..core.field_names import (
     SpellingClash as LedgerSpellingClash,
     SpellingClashError as LedgerSpellingClashError,
     find_spelling_clashes as _find_ledger_spelling_clashes,
+    spellings_of,
 )
 from ..core.physics_families import (
     coerce_nested_to_flat,
@@ -66,6 +67,7 @@ from .pipeline import (
 from .pipeline.document import thaw_copy, unwrap_entry
 from .pipeline.orchestrator import (
     VALID_PIPELINES,
+    _StagedConversion,
     publish_validation_outputs,
     render_yaml_with_standard_header,
     restamp_yaml_header,
@@ -163,11 +165,11 @@ def check_public_mode_restrictions(raw_data: Any) -> list[str]:
         restrictions.append("STEBBS is enabled (stebbs.enabled is true)")
 
     snow_candidate: Any = None
-    if "snow_use" in thawed_physics or "snow" in thawed_physics:
-        raw_snow = (
-            thawed_physics["snow_use"]
-            if "snow_use" in thawed_physics
-            else thawed_physics["snow"]
+    if any(key in thawed_physics for key in spellings_of("ModelPhysics", "snow_use")):
+        raw_snow = next(
+            thawed_physics[key]
+            for key in spellings_of("ModelPhysics", "snow_use")
+            if key in thawed_physics
         )
         try:
             snow_candidate = coerce_nested_to_flat(
@@ -2096,9 +2098,10 @@ class ValidationEngine:
             raw_for_policy, _, load_err = _load_source_in_memory(
                 path_str, first_phase=pipeline_norm[0], text_out=entry_text
             )
+            source_label = None
             conversion_notices: list[Issue] = []
             if load_err is None:
-                raw_for_policy, _, conversion_notices, load_err = (
+                raw_for_policy, source_label, conversion_notices, load_err = (
                     _convert_source_to_current(
                         raw_for_policy,
                         path_str,
@@ -2154,25 +2157,32 @@ class ValidationEngine:
                     _render_science_fixes=fixes_norm,
                     _run_ready_checked=False,
                 )
-            combined_prepend = [*conversion_notices, *policy_issues]
+            prepared_conv = (
+                _StagedConversion(
+                    document=raw_for_policy,
+                    text=phase_a._dump_yaml_text(raw_for_policy),
+                    source_label=source_label,
+                    notices=tuple(conversion_notices),
+                )
+                if conversion_notices or source_label is not None
+                else _StagedConversion()
+            )
             staged = run_pipeline(
                 path_str,
                 pipeline=pipeline_norm,
                 mode=mode_norm,
                 forcing=forcing_norm,
                 science_fixes=(
-                    "off"
-                    if has_policy_errors and fixes_norm == "apply"
-                    else fixes_norm
+                    "off" if has_policy_errors and fixes_norm == "apply" else fixes_norm
                 ),
                 continue_on_error=continue_on_error,
-                prepend_issues=combined_prepend or None,
+                prepend_issues=policy_issues or None,
                 prepend_rule_evaluations=[policy_record.to_dict()],
                 prepend_invalid_fields=policy_invalid_fields or None,
                 written_switch_paths=written_switch_paths or None,
                 checkpoint=checkpoint,
                 _preloaded_user_data=raw_for_policy,
-                _already_converted=True,
+                _prepared_conversion=prepared_conv,
             )
         staged_phases = list(staged.phases)
         if staged.cleanup_warning:

@@ -384,11 +384,7 @@ _PROFILE_RENAME_PAIRS: tuple[tuple[str, float], ...] = (
     ("CoolingSetpointTemperature", 27.0),
 )
 
-_STEBBS_MASTER_ALIAS_KEYS: tuple[str, ...] = (
-    "stebbs",
-    "stebbsmethod",
-    "stebbs_method",
-)
+_STEBBS_MASTER_ALIAS_KEYS = ledger.spellings_of("ModelPhysics", "stebbs")
 
 
 def _stebbs_master_aliases(physics: dict) -> list[str]:
@@ -706,8 +702,7 @@ def _apply_stebbs_physics_fold(cfg: dict) -> None:
     leaf_renames = _stebbs_physics_leaf_renames()
     nested_keys = {
         "enabled",
-        "parameters",
-        "parameter_source",
+        *ledger.spellings_of("StebbsPhysics", "parameters", include_retired=True),
         *[old for old, _new in leaf_renames],
         *[new for _old, new in leaf_renames],
     }
@@ -898,7 +893,7 @@ def _apply_output_subobject_restructure(cfg: dict) -> dict:
     gh#1372 follow-up: introduces an OutputControl sub-object so the
     ``model.control`` surface is uniform with the new ``forcing:`` block.
     The dict form is preserved verbatim under ``output``, with the inner
-    ``path`` field renamed to ``dir`` through the ledger (so ``path`` beside
+    ``"path"`` field renamed to ``"dir"`` through the ledger (so ``path`` beside
     ``dir`` is refused). The legacy string form (silently ignored since
     2025.10.15) is dropped with a logged reason. Because ``output_file`` ->
     ``output`` is guarded in the ledger (``output_file_string_form``), if both
@@ -926,7 +921,11 @@ def _apply_output_subobject_restructure(cfg: dict) -> dict:
     if isinstance(legacy, dict):
         migrated = dict(legacy)
         if _rename_field(
-            migrated, "path", "dir", "OutputControl", "model.control.output_file"
+            migrated,
+            ledger.bridge_columns("OutputControl")["dir"],
+            "dir",
+            "OutputControl",
+            "model.control.output_file",
         ):
             _log("[yaml-upgrade]   renamed 'output_file.path' -> 'output.dir'")
         control["output"] = migrated
@@ -1302,7 +1301,7 @@ def _warn_if_legacy_anohm_selected(cfg: dict) -> None:
     physics = model.get("physics")
     if not isinstance(physics, dict):
         return
-    for key in ("storage_heat", "storage_heat_method", "storageheatmethod"):
+    for key in ledger.spellings_of("ModelPhysics", "storage_heat"):
         if key not in physics:
             continue
         raw = physics[key]
@@ -1567,7 +1566,7 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
     """Apply the soil delta transactionally, retaining original method evidence."""
     result = deepcopy(cfg)
     physics = result.get("model", {}).get("physics", {})
-    aliases = ("soil_moisture", "soil_moisture_deficit", "smdmethod", "smd_method")
+    aliases = ledger.spellings_of("ModelPhysics", "soil_moisture")
     present = [key for key in aliases if key in physics]
     if len(present) > 1:
         raise YamlUpgradeError("Both legacy and canonical soil-moisture inputs were supplied; select one contract before conversion.")
@@ -2429,7 +2428,16 @@ def _migrate_2026_6_dev14_to_2026_6_dev15(cfg: dict) -> dict:
             surface = land_cover.get(name)
             if not isinstance(surface, dict) or _active_surface_sfr(surface) is None:
                 continue
-            params = surface.get("storage_drain_params", surface.get("storedrainprm"))
+            params = next(
+                (
+                    surface[key]
+                    for key in ledger.spellings_of(
+                        "SurfaceProperties", "storage_drain_params"
+                    )
+                    if key in surface
+                ),
+                None,
+            )
             if params is None:
                 # Migration also serves partial configuration/annotation work.
                 # Preserve omission; engine validation requires the block later.
@@ -2748,7 +2756,14 @@ _HANDLERS[("2026.6.dev16", CURRENT_SCHEMA_VERSION)] = _migrate_2026_6_dev16_to_2
 def _migrate_2026_6_dev17_to_2026_6_dev18(cfg: dict) -> dict:
     """Record the default EHC surface-coupling change for storage_heat=5 YAMLs."""
     physics = (cfg.get("model") or {}).get("physics") or {}
-    storage_heat = physics.get("storage_heat", physics.get("storageheatmethod"))
+    storage_heat = next(
+        (
+            physics[key]
+            for key in ledger.spellings_of("ModelPhysics", "storage_heat")
+            if key in physics
+        ),
+        None,
+    )
     if isinstance(storage_heat, dict):
         storage_heat = storage_heat.get("value", storage_heat)
     is_ehc = storage_heat in (5, "5", "ehc", "EHC") or (
@@ -3544,7 +3559,7 @@ def _migrate_day_night_hourly_profiles(cfg: dict) -> dict:
         ),
         (
             "co2",
-            "humactivity_24hr",
+            ledger.bridge_columns("CO2Params")["profile_human_activity_24hr"],
             {
                 "working_day": (_CANONICAL_ACTIVITY_55663, "55663"),
                 "holiday": (_CANONICAL_ACTIVITY_55664, "55664"),
@@ -3880,16 +3895,13 @@ def _loader_stebbs_nested_keys() -> frozenset[str]:
     from ...data_model.core.physics_families import STEBBS_PUBLIC_KEY_ALIASES
 
     leaf_renames = _loader_stebbs_leaf_renames()
-    return frozenset(
-        {
-            "enabled",
-            "parameters",
-            "parameter_source",
-            *STEBBS_PUBLIC_KEY_ALIASES,
-            *leaf_renames.keys(),
-            *leaf_renames.values(),
-        }
-    )
+    return frozenset({
+        "enabled",
+        *ledger.spellings_of("StebbsPhysics", "parameters", include_retired=True),
+        *STEBBS_PUBLIC_KEY_ALIASES,
+        *leaf_renames.keys(),
+        *leaf_renames.values(),
+    })
 
 
 def _loader_is_stebbs_refvalue_scalar(entry: object) -> bool:
@@ -4155,9 +4167,10 @@ def _move_loader_control_files(control: dict, path: str) -> None:
                 "also given and wins"
             )
         elif isinstance(legacy, dict):
-            moved = {k: v for k, v in legacy.items() if k != "path"}
-            if "path" in legacy and "dir" not in moved:
-                moved["dir"] = legacy["path"]
+            old_dir = ledger.bridge_columns("OutputControl")["dir"]
+            moved = {k: v for k, v in legacy.items() if k != old_dir}
+            if old_dir in legacy and "dir" not in moved:
+                moved["dir"] = legacy[old_dir]
             control["output"] = moved
             _log(f"[yaml-upgrade]   moved {path}.output_file -> {path}.output (path -> dir)")
         else:
@@ -4395,8 +4408,8 @@ def _clear_stebbs_parameters_for_candidate(candidate: dict) -> None:
     if isinstance(stebbs, dict) and not (
         "value" in stebbs and set(stebbs) <= {"value", "ref"}
     ):
-        stebbs.pop("parameters", None)
-        stebbs.pop("parameter_source", None)
+        for key in ledger.spellings_of("StebbsPhysics", "parameters", include_retired=True):
+            stebbs.pop(key, None)
 
 
 def _with_stebbs_parameters_drop_delta(handler):

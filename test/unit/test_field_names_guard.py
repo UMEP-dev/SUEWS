@@ -18,6 +18,7 @@ from collections import Counter
 from contextlib import contextmanager
 from copy import deepcopy
 import importlib.util
+from itertools import combinations
 import json
 from pathlib import Path
 import sys
@@ -100,7 +101,9 @@ def _str_literal(node: ast.AST | None) -> str | None:
 def _extract_string_pairs(source: str, filename: str) -> list[tuple[int, str, str]]:
     """Return ``(lineno, left, right)`` for every AST mapping shape in *source*.
 
-    Inspects five mapping shapes:
+    Inspect literal groups recursively as well as attribute-to-string mappings.
+
+    Attribute mapping shapes:
     1. Dict literals ``{"old": "new"}`` (string-to-string).
     2. Dict literals ``{"old": <expr referencing .new or "new">}``.
     3. 2-element tuple/list literals ``("old", "new")`` or ``("old", <expr referencing .new>)``.
@@ -110,6 +113,20 @@ def _extract_string_pairs(source: str, filename: str) -> list[tuple[int, str, st
     found: list[tuple[int, str, str]] = []
     tree = ast.parse(source, filename=filename)
     for node in ast.walk(tree):
+        if isinstance(
+            node, (ast.Call, ast.Tuple, ast.List, ast.Set, ast.BoolOp, ast.IfExp)
+        ):
+            strings = sorted({
+                sub.value
+                for sub in ast.walk(node)
+                if isinstance(sub, ast.Constant)
+                and isinstance(sub.value, str)
+                and len(sub.value) < 80
+                and not any(c.isspace() for c in sub.value)
+            })
+            found.extend(
+                (node.lineno, left, right) for left, right in combinations(strings, 2)
+            )
         if isinstance(node, ast.Dict):
             for key, value in zip(node.keys, node.values):
                 left = _str_literal(key)
@@ -178,6 +195,29 @@ def _extract_string_pairs(source: str, filename: str) -> list[tuple[int, str, st
     return found
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        'self._extract_aliased_numeric(surface, "soil_store_capacity", "soilstorecap")',
+        '_rename_field(migrated, "path", "dir", "OutputControl", "model.control.output_file")',
+        'self.raw.get("net_radiation", self.raw.get("netradiationmethod", 0))',
+        '{"snow_use", "snowuse"}',
+        '("water_use", "water_use_method", "waterusemethod")',
+        '["water_use", "water_use_method", "waterusemethod"]',
+        '"snow_use" in raw or "snowuse" in raw',
+        'raw["snow_use"] if ok else raw["snowuse"]',
+        '{"baset": self.base_temperature}',
+        'instance.porosity_min_deciduous = df.loc[grid_id, ("pormin_dec", "0")]',
+    ],
+)
+def test_ast_guard_detects_every_mapping_shape(source: str) -> None:
+    """Positive controls stop the guard silently missing a mapping syntax."""
+    pairs = {
+        (left, right) for _, left, right in _extract_string_pairs(source, "control.py")
+    }
+    assert pairs & _ledger_rename_pairs()
+
+
 def test_field_renames_module_is_deleted_and_unimported() -> None:
     """``field_renames.py`` is retired and nothing in source, docs or MCP imports it."""
     assert not (_SRC_SUPY / "data_model" / "core" / "field_renames.py").exists()
@@ -218,7 +258,15 @@ def test_no_old_to_new_field_name_mapping_outside_ledger() -> None:
     # Non-rename pairs that happen to coincide with a field name (e.g. guarded
     # shape/unit handler diagnostics or section-path metadata) must be explicitly
     # documented here with a reason. Keep this set empty unless proven non-rename.
-    allowed_non_renames: dict[tuple[str, str, str], str] = {}
+    allowed_non_renames: dict[tuple[str, str, str], str] = {
+        # PHYSICS_OPTIONS recognises both the parent path and nested leaf path;
+        # it does not map these names to each other (the ledger fold changes shape).
+        (
+            "src/supy/data_model/validation/pipeline/structure_checks.py",
+            "enabled",
+            "stebbs",
+        ): "PHYSICS_OPTIONS lists the parent block and child leaf for path recognition",
+    }
 
     violations: list[str] = []
     scan_files: list[Path] = []
@@ -284,6 +332,48 @@ def test_df_state_methods_contain_no_legacy_bridge_column_literals() -> None:
 
 def test_every_derived_view_matches_the_ledger() -> None:
     """Every reader view equals its derivation from ``field_names``."""
+    # Check every name group against the events, including guarded and retired names.
+    for owner in fn.owners():
+        events = [
+            e
+            for e in fn.EVENTS
+            if e.owner == owner
+            and e.old
+            and e.new
+            and e.kind in {"rename", "alias", "accept"}
+        ]
+        for event in events:
+            expected = {event.new}
+            while True:
+                expanded = expected | {
+                    name
+                    for e in events
+                    if e.old in expected or e.new in expected
+                    for name in (e.old, e.new)
+                }
+                if expanded == expected:
+                    break
+                expected = expanded
+            actual = fn.spellings_of(owner, event.new, include_retired=True)
+            assert actual[0] == event.new
+            assert expected == set(actual)
+            assert len(actual) == len(set(actual))
+    assert fn.spellings_of("StebbsPhysics", "parameters") == ("parameters",)
+    assert set(
+        fn.spellings_of("StebbsPhysics", "parameters", include_retired=True)
+    ) == {"parameters", "parameter_source"}
+
+    assert set(fn.spellings_of("ModelControl", "forcing.file")) == {
+        "forcing.file", "forcing_file"
+    }
+    assert fn.spellings_of("UnknownOwner", "unknown") == ("unknown",)
+    for canonical in ("snow_use", "soil_store_capacity", "parameters"):
+        assert set(fn.spellings_of(None, canonical, include_retired=True)) == {
+            spelling
+            for owner in fn.owners()
+            for spelling in fn.spellings_of(owner, canonical, include_retired=True)
+        }
+
     # 1. Public physics aliases (ModelPhysics & StebbsPhysics)
     assert pf.PHYSICS_PUBLIC_KEY_ALIASES == fn.public_aliases(
         "ModelPhysics", own_only=True
@@ -530,6 +620,20 @@ def test_public_routes_apply_ledger_views_once(tmp_path: Path) -> None:
     assert counts[fn.find_spelling_clashes] == 1
     assert counts[yu.migrate_document] == 0
 
+    for selector in ("A", "B", "C", "AB", "AC", "BC"):
+        with _profile_calls(*targets) as counts, pytest.warns(DeprecationWarning):
+            report = validate_config(
+                labelled_older_path, pipeline=selector, write_outputs=True
+            )
+        assert report.is_valid
+        assert sum(
+            i.code.endswith(".PIPELINE.SCHEMA_CONVERTED")
+            for phase in report.phases
+            for i in phase.issues
+        ) == 1
+        assert counts[yu._migrate_2026_6_dev24_to_2026_6_dev25] == 1
+        assert counts[fn.find_spelling_clashes] == 1
+
     # 9. CLI --stop-on-error on current config
     cli_stop_dir = tmp_path / "cli_stop_current"
     cli_stop_dir.mkdir()
@@ -719,8 +823,10 @@ def test_published_updated_yaml_keeps_spellings_named_in_report(
     )
 
 
+@pytest.mark.parametrize("selector", [None, "A", "B", "C", "AB", "AC", "BC"])
 def test_published_updated_yaml_writes_current_spelling_after_older_schema_conversion(
     tmp_path: Path,
+    selector: str | None,
 ) -> None:
     """An older-labelled file is converted once at entry; the published YAML keeps the current spelling."""
     case_dir = tmp_path / "case_older"
@@ -733,11 +839,16 @@ def test_published_updated_yaml_writes_current_spelling_after_older_schema_conve
     older_path = case_dir / "older_dev24.yml"
     older_path.write_text(yaml.safe_dump(older_doc, sort_keys=False), encoding="utf-8")
 
-    result = CliRunner().invoke(
-        validate_cli,
-        ["--forcing", "off", "--format", "json", str(older_path)],
-    )
-    assert result.exit_code == 0, result.output
+    if selector is None:
+        result = CliRunner().invoke(
+            validate_cli,
+            ["--forcing", "off", "--format", "json", str(older_path)],
+        )
+        assert result.exit_code == 0, result.output
+    else:
+        with pytest.warns(DeprecationWarning):
+            report = validate_config(older_path, pipeline=selector, write_outputs=True)
+        assert report.is_valid
 
     updated_path = older_path.with_name(f"updated_{older_path.name}")
     assert updated_path.exists(), list(case_dir.iterdir())
@@ -748,7 +859,7 @@ def test_published_updated_yaml_writes_current_spelling_after_older_schema_conve
 
 
 def test_non_abc_pipelines_report_ledger_ranked_clashes(tmp_path: Path) -> None:
-    """Published ``--pipeline A`` and ``--pipeline B`` report ledger-ranked clashes."""
+    """Non-ABC publication reports clashes and retains both written spellings."""
     base = deepcopy(_load_sample())
     base["model"]["physics"]["netradiationmethod"] = 3
     base["model"]["physics"]["net_radiation"] = 3
@@ -827,3 +938,22 @@ def test_non_abc_pipelines_report_ledger_ranked_clashes(tmp_path: Path) -> None:
         if issue.get("fix_applied") is True
     ]
     assert applied_fixes_b == [], applied_fixes_b
+
+    updated_b = yaml.safe_load(
+        path_b.with_name(f"updatedB_{path_b.name}").read_text(encoding="utf-8")
+    )
+    assert {"netradiationmethod", "net_radiation"} <= updated_b["model"][
+        "physics"
+    ].keys()
+    for selector in ("B", "C", "BC"):
+        with pytest.warns(DeprecationWarning):
+            report = validate_config(mem_path, pipeline=selector, write_outputs=True)
+        assert any(
+            i.code == f"{selector[0]}.PIPELINE.SPELLING_CLASH" for i in report.errors
+        )
+        published = yaml.safe_load(
+            mem_path.with_name(f"updated_{mem_path.name}").read_text(encoding="utf-8")
+        )
+        assert {"netradiationmethod", "net_radiation"} <= published["model"][
+            "physics"
+        ].keys()

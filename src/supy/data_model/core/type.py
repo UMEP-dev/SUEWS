@@ -32,6 +32,8 @@ from pydantic import (
     model_serializer,
 )
 
+from supy.data_model.core.field_names import spellings_of
+
 _REF_VALUE_UNSET = object()
 
 
@@ -1159,7 +1161,7 @@ def resolve_stebbs_method_code(physics: Any) -> int | None:
 
     if isinstance(physics, Mapping):
         master_keys = [
-            key for key in ("stebbs", "stebbsmethod", "stebbs_method") if key in physics
+            key for key in spellings_of("ModelPhysics", "stebbs") if key in physics
         ]
         if len(master_keys) > 1:
             return None

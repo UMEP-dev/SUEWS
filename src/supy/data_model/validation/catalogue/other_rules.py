@@ -1,3 +1,4 @@
+from ...core.field_names import spellings_of
 from .rules_core import (
     RulesRegistry,
     ValidationResult,
@@ -57,29 +58,23 @@ def _is_spartacus_enabled(yaml_data: Mapping) -> bool:
 
 _OHM_SURFACE_FIELDS: frozenset[str] = frozenset({
     "ohm_coef",
-    "ohm_threshsw",
-    "ohm_threshwd",
-    "ohm_threshold_summer_winter",
-    "ohm_threshold_wet_dry",
+    *spellings_of("SurfaceProperties", "ohm_threshold_summer_winter"),
+    *spellings_of("SurfaceProperties", "ohm_threshold_wet_dry"),
 })
 _SNOW_SURFACE_FIELDS: frozenset[str] = frozenset({
-    "snowpacklimit",
-    "snowpack_limit",
+    *spellings_of("SurfaceProperties", "snowpack_limit"),
 })
 _SOIL_OBS_SURFACE_FIELDS: frozenset[str] = frozenset({
     "soil_field_capacity",
 })
 _THERMAL_STORAGE_METHODS: frozenset[int] = frozenset({5, 6, 7, 8})
 _BIOGENIC_CO2_LEAF_FIELDS: frozenset[str] = frozenset({
-    "alpha_bioco2",
-    "alpha_bio_co2",
+    *spellings_of("VegetatedSurfaceProperties", "alpha_bio_co2"),
     "alpha_enh_bioco2",
-    "beta_bioco2",
-    "beta_bio_co2",
+    *spellings_of("VegetatedSurfaceProperties", "beta_bio_co2"),
     "beta_enh_bioco2",
     "min_res_bioco2",
-    "theta_bioco2",
-    "theta_bio_co2",
+    *spellings_of("VegetatedSurfaceProperties", "theta_bio_co2"),
     "resp_a",
     "resp_b",
 })
@@ -156,7 +151,7 @@ def _inactive_surface_skip_keys(
         snow_code = _safe_resolve_selector(resolve_snow_use_code, snow_raw)
         if snow_code == 0:
             skip.update(_SNOW_SURFACE_FIELDS)
-    elif "snow_use" not in physics and "snowuse" not in physics:
+    elif not any(key in physics for key in spellings_of("ModelPhysics", "snow_use")):
         # Default snow_use is 0 (disabled).
         skip.update(_SNOW_SURFACE_FIELDS)
 
@@ -165,7 +160,9 @@ def _inactive_surface_skip_keys(
         smd_code = _safe_resolve_selector(resolve_soil_moisture_code, smd_raw)
         if smd_code is not None and smd_code != 1:
             skip.update(_SOIL_OBS_SURFACE_FIELDS)
-    elif "soil_moisture" not in physics and "smdmethod" not in physics:
+    elif not any(
+        key in physics for key in spellings_of("ModelPhysics", "soil_moisture")
+    ):
         skip.update(_SOIL_OBS_SURFACE_FIELDS)
 
     em_code = _safe_resolve_selector(resolve_emissions_code, physics)
@@ -1004,7 +1001,7 @@ def validate_irrigation_parameters(context) -> List[ValidationResult]:
     )
     model_year = context.model_year
     physics_raw = view.physics.raw
-    if "water_use" in physics_raw or "waterusemethod" in physics_raw:
+    if any(key in physics_raw for key in spellings_of("ModelPhysics", "water_use")):
         water_use = view.physics.read("water_use")
     else:
         water_use = view.physics.read("water_use", 0)
@@ -1140,10 +1137,13 @@ def _check_initial_soilstore(
     to the ``soilstore_initialisation`` planner. The omitted default is
     evaluated so YAML and materialised model inputs agree.
     """
-    cap_entry = (
-        surface_props.get("soil_store_capacity")
-        if "soil_store_capacity" in surface_props
-        else surface_props.get("soilstorecap")
+    cap_entry = next(
+        (
+            surface_props[key]
+            for key in spellings_of("SurfaceProperties", "soil_store_capacity")
+            if key in surface_props
+        ),
+        None,
     )
     cap_val = _as_float(cap_entry)
     if cap_val is None or cap_val < 0.0:

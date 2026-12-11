@@ -236,9 +236,9 @@ class NetRadiationMethod(Enum):
     100: LDOWN_ZENITH - Zenith angle correction variant of method 1 (not recommended)
     200: LDOWN_CLOUD_ZENITH - Zenith angle correction variant of method 2 (not recommended)
     300: LDOWN_AIR_ZENITH - Zenith angle correction variant of method 3 (not recommended)
-    1001: LDOWN_SS_OBSERVED - SPARTACUS-Surface with observed incoming longwave radiation from ``ldown``, supplied by NARP as in option 1 (experimental)
-    1002: LDOWN_SS_CLOUD - SPARTACUS-Surface with incoming longwave radiation estimated by NARP from observed cloud fraction ``fcld``, air temperature and humidity, as in option 2 (experimental)
-    1003: LDOWN_SS_AIR - SPARTACUS-Surface with incoming longwave radiation estimated by NARP using cloud fraction derived from air temperature ``Tair`` and relative humidity ``RH``, as in option 3. Observed ``ldown`` and ``fcld`` are not used (experimental)
+    1001: LDOWN_SS_OBSERVED - SPARTACUS-Surface with observed incoming longwave radiation ``ldown`` read from the forcing file, as in option 1 (experimental)
+    1002: LDOWN_SS_CLOUD - SPARTACUS-Surface with incoming longwave radiation estimated by NARP using observed cloud fraction ``fcld``, air temperature ``Tair`` and relative humidity ``RH``, as in option 2. Observed ``ldown`` is not used (experimental)
+    1003: LDOWN_SS_AIR - SPARTACUS-Surface with incoming longwave radiation estimated by NARP using a modelled cloud fraction derived from observed air temperature ``Tair`` and relative humidity ``RH``, as in option 3. Observed ``ldown`` and ``fcld`` are not used (experimental)
     """
 
     OBSERVED = 0

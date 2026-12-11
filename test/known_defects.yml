@@ -112,6 +112,12 @@ mappings:
     classification: "accepted_exception"
   - selector:
       ledger: "S"
+      group: "nullable_deprecated_stebbs_same_switches"
+    contract: "C-SCHEMA"
+    issue: 2695
+    classification: "accepted_exception"
+  - selector:
+      ledger: "S"
       group: "debt_opt_stebbs_props"
     contract: "C-VALID"
     issue: 2309

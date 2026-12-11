@@ -258,11 +258,12 @@ mappings:
     issue: 2083
     classification: "accepted_exception"
   # Fault-matrix pairs where collecting every issue still loses a fault.
-  # The side items #2670 (engine contract) and #2671 (spelling clash) of
-  # this umbrella fix them; each fix removes its KNOWN_GAPS entries.
+  # Both remaining pairs lose the missing drainage finding (#2670): an
+  # invalid scheme prevents model construction; a fraction sum stops the
+  # engine contract before drainage. Remove each KNOWN_GAPS entry when fixed.
   - selector:
       ledger: "X"
       id: "test/unit/test_validator_fault_matrix.py::test_each_pair_of_faults::1"
     contract: "C-VALID"
-    issue: 2618
+    issue: 2670
     classification: "defect"

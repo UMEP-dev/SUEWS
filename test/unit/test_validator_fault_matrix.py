@@ -10,8 +10,9 @@ route:
 - collecting every issue reports both faults;
 - stopping at the first failure (``continue_on_error=False`` or
   ``--stop-on-error``) reports exactly the pair's faults in its earliest
-  stage on that route (``STOP_STAGES``), and no diagnostic the collecting
-  run does not.
+  stage on that route (``STOP_STAGES``), plus an invalid switch already
+  found during structure checks, and no diagnostic the collecting run does
+  not.
 
 Every error reported must be the diagnostic of an injected fault, so an
 internal validator failure or any other error fails the test. Pairs where
@@ -103,16 +104,9 @@ FAULTS: dict[str, tuple[Callable[[dict[str, Any]], None], Callable[[Entry], bool
     ),
     "unknown_scheme": (
         _unknown_scheme,
-        # The schema check of a dry run gives the field only as its path.
         lambda e: (
             "not_a_scheme" in e.message
-            and (
-                "'net_radiation' got unknown scheme name" in e.message
-                or (
-                    "is not valid under any of the given schemas" in e.message
-                    and e.location == "model -> physics -> net_radiation"
-                )
-            )
+            and "'net_radiation' got unknown scheme name" in e.message
         ),
     ),
     "fraction_sum": (
@@ -150,29 +144,15 @@ KNOWN_GAPS: dict[tuple[str, str], tuple[str, str]] = {
         "#2670: the engine contract stops at the wrong surface-fraction sum, "
         "before the drainage check",
     ),
-    ("missing_drainage", "spelling_clash"): (
-        "missing_drainage",
-        "#2671: with a spelling clash, the missing drainage block is not reported",
-    ),
-    ("unknown_scheme", "spelling_clash"): (
-        "unknown_scheme",
-        "#2671: with a spelling clash, the unknown scheme name is not reported",
-    ),
-    ("fraction_sum", "spelling_clash"): (
-        "fraction_sum",
-        "#2671: with a spelling clash, the wrong surface-fraction sum is not reported",
-    ),
 }
 
 # The stage at which each route reports each fault, in the order the stages
 # run. Stopping at the first failure reports the faults of the pair's
 # earliest stage, all of them, since the rest of a failing stage still runs.
-# The library and the command check structure (forcing file, spellings),
-# then science (scheme names, fractions), then the model (engine contract).
-# A dry run first normalises spellings and checks the JSON schema (which
-# rejects the scheme name); with --science-fixes apply it skips that schema
-# check and judges scheme names with the science.
-_COMMAND_STAGES = {
+# Every route uses the engine's structure, science and consistency order,
+# including both science-fix modes. Missing drainage is an engine-contract
+# finding checked after the model has been built.
+_ENGINE_STAGES = {
     "missing_forcing": 0,
     "spelling_clash": 0,
     "unknown_scheme": 1,
@@ -180,30 +160,22 @@ _COMMAND_STAGES = {
     "missing_drainage": 2,
 }
 STOP_STAGES: dict[str, dict[str, int]] = {
-    "library": _COMMAND_STAGES,
-    "command": _COMMAND_STAGES,
-    "dry_run": {
-        "spelling_clash": 0,
-        "unknown_scheme": 1,
-        "missing_forcing": 2,
-        "fraction_sum": 3,
-        "missing_drainage": 4,
-    },
-    "dry_run_apply": {
-        "spelling_clash": 0,
-        "missing_forcing": 1,
-        "unknown_scheme": 2,
-        "fraction_sum": 2,
-        "missing_drainage": 3,
-    },
+    "library": _ENGINE_STAGES,
+    "command": _ENGINE_STAGES,
+    "dry_run": _ENGINE_STAGES,
+    "dry_run_apply": _ENGINE_STAGES,
 }
 
 
-def _first_stage(route: str, pair: tuple[str, ...]) -> set[str]:
-    """The faults of *pair* in its earliest stage on *route*."""
+def _stopped_faults(route: str, pair: tuple[str, ...]) -> set[str]:
+    """First failing stage, plus invalid switches found before that stop."""
     stages = STOP_STAGES[route]
     first = min(stages[fault] for fault in pair)
-    return {fault for fault in pair if stages[fault] == first}
+    found = {fault for fault in pair if stages[fault] == first}
+    # Structure checks read net_radiation to decide vertical-layer applicability.
+    # Its invalid value is reported by science checks if reached, otherwise
+    # alongside the structure errors that stopped validation (#2694).
+    return found | ({"unknown_scheme"} & set(pair))
 
 
 # A report that the validator itself failed, rather than a finding.
@@ -348,7 +320,7 @@ def test_each_fault_alone_is_reported(tmp_path, route: str, fault: str) -> None:
 @pytest.mark.parametrize("route", ROUTES)
 @pytest.mark.parametrize("pair", PAIRS, ids=["+".join(p) for p in PAIRS])
 def test_each_pair_of_faults(tmp_path, route: str, pair) -> None:
-    """Stopping reports the first stage's faults; collecting reports both.
+    """Stopping retains findings made before the stop; collecting reports both.
 
     One test runs both modes on the same file, so collecting is run once per
     pair and route, and the stop-mode diagnostics can be compared with it.
@@ -358,7 +330,7 @@ def test_each_pair_of_faults(tmp_path, route: str, pair) -> None:
     collected = _run(route, path, stop=False)
 
     assert not stopped.passed
-    assert _found(stopped.entries) == _first_stage(route, pair)
+    assert _found(stopped.entries) == _stopped_faults(route, pair)
     extra = _messages(stopped.entries) - _messages(collected.entries)
     assert not extra, f"stopping reported what collecting did not: {extra}"
 

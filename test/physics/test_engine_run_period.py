@@ -28,7 +28,7 @@ pytestmark = [
     pytest.mark.contract("C-CLOCK", "C-FORCING", "C-STRICT", "C-PARITY"),
 ]
 
-CHECK_VARS = ("QH", "QE", "QS", "QN", "QF", "Tsurf")
+CHECK_VARS = ("QH", "QE", "QS", "QN", "QF", "Ts")
 
 
 def _locate_suews_engine() -> Path:

@@ -195,7 +195,7 @@ CONTAINS
          aux(28, row) = control_state%heatState%qe
          aux(29, row) = control_state%atmState%t2_C
          aux(30, row) = control_state%stebbsState%kdown_2d
-         aux(31, row) = output%dataOutLineSUEWS(16)
+         aux(31, row) = output%dataOutLineSUEWS(15)
          aux(32, row) = output%dataOutLineBEERS(11)
          ! Independent no-debug witnesses for stage 09 (g_kdown) and stage 07 (LUMPS).
          aux(33, row) = control_state%phenState%g_kdown
@@ -204,8 +204,8 @@ CONTAINS
          aux(36, row) = snapshots%state_06_qs%heatState%qh_init
          aux(37, row) = snapshots%state_07_qhqe_lumps%heatState%qh_init
          aux(38, row) = snapshots%state_06_qs%heatState%qh
-         aux(39, row) = control_output%dataOutLineSUEWS(16)
-         aux(40, row) = control_output%dataOutLineSUEWS(17)
+         aux(39, row) = control_output%dataOutLineSUEWS(15)
+         aux(40, row) = control_output%dataOutLineSUEWS(16)
 
          ! #2014 witness: maximum residual inactive snow state across stage 01 and final state.
          snow_cleared_max(row) = MAX( &
@@ -430,9 +430,9 @@ CONTAINS
          lumps_aux(9, row) = snapshots%state_06_qs%heatState%QH_Init
          lumps_aux(10, row) = snapshots%state_07_qhqe_lumps%heatState%QH_Init
          lumps_aux(11, row) = REAL(snapshots%state_07_qhqe_lumps%flagState%i_iter, c_double)
-         lumps_aux(12, row) = control_output%dataOutLineSUEWS(16)
-         lumps_aux(13, row) = control_output%dataOutLineSUEWS(17)
-         lumps_aux(14, row) = control_output%dataOutLineSUEWS(18)
+         lumps_aux(12, row) = control_output%dataOutLineSUEWS(15)
+         lumps_aux(13, row) = control_output%dataOutLineSUEWS(16)
+         lumps_aux(14, row) = control_output%dataOutLineSUEWS(17)
 
          timer%dt_since_start = timer%dt_since_start + timer%tstep
       END DO
@@ -643,13 +643,13 @@ CONTAINS
 
       DO r = 1, nsteps
          batch_output_out(1, r) = batch_dates(r, 4)
-         batch_output_out(2, r) = batch_data(r, off_suews + 11 - 5)
-         batch_output_out(3, r) = batch_data(r, off_suews + 12 - 5)
-         batch_output_out(4, r) = batch_data(r, off_suews + 13 - 5)
-         batch_output_out(5, r) = batch_data(r, off_suews + 14 - 5)
-         batch_output_out(6, r) = batch_data(r, off_suews + 15 - 5)
-         batch_output_out(7, r) = batch_data(r, off_suews + 87 - 5)
-         batch_output_out(8, r) = batch_data(r, off_suews + 67 - 5)
+         batch_output_out(2, r) = batch_data(r, off_suews + 10 - 5)
+         batch_output_out(3, r) = batch_data(r, off_suews + 11 - 5)
+         batch_output_out(4, r) = batch_data(r, off_suews + 12 - 5)
+         batch_output_out(5, r) = batch_data(r, off_suews + 13 - 5)
+         batch_output_out(6, r) = batch_data(r, off_suews + 14 - 5)
+         batch_output_out(7, r) = batch_data(r, off_suews + 86 - 5)
+         batch_output_out(8, r) = batch_data(r, off_suews + 66 - 5)
          batch_output_out(9, r) = batch_data(r, off_snow + 6 - 5)
          batch_output_out(10, r) = batch_data(r, off_estm + 6 - 5)
          batch_output_out(11, r) = batch_data(r, off_ehc + 6 - 5)

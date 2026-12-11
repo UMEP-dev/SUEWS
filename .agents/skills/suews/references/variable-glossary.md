@@ -72,7 +72,7 @@ observational eddy-covariance tower data, not model outputs.
 
 ## Output state variables
 
-- `Tsurf` -- surface temperature, deg C.
+- `Ts` -- grid-scale aerodynamic surface temperature (with EHC, area-weighted solved skin temperature), deg C.
 - `T2` -- diagnostic 2 m air temperature, deg C.
 - `q2` -- diagnostic 2 m specific humidity, g/kg.
 - `U10` -- diagnostic 10 m wind speed, m/s.

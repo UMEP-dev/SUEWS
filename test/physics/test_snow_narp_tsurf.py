@@ -204,11 +204,8 @@ def test_observed_qn_with_snow_routes_sentinel_3000_to_standard_narp(
         atol=1e-2,
     )
     # First timestep has identical snow fraction before any feedback from QN;
-    # snow-free + snow LUP and Tsurf must match standard NARP method 3.
+    # snow-free + snow LUP must match standard NARP method 3.
     assert suews_obs["Lup"].iloc[0] == pytest.approx(suews_ref["Lup"].iloc[0], abs=1e-2)
-    assert suews_obs["Tsurf"].iloc[0] == pytest.approx(
-        suews_ref["Tsurf"].iloc[0], abs=1e-3
-    )
 
 
 @pytest.mark.core

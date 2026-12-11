@@ -86,7 +86,7 @@ MODULE module_ctrl_const_allocate
    INTEGER, PARAMETER :: nbtypes = 1 ! Number of building archetypes. TODO: Make dynamic
 
    ! ---- Set number of columns in output files ---------------------------------------------------
-   INTEGER, PARAMETER :: ncolumnsDataOutSUEWS = 90 + 7 + 7 + 7 + 7, & !Main output file (_5.txt): base + Ts_surf + Ts_surf_dyohm + qn_surf + qs_surf
+   INTEGER, PARAMETER :: ncolumnsDataOutSUEWS = 89 + 7 + 7 + 7 + 7, & !Main output file (_5.txt): base + Ts_surf + Ts_surf_dyohm + qn_surf + qs_surf
                          ncolumnsDataOutSnow = 103, &
                          ncolumnsDataOutBEERS = 34, &
                          ncolumnsdataOutBL = 22, &

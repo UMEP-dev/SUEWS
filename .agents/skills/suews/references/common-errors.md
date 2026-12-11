@@ -65,7 +65,7 @@ the fix.
   `sites[*].properties.anthropogenic_emissions`) is configured realistically
   for the site.
 - **Negative latent heat** -- possible at night (dewfall / condensation on a
-  cool surface). Becomes physical when `Tsurf < Tair` and surface vapour
+  cool surface). Becomes physical when `Ts < Tair` and surface vapour
   pressure is below air vapour pressure. Confirm via
   `suews diagnose --format json <run_dir>`.
 - **NaN propagation** -- usually starts in `state_*` from divide-by-zero

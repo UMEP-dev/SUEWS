@@ -46,24 +46,6 @@ SUEWS_VARIABLES = [
         group=OutputGroup.SUEWS,
         level=OutputLevel.DEFAULT,
     ),
-    OutputVariable(
-        name="Tsurf",
-        unit="degC",
-        description=(
-            "Deprecated, to be removed in a future release; use Ts for the "
-            "grid-scale surface temperature. Internal surface temperature of the "
-            "net radiation scheme: with the standard NARP options (the default) an "
-            "empirical radiometric temperature from air temperature, incoming "
-            "shortwave radiation, albedo and emissivity, used only to compute "
-            "outgoing longwave radiation and blind to the turbulent and storage "
-            "heat fluxes; with the NARP surface-temperature variants and "
-            "SPARTACUS the area-weighted surface temperature iterate "
-            "(snow-covered parts at the snow surface temperature), close to Ts"
-        ),
-        aggregation=AggregationMethod.AVERAGE,
-        group=OutputGroup.SUEWS,
-        level=OutputLevel.EXTENDED,
-    ),
     # Energy balance components
     OutputVariable(
         name="QN",

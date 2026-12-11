@@ -124,25 +124,25 @@ def test_only_qec_bldg_description_changes_from_3_1_0():
     """3.1.1 says QEC_bldg_FA holds sensible metabolism only; nothing else changes (gh#1881)."""
     artefacts = importlib.resources.files("supy.data_model.output").joinpath("artefacts")
     v310 = json.loads(artefacts.joinpath("3.1.0/catalogue.json").read_text(encoding="utf-8"))
-    current = get_output_contract_catalogue().model_dump(mode="json")
-    assert [(v["group"], v["name"]) for v in current["variables"]] == [
+    v311 = json.loads(artefacts.joinpath("3.1.1/catalogue.json").read_text(encoding="utf-8"))
+    assert [(v["group"], v["name"]) for v in v311["variables"]] == [
         (v["group"], v["name"]) for v in v310["variables"]
     ]
-    current_by_key = {(v["group"], v["name"]): v for v in current["variables"]}
+    v311_by_key = {(v["group"], v["name"]): v for v in v311["variables"]}
     for before in v310["variables"]:
         key = (before["group"], before["name"])
-        after = current_by_key[key]
+        after = v311_by_key[key]
         if key == ("STEBBS", "QEC_bldg_FA"):
             assert {k for k in before if before[k] != after[k]} == {"description"}
         else:
             assert after == before
-    description = current_by_key["STEBBS", "QEC_bldg_FA"]["description"]
+    description = v311_by_key["STEBBS", "QEC_bldg_FA"]["description"]
     assert description.startswith("Energy consumption")
     assert "per building footprint area" in description
     assert "sensible occupant metabolism" in description
     assert "latent metabolism is not included" in description
     # Nothing outside the variables (group scopes, representation) changes either.
-    restored = json.loads(json.dumps(current))
+    restored = json.loads(json.dumps(v311))
     old_description = next(
         v["description"] for v in v310["variables"]
         if (v["group"], v["name"]) == ("STEBBS", "QEC_bldg_FA")
@@ -151,6 +151,32 @@ def test_only_qec_bldg_description_changes_from_3_1_0():
         if (variable["group"], variable["name"]) == ("STEBBS", "QEC_bldg_FA"):
             variable["description"] = old_description
     assert restored == v310
+
+
+def test_only_tsurf_is_removed_from_3_1_1():
+    """4.0.0 removes SUEWS/Tsurf and shifts subsequent SUEWS ordinals by one; nothing else changes (gh#2448)."""
+    artefacts = importlib.resources.files("supy.data_model.output").joinpath("artefacts")
+    v311 = json.loads(artefacts.joinpath("3.1.1/catalogue.json").read_text(encoding="utf-8"))
+    current = get_output_contract_catalogue().model_dump(mode="json")
+
+    v311_tsurf = next(
+        v for v in v311["variables"] if (v["group"], v["name"]) == ("SUEWS", "Tsurf")
+    )
+    tsurf_ordinal = v311_tsurf["ordinal"]
+
+    expected_vars = []
+    for before in v311["variables"]:
+        if (before["group"], before["name"]) == ("SUEWS", "Tsurf"):
+            continue
+        entry = dict(before)
+        if entry["group"] == "SUEWS" and entry["ordinal"] > tsurf_ordinal:
+            entry["ordinal"] -= 1
+        expected_vars.append(entry)
+
+    assert current["variables"] == expected_vars
+    assert {k: v for k, v in current.items() if k != "variables"} == {
+        k: v for k, v in v311.items() if k != "variables"
+    }
 
 
 @pytest.mark.parametrize("name", ["Tg", "Tw"])

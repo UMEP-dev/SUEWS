@@ -64,7 +64,10 @@ their descriptions; existing columns, ordinals, levels and values are
 unchanged. Output contract `3.1.1` describes the STEBBS `QEC_bldg_FA` column as
 the energy consumption plus sensible occupant metabolism, with latent
 metabolism not included, as the kernel computes it; every name, unit, group,
-ordinal, level and value is unchanged. A group is covered when that group is
+ordinal, level and value is unchanged. Output contract `4.0.0` removes the
+`Tsurf` column from the `SUEWS` group (breaking change; use `Ts`), shifting
+subsequent `SUEWS` column ordinals by one while leaving all remaining column
+names, units, levels and values unchanged. A group is covered when that group is
 present; the contract does not promise that every optional group is emitted by
 every run.
 

@@ -73,7 +73,7 @@ DAILYSTATE_ABSENT_UNDER_EHC: tuple[str, ...] = ("a1", "a2", "a3")
 # src/suews/src/suews_ctrl_driver.f95:2168-2181; when SnowUse == 1, RadMethod
 # in src/suews/src/suews_phys_narp.f95:65-69 routes to sentinel 3000 and NARP
 # populates these diagnostics).
-SUEWS_ABSENT_UNDER_OBSERVED_QN: tuple[str, ...] = ("Kup", "Ldown", "Lup", "Tsurf")
+SUEWS_ABSENT_UNDER_OBSERVED_QN: tuple[str, ...] = ("Kup", "Ldown", "Lup")
 
 # SUEWS per-surface soil moisture deficits legitimately set to NAN
 # (-999 -> NaN) when SMDMethod == 1 (observed bulk soil moisture,
@@ -121,7 +121,6 @@ REQUIRED_SUEWS_CORE_COLUMNS: tuple[str, ...] = (
     "Kup",
     "Ldown",
     "Lup",
-    "Tsurf",
     "QN",
     "QF",
     "QS",
@@ -133,6 +132,7 @@ REQUIRED_SUEWS_CORE_COLUMNS: tuple[str, ...] = (
     "RO",
     "State",
     "SMD",
+    "Ts",
     "T2",
     "RH2",
     "U10",

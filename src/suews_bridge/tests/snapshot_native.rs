@@ -968,7 +968,7 @@ fn all_15_debug_stages_discriminate_named_transitions_and_controls() {
     // Paired production-default control (heatState%iter_safe == true) on the same
     // observed-QN/QS/QF forcing: stage 07 retains i_iter == 1 LUMPS fluxes with
     // exact Grimmond & Oke (2002) closure QH_LUMPS + QE_LUMPS == QN + QF - QS
-    // and exact match to outputLine SUEWS(16).
+    // and exact match to outputLine SUEWS(15).
     let mut run_lumps = run.clone();
     run_lumps.state.heat_state.iter_safe = true;
     let obs_lumps = run_stage_observer(&run_lumps, &rows, &wu_rows);
@@ -991,19 +991,19 @@ fn all_15_debug_stages_discriminate_named_transitions_and_controls() {
             qh_lumps,
             aux[30],
             1e-9,
-            "stage 07 QH_LUMPS matches outputLine SUEWS(16)",
+            "stage 07 QH_LUMPS matches outputLine SUEWS(15)",
         );
         assert_approx(
             qh_lumps,
             aux[38],
             1e-9,
-            "stage 07 QH_LUMPS matches no-debug control outputLine SUEWS(16)",
+            "stage 07 QH_LUMPS matches no-debug control outputLine SUEWS(15)",
         );
         assert_approx(
             qe_lumps,
             aux[39],
             1e-9,
-            "stage 07 QE_LUMPS matches no-debug control outputLine SUEWS(17)",
+            "stage 07 QE_LUMPS matches no-debug control outputLine SUEWS(16)",
         );
         let exp_g_lumps = expected_g_kdown(met.kdown, &run_lumps.site.conductance);
         assert_approx(
@@ -1126,7 +1126,7 @@ fn all_15_debug_stages_discriminate_named_transitions_and_controls() {
             "i_iter == 1 temp_veg analytical identity",
         );
         // Cross-check i_iter == 1 LUMPS outputs against published state_07_qhqe_lumps
-        // and no-debug public outputLine SUEWS(16..17).
+        // and no-debug public outputLine SUEWS(15..16).
         assert_approx(
             la[5],
             lp[0][1],
@@ -1143,13 +1143,13 @@ fn all_15_debug_stages_discriminate_named_transitions_and_controls() {
             la[5],
             la[11],
             1e-9,
-            "state_07_qhqe_lumps QH_LUMPS matches no-debug SUEWS(16)",
+            "state_07_qhqe_lumps QH_LUMPS matches no-debug SUEWS(15)",
         );
         assert_approx(
             la[7],
             la[12],
             1e-9,
-            "state_07_qhqe_lumps QE_LUMPS matches no-debug SUEWS(17)",
+            "state_07_qhqe_lumps QE_LUMPS matches no-debug SUEWS(16)",
         );
     }
     assert_ne!(
@@ -1246,19 +1246,19 @@ fn activating_ehc_and_biogenic_co2_case_discriminates_lumps_ehc_and_stage14() {
             qh_lumps,
             aux[30],
             1e-9,
-            "Case B stage 07 QH_LUMPS matches outputLine SUEWS(16)",
+            "Case B stage 07 QH_LUMPS matches outputLine SUEWS(15)",
         );
         assert_approx(
             qh_lumps,
             aux[38],
             1e-9,
-            "Case B stage 07 QH_LUMPS matches no-debug outputLine SUEWS(16)",
+            "Case B stage 07 QH_LUMPS matches no-debug outputLine SUEWS(15)",
         );
         assert_approx(
             qe_lumps,
             aux[39],
             1e-9,
-            "Case B stage 07 QE_LUMPS matches no-debug outputLine SUEWS(17)",
+            "Case B stage 07 QE_LUMPS matches no-debug outputLine SUEWS(16)",
         );
 
         // Stage 09 (resist): independent analytical g_kdown + no-debug witnesses on Case B.

@@ -1768,7 +1768,7 @@ mod tests {
         assert!(data.iter().all(|value| *value == sentinel));
         assert!(datetime.iter().all(|value| *value == sentinel));
 
-        // Valid observed qf (25.0 W m-2) succeeds and flows into SUEWS QF (data col 6).
+        // Valid observed qf (25.0 W m-2) succeeds and flows into SUEWS QF (data col 5).
         row[SuewsField::qf_obs.index()] = 25.0;
         let mut valid_input = prepare_fresh_input(yaml, row.repeat(3), 3).unwrap();
         valid_input.config.emissions_method = 0;
@@ -1783,8 +1783,8 @@ mod tests {
             },
         )
         .expect("emissions=0 with valid observed qf must succeed");
-        // Column-major layout: element (r, c) is at c * nrows + r. SUEWS QF is col 6.
-        let qf_col = 6;
+        // Column-major layout: element (r, c) is at c * nrows + r. SUEWS QF is col 5.
+        let qf_col = 5;
         for step in 0..3 {
             let qf_out = data_ok[qf_col * 3 + step];
             assert!(

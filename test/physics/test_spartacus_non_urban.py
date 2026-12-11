@@ -146,7 +146,7 @@ def test_non_urban_spartacus_direct_albedo_runs_without_urban_arrays(
         # Flat-tile longwave laws: exact Kirchhoff/energy closure to round-off,
         # plus Stefan-Boltzmann emission consistent with the converged grass
         # temperature Ts_Grass (which updates by up to 0.3 * 0.05 K in the
-        # post-radiation relaxation pass, ~0.07 W m-2).
+        # post-radiation relaxation pass, up to ~0.09 W m-2).
         ldown = df_forcing_daytime["ldown"].to_numpy()
         temperature_ground = df_output["SUEWS", "Ts_Grass"].to_numpy() + 273.15
         expected_emission = emissivity * STEFAN_BOLTZMANN * temperature_ground**4

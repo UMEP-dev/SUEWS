@@ -6,7 +6,7 @@
 Validation rulebook
 ===================
 
-This page lists all 37 rules in the validator's rule catalogue,
+This page lists all 36 rules in the validator's rule catalogue,
 generated from the rule metadata and rule docstrings in SuPy. For how to run
 the validator and read its report, see :ref:`validation`. A few guards built
 into the validation engine itself, such as the checks on the shape of the
@@ -269,11 +269,6 @@ Rule summary
      - ``INITIAL_STATES``
      - ``advisory``
      - ``unique``
-   * - :ref:`hot_cold_run_switch <validation-rule-hot-cold-run-switch>`
-     - ``sites[*].initial_states``
-     - ``INITIAL_STATES``
-     - ``advisory``
-     - ``multiple``
 
 Whole configuration
 -------------------
@@ -1206,26 +1201,3 @@ start.
 :Reads: ``sites.*.properties.land_cover``, ``sites.*.initial_states``
 :Writes: ``sites.*.initial_states``
 :Runs after: :ref:`land_cover <validation-rule-land-cover>`
-
-.. _validation-rule-hot-cold-run-switch:
-
-``hot_cold_run_switch``
-~~~~~~~~~~~~~~~~~~~~~~~
-
-Reserved catalogue entry for aligning initial states with a warm or cold start.
-No check or fix implements it yet, so it is always recorded as skipped and
-changes nothing.
-
-:Category: ``INITIAL_STATES``
-:Blocking class: ``advisory``
-:Errors block: no (all profiles)
-:Fix: ``multiple``
-:Verdict on a finding: ``choose`` (all profiles)
-:Changes physics: yes
-:Removes values: no
-:Needs consent: yes
-:Applies when: never (reserved; no planner implemented yet)
-:Readiness level: ``config_runnable``
-:Reads: ``model.control.start_time``, ``sites.*.initial_states``
-:Writes: ``sites.*.initial_states``
-:Runs after: :ref:`geographic <validation-rule-geographic>`

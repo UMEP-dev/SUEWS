@@ -682,7 +682,7 @@ def test_enum_and_ref_value_switch_spellings_pass_applicability(
 ) -> None:
     """Enum and RefValue switch forms stay valid after ValidationContext freezes them."""
     for science_fixes in ("suggest", "apply"):
-        cfg = _sample_config()
+        cfg = _fresh_sample()
         stebbs = cfg["model"]["physics"]["stebbs"]
         stebbs["enabled"] = True
         stebbs["parameter_source"] = "default"
@@ -697,7 +697,7 @@ def test_enum_and_ref_value_switch_spellings_pass_applicability(
         assert not [i for i in issues if i.code.startswith("VALIDATOR.RULE_FAILED.")]
         assert not [i for i in issues if i.code == "VALIDATOR.INVALID_FIELD_VALUE"]
 
-    cfg = _sample_config()
+    cfg = _fresh_sample()
     stebbs = cfg["model"]["physics"]["stebbs"]
     stebbs["enabled"] = True
     stebbs["parameter_source"] = "default"
@@ -727,7 +727,7 @@ def test_invalid_ref_value_switch_reported_once_and_blocks_dependents(
     bad_capacitance: Any,
 ) -> None:
     """Malformed RefValue switch wrappers emit one invalid-field error and skip dependents."""
-    cfg = _sample_config()
+    cfg = _fresh_sample()
     stebbs = cfg["model"]["physics"]["stebbs"]
     stebbs["enabled"] = True
     stebbs["parameter_source"] = "default"

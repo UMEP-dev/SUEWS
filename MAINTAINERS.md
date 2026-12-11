@@ -2,6 +2,7 @@
 
 The one place where roles in this repository are tied to people.
 Every other file names the role and points here; it does not name the person.
+When someone takes over a role, this is the only file that changes.
 
 ## Maintainers
 

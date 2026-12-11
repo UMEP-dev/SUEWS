@@ -11,6 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
+pytestmark = [pytest.mark.tooling, pytest.mark.contract("C-TOOLING")]
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DOCS_EXT_DIR = PROJECT_ROOT / "docs" / "source" / "_ext"
 DOCS_STATIC_DIR = PROJECT_ROOT / "docs" / "source" / "_static"

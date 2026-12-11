@@ -154,6 +154,23 @@ MODULE module_ctrl_type
       ! flag for iteration safety - YES - as we this should be updated every iteration
       LOGICAL :: iter_safe = .TRUE.
 
+      ! flags that turn on/off various radiation schemes in SUEWS, all defaulting to false
+      ! (i.e., schemes are tunred off by default)
+      ! exception is currently beers_requested, which will eventually require a seperate config option
+      LOGICAL :: beers_requested = .TRUE.
+      LOGICAL :: use_ehc = .FALSE.
+      LOGICAL :: use_stebbs = .FALSE.
+      LOGICAL :: use_narp_all = .FALSE.
+      LOGICAL :: use_narp_ldown = .FALSE.
+      LOGICAL :: use_spartacus = .FALSE.
+      LOGICAL :: use_beers = .FALSE.
+      LOGICAL :: use_observed_Qstar = .FALSE.
+      LOGICAL :: use_observed_ldown = .FALSE.
+
+      ! Integer flag for explicit choice of STEBBS wall/roof irradiance, for now a function of 
+      ! radiation scheme choice, later a user option. Default to zero for now.
+      INTEGER :: stebbs_irradiance_source = 0
+
    END TYPE flag_STATE
 
    ! Error state for thread-safe error handling (replaces module-level SAVE variables)

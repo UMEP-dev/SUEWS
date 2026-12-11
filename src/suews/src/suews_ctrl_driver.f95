@@ -122,6 +122,55 @@ MODULE module_ctrl_driver
    PRIVATE :: ehc_stability_start, ehc_stability_update
 
 CONTAINS
+   
+
+   SUBROUTINE set_flag_states(config, modstate)
+   ! sets flags that, given user defined config options, turn on/off the 
+   ! various radiation schemes used in SUEWS 
+
+   USE module_ctrl_const_options, ONLY: SHM_EHC, STEBBS_NONE, &
+                                       SPARTACUS_FOR_STEBBS_IRRADIANCE, &
+                                       BEERS_FOR_STEBBS_IRRADIANCE
+   IMPLICIT NONE
+
+   TYPE(SUEWS_CONFIG), INTENT(IN) :: config
+   TYPE(SUEWS_STATE), INTENT(INOUT) :: modState
+
+
+   ASSOCIATE (flags => modState%flagState)
+
+      flags%use_ehc = config%StorageHeatMethod == SHM_EHC
+
+      flags%use_stebbs = config%stebbsmethod /= STEBBS_NONE
+
+      flags%use_observed_Qstar = config%NetRadiationMethod == 0
+
+      flags%use_observed_ldown = config%NetRadiationMethod == 0 .OR. &
+                                    config%NetRadiationMethod == 1 .OR. &
+                                       config%NetRadiationMethod == 1001
+
+      flags%use_narp_ldown = config%NetRadiationMethod /= 0
+
+      flags%use_narp_all = config%NetRadiationMethod > 0 .AND. &
+                       config%NetRadiationMethod < 1000
+
+      flags%use_spartacus = config%NetRadiationMethod > 1000
+
+      flags%use_beers = flags%beers_requested .OR. &
+                        (flags%use_stebbs .AND. .NOT. flags%use_spartacus)
+      
+      !FA stebbs wall/roof irradiance option currently controlled by whetehr spartacus is used,
+      ! will change to allow user config param in later PR
+      IF (flags%use_spartacus) THEN
+         flags%stebbs_irradiance_source = SPARTACUS_FOR_STEBBS_IRRADIANCE
+      ELSE
+         flags%stebbs_irradiance_source = BEERS_FOR_STEBBS_IRRADIANCE
+      END IF
+
+   END ASSOCIATE
+   
+   END SUBROUTINE set_flag_states
+
 
 ! ===================MAIN CALCULATION WRAPPER FOR ENERGY AND WATER FLUX===========
 
@@ -919,6 +968,10 @@ CONTAINS
       TYPE(output_line) :: output_line_local
       TYPE(SUEWS_CLOCK) :: clock
       INTEGER :: ir
+
+      !FA Set flags that turn on radiation schemes (off by default 
+      ! with exception to BEERS currently)
+      CALL set_flag_states(config=config, modState=modState)
 
       ! Loop over timesteps
       DO ir = 1, len_sim, 1
@@ -5516,4 +5569,6 @@ CONTAINS
       END SUBROUTINE store_group
 
    END PROCEDURE store_output_line
+
+! =================================================================================
 END SUBMODULE SUEWS_driver_io

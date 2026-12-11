@@ -179,8 +179,21 @@ def _stopped_faults(route: str, pair: tuple[str, ...]) -> set[str]:
 
 
 # A report that the validator itself failed, rather than a finding.
-_INTERNAL_FAILURE_PREFIXES = ("Extended A/B/C dry-run validation failed",)
-_INTERNAL_FAILURE_CODES = ("VALIDATOR.RULE_FAILED",)
+_INTERNAL_FAILURE_PREFIXES = (
+    "Extended A/B/C dry-run validation failed",
+    "Validation could not finish:",
+    "Error reading YAML file:",
+)
+_INTERNAL_FAILURE_CODES = (
+    "VALIDATOR.RULE_FAILED",
+    "validation_incomplete",
+    "pipeline_execution_failed",
+    "yaml_processor_unavailable",
+    "yaml_read_failed",
+    "invalid_input_file",
+    "output_publication_interrupted",
+    "output_write_failed",
+)
 
 
 @dataclass(frozen=True)
@@ -345,3 +358,53 @@ def test_each_pair_of_faults(tmp_path, route: str, pair) -> None:
     )
     assert found == set(pair) - {lost}, f"the known gap changed ({reason})"
     pytest.xfail(reason)
+
+
+@pytest.mark.parametrize(
+    "code,prefix",
+    [
+        ("VALIDATOR.RULE_FAILED.TEST", ""),
+        ("validation_incomplete", ""),
+        ("pipeline_execution_failed", ""),
+        ("yaml_processor_unavailable", ""),
+        ("yaml_read_failed", ""),
+        ("invalid_input_file", ""),
+        ("output_publication_interrupted", ""),
+        ("output_write_failed", ""),
+        ("", "Validation could not finish: "),
+        ("", "Error reading YAML file: "),
+        ("", "Extended A/B/C dry-run validation failed: "),
+    ],
+)
+def test_wrapper_diagnostics_are_not_recognised(code: str, prefix: str) -> None:
+    """Either a wrapper code or a message prefix vetoes quoted fault text."""
+    entry = Entry(
+        code, prefix + "'net_radiation' got unknown scheme name 'not_a_scheme'", ""
+    )
+    assert not _recognised(entry)
+    with pytest.raises(AssertionError, match="errors that match no injected fault"):
+        _found([entry])
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize(
+    "code,prefix",
+    [
+        ("validation_incomplete", "Validation could not finish: "),
+        ("pipeline_execution_failed", ""),
+    ],
+)
+def test_wrapper_crashes_fail_instead_of_xfail(monkeypatch, tmp_path, route, code, prefix):
+    """A crash in both modes must not be mistaken for the known drainage gap."""
+    outcome = Outcome(
+        False,
+        [Entry(code, prefix + "'net_radiation' got unknown scheme name 'not_a_scheme'", "")],
+    )
+    # Supply reports to the matrix harness, without running or patching validators.
+    monkeypatch.setitem(_run.__globals__, "_run", lambda *args, **kwargs: outcome)
+    monkeypatch.setitem(_write.__globals__, "_write", lambda *args: tmp_path / "config.yml")
+    try:
+        with pytest.raises(AssertionError, match="errors that match no injected fault"):
+            test_each_pair_of_faults(tmp_path, route, ("unknown_scheme", "missing_drainage"))
+    except pytest.xfail.Exception:
+        pytest.fail("a validator crash reached the known-gap xfail")

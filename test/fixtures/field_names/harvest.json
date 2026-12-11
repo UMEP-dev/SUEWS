@@ -51,9 +51,9 @@
 "code_moves": [
   ["_auto_generate_annotated", "d19c4d026", "2025.12", true],
   ["_yaml_path", "d19c4d026", "2025.12", true],
-  ["forcing_file", "bfd2cfffe", "2026.5.dev9", true],
+  ["forcing_file", "bfd2cfffe", "2026.5.dev9", false],
   ["narp_trans_site", "650a25c01", "2026.6.dev26", true],
-  ["output_file", "bfd2cfffe", "2026.5.dev9", true],
+  ["output_file", "bfd2cfffe", "2026.5.dev9", false],
   ["parameter_source", "427fee4eb", "2026.6.dev28", false],
   ["parameters", "427fee4eb", "2026.6.dev28", false],
   ["sdd_id", "9eca134db", "2026.6.dev16", true],

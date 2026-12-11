@@ -129,6 +129,8 @@ def interpolate_soil_content(values: pd.Series, target: pd.DatetimeIndex) -> pd.
 
 def _extract_soil_obs_metadata(row: pd.Series, grid: object) -> SoilObservationMetadata:
     """Extract effective geometry, field capacity and AWC from runtime state."""
+    from supy.data_model.core.field_names import bridge_columns  # ruff: ignore[import-outside-top-level]
+
     def value(name: str, index: str = "0", default: float = np.nan) -> float:
         raw = row.get((name, index), default)
         return float(raw) if raw is not None else np.nan
@@ -148,7 +150,7 @@ def _extract_soil_obs_metadata(row: pd.Series, grid: object) -> SoilObservationM
     for i, fraction in enumerate(fractions[:6]):
         if fraction == 0:
             continue
-        d = value("soildepth", f"({i},)")
+        d = value(bridge_columns("SurfaceProperties")["soil_depth"], f"({i},)")
         c = value("soilstorecap_surf", f"({i},)")
         theta = value("soil_field_capacity", f"({i},)")
         if not np.isfinite([d, c]).all() or min(d, c) <= 0:
@@ -176,7 +178,9 @@ def convert_observed_soil_moisture(
     Public ``sm`` is retained. Only the private ``_soil_deficit`` column is
     copied to the kernel's xsmd slot. Modelled runs never convert content.
     """
-    methods = df_state_init.get(("smdmethod", "0"), pd.Series(0, index=df_state_init.index))
+    from supy.data_model.core.field_names import bridge_columns  # ruff: ignore[import-outside-top-level]
+
+    methods = df_state_init.get((bridge_columns("ModelPhysics")["soil_moisture"], "0"), pd.Series(0, index=df_state_init.index))
     methods = pd.to_numeric(methods, errors="raise").fillna(0)
     if not methods.isin([0, 1]).all():
         raise ValueError(LEGACY_SOIL_MESSAGE)

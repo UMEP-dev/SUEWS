@@ -868,6 +868,16 @@ def old_spellings(owner: str) -> dict[str, str]:
 
 
 @cache
+def fold_targets(owner: str) -> dict[str, tuple[str, ...]]:
+    """Return each written fold source and its target path from the ledger."""
+    return {
+        event.old: tuple(event.new.split("."))
+        for event in EVENTS
+        if event.owner == owner and event.kind == "fold" and event.old and event.new
+    }
+
+
+@cache
 def folds_for(owner: str, version: str = CURRENT_SCHEMA_VERSION) -> dict[str, str]:
     """Map every spelling of a folded field to its nested path at *version*."""
     names = _replay(owner, version, True).names

@@ -801,12 +801,11 @@ def _experimental_features_restriction_with_data(
         *mode*.
     """
     from ..data_model.validation.engine import (
-        _convert_source_to_current,
+        _prepare_validation_entry,
         _spelling_clash_issues,
         _without_spelling_clashes,
         blocking_for_profile,
         check_public_mode_restrictions,
-        find_spelling_clashes,
     )
 
     if not blocking_for_profile("experimental_feature", mode):
@@ -822,8 +821,8 @@ def _experimental_features_restriction_with_data(
         return False, [], f"Error reading YAML file: {e}", _PRELOADED_YAML_UNSET
 
     if declash:
-        converted_data, source_label, conversion_notices, conv_error = (
-            _convert_source_to_current(
+        converted_data, source_label, conversion_notices, conv_error, raw_clashes = (
+            _prepare_validation_entry(
                 user_yaml_data,
                 user_yaml_file,
                 Path(user_yaml_file),
@@ -836,7 +835,6 @@ def _experimental_features_restriction_with_data(
                     (user_yaml_data, None, [], conv_error, [])
                 )
             return True, [], None, user_yaml_data
-        raw_clashes = find_spelling_clashes(converted_data)
         clash_issues = _spelling_clash_issues(raw_clashes, first_phase="A")
         checked_data = _without_spelling_clashes(converted_data, raw_clashes)
         if prepared_entry_out is not None:
@@ -1274,12 +1272,19 @@ def _execute_pipeline(
         user_yaml_file,
         mode,
         source_text=source_text,
-        declash=pipeline == "ABC" and not continue_on_error,
+        declash=True,
         clash_issues_out=gate_clash_issues,
         prepared_entry_out=gate_prepared_entry,
     )
     policy_issues = []
     policy_rule_evaluations: list[dict] = []
+
+    checked_policy_data = preloaded_user_data
+    if gate_prepared_entry:
+        from ..data_model.validation.engine import _without_spelling_clashes  # ruff: ignore[import-outside-top-level]
+
+        prepared = gate_prepared_entry[0]
+        checked_policy_data = _without_spelling_clashes(prepared[0], prepared[4])
 
     if not ok_experimental:
         if read_error:
@@ -1298,7 +1303,7 @@ def _execute_pipeline(
             )
 
             policy_issues = build_experimental_feature_issues(
-                preloaded_user_data, mode=mode, phase=pipeline[0]
+                checked_policy_data, mode=mode, phase=pipeline[0]
             )
             policy_rule_evaluations = [
                 build_experimental_feature_record(policy_issues, mode=mode).to_dict()
@@ -1369,6 +1374,20 @@ def _execute_pipeline(
         if preloaded_user_data is not _PRELOADED_YAML_UNSET
         else {}
     )
+
+    if gate_prepared_entry:
+        from ..data_model.validation.pipeline.orchestrator import _StagedConversion  # ruff: ignore[import-outside-top-level]
+        from ..data_model.validation.pipeline.structure_checks import _dump_yaml_text  # ruff: ignore[import-outside-top-level]
+
+        doc, label, notices, error, clashes = gate_prepared_entry[0]
+        phase_a_preload_kwargs["_prepared_conversion"] = _StagedConversion(
+            document=doc,
+            text=_dump_yaml_text(doc),
+            source_label=label,
+            notices=tuple(notices),
+            error=error,
+            clashes=tuple(clashes),
+        )
 
     from ..data_model.validation.engine import validate_for_publication
     from ..data_model.validation.pipeline.orchestrator import (

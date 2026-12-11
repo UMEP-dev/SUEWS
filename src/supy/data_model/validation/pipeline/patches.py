@@ -20,7 +20,7 @@ from datetime import datetime
 import math
 from typing import Any
 
-from supy.data_model.core.field_names import spellings_of
+from supy.data_model.core.field_names import bridge_columns, spellings_of
 
 from ...core.field_errors import InvalidFieldValue
 from ...core.model import RCMethod
@@ -1173,10 +1173,10 @@ def _plan_site_seasonal_lai_patches(
     lai = dectr.get("lai") or {}
     laimin = get_value_safe(lai, "lai_min")
     if laimin is None:
-        laimin = get_value_safe(lai, "laimin")
+        laimin = get_value_safe(lai, bridge_columns("LAIParams")["lai_min"])
     laimax = get_value_safe(lai, "lai_max")
     if laimax is None:
-        laimax = get_value_safe(lai, "laimax")
+        laimax = get_value_safe(lai, bridge_columns("LAIParams")["lai_max"])
     if laimin is None or laimax is None:
         return
 
@@ -1568,7 +1568,7 @@ def plan_setpointmethod_patches(
                                 action="nullify_tree",
                                 old_value=orig_values,
                                 had_original=True,
-                                source="setpointmethod",
+                                source=bridge_columns("ModelPhysics")["setpoint"],
                             )
                         )
                         plan.record(
@@ -1649,7 +1649,7 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
             if "soil_store_capacity" in surf_props:
                 cap = as_float(surf_props.get("soil_store_capacity"))
             else:
-                cap = as_float(surf_props.get("soilstorecap"))
+                cap = as_float(surf_props.get(bridge_columns("SurfaceProperties")["soil_store_capacity"]))
             if cap is None or cap < SOILSTORE_MIN_MM:
                 continue
             init_val = round(max(SOILSTORE_MIN_MM, 0.5 * cap), 6)

@@ -18,6 +18,7 @@ from packaging import version
 from ._env import logger_supy, trv_supy_module, ISSUES_URL
 from ._misc import infer_freq_offset, path_insensitive
 from .constants import C2K, SEC_PER_DAY
+from .data_model.core.field_names import bridge_columns
 from .data_model.forcing import FORCING_REGISTRY
 
 # choose different second representation to accommodate different pandas versions
@@ -1685,13 +1686,13 @@ def load_SUEWS_SurfaceChar_df(path_input):
     df_gridSurfaceChar_exp = gen_df_gridSurfaceChar_exp(path_input)
     dict_var_ndim = {
         "ahprof_24hr": (24, 2),
-        "humactivity_24hr": (24, 2),
-        "laipower": (4, 3),
+        bridge_columns("CO2Params")["profile_human_activity_24hr"]: (24, 2),
+        bridge_columns("LAIParams")["lai_power"]: (4, 3),
         "ohm_coef": (8, 4, 3),
         "popprof_24hr": (24, 2),
-        "snowprof_24hr": (24, 2),
-        "storedrainprm": (6, 7),
-        "traffprof_24hr": (24, 2),
+        bridge_columns("SnowParams")["snow_profile_24hr"]: (24, 2),
+        bridge_columns("SurfaceProperties")["storage_drain_params"]: (6, 7),
+        bridge_columns("CO2Params")["profile_traffic_24hr"]: (24, 2),
         "waterdist": (8, 6),
         "wuprofa_24hr": (24, 2),
         "wuprofm_24hr": (24, 2),
@@ -1732,11 +1733,11 @@ def load_SUEWS_SurfaceChar_df(path_input):
             dim_x = dim[-1::-1]
             val_x = val.reshape((len_grid, *dim_x)).transpose((0, 2, 1))
             dict_gridSurfaceChar.update({var: val_x})
-        elif var == "laipower":
+        elif var == bridge_columns("LAIParams")["lai_power"]:
             dim_x = dim[-1::-1]
             val_x = val.reshape((len_grid, *dim_x)).transpose((0, 2, 1))
             dict_gridSurfaceChar.update({var: val_x})
-        elif var == "storedrainprm":
+        elif var == bridge_columns("SurfaceProperties")["storage_drain_params"]:
             dim_x = dim
             val_x = val.reshape((len_grid, *dim_x))
             dict_gridSurfaceChar.update({var: val_x})
@@ -1812,14 +1813,14 @@ dict_RunControl_default = {
     "disaggmethod": 1,
     "disaggmethodestm": 1,
     "raindisaggmethod": 100,
-    "rsllevel": 0,  # 0: use forcing data; 1: use local climate - modelled
+    bridge_columns("ModelPhysics")["roughness_sublayer_level"]: 0,  # 0: use forcing data; 1: use local climate - modelled
     "rainamongn": -999,
     "multrainamongn": -999,
     "multrainamongnupperi": -999,
     "kdownzen": 1,
     "suppresswarnings": 0,
     "resolutionfilesin": 0,
-    "stebbsmethod": 0,
+    bridge_columns("ModelPhysics")["stebbs"]: 0,
 }
 
 
@@ -1882,7 +1883,7 @@ def load_SUEWS_dict_Stebbs(path_runcontrol, dict_runconfig):
     stebbs_dict = {}
 
     # Only load STEBBS files if STEBBS is enabled (stebbsmethod == 2)
-    if dict_runconfig["stebbsmethod"] == 2:
+    if dict_runconfig[bridge_columns("ModelPhysics")["stebbs"]] == 2:
         path_stebbs_typologies = (
             path_runcontrol.parent
             / dict_runconfig["fileinputpath"]
@@ -2216,11 +2217,11 @@ def add_veg_init_df(df_init):
     veg_sfr_sum = veg_sfr.sum(axis=1)
     has_veg = veg_sfr_sum > 0
     # gdd_0:
-    x_gddfull = df_init["gddfull"].T.reset_index(drop=True).T
+    x_gddfull = df_init[bridge_columns("LAIParams")["gdd_full"]].T.reset_index(drop=True).T
     gdd_0 = (veg_sfr * x_gddfull).sum(axis=1) / veg_sfr_sum
     df_init[("gdd_0", "0")] = gdd_0.where(has_veg, 0.0)
     # sdd_0:
-    x_sddfull = df_init["sddfull"].T.reset_index(drop=True).T
+    x_sddfull = df_init[bridge_columns("LAIParams")["sdd_full"]].T.reset_index(drop=True).T
     sdd_0 = (veg_sfr * x_sddfull).sum(axis=1) / veg_sfr_sum
     df_init[("sdd_0", "0")] = sdd_0.where(has_veg, 0.0)
     # const
@@ -2232,14 +2233,14 @@ def add_veg_init_df(df_init):
         # (var, leavesout==1, leavesout==0)
         (("gdd_1_0", "0"), ("gdd_0", "0"), ("const", "0")),
         (("gdd_2_0", "0"), ("const", "0"), ("sdd_0", "0")),
-        (("laiinitialevetr", "0"), ("laimax", "(0,)"), ("laimin", "(0,)")),
-        (("laiinitialdectr", "0"), ("laimax", "(1,)"), ("laimin", "(1,)")),
-        (("laiinitialgrass", "0"), ("laimax", "(2,)"), ("laimin", "(2,)")),
+        (("laiinitialevetr", "0"), (bridge_columns("LAIParams")["lai_max"], "(0,)"), (bridge_columns("LAIParams")["lai_min"], "(0,)")),
+        (("laiinitialdectr", "0"), (bridge_columns("LAIParams")["lai_max"], "(1,)"), (bridge_columns("LAIParams")["lai_min"], "(1,)")),
+        (("laiinitialgrass", "0"), (bridge_columns("LAIParams")["lai_max"], "(2,)"), (bridge_columns("LAIParams")["lai_min"], "(2,)")),
         (("albevetr0", "0"), ("albmax_evetr", "0"), ("albmin_evetr", "0")),
         (("albdectr0", "0"), ("albmax_dectr", "0"), ("albmin_dectr", "0")),
         (("albgrass0", "0"), ("albmax_grass", "0"), ("albmin_grass", "0")),
-        (("decidcap0", "0"), ("capmax_dec", "0"), ("capmin_dec", "0")),
-        (("porosity0", "0"), ("pormin_dec", "0"), ("pormax_dec", "0")),
+        (("decidcap0", "0"), (bridge_columns("DectrProperties")["capacity_max_deciduous"], "0"), (bridge_columns("DectrProperties")["capacity_min_deciduous"], "0")),
+        (("porosity0", "0"), (bridge_columns("DectrProperties")["porosity_min_deciduous"], "0"), (bridge_columns("DectrProperties")["porosity_max_deciduous"], "0")),
     ]
 
     # determine veg related parameters based on `leavesoutinitially`
@@ -2265,7 +2266,7 @@ def add_veg_init_df(df_init):
 # add surface specific info into `df_init`
 def add_sfc_init_df(df_init):
     # create snow flag
-    ser_snow_use = df_init[("snowuse", "0")]
+    ser_snow_use = df_init[(bridge_columns("ModelPhysics")["snow_use"], "0")]
     ser_snow_init = df_init[("snowinitially", "0")]
     ser_snow_flag = ser_snow_init.where(ser_snow_init == 0, 1)
     ser_snow_flag = ser_snow_use * ser_snow_flag
@@ -2420,21 +2421,21 @@ def fix_invalid_defaults(df_init):
         df_init.loc[mask, ("faibldg", "0")] = 0.3
 
     # pormin_dec and pormax_dec: Porosity min/max for deciduous trees (typical 0.2-0.9)
-    if ("pormin_dec", "0") in df_init.columns:
-        mask = df_init[("pormin_dec", "0")] == -999
-        df_init.loc[mask, ("pormin_dec", "0")] = 0.2
+    if (bridge_columns("DectrProperties")["porosity_min_deciduous"], "0") in df_init.columns:
+        mask = df_init[(bridge_columns("DectrProperties")["porosity_min_deciduous"], "0")] == -999
+        df_init.loc[mask, (bridge_columns("DectrProperties")["porosity_min_deciduous"], "0")] = 0.2
 
-    if ("pormax_dec", "0") in df_init.columns:
-        mask = df_init[("pormax_dec", "0")] == -999
-        df_init.loc[mask, ("pormax_dec", "0")] = 0.9
+    if (bridge_columns("DectrProperties")["porosity_max_deciduous"], "0") in df_init.columns:
+        mask = df_init[(bridge_columns("DectrProperties")["porosity_max_deciduous"], "0")] == -999
+        df_init.loc[mask, (bridge_columns("DectrProperties")["porosity_max_deciduous"], "0")] = 0.9
 
     def _clamp_porosity(col):
         if col in df_init.columns:
             df_init[col] = df_init[col].clip(lower=0.0, upper=1.0)
 
     for col in [
-        ("pormin_dec", "0"),
-        ("pormax_dec", "0"),
+        (bridge_columns("DectrProperties")["porosity_min_deciduous"], "0"),
+        (bridge_columns("DectrProperties")["porosity_max_deciduous"], "0"),
         ("pormin_evetr", "0"),
         ("pormax_evetr", "0"),
         ("pormin_grass", "0"),
@@ -2450,7 +2451,7 @@ def fix_invalid_defaults(df_init):
                     lower=0.0
                 )
 
-    _enforce_porosity_range(("pormin_dec", "0"), ("pormax_dec", "0"))
+    _enforce_porosity_range((bridge_columns("DectrProperties")["porosity_min_deciduous"], "0"), (bridge_columns("DectrProperties")["porosity_max_deciduous"], "0"))
     _enforce_porosity_range(("pormin_evetr", "0"), ("pormax_evetr", "0"))
     _enforce_porosity_range(("pormin_grass", "0"), ("pormax_grass", "0"))
 
@@ -2486,9 +2487,9 @@ def fix_invalid_defaults(df_init):
         mask = df_init[("faievetr", "0")] == -999
         df_init.loc[mask, ("faievetr", "0")] = 1.0
 
-    if ("faidectree", "0") in df_init.columns:
-        mask = df_init[("faidectree", "0")] == -999
-        df_init.loc[mask, ("faidectree", "0")] = 1.0
+    if (bridge_columns("DectrProperties")["fai_deciduous_tree"], "0") in df_init.columns:
+        mask = df_init[(bridge_columns("DectrProperties")["fai_deciduous_tree"], "0")] == -999
+        df_init.loc[mask, (bridge_columns("DectrProperties")["fai_deciduous_tree"], "0")] = 1.0
 
     return df_init
 

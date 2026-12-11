@@ -479,16 +479,33 @@ def test_every_table_a_class_applies_is_recorded_for_that_class():
     assert missing == []
 
 
-def _code_move_names(source: str, old: str, new: str) -> bool:
-    """Whether the function a ``code move:`` row cites moves *old* to *new*.
+def _code_move_names(source: str, old: str, new: str, owner: str) -> bool:
+    """Check a cited move, including converters whose names now come from the ledger.
 
-    The row names ``module.function``; that function must exist in a module
-    of that name under ``src/supy`` and its own source must quote both the
-    old key and the last part of the new name (``"layer_depth"``,
-    ``"enabled"`` for ``stebbs.enabled``). A changed target, a renamed or
-    deleted handler, or a key quoted only elsewhere in the module fails.
+    Control moves are exercised with a distinct payload and the recorded target
+    path: the old key must disappear and the exact payload must reach that path.
+    Other guarded handlers retain their literal source witness. This avoids
+    requiring duplicated literals in a consumer of the ledger it is checking.
     """
     module, function = source.removeprefix("code move: ").split()[0].split(".", 1)
+    if owner in {"ModelControl", "OutputControl"}:
+        converter = importlib.import_module(f"supy.util.converter.{module}")
+        marker = {"ledger_probe": 1729}
+        node = {old: marker}
+        if owner == "OutputControl":
+            node = {fn.bridge_columns("ModelControl")["output"]: node}
+        cfg = {"model": {"control": node}}
+        getattr(converter, function)(cfg)
+        node = cfg["model"]["control"]
+        if owner == "OutputControl":
+            node = node["output"]
+        if old in node:
+            return False
+        for part in new.split("."):
+            if not isinstance(node, dict) or part not in node:
+                return False
+            node = node[part]
+        return node == marker
     wanted = {f'"{old}"', f'"{new.rsplit(".", 1)[-1]}"'}
     for path in _ROOT.glob(f"src/supy/**/{module}.py"):
         text = path.read_text(encoding="utf-8")
@@ -575,7 +592,7 @@ def test_the_inventory_is_the_harvest_proposal_with_named_settlements():
             table, sha = source.split()[1:3]
             ok = (table, row["old"], row["new"], sha) in pairs
         elif source.startswith("code move: "):
-            ok = _code_move_names(source, row["old"], row["new"])
+            ok = _code_move_names(source, row["old"], row["new"], row["owner"])
         elif source.startswith('SCHEMA_VERSIONS["2026.5.dev3"]'):
             ok = _declared_at_dev3(harvest, row["owner"], row["old"], row["new"])
         else:

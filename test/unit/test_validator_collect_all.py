@@ -557,12 +557,11 @@ def test_the_published_file_keeps_both_places(tmp_path, keep: str, remove: str) 
     assert str(_loader_refusal(cfg)) == str(_loader_refusal(_clash_config(case)))
 
 
-def test_stopping_at_the_first_failure_stops_after_the_clash(tmp_path) -> None:
-    """With ``continue_on_error=False`` a clash is the first failure.
+def test_stopping_uses_the_first_check_failure_after_clash_ranking(tmp_path) -> None:
+    """Clashes are reported, while stop-on-error judges the ranked document.
 
-    The clash is found at the entry, so the run stops after the structure
-    check as at any other structural error: a latitude out of range beside it
-    is reported only when the run goes on (``continue_on_error=True``).
+    A latitude error stops at B; it is not hidden by the independent spelling
+    clash discovered at entry. Collect-all additionally reaches C.
     """
     case = _CLASH_CASES[0]
     cfg = _clash_config(case)
@@ -573,10 +572,12 @@ def test_stopping_at_the_first_failure_stops_after_the_clash(tmp_path) -> None:
     stopped = validate_config(path, forcing="off", continue_on_error=False)
     collected = validate_config(path, forcing="off", continue_on_error=True)
 
-    assert [p.phase for p in stopped.phases] == ["A"]
-    assert [(i.code, i.yaml_path) for i in stopped.errors] == [
+    assert [p.phase for p in stopped.phases] == ["A", "B"]
+    assert [p.phase for p in collected.phases] == ["A", "B", "C"]
+    assert [(i.code, i.yaml_path) for i in _clash_issues(stopped)] == [
         ("A.PIPELINE.SPELLING_CLASH", case[1])
     ]
+    assert "GEOGRAPHY.LAT" in [i.code for i in stopped.errors]
     assert "GEOGRAPHY.LAT" in [i.code for i in collected.errors]
 
 
@@ -605,10 +606,10 @@ def test_a_policy_stop_lists_the_clash_beside_the_policy_error(
     ]
 
 
-def test_a_staged_selector_stopped_by_the_policy_reports_the_clash_as_before(
+def test_a_staged_selector_stopped_by_the_policy_reports_the_clash(
     tmp_path,
 ) -> None:
-    """The legacy staged selectors are left as they were."""
+    """Every staged selector includes entry clashes alongside a policy stop."""
     path = _restricted_clash_file(tmp_path)
 
     with pytest.warns(DeprecationWarning):
@@ -618,7 +619,9 @@ def test_a_staged_selector_stopped_by_the_policy_reports_the_clash_as_before(
 
     codes = [issue.code for issue in report.errors]
     assert "MODE.PUBLIC.RESTRICTED_FEATURE" in codes
-    assert not _clash_issues(report)
+    assert [(i.code, i.yaml_path) for i in _clash_issues(report)] == [
+        ("A.PIPELINE.SPELLING_CLASH", _CLASH_CASES[0][1])
+    ]
 
 
 def _two_snow_values(tmp_path, kept: Any, removed: Any | None):

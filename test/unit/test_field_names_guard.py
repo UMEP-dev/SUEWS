@@ -74,6 +74,9 @@ def _ledger_rename_pairs() -> set[tuple[str, str]]:
         pairs.add((event.old, event.new))
         pairs.add((event.new, event.old))
         if "." in event.new:
+            container = event.new.split(".", 1)[0]
+            if event.kind == "fold" and container != event.old:
+                pairs.update(((event.old, container), (container, event.old)))
             leaf = event.new.rsplit(".", 1)[-1]
             if leaf != event.old:
                 pairs.add((event.old, leaf))
@@ -98,6 +101,84 @@ def _str_literal(node: ast.AST | None) -> str | None:
     return None
 
 
+def _ledger_query_literal_ids(tree: ast.AST) -> set[int]:
+    """Exclude ledger query arguments from copied-literal mapping candidates."""
+    query_literals = {
+        id(sub)
+        for call in ast.walk(tree)
+        if isinstance(call, ast.Call)
+        and (
+            (isinstance(call.func, ast.Name) and call.func.id == "bridge_columns")
+            or (
+                isinstance(call.func, ast.Attribute)
+                and call.func.attr == "bridge_columns"
+            )
+        )
+        for sub in ast.walk(call)
+    }
+    for subscript in ast.walk(tree):
+        if (
+            isinstance(subscript, ast.Subscript)
+            and id(subscript.value) in query_literals
+        ):
+            query_literals.update(id(sub) for sub in ast.walk(subscript.slice))
+    return query_literals
+
+
+def _extract_function_fold_pairs(tree: ast.AST) -> list[tuple[int, str, str]]:
+    """Find split-statement folds within each function."""
+    found: list[tuple[int, str, str]] = []
+    fold_pairs = {
+        (event.old, part)
+        for event in fn.EVENTS
+        if event.kind == "fold"
+        and event.old
+        and event.new
+        and event.old not in event.new.split(".")
+        for part in (*event.new.split("."), event.new)
+        if part != event.old
+    }
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            # Track a popped legacy value across statements, including folds
+            # whose old flat spelling is also the current nested leaf name.
+            popped = {
+                target.id: _str_literal(stmt.value.args[0])
+                for stmt in ast.walk(node)
+                if isinstance(stmt, ast.Assign)
+                and isinstance(stmt.value, ast.Call)
+                and isinstance(stmt.value.func, ast.Attribute)
+                and stmt.value.func.attr == "pop"
+                and stmt.value.args
+                for target in stmt.targets
+                if isinstance(target, ast.Name)
+            }
+            for stmt in ast.walk(node):
+                if not isinstance(stmt, ast.Assign) or not isinstance(
+                    stmt.value, ast.Name
+                ):
+                    continue
+                old = popped.get(stmt.value.id)
+                for target in stmt.targets:
+                    if not isinstance(target, ast.Subscript):
+                        continue
+                    leaf = _str_literal(target.slice)
+                    found.extend(
+                        (stmt.lineno, old, event.new)
+                        for event in fn.EVENTS
+                        if event.kind == "fold"
+                        and event.old == old
+                        and event.new.rsplit(".", 1)[-1] == leaf
+                    )
+            literals = {_str_literal(sub) for sub in ast.walk(node)}
+            found.extend(
+                (node.lineno, old, new)
+                for old, new in fold_pairs
+                if old in literals and new in literals
+            )
+    return found
+
+
 def _extract_string_pairs(source: str, filename: str) -> list[tuple[int, str, str]]:
     """Return ``(lineno, left, right)`` for every AST mapping shape in *source*.
 
@@ -112,6 +193,7 @@ def _extract_string_pairs(source: str, filename: str) -> list[tuple[int, str, st
     """
     found: list[tuple[int, str, str]] = []
     tree = ast.parse(source, filename=filename)
+    query_literals = _ledger_query_literal_ids(tree)
     for node in ast.walk(tree):
         if isinstance(
             node, (ast.Call, ast.Tuple, ast.List, ast.Set, ast.BoolOp, ast.IfExp)
@@ -121,6 +203,7 @@ def _extract_string_pairs(source: str, filename: str) -> list[tuple[int, str, st
                 for sub in ast.walk(node)
                 if isinstance(sub, ast.Constant)
                 and isinstance(sub.value, str)
+                and id(sub) not in query_literals
                 and len(sub.value) < 80
                 and not any(c.isspace() for c in sub.value)
             })
@@ -182,6 +265,12 @@ def _extract_string_pairs(source: str, filename: str) -> list[tuple[int, str, st
                 for target in node.targets
                 if isinstance(target, ast.Attribute)
             ]
+            target_attrs.extend(
+                value
+                for target in node.targets
+                if isinstance(target, ast.Subscript)
+                and (value := _str_literal(target.slice)) is not None
+            )
             if target_attrs:
                 strs = [
                     sub.value
@@ -192,6 +281,7 @@ def _extract_string_pairs(source: str, filename: str) -> list[tuple[int, str, st
                     for text in strs:
                         if attr != text:
                             found.append((node.lineno, attr, text))
+    found.extend(_extract_function_fold_pairs(tree))
     return found
 
 
@@ -206,7 +296,12 @@ def _extract_string_pairs(source: str, filename: str) -> list[tuple[int, str, st
         '["water_use", "water_use_method", "waterusemethod"]',
         '"snow_use" in raw or "snowuse" in raw',
         'raw["snow_use"] if ok else raw["snowuse"]',
+        'def move(raw, nested):\n    legacy = raw.pop("setpoint")\n    nested["setpoint"] = legacy',
+        'forcing["file"] = control.pop("forcing_file")',
+        'def move(control, forcing):\n    legacy = control.pop("forcing_file")\n    forcing["file"] = legacy',
+        'def read(raw):\n    if "forcing_file" in raw:\n        return raw.get("forcing")',
         '{"baset": self.base_temperature}',
+
         'instance.porosity_min_deciduous = df.loc[grid_id, ("pormin_dec", "0")]',
     ],
 )
@@ -268,6 +363,10 @@ def test_no_old_to_new_field_name_mapping_outside_ledger() -> None:
         ): "PHYSICS_OPTIONS lists the parent block and child leaf for path recognition",
     }
 
+    allowed_non_renames[
+        "src/supy/data_model/validation/applicability.py", "stebbs", "enabled"
+    ] = "Reads the current nested STEBBS enable flag, not a scalar-to-block migration"
+
     violations: list[str] = []
     scan_files: list[Path] = []
     for root in (_SRC_SUPY, _DOCS_DIR, _MCP_SRC):
@@ -294,31 +393,55 @@ def test_no_old_to_new_field_name_mapping_outside_ledger() -> None:
 
 
 def test_df_state_methods_contain_no_legacy_bridge_column_literals() -> None:
-    """No ``df_state`` method in ``data_model/core`` hardcodes a legacy bridge column name."""
+    """Every source module derives legacy bridge names; non-bridge uses are explicit."""
     legacy_bridge_cols = {
         old for old, new in fn.bridge_renames(None).items() if old != new
     }
-    df_state_methods = {
-        "_to_df_state_cols",
-        "_to_df_state_items",
-        "to_df_state",
-        "from_df_state",
+    exceptions = {
+        (
+            "data_model/core/site.py",
+            "Occupants",
+        ): "Human-readable display label, not a field lookup.",
+        (
+            "data_model/doc_utils.py",
+            "sathydraulicconduct",
+        ): "Legacy spelling recognised by documentation name-format heuristics.",
+        (
+            "data_model/validation/catalogue/__init__.py",
+            "rcmethod",
+        ): "Stable rule identifier for the capacitance rule.",
+        (
+            "data_model/validation/catalogue/physics_rules.py",
+            "rcmethod",
+        ): "Stable rule identifier for the capacitance rule.",
+        (
+            "data_model/validation/catalogue/rules_core.py",
+            "rcmethod",
+        ): "Stable rule identifier for the capacitance rule.",
+        (
+            "util/converter/table/table.py",
+            "faimethod",
+        ): "Historical RunControl.nml header list for pre-YAML table conversion.",
     }
+    exception_counts: Counter = Counter()
     violations: list[str] = []
-    core_dir = _SRC_SUPY / "data_model" / "core"
-    for py_file in sorted(core_dir.rglob("*.py")):
+    for py_file in sorted(_SRC_SUPY.rglob("*.py")):
         rel = py_file.relative_to(_REPO_ROOT).as_posix()
         if rel == "src/supy/data_model/core/field_names.py":
             continue
         tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=rel)
         for node in ast.walk(tree):
-            if isinstance(node, ast.FunctionDef) and node.name in df_state_methods:
-                for sub in ast.walk(node):
-                    literal = _str_literal(sub)
-                    if literal in legacy_bridge_cols:
-                        violations.append(
-                            f"{rel}:{sub.lineno} ({node.name}): {literal!r}"
-                        )
+            literal = _str_literal(node)
+            exception = (py_file.relative_to(_SRC_SUPY).as_posix(), literal)
+            if exception in exceptions:
+                exception_counts[exception] += 1
+            if (
+                literal in legacy_bridge_cols
+                and (py_file.relative_to(_SRC_SUPY).as_posix(), literal)
+                not in exceptions
+            ):
+                violations.append(f"{rel}:{node.lineno}: {literal!r}")
+    assert exception_counts == Counter(dict.fromkeys(exceptions, 1))
     assert violations == [], (
         "Hardcoded legacy bridge column literal in df_state method:\n"
         + "\n".join(violations)
@@ -330,10 +453,14 @@ def test_df_state_methods_contain_no_legacy_bridge_column_literals() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_every_derived_view_matches_the_ledger() -> None:
-    """Every reader view equals its derivation from ``field_names``."""
+def _assert_spelling_and_fold_views() -> None:
+    """Check every owner's spelling groups and fold paths directly against events."""
     # Check every name group against the events, including guarded and retired names.
     for owner in fn.owners():
+        assert fn.fold_targets(owner) == {
+            e.old: tuple(e.new.split(".")) for e in fn.EVENTS
+            if e.owner == owner and e.kind == "fold" and e.old and e.new
+        }
         events = [
             e
             for e in fn.EVENTS
@@ -358,6 +485,11 @@ def test_every_derived_view_matches_the_ledger() -> None:
             assert actual[0] == event.new
             assert expected == set(actual)
             assert len(actual) == len(set(actual))
+
+
+def test_every_derived_view_matches_the_ledger() -> None:
+    """Every reader view equals its derivation from ``field_names``."""
+    _assert_spelling_and_fold_views()
     assert fn.spellings_of("StebbsPhysics", "parameters") == ("parameters",)
     assert set(
         fn.spellings_of("StebbsPhysics", "parameters", include_retired=True)
@@ -957,3 +1089,126 @@ def test_non_abc_pipelines_report_ledger_ranked_clashes(tmp_path: Path) -> None:
         assert {"netradiationmethod", "net_radiation"} <= published["model"][
             "physics"
         ].keys()
+
+
+@pytest.mark.parametrize("selector", ["A", "B", "C", "AB", "AC", "BC", "ABC"])
+@pytest.mark.parametrize("keep_going", [False, True])
+@pytest.mark.parametrize("snow", [0, 1])
+@pytest.mark.parametrize("label", [CURRENT_SCHEMA_VERSION, "2026.5", "2026.6.dev24"])
+@pytest.mark.parametrize("route", ["memory", "mapping", "staged", "cli"])
+def test_policy_clashes_rank_raw_spellings_once(
+    tmp_path, selector, keep_going, snow, label, route
+):
+    """All selectors judge policy on the public winner and retain clash evidence."""
+    cfg = _load_sample()
+    cfg["schema_version"] = label
+    cfg["model"]["physics"].update(snow=snow, snow_use=1 - snow)
+    path = tmp_path / "policy.yml"
+    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    targets = (engine.find_spelling_clashes, fn.find_spelling_clashes, yu.to_current_schema)
+    with _profile_calls(*targets) as calls:
+        if route == "cli":
+            result = CliRunner().invoke(
+                validate_cli,
+                [
+                    "--pipeline",
+                    selector,
+                    "--forcing",
+                    "off",
+                    "--format",
+                    "json",
+                    "--continue-on-error" if keep_going else "--stop-on-error",
+                    str(path),
+                ],
+            )
+            assert result.exit_code == 1, result.output
+            payload = json.loads(result.stdout)
+            text = json.dumps(payload)
+            assert "SPELLING_CLASH" in text, text
+            restricted = (
+                "RESTRICTED_FEATURE" in text
+                or "experimental_features_restricted" in text
+            )
+            assert restricted == bool(snow), text
+        else:
+            with pytest.warns(DeprecationWarning):
+                report = validate_config(
+                    cfg if route == "mapping" else path,
+                    pipeline=selector,
+                    forcing="off",
+                    continue_on_error=keep_going,
+                    write_outputs=route == "staged",
+                )
+            issues = [i for phase in report.phases for i in phase.issues]
+            assert sum(i.code.endswith("SPELLING_CLASH") for i in issues) == 1
+            assert any(
+                i.code == "MODE.PUBLIC.RESTRICTED_FEATURE" for i in issues
+            ) == bool(snow)
+            assert not any("SCHEMA_VERSION" in i.code for i in issues)
+            if not snow or keep_going:
+                assert "".join(p.phase for p in report.phases) == selector
+    assert calls[engine.find_spelling_clashes] == 1
+    assert calls[fn.find_spelling_clashes] <= 1
+    assert calls[yu.to_current_schema] <= 1
+    if route in {"staged", "cli"} and (keep_going or not snow):
+        updated = list(tmp_path.glob("updated*.yml"))
+        assert len(updated) == 1
+        published = yaml.safe_load(updated[0].read_text(encoding="utf-8"))
+        assert published["schema_version"] == CURRENT_SCHEMA_VERSION
+        assert published["model"]["physics"]["snow"] == snow
+        assert published["model"]["physics"]["snow_use"] == 1 - snow
+
+
+@pytest.mark.parametrize("selector", ["A", "B", "C", "AB", "AC", "BC", "ABC"])
+@pytest.mark.parametrize("label", ["2026.5", "2026.6.dev24"])
+@pytest.mark.parametrize("kind", ["forcing", "emissions"])
+@pytest.mark.parametrize("route", ["publication", "pipeline"])
+def test_old_schema_clashes_survive_conversion_and_publication(
+    tmp_path, selector, label, kind, route
+):
+    """Conversion keeps both reported spellings and runs once even for folded keys."""
+    from supy.data_model.validation.pipeline.orchestrator import run_pipeline  # ruff: ignore[import-outside-top-level]
+
+    cfg = _load_sample()
+    cfg["schema_version"] = label
+    if kind == "forcing":
+        cfg["model"]["control"].update(
+            forcing_file="loser.txt", forcing={"file": "winner.txt"}
+        )
+    else:
+        cfg["model"]["physics"].update(emissions=0, emissions_method=1)
+    path = tmp_path / "older.yml"
+    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    with _profile_calls(engine.find_spelling_clashes, yu.to_current_schema) as calls:
+        if route == "publication":
+            report, document = engine.ValidationEngine()._validate_in_memory(
+                path,
+                pipeline_norm=selector,
+                mode_norm="public",
+                forcing_norm="off",
+                fixes_norm="suggest",
+                continue_on_error=True,
+                want_document=True,
+            )
+            assert document is not None
+            text = document.text
+        else:
+            report = run_pipeline(
+                str(path), pipeline=selector, forcing="off", continue_on_error=True
+            )
+            updated = list(tmp_path.glob("updated*.yml"))
+            assert len(updated) == 1
+            text = updated[0].read_text(encoding="utf-8")
+    assert calls[engine.find_spelling_clashes] == 1
+    assert calls[yu.to_current_schema] <= 1
+    issues = [i for phase in report.phases for i in phase.issues]
+    assert sum(i.code.endswith("SPELLING_CLASH") for i in issues) == 1
+    assert not any("SCHEMA_VERSION" in i.code for i in issues)
+    published = yaml.safe_load(text)
+    assert published["schema_version"] == CURRENT_SCHEMA_VERSION
+    if kind == "forcing":
+        assert published["model"]["control"]["forcing_file"] == "loser.txt"
+        assert published["model"]["control"]["forcing"]["file"] == "winner.txt"
+    else:
+        assert published["model"]["physics"]["emissions"] == 0
+        assert published["model"]["physics"]["emissions_method"] == 1

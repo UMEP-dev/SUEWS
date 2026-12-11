@@ -988,6 +988,50 @@ def _convert_source_to_current(
     )
 
 
+def _prepare_validation_entry(
+    raw_data: Any,
+    source: Any,
+    source_path: Path | None,
+    *,
+    first_phase: str,
+) -> tuple[Any, str | None, list[Issue], PhaseReport | None, list[Any]]:
+    """Scan written clashes before conversion; retain their evidence for publication.
+
+    Conversion sees only ranked winners. The returned publication document restores
+    removed raw entries without replacing any converted value; checks remove those
+    entries again using the saved scan, never rescanning the converted document.
+    """
+    clashes = find_spelling_clashes(raw_data)
+    clean = _without_spelling_clashes(raw_data, clashes)
+    document, label, notices, error = _convert_source_to_current(
+        clean, source, source_path, first_phase=first_phase
+    )
+    if error is None and clashes:
+        if label is None:
+            document = raw_data
+        else:
+            document = thaw_copy(document)
+            _restore_removed_spellings(document, raw_data, clean)
+    return document, label, notices, error, clashes
+
+
+def _restore_removed_spellings(target: Any, raw: Any, clean: Any) -> None:
+    """Restore raw keys removed by clash ranking, without replacing winners."""
+    if (
+        isinstance(raw, Mapping)
+        and isinstance(clean, Mapping)
+        and isinstance(target, dict)
+    ):
+        for key, value in raw.items():
+            if key not in clean:
+                target.setdefault(key, thaw_copy(value))
+            elif key in target:
+                _restore_removed_spellings(target[key], value, clean[key])
+    elif isinstance(raw, list) and isinstance(clean, list) and isinstance(target, list):
+        for dst, original, ranked in zip(target, raw, clean):
+            _restore_removed_spellings(dst, original, ranked)
+
+
 _LOCATION_SEGMENT_RE = re.compile(r"([^\.\[\]]+)|\[(\d+)\]")
 
 
@@ -2101,8 +2145,8 @@ class ValidationEngine:
             source_label = None
             conversion_notices: list[Issue] = []
             if load_err is None:
-                raw_for_policy, source_label, conversion_notices, load_err = (
-                    _convert_source_to_current(
+                raw_for_policy, source_label, conversion_notices, load_err, clashes = (
+                    _prepare_validation_entry(
                         raw_for_policy,
                         path_str,
                         Path(path_str),
@@ -2116,9 +2160,6 @@ class ValidationEngine:
                     _render_science_fixes=fixes_norm,
                     _run_ready_checked=False,
                 )
-            # Legacy staged selectors keep their pre-policy-stop behaviour
-            # untouched; clash detection runs once inside run_pipeline below.
-            clashes: list[Any] = []
             policy_doc = _without_spelling_clashes(raw_for_policy, clashes)
             written_switch_paths = capture_written_switch_paths(policy_doc)
             policy_issues, policy_record, policy_invalid_fields = (
@@ -2135,6 +2176,7 @@ class ValidationEngine:
             if has_policy_errors and not continue_on_error:
                 early_issues = [
                     *conversion_notices,
+                    *_spelling_clash_issues(clashes, first_phase=pipeline_norm[0]),
                     *policy_issues,
                     *(
                         replace(
@@ -2157,15 +2199,12 @@ class ValidationEngine:
                     _render_science_fixes=fixes_norm,
                     _run_ready_checked=False,
                 )
-            prepared_conv = (
-                _StagedConversion(
-                    document=raw_for_policy,
-                    text=phase_a._dump_yaml_text(raw_for_policy),
-                    source_label=source_label,
-                    notices=tuple(conversion_notices),
-                )
-                if conversion_notices or source_label is not None
-                else _StagedConversion()
+            prepared_conv = _StagedConversion(
+                document=raw_for_policy,
+                text=phase_a._dump_yaml_text(raw_for_policy),
+                source_label=source_label,
+                notices=tuple(conversion_notices),
+                clashes=tuple(clashes),
             )
             staged = run_pipeline(
                 path_str,
@@ -2321,7 +2360,8 @@ class ValidationEngine:
                     source_label,
                     conversion_issues,
                     load_error,
-                ) = _convert_source_to_current(
+                    precomputed_clashes,
+                ) = _prepare_validation_entry(
                     raw_data, source, source_path, first_phase=first_phase
                 )
                 if source_label is not None and entry_text:
@@ -2404,7 +2444,7 @@ class ValidationEngine:
         document: str | None = None
         document_phases: list[str] = []
         working_data = checked_data
-        has_errors = has_policy_errors or bool(clash_issues)
+        has_errors = has_policy_errors
         phase_a_invalid_fields: dict[str, InvalidFieldValue] = {}
 
         if "A" in pipeline_norm:
@@ -2453,7 +2493,7 @@ class ValidationEngine:
                 working_data,
                 source_path=source_path,
                 science_fixes=fixes_norm,
-                upstream_has_errors=has_errors,
+                upstream_has_errors=has_errors or bool(clashes),
                 mode=mode_norm,
                 base_dir=bound_base_dir,
                 typed_model=phase_b_typed_source,
@@ -2462,7 +2502,7 @@ class ValidationEngine:
             phases.append(phase_b_report)
             if not phase_b_report.has_errors:
                 working_data = phase_b_out
-                if want_document and not has_errors:
+                if want_document and not has_errors and not clashes:
                     document = _render_science_document(
                         phase_b_out, phase_a_performed="A" in pipeline_norm
                     )
@@ -2480,6 +2520,7 @@ class ValidationEngine:
             if (
                 want_document
                 and document is not None
+                and not clashes
                 and not has_errors
                 and not phase_c_report.has_errors
             ):
@@ -2500,6 +2541,10 @@ class ValidationEngine:
             first_phase=first_phase,
             yaml_in=str(source_path) if source_path else None,
         )
+
+        if want_document and clashes and "A" not in document_phases:
+            document = entry_text[0] if entry_text else phase_a._dump_yaml_text(raw_data)
+            document_phases = [first_phase]
 
         checks_failed = any(p.has_errors for p in phases)
         if (

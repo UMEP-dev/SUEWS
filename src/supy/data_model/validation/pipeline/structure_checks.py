@@ -1902,13 +1902,16 @@ def _resolve_forcing_file_entry(control: object) -> tuple[bool, object]:
     False only when neither key exists, so callers can tell an explicit null
     (forcing supplied at runtime, gh#1722) from an omitted entry.
     """
+    from supy.data_model.core.field_names import fold_targets  # ruff: ignore[import-outside-top-level]
+
+    old, (container, leaf) = next(iter(fold_targets("ModelControl").items()))
     if not isinstance(control, dict):
         return False, None
-    forcing_block = control.get("forcing")
-    if isinstance(forcing_block, dict) and "file" in forcing_block:
-        entry = forcing_block["file"]
-    elif "forcing_file" in control:
-        entry = control["forcing_file"]
+    forcing_block = control.get(container)
+    if isinstance(forcing_block, dict) and leaf in forcing_block:
+        entry = forcing_block[leaf]
+    elif old in control:
+        entry = control[old]
     else:
         return False, None
     # A RefValue whose value is null is the same null (ForcingControl does

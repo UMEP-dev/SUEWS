@@ -394,6 +394,11 @@ def convert_to_current_schema(
     if "schema_version" not in config_data:
         return _unlabelled_yaml_to_current(config_data), None, None
 
+    from ..configuration import CURRENT_SCHEMA_VERSION
+
+    if config_data.get("schema_version") == CURRENT_SCHEMA_VERSION:
+        return config_data, None, None
+
     from ...util.converter.yaml_upgrade import YamlUpgradeError, to_current_schema
 
     try:
@@ -402,8 +407,6 @@ def convert_to_current_schema(
         raise ValueError(_conversion_refusal(where, config_data, exc)) from exc
     if result.source_label is None:
         return config_data, None, None
-    from ..configuration import CURRENT_SCHEMA_VERSION
-
     notice = (
         f"{where} is labelled schema {result.source_label}; converted in memory "
         f"to {CURRENT_SCHEMA_VERSION}. Run `suews convert` to save the converted file."

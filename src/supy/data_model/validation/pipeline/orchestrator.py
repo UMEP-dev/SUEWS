@@ -936,6 +936,7 @@ class _StagedConversion:
     source_label: str | None = None
     notices: tuple = ()
     error: PhaseReport | None = None
+    clashes: tuple = ()
 
 
 def _convert_staged_input(
@@ -950,7 +951,7 @@ def _convert_staged_input(
     the in-memory route report the same notice or error. A file that does
     not parse is left to the structure check, which reports it as before.
     """
-    from ..engine import _convert_source_to_current  # noqa: PLC0415
+    from ..engine import _prepare_validation_entry  # ruff: ignore[import-outside-top-level]
     from .structure_checks import _dump_yaml_text  # noqa: PLC0415
 
     if preloaded_user_data is _PHASE_A_MISSING:
@@ -960,18 +961,17 @@ def _convert_staged_input(
             return _StagedConversion()
     else:
         raw = preloaded_user_data
-    document, source_label, notices, error = _convert_source_to_current(
+    document, source_label, notices, error, clashes = _prepare_validation_entry(
         raw, user_yaml_file, Path(user_yaml_file), first_phase=first_phase
     )
     if error is not None:
         return _StagedConversion(error=error)
-    if not notices:
-        return _StagedConversion()
     return _StagedConversion(
         document=document,
         text=_dump_yaml_text(document),
         source_label=source_label,
         notices=tuple(notices),
+        clashes=tuple(clashes),
     )
 
 
@@ -997,7 +997,7 @@ def _run_pipeline_staged(
     _prepared_conversion: _StagedConversion | None = None,
 ) -> ABCPipelineResult:
     """Execute any phase combination within one invocation staging directory."""
-    from ..engine import read_without_spelling_clashes  # noqa: PLC0415
+    from ..engine import _spelling_clash_issues, _without_spelling_clashes  # ruff: ignore[import-outside-top-level]
     from ..readiness import evaluate_runtime_readiness_for_config
     from .renderers import render_text_report
     from .report_schema import JSON_REPORT_WRITER, SEVERITY_ERROR, ValidationReport
@@ -1064,8 +1064,9 @@ def _run_pipeline_staged(
                     Path(user_yaml_file).read_text(encoding="utf-8")
                 )
     if isinstance(raw_for_clash, Mapping):
-        declashed_doc, clash_issues = read_without_spelling_clashes(
-            raw_for_clash, first_phase=phases_requested[0]
+        declashed_doc = _without_spelling_clashes(raw_for_clash, conversion.clashes)
+        clash_issues = _spelling_clash_issues(
+            conversion.clashes, first_phase=phases_requested[0]
         )
         if clash_issues:
             has_clash_errors = True
@@ -1076,7 +1077,8 @@ def _run_pipeline_staged(
             ]
             clash_pub_path = workspace / f"clash_published_{basename}"
             clash_pub_path.write_text(
-                conversion.text or Path(user_yaml_file).read_text(encoding="utf-8"),
+                (conversion.text if conversion.source_label is not None
+                 else Path(user_yaml_file).read_text(encoding="utf-8")),
                 encoding="utf-8",
             )
             _preloaded_user_data = declashed_doc
@@ -1131,7 +1133,7 @@ def _run_pipeline_staged(
             not upstream_policy_error
             and (
                 not reports
-                or (not has_clash_errors and not any(r.has_errors for r in reports))
+                or not any(r.has_errors for r in reports)
             )
         )
         or continue_on_error
@@ -1175,7 +1177,7 @@ def _run_pipeline_staged(
             not upstream_policy_error
             and (
                 not reports
-                or (not has_clash_errors and not any(r.has_errors for r in reports))
+                or not any(r.has_errors for r in reports)
             )
         )
         or continue_on_error
@@ -1206,7 +1208,7 @@ def _run_pipeline_staged(
         elif not upstream_policy_error and not has_clash_errors and not upstream_failed:
             source_yaml = c_staged_yaml
 
-    if has_clash_errors and not phase_a_ran:
+    if has_clash_errors:
         source_yaml = str(clash_pub_path)
 
     if extra_issues:

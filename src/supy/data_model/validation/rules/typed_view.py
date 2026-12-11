@@ -144,11 +144,14 @@ class ControlView:
     @property
     def forcing_file(self) -> Any:
         """Unwrapped ``model.control.forcing.file`` (or legacy ``forcing_file``)."""
-        forcing = unwrap_entry(self.raw.get("forcing"))
-        if isinstance(forcing, Mapping) and "file" in forcing:
-            return unwrap_entry(forcing.get("file"))
-        if "forcing_file" in self.raw:
-            return unwrap_entry(self.raw.get("forcing_file"))
+        from ...core.field_names import fold_targets  # ruff: ignore[import-outside-top-level]
+
+        old, (container, leaf) = next(iter(fold_targets("ModelControl").items()))
+        forcing = unwrap_entry(self.raw.get(container))
+        if isinstance(forcing, Mapping) and leaf in forcing:
+            return unwrap_entry(forcing.get(leaf))
+        if old in self.raw:
+            return unwrap_entry(self.raw.get(old))
         return None
 
 

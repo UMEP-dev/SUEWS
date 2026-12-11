@@ -25,6 +25,7 @@ from ..validation.core.utils import (
     validate_only_when_complete,
     warn_missing_params,
 )
+from .field_names import bridge_columns
 from .read_when import (
     EMISSIONS,
     IRRIGATION_WEEKDAYS,
@@ -75,9 +76,9 @@ def _is_emissions_inactive_in_df_state(df: pd.DataFrame, grid_id: int) -> bool:
     Observed QF (``0``) and STEBBS anthropogenic heat (``7``) never read the
     ``anthropogenic_emissions`` heat or CO2 inputs.
     """
-    if ("emissionsmethod", "0") not in df.columns:
+    if (bridge_columns("ModelPhysics")["emissions"], "0") not in df.columns:
         return False
-    em_val = df.loc[grid_id, ("emissionsmethod", "0")]
+    em_val = df.loc[grid_id, (bridge_columns("ModelPhysics")["emissions"], "0")]
     if isinstance(em_val, pd.Series):
         em_val = em_val.iloc[0]
     return (

@@ -380,8 +380,8 @@ def _apply_co2params_renames(cfg: dict) -> None:
 
 
 _PROFILE_RENAME_PAIRS: tuple[tuple[str, float], ...] = (
-    ("HeatingSetpointTemperature", 18.0),
-    ("CoolingSetpointTemperature", 27.0),
+    (ledger.bridge_columns("ArchetypeProperties")["setpoint_temperature_heating_air"], 18.0),
+    (ledger.bridge_columns("ArchetypeProperties")["setpoint_temperature_cooling_air"], 27.0),
 )
 
 _STEBBS_MASTER_ALIAS_KEYS = ledger.spellings_of("ModelPhysics", "stebbs")
@@ -502,13 +502,13 @@ def _select_scheduled_setpoint_method(cfg: dict) -> None:
     conversion stops with `YamlUpgradeError` naming both values.
     """
     physics = cfg.setdefault("model", {}).setdefault("physics", {})
-    existing = physics.get("setpointmethod")
+    existing = physics.get(ledger.bridge_columns("ModelPhysics")["setpoint"])
     raw = existing.get("value") if isinstance(existing, dict) else existing
     if raw is None:
         if isinstance(existing, dict):
             existing["value"] = _SETPOINT_METHOD_SCHEDULED
         else:
-            physics["setpointmethod"] = {"value": _SETPOINT_METHOD_SCHEDULED}
+            physics[ledger.bridge_columns("ModelPhysics")["setpoint"]] = {"value": _SETPOINT_METHOD_SCHEDULED}
         _log(
             "[yaml-upgrade]   set 'model.physics.setpointmethod' to "
             f"{_SETPOINT_METHOD_SCHEDULED} (scheduled) for the split setpoint "
@@ -866,23 +866,26 @@ def _apply_forcing_subobject_restructure(cfg: dict) -> dict:
     list of strings, or ``{value: ...}`` RefValue mapping all round-trip.
     Refuses ``forcing_file`` beside ``forcing.file`` via the ledger clash check.
     """
+    old_forcing, (container, leaf) = next(
+        iter(ledger.fold_targets("ModelControl").items())
+    )
     model = cfg.get("model")
     if not isinstance(model, dict):
         return cfg
     control = model.get("control")
     if not isinstance(control, dict):
         return cfg
-    if "forcing_file" not in control:
+    if old_forcing not in control:
         return cfg
     _refuse_node_clashes(control, "ModelControl", "model.control")
-    forcing = control.get("forcing", {})
+    forcing = control.get(container, {})
     if not isinstance(forcing, dict):
         raise YamlUpgradeError(
             "model.control.forcing is not a mapping, so 'forcing_file' has no "
             "'forcing.file' to move to; remove one of them."
         )
-    control["forcing"] = forcing
-    forcing["file"] = control.pop("forcing_file")
+    control[container] = forcing
+    forcing[leaf] = control.pop(old_forcing)
     _log("Migrated model.control.forcing_file -> model.control.forcing.file (gh#1372)")
     return cfg
 
@@ -900,18 +903,19 @@ def _apply_output_subobject_restructure(cfg: dict) -> dict:
     ``output_file`` and ``output`` are present, ``output`` wins and the legacy
     key is dropped with a log line.
     """
+    output, old_output = ledger.spellings_of("ModelControl", "output")
     model = cfg.get("model")
     if not isinstance(model, dict):
         return cfg
     control = model.get("control")
     if not isinstance(control, dict):
         return cfg
-    if "output_file" not in control:
+    if old_output not in control:
         return cfg
 
-    legacy = control.pop("output_file")
+    legacy = control.pop(old_output)
 
-    if "output" in control:
+    if output in control:
         _log(
             "[yaml-upgrade]   dropped 'output_file' (already migrated; "
             "'output' key wins)"
@@ -928,7 +932,7 @@ def _apply_output_subobject_restructure(cfg: dict) -> dict:
             "model.control.output_file",
         ):
             _log("[yaml-upgrade]   renamed 'output_file.path' -> 'output.dir'")
-        control["output"] = migrated
+        control[output] = migrated
         _log(
             "[yaml-upgrade]   migrated 'output_file' (dict) -> 'output' "
             "sub-object (gh#1372)"
@@ -1396,7 +1400,7 @@ def _migrate_2026_6_dev5_to_2026_6_dev6(cfg: dict) -> dict:
 
 
 _CO2_POINT_SOURCE = "emission_co2_point_source"
-_CO2_POINT_SOURCE_LEGACY = "co2pointsource"
+_CO2_POINT_SOURCE_LEGACY = ledger.bridge_columns("CO2Params")["emission_co2_point_source"]
 
 
 def _migrate_2026_6_dev6_to_2026_6_dev7(cfg: dict) -> dict:
@@ -1614,7 +1618,9 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
             )
         new = {"layer_top": top, "layer_depth": depth}
         if "depth" in old:
-            new["layer_depth"] = _scaled_soil_value(old["depth"], 0.001)
+            new["layer_depth"] = _scaled_soil_value(
+                old[ledger.bridge_columns("SoilObservationConfig")["layer_depth"]], 0.001
+            )
             legacy_depth = float(_soil_raw(new["layer_depth"]))
             if context.legacy_depth_is_thickness and not math.isclose(legacy_depth, depth, rel_tol=0, abs_tol=1e-6):
                 raise YamlUpgradeError(
@@ -4145,23 +4151,27 @@ def _has_legacy_stebbs_switches(physics: dict) -> bool:
 
 def _move_loader_control_files(control: dict, path: str) -> None:
     """Move ``forcing_file`` and ``output_file`` as the dev24 loader did."""
-    if "forcing_file" in control:
-        legacy = control.pop("forcing_file")
-        forcing = control.get("forcing")
-        if isinstance(forcing, dict) and "file" in forcing:
+    old_forcing, (container, leaf) = next(
+        iter(ledger.fold_targets("ModelControl").items())
+    )
+    if old_forcing in control:
+        legacy = control.pop(old_forcing)
+        forcing = control.get(container)
+        if isinstance(forcing, dict) and leaf in forcing:
             _log(
                 f"[yaml-upgrade]   dropped {path}.forcing_file {legacy!r}: "
                 f"{path}.forcing.file is also given and wins"
             )
         else:
             if isinstance(forcing, dict):
-                forcing["file"] = legacy
+                forcing[leaf] = legacy
             else:
-                control["forcing"] = {"file": legacy}
+                control[container] = {leaf: legacy}
             _log(f"[yaml-upgrade]   moved {path}.forcing_file -> {path}.forcing.file")
-    if "output_file" in control:
-        legacy = control.pop("output_file")
-        if "output" in control:
+    output, old_output = ledger.spellings_of("ModelControl", "output")
+    if old_output in control:
+        legacy = control.pop(old_output)
+        if output in control:
             _log(
                 f"[yaml-upgrade]   dropped {path}.output_file: {path}.output is "
                 "also given and wins"
@@ -4171,8 +4181,10 @@ def _move_loader_control_files(control: dict, path: str) -> None:
             moved = {k: v for k, v in legacy.items() if k != old_dir}
             if old_dir in legacy and "dir" not in moved:
                 moved["dir"] = legacy[old_dir]
-            control["output"] = moved
-            _log(f"[yaml-upgrade]   moved {path}.output_file -> {path}.output (path -> dir)")
+            control[output] = moved
+            _log(
+                f"[yaml-upgrade]   moved {path}.output_file -> {path}.output (path -> dir)"
+            )
         else:
             _log(
                 f"[yaml-upgrade]   dropped {path}.output_file string {legacy!r}: "

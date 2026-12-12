@@ -59,6 +59,7 @@ from conftest import TIMESTEPS_PER_DAY
 from layer5_checks import (
     SUEWS_ABSENT_UNDER_OBSERVED_QN,
     SUEWS_ABSENT_UNDER_OBSERVED_SMD,
+    SUEWS_ABSENT_UNDER_OHM,
     assert_forcing_cloud,
     assert_simulation_output_finiteness,
     expected_dailystate_mask,
@@ -825,6 +826,8 @@ def assert_sweep_invariants(
     suews_absent: tuple[str, ...] = ()
     if isinstance(state_or_config, SUEWSConfig):
         physics = state_or_config.model.physics
+        if int(_unwrap_value(physics.storage_heat)) == 1:
+            suews_absent += SUEWS_ABSENT_UNDER_OHM
         if (
             int(_unwrap_value(physics.net_radiation)) == 0
             and int(_unwrap_value(physics.snow_use)) == 0

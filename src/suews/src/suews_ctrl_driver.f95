@@ -4774,7 +4774,13 @@ CONTAINS
             CALL push_scalar(avU10_ms)
             CALL push_scalar(RH2_pct)
             CALL push_vec(Tsfc_surf)
-            CALL push_vec(Tsfc_surf_dyohm)
+            IF (config%StorageHeatMethod == SHM_OHM) THEN
+               ! Inactive diagnostic: use the established output sentinel,
+               ! leaving the saved temperature state available for restart.
+               CALL push_vec(SPREAD(-999.0D0, 1, nsurf))
+            ELSE
+               CALL push_vec(Tsfc_surf_dyohm)
+            END IF
             CALL push_vec(qn_surf)
             CALL push_vec(qs_surf)
             CALL check_packed_size()

@@ -708,11 +708,14 @@ function formatSkippedLaneReason(lane) {
 // report or no lanes; one line when comparison completed cleanly; otherwise an
 // advisory list that explicitly distinguishes incomplete comparisons from
 // completed clean runs.
-function durationGuardSection(report, { testTier } = {}) {
+function durationGuardSection(report, { testTier, bypassed = false } = {}) {
+  const tierLabel = testTier ? sanitiseInlineText(testTier) : 'standard';
+  if (bypassed) {
+    return `**Test duration guard** (Linux cp312, \`${tierLabel}\` tier): skipped via \`0-ci:duration-guard-ok\`.`;
+  }
   if (!report || !report.lanes) return '';
   const laneEntries = Object.values(report.lanes);
   if (laneEntries.length === 0) return '';
-  const tierLabel = testTier ? sanitiseInlineText(testTier) : 'standard';
   const evaluated = laneEntries.filter(
     l => finiteNumber(l.scaled_total_seconds) !== null && finiteNumber(l.delta_percent) !== null
   );
@@ -823,13 +826,13 @@ function withLaneStatusSection(body, section) {
   return `${base.slice(0, footer).trimEnd()}\n\n${block}\n${base.slice(footer)}`;
 }
 
-async function postDurationGuard({ github, context, core, report, testTier }) {
+async function postDurationGuard({ github, context, core, report, testTier, bypassed = false }) {
   const existing = await findSummaryComment(github, context);
   if (!existing) {
     core.info('No CI summary comment on this PR; nothing to add the duration guard to.');
     return;
   }
-  const body = withDurationGuardSection(existing.body, durationGuardSection(report, { testTier }));
+  const body = withDurationGuardSection(existing.body, durationGuardSection(report, { testTier, bypassed }));
   if (body === existing.body) {
     core.info('Duration-guard section unchanged.');
     return;

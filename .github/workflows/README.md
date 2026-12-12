@@ -157,7 +157,14 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
   nightly artefacts). Under `physics-core` the physics lane runs only its smoke
   witness, so it is checked for completeness and reported as `skipped`
   (`tier_subset`) rather than compared; the CI summary comment names it as not
-  compared. The job runs with `continue-on-error` and never gates merges.
+  compared. Collaborators with label permissions may apply
+  `0-ci:duration-guard-ok` to skip the duration-guard check for deliberate
+  suite growth or baseline skew while keeping `cost_markers_pr` blocking; like
+  `0-ci:full-matrix`, the label is read live when the job starts and label
+  events do not trigger this workflow, so after adding it re-run failed jobs
+  (or push), and after removing it from a skipped green run disarm auto-merge
+  if armed and explicitly re-run `Test duration guard (Linux cp312)` or all
+  jobs before merge.
   Regenerate the baseline after deliberate suite growth or hotspot speed-ups
   from recent green `merge_group` runs and scheduled nightlies with
   `python scripts/lint/check_test_duration.py --write-baseline --baseline-schema 3 <merge_group_run_dirs...> --all-tier-runs <nightly_run_dirs...>`

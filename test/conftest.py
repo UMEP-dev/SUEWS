@@ -2021,3 +2021,21 @@ def stream_chunk_reference_output(short_sample_sim, tmp_path_factory):
         return _clone_suews_output(dict_output[key])
 
     return _ref_output
+
+
+@lru_cache(maxsize=1)
+def _stebbs_probe_forcing_original():
+    """Cache original interval means around midnight for short STEBBS probes."""
+    read_forcing = _import_supy().util.read_forcing
+    path = (
+        Path(__file__).parent / "fixtures" / "data_test" / "stebbs_test"
+        / "test_2017_data_15_mp.txt"
+    )
+    return read_forcing(str(path), tstep_mod=None).loc[
+        "2017-08-25 23:45":"2017-08-26 00:15"
+    ]
+
+
+def load_stebbs_probe_forcing():
+    """Return a defensive copy of original forcing, before timestep resampling."""
+    return _stebbs_probe_forcing_original().copy(deep=True)

@@ -15,6 +15,7 @@ from ._load import (
     dict_var_type_forcing,
     set_var_use,
 )
+from ._run_period import _forcing_step
 from .data_model.core.forcing_validation import matching_requirement_conditions
 from .data_model.forcing import FORCING_REGISTRY
 
@@ -334,6 +335,43 @@ def _check_observed_lai_nonneg(
     )
     list_issues.append(str_issue)
     return True
+
+
+class ForcingCadenceError(ValueError):
+    """Prepared forcing cannot supply one interval per model step."""
+
+
+def validate_forcing_cadence(index: pd.Index, tstep: int) -> None:
+    """Check prepared forcing before slicing; never infer cadence from a median.
+
+    One row without frequency metadata has no measurable interval, so retains
+    the existing model-timestep fallback. Two rows suffice otherwise. Inspect
+    the full prepared index so a one-row run cannot hide a stale cadence.
+    """
+    if not isinstance(index, pd.DatetimeIndex) or index.empty:
+        # Leave invalid index types and empty forcing to their existing checks.
+        return
+    step = _forcing_step(index)
+    guidance = (
+        "Reload the original forcing with update_forcing(original_data_or_path) "
+        "after updating model.control.tstep; do not reload already resampled forcing. "
+        "If the original input is finer than the model timestep, reloading alone "
+        "cannot resolve this: choose a matching timestep or explicitly aggregate "
+        "the original data using appropriate rules for each variable before loading. "
+        "No automatic aggregation is performed."
+    )
+    if step is None:
+        if len(index) > 1:
+            raise ForcingCadenceError(
+                "Prepared forcing has irregular or non-increasing intervals; "
+                f"configured model.control.tstep is {tstep} s. {guidance}"
+            )
+        return
+    if step != pd.Timedelta(seconds=tstep):
+        raise ForcingCadenceError(
+            f"Prepared forcing interval is {step.total_seconds():g} s, but "
+            f"configured model.control.tstep is {tstep} s. {guidance}"
+        )
 
 
 def check_forcing(

@@ -21,8 +21,8 @@ def function_name(context):
     return errors
 """
 
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field, fields
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, fields, replace
 import logging
 from types import MappingProxyType
 from typing import Any, Literal, Optional
@@ -579,7 +579,7 @@ def _split_field_path_segments(path: str) -> tuple[str, ...]:
     return tuple(segments)
 
 
-def _field_paths_overlap(path_a: str, path_b: str) -> bool:
+def _field_paths_overlap(path_a: str, path_b: str | tuple[str, ...]) -> bool:
     """Return True when two dotted schema field patterns overlap (segment- and wildcard-aware).
 
     Supports exact segments, single-segment ``*`` wildcards (including ``[*]``
@@ -588,7 +588,8 @@ def _field_paths_overlap(path_a: str, path_b: str) -> bool:
     containment.
     """
     segs_a = _split_field_path_segments(path_a)
-    segs_b = _split_field_path_segments(path_b)
+    concrete = isinstance(path_b, tuple)
+    segs_b = path_b if concrete else _split_field_path_segments(path_b)
     if not segs_a or not segs_b:
         return False
 
@@ -605,9 +606,9 @@ def _field_paths_overlap(path_a: str, path_b: str) -> bool:
         sb = segs_b[j]
         if sa == "**":
             res = _match(i + 1, j) or _match(i, j + 1)
-        elif sb == "**":
+        elif not concrete and sb == "**":
             res = _match(i, j + 1) or _match(i + 1, j)
-        elif sa == "*" or sb == "*" or sa == sb:
+        elif sa == "*" or (not concrete and sb == "*") or sa == sb:
             res = _match(i + 1, j + 1)
         else:
             res = False
@@ -615,6 +616,46 @@ def _field_paths_overlap(path_a: str, path_b: str) -> bool:
         return res
 
     return _match(0, 0)
+
+
+def normalise_field_path(path: str) -> str:
+    """Return *path* as a dotted path with bracketed indices folded in.
+
+    ``sites[0].properties.lat`` and ``sites.0.properties.lat`` both become
+    ``sites.0.properties.lat``, so paths from different reporters compare.
+    """
+    return ".".join(_split_field_path_segments(path))
+
+
+def field_label(segments: tuple[str, ...]) -> str:
+    """Format a location for display only, after structural matching."""
+    return "".join(
+        f"[{part}]" if part.isdecimal() else ("." if i else "") + part
+        for i, part in enumerate(segments)
+    )
+
+
+def blocking_field_paths(
+    reads: Iterable[str], invalid_paths: Iterable[str | tuple[str, ...]]
+) -> tuple[str, ...]:
+    """Return the invalid paths a rule's ``reads`` footprint depends on, in order.
+
+    A read and an invalid path match when one is the other, an ancestor of the
+    other, or matches it through a ``*`` or ``**`` wildcard
+    (:func:`_field_paths_overlap`). So an invalid ``sites.0.properties.irrigation``
+    blocks a read of ``sites.*.properties.irrigation.ie_start``, and an
+    invalid ``sites.1.properties.lat`` blocks ``sites.*.properties.lat``: a rule
+    using concrete paths can evaluate each site independently.
+    """
+    reads = tuple(reads)
+    blocked: list[str] = []
+    for path in invalid_paths:
+        segments = _split_field_path_segments(path) if isinstance(path, str) else path
+        if any(_field_paths_overlap(read, segments) for read in reads):
+            label = path if isinstance(path, str) else field_label(segments)
+            if label not in blocked:
+                blocked.append(label)
+    return tuple(blocked)
 
 
 def _find_unknown_prerequisite_error(
@@ -1408,6 +1449,7 @@ class ValidationContext:
     typed_model: BaseModel | ReadOnlyModelProxy | None = None
     profile: str = "public"
     written_switch_paths: Mapping[str, str] | None = None
+    blocked_instances: tuple[tuple[int, str], ...] = ()
     _cached_view: TypedConfigView = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):
@@ -1432,9 +1474,12 @@ class ValidationContext:
                 object.__setattr__(self, f.name, norm)
             else:
                 object.__setattr__(self, f.name, self._deep_freeze(value))
-        object.__setattr__(
-            self, "_cached_view", TypedConfigView.from_mapping(self.yaml_data)
-        )
+        view = TypedConfigView.from_mapping(self.yaml_data)
+        excluded = {i for i, branch in self.blocked_instances if branch == "site"}
+        if excluded:
+            # Retain the original document indices for diagnostics and graph reads.
+            view = replace(view, sites=tuple(s for s in view.sites if s.index not in excluded))
+        object.__setattr__(self, "_cached_view", view)
 
     def _deep_freeze(self, value):
         return deep_freeze(value)
@@ -1445,15 +1490,41 @@ class ValidationContext:
         return object.__getattribute__(self, "_cached_view")
 
 
+# Rule levels the science checks (the main pass) run. ``run_ready`` rules are
+# engine-contract checks, run beside other model errors (gh#2670).
+MAIN_PASS_LEVELS: tuple[str, ...] = ("config_runnable",)
+
+
 class RulesRegistry:
 
     rules: dict[str, Callable[[ValidationContext], Sequence[ValidationResult]]] = {}
     rule_metadata: dict[str, RuleMetadata] = {}
 
-    def __init__(self, context: ValidationContext = None, rule_order=None):
+    def __init__(
+        self,
+        context: ValidationContext = None,
+        rule_order=None,
+        *,
+        levels: Collection[str] | None = None,
+    ):
         self.context = context
         self.rule_order = tuple(rule_order) if rule_order is not None else None
+        self.levels = frozenset(levels) if levels is not None else None
         self.last_evaluations: list[RuleEvaluationRecord] = []
+
+    def selected_rule_ids(self) -> tuple[str, ...]:
+        """Return the registered rules at the levels this registry runs.
+
+        With no ``levels`` every registered rule is selected. The science
+        checks select :data:`MAIN_PASS_LEVELS`; a registered ``run_ready``
+        rule is an engine-contract check, run by the readiness stage
+        (:mod:`..engine_contract`) beside other model errors.
+        """
+        if self.levels is None:
+            return tuple(self.rules)
+        return tuple(
+            rid for rid in self.rules if self.get_metadata(rid).level in self.levels
+        )
 
     def __getitem__(self, item):
         return self.rules[item]
@@ -1497,7 +1568,7 @@ class RulesRegistry:
         topo_order = resolve_rule_execution_order(
             full_catalogue,
             preferred_order=rule_order,
-            rule_ids=tuple(self.rules),
+            rule_ids=self.selected_rule_ids(),
         )
 
         for rule_id in topo_order:
@@ -1549,13 +1620,29 @@ class RulesRegistry:
 
         return decorator
 
+    def _plan_instances(self, items, context, view, invalid_paths):
+        from ..engine_contract import plan_instances  # ruff: ignore[import-outside-top-level]
+
+        inspection = inspect_switches(
+            view.raw, written_paths=getattr(context, "written_switch_paths", None)
+        )
+        return inspection, plan_instances(
+            items, view, inspection, self.get_metadata, self.levels, invalid_paths
+        )
+
     def run_validation_with_records(
         self,
         context: ValidationContext | None = None,
         *,
         profile: str | ValidationProfile | None = None,
+        invalid_paths: Iterable[str] = (),
     ) -> tuple[list[ValidationResult], list[RuleEvaluationRecord]]:
-        """Execute all registered rules, returning ``(results, evaluation_records)``."""
+        """Execute the selected rules, returning ``(results, evaluation_records)``.
+
+        Invalid inputs hold back only the instances that read them. A partial
+        evaluation counts its notice alongside the surviving findings. A fully
+        blocked rule records the invalid fields in ``blocked_by``.
+        """
         validation_results: list[ValidationResult] = []
         evaluation_records: list[RuleEvaluationRecord] = []
 
@@ -1600,6 +1687,7 @@ class RulesRegistry:
         full_catalogue = self.catalogue()
         unresolved_rule_errors: list[tuple[str, ValueError]] = []
         try:
+            # Materialised first, so an ordering error holds nothing back.
             ordered_items = list(self.ordered_rule_items())
         except ValueError as exc:
             # Surface any unknown prerequisite or dependency-graph cycle as
@@ -1612,7 +1700,7 @@ class RulesRegistry:
 
             unknown_errors: dict[str, ValueError] = {}
             valid_rule_ids: list[str] = []
-            for rid in self.rules:
+            for rid in self.selected_rule_ids():
                 err = _find_unknown_prerequisite_error(full_catalogue, rid)
                 if err is not None:
                     unknown_errors[rid] = err
@@ -1654,27 +1742,29 @@ class RulesRegistry:
             ]
 
         # Decide three-valued applicability for every rule BEFORE any rule body runs.
-        written_paths = getattr(context, "written_switch_paths", None)
-        inspection = inspect_switches(view.raw, written_paths=written_paths)
+        inspection, planned_items = self._plan_instances(
+            ordered_items, context, view, invalid_paths
+        )
         invalid_fields: dict[str, InvalidFieldValue] = {}
         covered_switches: set[str] = set()
         applicability_map: dict[str, RuleApplicability] = {}
         predicate_crashes: dict[str, BaseException] = {}
         has_start_date = getattr(context, "start_date", None) is not None
-        for rule_id, _ in ordered_items:
+        for rule_id, _, scope in planned_items:
             meta = self.get_metadata(rule_id)
             try:
-                applicability_map[rule_id] = decide_rule_applicability(
+                decision = decide_rule_applicability(
                     meta,
                     view,
                     inspection=inspection,
                     has_start_date=has_start_date,
                     invalid_out=invalid_fields,
                 )
+                applicability_map[rule_id] = scope.decision(decision)
             except Exception as exc:
                 predicate_crashes[rule_id] = exc
 
-        for rule_id, rule_fn in ordered_items:
+        for rule_id, rule_fn, scope in planned_items:
             meta = self.get_metadata(rule_id)
             if rule_id in predicate_crashes:
                 exc = predicate_crashes[rule_id]
@@ -1723,7 +1813,7 @@ class RulesRegistry:
             rule_outputs: list[ValidationResult] = []
             rule_blocks_profile = meta.blocks(active_profile)
             try:
-                for raw_result in rule_fn(context):
+                for raw_result in scope.run(rule_id, rule_fn, context):
                     result = ValidationResult(
                         status=raw_result.status,
                         category=raw_result.category,
@@ -1888,7 +1978,7 @@ _DEFAULT_RUN_VALIDATION = RulesRegistry.run_validation
 
 
 def rule_blocked_result(
-    rule_id: str, blocked_by: InvalidFieldValue | Sequence[str]
+    rule_id: str, blocked_by: InvalidFieldValue | Sequence[str], *, partial: bool = False
 ) -> ValidationResult:
     """Build the notice reported when a rule is skipped over an invalid field.
 
@@ -1901,13 +1991,14 @@ def rule_blocked_result(
     else:
         paths = tuple(blocked_by)
     path_text = ", ".join(paths)
+    subject = f"Part of check '{rule_id}'" if partial else f"Check '{rule_id}'"
     return ValidationResult(
         status="WARNING",
         category="VALIDATOR",
         parameter=str(rule_id),
         code=f"VALIDATOR.RULE_SKIPPED.{rule_id}".upper(),
         message=(
-            f"Check '{rule_id}' was skipped because it depends on "
+            f"{subject} was skipped because it depends on "
             f"{path_text}, whose value is invalid (the error for that field "
             "says why). Correct that field and validate again to run this "
             "check."

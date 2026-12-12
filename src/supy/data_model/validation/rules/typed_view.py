@@ -59,6 +59,13 @@ def model_block(parent, key):
     return model_mapping(parent.get(key, {}))
 
 
+def surface_properties(site: SiteView, name: str) -> Mapping[str, Any] | None:
+    """Project omitted surfaces as default blocks, preserving malformed ancestors."""
+    props = model_block(site.raw, "properties")
+    land = model_block(props, "land_cover") if props is not None else None
+    return model_block(land, name) if land is not None else None
+
+
 def as_float(value: Any, *, allow_bool: bool = False) -> float | None:
     """Convert an unwrapped or RefValue-wrapped entry to a finite float, or None."""
     unwrapped = unwrap_entry(value)
@@ -73,6 +80,15 @@ def as_float(value: Any, *, allow_bool: bool = False) -> float | None:
 
 _BOOL = TypeAdapter(bool)
 _INT = TypeAdapter(int)
+_WEEKDAY = TypeAdapter(float)
+
+
+def weekday_number(raw: object) -> float | None:
+    """Coerce a present weekday with the same grammar as WeeklyProfile."""
+    try:
+        return _WEEKDAY.validate_python(raw)
+    except ValidationError:
+        return None
 
 
 def model_integer(value: Any, *, allow_bool: bool = False) -> int | None:

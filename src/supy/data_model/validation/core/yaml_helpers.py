@@ -1071,7 +1071,7 @@ def _bound_as_date(value, name: str, errors: List[str]) -> Optional[str]:
 
 
 def parse_simulation_bounds(
-    data: dict, allow_missing: bool = False
+    data: dict, allow_missing: bool = False, *, invalid_bounds: list[str] | None = None
 ) -> Tuple[List[str], Optional[int], Optional[str], Optional[str]]:
     """Read ``model.control.start_time`` / ``end_time`` for the validators.
 
@@ -1088,6 +1088,8 @@ def parse_simulation_bounds(
         error; ``ModelControl`` documents both as optional (the run then uses
         the forcing bounds). A bound that is set but unparsable is still an
         error. By default both bounds are required.
+    invalid_bounds : list of str, optional
+        Append the path of each invalid bound in the same order as the errors.
 
     Returns
     -------
@@ -1109,6 +1111,8 @@ def parse_simulation_bounds(
             bounds[name] = None
         else:
             bounds[name] = _bound_as_date(value, name, errors)
+            if bounds[name] is None and invalid_bounds is not None:
+                invalid_bounds.append(f"model.control.{name}")
     start_date = bounds["start_time"]
     end_date = bounds["end_time"]
     model_year = int(start_date[:4]) if start_date is not None else None

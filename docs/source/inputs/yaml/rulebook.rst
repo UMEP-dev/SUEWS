@@ -6,7 +6,7 @@
 Validation rulebook
 ===================
 
-This page lists all 75 rules in the validator's rule catalogue,
+This page lists all 77 rules in the validator's rule catalogue,
 generated from the rule metadata and rule docstrings in SuPy. For how to run
 the validator and read its report, see :ref:`validation`. A few guards built
 into the validation engine itself, such as the checks on the shape of the
@@ -274,6 +274,11 @@ Rule summary
      - ``LAND_COVER``
      - ``invariant``
      - ``none``
+   * - :ref:`drainage_blocks_present <validation-rule-drainage-blocks-present>`
+     - ``sites[*].properties.land_cover``
+     - ``LAND_COVER``
+     - ``invariant``
+     - ``none``
    * - :ref:`land_cover_parameters_present <validation-rule-land-cover-parameters-present>`
      - ``sites[*].properties.land_cover``
      - ``LAND_COVER``
@@ -319,6 +324,11 @@ Rule summary
      - ``LAND_COVER``
      - ``advisory``
      - ``unique``
+   * - :ref:`active_scheme_nulls <validation-rule-active-scheme-nulls>`
+     - ``sites[*].properties.irrigation``
+     - ``LAND_COVER``
+     - ``invariant``
+     - ``none``
    * - :ref:`hourly_profile_complete <validation-rule-hourly-profile-complete>`
      - ``sites[*].properties.irrigation``
      - ``EMISSIONS``
@@ -1326,6 +1336,29 @@ engine handoff check refuses it before a run.
 :Runs after: none
 :Implementation: ``supy.data_model.validation.catalogue.land_cover_rules.validate_drainage_coefficients``
 
+.. _validation-rule-drainage-blocks-present:
+
+``drainage_blocks_present``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Check that each active non-water surface has a drainage block.
+
+The engine reads ``storage_drain_params`` on every active (``sfr > 0``)
+non-water surface and infers no default, so a missing or empty block is
+refused before a run. The values inside a supplied block are checked by
+``drainage_coefficients``.
+
+:Category: ``LAND_COVER``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: active non-water surfaces (sfr > 0)
+:Readiness level: ``run_ready``
+:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.land_cover.paved.sfr``, ``sites.*.properties.land_cover.paved.storage_drain_params``, ``sites.*.properties.land_cover.paved.storedrainprm``, ``sites.*.properties.land_cover.bldgs.sfr``, ``sites.*.properties.land_cover.bldgs.storage_drain_params``, ``sites.*.properties.land_cover.bldgs.storedrainprm``, ``sites.*.properties.land_cover.evetr.sfr``, ``sites.*.properties.land_cover.evetr.storage_drain_params``, ``sites.*.properties.land_cover.evetr.storedrainprm``, ``sites.*.properties.land_cover.dectr.sfr``, ``sites.*.properties.land_cover.dectr.storage_drain_params``, ``sites.*.properties.land_cover.dectr.storedrainprm``, ``sites.*.properties.land_cover.grass.sfr``, ``sites.*.properties.land_cover.grass.storage_drain_params``, ``sites.*.properties.land_cover.grass.storedrainprm``, ``sites.*.properties.land_cover.bsoil.sfr``, ``sites.*.properties.land_cover.bsoil.storage_drain_params``, ``sites.*.properties.land_cover.bsoil.storedrainprm``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.engine_contract_rules.validate_drainage_blocks_present``
+
 .. _validation-rule-land-cover-parameters-present:
 
 ``land_cover_parameters_present``
@@ -1547,6 +1580,29 @@ fractions sum to exactly 1.0.
 
 ``sites[*].properties.irrigation``
 ----------------------------------
+
+.. _validation-rule-active-scheme-nulls:
+
+``active_scheme_nulls``
+~~~~~~~~~~~~~~~~~~~~~~~
+
+Check for explicit nulls that an active scheme reads.
+
+A null on a defaulted land-cover parameter, or on a day of an
+anthropogenic emissions or irrigation profile, is dropped from the engine
+input instead of keeping the default, so the run is refused (gh#2087,
+gh#2309). The kernels are shared with ``SUEWSConfig.validate_for_engine``.
+
+:Category: ``LAND_COVER``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: always
+:Readiness level: ``run_ready``
+:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``model.physics.emissions``, ``model.physics.storage_heat``, ``model.physics.water_use``, ``sites.*.properties.land_cover.*.sfr``, ``sites.*.properties.land_cover.*.soil_store_capacity``, ``sites.*.properties.land_cover.*.min_res_bioco2``, ``sites.*.properties.land_cover.*.alpha_enh_bioco2``, ``sites.*.properties.land_cover.*.beta_enh_bioco2``, ``sites.*.properties.land_cover.*.ohm_threshold_summer_winter``, ``sites.*.properties.land_cover.*.ohm_threshold_wet_dry``, ``sites.*.properties.land_cover.*.ch_anohm``, ``sites.*.properties.land_cover.*.k_anohm``, ``sites.*.properties.land_cover.*.rho_cp_anohm``, ``sites.*.properties.anthropogenic_emissions.heat.baset_cooling``, ``sites.*.properties.anthropogenic_emissions.heat.baset_heating``, ``sites.*.properties.anthropogenic_emissions.heat.qf0_beu``, ``sites.*.properties.anthropogenic_emissions.heat.popdensdaytime``, ``sites.*.properties.anthropogenic_emissions.heat.qf_a``, ``sites.*.properties.anthropogenic_emissions.heat.qf_b``, ``sites.*.properties.anthropogenic_emissions.heat.qf_c``, ``sites.*.properties.anthropogenic_emissions.heat.ah_min``, ``sites.*.properties.anthropogenic_emissions.heat.ah_slope_heating``, ``sites.*.properties.anthropogenic_emissions.heat.ah_slope_cooling``, ``sites.*.properties.anthropogenic_emissions.co2.emission_factor_co2_vehicle``, ``sites.*.properties.anthropogenic_emissions.co2.traffic_rate``, ``sites.*.properties.irrigation.daywat``, ``sites.*.properties.irrigation.daywatper``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.engine_contract_rules.validate_active_scheme_nulls``
 
 .. _validation-rule-hourly-profile-complete:
 

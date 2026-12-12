@@ -39,7 +39,8 @@ from ..rules.hard_invariants import (
     ROUGHNESS_ELEMENT_FIELDS,
     SPARTACUS_METHODS,
     check_dyohm_lambda_c_positive,
-    check_dyohm_storage_inputs,
+    check_dyohm_layers,
+    check_dyohm_ratio,
     check_physics_scheme_fields,
     check_roughness_element_morphology,
     check_rsl_building_frontal_area,
@@ -918,45 +919,53 @@ def validate_dyohm_storage_inputs(context) -> list[ValidationResult]:
     results: list[ValidationResult] = []
     for site in view.sites:
         site_name = site.model_name
-        bldgs = site.model_surface("bldgs")
-        thermal_layers = (
-            unwrap_entry(bldgs.get("thermal_layers"))
-            if isinstance(bldgs, Mapping)
-            else None
+        violations = []
+        readable = tuple(
+            arr for arr in DYOHM_BUILDING_LAYERS_REQUIRED
+            if (site.index, arr) not in context.blocked_instances
         )
-        lambda_c = get_value_safe(site.properties, "lambda_c", _MISSING_KEY)
-        if lambda_c is _MISSING_KEY:
-            from ...core.site import SiteProperties  # ruff: ignore[import-outside-top-level]
+        if readable:
+            bldgs = site.model_surface("bldgs")
+            thermal_layers = (
+                unwrap_entry(bldgs.get("thermal_layers"))
+                if isinstance(bldgs, Mapping)
+                else None
+            )
+            layers = {}
+            if isinstance(thermal_layers, Mapping):
+                for arr in readable:
+                    values = get_value_safe(thermal_layers, arr)
+                    layers[arr] = (
+                        [model_number(v) for v in values]
+                        if isinstance(values, (list, tuple))
+                        else values
+                    )
+            violations = check_dyohm_layers(
+                storage_code,
+                required_arrays=readable,
+                bldgs_present=isinstance(bldgs, Mapping),
+                thermal_layers=layers or None,
+                site_name=site_name,
+                site_index=site.index,
+            )
+        if (site.index, "ratio") not in context.blocked_instances:
+            lambda_c = get_value_safe(site.properties, "lambda_c", _MISSING_KEY)
+            if lambda_c is _MISSING_KEY:
+                from ...core.site import SiteProperties  # ruff: ignore[import-outside-top-level]
 
-            lambda_c = SiteProperties.model_fields["lambda_c"].default
-        lambda_c = model_number(lambda_c)
-        layers = {}
-        if isinstance(thermal_layers, Mapping):
-            for arr in DYOHM_BUILDING_LAYERS_REQUIRED:
-                values = get_value_safe(thermal_layers, arr)
-                layers[arr] = (
-                    [model_number(v) for v in values]
-                    if isinstance(values, (list, tuple))
-                    else values
-                )
-        violations = check_dyohm_storage_inputs(
-            storage_code,
-            bldgs_present=isinstance(bldgs, Mapping),
-            thermal_layers=layers or None,
-            lambda_c=lambda_c,
-            site_name=site_name,
-            site_index=site.index,
-        )
-        violations += check_dyohm_lambda_c_positive(
-            storage_code,
-            lambda_c,
-            site_label=format_site_label(
-                site.index,
-                site_name,
-                site.model_gridiv,
-            ),
-            site_index=site.index,
-        )
+                lambda_c = SiteProperties.model_fields["lambda_c"].default
+            lambda_c = model_number(lambda_c)
+            violations += check_dyohm_ratio(storage_code, lambda_c, site_name, site.index)
+            violations += check_dyohm_lambda_c_positive(
+                storage_code,
+                lambda_c,
+                site_label=format_site_label(
+                    site.index,
+                    site_name,
+                    site.model_gridiv,
+                ),
+                site_index=site.index,
+            )
         results.extend(_site_results(violations, site))
     return results
 
@@ -1444,7 +1453,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
             )
             continue
 
-        bldgs = unwrap_entry(site.land_cover.get("bldgs"))
+        bldgs = site.model_surface("bldgs")
         bldgh = _as_float(bldgs.get("bldgh")) if isinstance(bldgs, Mapping) else None
         sfr = site.surface_sfr("bldgs")
 
@@ -1650,7 +1659,7 @@ def validate_roughness_element_morphology(context) -> list[ValidationResult]:
         # The geometry estimate is meaningless once bldgh or faibldg is zero.
         if not fai_is_read or bldgs_contradicted:
             continue
-        bldgs = unwrap_entry(site.land_cover.get("bldgs"))
+        bldgs = site.model_surface("bldgs")
         if not isinstance(bldgs, Mapping):
             continue
         results.extend(

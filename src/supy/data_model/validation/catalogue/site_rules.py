@@ -729,7 +729,10 @@ def validate_irrigation_engine_inputs_present(
         props = _properties(site)
         if props is None:
             continue
-        irrigation = _block(props, "irrigation")
+        irrigation = (
+            None if (site.index, "activity") in context.blocked_instances
+            else _block(props, "irrigation")
+        )
         active = irrigation is not None and is_modelled_irrigation_active(
             water_use, irrigation
         )
@@ -745,7 +748,10 @@ def validate_irrigation_engine_inputs_present(
             }
         )
         null_fractions = (
-            _null_fraction_surfaces(props)
+            [
+                name for name in _null_fraction_surfaces(props)
+                if (site.index, name) not in context.blocked_instances
+            ]
             if water_use_code == WATER_USE_MODELLED
             else []
         )

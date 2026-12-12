@@ -159,6 +159,8 @@ def validate_vegetation_albedo_range(context) -> list[ValidationResult]:
         site_name = site.model_name
         initial_states = site.initial_states
         for surface, description in VEGETATED_SURFACES:
+            if (site.index, surface) in context.blocked_instances:
+                continue
             props = _surface(site, surface)
             if props is None:
                 continue
@@ -233,6 +235,8 @@ def validate_deciduous_porosity_range(context) -> list[ValidationResult]:
     view = _view(context)
     results: list[ValidationResult] = []
     for site in view.sites:
+        if (site.index, "dectr") in context.blocked_instances:
+            continue
         props = _surface(site, "dectr")
         if props is None:
             continue
@@ -313,6 +317,8 @@ def validate_water_distribution_routing(context) -> list[ValidationResult]:
             f"sites[{site.index}] ({site.model_name}, gridiv={site.model_gridiv})"
         )
         for surface in WATER_DISTRIBUTION_SURFACE_ORDER:
+            if (site.index, surface) in context.blocked_instances:
+                continue
             props = _surface(site, surface)
             if props is None or "waterdist" not in props:
                 continue
@@ -355,11 +361,13 @@ def validate_water_distribution_routing(context) -> list[ValidationResult]:
 
 
 def _iter_active_surfaces(
-    view: TypedConfigView, names: Iterable[str]
+    context, names: Iterable[str]
 ) -> Iterable[tuple[Any, str, Mapping[str, Any], float | None]]:
     names = tuple(names)
-    for site in view.sites:
+    for site in _view(context).sites:
         for name in names:
+            if (site.index, name) in context.blocked_instances:
+                continue
             props = _surface(site, name)
             if props is not None:
                 yield site, name, props, surface_fraction(props)
@@ -399,7 +407,7 @@ def validate_soil_depth_capacity(context) -> list[ValidationResult]:
     """
     results: list[ValidationResult] = []
     for site, surface, props, sfr in _iter_active_surfaces(
-        _view(context), NON_WATER_SURFACE_NAMES
+        context, NON_WATER_SURFACE_NAMES
     ):
         issue = check_zero_soil_depth(
             site_label=_site_label(site),
@@ -453,7 +461,7 @@ def validate_vegetation_lai_max_positive(context) -> list[ValidationResult]:
     """
     results: list[ValidationResult] = []
     for site, surface, props, sfr in _iter_active_surfaces(
-        _view(context), _VEGETATED_NAMES
+        context, _VEGETATED_NAMES
     ):
         lai = unwrap_entry(props.get("lai"))
         if not isinstance(lai, Mapping):
@@ -523,7 +531,7 @@ def validate_drainage_coefficients(context) -> list[ValidationResult]:
     """
     results: list[ValidationResult] = []
     for site, surface, props, sfr in _iter_active_surfaces(
-        _view(context), NON_WATER_SURFACE_NAMES
+        context, NON_WATER_SURFACE_NAMES
     ):
         params = unwrap_entry(props.get("storage_drain_params"))
         absent = _drain_params_absent(params)

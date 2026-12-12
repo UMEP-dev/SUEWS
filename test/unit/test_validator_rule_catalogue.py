@@ -652,6 +652,24 @@ _SKIP_STEBBS_OFF = _run_in_memory(_disable_stebbs, cacheable=True)
 _SKIP_NO_START_TIME = _run_in_memory(_no_start_time, cacheable=True)
 
 
+def _beside_unknown_scheme(*mutations: Mutation) -> Mutation:
+    """Apply *mutations* and give ``net_radiation`` an unknown scheme name.
+
+    The engine-contract (``run_ready``) rules run only beside another error,
+    so each of their cases carries one that is independent of the rule.
+    """
+
+    def _mutate(data: dict[str, Any]) -> None:
+        for mutation in mutations:
+            mutation(data)
+        _physics(data)["net_radiation"] = {"value": "not_a_scheme"}
+
+    return _mutate
+
+
+_ENGINE_CONTRACT_QUIET = _run_in_memory(_beside_unknown_scheme(), cacheable=True)
+
+
 RULE_CASES: dict[str, RuleCaseSpec] = {
     # --- Policy and structure -----------------------------------------------
     "experimental_features": RuleCaseSpec(
@@ -1266,6 +1284,37 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         not_applicable=_run_in_memory(
             _shift_sfr_to("water", _NON_WATER_SURFACES), cacheable=True
         ),
+    ),
+    "drainage_blocks_present": RuleCaseSpec(
+        reports=_run_in_memory(
+            _beside_unknown_scheme(
+                _pop("storage_drain_params", lambda d: _props(d)["land_cover"]["paved"])
+            )
+        ),
+        severity="ERROR",
+        code="LAND_COVER.DRAINAGE.STORAGE_DRAIN_PARAMS",
+        verdict="cannot_run",
+        applies_quiet=_ENGINE_CONTRACT_QUIET,
+        yaml_path="sites[0].properties.land_cover.paved.storage_drain_params",
+        not_applicable=_QUIET_DEFAULT,
+        extra_not_applicable=(
+            _run_in_memory(
+                _beside_unknown_scheme(_shift_sfr_to("water", _NON_WATER_SURFACES))
+            ),
+        ),
+    ),
+    "active_scheme_nulls": RuleCaseSpec(
+        reports=_run_in_memory(
+            _beside_unknown_scheme(
+                _set(("irrigation", "daywat", "monday"), None, _props)
+            )
+        ),
+        severity="ERROR",
+        code="IRRIGATION.NULL_DAY",
+        verdict="cannot_run",
+        applies_quiet=_ENGINE_CONTRACT_QUIET,
+        yaml_path="sites[0].properties.irrigation.daywat.monday",
+        not_applicable=_QUIET_DEFAULT,
     ),
     "land_cover_parameters_present": RuleCaseSpec(
         reports=_run_in_memory(

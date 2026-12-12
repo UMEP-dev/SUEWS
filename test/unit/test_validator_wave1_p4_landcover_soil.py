@@ -529,10 +529,14 @@ def test_r3_endpoint(state, rule, key, default, other, value):
     props.pop(key, None)
     if state != "omitted":
         props[key] = None if state == "null" else default
-    messages = _messages(_validate(data), rule)
+    report = _validate(data)
+    messages = _messages(report, rule)
     refusal = _model_refusal(data)
     if state == "null":
-        assert key in refusal and not messages
+        assert key in refusal
+        assert len(messages) == 1 and key in messages[0]
+        assert any(i.code == f"VALIDATOR.RULE_SKIPPED.{rule}".upper()
+                   and i.severity == "WARNING" for i in report.issues)
     else:
         assert messages and messages[0] in refusal
 

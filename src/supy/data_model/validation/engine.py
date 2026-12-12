@@ -65,9 +65,12 @@ from .pipeline.orchestrator import (
     restamp_yaml_header,
     run_pipeline,
 )
+from .engine_contract import (
+    not_evaluated_records as not_evaluated_engine_contract_records,
+)
 from .pipeline.renderers import warn_legacy_phase_deprecation
 from .readiness import (
-    engine_contract_issues_alongside_errors,
+    engine_contract_alongside_errors_with_records,
     evaluate_runtime_readiness_for_config,
 )
 from .catalogue import (
@@ -81,6 +84,7 @@ from .catalogue import (
     blocking_for_profile,
     compute_rule_verdict,
 )
+from .catalogue.rules_core import MAIN_PASS_LEVELS
 from .catalogue.rules_core import (
     invalid_field_result,
     rule_blocked_result,
@@ -625,6 +629,7 @@ def _validate_suews_config_before_dump(
                         severity=SEVERITY_ERROR,
                         code=f"{first_phase}.CONFIG_CONSISTENCY.INVALID_MODEL_STATE",
                         message=msg,
+                        yaml_path=msg.partition(":")[0],
                         category="CONFIG_CONSISTENCY",
                     )
                     for msg in shape_errors
@@ -733,7 +738,9 @@ def _dump_suews_config(
             source_for_dump, exclude_none=True, mode="json", round_trip=True
         )
         if from_readonly_proxy
-        else source_for_dump.model_dump(exclude_none=True, mode="json", round_trip=True)
+        else source_for_dump.model_dump(
+            exclude_none=True, mode="json", round_trip=True, warnings=False
+        )
     )
     _restore_explicit_and_non_optional_nulls(
         source_for_dump, raw_data, ref_value_cls=RefValue
@@ -765,6 +772,7 @@ def _load_source_in_memory(
     *,
     first_phase: str,
     preserve_resolved_defaults: bool = False,
+    recover_live: bool = False,
     text_out: list[str] | None = None,
     source_text: str | None = None,
 ) -> tuple[Any, Path | None, PhaseReport | None]:
@@ -806,7 +814,11 @@ def _load_source_in_memory(
             first_phase=first_phase,
             from_readonly_proxy=from_readonly_proxy,
         )
-        if pre_dump_err is not None:
+        if pre_dump_err is not None and (
+            not recover_live
+            or not isinstance(getattr(validated_copy, "sites", None), list)
+            or not isinstance(getattr(validated_copy, "model", None), (BaseModel, Mapping))
+        ):
             return None, None, pre_dump_err
         try:
             dumped = _dump_suews_config(
@@ -833,7 +845,7 @@ def _load_source_in_memory(
                     yaml_in=None,
                 ),
             )
-        return dumped, None, None
+        return dumped, None, pre_dump_err
 
     if isinstance(source, Mapping):
         return thaw_copy(source), None, None
@@ -918,6 +930,7 @@ def _convert_source_to_current(
     source_path: Path | None,
     *,
     first_phase: str,
+    live_error: PhaseReport | None = None,
 ) -> tuple[Any, str | None, list[Issue], PhaseReport | None]:
     """Bring a loaded file or mapping to the current schema, as the loader does.
 
@@ -934,7 +947,7 @@ def _convert_source_to_current(
     if isinstance(source, (SUEWSConfig, ReadOnlyModelProxy)) or not isinstance(
         raw_data, dict
     ):
-        return raw_data, None, [], None
+        return raw_data, None, live_error.issues if live_error else [], None
     where = str(source_path) if source_path is not None else "configuration"
     yaml_in = str(source_path) if source_path is not None else None
     try:
@@ -1481,6 +1494,7 @@ def _run_phase_b_in_memory(
     source_path: Path | None,
     science_fixes: str,
     upstream_has_errors: bool,
+    collect_all: bool = False,
     mode: str = "public",
     base_dir: Path | None = None,
     typed_model: BaseModel | ReadOnlyModelProxy | None = None,
@@ -1525,6 +1539,7 @@ def _run_phase_b_in_memory(
             phase_b.resolve_simulation_parameters(
                 data,
                 resolved_base_dir,
+                collect_all=collect_all,
             )
         )
         frozen_typed_model = _prepare_typed_model_proxy(typed_model)
@@ -1537,13 +1552,18 @@ def _run_phase_b_in_memory(
             profile=mode,
             written_switch_paths=written_switch_paths,
         )
-        registry = RulesRegistry(context=validation_context)
+        registry = RulesRegistry(
+            context=validation_context, levels=MAIN_PASS_LEVELS
+        )
         if RulesRegistry.run_validation is not _DEFAULT_RUN_VALIDATION:
             rule_results = registry.run_validation()
             eval_records = []
         else:
             rule_results, eval_records = registry.run_validation_with_records(
-                profile=mode
+                profile=mode,
+                invalid_paths=[
+                    r.path for r in bound_notes if r.status == "ERROR" and r.path
+                ],
             )
         validation_results = bound_notes + rule_results
     except (ValueError, KeyError, FileNotFoundError, TypeError) as exc:
@@ -1606,7 +1626,7 @@ def _run_phase_b_in_memory(
                     written_switch_paths=written_switch_paths,
                 )
                 post_results, eval_records = RulesRegistry(
-                    context=post_ctx
+                    context=post_ctx, levels=MAIN_PASS_LEVELS
                 ).run_validation_with_records(profile=mode)
                 pre_fix_infos = [
                     r for r in rule_results if r.status == "INFO"
@@ -2189,17 +2209,20 @@ class ValidationEngine:
             source,
             first_phase=first_phase,
             preserve_resolved_defaults=preserve_resolved_defaults,
+            recover_live=continue_on_error,
             text_out=entry_text,
             source_text=source_text,
         )
-        if load_error is None:
+        # Only a recoverable live-model error returns a snapshot alongside it.
+        if load_error is None or isinstance(raw_data, Mapping):
             (
                 raw_data,
                 source_label,
                 conversion_issues,
                 load_error,
             ) = _convert_source_to_current(
-                raw_data, source, source_path, first_phase=first_phase
+                raw_data, source, source_path,
+                first_phase=first_phase, live_error=load_error,
             )
             if source_label is not None and entry_text:
                 # The published document is built from the converted one.
@@ -2323,6 +2346,7 @@ class ValidationEngine:
                 source_path=source_path,
                 science_fixes=fixes_norm,
                 upstream_has_errors=has_errors,
+                collect_all=continue_on_error,
                 mode=mode_norm,
                 base_dir=bound_base_dir,
                 typed_model=phase_b_typed_source,
@@ -2393,23 +2417,13 @@ class ValidationEngine:
                     *(list(existing_evals) if isinstance(existing_evals, list) else []),
                     *(rec.to_dict() for rec in rt_records),
                 ]
-        if pipeline_norm == "ABC" and phases and checks_failed and continue_on_error:
-            # Collecting every issue: an error elsewhere must not hide an
-            # independent engine-contract error in the configuration itself.
-            # Runtime readiness checks the contract only on a clean
-            # configuration, so this never repeats its check, with or
-            # without a checkpoint.
-            phases[-1].issues.extend(
-                engine_contract_issues_alongside_errors(
-                    working_data,
-                    source_path=source_path,
-                    reported_messages=[
-                        issue.message
-                        for phase in phases
-                        for issue in phase.issues
-                        if issue.severity == SEVERITY_ERROR
-                    ],
-                )
+        if pipeline_norm == "ABC" and phases:
+            _append_engine_contract(
+                phases,
+                working_data,
+                source_path=source_path,
+                run_alongside=bool(checks_failed and continue_on_error),
+                profile=mode_norm,
             )
 
         return (
@@ -2561,3 +2575,66 @@ def validate_config(
         checkpoint=checkpoint,
         _internal=True,
     )
+
+
+def _append_engine_contract(
+    phases: list[Any],
+    working_data: Any,
+    *,
+    source_path: str | None,
+    run_alongside: bool,
+    profile: str,
+) -> None:
+    """Add the engine-contract findings and records to the last phase.
+
+    Collecting every issue, an error elsewhere must not hide an independent
+    engine-contract error (gh#2670). With *run_alongside*, each
+    engine-contract check whose inputs are valid runs and reports, and one
+    reading an invalid field is reported as skipped. Otherwise the checks are
+    recorded as not evaluated: runtime readiness judges the contract on a
+    clean configuration, so this never repeats its check, with or without a
+    checkpoint.
+    """
+    if run_alongside:
+        reported = [issue for phase in phases for issue in phase.issues]
+        ec_issues, ec_records = engine_contract_alongside_errors_with_records(
+            working_data,
+            source_path=source_path,
+            reported_messages=[
+                issue.message for issue in reported if issue.severity == SEVERITY_ERROR
+            ],
+            invalid_paths=[
+                issue.yaml_path
+                for issue in reported
+                if issue.yaml_path and (
+                    issue.code == "VALIDATOR.INVALID_FIELD_VALUE"
+                    or (issue.code or "").endswith(".INVALID_MODEL_STATE")
+                )
+            ],
+            skipped_rule_ids=[
+                issue.rule_id
+                for issue in reported
+                if (issue.code or "").startswith("VALIDATOR.RULE_SKIPPED.")
+                and issue.rule_id
+            ],
+            profile=profile,
+        )
+        phases[-1].issues.extend(ec_issues)
+    else:
+        ec_records = not_evaluated_engine_contract_records()
+    # Readiness and recovery both attribute the handoff error to the model.
+    retained = [
+        i for phase in phases for i in phase.issues if i.rule_id == "pydantic_model"
+    ]
+    if any(i.severity == SEVERITY_ERROR for i in retained):
+        for phase in phases:
+            for record in phase.extra.get("rule_evaluations", []):
+                if record["rule_id"] == "pydantic_model":
+                    record["issue_count"] = len(retained)
+                    if record["status"] == "completed":
+                        record.update(blocks=True, verdict="needs_input")
+    existing_evals = phases[-1].extra.get("rule_evaluations", [])
+    phases[-1].extra["rule_evaluations"] = [
+        *(list(existing_evals) if isinstance(existing_evals, list) else []),
+        *(rec.to_dict() for rec in ec_records),
+    ]

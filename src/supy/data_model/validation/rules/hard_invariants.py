@@ -1498,6 +1498,39 @@ def check_dyohm_storage_inputs(
     list of InvariantViolation
         One violation per missing or invalid input.
     """
+    return check_dyohm_layers(
+        storage_heat_code, bldgs_present=bldgs_present, thermal_layers=thermal_layers,
+        site_name=site_name, site_index=site_index,
+    ) + check_dyohm_ratio(storage_heat_code, lambda_c, site_name, site_index)
+
+
+def check_dyohm_ratio(storage_heat_code, lambda_c, site_name, site_index):
+    """Require a finite ratio even when the thermal arrays cannot be read."""
+    if storage_heat_code not in DYOHM_BUILDING_METHODS:
+        return []
+    prefix = f"sites[{site_index}]." if site_index is not None else ""
+    violations: list[InvariantViolation] = []
+    if not _is_finite_real_number(lambda_c):
+        violations.append(
+            InvariantViolation(
+                code="PHYSICS.DYOHM_STORAGE_INPUTS",
+                category="PHYSICS",
+                parameter=f"{prefix}properties.lambda_c",
+                message=(
+                    f"{site_name}: storage_heat_method {storage_heat_code} "
+                    "(DyOHM building) selected -> "
+                    "properties.lambda_c must be set and non-null"
+                ),
+            )
+        )
+    return violations
+
+
+def check_dyohm_layers(
+    storage_heat_code, *, bldgs_present, thermal_layers, site_name, site_index,
+    required_arrays=DYOHM_BUILDING_LAYERS_REQUIRED,
+):
+    """Check the thermal arrays independently of the building area ratio."""
     if storage_heat_code not in DYOHM_BUILDING_METHODS:
         return []
     prefix = f"sites[{site_index}]." if site_index is not None else ""
@@ -1517,7 +1550,7 @@ def check_dyohm_storage_inputs(
         )
     else:
         layers = thermal_layers if isinstance(thermal_layers, Mapping) else {}
-        for arr in DYOHM_BUILDING_LAYERS_REQUIRED:
+        for arr in required_arrays:
             if _is_finite_number_list(layers.get(arr)):
                 continue
             violations.append(
@@ -1536,19 +1569,6 @@ def check_dyohm_storage_inputs(
                     ),
                 )
             )
-    if not _is_finite_real_number(lambda_c):
-        violations.append(
-            InvariantViolation(
-                code="PHYSICS.DYOHM_STORAGE_INPUTS",
-                category="PHYSICS",
-                parameter=f"{prefix}properties.lambda_c",
-                message=(
-                    f"{site_name}: storage_heat_method {storage_heat_code} "
-                    "(DyOHM building) selected -> "
-                    "properties.lambda_c must be set and non-null"
-                ),
-            )
-        )
     return violations
 
 

@@ -2328,6 +2328,8 @@ class ValidationEngine:
                 typed_model=phase_b_typed_source,
                 written_switch_paths=written_switch_paths,
             )
+            if "A" in pipeline_norm:
+                phase_a.combine_vertical_checks(phase_a_report, phase_b_report)
             phases.append(phase_b_report)
             if not phase_b_report.has_errors:
                 working_data = phase_b_out

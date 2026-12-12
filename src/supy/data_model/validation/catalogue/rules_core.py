@@ -923,7 +923,8 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         category="STRUCTURE",
         blocking_class="invariant",
         fix="none",
-        reads=("model.physics", "sites.*.properties.vertical_layers", "sites.*.initial_states"),
+        reads=("model.physics", "sites.*.name", "sites.*.gridiv",
+               "sites.*.properties.vertical_layers", "sites.*.initial_states"),
         read_when_paths=("sites.*.properties.vertical_layers",),
         when_description="vertical_layers active (EHC or SPARTACUS)",
         level="config_runnable",
@@ -1289,6 +1290,7 @@ class ValidationResult:
     source: str = "phase_b"
     verdict: Optional[str] = None
     rule_id: Optional[str] = None
+    covered_switches: tuple[str, ...] = ()
 
     def __setattr__(self, name, value):
         if name in {"status", "severity"} and isinstance(value, str):
@@ -1655,6 +1657,7 @@ class RulesRegistry:
         written_paths = getattr(context, "written_switch_paths", None)
         inspection = inspect_switches(view.raw, written_paths=written_paths)
         invalid_fields: dict[str, InvalidFieldValue] = {}
+        covered_switches: set[str] = set()
         applicability_map: dict[str, RuleApplicability] = {}
         predicate_crashes: dict[str, BaseException] = {}
         has_start_date = getattr(context, "start_date", None) is not None
@@ -1762,6 +1765,8 @@ class RulesRegistry:
                             destructive=meta.destructive,
                             blocks=issue_blocks,
                         )
+                    if result.status == "ERROR":
+                        covered_switches.update(raw_result.covered_switches)
                     rule_outputs.append(result)
                     validation_results.append(result)
             except InvalidFieldValue as exc:
@@ -1849,10 +1854,12 @@ class RulesRegistry:
                 )
             )
 
-        # Each invalid field blocks here, whether or not the model check runs
-        # afterwards, so a scientific-check-only run cannot pass over it.
+        # Keep unknown applicability, but report a refused switch only once.
+        # Only a blocking result covering that exact path replaces the generic error.
         validation_results.extend(
-            invalid_field_result(exc) for exc in invalid_fields.values()
+            invalid_field_result(exc)
+            for exc in invalid_fields.values()
+            if exc.path not in covered_switches
         )
 
         for rid, graph_exc in unresolved_rule_errors:

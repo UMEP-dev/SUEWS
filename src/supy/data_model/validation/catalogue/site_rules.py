@@ -1,0 +1,855 @@
+"""Catalogue rules for site scalars, daylight saving, irrigation and conductance.
+
+Each rule reads the current-schema document and calls the kernel in
+``validation.rules.site_kernels`` that the matching ``SUEWSConfig`` validator
+also calls, so both report the same finding with the same text (gh#2622).
+Omitted fields take the model defaults; an explicit ``null`` stays null and an
+explicit empty mapping ``{}`` is a block built from its defaults.
+"""
+
+from collections.abc import Mapping
+from contextlib import suppress
+from dataclasses import dataclass
+from functools import cache
+import math
+from typing import Any
+
+from pydantic import TypeAdapter, ValidationError
+
+from ...core.physics_families import flatten_physics_in_config
+from ...core.type import (
+    is_lambda_c_active,
+    is_roughness_in_active,
+    resolve_roughness_mom_code,
+    resolve_rsl_code,
+    resolve_storage_heat_code,
+    site_non_water_active,
+    site_rsl_may_run,
+    site_runoff_to_water_active,
+)
+from ..applicability import thaw_for_source_view
+from ..core.yaml_helpers import DLSCheck, DSTSchedule, resolve_dst_schedule
+from ..pipeline.document import is_ref_only, is_ref_wrapper, unwrap_entry
+from ..required_fields import (
+    DYOHM_BUILDING_METHODS,
+    IRRIGATION_MODELLED_REQUIRED_FIELDS,
+    IRRIGATION_WATER_USE_REQUIRED_FIELDS,
+    LAND_COVER_SURFACES,
+    WATER_USE_MODELLED,
+)
+from ..rules.hard_invariants import (
+    check_dls_doy_pair,
+    is_modelled_irrigation_active,
+    resolve_water_use_code,
+)
+from ..rules.site_kernels import (
+    CONDUCTANCE_CRITICAL_PARAMS,
+    FIELD_MISSING,
+    FIELD_NO_VALUE,
+    check_dls_schedule_mismatch,
+    check_irrigation_engine_inputs,
+    check_irrigation_faut,
+    check_roughness_length_order,
+    check_site_required_fields,
+    check_site_scheme_scalars,
+    conductance_missing_message,
+    find_missing_conductance_params,
+    site_missing_properties_message,
+    site_required_field_names,
+    site_scheme_scalar_activity,
+)
+from ..rules.typed_view import SiteView, TypedConfigView, as_float, surface_fraction
+from .rules_core import RulesRegistry, ValidationContext, ValidationResult
+
+_FLOAT = TypeAdapter(float)
+_INT = TypeAdapter(int)
+_ABSENT = object()
+
+#: Fields ``geographic`` already reports when null, so the required-field
+#: rule does not report them a second time.
+_GEOGRAPHIC_FIELDS = frozenset({"lat", "lng", "timezone"})
+#: Scheme-gated scalars the required-field rule reports when null.
+_REQUIRED_FIELD_SCALARS = frozenset({
+    "z0m_in",
+    "zdm_in",
+    "pipecapacity",
+    "runofftowater",
+})
+
+
+def _view(context: ValidationContext) -> TypedConfigView:
+    return getattr(context, "view", None) or TypedConfigView.from_mapping(
+        context.yaml_data
+    )
+
+
+def _flat_physics(view: TypedConfigView) -> Mapping[str, Any]:
+    """Return ``model.physics`` with nested families folded to flat selectors."""
+    doc = {"model": {"physics": thaw_for_source_view(view.physics.raw)}}
+    with suppress(TypeError, ValueError):
+        flatten_physics_in_config(doc)
+    physics = doc["model"]["physics"]
+    return physics if isinstance(physics, Mapping) else {}
+
+
+@dataclass(frozen=True)
+class _SchemeActivity:
+    """Physics-level activity shared by every site."""
+
+    sh_code: int | None
+    rsl_code: int | None
+    roughness_in_active: bool
+    lambda_c_active: bool
+
+
+def _scheme_activity(view: TypedConfigView) -> _SchemeActivity:
+    physics = _flat_physics(view)
+    sh_code = resolve_storage_heat_code(physics)
+    rsl_code = resolve_rsl_code(physics)
+    return _SchemeActivity(
+        sh_code=sh_code,
+        rsl_code=rsl_code,
+        roughness_in_active=is_roughness_in_active(
+            resolve_roughness_mom_code(physics), rsl_code
+        ),
+        lambda_c_active=is_lambda_c_active(sh_code),
+    )
+
+
+def _properties(site: SiteView) -> Mapping[str, Any] | None:
+    """Return the site's ``properties``; ``None`` only for an explicit null."""
+    if "properties" in site.raw and site.raw["properties"] is None:
+        return None
+    return site.properties
+
+
+def _block(props: Mapping[str, Any], key: str) -> Mapping[str, Any] | None:
+    """Return a sub-block; ``{}`` when omitted (model defaults), ``None`` when null."""
+    if key not in props:
+        return {}
+    raw = props[key]
+    if raw is None:
+        return None
+    inner = unwrap_entry(raw) if is_ref_wrapper(raw) else raw
+    return inner if isinstance(inner, Mapping) else {}
+
+
+def _land_cover_fractions(props: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """Return ``{surface: {"sfr": fraction}}`` with the model's coerced fractions."""
+    land_cover = _block(props, "land_cover")
+    if land_cover is None:
+        return None
+    fractions: dict[str, Any] = {}
+    for name, raw_surface in land_cover.items():
+        surface = unwrap_entry(raw_surface)
+        if isinstance(surface, Mapping):
+            fractions[str(name)] = {"sfr": surface_fraction(surface)}
+    return fractions
+
+
+@cache
+def _default(owner: str, name: str) -> Any:
+    """Return the unwrapped model default of *owner*'s field *name*."""
+    from ...core.human_activity import IrrigationParams  # ruff: ignore[import-outside-top-level]
+    from ...core.site import Conductance, SiteProperties  # ruff: ignore[import-outside-top-level]
+
+    model = {
+        "site": SiteProperties,
+        "irrigation": IrrigationParams,
+        "conductance": Conductance,
+    }[owner]
+    value = model.model_fields[name].get_default(call_default_factory=True)
+    # A ``RefValue`` default carries ``value`` and ``ref``; unwrap it.
+    if hasattr(value, "ref") and hasattr(value, "value"):
+        value = value.value
+    return value
+
+
+def _field_state(props: Mapping[str, Any], name: str) -> str | None:
+    """Classify a site field as the model sees it after loading."""
+    if name not in props:
+        return FIELD_MISSING if _default("site", name) is None else None
+    raw = props[name]
+    if raw is None:
+        return FIELD_MISSING
+    # Sub-models also carry a ref, but their other fields take defaults.
+    if name in _REQUIRED_FIELD_SCALARS | {"alt", "surfacearea", "z"} and (
+        (is_ref_wrapper(raw) and unwrap_entry(raw) is None) or is_ref_only(raw)
+    ):
+        return FIELD_NO_VALUE
+    return None
+
+
+#: Marker for a value the model field's own type check refuses.
+_UNCOERCIBLE = object()
+
+
+def _model_float(raw: Any) -> Any:
+    """Coerce as a float model field does, keeping NaN and infinity."""
+    value = unwrap_entry(raw)
+    if value is None:
+        return None
+    try:
+        return _FLOAT.validate_python(value)
+    except ValidationError:
+        return _UNCOERCIBLE
+
+
+def _model_int(raw: Any) -> Any:
+    """Coerce as an integer model field does (lax: ``True`` is 1)."""
+    value = unwrap_entry(raw)
+    if value is None:
+        return None
+    try:
+        return _INT.validate_python(value)
+    except ValidationError:
+        return _UNCOERCIBLE
+
+
+def _field_value(block: Mapping[str, Any], owner: str, name: str, *, integer=False):
+    """Return a field's model value: its default when omitted, else coerced.
+
+    A value the field's type refuses (a placeholder string, ``2.5`` for an
+    integer) comes back as ``_UNCOERCIBLE``: the field check reports it,
+    or keeps it as an inactive placeholder, so rules do not.
+    """
+    if name not in block:
+        return _default(owner, name)
+    if name == "lambda_c" and isinstance(unwrap_entry(block[name]), bool):
+        return _UNCOERCIBLE  # SiteProperties rejects booleans before coercion.
+    return _model_int(block[name]) if integer else _model_float(block[name])
+
+
+def _error(site: SiteView, parameter: str, code: str, message: str) -> ValidationResult:
+    return ValidationResult(
+        status="ERROR",
+        category="SITE",
+        parameter=parameter,
+        site_index=site.index,
+        site_gridid=site.model_gridiv,
+        message=message,
+        code=code,
+        verdict="needs_input",
+    )
+
+
+def _warning(
+    site: SiteView,
+    category: str,
+    parameter: str,
+    code: str,
+    message: str,
+    *,
+    status: str = "WARNING",
+) -> ValidationResult:
+    return ValidationResult(
+        status=status,
+        category=category,
+        parameter=parameter,
+        site_index=site.index,
+        site_gridid=site.model_gridiv,
+        message=message,
+        code=code,
+        verdict="notice",
+    )
+
+
+_SITE_IDENTITY_READS = ("sites.*.name", "sites.*.gridiv")
+_SCHEME_SWITCHES = (
+    "model.physics.roughness_length_momentum",
+    "model.physics.roughness_sublayer",
+)
+
+# ---------------------------------------------------------------------------
+# P3a: site required fields and roughness ordering
+# ---------------------------------------------------------------------------
+
+
+@RulesRegistry.add_rule(
+    "site_required_scheme_fields",
+    category="SITE",
+    blocking_class="invariant",
+    fix="none",
+    reads=(
+        *_SCHEME_SWITCHES,
+        "sites.*.properties",
+        *_SITE_IDENTITY_READS,
+    ),
+    switch_paths=_SCHEME_SWITCHES,
+    when_description="always; scheme blocks only where their scheme reads them",
+    level="config_runnable",
+)
+def validate_site_required_scheme_fields(
+    context: ValidationContext,
+) -> list[ValidationResult]:
+    """Refuse site fields and blocks that are null where the model needs them.
+
+    Every site needs ``alt``, ``surfacearea``, ``z``, ``lumps``,
+    ``conductance``, ``irrigation``, ``anthropogenic_emissions`` and
+    ``land_cover``. ``z0m_in`` and ``zdm_in`` are needed where they are read
+    (fixed momentum roughness, or a roughness sublayer method other than RST),
+    ``pipecapacity`` when a non-water surface
+    is present and ``runofftowater`` when such surfaces drain to open water.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        One result per null field (empty when nothing is reported).
+
+    Notes
+    -----
+    - An omitted field or block takes its model default and is not reported;
+      ``{}`` is a block built from its defaults.
+    - ``lat``, ``lng`` and ``timezone`` are reported by ``geographic``.
+    """
+    view = _view(context)
+    activity = _scheme_activity(view)
+    results: list[ValidationResult] = []
+    for site in view.sites:
+        props = _properties(site)
+        if props is None:
+            results.append(
+                _error(
+                    site,
+                    "properties",
+                    "SITE.PROPERTIES_MISSING",
+                    site_missing_properties_message(site.index, site.model_name),
+                )
+            )
+            continue
+        land_cover = _land_cover_fractions(props)
+        required = site_required_field_names(
+            roughness_in_active=activity.roughness_in_active,
+            # Dedicated catalogue rules own these blocks and their severity.
+            spartacus_active=False,
+            vertical_layers_active=False,
+            snow_active=False,
+            non_water_active=site_non_water_active(land_cover),
+            runoff_to_water_active=site_runoff_to_water_active(land_cover),
+        )
+        required = [name for name in required if name not in _GEOGRAPHIC_FIELDS]
+        for name in required:
+            state = _field_state(props, name)
+            if state is None:
+                continue
+            (message,) = check_site_required_fields(
+                {name: state}, (name,), site.model_name
+            )
+            results.append(_error(site, name, "SITE.REQUIRED_FIELD_MISSING", message))
+    return results
+
+
+def _roughness_inputs_read(view: TypedConfigView) -> bool:
+    return _scheme_activity(view).roughness_in_active
+
+
+@RulesRegistry.add_rule(
+    "roughness_length_order",
+    category="SITE",
+    blocking_class="invariant",
+    fix="none",
+    reads=(
+        "model.physics.roughness_length_momentum",
+        "model.physics.roughness_sublayer",
+        "sites.*.properties.z0m_in",
+        "sites.*.properties.zdm_in",
+        *_SITE_IDENTITY_READS,
+    ),
+    read_when_paths=("sites.*.properties.z0m_in",),
+    switch_paths=(
+        "model.physics.roughness_length_momentum",
+        "model.physics.roughness_sublayer",
+    ),
+    when_description="z0m_in and zdm_in are read (fixed momentum roughness or RSL other than RST)",
+    level="config_runnable",
+)
+def validate_roughness_length_order(
+    context: ValidationContext,
+) -> list[ValidationResult]:
+    """Refuse a roughness length ``z0m_in`` not below the displacement ``zdm_in``.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        One result per site where ``z0m_in >= zdm_in``.
+
+    Notes
+    -----
+    An omitted value takes its model default (``z0m_in`` 1.0 m, ``zdm_in``
+    5.0 m); values that are not finite numbers are left to their fields.
+    """
+    view = _view(context)
+    if not _roughness_inputs_read(view):
+        return []
+    results: list[ValidationResult] = []
+    for site in view.sites:
+        props = _properties(site)
+        if props is None:
+            continue
+        z0m = _field_value(props, "site", "z0m_in")
+        zdm = _field_value(props, "site", "zdm_in")
+        if z0m is _UNCOERCIBLE or zdm is _UNCOERCIBLE:
+            continue
+        finding = check_roughness_length_order(z0m, zdm, site.model_name)
+        if finding is not None:
+            results.append(
+                _error(site, "z0m_in", "SITE.ROUGHNESS_LENGTH_ORDER", finding)
+            )
+    return results
+
+
+@RulesRegistry.add_rule(
+    "site_scheme_scalars_present",
+    category="SITE",
+    blocking_class="invariant",
+    fix="none",
+    reads=(
+        "model.physics.storage_heat",
+        "model.physics.roughness_length_momentum",
+        "model.physics.roughness_sublayer",
+        "sites.*.properties.land_cover",
+        *(
+            f"sites.*.properties.{name}"
+            for name in (
+                "z0m_in",
+                "zdm_in",
+                "lambda_c",
+                "pipecapacity",
+                "runofftowater",
+                "n_buildings",
+                "h_std",
+            )
+        ),
+        *_SITE_IDENTITY_READS,
+    ),
+    switch_paths=(
+        "model.physics.storage_heat",
+        "model.physics.roughness_length_momentum",
+        "model.physics.roughness_sublayer",
+    ),
+    when_description="always; range checks only where the scheme reads the scalar",
+    level="config_runnable",
+)
+def validate_site_scheme_scalars_present(
+    context: ValidationContext,
+) -> list[ValidationResult]:
+    """Refuse scheme-gated site scalars the engine cannot use.
+
+    ``z0m_in`` and ``zdm_in`` (read with fixed momentum roughness or a
+    roughness sublayer method other than RST), ``lambda_c`` (DyOHM storage
+    heat), ``pipecapacity`` and ``runofftowater`` (non-water surfaces and their
+    drainage to open water) and ``n_buildings`` and ``h_std`` (where the
+    roughness sublayer can run) must be finite numbers within range where they
+    are read, and must not be NaN or infinite anywhere.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        One result per refused scalar (empty when nothing is reported).
+
+    Notes
+    -----
+    - An omitted scalar takes its model default.
+    - For storage heat methods 6 and 8, ``dyohm_storage_inputs`` checks
+      ``lambda_c`` and requires a strictly positive value.
+    - A null ``z0m_in``, ``zdm_in``, ``pipecapacity`` or ``runofftowater`` is
+      reported by ``site_required_scheme_fields``.
+    """
+    view = _view(context)
+    activity = _scheme_activity(view)
+    results: list[ValidationResult] = []
+    for site in view.sites:
+        props = _properties(site)
+        if props is None:
+            continue
+        land_cover = _land_cover_fractions(props)
+        active = site_scheme_scalar_activity(
+            roughness_in_active=activity.roughness_in_active,
+            lambda_c_active=activity.lambda_c_active,
+            non_water_active=site_non_water_active(land_cover),
+            runoff_to_water_active=site_runoff_to_water_active(land_cover),
+            rsl_may_run=site_rsl_may_run(activity.rsl_code, land_cover),
+        )
+        values: dict[str, Any] = {}
+        for name in active:
+            if name == "lambda_c" and activity.sh_code in DYOHM_BUILDING_METHODS:
+                continue
+            value = _field_value(props, "site", name, integer=name == "n_buildings")
+            if value is _UNCOERCIBLE or (
+                value is None and name in _REQUIRED_FIELD_SCALARS
+            ):
+                continue
+            values[name] = value
+        for name, value in values.items():
+            for message in check_site_scheme_scalars(
+                {name: value}, active, site.model_name
+            ):
+                results.append(
+                    _error(site, name, "SITE.SCHEME_SCALAR_INVALID", message)
+                )
+    return results
+
+
+# ---------------------------------------------------------------------------
+# P3a: daylight saving comparison
+# ---------------------------------------------------------------------------
+
+
+def _start_year(view: TypedConfigView) -> int | None:
+    """Read the model year exactly as ``validate_dls_parameters`` does."""
+    if view.start_time is None:
+        return None
+    try:
+        return int(str(view.start_time)[:4])
+    except (TypeError, ValueError):
+        return None
+
+
+def _dls_pair(site: SiteView) -> tuple[Any, Any]:
+    anthro = site.anthropogenic_emissions
+    start = unwrap_entry(anthro.get("startdls")) if anthro else None
+    end = unwrap_entry(anthro.get("enddls")) if anthro else None
+    return start, end
+
+
+def _when_dls_comparable(view: TypedConfigView) -> bool:
+    """Guard: a start year is set and a site configures both DST days."""
+    if _start_year(view) is None:
+        return False
+    return any(
+        start is not None and end is not None
+        for start, end in (_dls_pair(site) for site in view.sites)
+    )
+
+
+def _has_valid_coordinates(lat: float | None, lng: float | None) -> bool:
+    return (
+        lat is not None
+        and lng is not None
+        and math.isfinite(lat)
+        and math.isfinite(lng)
+        and -90 <= lat <= 90
+        and -180 <= lng <= 180
+    )
+
+
+@RulesRegistry.add_rule(
+    "dls_schedule_mismatch",
+    category="GEOGRAPHY",
+    blocking_class="advisory",
+    fix="none",
+    reads=(
+        "model.control.start_time",
+        "sites.*.properties.lat",
+        "sites.*.properties.lng",
+        "sites.*.properties.anthropogenic_emissions.startdls",
+        "sites.*.properties.anthropogenic_emissions.enddls",
+        *_SITE_IDENTITY_READS,
+    ),
+    depends_on=("geographic",),
+    when=_when_dls_comparable,
+    when_description="start date set and a site gives both startdls and enddls",
+    level="config_runnable",
+)
+def validate_dls_schedule_mismatch(
+    context: ValidationContext,
+) -> list[ValidationResult]:
+    """Note when configured DST days differ from the site's computed schedule.
+
+    The schedule is computed from the site coordinates for the year of
+    ``model.control.start_time``. Sites whose pair is invalid or half set, or
+    whose schedule has several periods or a shift other than one hour, are
+    reported by ``geographic`` and not compared here.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        One INFO note per differing ``startdls`` or ``enddls``, matching
+        the model's information-level message.
+    """
+    view = _view(context)
+    year = _start_year(view)
+    if year is None:
+        return []
+    results: list[ValidationResult] = []
+    for site in view.sites:
+        start, end = _dls_pair(site)
+        if start is None or end is None:
+            continue
+        violations, half, start_int, end_int = check_dls_doy_pair(
+            start, end, model_year=year
+        )
+        if violations or half or start_int is None or end_int is None:
+            continue
+        lat = as_float(
+            site.properties.get("lat", _default("site", "lat")), allow_bool=True
+        )
+        lng = as_float(
+            site.properties.get("lng", _default("site", "lng")), allow_bool=True
+        )
+        if not _has_valid_coordinates(lat, lng):
+            continue
+        try:
+            schedule = resolve_dst_schedule(DLSCheck(lat=lat, lng=lng, year=year))
+        except Exception:
+            schedule = DSTSchedule(scan_complete=False)
+        if schedule.has_multiple_periods or schedule.has_non_hourly_dst:
+            continue
+        for name, message in check_dls_schedule_mismatch(
+            start_int,
+            end_int,
+            calculated_start=schedule.start,
+            calculated_end=schedule.end,
+            lat=lat,
+            lng=lng,
+            site_name=site.model_name,
+        ):
+            results.append(
+                _warning(
+                    site,
+                    "GEOGRAPHY",
+                    f"anthropogenic_emissions.{name}",
+                    "GEOGRAPHY.DLS_SCHEDULE_MISMATCH",
+                    message,
+                    status="INFO",
+                )
+            )
+    return results
+
+
+# ---------------------------------------------------------------------------
+# P3b: irrigation engine inputs and conductance
+# ---------------------------------------------------------------------------
+
+
+def _water_use(view: TypedConfigView) -> Any:
+    """Read ``water_use``; an omitted selector takes the model default (modelled)."""
+    raw = view.physics.raw
+    if "water_use" in raw or "waterusemethod" in raw:
+        return view.physics.read("water_use")
+    return view.physics.read("water_use", WATER_USE_MODELLED)
+
+
+def _irrigation_fraction_is_null(surface: Mapping[str, Any]) -> bool:
+    for key in ("irrigation_fraction", "irrfrac"):
+        if key in surface:
+            return unwrap_entry(surface[key]) is None
+    return False
+
+
+def _null_fraction_surfaces(props: Mapping[str, Any]) -> list[str]:
+    land_cover = _block(props, "land_cover")
+    if not land_cover:
+        return []
+    found: list[str] = []
+    for name in LAND_COVER_SURFACES:
+        surface = land_cover.get(name, _ABSENT)
+        if surface is _ABSENT or surface is None:
+            continue
+        surface = unwrap_entry(surface)
+        if isinstance(surface, Mapping) and _irrigation_fraction_is_null(surface):
+            found.append(name)
+    return found
+
+
+@RulesRegistry.add_rule(
+    "irrigation_engine_inputs_present",
+    category="IRRIGATION",
+    blocking_class="invariant",
+    fix="none",
+    reads=(
+        "model.physics.water_use",
+        "sites.*.properties.irrigation",
+        "sites.*.properties.land_cover",
+        *_SITE_IDENTITY_READS,
+    ),
+    depends_on=("irrigation",),
+    switch_paths=("model.physics.water_use",),
+    when_description="always; each input only where water use reads it",
+    level="config_runnable",
+)
+def validate_irrigation_engine_inputs_present(
+    context: ValidationContext,
+) -> list[ValidationResult]:
+    """Refuse irrigation inputs the engine reads that are null or unusable.
+
+    Under modelled irrigation (``water_use`` modelled and a ``daywat`` flag
+    of 1) ``h_maintain`` is needed and ``faut`` must be a finite number in
+    [0, 1]; under modelled irrigation or observed water use
+    ``internalwateruse_h`` is needed; whenever water use is modelled no
+    land-cover ``irrigation_fraction`` may be set to null. Wherever it is not
+    read, ``faut`` must still not be NaN or infinite.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        One result per refused input (empty when nothing is reported).
+
+    Notes
+    -----
+    An omitted field takes its model default (``h_maintain`` and
+    ``internalwateruse_h`` have none); an inactive placeholder such as
+    ``"TBD"`` is not reported.
+    """
+    view = _view(context)
+    water_use = _water_use(view)
+    water_use_code = resolve_water_use_code(water_use)
+    results: list[ValidationResult] = []
+    for site in view.sites:
+        props = _properties(site)
+        if props is None:
+            continue
+        irrigation = _block(props, "irrigation")
+        active = irrigation is not None and is_modelled_irrigation_active(
+            water_use, irrigation
+        )
+        values = (
+            None
+            if irrigation is None
+            else {
+                name: _field_value(irrigation, "irrigation", name)
+                for name in (
+                    *IRRIGATION_MODELLED_REQUIRED_FIELDS,
+                    *IRRIGATION_WATER_USE_REQUIRED_FIELDS,
+                )
+            }
+        )
+        null_fractions = (
+            _null_fraction_surfaces(props)
+            if water_use_code == WATER_USE_MODELLED
+            else []
+        )
+        for issue in check_irrigation_engine_inputs(
+            irrigation_active=active,
+            water_use_code=water_use_code,
+            irrigation_values=values,
+            null_irrigation_fraction_surfaces=null_fractions,
+        ):
+            results.append(
+                ValidationResult(
+                    status="ERROR",
+                    category="IRRIGATION",
+                    parameter=issue.field,
+                    site_index=site.index,
+                    site_gridid=site.model_gridiv,
+                    message=issue.error_text(site.index, site.model_name),
+                    code="IRRIGATION.ENGINE_INPUT_MISSING",
+                    verdict="needs_input",
+                )
+            )
+        faut = (
+            _UNCOERCIBLE
+            if irrigation is None
+            else _field_value(irrigation, "irrigation", "faut")
+        )
+        if faut is not _UNCOERCIBLE:
+            finding = check_irrigation_faut(
+                faut, active=active, site_name=site.model_name
+            )
+            if finding is not None:
+                results.append(
+                    ValidationResult(
+                        status="ERROR",
+                        category="IRRIGATION",
+                        parameter="irrigation.faut",
+                        site_index=site.index,
+                        site_gridid=site.model_gridiv,
+                        message=finding,
+                        code="IRRIGATION.FAUT_INVALID",
+                        verdict="needs_input",
+                    )
+                )
+    return results
+
+
+@RulesRegistry.add_rule(
+    "conductance_parameters_present",
+    category="CONDUCTANCE",
+    blocking_class="advisory",
+    fix="none",
+    reads=("sites.*.properties.conductance", *_SITE_IDENTITY_READS),
+    when_description="always",
+    level="config_runnable",
+)
+def validate_conductance_parameters_present(
+    context: ValidationContext,
+) -> list[ValidationResult]:
+    """Warn when surface conductance parameters evapotranspiration reads are null.
+
+    ``g_max``, ``g_k``, ``g_sm``, ``s1`` and ``s2`` have no default, so an
+    omitted or null value leaves the surface conductance undefined.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        One warning per site with missing parameters.
+
+    Notes
+    -----
+    A null ``conductance`` block is reported by
+    ``site_required_scheme_fields`` instead.
+    """
+    view = _view(context)
+    results: list[ValidationResult] = []
+    for site in view.sites:
+        props = _properties(site)
+        if props is None:
+            continue
+        conductance = _block(props, "conductance")
+        if conductance is None:
+            continue
+        missing = find_missing_conductance_params({
+            name: (
+                unwrap_entry(conductance[name])
+                if name in conductance
+                else _default("conductance", name)
+            )
+            for name in CONDUCTANCE_CRITICAL_PARAMS
+        })
+        if missing:
+            results.append(
+                _warning(
+                    site,
+                    "CONDUCTANCE",
+                    "conductance",
+                    "CONDUCTANCE.MISSING_PARAMETERS",
+                    conductance_missing_message(missing),
+                )
+            )
+    return results

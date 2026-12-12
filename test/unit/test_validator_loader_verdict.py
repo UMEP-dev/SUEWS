@@ -42,6 +42,15 @@ _FORCING_NAME = "Kc_2012_data_60.txt"
 _BASE = yaml.safe_load((_SAMPLE_DIR / "sample_config.yml").read_text(encoding="utf-8"))
 
 
+def _release_config() -> dict:
+    """Use the actual reused-label release shape with the available forcing year."""
+    path = Path(__file__).parents[1] / "fixtures" / "release_configs" / "2026.6.5.yml"
+    cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+    for key in ("start_time", "end_time"):
+        cfg["model"]["control"][key] = _BASE["model"]["control"][key]
+    return cfg
+
+
 def _paved(cfg: dict) -> dict:
     return cfg["sites"][0]["properties"]["land_cover"]["paved"]
 
@@ -131,7 +140,7 @@ _ROUTES: dict[str, list[str] | None] = {
 
 
 def _write(tmp_path: Path, edit: Callable[[dict], None], label: str | None) -> Path:
-    cfg: dict[str, Any] = copy.deepcopy(_BASE)
+    cfg: dict[str, Any] = _release_config() if label == "2026.5" else copy.deepcopy(_BASE)
     edit(cfg)
     if label is None:
         cfg.pop("schema_version", None)
@@ -268,6 +277,40 @@ def _report_codes(envelope: dict) -> list[str]:
     return [issue["code"] for phase in report["phases"] for issue in phase["issues"]]
 
 
+def test_r13_hybrid_packaged_sample_is_refused(tmp_path: Path) -> None:
+    """Changing the forcing spelling leaves current-only physics in the sample."""
+    cfg = copy.deepcopy(_BASE)
+    assert "kdown_split_method" in cfg["model"]["physics"]
+    _forcing_file(cfg)
+    cfg["schema_version"] = "2026.5"
+    path = tmp_path / "hybrid.yml"
+    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    reason = "no release fits. Candidates: 2026.6.5"
+    for load, source in ((SUEWSConfig.from_yaml, path), (SUEWSConfig.from_dict, cfg)):
+        with pytest.raises(ValueError) as error:
+            load(source)
+        assert reason in str(error.value)
+
+    with pytest.warns(DeprecationWarning):
+        staged = validate_config(path, pipeline="A", write_outputs=True)
+    for report in (validate_config(path), validate_config(cfg), staged):
+        assert report.verdict == "cannot_run"
+        assert any(reason in issue.message for issue in report.errors), report.errors
+
+    for extra in _ROUTES.values():
+        if extra is None:
+            continue
+        exit_code, envelope = _cli_json(path, *extra)
+        assert exit_code == 1
+        assert envelope["data"]["verdict"] == "cannot_run"
+        if "--dry-run" in extra:
+            issues = envelope["errors"]
+        else:
+            phases = envelope["data"]["validation_report"]["phases"]
+            issues = [issue for phase in phases for issue in phase["issues"]]
+        assert any(reason in issue["message"] for issue in issues), issues
+
+
 def test_library_reports_one_notice_for_an_older_label(tmp_path: Path) -> None:
     path = _write(tmp_path, _forcing_file, "2026.5")
     report = validate_config(path)
@@ -277,9 +320,8 @@ def test_library_reports_one_notice_for_an_older_label(tmp_path: Path) -> None:
 
 
 def test_mapping_input_is_converted_and_left_unchanged(tmp_path: Path) -> None:
-    cfg = copy.deepcopy(_BASE)
+    cfg = _release_config()
     _forcing_file(cfg)
-    cfg["schema_version"] = "2026.5"
     before = copy.deepcopy(cfg)
     report = validate_config(cfg)
     assert cfg == before

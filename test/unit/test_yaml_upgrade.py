@@ -526,18 +526,20 @@ class TestYamlUpgradeModule:
         cfg = yaml.safe_load(release_yaml.read_text(encoding="utf-8"))
         for key in ("schema_version", "version", "config_version"):
             cfg.pop(key, None)
+        cfg["unknown_section"] = True
         release_yaml.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
         out = tmp_path / "upgraded.yml"
 
         # ACT / ASSERT
         with pytest.raises(YamlUpgradeError) as excinfo:
             upgrade_yaml(input_path=release_yaml, output_path=out)
-        assert "-f/--from" in str(excinfo.value)
+        assert "-f <release tag>" in str(excinfo.value)
 
-    def test_missing_signature_raises(
-        self, release_yaml: Path, tmp_path: Path
+    @staticmethod
+    def test_missing_signature_resolved_by_content(
+        release_yaml: Path, tmp_path: Path
     ):
-        """YAML with no signature and no `--from-ver` -> YamlUpgradeError."""
+        """An unlabelled release sample selects its unique frozen shape."""
         # ARRANGE: strip any version hints from the fixture
         cfg = yaml.safe_load(release_yaml.read_text(encoding="utf-8"))
         for key in ("schema_version", "version", "config_version"):
@@ -546,9 +548,8 @@ class TestYamlUpgradeModule:
         out = tmp_path / "upgraded.yml"
 
         # ACT / ASSERT
-        with pytest.raises(YamlUpgradeError) as excinfo:
-            upgrade_yaml(input_path=release_yaml, output_path=out)
-        assert "No schema_version field found" in str(excinfo.value)
+        upgrade_yaml(input_path=release_yaml, output_path=out)
+        assert yaml.safe_load(out.read_text(encoding="utf-8"))["schema_version"] == CURRENT_SCHEMA_VERSION
 
 
 @pytest.mark.cfg
@@ -1146,8 +1147,15 @@ class TestSoilSchemaMigration:
     @pytest.mark.parametrize("wrapped", [False, True])
     def test_active_refusal_is_transactional(self, tmp_path, method, wrapped):
         from copy import deepcopy
-        from supy.data_model.configuration.migration import SchemaMigrator, migrate_config_file
-        from supy.util.converter.yaml_upgrade import SOIL_MIGRATION_MESSAGE, YamlUpgradeError
+
+        from supy.data_model.configuration.migration import (
+            SchemaMigrator,
+            migrate_config_file,
+        )
+        from supy.util.converter.yaml_upgrade import (
+            SOIL_MIGRATION_MESSAGE,
+            YamlUpgradeError,
+        )
         cfg = {"schema_version": "2026.6.dev5", "model": {"physics": {
             "soil_moisture_deficit": {"value": method} if wrapped else method}}, "sites": []}
         before = deepcopy(cfg)
@@ -1235,17 +1243,25 @@ def test_dev5_soil_converter_drops_legacy_zero_radiation_fields_once(tmp_path, c
 @pytest.mark.parametrize("destination", ["2026.6.dev9", CURRENT_SCHEMA_VERSION])
 def test_pre_dev9_routes_refuse_active_method_two_transactionally(destination):
     from copy import deepcopy
+
     from packaging.version import Version
+
     from supy.data_model.configuration.migration import SchemaMigrator
-    from supy.util.converter.yaml_upgrade import _HANDLERS, YamlUpgradeError, SOIL_MIGRATION_MESSAGE
+    from supy.util.converter.yaml_upgrade import (
+        _HANDLERS,
+        SOIL_MIGRATION_MESSAGE,
+        YamlUpgradeError,
+    )
     for source, target in _HANDLERS:
         if target != CURRENT_SCHEMA_VERSION or Version(source) >= Version("2026.6.dev9"):
             continue
         cfg = {"schema_version": source, "model": {"physics": {
             "soil_moisture_deficit": {"value": 2}}}, "sites": []}
         before = deepcopy(cfg)
+        # This partial handler witness is not a complete release document.
+        explicit_source = {"2025.12": "2025.11.20", "2026.5": "2026.6.5"}.get(source, source)
         with pytest.raises(YamlUpgradeError, match=SOIL_MIGRATION_MESSAGE):
-            SchemaMigrator().migrate(cfg, to_version=destination)
+            SchemaMigrator().migrate(cfg, from_version=explicit_source, to_version=destination)
         assert cfg == before
 
 
@@ -1478,7 +1494,7 @@ def test_dev19_to_dev20_rejects_malformed_and_colliding_ten_minute_keys_transact
     assert capsys.readouterr().err == ""
 
 
-@pytest.mark.parametrize("source_version", ["2026.5", "2026.6.dev18"])
+@pytest.mark.parametrize("source_version", ["2026.6.5", "2026.6.dev18"])
 def test_chained_pre_dev19_to_dev20_preserves_dev19_boundary(source_version, capsys):
     """Chained pre-dev19 -> dev20 runs dev20 normalisation, while targeting dev19 does not."""
     migrator = SchemaMigrator()
@@ -2060,7 +2076,9 @@ def test_dev21_to_dev22_migrates_and_phase_a_normalises_cross_facet_keys(
 
     from supy.data_model.configuration.migration import SchemaMigrator
     from supy.data_model.core import SUEWSConfig
-    from supy.data_model.validation.pipeline.structure_checks import find_extra_parameters
+    from supy.data_model.validation.pipeline.structure_checks import (
+        find_extra_parameters,
+    )
 
     sample_path = REPO_ROOT / "src" / "supy" / "sample_data" / "sample_config.yml"
     standard_cfg = yaml.safe_load(sample_path.read_text(encoding="utf-8"))
@@ -2125,7 +2143,9 @@ def test_phase_a_annotate_cleans_cross_facet_keys_and_preserves_owning_values(
 ) -> None:
     """gh#2085: Phase A annotate_missing_parameters drops cross-facet keys without losing owning values."""
     from supy.data_model.core import SUEWSConfig
-    from supy.data_model.validation.pipeline.structure_checks import annotate_missing_parameters
+    from supy.data_model.validation.pipeline.structure_checks import (
+        annotate_missing_parameters,
+    )
 
     sample_path = REPO_ROOT / "src" / "supy" / "sample_data" / "sample_config.yml"
     legacy_cfg = yaml.safe_load(sample_path.read_text(encoding="utf-8"))

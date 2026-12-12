@@ -1,0 +1,354 @@
+{
+ "alternatives": {
+  "HourlyProfile": {
+   "const": {}
+  },
+  "TenMinuteProfile": {
+   "const": {}
+  }
+ },
+ "bookkeeping": {
+  "_auto_generate_annotated": {
+   "type": "boolean"
+  },
+  "_yaml_path": {
+   "type": "string"
+  }
+ },
+ "exclusive": {},
+ "ignored_extra_transforms": [],
+ "package": {
+  "exclude_newer": "2026-01-29T09:51:51Z",
+  "name": "supy",
+  "version": "2026.1.28",
+  "wheel": "supy-2026.1.28-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+  "wheel_sha256": "430b9c07199a759e584e2c0659df294231396d264f137eb4b3011acc7e1bf6de"
+ },
+ "properties": {
+  "HourlyProfile": {
+   "holiday": {
+    "anyOf": [
+     {
+      "anyOf": [
+       {
+        "additionalProperties": {
+         "anyOf": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Holiday"
+     },
+     {
+      "additionalProperties": {
+       "anyOf": [
+        {
+         "anyOf": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        {
+         "pattern": "^\\s*[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?\\s*$",
+         "type": "string"
+        }
+       ]
+      },
+      "type": "object"
+     }
+    ]
+   },
+   "working_day": {
+    "anyOf": [
+     {
+      "anyOf": [
+       {
+        "additionalProperties": {
+         "anyOf": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Working Day"
+     },
+     {
+      "additionalProperties": {
+       "anyOf": [
+        {
+         "anyOf": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        {
+         "pattern": "^\\s*[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?\\s*$",
+         "type": "string"
+        }
+       ]
+      },
+      "type": "object"
+     }
+    ]
+   }
+  },
+  "InitialStates": {
+   "hdd_id": {
+    "anyOf": [
+     {
+      "$ref": "#/$defs/HDD_ID",
+      "description": "Heating degree days and meteorological tracking parameters (internal use only)",
+      "display_name": "Heating Degree Days ID",
+      "internal_only": true
+     },
+     {
+      "anyOf": [
+       {
+        "maxItems": 11,
+        "type": "array"
+       },
+       {
+        "minItems": 12,
+        "prefixItems": [
+         {
+          "default": 0.0,
+          "description": "Current day's heating degree days accumulation [degC]",
+          "display_name": "Heating Degree Days Accumulation",
+          "internal_only": true,
+          "title": "Hdd Accum",
+          "type": "number",
+          "unit": "degC"
+         },
+         {
+          "default": 0.0,
+          "description": "Current day's cooling degree days accumulation [degC]",
+          "display_name": "Cooling Degree Days Accumulation",
+          "internal_only": true,
+          "title": "Cdd Accum",
+          "type": "number",
+          "unit": "degC"
+         },
+         {
+          "default": 0.0,
+          "description": "Current day's temperature accumulation for daily mean [degC]",
+          "display_name": "Temperature Accumulation",
+          "internal_only": true,
+          "title": "Temp Accum",
+          "type": "number",
+          "unit": "degC"
+         },
+         {
+          "default": 0.0,
+          "description": "5-day running mean temperature accumulation [degC]",
+          "display_name": "5-Day Temperature Accumulation",
+          "internal_only": true,
+          "title": "Temp 5Day Accum",
+          "type": "number",
+          "unit": "degC"
+         },
+         {
+          "default": 0.0,
+          "description": "Current day's precipitation total [mm]",
+          "display_name": "Precipitation Accumulation",
+          "internal_only": true,
+          "title": "Precip Accum",
+          "type": "number",
+          "unit": "mm"
+         },
+         {
+          "default": 0.0,
+          "description": "Days since rain counter (current) [d]",
+          "display_name": "Days Since Rain (Accumulator)",
+          "internal_only": true,
+          "title": "Days Since Rain Accum",
+          "type": "number",
+          "unit": "d"
+         },
+         {
+          "default": 0.0,
+          "description": "Previous day's heating degree days for QF calculations [degC]",
+          "display_name": "Daily Heating Degree Days",
+          "internal_only": true,
+          "title": "Hdd Daily",
+          "type": "number",
+          "unit": "degC"
+         },
+         {
+          "default": 0.0,
+          "description": "Previous day's cooling degree days for QF calculations [degC]",
+          "display_name": "Daily Cooling Degree Days",
+          "internal_only": true,
+          "title": "Cdd Daily",
+          "type": "number",
+          "unit": "degC"
+         },
+         {
+          "default": 0.0,
+          "description": "Previous day's mean temperature for water use calculations [degC]",
+          "display_name": "Daily Mean Temperature",
+          "internal_only": true,
+          "title": "Temp Daily Mean",
+          "type": "number",
+          "unit": "degC"
+         },
+         {
+          "default": 0.0,
+          "description": "Previous 5-day running mean temperature for QF calculations [degC]",
+          "display_name": "5-Day Mean Temperature",
+          "internal_only": true,
+          "title": "Temp 5Day Mean",
+          "type": "number",
+          "unit": "degC"
+         },
+         {
+          "default": 0.0,
+          "description": "Previous day's precipitation total [mm]",
+          "display_name": "Daily Precipitation Total",
+          "internal_only": true,
+          "title": "Precip Daily Total",
+          "type": "number",
+          "unit": "mm"
+         },
+         {
+          "default": 0.0,
+          "description": "Days since rain for irrigation calculations [d]",
+          "display_name": "Days Since Rain",
+          "internal_only": true,
+          "title": "Days Since Rain",
+          "type": "number",
+          "unit": "d"
+         }
+        ],
+        "type": "array"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "TenMinuteProfile": {
+   "holiday": {
+    "anyOf": [
+     {
+      "anyOf": [
+       {
+        "additionalProperties": {
+         "anyOf": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Holiday"
+     },
+     {
+      "additionalProperties": {
+       "anyOf": [
+        {
+         "anyOf": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        {
+         "pattern": "^\\s*[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?\\s*$",
+         "type": "string"
+        }
+       ]
+      },
+      "type": "object"
+     }
+    ]
+   },
+   "working_day": {
+    "anyOf": [
+     {
+      "anyOf": [
+       {
+        "additionalProperties": {
+         "anyOf": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Working Day"
+     },
+     {
+      "additionalProperties": {
+       "anyOf": [
+        {
+         "anyOf": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        {
+         "pattern": "^\\s*[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?\\s*$",
+         "type": "string"
+        }
+       ]
+      },
+      "type": "object"
+     }
+    ]
+   }
+  }
+ },
+ "pydantic": "2.12.5",
+ "release": "2026.1.28",
+ "schema_sha256": "sha256:ab434c5c5a19da76afd83beb24f7cd7e5e1ea6a6de63a683f3aeb56bdd982a9d"
+}

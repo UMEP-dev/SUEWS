@@ -19,8 +19,11 @@ tag from ``pending``. ``--check`` fails if such a release has no
 other releases than the registry, if a formal release has neither an
 artefact nor a pending entry, if ``pending`` holds anything but the newest
 formal release or a tag missing from the registry or
-``CURRENT_SCHEMA_VERSIONS``, or if a pending release already has an
-artefact.
+``CURRENT_SCHEMA_VERSIONS``, if a pending release already has an
+artefact, or if the input-form supplements do not cover the frozen
+releases one to one, a supplement's bytes do not give the digest
+``input_forms/index.json`` records, or its ``schema_sha256`` is not the
+``schema.json`` digest of its release's manifest.
 
 ``--release`` reads and validates the index before it installs anything,
 prepares every file it will write, and then publishes them together:
@@ -97,8 +100,11 @@ digest, which the committed ``schema.json`` must match too; a pydantic or
 pydantic_core version other than the manifest's is a problem of its own.
 It needs the network, ``uv`` and the full history of the base ref.
 ``--append-only BASE_REF`` fails if a file of a leaf present at the tip of
-``BASE_REF`` has changed in any byte or gone, or if ``index.json`` lost a
-leaf or dropped a pending release whose leaf was not added; a branch behind
+``BASE_REF`` has changed in any byte or gone, if ``index.json`` lost a
+leaf or dropped a pending release whose leaf was not added, or if
+``input_forms/index.json`` lost or changed a recorded release digest (new
+entries may be appended, and each appended supplement must match its index
+digest and its release's ``schema.json`` digest); a branch behind
 a base that has since gained a leaf must be rebased first.
 
 Usage
@@ -152,8 +158,11 @@ import sys
 import tarfile
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
+
+from jsonschema import Draft202012Validator, SchemaError
 
 REPO = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
@@ -162,6 +171,8 @@ CONFIGURATION = REPO / "src" / "supy" / "data_model" / "configuration"
 VERSION_FILE = CONFIGURATION / "version.py"
 ARTEFACTS = CONFIGURATION / "artefacts"
 INDEX = ARTEFACTS / "index.json"
+# The input-form supplements keep their own digest index (gh#2734).
+INPUT_FORMS_INDEX = "input_forms/index.json"
 REGISTRY = REPO / "src" / "supy" / "_model_registry" / "registry.yaml"
 PYTHON = "3.12"
 PYPI_JSON = "https://pypi.org/pypi/supy/{version}/json"
@@ -256,14 +267,16 @@ class FreezeFailure(RuntimeError):
     """A release could not be frozen, or a check failed."""
 
 
-def _load_inner():
-    spec = importlib.util.spec_from_file_location("freeze_schema_inner", INNER)
+def _load_module(path: Path):
+    """Load source helpers without importing the installed SuPy package."""
+    spec = importlib.util.spec_from_file_location(path.stem, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-inner = _load_inner()
+inner = _load_module(INNER)
+frozen_schema = _load_module(CONFIGURATION / "frozen_schema.py")
 
 
 def digest_bytes(data: bytes) -> str:
@@ -1474,18 +1487,250 @@ def check() -> list[str]:
     return problems
 
 
+def _section_errors(forms: dict, definitions: dict):
+    """Check the objects, property schemas and spelling pairs used by input_schema."""
+    for section in ("properties", "exclusive", "alternatives", "bookkeeping"):
+        entries = forms.get(section)
+        if not isinstance(entries, dict):
+            yield f"{section} must be an object"
+            continue
+        for key, value in entries.items():
+            location = f"{section}.{key}"
+            if section != "bookkeeping" and not isinstance(definitions.get(key), dict):
+                yield f"{location} names an unknown definition"
+                continue
+            if section == "exclusive":
+                if not isinstance(value, list) or not all(
+                    isinstance(pair, list)
+                    and len(pair) == 2
+                    and all(isinstance(field, str) for field in pair)
+                    and pair[0] != pair[1]
+                    for pair in value
+                ):
+                    yield f"{location} must be a list of distinct spelling pairs"
+            elif section == "properties":
+                if not isinstance(definitions[key].get("properties"), dict):
+                    yield f"{location} has no frozen properties"
+                if not isinstance(value, dict) or not all(
+                    isinstance(schema, dict) for schema in value.values()
+                ):
+                    yield f"{location} must map field names to schema objects"
+            elif not isinstance(value, dict):
+                yield f"{location} must be a schema object"
+
+
+def _supplement_schema(lineage: str, release: str) -> tuple[str, dict]:
+    """Verify the manifest against the frozen bytes even in append-only mode."""
+    manifest_path = ARTEFACTS / lineage / release / "manifest.json"
+    try:
+        manifest = _read_json(manifest_path.read_bytes())
+        schema_data = manifest_path.with_name("schema.json").read_bytes()
+    except OSError as exc:
+        raise ValueError(f"cannot verify manifest.json schema digest: {exc}") from exc
+    files = manifest.get("files") if isinstance(manifest, dict) else None
+    expected = files.get("schema.json") if isinstance(files, dict) else None
+    if expected != digest_bytes(schema_data):
+        raise ValueError("missing or invalid schema.json digest in manifest.json")
+    schema = _read_json(schema_data)
+    definitions = schema.get("$defs", {}) if isinstance(schema, dict) else None
+    if not isinstance(definitions, dict):
+        raise ValueError("invalid frozen schema definitions")
+    return expected, schema
+
+
+_UNSUPPORTED_RESOURCE_KEYWORDS = frozenset(
+    {"$id", "$anchor", "$dynamicAnchor", "$dynamicRef", "$recursiveRef", "$recursiveAnchor"}
+)
+
+
+def _schema_paths(node, path: tuple[str | int, ...] = ()):
+    """Yield schema locations, preserving map keys and numeric array indices."""
+    if not isinstance(node, (dict, bool)):
+        return
+    yield path
+    if isinstance(node, bool):
+        return
+    for keyword, form in inner.SCHEMA_FORMS.items():
+        if keyword not in node:
+            continue
+        value = node[keyword]
+        child = (*path, keyword)
+        if form in {"list", "schema|list"} and isinstance(value, list):
+            for index, item in enumerate(value):
+                yield from _schema_paths(item, (*child, index))
+        elif form in {"map", "dependencies"} and isinstance(value, dict):
+            for name, item in value.items():
+                yield from _schema_paths(item, (*child, name))
+        elif form in {"schema", "schema|list"}:
+            yield from _schema_paths(value, child)
+
+
+def _pointer_keys(ref: str):
+    """Decode each token after splitting so an encoded slash stays in its key."""
+    for raw_token in ref[2:].split("/"):
+        if re.search(r"%(?![0-9A-Fa-f]{2})", raw_token):
+            raise ValueError(f"malformed percent escape in $ref {ref!r}")
+        decoded = urllib.parse.unquote(raw_token, errors="strict")
+        if re.search(r"~(?![01])", decoded):
+            raise ValueError(f"malformed JSON Pointer escape in $ref {ref!r}")
+        yield decoded.replace("~1", "/").replace("~0", "~")
+
+
+def _check_local_refs(document: dict) -> None:
+    """Require a single schema resource with root-relative JSON Pointers."""
+    pending = [(document, ())]
+    refs = []
+    while pending:
+        node, path = pending.pop()
+        if isinstance(node, list):
+            pending.extend((item, (*path, i)) for i, item in enumerate(node))
+        if not isinstance(node, dict):
+            continue
+        # A nested resource can change the root even for a fragment-only $ref.
+        for keyword in sorted(node.keys() & _UNSUPPORTED_RESOURCE_KEYWORDS):
+            raise ValueError(f"unsupported {keyword} in input schema")
+        pending.extend((item, (*path, key)) for key, item in node.items())
+        if "$ref" in node:
+            refs.append((path, node["$ref"]))
+
+    # Report forbidden keywords before the metaschema can obscure their names.
+    Draft202012Validator.check_schema(document)
+    valid_schema_paths: set[tuple[str | int, ...]] = set(_schema_paths(document))
+    checked = set()
+    for path, ref in refs:
+        if path not in valid_schema_paths:
+            raise ValueError(f"$ref {ref!r} outside a schema location")
+        if ref == "#":
+            continue
+        if not isinstance(ref, str) or not ref.startswith("#/"):
+            raise ValueError(f"unsupported $ref {ref!r}: expected a local JSON Pointer")
+        target = document
+        resolved_path: list[str | int] = []
+        for key in _pointer_keys(ref):
+            if isinstance(target, dict) and key in target:
+                resolved_path.append(key)
+                target = target[key]
+            elif (
+                isinstance(target, list)
+                and re.fullmatch(r"0|[1-9][0-9]*", key)
+                and int(key) < len(target)
+            ):
+                index = int(key)
+                resolved_path.append(index)
+                target = target[index]
+            else:
+                raise ValueError(f"unresolved local $ref {ref!r}")
+        if tuple(resolved_path) not in valid_schema_paths:
+            raise ValueError(f"local $ref {ref!r} does not target a schema location")
+        # Legacy forms such as additionalItems can escape the 2020-12 metaschema.
+        if isinstance(target, dict) and id(target) not in checked:
+            Draft202012Validator.check_schema(target)
+            checked.add(id(target))
+
+
+def supplement_problems(release: str, digest, lineage: str | None) -> list[str]:
+    """Check one input-form supplement against its index digest and its release.
+
+    The file's bytes must give the digest ``input_forms/index.json`` records,
+    and its ``schema_sha256`` must be the ``schema.json`` digest in the frozen
+    release's manifest (``lineage`` is that release's lineage, or ``None``
+    when no leaf is frozen for it).
+    """
+    name = f"input_forms/{release}.json"
+    path = ARTEFACTS / name
+    if not path.is_file():
+        return [f"{name} is missing ({INPUT_FORMS_INDEX} lists it)"]
+    data = path.read_bytes()
+    if digest_bytes(data) != digest:
+        return [f"{name}: digest does not match {INPUT_FORMS_INDEX}"]
+    if lineage is None:
+        return [f"{name}: {release} has no frozen artefact"]
+    try:
+        expected, schema = _supplement_schema(lineage, release)
+    except ValueError as exc:
+        return [f"{name}: {exc}"]
+    forms = _read_json(data)
+    problems = []
+    if not isinstance(forms, dict):
+        return [f"{name} is not a JSON object"]
+    if forms.get("release") != release:
+        problems.append(f"{name}: release is {forms.get('release')!r}, not {release}")
+    if forms.get("schema_sha256") != expected:
+        problems.append(
+            f"{name}: schema_sha256 does not match {lineage}/{release}/manifest.json"
+        )
+    problems.extend(
+        f"{name}: {error}" for error in _section_errors(forms, schema.get("$defs", {}))
+    )
+    if not problems:
+        try:
+            assembled = frozen_schema.assemble_input_schema(schema, forms)
+            _check_local_refs(assembled)
+        except SchemaError as exc:
+            problems.append(f"{name}: invalid input schema: {exc.message}")
+        except ValueError as exc:
+            problems.append(f"{name}: {exc}")
+    return problems
+
+
+def _read_input_forms_index(problems: list[str]) -> dict | None:
+    """Return ``input_forms/index.json`` as a release -> digest map, or None."""
+    path = ARTEFACTS / INPUT_FORMS_INDEX
+    if not path.is_file():
+        problems.append(f"{INPUT_FORMS_INDEX} is missing")
+        return None
+    index = _read_json(path.read_bytes())
+    if not isinstance(index, dict) or not all(
+        isinstance(v, str) for v in index.values()
+    ):
+        problems.append(f"{INPUT_FORMS_INDEX} is not a JSON object of release digests")
+        return None
+    return index
+
+
+def input_forms_problems() -> list[str]:
+    """Check that every frozen release has one supplement, intact and its own.
+
+    Coverage is two-way: every leaf on disk has an index entry, every index
+    entry has a leaf, and every supplement file on disk is listed. Each
+    listed supplement then passes ``supplement_problems``.
+    """
+    problems: list[str] = []
+    leaves = frozen_leaves(problems)
+    index = _read_input_forms_index(problems)
+    if index is None:
+        return problems
+    listed = {
+        p.stem for p in (ARTEFACTS / "input_forms").glob("*.json") if p.name != "index.json"
+    }
+    for release in sorted(set(leaves) - set(index)):
+        problems.append(f"{INPUT_FORMS_INDEX} has no entry for frozen release {release}")
+    for release in sorted(listed - set(index)):
+        problems.append(f"input_forms/{release}.json is not listed in {INPUT_FORMS_INDEX}")
+    for release in sorted(index):
+        problems += supplement_problems(release, index[release], leaves.get(release))
+    return problems
+
+
 # ---------------------------------------------------------------------------
 # Re-export from the source commit
 # ---------------------------------------------------------------------------
 
 
-def frozen_leaves() -> dict[str, str]:
-    """Release tag -> lineage of every leaf on disk."""
-    return {
-        leaf.name: leaf.parent.name
-        for leaf in sorted(ARTEFACTS.glob("*/*"), key=lambda p: p.name)
-        if leaf.is_dir()
-    }
+def frozen_leaves(problems: list[str]) -> dict[str, str]:
+    """Index leaves by release, reporting tags shared by multiple lineages."""
+    leaves = {}
+    for leaf in sorted(ARTEFACTS.glob("*/*")):
+        if not leaf.is_dir():
+            continue
+        release, lineage = leaf.name, leaf.parent.name
+        if release in leaves:
+            problems.append(
+                f"duplicate release {release} in lineages {leaves[release]} and {lineage}"
+            )
+        else:
+            leaves[release] = lineage
+    return leaves
 
 
 def reexport_environment(release: str, manifest: dict, work: Path) -> Path:
@@ -1610,9 +1855,11 @@ def reexport_release(
 
 def reexport(releases: list[str], work: Path, base_ref: str) -> list[str]:
     """Re-export ``releases`` (every frozen one when empty); return the problems."""
-    leaves = frozen_leaves()
-    chosen = releases or sorted(leaves, key=release_key)
     problems = []
+    leaves = frozen_leaves(problems)
+    if problems:
+        return problems
+    chosen = releases or sorted(leaves, key=release_key)
     for release in chosen:
         if release not in leaves:
             problems.append(f"{release} has no frozen artefact")
@@ -1679,12 +1926,45 @@ def index_append_problems(old_bytes: bytes, base_ref: str) -> list[str]:
     return problems
 
 
+def input_forms_append_problems(old_bytes: bytes, base_ref: str) -> list[str]:
+    """Compare ``input_forms/index.json`` with its bytes at the base, by meaning.
+
+    Every release digest the base records must still be recorded with the
+    same digest; new release entries may be appended, as for ``index.json``.
+    """
+    old = _read_json(old_bytes)
+    path = ARTEFACTS / INPUT_FORMS_INDEX
+    new = _read_json(path.read_bytes()) if path.is_file() else None
+    if not isinstance(new, dict):
+        return [
+            f"{INPUT_FORMS_INDEX} is missing or not a JSON object "
+            f"(it is one at {base_ref})"
+        ]
+    if not isinstance(old, dict):
+        old = {}
+    problems = []
+    for release in sorted(old):
+        if release not in new:
+            problems.append(
+                f"{INPUT_FORMS_INDEX} no longer lists {release}, "
+                f"which it lists at {base_ref}"
+            )
+        elif new[release] != old[release]:
+            problems.append(
+                f"{INPUT_FORMS_INDEX} changes the digest of {release} recorded "
+                f"at {base_ref}; a released supplement never changes"
+            )
+    return problems
+
+
 def append_only_problems(base_ref: str) -> list[str]:
     """Return how the artefacts change what ``base_ref`` holds, beyond additions.
 
     Every file under ``ARTEFACTS`` at ``base_ref`` must be on disk with the
-    same bytes, except ``index.json``, which is compared by meaning
-    (``index_append_problems``). The comparison is with the tip of
+    same bytes, except ``index.json`` and ``input_forms/index.json``, which
+    are compared by meaning (``index_append_problems`` and
+    ``input_forms_append_problems``). The current tree also needs complete, valid
+    supplements for all frozen leaves. The comparison is with the tip of
     ``base_ref``: a branch behind a base that has since gained a leaf lacks
     that leaf and fails until it is rebased onto the base.
     """
@@ -1694,8 +1974,9 @@ def append_only_problems(base_ref: str) -> list[str]:
     listing = _git("ls-tree", "-r", "-z", "--name-only", base_ref, "--", rel)
     if listing.returncode != 0:
         return [f"git ls-tree {base_ref} -- {rel} failed: {listing.stderr.strip()}"]
-    problems = []
-    for name in sorted(n for n in listing.stdout.split("\0") if n):
+    problems = input_forms_problems()
+    names = sorted(n for n in listing.stdout.split("\0") if n)
+    for name in names:
         sub = name[len(rel) + 1 :]
         shown = _git("show", f"{base_ref}:{name}", data=True)
         if shown.returncode != 0:
@@ -1704,6 +1985,9 @@ def append_only_problems(base_ref: str) -> list[str]:
         old = shown.stdout
         if sub == "index.json":
             problems += index_append_problems(old, base_ref)
+            continue
+        if sub == INPUT_FORMS_INDEX:
+            problems += input_forms_append_problems(old, base_ref)
             continue
         path = ARTEFACTS / sub
         if not path.is_file():
@@ -1715,6 +1999,20 @@ def append_only_problems(base_ref: str) -> list[str]:
             f"{sub} differs from {base_ref}; a released artefact never changes"
         )
     return problems
+
+
+def _check_report(supplements: bool) -> tuple[list[str], str]:
+    """Return the problems and success line of ``--check`` or ``--mark-pending``.
+
+    ``--check`` also checks the input-form supplements; ``check()`` does not,
+    because ``--release`` runs it before a new leaf can have its supplement.
+    """
+    if supplements:
+        return (
+            check() + input_forms_problems(),
+            "frozen configuration schemas and input-form supplements: OK",
+        )
+    return check(), "frozen configuration schemas: OK"
 
 
 def _report(problems: list[str], ok: str) -> int:
@@ -1805,7 +2103,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.mark_pending:
             mark_pending(args.mark_pending)
         if args.check or args.mark_pending:
-            return _report(check(), "frozen configuration schemas: OK")
+            return _report(*_check_report(supplements=args.check))
         if args.append_only:
             return _report(
                 append_only_problems(args.append_only),

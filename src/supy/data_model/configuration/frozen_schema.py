@@ -32,14 +32,15 @@ pending release has no schema here until the follow-up PR freezes it.
 (index, then manifest, then schema). A lineage label that holds several
 releases returns their schema when every one of them has the same
 ``schema.json`` digest, and is refused, naming the releases, when they
-differ. It does not say which release a YAML
-file belongs to, and the schemas are the exports alone, without the input
-forms each release's loader also accepted; gh#2734 adds both. A file's own
+differ. These schemas are the exports alone. ``input_schema`` extends a
+copy with separately measured input forms; ``matching_releases`` tests a
+document against those shapes for content-based resolution. A file's own
 ``schema_version`` is not a safe key either: releases 2026.1.28 and
 2026.4.3 themselves carried ``CURRENT_SCHEMA_VERSION`` ``"2025.12"``, but
 ``schema("2025.12")`` is the 2025.11.20 shape.
 
-Nothing user-facing reads these files yet: ``suews schema --version``,
+The converter and loader use these files for content-based resolution.
+``suews schema --version``,
 ``suews schema export`` and ``suews schema validate``, and the MCP
 ``suews://schema/{version}`` resource, still build the schema from the
 current models, whatever version they are asked for.
@@ -47,9 +48,12 @@ current models, whatever version they are asked for.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import hashlib
 import json
 from typing import Any
+
+from jsonschema import Draft202012Validator
 
 INDEX_FILENAME = "index.json"
 SCHEMA_FILENAME = "schema.json"
@@ -219,4 +223,163 @@ def schema(label: str) -> dict[str, Any]:
     return document
 
 
-__all__ = ["FrozenSchemaError", "schema"]
+__all__ = ["FrozenSchemaError", "candidate_releases", "input_schema", "matching_releases", "schema"]
+
+
+def input_schema(release: str) -> dict[str, Any]:
+    """Return a frozen shape extended by measured release input forms.
+
+    Supplements have their own digest index and pin the untouched schema digest.
+    No current model or current before validator participates in matching.
+    """
+    document = schema(release)
+    index = json.loads(_read("input_forms", "index.json"))
+    data = _read("input_forms", f"{release}.json")
+    if _digest(data) != index.get(release):
+        raise FrozenSchemaError(f"{release}: input-form digest does not match its index")
+    forms = json.loads(data)
+    lineages, pending = _read_index()
+    _, _, manifest = _resolve(release, lineages, pending)
+    if forms["schema_sha256"] != manifest["files"][SCHEMA_FILENAME]:
+        raise FrozenSchemaError(f"{release}: input forms belong to a different schema")
+    return assemble_input_schema(document, forms)
+
+
+def assemble_input_schema(document: dict, forms: dict) -> dict:
+    """Apply measured forms to a freshly decoded frozen schema in place."""
+    for name, properties in forms["properties"].items():
+        document["$defs"][name]["properties"].update(properties)
+    # Spellings of one field that the release refused together.
+    for name, pairs in forms["exclusive"].items():
+        document["$defs"][name]["allOf"] = [
+            {"not": {"required": pair}} for pair in pairs
+        ]
+    for name, alternative in forms["alternatives"].items():
+        definition = document["$defs"][name]
+        document["$defs"][name] = {"anyOf": [definition, alternative]}
+    if forms["bookkeeping"]:
+        document.setdefault("properties", {}).update(forms["bookkeeping"])
+    return document
+
+
+def candidate_releases(label: str | None) -> dict[str, str]:
+    """Return candidate release tags and lineages for an ambiguous file label."""
+    lineages, _ = _read_index()
+    return {
+        release: lineage
+        for lineage, releases in lineages.items()
+        for release in releases
+        if label is None or label == lineage
+        or _manifest(lineages, lineage, release)["current_schema_version"] == label
+    }
+
+
+_ALIAS_EXPANSION_LIMIT = 1_000_000
+# Leave headroom for downstream validators and migration steps using deepcopy.
+_MAX_CONTAINER_DEPTH = 128
+_CONTAINERS = (Mapping, list, tuple)
+
+
+def _plain_copy(value: Any, *, json_keys: bool = False) -> Any:
+    """Expand each edge independently after preflight, including frozen arrays."""
+    result = [None]
+    pending = [(result, 0, value)]
+    while pending:
+        target, key, node = pending.pop()
+        if isinstance(node, Mapping):
+            copy = {}
+            for raw_name, child in node.items():
+                # YAML profile maps can use integer keys. Release validators
+                # stringify them, but a collision would silently lose a value.
+                name = str(raw_name) if json_keys else raw_name
+                if json_keys and name in copy:
+                    raise FrozenSchemaError("configuration contains colliding mapping keys")
+                copy[name] = None
+                pending.append((copy, name, child))
+        elif isinstance(node, (list, tuple)):
+            copy = [None] * len(node)
+            pending.extend((copy, i, child) for i, child in enumerate(node))
+        else:
+            copy = node
+        target[key] = copy
+    return result[0]
+
+
+def plain_mapping_data(value: Any, *, detach: bool = False) -> Any:
+    """Bound expanded depth and alias cost before copying a configuration graph."""
+    if not isinstance(value, _CONTAINERS):
+        return value
+
+    # Record the running count on entry so a completed subtree can be
+    # charged again in full without visiting its children twice.
+    total = 0
+
+    def charge(count):
+        nonlocal total
+        total += count
+        if total > _ALIAS_EXPANSION_LIMIT:
+            raise ValueError(
+                "The YAML's aliases expand to more than "
+                f"{_ALIAS_EXPANSION_LIMIT:,} entries, including repeated entries."
+            )
+
+    def frame(node):
+        start = total
+        if isinstance(node, Mapping):
+            charge(1 + len(node))  # Each scalar key is an entry too.
+            if any(key is not None and not isinstance(key, (str, int, float)) for key in node):
+                raise ValueError("Configuration mapping keys must be scalar values.")
+            return (node, iter(node.values()), start, 1)
+        charge(1)
+        return (node, iter(node), start, 1)
+
+    measured: dict[int, tuple[int, int]] = {}
+    active = {id(value)}
+    stack = [frame(value)]
+    needs_copy = detach
+    while stack:
+        node, children, start, depth = stack[-1]
+        try:
+            child = next(children)
+        except StopIteration:
+            needs_copy |= type(node) not in {dict, list}
+            measured[id(node)] = total - start, depth
+            active.remove(id(node))
+            stack.pop()
+            if stack:
+                node, children, start, height = stack[-1]
+                stack[-1] = node, children, start, max(height, depth + 1)
+            continue
+
+        if not isinstance(child, _CONTAINERS):
+            charge(1)
+            continue
+        key = id(child)
+        if key in active:
+            raise ValueError("The YAML holds a recursive alias (a container containing itself).")
+        if key not in measured:
+            active.add(key)
+            stack.append(frame(child))
+            continue
+        child_size, child_depth = measured[key]
+        charge(child_size)
+        stack[-1] = node, children, start, max(depth, child_depth + 1)
+
+    # As in _expanded_size, expansion takes precedence over nesting.
+    if depth > _MAX_CONTAINER_DEPTH:
+        raise ValueError(f"Configuration nesting is too deep (limit {_MAX_CONTAINER_DEPTH}).")
+    return _plain_copy(value) if needs_copy else value
+
+
+def matching_releases(document: dict, label: str | None = None) -> list[str]:
+    """Test content against each candidate's frozen shape and input forms."""
+    document = plain_mapping_data(document)
+    if not isinstance(document, dict):
+        return []
+    content = _plain_copy(document, json_keys=True)
+    for key in ("schema_version", "version", "config_version"):
+        content.pop(key, None)
+    return [
+        release for release in candidate_releases(label)
+        if Draft202012Validator(input_schema(release)).is_valid(content)
+    ]

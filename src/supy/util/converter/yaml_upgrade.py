@@ -14,21 +14,36 @@ import calendar
 from collections.abc import Iterable, Mapping
 from contextlib import suppress
 from contextvars import ContextVar
-from pathlib import Path
 from copy import deepcopy
 from dataclasses import dataclass, field
 from functools import cache, wraps
 import math
 import numbers
+from pathlib import Path
 import sys
+from typing import Any, Callable, Optional, TextIO, Union
 import warnings
-from typing import Callable, Optional, Union
 
+from packaging.version import InvalidVersion as _InvalidVersion, Version as _PkgVersion
 import yaml
-from packaging.version import InvalidVersion as _InvalidVersion
-from packaging.version import Version as _PkgVersion
 
 from ...constants import C2K
+from ...data_model.configuration import CURRENT_SCHEMA_VERSION
+from ...data_model.configuration.frozen_schema import (
+    _ALIAS_EXPANSION_LIMIT,
+    _MAX_CONTAINER_DEPTH,
+    FrozenSchemaError,
+    candidate_releases,
+    matching_releases,
+    plain_mapping_data,
+)
+from ...data_model.configuration.migration import (
+    SchemaMigrator,
+    _is_unquoted_number,
+    _schema_label_value,
+    _unquoted_label_hint,
+)
+from ...data_model.configuration.version import SCHEMA_VERSIONS
 from ...data_model.core import field_names as ledger
 from ...data_model.core.field_names import (
     SpellingClashError,
@@ -45,8 +60,6 @@ from ...data_model.core.profile import (
     normalise_ten_minute_profile_mapping,
 )
 from ...data_model.core.state import validate_sdd_id
-from ...data_model.configuration import CURRENT_SCHEMA_VERSION
-from ...data_model.configuration.migration import SchemaMigrator
 from ...data_model.validation.required_fields import (
     NON_WATER_SURFACES,
     WATER_DISTRIBUTION_REQUIRED,
@@ -130,12 +143,13 @@ def _resolve_package_to_schema(version: str) -> str:
     """
     if version in _PACKAGE_TO_SCHEMA:
         return _PACKAGE_TO_SCHEMA[version]
-    # Two labels have no schema of their own (known limits until labels are
-    # read from content, gh#2734): ``0.1``, written by releases 2025.10.15 and
-    # 2025.11.20, starts from the oldest release schema; ``2026.5.devN``, the
-    # collapsed 2026.5 development cycle, starts from the released ``2026.5``.
+    # A reused label cannot be resolved without the document's content.
     if version == "0.1":
-        return min(set(_PACKAGE_TO_SCHEMA.values()), key=_schema_sort_key)
+        raise YamlUpgradeError(
+            "Label '0.1' requires content-based resolution; candidates are "
+            f"{', '.join(_LABEL_0_1_RELEASES)}. Specify -f <release tag>."
+        )
+    # The collapsed development cycle retains its released migration route.
     try:
         parsed = _PkgVersion(version)
     except _InvalidVersion:
@@ -160,13 +174,10 @@ _LABEL_0_1_RELEASES = ("2025.10.15", "2025.11.20")
 def _signature_agrees(signature: str, source_schema: str) -> bool:
     """Say whether a file's label is consistent with the schema of ``--from``.
 
-    ``0.1`` was written by two releases with different schemas, so it agrees
-    with the schema of either; any other label agrees with its own schema.
+    Reused labels agree with any release that wrote them.
     """
-    if signature == "0.1":
-        return source_schema in {
-            _PACKAGE_TO_SCHEMA.get(release) for release in _LABEL_0_1_RELEASES
-        }
+    if signature in {"0.1", "2025.12", "2026.5"}:
+        return source_schema in candidate_releases(signature).values()
     return _resolve_package_to_schema(signature) == source_schema
 
 
@@ -430,6 +441,20 @@ def _identity(cfg: dict) -> dict:
     return cfg
 
 
+def _january_ten_minute_profile_default() -> dict:
+    """Return release 2026.1.28's constructor default for ``TenMinuteProfile``.
+
+    That release turned an empty mapping (``{}``) given for a
+    ``TenMinuteProfile`` field, ``HeatingSetpointTemperature`` and
+    ``CoolingSetpointTemperature`` included, into a uniform ``1/144`` value
+    in each of the 144 ten-minute bins of both day types
+    (``TenMinuteProfile.__init_default_values__`` in
+    ``src/supy/data_model/core/profile.py`` at tag 2026.1.28).
+    """
+    bins = {str(i): 1.0 / 144.0 for i in range(1, 145)}
+    return {"working_day": dict(bins), "holiday": dict(bins)}
+
+
 def _split_profile_fields(building_archetype: dict) -> bool:
     """Split pre-#1261 profile-shaped setpoint fields into scalar + Profile.
 
@@ -439,6 +464,9 @@ def _split_profile_fields(building_archetype: dict) -> bool:
     `*Profile` sibling. This function keeps the user's hourly values intact by
     relocating them and synthesising a scalar from the first working-day
     value (falling back to a schema-default if the profile is absent).
+    An empty mapping, which release 2026.1.28 read as its default profile,
+    is materialised as that profile first and keeps the schema-default
+    scalar.
 
     Returns True iff at least one profile-shaped field was actually relocated
     into a `*Profile` sibling. Callers use this signal to decide whether the
@@ -455,12 +483,17 @@ def _split_profile_fields(building_archetype: dict) -> bool:
     """
     if not isinstance(building_archetype, dict):
         return False
-    to_split: list[tuple[str, float, dict]] = []
+    to_split: list[tuple[str, float, dict, bool]] = []
     for name, default_scalar in _PROFILE_RENAME_PAIRS:
         old = building_archetype.get(name)
         if not isinstance(old, dict):
             continue
-        if "working_day" not in old and "holiday" not in old:
+        # An empty mapping was the release's whole default profile, not an
+        # absent one: materialise it so the schedule it ran with survives.
+        materialised = old == {}
+        if materialised:
+            old = _january_ten_minute_profile_default()
+        elif "working_day" not in old and "holiday" not in old:
             continue
         destination = name + "Profile"
         if building_archetype.get(destination) is not None:
@@ -471,13 +504,15 @@ def _split_profile_fields(building_archetype: dict) -> bool:
                 f"{building_archetype[destination]!r}. Keep only one of the two "
                 "profiles and convert again."
             )
-        to_split.append((name, default_scalar, old))
+        to_split.append((name, default_scalar, old, materialised))
     split_any = False
-    for name, default_scalar, old in to_split:
+    for name, default_scalar, old, materialised in to_split:
         building_archetype[name + "Profile"] = old
         scalar = default_scalar
         working_day = old.get("working_day")
-        if isinstance(working_day, dict) and working_day:
+        # A materialised default profile holds no setpoint the user chose;
+        # the scalar fallback keeps the valid schema default instead of 1/144.
+        if not materialised and isinstance(working_day, dict) and working_day:
             first_value = next(iter(working_day.values()), None)
             if isinstance(first_value, (int, float)):
                 scalar = float(first_value)
@@ -640,11 +675,17 @@ def _format_stebbs_leaf_alias_conflicts(
     )
 
 
+# Readable names the June 2026.6.5 release resolved for the flat master
+# toggle before decomposing it (case-insensitive, surrounding blanks ignored).
+_STEBBS_MASTER_NAMES = {"none": 0, "default": 1, "provided": 2}
+
+
 def _decompose_stebbs_master_value(entry):
     """Decompose a legacy flat `stebbs` master toggle into (enabled, params).
 
     Returns RefValue-wrapped scalars. 0 -> (False, 1); 1 -> (True, 1);
-    2 -> (True, 2).
+    2 -> (True, 2). The readable names ``none``, ``default`` and
+    ``provided`` stand for 0, 1 and 2, as in the release that accepted them.
     """
     ref = entry.get("ref") if isinstance(entry, dict) else None
 
@@ -661,6 +702,8 @@ def _decompose_stebbs_master_value(entry):
         )
 
     raw = entry.get("value") if isinstance(entry, dict) and "value" in entry else entry
+    if isinstance(raw, str) and raw.strip().lower() in _STEBBS_MASTER_NAMES:
+        raw = _STEBBS_MASTER_NAMES[raw.strip().lower()]
     if isinstance(raw, bool):
         code = int(raw)
     elif isinstance(raw, int):
@@ -709,7 +752,7 @@ def _apply_stebbs_physics_fold(cfg: dict) -> None:
     }
     already_nested = isinstance(existing, dict) and (
         any(k in existing for k in nested_keys)
-        or (existing and ledger.is_fold_block_mapping("ModelPhysics", "stebbs", existing))
+        or ledger.is_fold_block_mapping("ModelPhysics", "stebbs", existing)
     )
 
     if already_nested:
@@ -2289,10 +2332,10 @@ def _is_legacy_zero_wu(wu: object) -> bool:
         return False
     if wu.get("ref") is not None:
         return False
-    for field in ("wu_total", "wu_auto", "wu_manual"):
-        if field not in wu:
+    for water_use_field in ("wu_total", "wu_auto", "wu_manual"):
+        if water_use_field not in wu:
             continue
-        entry = wu[field]
+        entry = wu[water_use_field]
         if _is_real_zero(entry):
             continue
         if (
@@ -4035,7 +4078,7 @@ def fold_stebbs_physics(
     nested_already = (
         isinstance(existing, Mapping)
         and not _loader_is_stebbs_refvalue_scalar(existing)
-        and any(k in existing for k in nested_keys)
+        and (not existing or any(k in existing for k in nested_keys))
     )
 
     moved: list[str] = []
@@ -4138,7 +4181,7 @@ def _has_legacy_stebbs_switches(physics: dict) -> bool:
     block = physics.get("stebbs")
     if block is None:
         return False
-    if not isinstance(block, Mapping) or set(block) <= {"value", "ref"}:
+    if not isinstance(block, Mapping) or (block and set(block) <= {"value", "ref"}):
         return True
     return any(
         old != new and old in block for old, new in _stebbs_physics_leaf_renames()
@@ -4514,74 +4557,81 @@ def _refuse_spelling_clashes(cfg: dict) -> None:
         raise YamlSpellingClashError(clashes[0].location, clashes)
 
 
-# How many entries YAML aliases (and merge keys) may repeat when a document
-# is read. Sharing a few blocks between sites stays far below it; an alias
-# bomb (nested aliases that each repeat the last level many times) or a long
-# chain of merge keys passes it at once.
-_ALIAS_EXPANSION_LIMIT = 1_000_000
-
-
-def _expanded_size(root: yaml.Node) -> tuple[int, int]:
-    """Return (entries once every alias is expanded, distinct entries) of a node graph.
-
-    Counted on the composed graph, before any Python object is built, so
-    the count bounds the work of construction (merge keys included) as well
-    as of :func:`_detached`. Each node is sized once, so the count costs one
-    pass over the graph however far the aliases would expand; a node an
-    alias names again adds its size again. A recursive alias raises
-    :class:`YamlUpgradeError`.
-    """
-    sizes: dict[int, int] = {}
-    open_nodes: set[int] = set()
-
-    def size(node: yaml.Node) -> int:
-        key = id(node)
-        if key in sizes:
-            return sizes[key]
-        if key in open_nodes:
-            raise YamlUpgradeError(
-                "The YAML holds a recursive alias (a mapping or list that "
-                "contains itself); the converter cannot write it out."
-            )
-        open_nodes.add(key)
+def _expanded_size(root: yaml.Node, *, drop_self_merges: bool = False) -> int:
+    """Measure every edge before construction, including keys and unflattened merges."""
+    def frame(node):
         if isinstance(node, yaml.MappingNode):
-            children = [part for pair in node.value for part in pair]
+            if drop_self_merges:
+                # Public validation accepts a direct <<: *self as a no-op.
+                # Remove that edge before measurement AND construction. All
+                # ordinary aliases and indirect merge cycles remain subject to checks.
+                node.value = [
+                    (key, value) for key, value in node.value
+                    if not (key.tag == "tag:yaml.org,2002:merge" and value is node)
+                ]
+            children = (part for pair in node.value for part in pair)
         elif isinstance(node, yaml.SequenceNode):
-            children = node.value
+            children = iter(node.value)
         else:
-            children = []
-        total = 1 + sum(size(child) for child in children)
-        open_nodes.discard(key)
-        sizes[key] = total
-        return total
+            return node, iter(()), 1, 0
+        return node, children, 1, 1
 
-    expanded = size(root)
-    return expanded, len(sizes)
+    measured: dict[yaml.Node, tuple[int, int]] = {}
+    active = {root}
+    stack = [frame(root)]
+    while stack:
+        node, children, size, height = stack[-1]
+        if size > _ALIAS_EXPANSION_LIMIT:
+            raise YamlUpgradeError(
+                "The YAML's aliases expand to more than "
+                f"{_ALIAS_EXPANSION_LIMIT:,} entries."
+            )
+        child = next(children, None)
+        if child is None:
+            measured[node] = size, height
+            active.remove(node)
+            stack.pop()
+            if not stack:
+                # Prefer the expansion diagnostic when both limits are exceeded.
+                if height > _MAX_CONTAINER_DEPTH:
+                    raise YamlUpgradeError(
+                        f"YAML nesting is too deep (limit {_MAX_CONTAINER_DEPTH})."
+                    )
+                return size
+            child = node
+            node, children, size, height = stack[-1]
+        elif child in active:
+            raise YamlUpgradeError("The YAML holds a recursive alias.")
+        elif child not in measured:
+            active.add(child)
+            stack.append(frame(child))
+            continue
+
+        # An alias contributes the full height even if first seen near the root.
+        count, depth = measured[child]
+        stack[-1] = node, children, size + count, max(height, 1 + depth)
 
 
-def load_yaml_bounded(text: str) -> object:
-    """Read YAML *text* as ``yaml.safe_load`` does, refusing an alias bomb first.
+def load_yaml_bounded(text: str | TextIO, *, drop_self_merges: bool = False) -> object:
+    """Read YAML text or a named stream as ``yaml.safe_load`` does, refusing an alias bomb first.
 
     The document is composed and its expanded size measured on the node
     graph before any Python object is built: more than
-    :data:`_ALIAS_EXPANSION_LIMIT` repeated entries (aliases and merge keys
-    included), or a recursive alias, raises :class:`YamlUpgradeError`.
+    :data:`_ALIAS_EXPANSION_LIMIT` entries (aliases and merge keys
+    included), excessive depth or a recursive alias raises :class:`YamlUpgradeError`.
     Malformed YAML raises ``yaml.YAMLError`` as ``yaml.safe_load`` does.
-    Places an alias names still share one Python object.
+    Places an alias names still share one Python object. Only the validation
+    reader drops direct self-merges before measuring the graph.
     """
     loader = yaml.SafeLoader(text)
     try:
         root = loader.get_single_node()
         if root is None:
             return None
-        expanded, distinct = _expanded_size(root)
-        if expanded - distinct > _ALIAS_EXPANSION_LIMIT:
-            raise YamlUpgradeError(
-                "The YAML's aliases expand to more than "
-                f"{_ALIAS_EXPANSION_LIMIT:,} repeated entries; the converter "
-                "refuses it rather than expand it."
-            )
+        _expanded_size(root, drop_self_merges=drop_self_merges)
         return loader.construct_document(root)
+    except RecursionError as exc:
+        raise YamlUpgradeError("YAML nesting is too deep or contains a recursive alias.") from exc
     finally:
         loader.dispose()
 
@@ -4599,107 +4649,77 @@ def _load_detached(text: str) -> object:
     return _detached(load_yaml_bounded(text))
 
 
-def _expanded_python_size(root: object) -> tuple[int, int]:
-    """Return (expanded entries, distinct entries) for a Python dict/list graph.
-
-    Mirrors :func:`_expanded_size` on composed YAML nodes: each distinct
-    container is sized once with cycle detection, so shared scalar-heavy
-    containers (for example a large list referenced many times) are measured
-    and rejected before any copying takes place.
-    """
-    sizes: dict[int, int] = {}
-    open_ids: set[int] = set()
-    distinct = 0
-
-    def size(node: object) -> int:
-        nonlocal distinct
-        if not isinstance(node, (dict, list)):
-            return 1
-        key = id(node)
-        if key in sizes:
-            return sizes[key]
-        if key in open_ids:
-            raise YamlUpgradeError(
-                "The YAML holds a recursive alias (a mapping or list that "
-                "contains itself); the converter cannot write it out."
-            )
-        open_ids.add(key)
-        try:
-            distinct += 1
-            total = 1
-            if isinstance(node, dict):
-                for _name, value in node.items():
-                    distinct += 1
-                    total += 1
-                    if isinstance(value, (dict, list)):
-                        total += size(value)
-                    else:
-                        distinct += 1
-                        total += 1
-            else:
-                for value in node:
-                    if isinstance(value, (dict, list)):
-                        total += size(value)
-                    else:
-                        distinct += 1
-                        total += 1
-        finally:
-            open_ids.discard(key)
-        sizes[key] = total
-        return total
-
-    expanded = size(root)
-    if not isinstance(root, (dict, list)):
-        distinct = 1
-    return expanded, distinct
-
-
-def _detached(cfg: object) -> object:
-    """Return a copy of *cfg* in which no two places share a mapping or list.
-
-    Preflights the Python object graph for cyclic containers and bounds total
-    repeated entries by :data:`_ALIAS_EXPANSION_LIMIT` before copying, so
-    direct Python-dict callers of :func:`migrate_document` are protected
-    identically to YAML-text callers.
-    """
-    expanded, distinct = _expanded_python_size(cfg)
-    if expanded - distinct > _ALIAS_EXPANSION_LIMIT:
-        raise YamlUpgradeError(
-            "The YAML's aliases expand to more than "
-            f"{_ALIAS_EXPANSION_LIMIT:,} repeated entries; the converter "
-            "refuses it rather than expand it."
-        )
-
-    def copy_node(node: object) -> object:
-        if isinstance(node, dict):
-            return {name: copy_node(value) for name, value in node.items()}
-        if isinstance(node, list):
-            return [copy_node(value) for value in node]
-        return node
-
-    return copy_node(cfg)
+def _detached(cfg: object, *, detach: bool = True) -> object:
+    """Normalise mappings and translate graph refusals to converter errors."""
+    try:
+        return plain_mapping_data(cfg, detach=detach)
+    except ValueError as exc:
+        raise YamlUpgradeError(str(exc)) from exc
 
 
 def _detect_signature(cfg: dict) -> str | None:
     """Return the raw schema signature from the YAML dict, or None if missing.
 
-    Distinct from `SchemaMigrator.auto_detect_version`, which falls back to
-    the current schema when no signature is found. Here we want to know
-    whether a signature is *actually present* so the CLI can nudge the user
-    to supply `--from` when it isn't.
+    Keep absence distinct from a resolved shape so the resolver can test
+    unlabelled content against the frozen release candidates.
     """
     for key in ("schema_version", "version", "config_version"):
         if key in cfg:
-            return str(cfg[key])
+            return None if cfg[key] is None else str(cfg[key])
     return None
+
+
+def resolve_document_schema(cfg: dict, from_version: str | None = None) -> str:
+    """Resolve a source shape, refusing absent or ambiguous content evidence.
+
+    A release tag supplied explicitly is authoritative. Reused file labels
+    and unlabelled inputs require exactly one fit against released shapes.
+    """
+    cfg = _detached(cfg, detach=False)
+    if from_version in _PACKAGE_TO_SCHEMA:
+        return _PACKAGE_TO_SCHEMA[from_version]
+    label = from_version if from_version is not None else _detect_signature(cfg)
+    if label is not None and label not in {"0.1", "2025.12", "2026.5"}:
+        source = _resolve_package_to_schema(label)
+        raw_label = cfg.get("schema_version")
+        if (
+            from_version is None
+            and _is_unquoted_number(raw_label)
+            and source not in SCHEMA_VERSIONS
+        ):
+            raise YamlUpgradeError(
+                f"No migration path available from schema {label} "
+                "(no SUEWS release used that schema)"
+                + _unquoted_label_hint(raw_label)
+            )
+        return source
+    try:
+        candidates = candidate_releases(label)
+        matches = matching_releases(cfg, label)
+    except FrozenSchemaError as exc:
+        raise YamlUpgradeError(f"Cannot resolve configuration shape: {exc}") from exc
+    if len(matches) == 1:
+        return candidates[matches[0]]
+    _refuse_spelling_clashes(cfg)
+    description = "no label" if label is None else f"label {label!r}"
+    outcome = "no release fits" if not matches else f"several releases fit: {', '.join(matches)}"
+    raise YamlUpgradeError(
+        f"Cannot resolve configuration with {description}: {outcome}. "
+        f"Candidates: {', '.join(candidates)}. "
+        "Select the source with 'suews convert -f <release tag>'; in the "
+        "library, pass "
+        "the release tag as from_ver= to upgrade_yaml() or "
+        "convert_soil_observation_files(), or as from_version= to "
+        "SchemaMigrator.migrate()."
+    )
 
 
 @dataclass
 class CurrentSchemaDocument:
     """A document brought to the current schema in memory.
 
-    ``source_label`` is the ``schema_version`` the document carried, or None
-    when it was already current or unlabelled. ``advisories`` are the
+    ``source_label`` is the label the document carried; it is None for
+    unlabelled or already-current input. ``advisories`` are the
     converter's messages that need the user's attention; routine renames are
     left out.
     """
@@ -4722,24 +4742,29 @@ def to_current_schema(document) -> CurrentSchemaDocument:
     The one place that decides what an older document means for loading:
     every mapping route of ``SUEWSConfig`` and ``suews validate`` read labels
     through it. It runs the same conversion routes as ``suews convert``. An
-    unlabelled document, or one labelled with the current schema, is
-    returned unchanged (the loader reads it strictly). A document labelled
+    unlabelled document is loaded strictly as current; an explicit reused
+    label requires exactly one frozen release fit. A current label is returned
+    unchanged. A document labelled
     with an older schema is converted by that schema's route and stamped
     current. A label with no route, newer or unknown, raises
     ``YamlUpgradeError``: its fields cannot be assumed to mean what today's
     fields mean.
     """
-    if not isinstance(document, dict) or "schema_version" not in document:
+    document = _detached(document, detach=False)
+    if not isinstance(document, dict) or document.get("schema_version") is None:
         return CurrentSchemaDocument(document)
-    raw_label = document["schema_version"]
-    if isinstance(raw_label, bool) or not isinstance(raw_label, (str, int, float)):
+    raw_label = document.get("schema_version")
+    label = _schema_label_value(raw_label)
+    if not isinstance(label, str):
         # Not a version at all: left for the loader to refuse (it is not
         # converted, and no conversion route is guessed from it).
         return CurrentSchemaDocument(document)
-    label = str(raw_label)
     if label == CURRENT_SCHEMA_VERSION:
+        if _is_unquoted_number(raw_label):
+            document = {**document, "schema_version": label}
         return CurrentSchemaDocument(document)
-    source = _resolve_package_to_schema(label)
+    source = resolve_document_schema(document)
+    label = label or source
     if source == CURRENT_SCHEMA_VERSION:
         return CurrentSchemaDocument(document)
     handler = _HANDLERS.get((source, CURRENT_SCHEMA_VERSION))
@@ -4768,7 +4793,7 @@ def to_current_schema(document) -> CurrentSchemaDocument:
     messages: list = []
     token = _LOG_SINK.set(messages)
     try:
-        converted = apply_migration_handler(handler, deepcopy(document))
+        converted = apply_migration_handler(handler, _detached(document))
     finally:
         _LOG_SINK.reset(token)
     converted["schema_version"] = CURRENT_SCHEMA_VERSION
@@ -4853,8 +4878,11 @@ def upgrade_yaml(
     output_path : str or Path
         Destination for the upgraded YAML.
     from_ver : str, optional
-        Source schema version or release tag. When omitted, the source version
-        is auto-detected from the YAML's `schema_version` / `version` field.
+        Source schema version or release tag. By default the converter reads
+        the YAML's ``schema_version`` or ``version`` field. For unlabelled YAML
+        it infers the source if exactly one release matches the content.
+        If several releases match or none does, pass a release tag as
+        ``from_ver`` (CLI ``-f <release tag>``).
     """
     input_path = Path(input_path)
     output_path = Path(output_path)
@@ -4866,16 +4894,13 @@ def upgrade_yaml(
     _refuse_spelling_clashes(cfg)
 
     if from_ver is None:
+        source_schema = resolve_document_schema(cfg)
         if signature is None:
-            raise YamlUpgradeError(
-                "No schema_version field found. This YAML predates the "
-                f"v{CURRENT_SCHEMA_VERSION} schema. Re-run with -f/--from "
-                "<tag> to specify the source version explicitly."
-            )
-        source_schema = _resolve_package_to_schema(signature)
-        _log(f"[yaml-upgrade] Detected schema version from file: {signature}")
+            _log(f"[yaml-upgrade] Inferred source schema from content: {source_schema}")
+        else:
+            _log(f"[yaml-upgrade] Detected schema version from file: {signature}")
     else:
-        source_schema = _resolve_package_to_schema(from_ver)
+        source_schema = resolve_document_schema(cfg, from_ver)
         if signature is not None and not _signature_agrees(signature, source_schema):
             _log(
                 f"[yaml-upgrade] WARNING: user-supplied --from={from_ver} "

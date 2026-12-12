@@ -229,7 +229,7 @@ def _is_stebbs_nested_block(entry):
     return (
         isinstance(entry, Mapping)
         and not _is_stebbs_refvalue_scalar(entry)
-        and any(key in entry for key in _STEBBS_NESTED_KEYS)
+        and (not entry or any(key in entry for key in _STEBBS_NESTED_KEYS))
     )
 
 

@@ -492,10 +492,12 @@ def test_document_rsl_default_fraction():
     )
 
 
-def test_document_unnamed_dyohm():
+@pytest.mark.parametrize("grid", [{}, {"gridiv": "01"}])
+def test_r3_unnamed_dyohm(grid):
     def mutate(data):
         _building_dyohm_zero_lambda_c(data)
         del data["sites"][0]["name"], data["sites"][0]["gridiv"]
+        data["sites"][0].update(grid)
 
     hits = _messages_containing(_validate(mutate), "lambda_c (0.0) must be greater")
     assert len(hits) == 1 and "test site, gridiv=1" in hits[0]

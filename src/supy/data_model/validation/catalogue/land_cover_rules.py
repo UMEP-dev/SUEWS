@@ -41,9 +41,6 @@ from ..rules.typed_view import (
 )
 from .rules_core import RulesRegistry, ValidationResult
 
-#: Model defaults used where the document omits the value.
-_SITE_NAME_DEFAULT = "test site"
-_SITE_GRIDIV_DEFAULT = 1
 _VEGETATED_NAMES: tuple[str, ...] = tuple(name for name, _ in VEGETATED_SURFACES)
 
 
@@ -53,19 +50,8 @@ def _view(context) -> TypedConfigView:
     )
 
 
-def _site_name(site) -> str:
-    """Return the site name the loaded model carries (its default when omitted)."""
-    raw = get_ref_or_bare(site.raw, "name")
-    return _SITE_NAME_DEFAULT if raw is None else str(raw)
-
-
-def _site_gridiv(site) -> Any:
-    gridiv = site.gridid
-    return _SITE_GRIDIV_DEFAULT if gridiv is None else gridiv
-
-
 def _site_label(site) -> str:
-    return format_site_label(_site_name(site), _site_gridiv(site), site.index)
+    return format_site_label(site.model_name, site.model_gridiv, site.index)
 
 
 def _surface(site, name: str) -> Mapping[str, Any] | None:
@@ -103,7 +89,7 @@ def _when_observed_soil_moisture(view: TypedConfigView) -> bool:
 
 def _from_violation(violation: InvariantViolation, site) -> ValidationResult:
     return ValidationResult.from_violation(
-        replace(violation, site_index=site.index, site_gridid=site.gridid)
+        replace(violation, site_index=site.index, site_gridid=site.model_gridiv)
     )
 
 
@@ -115,7 +101,7 @@ def _issue_result(
         category="LAND_COVER",
         parameter=f"{surface}.{issue['param']}",
         site_index=site.index,
-        site_gridid=site.gridid,
+        site_gridid=site.model_gridiv,
         message=issue["error_text"],
         suggested_value=issue["fix"],
         code=code,
@@ -134,6 +120,8 @@ def _issue_result(
     blocking_class="invariant",
     fix="none",
     reads=(
+        "sites.*.name",
+        "sites.*.gridiv",
         "sites.*.properties.land_cover",
         "sites.*.initial_states",
         "strict_initial_state_bounds",
@@ -160,12 +148,15 @@ def validate_vegetation_albedo_range(context) -> list[ValidationResult]:
     list of ValidationResult
         One result per finding (empty when nothing is reported).
     """
+    from ...core.site import VegetatedSurfaceProperties  # ruff: ignore[import-outside-top-level]
+
+    fields = VegetatedSurfaceProperties.model_fields
     view = _view(context)
     strict_raw = get_ref_or_bare(view.raw, "strict_initial_state_bounds", True)
     strict = model_bool(strict_raw, default=True)
     results: list[ValidationResult] = []
     for site in view.sites:
-        site_name = _site_name(site)
+        site_name = site.model_name
         initial_states = site.initial_states
         for surface, description in VEGETATED_SURFACES:
             props = _surface(site, surface)
@@ -181,8 +172,12 @@ def validate_vegetation_albedo_range(context) -> list[ValidationResult]:
                 site_name=site_name,
                 surface=surface,
                 description=description,
-                alb_min=numeric_scalar(get_value_safe(props, "alb_min")),
-                alb_max=numeric_scalar(get_value_safe(props, "alb_max")),
+                alb_min=numeric_scalar(
+                    get_value_safe(props, "alb_min", fields["alb_min"].default)
+                ),
+                alb_max=numeric_scalar(
+                    get_value_safe(props, "alb_max", fields["alb_max"].default)
+                ),
                 alb_id=alb_id,
                 strict_initial_state_bounds=strict,
             )
@@ -193,7 +188,7 @@ def validate_vegetation_albedo_range(context) -> list[ValidationResult]:
                     category="INITIAL_STATES",
                     parameter=f"initial_states.{surface}.alb_id",
                     site_index=site.index,
-                    site_gridid=site.gridid,
+                    site_gridid=site.model_gridiv,
                     message=f"Relaxed initial-state bound (legacy): {msg}",
                     code="INITIAL_STATES.ALB_ID.RELAXED_BOUND",
                 )
@@ -207,7 +202,11 @@ def validate_vegetation_albedo_range(context) -> list[ValidationResult]:
     category="LAND_COVER",
     blocking_class="invariant",
     fix="none",
-    reads=("sites.*.properties.land_cover.dectr",),
+    reads=(
+        "sites.*.name",
+        "sites.*.gridiv",
+        "sites.*.properties.land_cover.dectr",
+    ),
     when_description="always",
     level="config_runnable",
 )
@@ -228,6 +227,9 @@ def validate_deciduous_porosity_range(context) -> list[ValidationResult]:
     list of ValidationResult
         One result per finding (empty when nothing is reported).
     """
+    from ...core.site import DectrProperties  # ruff: ignore[import-outside-top-level]
+
+    fields = DectrProperties.model_fields
     view = _view(context)
     results: list[ValidationResult] = []
     for site in view.sites:
@@ -235,9 +237,21 @@ def validate_deciduous_porosity_range(context) -> list[ValidationResult]:
         if props is None:
             continue
         violations = check_deciduous_porosity_range(
-            site_name=_site_name(site),
-            pormin=numeric_scalar(get_value_safe(props, "porosity_min_deciduous")),
-            pormax=numeric_scalar(get_value_safe(props, "porosity_max_deciduous")),
+            site_name=site.model_name,
+            pormin=numeric_scalar(
+                get_value_safe(
+                    props,
+                    "porosity_min_deciduous",
+                    fields["porosity_min_deciduous"].default,
+                )
+            ),
+            pormax=numeric_scalar(
+                get_value_safe(
+                    props,
+                    "porosity_max_deciduous",
+                    fields["porosity_max_deciduous"].default,
+                )
+            ),
         )
         results.extend(_from_violation(v, site) for v in violations)
     return results
@@ -263,7 +277,11 @@ def _waterdist_values(entry: Any) -> Mapping[str, Any] | None:
     category="LAND_COVER",
     blocking_class="invariant",
     fix="none",
-    reads=("sites.*.properties.land_cover",),
+    reads=(
+        "sites.*.name",
+        "sites.*.gridiv",
+        "sites.*.properties.land_cover",
+    ),
     when_description="always",
     level="config_runnable",
 )
@@ -292,7 +310,7 @@ def validate_water_distribution_routing(context) -> list[ValidationResult]:
     results: list[ValidationResult] = []
     for site in view.sites:
         site_label = (
-            f"sites[{site.index}] ({_site_name(site)}, gridiv={_site_gridiv(site)})"
+            f"sites[{site.index}] ({site.model_name}, gridiv={site.model_gridiv})"
         )
         for surface in WATER_DISTRIBUTION_SURFACE_ORDER:
             props = _surface(site, surface)
@@ -316,7 +334,7 @@ def validate_water_distribution_routing(context) -> list[ValidationResult]:
                     category="LAND_COVER",
                     parameter=f"{surface}.waterdist",
                     site_index=site.index,
-                    site_gridid=site.gridid,
+                    site_gridid=site.model_gridiv,
                     message=format_water_distribution_error(
                         site_label, surface, detail
                     ),
@@ -352,7 +370,11 @@ def _iter_active_surfaces(
     category="LAND_COVER",
     blocking_class="invariant",
     fix="none",
-    reads=("sites.*.properties.land_cover",),
+    reads=(
+        "sites.*.name",
+        "sites.*.gridiv",
+        "sites.*.properties.land_cover",
+    ),
     when=_when_active_non_water,
     when_description="active non-water surfaces (sfr > 0)",
     level="config_runnable",
@@ -402,7 +424,11 @@ def validate_soil_depth_capacity(context) -> list[ValidationResult]:
     category="LAND_COVER",
     blocking_class="invariant",
     fix="none",
-    reads=("sites.*.properties.land_cover",),
+    reads=(
+        "sites.*.name",
+        "sites.*.gridiv",
+        "sites.*.properties.land_cover",
+    ),
     when=_when_active_vegetation,
     when_description="active vegetated surfaces (sfr > 0)",
     level="config_runnable",
@@ -462,7 +488,11 @@ def _drain_params_absent(params: Any) -> bool:
     category="LAND_COVER",
     blocking_class="invariant",
     fix="none",
-    reads=("sites.*.properties.land_cover",),
+    reads=(
+        "sites.*.name",
+        "sites.*.gridiv",
+        "sites.*.properties.land_cover",
+    ),
     when=_when_active_non_water,
     when_description="active non-water surfaces (sfr > 0)",
     level="config_runnable",
@@ -526,7 +556,11 @@ def validate_drainage_coefficients(context) -> list[ValidationResult]:
     category="LAND_COVER",
     blocking_class="advisory",
     fix="none",
-    reads=("sites.*.properties.land_cover",),
+    reads=(
+        "sites.*.name",
+        "sites.*.gridiv",
+        "sites.*.properties.land_cover",
+    ),
     depends_on=("land_cover",),
     when=_when_active_vegetation,
     when_description="active vegetated surfaces (sfr > 0)",
@@ -558,7 +592,7 @@ def check_land_cover_lai_ranges(context) -> list[ValidationResult]:
     view = _view(context)
     results: list[ValidationResult] = []
     for site in view.sites:
-        site_name = _site_name(site)
+        site_name = site.model_name
         for surface in ("grass", "dectr", "evetr"):
             props = _surface(site, surface)
             if props is None:
@@ -585,7 +619,7 @@ def check_land_cover_lai_ranges(context) -> list[ValidationResult]:
                         category="LAND_COVER",
                         parameter=f"{surface}.lai",
                         site_index=site.index,
-                        site_gridid=site.gridid,
+                        site_gridid=site.model_gridiv,
                         message=msg,
                         suggested_value=(
                             "Set lai_min <= lai_max and base_temperature <= gdd_full"
@@ -640,6 +674,8 @@ def _soil_observation_site(site) -> SoilObservationSite:
     blocking_class="invariant",
     fix="none",
     reads=(
+        "sites.*.name",
+        "sites.*.gridiv",
         "model.physics.soil_moisture",
         "sites.*.properties.soil_observation",
         "sites.*.properties.land_cover",
@@ -687,7 +723,7 @@ def validate_soil_observation_consistency(context) -> list[ValidationResult]:
                 category="SOIL_OBSERVATION",
                 parameter="soil_observation",
                 site_index=None if site is None else site.index,
-                site_gridid=None if site is None else site.gridid,
+                site_gridid=None if site is None else site.model_gridiv,
                 message=message,
                 suggested_value=(
                     "Make soil_observation and the land-cover soil stores agree, "

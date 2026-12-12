@@ -740,6 +740,8 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
 _STEBBS_MASTER = "model.physics.stebbs.enabled"
 _STEBBS_READS = (
     "model.physics.stebbs",
+    "sites.*.name",
+    "sites.*.gridiv",
     "sites.*.properties.stebbs",
     "sites.*.properties.building_archetype",
 )
@@ -786,7 +788,7 @@ def _findings(site, parameter, code, errors):
             category="MODEL_OPTIONS",
             parameter=parameter,
             site_index=site.index,
-            site_gridid=site.gridid,
+            site_gridid=site.model_gridiv,
             message=error,
             code=code,
         )
@@ -819,7 +821,7 @@ def check_blocks(context):
     results = []
     for site in view.sites:
         errors = checks.check_stebbs_blocks(
-            site.name,
+            site.model_name,
             enabled=active,
             shared={key: _parameter(site, "stebbs", key) for key in shared},
             stebbs_present=site.properties.get("stebbs", {}) is not None,
@@ -835,7 +837,8 @@ def _profiles(site):
             site.building_archetype if section == "building_archetype" else site.stebbs
         )
         profile = site.scalar(block, key)
-        if isinstance(profile, Mapping):
+        # TenMinuteProfile(**{}) supplies two complete uniform days.
+        if isinstance(profile, Mapping) and profile:
             yield f"{section}.{key}", profile
 
 
@@ -855,7 +858,7 @@ def check_profile_keys(context):
                     continue
                 path = f"{name}.{day}"
                 _, error = checks.check_ten_minute_keys(
-                    profile[day], f"{site.name}: {path}"
+                    profile[day], f"{site.model_name}: {path}"
                 )
                 if error:
                     results.extend(
@@ -884,7 +887,7 @@ def check_profiles(context):
             if "profile_setpoint_" in name and not scheduled:
                 continue
             errors = checks.check_active_profile(
-                profile, f"{site.name}: properties.{name}"
+                profile, f"{site.model_name}: properties.{name}"
             )
             results.extend(_findings(site, name, "STEBBS.PROFILE_INCOMPLETE", errors))
     return results
@@ -951,6 +954,8 @@ def check_required_parameters(context):
 )
 def check_uniform_surfaces(context):
     """Require uniform wall or roof layer values equal to the archetype."""
+    from ...core.surface import BuildingLayer  # ruff: ignore[import-outside-top-level]
+
     view = context.view
     results = []
     for key, (layers, field, attr, prop) in _SURFACES.items():
@@ -958,9 +963,11 @@ def check_uniform_surfaces(context):
             continue
         for site in view.sites:
             violations = checks.check_same_surface_property(
-                site.facet_layer_raw_values(layers, field),
-                site.scalar(site.building_archetype, attr),
-                site_name=site.name,
+                site.facet_layer_raw_values(
+                    layers, field, BuildingLayer.model_fields[field].default
+                ),
+                _parameter(site, "building_archetype", attr),
+                site_name=site.model_name,
                 layers_attr=layers,
                 layer_field=field,
                 archetype_attr=attr,
@@ -972,6 +979,6 @@ def check_uniform_surfaces(context):
             for violation in violations:
                 result = ValidationResult.from_violation(violation)
                 result.site_index = site.index
-                result.site_gridid = site.gridid
+                result.site_gridid = site.model_gridiv
                 results.append(result)
     return results

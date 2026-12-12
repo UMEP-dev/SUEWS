@@ -5,6 +5,7 @@ from importlib.resources import files
 import pytest
 import yaml
 
+import supy
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.validation.catalogue.rules_core import (
     RulesRegistry,
@@ -191,9 +192,20 @@ def test_existing_setpoint_rule_owns_missing_scalar(document):
 
 
 @pytest.mark.parametrize("mode", ["public", "dev"])
-def test_document_inactive_switch_placeholders(document, mode):
-    document["model"]["physics"]["stebbs"].update(
-        enabled=False, setpoint="TBD", same_albedo_wall="TBD", capacitance="TBD"
+@pytest.mark.parametrize("master", [{}, {"enabled": False}])
+@pytest.mark.parametrize(
+    "placeholders",
+    [
+        {"capacitance": "TBD"},
+        {"setpoint": "TBD", "same_albedo_wall": "TBD", "capacitance": "TBD"},
+    ],
+)
+def test_r3_inactive_switch_placeholders(document, mode, master, placeholders):
+    document["model"]["physics"]["stebbs"] = master | placeholders
+    report = supy.validate_config(document, mode=mode)
+    assert not any(i.code == "VALIDATOR.INVALID_FIELD_VALUE" for i in report.issues)
+    assert not any(
+        i.rule_id == "option_dependencies" and "TBD" in i.message for i in report.issues
     )
     results, records = _run(document, mode)
     for rule in (PROFILES, REQUIRED, SURFACES):
@@ -244,3 +256,66 @@ def test_document_shared_temperature(document, bad):
     assert BLOCKS not in _run(document)[0]
     block["temperature_air_annual_mean"] = bad
     assert "finite number" in _run(document)[0][BLOCKS].message
+
+
+@pytest.mark.parametrize("facet", ["roof", "wall"])
+@pytest.mark.parametrize(
+    "prop,field,attr",
+    [("albedo", "alb", "reflectivity"), ("emissivity", "emis", "emissivity")],
+)
+@pytest.mark.parametrize("side", ["layer", "archetype"])
+@pytest.mark.parametrize("state", ["omitted", "null", "default"])
+def test_r3_surface_defaults(document, facet, prop, field, attr, side, state):
+    key = f"same_{prop}_{facet}"
+    document["model"]["physics"]["stebbs"] = {"enabled": True, key: 1}
+    props = document["sites"][0]["properties"]
+    arch_key = f"{attr}_{facet}_external"
+    arch = props["building_archetype"]
+    layers = props["vertical_layers"][f"{facet}s"]
+    default = (
+        (0.1 if field == "alb" else 0.95)
+        if side == "layer"
+        else (0.2 if field == "alb" else 0.9)
+    )
+    arch[arch_key] = default
+    for layer in layers:
+        layer[field] = default
+    block, name = (layers[0], field) if side == "layer" else (arch, arch_key)
+    if state == "omitted":
+        del block[name]
+    elif state == "null":
+        block[name] = None
+    findings = RulesRegistry.rules[SURFACES](ValidationContext(document))
+    if state == "null":
+        suffix = "MISSING_LAYER_VALUE" if side == "layer" else "MISSING_ARCHETYPE_FIELD"
+        assert findings[0].code.endswith(suffix)
+    else:
+        assert not findings
+
+
+@pytest.mark.parametrize("profile", [{}, {"working_day": {}}, None])
+def test_r3_profile_initialisation(document, profile):
+    document["model"]["physics"]["stebbs"]["enabled"] = True
+    document["sites"][0]["properties"]["stebbs"]["profile_appliance"] = profile
+    results, _ = _run(document)
+    if profile is None:
+        assert "profile_appliance" in results[REQUIRED].message
+    elif profile:
+        assert "profile_appliance" in results[PROFILES].message
+    else:
+        assert PROFILES not in results and REQUIRED not in results
+
+
+def test_r3_profile_identity(document):
+    site = document["sites"][0]
+    del site["name"]
+    site["gridiv"] = "01"
+    document["model"]["physics"]["stebbs"]["enabled"] = True
+    site["properties"]["stebbs"]["profile_appliance"] = {"working_day": {}}
+    results = RulesRegistry.rules[PROFILES](ValidationContext(document))
+    assert results[0].message.startswith("test site:")
+    assert results[0].site_gridid == 1
+    for rule in (BLOCKS, PROFILES, REQUIRED, SURFACES, KEYS):
+        assert {"sites.*.name", "sites.*.gridiv"} <= set(
+            RulesRegistry.get_metadata(rule).reads
+        )

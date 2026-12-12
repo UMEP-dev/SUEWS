@@ -48,7 +48,7 @@ from ..rules.typed_view import (
     TypedConfigView,
     as_float as _as_float,
     model_bool,
-    method_code,
+    model_integer,
     is_absent_doy_mapping as _is_absent_doy_mapping,
 )
 from collections.abc import Mapping, Sequence
@@ -1270,7 +1270,7 @@ def _control_result(status: str, path: str, message: str) -> ValidationResult:
 def validate_output_stream_chunk(context: ValidationContext) -> list[ValidationResult]:
     """Check the output interval and both clocks in model validation order."""
     output = _output(context.view)
-    freq = method_code(output.get("freq"))
+    freq = model_integer(output.get("freq"))
     reference = output.get("timestamp_reference", "follow")
     forcing = context.view.control.raw.get("forcing")
     source = read_scalar(forcing, "timestamp_reference", "local_standard_time")
@@ -1318,8 +1318,8 @@ def validate_output_provisional_groups(
 )
 def validate_output_frequency(context: ValidationContext) -> list[ValidationResult]:
     """Check output frequency against the model timestep."""
-    freq = method_code(_output(context.view).get("freq"))
-    tstep = method_code(context.view.control.raw.get("tstep", 300))
+    freq = model_integer(_output(context.view).get("freq"))
+    tstep = model_integer(context.view.control.raw.get("tstep", 300))
     if tstep is None:
         return []
     try:
@@ -1356,7 +1356,7 @@ def validate_output_daylight(context: ValidationContext) -> list[ValidationResul
         anthro = props.get("anthropogenic_emissions")
         clocks.append(
             OutputSiteClock(
-                site.raw.get("name", "test site"),
+                site.model_name,
                 read_scalar(props, "timezone", 0),
                 read_scalar(anthro, "startdls"),
                 read_scalar(anthro, "enddls"),

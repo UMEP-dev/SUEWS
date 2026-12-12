@@ -7,6 +7,7 @@ import pytest
 
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.model import ModelControl, OutputControl, check_stream_chunk
+from supy.data_model.validation.applicability import decide_rule_applicability
 from supy.data_model.validation.catalogue import RulesRegistry, ValidationContext
 from supy.data_model.validation.rules.advisory import (
     check_observed_ldown_sample_forcing,
@@ -223,3 +224,66 @@ def test_document_local_standard_time():
     )
     assert len(findings) == 1
     assert findings[0][0] == "WARNING" and reference in findings[0][1]
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "output_stream_chunk",
+        "output_daylight_timezone",
+        RADIATION,
+        "rsl_building_frontal_area",
+        "dyohm_storage_inputs",
+        "physics_scheme_fields_present",
+        "soil_depth_capacity",
+        "vegetation_lai_max_positive",
+        "drainage_coefficients",
+        "land_cover_parameters_present",
+        "soil_observation_consistency",
+        "stebbs_blocks_present",
+        "stebbs_ten_minute_profiles_complete",
+        "stebbs_required_parameters",
+        "same_surface_property_uniform",
+    ],
+)
+def test_r3_guard_input_parity(rule):
+    meta = RulesRegistry.get_metadata(rule)
+    assert meta.when is not None
+    active = {
+        "model": {
+            "control": {
+                "output": {"stream_chunk": "month", "timestamp_reference": "daylight"}
+            },
+            "physics": {
+                "net_radiation": 1,
+                "roughness_sublayer": 2,
+                "storage_heat": 6,
+                "soil_moisture": 1,
+                "stebbs": {"enabled": True, "same_albedo_wall": 1},
+            },
+        },
+        "sites": [{"properties": {"land_cover": {"grass": {"sfr": 1}}}}],
+    }
+    for data in (active, {}):
+        view = ValidationContext(data).view
+        assert decide_rule_applicability(meta, data) == decide_rule_applicability(
+            meta, view
+        )
+
+
+@pytest.mark.parametrize("freq,tstep", [("301.0", 300), (301, "300.0")])
+def test_r3_decimal_output(freq, tstep):
+    control = {"tstep": {"value": tstep}, "output": {"freq": freq}}
+    with pytest.raises(ValidationError, match="multiple"):
+        SUEWSConfig(sites=[{}], model={"control": control})
+    assert "multiple" in _findings("output_frequency_timestep", control)[0][1]
+    if isinstance(freq, str):
+        control["output"]["stream_chunk"] = "month"
+        assert "divides" in _findings("output_stream_chunk", control)[0][1]
+
+
+@pytest.mark.parametrize(
+    "value", [True, False, float("nan"), float("inf"), 1.5, "1.5", "NaN", "Inf"]
+)
+def test_r3_invalid_integer(value):
+    assert not _findings("output_frequency_timestep", {"output": {"freq": value}})

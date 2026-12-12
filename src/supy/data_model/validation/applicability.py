@@ -465,12 +465,12 @@ def _inspect_stebbs_switches(
     null_switch_errors: dict[str, InvalidFieldValue],
 ) -> None:
     """Inspect switches inside a nested ``model.physics.stebbs`` block."""
-    if "enabled" in raw_stebbs:
-        err = _check_stebbs_enabled_entry(raw_stebbs["enabled"])
-        if err is not None:
-            switch_errors["model.physics.stebbs.enabled"] = err
-        elif not _parse_stebbs_enabled_value(_unwrap_entry(raw_stebbs["enabled"])):
-            return
+    enabled = raw_stebbs.get("enabled", False)
+    err = _check_stebbs_enabled_entry(enabled)
+    if err is not None:
+        switch_errors["model.physics.stebbs.enabled"] = err
+    elif not _parse_stebbs_enabled_value(_unwrap_entry(enabled)):
+        return
 
     for leaf in _STEBBS_SUBORDINATE_SWITCHES:
         if leaf not in raw_stebbs:
@@ -744,14 +744,14 @@ def _resolve_guard_view(
     view: TypedConfigView | Mapping[str, Any],
     raw_mapping: Mapping[str, Any],
 ) -> TypedConfigView:
-    """Return *view* if already a :class:`TypedConfigView`, else freeze only source slices."""
+    """Guards can read fields beyond the activation graph, including output settings."""
     if not isinstance(view, Mapping):
         return view
     from .rules.typed_view import (  # ruff: ignore[import-outside-top-level]
         TypedConfigView as _TypedConfigView,
     )
 
-    return _TypedConfigView.from_mapping(extract_source_slice(raw_mapping))
+    return _TypedConfigView.from_mapping(raw_mapping)
 
 
 def decide_rule_applicability(

@@ -497,3 +497,40 @@ def test_document_albedo_bounds(off, on):
             if i.rule_id == "vegetation_albedo_range"
         ]
         assert hits == [severity]
+
+
+@pytest.mark.parametrize("state", ["omitted", "null", "default"])
+@pytest.mark.parametrize(
+    "rule,key,default,other,value",
+    [
+        ("vegetation_albedo_range", "alb_min", 0.2, "alb_max", 0.1),
+        ("vegetation_albedo_range", "alb_max", 0.3, "alb_min", 0.4),
+        (
+            "deciduous_porosity_range",
+            "porosity_min_deciduous",
+            0.2,
+            "porosity_max_deciduous",
+            0.15,
+        ),
+        (
+            "deciduous_porosity_range",
+            "porosity_max_deciduous",
+            0.6,
+            "porosity_min_deciduous",
+            0.7,
+        ),
+    ],
+)
+def test_r3_endpoint(state, rule, key, default, other, value):
+    data = _sample()
+    props = _land_cover(data)["dectr"]
+    props[other] = value
+    props.pop(key, None)
+    if state != "omitted":
+        props[key] = None if state == "null" else default
+    messages = _messages(_validate(data), rule)
+    refusal = _model_refusal(data)
+    if state == "null":
+        assert key in refusal and not messages
+    else:
+        assert messages and messages[0] in refusal

@@ -67,6 +67,18 @@ def as_float(value: Any) -> float | None:
 
 
 _BOOL = TypeAdapter(bool)
+_INT = TypeAdapter(int)
+
+
+def model_integer(value: Any) -> int | None:
+    """Read a lax integer field, excluding booleans even when wrapped."""
+    raw = unwrap_entry(value)
+    if isinstance(raw, bool):
+        return None
+    try:
+        return _INT.validate_python(raw)
+    except ValidationError:
+        return None
 
 
 def model_bool(value: Any, *, default: bool) -> bool:
@@ -417,6 +429,22 @@ class SiteView:
         return site_gridid(self.raw)
 
     @property
+    def model_name(self) -> str:
+        """Use the loader's site name for diagnostics before construction."""
+        from ...core.site import Site  # ruff: ignore[import-outside-top-level]
+
+        return str(read_scalar(self.raw, "name", Site.model_fields["name"].default))
+
+    @property
+    def model_gridiv(self) -> int | None:
+        """Resolve omitted and quoted grid IDs as the model does."""
+        from ...core.site import Site  # ruff: ignore[import-outside-top-level]
+
+        return model_integer(
+            read_scalar(self.raw, "gridiv", Site.model_fields["gridiv"].default)
+        )
+
+    @property
     def raw_gridiv(self) -> Any:
         """Raw ``gridiv`` field as stored on the site mapping."""
         return self.raw.get("gridiv")
@@ -564,7 +592,9 @@ class SiteView:
                     found.append(val)
         return found
 
-    def facet_layer_raw_values(self, layers_key: str, field: str) -> list[Any] | None:
+    def facet_layer_raw_values(
+        self, layers_key: str, field: str, default: Any = None
+    ) -> list[Any] | None:
         """Collect per-layer values of *field* preserving ``None`` entries and indices."""
         layers = unwrap_entry(self.vertical_layers.get(layers_key))
         if layers is None:
@@ -577,7 +607,7 @@ class SiteView:
         for raw_layer in layers:
             layer = unwrap_entry(raw_layer)
             if isinstance(layer, Mapping):
-                out.append(get_value_safe(layer, field))
+                out.append(get_value_safe(layer, field, default))
             else:
                 out.append(None)
         return out

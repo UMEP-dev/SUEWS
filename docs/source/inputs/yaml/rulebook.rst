@@ -862,7 +862,7 @@ site whose ``land_cover.bldgs.sfr`` is above 0 must set ``faibldg``.
 :Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: roughness_sublayer set to the variable RSL method (2)
 :Readiness level: ``config_runnable``
-:Reads: ``model.physics.roughness_sublayer``, ``sites.*.properties.land_cover.bldgs``
+:Reads: ``model.physics.roughness_sublayer``, ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.land_cover.bldgs``
 :Runs after: :ref:`physics_params <validation-rule-physics-params>`
 :Implementation: ``supy.data_model.validation.catalogue.physics_rules.validate_rsl_building_frontal_area``
 
@@ -891,7 +891,7 @@ finite numbers, and a ``properties.lambda_c`` above 0.
 :Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: storage_heat set to building DyOHM (dyohm or dyohm_building)
 :Readiness level: ``config_runnable``
-:Reads: ``model.physics.storage_heat``, ``sites.*.properties.land_cover.bldgs``, ``sites.*.properties.lambda_c``
+:Reads: ``model.physics.storage_heat``, ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.land_cover.bldgs``, ``sites.*.properties.lambda_c``
 :Runs after: :ref:`physics_params <validation-rule-physics-params>`
 :Implementation: ``supy.data_model.validation.catalogue.physics_rules.validate_dyohm_storage_inputs``
 
@@ -950,7 +950,7 @@ Check the deciduous-tree porosity range.
 :Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: always
 :Readiness level: ``config_runnable``
-:Reads: ``sites.*.properties.land_cover.dectr``
+:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.land_cover.dectr``
 :Runs after: none
 :Implementation: ``supy.data_model.validation.catalogue.land_cover_rules.validate_deciduous_porosity_range``
 
@@ -975,7 +975,7 @@ accepted, as on load, and an omitted block takes the model's defaults.
 :Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: always
 :Readiness level: ``config_runnable``
-:Reads: ``sites.*.properties.land_cover``
+:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.land_cover``
 :Runs after: none
 :Implementation: ``supy.data_model.validation.catalogue.land_cover_rules.validate_water_distribution_routing``
 
@@ -997,7 +997,7 @@ capacity with no soil to hold it.
 :Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: active non-water surfaces (sfr > 0)
 :Readiness level: ``config_runnable``
-:Reads: ``sites.*.properties.land_cover``
+:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.land_cover``
 :Runs after: none
 :Implementation: ``supy.data_model.validation.catalogue.land_cover_rules.validate_soil_depth_capacity``
 
@@ -1019,7 +1019,7 @@ missing value is left to the missing-parameter checks.
 :Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: active vegetated surfaces (sfr > 0)
 :Readiness level: ``config_runnable``
-:Reads: ``sites.*.properties.land_cover``
+:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.land_cover``
 :Runs after: none
 :Implementation: ``supy.data_model.validation.catalogue.land_cover_rules.validate_vegetation_lai_max_positive``
 
@@ -1045,7 +1045,7 @@ engine handoff check refuses it before a run.
 :Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: active non-water surfaces (sfr > 0)
 :Readiness level: ``config_runnable``
-:Reads: ``sites.*.properties.land_cover``
+:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.land_cover``
 :Runs after: none
 :Implementation: ``supy.data_model.validation.catalogue.land_cover_rules.validate_drainage_coefficients``
 
@@ -1070,7 +1070,7 @@ Missing land-cover parameters on active surfaces are errors of the
 :Verdict on an error: ``notice`` (all profiles)
 :Applies when: active vegetated surfaces (sfr > 0)
 :Readiness level: ``config_runnable``
-:Reads: ``sites.*.properties.land_cover``
+:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.land_cover``
 :Runs after: :ref:`land_cover <validation-rule-land-cover>`
 :Implementation: ``supy.data_model.validation.catalogue.land_cover_rules.check_land_cover_lai_ranges``
 
@@ -1098,7 +1098,7 @@ matching bounds and bulk capacity.
 :Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: soil_moisture == observed (1)
 :Readiness level: ``config_runnable``
-:Reads: ``model.physics.soil_moisture``, ``sites.*.properties.soil_observation``, ``sites.*.properties.land_cover``
+:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``model.physics.soil_moisture``, ``sites.*.properties.soil_observation``, ``sites.*.properties.land_cover``
 :Runs after: :ref:`option_dependencies <validation-rule-option-dependencies>`
 :Implementation: ``supy.data_model.validation.catalogue.land_cover_rules.validate_soil_observation_consistency``
 
@@ -1372,7 +1372,7 @@ Require unambiguous 10-minute step keys even in inactive profiles.
 :Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: always
 :Readiness level: ``config_runnable``
-:Reads: ``sites.*.properties.stebbs``, ``sites.*.properties.building_archetype``
+:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.stebbs``, ``sites.*.properties.building_archetype``
 :Runs after: none
 :Implementation: ``supy.data_model.validation.catalogue.stebbs_rules.check_profile_keys``
 
@@ -1390,7 +1390,7 @@ Require both active STEBBS blocks or the temperatures consumed by storage heat.
 :Verdict on an error: ``needs_input`` in ``public``; ``notice`` in ``dev``
 :Applies when: STEBBS active or storage heat consumes shared temperatures
 :Readiness level: ``config_runnable``
-:Reads: ``model.physics.stebbs``, ``sites.*.properties.stebbs``, ``sites.*.properties.building_archetype``, ``model.physics.storage_heat``, ``model.physics.ehc_surface_coupling``
+:Reads: ``model.physics.stebbs``, ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.stebbs``, ``sites.*.properties.building_archetype``, ``model.physics.storage_heat``, ``model.physics.ehc_surface_coupling``
 :Runs after: none
 :Implementation: ``supy.data_model.validation.catalogue.stebbs_rules.check_blocks``
 
@@ -1408,7 +1408,7 @@ Require 144 finite values on both days of each consumed profile.
 :Verdict on an error: ``needs_input`` in ``public``; ``notice`` in ``dev``
 :Applies when: STEBBS active
 :Readiness level: ``config_runnable``
-:Reads: ``model.physics.stebbs``, ``sites.*.properties.stebbs``, ``sites.*.properties.building_archetype``
+:Reads: ``model.physics.stebbs``, ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.stebbs``, ``sites.*.properties.building_archetype``
 :Runs after: none
 :Implementation: ``supy.data_model.validation.catalogue.stebbs_rules.check_profiles``
 
@@ -1426,7 +1426,7 @@ Require consumed STEBBS inputs whose presence no other rule checks.
 :Verdict on an error: ``needs_input`` in ``public``; ``notice`` in ``dev``
 :Applies when: STEBBS active
 :Readiness level: ``config_runnable``
-:Reads: ``model.physics.stebbs``, ``sites.*.properties.stebbs``, ``sites.*.properties.building_archetype``
+:Reads: ``model.physics.stebbs``, ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.stebbs``, ``sites.*.properties.building_archetype``
 :Runs after: none
 :Implementation: ``supy.data_model.validation.catalogue.stebbs_rules.check_required_parameters``
 
@@ -1444,7 +1444,7 @@ Require uniform wall or roof layer values equal to the archetype.
 :Verdict on an error: ``needs_input`` in ``public``; ``notice`` in ``dev``
 :Applies when: STEBBS active and a same-surface switch enabled
 :Readiness level: ``config_runnable``
-:Reads: ``model.physics.stebbs``, ``sites.*.properties.stebbs``, ``sites.*.properties.building_archetype``, ``sites.*.properties.vertical_layers``
+:Reads: ``model.physics.stebbs``, ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.stebbs``, ``sites.*.properties.building_archetype``, ``sites.*.properties.vertical_layers``
 :Runs after: none
 :Implementation: ``supy.data_model.validation.catalogue.stebbs_rules.check_uniform_surfaces``
 
@@ -1648,7 +1648,7 @@ an ``alb_id`` outside the range is a warning instead of an error.
 :Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: always
 :Readiness level: ``config_runnable``
-:Reads: ``sites.*.properties.land_cover``, ``sites.*.initial_states``, ``strict_initial_state_bounds``
+:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.land_cover``, ``sites.*.initial_states``, ``strict_initial_state_bounds``
 :Runs after: none
 :Implementation: ``supy.data_model.validation.catalogue.land_cover_rules.validate_vegetation_albedo_range``
 

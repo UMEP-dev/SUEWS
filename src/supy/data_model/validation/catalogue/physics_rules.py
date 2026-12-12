@@ -767,18 +767,6 @@ def validate_model_option_dependencies(context) -> List[ValidationResult]:
 _MISSING_KEY = object()
 
 
-def _site_field_defaults() -> tuple[str, object, int]:
-    """Return the loader defaults of the site name, lambda_c and grid ID."""
-    # Lazy import: ``core.site`` imports this package while it initialises.
-    from ...core.site import Site, SiteProperties  # ruff: ignore[import-outside-top-level]
-
-    return (
-        str(Site.model_fields["name"].default),
-        SiteProperties.model_fields["lambda_c"].default,
-        Site.model_fields["gridiv"].default,
-    )
-
-
 def _explicit_physics_code(view: TypedConfigView, key: str) -> int | None:
     """Return the method code of *key* only when the document sets it.
 
@@ -791,19 +779,11 @@ def _explicit_physics_code(view: TypedConfigView, key: str) -> int | None:
     return view.physics.code(key)
 
 
-def _model_site_name(site) -> str:
-    """Return the site name the loaded model would report."""
-    raw_name = unwrap_entry(site.raw.get("name"))
-    if raw_name is None:
-        return _site_field_defaults()[0]
-    return str(raw_name)
-
-
 def _site_results(violations, site) -> list[ValidationResult]:
     """Convert kernel violations for one site into catalogue results."""
     return [
         ValidationResult.from_violation(
-            replace(v, site_index=site.index, site_gridid=site.gridid)
+            replace(v, site_index=site.index, site_gridid=site.model_gridiv)
         )
         for v in violations
     ]
@@ -821,6 +801,8 @@ def _when_rsl_variable(view: TypedConfigView) -> bool:
     fix="none",
     reads=(
         "model.physics.roughness_sublayer",
+        "sites.*.name",
+        "sites.*.gridiv",
         "sites.*.properties.land_cover.bldgs",
     ),
     depends_on=("physics_params",),
@@ -866,7 +848,7 @@ def validate_rsl_building_frontal_area(context) -> list[ValidationResult]:
                 field_name: get_value_safe(bldgs, field_name)
                 for field_name in RSL_VARIABLE_BLDGS_REQUIRED
             },
-            site_name=_model_site_name(site),
+            site_name=site.model_name,
             site_index=site.index,
         )
         results.extend(_site_results(violations, site))
@@ -885,6 +867,8 @@ def _when_building_dyohm(view: TypedConfigView) -> bool:
     fix="none",
     reads=(
         "model.physics.storage_heat",
+        "sites.*.name",
+        "sites.*.gridiv",
         "sites.*.properties.land_cover.bldgs",
         "sites.*.properties.lambda_c",
     ),
@@ -928,7 +912,7 @@ def validate_dyohm_storage_inputs(context) -> list[ValidationResult]:
     storage_code = _explicit_physics_code(view, "storage_heat")
     results: list[ValidationResult] = []
     for site in view.sites:
-        site_name = _model_site_name(site)
+        site_name = site.model_name
         bldgs = unwrap_entry(site.land_cover.get("bldgs"))
         thermal_layers = (
             unwrap_entry(bldgs.get("thermal_layers"))
@@ -937,7 +921,9 @@ def validate_dyohm_storage_inputs(context) -> list[ValidationResult]:
         )
         lambda_c = get_value_safe(site.properties, "lambda_c", _MISSING_KEY)
         if lambda_c is _MISSING_KEY:
-            lambda_c = _site_field_defaults()[1]
+            from ...core.site import SiteProperties  # ruff: ignore[import-outside-top-level]
+
+            lambda_c = SiteProperties.model_fields["lambda_c"].default
         lambda_c = model_number(lambda_c)
         layers = {}
         if isinstance(thermal_layers, Mapping):
@@ -962,7 +948,7 @@ def validate_dyohm_storage_inputs(context) -> list[ValidationResult]:
             site_label=format_site_label(
                 site.index,
                 site_name,
-                site.gridid if site.gridid is not None else _site_field_defaults()[2],
+                site.model_gridiv,
             ),
             site_index=site.index,
         )

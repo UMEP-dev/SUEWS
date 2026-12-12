@@ -23,16 +23,15 @@ import importlib.resources
 import shutil
 import tempfile
 import io
-from contextlib import contextmanager, redirect_stderr, redirect_stdout, suppress
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from .report_writer import REPORT_WRITER, sync_text_report_stopping_phase
 from .report_schema import Issue, PhaseReport
-from ...core._yaml_io import safe_load_yaml
+from ...core._yaml_io import load_user_yaml, safe_load_yaml
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
-from ...core.physics_families import flatten_physics_in_config
 from ...core.profile import (
     normalise_hourly_profile_keys_in_raw_config,
     normalise_ten_minute_profile_keys_in_raw_config,
@@ -77,7 +76,7 @@ def detect_nlayer_from_user_yaml(user_yaml_file: str) -> int:
     """
     try:
         with open(user_yaml_file, "r", encoding="utf-8") as f:
-            user_data = safe_load_yaml(f)
+            user_data = load_user_yaml(f)
         return detect_nlayer_from_yaml_data(user_data)
     except Exception:
         # Silently default to 3 on any error
@@ -797,6 +796,7 @@ def run_pipeline(
     prepend_invalid_fields: Mapping[str, Any] | None = None,
     written_switch_paths: Mapping[str, str] | None = None,
     checkpoint: object | None = None,
+    _prepared_conversion: _StagedConversion | None = None,
 ) -> ABCPipelineResult:
     """Run any phase combination in private staging, then publish atomically.
 
@@ -826,7 +826,8 @@ def run_pipeline(
             and publish_rejected_yaml
             and not prepend_issues
             and not prepend_invalid_fields
-            and not written_switch_paths
+            and written_switch_paths is None
+            and _prepared_conversion is None
         ):
             return _run_abc_staged(
                 user_yaml_file,
@@ -858,6 +859,7 @@ def run_pipeline(
             prepend_invalid_fields=prepend_invalid_fields,
             written_switch_paths=written_switch_paths,
             checkpoint=checkpoint,
+            _prepared_conversion=_prepared_conversion,
         )
     except OSError as exc:
         raise ABCOutputError(exc, workspace) from exc
@@ -933,6 +935,28 @@ class _StagedConversion:
     source_label: str | None = None
     notices: tuple = ()
     error: PhaseReport | None = None
+    clashes: tuple = ()
+    checked_document: object = None
+    written_switch_paths: Mapping[str, str] | None = None
+    source_text: str | None = None
+
+    @classmethod
+    def from_entry(cls, entry, source_text: str | None):
+        """Use the captured text unless migration changed the document."""
+        from .structure_checks import _dump_yaml_text  # ruff: ignore[import-outside-top-level]
+
+        document = entry.publication_input
+        return cls(
+            document=document,
+            error=entry.refusal,
+            text=_dump_yaml_text(document) if entry.source_label or source_text is None else source_text,
+            source_label=entry.source_label,
+            notices=entry.notice,
+            clashes=entry.clashes,
+            checked_document=entry.document,
+            written_switch_paths=entry.written_switch_paths,
+            source_text=source_text,
+        )
 
 
 def _convert_staged_input(
@@ -940,36 +964,30 @@ def _convert_staged_input(
     preloaded_user_data,
     *,
     first_phase: str,
+    source_text: str | None = None,
 ) -> _StagedConversion:
     """Convert the staged input to the current schema, as the engine does.
 
     Uses the engine's own entry conversion, so the staged ``-p`` routes and
-    the in-memory route report the same notice or error. A file that does
-    not parse is left to the structure check, which reports it as before.
+    the in-memory route report the same notice or error. Parse failures
+    terminate the run before a later phase can reopen the input.
     """
-    from ..engine import _convert_source_to_current  # noqa: PLC0415
-    from .structure_checks import _dump_yaml_text  # noqa: PLC0415
+    from ..engine import _load_source_in_memory, _prepare_validation_entry  # noqa: PLC0415
 
     if preloaded_user_data is _PHASE_A_MISSING:
-        try:
-            raw = safe_load_yaml(Path(user_yaml_file).read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, yaml.YAMLError, ValueError):
-            return _StagedConversion()
+        captured = []
+        raw, _, error = _load_source_in_memory(
+            user_yaml_file, first_phase=first_phase, text_out=captured, source_text=source_text
+        )
+        source_text = captured[0] if captured else None
+        if error is not None:
+            return _StagedConversion(error=error, source_text=source_text)
     else:
         raw = preloaded_user_data
-    document, source_label, notices, error = _convert_source_to_current(
+    entry = _prepare_validation_entry(
         raw, user_yaml_file, Path(user_yaml_file), first_phase=first_phase
     )
-    if error is not None:
-        return _StagedConversion(error=error)
-    if not notices:
-        return _StagedConversion()
-    return _StagedConversion(
-        document=document,
-        text=_dump_yaml_text(document),
-        source_label=source_label,
-        notices=tuple(notices),
-    )
+    return _StagedConversion.from_entry(entry, source_text)
 
 
 def _run_pipeline_staged(
@@ -991,12 +1009,15 @@ def _run_pipeline_staged(
     prepend_invalid_fields: Mapping[str, Any] | None = None,
     written_switch_paths: Mapping[str, str] | None = None,
     checkpoint: object | None = None,
+    _prepared_conversion: _StagedConversion | None = None,
 ) -> ABCPipelineResult:
     """Execute any phase combination within one invocation staging directory."""
+    from ..engine import _spelling_clash_issues  # ruff: ignore[import-outside-top-level]
     from ..readiness import evaluate_runtime_readiness_for_config
     from .renderers import render_text_report
     from .report_schema import JSON_REPORT_WRITER, SEVERITY_ERROR, ValidationReport
     from .report_writer import format_report_stopping_phase
+    from .structure_checks import _dump_yaml_text  # noqa: PLC0415
 
     user_path = Path(user_yaml_file)
     basename = user_path.name
@@ -1023,34 +1044,41 @@ def _run_pipeline_staged(
     # an older label is brought to the current schema before any phase reads
     # the document, and nothing later renames a field (gh#2671).
     converted_text = _PHASE_A_MISSING
-    conversion = _convert_staged_input(
-        user_yaml_file, _preloaded_user_data, first_phase=phases_requested[0]
+    conversion = (
+        _prepared_conversion
+        if _prepared_conversion is not None
+        else _convert_staged_input(
+            user_yaml_file, _preloaded_user_data, first_phase=phases_requested[0]
+        )
     )
     conversion_failed = conversion.error is not None
+    has_clash_errors = bool(conversion.clashes)
+    if has_clash_errors:
+        clash_pub_path = workspace / f"clash_published_{basename}"
+        clash_pub_path.write_text(conversion.text, encoding="utf-8")
     if conversion_failed:
         extra_issues = [*conversion.error.issues, *extra_issues]
-    elif conversion.notices:
-        extra_issues = [*conversion.notices, *extra_issues]
-        _preloaded_user_data = conversion.document
-        converted_text = conversion.text
+    else:
+        extra_issues = [
+            *conversion.notices,
+            *_spelling_clash_issues(conversion.clashes, first_phase=phases_requested[0]),
+            *extra_issues,
+        ]
+        # Every downstream file reader must see the snapshot scanned at entry,
+        # even on a current schema or after an earlier check failed.
+        _preloaded_user_data = conversion.checked_document
+        converted_text = (
+            _dump_yaml_text(conversion.checked_document)
+            if has_clash_errors else conversion.text
+        )
         converted_path = workspace / f"converted_{basename}"
-        converted_path.write_text(conversion.text, encoding="utf-8")
+        converted_path.write_text(converted_text, encoding="utf-8")
         current_input = str(converted_path)
     upstream_policy_error = any(i.severity == SEVERITY_ERROR for i in extra_issues)
 
-    effective_written_paths: Mapping[str, str] | None = written_switch_paths
-    if effective_written_paths is None and not conversion_failed:
-        from ..applicability import capture_written_switch_paths  # noqa: PLC0415
-
-        if conversion.document is not None:
-            effective_written_paths = capture_written_switch_paths(conversion.document)
-        elif _preloaded_user_data is not _PHASE_A_MISSING:
-            effective_written_paths = capture_written_switch_paths(_preloaded_user_data)
-        else:
-            with suppress(OSError, UnicodeDecodeError, yaml.YAMLError, ValueError):
-                effective_written_paths = capture_written_switch_paths(
-                    safe_load_yaml(Path(user_yaml_file).read_text(encoding="utf-8"))
-                )
+    effective_written_paths = (
+        conversion.written_switch_paths if written_switch_paths is None else written_switch_paths
+    )
 
     phase_a_invalid_fields: dict[str, Any] = {}
     if "A" in phases_requested and not conversion_failed:
@@ -1073,27 +1101,40 @@ def _run_pipeline_staged(
         reports.append(phase_a_report)
         source_yaml = uptodate_file
         phase_a_ran = True
-        if not phase_a_report.has_errors and Path(uptodate_file).is_file():
+        if (
+            not phase_a_report.has_errors
+            and not has_clash_errors
+            and Path(uptodate_file).is_file()
+        ):
             current_input = uptodate_file
 
     # A label the converter cannot read stops every phase: no check reads
     # content whose schema is unknown, whatever continue_on_error says.
+    # Spelling clashes participate in stop-on-error. Collecting can still
+    # run the remaining checks on the ranked input.
     can_continue = not conversion_failed and (
-        (not upstream_policy_error and not any(r.has_errors for r in reports))
+        (
+            not upstream_policy_error
+            and not has_clash_errors
+            and (
+                not reports
+                or not any(r.has_errors for r in reports)
+            )
+        )
         or continue_on_error
     )
     if "B" in phases_requested and can_continue:
         progress("Physics validation check...")
         upstream_failed = any(r.has_errors for r in reports)
-        b_input = current_input if Path(current_input).is_file() else user_yaml_file
         effective_science_fixes = (
             "off"
-            if (upstream_policy_error or upstream_failed) and science_fixes == "apply"
+            if (upstream_policy_error or has_clash_errors or upstream_failed)
+            and science_fixes == "apply"
             else science_fixes
         )
         phase_b_report = run_phase_b(
             user_yaml_file,
-            b_input,
+            current_input,
             standard_yaml_file,
             science_yaml_file,
             report_b_file,
@@ -1107,7 +1148,7 @@ def _run_pipeline_staged(
             _internal=True,
         )
         reports.append(phase_b_report)
-        if phase_b_report.has_errors:
+        if phase_b_report.has_errors or has_clash_errors:
             if not phase_a_ran:
                 source_yaml = science_yaml_file
         elif not upstream_failed:
@@ -1116,16 +1157,22 @@ def _run_pipeline_staged(
             progress("[OK] Phase B completed")
 
     can_continue = not conversion_failed and (
-        (not upstream_policy_error and not any(r.has_errors for r in reports))
+        (
+            not upstream_policy_error
+            and not has_clash_errors
+            and (
+                not reports
+                or not any(r.has_errors for r in reports)
+            )
+        )
         or continue_on_error
     )
     if "C" in phases_requested and can_continue:
         progress("Configuration consistency check...")
         upstream_failed = any(r.has_errors for r in reports)
-        c_input = current_input if Path(current_input).is_file() else user_yaml_file
         c_staged_yaml = str(workspace / f"updatedC_{basename}")
         phase_c_report = run_phase_c(
-            c_input,
+            current_input,
             c_staged_yaml,
             report_c_file,
             mode=mode,
@@ -1133,6 +1180,7 @@ def _run_pipeline_staged(
             silent=True,
             check_missing_critical_physics="A" not in phases_requested,
             _source_label=conversion.source_label,
+            _entry_prepared=True,
             _internal=True,
         )
         reports.append(phase_c_report)
@@ -1142,8 +1190,11 @@ def _run_pipeline_staged(
                 phase_c_report.yaml_out = None
             else:
                 source_yaml = c_staged_yaml
-        elif not upstream_policy_error and not upstream_failed:
+        elif not upstream_policy_error and not has_clash_errors and not upstream_failed:
             source_yaml = c_staged_yaml
+
+    if has_clash_errors:
+        source_yaml = str(clash_pub_path)
 
     if extra_issues:
         if reports:
@@ -1168,7 +1219,7 @@ def _run_pipeline_staged(
         **phase_a_invalid_fields,
     }
     if combined_invalid:
-        from ..engine import _append_unreported_invalid_switches  # noqa: PLC0415
+        from ..engine import _append_unreported_invalid_switches  # ruff: ignore[import-outside-top-level]
 
         _append_unreported_invalid_switches(
             reports,
@@ -1180,6 +1231,7 @@ def _run_pipeline_staged(
     if (
         pipeline == "ABC"
         and reports
+        and not conversion_failed
         and (not any(report.has_errors for report in reports) or checkpoint is not None)
     ):
         # Evaluate the actual staged configuration (including Phase A/B
@@ -1187,13 +1239,13 @@ def _run_pipeline_staged(
         # forcing == "on" or checkpoint is provided) runtime readiness, while
         # keeping source_path=user_path so relative forcing paths still resolve
         # against the user's original directory.
-        raw_for_readiness = None
+        raw_for_readiness = conversion.checked_document if has_clash_errors else None
         staged_cfg_candidate = (
             source_yaml
             if source_yaml and Path(source_yaml).is_file()
             else (current_input if Path(current_input).is_file() else None)
         )
-        if staged_cfg_candidate is not None:
+        if raw_for_readiness is None and staged_cfg_candidate is not None:
             try:
                 raw_for_readiness = safe_load_yaml(
                     Path(staged_cfg_candidate).read_text(encoding="utf-8")
@@ -1201,21 +1253,14 @@ def _run_pipeline_staged(
             except Exception:
                 raw_for_readiness = None
         if raw_for_readiness is None:
-            if _preloaded_user_data is not _PHASE_A_MISSING:
-                raw_for_readiness = _preloaded_user_data
-            else:
-                try:
-                    raw_for_readiness = safe_load_yaml(
-                        Path(user_yaml_file).read_text(encoding="utf-8")
-                    )
-                except Exception:
-                    raw_for_readiness = None
+            raw_for_readiness = conversion.checked_document
         rt_issues, rt_records = evaluate_runtime_readiness_for_config(
             raw_for_readiness,
             source_path=user_path,
             forcing=forcing,
             phases=reports,
             checkpoint=checkpoint,
+            _entry_prepared=True,
         )
         if rt_issues:
             reports[-1].issues.extend(rt_issues)
@@ -1726,6 +1771,7 @@ def run_phase_c(
     check_missing_critical_physics: bool = False,
     *,
     _source_label: str | None = None,
+    _entry_prepared: bool = False,
     _internal: bool = False,
 ) -> PhaseReport:
     """Execute single-pass Phase C validation and return the structured ``PhaseReport``.
@@ -1748,6 +1794,7 @@ def run_phase_c(
         input_yaml_file,
         check_missing_critical_physics=check_missing_critical_physics,
         source_label=_source_label,
+        _entry_prepared=_entry_prepared,
     )
     phase_report = PhaseReport(
         phase="C",
@@ -1956,7 +2003,8 @@ Modes:
 
     try:
         # Step 1: Validate input file
-        user_yaml_file = validate_input_file(user_yaml_file)
+        entry_text = []
+        user_yaml_file = validate_input_file(user_yaml_file, text_out=entry_text)
 
         # Print workflow header (after variables are defined)
         phase_desc = {
@@ -1979,65 +2027,43 @@ Modes:
         print(f"==================================")
         print()
 
-        # Step 3: Pre-validation check for public mode restrictions
-        if internal_mode.lower() == "public":
-            try:
-                with open(user_yaml_file, "r", encoding="utf-8") as f:
-                    user_yaml_data = safe_load_yaml(f)
-                flatten_physics_in_config(user_yaml_data)
+        conversion = _convert_staged_input(
+            user_yaml_file, _PHASE_A_MISSING, first_phase=phase[0], source_text=entry_text[0]
+        )
+        if internal_mode.lower() == "public" and conversion.error is None:
+            from ..engine import _spelling_clash_issues, check_public_mode_restrictions
 
-                from ..engine import check_public_mode_restrictions
-
-                restrictions_violated = check_public_mode_restrictions(user_yaml_data)
-
-                # If any restrictions are violated, halt execution
-                if restrictions_violated:
-                    print(
-                        "Warning: You selected mode 'public' but your configuration contains developer-only features:"
-                    )
-                    for restriction in restrictions_violated:
-                        print(f"  - {restriction}")
-                    print()
-                    print("Options to resolve:")
-                    print("  1. Switch to dev mode: --mode dev (when available)")
-                    print(
-                        "  2. Disable developer features in your YAML file and rerun processor:"
-                    )
-                    print("     - Set stebbs.enabled = false (if enabled)")
-                    print("     - Set snow_use = 0 (if enabled)")
-                    print()
-                    print("Processor halted due to mode restrictions")
-                    return 1
-
-            except Exception as e:
-                # If we can't read the YAML, let the normal phases handle the error
+            restrictions_violated = check_public_mode_restrictions(conversion.checked_document)
+            # If any restrictions are violated, halt execution
+            if restrictions_violated:
+                for issue in _spelling_clash_issues(conversion.clashes, first_phase=phase[0]):
+                    print(f"{issue.code}: {issue.message}")
                 print(
-                    f"Warning: Could not pre-validate YAML file for mode restrictions: {e}"
+                    "Warning: You selected mode 'public' but your configuration contains developer-only features:"
                 )
-                print("Continuing with normal validation...")
+                for restriction in restrictions_violated:
+                    print(f"  - {restriction}")
                 print()
+                print("Options to resolve:")
+                print("  1. Switch to dev mode: --mode dev (when available)")
+                print(
+                    "  2. Disable developer features in your YAML file and rerun processor:"
+                )
+                print("     - Set stebbs.enabled = false (if enabled)")
+                print("     - Disable snow using the existing setting (if enabled)")
+                print()
+                print("Processor halted due to mode restrictions")
+                return 1
 
-        if phase not in VALID_PIPELINES:
-            print(f"[X] Unknown validation option {phase!r}")
-            print("For help: suews validate --help")
-            return 1
-
-        if phase == "ABC":
-            result = run_abc_pipeline(
-                user_yaml_file,
-                mode=internal_mode,
-                science_fixes=science_fixes,
-                progress=print,
-            )
-        else:
-            result = run_pipeline(
-                user_yaml_file,
-                pipeline=phase,
-                mode=internal_mode,
-                science_fixes=science_fixes,
-                progress=print,
-                publish_rejected_yaml=phase not in {"B", "C"},
-            )
+        result = run_pipeline(
+            user_yaml_file,
+            pipeline=phase,
+            mode=internal_mode,
+            science_fixes=science_fixes,
+            progress=print,
+            publish_rejected_yaml=phase not in {"B", "C"},
+            _prepared_conversion=conversion,
+        )
         if result.cleanup_warning:
             print(
                 "[WARNING] Outputs published; temporary cleanup failed:",

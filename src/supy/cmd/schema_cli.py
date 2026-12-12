@@ -42,6 +42,7 @@ try:
         get_schema_compatibility_message,
         is_schema_compatible,
     )
+    from ..data_model.core._yaml_io import load_user_yaml
     from ..data_model.core.config import SUEWSConfig
 except ImportError:
     # Fallback for direct script execution
@@ -60,13 +61,16 @@ except ImportError:
         get_schema_compatibility_message,
         is_schema_compatible,
     )
+    from supy.data_model.core._yaml_io import load_user_yaml
     from supy.data_model.core.config import SUEWSConfig
 
 # Canonical SUEWS CLI JSON envelope (gh#1360 / gh#1368).
 try:
     from .json_envelope import Envelope, _now_iso
+    from .table_converter import convert_table_cmd
 except ImportError:  # pragma: no cover - direct script execution fallback
     from supy.cmd.json_envelope import Envelope, _now_iso
+    from supy.cmd.table_converter import convert_table_cmd
 
 console = Console()
 logger = logging.getLogger(__name__)
@@ -81,7 +85,7 @@ def read_yaml_file(file_path: Path) -> Tuple[dict, Optional[str]]:
     """
     try:
         with open(file_path, "r", encoding="utf-8") as f:
-            config = yaml.safe_load(f)
+            config = load_user_yaml(f)
         if not isinstance(config, dict):
             raise click.ClickException(
                 f"YAML file {file_path} must contain a mapping at top level"
@@ -137,7 +141,7 @@ def validate_file_against_schema(
         # keep this as a schema-only check.
         if schema_version is None or schema_version == CURRENT_SCHEMA_VERSION:
             try:
-                SUEWSConfig.from_yaml(str(file_path))
+                SUEWSConfig._from_dict_impl(config, yaml_path=str(file_path))
             except Exception as e:
                 errors.append(f"Model validation: {str(e)}")
 
@@ -656,8 +660,6 @@ def info(ctx):
 
 
 # One coordinated operation, shared with the existing converter CLI.
-from .table_converter import convert_table_cmd
-
 _convert_soil_cmd = _copy(convert_table_cmd)
 _convert_soil_cmd.name = "convert-soil"
 cli.add_command(_convert_soil_cmd, name="convert-soil")

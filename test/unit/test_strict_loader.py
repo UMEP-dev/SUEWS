@@ -549,22 +549,14 @@ def test_model_validate_reads_a_mapping_as_current():
         SUEWSConfig.model_validate(_with_old_physics_spelling(data))
 
 
-def test_dev24_forcing_file_beside_forcing_block_is_reported_as_dropped(caplog):
-    """When both spellings are given, the notice says the older one was dropped."""
+def test_dev24_forcing_file_beside_forcing_block_is_rejected():
+    """Entry clashes are rejected before conversion can discard either spelling."""
     data = _sample()
     data["schema_version"] = "2026.6.dev24"
     data["model"]["control"]["forcing_file"] = {"value": "other.txt"}
 
-    with caplog.at_level(logging.WARNING, logger="SuPy"):
-        loaded = SUEWSConfig.from_dict(data)
-
-    notice = next(
-        r.getMessage()
-        for r in caplog.records
-        if "converted in memory" in r.getMessage()
-    )
-    assert "dropped model.control.forcing_file" in notice
-    assert "other.txt" not in str(loaded.model.control.forcing.file)
+    with pytest.raises(ValueError, match=r"forcing\.file.*forcing_file.*same field"):
+        SUEWSConfig.from_dict(data)
 
 
 def test_unknown_key_in_converted_file_is_not_sent_to_convert(tmp_path):

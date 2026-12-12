@@ -9,11 +9,11 @@ from typing import (
 from pydantic import BaseModel
 from collections.abc import Mapping
 import pandas as pd
-import yaml
 from datetime import datetime, timedelta
 import pytz
 
 from ....constants import SEC_PER_HOUR
+from ...core._yaml_io import load_user_yaml
 from ...core.field_errors import InvalidFieldValue
 from ...core.field_names import folded_leaves, raw_reader_renames, raw_reader_reverse_names, spellings_of
 from ...core.physics_families import (
@@ -113,7 +113,7 @@ def load_user_yaml_normalised(path: str) -> Any:
         The parsed YAML with hourly and ten-minute profile keys made canonical.
     """
     with open(path, "r", encoding="utf-8") as f:
-        data = yaml.safe_load(f)
+        data = load_user_yaml(f)
     data, _ = normalise_hourly_profile_keys_in_raw_config(data)
     data, _ = normalise_ten_minute_profile_keys_in_raw_config(data)
     return data

@@ -24,7 +24,6 @@ continues to validate and round-trips byte-identically.
 from __future__ import annotations
 
 from collections.abc import Mapping
-import copy
 from enum import Enum
 from numbers import Integral, Real
 import re
@@ -40,6 +39,7 @@ from .field_names import (
 )
 from .physics_orthogonal import (
     SpellingClashError,
+    check_storage_heat_qf_paths,
     coerce_orthogonal_to_flat,
     fold_kdown_split_constant_direct_fraction,
     fold_storage_heat_ohm_inc_qf,
@@ -393,6 +393,7 @@ def _drop_path(values: dict, dotted: str) -> None:
     """Remove the dotted path *dotted* from *values*, in place, if present."""
     *parents, leaf = dotted.split(".")
     for name in parents:
+        values[name] = dict(values[name])
         values = values[name]
     values.pop(leaf, None)
 
@@ -406,15 +407,17 @@ def _block_clashes(block: Mapping, folds, class_name: str) -> list[SpellingClash
     tolerates) ends that fold, the loader reports it, and the next fold runs.
     """
     found: list[SpellingClashError] = []
-    values = copy.deepcopy(dict(block))
+    # Folds replace top-level entries. _drop_path copies only the edited spine.
+    values = dict(block)
     for fold in folds:
         while True:
             try:
-                values = fold(copy.deepcopy(values), class_name)
+                values = fold(values.copy(), class_name)
                 break
             except SpellingClashError as clash:
                 found.append(clash)
-                _drop_path(values, clash.remove)
+                for removal in clash.removals:
+                    _drop_path(values, removal)
             except (TypeError, ValueError):
                 break
     return found
@@ -433,9 +436,14 @@ def find_spelling_clashes(document: Any) -> list[tuple[str, SpellingClashError]]
     physics = model.get("physics") if isinstance(model, Mapping) else None
     if not isinstance(physics, Mapping):
         return []
+    # Before conversion the storage heat block can still use legacy leaves.
+    entry_folds = (
+        check_storage_heat_qf_paths if fold is _fold_current_storage_heat_qf else fold
+        for fold in _PHYSICS_SPELLING_FOLDS
+    )
     found = [
         (f"model.physics.{clash.remove}", clash)
-        for clash in _block_clashes(physics, _PHYSICS_SPELLING_FOLDS, "ModelPhysics")
+        for clash in _block_clashes(physics, entry_folds, "ModelPhysics")
     ]
     stebbs = physics.get("stebbs")
     if isinstance(stebbs, Mapping):
@@ -456,8 +464,10 @@ def drop_spelling_clashes(
     following each clash's message ("Use only ..."): every value is written
     once, so the validator's checks read it as loading would (gh#2671).
     """
-    for path, _ in clashes:
-        _drop_path(document, path)
+    for path, clash in clashes:
+        prefix = path.removesuffix(clash.remove)
+        for removal in clash.removals:
+            _drop_path(document, prefix + removal)
     return document
 
 

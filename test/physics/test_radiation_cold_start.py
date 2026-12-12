@@ -393,11 +393,17 @@ def test_invalid_sites_reaches_public_validation(sites, version, tmp_path):
         e["loc"] == ("sites",) and e["type"] == "list_type"
         for e in error.value.errors()
     )
-    with pytest.raises(ValueError, match=r"(?s)sites.*list_type"):
+    # Labelled nulls fail migration before the public model is constructed.
+    expected = (
+        "sites must be a list of mappings"
+        if version is not None and sites is None
+        else r"(?s)sites.*list_type"
+    )
+    with pytest.raises(ValueError, match=expected):
         SUEWSConfig.from_dict(deepcopy(raw))
     path = tmp_path / "invalid.yml"
     path.write_text(yaml.safe_dump(raw), encoding="utf-8")
-    with pytest.raises(ValueError, match=r"(?s)sites.*list_type"):
+    with pytest.raises(ValueError, match=expected):
         SUEWSConfig.from_yaml(path)
 
 
@@ -410,6 +416,11 @@ def test_legacy_converter_preserves_invalid_sites_for_validation(sites, tmp_path
         yaml.safe_dump({"schema_version": "2026.6.dev12", "sites": sites}),
         encoding="utf-8",
     )
+    if sites is None:
+        with pytest.raises(YamlUpgradeError, match="sites must be a list of mappings"):
+            upgrade_yaml(src, dst)
+        assert not dst.exists()
+        return
     upgrade_yaml(src, dst)
     converted = yaml.safe_load(dst.read_text(encoding="utf-8"))
     assert converted["sites"] == sites

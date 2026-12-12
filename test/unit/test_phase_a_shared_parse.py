@@ -491,10 +491,10 @@ def test_cli_phase_a_reports_mixed_legacy_and_canonical_soil_contracts(
 # ---------------------------------------------------------------------------
 
 
-def test_duplicate_keys_without_renames_match_safe_loader(
+def test_pr2a_r5_duplicate_keys_refused(
     sample_yaml_text: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Raw duplicate YAML keys resolve last-key-wins across shared parse & load."""
+    """User configuration must not silently discard a written time step."""
     dup_text = sample_yaml_text.replace(
         "    tstep: 300\n",
         "    tstep: 600\n    tstep: 300\n",
@@ -508,14 +508,10 @@ def test_duplicate_keys_without_renames_match_safe_loader(
     assert ref_dict["model"]["control"]["tstep"] == 300
 
     exit_code, envelope = _invoke_phase_a_cli(tmp_path, monkeypatch, source)
-    assert exit_code == 0, envelope
-    published = Path(envelope["data"]["updated_yaml"]).resolve()
-
-    cfg_yaml = SUEWSConfig.from_yaml(str(source))
-    cfg_pub = SUEWSConfig.from_yaml(str(published))
-    assert cfg_yaml.model.control.tstep == 300
-    assert cfg_pub.model.control.tstep == 300
-    assert _canonical_engine_dict(cfg_pub) == _canonical_engine_dict(cfg_yaml)
+    assert exit_code == 1, envelope
+    assert "duplicate key at model.control.tstep" in str(envelope)
+    with pytest.raises(yaml.YAMLError, match=r"duplicate key at model\.control\.tstep"):
+        SUEWSConfig.from_yaml(str(source))
 
 
 def test_legacy_key_beside_its_current_spelling_is_not_renamed_onto_it(
@@ -525,7 +521,7 @@ def test_legacy_key_beside_its_current_spelling_is_not_renamed_onto_it(
 
     Renaming it would write the current key twice and silently keep one value;
     the published YAML keeps both of the user's keys instead, and the conflict
-    is left to the model check.
+    is reported at entry before any model check.
     """
     dup_rename_text = sample_yaml_text.replace(
         "    roughness_sublayer: variable\n",
@@ -537,7 +533,11 @@ def test_legacy_key_beside_its_current_spelling_is_not_renamed_onto_it(
     source.write_text(dup_rename_text, encoding="utf-8")
 
     exit_code, envelope = _invoke_phase_a_cli(tmp_path, monkeypatch, source)
-    assert exit_code == 0, envelope
+    assert exit_code == 1, envelope
+    issues = envelope["data"]["validation_report"]["phases"][0]["issues"]
+    clashes = [issue for issue in issues if issue["code"] == "A.PIPELINE.SPELLING_CLASH"]
+    assert len(clashes) == 1
+    assert clashes[0]["yaml_path"] == "model.physics.diagmethod"
     published = Path(envelope["data"]["updated_yaml"]).resolve()
     text = published.read_text(encoding="utf-8")
     assert text.count("roughness_sublayer:") == 1

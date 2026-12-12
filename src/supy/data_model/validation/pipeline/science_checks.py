@@ -30,7 +30,7 @@ import yaml
 
 # Import from validation package
 from .. import logger_supy
-from ...core._yaml_io import safe_load_yaml
+from ...core._yaml_io import load_user_yaml
 from ...core.field_errors import InvalidFieldValue
 from ..applicability import (
     canonical_switch_path,
@@ -451,7 +451,7 @@ def _load_phase_b_input(uptodate_yaml_file: str) -> dict:
         from ..normalise import normalise_config  # ruff: ignore[import-outside-top-level]
 
         with open(uptodate_yaml_file, encoding="utf-8") as f:
-            uptodate_data = normalise_config(safe_load_yaml(f)).data
+            uptodate_data = normalise_config(load_user_yaml(f)).data
     except yaml.YAMLError as e:
         raise ValueError(f"Invalid YAML format: {e}") from e
 
@@ -499,7 +499,7 @@ def validate_phase_b_inputs(
         user_data = load_user_yaml_normalised(user_yaml_file)
 
         with open(standard_yaml_file, "r", encoding="utf-8") as f:
-            standard_data = safe_load_yaml(f)
+            standard_data = load_user_yaml(f)
 
         # Collapse readable physics names for raw-dict science checks.
         flatten_physics_in_config(user_data)
@@ -2258,7 +2258,7 @@ def run_science_check(
                 with suppress(OSError, UnicodeDecodeError, yaml.YAMLError, ValueError):
                     with open(raw_source_path, encoding="utf-8") as fh:
                         effective_written_paths = capture_written_switch_paths(
-                            safe_load_yaml(fh)
+                            load_user_yaml(fh)
                         )
         uptodate_data = _load_phase_b_input(uptodate_yaml_file)
 

@@ -73,6 +73,7 @@ _KDOWN_CONSTANT_FRACTION_KEY = "sw_dn_direct_frac"
 class SpellingClashError(ValueError):
     """One value written in two places of a physics block.
 
+    The removals tuple includes every lower-ranked path in a multi-way clash.
     The two places are either two spellings of one field (``snow`` beside
     ``snow_use``) or two forms of one value (flat ``ohm_inc_qf`` beside
     nested ``storage_heat.ohm.include_qf``). Every loader fold that refuses
@@ -92,10 +93,12 @@ class SpellingClashError(ValueError):
         keep: str,
         remove: str,
         message: str | None = None,
+        additional: tuple[str, ...] = (),
     ):
         self.class_name = class_name
         self.keep = keep
         self.remove = remove
+        self.removals = (remove, *additional)
         super().__init__(
             message
             if message is not None
@@ -106,7 +109,7 @@ class SpellingClashError(ValueError):
         )
 
     def __reduce__(self):
-        return (type(self), (*self.key, str(self)))
+        return (type(self), (*self.key, str(self), self.removals[1:]))
 
     @property
     def key(self) -> tuple[str, str, str]:
@@ -139,6 +142,46 @@ def _reject_foreign_keys(
     foreign = [repr(key) for key in mapping if key not in allowed]
     if foreign:
         raise ValueError(f"'{context}' cannot be combined with sibling keys {foreign}.")
+
+
+def storage_heat_qf_paths(values):
+    """Written OHM choices in priority order, even for a single choice."""
+    current, legacy = [], []
+    flat_names = _STORAGE_HEAT_QF_KEYS[1:]
+    for parent in spellings_of("ModelPhysics", "storage_heat"):
+        storage = values.get(parent)
+        if not isinstance(storage, Mapping):
+            continue
+        inner = storage.get("ohm")
+        if isinstance(inner, Mapping):
+            current.extend(
+                f"{parent}.ohm.{key}" for key in _STORAGE_HEAT_QF_KEYS if key in inner
+            )
+        legacy.extend(f"{parent}.{key}" for key in flat_names if key in storage)
+    return current, legacy, [key for key in flat_names if key in values]
+
+
+def check_storage_heat_qf_paths(values: dict, class_name: str) -> dict:
+    """Rank all written OHM paths before the loader checks sibling keys.
+
+    Prefer the current family, then the former nested location, then flat
+    keys. Within each location the ledger lists the canonical name first.
+    Simple pairs already handled by the loader keep its exact diagnostic.
+    """
+    current, legacy, flat = storage_heat_qf_paths(values)
+    paths = current + legacy + flat
+    historical = any(not path.startswith("storage_heat.") for path in current + legacy)
+    if len(paths) > 2 or (current and legacy) or (historical and len(paths) > 1):
+        keep, remove, *others = paths
+        raise SpellingClashError(
+            class_name,
+            keep,
+            remove,
+            f"{class_name}: multiple OHMIncQF spellings ({', '.join(paths)}). "
+            f"Use only '{keep}'.",
+            tuple(others),
+        )
+    return fold_storage_heat_ohm_inc_qf(values, class_name)
 
 
 def fold_storage_heat_ohm_inc_qf(
@@ -320,7 +363,7 @@ def _refuse_flat_beside_nested_qf(
             nested,
             flat_qf_keys[0],
             f"{class_name}: both flat '{flat_qf_keys[0]}' and nested "
-            "'storage_heat.ohm.include_qf' are present. Use only the nested form.",
+            f"'{nested}' are present. Use only the nested form.",
         )
 
 

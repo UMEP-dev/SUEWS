@@ -6,7 +6,6 @@ different schema versions. It includes automatic detection, migration
 handlers, and validation.
 """
 
-from copy import deepcopy
 from functools import partial
 import logging
 from pathlib import Path
@@ -15,6 +14,8 @@ import warnings
 
 from packaging.version import InvalidVersion, Version
 import yaml
+
+from supy.data_model.core._yaml_io import load_user_yaml
 
 from .version import CURRENT_SCHEMA_VERSION, SCHEMA_VERSIONS
 
@@ -157,16 +158,25 @@ class SchemaMigrator:
         Raises:
             ValueError: If migration path is not available
         """
-        # Make a deep copy to avoid modifying original
-        config = deepcopy(config_dict)
+        from ...util.converter.yaml_upgrade import (  # noqa: PLC0415
+            YamlUpgradeError,
+            _detached,
+            migrate_document,
+        )
+
+        config = _detached(config_dict)
+        if not isinstance(config, dict):
+            raise YamlUpgradeError("root must be a mapping")
 
         # Auto-detect source version if not provided
         if from_version is None:
             from_version = self.auto_detect_version(config)
+            if from_version is None:
+                from_version = CURRENT_SCHEMA_VERSION
+        if not isinstance(from_version, str) or not isinstance(to_version, str):
+            raise YamlUpgradeError("schema_version overrides must be strings")
 
         older_warning = get_older_target_warning(to_version)
-
-        from ...util.converter.yaml_upgrade import migrate_document  # noqa: PLC0415
 
         # No migration needed if versions match: the document is still
         # checked (one spelling per field) and given the current raw checks.
@@ -187,7 +197,7 @@ class SchemaMigrator:
         migration_path = self._find_migration_path(from_version, to_version)
         if not migration_path:
             message = f"No migration path available from schema {from_version} to {to_version}"
-            raw_label = config_dict.get("schema_version")
+            raw_label = config.get("schema_version")
             if _is_unquoted_number(raw_label) and str(raw_label) == str(from_version):
                 message += _unquoted_label_hint(raw_label)
             raise ValueError(message)
@@ -443,14 +453,14 @@ def check_migration_needed(
         config_path: Path to YAML configuration file
         _parsed_config: Optional pre-parsed YAML document from the same file
             (internal fast path for callers that already loaded ``config_path``
-            via ``yaml.safe_load``).
+            via ``load_user_yaml``).
 
     Returns:
         True if migration is needed, False otherwise
     """
     if _parsed_config is _UNSET:
         with open(config_path, "r", encoding="utf-8") as f:
-            config = yaml.safe_load(f)
+            config = load_user_yaml(f)
     else:
         config = _parsed_config
 

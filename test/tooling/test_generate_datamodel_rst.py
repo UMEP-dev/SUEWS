@@ -78,6 +78,36 @@ def test_modelphysics_selector_guide_uses_rubric_not_section() -> None:
     assert "---------------------" not in lines[:3]
 
 
+def test_public_physics_options_show_experimental_spartacus(tmp_path: Path) -> None:
+    """The default generated page exposes each SPARTACUS longwave choice."""
+    module = _load_generator_module()
+    data = module.ModelDocExtractor().extract_all_models()
+    module.RSTGenerator(data).generate_all_rst(tmp_path, style="hybrid")
+    page = (tmp_path / "modelphysics.rst").read_text(encoding="utf-8")
+    radiation = page.split(".. input:option:: net_radiation\n", 1)[1].split(
+        ".. input:option:: kdown_split_method\n", 1
+    )[0]
+    options = radiation.split(":Options:", 1)[1].split(":Legacy name:", 1)[0]
+    option_lines = {
+        match.group(1): match.group(2)
+        for match in re.finditer(r"\| ``(\d+)`` (.+)", options)
+    }
+
+    assert set(option_lines) == {"0", "1", "2", "3", "1001", "1002", "1003"}
+    for code, narp_option in (("1001", "1"), ("1002", "2"), ("1003", "3")):
+        assert "**(experimental)**" in option_lines[code]
+        assert f"as in option {narp_option}" in option_lines[code]
+    assert "``ldown``" in option_lines["1001"]
+    assert "``fcld``" in option_lines["1002"]
+    assert "``Tair``" in option_lines["1003"]
+    assert "``RH``" in option_lines["1003"]
+    assert "scientifically validated" not in radiation
+
+    interactions = radiation.split(".. admonition:: Method Interactions", 1)[1]
+    assert "STEBBS" in interactions and "EHC" in interactions
+    assert "``ldown``" not in interactions and "``fcld``" not in interactions
+
+
 def test_modelphysics_selector_guide_lists_registered_edge_tokens() -> None:
     module = _load_generator_module()
 

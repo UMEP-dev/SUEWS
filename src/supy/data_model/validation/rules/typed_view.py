@@ -17,6 +17,8 @@ from numbers import Integral, Real
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
+from pydantic import TypeAdapter, ValidationError
+
 from ...core.field_renames import read_physics_key
 from ...core.physics_families import resolve_scalar_name
 from ..core.yaml_helpers import (
@@ -62,6 +64,28 @@ def as_float(value: Any) -> float | None:
     except (TypeError, ValueError, OverflowError):
         return None
     return num if math.isfinite(num) else None
+
+
+_BOOL = TypeAdapter(bool)
+
+
+def model_bool(value: Any, *, default: bool) -> bool:
+    """Use the model's boolean grammar, leaving malformed inputs to the schema."""
+    try:
+        return _BOOL.validate_python(unwrap_entry(value))
+    except ValidationError:
+        return default
+
+
+def model_number(value: Any) -> Any:
+    """Coerce finite numbers and preserve invalid inputs for kernel diagnostics."""
+    number = as_float(value)
+    return value if number is None else number
+
+
+def surface_fraction(props: Mapping[str, Any]) -> float | None:
+    """Apply the model's equal-area default only to an omitted fraction."""
+    return as_float(props.get("sfr", 1.0 / 7.0))
 
 
 def is_absent_doy_mapping(value: Any) -> bool:

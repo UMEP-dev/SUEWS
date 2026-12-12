@@ -51,13 +51,12 @@ from .model import (
 )
 from .profile import (
     _CANONICAL_HOUR_KEY_SET,
-    CANONICAL_TEN_MINUTE_KEYS,
+    TEN_MINUTE_PROFILE_PATHS,
     DAY_NIGHT_HOURLY_PROFILE_NAMES,
     DayNightHourlyProfile,
     HourlyProfile,
     TenMinuteProfile,
     normalise_hourly_profile_mapping,
-    normalise_ten_minute_profile_mapping,
     validate_day_night_hourly_profile,
 )
 from .human_activity import (
@@ -194,21 +193,46 @@ from ..validation.required_fields import (
     SOIL_REQUIRED,
     SPARTACUS_BUILDING_STORAGE_METHODS,
     SPARTACUS_OBSERVED_STORAGE_METHOD,
-    STEBBS_PARAMETERISED_WALL_BULK_REQUIRED,
-    STEBBS_SHADING_REQUIRED_MODES,
     THERMAL_LAYER_COUNT,
     THERMAL_LAYER_DIAGNOSTIC_FIELDS,
     THERMAL_LAYER_FIELDS,
     WATER_USE_MODELLED,
     WATER_USE_OBSERVED,
-    stebbs_shading_requirements,
 )
-from ..validation.rules.hard_invariants import check_land_cover_fraction_sum
+from ..validation.applicability import inspect_switches
+from ..validation.rules import hard_invariants as stebbs_checks
+from ..validation.rules.advisory import check_observed_ldown_sample_forcing
+from ..validation.rules.hard_invariants import (
+    CRITICAL_PHYSICS_NULL,
+    RSL_VARIABLE_METHOD,
+    OutputSiteClock,
+    check_dyohm_lambda_c_positive,
+    check_dyohm_storage_inputs,
+    check_dyohm_storage_net_radiation,
+    check_land_cover_fraction_sum,
+    check_output_daylight_timezone,
+    check_output_frequency_timestep,
+    check_physics_scheme_fields,
+    check_rsl_building_frontal_area,
+    critical_physics_null_message,
+    find_critical_physics_nulls,
+)
+from ..validation.rules.land_cover_kernels import (
+    VEGETATED_SURFACES,
+    SoilObservationSite,
+    SoilObservationSurface,
+    check_active_veg_lai_max,
+    check_deciduous_porosity_range,
+    check_drainage_coefficients,
+    check_initial_soilstore_against_capacity,
+    check_lai_ranges,
+    check_soil_observation,
+    check_vegetation_albedo_range,
+    check_zero_soil_depth,
+)
 
 from datetime import datetime
 import pytz
-
-from types import SimpleNamespace
 
 # Optional import of logger - use standalone if supy not available
 try:
@@ -234,7 +258,7 @@ enhanced_to_df_state_validation = None
 import os
 import warnings
 
-SAME_SURFACE_TOL = 1e-6  # Tolerance for same-surface-property checks
+SAME_SURFACE_TOL = stebbs_checks.STEBBS_SURFACE_TOL
 
 _LAND_COVER_SURFACE_TYPES: tuple[tuple[str, SurfaceType], ...] = (
     ("paved", SurfaceType.PAVED),
@@ -259,6 +283,11 @@ class ConditionalValidationWarning(UserWarning):
     """
 
     pass
+
+
+def _attr_value(field: Any) -> Any:
+    """Return ``field.value`` when the field wraps a value, else ``field``."""
+    return getattr(field, "value", field)
 
 
 def _is_valid_layer_array(field) -> bool:
@@ -1279,65 +1308,56 @@ class SUEWSConfig(DataModelBase):
         self, *, for_execution: bool = False
     ) -> list[dict[str, str]]:
         """Check current inputs; sparse construction is not an execution contract."""
-        issues = []
-
-        def add_issue(path, field, message):
-            issues.append({
-                "error_text": f"{path}.{field}: {message}",
-                "path": path.replace(".", "/"),
-                "param": field,
-                "message": message,
-                "fix": "Supply the identified input; no drainage equation or coefficient is inferred",
-            })
-
+        issues: list[dict[str, str]] = []
         for i, site in enumerate(self.sites):
             for name in NON_WATER_SURFACES:
                 surface = getattr(site.properties.land_cover, name)
-                if _unwrap_value(surface.sfr) <= 0:
-                    continue
-                path = f"sites[{i}].properties.land_cover.{name}"
                 params = surface.storage_drain_params
                 absent = params is None or params.is_placeholder()
-                if absent:
-                    # Construction and annotation accept an omitted block even
-                    # when area is explicit. Only an engine handoff requires it.
-                    if for_execution:
-                        add_issue(
-                            path, "storage_drain_params",
-                            "Missing drainage block for an active non-water surface",
-                        )
-                    continue
-                path += ".storage_drain_params"
-                equation = _unwrap_value(params.drain_eq)
-                if not (
-                    isinstance(equation, (int, float))
-                    and not isinstance(equation, bool)
-                    and -(2**31) <= equation <= 2**31 - 1
-                    and equation == int(equation)
-                ):
-                    add_issue(
-                        path, "drain_eq",
-                        "Drainage selector must be an exact 32-bit integer",
+                issues.extend(
+                    check_drainage_coefficients(
+                        site_index=i,
+                        surface=name,
+                        sfr=_unwrap_value(surface.sfr),
+                        params_absent=absent,
+                        drain_eq=None if absent else _unwrap_value(params.drain_eq),
+                        drain_coef_1=(
+                            None if absent else _unwrap_value(params.drain_coef_1)
+                        ),
+                        drain_coef_2=(
+                            None if absent else _unwrap_value(params.drain_coef_2)
+                        ),
+                        for_execution=for_execution,
                     )
-                    continue
-                if equation not in (1, 2, 3):
-                    # Existing integer selectors outside 1-3 retain their prior
-                    # transport. Their scientific meaning is not defined here.
-                    continue
-                for field in ("drain_coef_1", "drain_coef_2"):
-                    value = _unwrap_value(getattr(params, field))
-                    if (
-                        isinstance(value, (int, float))
-                        and not isinstance(value, bool)
-                        and math.isfinite(value)
-                    ):
-                        continue
-                    add_issue(
-                        path, field,
-                        "A finite drainage coefficient is required for an active "
-                        "non-water surface using drain_eq 1, 2 or 3; explicit zero is allowed",
-                    )
+                )
         return issues
+
+    @staticmethod
+    def _soil_observation_inputs(site: "Site") -> SoilObservationSite:
+        """Unwrap one site's observed-soil inputs for the shared kernel."""
+        obs = site.properties.soil_observation
+        if obs is None:
+            return SoilObservationSite(present=False)
+        surfaces = []
+        for name in NON_WATER_SURFACES:
+            surface = getattr(site.properties.land_cover, name)
+            surfaces.append(
+                SoilObservationSurface(
+                    name=name,
+                    sfr=float(_unwrap_value(surface.sfr)),
+                    soil_depth=_unwrap_value(surface.soil_depth),
+                    soil_store_capacity=_unwrap_value(surface.soil_store_capacity),
+                    soil_field_capacity=_unwrap_value(surface.soil_field_capacity),
+                )
+            )
+        return SoilObservationSite(
+            present=True,
+            layer_depth=_unwrap_value(obs.layer_depth),
+            layer_top=_unwrap_value(obs.layer_top),
+            soil_not_rocks=_unwrap_value(obs.soil_not_rocks),
+            bulk_density=_unwrap_value(obs.bulk_density),
+            surfaces=tuple(surfaces),
+        )
 
     @model_validator(mode="after")
     def _validate_soil_observation(self) -> "SUEWSConfig":
@@ -1353,207 +1373,16 @@ class SUEWSConfig(DataModelBase):
         )
         if sm_code != 1:
             return self
-        signatures = []
-        for site in self.sites:
-            obs = site.properties.soil_observation
-            if obs is None:
-                raise ValueError("Observed soil moisture requires soil_observation layer bounds")
-            raw_depth = _unwrap_value(obs.layer_depth)
-            if not is_finite_real_number(raw_depth) or float(raw_depth) <= 0:
-                raise ValueError(
-                    "Observed soil moisture requires finite positive soil_observation.layer_depth"
-                )
-            depth = float(raw_depth)
-            raw_top = _unwrap_value(obs.layer_top)
-            if not is_finite_real_number(raw_top) or float(raw_top) < 0:
-                raise ValueError(
-                    "Observed soil moisture requires finite non-negative soil_observation.layer_top"
-                )
-            top = float(raw_top)
-            if abs(top) > 1e-6:
-                raise ValueError("Observed soil moisture requires a whole-store layer with layer_top zero")
-            raw_snr = _unwrap_value(obs.soil_not_rocks)
-            if not is_finite_real_number(raw_snr) or not (0.0 < float(raw_snr) <= 1.0):
-                raise ValueError(
-                    "Observed soil moisture requires soil_observation.soil_not_rocks in (0, 1]"
-                )
-            raw_bd = _unwrap_value(obs.bulk_density)
-            if raw_bd is not None and (
-                not is_finite_real_number(raw_bd) or float(raw_bd) <= 0
-            ):
-                raise ValueError(
-                    "Observed soil moisture requires finite positive soil_observation.bulk_density"
-                )
-            area = capacity = field_content = 0.0
-            fc_problems = []
-            for name in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil"):
-                surface = getattr(site.properties.land_cover, name)
-                fraction = float(_unwrap_value(surface.sfr))
-                if fraction <= 0:
-                    continue
-                d = _unwrap_value(surface.soil_depth)
-                c = _unwrap_value(surface.soil_store_capacity)
-                fc = _unwrap_value(surface.soil_field_capacity)
-                if d is None or not is_finite_real_number(d) or float(d) <= 0:
-                    raise ValueError(f"{name}: observed soil moisture requires finite positive soil_depth")
-                if abs(depth - d / 1000.0) > 1e-6:
-                    raise ValueError(
-                        f"Observed soil moisture layer_depth {depth:g} m must match the "
-                        "soil_depth of every non-water surface with positive fraction: "
-                        f"{name}.soil_depth is {d:g} mm ({d / 1000.0:g} m). Set "
-                        f"soil_observation.layer_depth (suews convert --layer-depth) to "
-                        f"{d / 1000.0:g}, or correct soil_depth."
-                    )
-                if c is None or not is_finite_real_number(c) or float(c) <= 0:
-                    raise ValueError(f"{name}: observed soil moisture requires finite positive soil_store_capacity")
-                if (
-                    fc is None
-                    or not is_finite_real_number(fc)
-                    or not 0 < float(fc) <= 1
-                    or float(fc) * float(d) < float(c)
-                ):
-                    # rho_w theta_fc d >= C with d in mm and C in kg m-2 is fc * d >= C.
-                    minimum = math.ceil(c / d * 1e4) / 1e4
-                    state = (
-                        "missing"
-                        if fc is None
-                        else f"{fc:g}"
-                        if isinstance(fc, (int, float)) and not isinstance(fc, bool)
-                        else repr(fc)
-                    )
-                    fc_problems.append(
-                        f"{name} ({state}; soil_depth {d:g} mm, soil_store_capacity "
-                        f"{c:g} kg m-2, needs at least {minimum:g})"
-                    )
-                    continue
-                area += fraction
-                capacity += fraction * c
-                field_content += fraction * fc * d
-            if fc_problems:
-                raise ValueError(
-                    "Observed soil moisture requires land_cover.<surface>.soil_field_capacity "
-                    "(volumetric liquid-water content at field capacity, m3 m-3) in (0, 1] on "
-                    "every non-water surface with positive fraction, such that 1000 kg m-3 x "
-                    "soil_field_capacity x soil_depth >= soil_store_capacity. Add or correct it "
-                    "for: " + "; ".join(fc_problems)
-                )
-            if area <= 0:
-                raise ValueError("Observed soil moisture requires positive non-water area")
-            signatures.append((top, depth, capacity / area, field_content / area))
-        if signatures and any(not np.allclose(signatures[0], item, rtol=0, atol=1e-6) for item in signatures[1:]):
-            raise ValueError("Shared forcing requires matching soil-observation bounds and bulk soil-store capacity; run incompatible grids separately.")
+        findings = check_soil_observation(
+            [self._soil_observation_inputs(site) for site in self.sites]
+        )
+        if findings:
+            raise ValueError(findings[0][1])
         return self
 
     # Class-level constant for STEBBS validation parameters
-    STEBBS_REQUIRED_PARAMS: ClassVar[List[str]] = [
-        "convection_coefficient_wall_internal",
-        "convection_coefficient_roof_internal",
-        "convection_coefficient_internal_mass",
-        "convection_coefficient_ground_floor_internal",
-        "convection_coefficient_window_internal",
-        "convection_coefficient_wall_external",
-        "convection_coefficient_roof_external",
-        "convection_coefficient_window_external",
-        "depth_ground",
-        "thermal_conductivity_ground",
-        "threshold_metabolism",
-        "ratio_latent_sensible",
-        "daylight_control",
-        "threshold_lighting_illuminance",
-        "internal_shading",
-        *STEBBS_SHADING_REQUIRED_MODES,
-        "profile_appliance",
-        "power_density_lighting",
-        "efficiency_heating_system_air",
-        "destination_waste_heat",
-        "fraction_convective_heating",
-        "max_power_cooling_system_air",
-        "efficiency_cooling_system_air",
-        "rate_ventilation",
-        "temperature_air_outdoor_initial",
-        "temperature_air_indoor_initial",
-        "temperature_air_annual_mean",
-        "temperature_air_month_mean_diffmax",
-        "thickness_hot_water_tank_wall",
-        "temperature_mains_water",
-        "surface_area_hot_water_tank",
-        "setpoint_temperature_heating_water",
-        "emissivity_hot_water_tank_wall",
-        "thickness_hot_water_vessel_wall",
-        "volume_hot_water",
-        "surface_area_hot_water",
-        "rate_flow_hot_water",
-        "profile_flow_hot_water",
-        "specific_heat_capacity_hot_water",
-        "specific_heat_capacity_hot_water_tank_wall",
-        "specific_heat_capacity_hot_water_vessel_wall",
-        "density_hot_water",
-        "density_hot_water_tank_wall",
-        "density_hot_water_vessel_wall",
-        "conductivity_hot_water_tank_wall",
-        "convection_coefficient_hot_water_tank_wall_internal",
-        "convection_coefficient_hot_water_tank_wall_external",
-        "conductivity_hot_water_vessel_wall",
-        "convection_coefficient_hot_water_tank_vessel_internal",
-        "convection_coefficient_hot_water_tank_vessel_external",
-        "emissivity_hot_water_vessel_wall",
-        "efficiency_heating_system_water",
-    ]
-
-    ARCHETYPE_REQUIRED_PARAMS: ClassVar[List[str]] = [
-        "archetype_name",
-        "archetype_building_count",
-        "occupants",
-        "profile_metabolism",
-        "archetype_height",
-        "area_footprint",
-        "area_wall_external",
-        "ratio_internal_mass_volume",
-        "area_internal_mass",
-        "ratio_window_to_wall",
-        "thickness_wall",
-        "conductivity_wall",
-        "density_wall",
-        "specific_heat_capacity_wall",
-        "fraction_heat_capacity_wall_external",
-        "emissivity_wall_external",
-        "emissivity_wall_internal",
-        "transmissivity_wall_external",
-        "absorptivity_wall_external",
-        "reflectivity_wall_external",
-        "thickness_roof",
-        "conductivity_roof",
-        "density_roof",
-        "specific_heat_capacity_roof",
-        "emissivity_roof_external",
-        "emissivity_roof_internal",
-        "transmissivity_roof_external",
-        "absorptivity_roof_external",
-        "reflectivity_roof_external",
-        "thickness_ground_floor",
-        "conductivity_ground_floor",
-        "density_ground_floor",
-        "specific_heat_capacity_ground_floor",
-        "thickness_window",
-        "conductivity_window",
-        "density_window",
-        "specific_heat_capacity_window",
-        "emissivity_window_external",
-        "emissivity_window_internal",
-        "transmissivity_window_external",
-        "absorptivity_window_external",
-        "reflectivity_window_external",
-        "density_internal_mass",
-        "specific_heat_capacity_internal_mass",
-        "emissivity_internal_mass",
-        "max_power_heating_system_air",
-        "volume_hot_water_tank",
-        "max_power_heating_system_water",
-        "setpoint_temperature_heating_air",
-        "setpoint_temperature_cooling_air",
-        "profile_setpoint_temperature_heating_air",
-        "profile_setpoint_temperature_cooling_air",
-    ]
+    STEBBS_REQUIRED_PARAMS: ClassVar[List[str]] = stebbs_checks.STEBBS_REQUIRED_PARAMS
+    ARCHETYPE_REQUIRED_PARAMS: ClassVar[List[str]] = stebbs_checks.ARCHETYPE_REQUIRED_PARAMS
 
     # Sort the filtered columns numerically
     @staticmethod
@@ -1733,21 +1562,8 @@ class SUEWSConfig(DataModelBase):
             If output frequency is not positive or not a multiple of
             timestep.
         """
-        output_control = self.model.control.output
-        if output_control.freq is not None:
-            if output_control.freq <= 0:
-                raise ValueError(
-                    f"Output frequency must be positive, got {output_control.freq}s"
-                )
-
-            # tstep is FlexibleRefValue: unwrap a RefValue form before the
-            # modulo check (gh#1530 follow-up)
-            tstep = self.model.control.tstep
-            tstep = getattr(tstep, "value", tstep)
-            if output_control.freq % tstep != 0:
-                raise ValueError(
-                    f"Output frequency ({output_control.freq}s) must be a multiple of timestep ({tstep}s)"
-                )
+        control = self.model.control
+        check_output_frequency_timestep(control.output.freq, _unwrap_value(control.tstep))
         return self
 
     @model_validator(mode="after")
@@ -1757,48 +1573,21 @@ class SUEWSConfig(DataModelBase):
         if timestamp_reference == OutputTimestampReference.FOLLOW:
             return self
 
-        errors = []
-        for site_index, site in enumerate(self.sites):
-            site_name = getattr(site, "name", f"Site {site_index + 1}")
-            if not site.properties:
-                continue
-
-            timezone_val = _unwrap_value(site.properties.timezone)
-            is_zero_offset = False
-            try:
-                is_zero_offset = float(timezone_val) == 0.0
-            except (TypeError, ValueError):
-                pass
-
-            if timestamp_reference in {
-                OutputTimestampReference.LOCAL_STANDARD_TIME,
-                OutputTimestampReference.DAYLIGHT,
-            } and is_zero_offset:
-                warnings.warn(
-                    f"{site_name}: output.timestamp_reference={timestamp_reference.value!r} "
-                    "uses a zero UTC offset, so labels will match UTC except "
-                    "for any daylight-saving adjustment.",
-                    UserWarning,
-                    stacklevel=2,
-                )
-
-            if timestamp_reference != OutputTimestampReference.DAYLIGHT:
-                continue
-
-            anthro = site.properties.anthropogenic_emissions
-            startdls_val = _unwrap_value(anthro.startdls)
-            enddls_val = _unwrap_value(anthro.enddls)
-            if startdls_val is None or enddls_val is None:
-                errors.append(
-                    f"{site_name}: output.timestamp_reference='daylight' requires "
-                    "both anthropogenic_emissions.startdls and "
-                    "anthropogenic_emissions.enddls."
-                )
-
-        if errors:
-            raise ValueError(
-                "Output timestamp reference validation failed: " + "; ".join(errors)
+        clocks = [
+            OutputSiteClock(
+                site.name,
+                _unwrap_value(site.properties.timezone),
+                _unwrap_value(site.properties.anthropogenic_emissions.startdls),
+                _unwrap_value(site.properties.anthropogenic_emissions.enddls),
             )
+            for site in self.sites
+            if site.properties
+        ]
+        notices, error = check_output_daylight_timezone(timestamp_reference.value, clocks)
+        for notice in notices:
+            warnings.warn(notice, UserWarning, stacklevel=2)
+        if error:
+            raise ValueError(error)
         return self
 
     @model_validator(mode="after")
@@ -1821,28 +1610,12 @@ class SUEWSConfig(DataModelBase):
         UserWarning
             If net_radiation_method=1 is used with a sample forcing file.
         """
-        # Use the helper for consistent unwrapping
-        net_radiation_method_val = _unwrap_value(self.model.physics.net_radiation)
-        forcing_file_val = _unwrap_value(self.model.control.forcing.file)
-
-        # Check for the sample forcing file - this is still based on filename
-        # TODO: Future improvement - add a flag to indicate sample forcing or check actual column presence
-        # For now, we check both common sample forcing filenames
-        sample_forcing_names = ["forcing.txt", "sample_forcing.txt", "test_forcing.txt"]
-
-        if net_radiation_method_val == 1 and any(
-            name in str(forcing_file_val).lower() for name in sample_forcing_names
-        ):
-            import warnings
-
-            warnings.warn(
-                f"NetRadiationMethod is set to 1 (using observed Ldown) with what appears to be a sample forcing file '{forcing_file_val}'. "
-                "Sample forcing files typically lack observed Ldown data. "
-                "If this is sample data, use net_radiation_method = 3. "
-                "If this is real data with Ldown, consider renaming the file to avoid this warning.",
-                UserWarning,
-                stacklevel=2,
-            )
+        message = check_observed_ldown_sample_forcing(
+            _unwrap_value(self.model.physics.net_radiation),
+            _unwrap_value(self.model.control.forcing.file),
+        )
+        if message:
+            warnings.warn(message, UserWarning, stacklevel=2)
         return self
 
     @model_validator(mode="after")
@@ -1890,41 +1663,15 @@ class SUEWSConfig(DataModelBase):
                     getattr(surface, "soil_store_capacity", None)
                 )
                 store = self._extract_numeric_scalar(state.soilstore)
-                if (
-                    sfr is None
-                    or cap is None
-                    or store is None
-                    or not (
-                        math.isfinite(sfr)
-                        and math.isfinite(cap)
-                        and math.isfinite(store)
-                    )
-                    or not (sfr > 0)
+                for message in check_initial_soilstore_against_capacity(
+                    path=f"{site_label}, initial_states.{surface_name}.soilstore",
+                    surface=surface_name,
+                    sfr=sfr,
+                    capacity=cap,
+                    store=store,
+                    dry_start_mm=SOILSTORE_DRY_START_MM,
                 ):
-                    continue
-                path = f"{site_label}, initial_states.{surface_name}.soilstore"
-                if (
-                    cap > 0
-                    and 0.0 <= store <= cap
-                    and store < SOILSTORE_DRY_START_MM
-                ):
-                    warnings.warn(
-                        f"{path} = {store:g} mm is below "
-                        f"{SOILSTORE_DRY_START_MM:g} mm, so the {surface_name} "
-                        f"soil starts dry (soil_store_capacity = {cap:g} mm). "
-                        "The supplied value is kept.",
-                        UserWarning,
-                        stacklevel=2,
-                    )
-                elif cap == 0 and store > 0:
-                    warnings.warn(
-                        f"{path} = {store:g} mm exceeds soil_store_capacity = 0 "
-                        f"on {surface_name}; 0 is the only initial soilstore "
-                        "consistent with a zero capacity. The supplied value "
-                        "is kept.",
-                        UserWarning,
-                        stacklevel=2,
-                    )
+                    warnings.warn(message, UserWarning, stacklevel=2)
         return self
 
     @model_validator(mode="after")
@@ -2254,6 +2001,18 @@ class SUEWSConfig(DataModelBase):
             return out
         return value
 
+    @staticmethod
+    def _inspect_stebbs_switches(physics: StebbsPhysics, *, active: bool) -> None:
+        """Inspect the master and consumed switches before rebinding their guards."""
+        keys = ("enabled",)
+        if active:
+            keys += (*REQUIRED_STEBBS_SWITCHES, *DEPRECATED_STEBBS_SWITCHES)
+        switches = {key: _unwrap_value(getattr(physics, key, None)) for key in keys}
+        inspection = inspect_switches({"model": {"physics": {"stebbs": switches}}})
+        errors = [*inspection.switch_errors.values(), *inspection.null_switch_errors.values()]
+        if errors:
+            raise ValueError("STEBBS:\n" + "\n".join(map(str, errors)))
+
     @model_validator(mode="after")
     def validate_stebbs_parameters(self) -> "SUEWSConfig":
         """Enforce STEBBS switch, property, and building-archetype constraints when STEBBS is active.
@@ -2270,9 +2029,8 @@ class SUEWSConfig(DataModelBase):
         stebbs_phys = getattr(physics, "stebbs", None) if physics is not None else None
         stebbs_code = resolve_stebbs_method_code(physics)
 
-        # Always validate the STEBBS master switch (enabled) strictly,
-        # even when STEBBS is disabled, matching Rust field_renames.rs.
         if stebbs_phys is not None:
+            self._inspect_stebbs_switches(stebbs_phys, active=stebbs_code != 0)
             master_tok = _STEBBS_ACTIVE_CONTEXT.set(True)
             try:
                 validated_master = StebbsPhysics.model_validate(
@@ -2326,27 +2084,23 @@ class SUEWSConfig(DataModelBase):
                 if props is None:
                     continue
                 stebbs_props = getattr(props, "stebbs", None)
-                if stebbs_props is None:
-                    if shared_active:
-                        shared_list = ", ".join(sorted(shared_active))
-                        non_finite_errors.append(
-                            f"{site_name}: properties.stebbs cannot be null when active "
-                            f"storage-heat scheme consumes {shared_list}"
-                        )
-                else:
+                shared = {
+                    key: _unwrap_value(getattr(stebbs_props, key, None))
+                    for key in sorted(shared_active)
+                }
+                non_finite_errors.extend(stebbs_checks.check_stebbs_blocks(
+                    site_name, enabled=False, shared=shared,
+                    stebbs_present=stebbs_props is not None,
+                    archetype_present=False,
+                ))
+                if stebbs_props is not None:
                     if shared_active:
                         shared_payload: dict[str, Any] = {}
                         for shared_field in sorted(shared_active):
                             raw_shared = getattr(stebbs_props, shared_field, None)
-                            val_shared = _unwrap_value(raw_shared)
-                            if val_shared is None or isinstance(
-                                val_shared, (bool, np.bool_)
+                            if shared[shared_field] is not None and not isinstance(
+                                shared[shared_field], (bool, np.bool_)
                             ):
-                                non_finite_errors.append(
-                                    f"{site_name}: stebbs.{shared_field} ({val_shared!r}) "
-                                    "must be a finite number for active EHC/DyOHM boundary temperature"
-                                )
-                            else:
                                 shared_payload[shared_field] = (
                                     self._unwrap_ref_for_strict_validation(raw_shared)
                                 )
@@ -2556,40 +2310,10 @@ class SUEWSConfig(DataModelBase):
                     else:
                         object.__setattr__(target, field_name, coerced_val)
 
-            def _check_active_ten_minute_profile(
-                prof: Any, label: str
-            ) -> list[str]:
+            def _check_active_ten_minute_profile(prof, label):
                 if not isinstance(prof, TenMinuteProfile):
                     return []
-                bad: list[str] = []
-                for day_key in ("working_day", "holiday"):
-                    day_map = getattr(prof, day_key, None)
-                    if not isinstance(day_map, Mapping):
-                        bad.append(f"{label}.{day_key} must be a 10-minute mapping when STEBBS is enabled")
-                        continue
-                    missing_steps = [
-                        step_k
-                        for step_k in CANONICAL_TEN_MINUTE_KEYS
-                        if step_k not in day_map
-                    ]
-                    if missing_steps:
-                        bad.append(
-                            f"{label}.{day_key}.{missing_steps[0]} is missing "
-                            f"({len(missing_steps)} of 144 ten-minute slots missing when STEBBS is enabled)"
-                        )
-                        continue
-                    for step_k, step_v in day_map.items():
-                        if (
-                            step_v is None
-                            or isinstance(step_v, (bool, np.bool_))
-                            or not isinstance(step_v, (int, float, np.number))
-                            or not math.isfinite(float(step_v))
-                        ):
-                            bad.append(
-                                f"{label}.{day_key}.{step_k} ({step_v!r}) must be a finite number when STEBBS is enabled"
-                            )
-                            break
-                return bad
+                return stebbs_checks.check_active_profile(_profile_payload(prof), label)
 
             for i, site in enumerate(self.sites):
                 site_name = getattr(site, "name", f"Site {i}")
@@ -2598,11 +2322,13 @@ class SUEWSConfig(DataModelBase):
                     continue
 
                 stebbs_props = getattr(props, "stebbs", None)
-                if stebbs_props is None:
-                    errors.append(
-                        f"{site_name}: Required field 'stebbs' is missing when STEBBS is enabled"
-                    )
-                else:
+                arch_props = getattr(props, "building_archetype", None)
+                errors.extend(stebbs_checks.check_stebbs_blocks(
+                    site_name, enabled=True, shared={},
+                    stebbs_present=stebbs_props is not None,
+                    archetype_present=arch_props is not None,
+                ))
+                if stebbs_props is not None:
                     stebbs_fields_set = getattr(stebbs_props, "model_fields_set", set())
                     stebbs_payload: dict[str, Any] = {}
                     for field_name, field_info in StebbsProperties.model_fields.items():
@@ -2642,12 +2368,7 @@ class SUEWSConfig(DataModelBase):
                                 )
                             )
 
-                arch_props = getattr(props, "building_archetype", None)
-                if arch_props is None:
-                    errors.append(
-                        f"{site_name}: Required field 'building_archetype' is missing when STEBBS is enabled"
-                    )
-                else:
+                if arch_props is not None:
                     arch_fields_set = getattr(arch_props, "model_fields_set", set())
                     arch_payload: dict[str, Any] = {}
                     for field_name, field_info in ArchetypeProperties.model_fields.items():
@@ -2766,17 +2487,12 @@ class SUEWSConfig(DataModelBase):
             }
             for field_name in ModelPhysics._SCHEME_GATED_PHYSICS_FIELDS:
                 raw = getattr(physics, field_name, None)
-                inner = _unwrap_value(raw)
-                if not phys_active_map[field_name]:
-                    if is_non_finite_value(inner):
-                        errors.append(
-                            f"model.physics.{field_name} ({inner!r}) must be finite"
-                        )
-                    continue
-                if inner is None:
-                    errors.append(
-                        f"model.physics.{field_name} cannot be null when its owning scheme is active"
-                    )
+                refusals = check_physics_scheme_fields(
+                    {field_name: _unwrap_value(raw)},
+                    {field_name: phys_active_map[field_name]},
+                )
+                errors.extend(v.message for v in refusals)
+                if refusals or not phys_active_map[field_name]:
                     continue
                 t_ohm = _OHM_ACTIVE_CONTEXT.set(True)
                 t_ehc = _EHC_ACTIVE_CONTEXT.set(True)
@@ -3366,8 +3082,6 @@ class SUEWSConfig(DataModelBase):
         ValueError
             If any albedo parameter is out of bounds or inconsistent.
         """
-        from .type import RefValue  # Import here to avoid circular import
-
         errors = []
 
         for i, site in enumerate(self.sites):
@@ -3377,58 +3091,27 @@ class SUEWSConfig(DataModelBase):
             site_name = getattr(site, "name", f"Site {i}")
             land_cover = site.properties.land_cover
 
-            # Check all vegetated surface types
-            vegetated_surfaces = [
-                ("evetr", land_cover.evetr, "evergreen trees"),
-                ("dectr", land_cover.dectr, "deciduous trees"),
-                ("grass", land_cover.grass, "grass"),
-            ]
-
-            for surface_name, surface_props, surface_description in vegetated_surfaces:
+            for surface_name, surface_description in VEGETATED_SURFACES:
+                surface_props = getattr(land_cover, surface_name, None)
                 if not surface_props:
                     continue
-
-                # Extract albedo values using helper for consistent unwrapping
-                alb_min_val = _unwrap_value(surface_props.alb_min)
-                alb_max_val = _unwrap_value(surface_props.alb_max)
-
-                # Validate physical bounds for albedo values
-                if not (0 <= alb_min_val <= 1):
-                    errors.append(
-                        f"{site_name} {surface_description}: alb_min ({alb_min_val}) must be in range [0, 1]"
-                    )
-                if not (0 <= alb_max_val <= 1):
-                    errors.append(
-                        f"{site_name} {surface_description}: alb_max ({alb_max_val}) must be in range [0, 1]"
-                    )
-
-                # Validate albedo range - allow equality for constant albedo
-                if alb_min_val > alb_max_val:
-                    errors.append(
-                        f"{site_name} {surface_description}: alb_min ({alb_min_val}) must be less than or equal to alb_max ({alb_max_val})"
-                    )
-
-                # Only validate alb_id range when alb_min <= alb_max
-                # (the inverted case is already reported above)
-                if (
-                    site.initial_states
-                    and hasattr(site.initial_states, surface_name)
-                    and alb_min_val <= alb_max_val
-                ):
+                alb_id_val = None
+                if site.initial_states and hasattr(site.initial_states, surface_name):
                     surface_state = getattr(site.initial_states, surface_name)
                     if surface_state and hasattr(surface_state, "alb_id"):
                         alb_id_val = _unwrap_value(surface_state.alb_id)
-                        if alb_id_val is not None:
-                            if not (alb_min_val <= alb_id_val <= alb_max_val):
-                                msg = (
-                                    f"{site_name} {surface_description}: alb_id ({alb_id_val}) must be in range [alb_min, alb_max] ([{alb_min_val}, {alb_max_val}] provided)"
-                                )
-                                if self.strict_initial_state_bounds:
-                                    errors.append(msg)
-                                else:
-                                    logger_supy.warning(
-                                        f"Relaxed initial-state bound (legacy): {msg}"
-                                    )
+                violations, relaxed = check_vegetation_albedo_range(
+                    site_name=site_name,
+                    surface=surface_name,
+                    description=surface_description,
+                    alb_min=_unwrap_value(surface_props.alb_min),
+                    alb_max=_unwrap_value(surface_props.alb_max),
+                    alb_id=alb_id_val,
+                    strict_initial_state_bounds=self.strict_initial_state_bounds,
+                )
+                errors.extend(v.message for v in violations)
+                for msg in relaxed:
+                    logger_supy.warning(f"Relaxed initial-state bound (legacy): {msg}")
 
         if errors:
             raise ValueError("; ".join(errors))
@@ -3454,8 +3137,6 @@ class SUEWSConfig(DataModelBase):
         ValueError
             If any porosity parameter is out of bounds or inconsistent.
         """
-        from .type import RefValue  # Import here to avoid circular import
-
         errors = []
 
         for i, site in enumerate(self.sites):
@@ -3466,28 +3147,15 @@ class SUEWSConfig(DataModelBase):
             ):
                 continue
 
-            site_name = getattr(site, "name", f"Site {i}")
             dectr_props = site.properties.land_cover.dectr
-
-            # Extract porosity values using helper for consistent unwrapping
-            pormin_dec_val = _unwrap_value(dectr_props.porosity_min_deciduous)
-            pormax_dec_val = _unwrap_value(dectr_props.porosity_max_deciduous)
-
-            # Validate physical bounds for porosity
-            if not (0 <= pormin_dec_val <= 1):
-                errors.append(
-                    f"{site_name} deciduous trees: pormin_dec ({pormin_dec_val}) must be in range [0, 1]"
+            errors.extend(
+                v.message
+                for v in check_deciduous_porosity_range(
+                    site_name=getattr(site, "name", f"Site {i}"),
+                    pormin=_unwrap_value(dectr_props.porosity_min_deciduous),
+                    pormax=_unwrap_value(dectr_props.porosity_max_deciduous),
                 )
-            if not (0 <= pormax_dec_val <= 1):
-                errors.append(
-                    f"{site_name} deciduous trees: pormax_dec ({pormax_dec_val}) must be in range [0, 1]"
-                )
-
-            # Validate porosity range
-            if pormin_dec_val >= pormax_dec_val:
-                errors.append(
-                    f"{site_name} deciduous trees: pormin_dec ({pormin_dec_val}) must be less than pormax_dec ({pormax_dec_val})"
-                )
+            )
 
         if errors:
             raise ValueError("; ".join(errors))
@@ -4030,59 +3698,28 @@ class SUEWSConfig(DataModelBase):
                         if is_finite_real_number(sfr_val) and float(sfr_val) <= 0.0:
                             continue
                     lai = surface.lai
-                    if lai:
-                        # Check lai_min vs lai_max
-                        if (
-                            hasattr(lai, "lai_min")
-                            and lai.lai_min is not None
-                            and hasattr(lai, "lai_max")
-                            and lai.lai_max is not None
-                        ):
-                            lai_min_val = getattr(lai.lai_min, "value", lai.lai_min)
-                            lai_max_val = getattr(lai.lai_max, "value", lai.lai_max)
+                    if not lai:
+                        continue
 
-                            # A null inside the wrapper ({value: null}) is not
-                            # comparable; it is reported with its field path by
-                            # the active-scheme checks (gh#2309).
-                            if (
-                                is_finite_real_number(lai_min_val)
-                                and is_finite_real_number(lai_max_val)
-                                and lai_min_val > lai_max_val
-                            ):
-                                self._validation_summary["total_warnings"] += 1
-                                self._validation_summary["issue_types"].add(
-                                    "LAI range validation"
-                                )
-                                self._validation_summary["detailed_messages"].append(
-                                    f"{site_name} {surface_type}: lai_min ({lai_min_val}) must be <= lai_max ({lai_max_val})"
-                                )
-                                has_issues = True
+                    def _lai_field(name: str, lai=lai) -> Any:
+                        value = getattr(lai, name, None)
+                        return None if value is None else getattr(value, "value", value)
 
-                        # Check base_temperature vs gddfull
-                        if (
-                            hasattr(lai, "base_temperature")
-                            and lai.base_temperature is not None
-                            and hasattr(lai, "gdd_full")
-                            and lai.gdd_full is not None
-                        ):
-                            baset_val = getattr(
-                                lai.base_temperature, "value", lai.base_temperature
-                            )
-                            gddfull_val = getattr(lai.gdd_full, "value", lai.gdd_full)
-
-                            if (
-                                is_finite_real_number(baset_val)
-                                and is_finite_real_number(gddfull_val)
-                                and baset_val > gddfull_val
-                            ):
-                                self._validation_summary["total_warnings"] += 1
-                                self._validation_summary["issue_types"].add(
-                                    "LAI range validation"
-                                )
-                                self._validation_summary["detailed_messages"].append(
-                                    f"{site_name} {surface_type}: base_temperature ({baset_val}) must be <= gddfull ({gddfull_val})"
-                                )
-                                has_issues = True
+                    messages = check_lai_ranges(
+                        site_name=site_name,
+                        surface=surface_type,
+                        lai_min=_lai_field("lai_min"),
+                        lai_max=_lai_field("lai_max"),
+                        base_temperature=_lai_field("base_temperature"),
+                        gdd_full=_lai_field("gdd_full"),
+                    )
+                    for message in messages:
+                        self._validation_summary["total_warnings"] += 1
+                        self._validation_summary["issue_types"].add(
+                            "LAI range validation"
+                        )
+                        self._validation_summary["detailed_messages"].append(message)
+                        has_issues = True
 
         return has_issues
 
@@ -4182,207 +3819,32 @@ class SUEWSConfig(DataModelBase):
         - If WWR is 1.0, external wall parameters are excluded from the required lists.
         - All missing parameters are reported, regardless of count.
         """
-        issues: List[str] = []
-
-        ## First check if properties exists and is not None
-        if not hasattr(site, "properties") or site.properties is None:
-            issues.append(
-                "Missing 'properties' section (required for STEBBS validation)"
-            )
-            return issues
-
-        props = site.properties
-
-        ## Must have a stebbs block
-        if not hasattr(props, "stebbs") or props.stebbs is None:
-            issues.append("Missing 'stebbs' section (required when STEBBS is enabled)")
-            return issues
-
-        ## Must have a building_archetype block
-        if not hasattr(props, "building_archetype") or props.building_archetype is None:
-            # Do not return early — create an empty container so we can list all
-            # missing ARCHETYPE_REQUIRED_PARAMS alongside missing stebbs params.
-            building_archetype = SimpleNamespace()
-        else:
-            building_archetype = props.building_archetype
-
-        stebbs = props.stebbs
-
-        missing_params: List[str] = []
-
-        # helper to check and append missing params
-        def _check_required(container, param_list):
-            for param in param_list:
-                # existence
-                if not hasattr(container, param):
-                    missing_params.append(param)
-                    continue
-                param_obj = getattr(container, param)
-                # unwrap any RefValue/Enum wrappers
-                val = _unwrap_value(param_obj) if param_obj is not None else None
-                if val is None:
-                    missing_params.append(param)
-
-        # Check if ratio_window_to_wall is present and zero or one
-        wwr = getattr(building_archetype, "ratio_window_to_wall", None)
-        wwr_val = _unwrap_value(wwr) if wwr is not None else None
-
-        # Window parameter lists
-        window_params_stebbs = [
-            "convection_coefficient_window_internal",
-            "convection_coefficient_window_external",
-        ]
-        window_params_bldgarc = [
-            "thickness_window",
-            "conductivity_window",
-            "density_window",
-            "specific_heat_capacity_window",
-            "emissivity_window_external",
-            "emissivity_window_internal",
-            "transmissivity_window_external",
-            "absorptivity_window_external",
-            "reflectivity_window_external",
-        ]
-
-        # Wall parameter lists for ratio_window_to_wall == 1.0
-        wall_params_stebbs = [
-            "convection_coefficient_wall_external",
-            "convection_coefficient_wall_internal",
-            ]
-        wall_params_bldgarc = [
-            "emissivity_wall_external",
-            "emissivity_wall_internal",
-            "transmissivity_wall_external",
-            "absorptivity_wall_external",
-            "reflectivity_wall_external",
-            "thickness_wall",
-            "conductivity_wall",
-            "density_wall",
-            "specific_heat_capacity_wall",
-        ]
-
-        # Check setpoint value
-        # gh#1456: setpoint method moved to model.physics.stebbs.setpoint.
-        stebbs_physics = getattr(self.model.physics, "stebbs", None)
-        setpointmethod = getattr(stebbs_physics, "setpoint", None) if stebbs_physics is not None else None
-        setpointmethod_val = _unwrap_value(setpointmethod) if setpointmethod is not None else None
-        try:
-            setpointmethod_val = int(setpointmethod_val)
-        except (TypeError, ValueError):
-            setpointmethod_val = None
-
-        # Setpoint parameter groups
-        setpoint_params_bldgarc = [
-            "setpoint_temperature_heating_air",
-            "setpoint_temperature_cooling_air",
-        ]
-        setpoint_profile_params_bldgarc = [
-            "profile_setpoint_temperature_heating_air",
-            "profile_setpoint_temperature_cooling_air",
-        ]
-
-        # Daylight control parameter groups
-        daylightcontrol = getattr(stebbs, "daylight_control", None)
-        daylightcontrol_val = _unwrap_value(daylightcontrol) if daylightcontrol is not None else None
-        try:
-            daylightcontrol_val = int(daylightcontrol_val)
-        except (TypeError, ValueError):
-            daylightcontrol_val = None
-
-        daylightcontrol_params_stebbs = ["threshold_lighting_illuminance"]
-
-        internal_shading = getattr(stebbs, "internal_shading", None)
-        internal_shading_val = (
-            _unwrap_value(internal_shading) if internal_shading is not None else None
-        )
-        try:
-            internal_shading_val = int(internal_shading_val)
-        except (TypeError, ValueError):
-            internal_shading_val = None
-
-        # Determine which params to require based on WWR
-        if wwr_val == 0.0:
-            # Exclude window params if WWR is zero
-            stebbs_required = [p for p in self.STEBBS_REQUIRED_PARAMS if p not in window_params_stebbs]
-            archetype_required = [p for p in self.ARCHETYPE_REQUIRED_PARAMS if p not in window_params_bldgarc]
-        elif wwr_val == 1.0:
-            # Exclude external wall params if WWR is one
-            stebbs_required = [p for p in self.STEBBS_REQUIRED_PARAMS if p not in wall_params_stebbs]
-            archetype_required = [p for p in self.ARCHETYPE_REQUIRED_PARAMS if p not in wall_params_bldgarc]
-        else:
-            stebbs_required = self.STEBBS_REQUIRED_PARAMS
-            archetype_required = self.ARCHETYPE_REQUIRED_PARAMS
-
-        # Exclude setpoint params based on setpointmethod
-        if setpointmethod_val == 2:
-            # Only require the profile params, not the scalar setpoint temps
-            archetype_required = [
-            p for p in archetype_required if p not in setpoint_params_bldgarc
-            ]
-        else:
-            # Only require the scalar setpoint temps, not the profile params
-            archetype_required = [
-            p for p in archetype_required if p not in setpoint_profile_params_bldgarc
-            ]
-
-        # Exclude daylight control params based on daylightcontrol
-        if daylightcontrol_val == 0:
-            stebbs_required = [p for p in stebbs_required if p not in daylightcontrol_params_stebbs]
-
-        if internal_shading_val in (0, 1, 2):
-            shading_required = stebbs_shading_requirements(internal_shading_val)
-            stebbs_required = [
-                p for p in stebbs_required
-                if p not in STEBBS_SHADING_REQUIRED_MODES or p in shading_required
-            ]
-
-        # Enforce capacitance-method (rcmethod) dependent outer-layer / fraction
-        # parameters consumed by gen_building() (suews_phys_stebbs.f95:2687-2697).
-        rcmethod = (
-            getattr(stebbs_physics, "capacitance", None)
-            if stebbs_physics is not None
-            else None
-        )
-        rcmethod_val = _unwrap_value(rcmethod) if rcmethod is not None else None
-        try:
-            rcmethod_val = int(rcmethod_val)
-        except (TypeError, ValueError):
-            rcmethod_val = None
-        if rcmethod_val == 1:
-            archetype_required = [
-                *archetype_required,
-                "fraction_heat_capacity_roof_external",
-            ]
-        elif rcmethod_val == 2:
-            # gen_building() calls calculate_x1 unconditionally for BOTH wall and
-            # roof when rcmethod == 2 (suews_phys_stebbs.f95:2692-2697), even
-            # when ratio_window_to_wall == 1.0.
-            outer_params = [
-                "thickness_roof_outer",
-                "conductivity_roof_outer",
-                "density_roof_outer",
-                "specific_heat_capacity_roof_outer",
-                "thickness_wall_outer",
-                "conductivity_wall_outer",
-                "density_wall_outer",
-                "specific_heat_capacity_wall_outer",
-                *STEBBS_PARAMETERISED_WALL_BULK_REQUIRED,
-            ]
-            archetype_required = [*archetype_required, *outer_params]
-
-        # Validate stebbs required params
-        _check_required(stebbs, stebbs_required)
-        # Validate building_archetype required params
-        _check_required(building_archetype, archetype_required)
-
-        ## Always list all missing parameters, regardless of count
-        if missing_params:
-            param_list = ", ".join(missing_params)
-            issues.append(
-                f"Missing required STEBBS parameters: {param_list} (required when STEBBS is enabled)"
+        props = getattr(site, "properties", None)
+        switches = self.model.physics.stebbs
+        stebbs = getattr(props, "stebbs", None)
+        archetype = getattr(props, "building_archetype", None)
+        if stebbs is None or archetype is None:
+            return stebbs_checks.check_stebbs_blocks(
+                getattr(site, "name", f"Site {site_index}"),
+                enabled=True, shared={}, stebbs_present=stebbs is not None,
+                archetype_present=archetype is not None,
             )
 
-        return issues
+        def values(block, fields):
+            result = {}
+            for key in fields:
+                value = _unwrap_value(getattr(block, key, None))
+                if key.startswith("profile_") and value is not None:
+                    value = True  # Only presence matters for this check.
+                result[key] = value
+            return result
+
+        return stebbs_checks.check_stebbs_required(
+            values(stebbs, self.STEBBS_REQUIRED_PARAMS),
+            values(archetype, stebbs_checks.ARCHETYPE_INPUTS),
+            setpoint=_unwrap_value(switches.setpoint),
+            capacitance=_unwrap_value(switches.capacitance),
+        )
 
     def _needs_rsl_validation(self) -> bool:
         """
@@ -4442,32 +3904,25 @@ class SUEWSConfig(DataModelBase):
         - Checks that for each site with buildings (`bldgs.sfr > 0`), the
           frontal area index (`bldgs.faibldg`) is provided.
         """
-        issues: List[str] = []
         props = getattr(site, "properties", None)
         if not props or not hasattr(props, "land_cover") or not props.land_cover:
-            return issues
+            return []
 
-        lc = props.land_cover
-        bldgs = getattr(lc, "bldgs", None)
+        bldgs = getattr(props.land_cover, "bldgs", None)
         if not bldgs or not hasattr(bldgs, "sfr") or bldgs.sfr is None:
-            return issues
+            return []
 
-        sfr = getattr(bldgs.sfr, "value", bldgs.sfr)
-        try:
-            sfr = float(sfr)
-        except (TypeError, ValueError):
-            sfr = 0.0
-
-        if sfr > 0:
-            for field_name in RSL_VARIABLE_BLDGS_REQUIRED:
-                field = getattr(bldgs, field_name, None)
-                val = getattr(field, "value", field) if field is not None else None
-                if val is None:
-                    site_name = getattr(site, "name", f"Site {site_index}")
-                    issues.append(
-                        f"{site_name}: for rsl_method=2 and bldgs.sfr={sfr}, bldgs.{field_name} must be set"
-                    )
-        return issues
+        # The caller (``_needs_rsl_validation``) has already gated on rsl 2.
+        violations = check_rsl_building_frontal_area(
+            RSL_VARIABLE_METHOD,
+            getattr(bldgs.sfr, "value", bldgs.sfr),
+            {
+                field_name: _attr_value(getattr(bldgs, field_name, None))
+                for field_name in RSL_VARIABLE_BLDGS_REQUIRED
+            },
+            site_name=getattr(site, "name", f"Site {site_index}"),
+        )
+        return [v.message for v in violations]
 
     def _needs_storage_validation(self) -> bool:
         """
@@ -4694,91 +4149,50 @@ class SUEWSConfig(DataModelBase):
           which consumes the separate STEBBS roof and wall temperatures.
         - Checks that lambda_c is set and non-null for methods 6 and 8.
         """
-        issues: List[str] = []
-
         site_name = getattr(site, "name", f"Site {site_index}")
         props = getattr(site, "properties", None)
-        states = getattr(site, "initial_states", None)
         if not props:
-            return issues
+            return []
 
         physics = getattr(getattr(self, "model", None), "physics", None)
-        storage_heat = getattr(physics, "storage_heat", None)
-        storage_heat_method = getattr(storage_heat, "value", storage_heat)
-        storage_heat_method = getattr(storage_heat_method, "value", storage_heat_method)
-        try:
-            storage_heat_method = int(storage_heat_method)
-        except (TypeError, ValueError):
-            storage_heat_method = None
-
-        if storage_heat_method == 7:
-            net_radiation = getattr(physics, "net_radiation", None)
-            net_radiation_method = getattr(
-                net_radiation, "value", net_radiation
-            )
-            net_radiation_method = getattr(
-                net_radiation_method, "value", net_radiation_method
-            )
-            try:
-                net_radiation_method = int(net_radiation_method)
-            except (TypeError, ValueError):
-                net_radiation_method = None
-            if net_radiation_method not in {1001, 1002, 1003}:
-                issues.append(
-                    f"{site_name}: storage_heat_method 7 uses separate STEBBS "
-                    "roof and wall temperatures and requires "
-                    "model.physics.net_radiation to be a SPARTACUS-Surface "
-                    "method (1001, 1002, or 1003)"
-                )
+        storage_heat_method = self._unwrap_method_code(
+            getattr(physics, "storage_heat", None)
+        )
+        net_radiation_method = (
+            self._unwrap_method_code(getattr(physics, "net_radiation", None))
+            if storage_heat_method == 7
+            else None
+        )
 
         land_cover = getattr(props, "land_cover", None)
         bldgs = getattr(land_cover, "bldgs", None) if land_cover else None
+        thermal_layers = getattr(bldgs, "thermal_layers", None) if bldgs else None
+        violations = check_dyohm_storage_net_radiation(
+            storage_heat_method, net_radiation_method, site_name=site_name
+        )
+        violations += check_dyohm_storage_inputs(
+            storage_heat_method,
+            bldgs_present=bldgs is not None,
+            thermal_layers={
+                arr: _attr_value(getattr(thermal_layers, arr, None))
+                for arr in DYOHM_BUILDING_LAYERS_REQUIRED
+            }
+            if thermal_layers
+            else None,
+            lambda_c=_attr_value(getattr(props, "lambda_c", None)),
+            site_name=site_name,
+        )
+        return [v.message for v in violations]
 
-        if storage_heat_method in DYOHM_BUILDING_METHODS:
-            if bldgs is None:
-                issues.append(
-                    f"{site_name}: storage_heat_method {storage_heat_method} "
-                    "(building DyOHM) selected -> missing "
-                    "properties.land_cover.bldgs"
-                )
-            else:
-                th = getattr(bldgs, "thermal_layers", None)
-                for arr in DYOHM_BUILDING_LAYERS_REQUIRED:
-                    field = getattr(th, arr, None) if th else None
-                    vals = getattr(field, "value", field)
-                    if (
-                        not isinstance(vals, list)
-                        or len(vals) == 0
-                        or any(
-                            not isinstance(v, (int, float))
-                            or isinstance(v, bool)
-                            or not np.isfinite(v)
-                            for v in vals
-                        )
-                    ):
-                        issues.append(
-                            f"{site_name}: storage_heat_method "
-                            f"{storage_heat_method} selected -> "
-                            "properties.land_cover.bldgs.thermal_layers."
-                            f"{arr} must be a non-empty list of finite numeric "
-                            "values (no nulls, NaN, or infinities)"
-                        )
-
-        if storage_heat_method in DYOHM_BUILDING_METHODS:
-            lam_field = getattr(props, "lambda_c", None)
-            lam = getattr(lam_field, "value", lam_field)
-            if (
-                lam in (None, "")
-                or not isinstance(lam, (int, float))
-                or isinstance(lam, bool)
-                or not np.isfinite(lam)
-            ):
-                issues.append(
-                    f"{site_name}: storage_heat_method {storage_heat_method} (DyOHM building) selected -> "
-                    "properties.lambda_c must be set and non-null"
-                )
-
-        return issues
+    @staticmethod
+    def _unwrap_method_code(field: Any) -> int | None:
+        """Unwrap a ``RefValue``/enum physics option and coerce it to ``int``."""
+        code = getattr(field, "value", field)
+        code = getattr(code, "value", code)
+        try:
+            return int(code)
+        except (TypeError, ValueError):
+            return None
 
     def _validate_same_surface_property(
         self,
@@ -5392,49 +4806,41 @@ class SUEWSConfig(DataModelBase):
         - Handles both direct values and RefValue wrappers.
         - Returns an empty list if all critical parameters are set.
         """
-        critical_issues = []
-
         if not hasattr(self, "model") or not self.model or not self.model.physics:
-            return critical_issues
+            return []
 
         physics = self.model.physics
         # gh#1456: several critical physics switches now live on the nested
         # model.physics.stebbs object. Resolve each critical param against the
         # top-level physics first, then the nested stebbs container.
         stebbs = getattr(physics, "stebbs", None)
-        stebbs_active = self._composed_stebbsmethod() != 0
-        ohm_active = is_ohm_active_for_storage_heat(resolve_storage_heat_code(physics))
-        base_physics_params = tuple(
-            p for p in REQUIRED_PHYSICS_OPTIONS if p != "ohm_inc_qf" or ohm_active
-        )
-        params_to_check = (
-            base_physics_params + REQUIRED_STEBBS_SWITCHES
-            if stebbs_active
-            else base_physics_params
-        )
-
-        for param_name in params_to_check:
+        missing = object()
+        entries: dict[str, Any] = {}
+        for param_name in REQUIRED_PHYSICS_OPTIONS + REQUIRED_STEBBS_SWITCHES:
             if hasattr(physics, param_name):
                 container = physics
             elif stebbs is not None and hasattr(stebbs, param_name):
                 container = stebbs
             else:
                 continue
+            entries[param_name] = _attr_value(getattr(container, param_name))
 
-            param_value = getattr(container, param_name)
-            # Handle RefValue wrapper
-            if hasattr(param_value, "value"):
-                actual_value = param_value.value
-            else:
-                actual_value = param_value
-
-            # Check if the parameter is null
-            if actual_value is None:
-                critical_issues.append(
-                    f"{param_name} is set to null and will cause runtime crash - must be set to appropriate non-null value"
-                )
-
-        return critical_issues
+        # An attribute absent from the loaded model is not reported here: the
+        # loader has already supplied or refused it.
+        return [
+            critical_physics_null_message(name)
+            for name, kind in find_critical_physics_nulls(
+                entries,
+                physics_params=REQUIRED_PHYSICS_OPTIONS,
+                stebbs_params=REQUIRED_STEBBS_SWITCHES,
+                ohm_active=is_ohm_active_for_storage_heat(
+                    resolve_storage_heat_code(physics)
+                ),
+                stebbs_active=self._composed_stebbsmethod() != 0,
+                missing=missing,
+            )
+            if kind == CRITICAL_PHYSICS_NULL
+        ]
 
     def _iter_critical_null_site_param_issues(
         self,
@@ -6178,19 +5584,20 @@ class SUEWSConfig(DataModelBase):
             non-finite values are reported by the existing scheme-gated checks.
         """
         physics = getattr(getattr(self, "model", None), "physics", None)
-        if resolve_storage_heat_code(physics) not in DYOHM_BUILDING_METHODS:
+        storage_heat_code = resolve_storage_heat_code(physics)
+        if storage_heat_code not in DYOHM_BUILDING_METHODS:
             return
         errors: list[str] = []
         for idx, site in enumerate(getattr(self, "sites", None) or []):
             props = getattr(site, "properties", None)
-            lam = _unwrap_value(getattr(props, "lambda_c", None))
-            if is_finite_real_number(lam) and float(lam) <= 0.0:
-                errors.append(
-                    f"{self._format_site_label(site, idx)}: properties.lambda_c "
-                    f"({lam!r}) must be greater than 0 when DyOHM storage heat "
-                    f"(storage_heat {resolve_storage_heat_code(physics)}) computes "
-                    "building coefficients"
+            errors.extend(
+                v.message
+                for v in check_dyohm_lambda_c_positive(
+                    storage_heat_code,
+                    _unwrap_value(getattr(props, "lambda_c", None)),
+                    site_label=self._format_site_label(site, idx),
                 )
+            )
         if errors:
             raise ValueError("; ".join(errors))
 
@@ -7524,45 +6931,23 @@ class SUEWSConfig(DataModelBase):
                 else:
                     sfr_raw = getattr(surface, "sfr", None)
                 sfr_value = self._extract_numeric_scalar(sfr_raw)
-                if sfr_value is None or not (
-                    math.isfinite(sfr_value) and sfr_value > 0.0
-                ):
-                    continue
-
                 cap_value = self._extract_aliased_numeric(
                     surface, "soil_store_capacity", "soilstorecap"
                 )
-                if cap_value is None or math.isnan(cap_value) or cap_value <= 0.0:
-                    continue
 
                 depth_value = self._extract_aliased_numeric(
                     surface, "soil_depth", "soildepth"
                 )
-                if depth_value is None or depth_value != 0:
-                    continue
-
-                issues.append(
-                    {
-                        "error_text": (
-                            f"{site_label}, "
-                            f"properties.land_cover.{surface_name}.soil_depth "
-                            f"must not be 0 when {surface_name}.sfr={sfr_value:g} > 0 "
-                            f"and soil_store_capacity={cap_value:g} > 0; supply a "
-                            "positive soil_depth (in mm) or set "
-                            "soil_store_capacity to 0"
-                        ),
-                        "path": f"sites[{i}]/properties/land_cover/{surface_name}",
-                        "param": "soil_depth",
-                        "message": (
-                            f"Soil depth cannot be 0 on active {surface_name} surface "
-                            f"with positive soil_store_capacity ({cap_value:g})"
-                        ),
-                        "fix": (
-                            "Supply a positive soil_depth in millimetres beneath this "
-                            "surface, or set soil_store_capacity to 0"
-                        ),
-                    }
+                issue = check_zero_soil_depth(
+                    site_label=site_label,
+                    site_index=i,
+                    surface=surface_name,
+                    sfr=sfr_value,
+                    capacity=cap_value,
+                    depth=depth_value,
                 )
+                if issue is not None:
+                    issues.append(issue)
         return issues
 
     def _check_zero_soil_depth_params(self) -> list[str]:
@@ -7677,57 +7062,19 @@ class SUEWSConfig(DataModelBase):
                 else:
                     sfr_raw = getattr(surface, "sfr", None)
                 sfr_value = self._extract_numeric_scalar(sfr_raw)
-                if sfr_value is None or not (
-                    math.isfinite(sfr_value) and sfr_value > 0.0
-                ):
-                    continue
-
                 lai = self._field_or_key(surface, "lai")
                 if lai is None:
                     continue
 
-                unwrapped_lai_max = self._extract_aliased_unwrapped(
-                    lai, "lai_max", "laimax"
+                issue = check_active_veg_lai_max(
+                    site_label=site_label,
+                    site_index=i,
+                    surface=surface_name,
+                    sfr=sfr_value,
+                    lai_max=self._extract_aliased_unwrapped(lai, "lai_max", "laimax"),
                 )
-                if unwrapped_lai_max is None:
-                    continue
-
-                lai_max_value = self._extract_numeric_scalar(unwrapped_lai_max)
-                if (
-                    lai_max_value is not None
-                    and math.isfinite(lai_max_value)
-                    and lai_max_value > 0.0
-                ):
-                    continue
-
-                got_display = (
-                    f"{lai_max_value:g}"
-                    if lai_max_value is not None
-                    else repr(unwrapped_lai_max)
-                )
-
-                issues.append(
-                    {
-                        "error_text": (
-                            f"{site_label}, "
-                            f"properties.land_cover.{surface_name}.lai.lai_max "
-                            f"must be positive (> 0) when {surface_name}.sfr={sfr_value:g} > 0 "
-                            f"(got {got_display}); supply a positive lai_max "
-                            f"(in m2 m-2) or set {surface_name}.sfr to 0 if this "
-                            "vegetation type is absent"
-                        ),
-                        "path": f"sites[{i}]/properties/land_cover/{surface_name}/lai",
-                        "param": "lai_max",
-                        "message": (
-                            f"Maximum LAI must be positive (> 0) on active {surface_name} "
-                            f"surface (sfr={sfr_value:g}, got lai_max={got_display})"
-                        ),
-                        "fix": (
-                            "Supply a positive lai_max (in m2 m-2), or set "
-                            f"{surface_name}.sfr to 0 if this vegetation type is absent"
-                        ),
-                    }
-                )
+                if issue is not None:
+                    issues.append(issue)
         return issues
 
     def _check_active_veg_lai_max_params(self) -> list[str]:
@@ -9073,32 +8420,10 @@ class SUEWSConfig(DataModelBase):
             site_name = getattr(site, "name", f"Site {site_index + 1}")
             errors: list[str] = []
 
-            ten_minute_profiles = []
-            if site.properties and site.properties.building_archetype:
-                archetype = site.properties.building_archetype
-                ten_minute_profiles.extend([
-                    (
-                        "building_archetype.profile_metabolism",
-                        archetype.profile_metabolism,
-                    ),
-                    (
-                        "building_archetype.profile_setpoint_temperature_heating_air",
-                        archetype.profile_setpoint_temperature_heating_air,
-                    ),
-                    (
-                        "building_archetype.profile_setpoint_temperature_cooling_air",
-                        archetype.profile_setpoint_temperature_cooling_air,
-                    ),
-                ])
-
-            if site.properties and site.properties.stebbs:
-                stebbs = site.properties.stebbs
-                ten_minute_profiles.extend([
-                    ("stebbs.profile_flow_hot_water", stebbs.profile_flow_hot_water),
-                    ("stebbs.profile_appliance", stebbs.profile_appliance),
-                ])
-
-            for profile_name, profile in ten_minute_profiles:
+            for section, field in TEN_MINUTE_PROFILE_PATHS:
+                block = getattr(site.properties, section, None)
+                profile = getattr(block, field, None)
+                profile_name = f"{section}.{field}"
                 if profile is None:
                     continue
 
@@ -9111,19 +8436,11 @@ class SUEWSConfig(DataModelBase):
                     if day_profile is None:
                         continue
 
-                    if not isinstance(day_profile, dict):
-                        errors.append(
-                            f"{site_name}: {profile_name}.{day_type} must be a mapping "
-                            f"keyed by steps '1'..'144', got {type(day_profile).__name__}."
-                        )
-                        continue
-
-                    try:
-                        normalised = normalise_ten_minute_profile_mapping(day_profile)
-                    except ValueError as exc:
-                        errors.append(
-                            f"{site_name}: {profile_name}.{day_type}: {exc}"
-                        )
+                    normalised, error = stebbs_checks.check_ten_minute_keys(
+                        day_profile, f"{site_name}: {profile_name}.{day_type}"
+                    )
+                    if error:
+                        errors.append(error)
                         continue
 
                     if (

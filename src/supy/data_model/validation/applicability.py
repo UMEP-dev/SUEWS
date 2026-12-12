@@ -469,6 +469,8 @@ def _inspect_stebbs_switches(
         err = _check_stebbs_enabled_entry(raw_stebbs["enabled"])
         if err is not None:
             switch_errors["model.physics.stebbs.enabled"] = err
+        elif not _parse_stebbs_enabled_value(_unwrap_entry(raw_stebbs["enabled"])):
+            return
 
     for leaf in _STEBBS_SUBORDINATE_SWITCHES:
         if leaf not in raw_stebbs:

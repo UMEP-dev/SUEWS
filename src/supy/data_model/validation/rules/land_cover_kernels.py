@@ -1,0 +1,855 @@
+"""Shared land-cover and soil-observation kernels for SUEWS validation.
+
+Each check here is pure: it takes unwrapped primitives (numbers, strings,
+plain mappings) and returns finding text or :class:`InvariantViolation`
+records. ``SUEWSConfig`` validators and the rule catalogue
+(``validation.catalogue.land_cover_rules``) both call these kernels, so the
+loaded model and the document-level rules decide with one implementation and
+report the same text.
+
+Design constraints
+------------------
+- No imports from ``supy.data_model.core`` (the core models import this
+  module).
+- Callers unwrap ``RefValue`` / ``{"value": ...}`` wrappers first; the
+  kernels only coerce numbers.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+import math
+import numbers
+from typing import Any
+
+import numpy as np
+
+from ..required_fields import WATER_DISTRIBUTION_REQUIRED
+from .hard_invariants import InvariantViolation
+
+#: Non-water land-cover surfaces, in model order.
+NON_WATER_SURFACE_NAMES: tuple[str, ...] = (
+    "paved",
+    "bldgs",
+    "evetr",
+    "dectr",
+    "grass",
+    "bsoil",
+)
+
+#: Vegetated surfaces with their plain-language descriptions.
+VEGETATED_SURFACES: tuple[tuple[str, str], ...] = (
+    ("evetr", "evergreen trees"),
+    ("dectr", "deciduous trees"),
+    ("grass", "grass"),
+)
+
+#: Every ``WaterDistribution`` destination, in model field order.
+WATER_DISTRIBUTION_FIELDS: tuple[str, ...] = (
+    "to_paved",
+    "to_bldgs",
+    "to_dectr",
+    "to_evetr",
+    "to_grass",
+    "to_bsoil",
+    "to_water",
+    "to_runoff",
+    "to_soilstore",
+)
+
+#: Surfaces in the order ``SUEWSConfig`` checks their water distribution.
+WATER_DISTRIBUTION_SURFACE_ORDER: tuple[str, ...] = (
+    "paved",
+    "bldgs",
+    "dectr",
+    "evetr",
+    "grass",
+    "bsoil",
+    "water",
+)
+
+#: Initial ``soilstore`` (mm) below which a soil store starts dry.
+SOILSTORE_DRY_START_THRESHOLD_MM: float = 10.0
+
+
+def is_finite_number(value: Any) -> bool:
+    """Return True for a finite non-boolean real scalar."""
+    if isinstance(value, (bool, np.bool_)):
+        return False
+    if not isinstance(value, (int, float, np.number)):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def numeric_scalar(raw: Any) -> float | None:
+    """Unwrap a ``RefValue`` or ``{"value": ...}`` entry to a float, or None.
+
+    Booleans and values that do not convert to ``float`` give None.
+    """
+    val = getattr(raw, "value", raw) if not isinstance(raw, Mapping) else raw
+    if isinstance(val, Mapping):
+        # Import lazily because the core models also import these kernels.
+        from ..pipeline.document import unwrap_entry  # ruff: ignore[import-outside-top-level]
+
+        val = unwrap_entry(val)
+        val = getattr(val, "value", val)
+    if val is None or isinstance(val, (bool, np.bool_)):
+        return None
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return None
+
+
+def format_site_label(name: Any, gridiv: Any, site_index: int) -> str:
+    """Return ``sites[i] (name, gridiv=g)`` as ``SUEWSConfig`` formats it."""
+    label_parts: list[str] = []
+    if name is not None and str(name).strip():
+        label_parts.append(str(name).strip())
+    if gridiv is not None and not isinstance(gridiv, (bool, np.bool_)):
+        label_parts.append(f"gridiv={gridiv}")
+    return (
+        f"sites[{site_index}] ({', '.join(label_parts)})"
+        if label_parts
+        else f"sites[{site_index}]"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Vegetation albedo and deciduous porosity ranges
+# ---------------------------------------------------------------------------
+
+
+def check_vegetation_albedo_range(
+    *,
+    site_name: str,
+    surface: str,
+    description: str,
+    alb_min: float | None,
+    alb_max: float | None,
+    alb_id: float | None,
+    strict_initial_state_bounds: bool = True,
+) -> tuple[list[InvariantViolation], list[str]]:
+    """Check one vegetated surface's albedo range and initial albedo.
+
+    ``alb_min`` and ``alb_max`` must lie in [0, 1] with ``alb_min <=
+    alb_max``. The initial albedo ``alb_id`` must lie in ``[alb_min,
+    alb_max]`` when the range itself is ordered; with
+    ``strict_initial_state_bounds`` False that finding is returned as a
+    relaxed-bound message instead of a violation.
+
+    Returns
+    -------
+    tuple of (list of InvariantViolation, list of str)
+        The violations, and the relaxed-bound messages.
+    """
+    violations: list[InvariantViolation] = []
+    relaxed: list[str] = []
+    prefix = f"{site_name} {description}"
+
+    def _add(parameter: str, code: str, message: str) -> None:
+        violations.append(
+            InvariantViolation(
+                code=code,
+                category="LAND_COVER",
+                parameter=f"{surface}.{parameter}",
+                message=message,
+                suggested_value=(
+                    "Set alb_min <= alb_id <= alb_max, all within [0, 1]"
+                ),
+            )
+        )
+
+    if alb_min is not None and not (0 <= alb_min <= 1):
+        _add(
+            "alb_min",
+            "LAND_COVER.ALBEDO.OUT_OF_RANGE",
+            f"{prefix}: alb_min ({alb_min}) must be in range [0, 1]",
+        )
+    if alb_max is not None and not (0 <= alb_max <= 1):
+        _add(
+            "alb_max",
+            "LAND_COVER.ALBEDO.OUT_OF_RANGE",
+            f"{prefix}: alb_max ({alb_max}) must be in range [0, 1]",
+        )
+    if alb_min is None or alb_max is None:
+        return violations, relaxed
+    if alb_min > alb_max:
+        _add(
+            "alb_min",
+            "LAND_COVER.ALBEDO.MIN_ABOVE_MAX",
+            f"{prefix}: alb_min ({alb_min}) must be less than or equal to "
+            f"alb_max ({alb_max})",
+        )
+        return violations, relaxed
+    if alb_id is not None and not (alb_min <= alb_id <= alb_max):
+        msg = (
+            f"{prefix}: alb_id ({alb_id}) must be in range [alb_min, alb_max] "
+            f"([{alb_min}, {alb_max}] provided)"
+        )
+        if strict_initial_state_bounds:
+            violations.append(
+                InvariantViolation(
+                    code="INITIAL_STATES.ALB_ID.OUT_OF_RANGE",
+                    category="INITIAL_STATES",
+                    parameter=f"initial_states.{surface}.alb_id",
+                    message=msg,
+                    suggested_value=(
+                        f"Set initial_states.{surface}.alb_id within "
+                        f"[{alb_min}, {alb_max}]"
+                    ),
+                )
+            )
+        else:
+            relaxed.append(msg)
+    return violations, relaxed
+
+
+def check_deciduous_porosity_range(
+    *,
+    site_name: str,
+    pormin: float | None,
+    pormax: float | None,
+) -> list[InvariantViolation]:
+    """Check deciduous porosity bounds and ``pormin_dec < pormax_dec``."""
+    violations: list[InvariantViolation] = []
+    prefix = f"{site_name} deciduous trees"
+
+    def _add(parameter: str, code: str, message: str) -> None:
+        violations.append(
+            InvariantViolation(
+                code=code,
+                category="LAND_COVER",
+                parameter=f"dectr.{parameter}",
+                message=message,
+                suggested_value=(
+                    "Set 0 <= porosity_min_deciduous < porosity_max_deciduous <= 1"
+                ),
+            )
+        )
+
+    if pormin is not None and not (0 <= pormin <= 1):
+        _add(
+            "porosity_min_deciduous",
+            "LAND_COVER.POROSITY.OUT_OF_RANGE",
+            f"{prefix}: pormin_dec ({pormin}) must be in range [0, 1]",
+        )
+    if pormax is not None and not (0 <= pormax <= 1):
+        _add(
+            "porosity_max_deciduous",
+            "LAND_COVER.POROSITY.OUT_OF_RANGE",
+            f"{prefix}: pormax_dec ({pormax}) must be in range [0, 1]",
+        )
+    if pormin is not None and pormax is not None and pormin >= pormax:
+        _add(
+            "porosity_min_deciduous",
+            "LAND_COVER.POROSITY.MIN_NOT_BELOW_MAX",
+            f"{prefix}: pormin_dec ({pormin}) must be less than pormax_dec ({pormax})",
+        )
+    return violations
+
+
+# ---------------------------------------------------------------------------
+# Water distribution routing
+# ---------------------------------------------------------------------------
+
+
+def water_fraction_error(field: str, surface: str, raw: Any) -> str | None:
+    """Return the error for a supplied fraction outside finite [0, 1], else None."""
+    if isinstance(raw, (bool, np.bool_)) or not isinstance(raw, numbers.Real):
+        bad = True
+    else:
+        numeric = float(raw)
+        bad = not math.isfinite(numeric) or not 0.0 <= numeric <= 1.0
+    if not bad:
+        return None
+    return (
+        f"Invalid water distribution value for {field} on {surface}: expected "
+        f"a finite fraction in [0, 1], got {raw!r}"
+    )
+
+
+def is_normalisable_zero(raw: Any) -> bool:
+    """Return True for an explicit finite numeric zero (not a boolean)."""
+    return (
+        not isinstance(raw, (bool, np.bool_))
+        and isinstance(raw, numbers.Real)
+        and math.isfinite(float(raw))
+        and not float(raw)
+    )
+
+
+def check_water_distribution_values(
+    surface: str,
+    values: Mapping[str, Any],
+    *,
+    require_complete: bool,
+    accept_zero_disallowed: bool = False,
+) -> str | None:
+    """Return the first water-distribution defect of a non-water surface.
+
+    Parameters
+    ----------
+    surface : str
+        Land-cover key owning the block (not ``water``).
+    values : Mapping
+        Unwrapped destination values keyed by ``to_*`` field; a missing key
+        is treated as absent.
+    require_complete : bool
+        True for an active surface (``sfr > 0``): every owning destination
+        must be present and the destinations must sum to 1.0.
+    accept_zero_disallowed : bool
+        True when the input is read before load, where an explicit zero in
+        an inapplicable destination is normalised to absent.
+
+    Returns
+    -------
+    str or None
+        The first defect, in the order the model raises them.
+    """
+    if surface == "water":
+        return "Water surface should not have water distribution"
+    error = _disallowed_destination_error(surface, values, accept_zero_disallowed)
+    if error is not None:
+        return error
+    error, fractions, missing = _required_destination_values(surface, values)
+    if error is not None:
+        return error
+    return _completeness_error(surface, sum(fractions), missing, require_complete)
+
+
+def _disallowed_destination_error(
+    surface: str, values: Mapping[str, Any], accept_zero_disallowed: bool
+) -> str | None:
+    """Return the first supplied destination the surface may not route to."""
+    required_set = set(WATER_DISTRIBUTION_REQUIRED[surface])
+    for field in WATER_DISTRIBUTION_FIELDS:
+        raw = values.get(field)
+        if field in required_set or raw is None:
+            continue
+        if accept_zero_disallowed and is_normalisable_zero(raw):
+            continue
+        return (
+            f"Disallowed water distribution field {field} for {surface} "
+            f"(got {raw}); omit it or set it to null"
+        )
+    return None
+
+
+def _required_destination_values(
+    surface: str, values: Mapping[str, Any]
+) -> tuple[str | None, list[float], list[str]]:
+    """Return ``(first invalid-value error, supplied fractions, missing fields)``."""
+    fractions: list[float] = []
+    missing: list[str] = []
+    for field in WATER_DISTRIBUTION_REQUIRED[surface]:
+        raw = values.get(field)
+        if raw is None:
+            missing.append(field)
+            continue
+        error = water_fraction_error(field, surface, raw)
+        if error is not None:
+            return error, fractions, missing
+        fractions.append(float(raw))
+    return None, fractions, missing
+
+
+def _completeness_error(
+    surface: str, total: float, missing: list[str], require_complete: bool
+) -> str | None:
+    """Return the sum or missing-field defect of the owning destinations."""
+    sum_error = f"Water distribution sum must be 1.0, got {total}"
+    if not require_complete:
+        return sum_error if total > 1.0 + 1e-5 else None
+    if missing:
+        noun = "field" if len(missing) == 1 else "fields"
+        return f"Missing required {noun} {', '.join(missing)} for {surface}"
+    if not math.isclose(total, 1.0, rel_tol=1e-5):
+        return sum_error
+    return None
+
+
+def check_surface_water_distribution(
+    surface: str,
+    waterdist: Mapping[str, Any] | None,
+    *,
+    active: bool,
+    accept_zero_disallowed: bool = False,
+) -> str | None:
+    """Return the water-distribution defect of one land-cover surface, or None.
+
+    ``waterdist`` is None when the surface carries no block.
+    """
+    if surface == "water":
+        if waterdist is not None:
+            return "Water surface should not have water distribution"
+        return None
+    if waterdist is None:
+        if active:
+            return f"Water distribution required for {surface}"
+        return None
+    return check_water_distribution_values(
+        surface,
+        waterdist,
+        require_complete=active,
+        accept_zero_disallowed=accept_zero_disallowed,
+    )
+
+
+def format_water_distribution_error(
+    site_label: str, surface: str, detail: str
+) -> str:
+    """Return the per-surface finding text ``SUEWSConfig`` raises."""
+    return f"{site_label}: Invalid surface configuration for {surface}: {detail}"
+
+
+# ---------------------------------------------------------------------------
+# Soil depth, vegetation LAI and drainage on active surfaces
+# ---------------------------------------------------------------------------
+
+
+def _is_active_fraction(sfr: float | None) -> bool:
+    return sfr is not None and math.isfinite(sfr) and sfr > 0.0
+
+
+def check_zero_soil_depth(
+    *,
+    site_label: str,
+    site_index: int,
+    surface: str,
+    sfr: float | None,
+    capacity: float | None,
+    depth: float | None,
+) -> dict[str, str] | None:
+    """Return the issue for ``soil_depth == 0`` under a positive capacity, or None.
+
+    Applies to an active (``sfr > 0``) non-water surface whose
+    ``soil_store_capacity`` is positive.
+    """
+    if not _is_active_fraction(sfr):
+        return None
+    if capacity is None or math.isnan(capacity) or capacity <= 0.0:
+        return None
+    if depth is None or depth != 0:
+        return None
+    return {
+        "error_text": (
+            f"{site_label}, "
+            f"properties.land_cover.{surface}.soil_depth "
+            f"must not be 0 when {surface}.sfr={sfr:g} > 0 "
+            f"and soil_store_capacity={capacity:g} > 0; supply a "
+            "positive soil_depth (in mm) or set "
+            "soil_store_capacity to 0"
+        ),
+        "path": f"sites[{site_index}]/properties/land_cover/{surface}",
+        "param": "soil_depth",
+        "message": (
+            f"Soil depth cannot be 0 on active {surface} surface "
+            f"with positive soil_store_capacity ({capacity:g})"
+        ),
+        "fix": (
+            "Supply a positive soil_depth in millimetres beneath this "
+            "surface, or set soil_store_capacity to 0"
+        ),
+    }
+
+
+def check_active_veg_lai_max(
+    *,
+    site_label: str,
+    site_index: int,
+    surface: str,
+    sfr: float | None,
+    lai_max: Any,
+) -> dict[str, str] | None:
+    """Return the issue for a non-positive or non-finite ``lai_max``, or None.
+
+    ``lai_max`` is the unwrapped explicit value; None (omitted or null) is
+    left to the missing-parameter checks.
+    """
+    if not _is_active_fraction(sfr):
+        return None
+    if lai_max is None:
+        return None
+    value = numeric_scalar(lai_max)
+    if value is not None and math.isfinite(value) and value > 0.0:
+        return None
+    got = f"{value:g}" if value is not None else repr(lai_max)
+    return {
+        "error_text": (
+            f"{site_label}, "
+            f"properties.land_cover.{surface}.lai.lai_max "
+            f"must be positive (> 0) when {surface}.sfr={sfr:g} > 0 "
+            f"(got {got}); supply a positive lai_max "
+            f"(in m2 m-2) or set {surface}.sfr to 0 if this "
+            "vegetation type is absent"
+        ),
+        "path": f"sites[{site_index}]/properties/land_cover/{surface}/lai",
+        "param": "lai_max",
+        "message": (
+            f"Maximum LAI must be positive (> 0) on active {surface} "
+            f"surface (sfr={sfr:g}, got lai_max={got})"
+        ),
+        "fix": (
+            "Supply a positive lai_max (in m2 m-2), or set "
+            f"{surface}.sfr to 0 if this vegetation type is absent"
+        ),
+    }
+
+
+def _drainage_issue(path: str, field: str, message: str) -> dict[str, str]:
+    return {
+        "error_text": f"{path}.{field}: {message}",
+        "path": path.replace(".", "/"),
+        "param": field,
+        "message": message,
+        "fix": (
+            "Supply the identified input; no drainage equation or coefficient "
+            "is inferred"
+        ),
+    }
+
+
+def check_drainage_coefficients(
+    *,
+    site_index: int,
+    surface: str,
+    sfr: Any,
+    params_absent: bool,
+    drain_eq: Any,
+    drain_coef_1: Any,
+    drain_coef_2: Any,
+    for_execution: bool = False,
+) -> list[dict[str, str]]:
+    """Return drainage issues for one non-water surface.
+
+    An active surface (``sfr > 0``) with a drainage block needs an exact
+    32-bit integer ``drain_eq``; with ``drain_eq`` 1, 2 or 3 it also needs
+    finite ``drain_coef_1`` and ``drain_coef_2`` (zero allowed). A missing
+    block is an issue only for an engine handoff (``for_execution``).
+    """
+    if not (is_finite_number(sfr) and float(sfr) > 0):
+        return []
+    path = f"sites[{site_index}].properties.land_cover.{surface}"
+    if params_absent:
+        if for_execution:
+            return [
+                _drainage_issue(
+                    path,
+                    "storage_drain_params",
+                    "Missing drainage block for an active non-water surface",
+                )
+            ]
+        return []
+    path += ".storage_drain_params"
+    if not (
+        isinstance(drain_eq, (int, float))
+        and not isinstance(drain_eq, bool)
+        and -(2**31) <= drain_eq <= 2**31 - 1
+        and drain_eq == int(drain_eq)
+    ):
+        return [
+            _drainage_issue(
+                path, "drain_eq", "Drainage selector must be an exact 32-bit integer"
+            )
+        ]
+    if drain_eq not in {1, 2, 3}:
+        return []
+    issues = []
+    for field, value in (("drain_coef_1", drain_coef_1), ("drain_coef_2", drain_coef_2)):
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+        ):
+            continue
+        issues.append(
+            _drainage_issue(
+                path,
+                field,
+                "A finite drainage coefficient is required for an active "
+                "non-water surface using drain_eq 1, 2 or 3; explicit zero is allowed",
+            )
+        )
+    return issues
+
+
+# ---------------------------------------------------------------------------
+# LAI range summary warnings
+# ---------------------------------------------------------------------------
+
+
+def check_lai_ranges(
+    *,
+    site_name: str,
+    surface: str,
+    lai_min: Any,
+    lai_max: Any,
+    base_temperature: Any,
+    gdd_full: Any,
+) -> list[str]:
+    """Return LAI range warnings: ``lai_min <= lai_max`` and ``base_temperature <= gdd_full``.
+
+    Values that are not finite numbers are not compared.
+    """
+    messages: list[str] = []
+    if (
+        is_finite_number(lai_min)
+        and is_finite_number(lai_max)
+        and lai_min > lai_max
+    ):
+        messages.append(
+            f"{site_name} {surface}: lai_min ({lai_min}) must be <= lai_max ({lai_max})"
+        )
+    if (
+        is_finite_number(base_temperature)
+        and is_finite_number(gdd_full)
+        and base_temperature > gdd_full
+    ):
+        messages.append(
+            f"{site_name} {surface}: base_temperature ({base_temperature}) must "
+            f"be <= gddfull ({gdd_full})"
+        )
+    return messages
+
+
+# ---------------------------------------------------------------------------
+# Initial soil store against capacity
+# ---------------------------------------------------------------------------
+
+
+def check_initial_soilstore_against_capacity(
+    *,
+    path: str,
+    surface: str,
+    sfr: float | None,
+    capacity: float | None,
+    store: float | None,
+    dry_start_mm: float = SOILSTORE_DRY_START_THRESHOLD_MM,
+) -> list[str]:
+    """Return warnings for an explicit initial ``soilstore`` against capacity.
+
+    For an active non-water surface, warns that the soil starts dry when the
+    capacity is positive and the store is below *dry_start_mm*, and that the
+    store is inconsistent when the capacity is zero and the store positive.
+    """
+    if (
+        sfr is None
+        or capacity is None
+        or store is None
+        or not (math.isfinite(sfr) and math.isfinite(capacity) and math.isfinite(store))
+        or not (sfr > 0)
+    ):
+        return []
+    if capacity > 0 and 0.0 <= store <= capacity and store < dry_start_mm:
+        return [
+            (
+                f"{path} = {store:g} mm is below {dry_start_mm:g} mm, so the "
+                f"{surface} soil starts dry (soil_store_capacity = {capacity:g} mm). "
+                "The supplied value is kept."
+            )
+        ]
+    if capacity == 0 and store > 0:
+        return [
+            (
+                f"{path} = {store:g} mm exceeds soil_store_capacity = 0 on {surface}; "
+                "0 is the only initial soilstore consistent with a zero capacity. "
+                "The supplied value is kept."
+            )
+        ]
+    return []
+
+
+# ---------------------------------------------------------------------------
+# Observed soil moisture
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SoilObservationSurface:
+    """Unwrapped soil-store inputs of one non-water surface."""
+
+    name: str
+    sfr: float
+    soil_depth: Any
+    soil_store_capacity: Any
+    soil_field_capacity: Any
+
+
+@dataclass(frozen=True)
+class SoilObservationSite:
+    """Unwrapped observed-soil inputs of one site (``present`` False if no block)."""
+
+    present: bool
+    layer_depth: Any = None
+    layer_top: Any = 0.0
+    soil_not_rocks: Any = 1.0
+    bulk_density: Any = None
+    surfaces: tuple[SoilObservationSurface, ...] = ()
+
+
+SHARED_SOIL_OBSERVATION_MESSAGE = (
+    "Shared forcing requires matching soil-observation bounds and bulk "
+    "soil-store capacity; run incompatible grids separately."
+)
+
+
+def _is_positive_number(value: Any) -> bool:
+    return value is not None and is_finite_number(value) and float(value) > 0
+
+
+def _soil_observation_layer_finding(site: SoilObservationSite) -> str | None:
+    """Return the first defect of a site's ``soil_observation`` block, or None."""
+    if not site.present:
+        return "Observed soil moisture requires soil_observation layer bounds"
+    top = site.layer_top
+    snr = site.soil_not_rocks
+    checks = (
+        (
+            lambda: not _is_positive_number(site.layer_depth),
+            "Observed soil moisture requires finite positive soil_observation.layer_depth",
+        ),
+        (
+            lambda: not is_finite_number(top) or float(top) < 0,
+            "Observed soil moisture requires finite non-negative soil_observation.layer_top",
+        ),
+        (
+            lambda: abs(float(top)) > 1e-6,
+            "Observed soil moisture requires a whole-store layer with layer_top zero",
+        ),
+        (
+            lambda: not is_finite_number(snr) or not (0.0 < float(snr) <= 1.0),
+            "Observed soil moisture requires soil_observation.soil_not_rocks in (0, 1]",
+        ),
+        (
+            lambda: (
+                site.bulk_density is not None
+                and not _is_positive_number(site.bulk_density)
+            ),
+            "Observed soil moisture requires finite positive soil_observation.bulk_density",
+        ),
+    )
+    return next((message for failed, message in checks if failed()), None)
+
+
+def _soil_observation_surface_finding(
+    surface: SoilObservationSurface, depth: float
+) -> str | None:
+    """Return the first soil-depth or capacity defect of an active surface."""
+    name = surface.name
+    d = surface.soil_depth
+    if not _is_positive_number(d):
+        return f"{name}: observed soil moisture requires finite positive soil_depth"
+    if abs(depth - d / 1000.0) > 1e-6:
+        return (
+            f"Observed soil moisture layer_depth {depth:g} m must match the "
+            "soil_depth of every non-water surface with positive fraction: "
+            f"{name}.soil_depth is {d:g} mm ({d / 1000.0:g} m). Set "
+            f"soil_observation.layer_depth (suews convert --layer-depth) to "
+            f"{d / 1000.0:g}, or correct soil_depth."
+        )
+    if not _is_positive_number(surface.soil_store_capacity):
+        return (
+            f"{name}: observed soil moisture requires finite positive "
+            "soil_store_capacity"
+        )
+    return None
+
+
+def _soil_field_capacity_problem(surface: SoilObservationSurface) -> str | None:
+    """Describe a ``soil_field_capacity`` that cannot hold the store, or None."""
+    d = surface.soil_depth
+    c = surface.soil_store_capacity
+    fc = surface.soil_field_capacity
+    if (
+        fc is not None
+        and is_finite_number(fc)
+        and 0 < float(fc) <= 1
+        and float(fc) * float(d) >= float(c)
+    ):
+        return None
+    # rho_w theta_fc d >= C with d in mm and C in kg m-2 is fc * d >= C.
+    minimum = math.ceil(c / d * 1e4) / 1e4
+    if fc is None:
+        state = "missing"
+    elif isinstance(fc, (int, float)) and not isinstance(fc, bool):
+        state = f"{fc:g}"
+    else:
+        state = repr(fc)
+    return (
+        f"{surface.name} ({state}; soil_depth {d:g} mm, soil_store_capacity "
+        f"{c:g} kg m-2, needs at least {minimum:g})"
+    )
+
+
+def _soil_observation_site_finding(
+    site: SoilObservationSite,
+) -> tuple[str | None, tuple[float, float, float, float] | None]:
+    """Return ``(first finding, None)`` or ``(None, bulk signature)`` for a site."""
+    finding = _soil_observation_layer_finding(site)
+    if finding is not None:
+        return finding, None
+    depth = float(site.layer_depth)
+    area = capacity = field_content = 0.0
+    fc_problems: list[str] = []
+    for surface in site.surfaces:
+        if surface.sfr <= 0:
+            continue
+        finding = _soil_observation_surface_finding(surface, depth)
+        if finding is not None:
+            return finding, None
+        problem = _soil_field_capacity_problem(surface)
+        if problem is not None:
+            fc_problems.append(problem)
+            continue
+        area += surface.sfr
+        capacity += surface.sfr * surface.soil_store_capacity
+        field_content += (
+            surface.sfr * surface.soil_field_capacity * surface.soil_depth
+        )
+    if fc_problems:
+        return (
+            "Observed soil moisture requires land_cover.<surface>.soil_field_capacity "
+            "(volumetric liquid-water content at field capacity, m3 m-3) in (0, 1] on "
+            "every non-water surface with positive fraction, such that 1000 kg m-3 x "
+            "soil_field_capacity x soil_depth >= soil_store_capacity. Add or correct it "
+            "for: " + "; ".join(fc_problems),
+            None,
+        )
+    if area <= 0:
+        return "Observed soil moisture requires positive non-water area", None
+    return None, (float(site.layer_top), depth, capacity / area, field_content / area)
+
+
+def check_soil_observation(
+    sites: Sequence[SoilObservationSite],
+) -> list[tuple[int | None, str]]:
+    """Check observed soil-moisture inputs across sites (``soil_moisture == 1``).
+
+    Returns
+    -------
+    list of tuple of (int or None, str)
+        ``(site index, finding)`` in model order: the first finding of each
+        site, then (only when every site passes) the cross-site finding with
+        site index None. ``SUEWSConfig`` raises the first of these.
+    """
+    findings: list[tuple[int | None, str]] = []
+    signatures: list[tuple[float, float, float, float]] = []
+    for idx, site in enumerate(sites):
+        finding, signature = _soil_observation_site_finding(site)
+        if finding is not None:
+            findings.append((idx, finding))
+        elif signature is not None:
+            signatures.append(signature)
+    if findings:
+        return findings
+    if signatures and any(
+        not np.allclose(signatures[0], item, rtol=0, atol=1e-6)
+        for item in signatures[1:]
+    ):
+        return [(None, SHARED_SOIL_OBSERVATION_MESSAGE)]
+    return []

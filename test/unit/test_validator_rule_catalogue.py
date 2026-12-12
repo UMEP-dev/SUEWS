@@ -253,6 +253,27 @@ def _pop(key: str, root: Callable[[dict[str, Any]], dict[str, Any]]) -> Mutation
     return _mutate
 
 
+def _output_options(**options: Any) -> Mutation:
+    def _mutate(data: dict[str, Any]) -> None:
+        data["model"]["control"]["output"].update(options)
+
+    return _mutate
+
+
+def _daylight_nonzero_offset(data: dict[str, Any]) -> None:
+    _output_options(timestamp_reference="daylight")(data)
+    _props(data)["timezone"] = {"value": 1}
+
+
+def _observed_ldown(data: dict[str, Any]) -> None:
+    _physics(data)["net_radiation"] = {"value": 1}
+
+
+def _sample_ldown(data: dict[str, Any]) -> None:
+    _observed_ldown(data)
+    data["model"]["control"]["forcing"]["file"] = {"value": "sample_forcing.txt"}
+
+
 def _vertical_layer_mismatch(data: dict[str, Any]) -> None:
     _physics(data)["net_radiation"] = {"value": 1003}
     _props(data)["vertical_layers"]["nlayer"] = {"value": 5}
@@ -260,6 +281,25 @@ def _vertical_layer_mismatch(data: dict[str, Any]) -> None:
 
 def _enable_spartacus(data: dict[str, Any]) -> None:
     _physics(data)["net_radiation"] = {"value": 1003}
+
+
+def _bldgs(data: dict[str, Any]) -> dict[str, Any]:
+    return _props(data)["land_cover"]["bldgs"]
+
+
+def _building_dyohm(data: dict[str, Any]) -> None:
+    _physics(data)["storage_heat"] = "dyohm"
+    _physics(data)["ohm_inc_qf"] = "exclude"
+
+
+def _building_dyohm_zero_lambda_c(data: dict[str, Any]) -> None:
+    _building_dyohm(data)
+    _props(data)["lambda_c"] = {"value": 0.0}
+
+
+def _ehc_null_stability_control(data: dict[str, Any]) -> None:
+    _physics(data)["storage_heat"] = "ehc"
+    _physics(data)["control_ehc_stability"] = None
 
 
 def _active_irrigation_unpaired_end(data: dict[str, Any]) -> None:
@@ -307,6 +347,38 @@ def _alb_min_above_alb_max(data: dict[str, Any]) -> None:
     dectr["alb_max"] = {"value": 0.1}
 
 
+_NON_WATER_SURFACES = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil")
+_VEGETATED_SURFACES = ("evetr", "dectr", "grass")
+
+
+def _shift_sfr_to(target: str, sources: tuple[str, ...]) -> Mutation:
+    """Move the fractions of *sources* onto *target* so *sources* become inactive."""
+
+    def _mutate(data: dict[str, Any]) -> None:
+        land_cover = _props(data)["land_cover"]
+        moved = 0.0
+        for surf in sources:
+            moved += float(land_cover[surf]["sfr"]["value"])
+            land_cover[surf]["sfr"]["value"] = 0.0
+        land_cover[target]["sfr"]["value"] = round(
+            float(land_cover[target]["sfr"]["value"]) + moved, 6
+        )
+
+    return _mutate
+
+
+def _observed_soil_moisture(layer_depth: float) -> Mutation:
+    """Select observed soil moisture with a whole-store layer of *layer_depth* m."""
+
+    def _mutate(data: dict[str, Any]) -> None:
+        _physics(data)["soil_moisture"] = "observed"
+        _props(data)["soil_observation"] = {"layer_depth": layer_depth}
+        for surf in _NON_WATER_SURFACES:
+            _props(data)["land_cover"][surf]["soil_field_capacity"] = {"value": 0.6}
+
+    return _mutate
+
+
 def _provided_capacitance_with_unit_fraction(data: dict[str, Any]) -> None:
     _physics(data)["stebbs"]["capacitance"] = "provided"
     _props(data)["building_archetype"]["fraction_heat_capacity_wall_external"] = {
@@ -317,6 +389,13 @@ def _provided_capacitance_with_unit_fraction(data: dict[str, Any]) -> None:
 def _stebbs_capacitance_provided(data: dict[str, Any]) -> None:
     _enable_stebbs(data)
     _physics(data)["stebbs"]["capacitance"] = "provided"
+
+
+def _uniform_wall(data: dict[str, Any]) -> None:
+    _enable_stebbs(data)
+    _physics(data)["stebbs"]["same_albedo_wall"] = 1
+    props = _props(data)
+    props["building_archetype"]["reflectivity_wall_external"] = props["vertical_layers"]["walls"][0]["alb"]
 
 
 def _enable_stebbs_same_albedo_checked(data: dict[str, Any]) -> None:
@@ -550,6 +629,37 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
     ),
+    "rsl_building_frontal_area": RuleCaseSpec(
+        reports=_run_in_memory(_pop("faibldg", _bldgs)),
+        severity="ERROR",
+        code="PHYSICS.RSL_BUILDING_FRONTAL_AREA",
+        verdict="cannot_run",
+        yaml_path="sites[0].properties.land_cover.bldgs.faibldg",
+        applies_quiet=_QUIET_DEFAULT,
+        not_applicable=_run_in_memory(
+            _set(("roughness_sublayer",), "most", _physics), cacheable=True
+        ),
+    ),
+    "dyohm_storage_inputs": RuleCaseSpec(
+        reports=_run_in_memory(_building_dyohm_zero_lambda_c),
+        severity="ERROR",
+        code="PHYSICS.DYOHM_LAMBDA_C_POSITIVE",
+        verdict="cannot_run",
+        yaml_path="sites[0].properties.lambda_c",
+        applies_quiet=_run_in_memory(_building_dyohm, cacheable=True),
+        not_applicable=_QUIET_DEFAULT,
+    ),
+    "physics_scheme_fields_present": RuleCaseSpec(
+        reports=_run_in_memory(_ehc_null_stability_control),
+        severity="ERROR",
+        code="PHYSICS.SCHEME_FIELD_NULL",
+        verdict="cannot_run",
+        yaml_path="model.physics.control_ehc_stability",
+        applies_quiet=_QUIET_DEFAULT,
+        not_applicable=_run_in_memory(
+            _set(("storage_heat",), "observed", _physics), cacheable=True
+        ),
+    ),
     "land_cover": RuleCaseSpec(
         reports=_run_in_memory(_bump_paved_sfr(0.2)),
         severity="ERROR",
@@ -594,6 +704,44 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         verdict="cannot_run",
         yaml_path="bldgs.faibldg",
         applies_quiet=_run_in_memory(_geometry_consistent_faibldg, cacheable=True),
+    ),
+    "output_stream_chunk": RuleCaseSpec(
+        reports=_run_in_memory(_output_options(stream_chunk=1, freq=2100)),
+        severity="ERROR",
+        code="MODEL_CONTROL.OUTPUT_STREAM_CHUNK",
+        verdict="cannot_run",
+        applies_quiet=_run_in_memory(_output_options(stream_chunk=1)),
+        not_applicable=_QUIET_DEFAULT,
+    ),
+    "output_provisional_groups": RuleCaseSpec(
+        reports=_run_in_memory(_output_options(groups=["BEERS"])),
+        severity="WARNING",
+        code="MODEL_CONTROL.OUTPUT_GROUPS",
+        verdict="config_runnable",
+        applies_quiet=_QUIET_DEFAULT,
+    ),
+    "output_frequency_timestep": RuleCaseSpec(
+        reports=_run_in_memory(_output_options(freq=301)),
+        severity="ERROR",
+        code="MODEL_CONTROL.OUTPUT_FREQ",
+        verdict="cannot_run",
+        applies_quiet=_QUIET_DEFAULT,
+    ),
+    "output_daylight_timezone": RuleCaseSpec(
+        reports=_run_in_memory(_output_options(timestamp_reference="daylight")),
+        severity="WARNING",
+        code="MODEL_CONTROL.OUTPUT_TIMESTAMP_REFERENCE",
+        verdict="config_runnable",
+        applies_quiet=_run_in_memory(_daylight_nonzero_offset),
+        not_applicable=_QUIET_DEFAULT,
+    ),
+    "net_radiation_observed_ldown_sample_forcing": RuleCaseSpec(
+        reports=_run_in_memory(_sample_ldown),
+        severity="WARNING",
+        code="MODEL_CONTROL.FORCING_FILE",
+        verdict="config_runnable",
+        applies_quiet=_run_in_memory(_observed_ldown),
+        not_applicable=_QUIET_DEFAULT,
     ),
     "veg_albedo": RuleCaseSpec(
         reports=_run_in_memory(_set(("dectr", "alb_id"), {"value": None}, _states)),
@@ -651,6 +799,52 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         yaml_path="stebbs.reduction_factor_shading",
         applies_quiet=_QUIET_STEBBS,
         not_applicable=_SKIP_STEBBS_OFF,
+    ),
+    "stebbs_blocks_present": RuleCaseSpec(
+        reports=_run_in_memory(_set(("stebbs",), None, _props), stebbs=True, kwargs={"mode": "public"}),
+        severity="ERROR",
+        code="STEBBS.BLOCKS",
+        verdict="cannot_run",
+        applies_quiet=_QUIET_STEBBS,
+        not_applicable=_SKIP_STEBBS_OFF,
+    ),
+    "stebbs_required_parameters": RuleCaseSpec(
+        reports=_run_in_memory(
+            _set(("stebbs", "depth_ground"), None, _props), stebbs=True, kwargs={"mode": "public"}
+        ),
+        severity="ERROR",
+        code="STEBBS.REQUIRED_PARAMETERS",
+        verdict="cannot_run",
+        applies_quiet=_QUIET_STEBBS,
+        not_applicable=_SKIP_STEBBS_OFF,
+    ),
+    "stebbs_ten_minute_profiles_complete": RuleCaseSpec(
+        reports=_run_in_memory(
+            _set(("stebbs", "profile_appliance", "holiday", "1"), None, _props),
+            stebbs=True, kwargs={"mode": "public"},
+        ),
+        severity="ERROR",
+        code="STEBBS.PROFILE_INCOMPLETE",
+        verdict="cannot_run",
+        applies_quiet=_QUIET_STEBBS,
+        not_applicable=_SKIP_STEBBS_OFF,
+    ),
+    "ten_minute_profile_keys": RuleCaseSpec(
+        reports=_run_in_memory(_set(("stebbs", "profile_appliance", "holiday", "01"), 0, _props)),
+        severity="ERROR",
+        code="STEBBS.PROFILE_KEYS",
+        verdict="cannot_run",
+        applies_quiet=_QUIET_DEFAULT,
+    ),
+    "same_surface_property_uniform": RuleCaseSpec(
+        reports=_run_in_memory(
+            _enable_stebbs_same_albedo_checked, kwargs={"mode": "public"}
+        ),
+        severity="ERROR",
+        code="SAME_SURFACE.SAME_ALBEDO_WALL.ARCHETYPE_MISMATCH",
+        verdict="cannot_run",
+        applies_quiet=_run_in_memory(_uniform_wall),
+        not_applicable=_QUIET_STEBBS,
     ),
     "stebbs_props": RuleCaseSpec(
         reports=_run_in_memory(_non_binary_hot_water_profile, stebbs=True),
@@ -806,6 +1000,104 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         yaml_path="stebbs.convection_coefficient_window_internal",
         applies_quiet=_QUIET_STEBBS,
         not_applicable=_SKIP_STEBBS_OFF,
+    ),
+    # --- Land cover and soil observation (Wave 1, P4) ----------------------
+    "vegetation_albedo_range": RuleCaseSpec(
+        reports=_run_in_memory(_alb_min_above_alb_max),
+        severity="ERROR",
+        code="LAND_COVER.ALBEDO.MIN_ABOVE_MAX",
+        verdict="cannot_run",
+        applies_quiet=_QUIET_DEFAULT,
+    ),
+    "deciduous_porosity_range": RuleCaseSpec(
+        reports=_run_in_memory(
+            _set(
+                ("land_cover", "dectr", "porosity_max_deciduous"),
+                {"value": 0.1},
+                _props,
+            )
+        ),
+        severity="ERROR",
+        code="LAND_COVER.POROSITY.MIN_NOT_BELOW_MAX",
+        verdict="cannot_run",
+        applies_quiet=_QUIET_DEFAULT,
+    ),
+    "water_distribution_routing": RuleCaseSpec(
+        reports=_run_in_memory(
+            _set(
+                ("land_cover", "paved", "waterdist", "to_grass"),
+                {"value": 0.5},
+                _props,
+            )
+        ),
+        severity="ERROR",
+        code="LAND_COVER.WATER_DISTRIBUTION.INVALID",
+        verdict="cannot_run",
+        applies_quiet=_QUIET_DEFAULT,
+    ),
+    "soil_depth_capacity": RuleCaseSpec(
+        reports=_run_in_memory(
+            _set(("land_cover", "paved", "soil_depth"), {"value": 0.0}, _props)
+        ),
+        severity="ERROR",
+        code="LAND_COVER.SOIL_DEPTH.ZERO_WITH_CAPACITY",
+        verdict="cannot_run",
+        applies_quiet=_QUIET_DEFAULT,
+        not_applicable=_run_in_memory(
+            _shift_sfr_to("water", _NON_WATER_SURFACES), cacheable=True
+        ),
+    ),
+    "vegetation_lai_max_positive": RuleCaseSpec(
+        reports=_run_in_memory(
+            _set(("land_cover", "dectr", "lai", "lai_max"), {"value": 0.0}, _props)
+        ),
+        severity="ERROR",
+        code="LAND_COVER.LAI_MAX.NOT_POSITIVE",
+        verdict="cannot_run",
+        applies_quiet=_QUIET_DEFAULT,
+        not_applicable=_run_in_memory(
+            _shift_sfr_to("paved", _VEGETATED_SURFACES), cacheable=True
+        ),
+    ),
+    "drainage_coefficients": RuleCaseSpec(
+        reports=_run_in_memory(
+            _set(
+                ("land_cover", "dectr", "storage_drain_params", "drain_coef_1"),
+                {"value": None},
+                _props,
+            )
+        ),
+        severity="ERROR",
+        code="LAND_COVER.DRAINAGE.DRAIN_COEF_1",
+        verdict="cannot_run",
+        applies_quiet=_QUIET_DEFAULT,
+        not_applicable=_run_in_memory(
+            _shift_sfr_to("water", _NON_WATER_SURFACES), cacheable=True
+        ),
+    ),
+    "land_cover_parameters_present": RuleCaseSpec(
+        reports=_run_in_memory(
+            _set(
+                ("land_cover", "dectr", "lai", "base_temperature"),
+                {"value": 400.0},
+                _props,
+            )
+        ),
+        severity="WARNING",
+        code="LAND_COVER.LAI_RANGE",
+        verdict="config_runnable",
+        applies_quiet=_QUIET_DEFAULT,
+        not_applicable=_run_in_memory(
+            _shift_sfr_to("paved", _VEGETATED_SURFACES), cacheable=True
+        ),
+    ),
+    "soil_observation_consistency": RuleCaseSpec(
+        reports=_run_in_memory(_observed_soil_moisture(0.5)),
+        severity="ERROR",
+        code="SOIL_OBSERVATION.INCONSISTENT",
+        verdict="cannot_run",
+        applies_quiet=_run_in_memory(_observed_soil_moisture(0.35), cacheable=True),
+        not_applicable=_QUIET_DEFAULT,
     ),
     # --- Consistency and model checks ---------------------------------------
     "pydantic_model": RuleCaseSpec(

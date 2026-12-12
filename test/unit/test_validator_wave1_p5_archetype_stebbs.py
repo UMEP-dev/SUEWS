@@ -1,0 +1,246 @@
+"""STEBBS checks on documents and live model mutations."""
+
+from importlib.resources import files
+
+import pytest
+import yaml
+
+from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.validation.catalogue.rules_core import (
+    RulesRegistry,
+    ValidationContext,
+)
+from supy.data_model.validation.rules import hard_invariants as checks
+
+pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
+
+BLOCKS = "stebbs_blocks_present"
+PROFILES = "stebbs_ten_minute_profiles_complete"
+REQUIRED = "stebbs_required_parameters"
+SURFACES = "same_surface_property_uniform"
+KEYS = "ten_minute_profile_keys"
+
+
+@pytest.fixture
+def document():
+    source = files("supy") / "sample_data" / "sample_config.yml"
+    return yaml.safe_load(source.read_text(encoding="utf-8"))
+
+
+def _run(document, mode="public"):
+    results, records = RulesRegistry().run_validation_with_records(
+        ValidationContext(document), profile=mode
+    )
+    return {r.rule_id: r for r in results}, {r.rule_id: r for r in records}
+
+
+def test_inactive_keys_always_apply(document):
+    results, records = _run(document)
+    for rule in (BLOCKS, PROFILES, REQUIRED, SURFACES):
+        assert records[rule].status == "skipped"
+        assert rule not in results
+    assert records[KEYS].status == "completed"
+    assert KEYS not in results
+
+    cfg = SUEWSConfig.from_dict(document)
+    day = cfg.sites[0].properties.stebbs.profile_appliance.holiday
+    day["01"] = 0
+    document["sites"][0]["properties"]["stebbs"]["profile_appliance"]["holiday"][
+        "01"
+    ] = 0
+    results, records = _run(document, "dev")
+    assert records[KEYS].blocks
+    with pytest.raises(ValueError, match="Duplicate") as exc:
+        cfg.validate_ten_minute_profile_keys()
+    assert str(exc.value) == results[KEYS].message
+
+
+@pytest.mark.parametrize("mode", ["public", "dev"])
+def test_active_checks_and_downgrade(document, mode):
+    switches = document["model"]["physics"]["stebbs"]
+    switches.update(enabled=True, same_albedo_wall=1)
+    props = document["sites"][0]["properties"]
+    arch = props["building_archetype"]
+    arch["reflectivity_wall_external"] = props["vertical_layers"]["walls"][0]["alb"]
+    results, records = _run(document, mode)
+    for rule in (BLOCKS, PROFILES, REQUIRED, SURFACES, KEYS):
+        assert rule not in results
+        assert records[rule].status == "completed"
+
+    props["stebbs"]["depth_ground"] = None
+    props["stebbs"]["profile_appliance"]["working_day"].pop("144")
+    arch["reflectivity_wall_external"] = 0
+    results, records = _run(document, mode)
+    props["stebbs"] = None
+    block_results, block_records = _run(document, mode)
+    for rule in (BLOCKS, PROFILES, REQUIRED, SURFACES):
+        result = block_results[rule] if rule == BLOCKS else results[rule]
+        record = block_records[rule] if rule == BLOCKS else records[rule]
+        assert result.status == ("ERROR" if mode == "public" else "WARNING")
+        assert record.blocks == (mode == "public")
+
+
+@pytest.mark.parametrize(
+    "prop,field,attr",
+    [("albedo", "alb", "reflectivity"), ("emissivity", "emis", "emissivity")],
+)
+@pytest.mark.parametrize("facet", ["roof", "wall"])
+def test_same_surface_adapter(document, prop, field, attr, facet):
+    cfg = SUEWSConfig.from_dict(document)
+    key = f"same_{prop}_{facet}"
+    document["model"]["physics"]["stebbs"].update(enabled=True, **{key: 1})
+    layers = f"{facet}s"
+    arch_key = f"{attr}_{facet}_external"
+    props = document["sites"][0]["properties"]
+    props["vertical_layers"][layers][0][field] = 0.01
+    site = cfg.sites[0]
+    setattr(getattr(site.properties.vertical_layers, layers)[0], field, 0.01)
+    results = RulesRegistry.rules[SURFACES](ValidationContext(document))
+    assert results[0].code.endswith("LAYER_MISMATCH")
+    assert [
+        result.message for result in results
+    ] == cfg._validate_same_surface_property(
+        site, 0, facet, layers, field, arch_key, key, prop
+    )
+
+
+def test_block_and_required_adapter(document):
+    cfg = SUEWSConfig.from_dict(document)
+    site = cfg.sites[0]
+    cfg.model.physics.stebbs.enabled = True
+    document["model"]["physics"]["stebbs"]["enabled"] = True
+    props = document["sites"][0]["properties"]
+    props["stebbs"]["depth_ground"] = None
+    vars(site.properties.stebbs)["depth_ground"] = None
+    results, _ = _run(document)
+    assert cfg._validate_stebbs(site, 0) == [results[REQUIRED].message]
+    props["stebbs"] = None
+    vars(site.properties)["stebbs"] = None
+    results, _ = _run(document)
+    with pytest.raises(ValueError, match="Required field") as exc:
+        cfg.validate_stebbs_parameters()
+    assert results[BLOCKS].message in str(exc.value)
+
+
+def test_active_profile_adapter(document):
+    cfg = SUEWSConfig.from_dict(document)
+    cfg.model.physics.stebbs.enabled = True
+    document["model"]["physics"]["stebbs"]["enabled"] = True
+    cfg.sites[0].properties.stebbs.profile_appliance.holiday.pop("144")
+    document["sites"][0]["properties"]["stebbs"]["profile_appliance"]["holiday"].pop(
+        "144"
+    )
+    results, _ = _run(document)
+    with pytest.raises(ValueError, match="144") as exc:
+        cfg.validate_stebbs_parameters()
+    assert results[PROFILES].message in str(exc.value)
+
+
+def test_shared_temperature_without_stebbs(document):
+    physics = document["model"]["physics"]
+    physics["storage_heat"] = 6
+    document["sites"][0]["properties"]["stebbs"]["temperature_air_annual_mean"] = None
+    results, _ = _run(document)
+    assert "temperature_air_annual_mean" in results[BLOCKS].message
+    physics["storage_heat"] = 8
+    _, records = _run(document)
+    assert records[BLOCKS].status == "skipped"
+
+
+def test_profile_kernel_preserves_input():
+    day = {str(i): "1" for i in range(1, 145)}
+    day["01"] = day.pop("1")
+    profile = {"holiday": day, "working_day": day}
+    assert checks.check_active_profile(profile, "profile") == []
+    assert "01" in day
+    day["144"] = float("inf")
+    assert len(checks.check_active_profile(profile, "profile")) == 2
+    assert checks.check_ten_minute_keys({"145": 0}, "profile")[1]
+
+
+def test_wwr_and_capacitance_kernel():
+    stebbs = dict.fromkeys(checks.STEBBS_REQUIRED_PARAMS, 0)
+    arch = dict.fromkeys(checks.ARCHETYPE_INPUTS, 1)
+    arch["thickness_wall"] = None
+    assert not checks.check_stebbs_required(stebbs, arch, setpoint=0, capacitance=0)
+    errors = checks.check_stebbs_required(stebbs, arch, setpoint=0, capacitance=2)
+    assert "thickness_wall" in errors[0]
+
+
+def test_scheduled_profile_is_consumed_only_when_selected(document):
+    switches = document["model"]["physics"]["stebbs"]
+    switches["enabled"] = True
+    arch = document["sites"][0]["properties"]["building_archetype"]
+    arch["profile_setpoint_temperature_heating_air"]["working_day"].pop("144")
+    assert PROFILES not in _run(document)[0]
+    switches["setpoint"] = "scheduled"
+    assert "working_day.144" in _run(document)[0][PROFILES].message
+
+
+def test_existing_setpoint_rule_owns_missing_scalar(document):
+    cfg = SUEWSConfig.from_dict(document)
+    site = cfg.sites[0]
+    key = "setpoint_temperature_heating_air"
+    document["model"]["physics"]["stebbs"]["enabled"] = True
+    document["sites"][0]["properties"]["building_archetype"][key] = None
+    cfg.model.physics.stebbs.enabled = True
+    vars(site.properties.building_archetype)[key] = None
+    results, _ = _run(document)
+    assert REQUIRED not in results
+    assert cfg._validate_stebbs(site, 0) == [results["setpoint"].message]
+
+
+@pytest.mark.parametrize("mode", ["public", "dev"])
+def test_document_inactive_switch_placeholders(document, mode):
+    document["model"]["physics"]["stebbs"].update(
+        enabled=False, setpoint="TBD", same_albedo_wall="TBD", capacitance="TBD"
+    )
+    results, records = _run(document, mode)
+    for rule in (PROFILES, REQUIRED, SURFACES):
+        assert records[rule].status == "skipped"
+        assert rule not in results
+    assert not any(r.code == "VALIDATOR.INVALID_FIELD_VALUE" for r in results.values())
+
+
+@pytest.mark.parametrize("method", ["ohm", 6, 8])
+def test_document_inactive_ehc(document, method):
+    physics = document["model"]["physics"]
+    physics.update(storage_heat=method, ehc_surface_coupling="TBD")
+    document["sites"][0]["properties"]["stebbs"]["temperature_air_annual_mean"] = None
+    results, records = _run(document)
+    if method == 6:
+        assert "temperature_air_annual_mean" in results[BLOCKS].message
+    else:
+        assert records[BLOCKS].status == "skipped"
+        assert BLOCKS not in results
+
+
+@pytest.mark.parametrize(
+    "active,key", [(True, "depth_ground"), (False, "temperature_air_annual_mean")]
+)
+def test_document_stebbs_defaults(document, active, key):
+    physics = document["model"]["physics"]
+    physics["stebbs"]["enabled"] = active
+    if not active:
+        physics["storage_heat"] = 6
+    props = document["sites"][0]["properties"]
+    rule = REQUIRED if active else BLOCKS
+    props["stebbs"].pop(key)
+    assert rule not in _run(document)[0]
+    props["stebbs"][key] = None
+    assert key in _run(document)[0][rule].message
+    del props["stebbs"]
+    results, _ = _run(document)
+    assert BLOCKS not in results and REQUIRED not in results
+    props["stebbs"] = None
+    assert BLOCKS in _run(document)[0]
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), "TBD", "NaN", True])
+def test_document_shared_temperature(document, bad):
+    document["model"]["physics"]["storage_heat"] = 6
+    block = document["sites"][0]["properties"]["stebbs"]
+    block["temperature_air_annual_mean"] = {"value": "10.0"}
+    assert BLOCKS not in _run(document)[0]
+    block["temperature_air_annual_mean"] = bad
+    assert "finite number" in _run(document)[0][BLOCKS].message

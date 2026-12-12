@@ -9,6 +9,7 @@
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.FORCING_HEIGHT|forcing_height|||forcing_height|notice|||8611aab09e",
+    "B|WARNING|VALIDATOR.RULE_SKIPPED.NET_RADIATION_OBSERVED_LDOWN_SAMPLE_FORCING|net_radiation_observed_ldown_sample_forcing|||net_radiation_observed_ldown_sample_forcing|notice|||1aeaa7b48f",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.OPTION_DEPENDENCIES|option_dependencies|||option_dependencies|notice|||99c13c4549",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.PHYSICS_PARAMS|physics_params|||physics_params|notice|||8f5cce2472",
     "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics.net_radiation|||pydantic_model|needs_input|||f0add8f0f6"
@@ -18,7 +19,7 @@
     "B",
     "C"
    ],
-   "report_digest": "bb9ae84a7a",
+   "report_digest": "32095c1a98",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -31,6 +32,7 @@
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.FORCING_HEIGHT|forcing_height|||forcing_height|notice|||8611aab09e",
+    "B|WARNING|VALIDATOR.RULE_SKIPPED.NET_RADIATION_OBSERVED_LDOWN_SAMPLE_FORCING|net_radiation_observed_ldown_sample_forcing|||net_radiation_observed_ldown_sample_forcing|notice|||1aeaa7b48f",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.OPTION_DEPENDENCIES|option_dependencies|||option_dependencies|notice|||99c13c4549",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.PHYSICS_PARAMS|physics_params|||physics_params|notice|||8f5cce2472",
     "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics.net_radiation|||pydantic_model|needs_input|||f0add8f0f6"
@@ -40,7 +42,7 @@
     "B",
     "C"
    ],
-   "report_digest": "bb9ae84a7a",
+   "report_digest": "32095c1a98",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -53,6 +55,7 @@
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.FORCING_HEIGHT|forcing_height|||forcing_height|notice|||8611aab09e",
+    "B|WARNING|VALIDATOR.RULE_SKIPPED.NET_RADIATION_OBSERVED_LDOWN_SAMPLE_FORCING|net_radiation_observed_ldown_sample_forcing|||net_radiation_observed_ldown_sample_forcing|notice|||1aeaa7b48f",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.OPTION_DEPENDENCIES|option_dependencies|||option_dependencies|notice|||99c13c4549",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.PHYSICS_PARAMS|physics_params|||physics_params|notice|||8f5cce2472",
     "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics.net_radiation|||pydantic_model|needs_input|||f0add8f0f6"
@@ -62,7 +65,7 @@
     "B",
     "C"
    ],
-   "report_digest": "bb9ae84a7a",
+   "report_digest": "32095c1a98",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -79,7 +82,7 @@
     "updated_yaml": "<tmp>/updated_bad_enum_and_sfr.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "4a894a89cc",
+   "envelope_digest": "5cb2674abb",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -117,6 +120,7 @@
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.FORCING_HEIGHT|forcing_height|||forcing_height|notice|||8611aab09e",
+    "B|WARNING|VALIDATOR.RULE_SKIPPED.NET_RADIATION_OBSERVED_LDOWN_SAMPLE_FORCING|net_radiation_observed_ldown_sample_forcing|||net_radiation_observed_ldown_sample_forcing|notice|||1aeaa7b48f",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.OPTION_DEPENDENCIES|option_dependencies|||option_dependencies|notice|||99c13c4549",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.PHYSICS_PARAMS|physics_params|||physics_params|notice|||8f5cce2472",
     "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics.net_radiation|||pydantic_model|needs_input|||f0add8f0f6"
@@ -132,8 +136,8 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_bad_enum_and_sfr.json": "3d90986890",
-    "report_bad_enum_and_sfr.txt": "8a476fcf61",
+    "report_bad_enum_and_sfr.json": "76f4ff6db5",
+    "report_bad_enum_and_sfr.txt": "9e859574b3",
     "updated_bad_enum_and_sfr.yml": "ec34ea0c2c"
    }
   },
@@ -148,7 +152,7 @@
     "updated_yaml": "<tmp>/updated_bad_enum_and_sfr.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "4a894a89cc",
+   "envelope_digest": "5cb2674abb",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -186,6 +190,7 @@
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.FORCING_HEIGHT|forcing_height|||forcing_height|notice|||8611aab09e",
+    "B|WARNING|VALIDATOR.RULE_SKIPPED.NET_RADIATION_OBSERVED_LDOWN_SAMPLE_FORCING|net_radiation_observed_ldown_sample_forcing|||net_radiation_observed_ldown_sample_forcing|notice|||1aeaa7b48f",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.OPTION_DEPENDENCIES|option_dependencies|||option_dependencies|notice|||99c13c4549",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.PHYSICS_PARAMS|physics_params|||physics_params|notice|||8f5cce2472",
     "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics.net_radiation|||pydantic_model|needs_input|||f0add8f0f6"
@@ -201,8 +206,8 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_bad_enum_and_sfr.json": "3d90986890",
-    "report_bad_enum_and_sfr.txt": "8a476fcf61",
+    "report_bad_enum_and_sfr.json": "76f4ff6db5",
+    "report_bad_enum_and_sfr.txt": "9e859574b3",
     "updated_bad_enum_and_sfr.yml": "ec34ea0c2c"
    }
   },
@@ -217,7 +222,7 @@
     "updated_yaml": "<tmp>/updated_bad_enum_and_sfr.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "4a894a89cc",
+   "envelope_digest": "5cb2674abb",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -255,6 +260,7 @@
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.FORCING_HEIGHT|forcing_height|||forcing_height|notice|||8611aab09e",
+    "B|WARNING|VALIDATOR.RULE_SKIPPED.NET_RADIATION_OBSERVED_LDOWN_SAMPLE_FORCING|net_radiation_observed_ldown_sample_forcing|||net_radiation_observed_ldown_sample_forcing|notice|||1aeaa7b48f",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.OPTION_DEPENDENCIES|option_dependencies|||option_dependencies|notice|||99c13c4549",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.PHYSICS_PARAMS|physics_params|||physics_params|notice|||8f5cce2472",
     "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics.net_radiation|||pydantic_model|needs_input|||f0add8f0f6"
@@ -270,8 +276,8 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_bad_enum_and_sfr.json": "3d90986890",
-    "report_bad_enum_and_sfr.txt": "8a476fcf61",
+    "report_bad_enum_and_sfr.json": "76f4ff6db5",
+    "report_bad_enum_and_sfr.txt": "9e859574b3",
     "updated_bad_enum_and_sfr.yml": "ec34ea0c2c"
    }
   },
@@ -285,7 +291,7 @@
     "updated_yaml": "<tmp>/updated_bad_enum_and_sfr.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "2e7274205c",
+   "envelope_digest": "9784fc79b3",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -322,6 +328,7 @@
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.FORCING_HEIGHT|forcing_height|||forcing_height|notice|||8611aab09e",
+    "B|WARNING|VALIDATOR.RULE_SKIPPED.NET_RADIATION_OBSERVED_LDOWN_SAMPLE_FORCING|net_radiation_observed_ldown_sample_forcing|||net_radiation_observed_ldown_sample_forcing|notice|||1aeaa7b48f",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.OPTION_DEPENDENCIES|option_dependencies|||option_dependencies|notice|||99c13c4549",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.PHYSICS_PARAMS|physics_params|||physics_params|notice|||8f5cce2472"
    ],
@@ -335,8 +342,8 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_bad_enum_and_sfr.json": "e9de4f831a",
-    "report_bad_enum_and_sfr.txt": "dab91eef9b",
+    "report_bad_enum_and_sfr.json": "85de1a3d01",
+    "report_bad_enum_and_sfr.txt": "3ca8b6afce",
     "updated_bad_enum_and_sfr.yml": "ec34ea0c2c"
    }
   },
@@ -350,6 +357,7 @@
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.FORCING_HEIGHT|forcing_height|||forcing_height|notice|||8611aab09e",
+    "B|WARNING|VALIDATOR.RULE_SKIPPED.NET_RADIATION_OBSERVED_LDOWN_SAMPLE_FORCING|net_radiation_observed_ldown_sample_forcing|||net_radiation_observed_ldown_sample_forcing|notice|||1aeaa7b48f",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.OPTION_DEPENDENCIES|option_dependencies|||option_dependencies|notice|||99c13c4549",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.PHYSICS_PARAMS|physics_params|||physics_params|notice|||8f5cce2472",
     "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics.net_radiation|||pydantic_model|needs_input|||f0add8f0f6"
@@ -359,7 +367,7 @@
     "B",
     "C"
    ],
-   "report_digest": "c940276e09",
+   "report_digest": "c93920370c",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -373,6 +381,7 @@
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.FORCING_HEIGHT|forcing_height|||forcing_height|notice|||8611aab09e",
+    "B|WARNING|VALIDATOR.RULE_SKIPPED.NET_RADIATION_OBSERVED_LDOWN_SAMPLE_FORCING|net_radiation_observed_ldown_sample_forcing|||net_radiation_observed_ldown_sample_forcing|notice|||1aeaa7b48f",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.OPTION_DEPENDENCIES|option_dependencies|||option_dependencies|notice|||99c13c4549",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.PHYSICS_PARAMS|physics_params|||physics_params|notice|||8f5cce2472",
     "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics.net_radiation|||pydantic_model|needs_input|||f0add8f0f6"
@@ -382,7 +391,7 @@
     "B",
     "C"
    ],
-   "report_digest": "c940276e09",
+   "report_digest": "c93920370c",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -396,6 +405,7 @@
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.FORCING_HEIGHT|forcing_height|||forcing_height|notice|||8611aab09e",
+    "B|WARNING|VALIDATOR.RULE_SKIPPED.NET_RADIATION_OBSERVED_LDOWN_SAMPLE_FORCING|net_radiation_observed_ldown_sample_forcing|||net_radiation_observed_ldown_sample_forcing|notice|||1aeaa7b48f",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.OPTION_DEPENDENCIES|option_dependencies|||option_dependencies|notice|||99c13c4549",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.PHYSICS_PARAMS|physics_params|||physics_params|notice|||8f5cce2472",
     "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics.net_radiation|||pydantic_model|needs_input|||f0add8f0f6"
@@ -405,7 +415,7 @@
     "B",
     "C"
    ],
-   "report_digest": "c940276e09",
+   "report_digest": "c93920370c",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -420,6 +430,7 @@
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.OPTION_DEPENDENCIES|option_dependencies|||option_dependencies|notice|||dac0e6b5df",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.PHYSICS_PARAMS|physics_params|||physics_params|notice|||5563ce4538",
+    "B|WARNING|VALIDATOR.RULE_SKIPPED.RSL_BUILDING_FRONTAL_AREA|rsl_building_frontal_area|||rsl_building_frontal_area|notice|||8cf2ca93fd",
     "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics.roughness_sublayer|||pydantic_model|needs_input|||7f28ff3d8b"
    ],
    "phases_run": [
@@ -427,7 +438,7 @@
     "B",
     "C"
    ],
-   "report_digest": "8af1b4711f",
+   "report_digest": "2b5614337f",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -440,6 +451,7 @@
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.OPTION_DEPENDENCIES|option_dependencies|||option_dependencies|notice|||dac0e6b5df",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.PHYSICS_PARAMS|physics_params|||physics_params|notice|||5563ce4538",
+    "B|WARNING|VALIDATOR.RULE_SKIPPED.RSL_BUILDING_FRONTAL_AREA|rsl_building_frontal_area|||rsl_building_frontal_area|notice|||8cf2ca93fd",
     "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics.roughness_sublayer|||pydantic_model|needs_input|||7f28ff3d8b"
    ],
    "phases_run": [
@@ -447,7 +459,7 @@
     "B",
     "C"
    ],
-   "report_digest": "8af1b4711f",
+   "report_digest": "2b5614337f",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -460,6 +472,7 @@
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.OPTION_DEPENDENCIES|option_dependencies|||option_dependencies|notice|||dac0e6b5df",
     "B|WARNING|VALIDATOR.RULE_SKIPPED.PHYSICS_PARAMS|physics_params|||physics_params|notice|||5563ce4538",
+    "B|WARNING|VALIDATOR.RULE_SKIPPED.RSL_BUILDING_FRONTAL_AREA|rsl_building_frontal_area|||rsl_building_frontal_area|notice|||8cf2ca93fd",
     "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics.roughness_sublayer|||pydantic_model|needs_input|||7f28ff3d8b"
    ],
    "phases_run": [
@@ -467,7 +480,7 @@
     "B",
     "C"
    ],
-   "report_digest": "8af1b4711f",
+   "report_digest": "2b5614337f",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -488,7 +501,7 @@
     "B",
     "C"
    ],
-   "report_digest": "8ee47770a1",
+   "report_digest": "893fe7e9e5",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -546,7 +559,7 @@
     "B",
     "C"
    ],
-   "report_digest": "5bcde708db",
+   "report_digest": "e1bfc0ed17",
    "verdict": "config_runnable",
    "written": {}
   },
@@ -565,7 +578,7 @@
     "B",
     "C"
    ],
-   "report_digest": "8ee47770a1",
+   "report_digest": "893fe7e9e5",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -607,7 +620,7 @@
     "B",
     "C"
    ],
-   "report_digest": "41442b9b3d",
+   "report_digest": "ea5955fae7",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -647,7 +660,7 @@
     "B",
     "C"
    ],
-   "report_digest": "41442b9b3d",
+   "report_digest": "ea5955fae7",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -687,7 +700,7 @@
     "B",
     "C"
    ],
-   "report_digest": "41442b9b3d",
+   "report_digest": "ea5955fae7",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -704,7 +717,7 @@
     "updated_yaml": "<tmp>/updated_legacy_and_current.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "485a12dccb",
+   "envelope_digest": "91a43876f7",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -769,7 +782,7 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_legacy_and_current.json": "887e97d084",
+    "report_legacy_and_current.json": "f1e78f93ba",
     "report_legacy_and_current.txt": "45ba2bbcab",
     "updated_legacy_and_current.yml": "e4c6149f06"
    }
@@ -785,7 +798,7 @@
     "updated_yaml": "<tmp>/updated_legacy_and_current.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "646dad6659",
+   "envelope_digest": "d63ef1c2ff",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -850,7 +863,7 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_legacy_and_current.json": "177d329c58",
+    "report_legacy_and_current.json": "ea3c9064d0",
     "report_legacy_and_current.txt": "afc62bcca2",
     "updated_legacy_and_current.yml": "eabb50404a"
    }
@@ -888,7 +901,7 @@
     "B",
     "C"
    ],
-   "report_digest": "6c67c39b9d",
+   "report_digest": "62a58c9d53",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -925,7 +938,7 @@
     "B",
     "C"
    ],
-   "report_digest": "281b981743",
+   "report_digest": "d01bfa2375",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -962,7 +975,7 @@
     "B",
     "C"
    ],
-   "report_digest": "6c67c39b9d",
+   "report_digest": "62a58c9d53",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -979,7 +992,7 @@
     "updated_yaml": "<tmp>/updated_legacy_spellings.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "a3fba6efe4",
+   "envelope_digest": "09d59c25cc",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -1048,7 +1061,7 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_legacy_spellings.json": "5ffeb79235",
+    "report_legacy_spellings.json": "0643f3b69d",
     "report_legacy_spellings.txt": "ae13fc1291",
     "updated_legacy_spellings.yml": "baf286877e"
    }
@@ -1064,7 +1077,7 @@
     "updated_yaml": "<tmp>/updated_legacy_spellings.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "a3fba6efe4",
+   "envelope_digest": "09d59c25cc",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -1133,7 +1146,7 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_legacy_spellings.json": "5ffeb79235",
+    "report_legacy_spellings.json": "0643f3b69d",
     "report_legacy_spellings.txt": "ae13fc1291",
     "updated_legacy_spellings.yml": "baf286877e"
    }
@@ -1167,7 +1180,7 @@
     "B",
     "C"
    ],
-   "report_digest": "28e53f5a5b",
+   "report_digest": "0ad47fac51",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -1200,7 +1213,7 @@
     "B",
     "C"
    ],
-   "report_digest": "28e53f5a5b",
+   "report_digest": "0ad47fac51",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -1233,7 +1246,7 @@
     "B",
     "C"
    ],
-   "report_digest": "28e53f5a5b",
+   "report_digest": "0ad47fac51",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -1272,7 +1285,7 @@
     "B",
     "C"
    ],
-   "report_digest": "842b7a4932",
+   "report_digest": "ba59e3e98c",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -1309,7 +1322,7 @@
     "B",
     "C"
    ],
-   "report_digest": "6e0c925809",
+   "report_digest": "2b11dcbcf4",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -1346,7 +1359,7 @@
     "B",
     "C"
    ],
-   "report_digest": "842b7a4932",
+   "report_digest": "ba59e3e98c",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -1387,7 +1400,7 @@
     "B",
     "C"
    ],
-   "report_digest": "69fb29f768",
+   "report_digest": "6af3b7b0ae",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -1426,7 +1439,7 @@
     "B",
     "C"
    ],
-   "report_digest": "69fb29f768",
+   "report_digest": "6af3b7b0ae",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -1465,7 +1478,7 @@
     "B",
     "C"
    ],
-   "report_digest": "69fb29f768",
+   "report_digest": "6af3b7b0ae",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -1561,7 +1574,7 @@
     "B",
     "C"
    ],
-   "report_digest": "6120ba4ee0",
+   "report_digest": "5cd3403437",
    "verdict": "config_runnable",
    "written": {}
   },
@@ -1655,7 +1668,7 @@
     "B",
     "C"
    ],
-   "report_digest": "6f0f4e2c89",
+   "report_digest": "5e5ce924b0",
    "verdict": "config_runnable",
    "written": {}
   },
@@ -1749,7 +1762,7 @@
     "B",
     "C"
    ],
-   "report_digest": "6120ba4ee0",
+   "report_digest": "5cd3403437",
    "verdict": "config_runnable",
    "written": {}
   }
@@ -1772,7 +1785,7 @@
     "B",
     "C"
    ],
-   "report_digest": "d709e56e0d",
+   "report_digest": "d466c64561",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -1793,7 +1806,7 @@
     "B",
     "C"
    ],
-   "report_digest": "d709e56e0d",
+   "report_digest": "d466c64561",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -1814,7 +1827,7 @@
     "B",
     "C"
    ],
-   "report_digest": "d709e56e0d",
+   "report_digest": "d466c64561",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -1835,7 +1848,7 @@
     "B",
     "C"
    ],
-   "report_digest": "6fbe669397",
+   "report_digest": "c1bff69516",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -1854,7 +1867,7 @@
     "B",
     "C"
    ],
-   "report_digest": "6fbe669397",
+   "report_digest": "c1bff69516",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -1873,7 +1886,7 @@
     "B",
     "C"
    ],
-   "report_digest": "6fbe669397",
+   "report_digest": "c1bff69516",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -1930,7 +1943,7 @@
     "B",
     "C"
    ],
-   "report_digest": "d6f50fe3fe",
+   "report_digest": "0e5452bb73",
    "verdict": "config_runnable",
    "written": {}
   },
@@ -1985,7 +1998,7 @@
     "B",
     "C"
    ],
-   "report_digest": "d895b53624",
+   "report_digest": "9381b9392f",
    "verdict": "config_runnable",
    "written": {}
   },
@@ -2040,7 +2053,7 @@
     "B",
     "C"
    ],
-   "report_digest": "d6f50fe3fe",
+   "report_digest": "0e5452bb73",
    "verdict": "config_runnable",
    "written": {}
   }
@@ -2475,7 +2488,7 @@
     "B",
     "C"
    ],
-   "report_digest": "ff7860916c",
+   "report_digest": "8e5043ee52",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -2892,7 +2905,7 @@
     "B",
     "C"
    ],
-   "report_digest": "a548647ac0",
+   "report_digest": "5300b4da0c",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -3325,7 +3338,7 @@
     "B",
     "C"
    ],
-   "report_digest": "ff7860916c",
+   "report_digest": "8e5043ee52",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -3761,7 +3774,7 @@
     "B",
     "C"
    ],
-   "report_digest": "791af34cc7",
+   "report_digest": "b6c5a7274e",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -4179,7 +4192,7 @@
     "B",
     "C"
    ],
-   "report_digest": "aa6d3b3141",
+   "report_digest": "610ba3226d",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -4613,7 +4626,7 @@
     "B",
     "C"
    ],
-   "report_digest": "791af34cc7",
+   "report_digest": "b6c5a7274e",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -5052,7 +5065,7 @@
     "B",
     "C"
    ],
-   "report_digest": "7692627cde",
+   "report_digest": "61cc695496",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -5473,7 +5486,7 @@
     "B",
     "C"
    ],
-   "report_digest": "d685ef913e",
+   "report_digest": "8f02515d6e",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -5910,7 +5923,7 @@
     "B",
     "C"
    ],
-   "report_digest": "7692627cde",
+   "report_digest": "61cc695496",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -6354,7 +6367,7 @@
     "B",
     "C"
    ],
-   "report_digest": "d5b9d237e0",
+   "report_digest": "1d237a4d4a",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -6780,7 +6793,7 @@
     "B",
     "C"
    ],
-   "report_digest": "307862200d",
+   "report_digest": "4604057d89",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -7222,7 +7235,7 @@
     "B",
     "C"
    ],
-   "report_digest": "d5b9d237e0",
+   "report_digest": "1d237a4d4a",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -7239,7 +7252,7 @@
     "updated_yaml": "<tmp>/updated_release_2026.6.5.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "90172d46cf",
+   "envelope_digest": "52f000b2b6",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -7349,7 +7362,7 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_release_2026.6.5.json": "f99165ad39",
+    "report_release_2026.6.5.json": "6e9f59bce7",
     "report_release_2026.6.5.txt": "59a2f04f58",
     "updated_release_2026.6.5.yml": "1252505578"
    }
@@ -7365,7 +7378,7 @@
     "updated_yaml": "<tmp>/updated_release_2026.6.5.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "1e1fca6c82",
+   "envelope_digest": "910dc32d67",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -7457,7 +7470,7 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_release_2026.6.5.json": "34c19d3ba6",
+    "report_release_2026.6.5.json": "b1d617703c",
     "report_release_2026.6.5.txt": "9e1855cbcf",
     "updated_release_2026.6.5.yml": "1252505578"
    }
@@ -7539,7 +7552,7 @@
     "B",
     "C"
    ],
-   "report_digest": "d32fddf5df",
+   "report_digest": "bc77ad7e6e",
    "verdict": "config_runnable",
    "written": {}
   },
@@ -7620,7 +7633,7 @@
     "B",
     "C"
    ],
-   "report_digest": "c7e6385d45",
+   "report_digest": "da66262a23",
    "verdict": "config_runnable",
    "written": {}
   },
@@ -7701,7 +7714,7 @@
     "B",
     "C"
    ],
-   "report_digest": "d32fddf5df",
+   "report_digest": "bc77ad7e6e",
    "verdict": "config_runnable",
    "written": {}
   }
@@ -7759,7 +7772,7 @@
     "B",
     "C"
    ],
-   "report_digest": "6c69801076",
+   "report_digest": "2dd2d8275b",
    "verdict": "config_runnable",
    "written": {}
   },
@@ -7815,7 +7828,7 @@
     "B",
     "C"
    ],
-   "report_digest": "462949da3c",
+   "report_digest": "8b78546887",
    "verdict": "config_runnable",
    "written": {}
   },
@@ -7871,7 +7884,7 @@
     "B",
     "C"
    ],
-   "report_digest": "6c69801076",
+   "report_digest": "2dd2d8275b",
    "verdict": "config_runnable",
    "written": {}
   }
@@ -7912,7 +7925,7 @@
     "B",
     "C"
    ],
-   "report_digest": "a71dee600f",
+   "report_digest": "a36ce0ab02",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -7951,7 +7964,7 @@
     "B",
     "C"
    ],
-   "report_digest": "a71dee600f",
+   "report_digest": "a36ce0ab02",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -7990,7 +8003,7 @@
     "B",
     "C"
    ],
-   "report_digest": "a71dee600f",
+   "report_digest": "a36ce0ab02",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -8007,7 +8020,7 @@
     "updated_yaml": "<tmp>/updated_sample.yml",
     "verdict": "run_ready"
    },
-   "envelope_digest": "cef3da6ab2",
+   "envelope_digest": "b7ff3101e9",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -8093,7 +8106,7 @@
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|4b9f60595c"
    ],
    "written": {
-    "report_sample.json": "3b02872695",
+    "report_sample.json": "2610d5aec2",
     "report_sample.txt": "e2d79a38ea",
     "updated_sample.yml": "ac6e32fe33"
    }
@@ -8109,7 +8122,7 @@
     "updated_yaml": "<tmp>/updated_sample.yml",
     "verdict": "run_ready"
    },
-   "envelope_digest": "f09311f983",
+   "envelope_digest": "d7da8a1959",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -8195,7 +8208,7 @@
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|4b9f60595c"
    ],
    "written": {
-    "report_sample.json": "09c2852eeb",
+    "report_sample.json": "3b5a5ea4af",
     "report_sample.txt": "6c03903e76",
     "updated_sample.yml": "0c09c5ab44"
    }
@@ -8211,7 +8224,7 @@
     "updated_yaml": "<tmp>/updated_sample.yml",
     "verdict": "run_ready"
    },
-   "envelope_digest": "cef3da6ab2",
+   "envelope_digest": "b7ff3101e9",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -8297,7 +8310,7 @@
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|4b9f60595c"
    ],
    "written": {
-    "report_sample.json": "3b02872695",
+    "report_sample.json": "2610d5aec2",
     "report_sample.txt": "a488262ee4",
     "updated_sample.yml": "ac6e32fe33"
    }
@@ -8313,7 +8326,7 @@
     "updated_yaml": "<tmp>/updated_sample.yml",
     "verdict": "config_runnable"
    },
-   "envelope_digest": "376044ba79",
+   "envelope_digest": "507b7cb88b",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -8399,7 +8412,7 @@
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|4b9f60595c"
    ],
    "written": {
-    "report_sample.json": "b417b9f71d",
+    "report_sample.json": "e63b9e0969",
     "report_sample.txt": "32c6e32f42",
     "updated_sample.yml": "ac6e32fe33"
    }
@@ -8456,7 +8469,7 @@
     "B",
     "C"
    ],
-   "report_digest": "666a613940",
+   "report_digest": "eded1d3fef",
    "verdict": "config_runnable",
    "written": {}
   },
@@ -8512,7 +8525,7 @@
     "B",
     "C"
    ],
-   "report_digest": "019d2296bd",
+   "report_digest": "93441726c8",
    "verdict": "config_runnable",
    "written": {}
   },
@@ -8568,7 +8581,7 @@
     "B",
     "C"
    ],
-   "report_digest": "666a613940",
+   "report_digest": "eded1d3fef",
    "verdict": "config_runnable",
    "written": {}
   }
@@ -8588,7 +8601,7 @@
     "B",
     "C"
    ],
-   "report_digest": "2dd5e8df3a",
+   "report_digest": "5a9142c91f",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -8606,7 +8619,7 @@
     "B",
     "C"
    ],
-   "report_digest": "2dd5e8df3a",
+   "report_digest": "5a9142c91f",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -8624,7 +8637,7 @@
     "B",
     "C"
    ],
-   "report_digest": "2dd5e8df3a",
+   "report_digest": "5a9142c91f",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -8641,7 +8654,7 @@
     "updated_yaml": "<tmp>/updated_stebbs_on.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "176396cc63",
+   "envelope_digest": "71365183ea",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -8736,7 +8749,7 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_stebbs_on.json": "3861957bfd",
+    "report_stebbs_on.json": "92c38d1360",
     "report_stebbs_on.txt": "2ca8264572",
     "updated_stebbs_on.yml": "f66811c9bc"
    }
@@ -8752,7 +8765,7 @@
     "updated_yaml": "<tmp>/updated_stebbs_on.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "0dfbf4780e",
+   "envelope_digest": "aac02bc54b",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -8823,7 +8836,7 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_stebbs_on.json": "09bdcb9823",
+    "report_stebbs_on.json": "fe0f6d474d",
     "report_stebbs_on.txt": "9bdc6c6deb",
     "updated_stebbs_on.yml": "f66811c9bc"
    }
@@ -8891,7 +8904,7 @@
     "B",
     "C"
    ],
-   "report_digest": "01ec7f1237",
+   "report_digest": "4024ecd634",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -8934,7 +8947,7 @@
     "B",
     "C"
    ],
-   "report_digest": "48ec542a13",
+   "report_digest": "d7160a3347",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -9001,7 +9014,7 @@
     "B",
     "C"
    ],
-   "report_digest": "5030f7230a",
+   "report_digest": "c827fc825f",
    "verdict": "config_runnable",
    "written": {}
   }
@@ -9018,7 +9031,7 @@
     "updated_yaml": "<tmp>/updated_typo_and_sfr.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "bf69af225c",
+   "envelope_digest": "754d27a06c",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -9069,7 +9082,7 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_typo_and_sfr.json": "95b87e1388",
+    "report_typo_and_sfr.json": "8244f6ede2",
     "report_typo_and_sfr.txt": "2389749225",
     "updated_typo_and_sfr.yml": "b20ba6397d"
    }
@@ -9085,7 +9098,7 @@
     "updated_yaml": "<tmp>/updated_typo_and_sfr.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "bf69af225c",
+   "envelope_digest": "754d27a06c",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -9136,7 +9149,7 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_typo_and_sfr.json": "95b87e1388",
+    "report_typo_and_sfr.json": "8244f6ede2",
     "report_typo_and_sfr.txt": "2389749225",
     "updated_typo_and_sfr.yml": "b20ba6397d"
    }
@@ -9152,7 +9165,7 @@
     "updated_yaml": "<tmp>/updated_typo_and_sfr.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "bf69af225c",
+   "envelope_digest": "754d27a06c",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -9203,7 +9216,7 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_typo_and_sfr.json": "95b87e1388",
+    "report_typo_and_sfr.json": "8244f6ede2",
     "report_typo_and_sfr.txt": "2389749225",
     "updated_typo_and_sfr.yml": "b20ba6397d"
    }
@@ -9218,7 +9231,7 @@
     "updated_yaml": "<tmp>/updated_typo_and_sfr.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "167ca5a017",
+   "envelope_digest": "14901134ae",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -9265,7 +9278,7 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_typo_and_sfr.json": "4b9d61ee17",
+    "report_typo_and_sfr.json": "00bda628fe",
     "report_typo_and_sfr.txt": "7644c371a5",
     "updated_typo_and_sfr.yml": "b20ba6397d"
    }
@@ -9287,7 +9300,7 @@
     "B",
     "C"
    ],
-   "report_digest": "7b1c0711c1",
+   "report_digest": "1bf296f58b",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -9308,7 +9321,7 @@
     "B",
     "C"
    ],
-   "report_digest": "7b1c0711c1",
+   "report_digest": "1bf296f58b",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -9329,7 +9342,7 @@
     "B",
     "C"
    ],
-   "report_digest": "7b1c0711c1",
+   "report_digest": "1bf296f58b",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -9351,7 +9364,7 @@
     "B",
     "C"
    ],
-   "report_digest": "79ca4616e6",
+   "report_digest": "1fdaabb74f",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -9371,7 +9384,7 @@
     "B",
     "C"
    ],
-   "report_digest": "79ca4616e6",
+   "report_digest": "1fdaabb74f",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -9391,7 +9404,7 @@
     "B",
     "C"
    ],
-   "report_digest": "79ca4616e6",
+   "report_digest": "1fdaabb74f",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -9408,7 +9421,7 @@
     "updated_yaml": "<tmp>/updated_unknown_model_key.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "6299101b8c",
+   "envelope_digest": "0eeb87ff2c",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -9473,7 +9486,7 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_unknown_model_key.json": "195656db2e",
+    "report_unknown_model_key.json": "ec1c1188cd",
     "report_unknown_model_key.txt": "93ba9742cc",
     "updated_unknown_model_key.yml": "231f45fa2e"
    }
@@ -9489,7 +9502,7 @@
     "updated_yaml": "<tmp>/updated_unknown_model_key.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "71f52fc21a",
+   "envelope_digest": "c7e9b5a01d",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -9554,7 +9567,7 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_unknown_model_key.json": "2d96b8fefc",
+    "report_unknown_model_key.json": "bce2d079d3",
     "report_unknown_model_key.txt": "b025372e58",
     "updated_unknown_model_key.yml": "b9500f15ac"
    }
@@ -9570,7 +9583,7 @@
     "updated_yaml": "<tmp>/updated_unknown_model_key.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "6299101b8c",
+   "envelope_digest": "0eeb87ff2c",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -9635,7 +9648,7 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_unknown_model_key.json": "195656db2e",
+    "report_unknown_model_key.json": "ec1c1188cd",
     "report_unknown_model_key.txt": "499fb71aa8",
     "updated_unknown_model_key.yml": "231f45fa2e"
    }
@@ -9673,7 +9686,7 @@
     "B",
     "C"
    ],
-   "report_digest": "217fb05a59",
+   "report_digest": "e4262b0560",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -9710,7 +9723,7 @@
     "B",
     "C"
    ],
-   "report_digest": "ae867bed9e",
+   "report_digest": "cbef114457",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -9747,7 +9760,7 @@
     "B",
     "C"
    ],
-   "report_digest": "217fb05a59",
+   "report_digest": "e4262b0560",
    "verdict": "cannot_run",
    "written": {}
   }

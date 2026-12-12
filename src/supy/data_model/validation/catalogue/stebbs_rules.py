@@ -8,7 +8,10 @@ from ..core.yaml_helpers import (
     get_value_safe,
 )
 from ..rules.hard_invariants import check_stebbs_internal_shading
-from ..rules.typed_view import TypedConfigView
+from ...core.profile import TEN_MINUTE_PROFILE_PATHS
+from ...core.type import resolve_stebbs_shared_temp_fields
+from ..rules import hard_invariants as checks
+from ..rules.typed_view import TypedConfigView, as_float, method_code
 from typing import List
 import math
 
@@ -731,4 +734,244 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                             suggested_value="Verify scheduled cooling setpoints <= 15.0 degC or raise them above 15.0 degC if unintentional.",
                         )
                     )
+    return results
+
+
+_STEBBS_MASTER = "model.physics.stebbs.enabled"
+_STEBBS_READS = (
+    "model.physics.stebbs",
+    "sites.*.properties.stebbs",
+    "sites.*.properties.building_archetype",
+)
+_SURFACES = {
+    f"same_{prop}_{facet}": (f"{facet}s", field, f"{attr}_{facet}_external", prop)
+    for facet in ("wall", "roof")
+    for prop, field, attr in (
+        ("albedo", "alb", "reflectivity"),
+        ("emissivity", "emis", "emissivity"),
+    )
+}
+
+
+def _active(view):
+    return view.physics.stebbs_method in {1, 2}
+
+
+def _switch(view, key):
+    return method_code(view.physics.stebbs_value(key, 0), key)
+
+
+def _shared(view):
+    physics = {"storage_heat": view.physics.code("storage_heat")}
+    if physics["storage_heat"] == 5:
+        physics["ehc_surface_coupling"] = view.physics.code("ehc_surface_coupling", 1)
+    return resolve_stebbs_shared_temp_fields(physics)
+
+
+def _parameter(site, section, key):
+    """Read scalar defaults without constructing a site or any profile models."""
+    from ...core.site import ArchetypeProperties, StebbsProperties  # ruff: ignore[import-outside-top-level]
+
+    schema = StebbsProperties if section == "stebbs" else ArchetypeProperties
+    field = schema.model_fields[key]
+    # Factory-backed profiles only need a presence marker in the required check.
+    default = {} if field.default_factory else field.default
+    return site.scalar(getattr(site, section), key, default)
+
+
+def _findings(site, parameter, code, errors):
+    return [
+        ValidationResult(
+            status="ERROR",
+            category="MODEL_OPTIONS",
+            parameter=parameter,
+            site_index=site.index,
+            site_gridid=site.gridid,
+            message=error,
+            code=code,
+        )
+        for error in errors
+    ]
+
+
+@RulesRegistry.add_rule(
+    "stebbs_blocks_present",
+    category="MODEL_OPTIONS",
+    blocking_class="experimental_feature",
+    reads=(
+        *_STEBBS_READS,
+        "model.physics.storage_heat",
+        "model.physics.ehc_surface_coupling",
+    ),
+    switch_paths=(
+        _STEBBS_MASTER,
+        "model.physics.storage_heat",
+        "model.physics.ehc_surface_coupling",
+    ),
+    when=lambda view: _active(view) or bool(_shared(view)),
+    when_description="STEBBS active or storage heat consumes shared temperatures",
+)
+def check_blocks(context):
+    """Require both active STEBBS blocks or the temperatures consumed by storage heat."""
+    view = context.view
+    active = _active(view)
+    shared = () if active else sorted(_shared(view))
+    results = []
+    for site in view.sites:
+        errors = checks.check_stebbs_blocks(
+            site.name,
+            enabled=active,
+            shared={key: _parameter(site, "stebbs", key) for key in shared},
+            stebbs_present=site.properties.get("stebbs", {}) is not None,
+            archetype_present=site.properties.get("building_archetype", {}) is not None,
+        )
+        results.extend(_findings(site, "properties", "STEBBS.BLOCKS", errors))
+    return results
+
+
+def _profiles(site):
+    for section, key in TEN_MINUTE_PROFILE_PATHS:
+        block = (
+            site.building_archetype if section == "building_archetype" else site.stebbs
+        )
+        profile = site.scalar(block, key)
+        if isinstance(profile, Mapping):
+            yield f"{section}.{key}", profile
+
+
+@RulesRegistry.add_rule(
+    "ten_minute_profile_keys",
+    category="MODEL_OPTIONS",
+    blocking_class="invariant",
+    reads=_STEBBS_READS[1:],
+)
+def check_profile_keys(context):
+    """Require unambiguous 10-minute step keys even in inactive profiles."""
+    results = []
+    for site in context.view.sites:
+        for name, profile in _profiles(site):
+            for day in ("working_day", "holiday"):
+                if profile.get(day) is None:
+                    continue
+                path = f"{name}.{day}"
+                _, error = checks.check_ten_minute_keys(
+                    profile[day], f"{site.name}: {path}"
+                )
+                if error:
+                    results.extend(
+                        _findings(site, path, "STEBBS.PROFILE_KEYS", [error])
+                    )
+    return results
+
+
+@RulesRegistry.add_rule(
+    "stebbs_ten_minute_profiles_complete",
+    category="MODEL_OPTIONS",
+    blocking_class="experimental_feature",
+    reads=_STEBBS_READS,
+    read_when_paths=("sites.*.properties.building_archetype",),
+    switch_paths=(_STEBBS_MASTER, "model.physics.stebbs.setpoint"),
+    when=_active,
+    when_description="STEBBS active",
+)
+def check_profiles(context):
+    """Require 144 finite values on both days of each consumed profile."""
+    view = context.view
+    scheduled = _switch(view, "setpoint") == 2
+    results = []
+    for site in view.sites:
+        for name, profile in _profiles(site):
+            if "profile_setpoint_" in name and not scheduled:
+                continue
+            errors = checks.check_active_profile(
+                profile, f"{site.name}: properties.{name}"
+            )
+            results.extend(_findings(site, name, "STEBBS.PROFILE_INCOMPLETE", errors))
+    return results
+
+
+@RulesRegistry.add_rule(
+    "stebbs_required_parameters",
+    category="MODEL_OPTIONS",
+    blocking_class="experimental_feature",
+    reads=_STEBBS_READS,
+    read_when_paths=("sites.*.properties.building_archetype",),
+    switch_paths=(
+        _STEBBS_MASTER,
+        "model.physics.stebbs.capacitance",
+        "model.physics.stebbs.setpoint",
+    ),
+    when=_active,
+    when_description="STEBBS active",
+)
+def check_required_parameters(context):
+    """Require consumed STEBBS inputs whose presence no other rule checks."""
+    view = context.view
+    results = []
+    for site in view.sites:
+        if any(
+            site.properties.get(key, {}) is None
+            for key in ("stebbs", "building_archetype")
+        ):
+            continue
+        stebbs = {k: _parameter(site, "stebbs", k) for k in checks.STEBBS_REQUIRED_PARAMS}
+        arch = {
+            k: _parameter(site, "building_archetype", k) for k in checks.ARCHETYPE_INPUTS
+        }
+        for key in ("internal_shading", "daylight_control"):
+            stebbs[key] = method_code(stebbs[key])
+        arch["ratio_window_to_wall"] = as_float(arch["ratio_window_to_wall"])
+        errors = checks.check_stebbs_required(
+            stebbs,
+            arch,
+            setpoint=_switch(view, "setpoint"),
+            capacitance=_switch(view, "capacitance"),
+            include_covered=False,
+        )
+        results.extend(
+            _findings(site, "properties", "STEBBS.REQUIRED_PARAMETERS", errors)
+        )
+    return results
+
+
+@RulesRegistry.add_rule(
+    "same_surface_property_uniform",
+    category="MODEL_OPTIONS",
+    blocking_class="experimental_feature",
+    reads=(*_STEBBS_READS, "sites.*.properties.vertical_layers"),
+    read_when_paths=("sites.*.properties.building_archetype",),
+    switch_paths=(
+        _STEBBS_MASTER,
+        *(f"model.physics.stebbs.{key}" for key in _SURFACES),
+    ),
+    when=lambda view: (
+        _active(view) and any(_switch(view, key) == 1 for key in _SURFACES)
+    ),
+    when_description="STEBBS active and a same-surface switch enabled",
+)
+def check_uniform_surfaces(context):
+    """Require uniform wall or roof layer values equal to the archetype."""
+    view = context.view
+    results = []
+    for key, (layers, field, attr, prop) in _SURFACES.items():
+        if _switch(view, key) != 1:
+            continue
+        for site in view.sites:
+            violations = checks.check_same_surface_property(
+                site.facet_layer_raw_values(layers, field),
+                site.scalar(site.building_archetype, attr),
+                site_name=site.name,
+                layers_attr=layers,
+                layer_field=field,
+                archetype_attr=attr,
+                param_name=key,
+                property_name=prop,
+                archetype_present=site.properties.get("building_archetype", {}) is not None,
+                tol=checks.STEBBS_SURFACE_TOL,
+            )
+            for violation in violations:
+                result = ValidationResult.from_violation(violation)
+                result.site_index = site.index
+                result.site_gridid = site.gridid
+                results.append(result)
     return results

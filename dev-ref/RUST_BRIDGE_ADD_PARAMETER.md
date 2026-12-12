@@ -108,8 +108,8 @@ Adding a field to a nested type therefore means, in **each actual** parent: rais
 ### 5. Names
 
 The YAML (Pydantic) name and the Rust field name are linked through `src/suews_bridge/src/field_renames.rs`.
-If the Pydantic name does not reduce to the Rust name, add the pair to `FIELD_RENAMES` (line 42) and to its mirror `ALL_FIELD_RENAMES` in `src/supy/data_model/core/field_renames.py`, then update the count in the Rust test (`assert_eq!(FIELD_RENAMES.len(), ...)`, line 2229).
-`scripts/lint/check_rust_yaml_aliases.py` checks that the two lists agree.
+If the Pydantic name does not reduce to the Rust name, record the rename in the field-name ledger (`src/supy/data_model/core/field_names.tsv`), add the pair to `pub const FIELD_RENAMES` in `src/suews_bridge/src/field_renames.rs`, and update the count in the Rust test `field_renames_registry_has_expected_size`.
+`scripts/lint/check_rust_yaml_aliases.py` checks that the Rust tables and the ledger agree.
 
 ### 6. YAML reader
 

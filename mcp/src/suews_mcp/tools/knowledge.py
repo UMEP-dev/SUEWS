@@ -83,7 +83,7 @@ def _classify_audience(repo_path: Optional[str]) -> str:
 
 # Rename registry, loaded once (gh#1762).
 #
-# ``_legacy_names_in_text`` needs ``ALL_FIELD_RENAMES`` from supy's
+# ``_legacy_names_in_text`` needs ``field_names.bridge_renames(None)`` from supy's
 # data-model layer. Importing it pulls in the whole data model and,
 # with it, numpy - roughly 630 modules and several compiled
 # extensions. That import used to happen lazily inside the function
@@ -116,9 +116,9 @@ def _field_renames() -> dict[str, str]:
     failing the tool call.
     """
     try:
-        from supy.data_model.core.field_renames import ALL_FIELD_RENAMES
+        from supy.data_model.core.field_names import bridge_renames
 
-        return dict(ALL_FIELD_RENAMES)
+        return dict(bridge_renames(None))
     except Exception:
         return {}
 
@@ -219,7 +219,7 @@ def _legacy_names_in_text(text: Optional[str]) -> list[dict[str, str]]:
     """Return ``[{legacy: ..., current: ...}]`` for legacy field names
     that appear as whole tokens in ``text`` (gh#1402).
 
-    Backed by ``ALL_FIELD_RENAMES`` in supy's data-model layer. When
+    Backed by ``field_names.bridge_renames(None)`` in supy's data-model layer. When
     the registry is unavailable (older supy install) it returns an
     empty list - the audience tag alone is still actionable.
 
@@ -330,7 +330,7 @@ def query_knowledge(
       docs, tutorials).
 
     When a match's text contains one or more legacy field names
-    (taken from ``ALL_FIELD_RENAMES``), an additional
+    (taken from ``field_names.bridge_renames(None)``), an additional
     ``legacy_name_for`` list is attached — e.g.
     ``[{"legacy": "stebbsmethod", "current": "stebbs"}]``. Use the
     ``current`` form when generating user-facing YAML.

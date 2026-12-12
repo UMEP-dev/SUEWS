@@ -342,6 +342,8 @@ def check_forcing(
     physics=None,
     lai_bounds=None,
 ):
+    from supy.data_model.core.field_names import bridge_columns  # ruff: ignore[import-outside-top-level]
+
     if fix:
         df_forcing_fix = df_forcing.copy()
     logger_supy.info("SuPy is validating `df_forcing`...")
@@ -532,7 +534,7 @@ def check_forcing(
                             if n_invalid:
                                 # Add helpful note for emissionsmethod about setting to zero
                                 if (
-                                    option_name == "emissionsmethod"
+                                    option_name == bridge_columns("ModelPhysics")["emissions"]
                                     and option_value == 0
                                 ):
                                     extra_help = " If you do not want to include QF in the surface energy balance calculation, set values to zero in the forcing file instead of -999."
@@ -598,6 +600,8 @@ def check_forcing(
 
 
 def check_state(df_state: pd.DataFrame, fix=True) -> List:
+    from supy.data_model.core.field_names import bridge_columns  # ruff: ignore[import-outside-top-level]
+
     logger_supy.info("SuPy is validating `df_state`...")
     # collect issues
     list_issues = []
@@ -650,10 +654,10 @@ def check_state(df_state: pd.DataFrame, fix=True) -> List:
         if val["logic"] == "range":
             for ind in df_var.index:
                 ser_var = df_var.loc[ind].rename(var)
-                if var in ("popprof_24hr", "humactivity_24hr") and (
-                    "emissionsmethod" in col_df_state
+                if var in ("popprof_24hr", bridge_columns("CO2Params")["profile_human_activity_24hr"]) and (
+                    bridge_columns("ModelPhysics")["emissions"] in col_df_state
                 ):
-                    em_row = df_state["emissionsmethod"].loc[ind]
+                    em_row = df_state[bridge_columns("ModelPhysics")["emissions"]].loc[ind]
                     em_val = (
                         em_row.iloc[0] if isinstance(em_row, pd.Series) else em_row
                     )
@@ -711,6 +715,8 @@ def upgrade_df_state(df_state: pd.DataFrame) -> pd.DataFrame:
     Returns:
     - pd.DataFrame: The upgraded DataFrame if it contains deprecated columns, otherwise a copy of the input DataFrame.
     """
+    from supy.data_model.core.field_names import bridge_columns  # ruff: ignore[import-outside-top-level]
+
     df_state_deprecated = df_state.copy()
     df_state_deprecated.columns = df_state_deprecated.columns.remove_unused_levels()
 
@@ -718,11 +724,11 @@ def upgrade_df_state(df_state: pd.DataFrame) -> pd.DataFrame:
     dict_col_rename = {
         # these columns are renamed since v2021a7
         "sfr": "sfr_surf",
-        "wetthresh": "wetthresh_surf",
+        bridge_columns("SurfaceProperties")["wet_threshold"]: "wetthresh_surf",
         "soilstore_id": "soilstore_surf",
-        "soilstorecap": "soilstorecap_surf",
+        bridge_columns("SurfaceProperties")["soil_store_capacity"]: "soilstorecap_surf",
         "state_id": "state_surf",
-        "statelimit": "statelimit_surf",
+        bridge_columns("SurfaceProperties")["state_limit"]: "statelimit_surf",
         "qn1_av": "qn_av",
         "qn1_s_av": "qn_s_av",
         # these columns are renamed since v2022.4.13

@@ -1,0 +1,555 @@
+{
+  "net_radiation": [
+    "net_radiation_method",
+    "netradiationmethod"
+  ],
+  "emissions": [
+    "emissions_method",
+    "emissionsmethod"
+  ],
+  "storage_heat": [
+    "storage_heat_method",
+    "storageheatmethod"
+  ],
+  "roughness_length_momentum": [
+    "roughness_length_momentum_method",
+    "roughlenmommethod"
+  ],
+  "roughness_length_heat": [
+    "roughness_length_heat_method",
+    "roughlenheatmethod"
+  ],
+  "stability": [
+    "stability_method",
+    "stabilitymethod"
+  ],
+  "water_use": [
+    "water_use_method",
+    "waterusemethod"
+  ],
+  "stebbs": [
+    "stebbs_method",
+    "stebbsmethod"
+  ],
+  "soil_moisture": [
+    "smd_method",
+    "soil_moisture_deficit",
+    "smdmethod"
+  ],
+  "roughness_sublayer": [
+    "rsl_method",
+    "rslmethod"
+  ],
+  "roughness_sublayer_level": [
+    "rsl_level",
+    "rsllevel"
+  ],
+  "frontal_area_index": [
+    "fai_method",
+    "faimethod"
+  ],
+  "capacitance": [
+    "rc_method",
+    "outer_cap_fraction",
+    "rcmethod"
+  ],
+  "surface_conductance": [
+    "gs_model",
+    "gsmodel"
+  ],
+  "thickness_wall_outer": [
+    "WallExternalThickness",
+    "wall_external_thickness",
+    "WallextThickness"
+  ],
+  "conductivity_wall_outer": [
+    "WallExternalEffectiveConductivity",
+    "wall_external_effective_conductivity",
+    "WallextEffectiveConductivity"
+  ],
+  "density_wall_outer": [
+    "WallExternalDensity",
+    "wall_external_density",
+    "WallextDensity"
+  ],
+  "specific_heat_capacity_wall_outer": [
+    "WallExternalCp",
+    "wall_external_specific_heat_capacity",
+    "WallextCp"
+  ],
+  "thickness_roof_outer": [
+    "RoofExternalThickness",
+    "roof_external_thickness",
+    "RoofextThickness"
+  ],
+  "conductivity_roof_outer": [
+    "RoofExternalEffectiveConductivity",
+    "roof_external_effective_conductivity",
+    "RoofextEffectiveConductivity"
+  ],
+  "density_roof_outer": [
+    "RoofExternalDensity",
+    "roof_external_density",
+    "RoofextDensity"
+  ],
+  "specific_heat_capacity_roof_outer": [
+    "RoofExternalCp",
+    "roof_external_specific_heat_capacity",
+    "RoofextCp"
+  ],
+  "volume_hot_water_tank": [
+    "water_tank_water_volume",
+    "hot_water_tank_volume",
+    "WaterTankWaterVolume"
+  ],
+  "thickness_wall": [
+    "wall_thickness",
+    "WallThickness"
+  ],
+  "conductivity_wall": [
+    "wall_effective_conductivity",
+    "WallEffectiveConductivity"
+  ],
+  "density_wall": [
+    "wall_density",
+    "WallDensity"
+  ],
+  "specific_heat_capacity_wall": [
+    "wall_specific_heat_capacity",
+    "WallCp"
+  ],
+  "fraction_heat_capacity_wall_external": [
+    "wall_outer_heat_capacity_fraction",
+    "fraction_wall_heat_capacity_outer",
+    "WallOuterCapFrac"
+  ],
+  "emissivity_wall_external": [
+    "wall_external_emissivity",
+    "WallExternalEmissivity"
+  ],
+  "emissivity_wall_internal": [
+    "wall_internal_emissivity",
+    "WallInternalEmissivity"
+  ],
+  "transmissivity_wall_external": [
+    "wall_transmissivity",
+    "WallTransmissivity"
+  ],
+  "absorptivity_wall_external": [
+    "wall_absorptivity",
+    "WallAbsorbtivity"
+  ],
+  "reflectivity_wall_external": [
+    "wall_reflectivity",
+    "WallReflectivity"
+  ],
+  "thickness_roof": [
+    "roof_thickness",
+    "RoofThickness"
+  ],
+  "conductivity_roof": [
+    "roof_effective_conductivity",
+    "RoofEffectiveConductivity"
+  ],
+  "density_roof": [
+    "roof_density",
+    "RoofDensity"
+  ],
+  "specific_heat_capacity_roof": [
+    "roof_specific_heat_capacity",
+    "RoofCp"
+  ],
+  "fraction_heat_capacity_roof_external": [
+    "roof_outer_heat_capacity_fraction",
+    "fraction_roof_heat_capacity_outer",
+    "RoofOuterCapFrac"
+  ],
+  "emissivity_roof_external": [
+    "roof_external_emissivity",
+    "RoofExternalEmissivity"
+  ],
+  "emissivity_roof_internal": [
+    "roof_internal_emissivity",
+    "RoofInternalEmissivity"
+  ],
+  "transmissivity_roof_external": [
+    "roof_transmissivity",
+    "RoofTransmissivity"
+  ],
+  "absorptivity_roof_external": [
+    "roof_absorptivity",
+    "RoofAbsorbtivity"
+  ],
+  "reflectivity_roof_external": [
+    "roof_reflectivity",
+    "RoofReflectivity"
+  ],
+  "thickness_window": [
+    "window_thickness",
+    "WindowThickness"
+  ],
+  "conductivity_window": [
+    "window_effective_conductivity",
+    "WindowEffectiveConductivity"
+  ],
+  "density_window": [
+    "window_density",
+    "WindowDensity"
+  ],
+  "specific_heat_capacity_window": [
+    "window_specific_heat_capacity",
+    "WindowCp"
+  ],
+  "emissivity_window_external": [
+    "window_external_emissivity",
+    "WindowExternalEmissivity"
+  ],
+  "emissivity_window_internal": [
+    "window_internal_emissivity",
+    "WindowInternalEmissivity"
+  ],
+  "transmissivity_window_external": [
+    "window_transmissivity",
+    "WindowTransmissivity"
+  ],
+  "absorptivity_window_external": [
+    "window_absorptivity",
+    "WindowAbsorbtivity"
+  ],
+  "reflectivity_window_external": [
+    "window_reflectivity",
+    "WindowReflectivity"
+  ],
+  "thickness_ground_floor": [
+    "ground_floor_thickness",
+    "FloorThickness"
+  ],
+  "conductivity_ground_floor": [
+    "ground_floor_effective_conductivity",
+    "GroundFloorEffectiveConductivity"
+  ],
+  "density_ground_floor": [
+    "ground_floor_density",
+    "GroundFloorDensity"
+  ],
+  "specific_heat_capacity_ground_floor": [
+    "ground_floor_specific_heat_capacity",
+    "GroundFloorCp"
+  ],
+  "density_internal_mass": [
+    "internal_mass_density",
+    "InternalMassDensity"
+  ],
+  "specific_heat_capacity_internal_mass": [
+    "internal_mass_specific_heat_capacity",
+    "InternalMassCp"
+  ],
+  "emissivity_internal_mass": [
+    "internal_mass_emissivity",
+    "InternalMassEmissivity"
+  ],
+  "archetype_name": [
+    "building_name",
+    "BuildingName"
+  ],
+  "archetype_building_count": [
+    "building_count",
+    "BuildingCount"
+  ],
+  "archetype_height": [
+    "building_height",
+    "stebbs_Height"
+  ],
+  "area_footprint": [
+    "footprint_area",
+    "FootprintArea"
+  ],
+  "area_wall_external": [
+    "wall_external_area",
+    "WallExternalArea"
+  ],
+  "area_internal_mass": [
+    "internal_mass_area",
+    "InternalMassArea"
+  ],
+  "ratio_internal_mass_volume": [
+    "internal_volume_ratio",
+    "RatioInternalVolume"
+  ],
+  "ratio_window_to_wall": [
+    "window_to_wall_ratio",
+    "WWR"
+  ],
+  "max_power_heating_system_air": [
+    "max_heating_power",
+    "power_air_heating_max",
+    "MaxHeatingPower"
+  ],
+  "max_power_heating_system_water": [
+    "maximum_hot_water_heating_power",
+    "power_water_heating_max",
+    "MaximumHotWaterHeatingPower"
+  ],
+  "setpoint_temperature_heating_air": [
+    "heating_setpoint_temperature",
+    "temperature_air_heating_setpoint",
+    "HeatingSetpointTemperature"
+  ],
+  "setpoint_temperature_cooling_air": [
+    "cooling_setpoint_temperature",
+    "temperature_air_cooling_setpoint",
+    "CoolingSetpointTemperature"
+  ],
+  "profile_setpoint_temperature_heating_air": [
+    "heating_setpoint_temperature_profile",
+    "profile_temperature_air_heating_setpoint",
+    "HeatingSetpointTemperatureProfile"
+  ],
+  "profile_setpoint_temperature_cooling_air": [
+    "cooling_setpoint_temperature_profile",
+    "profile_temperature_air_cooling_setpoint",
+    "CoolingSetpointTemperatureProfile"
+  ],
+  "profile_metabolism": [
+    "metabolism_profile",
+    "MetabolismProfile"
+  ],
+  "temperature_rain_snow_threshold": [
+    "precip_limit",
+    "preciplimit"
+  ],
+  "precipitation_threshold_albedo_reset": [
+    "precip_limit_albedo",
+    "preciplimitalb"
+  ],
+  "snow_depth_limit_building": [
+    "snow_limit_building",
+    "snowlimbldg"
+  ],
+  "snow_depth_limit_paved": [
+    "snow_limit_paved",
+    "snowlimpaved"
+  ],
+  "temperature_melt_factor": [
+    "temp_melt_factor",
+    "tempmeltfact"
+  ],
+  "radiation_melt_factor": [
+    "rad_melt_factor",
+    "radmeltfact"
+  ],
+  "thickness_hot_water_tank_wall": [
+    "water_tank_wall_thickness",
+    "hot_water_tank_wall_thickness",
+    "WaterTankWallThickness"
+  ],
+  "surface_area_hot_water_tank": [
+    "water_tank_surface_area",
+    "hot_water_tank_surface_area",
+    "area_hot_water_tank_surface",
+    "WaterTankSurfaceArea"
+  ],
+  "thickness_hot_water_vessel_wall": [
+    "dhw_vessel_wall_thickness",
+    "hot_water_vessel_wall_thickness",
+    "DHWVesselWallThickness"
+  ],
+  "volume_hot_water": [
+    "dhw_water_volume",
+    "hot_water_volume",
+    "DHWWaterVolume"
+  ],
+  "surface_area_hot_water": [
+    "dhw_surface_area",
+    "hot_water_surface_area",
+    "area_hot_water_surface",
+    "DHWSurfaceArea"
+  ],
+  "specific_heat_capacity_hot_water": [
+    "dhw_specific_heat_capacity",
+    "hot_water_specific_heat_capacity",
+    "DHWSpecificHeatCapacity"
+  ],
+  "specific_heat_capacity_hot_water_vessel_wall": [
+    "dhw_vessel_specific_heat_capacity",
+    "hot_water_vessel_specific_heat_capacity",
+    "DHWVesselSpecificHeatCapacity"
+  ],
+  "density_hot_water": [
+    "dhw_density",
+    "hot_water_density",
+    "DHWDensity"
+  ],
+  "density_hot_water_vessel_wall": [
+    "dhw_vessel_density",
+    "hot_water_vessel_density",
+    "DHWVesselDensity"
+  ],
+  "conductivity_hot_water_vessel_wall": [
+    "dhw_vessel_wall_conductivity",
+    "hot_water_vessel_wall_conductivity",
+    "DHWVesselWallConductivity"
+  ],
+  "convection_coefficient_hot_water_tank_vessel_internal": [
+    "dhw_vessel_internal_wall_convection_coefficient",
+    "hot_water_vessel_internal_wall_convection_coefficient",
+    "convection_coefficient_hot_water_vessel_wall_internal",
+    "DHWVesselInternalWallConvectionCoefficient"
+  ],
+  "convection_coefficient_hot_water_tank_vessel_external": [
+    "dhw_vessel_external_wall_convection_coefficient",
+    "hot_water_vessel_external_wall_convection_coefficient",
+    "convection_coefficient_hot_water_vessel_wall_external",
+    "DHWVesselExternalWallConvectionCoefficient"
+  ],
+  "emissivity_hot_water_vessel_wall": [
+    "dhw_vessel_wall_emissivity",
+    "hot_water_vessel_wall_emissivity",
+    "DHWVesselWallEmissivity"
+  ],
+  "convection_coefficient_wall_internal": [
+    "wall_internal_convection_coefficient",
+    "WallInternalConvectionCoefficient"
+  ],
+  "convection_coefficient_roof_internal": [
+    "roof_internal_convection_coefficient",
+    "RoofInternalConvectionCoefficient"
+  ],
+  "convection_coefficient_internal_mass": [
+    "internal_mass_convection_coefficient",
+    "InternalMassConvectionCoefficient"
+  ],
+  "convection_coefficient_ground_floor_internal": [
+    "floor_internal_convection_coefficient",
+    "FloorInternalConvectionCoefficient"
+  ],
+  "convection_coefficient_window_internal": [
+    "window_internal_convection_coefficient",
+    "WindowInternalConvectionCoefficient"
+  ],
+  "convection_coefficient_wall_external": [
+    "wall_external_convection_coefficient",
+    "WallExternalConvectionCoefficient"
+  ],
+  "convection_coefficient_roof_external": [
+    "roof_external_convection_coefficient",
+    "RoofExternalConvectionCoefficient"
+  ],
+  "convection_coefficient_window_external": [
+    "window_external_convection_coefficient",
+    "WindowExternalConvectionCoefficient"
+  ],
+  "thermal_conductivity_ground": [
+    "external_ground_conductivity",
+    "ExternalGroundConductivity"
+  ],
+  "threshold_metabolism": [
+    "metabolism_threshold",
+    "MetabolismThreshold"
+  ],
+  "ratio_latent_sensible": [
+    "latent_sensible_ratio",
+    "LatentSensibleRatio"
+  ],
+  "threshold_lighting_illuminance": [
+    "lighting_illuminance_threshold",
+    "LightingIlluminanceThreshold"
+  ],
+  "efficiency_heating_system_air": [
+    "heating_system_efficiency",
+    "HeatingSystemEfficiency"
+  ],
+  "max_power_cooling_system_air": [
+    "max_cooling_power",
+    "power_air_cooling_max",
+    "MaxCoolingPower"
+  ],
+  "efficiency_cooling_system_air": [
+    "cooling_system_cop",
+    "CoolingSystemCOP"
+  ],
+  "temperature_air_outdoor_initial": [
+    "initial_outdoor_temperature",
+    "InitialOutdoorTemperature"
+  ],
+  "temperature_air_indoor_initial": [
+    "initial_indoor_temperature",
+    "InitialIndoorTemperature"
+  ],
+  "temperature_air_annual_mean": [
+    "annual_mean_air_temperature",
+    "AnnualMeanAirTemperature"
+  ],
+  "temperature_mains_water": [
+    "mains_water_temperature",
+    "temperature_water_mains",
+    "MainsWaterTemperature"
+  ],
+  "setpoint_temperature_heating_water": [
+    "hot_water_heating_setpoint_temperature",
+    "temperature_water_heating_setpoint",
+    "HotWaterHeatingSetpointTemperature"
+  ],
+  "emissivity_hot_water_tank_wall": [
+    "hot_water_tank_wall_emissivity",
+    "HotWaterTankWallEmissivity"
+  ],
+  "conductivity_hot_water_tank_wall": [
+    "hot_water_tank_wall_conductivity",
+    "HotWaterTankWallConductivity"
+  ],
+  "density_hot_water_tank_wall": [
+    "hot_water_tank_wall_density",
+    "HotWaterTankWallDensity"
+  ],
+  "specific_heat_capacity_hot_water_tank_wall": [
+    "hot_water_tank_specific_heat_capacity",
+    "HotWaterTankSpecificHeatCapacity"
+  ],
+  "convection_coefficient_hot_water_tank_wall_internal": [
+    "hot_water_tank_internal_wall_convection_coefficient",
+    "HotWaterTankInternalWallConvectionCoefficient"
+  ],
+  "convection_coefficient_hot_water_tank_wall_external": [
+    "hot_water_tank_external_wall_convection_coefficient",
+    "HotWaterTankExternalWallConvectionCoefficient"
+  ],
+  "rate_flow_hot_water": [
+    "hot_water_flow_rate",
+    "rate_hot_water_flow",
+    "HotWaterFlowRate"
+  ],
+  "efficiency_heating_system_water": [
+    "hot_water_heating_efficiency",
+    "HotWaterHeatingEfficiency"
+  ],
+  "profile_flow_hot_water": [
+    "hot_water_flow_profile",
+    "profile_hot_water_flow",
+    "HotWaterFlowProfile"
+  ],
+  "profile_appliance": [
+    "appliance_profile",
+    "ApplianceProfile"
+  ],
+  "depth_ground": [
+    "ground_depth",
+    "GroundDepth"
+  ],
+  "rate_ventilation": [
+    "ventilation_rate",
+    "VentilationRate"
+  ],
+  "power_density_lighting": [
+    "lighting_power_density",
+    "LightingPowerDensity"
+  ],
+  "temperature_air_month_mean_diffmax": [
+    "month_mean_air_temperature_diffmax",
+    "MonthMeanAirTemperature_diffmax"
+  ],
+  "daylight_control": [
+    "control_daylight",
+    "DaylightControl"
+  ]
+}

@@ -20,6 +20,8 @@ from datetime import datetime
 import math
 from typing import Any
 
+from supy.data_model.core.field_names import bridge_columns, spellings_of
+
 from ...core.field_errors import InvalidFieldValue
 from ...core.model import RCMethod
 from ...core.state import SOILSTORE_DRY_START_MM
@@ -76,15 +78,12 @@ SURFACE_TYPES: tuple[str, ...] = (
 )
 
 BIOGENIC_CO2_PARAMS: tuple[str, ...] = (
-    "alpha_bioco2",
-    "alpha_bio_co2",
+    *spellings_of("VegetatedSurfaceProperties", "alpha_bio_co2"),
     "alpha_enh_bioco2",
-    "beta_bioco2",
-    "beta_bio_co2",
+    *spellings_of("VegetatedSurfaceProperties", "beta_bio_co2"),
     "beta_enh_bioco2",
     "min_res_bioco2",
-    "theta_bioco2",
-    "theta_bio_co2",
+    *spellings_of("VegetatedSurfaceProperties", "theta_bio_co2"),
     "resp_a",
     "resp_b",
 )
@@ -130,24 +129,15 @@ WALL_PARAMS_ARCHETYPE: tuple[str, ...] = (
 # still consumes for anthropogenic heat flux (QF) when ``emissions`` is 1..6
 # (CO2 fluxes disabled, QF active; #2363). Nullifying these breaks QF runs.
 _CO2_BLOCK_QF_FIELDS_1_TO_6: frozenset[str] = frozenset({
-    "emission_heat_metabolism_min",
-    "emission_heat_metabolism_max",
-    "profile_human_activity_24hr",
-    # Supported legacy aliases in CO2PARAMS_RENAMES
-    "minqfmetab",
-    "maxqfmetab",
-    "humactivity_24hr",
+    *spellings_of("CO2Params", "emission_heat_metabolism_min"),
+    *spellings_of("CO2Params", "emission_heat_metabolism_max"),
+    *spellings_of("CO2Params", "profile_human_activity_24hr"),
 })
 _CO2_BLOCK_QF_FIELDS_4_TO_6: frozenset[str] = frozenset({
-    "type_traffic_rate",
-    "traffic_rate",
-    "emission_factor_energy_vehicle",
-    "profile_traffic_24hr",
-    # Legacy aliases
-    "trafficunits",
-    "trafficrate",
-    "enef_v_jkm",
-    "traffprof_24hr",
+    *spellings_of("CO2Params", "type_traffic_rate"),
+    *spellings_of("CO2Params", "traffic_rate"),
+    *spellings_of("CO2Params", "emission_factor_energy_vehicle"),
+    *spellings_of("CO2Params", "profile_traffic_24hr"),
 })
 
 
@@ -1183,10 +1173,10 @@ def _plan_site_seasonal_lai_patches(
     lai = dectr.get("lai") or {}
     laimin = get_value_safe(lai, "lai_min")
     if laimin is None:
-        laimin = get_value_safe(lai, "laimin")
+        laimin = get_value_safe(lai, bridge_columns("LAIParams")["lai_min"])
     laimax = get_value_safe(lai, "lai_max")
     if laimax is None:
-        laimax = get_value_safe(lai, "laimax")
+        laimax = get_value_safe(lai, bridge_columns("LAIParams")["lai_max"])
     if laimin is None or laimax is None:
         return
 
@@ -1578,7 +1568,7 @@ def plan_setpointmethod_patches(
                                 action="nullify_tree",
                                 old_value=orig_values,
                                 had_original=True,
-                                source="setpointmethod",
+                                source=bridge_columns("ModelPhysics")["setpoint"],
                             )
                         )
                         plan.record(
@@ -1659,7 +1649,7 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
             if "soil_store_capacity" in surf_props:
                 cap = as_float(surf_props.get("soil_store_capacity"))
             else:
-                cap = as_float(surf_props.get("soilstorecap"))
+                cap = as_float(surf_props.get(bridge_columns("SurfaceProperties")["soil_store_capacity"]))
             if cap is None or cap < SOILSTORE_MIN_MM:
                 continue
             init_val = round(max(SOILSTORE_MIN_MM, 0.5 * cap), 6)

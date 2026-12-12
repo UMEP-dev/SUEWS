@@ -20,6 +20,8 @@ One file for both halves of the rename surface:
 from __future__ import annotations
 
 import copy
+from itertools import combinations
+import json
 from pathlib import Path
 import re
 import warnings
@@ -30,6 +32,9 @@ import pytest
 import yaml
 
 from supy._env import trv_supy_module
+from supy.data_model.validation.core.yaml_helpers import get_value_safe
+from supy.data_model.validation.rules.typed_view import PhysicsView
+from supy.util.converter import yaml_upgrade
 
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-MIGRATE", "C-ROUNDTRIP")]
 
@@ -47,40 +52,17 @@ from supy.data_model.core.df_column_renames import (
     VEGETATEDSURFACEPROPERTIES_DF_RENAMES,
     read_df_column,
 )
-from supy.data_model.core.field_renames import (
-    ALL_FIELD_RENAMES,
-    ANTHRO_RENAMES,
-    ARCHETYPEPROPERTIES_DEV6_RENAMES,
-    ARCHETYPEPROPERTIES_DEV7_RENAMES,
-    ARCHETYPEPROPERTIES_DEV12_RENAMES,
-    CO2PARAMS_RENAMES,
-    ARCHETYPEPROPERTIES_RENAMES,
-    ATMOSPHERE_RENAMES,
-    DECTRPROPERTIES_RENAMES,
-    EHC_RENAMES,
-    EVETRPROPERTIES_RENAMES,
-    FORTRAN_INTERNAL_RENAMES,
-    HEATSTATE_RENAMES,
-    HYDROSTATE_RENAMES,
-    LAIPARAMS_RENAMES,
-    LANDCOVER_RENAMES,
-    MODELPHYSICS_RENAMES,
-    PHENOLOGYSTATE_RENAMES,
-    RAW_YAML_FIELD_RENAMES,
-    SNOWPARAMS_RENAMES,
-    SNOWSTATE_RENAMES,
-    STEBBSPROPERTIES_RENAMES,
-    STEBBSSTATE_RENAMES,
-    SURFACE_RENAMES,
-    SURFACEPROPERTIES_ANOHM_RENAMES,
-    SURFACEPROPERTIES_RENAMES,
-    VEGETATEDSURFACEPROPERTIES_RENAMES,
-    WATERDIST_RENAMES,
-    read_physics_key,
-    rename_keys_recursive,
+from supy.data_model.core.field_names import (
+    BRIDGE_OWNERS,
+    bridge_renames,
+    folded_leaves,
+    unguarded_renames,
 )
 from supy.data_model import SUEWSConfig
-from supy.data_model.core.physics_families import flatten_physics_in_config
+from supy.data_model.core.physics_families import (
+    flatten_physics_in_config,
+    read_physics_key,
+)
 from supy.data_model.core.model import ModelPhysics, StebbsPhysics
 from supy.data_model.core.human_activity import CO2Params
 from supy.data_model.core.site import (
@@ -92,6 +74,28 @@ from supy.data_model.core.site import (
     StebbsProperties,
 )
 from supy.data_model.core.surface import SurfaceProperties
+
+ALL_FIELD_RENAMES = bridge_renames(None)
+RAW_YAML_FIELD_RENAMES = unguarded_renames(None)
+MODELPHYSICS_RENAMES = bridge_renames("ModelPhysics", own_only=True)
+SURFACEPROPERTIES_RENAMES = bridge_renames("SurfaceProperties", own_only=True)
+LAIPARAMS_RENAMES = bridge_renames("LAIParams", own_only=True)
+VEGETATEDSURFACEPROPERTIES_RENAMES = bridge_renames(
+    "VegetatedSurfaceProperties", own_only=True
+)
+EVETRPROPERTIES_RENAMES = bridge_renames("EvetrProperties", own_only=True)
+DECTRPROPERTIES_RENAMES = bridge_renames("DectrProperties", own_only=True)
+ARCHETYPEPROPERTIES_RENAMES = bridge_renames(
+    "ArchetypeProperties", own_only=True
+)
+STEBBSPROPERTIES_RENAMES = bridge_renames("StebbsProperties", own_only=True)
+SNOWPARAMS_RENAMES = bridge_renames("SnowParams", own_only=True)
+CO2PARAMS_RENAMES = bridge_renames("CO2Params", own_only=True)
+SURFACEPROPERTIES_ANOHM_RENAMES = {
+    old: new
+    for old, new in unguarded_renames("SurfaceProperties", own_only=True).items()
+    if old in {"chanohm", "cpanohm", "kkanohm"}
+}
 
 
 # ===========================================================================
@@ -121,38 +125,10 @@ def _unwrap(value):
 
 class TestRegistryIntegrity:
     def test_all_renames_combines_per_class_dicts(self):
-        expected = (
-            # User-facing (Pydantic YAML surface). gh#1326 Tier D
-            # Fortran-only internals live in FORTRAN_INTERNAL_RENAMES
-            # instead — see that registry's dedicated test below.
-            len(MODELPHYSICS_RENAMES)
-            + len(SURFACEPROPERTIES_RENAMES)
-            + len(LAIPARAMS_RENAMES)
-            + len(VEGETATEDSURFACEPROPERTIES_RENAMES)
-            + len(EVETRPROPERTIES_RENAMES)
-            + len(DECTRPROPERTIES_RENAMES)
-            + len(ARCHETYPEPROPERTIES_RENAMES)
-            + len(STEBBSPROPERTIES_RENAMES)
-            + len(SNOWPARAMS_RENAMES)
-            + len(CO2PARAMS_RENAMES)
+        expected = sum(
+            len(bridge_renames(owner, own_only=True)) for owner in BRIDGE_OWNERS
         )
         assert len(ALL_FIELD_RENAMES) == expected
-
-    def test_fortran_internal_renames_combines_per_class_dicts(self):
-        expected = (
-            len(EHC_RENAMES)
-            + len(SNOWSTATE_RENAMES)
-            + len(WATERDIST_RENAMES)
-            + len(PHENOLOGYSTATE_RENAMES)
-            + len(ANTHRO_RENAMES)
-            + len(ATMOSPHERE_RENAMES)
-            + len(SURFACE_RENAMES)
-            + len(HEATSTATE_RENAMES)
-            + len(HYDROSTATE_RENAMES)
-            + len(LANDCOVER_RENAMES)
-            + len(STEBBSSTATE_RENAMES)
-        )
-        assert len(FORTRAN_INTERNAL_RENAMES) == expected
 
     def test_no_duplicate_new_names(self):
         values = list(ALL_FIELD_RENAMES.values())
@@ -188,71 +164,18 @@ class TestRegistryIntegrity:
 class TestNewNamesAccepted:
     @pytest.mark.parametrize("model_cls, renames", _RENAMED_CLASSES)
     def test_new_names_resolve_to_attributes(self, model_cls, renames):
-        # ArchetypeProperties and StebbsProperties have downstream
-        # dev-cycle rename passes. Accept either a direct Pydantic field
-        # or a key that chains to one.
-        from supy.data_model.core.field_renames import (
-            STEBBSPROPERTIES_DEV8_RENAMES,
-            STEBBSPROPERTIES_DEV12_RENAMES,
-        )
-        if model_cls.__name__ == "ArchetypeProperties":
-            downstream_chain = {
-                **ARCHETYPEPROPERTIES_DEV6_RENAMES,
-                **ARCHETYPEPROPERTIES_DEV7_RENAMES,
-                **ARCHETYPEPROPERTIES_DEV12_RENAMES,
-            }
-        elif model_cls.__name__ == "StebbsProperties":
-            downstream_chain = {
-                **STEBBSPROPERTIES_DEV8_RENAMES,
-                **STEBBSPROPERTIES_DEV12_RENAMES,
-            }
-        else:
-            downstream_chain = {}
-
-        # gh#1456: the STEBBS-scoped ModelPhysics renames resolve into the
-        # nested `stebbs` (StebbsPhysics) object rather than a flat field.
-        # `stebbs` (the master toggle) maps to the nested object itself; the
-        # other STEBBS targets map to a member of StebbsPhysics.
-        stebbs_targets = {
-            "stebbs": None,  # the nested object itself
-            # dev12 Column D (gh#1452) lands the former rcmethod / rc_method /
-            # outer_cap_fraction on the flat name `capacitance`; gh#1456 then
-            # folds it into the nested stebbs.capacitance member.
-            "capacitance": "capacitance",
-            "outer_cap_fraction": "capacitance",
-            "setpoint": "setpoint",
-            "same_albedo_wall": "same_albedo_wall",
-            "same_albedo_roof": "same_albedo_roof",
-            "same_emissivity_wall": "same_emissivity_wall",
-            "same_emissivity_roof": "same_emissivity_roof",
-        }
-        from supy.data_model.core.model import StebbsPhysics
-
+        stebbs_leaves = folded_leaves("ModelPhysics", "stebbs", own_only=True)
         for new_name in renames.values():
-            field_name = new_name
-            seen = {field_name}
-            # Stop as soon as we hit a real model field — a dev12 final name
-            # may itself appear as a *key* in an earlier dev table (e.g.
-            # `daylight_control` is the dev12 final but is also the dev8 key
-            # `daylight_control -> control_daylight`, reverted at dev12), so
-            # blindly chasing the chain would oscillate. The canonical name is
-            # the terminal model field.
-            while field_name not in model_cls.model_fields and field_name in downstream_chain:
-                field_name = downstream_chain[field_name]
-                assert field_name not in seen, (
-                    f"{model_cls.__name__} cyclic downstream rename from "
-                    f"{new_name!r} via {field_name!r}"
-                )
-                seen.add(field_name)
-            if field_name in model_cls.model_fields:
+            if new_name in model_cls.model_fields:
                 continue
-            if model_cls.__name__ == "ModelPhysics" and field_name in stebbs_targets:
-                member = stebbs_targets[field_name]
-                if member is None or member in StebbsPhysics.model_fields:
-                    continue
+            if (
+                model_cls.__name__ == "ModelPhysics"
+                and new_name in stebbs_leaves
+                and stebbs_leaves[new_name] in StebbsPhysics.model_fields
+            ):
+                continue
             raise AssertionError(
-                f"{model_cls.__name__} missing renamed field {field_name!r} "
-                f"(from {new_name!r})"
+                f"{model_cls.__name__} missing renamed field {new_name!r}"
             )
 
 
@@ -631,31 +554,13 @@ class TestRawDictCompatibility:
             read_physics_key(physics, "storage_heat")
 
     def test_raw_yaml_archetype_renames_reach_current_names(self):
-        payload = {
-            "sites": [
-                {
-                    "properties": {
-                        "building_archetype": {
-                            "WallextThickness": {"value": 0.25},
-                            "WallThickness": {"value": 0.3},
-                            "wall_external_emissivity": {"value": 0.85},
-                            "WWR": {"value": 0.4},
-                        }
-                    }
-                }
-            ]
-        }
-
-        normalised = rename_keys_recursive(payload, RAW_YAML_FIELD_RENAMES)
-        archetype = normalised["sites"][0]["properties"]["building_archetype"]
-
-        assert archetype["thickness_wall_outer"]["value"] == 0.25
-        assert archetype["thickness_wall"]["value"] == 0.3
-        assert archetype["emissivity_wall_external"]["value"] == 0.85
-        assert archetype["ratio_window_to_wall"]["value"] == 0.4
-        assert "wall_external_thickness" not in archetype
-        assert "wall_thickness" not in archetype
-        assert "window_to_wall_ratio" not in archetype
+        assert RAW_YAML_FIELD_RENAMES["WallextThickness"] == "thickness_wall_outer"
+        assert RAW_YAML_FIELD_RENAMES["WallThickness"] == "thickness_wall"
+        assert (
+            RAW_YAML_FIELD_RENAMES["wall_external_emissivity"]
+            == "emissivity_wall_external"
+        )
+        assert RAW_YAML_FIELD_RENAMES["WWR"] == "ratio_window_to_wall"
 
     def test_public_physics_aliases_are_scoped_to_model_physics(self):
         payload = {
@@ -674,146 +579,57 @@ class TestRawDictCompatibility:
         assert "snow_use" not in properties
 
     def test_raw_yaml_stebbs_straggler_renames_reach_current_names(self):
-        """dev11 -> dev12 STEBBS straggler reorder must resolve in the raw-YAML
-        precheck path, not only the Pydantic shim. (Since gh#2671 the pre-check renames
-        nothing; the raw-YAML table is the converter's.)
-
-        Regression for the gap where STEBBSPROPERTIES_DEV12_RENAMES was wired
-        into the model_validator and the migrator but omitted from
-        RAW_YAML_FIELD_RENAMES, so a dev11 YAML using the old keys was
-        mis-reported in validation (old key as unknown extra, new name as
-        missing) instead of being normalised.
-        """
-        payload = {
-            "sites": [
-                {
-                    "properties": {
-                        "stebbs": {
-                            "ground_depth": {"value": 2.0},
-                            "ventilation_rate": {"value": 0.6},
-                            "lighting_power_density": {"value": 2.0},
-                            "month_mean_air_temperature_diffmax": {"value": 10.0},
-                        }
-                    }
-                }
-            ]
+        """dev11 -> dev12 STEBBS straggler reorder resolves directly in the ledger."""
+        expected = {
+            "ground_depth": "depth_ground",
+            "ventilation_rate": "rate_ventilation",
+            "lighting_power_density": "power_density_lighting",
+            "month_mean_air_temperature_diffmax": "temperature_air_month_mean_diffmax",
         }
-
-        normalised = rename_keys_recursive(payload, RAW_YAML_FIELD_RENAMES)
-        stebbs = normalised["sites"][0]["properties"]["stebbs"]
-
-        assert stebbs["depth_ground"]["value"] == 2.0
-        assert stebbs["rate_ventilation"]["value"] == 0.6
-        assert stebbs["power_density_lighting"]["value"] == 2.0
-        assert stebbs["temperature_air_month_mean_diffmax"]["value"] == 10.0
-        assert "ground_depth" not in stebbs
-        assert "ventilation_rate" not in stebbs
-        assert "lighting_power_density" not in stebbs
-        assert "month_mean_air_temperature_diffmax" not in stebbs
+        for old, new in expected.items():
+            assert RAW_YAML_FIELD_RENAMES[old] == new
 
     def test_raw_yaml_column_d_renames_reach_current_names(self):
-        """dev11 -> dev12 Column D alignment must resolve in the raw-YAML
-        precheck path for BOTH the stebbs and
-        building_archetype containers.
-
-        Regression for the gap where a DEV12 rename dict was wired into the
-        model_validator and the migrator but omitted from
-        RAW_YAML_FIELD_RENAMES (Codex P2 on the original straggler PR), so a
-        dev11 YAML using the old keys was mis-reported in validation.
-        """
-        payload = {
-            "sites": [
-                {
-                    "properties": {
-                        "stebbs": {
-                            "power_air_cooling_max": {"value": 6000.0},
-                            "temperature_water_heating_setpoint": {"value": 55.0},
-                            "temperature_water_mains": {"value": 10.0},
-                            "area_hot_water_tank_surface": {"value": 2.0},
-                            "area_hot_water_surface": {"value": 0.5},
-                            "rate_hot_water_flow": {"value": 0.0},
-                            "profile_hot_water_flow": {"working_day": {}},
-                            "control_daylight": {"value": 1},
-                            "convection_coefficient_hot_water_vessel_wall_internal": {"value": 7.7},
-                            "convection_coefficient_hot_water_vessel_wall_external": {"value": 7.7},
-                        },
-                        "building_archetype": {
-                            "power_air_heating_max": {"value": 8000.0},
-                            "power_water_heating_max": {"value": 4000.0},
-                            "temperature_air_heating_setpoint": {"value": 19.0},
-                            "temperature_air_cooling_setpoint": {"value": 24.0},
-                            "profile_temperature_air_heating_setpoint": {"working_day": {}},
-                            "profile_temperature_air_cooling_setpoint": {"working_day": {}},
-                        },
-                    }
-                }
-            ]
+        """dev11 -> dev12 Column D alignment resolves in the ledger for STEBBS & Archetype."""
+        expected = {
+            # Stebbs (10)
+            "power_air_cooling_max": "max_power_cooling_system_air",
+            "temperature_water_heating_setpoint": "setpoint_temperature_heating_water",
+            "temperature_water_mains": "temperature_mains_water",
+            "area_hot_water_tank_surface": "surface_area_hot_water_tank",
+            "area_hot_water_surface": "surface_area_hot_water",
+            "rate_hot_water_flow": "rate_flow_hot_water",
+            "profile_hot_water_flow": "profile_flow_hot_water",
+            "control_daylight": "daylight_control",
+            "convection_coefficient_hot_water_vessel_wall_internal": (
+                "convection_coefficient_hot_water_tank_vessel_internal"
+            ),
+            "convection_coefficient_hot_water_vessel_wall_external": (
+                "convection_coefficient_hot_water_tank_vessel_external"
+            ),
+            # Archetype (6)
+            "power_air_heating_max": "max_power_heating_system_air",
+            "power_water_heating_max": "max_power_heating_system_water",
+            "temperature_air_heating_setpoint": "setpoint_temperature_heating_air",
+            "temperature_air_cooling_setpoint": "setpoint_temperature_cooling_air",
+            "profile_temperature_air_heating_setpoint": (
+                "profile_setpoint_temperature_heating_air"
+            ),
+            "profile_temperature_air_cooling_setpoint": (
+                "profile_setpoint_temperature_cooling_air"
+            ),
         }
-
-        normalised = rename_keys_recursive(payload, RAW_YAML_FIELD_RENAMES)
-        props = normalised["sites"][0]["properties"]
-        stebbs = props["stebbs"]
-        archetype = props["building_archetype"]
-
-        # Stebbs (10)
-        assert stebbs["max_power_cooling_system_air"]["value"] == 6000.0
-        assert stebbs["setpoint_temperature_heating_water"]["value"] == 55.0
-        assert stebbs["temperature_mains_water"]["value"] == 10.0
-        assert stebbs["surface_area_hot_water_tank"]["value"] == 2.0
-        assert stebbs["surface_area_hot_water"]["value"] == 0.5
-        assert stebbs["rate_flow_hot_water"]["value"] == 0.0
-        assert "working_day" in stebbs["profile_flow_hot_water"]
-        assert stebbs["daylight_control"]["value"] == 1
-        assert stebbs["convection_coefficient_hot_water_tank_vessel_internal"]["value"] == 7.7
-        assert stebbs["convection_coefficient_hot_water_tank_vessel_external"]["value"] == 7.7
-        for old in (
-            "power_air_cooling_max",
-            "temperature_water_heating_setpoint",
-            "temperature_water_mains",
-            "area_hot_water_tank_surface",
-            "area_hot_water_surface",
-            "rate_hot_water_flow",
-            "profile_hot_water_flow",
-            "control_daylight",
-            "convection_coefficient_hot_water_vessel_wall_internal",
-            "convection_coefficient_hot_water_vessel_wall_external",
-        ):
-            assert old not in stebbs
-
-        # Archetype (6)
-        assert archetype["max_power_heating_system_air"]["value"] == 8000.0
-        assert archetype["max_power_heating_system_water"]["value"] == 4000.0
-        assert archetype["setpoint_temperature_heating_air"]["value"] == 19.0
-        assert archetype["setpoint_temperature_cooling_air"]["value"] == 24.0
-        assert "working_day" in archetype["profile_setpoint_temperature_heating_air"]
-        assert "working_day" in archetype["profile_setpoint_temperature_cooling_air"]
-        for old in (
-            "power_air_heating_max",
-            "power_water_heating_max",
-            "temperature_air_heating_setpoint",
-            "temperature_air_cooling_setpoint",
-            "profile_temperature_air_heating_setpoint",
-            "profile_temperature_air_cooling_setpoint",
-        ):
-            assert old not in archetype
+        for old, new in expected.items():
+            assert RAW_YAML_FIELD_RENAMES[old] == new
 
     def test_raw_yaml_modelphysics_capacitance_rename_reaches_current_name(self):
         """dev12 model.physics rename (outer_cap_fraction -> capacitance) and
-        its legacy ancestry (rcmethod / rc_method) must resolve in the raw-YAML
-        precheck path, not only the Pydantic shim (gh#1392 Column D).
+        its legacy ancestry (rcmethod / rc_method) resolve in the ledger (gh#1392 Column D).
         """
         for old_key in ("outer_cap_fraction", "rcmethod", "rc_method"):
-            payload = {"model": {"physics": {old_key: {"value": 1}}}}
-            normalised = rename_keys_recursive(payload, RAW_YAML_FIELD_RENAMES)
-            physics = normalised["model"]["physics"]
-            assert physics["capacitance"]["value"] == 1, (
-                f"{old_key} did not resolve to capacitance: {physics}"
-            )
-            assert old_key not in physics or old_key == "capacitance"
+            assert RAW_YAML_FIELD_RENAMES[old_key] == "capacitance"
 
     def test_raw_value_reader_accepts_archetype_pre_current_names(self):
-        from supy.data_model.validation.core.yaml_helpers import get_value_safe
-
         archetype = {
             "WallThickness": {"value": 0.3},
             "wall_external_thickness": {"value": 0.25},
@@ -1125,12 +941,6 @@ class TestRustBridgeAlignment:
         rust_text = _rust_field_renames_text()
         missing = []
         for legacy_lower in ARCHETYPEPROPERTIES_DF_RENAMES.keys():
-            # The Rust table keeps PascalCase; reconstruct the expected
-            # spelling from the Pydantic side of the rename.
-            from supy.data_model.core.field_renames import (
-                ARCHETYPEPROPERTIES_RENAMES,
-            )
-
             pascal_match = next(
                 (
                     old
@@ -1212,24 +1022,61 @@ class TestPydanticRegistryMirror:
     """
 
     def test_non_stebbs_df_renames_match_field_renames(self):
-        from supy.data_model.core.field_renames import (
-            ARCHETYPEPROPERTIES_RENAMES,
-            STEBBSPROPERTIES_RENAMES,
-        )
-
         stebbs_legacy = set(ARCHETYPEPROPERTIES_RENAMES.keys()) | set(
             STEBBSPROPERTIES_RENAMES.keys()
         )
-        # gh#1326 Tier D Fortran-internal renames live in
-        # FORTRAN_INTERNAL_RENAMES, not ALL_FIELD_RENAMES, so no exclusion
-        # block is needed here — iterating ALL_FIELD_RENAMES already skips
-        # them.
         for legacy, new in ALL_FIELD_RENAMES.items():
             if legacy in stebbs_legacy:
-                # STEBBS (Archetype + StebbsProperties) lowercases its
-                # DF columns and is covered by a dedicated test.
                 continue
             assert ALL_DF_COLUMN_RENAMES.get(legacy) == new, (
                 f"Pydantic rename {legacy!r} -> {new!r} missing or divergent "
                 f"in ALL_DF_COLUMN_RENAMES"
             )
+
+
+# Extracted from origin/master's RAW_YAML_FIELD_RENAMES before retirement;
+# independent of the ledger implementation under test. Each list preserves
+# insertion order (last alias preferred, then the remaining aliases in order).
+_RAW_READER_ALIAS_GROUPS = json.loads(
+    (Path(__file__).parents[1] / "fixtures/field_names/raw_reader_alias_order.json")
+    .read_text(encoding="utf-8")
+)
+
+
+@pytest.mark.parametrize("canonical,aliases", _RAW_READER_ALIAS_GROUPS.items())
+@pytest.mark.parametrize("reverse_input", [False, True])
+def test_r2_generic_reader_competing_aliases(canonical, aliases, reverse_input):
+    """Freeze every competing pair in the pre-retirement raw reader mapping."""
+    priority = [aliases[-1], *aliases[:-1]]
+    for first, second in combinations(priority, 2):
+        entries = [(first, 17), (second, 29)]
+        if reverse_input:
+            entries.reverse()
+        assert get_value_safe(dict(entries), canonical) == 17, (canonical, first, second)
+        assert get_value_safe({canonical: 31, **dict(entries)}, canonical) == 31
+
+
+@pytest.mark.parametrize("reverse_input", [False, True])
+def test_r2_radiation_fallback_prefers_bridge(monkeypatch, reverse_input):
+    def unreadable(*args):
+        raise ValueError("Exercise the raw fallback")
+
+    monkeypatch.setattr(PhysicsView, "read", unreadable)
+    entries = [("netradiationmethod", 1001), ("net_radiation_method", 3)]
+    if reverse_input:
+        entries.reverse()
+    assert PhysicsView(dict(entries)).is_spartacus_enabled
+
+
+@pytest.mark.parametrize("reverse_input", [False, True])
+def test_r2_ehc_migration_prefers_bridge(monkeypatch, reverse_input):
+    messages = []
+    monkeypatch.setattr(yaml_upgrade, "_log", messages.append)
+    entries = [("storageheatmethod", 5), ("storage_heat_method", 1)]
+    if reverse_input:
+        entries.reverse()
+    yaml_upgrade._migrate_2026_6_dev17_to_2026_6_dev18(
+        {"model": {"physics": dict(entries)}}
+    )
+    assert len(messages) == 1
+    assert "implicit coupling" in messages[0]

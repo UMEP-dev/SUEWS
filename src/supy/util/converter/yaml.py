@@ -12,6 +12,7 @@ import pandas as pd
 from ..._load import load_InitialCond_grid_df
 from ...constants import SEC_PER_HOUR
 from ...data_model.core import SUEWSConfig
+from ...data_model.core.field_names import bridge_columns
 from ...data_model.core.model import OutputControl
 from ...data_model.core.site import DectrProperties
 from .table import convert_table, detect_table_version, list_ver_from
@@ -353,10 +354,8 @@ def _clamp_porosity_to_model_bounds(df_state) -> list[str]:
         original value and the value written. Each is also echoed to stderr.
     """
     list_messages = []
-    for field_name, col in (
-        ("porosity_min_deciduous", ("pormin_dec", "0")),
-        ("porosity_max_deciduous", ("pormax_dec", "0")),
-    ):
+    for field_name in ("porosity_min_deciduous", "porosity_max_deciduous"):
+        col = (bridge_columns("DectrProperties")[field_name], "0")
         if col not in df_state.columns:
             continue
         lower, upper = _field_bounds(DectrProperties, field_name)

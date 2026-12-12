@@ -345,6 +345,8 @@ def get_spinup_state(
     RuntimeError
         If the spin-up simulation does not return a complete final checkpoint.
     """
+    from supy.data_model.core.field_names import bridge_columns  # ruff: ignore[import-outside-top-level]
+
     # this function is inspired by the spinup function in the supy-lcz project led by @matthiasdemuzere
     from ..data_model import SUEWSConfig  # noqa: PLC0415
     from ..suews_sim import SUEWSSimulation  # noqa: PLC0415
@@ -370,8 +372,8 @@ def get_spinup_state(
 
     # set porosity to 0.5, Issue #78
     df_state_lc_init["porosity_id"] = 0.5
-    df_state_lc_init["pormax_dec"] = 0.9
-    df_state_lc_init["pormin_dec"] = 0.1
+    df_state_lc_init[bridge_columns("DectrProperties")["porosity_max_deciduous"]] = 0.9
+    df_state_lc_init[bridge_columns("DectrProperties")["porosity_min_deciduous"]] = 0.1
 
     print(f"==> starting spin-up simulations from {start_spinup} to {end_spinup}!")
 

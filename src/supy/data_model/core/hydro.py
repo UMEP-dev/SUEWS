@@ -14,6 +14,7 @@ from pydantic import (
 )
 
 from ..validation.required_fields import WATER_DISTRIBUTION_REQUIRED
+from .field_names import bridge_columns
 from .type import (
     DataModelBase,
     FlexibleRefValue,
@@ -777,11 +778,15 @@ class StorageDrainParams(DataModelBase):
             "store_max",
             "store_cap",
         ]
+
+        drain_col = bridge_columns("SurfaceProperties").get(
+            "storage_drain_params", "storage_drain_params"
+        )
         # An all-missing block is a partial-configuration marker, not an
         # implicit equation/zero coefficient. Retain it across DF round-trips.
         if self.is_placeholder():
             return {
-                ("storedrainprm", f"({i}, {surf_idx})"): float("nan")
+                (drain_col, f"({i}, {surf_idx})"): float("nan")
                 for i in range(len(field_names))
             }
         cols = {}
@@ -794,7 +799,7 @@ class StorageDrainParams(DataModelBase):
             else:
                 # Missing coefficients must not become executable zeros.
                 val = float("nan") if var in ("drain_coef_1", "drain_coef_2") else 0.0
-            cols[("storedrainprm", f"({i}, {surf_idx})")] = (
+            cols[(drain_col, f"({i}, {surf_idx})")] = (
                 float("nan") if val is None else float(val)
             )
         return cols
@@ -843,9 +848,12 @@ class StorageDrainParams(DataModelBase):
             "store_cap": 5,
         }
 
+        drain_col = bridge_columns("SurfaceProperties").get(
+            "storage_drain_params", "storage_drain_params"
+        )
         # Extract the values from the DataFrame
         params = {
-            param: df.loc[grid_id, ("storedrainprm", f"({idx}, {surf_idx})")]
+            param: df.loc[grid_id, (drain_col, f"({idx}, {surf_idx})")]
             for param, idx in param_map.items()
         }
 

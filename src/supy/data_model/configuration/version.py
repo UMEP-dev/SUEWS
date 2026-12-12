@@ -123,8 +123,9 @@ SCHEMA_VERSIONS: dict[str, str] = {
         "  * gh#1495: model.physics.frontal_area_index reduced to the "
         "canonical observed/modelled pair; the provided / use_provided / "
         "simple_scheme string aliases retired.\n"
-        "Full rename tables live in "
-        "src/supy/data_model/core/field_renames.py; the (2026.4 -> 2026.5) "
+        "Full rename history lives in "
+        "src/supy/data_model/core/field_names.tsv (queried via "
+        "src/supy/data_model/core/field_names.py); the (2026.4 -> 2026.5) "
         "migration in src/supy/util/converter/yaml_upgrade.py::_HANDLERS "
         "applies the whole union in order."
     ),

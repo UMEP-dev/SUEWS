@@ -1,3 +1,4 @@
+from supy.data_model.core.field_names import latest_legacy_names
 from .rules_core import (
     RulesRegistry,
     ValidationResult,
@@ -1026,14 +1027,14 @@ def validate_model_option_same_emissivity(context) -> List[ValidationResult]:
             "same_emissivity_wall",
             "walls",
             "emissivity_wall_external",
-            "wall_external_emissivity",
+            latest_legacy_names("ArchetypeProperties")["emissivity_wall_external"],
         ),
         (
             same_emissivity_roof,
             "same_emissivity_roof",
             "roofs",
             "emissivity_roof_external",
-            "roof_external_emissivity",
+            latest_legacy_names("ArchetypeProperties")["emissivity_roof_external"],
         ),
     ):
         if switch_val != 0:

@@ -9,19 +9,13 @@ Tier C (gh#1325) renames the DataFrame column names in a phased rollout.
 This module is the Phase 1 + Phase 2 deliverable:
 
 * ``ALL_DF_COLUMN_RENAMES`` -- the closed set of legacy -> new DataFrame
-  column names. Mirrors ``field_renames.ALL_FIELD_RENAMES`` because the
-  design intent is that the DataFrame column name matches the Pydantic
-  attribute name on each class.
+  column names, derived from the single field-name ledger in
+  ``field_names.py`` (#2690) so the DataFrame column map carries no rename
+  table of its own.
 * ``read_df_column`` -- the dual-read helper that every subsequent
   consumer migration will route through. Reads a column by its new name;
   falls back to the legacy name with a ``DeprecationWarning`` when the
   DataFrame still carries the old spelling.
-
-PR 1 (issue #1325, phases 1 and 2) is additive only: no ``to_df_state`` /
-``from_df_state`` changes, no consumer migration, no schema bump. The
-registry and helper exist so PR 2 (dual-write in ``to_df_state``), PR 3
-(consumer sweep), and PR 4 (drop-legacy + schema bump) have a single
-seam to route through.
 """
 
 from __future__ import annotations
@@ -31,86 +25,67 @@ from typing import Any, Dict
 
 import pandas as pd
 
-from .field_renames import (
-    ARCHETYPEPROPERTIES_DEV7_TO_PASCAL,
-    CO2PARAMS_RENAMES,
-    DECTRPROPERTIES_RENAMES,
-    EVETRPROPERTIES_RENAMES,
-    LAIPARAMS_RENAMES,
-    MODELPHYSICS_RENAMES,
-    SNOWPARAMS_RENAMES,
-    STEBBSPROPERTIES_DEV9_TO_PASCAL,
-    SURFACEPROPERTIES_RENAMES,
-    VEGETATEDSURFACEPROPERTIES_RENAMES,
-)
+from .field_names import bridge_renames, unguarded_renames
+
+
+# AnOHM columns predate the first YAML release and the 2026.4 bridge registry.
+ANOHM_COLUMNS = {
+    current: old
+    for old, current in unguarded_renames("SurfaceProperties", own_only=True).items()
+    if current in {"rho_cp_anohm", "ch_anohm", "k_anohm"}
+}
 
 
 # -- Per-domain DataFrame column rename maps ---------------------------------
 #
-# Each dict is keyed by the legacy DataFrame column name (as currently
-# emitted by the class's ``to_df_state``) and maps to the target new name.
-# For every class listed below, the legacy DataFrame column name coincides
-# with the legacy Pydantic attribute name handled by ``field_renames.py``,
-# so these dicts are re-exports of the corresponding Pydantic rename dicts.
-# They are re-exported under DataFrame-specific names so the Tier C
-# inventory is auditable on its own and so the cascade can diverge from
-# the Pydantic-side set without breaking contract callers depend on.
+# Each dict is keyed by the legacy 2026.4 DataFrame column name (as emitted by
+# each class's ``to_df_state``) and maps to the current snake_case attribute
+# name, derived directly from the field-name ledger (#2690).
 
-MODELPHYSICS_DF_RENAMES: Dict[str, str] = dict(MODELPHYSICS_RENAMES)
-SURFACEPROPERTIES_DF_RENAMES: Dict[str, str] = dict(SURFACEPROPERTIES_RENAMES)
-LAIPARAMS_DF_RENAMES: Dict[str, str] = dict(LAIPARAMS_RENAMES)
-VEGETATEDSURFACEPROPERTIES_DF_RENAMES: Dict[str, str] = dict(
-    VEGETATEDSURFACEPROPERTIES_RENAMES
+MODELPHYSICS_DF_RENAMES: Dict[str, str] = dict(
+    bridge_renames("ModelPhysics", own_only=True)
 )
-EVETRPROPERTIES_DF_RENAMES: Dict[str, str] = dict(EVETRPROPERTIES_RENAMES)
-DECTRPROPERTIES_DF_RENAMES: Dict[str, str] = dict(DECTRPROPERTIES_RENAMES)
-SNOWPARAMS_DF_RENAMES: Dict[str, str] = dict(SNOWPARAMS_RENAMES)
-CO2PARAMS_DF_RENAMES: Dict[str, str] = dict(CO2PARAMS_RENAMES)
+SURFACEPROPERTIES_DF_RENAMES: Dict[str, str] = dict(
+    bridge_renames("SurfaceProperties", own_only=True)
+)
+LAIPARAMS_DF_RENAMES: Dict[str, str] = dict(
+    bridge_renames("LAIParams", own_only=True)
+)
+VEGETATEDSURFACEPROPERTIES_DF_RENAMES: Dict[str, str] = dict(
+    bridge_renames("VegetatedSurfaceProperties", own_only=True)
+)
+EVETRPROPERTIES_DF_RENAMES: Dict[str, str] = dict(
+    bridge_renames("EvetrProperties", own_only=True)
+)
+DECTRPROPERTIES_DF_RENAMES: Dict[str, str] = dict(
+    bridge_renames("DectrProperties", own_only=True)
+)
+SNOWPARAMS_DF_RENAMES: Dict[str, str] = dict(
+    bridge_renames("SnowParams", own_only=True)
+)
+CO2PARAMS_DF_RENAMES: Dict[str, str] = dict(
+    bridge_renames("CO2Params", own_only=True)
+)
 
-# ``ArchetypeProperties``: ``to_df_state`` lowercases the Pydantic
-# attribute name before writing it into the DataFrame (see ``site.py``
-# ``ArchetypeProperties.to_df_state`` and ``_ARCHETYPE_LEGACY_COL_NAMES``).
-# We mirror that lowercasing here so the registry keys match the actual
-# column names the DataFrame carries today and will carry after Tier C.
-#
-# The DataFrame column the Fortran bridge writes is the lowercased
-# *PascalCase* legacy spelling (e.g. ``maxheatingpower``), but the current
-# Pydantic attribute is the dev12 Column-D final (e.g.
-# ``max_power_heating_system_air``). Deriving this map from the base
-# ``ARCHETYPEPROPERTIES_RENAMES`` (whose values are dev7-level names) would
-# leave ``read_df_column`` unable to resolve a current name back to the
-# legacy column. Instead we key off ``ARCHETYPEPROPERTIES_DEV7_TO_PASCAL``,
-# which maps each current dev12 final name to its PascalCase ancestry, so
-# the legacy column resolves from today's field name (gh#1392 Column D /
-# Codex P2 fix).
-#
-# Self-mappings (single-word identifiers where the legacy PascalCase and
-# the new snake_case collapse to the same lowercased string — e.g.
-# gh#1334's ``Occupants`` -> ``occupants``) are filtered out: the
-# DataFrame column name is already identical on both sides of the rename
-# so there is nothing to migrate.
+# ``ArchetypeProperties`` and ``StebbsProperties``: ``to_df_state`` lowercases
+# the PascalCase 2026.4 bridge column name before writing it into the
+# DataFrame (see ``site.py`` ``_ARCHETYPE_LEGACY_COL_NAMES`` and
+# ``_STEBBS_LEGACY_COL_NAMES``). Self-mappings where lowercasing collapses
+# both sides to the same string (e.g. ``Occupants`` -> ``occupants``) are
+# filtered out because the DataFrame column name is already identical.
 ARCHETYPEPROPERTIES_DF_RENAMES: Dict[str, str] = {
     pascal.lower(): final.lower()
-    for final, pascal in ARCHETYPEPROPERTIES_DEV7_TO_PASCAL.items()
+    for pascal, final in bridge_renames(
+        "ArchetypeProperties", own_only=True
+    ).items()
     if pascal.lower() != final.lower()
 }
 
-# ``StebbsProperties`` uses the same lowercased-legacy pattern as
-# ``ArchetypeProperties`` — ``to_df_state`` lowercases the PascalCase
-# legacy attribute name before writing the DataFrame column (see
-# ``_STEBBS_LEGACY_COL_NAMES`` in ``site.py``). The current Pydantic
-# attribute is the dev12 Column-D final, so (as for Archetype above) the
-# DataFrame map is keyed off ``STEBBSPROPERTIES_DEV9_TO_PASCAL`` — which
-# chains each current dev12 final back to its PascalCase ancestry — rather
-# than the base ``STEBBSPROPERTIES_RENAMES`` (whose values are dev8-level
-# names). This lets ``read_df_column`` resolve a current name (e.g.
-# ``max_power_cooling_system_air``) back to its legacy column
-# (``maxcoolingpower``) (gh#1392 Column D / Codex P2 fix). Same
-# self-mapping filter catches identifiers that collapse to the same string
-# on both sides.
 STEBBSPROPERTIES_DF_RENAMES: Dict[str, str] = {
     pascal.lower(): final.lower()
-    for final, pascal in STEBBSPROPERTIES_DEV9_TO_PASCAL.items()
+    for pascal, final in bridge_renames(
+        "StebbsProperties", own_only=True
+    ).items()
     if pascal.lower() != final.lower()
 }
 
@@ -140,8 +115,9 @@ _REVERSE_DF_COLUMN_RENAMES: Dict[str, str] = {
 
 # -- Registry integrity (import-time assertions) -----------------------------
 #
-# Mirrors the invariants in ``field_renames.py`` so drift between the two
-# registries fails at import time rather than at simulation time.
+# Checks one-to-one invariants on the bridge column views derived from
+# ``field_names.tsv`` so drift fails at import time rather than at simulation
+# time.
 
 def _assert_registry_invariants() -> None:
     per_class_total = (

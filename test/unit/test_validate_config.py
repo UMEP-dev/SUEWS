@@ -1389,7 +1389,7 @@ def test_validate_flags_missing_critical_physics_params(tmp_path: Path) -> None:
     from supy.data_model.validation.pipeline.orchestrator import (
         CRITICAL_PHYSICS_PARAMS,
     )
-    from supy.data_model.core.field_renames import STEBBS_PHYSICS_LEAF_RENAMES
+    from supy.data_model.core.field_names import folded_leaves
 
     payload = _minimal_paved_only_config(CURRENT_SCHEMA_VERSION)
     config_path = tmp_path / "missing_physics.yml"
@@ -1407,7 +1407,7 @@ def test_validate_flags_missing_critical_physics_params(tmp_path: Path) -> None:
     # gh#1456 + gh#2363: when STEBBS is off/omitted, only the non-STEBBS
     # critical physics options are required; enabling STEBBS also requires the
     # six nested model.physics.stebbs.* leaves.
-    stebbs_leaf_names = set(STEBBS_PHYSICS_LEAF_RENAMES.values())
+    stebbs_leaf_names = set(folded_leaves("ModelPhysics", "stebbs").values())
     expected_stebbs_off = {
         f"model.physics.{name}"
         for name in CRITICAL_PHYSICS_PARAMS

@@ -26,21 +26,19 @@ A document must spell each field one way (Ting Sun, 6 Dec 2026).
 keys by the field they name over the whole lineage, and a route refuses a
 document it finds anything in (:class:`SpellingClashError`).
 
-The YAML converter (``upgrade_yaml`` in ``util/converter/yaml_upgrade.py``)
-is the ledger's first reader, and it only checks; it renames nothing (Ting
-Sun, 8 Dec 2026). Before any version step it runs
-:func:`find_spelling_clashes` on the document as read; every rename is then
-done by the converter's own version steps, unchanged. The clash check reads
-keys by name and joins two spellings only through events without a guard
-(a guarded event, such as a sensor depth in mm becoming a layer thickness
-in m, joins different quantities); the one key whose shape changed
+The YAML converter (``upgrade_yaml`` in ``util/converter/yaml_upgrade.py``),
+the strict loader and its bridge column maps, validation spelling readers,
+the documentation extractors and the MCP knowledge lookup all
+read this ledger directly (Ting Sun, 6--8 Dec 2026). Before any version step
+the converter runs :func:`find_spelling_clashes` on the document as read;
+every rename and retirement is then driven by the ledger views. The clash
+check reads keys by name and joins two spellings only through events without
+a guard (a guarded event, such as a sensor depth in mm becoming a layer
+thickness in m, joins different quantities); the one key whose shape changed
 (``model.physics.stebbs``, the old switch, now the STEBBS block) and
 everything under it are left to the converter's STEBBS step and the model,
 while a site's ``sites[].properties.stebbs`` block is checked like any
-other. The loader, the key pre-check
-(``validation/pipeline/phase_a.py``), ``physics_families.py`` and the bridge
-column maps still read their own tables until later steps of #2690. This
-module imports nothing from them.
+other. This module imports nothing from its readers.
 
 Event kinds
 -----------
@@ -60,6 +58,9 @@ Event kinds
     field's name in a schema (the PascalCase bridge column names of the
     STEBBS controls added at 2026.6.dev4, which the loader takes). It ranks
     as a legacy spelling.
+``reader``
+    A compatibility spelling used only by raw selector readers. It never
+    changes the schema, loader, converter or bridge-column views.
 ``fold``
     A flat key moves under a nested block; ``new`` is the dotted path inside
     the owner (``capacitance`` -> ``stebbs.capacitance``).
@@ -67,7 +68,8 @@ Event kinds
     The field is dropped; ``reason`` says why and ``new`` is ``None``.
 
 The kind and the version decide who acts on an event; no event carries a
-per-reader switch. The readers that do not read this ledger yet do not all
+per-reader switch; ``reader`` events record reader-only compatibility.
+The readers that do not read this ledger yet do not all
 follow that rule (the loader takes some old spellings and not others,
 ``BuildingLayer`` reuses the surface table); this module makes no claim that
 its views equal them. Each difference is settled when that reader switches
@@ -101,13 +103,14 @@ Every spelling the harvest finds (in the history of the rename tables of
 ``field_renames``, ``physics_families``, ``df_column_renames``, the key
 pre-check (``validation/pipeline/phase_a.py``) and ``yaml_upgrade``, in the keys the converter moves as code, in
 the data-model classes and in the sample configurations) is either recorded
-here or named by ``test/unit/test_field_names.py`` as out of scope. Not
-recorded:
+here or named by ``test/unit/test_field_names.py`` as out of scope. The ledger
+includes legacy AnOHM spellings such as ``cpanohm``. The bridge derives
+``ANOHM_COLUMNS`` from those entries in ``df_column_renames.py``.
+
+Not recorded:
 
 - Fortran-internal TYPE member renames (``FORTRAN_INTERNAL_RENAMES``); they
   never reach the YAML surface.
-- The spellings the Fortran/Rust bridge keys state on (legacy column names
-  such as ``cpanohm``); they belong with the bridge consumer, not here.
 - Changes to accepted *values* (selector strings such as the retired
   ``frontal_area_index`` synonyms in the ``2026.5`` cycle, profile key forms);
   those stay in the handlers.
@@ -128,7 +131,7 @@ from pydantic import BaseModel
 
 from ..configuration.version import CURRENT_SCHEMA_VERSION, SCHEMA_VERSIONS
 
-KINDS: tuple[str, ...] = ("add", "rename", "alias", "accept", "fold", "retire")
+KINDS: tuple[str, ...] = ("add", "rename", "alias", "accept", "reader", "fold", "retire")
 _VALUE_WRAPPERS = "supy.data_model.core.type"  # RefValue and friends
 
 # ``rank`` components. A nested spelling outranks a flat one; within a shape a
@@ -158,7 +161,7 @@ class Event:
     at : str
         Key of ``SCHEMA_VERSIONS`` at which the change takes effect.
     kind : str
-        One of ``add``, ``rename``, ``alias``, ``accept``, ``fold``, ``retire``.
+        One of ``add``, ``rename``, ``alias``, ``accept``, ``reader``, ``fold``, ``retire``.
     old : str or None
         Spelling before the change (the public spelling for ``alias``);
         ``None`` for ``add``.
@@ -273,8 +276,11 @@ def precedes(v_from: str, v_to: str) -> bool:
 
 @lru_cache(maxsize=1)
 def _ordered() -> tuple[Event, ...]:
-    """Return the events in lineage order, keeping list order within a version."""
-    return tuple(sorted(EVENTS, key=lambda event: _index(event.at)))
+    """Return schema events in lineage order, excluding reader-only spellings."""
+    return tuple(sorted(
+        (event for event in EVENTS if event.kind != "reader"),
+        key=lambda event: _index(event.at),
+    ))
 
 
 @cache
@@ -370,7 +376,12 @@ def _origins(
 
 
 def _replay_events(
-    events: tuple[Event, ...], owner: str, version: str, *, folds: bool
+    events: tuple[Event, ...],
+    owner: str,
+    version: str,
+    *,
+    folds: bool,
+    own_only: bool = False,
 ) -> _Replay:
     """Replay *events* of *owner* up to *version*, checking they agree.
 
@@ -381,7 +392,7 @@ def _replay_events(
         a field a spelling that already names another field.
     """
     stop = _index(version)
-    scope = _scope(owner)
+    scope = frozenset({owner}) if own_only else _scope(owner)
     names: dict[str, str | None] = {}
     fields: dict[str, int] = {}
     for spelling in _origins(events, scope, folds=folds):
@@ -434,13 +445,384 @@ def _replay_events(
 
 
 @cache
-def _replay(owner: str, version: str, folds: bool) -> _Replay:
-    return _replay_events(_ordered(), owner, version, folds=folds)
+def _replay(
+    owner: str, version: str, folds: bool, own_only: bool = False
+) -> _Replay:
+    return _replay_events(
+        _ordered(), owner, version, folds=folds, own_only=own_only
+    )
+
+
+# Owners whose 2026.4 bridge column spellings map 1-to-1 to current YAML names
+# (consumed by ``df_column_renames.py``, ``site.py``, and ``field_renames.rs``).
+BRIDGE_OWNERS: tuple[str, ...] = (
+    "ModelPhysics",
+    "SurfaceProperties",
+    "LAIParams",
+    "VegetatedSurfaceProperties",
+    "EvetrProperties",
+    "DectrProperties",
+    "ArchetypeProperties",
+    "StebbsProperties",
+    "SnowParams",
+    "CO2Params",
+)
+
+# Guarded renames on non-bridge owners change the value's unit or shape
+# (``ModelControl.output_file`` string -> ``output`` block,
+# ``SoilObservationConfig.depth`` mm -> ``layer_depth`` m), so key-only
+# readers must not apply them. Bridge-owner guarded renames
+# (``stebbs_master_toggle``, ``setpoint_profile_split``,
+# ``day_night_profile_scale``, ``ModelPhysics.soil_moisture_deficit``) stay in
+# the key-only rename maps so raw-dict readers resolve legacy keys consistently.
+_BRIDGE_OWNER_SET: frozenset[str] = frozenset(BRIDGE_OWNERS)
+
+
+def _is_key_only_rename(event: Event) -> bool:
+    return event.guard is None or event.owner in _BRIDGE_OWNER_SET
 
 
 def owners() -> tuple[str, ...]:
     """Return every owner the ledger records, sorted."""
     return tuple(sorted({event.owner for event in EVENTS}))
+
+
+@cache
+def public_aliases(
+    owner: str,
+    version: str = CURRENT_SCHEMA_VERSION,
+    *,
+    own_only: bool = False,
+) -> dict[str, str]:
+    """Map every live public alias spelling of *owner* at *version* to its internal name."""
+    replayed = _replay(owner, version, False, own_only=own_only)
+    return {
+        spelling: name
+        for spelling, name in replayed.names.items()
+        if spelling in replayed.public and name is not None and spelling != name
+    }
+
+
+@cache
+def bridge_renames(
+    owner: str | None = None,
+    *,
+    own_only: bool = False,
+    root_version: str = "2026.4",
+    version: str = CURRENT_SCHEMA_VERSION,
+) -> dict[str, str]:
+    """Map each legacy bridge column spelling to its flat name at *version*.
+
+    Includes live names at *root_version*, later additions and explicit
+    ``accept`` bridge spellings (e.g. ``#1830`` STEBBS PascalCase columns),
+    excluding fields retired by *version*. With ``owner=None`` merges
+    :data:`BRIDGE_OWNERS` and raises :class:`LedgerError` on any collision.
+    """
+    if owner is None:
+        merged: dict[str, str] = {}
+        for name in BRIDGE_OWNERS:
+            for old, new in bridge_renames(
+                name, own_only=True, root_version=root_version, version=version
+            ).items():
+                if merged.setdefault(old, new) != new:
+                    raise LedgerError(
+                        f"{old!r} maps to {merged[old]!r} and {new!r}"
+                    )
+        return merged
+
+    scope = frozenset({owner}) if own_only else _scope(owner)
+    root_replay = _replay(owner, root_version, False, own_only=own_only)
+    curr_replay = _replay(owner, version, False, own_only=own_only)
+    root_idx = _index(root_version)
+    stop_idx = _index(version)
+
+    # Collect candidate bridge roots in deterministic ledger order:
+    # 1. live spellings at root_version that changed by version;
+    # 2. first spellings of later additions and explicitly accepted columns.
+    candidates: list[str] = []
+    seen: set[str] = set()
+    for spelling, at_root in root_replay.names.items():
+        if at_root == spelling and spelling not in seen:
+            seen.add(spelling)
+            candidates.append(spelling)
+    for event in _ordered():
+        if event.owner not in scope or event.kind not in {"add", "accept"}:
+            continue
+        spelling = event.new if event.kind == "add" else event.old
+        if spelling and spelling not in seen and root_idx < _index(event.at) <= stop_idx:
+            seen.add(spelling)
+            candidates.append(spelling)
+
+    result: dict[str, str] = {}
+    for root in candidates:
+        target = curr_replay.names.get(root)
+        if target is not None and target != root:
+            result[root] = target
+    return result
+
+
+@cache
+def unguarded_renames(
+    owner: str | None = None,
+    *,
+    include_public: bool = False,
+    own_only: bool = False,
+    version: str = CURRENT_SCHEMA_VERSION,
+) -> dict[str, str]:
+    """Map every older spelling joined by key-safe events to its flat name at *version*.
+
+    Excludes quantity-changing guarded events (such as ``depth`` in mm ->
+    ``layer_depth`` in m, ``output_file`` -> ``output``, ``path`` -> ``dir``)
+    so key-only readers never conflate distinct quantities, while retaining
+    ``stebbs_master_toggle`` flat key renames (``stebbsmethod`` -> ``stebbs``).
+    With ``owner=None`` merges every owner in the ledger without importing model
+    classes, so data-model modules can call it safely at import time.
+    """
+    if owner is None:
+        merged: dict[str, str] = {}
+        for name in owners():
+            for old, new in unguarded_renames(
+                name,
+                include_public=include_public,
+                own_only=True,
+                version=version,
+            ).items():
+                if merged.setdefault(old, new) != new:
+                    raise LedgerError(
+                        f"{old!r} maps to {merged[old]!r} and {new!r}"
+                    )
+        return merged
+
+    scope = frozenset({owner}) if own_only else _scope(owner)
+    stop_idx = _index(version)
+    safe_events = tuple(
+        event
+        for event in _ordered()
+        if event.owner in scope
+        and _index(event.at) <= stop_idx
+        and (event.kind != "rename" or _is_key_only_rename(event))
+    )
+    replayed = _replay_events(
+        safe_events, owner, version, folds=False, own_only=own_only
+    )
+    return {
+        spelling: name
+        for spelling, name in replayed.names.items()
+        if name is not None
+        and spelling != name
+        and (include_public or spelling not in replayed.public)
+    }
+
+
+@cache
+def latest_legacy_names(
+    owner: str,
+    *,
+    after_version: str = "2025.10",
+    version: str = CURRENT_SCHEMA_VERSION,
+) -> dict[str, str]:
+    """Return ``{current_name: immediately_preceding_name}`` for *owner*'s own fields.
+
+    Used by documentation extractors so each documented field records its most
+    recent prior YAML spelling. Reads only *owner*'s own post-*after_version*
+    key-safe ``rename`` / ``accept`` events whose target is still live at *version*.
+    """
+    start_idx = _index(after_version)
+    stop_idx = _index(version)
+    curr_replay = _replay(owner, version, False, own_only=True)
+    result: dict[str, str] = {}
+    for event in reversed(_ordered()):
+        if (
+            event.owner != owner
+            or event.kind not in {"rename", "accept"}
+            or not (start_idx < _index(event.at) <= stop_idx)
+            or not _is_key_only_rename(event)
+        ):
+            continue
+        if event.new and event.old and curr_replay.names.get(event.new) == event.new:
+            result.setdefault(event.new, event.old)
+    return result
+
+
+@cache
+def folded_leaves(
+    owner: str,
+    block: str,
+    version: str = CURRENT_SCHEMA_VERSION,
+    *,
+    own_only: bool = False,
+) -> dict[str, str]:
+    """Map every flat spelling folded into *block* of *owner* to its nested leaf name.
+
+    Excludes guarded master-toggle folds (such as ``stebbs`` -> ``stebbs.enabled``)
+    whose value is decomposed by handler code rather than moved directly as a leaf.
+    """
+    scope = frozenset({owner}) if own_only else _scope(owner)
+    stop_idx = _index(version)
+    prefix = f"{block}."
+    guarded_targets = {
+        event.new
+        for event in _ordered()
+        if event.owner in scope
+        and _index(event.at) <= stop_idx
+        and event.kind == "fold"
+        and event.guard is not None
+        and event.new is not None
+        and event.new.startswith(prefix)
+    }
+    names = _replay(owner, version, True, own_only=own_only).names
+    return {
+        spelling: target.removeprefix(prefix)
+        for spelling, target in names.items()
+        if target is not None
+        and spelling != target
+        and target.startswith(prefix)
+        and target not in guarded_targets
+    }
+
+
+@cache
+def known_spellings(
+    owner: str,
+    current_name: str,
+    *,
+    own_only: bool = False,
+    version: str = CURRENT_SCHEMA_VERSION,
+) -> tuple[str, ...]:
+    """Return ``(current_name, ...)`` with every public alias and prior spelling of *current_name*.
+
+    Includes reader-only compatibility spellings, live public aliases and key-safe
+    historical renames for *current_name*
+    on *owner*. When *current_name* was retired by *version*, returns every
+    spelling that belonged to the same field identity before retirement.
+    """
+    scope = frozenset({owner}) if own_only else _scope(owner)
+    stop_idx = _index(version)
+    safe_events = tuple(
+        event
+        for event in _ordered()
+        if event.owner in scope
+        and _index(event.at) <= stop_idx
+        and (event.kind != "rename" or _is_key_only_rename(event))
+    )
+    replayed = _replay_events(
+        safe_events, owner, version, folds=False, own_only=own_only
+    )
+    result: list[str] = [current_name]
+    seen: set[str] = {current_name}
+    target_field = replayed.fields.get(current_name)
+    for spelling, mapped in replayed.names.items():
+        if spelling in seen:
+            continue
+        if mapped == current_name or (
+            target_field is not None and replayed.fields.get(spelling) == target_field
+        ):
+            seen.add(spelling)
+            result.append(spelling)
+    for event in EVENTS:
+        if (
+            event.kind == "reader"
+            and event.owner in scope
+            and _index(event.at) <= stop_idx
+            and event.new == current_name
+            and event.old not in seen
+        ):
+            seen.add(event.old)
+            result.append(event.old)
+    return tuple(result)
+
+
+@cache
+def bridge_columns(
+    owner: str,
+    *,
+    root_version: str = "2026.4",
+    version: str = CURRENT_SCHEMA_VERSION,
+) -> dict[str, str]:
+    """Map each current field name of *owner* to its legacy ``df_state`` column spelling."""
+    return {
+        current: legacy
+        for legacy, current in bridge_renames(
+            owner, own_only=True, root_version=root_version, version=version
+        ).items()
+    }
+
+
+@cache
+def raw_reader_renames(owner: str | None = None) -> dict[str, str]:
+    """Try bridge-era and later spellings before aliases retired by 2026.4.
+
+    Keep ledger order within each group. The reverse map still selects the
+    preferred bridge spelling before the reader walks these fallbacks.
+    """
+    names = unguarded_renames(owner, own_only=True, include_public=owner is not None)
+    older = unguarded_renames(owner, own_only=True, version="2026.4")
+    return {key: names[key] for key in sorted(names, key=older.__contains__)}
+
+
+@cache
+def raw_reader_reverse_names() -> dict[str, str]:
+    """Preserve the generic raw reader's historical reverse-alias preference.
+
+    Bridge roots took precedence in the former composed raw-YAML mapping.
+    Fields introduced after the bridge epoch use their first ledger spelling.
+    Keep the forward mapping separate: its event order supplies the fallback
+    when the preferred spelling is absent.
+    """
+    reverse: dict[str, str] = {}
+    for old, current in raw_reader_renames().items():
+        reverse.setdefault(current, old)
+    reverse.update({current: old for old, current in bridge_renames(None).items()})
+    return reverse
+
+
+@cache
+def folded_bridge_columns(
+    owner: str,
+    block: str,
+    *,
+    root_version: str = "2026.4",
+    version: str = CURRENT_SCHEMA_VERSION,
+) -> dict[str, str]:
+    """Map each leaf under *block* of *owner* to its *root_version* flat bridge column."""
+    root_live = {
+        spelling
+        for spelling, target in _replay(
+            owner, root_version, False, own_only=True
+        ).names.items()
+        if target == spelling
+    }
+    return {
+        leaf: flat
+        for flat, leaf in folded_leaves(
+            owner, block, version=version, own_only=True
+        ).items()
+        if flat in root_live
+    }
+
+
+@cache
+def legacy_soil_selectors() -> tuple[str, ...]:
+    """Context checks prefer the last selector, then the bridge, then intermediates."""
+    owner = "ModelPhysics"
+    key = "soil_moisture"
+    priority = (latest_legacy_names(owner)[key], bridge_columns(owner)[key])
+    aliases = (old for old, current in raw_reader_renames(owner).items() if current == key)
+    return tuple(dict.fromkeys((*priority, *aliases)))
+
+
+@cache
+def legacy_soil_observation_keys() -> tuple[str, ...]:
+    """Return retired YAML ``SoilObservationConfig`` keys plus legacy ``df_state`` columns."""
+    yaml_keys = {
+        event.old
+        for event in EVENTS
+        if event.old
+        and event.owner == "SoilObservationConfig"
+        and event.kind in {"rename", "retire"}
+    }
+    # Flat ``df_state`` bridge column names (not YAML schema fields; see site.py / _forcing.py).
+    return tuple(sorted(yaml_keys | {"obs_sm_depth", "obs_sm_smcap"}))
 
 
 def renames_for(
@@ -475,6 +857,35 @@ def renames_for(
 
 
 @cache
+def spellings_of(
+    owner: str | None, canonical: str, *, include_retired: bool = False
+) -> tuple[str, ...]:
+    """Return the requested name first, followed by its ledger spellings.
+
+    Follow rename/alias chains, including guarded names used by migration
+    handlers. An owner selects its own events; ``None`` combines all owners.
+    Fold targets use dotted paths rather than bare child names.
+    Retired fields are opt-in for historical readers.
+    """
+    selected = owners() if owner is None else (owner,)
+    alternatives: set[str] = set()
+    for name in selected:
+        replayed = _replay(
+            name, CURRENT_SCHEMA_VERSION, "." in canonical, own_only=True
+        )
+        identity = replayed.fields.get(canonical)
+        if identity is None:
+            continue
+        alternatives.update(
+            spelling
+            for spelling, field in replayed.fields.items()
+            if field == identity
+            and (include_retired or replayed.names.get(spelling) is not None)
+        )
+    return (canonical, *sorted(alternatives - {canonical}))
+
+
+@cache
 def old_spellings(owner: str) -> dict[str, str]:
     """Map every older spelling of a field of *owner* to its name today.
 
@@ -493,6 +904,16 @@ def old_spellings(owner: str) -> dict[str, str]:
         spelling: name
         for spelling, name in renames_for(owner).items()
         if spelling not in public
+    }
+
+
+@cache
+def fold_targets(owner: str) -> dict[str, tuple[str, ...]]:
+    """Return each written fold source and its target path from the ledger."""
+    return {
+        event.old: tuple(event.new.split("."))
+        for event in EVENTS
+        if event.owner == owner and event.kind == "fold" and event.old and event.new
     }
 
 

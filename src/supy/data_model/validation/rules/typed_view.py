@@ -17,8 +17,9 @@ from numbers import Integral, Real
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
-from ...core.field_renames import read_physics_key
-from ...core.physics_families import resolve_scalar_name
+from supy.data_model.core.field_names import bridge_columns
+
+from ...core.physics_families import read_physics_key, resolve_scalar_name
 from ..core.yaml_helpers import (
     get_ref_or_bare,
     get_stebbs_block,
@@ -143,11 +144,14 @@ class ControlView:
     @property
     def forcing_file(self) -> Any:
         """Unwrapped ``model.control.forcing.file`` (or legacy ``forcing_file``)."""
-        forcing = unwrap_entry(self.raw.get("forcing"))
-        if isinstance(forcing, Mapping) and "file" in forcing:
-            return unwrap_entry(forcing.get("file"))
-        if "forcing_file" in self.raw:
-            return unwrap_entry(self.raw.get("forcing_file"))
+        from ...core.field_names import fold_targets  # ruff: ignore[import-outside-top-level]
+
+        old, (container, leaf) = next(iter(fold_targets("ModelControl").items()))
+        forcing = unwrap_entry(self.raw.get(container))
+        if isinstance(forcing, Mapping) and leaf in forcing:
+            return unwrap_entry(forcing.get(leaf))
+        if old in self.raw:
+            return unwrap_entry(self.raw.get(old))
         return None
 
 
@@ -193,8 +197,13 @@ class PhysicsView:
         try:
             net_radiation = self.read("net_radiation", 0)
         except (TypeError, ValueError):
-            net_radiation = self.raw.get(
-                "net_radiation", self.raw.get("netradiationmethod", 0)
+            net_radiation = next(
+                (
+                    self.raw[key]
+                    for key in ("net_radiation", bridge_columns("ModelPhysics")["net_radiation"])
+                    if key in self.raw
+                ),
+                0,
             )
         if isinstance(net_radiation, Mapping):
             unwrapped = unwrap_entry(net_radiation)

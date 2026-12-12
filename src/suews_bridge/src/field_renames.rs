@@ -23,8 +23,8 @@
 //!
 //! # Source of truth
 //!
-//! [`FIELD_RENAMES`] below mirrors `ALL_FIELD_RENAMES` in
-//! `src/supy/data_model/core/field_renames.py`. Drift is enforced by
+//! [`FIELD_RENAMES`] below mirrors the bridge pairs derived from
+//! `src/supy/data_model/core/field_names.tsv`. Parity is checked by
 //! `scripts/lint/check_rust_yaml_aliases.py`.
 
 use crate::option_codes::{OhmIncQf, RcMethod, SetpointMethod, StebbsMethod, StorageHeatMethod};
@@ -32,8 +32,8 @@ use serde_yaml::Value;
 
 /// Ordered list of `(new_name, old_name)` pairs.
 ///
-/// Mirrors `ALL_FIELD_RENAMES` in
-/// `src/supy/data_model/core/field_renames.py` one-to-one, by section.
+/// Each pair reverses a legacy-to-current entry from `bridge_renames(None)`
+/// in `src/supy/data_model/core/field_names.py`.
 /// Every pair maps the current final snake_case name to the legacy
 /// spelling the Pydantic shim accepts (case-preserving — what users
 /// wrote in legacy YAMLs). The preprocessor's downstream
@@ -354,7 +354,7 @@ pub const FIELD_RENAMES: &[(&str, &str)] = &[
 ///
 /// These are intentionally kept separate from `FIELD_RENAMES` so the
 /// Rust/Python parity lint can continue to compare the one-to-one
-/// final-name registry against Python `ALL_FIELD_RENAMES`.
+/// final-name registry against the Python field_names.tsv ledger.
 pub const FIELD_COMPAT_ALIASES: &[(&str, &str)] = &[
     // Schema 2026.5 ModelPhysics intermediate (gh#1321)
     ("net_radiation_method", "netradiationmethod"),
@@ -1881,8 +1881,8 @@ fn physics_field_key_spellings(field: &str) -> Vec<String> {
 }
 
 /// Nested `model.physics.stebbs` leaf keys recognised by the flatten
-/// pre-pass. Mirrors `_STEBBS_NESTED_KEYS` in
-/// `src/supy/data_model/core/field_renames.py` (gh#1456). A `stebbs` mapping
+/// pre-pass. See the ModelPhysics folds in
+/// `src/supy/data_model/core/field_names.tsv` (gh#1456). A `stebbs` mapping
 /// carrying any of these is the new nested object; a `{value: N}` /
 /// scalar `stebbs` is the legacy master toggle and is left untouched.
 ///
@@ -1908,7 +1908,7 @@ const STEBBS_NESTED_KEYS: &[&str] = &[
 ];
 
 /// Accepted legacy aliases inside an already nested `model.physics.stebbs`
-/// object. The Python raw validator accepts these via `RAW_YAML_FIELD_RENAMES`,
+/// object. The Python raw validator accepts these via the field_names.py ledger views,
 /// so the bridge flatten pre-pass must normalise them too.
 const STEBBS_NESTED_ALIAS_TO_LEAF: &[(&str, &str)] = &[
     ("outer_cap_fraction", "capacitance"),
@@ -2302,7 +2302,7 @@ mod tests {
 
     #[test]
     fn field_renames_registry_has_expected_size() {
-        // Matches the Python ALL_FIELD_RENAMES total (see field_renames.py).
+        // Matches the bridge_renames(None) count in field_names.py.
         // Bump when ModelPhysics / SurfaceProperties / ... dicts change.
         assert_eq!(FIELD_RENAMES.len(), 194);
     }

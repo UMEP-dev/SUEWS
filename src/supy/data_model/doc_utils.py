@@ -15,84 +15,16 @@ from typing import Any, Dict, List, Optional, Set, Type, Union, get_args, get_or
 from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 
-from .core.field_renames import (
-    ARCHETYPEPROPERTIES_DEV12_RENAMES,
-    ARCHETYPEPROPERTIES_DEV3_RENAMES,
-    ARCHETYPEPROPERTIES_DEV6_RENAMES,
-    ARCHETYPEPROPERTIES_DEV7_RENAMES,
-    ARCHETYPEPROPERTIES_PASCAL_RENAMES,
-    ARCHETYPEPROPERTIES_RENAMES,
-    DECTRPROPERTIES_RENAMES,
-    EVETRPROPERTIES_RENAMES,
-    LAIPARAMS_RENAMES,
-    MODELPHYSICS_DEV12_RENAMES,
-    MODELPHYSICS_RENAMES,
-    MODELPHYSICS_SUFFIX_RENAMES,
-    MODELPHYSICS_SOIL_RENAMES,
-    SNOWPARAMS_INTERMEDIATE_RENAMES,
-    SNOWPARAMS_RENAMES,
-    STEBBSPROPERTIES_DEV12_RENAMES,
-    STEBBSPROPERTIES_DEV3_RENAMES,
-    STEBBSPROPERTIES_DEV8_RENAMES,
-    STEBBSPROPERTIES_RENAMES,
-    SURFACEPROPERTIES_RENAMES,
-    VEGETATEDSURFACEPROPERTIES_RENAMES,
-)
+from .core.field_names import latest_legacy_names, owners as _ledger_owners
 from .core.read_when import READ_WHEN_KEY, describe_read_when
 
 from .parameter_examples import get_parameter_examples
 
 
-def _latest_legacy_names(
-    *rename_tables_newest_first: dict[str, str],
-) -> dict[str, str]:
-    """Return the immediately preceding accepted name for each current field."""
-    name_by_current: dict[str, str] = {}
-    for rename_table in rename_tables_newest_first:
-        names_in_table: dict[str, str] = {}
-        for legacy_name, current_name in rename_table.items():
-            if current_name in names_in_table:
-                raise ValueError(
-                    f"Multiple legacy names in one migration for {current_name}"
-                )
-            names_in_table[current_name] = legacy_name
-        for current_name, legacy_name in names_in_table.items():
-            name_by_current.setdefault(current_name, legacy_name)
-    return name_by_current
-
-
 _LEGACY_NAME_BY_MODEL: dict[str, dict[str, str]] = {
-    "ModelPhysics": _latest_legacy_names(
-        MODELPHYSICS_SOIL_RENAMES,
-        MODELPHYSICS_DEV12_RENAMES,
-        MODELPHYSICS_SUFFIX_RENAMES,
-        MODELPHYSICS_RENAMES,
-    ),
-    "SurfaceProperties": _latest_legacy_names(SURFACEPROPERTIES_RENAMES),
-    "LAIParams": _latest_legacy_names(LAIPARAMS_RENAMES),
-    "VegetatedSurfaceProperties": _latest_legacy_names(
-        VEGETATEDSURFACEPROPERTIES_RENAMES
-    ),
-    "EvetrProperties": _latest_legacy_names(EVETRPROPERTIES_RENAMES),
-    "DectrProperties": _latest_legacy_names(DECTRPROPERTIES_RENAMES),
-    "ArchetypeProperties": _latest_legacy_names(
-        ARCHETYPEPROPERTIES_DEV12_RENAMES,
-        ARCHETYPEPROPERTIES_DEV7_RENAMES,
-        ARCHETYPEPROPERTIES_DEV6_RENAMES,
-        ARCHETYPEPROPERTIES_DEV3_RENAMES,
-        ARCHETYPEPROPERTIES_PASCAL_RENAMES,
-        ARCHETYPEPROPERTIES_RENAMES,
-    ),
-    "StebbsProperties": _latest_legacy_names(
-        STEBBSPROPERTIES_DEV12_RENAMES,
-        STEBBSPROPERTIES_DEV8_RENAMES,
-        STEBBSPROPERTIES_DEV3_RENAMES,
-        STEBBSPROPERTIES_RENAMES,
-    ),
-    "SnowParams": _latest_legacy_names(
-        SNOWPARAMS_INTERMEDIATE_RENAMES,
-        SNOWPARAMS_RENAMES,
-    ),
+    owner: latest
+    for owner in _ledger_owners()
+    if (latest := latest_legacy_names(owner))
 }
 
 

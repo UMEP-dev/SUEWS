@@ -1,3 +1,9 @@
+from .field_names import (
+    legacy_soil_observation_keys as _derive_legacy_soil_observation_keys,
+    legacy_soil_selectors as _derive_legacy_soil_selectors,
+    spellings_of,
+)
+from .field_names import unguarded_renames
 from contextlib import contextmanager
 import math
 from collections.abc import Iterable, Mapping
@@ -433,11 +439,10 @@ def _mapping_to_current_schema(config_data: Any, yaml_path: Optional[str]) -> An
 
 def _legacy_yaml_key_suggestion(key: object) -> Optional[str]:
     """Return an unambiguous current name for a legacy YAML key."""
-    from .field_renames import RAW_YAML_FIELD_RENAMES
 
     matches = {
         current
-        for legacy, current in RAW_YAML_FIELD_RENAMES.items()
+        for legacy, current in unguarded_renames(None).items()
         if legacy.casefold() == str(key).casefold()
     }
     return matches.pop() if len(matches) == 1 else None
@@ -454,8 +459,8 @@ def _moved_input_location(loc: tuple) -> Optional[str]:
     return None
 
 
-_LEGACY_SOIL_SELECTORS = ("soil_moisture_deficit", "smdmethod", "smd_method")
-_LEGACY_SOIL_OBSERVATION_KEYS = ("depth", "smcap", "obs_sm_depth", "obs_sm_smcap")
+_LEGACY_SOIL_SELECTORS: tuple[str, ...] = _derive_legacy_soil_selectors()
+_LEGACY_SOIL_OBSERVATION_KEYS: tuple[str, ...] = _derive_legacy_soil_observation_keys()
 
 
 _SOIL_SELECTOR_NAMES = {
@@ -869,7 +874,7 @@ class SUEWSConfig(DataModelBase):
         raw_wu: Any = None
         found_wu = False
         if isinstance(physics_raw, Mapping):
-            for key in ("water_use", "water_use_method", "waterusemethod"):
+            for key in spellings_of("ModelPhysics", "water_use"):
                 if key in physics_raw:
                     raw_wu = physics_raw[key]
                     found_wu = True
@@ -878,7 +883,7 @@ class SUEWSConfig(DataModelBase):
                 for family_key in ("water", "hydrology"):
                     fam = physics_raw.get(family_key)
                     if isinstance(fam, Mapping):
-                        for key in ("water_use", "water_use_method", "waterusemethod"):
+                        for key in spellings_of("ModelPhysics", "water_use"):
                             if key in fam:
                                 raw_wu = fam[key]
                                 found_wu = True
@@ -923,7 +928,7 @@ class SUEWSConfig(DataModelBase):
         raw_snow: Any = None
         found_snow = False
         if isinstance(physics_raw, Mapping):
-            for key in ("snow_use", "snow", "snowuse"):
+            for key in spellings_of("ModelPhysics", "snow_use"):
                 if key in physics_raw:
                     raw_snow = physics_raw[key]
                     found_snow = True
@@ -7530,13 +7535,13 @@ class SUEWSConfig(DataModelBase):
                     continue
 
                 cap_value = self._extract_aliased_numeric(
-                    surface, "soil_store_capacity", "soilstorecap"
+                    surface, *spellings_of("SurfaceProperties", "soil_store_capacity")
                 )
                 if cap_value is None or math.isnan(cap_value) or cap_value <= 0.0:
                     continue
 
                 depth_value = self._extract_aliased_numeric(
-                    surface, "soil_depth", "soildepth"
+                    surface, *spellings_of("SurfaceProperties", "soil_depth")
                 )
                 if depth_value is None or depth_value != 0:
                     continue
@@ -7687,7 +7692,7 @@ class SUEWSConfig(DataModelBase):
                     continue
 
                 unwrapped_lai_max = self._extract_aliased_unwrapped(
-                    lai, "lai_max", "laimax"
+                    lai, *spellings_of("LAIParams", "lai_max")
                 )
                 if unwrapped_lai_max is None:
                     continue
@@ -9827,7 +9832,7 @@ class SUEWSConfig(DataModelBase):
             # capacity remain mandatory. Parse only this scientific boundary;
             # preserve the established unchecked semantics for unrelated fields.
             raw_physics = config_data.get("model", {}).get("physics", {})
-            soil_keys = ("soil_moisture", "soil_moisture_deficit", "smdmethod", "smd_method")
+            soil_keys = spellings_of("ModelPhysics", "soil_moisture")
             soil_physics = ModelPhysics.model_validate({
                 key: raw_physics[key] for key in soil_keys if key in raw_physics
             })

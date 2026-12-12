@@ -280,7 +280,7 @@ _REPLACED = {
     ("OutputControl", "2026.5", "retire", "path", ""): _CONTROL,
     ("OutputControl", "2026.5", "add", "", "dir"): _CONTROL,
     ("StebbsPhysics", "2026.5", "add", "", "enabled"): (
-        "the tri-state stebbs switch folds into stebbs.enabled (field_renames.fold_stebbs_physics)"
+        "the tri-state stebbs switch folds into stebbs.enabled (yaml_upgrade.fold_stebbs_physics)"
     ),
     ("SoilObservationConfig", "2026.6.dev9", "retire", "depth", ""): (
         "#1422: the guarded handler moves depth to layer_depth (mm to m)"
@@ -412,7 +412,7 @@ LOADER_TABLES_BEFORE_THE_LEDGER = {
     "SNOWPARAMS_RENAMES": {"SnowParams"},
     "STEBBSPROPERTIES_DEV12_RENAMES": {"StebbsProperties"},
     "STEBBSPROPERTIES_DEV3_RENAMES": {"StebbsProperties"},
-    "STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC": {"StebbsProperties"},
+    "STEBBSPROPERTIES_DEV8_RENAMES": {"StebbsProperties"},
     "STEBBSPROPERTIES_RENAMES": {"StebbsProperties"},
     "SURFACEPROPERTIES_ANOHM_RENAMES": {"SurfaceProperties"},
     "SURFACEPROPERTIES_RENAMES": {"BuildingLayer", "SurfaceProperties"},
@@ -421,38 +421,29 @@ LOADER_TABLES_BEFORE_THE_LEDGER = {
 
 
 def _class_applied_tables():
-    """Map each rename table a model class read to the classes that read it.
+    """Map each historical rename table a model class read to its pairs and owners.
 
-    The loader's tables (:data:`LOADER_TABLES_BEFORE_THE_LEDGER`), plus any table a class of
-    ``supy.data_model.core`` still names in its own body today (the bridge
-    column maps). Tables applied by module-level functions (the STEBBS fold,
-    the key pre-check, the converter) have no owner this can read, so they
-    are covered by spelling only.
+    Reads the retired ``field_renames:*`` tables from the committed harvest so
+    this coverage check keeps verifying every historical table pair after
+    ``field_renames.py`` is removed (#2690).
     """
-    renames = importlib.import_module("supy.data_model.core.field_renames")
-    tables = {
-        name
-        for name, value in vars(renames).items()
-        if isinstance(value, dict)
-        and value
-        and all(isinstance(k, str) and isinstance(v, str) for k, v in value.items())
-    }
+    harvest = _harvest()
+    table_pairs: dict[str, set[tuple[str, str]]] = {}
+    for table, old, new, *_ in harvest["table_pairs"]:
+        if not table.startswith("field_renames:"):
+            continue
+        name = table.removeprefix("field_renames:")
+        table_pairs.setdefault(name, set()).add((old, new))
     applied = {
         table: set(owners) for table, owners in LOADER_TABLES_BEFORE_THE_LEDGER.items()
     }
-    for path in sorted((_ROOT / "src/supy/data_model/core").glob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for cls in (n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)):
-            for node in ast.walk(cls):
-                if isinstance(node, ast.Name) and node.id in tables:
-                    applied.setdefault(node.id, set()).add(cls.name)
-    return renames, applied
+    return table_pairs, applied
 
 
 def test_every_table_a_class_applies_is_recorded_for_that_class():
     """Coverage by owner, where the source names the owner.
 
-    For each table a model class applies in its own body, every entry whose
+    For each table a model class applied in its own body, every entry whose
     target the class (or a class it inherits from) has held at some point of
     the history must name a spelling the ledger records for that class.
     """
@@ -468,17 +459,18 @@ def test_every_table_a_class_applies_is_recorded_for_that_class():
         for spelling in (event.old, event.new):
             if spelling:
                 recorded.setdefault(event.owner, set()).add(spelling.split(".")[0])
-    renames, applied = _class_applied_tables()
+    table_pairs, applied = _class_applied_tables()
     assert {table for _, table in _BORROWED_TABLES} <= set(applied)
     missing = []
     for table, owners in sorted(applied.items()):
         if f"field_renames:{table}" in _NOT_FIELD_NAMES:
             continue
+        assert table in table_pairs, f"missing harvested pairs for {table}"
         for owner in sorted(owners):
             scope = fn._scope(owner)
             had = set().union(*(held.get(cls, set()) for cls in scope))
             known = set().union(*(recorded.get(cls, set()) for cls in scope))
-            for old, new in getattr(renames, table).items():
+            for old, new in sorted(table_pairs[table]):
                 if old in known or old in _NOT_YAML_SPELLINGS:
                     continue
                 if (owner, table) in _BORROWED_TABLES and new not in had:
@@ -487,16 +479,33 @@ def test_every_table_a_class_applies_is_recorded_for_that_class():
     assert missing == []
 
 
-def _code_move_names(source: str, old: str, new: str) -> bool:
-    """Whether the function a ``code move:`` row cites moves *old* to *new*.
+def _code_move_names(source: str, old: str, new: str, owner: str) -> bool:
+    """Check a cited move, including converters whose names now come from the ledger.
 
-    The row names ``module.function``; that function must exist in a module
-    of that name under ``src/supy`` and its own source must quote both the
-    old key and the last part of the new name (``"layer_depth"``,
-    ``"enabled"`` for ``stebbs.enabled``). A changed target, a renamed or
-    deleted handler, or a key quoted only elsewhere in the module fails.
+    Control moves are exercised with a distinct payload and the recorded target
+    path: the old key must disappear and the exact payload must reach that path.
+    Other guarded handlers retain their literal source witness. This avoids
+    requiring duplicated literals in a consumer of the ledger it is checking.
     """
     module, function = source.removeprefix("code move: ").split()[0].split(".", 1)
+    if owner in {"ModelControl", "OutputControl"}:
+        converter = importlib.import_module(f"supy.util.converter.{module}")
+        marker = {"ledger_probe": 1729}
+        node = {old: marker}
+        if owner == "OutputControl":
+            node = {fn.bridge_columns("ModelControl")["output"]: node}
+        cfg = {"model": {"control": node}}
+        getattr(converter, function)(cfg)
+        node = cfg["model"]["control"]
+        if owner == "OutputControl":
+            node = node["output"]
+        if old in node:
+            return False
+        for part in new.split("."):
+            if not isinstance(node, dict) or part not in node:
+                return False
+            node = node[part]
+        return node == marker
     wanted = {f'"{old}"', f'"{new.rsplit(".", 1)[-1]}"'}
     for path in _ROOT.glob(f"src/supy/**/{module}.py"):
         text = path.read_text(encoding="utf-8")
@@ -583,7 +592,14 @@ def test_the_inventory_is_the_harvest_proposal_with_named_settlements():
             table, sha = source.split()[1:3]
             ok = (table, row["old"], row["new"], sha) in pairs
         elif source.startswith("code move: "):
-            ok = _code_move_names(source, row["old"], row["new"])
+            ok = _code_move_names(source, row["old"], row["new"], row["owner"])
+        elif source == "reader core.type.resolve_roughness_mom_code 82e6b4b145":
+            # The raw reader introduced in #2449 accepted these two spellings;
+            # neither was a schema field or a converter/bridge alias.
+            ok = _key(row) in {
+                ("ModelPhysics", "2026.6.dev24", "reader", old, "roughness_length_momentum")
+                for old in ("roughlen_mom_method", "roughness_length_mom")
+            }
         elif source.startswith('SCHEMA_VERSIONS["2026.5.dev3"]'):
             ok = _declared_at_dev3(harvest, row["owner"], row["old"], row["new"])
         else:
@@ -599,7 +615,10 @@ def test_the_harvest_matches_todays_tree():
     harvest = _harvest()
     tables = set()
     for module in script.TABLE_MODULES:
-        source = (_ROOT / module).read_text(encoding="utf-8")
+        module_path = _ROOT / module
+        if not module_path.is_file():
+            continue
+        source = module_path.read_text(encoding="utf-8")
         tables |= script.table_pairs(source, Path(module).stem)
     at_head = {tuple(row[:3]) for row in harvest["table_pairs"] if row[-1]}
     assert tables == at_head, _REGENERATE
@@ -1194,3 +1213,15 @@ _RELEASE_TAG_COMMITS = {
     "2026.4.3": "7af268799",
     "2026.6.5": "4549d784f",
 }
+
+
+@pytest.mark.parametrize("spelling", ["roughlen_mom_method", "roughness_length_mom"])
+def test_reader_only_spellings_do_not_change_schema_or_bridge_views(spelling):
+    assert spelling in fn.known_spellings("ModelPhysics", "roughness_length_momentum")
+    assert spelling not in fn.known_spellings(
+        "ModelPhysics", "roughness_length_momentum", version="2026.6.dev23"
+    )
+    assert spelling not in fn.renames_for("ModelPhysics")
+    assert spelling not in fn.unguarded_renames("ModelPhysics")
+    assert spelling not in fn.bridge_renames("ModelPhysics")
+    assert all(event.kind != "reader" for event in fn.step("2026.6.dev23", "2026.6.dev24"))

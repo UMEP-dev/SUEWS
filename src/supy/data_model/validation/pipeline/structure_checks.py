@@ -1,3 +1,9 @@
+from ...core.field_names import public_aliases
+from ...core.field_names import (
+    legacy_soil_observation_keys as _legacy_soil_observation_keys,
+    legacy_soil_selectors as _legacy_soil_selectors,
+)
+from supy.data_model.core.field_names import fold_targets
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import replace
@@ -15,9 +21,6 @@ import yaml
 
 from .report_writer import REPORT_WRITER
 from ...core._yaml_io import safe_dump_yaml, safe_load_yaml
-from ...core.field_renames import (
-    normalise_vertical_layer_optical_keys_in_raw_config,
-)
 from ...core.model import (
     DEPRECATED_STEBBS_SWITCHES,
     REQUIRED_PHYSICS_OPTIONS,
@@ -25,6 +28,9 @@ from ...core.model import (
 )
 from ...core.type import NULL_REJECTED_FIELDS, RefValue
 from ..read_conditions import compile_activation_graph, pattern_of
+from ...core.surface import (
+    normalise_vertical_layer_optical_keys_in_raw_config,
+)
 from ...core.physics_families import (
     flatten_physics_in_config,
 )
@@ -47,9 +53,13 @@ PHYSICS_OPTIONS = {
 }
 
 _PUBLIC_PHYSICS_DISPLAY_NAMES = {
-    "snow_use": "snow",
+    **{
+        internal: public
+        for public, internal in public_aliases(
+            "ModelPhysics", own_only=True
+        ).items()
+    },
     "ohm_inc_qf": "storage_heat.ohm.include_qf",
-    "laimethod": "leaf_area_index",
 }
 
 
@@ -699,8 +709,8 @@ def find_missing_parameters_from_schema(
     return missing
 
 
-LEGACY_SOIL_SELECTORS = ("soil_moisture_deficit", "smdmethod", "smd_method")
-LEGACY_SOIL_OBSERVATION_KEYS = ("depth", "smcap", "obs_sm_depth", "obs_sm_smcap")
+LEGACY_SOIL_SELECTORS = _legacy_soil_selectors()
+LEGACY_SOIL_OBSERVATION_KEYS = _legacy_soil_observation_keys()
 LEGACY_OBSERVED_SOIL_MESSAGE = (
     "Legacy observed soil moisture: this YAML selects observed soil moisture "
     "the legacy way (soil_moisture_deficit/smdmethod with legacy "
@@ -1821,13 +1831,14 @@ def _resolve_forcing_file_entry(control: object) -> tuple[bool, object]:
     False only when neither key exists, so callers can tell an explicit null
     (forcing supplied at runtime, gh#1722) from an omitted entry.
     """
+    old, (container, leaf) = next(iter(fold_targets("ModelControl").items()))
     if not isinstance(control, dict):
         return False, None
-    forcing_block = control.get("forcing")
-    if isinstance(forcing_block, dict) and "file" in forcing_block:
-        entry = forcing_block["file"]
-    elif "forcing_file" in control:
-        entry = control["forcing_file"]
+    forcing_block = control.get(container)
+    if isinstance(forcing_block, dict) and leaf in forcing_block:
+        entry = forcing_block[leaf]
+    elif old in control:
+        entry = control[old]
     else:
         return False, None
     # A RefValue whose value is null is the same null (ForcingControl does

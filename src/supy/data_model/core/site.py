@@ -1,3 +1,5 @@
+from .field_names import bridge_renames
+from .field_names import bridge_columns
 from collections.abc import Mapping
 import math
 import numbers
@@ -122,12 +124,6 @@ from .surface import (
     VerticalLayers,
 )
 from .ohm import OHMCoefficients, OHM_Coefficient_season_wetness
-from .field_renames import (
-    ARCHETYPEPROPERTIES_DEV7_TO_PASCAL,
-    ARCHETYPEPROPERTIES_RENAMES,
-    STEBBSPROPERTIES_DEV9_TO_PASCAL,
-    STEBBSPROPERTIES_RENAMES,
-)
 from .human_activity import (
     AnthropogenicEmissions,
     IrrigationParams,
@@ -524,6 +520,8 @@ class LAIPowerCoefficients(DataModelBase):
         return vals
 
     def _to_df_state_cols(self, grid_id: int, veg_idx: int) -> dict:
+
+        power_col = bridge_columns("LAIParams").get("lai_power", "lai_power")
         cols = {("gridiv", "0"): grid_id}
         for i, field_val in enumerate((
             self.growth_lai,
@@ -532,7 +530,7 @@ class LAIPowerCoefficients(DataModelBase):
             self.senescence_sdd,
         )):
             val = field_val.value if isinstance(field_val, RefValue) else field_val
-            cols[("laipower", f"({i}, {veg_idx})")] = (
+            cols[(power_col, f"({i}, {veg_idx})")] = (
                 float("nan") if val is None else val
             )
         return cols
@@ -572,11 +570,12 @@ class LAIPowerCoefficients(DataModelBase):
             raw = unwrap_df_state_cell(raw)
             return None if pd.isna(raw) else RefValue(raw)
 
+        power_col = bridge_columns("LAIParams").get("lai_power", "lai_power")
         coefficients = [
-            _opt_ref(df.loc[grid_id, ("laipower", f"(0, {veg_idx})")]),
-            _opt_ref(df.loc[grid_id, ("laipower", f"(1, {veg_idx})")]),
-            _opt_ref(df.loc[grid_id, ("laipower", f"(2, {veg_idx})")]),
-            _opt_ref(df.loc[grid_id, ("laipower", f"(3, {veg_idx})")]),
+            _opt_ref(df.loc[grid_id, (power_col, f"(0, {veg_idx})")]),
+            _opt_ref(df.loc[grid_id, (power_col, f"(1, {veg_idx})")]),
+            _opt_ref(df.loc[grid_id, (power_col, f"(2, {veg_idx})")]),
+            _opt_ref(df.loc[grid_id, (power_col, f"(3, {veg_idx})")]),
         ]
 
         # Return the instance with coefficients
@@ -747,38 +746,48 @@ class LAIParams(DataModelBase):
         return value
 
     def _to_df_state_cols(self, grid_id: int, surf_idx: int) -> dict:
+
+        col_by_field = bridge_columns("LAIParams")
         veg_idx = surf_idx - 2
-        lai_params = {
-            "baset": self.base_temperature,
-            "gddfull": self.gdd_full,
-            "basete": self.base_temperature_senescence,
-            "sddfull": self.sdd_full,
-            "laimin": self.lai_min,
-            "laimax": self.lai_max,
-            "laitype": self.lai_type,
-            "gdd_base": self.gdd_base,
-            "sdd_base": self.sdd_base,
+        lai_field_names = (
+            "base_temperature",
+            "gdd_full",
+            "base_temperature_senescence",
+            "sdd_full",
+            "lai_min",
+            "lai_max",
+            "lai_type",
+            "gdd_base",
+            "sdd_base",
+        )
+        nan_if_none = {
+            "base_temperature",
+            "gdd_full",
+            "base_temperature_senescence",
+            "sdd_full",
+        }
+        defaults = {
+            "base_temperature": float("nan"),
+            "gdd_full": float("nan"),
+            "base_temperature_senescence": float("nan"),
+            "sdd_full": float("nan"),
+            # An omitted lai_max is written as missing, never as a
+            # stand-in value: the engine bridge requires a real one for
+            # all three vegetated surfaces (gh#2575).
+            "lai_max": float("nan"),
+            "lai_type": 0,
         }
         cols = {("gridiv", "0"): grid_id}
-        for param, value in lai_params.items():
+        for field_name in lai_field_names:
+            value = getattr(self, field_name)
             if value is not None:
                 val = value.value if isinstance(value, RefValue) else value
-                if val is None and param in ("baset", "gddfull", "basete", "sddfull"):
+                if val is None and field_name in nan_if_none:
                     val = float("nan")
             else:
-                defaults = {
-                    "baset": float("nan"),
-                    "gddfull": float("nan"),
-                    "basete": float("nan"),
-                    "sddfull": float("nan"),
-                    # An omitted lai_max is written as missing, never as a
-                    # stand-in value: the engine bridge requires a real one for
-                    # all three vegetated surfaces (gh#2575).
-                    "laimax": float("nan"),
-                    "laitype": 0,
-                }
-                val = defaults.get(param, 0.0)
-            cols[(param, f"({veg_idx},)")] = val
+                val = defaults.get(field_name, 0.0)
+            col_name = col_by_field.get(field_name, field_name)
+            cols[(col_name, f"({veg_idx},)")] = val
         if self.lai_power:
             merge_df_state_cols(cols, self.lai_power._to_df_state_cols(grid_id, veg_idx))
         return cols
@@ -825,15 +834,22 @@ class LAIParams(DataModelBase):
         # fused spellings for the Fortran bridge; the keys are the canonical
         # field names so the constructor does not trip its own deprecation
         # shim.
+
+        col_by_field = bridge_columns("LAIParams")
         lai_params = {
-            "base_temperature": get_df_value("baset", (veg_idx,)),
-            "gdd_full": get_df_value("gddfull", (veg_idx,)),
-            "base_temperature_senescence": get_df_value("basete", (veg_idx,)),
-            "sdd_full": get_df_value("sddfull", (veg_idx,)),
-            "lai_min": get_df_value("laimin", (veg_idx,)),
-            "lai_max": get_df_value("laimax", (veg_idx,)),
-            "lai_type": int(get_df_value("laitype", (veg_idx,))),
+            field_name: get_df_value(col_by_field.get(field_name, field_name), (veg_idx,))
+            for field_name in (
+                "base_temperature",
+                "gdd_full",
+                "base_temperature_senescence",
+                "sdd_full",
+                "lai_min",
+                "lai_max",
+            )
         }
+        lai_params["lai_type"] = int(
+            get_df_value(col_by_field.get("lai_type", "lai_type"), (veg_idx,))
+        )
         # Degree-day onset thresholds: older df_state tables predate these
         # columns, so fall back to the field defaults when they are absent.
         for key in ("gdd_base", "sdd_base"):
@@ -1022,35 +1038,39 @@ class VegetatedSurfaceProperties(SurfaceProperties):
     ref: Optional[Reference] = None
 
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
+
         items = super()._to_df_state_items(grid_id)
         surf_idx = self.get_surface_index()
-        optional_bioco2_cols = {
-            "beta_bioco2",
-            "alpha_bioco2",
+        col_by_field = bridge_columns("VegetatedSurfaceProperties")
+        optional_bioco2_attrs = {
+            "beta_bio_co2",
+            "alpha_bio_co2",
             "resp_a",
             "resp_b",
-            "theta_bioco2",
+            "theta_bio_co2",
         }
-        for attr, col_name in (
-            ("beta_bio_co2", "beta_bioco2"),
-            ("beta_enh_bioco2", "beta_enh_bioco2"),
-            ("alpha_bio_co2", "alpha_bioco2"),
-            ("alpha_enh_bioco2", "alpha_enh_bioco2"),
-            ("resp_a", "resp_a"),
-            ("resp_b", "resp_b"),
-            ("theta_bio_co2", "theta_bioco2"),
-            ("max_conductance", "maxconductance"),
-            ("min_res_bioco2", "min_res_bioco2"),
-            ("ie_a", "ie_a"),
-            ("ie_m", "ie_m"),
-        ):
+        veg_fields = (
+            "beta_bio_co2",
+            "beta_enh_bioco2",
+            "alpha_bio_co2",
+            "alpha_enh_bioco2",
+            "resp_a",
+            "resp_b",
+            "theta_bio_co2",
+            "max_conductance",
+            "min_res_bioco2",
+            "ie_a",
+            "ie_m",
+        )
+        for attr in veg_fields:
+            col_name = col_by_field.get(attr, attr)
             field_val = getattr(self, attr)
             if field_val is not None:
                 val = field_val.value if isinstance(field_val, RefValue) else field_val
-                if val is None and col_name in optional_bioco2_cols:
+                if val is None and attr in optional_bioco2_attrs:
                     val = float("nan")
             else:
-                val = float("nan") if col_name in optional_bioco2_cols else 0.0
+                val = float("nan") if attr in optional_bioco2_attrs else 0.0
             items.append(((col_name, f"({surf_idx - 2},)"), val))
         items.extend(self.lai._to_df_state_cols(grid_id, surf_idx).items())
         items.sort(key=lambda kv: kv[0])
@@ -1079,19 +1099,23 @@ class VegetatedSurfaceProperties(SurfaceProperties):
             "resp_b",
             "theta_bio_co2",
         }
-        for new_attr, col_name in [
-            ("beta_bio_co2", "beta_bioco2"),
-            ("beta_enh_bioco2", "beta_enh_bioco2"),
-            ("alpha_bio_co2", "alpha_bioco2"),
-            ("alpha_enh_bioco2", "alpha_enh_bioco2"),
-            ("resp_a", "resp_a"),
-            ("resp_b", "resp_b"),
-            ("theta_bio_co2", "theta_bioco2"),
-            ("max_conductance", "maxconductance"),
-            ("min_res_bioco2", "min_res_bioco2"),
-            ("ie_a", "ie_a"),
-            ("ie_m", "ie_m"),
-        ]:
+
+        col_by_field = bridge_columns("VegetatedSurfaceProperties")
+        veg_fields = (
+            "beta_bio_co2",
+            "beta_enh_bioco2",
+            "alpha_bio_co2",
+            "alpha_enh_bioco2",
+            "resp_a",
+            "resp_b",
+            "theta_bio_co2",
+            "max_conductance",
+            "min_res_bioco2",
+            "ie_a",
+            "ie_m",
+        )
+        for new_attr in veg_fields:
+            col_name = col_by_field.get(new_attr, new_attr)
             raw = unwrap_df_state_cell(df.loc[grid_id, (col_name, f"({surf_idx - 2},)")])
             setattr(
                 instance,
@@ -1145,11 +1169,11 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
     ref: Optional[Reference] = None
 
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
+
+        col_by_field = bridge_columns("EvetrProperties")
         updates: dict[tuple[str, str], object] = {}
-        for attr, col_name in (
-            ("fai_evergreen_tree", "faievetree"),
-            ("height_evergreen_tree", "evetreeh"),
-        ):
+        for attr in ("fai_evergreen_tree", "height_evergreen_tree"):
+            col_name = col_by_field.get(attr, attr)
             field_val = getattr(self, attr)
             val = field_val.value if isinstance(field_val, RefValue) else field_val
             updates[(col_name, "0")] = float("nan") if val is None else val
@@ -1180,11 +1204,15 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
     @classmethod
     def from_df_state(cls, df: pd.DataFrame, grid_id: int) -> "EvetrProperties":
         """Reconstruct evergreen tree properties from DataFrame state format."""
+
         surf_idx = 2
         instance = super().from_df_state(df, grid_id, surf_idx)
+        col_by_field = bridge_columns("EvetrProperties")
 
-        fai_val = unwrap_df_state_cell(df.loc[grid_id, ("faievetree", "0")])
-        h_val = unwrap_df_state_cell(df.loc[grid_id, ("evetreeh", "0")])
+        fai_col = col_by_field.get("fai_evergreen_tree", "fai_evergreen_tree")
+        h_col = col_by_field.get("height_evergreen_tree", "height_evergreen_tree")
+        fai_val = unwrap_df_state_cell(df.loc[grid_id, (fai_col, "0")])
+        h_val = unwrap_df_state_cell(df.loc[grid_id, (h_col, "0")])
         instance.fai_evergreen_tree = None if pd.isna(fai_val) else RefValue(fai_val)
         instance.height_evergreen_tree = None if pd.isna(h_val) else RefValue(h_val)
 
@@ -1265,18 +1293,21 @@ class DectrProperties(VegetatedSurfaceProperties):
     ref: Optional[Reference] = None
 
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
+
+        col_by_field = bridge_columns("DectrProperties")
         updates: dict[tuple[str, str], object] = {}
-        for attr, col_name in (
-            ("fai_deciduous_tree", "faidectree"),
-            ("height_deciduous_tree", "dectreeh"),
-            ("porosity_min_deciduous", "pormin_dec"),
-            ("porosity_max_deciduous", "pormax_dec"),
-            ("capacity_max_deciduous", "capmax_dec"),
-            ("capacity_min_deciduous", "capmin_dec"),
+        for attr in (
+            "fai_deciduous_tree",
+            "height_deciduous_tree",
+            "porosity_min_deciduous",
+            "porosity_max_deciduous",
+            "capacity_max_deciduous",
+            "capacity_min_deciduous",
         ):
+            col_name = col_by_field.get(attr, attr)
             field_val = getattr(self, attr)
             val = field_val.value if isinstance(field_val, RefValue) else field_val
-            if val is None and col_name in ("faidectree", "dectreeh"):
+            if val is None and attr in ("fai_deciduous_tree", "height_deciduous_tree"):
                 val = float("nan")
             updates[(col_name, "0")] = val
         updates[("albmin_dectr", "0")] = (
@@ -1306,17 +1337,25 @@ class DectrProperties(VegetatedSurfaceProperties):
     @classmethod
     def from_df_state(cls, df: pd.DataFrame, grid_id: int) -> "DectrProperties":
         """Reconstruct deciduous tree properties from DataFrame state format."""
+
         surf_idx = 3
         instance = super().from_df_state(df, grid_id, surf_idx)
+        col_by_field = bridge_columns("DectrProperties")
 
-        fai_val = unwrap_df_state_cell(df.loc[grid_id, ("faidectree", "0")])
-        h_val = unwrap_df_state_cell(df.loc[grid_id, ("dectreeh", "0")])
+        fai_col = col_by_field.get("fai_deciduous_tree", "fai_deciduous_tree")
+        h_col = col_by_field.get("height_deciduous_tree", "height_deciduous_tree")
+        fai_val = unwrap_df_state_cell(df.loc[grid_id, (fai_col, "0")])
+        h_val = unwrap_df_state_cell(df.loc[grid_id, (h_col, "0")])
         instance.fai_deciduous_tree = None if pd.isna(fai_val) else RefValue(fai_val)
         instance.height_deciduous_tree = None if pd.isna(h_val) else RefValue(h_val)
-        instance.porosity_min_deciduous = RefValue(df.loc[grid_id, ("pormin_dec", "0")])
-        instance.porosity_max_deciduous = RefValue(df.loc[grid_id, ("pormax_dec", "0")])
-        instance.capacity_max_deciduous = RefValue(df.loc[grid_id, ("capmax_dec", "0")])
-        instance.capacity_min_deciduous = RefValue(df.loc[grid_id, ("capmin_dec", "0")])
+        for attr in (
+            "porosity_min_deciduous",
+            "porosity_max_deciduous",
+            "capacity_max_deciduous",
+            "capacity_min_deciduous",
+        ):
+            col_name = col_by_field.get(attr, attr)
+            setattr(instance, attr, RefValue(df.loc[grid_id, (col_name, "0")]))
 
         instance.alb_min = RefValue(df.loc[grid_id, ("albmin_dectr", "0")])
         instance.alb_max = RefValue(df.loc[grid_id, ("albmax_dectr", "0")])
@@ -1820,37 +1859,47 @@ class SnowParams(DataModelBase):
         super().validate_non_null_ref_values(_path)
 
     def _to_df_state_cols(self, grid_id: int) -> dict:
-        scalar_fields = (
-            ("crwmax", "water_holding_capacity_max"),
-            ("crwmin", "water_holding_capacity_min"),
-            ("narp_emis_snow", "narp_emissivity_snow"),
-            ("preciplimit", "temperature_rain_snow_threshold"),
-            ("preciplimitalb", "precipitation_threshold_albedo_reset"),
-            ("snowalbmax", "snow_albedo_max"),
-            ("snowalbmin", "snow_albedo_min"),
-            ("snowdensmin", "snow_density_min"),
-            ("snowdensmax", "snow_density_max"),
-            ("snowlimbldg", "snow_depth_limit_building"),
-            ("snowlimpaved", "snow_depth_limit_paved"),
-            ("tau_a", "tau_cold_snow"),
-            ("tau_f", "tau_melting_snow"),
-            ("tau_r", "tau_refreezing_snow"),
-            ("tempmeltfact", "temperature_melt_factor"),
-            ("radmeltfact", "radiation_melt_factor"),
+
+        col_by_field = bridge_columns("SnowParams")
+        scalar_field_names = (
+            "water_holding_capacity_max",
+            "water_holding_capacity_min",
+            "narp_emissivity_snow",
+            "temperature_rain_snow_threshold",
+            "precipitation_threshold_albedo_reset",
+            "snow_albedo_max",
+            "snow_albedo_min",
+            "snow_density_min",
+            "snow_density_max",
+            "snow_depth_limit_building",
+            "snow_depth_limit_paved",
+            "tau_cold_snow",
+            "tau_melting_snow",
+            "tau_refreezing_snow",
+            "temperature_melt_factor",
+            "radiation_melt_factor",
         )
         cols = {("gridiv", "0"): grid_id}
-        optional_snow_params = {"preciplimit", "snowdensmin", "snowdensmax"}
-        for param_name, field_name in scalar_fields:
+        optional_snow_fields = {
+            "temperature_rain_snow_threshold",
+            "snow_density_min",
+            "snow_density_max",
+        }
+        for field_name in scalar_field_names:
+            param_name = col_by_field.get(field_name, field_name)
             value = getattr(self, field_name)
             val = value.value if isinstance(value, RefValue) else value
-            if val is None and param_name in optional_snow_params:
+            if val is None and field_name in optional_snow_fields:
                 val = float("nan")
             cols[(param_name, "0")] = val
 
-        for col, value in (
-            ("ohm_threshsw", self.ohm_threshold_summer_winter),
-            ("ohm_threshwd", self.ohm_threshold_wet_dry),
+        surf_cols = bridge_columns("SurfaceProperties")
+        for field_name in (
+            "ohm_threshold_summer_winter",
+            "ohm_threshold_wet_dry",
         ):
+            col = surf_cols.get(field_name, field_name)
+            value = getattr(self, field_name)
             if value is not None:
                 val = value.value if isinstance(value, RefValue) else value
             else:
@@ -1861,10 +1910,11 @@ class SnowParams(DataModelBase):
             self.ohm_coef if self.ohm_coef is not None else _default_snow_ohm_coef()
         )
         merge_df_state_cols(cols, ohm_coef._to_df_state_cols(grid_id, 7), fill_na=True)
+        snow_prof_col = col_by_field.get("snow_profile_24hr", "snow_profile_24hr")
         merge_df_state_cols(
             cols,
             _hourly_profile_to_df_state_cols(
-                self.snow_profile_24hr, grid_id, "snowprof_24hr"
+                self.snow_profile_24hr, grid_id, snow_prof_col
             ),
             fill_na=True,
         )
@@ -1909,23 +1959,28 @@ class SnowParams(DataModelBase):
                 and math.isnan(float(val))
             )
 
+        col_by_field = bridge_columns("SnowParams")
+        scalar_field_names = (
+            "water_holding_capacity_max",
+            "water_holding_capacity_min",
+            "narp_emissivity_snow",
+            "temperature_rain_snow_threshold",
+            "precipitation_threshold_albedo_reset",
+            "snow_albedo_max",
+            "snow_albedo_min",
+            "snow_density_min",
+            "snow_density_max",
+            "snow_depth_limit_building",
+            "snow_depth_limit_paved",
+            "tau_cold_snow",
+            "tau_melting_snow",
+            "tau_refreezing_snow",
+            "temperature_melt_factor",
+            "radiation_melt_factor",
+        )
         scalar_columns = {
-            "water_holding_capacity_max": ("crwmax", "0"),
-            "water_holding_capacity_min": ("crwmin", "0"),
-            "narp_emissivity_snow": ("narp_emis_snow", "0"),
-            "temperature_rain_snow_threshold": ("preciplimit", "0"),
-            "precipitation_threshold_albedo_reset": ("preciplimitalb", "0"),
-            "snow_albedo_max": ("snowalbmax", "0"),
-            "snow_albedo_min": ("snowalbmin", "0"),
-            "snow_density_min": ("snowdensmin", "0"),
-            "snow_density_max": ("snowdensmax", "0"),
-            "snow_depth_limit_building": ("snowlimbldg", "0"),
-            "snow_depth_limit_paved": ("snowlimpaved", "0"),
-            "tau_cold_snow": ("tau_a", "0"),
-            "tau_melting_snow": ("tau_f", "0"),
-            "tau_refreezing_snow": ("tau_r", "0"),
-            "temperature_melt_factor": ("tempmeltfact", "0"),
-            "radiation_melt_factor": ("radmeltfact", "0"),
+            field_name: (col_by_field.get(field_name, field_name), "0")
+            for field_name in scalar_field_names
         }
 
         optional_snow_keys = {
@@ -1950,8 +2005,9 @@ class SnowParams(DataModelBase):
         snow_prof_inactive = (
             snow_inactive or _SNOW_PROFILE_ACTIVE_CONTEXT.get() is False
         )
+        snow_prof_col = col_by_field.get("snow_profile_24hr", "snow_profile_24hr")
         snow_profile_24hr = _hourly_profile_from_df_state_inactive_aware(
-            df, grid_id, "snowprof_24hr", inactive=snow_prof_inactive, day_night=False
+            df, grid_id, snow_prof_col, inactive=snow_prof_inactive, day_night=False
         )
 
         # Snow's OHM parameters live at surface index 7 (df_state convention).
@@ -1960,10 +2016,12 @@ class SnowParams(DataModelBase):
             ohm_params["ohm_coef"] = OHM_Coefficient_season_wetness.from_df_state(
                 df, grid_id, 7
             )
-        for field_name, col in [
-            ("ohm_threshold_summer_winter", "ohm_threshsw"),
-            ("ohm_threshold_wet_dry", "ohm_threshwd"),
-        ]:
+        surf_cols = bridge_columns("SurfaceProperties")
+        for field_name in (
+            "ohm_threshold_summer_winter",
+            "ohm_threshold_wet_dry",
+        ):
+            col = surf_cols.get(field_name, field_name)
             if (col, "(7,)") in df.columns:
                 ohm_params[field_name] = RefValue(df.loc[grid_id, (col, "(7,)")])
 
@@ -2955,14 +3013,12 @@ class ArchetypeProperties(DataModelBase):
 
     _ARCHETYPE_LEGACY_COL_NAMES: ClassVar[Dict[str, str]] = {
         # Fortran bridge (src/suews_bridge/src/building_archetype_prm.rs,
-        # src/suews/src/suews_type_stebbs.f95) reads these columns by the
-        # pre-gh#1327 fused spelling. Keep the DataFrame column keyed on the
-        # legacy name even after the Python attribute was spelt out.
-        # The DEV7_TO_PASCAL chain follows the dev6 -> dev7 Rule-2 reorder
-        # back to the same PascalCase ancestry so the bridge column key is
-        # unchanged after the rename.
-        **{new: old for old, new in ARCHETYPEPROPERTIES_RENAMES.items()},
-        **ARCHETYPEPROPERTIES_DEV7_TO_PASCAL,
+        # src/suews/src/suews_type_stebbs.f95) reads these columns by their
+        # legacy PascalCase/fused spellings, derived from the field-name ledger (#2690).
+        new: old
+        for old, new in bridge_renames(
+            "ArchetypeProperties", own_only=True
+        ).items()
     }
 
     def _to_df_state_cols(self, grid_id: int) -> dict:
@@ -3125,8 +3181,10 @@ class StebbsProperties(DataModelBase):
     # back to the original PascalCase ancestry so the bridge column key
     # is unchanged after the rename.
     _STEBBS_LEGACY_COL_NAMES: ClassVar[Dict[str, str]] = {
-        **{new: old for old, new in STEBBSPROPERTIES_RENAMES.items()},
-        **STEBBSPROPERTIES_DEV9_TO_PASCAL,
+        new: old
+        for old, new in bridge_renames(
+            "StebbsProperties", own_only=True
+        ).items()
     }
 
     convection_coefficient_wall_internal: Optional[FlexibleRefValue(float)] = Field(

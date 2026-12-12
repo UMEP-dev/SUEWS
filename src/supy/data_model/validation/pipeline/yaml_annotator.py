@@ -12,6 +12,8 @@ from pathlib import Path
 from collections import OrderedDict
 import re
 
+from ...core.field_names import bridge_columns
+
 
 class ValidationIssue:
     """Represents a validation issue at a specific location."""
@@ -161,11 +163,11 @@ class ValidationIssue:
                 "value": 0.7,
                 "_comment": "fossil fuel fraction for non-heating",
             },
-            "beta_bioco2": {
+            bridge_columns("VegetatedSurfaceProperties")["beta_bio_co2"]: {
                 "value": "TODO",
                 "_comment": "biogenic CO2 exchange coefficient (μmol/m2/s) - consult literature for appropriate values",
             },
-            "alpha_bioco2": {
+            bridge_columns("VegetatedSurfaceProperties")["alpha_bio_co2"]: {
                 "value": "TODO",
                 "_comment": "biogenic CO2 exchange coefficient - consult literature for appropriate values",
             },

@@ -24,13 +24,20 @@ import pytest
 import yaml
 
 from supy.data_model.core.config import SUEWSConfig
-from supy.data_model.core.field_renames import read_physics_key
+import supy.data_model.core.physics_families as pf
+from supy.data_model.core.physics_families import read_physics_key
 from supy.data_model.core.model import (
     ModelPhysics,
     MomentumRoughnessMethod,
     NetRadiationMethod,
 )
-from supy.data_model.core.type import RefValue, is_anthropogenic_emissions_active
+from supy.data_model.core.type import (
+    RefValue,
+    is_anthropogenic_emissions_active,
+    resolve_roughness_mom_code,
+    resolve_rsl_code,
+)
+from supy.data_model.validation.rules.typed_view import PhysicsView
 from supy.data_model.core.physics_families import (
     MODEL_PHYSICS_ENUM_FIELDS,
     PHYSICS_ENUM_FIELDS,
@@ -1318,3 +1325,75 @@ class TestUnsupportedMomentumRoughnessRejected:
         yaml_path.write_text(yaml.safe_dump(config), encoding="utf-8")
         with pytest.raises(ValueError, match=re.escape(self.MESSAGE)):
             SUEWSConfig.from_yaml(str(yaml_path))
+
+
+@pytest.mark.parametrize(
+    "canonical, legacy, intermediate",
+    [
+        ('net_radiation', 'netradiationmethod', 'net_radiation_method'),
+        ('emissions', 'emissionsmethod', 'emissions_method'),
+        ('storage_heat', 'storageheatmethod', 'storage_heat_method'),
+        ('roughness_length_momentum', 'roughlenmommethod', 'roughness_length_momentum_method'),
+        ('roughness_length_heat', 'roughlenheatmethod', 'roughness_length_heat_method'),
+        ('stability', 'stabilitymethod', 'stability_method'),
+        ('water_use', 'waterusemethod', 'water_use_method'),
+        ('stebbs', 'stebbsmethod', 'stebbs_method'),
+        ('soil_moisture', 'smdmethod', 'smd_method'),
+        ('roughness_sublayer', 'rslmethod', 'rsl_method'),
+        ('roughness_sublayer_level', 'rsllevel', 'rsl_level'),
+        ('frontal_area_index', 'faimethod', 'fai_method'),
+        ('capacitance', 'rcmethod', 'rc_method'),
+        ('surface_conductance', 'gsmodel', 'gs_model'),
+        ('soil_moisture', 'smdmethod', 'soil_moisture_deficit'),
+        ('snow_use', 'snowuse', 'snow'),
+        ('capacitance', 'rcmethod', 'outer_cap_fraction'),
+    ],
+)
+@pytest.mark.parametrize("reverse_order", [False, True])
+def test_r1_conflicting_physics_alias_precedence(canonical, legacy, intermediate, reverse_order):
+    """Bridge spellings win over intermediate spellings, as before retirement."""
+    entries = [(legacy, 1), (intermediate, 2)]
+    raw = dict(reversed(entries) if reverse_order else entries)
+    # Use the key reader directly for folded STEBBS switches as well.
+    renames, reverse = pf._modelphysics_all_renames()
+    assert pf.read_renamed_key(raw, canonical, renames=renames, reverse_renames=reverse) == 1
+    raw[canonical] = 3
+    assert pf.read_renamed_key(raw, canonical, renames=renames, reverse_renames=reverse) == 3
+
+
+def test_r1_conflicting_radiation_alias_keeps_spartacus_enabled():
+    raw = {"netradiationmethod": 1001, "net_radiation_method": 3}
+    assert read_physics_key(raw, "net_radiation") == 1001
+    assert PhysicsView(raw).is_spartacus_enabled
+
+
+@pytest.mark.parametrize("spelling", ["roughlen_mom_method", "roughness_length_mom"])
+def test_r1_roughness_reader_compatibility(spelling):
+    assert resolve_roughness_mom_code({spelling: 1}) == 1
+    assert resolve_roughness_mom_code({spelling: {"value": 1}}) == 1
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("preferred", ["rslmethod", "rsl_method"])
+def test_rsl_selector_alias_priority(preferred, reverse):
+    pairs = [(preferred, 2), ("diagmethod", 1)]
+    physics = dict(reversed(pairs) if reverse else pairs)
+    assert resolve_rsl_code(physics) == 2
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("preferred", ["rslmethod", "rsl_method"])
+def test_rsl_alias_priority_in_scheme_context(preferred, reverse):
+    pairs = [(preferred, 2), ("diagmethod", 1)]
+    physics = dict(reversed(pairs) if reverse else pairs)
+    physics["roughness_length_momentum"] = 2
+    context = SUEWSConfig._resolve_scheme_context_kwargs({"model": {"physics": physics}})
+    assert context["roughness_in_active"] is True
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("preferred", ["roughlen_mom_method", "roughness_length_mom"])
+def test_momentum_selector_alias_priority(preferred, reverse):
+    pairs = [(preferred, 1), ("roughness_length_momentum_method", 2)]
+    physics = dict(reversed(pairs) if reverse else pairs)
+    assert resolve_roughness_mom_code(physics) == 1

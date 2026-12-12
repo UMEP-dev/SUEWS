@@ -1,3 +1,5 @@
+from .field_names import bridge_columns
+from .field_names import folded_bridge_columns
 from collections.abc import Mapping
 from contextvars import ContextVar
 from enum import Enum, StrEnum
@@ -1981,46 +1983,53 @@ class ModelPhysics(DataModelBase):
     # in the code and return them accordingly in the yml file.
 
     # (Python field name, DataFrame column name for Fortran bridge)
-    # DataFrame columns keep the legacy fused spellings -- the Fortran side
-    # reads state by positional/fused keys. Only the left column moves.
-    _FIELD_COL_PAIRS = [
-        ("net_radiation", "netradiationmethod"),
-        ("kdown_split_method", "kdown_split_method"),
-        ("emissions", "emissionsmethod"),
-        ("storage_heat", "storageheatmethod"),
-        ("ohm_inc_qf", "ohmincqf"),
-        ("ehc_surface_coupling", "ehc_surface_coupling"),
-        ("control_ehc_stability", "control_ehc_stability"),
-        ("control_ehc_initial_profile", "control_ehc_initial_profile"),
-        ("roughness_length_momentum", "roughlenmommethod"),
-        ("roughness_length_heat", "roughlenheatmethod"),
-        ("stability", "stabilitymethod"),
-        ("soil_moisture", "smdmethod"),
-        ("water_use", "waterusemethod"),
-        ("laimethod", "laimethod"),
-        ("roughness_sublayer", "rslmethod"),
-        ("frontal_area_index", "faimethod"),
-        ("roughness_sublayer_level", "rsllevel"),
-        ("surface_conductance", "gsmodel"),
-        ("snow_use", "snowuse"),
-    ]
+    # DataFrame columns keep the legacy fused spellings -- derived from
+    # ``field_names.bridge_columns("ModelPhysics")`` so no rename table is copied here.
+    _DF_STATE_FIELDS: ClassVar[tuple[str, ...]] = (
+        "net_radiation",
+        "kdown_split_method",
+        "emissions",
+        "storage_heat",
+        "ohm_inc_qf",
+        "ehc_surface_coupling",
+        "control_ehc_stability",
+        "control_ehc_initial_profile",
+        "roughness_length_momentum",
+        "roughness_length_heat",
+        "stability",
+        "soil_moisture",
+        "water_use",
+        "laimethod",
+        "roughness_sublayer",
+        "frontal_area_index",
+        "roughness_sublayer_level",
+        "surface_conductance",
+        "snow_use",
+    )
+    _STEBBS_DF_STATE_FIELDS: ClassVar[tuple[str, ...]] = (
+        "capacitance",
+        "setpoint",
+        "same_albedo_wall",
+        "same_albedo_roof",
+        "same_emissivity_wall",
+        "same_emissivity_roof",
+    )
 
-    # (StebbsPhysics member, DataFrame column name). The six STEBBS switches
-    # are nested under `self.stebbs` (gh#1456) but keep their fused legacy
-    # column names so the Fortran bridge is untouched. `stebbsmethod` is
-    # composed from the (enabled, parameters) pair below, not listed here.
-    _STEBBS_FIELD_COL_PAIRS = [
-        ("capacitance", "rcmethod"),
-        ("setpoint", "setpointmethod"),
-        ("same_albedo_wall", "same_albedo_wall"),
-        ("same_albedo_roof", "same_albedo_roof"),
-        ("same_emissivity_wall", "same_emissivity_wall"),
-        ("same_emissivity_roof", "same_emissivity_roof"),
-    ]
+    @classmethod
+    def _field_col_pairs(cls) -> tuple[tuple[str, str], ...]:
+
+        col_by_field = bridge_columns("ModelPhysics")
+        return tuple((f, col_by_field.get(f, f)) for f in cls._DF_STATE_FIELDS)
+
+    @classmethod
+    def _stebbs_field_col_pairs(cls) -> tuple[tuple[str, str], ...]:
+
+        col_by_field = folded_bridge_columns("ModelPhysics", "stebbs")
+        return tuple((f, col_by_field.get(f, f)) for f in cls._STEBBS_DF_STATE_FIELDS)
 
     def _to_df_state_cols(self, grid_id: int) -> dict:
         cols = {("gridiv", "0"): grid_id}
-        for field_name, col_name in self._FIELD_COL_PAIRS:
+        for field_name, col_name in self._field_col_pairs():
             value = getattr(self, field_name)
             val = value.value if isinstance(value, RefValue) else value
             if (
@@ -2056,6 +2065,7 @@ class ModelPhysics(DataModelBase):
         )
         cols[("sw_dn_direct_frac", "0")] = float(direct_fraction)
 
+        stebbs_col = bridge_columns("ModelPhysics")["stebbs"]
         stebbs = self.stebbs
         stebbs_code = resolve_stebbs_method_code(self)
         if stebbs_code is None:
@@ -2063,7 +2073,7 @@ class ModelPhysics(DataModelBase):
                 "Invalid STEBBS master switch (model.physics.stebbs.enabled)"
             )
         stebbs_enabled = stebbs_code != 0
-        cols[("stebbsmethod", "0")] = stebbs_code
+        cols[(stebbs_col, "0")] = stebbs_code
 
         if stebbs_enabled:
             tok = _STEBBS_ACTIVE_CONTEXT.set(True)
@@ -2083,7 +2093,7 @@ class ModelPhysics(DataModelBase):
                 raise ValueError(f"Invalid active model.physics.stebbs: {exc}") from exc
             finally:
                 _STEBBS_ACTIVE_CONTEXT.reset(tok)
-            for member_name, col_name in self._STEBBS_FIELD_COL_PAIRS:
+            for member_name, col_name in self._stebbs_field_col_pairs():
                 value = getattr(validated_stebbs, member_name)
                 val = value.value if isinstance(value, RefValue) else value
                 if val is None and member_name in DEPRECATED_STEBBS_SWITCHES:
@@ -2091,7 +2101,7 @@ class ModelPhysics(DataModelBase):
                 else:
                     cols[(col_name, "0")] = int(val)
         else:
-            for member_name, col_name in self._STEBBS_FIELD_COL_PAIRS:
+            for member_name, col_name in self._stebbs_field_col_pairs():
                 value = getattr(stebbs, member_name)
                 val = value.value if isinstance(value, RefValue) else value
                 if (
@@ -2125,28 +2135,29 @@ class ModelPhysics(DataModelBase):
         """
         properties: dict = {}
 
-        # (DataFrame column name, canonical field name) pairs -- the reverse
-        # of `_FIELD_COL_PAIRS` above, restated here because that private
-        # attribute is only reachable from an instance. The DataFrame keeps
-        # the legacy fused column spellings for the Fortran bridge; the
-        # constructor is fed the canonical field names so reconstructing a
-        # model never trips its own deprecation shim.
-        required_attrs = [
-            ("netradiationmethod", "net_radiation"),
-            ("emissionsmethod", "emissions"),
-            ("storageheatmethod", "storage_heat"),
-            ("ohmincqf", "ohm_inc_qf"),
-            ("roughlenmommethod", "roughness_length_momentum"),
-            ("roughlenheatmethod", "roughness_length_heat"),
-            ("stabilitymethod", "stability"),
-            ("smdmethod", "soil_moisture"),
-            ("waterusemethod", "water_use"),
-            ("rslmethod", "roughness_sublayer"),
-            ("faimethod", "frontal_area_index"),
-            ("rsllevel", "roughness_sublayer_level"),
-            ("gsmodel", "surface_conductance"),
-            ("snowuse", "snow_use"),
-        ]
+        # (DataFrame column name, canonical field name) pairs derived from the
+        # ledger bridge column view. The DataFrame keeps the legacy fused column
+        # spellings for the Fortran bridge; the constructor is fed canonical
+        # field names.
+
+        col_by_field = bridge_columns("ModelPhysics")
+        required_fields = (
+            "net_radiation",
+            "emissions",
+            "storage_heat",
+            "ohm_inc_qf",
+            "roughness_length_momentum",
+            "roughness_length_heat",
+            "stability",
+            "soil_moisture",
+            "water_use",
+            "roughness_sublayer",
+            "frontal_area_index",
+            "roughness_sublayer_level",
+            "surface_conductance",
+            "snow_use",
+        )
+        required_attrs = [(col_by_field.get(f, f), f) for f in required_fields]
 
         # New options: optional in legacy DataFrames, default if missing.
         # Keyed by (column name, field name) as above.
@@ -2188,10 +2199,11 @@ class ModelPhysics(DataModelBase):
             return RefValue(raw)
 
         # Read storage_heat first so inactive OHM/EHC columns reconstruct cleanly.
+        sh_col = col_by_field.get("storage_heat", "storage_heat")
         try:
-            sh_val = int(df.loc[grid_id, ("storageheatmethod", "0")])
+            sh_val = int(df.loc[grid_id, (sh_col, "0")])
         except KeyError:
-            raise ValueError("Missing attribute 'storageheatmethod' in the DataFrame")
+            raise ValueError(f"Missing attribute '{sh_col}' in the DataFrame")
         ohm_active_df = is_ohm_active_for_storage_heat(sh_val)
         ehc_active_df = sh_val == 5
 
@@ -2290,33 +2302,32 @@ class ModelPhysics(DataModelBase):
                     ) from exc
             raise ValueError(f"Invalid {label} value {raw!r}; expected an integer")
 
+        stebbs_col = col_by_field["stebbs"]
         try:
-            raw_stebbsmethod = df.loc[grid_id, ("stebbsmethod", "0")]
+            raw_stebbsmethod = df.loc[grid_id, (stebbs_col, "0")]
         except KeyError:
             stebbsmethod = int(StebbsMethod.NONE)
         else:
-            stebbsmethod = _parse_strict_df_int(raw_stebbsmethod, "stebbsmethod")
+            stebbsmethod = _parse_strict_df_int(raw_stebbsmethod, stebbs_col)
         if stebbsmethod not in (0, 1, 2):
             raise ValueError(
-                f"Invalid stebbsmethod value {stebbsmethod}; expected 0, 1, or 2"
+                f"Invalid {stebbs_col} value {stebbsmethod}; expected 0, 1, or 2"
             )
         # Both legacy stebbsmethod codes 1 and 2 enable STEBBS (gh#2694).
         stebbs_props: dict = {
             "enabled": RefValue(stebbsmethod != 0),
         }
+        stebbs_cols = folded_bridge_columns("ModelPhysics", "stebbs")
         stebbs_col_defaults = {
-            "capacitance": ("rcmethod", RCMethod.DEFAULT),
-            "setpoint": ("setpointmethod", SetpointMethod.CONSTANT),
-            "same_albedo_wall": ("same_albedo_wall", SameAlbedoWall.DISABLED),
-            "same_albedo_roof": ("same_albedo_roof", SameAlbedoRoof.DISABLED),
-            "same_emissivity_wall": (
-                "same_emissivity_wall",
-                SameEmissivityWall.DISABLED,
-            ),
-            "same_emissivity_roof": (
-                "same_emissivity_roof",
-                SameEmissivityRoof.DISABLED,
-            ),
+            member_name: (stebbs_cols.get(member_name, member_name), default_enum)
+            for member_name, default_enum in (
+                ("capacitance", RCMethod.DEFAULT),
+                ("setpoint", SetpointMethod.CONSTANT),
+                ("same_albedo_wall", SameAlbedoWall.DISABLED),
+                ("same_albedo_roof", SameAlbedoRoof.DISABLED),
+                ("same_emissivity_wall", SameEmissivityWall.DISABLED),
+                ("same_emissivity_roof", SameEmissivityRoof.DISABLED),
+            )
         }
         for member_name, (col_name, default_enum) in stebbs_col_defaults.items():
             try:

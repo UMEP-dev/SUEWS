@@ -4,7 +4,7 @@ from enum import Enum, StrEnum
 import inspect
 import math
 import numbers
-from typing import Any, ClassVar, List, Optional, Union
+from typing import Any, ClassVar, List, Literal, Optional, Union
 import warnings
 
 import numpy as np
@@ -848,6 +848,21 @@ DEPRECATED_STEBBS_SWITCHES: tuple[str, ...] = (
 )
 
 
+InactiveSwitch = Literal["selector", "placeholder", "boolean", "invalid"]
+
+
+def classify_inactive_stebbs_switch(field_name: str, raw: Any) -> tuple[InactiveSwitch, Any]:
+    """Distinguish disabled selector codes from permissible inactive scalars."""
+    if field_name not in DEPRECATED_STEBBS_SWITCHES and is_bool_scalar_or_wrapped(raw):
+        return "boolean", raw
+    if StebbsPhysics._is_valid_subordinate_switch_input(field_name, raw):
+        return "selector", raw
+    ok, normalised = normalise_inactive_stebbs_scalar(
+        raw, allow_null=True, allow_string=True, int_preferred=True
+    )
+    return ("placeholder", normalised) if ok else ("invalid", raw)
+
+
 class StebbsPhysics(DataModelBase):
     """
     STEBBS (Surface Temperature Energy Balance Based Scheme) physics switches.
@@ -1077,23 +1092,12 @@ class StebbsPhysics(DataModelBase):
         stripped: dict[str, Any] = {}
         for key, val in values.items():
             if key in cls._STEBBS_SUBORDINATE_SWITCH_ENUMS:
-                if (
-                    key not in DEPRECATED_STEBBS_SWITCHES
-                    and is_bool_scalar_or_wrapped(val)
-                ):
+                state, normalised = classify_inactive_stebbs_switch(key, val)
+                if state == "boolean":
                     raise ValueError(
                         f"{cls.__name__}.{key} cannot be a boolean, got {val!r}"
                     )
-                if cls._is_valid_subordinate_switch_input(key, val):
-                    stripped[key] = val
-                    continue
-                ok, normalised = normalise_inactive_stebbs_scalar(
-                    val,
-                    allow_null=True,
-                    allow_string=True,
-                    int_preferred=True,
-                )
-                if ok:
+                if state == "placeholder":
                     stashed[key] = normalised
                     continue
             stripped[key] = val
@@ -2535,16 +2539,14 @@ class OutputControl(DataModelBase):
     @model_validator(mode="after")
     def _warn_provisional_groups(self):
         """Warn early when 'groups' names a provisional group without opt-in."""
-        list_provisional = sorted(set(self.groups or ()) & PROVISIONAL_OUTPUT_GROUPS)
-        if list_provisional and not self.include_provisional:
-            warnings.warn(
-                f"output.groups names provisional group(s) "
-                f"{', '.join(list_provisional)}, whose variables may change "
-                "between releases. Saving them will stop with an error unless "
-                "output.include_provisional is true.",
-                UserWarning,
-                stacklevel=_user_warning_stacklevel(),
-            )
+        # Validation imports the model switch definitions during initialisation.
+        from ..validation.rules.advisory import (  # ruff: ignore[import-outside-top-level]
+            check_output_provisional_groups,
+        )
+
+        message = check_output_provisional_groups(self.groups, self.include_provisional)
+        if message:
+            warnings.warn(message, UserWarning, stacklevel=_user_warning_stacklevel())
         return self
 
 

@@ -30,13 +30,11 @@ from ...core.type import (
 from ..applicability import thaw_for_source_view
 from ..core.yaml_helpers import (
     DLSCheck,
-    _is_stebbs_nested_block,
-    _legacy_stebbs_master_value,
-    _parse_stebbs_enabled_value,
     get_ref_or_bare,
     get_stebbs_block,
-    get_stebbsmethod_value,
     get_value_safe,
+    read_section,
+    read_stebbs_master,
     resolve_dst_schedule,
 )
 from ..required_fields import STEBBS_PARAMETERISED_WALL_BULK_REQUIRED
@@ -44,7 +42,15 @@ from ..rules.hard_invariants import (
     check_land_cover_fraction_sum,
     coerce_land_cover_fraction,
 )
-from ..rules.typed_view import as_float, method_code
+from ..rules.typed_view import (
+    Kind,
+    as_float,
+    method_code,
+    model_land_cover_fractions,
+    model_mapping,
+    read_field,
+    surface_fraction,
+)
 from .document import (
     ConfigDocument,
     ConfigPatch,
@@ -662,7 +668,7 @@ def _plan_roof_wall_temperature_patches(
         if not isinstance(array, (list, tuple)):
             continue
         for element_idx, element in enumerate(array):
-            if not isinstance(element, Mapping):
+            if model_mapping(element) is None:
                 continue
             elem_patches, updated_params = _plan_element_temperature_patches(
                 element,
@@ -690,44 +696,33 @@ def _plan_roof_wall_temperature_patches(
 
 def _iter_sites(yaml_data: Mapping[str, Any]) -> Sequence[Any]:
     """Return ``sites`` as a sequence, or ``()`` when absent, null, or non-sequence."""
-    sites = yaml_data.get("sites")
+    sites = yaml_data.get("sites") if model_mapping(yaml_data) is not None else None
     if isinstance(sites, (list, tuple)):
         return sites
     return ()
 
 
-def _read_physics_mapping(yaml_data: Mapping[str, Any]) -> Mapping[str, Any]:
-    """Return ``model.physics`` as a mapping, or ``{}`` when absent/malformed."""
-    model = yaml_data.get("model")
-    if not isinstance(model, Mapping):
-        return {}
-    physics = model.get("physics")
-    return physics if isinstance(physics, Mapping) else {}
+def _read_physics_mapping(yaml_data: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """Reject unsafe controllers before a planner can apply omitted defaults."""
+    physics = read_section(yaml_data, "model", "physics").or_default()
+    if physics is None:
+        return None
+    physics = thaw_for_source_view(physics)
+    master = read_stebbs_master(physics)
+    if master.shape in {"mixed_malformed_block", "unreadable_legacy_scalar"}:
+        return None
+    return physics
 
 
 def _stebbs_enabled_state(physics: Mapping[str, Any]) -> bool | None:
-    """Return ``True``/``False`` for STEBBS activation (or ``None`` when omitted), without reading ``parameter_source``."""
-    if not isinstance(physics, Mapping) or "stebbs" not in physics:
-        return None
-    raw_stebbs = thaw_for_source_view(physics["stebbs"])
-    if _is_stebbs_nested_block(raw_stebbs):
-        if not raw_stebbs:
-            return None
-        if "enabled" not in raw_stebbs:
-            return False
-        raw_enabled = raw_stebbs["enabled"]
-        if isinstance(raw_enabled, Mapping) and not (
-            "value" in raw_enabled and set(raw_enabled) <= {"value", "ref"}
-        ):
-            raise InvalidFieldValue(
-                "model.physics.stebbs.enabled",
-                "model.physics.stebbs.enabled expects a boolean value.",
-            )
-        return _parse_stebbs_enabled_value(unwrap_entry(raw_enabled))
-    legacy = _legacy_stebbs_master_value(raw_stebbs)
-    if legacy is None:
-        return None
-    return legacy != 0
+    code = read_stebbs_master(physics).code
+    return None if code is None else code != 0
+
+
+def _stebbs_switch(physics, key):
+    block = get_stebbs_block(physics)
+    raw = read_scalar(block, key)
+    return None if isinstance(raw, bool) else method_code(raw, key)
 
 
 def plan_surface_temperature_patches(
@@ -742,14 +737,18 @@ def plan_surface_temperature_patches(
     plan = PatchPlan()
     month = datetime.strptime(start_date, "%Y-%m-%d").month
     physics = _read_physics_mapping(yaml_data)
+    if physics is None:
+        return plan
     stebbs_enabled = _stebbs_enabled_state(physics) is not False
 
     for site_idx, site in enumerate(_iter_sites(yaml_data)):
         if not isinstance(site, Mapping):
             continue
-        props = site.get("properties") or {}
-        initial_states = site.get("initial_states") or {}
-        stebbs = props.get("stebbs") if isinstance(props, Mapping) else None
+        props = _site_properties(site)
+        initial_states = read_section(site, "initial_states").or_default()
+        if props is None or initial_states is None:
+            continue
+        stebbs = read_section(props, "stebbs").mapping
         gid = site_gridid(site)
 
         lat = read_scalar(props, "lat")
@@ -763,7 +762,7 @@ def plan_surface_temperature_patches(
 
         for surface_type in SURFACE_TYPES:
             surf = initial_states.get(surface_type)
-            if not isinstance(surf, Mapping):
+            if model_mapping(surf) is None:
                 continue
             elem_patches, updated_params = _plan_element_temperature_patches(
                 surf,
@@ -819,30 +818,30 @@ def plan_surface_temperature_patches(
     return plan
 
 
+def _site_properties(site):
+    """Only plan writes through literal site and property mappings."""
+    return read_section(site, "properties").or_default()
+
+
 def plan_land_cover_fraction_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
     """Plan auto-correction patches for small floating-point ``sfr`` sum drift."""
     plan = PatchPlan()
 
     for site_idx, site in enumerate(_iter_sites(yaml_data)):
-        if not isinstance(site, Mapping):
+        props = _site_properties(site)
+        if props is None:
             continue
-        props = site.get("properties") or {}
-        land_cover = props.get("land_cover") if isinstance(props, Mapping) else None
-        if not isinstance(land_cover, Mapping) or not land_cover:
+        land_cover = props.get("land_cover")
+        if model_mapping(land_cover) is None or not land_cover:
             continue
         gid = site_gridid(site)
 
-        surface_fractions: dict[str, Any] = {}
-        for surface_type, raw_surface in land_cover.items():
-            surface_props = unwrap_entry(raw_surface)
-            if isinstance(surface_props, Mapping):
-                sfr_value = get_ref_or_bare(surface_props, "sfr")
-                if sfr_value is not None:
-                    coerced = coerce_land_cover_fraction(sfr_value)
-                    surface_fractions[surface_type] = (
-                        coerced if coerced is not None else sfr_value
-                    )
-
+        # Judge the same total the ``land_cover`` rule and the model see,
+        # including default fractions of omitted surfaces.
+        fractions = {name: entry for name, entry, _ in model_land_cover_fractions(land_cover) or ()}
+        if any(entry.state in {"malformed", "placeholder"} for entry in fractions.values()):
+            continue
+        surface_fractions = {name: entry.value for name, entry in fractions.items() if entry.state == "value"}
         if not surface_fractions:
             continue
 
@@ -855,8 +854,8 @@ def plan_land_cover_fraction_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
             continue
 
         max_surface = sum_check.max_surface
-        raw_old_sfr = get_ref_or_bare(unwrap_entry(land_cover[max_surface]), "sfr")
-        old_value = float(surface_fractions[max_surface])
+        old_value = surface_fractions[max_surface]
+        original = fractions[max_surface]
         new_value = old_value + sum_check.correction
 
         plan.patches.append(
@@ -864,8 +863,9 @@ def plan_land_cover_fraction_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                 path=f"sites[{site_idx}].properties.land_cover.{max_surface}.sfr",
                 action="set",
                 new_value=new_value,
-                old_value=raw_old_sfr if raw_old_sfr is not None else old_value,
-                had_original=True,
+                old_value=unwrap_entry(original.raw) if original.raw is not None else old_value,
+                # A defaulted fraction is written explicitly for the first time.
+                had_original=original.raw is not None,
                 source="land_cover_fraction",
             )
         )
@@ -889,6 +889,19 @@ def plan_land_cover_fraction_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
     return plan
 
 
+def _safe_cleanup_tree(block: Mapping) -> bool:
+    """Withhold bulk edits through mixed sections or wrapped sub-models."""
+    for key, child in block.items():
+        if key == "ref" or not isinstance(child, Mapping):
+            continue
+        if "value" in child:
+            if not is_ref_wrapper(child) or isinstance(child["value"], Mapping):
+                return False
+        elif not _safe_cleanup_tree(child):
+            return False
+    return True
+
+
 def _plan_disabled_stebbs_patches(
     plan: PatchPlan,
     sites: Any,
@@ -902,11 +915,13 @@ def _plan_disabled_stebbs_patches(
     for site_idx, site in enumerate(sites):
         if not isinstance(site, Mapping):
             continue
-        props = site.get("properties") or {}
+        props = _site_properties(site)
+        if props is None:
+            continue
         gid = site_gridid(site)
         for block_name in ("stebbs", "building_archetype"):
-            block = props.get(block_name)
-            if not isinstance(block, (Mapping, list, tuple)) or not block:
+            block = read_section(props, block_name).mapping
+            if not block or not _safe_cleanup_tree(block):
                 continue
             # Preserve STEBBS temperature fields actively consumed by EHC
             # implicit boundaries or DyOHM deep-soil temperature (#2363).
@@ -971,8 +986,8 @@ def _plan_site_disabled_biogenic_patches(
     biogenic_patches: list[ConfigPatch] = []
     biogenic_surfaces_hit: list[str] = []
     for surface in BIOGENIC_SURFACES:
-        surface_props = land_cover.get(surface)
-        if not isinstance(surface_props, Mapping):
+        surface_props = read_section(land_cover, surface).mapping
+        if surface_props is None:
             continue
         surface_hit = False
         for param in BIOGENIC_CO2_PARAMS:
@@ -1065,11 +1080,12 @@ def _plan_disabled_co2_patches(
     for site_idx, site in enumerate(sites):
         if not isinstance(site, Mapping):
             continue
-        props = site.get("properties") or {}
+        props = _site_properties(site)
+        if props is None:
+            continue
         gid = site_gridid(site)
-        anth_emis = props.get("anthropogenic_emissions") or {}
-        co2_block = anth_emis.get("co2") if isinstance(anth_emis, Mapping) else None
-        if isinstance(co2_block, Mapping) and co2_block:
+        co2_block = read_section(props, "anthropogenic_emissions", "co2").mapping
+        if co2_block and _safe_cleanup_tree(co2_block):
             nullifiable = _collect_co2_nullifiable_paths(
                 co2_block, skip_keys=co2_skip_keys
             )
@@ -1117,8 +1133,8 @@ def _plan_disabled_co2_patches(
                     )
                 )
 
-        land_cover = props.get("land_cover") or {}
-        if isinstance(land_cover, Mapping):
+        land_cover = read_section(props, "land_cover").mapping
+        if land_cover is not None:
             _plan_site_disabled_biogenic_patches(plan, site_idx, gid, land_cover)
 
 
@@ -1128,8 +1144,13 @@ def plan_model_dependent_nullification_patches(
     """Plan nullification patches for disabled STEBBS and CO2 options without copying."""
     plan = PatchPlan()
     physics = _read_physics_mapping(yaml_data)
+    if physics is None:
+        return plan
     sites = _iter_sites(yaml_data)
 
+    emissions = physics.get("emissions")
+    if isinstance(emissions, Mapping) and not _safe_cleanup_tree({"emissions": emissions}):
+        return plan
     if _stebbs_enabled_state(physics) is False:
         shared_temps = resolve_stebbs_shared_temp_fields(physics)
         _plan_disabled_stebbs_patches(
@@ -1465,15 +1486,17 @@ def plan_rcmethod_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
     """Plan outer heat-capacity fraction patches when ``capacitance == 0`` and STEBBS is on."""
     plan = PatchPlan()
     physics = _read_physics_mapping(yaml_data)
-    rcmethod_value = get_value_safe(get_stebbs_block(physics), "capacitance")
+    if physics is None:
+        return plan
+    rcmethod_value = _stebbs_switch(physics, "capacitance")
 
     if rcmethod_value == 0 and _stebbs_enabled_state(physics) is not False:
         for site_idx, site in enumerate(_iter_sites(yaml_data)):
-            if not isinstance(site, Mapping):
+            props = _site_properties(site)
+            if props is None:
                 continue
-            props = site.get("properties") or {}
-            building_archetype = props.get("building_archetype") or {}
-            if not isinstance(building_archetype, Mapping):
+            building_archetype = props.get("building_archetype", {})
+            if model_mapping(building_archetype) is None:
                 continue
             gid = site_gridid(site)
 
@@ -1513,16 +1536,18 @@ def plan_setpointmethod_patches(
     """Plan setpoint scalar/profile cleanup patches based on ``stebbs.setpoint``."""
     plan = PatchPlan()
     physics = _read_physics_mapping(yaml_data)
-    if skip_when_stebbs_off and _stebbs_enabled_state(physics) is False:
+    if physics is None:
+        return plan
+    if _stebbs_enabled_state(physics) is False and skip_when_stebbs_off:
         return plan
 
-    setpointmethod = get_value_safe(get_stebbs_block(physics), "setpoint")
+    setpointmethod = _stebbs_switch(physics, "setpoint")
     for site_idx, site in enumerate(_iter_sites(yaml_data)):
-        if not isinstance(site, Mapping):
+        props = _site_properties(site)
+        if props is None:
             continue
-        props = site.get("properties") or {}
-        building_archetype = props.get("building_archetype") or {}
-        if not isinstance(building_archetype, Mapping):
+        building_archetype = props.get("building_archetype", {})
+        if model_mapping(building_archetype) is None:
             continue
         gid = site_gridid(site)
 
@@ -1561,11 +1586,11 @@ def plan_setpointmethod_patches(
                 "profile_setpoint_temperature_cooling_air",
             ):
                 profile = building_archetype.get(prof_param)
-                if not isinstance(profile, Mapping):
+                if model_mapping(profile) is None:
                     continue
                 for daytype in ("working_day", "holiday"):
                     day_profile = profile.get(daytype)
-                    if not isinstance(day_profile, Mapping):
+                    if model_mapping(day_profile) is None or not _safe_cleanup_tree(day_profile):
                         continue
                     if collect_nullifiable_paths(day_profile):
                         orig_values = collect_nullifiable_values(day_profile, prefix="")
@@ -1617,15 +1642,15 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
     DEFAULT_SOILSTORE_MM = 150.0
     plan = PatchPlan()
     for site_idx, site in enumerate(_iter_sites(yaml_data)):
-        if not isinstance(site, Mapping):
+        props = _site_properties(site)
+        if props is None:
             continue
-        props = site.get("properties") or {}
-        land_cover = props.get("land_cover") if isinstance(props, Mapping) else None
-        if not isinstance(land_cover, Mapping):
+        land_cover = props.get("land_cover")
+        if model_mapping(land_cover) is None:
             continue
         has_initial_states = "initial_states" in site
         initial_states = site.get("initial_states")
-        if has_initial_states and not isinstance(initial_states, Mapping):
+        if has_initial_states and model_mapping(initial_states) is None:
             continue
         gid = site_gridid(site)
 
@@ -1633,33 +1658,31 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
             if surface_type == "water":
                 continue
             surf_props = land_cover.get(surface_type)
-            if not isinstance(surf_props, Mapping):
+            if model_mapping(surf_props) is None:
                 continue
-            sfr = coerce_land_cover_fraction(get_ref_or_bare(surf_props, "sfr", 0))
+            sfr = surface_fraction(surf_props)
             if sfr is None or sfr <= 0:
                 continue
             if isinstance(initial_states, Mapping) and surface_type in initial_states:
                 surf_state = initial_states.get(surface_type)
-                if not isinstance(surf_state, Mapping):
+                if model_mapping(surf_state) is None:
                     continue
             else:
                 surf_state = None
             if isinstance(surf_state, Mapping) and "soilstore" in surf_state:
                 state_key = "soilstore"
                 had_original = True
-                cur_raw = get_ref_or_bare(surf_state, state_key)
             elif isinstance(surf_state, Mapping) and "soilstore_id" in surf_state:
                 state_key = "soilstore_id"
                 had_original = True
-                cur_raw = get_ref_or_bare(surf_state, state_key)
             else:
                 state_key = "soilstore"
                 had_original = False
-                cur_raw = DEFAULT_SOILSTORE_MM
-            if "soil_store_capacity" in surf_props:
-                cap = as_float(surf_props.get("soil_store_capacity"))
-            else:
-                cap = as_float(surf_props.get("soilstorecap"))
+            current = read_field(surf_state, state_key, Kind.FLOAT, default=DEFAULT_SOILSTORE_MM)
+            if current.state in {"malformed", "placeholder"}:
+                continue
+            cur_raw = current.or_none()
+            cap = read_field(surf_props, "soil_store_capacity", default=surf_props.get("soilstorecap")).or_none()
             if cap is None or cap < SOILSTORE_MIN_MM:
                 continue
             init_val = round(max(SOILSTORE_MIN_MM, 0.5 * cap), 6)
@@ -1734,12 +1757,13 @@ def detect_wwr_same_surface_contradictions(
     exact archetype properties to be non-null and equal to wall layers.
     """
     physics = _read_physics_mapping(yaml_data)
+    if physics is None:
+        return []
     try:
         if _stebbs_enabled_state(physics) is not True:
             return []
-        stebbs_phys = get_stebbs_block(physics)
-        same_albedo_wall = get_value_safe(stebbs_phys, "same_albedo_wall")
-        same_emissivity_wall = get_value_safe(stebbs_phys, "same_emissivity_wall")
+        same_albedo_wall = _stebbs_switch(physics, "same_albedo_wall")
+        same_emissivity_wall = _stebbs_switch(physics, "same_emissivity_wall")
     except (InvalidFieldValue, TypeError, ValueError):
         return []
     if same_albedo_wall != 1 and same_emissivity_wall != 1:
@@ -1747,13 +1771,13 @@ def detect_wwr_same_surface_contradictions(
 
     contradictions: list[tuple[int, Any, str]] = []
     for site_idx, site in enumerate(_iter_sites(yaml_data)):
-        if not isinstance(site, Mapping):
+        props = _site_properties(site)
+        if props is None:
             continue
-        props = site.get("properties") or {}
-        bldgarc = props.get("building_archetype") if isinstance(props, Mapping) else None
-        if not isinstance(bldgarc, Mapping):
+        bldgarc = props.get("building_archetype")
+        if model_mapping(bldgarc) is None:
             continue
-        wwr = read_scalar(bldgarc, "ratio_window_to_wall")
+        wwr = read_field(bldgarc, "ratio_window_to_wall").or_none()
         if wwr != 1.0:
             continue
         gid = site_gridid(site)
@@ -1785,14 +1809,12 @@ def plan_stebbsmethod_wwr_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
     """
     plan = PatchPlan()
     physics = _read_physics_mapping(yaml_data)
-    if _stebbs_enabled_state(physics) is not True:
+    if physics is None or _stebbs_enabled_state(physics) is not True:
         return plan
     wall_arch_params = WALL_PARAMS_ARCHETYPE
     # ``method_code`` reads every accepted spelling of the selector: its number,
     # its name or alias, an enum member, and any of those in a value wrapper.
-    capacitance = method_code(
-        get_value_safe(get_stebbs_block(physics), "capacitance"), "capacitance"
-    )
+    capacitance = _stebbs_switch(physics, "capacitance")
     if capacitance == RCMethod.PARAMETERISE.value:
         wall_arch_params = tuple(
             param
@@ -1801,14 +1823,14 @@ def plan_stebbsmethod_wwr_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
         )
 
     for site_idx, site in enumerate(_iter_sites(yaml_data)):
-        if not isinstance(site, Mapping):
+        props = _site_properties(site)
+        if props is None:
             continue
-        props = site.get("properties") or {}
-        stebbs = props.get("stebbs")
-        bldgarc = props.get("building_archetype")
+        stebbs = model_mapping(props.get("stebbs"))
+        bldgarc = model_mapping(props.get("building_archetype"))
         gid = site_gridid(site)
 
-        wwr = read_scalar(bldgarc, "ratio_window_to_wall") if isinstance(bldgarc, Mapping) else None
+        wwr = read_field(bldgarc, "ratio_window_to_wall").or_none()
         if wwr == 0.0:
             stebbs_params = WINDOW_PARAMS_STEBBS
             arch_params = WINDOW_PARAMS_ARCHETYPE
@@ -1820,7 +1842,7 @@ def plan_stebbsmethod_wwr_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
         else:
             continue
 
-        if isinstance(stebbs, Mapping):
+        if stebbs is not None:
             for param in stebbs_params:
                 if param in stebbs:
                     old_val = get_ref_or_bare(stebbs, param)
@@ -1847,7 +1869,7 @@ def plan_stebbsmethod_wwr_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                             )
                         )
 
-        if isinstance(bldgarc, Mapping):
+        if bldgarc is not None:
             for param in arch_params:
                 if param in bldgarc:
                     old_val = get_ref_or_bare(bldgarc, param)

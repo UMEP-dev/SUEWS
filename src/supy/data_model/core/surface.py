@@ -663,22 +663,24 @@ class SurfaceProperties(DataModelBase):
         (``None``); when False (post-load handoff validation), any non-null
         inapplicable destination including ``0.0`` is rejected.
         """
+        from ..validation.rules.land_cover_kernels import (  # ruff: ignore[import-outside-top-level]
+            check_surface_water_distribution,
+        )
+
         resolved_type = surface_type or self._surface_type
         if resolved_type is None:
             raise ValueError(
                 "Surface type must be set before validating water distribution"
             )
-        if resolved_type == SurfaceType.WATER:
-            if self.waterdist is not None:
-                raise ValueError("Water surface should not have water distribution")
-            return
-
         is_active = self._is_active_surface()
-        if self.waterdist is None:
-            if is_active:
-                raise ValueError(
-                    f"Water distribution required for {resolved_type.value}"
-                )
+        if resolved_type == SurfaceType.WATER or self.waterdist is None:
+            error = check_surface_water_distribution(
+                resolved_type.value,
+                None if self.waterdist is None else {},
+                active=is_active,
+            )
+            if error is not None:
+                raise ValueError(error)
             return
         if not isinstance(self.waterdist, WaterDistribution):
             raise ValueError(
@@ -1724,6 +1726,10 @@ class WallLayer(BuildingLayer):
         return serialise_relaxed_ref_float(value, handler)
 
 
+# Number of roof and wall facets in the default ``VerticalLayers`` lists.
+DEFAULT_FACET_LAYER_COUNT = 3
+
+
 class VerticalLayers(DataModelBase):
     """SPARTACUS-Surface vertical layers and their roof and wall facets.
 
@@ -2181,7 +2187,7 @@ class VerticalLayers(DataModelBase):
         },
     )
     roofs: List[RoofLayer] = Field(
-        default_factory=lambda: [RoofLayer(), RoofLayer(), RoofLayer()],
+        default_factory=lambda: [RoofLayer() for _ in range(DEFAULT_FACET_LAYER_COUNT)],
         description=(
             "Properties of horizontal roof facets at the upper boundary of "
             "each SPARTACUS vertical layer, ordered from the lowest layer upward; "
@@ -2190,7 +2196,7 @@ class VerticalLayers(DataModelBase):
         json_schema_extra={"display_name": "Roofs"},
     )
     walls: List[WallLayer] = Field(
-        default_factory=lambda: [WallLayer(), WallLayer(), WallLayer()],
+        default_factory=lambda: [WallLayer() for _ in range(DEFAULT_FACET_LAYER_COUNT)],
         description=(
             "Properties of vertical wall facets spanning each SPARTACUS vertical "
             "layer, ordered from the lowest layer upward; length must be nlayer"

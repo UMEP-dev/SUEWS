@@ -188,9 +188,7 @@ def source_view(mapping: Any, extra: tuple[str, ...] = (NLAYER,)) -> Any:
 
 
 def _is_block(node: Any) -> bool:
-    return isinstance(node, Mapping) and not (
-        "value" in node and set(node) <= {"value", "ref"}
-    )
+    return isinstance(node, Mapping) and "value" not in node
 
 
 def _set_state(

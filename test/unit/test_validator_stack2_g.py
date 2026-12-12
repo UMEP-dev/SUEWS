@@ -449,6 +449,12 @@ def test_patch_plan_normalised_and_phase_b_planners_carry_original_values() -> N
                     "land_cover": {
                         "paved": {"sfr": "0.600002"},
                         "bldgs": {"sfr": {"value": 0.4, "ref": {"ID": "b"}}},
+                        # Omitted surfaces default to sfr = 1/7 in the model.
+                        "evetr": {"sfr": 0.0},
+                        "dectr": {"sfr": 0.0},
+                        "grass": {"sfr": 0.0},
+                        "bsoil": {"sfr": 0.0},
+                        "water": {"sfr": 0.0},
                     },
                     "stebbs": {
                         "internal_shading": {"value": 1, "ref": {"ID": "sh"}},

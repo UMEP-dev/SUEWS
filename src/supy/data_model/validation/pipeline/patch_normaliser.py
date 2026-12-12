@@ -57,6 +57,7 @@ from .document import (
     _prepare_working_dict,
     _resolve_patch_write_metadata,
     apply_nullify_tree_at_tokens,
+    canonical_wrapper,
     canonicalise_token,
     deep_freeze,
     find_first_created_ancestor,
@@ -405,8 +406,9 @@ def _classify_raw_entry(
     """Extract ``(had_original, unwrapped_old_value, original_style, original_ref)``."""
     if raw_entry is _MISSING:
         return False, None, None, None
+    raw_entry = canonical_wrapper(raw_entry)
     if is_ref_only(raw_entry):
-        ref_val = raw_entry.get("ref")
+        ref_val = canonical_wrapper(raw_entry.get("ref"))
         return (
             True,
             None,
@@ -414,7 +416,7 @@ def _classify_raw_entry(
             deep_freeze(ref_val) if isinstance(ref_val, Mapping) else None,
         )
     if is_ref_wrapper(raw_entry):
-        ref_val = raw_entry.get("ref")
+        ref_val = canonical_wrapper(raw_entry.get("ref"))
         return (
             True,
             _copy_payload(raw_entry["value"]),
@@ -629,7 +631,9 @@ def _apply_atomic_set(
 ) -> tuple[ConfigPatch, Any]:
     raw_before = read_raw_tokens(working, tokens, default=_MISSING)
     had_original, old_val, orig_style, orig_ref = _classify_raw_entry(raw_before)
-    raw_snapshot = _copy_payload(raw_before) if had_original else _UNSET
+    raw_snapshot = (
+        _copy_payload(canonical_wrapper(raw_before)) if had_original else _UNSET
+    )
     created_ancestor = find_first_created_ancestor(working, tokens)
     forward_style, forward_ref, forward_has_ref = _resolve_patch_write_metadata(patch)
     applied = write_tokens(

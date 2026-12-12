@@ -1083,6 +1083,25 @@ def _safe_snapshot_copy(
     )
 
 
+def snapshot_reference(value: Any) -> Any:
+    """Export native and frozen reference leaves through one detached snapshot."""
+    from ...core.type import Reference, RefValue  # ruff: ignore[import-outside-top-level]
+
+    raw = _PROXY_STATE[id(value)][0] if isinstance(value, ReadOnlyModelProxy) else value
+    if isinstance(raw, Reference):
+        return _safe_snapshot_copy(raw.model_dump(exclude_none=True))
+    if isinstance(raw, RefValue):
+        result = {"value": _safe_snapshot_copy(raw.value)}
+        if raw.ref is not None:
+            result["ref"] = (
+                snapshot_reference(raw.ref)
+                if isinstance(raw.ref, Reference)
+                else _safe_snapshot_copy(raw.ref)
+            )
+        return result
+    return value
+
+
 def _snapshot_enum_extra_attrs(member: Enum) -> Mapping[str, Any]:
     """Snapshot and freeze non-private custom attributes on *member* without custom hooks."""
     attrs: dict[str, Any] = {}

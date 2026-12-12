@@ -83,6 +83,12 @@ def test_get_and_set_ref_or_bare_helpers():
     assert container["missing"] == {"value": 0.45}
 
 
+def _zero_other_surfaces(*kept):
+    """Zero the surfaces a fixture omits, which the model gives ``sfr = 1/7``."""
+    surfaces = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
+    return {name: {"sfr": 0.0} for name in surfaces if name not in kept}
+
+
 @pytest.mark.parametrize(
     ("paved_sfr", "bldgs_sfr", "expected_paved"),
     [
@@ -103,6 +109,7 @@ def test_adjust_land_cover_fractions_bare_and_ref_preserved(
                     "land_cover": {
                         "paved": {"sfr": paved_sfr},
                         "bldgs": {"sfr": bldgs_sfr},
+                        **_zero_other_surfaces("paved", "bldgs"),
                     }
                 },
             }
@@ -124,6 +131,7 @@ def test_adjust_land_cover_fractions_bare_and_ref_preserved(
                     "land_cover": {
                         "paved": {"sfr": {"value": paved_sfr, "ref": dict(ref_meta)}},
                         "bldgs": {"sfr": bldgs_sfr},
+                        **_zero_other_surfaces("paved", "bldgs"),
                     }
                 },
             }
@@ -148,6 +156,7 @@ def test_validate_land_cover_consistency_bare_and_ref():
                         "land_cover": {
                             "paved": {"sfr": 0.6},
                             "bldgs": {"sfr": {"value": 0.4, "ref": {"desc": "GIS"}}},
+                            **_zero_other_surfaces("paved", "bldgs"),
                         }
                     },
                 }
@@ -167,6 +176,7 @@ def test_validate_land_cover_consistency_bare_and_ref():
                         "land_cover": {
                             "paved": {"sfr": 0.5},
                             "bldgs": {"sfr": 0.3},
+                            **_zero_other_surfaces("paved", "bldgs"),
                         }
                     },
                 }
@@ -548,7 +558,12 @@ def _single_surface_site(surface_props, surface="paved"):
         "sites": [
             {
                 "gridiv": 1,
-                "properties": {"land_cover": {surface: surface_props}},
+                "properties": {
+                    "land_cover": {
+                        **_zero_other_surfaces(surface),
+                        surface: surface_props,
+                    }
+                },
             }
         ]
     }

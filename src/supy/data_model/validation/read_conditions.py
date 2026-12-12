@@ -745,6 +745,8 @@ def _lookup(config: Any, segments: list[str]) -> Any:
             except (ValueError, IndexError):
                 return None
         elif isinstance(value, Mapping):
+            if "value" in value:
+                return None
             value = value.get(seg)
         else:
             value = getattr(value, seg, None)

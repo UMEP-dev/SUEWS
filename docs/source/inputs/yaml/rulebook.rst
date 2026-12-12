@@ -6,7 +6,7 @@
 Validation rulebook
 ===================
 
-This page lists all 36 rules in the validator's rule catalogue,
+This page lists all 57 rules in the validator's rule catalogue,
 generated from the rule metadata and rule docstrings in SuPy. For how to run
 the validator and read its report, see :ref:`validation`. A few guards built
 into the validation engine itself, such as the checks on the shape of the
@@ -99,6 +99,31 @@ Rule summary
      - ``CONFIG_CONSISTENCY``
      - ``invariant``
      - ``none``
+   * - :ref:`output_stream_chunk <validation-rule-output-stream-chunk>`
+     - ``model.control``
+     - ``MODEL_CONTROL``
+     - ``invariant``
+     - ``none``
+   * - :ref:`output_provisional_groups <validation-rule-output-provisional-groups>`
+     - ``model.control``
+     - ``MODEL_CONTROL``
+     - ``advisory``
+     - ``none``
+   * - :ref:`output_frequency_timestep <validation-rule-output-frequency-timestep>`
+     - ``model.control``
+     - ``MODEL_CONTROL``
+     - ``invariant``
+     - ``none``
+   * - :ref:`output_daylight_timezone <validation-rule-output-daylight-timezone>`
+     - ``model.control``
+     - ``MODEL_CONTROL``
+     - ``invariant``
+     - ``none``
+   * - :ref:`net_radiation_observed_ldown_sample_forcing <validation-rule-net-radiation-observed-ldown-sample-forcing>`
+     - ``model.control``
+     - ``MODEL_CONTROL``
+     - ``advisory``
+     - ``none``
    * - :ref:`forcing_data <validation-rule-forcing-data>`
      - ``model.control``
      - ``FORCING``
@@ -122,6 +147,11 @@ Rule summary
    * - :ref:`option_dependencies <validation-rule-option-dependencies>`
      - ``model.physics``
      - ``MODEL_OPTIONS``
+     - ``invariant``
+     - ``none``
+   * - :ref:`physics_scheme_fields_present <validation-rule-physics-scheme-fields-present>`
+     - ``model.physics``
+     - ``PHYSICS``
      - ``invariant``
      - ``none``
    * - :ref:`experimental_features <validation-rule-experimental-features>`
@@ -159,9 +189,54 @@ Rule summary
      - ``GEOGRAPHY``
      - ``advisory``
      - ``unique``
+   * - :ref:`rsl_building_frontal_area <validation-rule-rsl-building-frontal-area>`
+     - ``sites[*].properties.land_cover``
+     - ``MODEL_OPTIONS``
+     - ``invariant``
+     - ``none``
+   * - :ref:`dyohm_storage_inputs <validation-rule-dyohm-storage-inputs>`
+     - ``sites[*].properties.land_cover``
+     - ``MODEL_OPTIONS``
+     - ``invariant``
+     - ``none``
    * - :ref:`land_cover <validation-rule-land-cover>`
      - ``sites[*].properties.land_cover``
      - ``LAND_COVER``
+     - ``invariant``
+     - ``none``
+   * - :ref:`deciduous_porosity_range <validation-rule-deciduous-porosity-range>`
+     - ``sites[*].properties.land_cover``
+     - ``LAND_COVER``
+     - ``invariant``
+     - ``none``
+   * - :ref:`water_distribution_routing <validation-rule-water-distribution-routing>`
+     - ``sites[*].properties.land_cover``
+     - ``LAND_COVER``
+     - ``invariant``
+     - ``none``
+   * - :ref:`soil_depth_capacity <validation-rule-soil-depth-capacity>`
+     - ``sites[*].properties.land_cover``
+     - ``LAND_COVER``
+     - ``invariant``
+     - ``none``
+   * - :ref:`vegetation_lai_max_positive <validation-rule-vegetation-lai-max-positive>`
+     - ``sites[*].properties.land_cover``
+     - ``LAND_COVER``
+     - ``invariant``
+     - ``none``
+   * - :ref:`drainage_coefficients <validation-rule-drainage-coefficients>`
+     - ``sites[*].properties.land_cover``
+     - ``LAND_COVER``
+     - ``invariant``
+     - ``none``
+   * - :ref:`land_cover_parameters_present <validation-rule-land-cover-parameters-present>`
+     - ``sites[*].properties.land_cover``
+     - ``LAND_COVER``
+     - ``advisory``
+     - ``none``
+   * - :ref:`soil_observation_consistency <validation-rule-soil-observation-consistency>`
+     - ``sites[*].properties.land_cover``
+     - ``SOIL_OBSERVATION``
      - ``invariant``
      - ``none``
    * - :ref:`morphology <validation-rule-morphology>`
@@ -214,6 +289,31 @@ Rule summary
      - ``MODEL_OPTIONS``
      - ``invariant``
      - ``none``
+   * - :ref:`ten_minute_profile_keys <validation-rule-ten-minute-profile-keys>`
+     - ``sites[*].properties.building_archetype`` and ``stebbs``
+     - ``MODEL_OPTIONS``
+     - ``invariant``
+     - ``none``
+   * - :ref:`stebbs_blocks_present <validation-rule-stebbs-blocks-present>`
+     - ``sites[*].properties.building_archetype`` and ``stebbs``
+     - ``MODEL_OPTIONS``
+     - ``experimental_feature``
+     - ``none``
+   * - :ref:`stebbs_ten_minute_profiles_complete <validation-rule-stebbs-ten-minute-profiles-complete>`
+     - ``sites[*].properties.building_archetype`` and ``stebbs``
+     - ``MODEL_OPTIONS``
+     - ``experimental_feature``
+     - ``none``
+   * - :ref:`stebbs_required_parameters <validation-rule-stebbs-required-parameters>`
+     - ``sites[*].properties.building_archetype`` and ``stebbs``
+     - ``MODEL_OPTIONS``
+     - ``experimental_feature``
+     - ``none``
+   * - :ref:`same_surface_property_uniform <validation-rule-same-surface-property-uniform>`
+     - ``sites[*].properties.building_archetype`` and ``stebbs``
+     - ``MODEL_OPTIONS``
+     - ``experimental_feature``
+     - ``none``
    * - :ref:`setpoint <validation-rule-setpoint>`
      - ``sites[*].properties.building_archetype`` and ``stebbs``
      - ``MODEL_OPTIONS``
@@ -249,6 +349,11 @@ Rule summary
      - ``MODEL_OPTIONS``
      - ``advisory``
      - ``unique``
+   * - :ref:`vegetation_albedo_range <validation-rule-vegetation-albedo-range>`
+     - ``sites[*].initial_states``
+     - ``LAND_COVER``
+     - ``invariant``
+     - ``none``
    * - :ref:`veg_albedo <validation-rule-veg-albedo>`
      - ``sites[*].initial_states``
      - ``SEASONAL``
@@ -318,6 +423,96 @@ and failures of the final engine-contract check, are blocking errors too.
 
 ``model.control``
 -----------------
+
+.. _validation-rule-output-stream-chunk:
+
+``output_stream_chunk``
+~~~~~~~~~~~~~~~~~~~~~~~
+
+Check the output interval and both clocks in model validation order.
+
+:Category: ``MODEL_CONTROL``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: output.stream_chunk is set
+:Readiness level: ``config_runnable``
+:Reads: ``model.control.output.stream_chunk``, ``model.control.output.freq``, ``model.control.output.timestamp_reference``, ``model.control.forcing.timestamp_reference``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.other_rules.validate_output_stream_chunk``
+
+.. _validation-rule-output-provisional-groups:
+
+``output_provisional_groups``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Warn when provisional output groups are requested without opt-in.
+
+:Category: ``MODEL_CONTROL``
+:Blocking class: ``advisory``
+:Errors block: no (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``notice`` (all profiles)
+:Applies when: always
+:Readiness level: ``config_runnable``
+:Reads: ``model.control.output.groups``, ``model.control.output.include_provisional``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.other_rules.validate_output_provisional_groups``
+
+.. _validation-rule-output-frequency-timestep:
+
+``output_frequency_timestep``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Check output frequency against the model timestep.
+
+:Category: ``MODEL_CONTROL``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: always
+:Readiness level: ``config_runnable``
+:Reads: ``model.control.output.freq``, ``model.control.tstep``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.other_rules.validate_output_frequency``
+
+.. _validation-rule-output-daylight-timezone:
+
+``output_daylight_timezone``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Report zero offsets and missing daylight-saving dates together.
+
+:Category: ``MODEL_CONTROL``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: output.timestamp_reference is local_standard_time or daylight
+:Readiness level: ``config_runnable``
+:Reads: ``model.control.output.timestamp_reference``, ``sites.*.name``, ``sites.*.properties.timezone``, ``sites.*.properties.anthropogenic_emissions.startdls``, ``sites.*.properties.anthropogenic_emissions.enddls``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.other_rules.validate_output_daylight``
+
+.. _validation-rule-net-radiation-observed-ldown-sample-forcing:
+
+``net_radiation_observed_ldown_sample_forcing``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Check the forcing filename for observed longwave radiation.
+
+:Category: ``MODEL_CONTROL``
+:Blocking class: ``advisory``
+:Errors block: no (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``notice`` (all profiles)
+:Applies when: net_radiation uses observed Ldown (1)
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.net_radiation``, ``model.control.forcing.file``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.other_rules.validate_observed_ldown``
 
 .. _validation-rule-forcing-data:
 
@@ -444,6 +639,33 @@ that need supporting inputs.
 :Reads: ``model.physics``, ``sites.*.properties.land_cover``, ``sites.*.properties.soil_observation``
 :Runs after: :ref:`physics_params <validation-rule-physics-params>`
 :Implementation: ``supy.data_model.validation.catalogue.physics_rules.validate_model_option_dependencies``
+
+.. _validation-rule-physics-scheme-fields-present:
+
+``physics_scheme_fields_present``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Refuse null or non-finite scheme-gated physics fields.
+
+``ohm_inc_qf`` (read by OHM storage heat), ``ehc_surface_coupling`` and
+the implicit EHC controls and indoor resistances (read by EHC storage
+heat) cannot be null while their scheme reads them; when their scheme
+does not read them they must still not be NaN or infinite.
+
+- An omitted field takes its schema default and is not checked.
+- A null ``ohm_inc_qf`` is reported by ``physics_params``, which owns the
+  required physics switches, so this rule does not repeat it.
+
+:Category: ``PHYSICS``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: an OHM or EHC field is read or non-finite
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.storage_heat``, ``model.physics.ohm_inc_qf``, ``model.physics.ehc_surface_coupling``, ``model.physics.control_ehc_stability``, ``model.physics.control_ehc_initial_profile``, ``model.physics.resistance_ehc_indoor_roof``, ``model.physics.resistance_ehc_indoor_wall``
+:Runs after: :ref:`physics_params <validation-rule-physics-params>`
+:Implementation: ``supy.data_model.validation.catalogue.physics_rules.validate_physics_scheme_fields_present``
 
 .. _validation-rule-experimental-features:
 
@@ -622,6 +844,57 @@ pair is never overwritten. Needs a start date.
 ``sites[*].properties.land_cover``
 ----------------------------------
 
+.. _validation-rule-rsl-building-frontal-area:
+
+``rsl_building_frontal_area``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Require the building frontal area index under the variable RSL method.
+
+The variable roughness-sublayer method (``roughness_sublayer`` 2) reads
+the building frontal area index of every site with buildings, so each
+site whose ``land_cover.bldgs.sfr`` is above 0 must set ``faibldg``.
+
+:Category: ``MODEL_OPTIONS``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: roughness_sublayer set to the variable RSL method (2)
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.roughness_sublayer``, ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.land_cover.bldgs``
+:Runs after: :ref:`physics_params <validation-rule-physics-params>`
+:Implementation: ``supy.data_model.validation.catalogue.physics_rules.validate_rsl_building_frontal_area``
+
+.. _validation-rule-dyohm-storage-inputs:
+
+``dyohm_storage_inputs``
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+Require the building inputs of building DyOHM storage heat.
+
+Building DyOHM (``storage_heat`` 6 or 8) computes its coefficients from
+the building thermal layers and the building surface-to-plan-area ratio,
+so every site needs a ``land_cover.bldgs`` block whose
+``thermal_layers`` ``dz``, ``k`` and ``rho_cp`` are non-empty lists of
+finite numbers, and a ``properties.lambda_c`` above 0.
+
+- The STEBBS storage-heat method (7) reads none of these inputs; its
+  SPARTACUS-Surface requirement is checked by ``option_dependencies``.
+- An omitted ``lambda_c`` takes the schema default of 0, which building
+  DyOHM refuses.
+
+:Category: ``MODEL_OPTIONS``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: storage_heat set to building DyOHM (dyohm or dyohm_building)
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.storage_heat``, ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.land_cover.bldgs``, ``sites.*.properties.lambda_c``
+:Runs after: :ref:`physics_params <validation-rule-physics-params>`
+:Implementation: ``supy.data_model.validation.catalogue.physics_rules.validate_dyohm_storage_inputs``
+
 .. _validation-rule-land-cover:
 
 ``land_cover``
@@ -635,6 +908,10 @@ nonzero fraction must carry the parameters SUEWS needs to model it.
 Biogenic CO2 parameters are required only when the emissions method
 enables biogenic CO2.
 
+- Fractions are read as the model builds them: an omitted surface, an
+  empty ``{}`` surface or a surface without ``sfr`` contributes the
+  model default 1/7, while an explicit ``null`` surface or ``sfr: null``
+  contributes nothing.
 - A fraction sum within 1e-6 of 1.0 passes; a deviation up to 1e-4 is
   a non-blocking warning that ``--science-fixes apply`` can normalise;
   a larger deviation, or all fractions zero or missing, is an error.
@@ -659,6 +936,175 @@ enables biogenic CO2.
 :Reads: ``model.physics``, ``sites.*.properties.land_cover``, ``sites.*.properties.vertical_layers``, ``sites.*.initial_states``
 :Runs after: :ref:`physics_params <validation-rule-physics-params>`
 :Implementation: ``supy.data_model.validation.catalogue.other_rules.validate_land_cover_consistency``
+
+.. _validation-rule-deciduous-porosity-range:
+
+``deciduous_porosity_range``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Check the deciduous-tree porosity range.
+
+``porosity_min_deciduous`` and ``porosity_max_deciduous`` must lie in
+[0.1, 0.9], and the minimum must be strictly below the maximum.
+
+:Category: ``LAND_COVER``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: always
+:Readiness level: ``config_runnable``
+:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.land_cover.dectr``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.land_cover_rules.validate_deciduous_porosity_range``
+
+.. _validation-rule-water-distribution-routing:
+
+``water_distribution_routing``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Check each surface's within-grid water routing (``waterdist``).
+
+A supplied block may route only to the destinations its surface owns;
+each supplied fraction is finite in [0, 1]. On an active surface
+(``sfr > 0``) every owning destination is present and they sum to 1.0;
+on an inactive one the sum may not exceed 1.0. The water surface takes
+no block. An explicit zero on a destination the surface does not own is
+accepted, as on load, and an omitted block takes the model's defaults.
+
+:Category: ``LAND_COVER``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: always
+:Readiness level: ``config_runnable``
+:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.land_cover``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.land_cover_rules.validate_water_distribution_routing``
+
+.. _validation-rule-soil-depth-capacity:
+
+``soil_depth_capacity``
+~~~~~~~~~~~~~~~~~~~~~~~
+
+Reject ``soil_depth = 0`` under a positive soil-store capacity.
+
+On an active (``sfr > 0``) non-water surface whose
+``soil_store_capacity`` is positive, a zero ``soil_depth`` leaves the
+capacity with no soil to hold it.
+
+:Category: ``LAND_COVER``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: active non-water surfaces (sfr > 0)
+:Readiness level: ``config_runnable``
+:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.land_cover``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.land_cover_rules.validate_soil_depth_capacity``
+
+.. _validation-rule-vegetation-lai-max-positive:
+
+``vegetation_lai_max_positive``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Require a positive finite ``lai_max`` on active vegetated surfaces.
+
+An explicit ``lai_max`` on an active (``sfr > 0``) evergreen-tree,
+deciduous-tree or grass surface must be a finite number above zero. A
+missing value is left to the missing-parameter checks.
+
+:Category: ``LAND_COVER``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: active vegetated surfaces (sfr > 0)
+:Readiness level: ``config_runnable``
+:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.land_cover``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.land_cover_rules.validate_vegetation_lai_max_positive``
+
+.. _validation-rule-drainage-coefficients:
+
+``drainage_coefficients``
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Check the drainage block of active non-water surfaces.
+
+On an active (``sfr > 0``) non-water surface with a
+``storage_drain_params`` block, ``drain_eq`` must be an exact 32-bit
+integer, and with ``drain_eq`` 1, 2 or 3 both ``drain_coef_1`` and
+``drain_coef_2`` must be finite (zero allowed).
+
+A missing block on an active surface is accepted here, as on load; the
+engine handoff check refuses it before a run.
+
+:Category: ``LAND_COVER``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: active non-water surfaces (sfr > 0)
+:Readiness level: ``config_runnable``
+:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.land_cover``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.land_cover_rules.validate_drainage_coefficients``
+
+.. _validation-rule-land-cover-parameters-present:
+
+``land_cover_parameters_present``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Warn about inconsistent LAI parameters on vegetated surfaces.
+
+For each evergreen-tree, deciduous-tree or grass surface not switched
+off (``sfr`` not zero), warns when ``lai_min`` exceeds ``lai_max`` or
+``base_temperature`` exceeds ``gdd_full``.
+
+Missing land-cover parameters on active surfaces are errors of the
+``land_cover`` rule and are not repeated here.
+
+:Category: ``LAND_COVER``
+:Blocking class: ``advisory``
+:Errors block: no (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``notice`` (all profiles)
+:Applies when: active vegetated surfaces (sfr > 0)
+:Readiness level: ``config_runnable``
+:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.land_cover``
+:Runs after: :ref:`land_cover <validation-rule-land-cover>`
+:Implementation: ``supy.data_model.validation.catalogue.land_cover_rules.check_land_cover_lai_ranges``
+
+.. _validation-rule-soil-observation-consistency:
+
+``soil_observation_consistency``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Check that observed soil moisture describes every contributing soil store.
+
+With ``soil_moisture: observed``, each site needs a
+``soil_observation`` block whose layer starts at the surface
+(``layer_top`` 0) and reaches ``layer_depth`` equal to the
+``soil_depth`` of every active non-water surface, with
+``soil_not_rocks`` in (0, 1] and a positive ``bulk_density`` when
+given. Each such surface needs positive ``soil_depth`` and
+``soil_store_capacity`` and a ``soil_field_capacity`` in (0, 1] that
+can hold the capacity. Sites sharing one forcing file must have
+matching bounds and bulk capacity.
+
+:Category: ``SOIL_OBSERVATION``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: soil_moisture == observed (1)
+:Readiness level: ``config_runnable``
+:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``model.physics.soil_moisture``, ``sites.*.properties.soil_observation``, ``sites.*.properties.land_cover``
+:Runs after: :ref:`option_dependencies <validation-rule-option-dependencies>`
+:Implementation: ``supy.data_model.validation.catalogue.land_cover_rules.validate_soil_observation_consistency``
 
 .. _validation-rule-morphology:
 
@@ -916,6 +1362,101 @@ must be 0 or 1.
 :Runs after: :ref:`option_dependencies <validation-rule-option-dependencies>`
 :Implementation: ``supy.data_model.validation.catalogue.stebbs_rules.check_stebbs_properties``
 
+.. _validation-rule-ten-minute-profile-keys:
+
+``ten_minute_profile_keys``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Require unambiguous 10-minute step keys even in inactive profiles.
+
+:Category: ``MODEL_OPTIONS``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: always
+:Readiness level: ``config_runnable``
+:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.stebbs``, ``sites.*.properties.building_archetype``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.stebbs_rules.check_profile_keys``
+
+.. _validation-rule-stebbs-blocks-present:
+
+``stebbs_blocks_present``
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Require both active STEBBS blocks or the temperatures consumed by storage heat.
+
+:Category: ``MODEL_OPTIONS``
+:Blocking class: ``experimental_feature``
+:Errors block: yes in ``public``; no in ``dev``
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` in ``public``; ``notice`` in ``dev``
+:Applies when: STEBBS active or storage heat consumes shared temperatures
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.stebbs``, ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.stebbs``, ``sites.*.properties.building_archetype``, ``model.physics.storage_heat``, ``model.physics.ehc_surface_coupling``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.stebbs_rules.check_blocks``
+
+.. _validation-rule-stebbs-ten-minute-profiles-complete:
+
+``stebbs_ten_minute_profiles_complete``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Require 144 finite values on both days of each consumed profile.
+
+A supplied non-null profile that is not a mapping (such as ``[]``) is
+reported here once. An explicit ``null`` profile is left to
+``stebbs_required_parameters``, and any non-mapping scheduled setpoint
+profile to ``setpoint``, so each malformed container gives one finding.
+
+:Category: ``MODEL_OPTIONS``
+:Blocking class: ``experimental_feature``
+:Errors block: yes in ``public``; no in ``dev``
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` in ``public``; ``notice`` in ``dev``
+:Applies when: STEBBS active
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.stebbs``, ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.stebbs``, ``sites.*.properties.building_archetype``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.stebbs_rules.check_profiles``
+
+.. _validation-rule-stebbs-required-parameters:
+
+``stebbs_required_parameters``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Require consumed STEBBS inputs whose presence no other rule checks.
+
+:Category: ``MODEL_OPTIONS``
+:Blocking class: ``experimental_feature``
+:Errors block: yes in ``public``; no in ``dev``
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` in ``public``; ``notice`` in ``dev``
+:Applies when: STEBBS active
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.stebbs``, ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.stebbs``, ``sites.*.properties.building_archetype``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.stebbs_rules.check_required_parameters``
+
+.. _validation-rule-same-surface-property-uniform:
+
+``same_surface_property_uniform``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Require uniform wall or roof layer values equal to the archetype.
+
+:Category: ``MODEL_OPTIONS``
+:Blocking class: ``experimental_feature``
+:Errors block: yes in ``public``; no in ``dev``
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` in ``public``; ``notice`` in ``dev``
+:Applies when: STEBBS active and a same-surface switch enabled
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.stebbs``, ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.stebbs``, ``sites.*.properties.building_archetype``, ``sites.*.properties.vertical_layers``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.stebbs_rules.check_uniform_surfaces``
+
 .. _validation-rule-setpoint:
 
 ``setpoint``
@@ -1096,6 +1637,29 @@ blocking contradiction, and no fixes are applied.
 
 ``sites[*].initial_states``
 ---------------------------
+
+.. _validation-rule-vegetation-albedo-range:
+
+``vegetation_albedo_range``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Check the albedo range of evergreen trees, deciduous trees and grass.
+
+``alb_min`` and ``alb_max`` must lie in [0, 1] with ``alb_min <=
+alb_max``, and a supplied initial albedo ``alb_id`` must lie between
+them. With ``strict_initial_state_bounds: false`` (legacy table sets),
+an ``alb_id`` outside the range is a warning instead of an error.
+
+:Category: ``LAND_COVER``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: always
+:Readiness level: ``config_runnable``
+:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.land_cover``, ``sites.*.initial_states``, ``strict_initial_state_bounds``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.land_cover_rules.validate_vegetation_albedo_range``
 
 .. _validation-rule-veg-albedo:
 

@@ -31,6 +31,7 @@ pytestmark = [
 ]
 
 ENGINE_CONTRACT = "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT"
+DYOHM_LAMBDA_C = "PHYSICS.DYOHM_LAMBDA_C_POSITIVE"
 
 
 def _load_sample_dict() -> dict:
@@ -64,11 +65,7 @@ def _building_dyohm(method: int, lambda_c: float) -> dict:
 
 
 def _lambda_c_errors(report) -> list:
-    return [
-        e
-        for e in report.errors
-        if e.code == ENGINE_CONTRACT and "lambda_c" in e.message
-    ]
+    return [e for e in report.errors if "lambda_c" in e.message]
 
 
 def test_check_readiness_run_period_and_blocking_backend(
@@ -128,13 +125,13 @@ def test_building_dyohm_zero_lambda_c_is_not_ready_and_does_not_run(
         # Python API, in-memory mapping and YAML path.
         rep_dict = supy.validate_config(copy.deepcopy(bad))
         assert rep_dict.verdict == "cannot_run"
-        assert _lambda_c_errors(rep_dict), [
+        assert [e.code for e in _lambda_c_errors(rep_dict)] == [DYOHM_LAMBDA_C], [
             (e.code, e.message) for e in rep_dict.errors
         ]
         cfg_path = _copy_sample_case(tmp_path / f"bad_{method}", bad)
         rep_path = supy.validate_config(cfg_path)
         assert rep_path.verdict == "cannot_run"
-        assert _lambda_c_errors(rep_path)
+        assert [e.code for e in _lambda_c_errors(rep_path)] == [DYOHM_LAMBDA_C]
 
         # CLI --dry-run.
         res = CliRunner().invoke(
@@ -162,7 +159,8 @@ def test_building_dyohm_zero_lambda_c_is_not_ready_and_does_not_run(
         for update in (cfg_path, copy.deepcopy(bad)):
             deferred = SUEWSSimulation.from_sample_data()
             deferred.update_config(update, auto_load_forcing=False)
-            assert _lambda_c_errors(deferred.check_readiness()), type(update)
+            errors = _lambda_c_errors(deferred.check_readiness())
+            assert {e.code for e in errors} == {DYOHM_LAMBDA_C, ENGINE_CONTRACT}
             with pytest.raises(ValueError, match="lambda_c"):
                 deferred.run()
 
@@ -177,10 +175,10 @@ def test_building_dyohm_zero_lambda_c_is_not_ready_and_does_not_run(
         )
         readiness = sim.check_readiness()
         assert readiness.verdict == "cannot_run"
-        # check_readiness() reports the engine contract from both the shared
-        # validator and its own live validate_for_engine() call (pre-existing
-        # duplication, reported separately), so the messages are compared as a set.
-        readiness_messages = {e.message for e in _lambda_c_errors(readiness)}
+        # Both the catalogue and the live engine guard must agree with run().
+        errors = _lambda_c_errors(readiness)
+        assert {e.code for e in errors} == {DYOHM_LAMBDA_C, ENGINE_CONTRACT}
+        readiness_messages = {e.message for e in errors}
         with pytest.raises(ValueError, match="lambda_c") as run_err:
             sim.run()
         assert readiness_messages == {str(run_err.value)}

@@ -1270,6 +1270,11 @@ def test_check_land_cover_fraction_sum_bands(
             assert result.total + result.correction == pytest.approx(1.0, abs=1e-12)
 
 
+_ZERO_OTHER_SURFACES = {
+    name: {"sfr": 0.0} for name in ("evetr", "dectr", "grass", "bsoil", "water")
+}
+
+
 def _land_cover_ctx(
     paved_sfr: float | str, bldgs_sfr: float | str, effective_fixes: str
 ) -> ValidationContext:
@@ -1303,6 +1308,8 @@ def _land_cover_ctx(
                                 "soil_store_capacity": 150.0,
                                 "saturated_hydraulic_conductivity": 0.0005,
                             },
+                            # Omitted surfaces default to sfr = 1/7 in the model.
+                            **_ZERO_OTHER_SURFACES,
                         }
                     },
                 }

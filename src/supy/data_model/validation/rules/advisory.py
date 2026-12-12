@@ -14,6 +14,7 @@ from dataclasses import dataclass
 import math
 from typing import Any
 
+from ...output.contract import PROVISIONAL_OUTPUT_GROUPS
 from .typed_view import SiteView
 
 
@@ -369,3 +370,33 @@ def check_building_fai_geometry_advisory(
             site_gridid=site_gridid,
         )
     ]
+
+
+def check_output_provisional_groups(
+    groups: Sequence[str] | None, include_provisional: bool
+) -> str | None:
+    """Describe provisional groups requested without opt-in."""
+    provisional = sorted(PROVISIONAL_OUTPUT_GROUPS.intersection(groups or ()))
+    if provisional and not include_provisional:
+        return (
+            f"output.groups names provisional group(s) "
+            f"{', '.join(provisional)}, whose variables may change "
+            "between releases. Saving them will stop with an error unless "
+            "output.include_provisional is true."
+        )
+    return None
+
+
+def check_observed_ldown_sample_forcing(
+    net_radiation: int | None, forcing_file: str | Sequence[str] | None
+) -> str | None:
+    """Flag sample filenames when the radiation method needs observed Ldown."""
+    if net_radiation == 1 and "forcing.txt" in str(forcing_file).lower():
+        return (
+            "NetRadiationMethod is set to 1 (using observed Ldown) with what "
+            f"appears to be a sample forcing file '{forcing_file}'. "
+            "Sample forcing files typically lack observed Ldown data. "
+            "If this is sample data, use net_radiation_method = 3. "
+            "If this is real data with Ldown, consider renaming the file to avoid this warning."
+        )
+    return None

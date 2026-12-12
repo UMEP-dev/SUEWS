@@ -35,6 +35,7 @@ from ..applicability import (
     decide_rule_applicability,
     display_switch_path,
     inspect_switches,
+    publish_unconditional_switch_errors,
 )
 from ..core.yaml_helpers import (
     get_value_safe,
@@ -856,6 +857,10 @@ def resolve_rule_execution_order(
 
 def _when_stebbs_capacitance_default(view: TypedConfigView) -> bool:
     """Guard: STEBBS capacitance selects default mode (``capacitance == 0``)."""
+    from ..core.yaml_helpers import read_stebbs_master  # ruff: ignore[import-outside-top-level]
+
+    if view.physics.rejected or read_stebbs_master(view.physics.raw).shape == "mixed_malformed_block":
+        return False
     stebbs_block = view.physics.stebbs_block
     if not stebbs_block:
         return True
@@ -1655,6 +1660,7 @@ class RulesRegistry:
         written_paths = getattr(context, "written_switch_paths", None)
         inspection = inspect_switches(view.raw, written_paths=written_paths)
         invalid_fields: dict[str, InvalidFieldValue] = {}
+        publish_unconditional_switch_errors(inspection, invalid_fields)
         applicability_map: dict[str, RuleApplicability] = {}
         predicate_crashes: dict[str, BaseException] = {}
         has_start_date = getattr(context, "start_date", None) is not None

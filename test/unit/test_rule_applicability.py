@@ -991,3 +991,26 @@ def test_deprecated_stebbs_same_switches_allow_null_and_block_on_malformed() -> 
             assert records[rid]["blocked_by"] == [
                 "model.physics.stebbs.same_albedo_wall"
             ], (bad_val, rid, records[rid])
+
+
+@pytest.mark.parametrize("pipeline", ["B", None])
+@pytest.mark.parametrize("mode", ["public", "dev"])
+@pytest.mark.parametrize("leaf", ["capacitance", "setpoint", "same_albedo_wall", "same_albedo_roof", "same_emissivity_wall", "same_emissivity_roof"])
+@pytest.mark.parametrize("raw,invalid", [
+    (True, True), ({"value": True}, True), ([], True), (float("nan"), True),
+    ({"value": "NaN"}, True), ({"value": 1, "extra": 2}, True),
+    ({"value": 1, "ref": 5}, True), (None, False), (1, False),
+    ("constant", False), (3.25, False),
+])
+def test_r8_disabled_selector_publication(pipeline, mode, leaf, raw, invalid):
+    cfg = _fresh_sample()
+    physics = cfg["model"]["physics"]
+    physics["stebbs"].update(enabled=False, **{leaf: raw})
+    physics.update(storage_heat=0, ohm_inc_qf=None, ehc_surface_coupling=None)
+    kwargs = {"pipeline": pipeline, "_internal": True} if pipeline else {}
+    report = validate_config(cfg, mode=mode, **kwargs)
+    errors = [i.yaml_path for i in _all_issues(report)
+              if i.code == "VALIDATOR.INVALID_FIELD_VALUE"]
+    if leaf.startswith("same_") and raw in (True, {"value": True}):
+        invalid = False
+    assert errors == ([f"model.physics.stebbs.{leaf}"] if invalid else [])

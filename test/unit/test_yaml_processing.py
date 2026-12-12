@@ -2287,6 +2287,11 @@ class TestPhaseBScienceCheck(TestProcessorFixtures):
                             "paved": {"sfr": {"value": 0.4}},
                             "bldgs": {"sfr": {"value": 0.3}},
                             "water": {"sfr": {"value": 0.3}},
+                            # Omitted surfaces take the model default sfr = 1/7.
+                            "evetr": {"sfr": {"value": 0.0}},
+                            "dectr": {"sfr": {"value": 0.0}},
+                            "grass": {"sfr": {"value": 0.0}},
+                            "bsoil": {"sfr": {"value": 0.0}},
                         }
                     }
                 }

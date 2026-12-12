@@ -31,7 +31,19 @@ import yaml
 
 import supy
 from supy.data_model import SUEWSConfig
-from supy.data_model.validation.catalogue import ValidationResult
+from supy.data_model.core.type import RefValue
+from supy.data_model.validation.catalogue import ValidationContext, ValidationResult
+from supy.data_model.validation.catalogue.other_rules import (
+    validate_land_cover_consistency,
+)
+from supy.data_model.validation.pipeline.document import (
+    apply_patches_in_place,
+    deep_freeze,
+)
+from supy.data_model.validation.pipeline.patch_normaliser import (
+    invert_patches,
+    normalise_patches,
+)
 from supy.data_model.validation.pipeline.patches import (
     PatchPlan,
     plan_land_cover_fraction_patches,
@@ -334,3 +346,123 @@ def test_validate_config_apply_converges_to_fixed_point_across_production_planne
     assert recheck_apply.verdict == "config_runnable", recheck_apply.to_text()
     assert not [i for i in recheck_suggest.issues if i.severity == "SUGGESTION"]
     assert not [i for i in recheck_apply.issues if i.severity == "APPLIED_FIX"]
+
+
+@pytest.mark.parametrize(
+    "bad", [{"typo": 0.2}, {"value": 0.2, "extra": 1}, {}, {"ref": {"desc": "survey"}}]
+)
+def test_r6_unsafe_fraction_suppresses_site(bad):
+    cfg = _load_sample_raw()
+    _set_sfrs(cfg, {"paved": 0.99995})
+    land = cfg["sites"][0]["properties"]["land_cover"]
+    land["grass"]["sfr"] = bad
+    assert not plan_land_cover_fraction_patches(cfg).patches
+    land["grass"] = []
+    assert not plan_land_cover_fraction_patches(cfg).patches
+
+
+def test_r6_malformed_store_is_not_null():
+    cfg = _load_sample_raw()
+    site = cfg["sites"][0]
+    site["initial_states"]["paved"]["soilstore"] = {"typo": 20}
+    assert not any(
+        "paved.soilstore" in p.path
+        for p in plan_soilstore_initialisation_patches(cfg).patches
+    )
+
+
+@pytest.mark.parametrize("frozen", [True, False])
+def test_r6_native_fraction_round_trip(frozen):
+
+    cfg = _load_sample_raw()
+    _set_sfrs(cfg, dict.fromkeys(_SURFACES, 0.79995 / 6))
+    paved = cfg["sites"][0]["properties"]["land_cover"]["paved"]
+    entry = RefValue(0.2, ref={"desc": "survey"})
+    paved["sfr"] = deep_freeze(entry) if frozen else entry
+    patches = normalise_patches(plan_land_cover_fraction_patches(cfg).patches, cfg)
+    assert len(patches) == 1
+    apply_patches_in_place(cfg, patches)
+    assert paved["sfr"] == {"value": pytest.approx(0.20005), "ref": {"desc": "survey"}}
+    apply_patches_in_place(cfg, invert_patches(patches))
+    assert paved["sfr"] == {"value": 0.2, "ref": {"desc": "survey"}}
+
+
+@pytest.mark.parametrize("container", ["land_cover", "paved", "grass"])
+def test_r7_fraction_container_wrapper_withholds_site(container):
+    cfg = _load_sample_raw()
+    _set_sfrs(cfg, {"paved": 0.6, "grass": 0.39995})
+    props = cfg["sites"][0]["properties"]
+    patches = plan_land_cover_fraction_patches(cfg).patches
+    assert len(patches) == 1
+    assert patches[0].path.endswith("paved.sfr")
+    parent = props if container == "land_cover" else props["land_cover"]
+    parent[container] = {"value": parent[container]}
+    assert not plan_land_cover_fraction_patches(cfg).patches
+
+
+def test_r7_soilstore_fraction_default():
+    cfg = _load_sample_raw()
+    site = cfg["sites"][0]
+    paved = site["properties"]["land_cover"]["paved"]
+    paved["soil_store_capacity"] = 100
+    site["initial_states"]["paved"]["soilstore"] = None
+
+    def proposals():
+        return [
+            p.new_value
+            for p in plan_soilstore_initialisation_patches(cfg).patches
+            if p.path.endswith("paved.soilstore")
+        ]
+
+    del paved["sfr"]
+    omitted = proposals()
+    paved["sfr"] = 1 / 7
+    assert omitted == proposals() == [50]
+    for unsafe in (None, {"value": None}, {}, {"typo": 1}, "bad", 0):
+        paved["sfr"] = unsafe
+        assert proposals() == []
+
+
+@pytest.mark.parametrize("placeholder", [{}, {"ref": {"desc": "survey"}}])
+def test_r8_placeholder_fraction_needs_input(placeholder):
+    cfg = _load_sample_raw()
+    _set_sfrs(cfg, {})
+    land = cfg["sites"][0]["properties"]["land_cover"]
+    land["paved"]["sfr"] = placeholder
+    results = validate_land_cover_consistency(ValidationContext(cfg))
+    assert not any(r.status == "PASS" for r in results)
+    assert [(r.status, r.verdict) for r in results if r.parameter == "paved.sfr"] == [
+        ("ERROR", "needs_input")
+    ]
+    land["grass"]["sfr"] = 0.99995
+    assert not plan_land_cover_fraction_patches(cfg).patches
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "properties",
+        "properties.land_cover",
+        "properties.land_cover.paved",
+        "initial_states",
+        "initial_states.paved",
+    ],
+)
+def test_r8_mixed_soilstore_container(path):
+    cfg = _load_sample_raw()
+    site = cfg["sites"][0]
+    site["properties"]["land_cover"]["paved"] = {"soil_store_capacity": 100}
+    site["initial_states"]["paved"]["soilstore"] = None
+
+    def proposed():
+        return any(
+            p.path.endswith("paved.soilstore")
+            for p in plan_soilstore_initialisation_patches(cfg).patches
+        )
+
+    assert proposed()
+    block = site
+    for name in path.split("."):
+        block = block[name]
+    block["value"] = {"sfr": 0}
+    assert not proposed()

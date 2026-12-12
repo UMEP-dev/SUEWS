@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from copy import deepcopy
 from dataclasses import dataclass, field
 import logging
 import os
@@ -24,7 +23,13 @@ from ...core.type import (
     resolve_stebbs_method_code,
     resolve_storage_heat_code,
 )
-from ..rules.hard_invariants import check_land_cover_fraction_sum
+from ..core.yaml_helpers import read_section, read_stebbs_master
+from ..rules.hard_invariants import (
+    CRITICAL_PHYSICS_MISSING,
+    check_land_cover_fraction_sum,
+    critical_physics_null_message,
+    find_critical_physics_nulls,
+)
 from .document import (
     format_pydantic_loc,
     is_ref_only,
@@ -86,15 +91,9 @@ def collect_critical_physics_issues(
     flat STEBBS switches are not folded: the loader refuses them in a current
     file and validate gives the same verdict (gh#2671).
     """
-    if not isinstance(raw_data, Mapping):
+    physics_dict = read_section(raw_data, "model", "physics").or_default()
+    if physics_dict is None:
         return []
-    model_raw = raw_data.get("model")
-    if model_raw is not None and not isinstance(model_raw, Mapping):
-        return []
-    physics_raw = model_raw.get("physics") if isinstance(model_raw, Mapping) else None
-    if physics_raw is not None and not isinstance(physics_raw, Mapping):
-        return []
-    physics_dict = deepcopy(dict(physics_raw)) if isinstance(physics_raw, Mapping) else {}
 
     from ..normalise import normalise_config  # ruff: ignore[import-outside-top-level]
 
@@ -113,77 +112,81 @@ def collect_critical_physics_issues(
     sh_code = resolve_storage_heat_code(physics)
     ohm_active = is_ohm_active_for_storage_heat(sh_code)
     stebbs_code = resolve_stebbs_method_code(folded)
-    stebbs_active = stebbs_code != 0
+    stebbs_active = read_stebbs_master(physics_dict).shape != "mixed_malformed_block" and stebbs_code != 0
 
-    issues: list[Issue] = []
+    entries: dict[str, Any] = {}
     for param in _CRITICAL_PHYSICS_PARAMS:
-        if param == "ohm_inc_qf" and not ohm_active:
-            continue
-        if param in _STEBBS_LEAF_NAMES and not stebbs_active:
-            continue
-        if param in _STEBBS_LEAF_NAMES:
-            container: dict[str, Any] = stebbs_block
-            field_path = f"model.physics.stebbs.{param}"
-        else:
-            container = physics
-            field_path = f"model.physics.{param}"
-
+        container: dict[str, Any] = (
+            stebbs_block if param in _STEBBS_LEAF_NAMES else physics
+        )
         if param in container:
             entry = container[param]
         else:
-            fallback = read_physics_key(
-                container, param, default=_PHYSICS_KEY_MISSING
-            )
-            if fallback is _PHYSICS_KEY_MISSING:
-                if check_missing:
-                    issues.append(
-                        Issue(
-                            phase="C",
-                            severity=SEVERITY_ERROR,
-                            code=f"C.MISSING_PARAM.{param.upper()}",
-                            message=(
-                                f"{field_path}: required physics parameter is missing "
-                                "from the input YAML; runtime requires an explicit "
-                                "choice rather than the Pydantic default"
-                            ),
-                            yaml_path=field_path,
-                            category="CONFIG_CONSISTENCY",
-                            suggested_value=(
-                                "Set explicitly to an appropriate non-null value - see "
-                                "documentation at https://docs.suews.io/stable"
-                            ),
-                            verdict="needs_input",
-                            rule_id="critical_physics_nulls",
-                        )
-                    )
+            entry = read_physics_key(container, param, default=_PHYSICS_KEY_MISSING)
+            if entry is _PHYSICS_KEY_MISSING:
+                entries[param] = _PHYSICS_KEY_MISSING
                 continue
-            entry = fallback
-
         is_null = (
             entry is None
             or (isinstance(entry, Mapping) and "value" in entry and entry["value"] is None)
             or is_ref_only(entry)
         )
-        if is_null:
+        entries[param] = None if is_null else entry
+
+    issues: list[Issue] = []
+    for param, kind in find_critical_physics_nulls(
+        entries,
+        physics_params=REQUIRED_PHYSICS_OPTIONS,
+        stebbs_params=REQUIRED_STEBBS_SWITCHES,
+        ohm_active=ohm_active,
+        stebbs_active=stebbs_active,
+        missing=_PHYSICS_KEY_MISSING,
+    ):
+        field_path = (
+            f"model.physics.stebbs.{param}"
+            if param in _STEBBS_LEAF_NAMES
+            else f"model.physics.{param}"
+        )
+        if kind == CRITICAL_PHYSICS_MISSING:
+            if not check_missing:
+                continue
             issues.append(
                 Issue(
                     phase="C",
                     severity=SEVERITY_ERROR,
-                    code=f"C.CRITICAL_PARAM.{param.upper()}",
+                    code=f"C.MISSING_PARAM.{param.upper()}",
                     message=(
-                        f"{param} at level {field_path}: Physics parameter is null "
-                        "and will cause runtime crash"
+                        f"{field_path}: required physics parameter is missing "
+                        "from the input YAML; runtime requires an explicit "
+                        "choice rather than the Pydantic default"
                     ),
                     yaml_path=field_path,
                     category="CONFIG_CONSISTENCY",
                     suggested_value=(
-                        "Set to appropriate non-null value - see documentation at "
-                        "https://docs.suews.io/stable"
+                        "Set explicitly to an appropriate non-null value - see "
+                        "documentation at https://docs.suews.io/stable"
                     ),
                     verdict="needs_input",
                     rule_id="critical_physics_nulls",
                 )
             )
+            continue
+        issues.append(
+            Issue(
+                phase="C",
+                severity=SEVERITY_ERROR,
+                code=f"C.CRITICAL_PARAM.{param.upper()}",
+                message=critical_physics_null_message(param),
+                yaml_path=field_path,
+                category="CONFIG_CONSISTENCY",
+                suggested_value=(
+                    "Set to appropriate non-null value - see documentation at "
+                    "https://docs.suews.io/stable"
+                ),
+                verdict="needs_input",
+                rule_id="critical_physics_nulls",
+            )
+        )
     return issues
 
 

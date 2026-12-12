@@ -1356,12 +1356,12 @@ def test_validate_model_option_setpointmethod_2_missing_profile_entries(registry
             "properties": {
                 "building_archetype": {
                     "profile_setpoint_temperature_heating_air": {
-                        "working_day": {"0": None, "1": 19.5},
-                        "holiday": {"0": 19.0, "1": None},
+                        "working_day": {"2": None, "1": 19.5},
+                        "holiday": {"2": 19.0, "1": None},
                     },
                     "profile_setpoint_temperature_cooling_air": {
-                        "working_day": {"0": 26.0, "1": None},
-                        "holiday": {"0": None, "1": 26.5},
+                        "working_day": {"2": 26.0, "1": None},
+                        "holiday": {"2": None, "1": 26.5},
                     },
                 }
             }
@@ -1382,12 +1382,12 @@ def test_validate_model_option_setpointmethod_2_out_of_range(registry):
             "properties": {
                 "building_archetype": {
                     "profile_setpoint_temperature_heating_air": {
-                        "working_day": {"0": 31.0, "1": 19.5},
-                        "holiday": {"0": 19.0, "1": 30.0},
+                        "working_day": {"2": 31.0, "1": 19.5},
+                        "holiday": {"2": 19.0, "1": 30.0},
                     },
                     "profile_setpoint_temperature_cooling_air": {
-                        "working_day": {"0": 14.0, "1": 27.0},
-                        "holiday": {"0": 25.5, "1": 15.0},
+                        "working_day": {"2": 14.0, "1": 27.0},
+                        "holiday": {"2": 25.5, "1": 15.0},
                     },
                 }
             }
@@ -1419,15 +1419,23 @@ def test_validate_model_option_setpointmethod_2_invalid_slice_keys(registry):
             }
         }],
     }
-    results = registry["setpoint"](ValidationContext(yaml_data=yaml_data))
-    error_params = [r.parameter for r in results if r.status == "ERROR"]
-    assert "profile_setpoint_temperature_heating_air.working_day" in error_params
-    assert "profile_setpoint_temperature_cooling_air.working_day" in error_params
+    results = registry["ten_minute_profile_keys"](ValidationContext(yaml_data=yaml_data))
+    errors = [r for r in results if r.status == "ERROR"]
+    assert len(errors) == 2
     assert any(
-        "Only entries 1-144 are valid." in r.message
-        for r in results
-        if r.status == "ERROR"
+        r.parameter.endswith("profile_setpoint_temperature_heating_air.working_day")
+        and "key '0'" in r.message and "between 1 and 144" in r.message
+        for r in errors
     )
+    assert any(
+        r.parameter.endswith("profile_setpoint_temperature_cooling_air.working_day")
+        and "key '145'" in r.message and "outside valid range 1..144" in r.message
+        for r in errors
+    )
+    assert not [
+        r for r in registry["setpoint"](ValidationContext(yaml_data=yaml_data))
+        if r.parameter.endswith(".working_day")
+    ]
     
 def test_validate_model_option_stebbsmethod_hotwaterflowprofile_valid(registry):
     """Test profile_flow_hot_water accepts only 0 or 1 values."""
@@ -4922,6 +4930,18 @@ def _phase_b_science_fixture():
                     "lng": {"value": -0.1},
                     "land_cover": {
                         "paved": {"sfr": {"value": 0.99995}},
+                        # Omitted surfaces take the model default sfr = 1/7.
+                        **{
+                            name: {"sfr": {"value": 0.0}}
+                            for name in (
+                                "bldgs",
+                                "evetr",
+                                "dectr",
+                                "grass",
+                                "bsoil",
+                                "water",
+                            )
+                        },
                     },
                     "stebbs": {
                         "temperature_air_outdoor_initial": {"value": 0.0},

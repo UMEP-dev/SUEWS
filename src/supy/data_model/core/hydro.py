@@ -1,5 +1,3 @@
-import math
-import numbers
 from typing import Optional
 
 import numpy as np
@@ -270,64 +268,36 @@ class WaterDistribution(DataModelBase):
                 if getattr(self, key) is None:
                     setattr(self, key, value)
 
-    @staticmethod
-    def _validate_fraction_value(
-        field: str, surface_type: SurfaceType, raw: object
-    ) -> float:
-        """Validate that a supplied water-distribution fraction is finite in [0, 1]."""
-        if isinstance(raw, (bool, np.bool_)) or not isinstance(raw, numbers.Real):
-            raise ValueError(
-                f"Invalid water distribution value for {field} on "
-                f"{surface_type.value}: expected a finite fraction in [0, 1], "
-                f"got {raw!r}"
-            )
-        numeric = float(raw)
-        if not math.isfinite(numeric) or not 0.0 <= numeric <= 1.0:
-            raise ValueError(
-                f"Invalid water distribution value for {field} on "
-                f"{surface_type.value}: expected a finite fraction in [0, 1], "
-                f"got {raw!r}"
-            )
-        return numeric
+    def _normalise_zero_disallowed(self, required_fields: set[str]) -> None:
+        """Drop explicit numeric zeros from inapplicable destinations (load only).
 
-    def _validate_disallowed_destinations(
-        self,
-        surface_type: SurfaceType,
-        required_fields: set[str],
-        *,
-        normalise_zero: bool = False,
-    ) -> None:
-        """Validate inapplicable destinations (self-routing or opposite terminal).
-
-        Omitted, ``None``, and ``{value: null}`` unwrap to ``None`` and remain
-        accepted. When ``normalise_zero`` is True (YAML or model load), an
-        explicit numeric zero (``0``, ``0.0``, ``-0.0``, or ``{value: 0.0}``)
-        is normalised to absent (``None``) while non-zero, boolean, or invalid
-        values raise ``ValueError``. When ``normalise_zero`` is False
-        (post-load validation), any non-null inapplicable value (including
-        ``0.0``) raises ``ValueError``.
+        Omitted, ``None`` and ``{value: null}`` destinations stay absent; a
+        zero (``0``, ``0.0``, ``-0.0`` or ``{value: 0.0}``) on a destination
+        this surface does not own is normalised to absent (``None``). Any
+        other value is left for :func:`check_water_distribution_values` to
+        refuse.
         """
+        from ..validation.rules.land_cover_kernels import (  # ruff: ignore[import-outside-top-level]
+            is_normalisable_zero,
+        )
+
         for field in type(self).model_fields:
             if not field.startswith("to_") or field in required_fields:
                 continue
             value = getattr(self, field)
             raw = value.value if isinstance(value, RefValue) else value
-            if raw is None:
-                continue
-            if (
-                normalise_zero
-                and not isinstance(raw, (bool, np.bool_))
-                and isinstance(raw, numbers.Real)
-                and math.isfinite(float(raw))
-                and math.isclose(float(raw), 0.0, rel_tol=0.0, abs_tol=0.0)
-            ):
+            if raw is not None and is_normalisable_zero(raw):
                 setattr(self, field, None)
                 self.__pydantic_fields_set__.discard(field)
-                continue
-            raise ValueError(
-                f"Disallowed water distribution field {field} for "
-                f"{surface_type.value} (got {raw}); omit it or set it to null"
-            )
+
+    def _destination_values(self) -> dict[str, object]:
+        """Return every ``to_*`` destination unwrapped from ``RefValue``."""
+        return {
+            field: (value.value if isinstance(value, RefValue) else value)
+            for field in type(self).model_fields
+            if field.startswith("to_")
+            for value in (getattr(self, field),)
+        }
 
     def validate_distribution(
         self,
@@ -337,6 +307,10 @@ class WaterDistribution(DataModelBase):
         normalise_zero_disallowed: bool = False,
     ) -> None:
         """Validate water distribution destinations and unit sum for a surface.
+
+        The decision is made by the shared kernel
+        :func:`~supy.data_model.validation.rules.land_cover_kernels.check_water_distribution_values`,
+        which the ``water_distribution_routing`` catalogue rule also calls.
 
         Parameters
         ----------
@@ -353,52 +327,23 @@ class WaterDistribution(DataModelBase):
             False (default, used for post-load handoff checks), any non-null
             inapplicable destination including ``0.0`` raises ``ValueError``.
         """
-        if surface_type == SurfaceType.WATER:
-            raise ValueError("Water surface should not have water distribution")
-
-        fields = WATER_DISTRIBUTION_REQUIRED[surface_type.value]
-        required_fields = set(fields)
-        self._validate_disallowed_destinations(
-            surface_type,
-            required_fields,
-            normalise_zero=normalise_zero_disallowed,
+        from ..validation.rules.land_cover_kernels import (  # ruff: ignore[import-outside-top-level]
+            check_water_distribution_values,
         )
 
-        values: list[float] = []
-        missing_fields: list[str] = []
-        for field in fields:
-            value = getattr(self, field)
-            raw = value.value if isinstance(value, RefValue) else value
-            if raw is None:
-                missing_fields.append(field)
-                continue
-            values.append(self._validate_fraction_value(field, surface_type, raw))
-
-        if not require_complete:
-            # Inactive surfaces (sfr == 0) may omit destinations or hold
-            # zero-filled legacy/df_state rows whose sum is <= 1.0; sums
-            # above 1.0 remain invalid, and activating sfr > 0 re-enforces
-            # completeness and unit sum.
-            total = sum(values)
-            if total > 1.0 + 1e-5:
-                raise ValueError(f"Water distribution sum must be 1.0, got {total}")
-            return
-
-        if missing_fields:
-            if len(missing_fields) == 1:
-                raise ValueError(
-                    f"Missing required field {missing_fields[0]} for "
-                    f"{surface_type.value}"
-                )
-            joined = ", ".join(missing_fields)
-            raise ValueError(
-                f"Missing required fields {joined} for {surface_type.value}"
+        if surface_type == SurfaceType.WATER:
+            raise ValueError("Water surface should not have water distribution")
+        if normalise_zero_disallowed:
+            self._normalise_zero_disallowed(
+                set(WATER_DISTRIBUTION_REQUIRED[surface_type.value])
             )
-
-        # Validate sum
-        total = sum(values)
-        if not math.isclose(total, 1.0, rel_tol=1e-5):
-            raise ValueError(f"Water distribution sum must be 1.0, got {total}")
+        error = check_water_distribution_values(
+            surface_type.value,
+            self._destination_values(),
+            require_complete=require_complete,
+        )
+        if error is not None:
+            raise ValueError(error)
 
     def _to_df_state_cols(self, grid_id: int, surf_idx: int) -> dict:
         list_waterdist_value = []

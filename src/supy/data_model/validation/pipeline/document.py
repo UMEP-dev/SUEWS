@@ -909,6 +909,11 @@ def _copy_non_container_payload(value: Any) -> Any:
         )
     if isinstance(value, (np.ndarray, np.void)):
         return _copy_numpy_payload(value)
+    return _copy_snapshot_leaf(value)
+
+
+def _copy_snapshot_leaf(value: Any) -> Any:
+    """Keep enum proxies immutable and export reference leaves for editing."""
     from ..rules.readonly_model import (  # noqa: PLC0415
         ReadOnlyDataclassProxy,
         ReadOnlyEnumProxy,
@@ -917,8 +922,15 @@ def _copy_non_container_payload(value: Any) -> Any:
 
     if isinstance(value, ReadOnlyEnumProxy):
         return value
+    wrapper = canonical_wrapper(value)
+    if wrapper is not value:
+        return wrapper
     if isinstance(value, (ReadOnlyModelProxy, ReadOnlyDataclassProxy)):
         return value.unwrap_copy()
+    if isinstance(value, (BaseModel, memoryview, bytearray)):
+        from ..rules.readonly_model import _safe_snapshot_copy  # ruff: ignore[import-outside-top-level]
+
+        return _safe_snapshot_copy(value)
     return deepcopy(value)
 
 
@@ -1152,19 +1164,9 @@ def _thaw_non_container(value: Any) -> Any:
             thaw_copy(value.stop),
             thaw_copy(value.step),
         )
-    from ..rules.readonly_model import (  # noqa: PLC0415
-        ReadOnlyDataclassProxy,
-        ReadOnlyEnumProxy,
-        ReadOnlyModelProxy,
-    )
-
-    if isinstance(value, ReadOnlyEnumProxy):
-        return value
-    if isinstance(value, (ReadOnlyModelProxy, ReadOnlyDataclassProxy)):
-        return value.unwrap_copy()
     if isinstance(value, (np.ndarray, np.void)):
         return _copy_numpy_payload(value)
-    return deepcopy(value)
+    return _copy_snapshot_leaf(value)
 
 
 def thaw_copy(value: Any) -> Any:
@@ -1195,6 +1197,15 @@ def is_ref_only(entry: Any) -> bool:
         and bool(entry)
         and all(key == "ref" for key in entry)
     )
+
+
+def canonical_wrapper(entry: Any) -> Any:
+    """Represent native reference leaves as editable mappings at the write boundary."""
+    if type(entry).__name__ == "ReadOnlyModelProxy" or isinstance(entry, BaseModel):
+        from ..rules.readonly_model import snapshot_reference  # ruff: ignore[import-outside-top-level]
+
+        return snapshot_reference(entry)
+    return entry
 
 
 def is_ref_wrapper(entry: Any) -> bool:
@@ -1231,7 +1242,7 @@ def read_scalar(container: Any, key: str, default: Any = None) -> Any:
     """
     if not isinstance(container, Mapping) or key not in container:
         return default
-    entry = container[key]
+    entry = canonical_wrapper(container[key])
     if isinstance(entry, Mapping):
         if is_ref_wrapper(entry):
             return entry["value"]
@@ -1283,6 +1294,7 @@ def _update_existing_entry(
     has_ref: bool = False,
 ) -> Any:
     """Update an existing bare, ``RefValue``, or ref-only entry preserving metadata."""
+    existing = canonical_wrapper(existing)
     copied = thaw_copy(new_value)
     if copied is None and (
         original_style == "ref_only"

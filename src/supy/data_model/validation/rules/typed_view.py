@@ -12,18 +12,29 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from enum import Enum, auto
 import math
 from numbers import Integral, Real
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
-from ...core.field_renames import read_physics_key
+from pydantic import BaseModel, TypeAdapter, ValidationError
+
+from ...core.field_renames import (
+    RAW_YAML_FIELD_RENAMES,
+    read_physics_key,
+    read_renamed_key,
+)
 from ...core.physics_families import resolve_scalar_name
+from ...core.type import Reference, is_bool_scalar_or_wrapped
 from ..core.yaml_helpers import (
+    _unwrap_enum_scalar,
     get_ref_or_bare,
     get_stebbs_block,
     get_stebbsmethod_value,
     get_value_safe,
+    model_mapping,
+    read_section,
 )
 from ..pipeline.document import (
     ConfigDocument,
@@ -36,10 +47,9 @@ from ..pipeline.document import (
 from ..pipeline.style_ledger import _forbid_reinit
 from ..required_fields import BUILDING_PRESENT_SFR_TOL
 from .hard_invariants import SPARTACUS_METHODS
+from .land_cover_kernels import NON_WATER_SURFACE_NAMES
 
 if TYPE_CHECKING:
-    from pydantic import BaseModel
-
     from .readonly_model import ReadOnlyModelProxy
 
 _EMPTY_MAPPING: Mapping[str, Any] = MappingProxyType({})
@@ -62,6 +72,266 @@ def as_float(value: Any) -> float | None:
     except (TypeError, ValueError, OverflowError):
         return None
     return num if math.isfinite(num) else None
+
+
+_BOOL = TypeAdapter(bool)
+_INT = TypeAdapter(int)
+
+
+def model_integer(value: Any) -> int | None:
+    """Read a lax integer field, excluding booleans even when wrapped."""
+    raw = unwrap_entry(value)
+    if isinstance(raw, bool):
+        return None
+    try:
+        return _INT.validate_python(raw)
+    except ValidationError:
+        return None
+
+
+def lax_integer(value: Any) -> int | None:
+    """Read a plain lax ``int`` field (such as ``output.freq``) as Pydantic does.
+
+    Unlike :func:`model_integer`, booleans are kept: a lax ``Optional[int]``
+    field reads ``true`` as 1 and ``false`` as 0, so the catalogue must judge
+    the same numbers the model check does.
+    """
+    try:
+        return _INT.validate_python(unwrap_entry(value))
+    except ValidationError:
+        return None
+
+
+def model_bool(value: Any, *, default: bool) -> bool:
+    """Use the model's boolean grammar, leaving malformed inputs to the schema."""
+    try:
+        return _BOOL.validate_python(unwrap_entry(value))
+    except ValidationError:
+        return default
+
+
+ReadState = Literal["missing", "null", "value", "placeholder", "malformed"]
+
+
+@dataclass(frozen=True, slots=True)
+class FieldRead:
+    """Keep shape and provenance separate from the coerced scalar."""
+
+    state: ReadState
+    value: Any = None
+    raw: Any = None
+
+    def for_kernel(self) -> Any:
+        """Preserve invalid input for kernels that diagnose malformed values."""
+        return self.raw if self.state == "malformed" else self.value
+
+    def or_none(self) -> Any:
+        """Return only a usable scalar."""
+        return self.value
+
+
+class Kind(Enum):
+    """Scalar coercions used by the Wave 1 model fields."""
+
+    FLOAT = auto()
+    FLOAT_NO_BOOL = auto()
+    INT = auto()
+    INT_NO_BOOL = auto()
+    BOOL = auto()
+
+
+_ABSENT = object()
+_FLOAT = TypeAdapter(float)
+_ADAPTERS = {
+    Kind.FLOAT: _FLOAT,
+    Kind.FLOAT_NO_BOOL: _FLOAT,
+    Kind.INT: _INT,
+    Kind.INT_NO_BOOL: _INT,
+    Kind.BOOL: _BOOL,
+}
+WAVE1_FIELD_KINDS = {
+    **dict.fromkeys(
+        (
+            "drain_coef_1",
+            "drain_coef_2",
+            "lai_max",
+            "lai_min",
+            "base_temperature",
+            "gdd_full",
+            "alb_min",
+            "alb_max",
+            "alb_id",
+            "porosity_min_deciduous",
+            "porosity_max_deciduous",
+            "soil_depth",
+            "soil_store_capacity",
+            "soil_field_capacity",
+            "layer_depth",
+            "layer_top",
+            "bulk_density",
+            "soil_not_rocks",
+            "faibldg",
+            "timezone",
+            "soilstore",
+            "ratio_window_to_wall",
+            "alb",
+            "emis",
+            "reflectivity_wall_external",
+            "reflectivity_roof_external",
+            "absorptivity_wall_external",
+            "absorptivity_roof_external",
+            "transmissivity_wall_external",
+            "transmissivity_roof_external",
+            "emissivity_wall_external",
+            "emissivity_roof_external",
+            "fraction_heat_capacity_wall_external",
+            "fraction_heat_capacity_roof_external",
+        ),
+        Kind.FLOAT,
+    ),
+    **dict.fromkeys(
+        ("sfr", "lambda_c", "dz", "k", "rho_cp", "setpoint_temperature", "to_*"),
+        Kind.FLOAT_NO_BOOL,
+    ),
+    "drain_eq": Kind.INT,
+    "tstep": Kind.INT,
+    "freq": Kind.INT,
+    "strict_initial_state_bounds": Kind.BOOL,
+    "include_provisional": Kind.BOOL,
+}
+
+
+def valid_wrapper_metadata(raw: Mapping) -> bool:
+    """Check wrapper keys and reference data independently of the payload."""
+    if not raw.keys() <= {"value", "ref"}:
+        return False
+    if raw.get("ref") is not None:
+        try:
+            Reference.model_validate(raw["ref"], extra="forbid")
+        except (ValidationError, TypeError, ValueError, OverflowError):
+            return False
+    return True
+
+
+def classify_entry(entry: Any, *, present: bool = True) -> FieldRead:
+    """Classify a scalar slot before any numeric or boolean coercion."""
+    from ..applicability import thaw_for_source_view  # ruff: ignore[import-outside-top-level]
+
+    if not present:
+        return FieldRead("missing")
+    raw = thaw_for_source_view(entry)
+    value = raw
+    if isinstance(raw, Mapping):
+        if not valid_wrapper_metadata(raw):
+            return FieldRead("malformed", raw=raw)
+        if "value" not in raw:
+            return FieldRead("placeholder", raw=raw)
+        value = unwrap_entry(raw)
+    if value is None:
+        return FieldRead("null", raw=raw)
+    if (
+        isinstance(value, (Mapping, list, tuple, BaseModel))
+        or type(value).__name__ == "ReadOnlyModelProxy"
+    ):
+        return FieldRead("malformed", raw=raw)
+    return FieldRead("value", _unwrap_enum_scalar(value), raw)
+
+
+def read_field(
+    container: Mapping | None,
+    key: str,
+    kind: Kind | None = None,
+    *,
+    default: Any = _ABSENT,
+    renames: bool = True,
+) -> FieldRead:
+    """Read one field using its model's coercion and explicit boolean policy."""
+    if container is None:
+        container = {}
+    entry = (
+        read_renamed_key(
+            container, key, renames=RAW_YAML_FIELD_RENAMES, default=default
+        )
+        if renames
+        else container.get(key, default)
+    )
+    result = classify_entry(entry, present=entry is not _ABSENT)
+    if result.state != "value":
+        return result
+    if key in {
+        "freq",
+        "include_provisional",
+        "strict_initial_state_bounds",
+        "dz",
+        "k",
+        "rho_cp",
+        "setpoint_temperature",
+    } and isinstance(result.raw, Mapping):
+        return FieldRead("malformed", raw=result.raw)
+    kind = kind or WAVE1_FIELD_KINDS[key]
+    if kind in {Kind.FLOAT_NO_BOOL, Kind.INT_NO_BOOL} and is_bool_scalar_or_wrapped(
+        result.value
+    ):
+        return FieldRead("malformed", raw=result.raw)
+    try:
+        value = _ADAPTERS[kind].validate_python(result.value)
+    except (ValidationError, TypeError, ValueError, OverflowError):
+        return FieldRead("malformed", raw=result.raw)
+    if isinstance(value, float) and not math.isfinite(value):
+        return FieldRead("malformed", raw=result.raw)
+    return FieldRead("value", value, result.raw)
+
+
+def read_list(container: Mapping, key: str, kind: Kind | None = None) -> FieldRead:
+    """Read one wrapped thermal array whose elements must be plain scalars."""
+    from ..applicability import thaw_for_source_view  # ruff: ignore[import-outside-top-level]
+
+    if key not in container:
+        return FieldRead("missing")
+    raw = thaw_for_source_view(container[key])
+    values = unwrap_entry(raw, raw)
+    if not isinstance(values, list):
+        result = classify_entry(raw)
+        return FieldRead("malformed", raw=raw) if result.state == "value" else result
+    if isinstance(raw, Mapping) and not valid_wrapper_metadata(raw):
+        return FieldRead("malformed", raw=raw)
+    numbers = []
+    for item in values:
+        entry = read_field({key: item}, key, kind)
+        if isinstance(item, Mapping) or entry.state != "value":
+            return FieldRead("malformed", raw=raw)
+        numbers.append(entry.value)
+    return FieldRead("value", numbers, raw)
+
+
+# ``sfr`` default of every land-cover surface model (``core/surface.py``).
+MODEL_DEFAULT_SFR = 1.0 / 7.0
+
+
+def surface_fraction(props: Mapping[str, Any]) -> float | None:
+    """Apply the model's equal-area default only to an omitted fraction."""
+    return read_field(props, "sfr", default=MODEL_DEFAULT_SFR).or_none()
+
+
+def model_land_cover_fractions(
+    land_cover: Any,
+) -> tuple[tuple[str, FieldRead, Mapping[str, Any]], ...] | None:
+    """Keep omitted, null and unsafe fractions distinct for checks and corrections."""
+    # Patch paths traverse literal containers. Only scalar leaves may be wrapped.
+    if model_mapping(land_cover) is None:
+        return None
+    out = []
+    for name in (*NON_WATER_SURFACE_NAMES, "water"):
+        props = land_cover.get(name, _EMPTY_MAPPING)
+        if model_mapping(props) is None:
+            fraction = FieldRead("null" if props is None else "malformed", raw=props)
+            props = _EMPTY_MAPPING
+        elif "sfr" not in props:
+            fraction = FieldRead("value", MODEL_DEFAULT_SFR)
+        else:
+            fraction = read_field(props, "sfr")
+        out.append((name, fraction, props))
+    return tuple(out)
 
 
 def is_absent_doy_mapping(value: Any) -> bool:
@@ -120,6 +390,7 @@ class ControlView:
     """Deeply immutable typed view over ``model.control``."""
 
     raw: Mapping[str, Any] = _EMPTY_MAPPING
+    rejected: bool = False
 
     def __post_init__(self) -> None:
         """Deep-freeze the backing control mapping."""
@@ -157,6 +428,7 @@ class PhysicsView:
     """Deeply immutable typed view over ``model.physics``."""
 
     raw: Mapping[str, Any] = _EMPTY_MAPPING
+    rejected: bool = False
 
     def __post_init__(self) -> None:
         """Deep-freeze the backing physics mapping."""
@@ -165,7 +437,7 @@ class PhysicsView:
     @property
     def is_empty(self) -> bool:
         """Whether the physics mapping is empty."""
-        return not self.raw
+        return not self.rejected and not self.raw
 
     @property
     def stebbs_block(self) -> Mapping[str, Any]:
@@ -212,7 +484,12 @@ class PhysicsView:
 
     def read(self, key: str, default: Any = None) -> Any:
         """Read a flat or nested-family physics option."""
-        return read_physics_key(self.raw, key, default)
+        if self.rejected:
+            return None
+        value = read_physics_key(self.raw, key, default)
+        if value is default or isinstance(value, Mapping):
+            return value
+        return classify_entry(value).or_none()
 
     def code(self, key: str, default: Any = None) -> int | None:
         """Read a physics option resolved to its integer method code."""
@@ -220,7 +497,9 @@ class PhysicsView:
 
     def stebbs_value(self, key: str, default: Any = None) -> Any:
         """Read a rename-aware value from ``model.physics.stebbs``."""
-        return get_value_safe(self.stebbs_block, key, default)
+        if self.rejected:
+            return None
+        return classify_entry(self.stebbs_block.get(key, default)).or_none()
 
 
 @_forbid_reinit
@@ -393,6 +672,22 @@ class SiteView:
         return site_gridid(self.raw)
 
     @property
+    def model_name(self) -> str:
+        """Use the loader's site name for diagnostics before construction."""
+        from ...core.site import Site  # ruff: ignore[import-outside-top-level]
+
+        return str(read_scalar(self.raw, "name", Site.model_fields["name"].default))
+
+    @property
+    def model_gridiv(self) -> int | None:
+        """Resolve omitted and quoted grid IDs as the model does."""
+        from ...core.site import Site  # ruff: ignore[import-outside-top-level]
+
+        return model_integer(
+            read_scalar(self.raw, "gridiv", Site.model_fields["gridiv"].default)
+        )
+
+    @property
     def raw_gridiv(self) -> Any:
         """Raw ``gridiv`` field as stored on the site mapping."""
         return self.raw.get("gridiv")
@@ -490,6 +785,28 @@ class SiteView:
         """Read an exact-key unwrapped scalar from *section*."""
         return read_scalar(section, key, default)
 
+    def model_surface(self, surface_name: str) -> Mapping[str, Any] | None:
+        """Return a land-cover surface as the model constructs it.
+
+        An omitted surface (or an omitted or empty ``land_cover``) and an empty
+        ``{}`` surface are both built by ``LandCover`` from the surface's field
+        defaults, including ``sfr = 1/7``, so both read as ``{}``; explicit
+        ``null`` stays ``None``. Read fields with :meth:`surface_field`.
+        """
+        return read_section(
+            self.raw, "properties", "land_cover", surface_name
+        ).or_default()
+
+    @staticmethod
+    def surface_field(surface_name: str, props: Mapping[str, Any], key: str) -> Any:
+        """Read *key* from a surface mapping, falling back to the schema default."""
+        from ...core.site import LandCover  # ruff: ignore[import-outside-top-level]
+
+        schema = LandCover.model_fields[surface_name].default_factory
+        field = schema.model_fields.get(key)
+        default = None if field is None or field.default_factory else field.default
+        return get_value_safe(props, key, default)
+
     def surface_sfr(self, surface_name: str) -> float | None:
         """Return the building/surface fraction for *surface_name* as float."""
         surface = unwrap_entry(self.land_cover.get(surface_name))
@@ -527,7 +844,7 @@ class SiteView:
     def facet_layer_values(self, layers_key: str, field: str) -> list[Any]:
         """Collect non-None values of *field* from ``vertical_layers.<layers_key>``."""
         layers = unwrap_entry(self.vertical_layers.get(layers_key, ()))
-        if isinstance(layers, Mapping):
+        if model_mapping(layers) is not None:
             layers = (layers,)
         if not isinstance(layers, (list, tuple)):
             return []
@@ -540,20 +857,45 @@ class SiteView:
                     found.append(val)
         return found
 
-    def facet_layer_raw_values(self, layers_key: str, field: str) -> list[Any] | None:
-        """Collect per-layer values of *field* preserving ``None`` entries and indices."""
-        layers = unwrap_entry(self.vertical_layers.get(layers_key))
+    def facet_layer_raw_values(
+        self,
+        layers_key: str,
+        field: str,
+        default: Any = None,
+        *,
+        omitted_layers: int = 0,
+    ) -> list[Any] | None:
+        """Collect per-layer values of *field* preserving ``None`` entries and indices.
+
+        An omitted ``vertical_layers.<layers_key>`` (or an omitted or ``{}``
+        ``vertical_layers`` block) yields *omitted_layers* copies of *default*
+        (the model's default layer list); explicit ``null`` for either the
+        block or the list gives ``None`` and ``[]`` gives ``[]``. A ``{}``
+        layer reads *default*, as the model builds it from the field defaults.
+        """
+        vertical_layers = read_section(
+            self.raw, "properties", "vertical_layers"
+        ).or_default()
+        if vertical_layers is None:
+            # The model keeps an explicit ``null`` block: there are no layers.
+            return None
+        if layers_key not in vertical_layers:
+            return [default] * omitted_layers if omitted_layers else None
+        layers = vertical_layers.get(layers_key)
         if layers is None:
             return None
-        if isinstance(layers, Mapping):
+        if model_mapping(layers) is not None:
             layers = (layers,)
         if not isinstance(layers, (list, tuple)):
             return None
         out: list[Any] = []
         for raw_layer in layers:
-            layer = unwrap_entry(raw_layer)
+            # ``{}`` builds a layer from its field defaults; ``null`` does not.
+            layer = model_mapping(raw_layer)
             if isinstance(layer, Mapping):
-                out.append(get_value_safe(layer, field))
+                out.append(
+                    read_field(layer, field, Kind.FLOAT, default=default).for_kernel()
+                )
             else:
                 out.append(None)
         return out
@@ -577,14 +919,24 @@ class TypedConfigView:
         """Deep-freeze the backing root mapping and derive ``control`` if omitted."""
         frozen_raw = _freeze_mapping(self.raw)
         object.__setattr__(self, "raw", frozen_raw)
-        if self.control is _UNSET_CONTROL:
-            model = frozen_raw.get("model")
-            control_raw = model.get("control") if isinstance(model, Mapping) else None
+        physics = read_section(frozen_raw, "model", "physics")
+        control = read_section(frozen_raw, "model", "control")
+        if physics.state != "missing":
+            object.__setattr__(
+                self,
+                "physics",
+                PhysicsView(
+                    physics.mapping if physics.mapping is not None else _EMPTY_MAPPING,
+                    physics.rejected,
+                ),
+            )
+        if control.rejected or self.control is _UNSET_CONTROL:
             object.__setattr__(
                 self,
                 "control",
                 ControlView(
-                    control_raw if isinstance(control_raw, Mapping) else _EMPTY_MAPPING
+                    control.mapping if control.mapping is not None else _EMPTY_MAPPING,
+                    control.rejected,
                 ),
             )
 
@@ -592,23 +944,13 @@ class TypedConfigView:
     def from_mapping(cls, yaml_data: Any) -> TypedConfigView:
         """Construct a deeply immutable ``TypedConfigView`` from any mapping."""
         root = _freeze_mapping(yaml_data)
-        model = root.get("model")
-        physics_raw = model.get("physics") if isinstance(model, Mapping) else None
-        control_raw = model.get("control") if isinstance(model, Mapping) else None
-        physics = PhysicsView(
-            physics_raw if isinstance(physics_raw, Mapping) else _EMPTY_MAPPING
-        )
-        control = ControlView(
-            control_raw if isinstance(control_raw, Mapping) else _EMPTY_MAPPING
-        )
-
         site_views: list[SiteView] = []
         structure_errors: list[tuple[int | None, str, str]] = []
-        if "sites" in root:
+        if model_mapping(root) is not None and "sites" in root:
             sites_raw = root["sites"]
-            if isinstance(sites_raw, Mapping):
+            if model_mapping(sites_raw) is not None:
                 for idx, (site_key, site_data) in enumerate(sites_raw.items()):
-                    if isinstance(site_data, Mapping):
+                    if model_mapping(site_data) is not None:
                         site_views.append(
                             SiteView(index=idx, raw=site_data, name=str(site_key))
                         )
@@ -620,7 +962,7 @@ class TypedConfigView:
                         ))
             elif isinstance(sites_raw, (list, tuple)):
                 for idx, site_data in enumerate(sites_raw):
-                    if isinstance(site_data, Mapping):
+                    if model_mapping(site_data) is not None:
                         raw_name = site_data.get("name")
                         name = str(raw_name) if raw_name is not None else "Unknown"
                         site_views.append(SiteView(index=idx, raw=site_data, name=name))
@@ -639,10 +981,9 @@ class TypedConfigView:
 
         return cls(
             raw=root,
-            physics=physics,
+            physics=PhysicsView(),
             sites=tuple(site_views),
             site_structure_errors=tuple(structure_errors),
-            control=control,
         )
 
     @classmethod

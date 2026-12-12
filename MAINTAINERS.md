@@ -78,4 +78,10 @@ The maintainers coordinate model-wide questions. For coupling, ask the contacts 
 
 ## Inactive modules
 
-[ESTM](dev-ref/ESTM_REACTIVATION.md), [SOLWEIG](dev-ref/SOLWEIG_REACTIVATION.md) and [BLUEWS](dev-ref/BLUEWS_REACTIVATION.md) are outside the build. Agree on scientific scope and support before reactivation.
+These modules are outside the build. Agree on scientific scope and support before reactivation.
+
+| Module | Recovery notes |
+|---|---|
+| BLUEWS (disabled) | [BLUEWS](dev-ref/BLUEWS_REACTIVATION.md) |
+| ESTM (disabled) | [ESTM](dev-ref/ESTM_REACTIVATION.md) |
+| SOLWEIG (disabled) | [SOLWEIG](dev-ref/SOLWEIG_REACTIVATION.md) |

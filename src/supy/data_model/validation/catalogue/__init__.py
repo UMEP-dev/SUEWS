@@ -27,6 +27,7 @@ from . import other_rules as _other_rules
 from . import snow_rules as _snow_rules  # ruff: ignore[unused-import]
 from . import stebbs_rules as _stebbs_rules
 from . import emissions_rules as _emissions_rules  # ruff: ignore[unused-import]
+from . import engine_contract_rules as _engine_contract_rules  # ruff: ignore[unused-import]
 from . import land_cover_rules as _land_cover_rules  # ruff: ignore[unused-import]
 from . import site_rules as _site_rules  # ruff: ignore[unused-import]
 from . import spartacus_ehc_rules as _spartacus_ehc_rules  # ruff: ignore[unused-import]
@@ -55,6 +56,8 @@ DEFAULT_RULE_ORDER = (
     "soil_depth_capacity",
     "vegetation_lai_max_positive",
     "drainage_coefficients",
+    "drainage_blocks_present",
+    "active_scheme_nulls",
     "land_cover_parameters_present",
     "soil_observation_consistency",
     "hourly_profile_complete",

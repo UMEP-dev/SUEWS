@@ -663,8 +663,12 @@ def test_r3_dyohm_owners(method):
     layers = props["land_cover"]["bldgs"]["thermal_layers"]
     layers.update(k=[], dz=[1.0])
     report = validate_config(data, mode="dev")
+    # The schema rejects a negative ratio before DyOHM can use it.
+    assert any(i.code == "VALIDATOR.RULE_SKIPPED.DYOHM_STORAGE_INPUTS"
+               and "lambda_c" in i.message for i in report.warnings)
+    assert not any(i.rule_id == "dyohm_storage_inputs" and "lambda_c" in i.message
+                   for i in report.errors)
     for field, owner in (
-        ("lambda_c", "dyohm_storage_inputs"),
         ("thermal_layers.k", "dyohm_storage_inputs"),
         ("thermal_layers.dz", "ehc_facet_inputs_present"),
     ):

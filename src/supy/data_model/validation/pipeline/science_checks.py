@@ -84,6 +84,7 @@ from ..catalogue import (
     ValidationResult,
     compute_rule_verdict,
 )
+from ..catalogue.rules_core import MAIN_PASS_LEVELS
 from ..catalogue.other_rules import (
     _check_surface_parameters as _rules_check_surface_parameters,
     check_missing_vegetation_albedo as _rules_check_missing_vegetation_albedo,
@@ -548,7 +549,10 @@ def extract_simulation_parameters(yaml_data: dict) -> Tuple[int, str, str]:
 
 
 def resolve_simulation_parameters(
-    yaml_data: dict, yaml_dir: Path | None = None
+    yaml_data: dict,
+    yaml_dir: Path | None = None,
+    *,
+    collect_all: bool = False,
 ) -> tuple[int | None, str | None, str | None, list[ValidationResult]]:
     """Return the run's year and calendar bounds, filling gaps from the forcing.
 
@@ -565,23 +569,39 @@ def resolve_simulation_parameters(
         Raw YAML configuration.
     yaml_dir : Path, optional
         Directory of the user YAML, used to resolve a relative forcing path.
+    collect_all : bool
+        Return invalid bounds as errors so independent checks can still run.
 
     Returns
     -------
     tuple
         ``(model_year, start_date, end_date, notes)``; ``notes`` holds the
-        WARNING described above, if any.
+        warning described above or, in collect-all mode, invalid-bound errors.
 
     Raises
     ------
     ValueError
-        If a bound is set but is neither a date nor a timestamp.
+        Unless collecting all errors, if a supplied bound is invalid.
     """
+    invalid_bounds = []
     errors, model_year, start_date, end_date = parse_simulation_bounds(
-        yaml_data, allow_missing=True
+        yaml_data, allow_missing=True, invalid_bounds=invalid_bounds
     )
     if errors:
-        raise ValueError("; ".join(errors))
+        if not collect_all:
+            raise ValueError("; ".join(errors))
+        return model_year, start_date, end_date, [
+            ValidationResult(
+                parameter=path,
+                path=path,
+                site_index=None,
+                status="ERROR",
+                message=f"Phase B initialization failed: {message}",
+                severity="ERROR",
+                category="INITIALIZATION",
+            )
+            for path, message in zip(invalid_bounds, errors, strict=True)
+        ]
 
     if start_date is None or end_date is None:
         forcing_start, forcing_end = forcing_date_bounds(
@@ -2278,7 +2298,9 @@ def run_science_check(
             written_switch_paths=effective_written_paths,
         )
 
-        registry = RulesRegistry(context=validation_context)
+        registry = RulesRegistry(
+            context=validation_context, levels=MAIN_PASS_LEVELS
+        )
         if RulesRegistry.run_validation is not _DEFAULT_RUN_VALIDATION:
             rule_results = registry.run_validation()
             eval_records = []
@@ -2387,7 +2409,7 @@ def run_science_check(
                     written_switch_paths=effective_written_paths,
                 )
                 post_results, eval_records = RulesRegistry(
-                    context=post_ctx
+                    context=post_ctx, levels=MAIN_PASS_LEVELS
                 ).run_validation_with_records(profile=mode)
                 pre_fix_infos = [
                     r for r in rule_results if r.status == "INFO"

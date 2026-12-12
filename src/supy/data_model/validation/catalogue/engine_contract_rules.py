@@ -1,0 +1,381 @@
+"""Engine-contract checks run beside other model errors (gh#2670).
+
+``SUEWSConfig.validate_for_engine()`` refuses some inputs only at the engine
+handoff: a missing drainage block on an active non-water surface, and an
+explicit null on a defaulted parameter or profile day that an active scheme
+reads. When any other model error stopped the configuration from being
+built, or stopped ``validate_for_engine()`` at its first failure, those
+findings were lost. The rules here read the document directly, so collect-all
+validation reports them beside the other errors.
+
+They are ``run_ready`` rules: the main validation pass does not run them (a
+configuration with only these findings still loads, and the engine handoff
+reports them); the engine-contract stage runs them when other errors are
+present, holding a rule back with a skip notice when a field it reads is
+itself invalid.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+from ...core.type import resolve_emissions_code
+from ..core.yaml_helpers import get_ref_or_bare
+from ..pipeline.document import unwrap_entry
+from ..required_fields import (
+    BIOGENIC_CO2_SURFACES,
+    DAY_PROFILE_DAYS,
+    LAND_COVER_SURFACES,
+    WATER_USE_MODELLED,
+)
+from ..rules.engine_contract_kernels import (
+    BIOGENIC_NULL_FIELDS,
+    DAY_PROFILE_FIELDS,
+    DEFAULTED_NULL_FIELDS,
+    SiteDayProfileNulls,
+    SiteDefaultedNulls,
+    SurfaceNulls,
+    active_fraction,
+    day_profile_null_issues,
+    defaulted_null_issues,
+    storage_fields,
+    storage_method,
+)
+from ..rules.hard_invariants import _IRRIGATION_WEEKDAYS, resolve_water_use_code
+from ..rules.land_cover_kernels import (
+    NON_WATER_SURFACE_NAMES,
+    check_drainage_coefficients,
+)
+from ..rules.typed_view import (
+    TypedConfigView,
+    model_number,
+    surface_fraction,
+    surface_properties,
+    weekday_number,
+)
+from .land_cover_rules import _drain_params_absent
+from .rules_core import RulesRegistry, ValidationResult
+
+_SITES = ("sites.*.name", "sites.*.gridiv")
+_LAND = "sites.*.properties.land_cover"
+_ANTHRO = "sites.*.properties.anthropogenic_emissions"
+_IRRIGATION = "sites.*.properties.irrigation"
+_SWITCHES = (
+    "model.physics.emissions",
+    "model.physics.storage_heat",
+    "model.physics.water_use",
+)
+
+
+def _view(context) -> TypedConfigView:
+    return getattr(context, "view", None) or TypedConfigView.from_mapping(
+        context.yaml_data
+    )
+
+
+def _mapping(value: Any) -> Mapping[str, Any] | None:
+    value = unwrap_entry(value)
+    return value if isinstance(value, Mapping) else None
+
+
+_ABSENT = object()
+
+
+def _is_null_entry(container: Mapping[str, Any], key: str) -> bool:
+    """Return True when *key* is given as ``null`` or ``{value: null}``.
+
+    An omitted key keeps its default and is not null.
+    """
+    if key not in container:
+        return False
+    # A ref-only mapping (no ``value``) reads as the sentinel, not as null.
+    return get_ref_or_bare(container, key, _ABSENT) is None
+
+
+def _result(
+    site, *, parameter: str, path: str, message: str, fix: str, category: str, code: str
+) -> ValidationResult:
+    return ValidationResult(
+        status="ERROR",
+        category=category,
+        parameter=parameter,
+        path=path,
+        site_index=site.index,
+        site_gridid=site.model_gridiv,
+        message=message,
+        suggested_value=fix,
+        code=code,
+        verdict="needs_input",
+    )
+
+
+def _site_name(site) -> str:
+    return site.model_name
+
+
+# ---------------------------------------------------------------------------
+# Drainage blocks
+# ---------------------------------------------------------------------------
+
+
+def _when_active_non_water(view):
+    return any(
+        (surface_fraction(props) or 0) > 0
+        for site in view.sites
+        for name in NON_WATER_SURFACE_NAMES
+        if (props := surface_properties(site, name)) is not None
+    )
+
+
+@RulesRegistry.add_rule(
+    "drainage_blocks_present",
+    category="LAND_COVER",
+    blocking_class="invariant",
+    fix="none",
+    reads=(
+        *_SITES,
+        *(
+            f"{_LAND}.{surface}.{field}"
+            for surface in NON_WATER_SURFACE_NAMES
+            for field in ("sfr", "storage_drain_params", "storedrainprm")
+        ),
+    ),
+    when=_when_active_non_water,
+    when_description="active non-water surfaces (sfr > 0)",
+    level="run_ready",
+)
+def validate_drainage_blocks_present(context) -> list[ValidationResult]:
+    """Check that each active non-water surface has a drainage block.
+
+    The engine reads ``storage_drain_params`` on every active (``sfr > 0``)
+    non-water surface and infers no default, so a missing or empty block is
+    refused before a run. The values inside a supplied block are checked by
+    ``drainage_coefficients``.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context.
+
+    Returns
+    -------
+    list of ValidationResult
+        One result per surface missing its block.
+    """
+    results: list[ValidationResult] = []
+    for site in _view(context).sites:
+        for surface in NON_WATER_SURFACE_NAMES:
+            if (site.index, surface) in context.blocked_instances:
+                continue
+            props = surface_properties(site, surface)
+            if props is None:
+                continue
+            # A block under its pre-rename key is still a block; migration
+            # moves it (``yaml_upgrade``).
+            params = _mapping(
+                props.get("storage_drain_params", props.get("storedrainprm"))
+            )
+            if not _drain_params_absent(params):
+                continue
+            for issue in check_drainage_coefficients(
+                site_index=site.index,
+                surface=surface,
+                sfr=surface_fraction(props),
+                params_absent=True,
+                drain_eq=None,
+                drain_coef_1=None,
+                drain_coef_2=None,
+                for_execution=True,
+            ):
+                results.append(
+                    _result(
+                        site,
+                        parameter=f"{surface}.storage_drain_params",
+                        path=(
+                            f"sites[{site.index}].properties.land_cover."
+                            f"{surface}.storage_drain_params"
+                        ),
+                        message=issue["error_text"],
+                        fix=issue["fix"],
+                        category="LAND_COVER",
+                        code="LAND_COVER.DRAINAGE.STORAGE_DRAIN_PARAMS",
+                    )
+                )
+    return results
+
+
+# ---------------------------------------------------------------------------
+# Nulls on defaulted parameters and profile days an active scheme reads
+# ---------------------------------------------------------------------------
+
+
+def _defaulted_sites(
+    view: TypedConfigView, blocked, storage_code
+) -> Iterable[SiteDefaultedNulls]:
+    for site in view.sites:
+        surfaces: dict[str, SurfaceNulls] = {}
+        for surf_name in LAND_COVER_SURFACES:
+            bio = (
+                surf_name in BIOGENIC_CO2_SURFACES
+                and (site.index, f"emissions.{surf_name}") not in blocked
+            )
+            storage = tuple(
+                field
+                for field in storage_fields(storage_code, surf_name)
+                if (site.index, f"storage_heat.{surf_name}") not in blocked
+                and (site.index, f"storage_heat.{surf_name}.{field}") not in blocked
+            )
+            if not bio and not storage:
+                continue
+            props = surface_properties(site, surf_name)
+            if props is None:
+                continue
+            fields = (BIOGENIC_NULL_FIELDS if bio else ()) + storage
+            surfaces[surf_name] = SurfaceNulls(
+                sfr=active_fraction(surface_fraction(props)),
+                soil_store_capacity=model_number(
+                    get_ref_or_bare(props, "soil_store_capacity")
+                )
+                if "ohm_threshold_wet_dry" in storage
+                else None,
+                null_fields=frozenset(
+                    name for name in fields if _is_null_entry(props, name)
+                ),
+            )
+        yield SiteDefaultedNulls(
+            index=site.index, name=_site_name(site), surfaces=surfaces
+        )
+
+
+def _weekly(irrigation, key, index, blocked) -> dict[str, Any] | None:
+    if irrigation is None:
+        return None
+    profile = _mapping(irrigation.get(key))
+    if profile is None:
+        return None
+    days = {}
+    for day in _IRRIGATION_WEEKDAYS:
+        if (index, f"{key}.{day}") in blocked or day not in profile:
+            continue
+        if _is_null_entry(profile, day):
+            days[day] = None
+        elif key == "daywat":
+            number = weekday_number(profile[day])
+            if number is not None:
+                days[day] = number
+        else:
+            days[day] = get_ref_or_bare(profile, day, _ABSENT)
+    return days
+
+
+def _day_profile_sites(view: TypedConfigView, blocked) -> Iterable[SiteDayProfileNulls]:
+    for site in view.sites:
+        emissions = _mapping(site.properties.get("anthropogenic_emissions")) or {}
+        profile_null_days: dict[tuple[str, str], tuple[str, ...]] = {}
+        for section, name in DAY_PROFILE_FIELDS:
+            block = _mapping(emissions.get(section)) or {}
+            profile = _mapping(block.get(name))
+            if profile is None:
+                continue
+            profile_null_days[section, name] = tuple(
+                day
+                for day in DAY_PROFILE_DAYS
+                if (site.index, f"emissions.{section}.{name}.{day}") not in blocked
+                and _is_null_entry(profile, day)
+            )
+        irrigation = _mapping(site.properties.get("irrigation"))
+        yield SiteDayProfileNulls(
+            index=site.index,
+            name=_site_name(site),
+            profile_null_days=profile_null_days,
+            daywat=_weekly(irrigation, "daywat", site.index, blocked),
+            daywatper=_weekly(irrigation, "daywatper", site.index, blocked),
+        )
+
+
+def _null_category(issue: Mapping[str, str]) -> tuple[str, str]:
+    path = issue["path"]
+    if "/land_cover/" in path:
+        return "LAND_COVER", "LAND_COVER.NULL_DEFAULT"
+    if "/irrigation/" in path:
+        return "IRRIGATION", "IRRIGATION.NULL_DAY"
+    return "EMISSIONS", "EMISSIONS.NULL_DAY"
+
+
+@RulesRegistry.add_rule(
+    "active_scheme_nulls",
+    category="LAND_COVER",
+    blocking_class="invariant",
+    fix="none",
+    reads=(
+        *_SITES,
+        *_SWITCHES,
+        f"{_LAND}.*.sfr",
+        f"{_LAND}.*.soil_store_capacity",
+        *(f"{_LAND}.*.{name}" for name in DEFAULTED_NULL_FIELDS),
+        *(f"{_ANTHRO}.{section}.{name}" for section, name in DAY_PROFILE_FIELDS),
+        f"{_IRRIGATION}.daywat",
+        f"{_IRRIGATION}.daywatper",
+    ),
+    switch_paths=_SWITCHES,
+    when_description="always",
+    level="run_ready",
+)
+def validate_active_scheme_nulls(context) -> list[ValidationResult]:
+    """Check for explicit nulls that an active scheme reads.
+
+    A null on a defaulted land-cover parameter, or on a day of an
+    anthropogenic emissions or irrigation profile, is dropped from the engine
+    input instead of keeping the default, so the run is refused (gh#2087,
+    gh#2309). The kernels are shared with ``SUEWSConfig.validate_for_engine``.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context.
+
+    Returns
+    -------
+    list of ValidationResult
+        One result per null that an active scheme reads.
+    """
+    view = _view(context)
+    physics = view.physics.raw
+    blocked = context.blocked_instances
+
+    method = resolve_emissions_code(physics)
+    storage_code = storage_method(physics)
+    issues = [
+        *defaulted_null_issues(
+            _defaulted_sites(view, blocked, storage_code),
+            method=method,
+            sh_code=storage_code,
+        ),
+        *day_profile_null_issues(
+            _day_profile_sites(view, blocked),
+            method=method,
+            water_modelled=(
+                resolve_water_use_code(view.physics.read("water_use", 0))
+                == WATER_USE_MODELLED
+            ),
+        ),
+    ]
+    sites = {site.index: site for site in view.sites}
+    results: list[ValidationResult] = []
+    for issue in issues:
+        index = int(issue["path"].split("]", 1)[0].removeprefix("sites["))
+        category, code = _null_category(issue)
+        prefix = issue["path"].split("/properties/", 1)[-1].replace("/", ".")
+        results.append(
+            _result(
+                sites[index],
+                parameter=f"{prefix}.{issue['param']}",
+                path=f"sites[{index}].properties.{prefix}.{issue['param']}",
+                message=issue["error_text"],
+                fix=issue["fix"],
+                category=category,
+                code=code,
+            )
+        )
+    return results

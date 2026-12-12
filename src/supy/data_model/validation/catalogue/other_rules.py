@@ -55,13 +55,12 @@ from ..rules.typed_view import (
     lax_integer,
     model_integer,
     model_number,
+    weekday_number,
     is_absent_doy_mapping as _is_absent_doy_mapping,
 )
 from collections.abc import Mapping, Sequence
 import math
 from typing import List, Optional, Union
-
-from pydantic import TypeAdapter, ValidationError
 
 
 # Alias retained for callers importing SFR_FRACTION_TOL from validation.catalogue.
@@ -953,19 +952,6 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
     return results
 
 
-_DAYWAT_FLAG = TypeAdapter(float)
-
-
-def _daywat_flag(raw: object) -> object:
-    """Return a weekday flag as the model holds it; ``None`` when unreadable."""
-    if raw is None:
-        return None
-    try:
-        return _DAYWAT_FLAG.validate_python(raw)
-    except ValidationError:
-        return None
-
-
 def _daywat_mapping(site) -> Mapping | None:
     """Return a site's ``irrigation.daywat`` mapping, or ``None`` if null or unusable."""
     props = site.raw.get("properties")
@@ -986,7 +972,7 @@ def _daywat_flag_results(site) -> list[ValidationResult]:
     bad = {
         day: refusal
         for day in _IRRIGATION_WEEKDAYS
-        for refusal in find_invalid_daywat_flags([(day, _daywat_flag(daywat.get(day)))])
+        for refusal in find_invalid_daywat_flags([(day, weekday_number(daywat.get(day)))])
     }
     if not bad:
         return []

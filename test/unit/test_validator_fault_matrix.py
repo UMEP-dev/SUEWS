@@ -133,18 +133,7 @@ PAIRS = list(itertools.combinations(FAULTS, 2))
 # Pairs where collecting every issue still loses a fault: the fault lost, and
 # why. The pair test asserts exactly this outcome, so a different fault lost,
 # an extra fault, or the gap closing all fail until the entry is updated.
-KNOWN_GAPS: dict[tuple[str, str], tuple[str, str]] = {
-    ("unknown_scheme", "missing_drainage"): (
-        "missing_drainage",
-        "#2670: the engine contract is not checked when the model cannot be "
-        "built because a scheme name is invalid",
-    ),
-    ("fraction_sum", "missing_drainage"): (
-        "missing_drainage",
-        "#2670: the engine contract stops at the wrong surface-fraction sum, "
-        "before the drainage check",
-    ),
-}
+KNOWN_GAPS: dict[tuple[str, str], tuple[str, str]] = {}
 
 # The stage at which each route reports each fault, in the order the stages
 # run. Stopping at the first failure reports the faults of the pair's

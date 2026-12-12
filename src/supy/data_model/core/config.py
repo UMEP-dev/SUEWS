@@ -129,12 +129,6 @@ from .state import SOILSTORE_DRY_START_MM, validate_sdd_id
 
 from ..validation.core.yaml_helpers import unwrap_value as _unwrap_value
 from ..validation.required_fields import (
-    ANOHM_FIELDS,
-    ANOHM_STORAGE_HEAT_METHODS,
-    BIOGENIC_CO2_ENH_FAMILIES,
-    BIOGENIC_CO2_ENH_FIELDS,
-    BIOGENIC_CO2_ENH_SURFACE,
-    BIOGENIC_CO2_NON_NULL_FAMILIES,
     BIOGENIC_CO2_REQUIRED,
     BIOGENIC_CO2_SURFACES,
     BUILDING_PRESENT_SFR_TOL,
@@ -149,12 +143,7 @@ from ..validation.required_fields import (
     CONDUCTANCE_REQUIRED,
     DECIDUOUS_REQUIRED,
     DECIDUOUS_REQUIRED_PROVIDED_FAI,
-    DAY_PROFILE_CO2_DIGITS,
-    DAY_PROFILE_CO2_MIN_METHOD,
     DAY_PROFILE_DAYS,
-    DAY_PROFILE_HEAT_ALWAYS,
-    DAY_PROFILE_HEAT_DIGITS,
-    DAY_PROFILE_HEAT_EMISSIONS_ON,
     DYOHM_BUILDING_LAYERS_REQUIRED,
     DYOHM_BUILDING_METHODS,
     EHC_STORAGE_HEAT_METHOD,
@@ -171,7 +160,6 @@ from ..validation.required_fields import (
     OHM_COEF_SEASONS,
     OHM_COEF_STORAGE_HEAT_METHODS,
     OHM_COEF_TERMS,
-    OHM_WET_DRY_SURFACES,
     QF_STATISTICAL_HEAT_DIGITS,
     RSL_VARIABLE_BLDGS_REQUIRED,
     SNOW_ACTIVE_REQUIRED_FIELDS,
@@ -5562,282 +5550,121 @@ class SUEWSConfig(DataModelBase):
     def _iter_active_day_profile_null_issues(self) -> list[dict[str, str]]:
         """Return issues for null day values in profiles an active scheme reads.
 
-        ``DayProfile`` and ``WeeklyProfile`` values carry defaults, so omitting
-        one is fine, but an explicit ``null`` was kept as ``None`` and dropped
-        from the engine YAML, leaving the engine bridge to refuse the run
-        (gh#2309). Mirroring ``apply_anthro_emis_overrides`` and
-        ``apply_irrigation_overrides`` in ``yaml_config.rs``, a null is
-        reported where the scheme reads the value:
-
-        - ``working_day``/``holiday`` of the anthropogenic heat and CO2
-          ``DayProfile`` fields, under the methods listed in
-          ``required_fields`` (``DAY_PROFILE_*``);
-        - ``irrigation.daywat.<day>`` when water use is modelled, and
-          ``irrigation.daywatper.<day>`` when that day's ``daywat`` is 1.
-
-        Elsewhere a null stays accepted (gh#2363). An unresolved emissions
-        selector counts as reading the values. Like the other null checks this
-        runs at load and at the engine handoff.
+        The check is shared with the ``active_scheme_nulls`` catalogue rule
+        (``rules/engine_contract_kernels.day_profile_null_issues``, gh#2309,
+        gh#2670). Like the other null checks this runs at load and at the
+        engine handoff.
         """
         if not getattr(self, "sites", None):
             return []
+        from ..validation.rules.engine_contract_kernels import (  # ruff: ignore[import-outside-top-level]
+            DAY_PROFILE_FIELDS,
+            SiteDayProfileNulls,
+            day_profile_null_issues,
+        )
         from ..validation.rules.hard_invariants import (
             _IRRIGATION_WEEKDAYS,
             resolve_water_use_code,
         )
 
         physics = getattr(getattr(self, "model", None), "physics", None)
-        method = resolve_emissions_code(physics)
-        digit = None if method is None else method % 10
         water_modelled = (
             resolve_water_use_code(getattr(physics, "water_use", None))
             == WATER_USE_MODELLED
         )
 
-        def _reads(min_method: int = 1, digits: tuple[int, ...] = ()) -> bool:
-            if method is None:
-                return True
-            return method >= min_method and (not digits or digit in digits)
+        def _days(obj: Any, days: tuple[str, ...]) -> dict[str, Any] | None:
+            if obj is None:
+                return None
+            return {day: getattr(obj, day, None) for day in days}
 
-        read_fields: list[tuple[str, str, str]] = [
-            *(
-                ("heat", name, "every emissions method")
-                for name in DAY_PROFILE_HEAT_ALWAYS
-            ),
-            # Method 7 takes QF from STEBBS and never enters
-            # ``AnthropogenicEmissions`` (``apply_anthro_emis_overrides``).
-            *(
-                ("heat", name, f"emissions method {method}")
-                for name in DAY_PROFILE_HEAT_EMISSIONS_ON
-                if is_anthropogenic_emissions_active(method)
-            ),
-            *(
-                ("heat", name, f"emissions method {method}")
-                for name, digits in DAY_PROFILE_HEAT_DIGITS.items()
-                if _reads(digits=digits)
-            ),
-            *(
-                ("co2", name, f"emissions method {method}")
-                for name, min_method in DAY_PROFILE_CO2_MIN_METHOD.items()
-                if _reads(min_method=min_method)
-            ),
-            *(
-                ("co2", name, f"emissions method {method}")
-                for name, digits in DAY_PROFILE_CO2_DIGITS.items()
-                if _reads(digits=digits)
-            ),
-        ]
-
-        issues: list[dict[str, str]] = []
-
-        def _add(i: int, site_name: str, label: str, path: str, user: str) -> None:
-            issues.append({
-                "error_text": (
-                    f"sites[{i}] ({site_name}): {label} is null but {user} "
-                    "reads it; give a number or omit it to use its default"
-                ),
-                "path": f"sites[{i}]/properties/{path}",
-                "param": label.rsplit(".", 1)[-1],
-                "message": f"{label} is null but {user} reads it",
-                "fix": f"Supply a finite value for {label} or omit it",
-            })
-
+        sites = []
         for i, site in enumerate(self.sites):
-            site_name = getattr(site, "name", f"site[{i}]")
             props = getattr(site, "properties", None)
             emissions = getattr(props, "anthropogenic_emissions", None)
-            for section, name, user in read_fields:
+            profile_null_days: dict[tuple[str, str], tuple[str, ...]] = {}
+            for section, name in DAY_PROFILE_FIELDS:
                 profile = getattr(getattr(emissions, section, None), name, None)
                 if profile is None:
                     continue
-                for day in DAY_PROFILE_DAYS:
-                    if getattr(profile, day, None) is None:
-                        _add(
-                            i,
-                            site_name,
-                            f"anthropogenic_emissions.{section}.{name}.{day}",
-                            f"anthropogenic_emissions/{section}/{name}",
-                            user,
-                        )
+                profile_null_days[section, name] = tuple(
+                    day for day in DAY_PROFILE_DAYS if getattr(profile, day, None) is None
+                )
             irrigation = getattr(props, "irrigation", None)
-            daywat = getattr(irrigation, "daywat", None)
-            if not water_modelled or daywat is None:
-                continue
-            daywatper = getattr(irrigation, "daywatper", None)
-            for day in _IRRIGATION_WEEKDAYS:
-                flag = getattr(daywat, day, None)
-                if flag is None:
-                    _add(
-                        i,
-                        site_name,
-                        f"irrigation.daywat.{day}",
-                        "irrigation/daywat",
-                        "modelled water use",
-                    )
-                elif (
-                    flag == 1.0
-                    and daywatper is not None
-                    and getattr(daywatper, day, None) is None
-                ):
-                    _add(
-                        i,
-                        site_name,
-                        f"irrigation.daywatper.{day}",
-                        "irrigation/daywatper",
-                        f"modelled water use with daywat.{day} = 1",
-                    )
-        return issues
+            sites.append(
+                SiteDayProfileNulls(
+                    index=i,
+                    name=getattr(site, "name", f"site[{i}]"),
+                    profile_null_days=profile_null_days,
+                    daywat=_days(getattr(irrigation, "daywat", None), _IRRIGATION_WEEKDAYS),
+                    daywatper=_days(
+                        getattr(irrigation, "daywatper", None), _IRRIGATION_WEEKDAYS
+                    ),
+                )
+            )
+        return day_profile_null_issues(
+            sites,
+            method=resolve_emissions_code(physics),
+            water_modelled=water_modelled,
+        )
 
     def _iter_active_defaulted_null_issues(self) -> list[dict[str, str]]:
         """Return issues for explicit nulls on defaulted parameters an active scheme reads.
 
-        These parameters carry documented defaults, so omitting them is fine;
-        they remain ``Optional`` only so inactive blocks may be nulled (Phase B,
-        gh#2363). Where the owning scheme reads them on a surface with
-        ``sfr > 0``, an explicit ``null`` or ``{value: null}`` would drop the key
-        from engine YAML instead of keeping the default, leaving the engine
-        bridge to refuse the run (gh#2087, gh#2309):
-
-        - ``min_res_bioco2`` under every biogenic CO2 family, on active
-          vegetated surfaces;
-        - ``alpha_enh_bioco2`` / ``beta_enh_bioco2`` on the evergreen surface
-          under the general model (31-36) whenever any vegetation is present,
-          since that model reads them from the evergreen surface alone;
-        - ``ohm_threshold_summer_winter`` on every surface, and
-          ``ohm_threshold_wet_dry`` on vegetated and bare-soil surfaces with a
-          positive soil store capacity, under the storage-heat methods that
-          read the land-cover OHM coefficients (1, 3, 8);
-        - ``ch_anohm``, ``k_anohm`` and ``rho_cp_anohm`` under AnOHM (3).
-
-        Unlike the omission checks this runs on every configuration, since a
-        default can only be replaced by null deliberately.
+        The check is shared with the ``active_scheme_nulls`` catalogue rule
+        (``rules/engine_contract_kernels.defaulted_null_issues``, gh#2087,
+        gh#2309, gh#2670). Unlike the omission checks this runs on every
+        configuration, since a default can only be replaced by null
+        deliberately.
         """
         if not getattr(self, "sites", None):
             return []
+        from ..validation.rules.engine_contract_kernels import (  # ruff: ignore[import-outside-top-level]
+            DEFAULTED_NULL_FIELDS,
+            SiteDefaultedNulls,
+            SurfaceNulls,
+            defaulted_null_issues,
+        )
 
         physics = getattr(getattr(self, "model", None), "physics", None)
         method = getattr(physics, "emissions", None)
         method = getattr(method, "value", method)
         method = getattr(method, "value", method)
-        family = self._active_biogenic_co2_family()
-        sh_code = resolve_storage_heat_code(physics)
-        ohm_coef_read = sh_code is None or sh_code in OHM_COEF_STORAGE_HEAT_METHODS
-        anohm_read = sh_code is None or sh_code in ANOHM_STORAGE_HEAT_METHODS
 
         def _is_null(raw: Any) -> bool:
             return raw is None or (isinstance(raw, RefValue) and raw.value is None)
 
-        issues: list[dict[str, str]] = []
+        sites = []
         for i, site in enumerate(self.sites):
-            site_name = getattr(site, "name", f"site[{i}]")
             land_cover = getattr(getattr(site, "properties", None), "land_cover", None)
             if land_cover is None:
                 continue
-            for surf_name in BIOGENIC_CO2_SURFACES:
-                if family is None or self._active_surface_sfr(land_cover, surf_name) is None:
-                    continue
-                surface = getattr(land_cover, surf_name)
-                for field_name, families in BIOGENIC_CO2_NON_NULL_FAMILIES.items():
-                    if family not in families:
-                        continue
-                    if not _is_null(getattr(surface, field_name, None)):
-                        continue
-                    issues.append(
-                        {
-                            "error_text": (
-                                f"sites[{i}] ({site_name}), land_cover.{surf_name}: "
-                                f"{field_name} needs a number when emissions method "
-                                f"{method} is active; null is not accepted "
-                                "(omit the field to use its default)"
-                            ),
-                            "path": f"sites[{i}]/properties/land_cover/{surf_name}",
-                            "param": field_name,
-                            "message": (
-                                f"{field_name} is null on active {surf_name} "
-                                f"surface under emissions method {method}"
-                            ),
-                            "fix": (
-                                f"Supply a finite value or omit {field_name} "
-                                "to use its default"
-                            ),
-                        }
-                    )
-            evergreen = getattr(land_cover, BIOGENIC_CO2_ENH_SURFACE, None)
-            if (
-                family in BIOGENIC_CO2_ENH_FAMILIES
-                and evergreen is not None
-                and self._vegetated_sfr_total(land_cover) > 0.0
-            ):
-                for field_name in BIOGENIC_CO2_ENH_FIELDS:
-                    if not _is_null(getattr(evergreen, field_name, None)):
-                        continue
-                    issues.append(
-                        {
-                            "error_text": (
-                                f"sites[{i}] ({site_name}): land_cover."
-                                f"{BIOGENIC_CO2_ENH_SURFACE}.{field_name} needs a "
-                                f"number when emissions method {method} is active "
-                                "and vegetation is present; null is not accepted "
-                                "(omit the field to use its default)"
-                            ),
-                            "path": (
-                                f"sites[{i}]/properties/land_cover/"
-                                f"{BIOGENIC_CO2_ENH_SURFACE}"
-                            ),
-                            "param": field_name,
-                            "message": (
-                                f"{field_name} is null under emissions method "
-                                f"{method}, which reads it from the evergreen surface"
-                            ),
-                            "fix": (
-                                f"Supply a finite value or omit {field_name} "
-                                "to use its default"
-                            ),
-                        }
-                    )
+            surfaces: dict[str, SurfaceNulls] = {}
             for surf_name in LAND_COVER_SURFACES:
-                if self._active_surface_sfr(land_cover, surf_name) is None:
+                surface = getattr(land_cover, surf_name, None)
+                if surface is None:
                     continue
-                surface = getattr(land_cover, surf_name)
-                null_fields: list[tuple[str, str]] = []
-                if ohm_coef_read:
-                    null_fields.append(("ohm_threshold_summer_winter", "OHM"))
-                    soil_cap = _unwrap_value(
+                surfaces[surf_name] = SurfaceNulls(
+                    sfr=self._active_surface_sfr(land_cover, surf_name),
+                    soil_store_capacity=_unwrap_value(
                         getattr(surface, "soil_store_capacity", None)
-                    )
-                    if (
-                        surf_name in OHM_WET_DRY_SURFACES
-                        and is_finite_real_number(soil_cap)
-                        and float(soil_cap) > 0.0
-                    ):
-                        null_fields.append(("ohm_threshold_wet_dry", "OHM"))
-                if anohm_read:
-                    null_fields.extend((name, "AnOHM") for name in ANOHM_FIELDS)
-                for field_name, scheme in null_fields:
-                    if not _is_null(getattr(surface, field_name, None)):
-                        continue
-                    issues.append(
-                        {
-                            "error_text": (
-                                f"sites[{i}] ({site_name}): "
-                                f"land_cover.{surf_name}.{field_name} needs a number "
-                                f"when storage heat method {sh_code} ({scheme}) is "
-                                "active; null is not accepted (omit the field to "
-                                "use its default)"
-                            ),
-                            "path": f"sites[{i}]/properties/land_cover/{surf_name}",
-                            "param": field_name,
-                            "message": (
-                                f"{field_name} is null on active {surf_name} "
-                                f"surface under storage heat method {sh_code}"
-                            ),
-                            "fix": (
-                                f"Supply a finite value or omit {field_name} "
-                                "to use its default"
-                            ),
-                        }
-                    )
-        return issues
+                    ),
+                    null_fields=frozenset(
+                        name
+                        for name in DEFAULTED_NULL_FIELDS
+                        if _is_null(getattr(surface, name, None))
+                    ),
+                )
+            sites.append(
+                SiteDefaultedNulls(
+                    index=i,
+                    name=getattr(site, "name", f"site[{i}]"),
+                    surfaces=surfaces,
+                )
+            )
+        return defaulted_null_issues(
+            sites, method=method, sh_code=resolve_storage_heat_code(physics)
+        )
 
     def _iter_co2_point_source_issues(
         self, *, include_programmatic: bool = False

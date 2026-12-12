@@ -1,0 +1,873 @@
+"""Engine-contract checks are reported beside other model errors (#2670).
+
+With any other model error present, each engine-contract check whose inputs
+are valid still runs and reports under its own ``rule_id``, and each whose
+inputs are invalid is reported as skipped, naming the invalid field. Both
+are checked here on the four validation routes. The engine handoff itself
+(``SUEWSConfig.validate_for_engine``) keeps stopping at its first failure and
+re-validating the configuration before a run.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+import copy
+from functools import lru_cache
+from importlib.resources import files
+import json
+from typing import Any, NamedTuple
+
+from click.testing import CliRunner
+import pytest
+import yaml
+
+from supy.cmd.suews_cli import cli
+from supy.data_model.core import SUEWSConfig
+from supy.data_model.validation import validate_config
+
+pytestmark = [
+    pytest.mark.unit,
+    pytest.mark.cfg,
+    pytest.mark.contract("C-VALID"),
+]
+
+_SAMPLE_DIR = files("supy") / "sample_data"
+_FORCING_NAME = "Kc_2012_data_60.txt"
+ROUTES = ("library", "command", "dry_run", "dry_run_apply")
+
+Mutation = Callable[[dict[str, Any]], None]
+
+
+@lru_cache(maxsize=1)
+def _sample() -> dict[str, Any]:
+    return yaml.safe_load(
+        (_SAMPLE_DIR / "sample_config.yml").read_text(encoding="utf-8")
+    )
+
+
+def _props(cfg: dict[str, Any]) -> dict[str, Any]:
+    return cfg["sites"][0]["properties"]
+
+
+def _paved(cfg: dict[str, Any]) -> dict[str, Any]:
+    return _props(cfg)["land_cover"]["paved"]
+
+
+# Faults independent of the engine contract: one makes the model refuse a
+# scheme name, the other a surface-fraction sum.
+def _unknown_scheme(cfg: dict[str, Any]) -> None:
+    cfg["model"]["physics"]["net_radiation"] = {"value": "not_a_scheme"}
+
+
+def _fraction_sum(cfg: dict[str, Any]) -> None:
+    _paved(cfg)["sfr"] = {"value": 0.53}
+
+
+# Engine-contract faults, each found only at the engine handoff on its own.
+def _missing_drainage(cfg: dict[str, Any]) -> None:
+    _paved(cfg).pop("storage_drain_params")
+
+
+def _null_daywat(cfg: dict[str, Any]) -> None:
+    _props(cfg)["irrigation"]["daywat"]["monday"] = None
+
+
+# Invalid values on a field an engine-contract check reads.
+def _invalid_paved_sfr(cfg: dict[str, Any]) -> None:
+    _paved(cfg)["sfr"] = {"value": "not_a_number"}
+
+
+def _invalid_daywat(cfg: dict[str, Any]) -> None:
+    _props(cfg)["irrigation"]["daywat"]["monday"] = "not_a_number"
+
+
+def _invalid_soil_depth(cfg: dict[str, Any]) -> None:
+    _paved(cfg)["soil_depth"] = {"value": "not_a_number"}
+
+
+_DRAINAGE_FINDING = (
+    "sites[0].properties.land_cover.paved.storage_drain_params: "
+    "Missing drainage block for an active non-water surface"
+)
+_DAYWAT_FINDING = "irrigation.daywat.monday is null but modelled water use reads it"
+
+
+class Entry(NamedTuple):
+    """One reported issue: its severity, code and message."""
+
+    severity: str
+    code: str
+    message: str
+
+
+def _write(tmp_path, mutations: tuple[Mutation, ...]):
+    cfg = copy.deepcopy(_sample())
+    for mutate in mutations:
+        mutate(cfg)
+    cfg["model"]["control"].update(start_time="2012-01-01", end_time="2012-01-02")
+    with (_SAMPLE_DIR / _FORCING_NAME).open(encoding="utf-8") as stream:
+        lines = "".join(stream.readline() for _ in range(49))
+    (tmp_path / _FORCING_NAME).write_text(lines, encoding="utf-8")
+    path = tmp_path / "config.yml"
+    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def _issue_entries(issues) -> list[Entry]:
+    return [
+        Entry(
+            str(issue.get("severity") or "").upper(),
+            str(issue.get("issue_code") or issue.get("code") or ""),
+            str(issue.get("message") or ""),
+        )
+        for issue in issues
+        if isinstance(issue, dict)
+    ]
+
+
+def _run(route: str, path) -> tuple[bool, list[Entry]]:
+    """Validate *path* on *route*, collecting every issue (the default)."""
+    if route == "library":
+        report = validate_config(path, forcing="on")
+        return report.is_config_runnable, [
+            Entry(issue.severity, issue.code or "", issue.message)
+            for issue in report.issues
+        ]
+    args = ["validate", str(path), "--forcing", "on", "--format", "json"]
+    if route == "dry_run":
+        args.append("--dry-run")
+    elif route == "dry_run_apply":
+        args += ["--dry-run", "--science-fixes", "apply"]
+    result = CliRunner().invoke(cli, args)
+    if result.exception is not None and not isinstance(result.exception, SystemExit):
+        raise result.exception
+    assert result.exit_code in {0, 1}, result.output
+    out = json.loads(result.stdout)
+    if route == "command":
+        # The published run lists its findings in the report it wrote.
+        phases = out["data"]["validation_report"]["phases"]
+        entries = _issue_entries(i for p in phases for i in p["issues"])
+    else:
+        entries = [
+            *_issue_entries(out["errors"]),
+            *(
+                Entry("WARNING", *entry[1:])
+                for entry in _issue_entries(out["warnings"])
+            ),
+        ]
+    return result.exit_code == 0, entries
+
+
+def _reported(entries: list[Entry], text: str) -> bool:
+    return any(e.severity == "ERROR" and text in e.message for e in entries)
+
+
+def _skip_notices(entries: list[Entry], rule_id: str) -> list[str]:
+    code = f"VALIDATOR.RULE_SKIPPED.{rule_id}".upper()
+    return [e.message for e in entries if e.code == code]
+
+
+# ---------------------------------------------------------------------------
+# Engine-contract checks with valid inputs run and report
+# ---------------------------------------------------------------------------
+
+_BOTH_REPORTED = {
+    "unknown_scheme+missing_drainage": (
+        (_unknown_scheme, _missing_drainage),
+        ("'net_radiation' got unknown scheme name", _DRAINAGE_FINDING),
+    ),
+    "fraction_sum+missing_drainage": (
+        (_fraction_sum, _missing_drainage),
+        ("Surface fractions sum to 1.1000", _DRAINAGE_FINDING),
+    ),
+    "unknown_scheme+null_daywat": (
+        (_unknown_scheme, _null_daywat),
+        ("'net_radiation' got unknown scheme name", _DAYWAT_FINDING),
+    ),
+    "fraction_sum+null_daywat": (
+        (_fraction_sum, _null_daywat),
+        ("Surface fractions sum to 1.1000", _DAYWAT_FINDING),
+    ),
+}
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("case", list(_BOTH_REPORTED))
+def test_both_faults_are_reported(tmp_path, route: str, case: str) -> None:
+    """An engine-contract finding is reported beside an independent error."""
+    mutations, findings = _BOTH_REPORTED[case]
+    passed, entries = _run(route, _write(tmp_path, mutations))
+    assert not passed
+    for finding in findings:
+        assert _reported(entries, finding), (finding, entries)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_engine_contract_finding_is_reported_once(tmp_path, route: str) -> None:
+    """A finding the model check already lists is not repeated."""
+    _, entries = _run(route, _write(tmp_path, (_fraction_sum, _null_daywat)))
+    assert sum(_DAYWAT_FINDING in e.message for e in entries) == 1, entries
+
+
+# ---------------------------------------------------------------------------
+# Engine-contract checks reading an invalid field are reported as skipped
+# ---------------------------------------------------------------------------
+
+_HELD_BACK = {
+    "invalid_sfr+missing_drainage": (
+        (_invalid_paved_sfr, _missing_drainage),
+        "sites[0].properties.land_cover.paved.sfr",
+        ("drainage_blocks_present", "active_scheme_nulls"),
+        _DRAINAGE_FINDING,
+    ),
+    "unknown_scheme+invalid_daywat": (
+        (_unknown_scheme, _invalid_daywat),
+        "sites[0].properties.irrigation.daywat.monday",
+        ("active_scheme_nulls",),
+        _DAYWAT_FINDING,
+    ),
+    # A main-pass check of an engine-contract step that read an invalid field.
+    "unknown_scheme+invalid_soil_depth": (
+        (_unknown_scheme, _invalid_soil_depth),
+        "sites[0].properties.land_cover.paved.soil_depth",
+        ("soil_depth_capacity",),
+        None,
+    ),
+}
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("case", list(_HELD_BACK))
+def test_check_reading_an_invalid_field_is_skipped(
+    tmp_path, route: str, case: str
+) -> None:
+    """The skip notice names the invalid field; no default replaces it."""
+    mutations, path, rule_ids, held_finding = _HELD_BACK[case]
+    passed, entries = _run(route, _write(tmp_path, mutations))
+    assert not passed
+    for rule_id in rule_ids:
+        notices = _skip_notices(entries, rule_id)
+        assert len(notices) == 1, (rule_id, entries)
+        assert f"depends on {path}, whose value is invalid" in notices[0]
+    if held_finding is not None:
+        assert not _reported(entries, held_finding)
+
+
+# ---------------------------------------------------------------------------
+# Field-path matching
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("loc", "expected"),
+    [
+        (
+            (
+                "sites",
+                0,
+                "properties",
+                "land_cover",
+                "paved",
+                "sfr",
+                "RefValue[float]",
+                "value",
+            ),
+            "sites[0].properties.land_cover.paved.sfr",
+        ),
+        (
+            ("sites", 0, "properties", "land_cover", "paved", "sfr", "float"),
+            "sites[0].properties.land_cover.paved.sfr",
+        ),
+        (("model", "control", "tstep", "RefValue[int]"), "model.control.tstep"),
+        (
+            ("sites", 1, "properties", "irrigation", "daywat", "monday"),
+            "sites[1].properties.irrigation.daywat.monday",
+        ),
+        ((), None),
+    ],
+)
+def test_field_path_from_pydantic_location(loc, expected) -> None:
+    from supy.data_model.validation.engine_contract import (  # ruff: ignore[import-outside-top-level]
+        field_path_from_loc,
+    )
+
+    assert field_path_from_loc(loc) == expected
+
+
+@pytest.mark.parametrize(
+    ("reads", "invalid", "expected"),
+    [
+        # Wildcards match any site and any surface.
+        (
+            ("sites.*.properties.land_cover.*.sfr",),
+            ("sites[0].properties.land_cover.paved.sfr",),
+            ("sites[0].properties.land_cover.paved.sfr",),
+        ),
+        # A read of a whole block depends on every field inside it.
+        (
+            ("sites.*.properties.irrigation",),
+            ("sites[2].properties.irrigation.daywat.monday",),
+            ("sites[2].properties.irrigation.daywat.monday",),
+        ),
+        # An invalid block invalidates every field read inside it.
+        (
+            ("sites.*.properties.land_cover.*.sfr",),
+            ("sites[0].properties.land_cover",),
+            ("sites[0].properties.land_cover",),
+        ),
+        # Concrete indices are compared as given.
+        (
+            ("sites[1].properties.land_cover.paved.sfr",),
+            ("sites[0].properties.land_cover.paved.sfr",),
+            (),
+        ),
+        # A sibling field is not a dependency.
+        (
+            ("sites.*.properties.land_cover.*.sfr",),
+            ("sites[0].properties.land_cover.paved.alb",),
+            (),
+        ),
+    ],
+)
+def test_blocking_field_paths(reads, invalid, expected) -> None:
+    from supy.data_model.validation.catalogue.rules_core import (  # ruff: ignore[import-outside-top-level]
+        blocking_field_paths,
+    )
+
+    assert blocking_field_paths(reads, invalid) == expected
+
+
+def test_normalise_field_path_brackets_and_dots_agree() -> None:
+    from supy.data_model.validation.catalogue.rules_core import (  # ruff: ignore[import-outside-top-level]
+        normalise_field_path,
+    )
+
+    assert normalise_field_path("sites[0].properties.sfr") == normalise_field_path(
+        "sites.0.properties.sfr"
+    )
+
+
+# ---------------------------------------------------------------------------
+# The engine handoff is unchanged
+# ---------------------------------------------------------------------------
+
+
+def test_validate_for_engine_still_stops_at_first_failure() -> None:
+    """``validate_for_engine`` stops at the fraction sum, before drainage."""
+    cfg = copy.deepcopy(_sample())
+    _fraction_sum(cfg)
+    _missing_drainage(cfg)
+    config = SUEWSConfig.from_dict(cfg)
+    with pytest.raises(ValueError) as exc:
+        config.validate_for_engine()
+    assert "Surface fractions sum to 1.1000" in str(exc.value)
+    assert "Missing drainage block" not in str(exc.value)
+
+
+def test_validate_for_engine_revalidates_a_changed_configuration() -> None:
+    """A value changed in place after loading is refused at the handoff."""
+    config = SUEWSConfig.from_dict(copy.deepcopy(_sample()))
+    config.validate_for_engine()
+    alb = config.sites[0].properties.land_cover.paved.alb
+    alb.value = 5.0
+    with pytest.raises(ValueError, match="less than or equal to 1"):
+        config.validate_for_engine()
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize(
+    "case",
+    ["second", "water", "bldgs", "bad-key", "timezone", "omitted", "empty", "ref"],
+)
+def test_r2_independent_drainage(tmp_path, route, case):
+    def mutate(cfg):
+        props = _props(cfg)
+        land = props["land_cover"]
+        _missing_drainage(cfg)
+        if case == "second":
+            other = copy.deepcopy(cfg["sites"][0])
+            other.update(gridiv=2, name="Second")
+            cfg["sites"].append(other)
+            _invalid_paved_sfr(cfg)
+        elif case in {"water", "bldgs"}:
+            land[case]["sfr"] = {"value": "bad"}
+        elif case in {"bad-key", "timezone"}:
+            props[case] = 999
+        else:
+            _unknown_scheme(cfg)
+            land.pop("paved")
+            if case != "omitted":
+                land["paved"] = {} if case == "empty" else {"ref": None}
+
+    passed, entries = _run(route, _write(tmp_path, (mutate,)))
+    assert not passed
+    expected = (
+        _DRAINAGE_FINDING.replace("[0]", "[1]")
+        if case == "second"
+        else _DRAINAGE_FINDING
+    )
+    assert _reported(entries, expected), entries
+    skips = _skip_notices(entries, "drainage_blocks_present")
+    if case in {"second", "bldgs"}:
+        surface = "paved" if case == "second" else case
+        assert f"sites[0].properties.land_cover.{surface}.sfr" in "".join(skips)
+    else:
+        assert not skips
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("flag", ["1", 1, "bad_emissions", 999])
+def test_r2_scheme_branches(tmp_path, route, flag):
+    def mutate(cfg):
+        _unknown_scheme(cfg)
+        if flag == "bad_emissions":
+            cfg["model"]["physics"]["emissions"] = {"value": "bad"}
+            _null_daywat(cfg)
+        else:
+            irrigation = _props(cfg)["irrigation"]
+            irrigation["daywat"]["monday"] = flag
+            irrigation["daywatper"]["monday"] = None
+
+    passed, entries = _run(route, _write(tmp_path, (mutate,)))
+    assert not passed
+    skips = "".join(_skip_notices(entries, "active_scheme_nulls"))
+    if flag == "bad_emissions":
+        assert _reported(entries, _DAYWAT_FINDING), entries
+        assert "model.physics.emissions" in skips
+    elif flag == 999:
+        path = "sites.0.properties.irrigation.daywat.monday"
+        assert path in skips, entries
+        assert path in "".join(_skip_notices(entries, "irrigation")).replace(
+            "[0]", ".0"
+        )
+    else:
+        assert _reported(entries, "irrigation.daywatper.monday is null"), entries
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize(
+    ("key", "rule"),
+    [
+        ("tstep", "output_frequency_timestep"),
+        ("freq", "output_frequency_timestep"),
+        ("alb_min", "vegetation_albedo_range"),
+        ("porosity_min_deciduous", "deciduous_porosity_range"),
+        ("sfr", "soil_depth_capacity"),
+    ],
+)
+def test_r2_mirror_skips(tmp_path, route, key, rule):
+    def mutate(cfg):
+        _unknown_scheme(cfg)
+        control = cfg["model"]["control"]
+        if key == "tstep":
+            control[key] = "bad"
+        elif key == "freq":
+            control["output"][key] = "bad"
+        elif key == "sfr":
+            _paved(cfg).update(sfr=1.2, soil_depth=0, soil_store_capacity=10)
+        else:
+            _props(cfg)["land_cover"]["dectr"][key] = None
+
+    path = _write(tmp_path, (mutate,))
+    passed, entries = _run(route, path)
+    assert not passed
+    prefix = {
+        "freq": "model.control.output",
+        "tstep": "model.control",
+        "sfr": "sites[0].properties.land_cover.paved",
+    }.get(key, "sites[0].properties.land_cover.dectr")
+    field = f"{prefix}.{key}"
+    assert field in "".join(_skip_notices(entries, rule)), entries
+    if route == "library":
+        report = validate_config(path, forcing="on")
+        (record,) = [r for r in report.rule_evaluations if r["rule_id"] == rule]
+        assert record["issue_count"] == 1 and not record["blocks"]
+        assert not any(i.rule_id == rule for i in report.errors)
+        if key in {"freq", "tstep", "porosity_min_deciduous"}:
+            assert record["status"] == "skipped" and field in record["blocked_by"]
+        else:
+            assert record["status"] == "completed"
+
+
+def test_r2_live_config():
+    data = copy.deepcopy(_sample())
+    _missing_drainage(data)
+    config = SUEWSConfig.from_dict(data)
+    states = config.sites[0].initial_states
+    states.evetr = states.evetr.model_copy(update={"sdd_id": None})
+    report = validate_config(config, forcing="off")
+    assert not report.is_config_runnable
+    assert any("sdd_id" in issue.message for issue in report.errors)
+    assert any(_DRAINAGE_FINDING in issue.message for issue in report.errors), (
+        report.to_text()
+    )
+    assert states.evetr.sdd_id is None
+
+
+def test_r2_deduplicated_records(tmp_path):
+    path = _write(tmp_path, (_missing_drainage,))
+    (tmp_path / _FORCING_NAME).unlink()
+    report = validate_config(path, forcing="on")
+    assert sum(_DRAINAGE_FINDING in i.message for i in report.errors) == 1
+    rule = "drainage_blocks_present"
+    (record,) = [r for r in report.rule_evaluations if r["rule_id"] == rule]
+    assert record["issue_count"] == sum(i.rule_id == rule for i in report.issues)
+    assert not record["blocks"] and record.get("verdict") != "needs_input"
+    (model,) = [r for r in report.rule_evaluations if r["rule_id"] == "pydantic_model"]
+    assert model["blocks"] and model["issue_count"] == sum(
+        i.rule_id == "pydantic_model" for i in report.issues
+    )
+
+
+def test_r2_mirror_keeps_other_sites(tmp_path):
+    def mutate(cfg):
+        other = copy.deepcopy(cfg["sites"][0])
+        other.update(gridiv=2, name="Second")
+        cfg["sites"].append(other)
+        for site in cfg["sites"]:
+            site["properties"]["land_cover"]["paved"].update(
+                soil_depth=0, soil_store_capacity=10
+            )
+        _paved(cfg)["sfr"] = 1.2
+
+    report = validate_config(_write(tmp_path, (mutate,)), forcing="on")
+    rule = "soil_depth_capacity"
+    errors = [issue for issue in report.errors if issue.rule_id == rule]
+    assert len(errors) == 1 and "Second" in errors[0].message
+    (record,) = [r for r in report.rule_evaluations if r["rule_id"] == rule]
+    assert record["status"] == "completed" and record["blocks"]
+    assert record["issue_count"] == 2
+    assert any(
+        issue.code == "VALIDATOR.RULE_SKIPPED.SOIL_DEPTH_CAPACITY"
+        for issue in report.issues
+    )
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("freq", [301, "bad"])
+def test_r3_bad_bound(tmp_path, route, freq):
+    path = _write(tmp_path, (_unknown_scheme,))
+    cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+    control = cfg["model"]["control"]
+    control.update(start_time="bad", tstep=300)
+    control["output"]["freq"] = freq
+    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    passed, entries = _run(route, path)
+    assert not passed
+    if freq == 301:
+        assert _reported(entries, "Output frequency (301s)"), entries
+    else:
+        assert "model.control.output.freq" in "".join(
+            _skip_notices(entries, "output_frequency_timestep")
+        )
+    assert _reported(entries, "start_time")
+
+
+def _second_site(cfg):
+    other = copy.deepcopy(cfg["sites"][0])
+    other.update(gridiv=2, name="Second")
+    cfg["sites"].append(other)
+    return other["properties"]
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_r3_parent_abort(tmp_path, route):
+    def mutate(cfg):
+        _missing_drainage(cfg)
+        _second_site(cfg)
+        _props(cfg)["timezone"] = 999
+        _paved(cfg)["sfr"] = 1.2
+        _props(cfg)["land_cover"]["bldgs"].pop("storage_drain_params")
+
+    passed, entries = _run(route, _write(tmp_path, (mutate,)))
+    assert not passed
+    skips = _skip_notices(entries, "drainage_blocks_present")
+    assert "sites[0].properties.land_cover.paved.sfr" in "".join(skips)
+    assert not _reported(entries, _DRAINAGE_FINDING)
+    assert _reported(entries, _DRAINAGE_FINDING.replace("[0]", "[1]"))
+    assert _reported(entries, _DRAINAGE_FINDING.replace("paved", "bldgs"))
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_r3_dyohm(tmp_path, route):
+    def mutate(cfg):
+        cfg["model"]["physics"]["storage_heat"] = 6
+        _second_site(cfg)["lambda_c"] = 0
+        _props(cfg)["lambda_c"] = -1
+
+    passed, entries = _run(route, _write(tmp_path, (mutate,)))
+    assert not passed
+    skips = _skip_notices(entries, "dyohm_storage_inputs")
+    assert "sites.0.properties.lambda_c" in "".join(skips).replace("[0]", ".0")
+    findings = [
+        e.message for e in entries if "must be greater than 0 when DyOHM" in e.message
+    ]
+    assert len(findings) == 1 and "Second" in findings[0], entries
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_r4_ohm_seasonal(tmp_path, route):
+    def mutate(cfg):
+        cfg["model"]["physics"].update(storage_heat=1, ohm_inc_qf=0)
+        _props(cfg)["land_cover"]["grass"].update(
+            soil_store_capacity="bad", ohm_threshold_summer_winter=None
+        )
+
+    passed, entries = _run(route, _write(tmp_path, (mutate,)))
+    assert not passed
+    assert "grass.soil_store_capacity" in "".join(
+        _skip_notices(entries, "active_scheme_nulls")
+    )
+    assert _reported(entries, "grass.ohm_threshold_summer_winter needs a number"), (
+        entries
+    )
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_r3_malformed_land(tmp_path, route):
+    def mutate(cfg):
+        _props(cfg)["land_cover"] = []
+
+    passed, entries = _run(route, _write(tmp_path, (mutate,)))
+    assert not passed
+    for rule in (
+        "vegetation_albedo_range",
+        "deciduous_porosity_range",
+        "soil_depth_capacity",
+        "drainage_blocks_present",
+    ):
+        assert "sites[0].properties.land_cover" in "".join(
+            _skip_notices(entries, rule)
+        ), entries
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_r3_omitted_evergreen(tmp_path, route):
+    def mutate(cfg):
+        _unknown_scheme(cfg)
+        del _props(cfg)["land_cover"]["evetr"]
+        cfg["sites"][0]["initial_states"]["evetr"]["alb_id"] = 0.9
+
+    passed, entries = _run(route, _write(tmp_path, (mutate,)))
+    assert not passed
+    assert _reported(entries, "alb_id (0.9) must be in range"), entries
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("key", ["land_cover.paved.sfr", "*"])
+def test_r3_literal_extra(tmp_path, route, key):
+    def mutate(cfg):
+        _missing_drainage(cfg)
+        _props(cfg)[key] = 42
+
+    passed, entries = _run(route, _write(tmp_path, (mutate,)))
+    assert not passed
+    assert _reported(entries, _DRAINAGE_FINDING), entries
+    assert not _skip_notices(entries, "drainage_blocks_present")
+
+
+@pytest.mark.parametrize("field", ["sites", "model"])
+def test_r3_missing_live_attribute(field):
+    config = SUEWSConfig.from_dict(copy.deepcopy(_sample()))
+    del config.__dict__[field]
+    report = validate_config(config, forcing="off")
+    assert not report.is_config_runnable
+    assert any(i.code.endswith(".INVALID_MODEL_STATE") for i in report.errors)
+
+
+@pytest.mark.parametrize("forcing", ["on", "off"])
+def test_r3_model_record(tmp_path, forcing):
+    report = validate_config(_write(tmp_path, (_missing_drainage,)), forcing=forcing)
+    (model,) = [r for r in report.rule_evaluations if r["rule_id"] == "pydantic_model"]
+    assert any(_DRAINAGE_FINDING in i.message for i in report.errors)
+    assert model["blocks"] and model["issue_count"] == sum(
+        i.rule_id == "pydantic_model" for i in report.issues
+    )
+
+
+def test_r3_bound_paths():
+    cfg = copy.deepcopy(_sample())
+    cfg["model"]["control"].update(start_time="bad", end_time="bad")
+    report = validate_config(cfg, forcing="off")
+    assert {i.yaml_path for i in report.errors if i.category == "INITIALIZATION"} == {
+        "model.control.start_time",
+        "model.control.end_time",
+    }
+    assert any(
+        i.code == "VALIDATOR.RULE_SKIPPED.GEOGRAPHIC"
+        and "model.control.start_time" in i.message
+        for i in report.warnings
+    )
+
+
+def test_r3_roughness_keeps_other_site():
+    cfg = copy.deepcopy(_sample())
+    _second_site(cfg).update(z0m_in=6.0, zdm_in=5.0)
+    _props(cfg)["z0m_in"] = "bad"
+    report = validate_config(cfg, forcing="off")
+    assert any(
+        i.code == "VALIDATOR.RULE_SKIPPED.ROUGHNESS_LENGTH_ORDER"
+        and "sites[0].properties.z0m_in" in i.message
+        for i in report.warnings
+    )
+    assert [
+        i.message for i in report.errors if i.rule_id == "roughness_length_order"
+    ] == ["Second: z0m_in (6.0) must be less than zdm_in (5.0)"]
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_r4_anohm(tmp_path, route):
+    def mutate(cfg):
+        cfg["model"]["physics"].update(storage_heat=3, ohm_inc_qf=0)
+        _props(cfg)["land_cover"]["grass"].update(
+            k_anohm="bad", ch_anohm=None, ohm_threshold_summer_winter=None
+        )
+
+    passed, entries = _run(route, _write(tmp_path, (mutate,)))
+    assert not passed
+    assert "grass.k_anohm" in "".join(_skip_notices(entries, "active_scheme_nulls"))
+    assert _reported(
+        entries, "grass.ch_anohm needs a number when storage heat method 3 (AnOHM)"
+    )
+    assert _reported(entries, "grass.ohm_threshold_summer_winter needs a number")
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("profile", ["irrigation", "emissions"])
+def test_r4_profile_days(tmp_path, route, profile):
+    def mutate(cfg):
+        if profile == "irrigation":
+            _invalid_daywat(cfg)
+            irrigation = _props(cfg)["irrigation"]
+            irrigation["daywat"]["tuesday"] = 1
+            irrigation["daywatper"]["tuesday"] = None
+        else:
+            heat = _props(cfg)["anthropogenic_emissions"]["heat"]
+            heat["baset_cooling"].update(working_day="bad", holiday=None)
+            heat["baset_heating"]["working_day"] = None
+
+    passed, entries = _run(route, _write(tmp_path, (mutate,)))
+    assert not passed
+    bad, expected = (
+        ("daywat.monday", ["daywatper.tuesday"])
+        if profile == "irrigation"
+        else (
+            "baset_cooling.working_day",
+            ["baset_cooling.holiday", "baset_heating.working_day"],
+        )
+    )
+    assert bad in "".join(_skip_notices(entries, "active_scheme_nulls"))
+    for field in expected:
+        assert any(
+            e.code == f"{profile.upper()}.NULL_DAY" and field in e.message
+            for e in entries
+        ), entries
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("fault", ["weekday", "extra"])
+def test_r4_irrigation_fraction(tmp_path, route, fault):
+    def mutate(cfg):
+        land = _props(cfg)["land_cover"]
+        land["grass"]["irrigation_fraction"] = None
+        if fault == "weekday":
+            _invalid_daywat(cfg)
+        else:
+            land["*"] = 42
+
+    passed, entries = _run(route, _write(tmp_path, (mutate,)))
+    assert not passed
+    assert any(
+        e.code == "IRRIGATION.ENGINE_INPUT_MISSING"
+        and "grass.irrigation_fraction" in e.message
+        for e in entries
+    ), entries
+    skips = _skip_notices(entries, "irrigation_engine_inputs_present")
+    if fault == "weekday":
+        assert "daywat.monday" in "".join(skips)
+    else:
+        assert not skips
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_r4_owner_validator(tmp_path, route):
+    def mutate(cfg):
+        cfg["model"]["physics"].update(storage_heat=6, ohm_inc_qf=0)
+        _props(cfg).update(timezone=999, lambda_c=True)
+
+    passed, entries = _run(route, _write(tmp_path, (mutate,)))
+    assert not passed
+    # Applying science fixes resolves the timezone before the model check.
+    expected = "lambda_c must be numeric" if route == "dry_run_apply" else "timezone"
+    assert _reported(entries, expected)
+    assert "lambda_c" in "".join(_skip_notices(entries, "dyohm_storage_inputs"))
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_r4_loader_refusal(tmp_path, route):
+    def mutate(cfg):
+        cfg["sites"][0]["initial_states"]["qn_surfs"] = [1]
+        _paved(cfg)["sfr"] = 1.2
+        _missing_drainage(cfg)
+
+    passed, entries = _run(route, _write(tmp_path, (mutate,)))
+    assert not passed and _reported(entries, "qn_surfs")
+    assert "paved.sfr" in "".join(_skip_notices(entries, "drainage_blocks_present"))
+    assert not _reported(entries, _DRAINAGE_FINDING)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_r4_root_field(tmp_path, route):
+    def mutate(cfg):
+        _invalid_daywat(cfg)
+        cfg["strict_initial_state_bounds"] = "bad"
+        cfg["sites"][0]["initial_states"]["evetr"]["alb_id"] = 0.9
+
+    passed, entries = _run(route, _write(tmp_path, (mutate,)))
+    assert not passed
+    assert "strict_initial_state_bounds" in "".join(
+        _skip_notices(entries, "vegetation_albedo_range")
+    )
+    assert not _reported(entries, "alb_id (0.9) must be in range")
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_r4_thermal_arrays(tmp_path, route):
+    def mutate(cfg):
+        cfg["model"]["physics"].update(storage_heat=6, ohm_inc_qf=0)
+        layers = _props(cfg)["land_cover"]["bldgs"]["thermal_layers"]
+        layers.update(dz=["bad"], k=[])
+
+    passed, entries = _run(route, _write(tmp_path, (mutate,)))
+    assert not passed
+    assert "thermal_layers.dz" in "".join(
+        _skip_notices(entries, "dyohm_storage_inputs")
+    )
+    assert _reported(entries, "thermal_layers.k must be a non-empty list")
+    assert not _reported(entries, "thermal_layers.dz must be a non-empty list")
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_r4_inactive_dyohm(tmp_path, route):
+    def mutate(cfg):
+        cfg["model"]["physics"].update(storage_heat=1, ohm_inc_qf=0)
+        _props(cfg)["lambda_c"] = True
+
+    passed, entries = _run(route, _write(tmp_path, (mutate,)))
+    assert not passed and _reported(entries, "lambda_c")
+    assert not _skip_notices(entries, "dyohm_storage_inputs")
+
+
+def test_r4_incomplete_record(monkeypatch):
+    def crash(*args, **kwargs):
+        raise RuntimeError("unexpected model failure")
+
+    monkeypatch.setattr(SUEWSConfig, "_validate_raw_mapping", crash)
+    report = validate_config(copy.deepcopy(_sample()), forcing="off")
+    (record,) = [r for r in report.rule_evaluations if r["rule_id"] == "pydantic_model"]
+    errors = [i for i in report.errors if i.rule_id == "pydantic_model"]
+    assert errors and errors[0].code == "C.PIPELINE.EXCEPTION"
+    assert record["issue_count"] == len(errors)
+    assert record["status"] == "incomplete"
+    assert "unexpected model failure" in record["error"]
+    assert record.get("verdict") != "needs_input"

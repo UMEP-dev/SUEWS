@@ -16,7 +16,6 @@ Provides the single shared readiness definition consumed by ``ValidationEngine``
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-import dataclasses
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -742,34 +741,83 @@ def engine_contract_issues_alongside_errors(
     *,
     source_path: Path | None,
     reported_messages: Iterable[str] = (),
+    invalid_paths: Iterable[str] = (),
+    reported_rule_ids: Iterable[str] = (),
+    skipped_rule_ids: Iterable[str] = (),
+    profile: str = "public",
 ) -> list[Issue]:
     """Check the configuration-only engine contract when other checks failed.
 
     Used when validation collects every issue: an error elsewhere (a missing
-    forcing file, say) must not hide an independent configuration error that
-    ``SUEWSConfig.validate_for_engine()`` would report. The check needs the
-    configuration model, so it runs only when the model builds; when it does
-    not, the model check has already reported why. Run-period, restart and
-    backend readiness are not judged here, since they presuppose a clean
+    forcing file, an invalid field) must not hide an independent engine
+    contract error. Each engine-contract check whose inputs are valid runs
+    and reports; one that reads a field found invalid is reported as skipped,
+    naming that field (gh#2670). When the configuration builds,
+    ``SUEWSConfig.validate_for_engine()`` runs as well. Run-period, restart
+    and backend readiness are not judged here, since they presuppose a clean
     configuration.
 
-    ``validate_for_engine()`` stops at its first failing check, which is
-    often one the other checks have already reported, and that check may list
-    several findings, one per line or joined with ``"; "``. A finding already
-    reported is dropped; the issue is kept with the findings that remain, and
-    dropped only when none remain.
+    A finding already reported (*reported_messages*) is dropped; a
+    ``validate_for_engine()`` issue is kept with the findings that remain,
+    and dropped only when none remain. See
+    :func:`engine_contract_alongside_errors_with_records` for the other
+    arguments.
     """
-    cfg_data = _resolve_raw_mapping(raw_data, source_path)
-    config_obj, _ = _resolve_config_model_with_error(cfg_data)
-    if config_obj is None:
-        return []
-    known = [msg for msg in reported_messages if msg]
-    kept: list[Issue] = []
-    for issue in _check_config_engine_contract(config_obj, None):
-        message = _drop_reported_findings(issue.message, known)
-        if message is not None:
-            kept.append(dataclasses.replace(issue, message=message))
-    return kept
+    issues, _ = engine_contract_alongside_errors_with_records(
+        raw_data,
+        source_path=source_path,
+        reported_messages=reported_messages,
+        invalid_paths=invalid_paths,
+        reported_rule_ids=reported_rule_ids,
+        skipped_rule_ids=skipped_rule_ids,
+        profile=profile,
+    )
+    return issues
+
+
+def engine_contract_alongside_errors_with_records(
+    raw_data: Any,
+    *,
+    source_path: Path | None,
+    reported_messages: Iterable[str] = (),
+    invalid_paths: Iterable[str] = (),
+    reported_rule_ids: Iterable[str] = (),
+    skipped_rule_ids: Iterable[str] = (),
+    profile: str = "public",
+) -> tuple[list[Issue], list[RuleEvaluationRecord]]:
+    """Return the engine-contract issues and evaluation records beside other errors.
+
+    Parameters
+    ----------
+    raw_data : Any
+        The configuration mapping, or ``None`` to read *source_path*.
+    source_path : Path or None
+        YAML file read when *raw_data* is not a mapping.
+    reported_messages : iterable of str
+        Messages of the errors already reported.
+    invalid_paths : iterable of str
+        Fields already found invalid; a check reading one is held back.
+    reported_rule_ids, skipped_rule_ids : iterable of str
+        Rules already reported, or already reported as skipped.
+    profile : str
+        Validation profile.
+
+    Returns
+    -------
+    tuple of (list of Issue, list of RuleEvaluationRecord)
+    """
+    from .engine_contract import (  # ruff: ignore[import-outside-top-level]
+        evaluate_engine_contract_alongside_errors,
+    )
+
+    return evaluate_engine_contract_alongside_errors(
+        _resolve_raw_mapping(raw_data, source_path),
+        reported_messages=reported_messages,
+        invalid_paths=invalid_paths,
+        reported_rule_ids=reported_rule_ids,
+        skipped_rule_ids=skipped_rule_ids,
+        profile=profile,
+    )
 
 
 # A finding shorter than this is not matched inside a longer reported

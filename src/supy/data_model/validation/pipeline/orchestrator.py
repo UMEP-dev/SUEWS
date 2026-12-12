@@ -43,6 +43,7 @@ try:
     from .structure_checks import (
         _MISSING as _PHASE_A_MISSING,
         annotate_missing_parameters,
+        combine_vertical_checks,
         detect_nlayer_from_yaml_data,
     )
     from .science_checks import run_science_check
@@ -1106,6 +1107,8 @@ def _run_pipeline_staged(
             _written_switch_paths=effective_written_paths,
             _internal=True,
         )
+        if phase_a_ran:
+            combine_vertical_checks(phase_a_report, phase_b_report)
         reports.append(phase_b_report)
         if phase_b_report.has_errors:
             if not phase_a_ran:

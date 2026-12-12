@@ -31,7 +31,6 @@ from ..pipeline.document import (
     ConfigDocument,
     deep_freeze,
     is_ref_only,
-    is_ref_wrapper,
     read_scalar,
     site_gridid,
     unwrap_entry,
@@ -55,10 +54,15 @@ def _freeze_mapping(value: Any) -> Mapping[str, Any]:
     return deep_freeze(value)
 
 
-def as_float(value: Any) -> float | None:
+def model_block(parent, key):
+    """Preserve empty default-constructed sections and explicit nulls."""
+    return model_mapping(parent.get(key, {}))
+
+
+def as_float(value: Any, *, allow_bool: bool = False) -> float | None:
     """Convert an unwrapped or RefValue-wrapped entry to a finite float, or None."""
     unwrapped = unwrap_entry(value)
-    if unwrapped is None or isinstance(unwrapped, bool):
+    if unwrapped is None or (not allow_bool and isinstance(unwrapped, bool)):
         return None
     try:
         num = float(unwrapped)
@@ -71,10 +75,10 @@ _BOOL = TypeAdapter(bool)
 _INT = TypeAdapter(int)
 
 
-def model_integer(value: Any) -> int | None:
-    """Read a lax integer field, excluding booleans even when wrapped."""
+def model_integer(value: Any, *, allow_bool: bool = False) -> int | None:
+    """Read a lax integer field, excluding booleans unless the field admits them."""
     raw = unwrap_entry(value)
-    if isinstance(raw, bool):
+    if not allow_bool and isinstance(raw, bool):
         return None
     try:
         return _INT.validate_python(raw)
@@ -104,8 +108,7 @@ def model_mapping(entry: Any) -> Mapping[str, Any] | None:
     Callers represent an *omitted* entry by passing ``{}`` when the parent
     field has a default factory.
     """
-    if is_ref_wrapper(entry):
-        entry = entry["value"]
+    entry = unwrap_entry(entry, entry)
     return entry if isinstance(entry, Mapping) else None
 
 
@@ -117,9 +120,9 @@ def model_bool(value: Any, *, default: bool) -> bool:
         return default
 
 
-def model_number(value: Any) -> Any:
+def model_number(value: Any, *, allow_bool: bool = False) -> Any:
     """Coerce finite numbers and preserve invalid inputs for kernel diagnostics."""
-    number = as_float(value)
+    number = as_float(value, allow_bool=allow_bool)
     return value if number is None else number
 
 

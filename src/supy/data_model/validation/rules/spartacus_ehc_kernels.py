@@ -1,0 +1,762 @@
+"""Shared checks for vertical geometry, material layers and initial temperatures."""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from itertools import pairwise, zip_longest
+from typing import Any
+
+from ...core.type import (
+    is_finite_real_number,
+    is_non_finite_value,
+    surface_thermal_layer_contract,
+)
+from ..pipeline.document import unwrap_entry
+from ..required_fields import (
+    DYOHM_BUILDING_METHODS,
+    EHC_STORAGE_HEAT_METHOD,
+    FACET_SOIL_REQUIRED,
+    LAND_COVER_SURFACES,
+    THERMAL_LAYER_COUNT,
+    THERMAL_LAYER_DIAGNOSTIC_FIELDS,
+    THERMAL_LAYER_FIELDS,
+)
+from .site_kernels import exact_int
+from .typed_view import as_float, model_integer, surface_fraction
+
+Block = Mapping[str, Any]
+FACETS = ("roofs", "walls")
+_DEFAULT_FACETS = ({}, {}, {})
+_ARRAYS = {
+    "height": (0.0, 10.0, 20.0, 30.0),
+    "building_frac": (0.4, 0.3, 0.2),
+    "building_scale": (10.0, 10.0, 10.0),
+    "veg_frac": (0.0, 0.0, 0.0),
+    "veg_scale": (1.0, 1.0, 1.0),
+    "veg_ext": (-999.0, -999.0, -999.0),
+}
+_STREAMS = (
+    "n_stream_sw_urban",
+    "n_stream_lw_urban",
+    "n_stream_sw_forest",
+    "n_stream_lw_forest",
+)
+_REGIONS = ("n_vegetation_region_urban", "n_vegetation_region_forest")
+_SCATTERING = ("air_ssa_lw", "air_ssa_sw", "veg_ssa_lw", "veg_ssa_sw")
+_UNIT = (*_SCATTERING, "alb", "emis")
+_FLOATS = (
+    *_SCATTERING,
+    "air_ext_lw",
+    "air_ext_sw",
+    "ground_albedo_dir_mult_fact",
+    "use_sw_direct_albedo",
+    "veg_contact_fraction_const",
+    "veg_fsd_const",
+)
+_TOL = 1e-6
+
+
+def _block(value: Any) -> Block:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _items(value: Any) -> tuple | list:
+    return value if isinstance(value, (list, tuple)) else ()
+
+
+def _value(value: Any) -> Any:
+    # An empty mapping is a supplied block, even when malformed as a scalar.
+    return unwrap_entry(value, value)
+
+
+@dataclass(frozen=True)
+class LayerSite:
+    """Only the inputs read by the layer checks, before or after model loading."""
+
+    index: int
+    name: str
+    props: Block
+    states: Block | None
+    strict: bool = True
+
+    def number(self, raw: Any, *, material: bool = False) -> float | None:
+        """Live values must already be numeric. Thermal layers also reject input booleans."""
+        if self.strict:
+            return float(raw) if is_finite_real_number(raw) else None
+        return as_float(raw, allow_bool=not material)
+
+    def integer(self, raw: Any) -> int | None:
+        """Only documents may use the model's lax integer grammar."""
+        return exact_int(raw) if self.strict else model_integer(raw, allow_bool=True)
+
+    @property
+    def vertical(self) -> Block:
+        """Vertical properties available for individual field checks."""
+        return _block(self.props.get("vertical_layers"))
+
+    @property
+    def cover(self) -> Block:
+        """Land-cover properties supplied by the site."""
+        return _block(self.props.get("land_cover"))
+
+    def array(self, field: str) -> Any:
+        """Apply a geometry default only when the key is absent."""
+        if not isinstance(self.props.get("vertical_layers", {}), Mapping):
+            return None
+        return _value(self.vertical.get(field, _ARRAYS[field]))
+
+    def layer_count_input(self, field: str) -> Any:
+        """Only documents may wrap a layer count in a value mapping."""
+        raw = self.vertical.get(field, 3 if field == "nlayer" else 5)
+        return raw if self.strict else _value(raw)
+
+    @property
+    def count(self) -> int | None:
+        """Resolve the site layer count with the model integer grammar."""
+        if not isinstance(self.props.get("vertical_layers", {}), Mapping):
+            return None
+        raw = self.layer_count_input("nlayer")
+        if self.strict:
+            return raw if isinstance(raw, int) and not isinstance(raw, bool) else None
+        return self.integer(raw)
+
+
+@dataclass(frozen=True)
+class Finding:
+    """Site-relative field path and the message shared with the model."""
+
+    path: str
+    message: str
+    length_mismatch: bool = False
+
+
+def _list_errors(
+    site: LayerSite, raw: Any, label: str, *, required: bool, length: int | None = None
+) -> list[str]:
+    inner = _value(raw)
+    if not isinstance(inner, (tuple, list)):
+        if required:
+            return [f"{label} must be a list of finite numbers, got {inner!r}"]
+        return (
+            [f"{label} ({inner!r}) must be finite"]
+            if is_non_finite_value(inner)
+            else []
+        )
+    if required and length is not None and len(inner) != length:
+        return [f"{label} must have exactly {length} items (got {len(inner)})"]
+    errors = []
+    for index, item in enumerate(inner):
+        if required and site.number(item) is None:
+            return [f"{label}[{index}] ({item!r}) must be a finite number"]
+        if not required and is_non_finite_value(item):
+            errors.append(f"{label}[{index}] ({item!r}) must be finite")
+    return errors
+
+
+def _scalar_error(site: LayerSite, field: str, raw: Any) -> str | None:
+    number = site.number(raw)
+    if number is None:
+        return "must be a finite number"
+    if field in _UNIT and not 0 <= number <= 1:
+        return "must be in [0,1]"
+    if (
+        field in {"roof_albedo_dir_mult_fact", "ground_albedo_dir_mult_fact"}
+        and number < 0
+    ):
+        return "must be non-negative"
+    return None
+
+
+def spartacus_inputs(site: LayerSite, *, active: bool) -> list[Finding]:
+    """Omitted parameters have valid model defaults. Check supplied values."""
+    block = site.props.get("spartacus", {})
+    path = "properties.spartacus"
+    if not isinstance(block, Mapping):
+        return (
+            [Finding(path, f"{site.name}: {path} is required when SPARTACUS is active")]
+            if active
+            else []
+        )
+    trees = (
+        sum(
+            surface_fraction(surface) or 0.0
+            for key in ("evetr", "dectr")
+            if isinstance(surface := site.cover.get(key, {}), Mapping)
+        )
+        if active
+        else 0.0
+    )
+    findings = []
+    for field in (*_STREAMS, *_REGIONS, *_FLOATS):
+        if field not in block:
+            continue
+        raw = _value(block[field])
+        label = f"{path}.{field}"
+        error = None
+        if not active:
+            if is_non_finite_value(raw):
+                error = "must be finite"
+        elif field in _FLOATS:
+            error = _scalar_error(site, field, raw)
+        else:
+            number = site.integer(raw)
+            if number is None:
+                error = "must be an integer"
+            elif field in _STREAMS and number < 1:
+                findings.append(
+                    Finding(label, f"{site.name}: {field} must be positive")
+                )
+            elif field in _REGIONS and trees > 1e-12 and number not in {1, 2}:
+                findings.append(Finding(label, f"{site.name}: {field} must be 1 or 2"))
+        if error:
+            findings.append(Finding(label, f"{site.name}: {label} ({raw!r}) {error}"))
+    return findings
+
+
+def valid_count(count: int | None) -> bool:
+    """Bound the number of layers before checking or padding arrays."""
+    return count is not None and 1 <= count <= 15
+
+
+def layer_inputs(site: LayerSite, *, active: bool, spartacus: bool) -> list[Finding]:
+    """Check selectors, finite lists and the scalars read from each facet."""
+    path = "properties.vertical_layers"
+    if not isinstance(site.props.get("vertical_layers", {}), Mapping):
+        return (
+            [
+                Finding(
+                    path,
+                    f"{site.name}: {path} is required when EHC or SPARTACUS is active",
+                )
+            ]
+            if active
+            else []
+        )
+    findings = []
+    for field in ("nlayer", "ndepth"):
+        raw = site.layer_count_input(field)
+        number = site.count if field == "nlayer" else site.integer(raw)
+        error = None
+        if not active:
+            if is_non_finite_value(raw):
+                error = "must be finite"
+        elif field == "nlayer" and not valid_count(number):
+            error = "must be an integer in [1, 15]"
+        elif field == "ndepth" and number != 5:
+            error = "must be 5"
+        if error:
+            findings.append(
+                Finding(
+                    f"{path}.{field}",
+                    f"{site.name}: vertical_layers.{field} ({raw!r}) {error}",
+                )
+            )
+    for field in _ARRAYS:
+        required = spartacus if field.startswith("veg_") else active
+        for msg in _list_errors(
+            site,
+            site.array(field),
+            f"{site.name}: vertical_layers.{field}",
+            required=required,
+        ):
+            findings.append(Finding(f"{path}.{field}", msg))
+    if spartacus:
+        findings.extend(_facet_inputs(site))
+    return findings
+
+
+def _facet_inputs(site: LayerSite) -> list[Finding]:
+    path = "properties.vertical_layers"
+    findings = []
+    for kind, optical in (
+        ("roofs", "roof_albedo_dir_mult_fact"),
+        ("walls", "wall_specular_frac"),
+    ):
+        facets = site.vertical.get(kind, _DEFAULT_FACETS)
+        if not isinstance(facets, (tuple, list)):
+            findings.append(
+                Finding(
+                    f"{path}.{kind}",
+                    f"{site.name}: vertical_layers.{kind} must be a list when SPARTACUS is active",
+                )
+            )
+            continue
+        for idx, facet in enumerate(facets):
+            label = f"vertical_layers.{kind}[{idx}]"
+            if not isinstance(facet, Mapping):
+                findings.append(
+                    Finding(
+                        f"properties.{label}", f"{site.name}: {label} must be a mapping"
+                    )
+                )
+                continue
+            for field in ("alb", "emis", "state_limit", "wet_threshold", optical):
+                if field in facet and (
+                    error := _scalar_error(site, field, facet[field])
+                ):
+                    findings.append(
+                        Finding(
+                            f"properties.{label}.{field}",
+                            f"{site.name}: {label}.{field} {error}",
+                        )
+                    )
+
+    return findings
+
+
+def dimensions(site: LayerSite, *, spartacus: bool) -> list[Finding]:
+    """Check geometry lengths, occupancy and SPARTACUS facet counts."""
+    count = site.count
+    if count is None or count < 1:
+        raw = site.layer_count_input("nlayer")
+        return [
+            Finding(
+                "properties.vertical_layers.nlayer",
+                f"{site.name}: vertical_layers.nlayer ({raw!r}) must be a positive integer",
+            )
+        ]
+    findings = []
+
+    def add(field: str, detail: str, *, length: bool = True) -> None:
+        findings.append(
+            Finding(
+                f"properties.vertical_layers.{field}",
+                f"{site.name}: {detail}",
+                length_mismatch=length,
+            )
+        )
+
+    for field, title in (
+        ("height", "heights"),
+        ("building_frac", "fractions"),
+        ("building_scale", "scales"),
+    ):
+        values = site.array(field)
+        if values is None:
+            continue
+        got = len(_items(values))
+        if field == "height" and got != count + 1:
+            add(
+                field,
+                f"Building heights array length ({got}) must be nlayer+1 ({count + 1})",
+            )
+        elif field != "height" and got != count:
+            add(
+                field,
+                f"Building {title} array length ({got}) must match nlayer ({count})",
+            )
+    if not spartacus:
+        return findings
+    for field in ("veg_frac", "veg_scale", "veg_ext"):
+        values = site.array(field)
+        got = len(_items(values))
+        if values is not None and got < count:
+            add(
+                field,
+                f"vertical_layers.{field} has {got} values; SPARTACUS (net_radiation > 1000) reads one per layer, so it needs nlayer = {count}",
+            )
+    # layer_inputs owns malformed elements. The remaining levels still have
+    # to be non-increasing, even across a gap.
+    fractions = [
+        number
+        for v in _items(site.array("building_frac"))
+        if (number := site.number(v)) is not None
+    ]
+    if any(not 0 <= v <= 1 for v in fractions):
+        add("building_frac", "building_frac must be finite and in [0,1]", length=False)
+    elif any(b > a for a, b in pairwise(fractions)):
+        add("building_frac", "building_frac cannot increase with height", length=False)
+    for kind in FACETS:
+        layers = site.vertical.get(kind, _DEFAULT_FACETS)
+        if isinstance(layers, (tuple, list)) and len(layers) != count:
+            add(
+                kind,
+                f"{kind[:-1].title()} layers count ({len(layers)}) must match nlayer ({count})",
+            )
+    return findings
+
+
+def building_height(site: LayerSite, *, stebbs: bool) -> list[Finding]:
+    """Check building and active archetype heights against the domain top."""
+    n = site.count
+    heights = _items(site.array("height"))
+    if (
+        n is None
+        or n < 1
+        or n >= len(heights)
+        or (top := site.number(heights[n])) is None
+    ):
+        return []
+    inputs = {"land_cover.bldgs.bldgh": _block(site.cover.get("bldgs")).get("bldgh")}
+    archetype = site.props.get("building_archetype", {})
+    if stebbs and isinstance(archetype, Mapping):
+        inputs["building_archetype.archetype_height"] = archetype.get(
+            "archetype_height", 10.0
+        )
+    return [
+        Finding(
+            f"properties.{path}",
+            f"Site '{site.name}' has {path.split('.')[-1]}={value} exceeding SPARTACUS domain top (height[{n}]={top}).",
+        )
+        for path, raw in inputs.items()
+        if (value := site.number(raw)) is not None and value > top
+    ]
+
+
+def fractions(site: LayerSite) -> list[Finding]:
+    """Check joint occupancy and the trunk fraction below upper vegetation."""
+    veg = site.array("veg_frac")
+    if not isinstance(veg, (list, tuple)):
+        return []
+    findings = []
+    path = "properties.vertical_layers.veg_frac"
+    buildings = site.array("building_frac")
+    if isinstance(buildings, (list, tuple)):
+        for i, (b, v) in enumerate(zip_longest(buildings, veg, fillvalue=0.0)):
+            left, right = site.number(b), site.number(v)
+            if left is not None and right is not None and left + right - 1 > _TOL:
+                findings.append(
+                    Finding(
+                        path,
+                        f"{site.name}: vertical_layers.building_frac[{i}] + vertical_layers.veg_frac[{i}] ({left + right}) exceeds 1.0",
+                    )
+                )
+    if (
+        any((site.number(v) or 0.0) > _TOL for v in veg[1:])
+        and (site.number(veg[0]) or 0.0) <= _TOL
+    ):
+        findings.append(
+            Finding(
+                path,
+                f"{site.name}: vertical_layers.veg_frac[0] must be greater than 0 when vegetation is present in upper layers",
+            )
+        )
+    return findings
+
+
+def canopy(site: LayerSite) -> list[Finding]:
+    """Vegetation ends at the first interface reaching the tallest tree."""
+    trees = [
+        h
+        for key, field in (
+            ("dectr", "height_deciduous_tree"),
+            ("evetr", "height_evergreen_tree"),
+        )
+        if (h := site.number(_block(site.cover.get(key)).get(field))) is not None
+    ]
+    heights = [site.number(v) for v in _items(site.array("height"))]
+    if not trees or len(heights) < 2 or None in heights:
+        return []
+    tallest = max(trees)
+    start = next((i for i, h in enumerate(heights[1:], 1) if tallest <= h), None)
+    if start is None:
+        return [
+            Finding(
+                "properties.vertical_layers.height",
+                f"Site {site.name}: max_tree ({tallest}) exceeds all vertical_layers heights.",
+            )
+        ]
+    findings = []
+    for field in ("veg_scale", "veg_frac"):
+        values = _items(site.array(field))
+        for i in range(start, min(len(heights) - 1, len(values))):
+            if (v := site.number(values[i])) is not None and abs(v) > _TOL:
+                findings.append(
+                    Finding(
+                        f"properties.vertical_layers.{field}",
+                        f"Site {site.name}: {field}[{i}] should be zero (provided max tree height {tallest} does not reach height {heights[i + 1]} of layer {i + 1}).",
+                    )
+                )
+    return findings
+
+
+def facet_materials(site: LayerSite) -> list[Finding]:
+    """Distinguish null material blocks from omitted blocks with empty fields."""
+    findings = []
+    for kind in FACETS:
+        for idx, facet in enumerate(_items(site.vertical.get(kind, _DEFAULT_FACETS))):
+            if isinstance(facet, Mapping) and facet.get("thermal_layers", {}) is None:
+                label = f"vertical_layers.{kind}[{idx}].thermal_layers"
+                findings.append(
+                    Finding(
+                        f"properties.{label}",
+                        f"{site.name}: {label} is required when both EHC and SPARTACUS are active",
+                    )
+                )
+    return findings
+
+
+def temperatures(site: LayerSite, *, ehc: bool, spartacus: bool) -> list[Finding]:
+    """Lumped EHC allows absent facet temperatures but validates supplied lists."""
+    if site.states is None:
+        return (
+            [
+                Finding(
+                    "initial_states",
+                    f"{site.name}: initial_states is required when EHC is active",
+                )
+            ]
+            if ehc
+            else []
+        )
+    findings = []
+
+    def check(state: Any, path: str, *, facet: bool) -> None:
+        raw = (
+            _block(state).get("temperature", (15.0,) * THERMAL_LAYER_COUNT)
+            if isinstance(state, Mapping)
+            else None
+        )
+        required = ehc and (not facet or spartacus or _value(raw) is not None)
+        for msg in _list_errors(
+            site,
+            raw,
+            f"{site.name}: {path}.temperature",
+            required=required,
+            length=THERMAL_LAYER_COUNT,
+        ):
+            findings.append(Finding(f"{path}.temperature", msg))
+
+    for field in LAND_COVER_SURFACES:
+        check(site.states.get(field, {}), f"initial_states.{field}", facet=False)
+    for kind in FACETS:
+        for idx, state in enumerate(_items(site.states.get(kind, _DEFAULT_FACETS))):
+            check(state, f"initial_states.{kind}[{idx}]", facet=True)
+    return findings
+
+
+def _material_arrays(owner, fields, *, dyohm):
+    """Leave absent or empty building arrays to the DyOHM catalogue rule."""
+    for field in fields:
+        values = _value(_block(owner).get(field))
+        if not dyohm or _items(values):
+            yield field, values
+
+
+def thermal_issues(
+    site: LayerSite, sh_code: int | None, *, spartacus_on: bool
+) -> list[dict[str, str]]:
+    """Keep the model's remediation details for material layers, tin and tsfc."""
+    i, site_name = site.index, site.name
+    ehc_on = sh_code is None or sh_code == EHC_STORAGE_HEAT_METHOD
+    facets_read = ehc_on and spartacus_on
+    n_layers = THERMAL_LAYER_COUNT
+
+    issues: list[dict[str, str]] = []
+
+    def _add(
+        i: int, site_name: str, label: str, path: str, detail: str, fix: str
+    ) -> None:
+        issues.append({
+            "error_text": f"sites[{i}] ({site_name}): {label} {detail}",
+            "path": f"sites[{i}]/{path}",
+            "param": label.rsplit(".", 1)[-1],
+            "message": f"{label} {detail}",
+            "fix": fix,
+        })
+
+    def _check_layers(
+        i: int,
+        site_name: str,
+        owner: Any,
+        prefix: str,
+        path: str,
+        fields: tuple[str, ...],
+        *,
+        required: bool,
+        all_finite: bool,
+        user: str,
+        dyohm: bool = False,
+    ) -> None:
+        for field_name, vals in _material_arrays(owner, fields, dyohm=dyohm):
+            label = f"{prefix}.{field_name}"
+            layer_fix = (
+                f"Give {label} one finite number per material layer ({n_layers} in all)"
+            )
+            if vals is None:
+                if required:
+                    _add(
+                        i,
+                        site_name,
+                        label,
+                        path,
+                        f"is missing; it must be a list of {n_layers} numbers "
+                        f"when {user}",
+                        layer_fix,
+                    )
+                continue
+            if not isinstance(vals, (list, tuple)) or len(vals) != n_layers:
+                got = len(vals) if isinstance(vals, (list, tuple)) else vals
+                _add(
+                    i,
+                    site_name,
+                    label,
+                    path,
+                    f"must be a list of {n_layers} numbers, one per material "
+                    f"layer, when {user} (got {got!r})",
+                    layer_fix,
+                )
+                continue
+            if dyohm:
+                continue
+            read = vals if all_finite else vals[:1]
+            for idx, val in enumerate(read):
+                if site.number(val, material=True) is None:
+                    _add(
+                        i,
+                        site_name,
+                        f"{label}[{idx}]",
+                        path,
+                        f"({val!r}) must be a finite number when {user}",
+                        layer_fix,
+                    )
+
+    def _check_null(
+        i: int, site_name: str, owner: Any, label: str, path: str, user: str
+    ) -> None:
+        field_name = label.rsplit(".", 1)[-1]
+        if (
+            owner is None
+            or field_name not in _block(owner)
+            or _value(_block(owner)[field_name]) is not None
+        ):
+            return
+        _add(
+            i,
+            site_name,
+            label,
+            path,
+            f"needs a number when {user}; null is not accepted (omit the "
+            "field to use its default)",
+            f"Supply a finite value or omit {field_name} to use its default",
+        )
+
+    for surf_name in LAND_COVER_SURFACES:
+        surface = site.cover.get(surf_name, {})
+        require_all, check_k_cp = surface_thermal_layer_contract(sh_code, surf_name)
+        if require_all or check_k_cp:
+            _check_layers(
+                i,
+                site_name,
+                _block(surface).get("thermal_layers"),
+                f"land_cover.{surf_name}.thermal_layers",
+                f"properties/land_cover/{surf_name}/thermal_layers",
+                THERMAL_LAYER_FIELDS
+                if require_all
+                else THERMAL_LAYER_DIAGNOSTIC_FIELDS,
+                required=require_all and ehc_on,
+                all_finite=ehc_on,
+                dyohm=(
+                    not site.strict
+                    and surf_name == "bldgs"
+                    and sh_code in DYOHM_BUILDING_METHODS
+                ),
+                user=f"storage heat method {sh_code} reads them",
+            )
+    if facets_read and isinstance(site.props.get("vertical_layers", {}), Mapping):
+        for kind in FACETS:
+            for idx, facet in enumerate(
+                _items(site.vertical.get(kind, _DEFAULT_FACETS))
+            ):
+                layers = _block(facet).get("thermal_layers", {})
+                if layers is None:
+                    continue
+                _check_layers(
+                    i,
+                    site_name,
+                    layers,
+                    f"vertical_layers.{kind}[{idx}].thermal_layers",
+                    f"properties/vertical_layers/{kind}/{idx}/thermal_layers",
+                    THERMAL_LAYER_FIELDS,
+                    required=True,
+                    all_finite=True,
+                    user="EHC resolves the roof and wall facets",
+                )
+    if site.states is None:
+        return issues
+    for surf_name in LAND_COVER_SURFACES:
+        surf_state = site.states.get(surf_name)
+        _check_null(
+            i,
+            site_name,
+            surf_state,
+            f"initial_states.{surf_name}.tsfc",
+            f"initial_states/{surf_name}",
+            "the surface energy balance starts from it",
+        )
+        if ehc_on:
+            _check_null(
+                i,
+                site_name,
+                surf_state,
+                f"initial_states.{surf_name}.tin",
+                f"initial_states/{surf_name}",
+                "EHC reads it",
+            )
+    for facet_attr in ("roofs", "walls"):
+        facet_states = site.states.get(facet_attr)
+        if not isinstance(facet_states, (list, tuple)):
+            continue
+        for f_idx, f_state in enumerate(facet_states):
+            path = f"initial_states/{facet_attr}/{f_idx}"
+            if spartacus_on:
+                _check_null(
+                    i,
+                    site_name,
+                    f_state,
+                    f"initial_states.{facet_attr}[{f_idx}].tsfc",
+                    path,
+                    "SPARTACUS reads it",
+                )
+            if facets_read:
+                _check_null(
+                    i,
+                    site_name,
+                    f_state,
+                    f"initial_states.{facet_attr}[{f_idx}].tin",
+                    path,
+                    "EHC resolves the roof and wall facets",
+                )
+
+    return issues
+
+
+def soil_issues(site: LayerSite) -> list[dict[str, str]]:
+    """Only the first nlayer facets supply soil stores to resolved EHC."""
+    i, site_name = site.index, site.name
+    issues = []
+    if not isinstance(site.props.get("vertical_layers", {}), Mapping):
+        return []
+    nlayer = site.count
+    for facet_attr in ("roofs", "walls"):
+        facets = site.vertical.get(facet_attr, _DEFAULT_FACETS)
+        if not isinstance(facets, (list, tuple)):
+            continue
+        if isinstance(nlayer, int) and not isinstance(nlayer, bool):
+            facets = facets[: max(nlayer, 0)]
+        for f_idx, facet in enumerate(facets):
+            for field_name, (message, fix) in FACET_SOIL_REQUIRED.items():
+                value = _value(_block(facet).get(field_name))
+                if site.number(value) is not None:
+                    continue
+                label = f"vertical_layers.{facet_attr}[{f_idx}].{field_name}"
+                state = (
+                    "is missing"
+                    if value is None
+                    else f"({value!r}) is not a finite number"
+                )
+                issues.append({
+                    "error_text": (
+                        f"sites[{i}] ({site_name}): {label} {state}; it "
+                        "must be a finite number when EHC resolves the "
+                        "roof and wall facets (storage heat method 5 with "
+                        "SPARTACUS)"
+                    ),
+                    "path": (
+                        f"sites[{i}]/properties/vertical_layers/{facet_attr}/{f_idx}"
+                    ),
+                    "param": field_name,
+                    "message": message,
+                    "fix": fix,
+                })
+
+    return issues

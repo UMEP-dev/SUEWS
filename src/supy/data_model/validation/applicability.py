@@ -696,7 +696,9 @@ def _evaluate_schema_read_when(
         any_applies = any_applies or applies
         unknown_blocked.extend(blocked)
 
-    if unknown_blocked:
+    # The irrigation window rule rechecks each site against the graph.
+    # An unknown weekday at one site cannot hide another site's active window.
+    if unknown_blocked and not (any_applies and meta.rule_id == "irrigation"):
         return RuleApplicability(
             "unknown", blocked_by=tuple(dict.fromkeys(unknown_blocked))
         )

@@ -1,0 +1,333 @@
+"""Document adapters for emissions and hourly profile checks."""
+
+from collections.abc import Mapping
+
+from ...core.model import LAIMethod
+from ...core.profile import (
+    CANONICAL_HOUR_KEYS,
+    DAY_NIGHT_HOURLY_PROFILE_NAMES,
+    DAY_NIGHT_PROFILE_DEFAULT,
+)
+from ...core.type import (
+    is_anthropogenic_emissions_active,
+    resolve_emissions_code,
+    resolve_snow_use_code,
+)
+from ..pipeline.document import unwrap_entry
+from ..required_fields import BIOGENIC_CO2_REQUIRED, LAI_POWER_REQUIRED
+from ..rules.emissions import (
+    CO2_FIELDS,
+    DAYS,
+    FRACTIONS,
+    PROFILES,
+    biogenic_family,
+    check_hourly_profile,
+    emission_errors,
+    missing_co2_parameters,
+    profile_finiteness,
+    vegetated_issues,
+)
+from ..rules.hard_invariants import is_modelled_irrigation_active
+from ..rules.land_cover_kernels import NON_WATER_SURFACE_NAMES
+from ..rules.typed_view import model_block, model_number, surface_fraction
+from .rules_core import RulesRegistry, ValidationResult
+
+_SWITCH = "model.physics.emissions"
+_SITES = ("sites.*.name", "sites.*.gridiv")
+_ANTHRO = "sites.*.properties.anthropogenic_emissions"
+_LAND = "sites.*.properties.land_cover"
+
+
+def _section(parent, path):
+    """Materialise omitted blocks as default records, preserving explicit nulls."""
+    for key in path.split("."):
+        if not isinstance(parent, Mapping):
+            return None
+        parent = parent.get(key, {})
+    return parent if isinstance(parent, Mapping) else None
+
+
+def _result(site, path, message, code, *, warning=False):
+    return ValidationResult(
+        status="WARNING" if warning else "ERROR",
+        category="EMISSIONS",
+        parameter=path,
+        path=f"sites[{site.index}].properties.{path}",
+        site_index=site.index,
+        site_gridid=site.model_gridiv,
+        message=message,
+        code=code,
+        verdict=None if warning else "needs_input",
+    )
+
+
+def _profile(raw, path):
+    if not isinstance(raw, Mapping):
+        return None
+    # HourlyProfile supplies both days only when called with no arguments.
+    if not raw:
+        value = (
+            DAY_NIGHT_PROFILE_DEFAULT
+            if path in DAY_NIGHT_HOURLY_PROFILE_NAMES
+            else 1 / 24
+        )
+        return {day: dict.fromkeys(CANONICAL_HOUR_KEYS, value) for day in DAYS}
+    days = {}
+    for day in DAYS:
+        slots = raw.get(day)
+        if isinstance(slots, Mapping):
+            slots = {
+                key: model_number(val) if isinstance(val, str) else val
+                for key, val in slots.items()
+            }
+        days[day] = slots
+    return days
+
+
+def _fraction(site, name):
+    surface = _section(site.properties, f"land_cover.{name}")
+    return surface_fraction(surface) if surface is not None else None
+
+
+def _profiles(view, site, *, emissions_only=False):
+    method = resolve_emissions_code(view.physics.raw)
+    for owner, fields in PROFILES.items():
+        if emissions_only and not owner.startswith("anthropogenic_emissions."):
+            continue
+        block = _section(site.properties, owner)
+        if block is None:
+            continue
+        if owner == "snow":
+            active = resolve_snow_use_code(
+                view.physics.read("snow_use", 0)
+            ) != 0 and any(
+                (_fraction(site, name) or 0) > 0 for name in NON_WATER_SURFACE_NAMES
+            )
+        elif owner == "irrigation":
+            active = is_modelled_irrigation_active(
+                view.physics.read("water_use", 0), block
+            )
+        else:
+            active = is_anthropogenic_emissions_active(method)
+        for field in fields:
+            path = f"{owner}.{field}"
+            raw = model_block(block, field) if owner == "snow" else block.get(field, {})
+            # Omitted and {} both construct complete, finite profiles.
+            # snow_block_present owns the absent profile and its severity.
+            if owner == "snow" and raw is None:
+                continue
+            if not active and not raw:
+                continue
+            yield path, _profile(raw, path), active
+
+
+def _hourly_errors(view, site, path, days, active):
+    errors, _ = check_hourly_profile(
+        site.model_name,
+        path,
+        days,
+        active=active,
+        em_code=resolve_emissions_code(view.physics.raw),
+    )
+    if not path.startswith("anthropogenic_emissions."):
+        errors.extend(profile_finiteness(days, f"{site.model_name}: {path}"))
+    return errors
+
+
+def _when_hourly(view):
+    return any(
+        active or _hourly_errors(view, site, path, days, active)
+        for site in view.sites
+        for path, days, active in _profiles(view, site)
+    )
+
+
+@RulesRegistry.add_rule(
+    "hourly_profile_complete",
+    category="EMISSIONS",
+    blocking_class="invariant",
+    reads=(
+        *_SITES,
+        _SWITCH,
+        "model.physics.snow_use",
+        "model.physics.water_use",
+        _LAND,
+        _ANTHRO,
+        "sites.*.properties.irrigation",
+        "sites.*.properties.snow",
+    ),
+    switch_paths=(_SWITCH, "model.physics.snow_use", "model.physics.water_use"),
+    when=_when_hourly,
+    when_description="An hourly profile is active or a supplied inactive profile is malformed.",
+)
+def validate_hourly_profile_complete(context):
+    """Check hourly coverage, slot values and day/night bounds for all four owners."""
+    return [
+        _result(site, path, error, "EMISSIONS.HOURLY_PROFILE")
+        for site in context.view.sites
+        for path, days, active in _profiles(context.view, site)
+        for error in _hourly_errors(context.view, site, path, days, active)
+    ]
+
+
+def _emissions_active(view):
+    return is_anthropogenic_emissions_active(resolve_emissions_code(view.physics.raw))
+
+
+def _emission_errors(view, site):
+    block = _section(site.properties, "anthropogenic_emissions")
+    if block is None:
+        return
+    heat = _section(block, "heat")
+    co2 = _section(block, "co2")
+    if heat is not None and "popdensnighttime" in heat:
+        heat = {
+            "popdensnighttime": model_number(
+                unwrap_entry(heat["popdensnighttime"]), allow_bool=True
+            )
+        }
+    if co2 is not None:
+        co2 = {
+            key: model_number(unwrap_entry(co2.get(key)), allow_bool=True)
+            for key in FRACTIONS
+        }
+    for key, message in emission_errors(
+        site.model_name, heat, co2, active=_emissions_active(view)
+    ).items():
+        yield f"anthropogenic_emissions.{key}", message
+    for path, days, _ in _profiles(view, site, emissions_only=True):
+        for message in profile_finiteness(days, f"{site.model_name}: {path}"):
+            yield path, message
+
+
+def _when_emissions(view):
+    return _emissions_active(view) or any(
+        any(_emission_errors(view, site)) for site in view.sites
+    )
+
+
+@RulesRegistry.add_rule(
+    "anthropogenic_emission_inputs_present",
+    category="EMISSIONS",
+    blocking_class="invariant",
+    reads=(*_SITES, _SWITCH, _ANTHRO),
+    switch_paths=(_SWITCH,),
+    when=_when_emissions,
+    when_description="Anthropogenic emissions are active or a supplied input is non-finite.",
+)
+def validate_anthropogenic_emission_inputs(context):
+    """Check population, fossil fuel fractions and emissions profile finiteness."""
+    return [
+        _result(site, path, error, "EMISSIONS.INPUT")
+        for site in context.view.sites
+        for path, error in _emission_errors(context.view, site)
+    ]
+
+
+@RulesRegistry.add_rule(
+    "co2_parameters_present",
+    category="EMISSIONS",
+    blocking_class="advisory",
+    reads=(*_SITES, _SWITCH, _ANTHRO),
+    switch_paths=(_SWITCH,),
+    when=_emissions_active,
+    when_description="Anthropogenic emissions are active.",
+)
+def validate_co2_parameters(context):
+    """Warn about missing CO2 fuel factors and fossil fuel fractions."""
+    results = []
+    for site in context.view.sites:
+        co2 = _section(site.properties, "anthropogenic_emissions.co2")
+        if co2 is None:
+            continue
+        values = {key: unwrap_entry(co2.get(key)) for key in CO2_FIELDS}
+        for key, message in missing_co2_parameters(site.model_name, values).items():
+            results.append(
+                _result(
+                    site,
+                    f"anthropogenic_emissions.co2.{key}",
+                    message,
+                    "EMISSIONS.CO2_MISSING",
+                    warning=True,
+                )
+            )
+    return results
+
+
+def _vegetation(site):
+    return {
+        name: sfr
+        for name in ("dectr", "evetr", "grass")
+        if (sfr := _fraction(site, name)) is not None and sfr > 0
+    }
+
+
+def _modelled_lai(view) -> bool:
+    """Default only an omitted selector. Unresolved inputs cannot require powers."""
+    physics = view.physics
+    if "leaf_area_index" not in physics.raw and "laimethod" not in physics.raw:
+        return True
+    try:
+        return physics.code("laimethod") == LAIMethod.MODELLED.value
+    except ValueError:
+        return False
+
+
+def _when_vegetated(view):
+    return (
+        biogenic_family(resolve_emissions_code(view.physics.raw)) is not None
+        or _modelled_lai(view)
+    ) and any(_vegetation(site) for site in view.sites)
+
+
+@RulesRegistry.add_rule(
+    "biogenic_co2_inputs_present",
+    category="EMISSIONS",
+    blocking_class="invariant",
+    reads=(*_SITES, _SWITCH, "model.physics.laimethod", _LAND),
+    switch_paths=(_SWITCH,),
+    when=_when_vegetated,
+    when_description="Vegetation is present and biogenic CO2 or modelled LAI reads its parameters.",
+)
+def validate_biogenic_co2_inputs(context):
+    """Check photosynthesis, respiration and LAI powers above their area thresholds."""
+    view = context.view
+    method = resolve_emissions_code(view.physics.raw)
+    require_lai_power = _modelled_lai(view)
+    results = []
+    for site in view.sites:
+        active = _vegetation(site)
+        for name, sfr in active.items():
+            surface = site.land_cover.get(name, {})
+            values = {
+                key: unwrap_entry(surface.get(key)) for key in BIOGENIC_CO2_REQUIRED
+            }
+            values["sfr"] = sfr
+            lai = _section(surface, "lai")
+            if lai is not None:
+                power = _section(lai, "lai_power") or {}
+                values["lai"] = {
+                    "lai_power": {
+                        key: unwrap_entry(power.get(key)) for key in LAI_POWER_REQUIRED
+                    }
+                }
+            for issue in vegetated_issues(
+                site.index,
+                site.model_name,
+                name,
+                values,
+                biogenic_family=biogenic_family(method),
+                emissions_method=method,
+                require_lai_power=require_lai_power,
+                veg_sfr_total=sum(active.values()),
+            ):
+                path = issue["path"].split("/properties/")[1].replace("/", ".")
+                results.append(
+                    _result(
+                        site,
+                        f"{path}.{issue['param']}",
+                        issue["error_text"],
+                        "EMISSIONS.BIOGENIC",
+                    )
+                )
+    return results

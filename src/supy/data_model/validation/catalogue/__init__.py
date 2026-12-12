@@ -24,8 +24,12 @@ from .rules_core import (
 
 from . import physics_rules as _physics_rules
 from . import other_rules as _other_rules
+from . import snow_rules as _snow_rules  # ruff: ignore[unused-import]
 from . import stebbs_rules as _stebbs_rules
+from . import emissions_rules as _emissions_rules  # ruff: ignore[unused-import]
 from . import land_cover_rules as _land_cover_rules  # ruff: ignore[unused-import]
+from . import site_rules as _site_rules  # ruff: ignore[unused-import]
+from . import spartacus_ehc_rules as _spartacus_ehc_rules  # ruff: ignore[unused-import]
 from .other_rules import validate_irrigation_doy
 from .physics_rules import (
     validate_rslmethod_dependency,
@@ -40,6 +44,10 @@ DEFAULT_RULE_ORDER = (
     "rsl_building_frontal_area",
     "dyohm_storage_inputs",
     "physics_scheme_fields_present",
+    "vertical_layer_dimensions",
+    "spartacus_inputs_present",
+    "spartacus_geometry",
+    "ehc_facet_inputs_present",
     "land_cover",
     "vegetation_albedo_range",
     "deciduous_porosity_range",
@@ -49,8 +57,23 @@ DEFAULT_RULE_ORDER = (
     "drainage_coefficients",
     "land_cover_parameters_present",
     "soil_observation_consistency",
+    "hourly_profile_complete",
+    "anthropogenic_emission_inputs_present",
+    "co2_parameters_present",
+    "biogenic_co2_inputs_present",
     "geographic",
+    "snow_block_present",
+    "snow_parameter_order",
+    "snow_initial_states_range",
+    "snow_engine_inputs_present",
+    "irrigation_weekday_flags",
     "irrigation",
+    "site_required_scheme_fields",
+    "roughness_length_order",
+    "site_scheme_scalars_present",
+    "dls_schedule_mismatch",
+    "irrigation_engine_inputs_present",
+    "conductance_parameters_present",
     "archetype_properties",
     "occupants_metabolism",
     "daylight_control",

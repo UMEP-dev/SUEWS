@@ -858,10 +858,18 @@ def validate_day_night_hourly_profile(
     """
     if profile is None:
         return None
+    validate_day_night_values(
+        {"working_day": profile.working_day, "holiday": profile.holiday}, field_name
+    )
+    return profile
+
+
+def validate_day_night_values(days: Mapping[str, Any], field_name: str) -> None:
+    """Check the day/night scale on primitive day mappings."""
     bad_entries: list[str] = []
     for day_type in ("working_day", "holiday"):
-        day_map = getattr(profile, day_type, None)
-        if not isinstance(day_map, dict):
+        day_map = days.get(day_type)
+        if not isinstance(day_map, Mapping):
             continue
         for hour, val in day_map.items():
             if val is None:
@@ -880,7 +888,6 @@ def validate_day_night_hourly_profile(
             "(1.0 = night, 2.0 = day, values in between = transition; "
             f"read raw without normalisation). Out-of-range entries: {preview}."
         )
-    return profile
 
 
 class TenMinuteProfile(DataModelBase):

@@ -117,6 +117,7 @@ _EXPECTED_GATING_SWITCH_DEPENDENTS: dict[str, frozenset[str]] = {
     "model.physics.water_use": frozenset({
         "physics_params",
         "irrigation",
+        "irrigation_weekday_flags",
     }),
     "model.physics.roughness_sublayer": frozenset({
         "physics_params",
@@ -422,10 +423,19 @@ def test_every_gating_switch_invalid_holds_back_dependent_rules(
         assert "MODE.PUBLIC.RESTRICTED_FEATURE" not in codes, codes
     assert not [r for r in report.rule_evaluations if r["status"] == "incomplete"]
 
-    invalid_issues = [i for i in issues if i.code == "VALIDATOR.INVALID_FIELD_VALUE"]
+    invalid_issues = [
+        i for i in issues
+        if i.code in {"VALIDATOR.INVALID_FIELD_VALUE", "IRRIGATION.DAYWAT_FLAG"}
+    ]
     assert len(invalid_issues) == 1, [(i.phase, i.yaml_path) for i in invalid_issues]
-    assert invalid_issues[0].severity == "ERROR"
-    assert invalid_issues[0].yaml_path == written_path
+    issue = invalid_issues[0]
+    assert issue.severity == "ERROR"
+    if ".daywat." in switch_pattern and invalid_value == 999:
+        assert issue.code == "IRRIGATION.DAYWAT_FLAG"
+        assert f"{written_path.split('.')[-1]}=999.0" in issue.message
+    else:
+        assert issue.code == "VALIDATOR.INVALID_FIELD_VALUE"
+        assert issue.yaml_path == written_path
 
     records = _records_by_id(report)
     for rid in expected_dependents:

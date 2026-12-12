@@ -24,6 +24,8 @@ from ...core.model import (
     REQUIRED_STEBBS_SWITCHES,
 )
 from ...core.type import NULL_REJECTED_FIELDS, RefValue
+from ..rules.spartacus_ehc_kernels import valid_count
+from ..rules.typed_view import model_integer
 from ..read_conditions import compile_activation_graph, pattern_of
 from ...core.physics_families import (
     flatten_physics_in_config,
@@ -235,16 +237,12 @@ def detect_site_nlayer(site: object, default: int = 3) -> int:
     )
     if not isinstance(vertical_layers, dict):
         return default
-    nlayer = vertical_layers.get("nlayer", {})
-    nlayer_value = (
-        nlayer.get("value", default) if isinstance(nlayer, dict) else nlayer
-    )
-    if nlayer_value is None:
-        return default
-    try:
-        return int(nlayer_value)
-    except Exception:
-        return default
+    raw = vertical_layers.get("nlayer")
+    value = raw.get("value") if isinstance(raw, dict) else raw
+    # Size repairs as the loaded model does, even though the limit check
+    # independently flags a boolean as an invalid layer count.
+    count = int(value) if isinstance(value, bool) else model_integer(raw)
+    return default if count is None else count
 
 
 def detect_nlayer_from_yaml_data(user_data: object) -> int:
@@ -1355,6 +1353,67 @@ def create_null_roof_wall_template(reference_element: object) -> dict | None:
     return template
 
 
+def combine_vertical_checks(structure, science) -> None:
+    """Keep one evaluation and prefer repair details for repeated length errors."""
+    rule = "vertical_layer_dimensions"
+
+    def record(report):
+        return next((r for r in report.rule_evaluations if r["rule_id"] == rule), None)
+
+    first, second = record(structure), record(science)
+    if first is None or second is None:
+        return
+    repaired = {
+        issue.yaml_path
+        for issue in structure.issues
+        if issue.code == "A.DIMENSION_MISMATCH"
+    }
+    limits = {
+        issue.yaml_path for issue in structure.issues if issue.code == "A.NLAYER_LIMIT"
+    }
+    science.issues = [
+        issue
+        for issue in science.issues
+        if not (
+            (
+                issue.code == "STRUCTURE.VERTICAL_LAYER_DIMENSIONS"
+                and issue.yaml_path in repaired
+            )
+            or (
+                issue.code == "STRUCTURE.VERTICAL_LAYER_INPUT"
+                and issue.yaml_path in limits
+            )
+            or (
+                issue.rule_id == rule
+                and first.get("blocked_by")
+                and second.get("blocked_by")
+            )
+        )
+    ]
+
+    # Preserve incomplete and blocked evidence even when the other pass succeeded.
+    def priority(entry):
+        return (
+            entry["status"] == "incomplete",
+            bool(entry.get("blocked_by")),
+            entry["blocks"],
+        )
+
+    keep, drop = (
+        (structure, science)
+        if priority(first) >= priority(second)
+        else (science, structure)
+    )
+    record(keep)["issue_count"] = sum(
+        issue.rule_id == rule
+        for report in (structure, science)
+        for issue in report.issues
+    )
+    drop.extra["rule_evaluations"] = [
+        r for r in drop.rule_evaluations if r["rule_id"] != rule
+    ]
+
+
 def validate_nlayer_dimensions(
     user_data: dict, nlayer: int, *, per_site: bool = False
 ) -> tuple:
@@ -1423,7 +1482,7 @@ def validate_nlayer_dimensions(
         nlayer = detect_site_nlayer(site) if per_site else default_nlayer
         # Defer out-of-range nlayer values (e.g. nlayer > 15 or <= 0) to
         # validate_nlayer_limit instead of attempting unbounded array padding.
-        if isinstance(nlayer, bool) or not isinstance(nlayer, int) or not (1 <= nlayer <= 15):
+        if isinstance(nlayer, bool) or not isinstance(nlayer, int) or not valid_count(nlayer):
             continue
 
         # Check vertical_layers arrays in properties
@@ -1660,35 +1719,14 @@ def validate_nlayer_limit(user_data: dict) -> list:
             pass
         if nlayer is not None:
             path = f"sites[{site_idx}].properties.vertical_layers.nlayer"
-            if isinstance(nlayer, bool):
+            nlayer_int = model_integer(nlayer)
+            if nlayer_int is None:
                 errors.append((
                     path,
                     nlayer,
                     f"nlayer={nlayer!r} must be an integer within the supported range [1, 15].",
                 ))
-                continue
-            if isinstance(nlayer, float):
-                if not nlayer.is_integer():
-                    errors.append((
-                        path,
-                        nlayer,
-                        f"nlayer={nlayer!r} must be an integer within the supported range [1, 15].",
-                    ))
-                    continue
-                nlayer_int = int(nlayer)
-            elif isinstance(nlayer, int):
-                nlayer_int = nlayer
-            else:
-                try:
-                    nlayer_int = int(str(nlayer).strip())
-                except Exception:
-                    errors.append((
-                        path,
-                        nlayer,
-                        f"nlayer={nlayer!r} must be an integer within the supported range [1, 15].",
-                    ))
-                    continue
-            if not (1 <= nlayer_int <= 15):
+            elif not valid_count(nlayer_int):
                 errors.append((
                     path,
                     nlayer_int,

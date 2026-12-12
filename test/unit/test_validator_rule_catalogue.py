@@ -283,6 +283,25 @@ def _enable_spartacus(data: dict[str, Any]) -> None:
     _physics(data)["net_radiation"] = {"value": 1003}
 
 
+def _invalid_stream(data: dict[str, Any]) -> None:
+    _enable_spartacus(data)
+    _props(data)["spartacus"]["n_stream_sw_urban"] = 0
+
+
+def _high_building(data: dict[str, Any]) -> None:
+    _enable_spartacus(data)
+    _bldgs(data)["bldgh"] = 500.0
+
+
+def _enable_ehc(data: dict[str, Any]) -> None:
+    _physics(data)["storage_heat"] = "ehc"
+
+
+def _short_temperature(data: dict[str, Any]) -> None:
+    _enable_ehc(data)
+    _states(data)["paved"]["temperature"] = [15.0]
+
+
 def _bldgs(data: dict[str, Any]) -> dict[str, Any]:
     return _props(data)["land_cover"]["bldgs"]
 
@@ -317,6 +336,31 @@ def _active_irrigation_valid_window(data: dict[str, Any]) -> None:
     irrigation["daywat"]["monday"] = 1.0
     irrigation["ie_start"] = {"value": 152}
     irrigation["ie_end"] = {"value": 243}
+
+
+def _z0m_above_zdm(data: dict[str, Any]) -> None:
+    _props(data)["z0m_in"] = {"value": 6.0}
+    _props(data)["zdm_in"] = {"value": 5.0}
+
+
+def _roughness_inputs_unread(data: dict[str, Any]) -> None:
+    """Variable momentum roughness with RST: ``z0m_in`` / ``zdm_in`` are not read."""
+    _physics(data)["roughness_length_momentum"] = {"value": 2}
+    _physics(data)["roughness_sublayer"] = {"value": 1}
+
+
+def _dls_pair(start: int, end: int) -> Mutation:
+    def _mutate(data: dict[str, Any]) -> None:
+        emissions = _props(data)["anthropogenic_emissions"]
+        emissions["startdls"] = {"value": start}
+        emissions["enddls"] = {"value": end}
+
+    return _mutate
+
+
+def _observed_water_use_without_internal_use(data: dict[str, Any]) -> None:
+    _physics(data)["water_use"] = {"value": 1}
+    _props(data)["irrigation"]["internalwateruse_h"] = {"value": None}
 
 
 def _all_surfaces_active_clean_land_cover(data: dict[str, Any]) -> None:
@@ -578,6 +622,30 @@ class RuleCaseSpec:
     extra_not_applicable: tuple[CaseRunner, ...] = field(default_factory=tuple)
 
 
+def _enable_snow(data):
+    _physics(data)["snow"] = "enabled"
+    _props(data)["snow"] = {
+        "temperature_rain_snow_threshold": 2.0,
+        "snow_density_min": 100.0,
+        "snow_density_max": 400.0,
+    }
+
+
+def _snow_case(mutate, code):
+    def trigger(data):
+        _enable_snow(data)
+        mutate(data)
+
+    return RuleCaseSpec(
+        reports=_run_in_memory(trigger, kwargs={"mode": "public"}),
+        severity="ERROR",
+        code=code,
+        verdict="cannot_run",
+        applies_quiet=_run_in_memory(_enable_snow, cacheable=True),
+        not_applicable=_QUIET_DEFAULT,
+    )
+
+
 _QUIET_DEFAULT = _run_in_memory(cacheable=True)
 _QUIET_STEBBS = _run_in_memory(stebbs=True, cacheable=True)
 _SKIP_STEBBS_OFF = _run_in_memory(_disable_stebbs, cacheable=True)
@@ -609,6 +677,33 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         verdict="cannot_run",
         yaml_path="sites[0].properties.vertical_layers.veg_frac",
         applies_quiet=_run_in_memory(_enable_spartacus, cacheable=True),
+        not_applicable=_QUIET_DEFAULT,
+    ),
+    "spartacus_inputs_present": RuleCaseSpec(
+        reports=_run_in_memory(_invalid_stream),
+        severity="ERROR",
+        code="PHYSICS.SPARTACUS_INPUTS",
+        yaml_path="sites[0].properties.spartacus.n_stream_sw_urban",
+        verdict="cannot_run",
+        applies_quiet=_run_in_memory(_enable_spartacus, cacheable=True),
+        not_applicable=_QUIET_DEFAULT,
+    ),
+    "spartacus_geometry": RuleCaseSpec(
+        reports=_run_in_memory(_high_building),
+        severity="ERROR",
+        code="PHYSICS.SPARTACUS_GEOMETRY",
+        yaml_path="sites[0].properties.land_cover.bldgs.bldgh",
+        verdict="cannot_run",
+        applies_quiet=_run_in_memory(_enable_spartacus, cacheable=True),
+        not_applicable=_QUIET_DEFAULT,
+    ),
+    "ehc_facet_inputs_present": RuleCaseSpec(
+        reports=_run_in_memory(_short_temperature),
+        severity="ERROR",
+        code="PHYSICS.EHC_FACET_INPUTS",
+        yaml_path="sites[0].initial_states.paved.temperature",
+        verdict="cannot_run",
+        applies_quiet=_run_in_memory(_enable_ehc, cacheable=True),
         not_applicable=_QUIET_DEFAULT,
     ),
     # --- Core configuration checks ------------------------------------------
@@ -677,6 +772,14 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
     ),
+    "irrigation_weekday_flags": RuleCaseSpec(
+        reports=_run_in_memory(_set(("irrigation", "daywat", "monday"), 0.5, _props)),
+        severity="ERROR",
+        code="IRRIGATION.DAYWAT_FLAG",
+        verdict="cannot_run",
+        applies_quiet=_QUIET_DEFAULT,
+        not_applicable=_run_in_memory(_set(("water_use",), "observed", _physics)),
+    ),
     "irrigation": RuleCaseSpec(
         reports=_run_in_memory(_active_irrigation_unpaired_end),
         severity="ERROR",
@@ -686,6 +789,53 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             _active_irrigation_valid_window, cacheable=True
         ),
         not_applicable=_QUIET_DEFAULT,
+    ),
+    # --- Site scalars, DLS, irrigation inputs and conductance ----------------
+    "site_required_scheme_fields": RuleCaseSpec(
+        reports=_run_in_memory(_set(("irrigation",), None, _props)),
+        severity="ERROR",
+        code="SITE.REQUIRED_FIELD_MISSING",
+        verdict="cannot_run",
+        applies_quiet=_QUIET_DEFAULT,
+    ),
+    "roughness_length_order": RuleCaseSpec(
+        reports=_run_in_memory(_z0m_above_zdm),
+        severity="ERROR",
+        code="SITE.ROUGHNESS_LENGTH_ORDER",
+        verdict="cannot_run",
+        applies_quiet=_QUIET_DEFAULT,
+        not_applicable=_run_in_memory(_roughness_inputs_unread, cacheable=True),
+    ),
+    "site_scheme_scalars_present": RuleCaseSpec(
+        reports=_run_in_memory(_set(("n_buildings",), {"value": -1}, _props)),
+        severity="ERROR",
+        code="SITE.SCHEME_SCALAR_INVALID",
+        verdict="cannot_run",
+        applies_quiet=_QUIET_DEFAULT,
+    ),
+    "dls_schedule_mismatch": RuleCaseSpec(
+        reports=_run_in_memory(_dls_pair(50, 300)),
+        severity="INFO",
+        code="GEOGRAPHY.DLS_SCHEDULE_MISMATCH",
+        verdict="config_runnable",
+        # The sample site (London, 2012) computes DST days 85 and 302.
+        applies_quiet=_run_in_memory(_dls_pair(85, 302), cacheable=True),
+        not_applicable=_SKIP_NO_START_TIME,
+    ),
+    "irrigation_engine_inputs_present": RuleCaseSpec(
+        reports=_run_in_memory(_observed_water_use_without_internal_use),
+        severity="ERROR",
+        code="IRRIGATION.ENGINE_INPUT_MISSING",
+        verdict="cannot_run",
+        applies_quiet=_QUIET_DEFAULT,
+    ),
+    "conductance_parameters_present": RuleCaseSpec(
+        reports=_run_in_memory(_set(("conductance", "g_max"), {"value": None}, _props)),
+        severity="WARNING",
+        code="CONDUCTANCE.MISSING_PARAMETERS",
+        # A null g_max also fails the model's vegetated-surface check.
+        verdict="cannot_run",
+        applies_quiet=_QUIET_DEFAULT,
     ),
     "forcing_height": RuleCaseSpec(
         reports=_run_in_memory(_set(("z",), {"value": 2.0}, _props)),
@@ -1002,6 +1152,48 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         not_applicable=_SKIP_STEBBS_OFF,
     ),
     # --- Land cover and soil observation (Wave 1, P4) ----------------------
+    "hourly_profile_complete": RuleCaseSpec(
+        reports=_run_in_memory(
+            _set(("anthropogenic_emissions", "heat", "ahprof_24hr", "working_day"), {}, _props)
+        ),
+        severity="ERROR",
+        code="EMISSIONS.HOURLY_PROFILE",
+        verdict="cannot_run",
+        applies_quiet=_QUIET_DEFAULT,
+        not_applicable=_run_in_memory(_set(("emissions",), {"heat": "observed"}, _physics)),
+    ),
+    "anthropogenic_emission_inputs_present": RuleCaseSpec(
+        reports=_run_in_memory(
+            _set(("anthropogenic_emissions", "heat", "popdensnighttime"), -1, _props)
+        ),
+        severity="ERROR",
+        code="EMISSIONS.INPUT",
+        verdict="cannot_run",
+        applies_quiet=_QUIET_DEFAULT,
+        not_applicable=_run_in_memory(_set(("emissions",), {"heat": "observed"}, _physics)),
+    ),
+    "co2_parameters_present": RuleCaseSpec(
+        reports=_run_in_memory(
+            _set(("anthropogenic_emissions", "co2", "emission_factor_co2_fuel"), None, _props)
+        ),
+        severity="WARNING",
+        code="EMISSIONS.CO2_MISSING",
+        verdict="config_runnable",
+        applies_quiet=_QUIET_DEFAULT,
+        not_applicable=_run_in_memory(_set(("emissions",), {"heat": "observed"}, _physics)),
+    ),
+    "biogenic_co2_inputs_present": RuleCaseSpec(
+        reports=_run_in_memory(
+            _set(("land_cover", "grass", "lai", "lai_power", "growth_lai"), None, _props)
+        ),
+        severity="ERROR",
+        code="EMISSIONS.BIOGENIC",
+        verdict="cannot_run",
+        applies_quiet=_QUIET_DEFAULT,
+        not_applicable=_run_in_memory(
+            _shift_sfr_to("paved", _VEGETATED_SURFACES), cacheable=True
+        ),
+    ),
     "vegetation_albedo_range": RuleCaseSpec(
         reports=_run_in_memory(_alb_min_above_alb_max),
         severity="ERROR",
@@ -1090,6 +1282,16 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         not_applicable=_run_in_memory(
             _shift_sfr_to("paved", _VEGETATED_SURFACES), cacheable=True
         ),
+    ),
+    "snow_block_present": _snow_case(_set(("snow",), None, _props), "SNOW.BLOCK"),
+    "snow_parameter_order": _snow_case(
+        _set(("snow", "water_holding_capacity_min"), 0.2, _props), "SNOW.PARAMETERS"
+    ),
+    "snow_initial_states_range": _snow_case(
+        _set(("snowalb",), 1.2, _states), "SNOW.STATES"
+    ),
+    "snow_engine_inputs_present": _snow_case(
+        _set(("snow", "snow_density_min"), None, _props), "SNOW.INPUT"
     ),
     "soil_observation_consistency": RuleCaseSpec(
         reports=_run_in_memory(_observed_soil_moisture(0.5)),

@@ -6,7 +6,7 @@
 Validation rulebook
 ===================
 
-This page lists all 57 rules in the validator's rule catalogue,
+This page lists all 75 rules in the validator's rule catalogue,
 generated from the rule metadata and rule docstrings in SuPy. For how to run
 the validator and read its report, see :ref:`validation`. A few guards built
 into the validation engine itself, such as the checks on the shape of the
@@ -174,10 +174,45 @@ Rule summary
      - ``MODEL_OPTIONS``
      - ``advisory``
      - ``unique``
+   * - :ref:`anthropogenic_emission_inputs_present <validation-rule-anthropogenic-emission-inputs-present>`
+     - ``sites[*].properties``
+     - ``EMISSIONS``
+     - ``invariant``
+     - ``none``
+   * - :ref:`co2_parameters_present <validation-rule-co2-parameters-present>`
+     - ``sites[*].properties``
+     - ``EMISSIONS``
+     - ``advisory``
+     - ``none``
    * - :ref:`geographic <validation-rule-geographic>`
      - ``sites[*].properties``
      - ``GEOGRAPHY``
      - ``invariant``
+     - ``none``
+   * - :ref:`snow_parameter_order <validation-rule-snow-parameter-order>`
+     - ``sites[*].properties``
+     - ``MODEL_OPTIONS``
+     - ``experimental_feature``
+     - ``none``
+   * - :ref:`site_required_scheme_fields <validation-rule-site-required-scheme-fields>`
+     - ``sites[*].properties``
+     - ``SITE``
+     - ``invariant``
+     - ``none``
+   * - :ref:`roughness_length_order <validation-rule-roughness-length-order>`
+     - ``sites[*].properties``
+     - ``SITE``
+     - ``invariant``
+     - ``none``
+   * - :ref:`dls_schedule_mismatch <validation-rule-dls-schedule-mismatch>`
+     - ``sites[*].properties``
+     - ``GEOGRAPHY``
+     - ``advisory``
+     - ``none``
+   * - :ref:`conductance_parameters_present <validation-rule-conductance-parameters-present>`
+     - ``sites[*].properties``
+     - ``CONDUCTANCE``
+     - ``advisory``
      - ``none``
    * - :ref:`forcing_height <validation-rule-forcing-height>`
      - ``sites[*].properties``
@@ -197,6 +232,16 @@ Rule summary
    * - :ref:`dyohm_storage_inputs <validation-rule-dyohm-storage-inputs>`
      - ``sites[*].properties.land_cover``
      - ``MODEL_OPTIONS``
+     - ``invariant``
+     - ``none``
+   * - :ref:`spartacus_inputs_present <validation-rule-spartacus-inputs-present>`
+     - ``sites[*].properties.land_cover``
+     - ``PHYSICS``
+     - ``invariant``
+     - ``none``
+   * - :ref:`ehc_facet_inputs_present <validation-rule-ehc-facet-inputs-present>`
+     - ``sites[*].properties.land_cover``
+     - ``PHYSICS``
      - ``invariant``
      - ``none``
    * - :ref:`land_cover <validation-rule-land-cover>`
@@ -239,6 +284,26 @@ Rule summary
      - ``SOIL_OBSERVATION``
      - ``invariant``
      - ``none``
+   * - :ref:`biogenic_co2_inputs_present <validation-rule-biogenic-co2-inputs-present>`
+     - ``sites[*].properties.land_cover``
+     - ``EMISSIONS``
+     - ``invariant``
+     - ``none``
+   * - :ref:`snow_block_present <validation-rule-snow-block-present>`
+     - ``sites[*].properties.land_cover``
+     - ``MODEL_OPTIONS``
+     - ``experimental_feature``
+     - ``none``
+   * - :ref:`snow_engine_inputs_present <validation-rule-snow-engine-inputs-present>`
+     - ``sites[*].properties.land_cover``
+     - ``MODEL_OPTIONS``
+     - ``experimental_feature``
+     - ``none``
+   * - :ref:`site_scheme_scalars_present <validation-rule-site-scheme-scalars-present>`
+     - ``sites[*].properties.land_cover``
+     - ``SITE``
+     - ``invariant``
+     - ``none``
    * - :ref:`morphology <validation-rule-morphology>`
      - ``sites[*].properties.land_cover``
      - ``LAND_COVER``
@@ -254,7 +319,22 @@ Rule summary
      - ``LAND_COVER``
      - ``advisory``
      - ``unique``
+   * - :ref:`hourly_profile_complete <validation-rule-hourly-profile-complete>`
+     - ``sites[*].properties.irrigation``
+     - ``EMISSIONS``
+     - ``invariant``
+     - ``none``
+   * - :ref:`irrigation_weekday_flags <validation-rule-irrigation-weekday-flags>`
+     - ``sites[*].properties.irrigation``
+     - ``IRRIGATION``
+     - ``invariant``
+     - ``none``
    * - :ref:`irrigation <validation-rule-irrigation>`
+     - ``sites[*].properties.irrigation``
+     - ``IRRIGATION``
+     - ``invariant``
+     - ``none``
+   * - :ref:`irrigation_engine_inputs_present <validation-rule-irrigation-engine-inputs-present>`
      - ``sites[*].properties.irrigation``
      - ``IRRIGATION``
      - ``invariant``
@@ -262,6 +342,11 @@ Rule summary
    * - :ref:`vertical_layer_dimensions <validation-rule-vertical-layer-dimensions>`
      - ``sites[*].properties.vertical_layers``
      - ``STRUCTURE``
+     - ``invariant``
+     - ``none``
+   * - :ref:`spartacus_geometry <validation-rule-spartacus-geometry>`
+     - ``sites[*].properties.building_archetype`` and ``stebbs``
+     - ``PHYSICS``
      - ``invariant``
      - ``none``
    * - :ref:`archetype_properties <validation-rule-archetype-properties>`
@@ -353,6 +438,11 @@ Rule summary
      - ``sites[*].initial_states``
      - ``LAND_COVER``
      - ``invariant``
+     - ``none``
+   * - :ref:`snow_initial_states_range <validation-rule-snow-initial-states-range>`
+     - ``sites[*].initial_states``
+     - ``MODEL_OPTIONS``
+     - ``experimental_feature``
      - ``none``
    * - :ref:`veg_albedo <validation-rule-veg-albedo>`
      - ``sites[*].initial_states``
@@ -754,6 +844,42 @@ calculation reads) and the biogenic CO2 parameters of the vegetated surfaces.
 ``sites[*].properties``
 -----------------------
 
+.. _validation-rule-anthropogenic-emission-inputs-present:
+
+``anthropogenic_emission_inputs_present``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Check population, fossil fuel fractions and emissions profile finiteness.
+
+:Category: ``EMISSIONS``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: Anthropogenic emissions are active or a supplied input is non-finite.
+:Readiness level: ``config_runnable``
+:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``model.physics.emissions``, ``sites.*.properties.anthropogenic_emissions``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.emissions_rules.validate_anthropogenic_emission_inputs``
+
+.. _validation-rule-co2-parameters-present:
+
+``co2_parameters_present``
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Warn about missing CO2 fuel factors and fossil fuel fractions.
+
+:Category: ``EMISSIONS``
+:Blocking class: ``advisory``
+:Errors block: no (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``notice`` (all profiles)
+:Applies when: Anthropogenic emissions are active.
+:Readiness level: ``config_runnable``
+:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``model.physics.emissions``, ``sites.*.properties.anthropogenic_emissions``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.emissions_rules.validate_co2_parameters``
+
 .. _validation-rule-geographic:
 
 ``geographic``
@@ -783,6 +909,121 @@ is reported.
 :Reads: ``model.control.start_time``, ``sites.*.properties.lat``, ``sites.*.properties.lng``, ``sites.*.properties.timezone``, ``sites.*.properties.anthropogenic_emissions``
 :Runs after: none
 :Implementation: ``supy.data_model.validation.catalogue.other_rules.validate_geographic_parameters``
+
+.. _validation-rule-snow-parameter-order:
+
+``snow_parameter_order``
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+Check snow water retention, albedo, emissivity and reset thresholds.
+
+:Category: ``MODEL_OPTIONS``
+:Blocking class: ``experimental_feature``
+:Errors block: yes in ``public``; no in ``dev``
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` in ``public``; ``notice`` in ``dev``
+:Applies when: snow_use is enabled
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.snow_use``, ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.snow``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.snow_rules.validate_snow_parameters``
+
+.. _validation-rule-site-required-scheme-fields:
+
+``site_required_scheme_fields``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Refuse site fields and blocks that are null where the model needs them.
+
+Every site needs ``alt``, ``surfacearea``, ``z``, ``lumps``,
+``conductance``, ``irrigation``, ``anthropogenic_emissions`` and
+``land_cover``. ``z0m_in`` and ``zdm_in`` are needed where they are read
+(fixed momentum roughness, or a roughness sublayer method other than RST),
+``pipecapacity`` when a non-water surface
+is present and ``runofftowater`` when such surfaces drain to open water.
+
+- An omitted field or block takes its model default and is not reported;
+  ``{}`` is a block built from its defaults.
+- ``lat``, ``lng`` and ``timezone`` are reported by ``geographic``.
+
+:Category: ``SITE``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: always; scheme blocks only where their scheme reads them
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.roughness_length_momentum``, ``model.physics.roughness_sublayer``, ``sites.*.properties``, ``sites.*.name``, ``sites.*.gridiv``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.site_rules.validate_site_required_scheme_fields``
+
+.. _validation-rule-roughness-length-order:
+
+``roughness_length_order``
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Refuse a roughness length ``z0m_in`` not below the displacement ``zdm_in``.
+
+An omitted value takes its model default (``z0m_in`` 1.0 m, ``zdm_in``
+5.0 m); values that are not finite numbers are left to their fields.
+
+:Category: ``SITE``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: z0m_in and zdm_in are read (fixed momentum roughness or RSL other than RST)
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.roughness_length_momentum``, ``model.physics.roughness_sublayer``, ``sites.*.properties.z0m_in``, ``sites.*.properties.zdm_in``, ``sites.*.name``, ``sites.*.gridiv``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.site_rules.validate_roughness_length_order``
+
+.. _validation-rule-dls-schedule-mismatch:
+
+``dls_schedule_mismatch``
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Note when configured DST days differ from the site's computed schedule.
+
+The schedule is computed from the site coordinates for the year of
+``model.control.start_time``. Sites whose pair is invalid or half set, or
+whose schedule has several periods or a shift other than one hour, are
+reported by ``geographic`` and not compared here.
+
+:Category: ``GEOGRAPHY``
+:Blocking class: ``advisory``
+:Errors block: no (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``notice`` (all profiles)
+:Applies when: start date set and a site gives both startdls and enddls
+:Readiness level: ``config_runnable``
+:Reads: ``model.control.start_time``, ``sites.*.properties.lat``, ``sites.*.properties.lng``, ``sites.*.properties.anthropogenic_emissions.startdls``, ``sites.*.properties.anthropogenic_emissions.enddls``, ``sites.*.name``, ``sites.*.gridiv``
+:Runs after: :ref:`geographic <validation-rule-geographic>`
+:Implementation: ``supy.data_model.validation.catalogue.site_rules.validate_dls_schedule_mismatch``
+
+.. _validation-rule-conductance-parameters-present:
+
+``conductance_parameters_present``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Warn when surface conductance parameters evapotranspiration reads are null.
+
+``g_max``, ``g_k``, ``g_sm``, ``s1`` and ``s2`` have no default, so an
+omitted or null value leaves the surface conductance undefined.
+
+A null ``conductance`` block is reported by
+``site_required_scheme_fields`` instead.
+
+:Category: ``CONDUCTANCE``
+:Blocking class: ``advisory``
+:Errors block: no (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``notice`` (all profiles)
+:Applies when: always
+:Readiness level: ``config_runnable``
+:Reads: ``sites.*.properties.conductance``, ``sites.*.name``, ``sites.*.gridiv``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.site_rules.validate_conductance_parameters_present``
 
 .. _validation-rule-forcing-height:
 
@@ -894,6 +1135,42 @@ finite numbers, and a ``properties.lambda_c`` above 0.
 :Reads: ``model.physics.storage_heat``, ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.land_cover.bldgs``, ``sites.*.properties.lambda_c``
 :Runs after: :ref:`physics_params <validation-rule-physics-params>`
 :Implementation: ``supy.data_model.validation.catalogue.physics_rules.validate_dyohm_storage_inputs``
+
+.. _validation-rule-spartacus-inputs-present:
+
+``spartacus_inputs_present``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Require finite SPARTACUS inputs and valid stream and vegetation counts.
+
+:Category: ``PHYSICS``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: SPARTACUS active or non-finite SPARTACUS input
+:Readiness level: ``config_runnable``
+:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``model.physics.net_radiation``, ``sites.*.properties.spartacus``, ``sites.*.properties.land_cover``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.spartacus_ehc_rules.validate_spartacus_inputs``
+
+.. _validation-rule-ehc-facet-inputs-present:
+
+``ehc_facet_inputs_present``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Check material layers, exposed facet soil stores and initial temperatures.
+
+:Category: ``PHYSICS``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: EHC active or invalid thermal inputs read by another scheme
+:Readiness level: ``config_runnable``
+:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``model.physics.storage_heat``, ``model.physics.net_radiation``, ``sites.*.properties.land_cover``, ``sites.*.properties.vertical_layers``, ``sites.*.initial_states``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.spartacus_ehc_rules.validate_thermal_inputs``
 
 .. _validation-rule-land-cover:
 
@@ -1102,6 +1379,91 @@ matching bounds and bulk capacity.
 :Runs after: :ref:`option_dependencies <validation-rule-option-dependencies>`
 :Implementation: ``supy.data_model.validation.catalogue.land_cover_rules.validate_soil_observation_consistency``
 
+.. _validation-rule-biogenic-co2-inputs-present:
+
+``biogenic_co2_inputs_present``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Check photosynthesis, respiration and LAI powers above their area thresholds.
+
+:Category: ``EMISSIONS``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: Vegetation is present and biogenic CO2 or modelled LAI reads its parameters.
+:Readiness level: ``config_runnable``
+:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``model.physics.emissions``, ``model.physics.laimethod``, ``sites.*.properties.land_cover``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.emissions_rules.validate_biogenic_co2_inputs``
+
+.. _validation-rule-snow-block-present:
+
+``snow_block_present``
+~~~~~~~~~~~~~~~~~~~~~~
+
+Require snow parameters and a profile where non-water surfaces are active.
+
+:Category: ``MODEL_OPTIONS``
+:Blocking class: ``experimental_feature``
+:Errors block: yes in ``public``; no in ``dev``
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` in ``public``; ``notice`` in ``dev``
+:Applies when: snow_use is enabled
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.snow_use``, ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.snow``, ``sites.*.properties.land_cover``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.snow_rules.validate_snow_block``
+
+.. _validation-rule-snow-engine-inputs-present:
+
+``snow_engine_inputs_present``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Require active snow scalars, surface limits and winter wet OHM inputs.
+
+:Category: ``MODEL_OPTIONS``
+:Blocking class: ``experimental_feature``
+:Errors block: yes in ``public``; no in ``dev``
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` in ``public``; ``notice`` in ``dev``
+:Applies when: snow_use is enabled
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.snow_use``, ``sites.*.name``, ``sites.*.gridiv``, ``model.physics.storage_heat``, ``sites.*.properties.snow``, ``sites.*.properties.land_cover``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.snow_rules.validate_snow_inputs``
+
+.. _validation-rule-site-scheme-scalars-present:
+
+``site_scheme_scalars_present``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Refuse scheme-gated site scalars the engine cannot use.
+
+``z0m_in`` and ``zdm_in`` (read with fixed momentum roughness or a
+roughness sublayer method other than RST), ``lambda_c`` (DyOHM storage
+heat), ``pipecapacity`` and ``runofftowater`` (non-water surfaces and their
+drainage to open water) and ``n_buildings`` and ``h_std`` (where the
+roughness sublayer can run) must be finite numbers within range where they
+are read, and must not be NaN or infinite anywhere.
+
+- An omitted scalar takes its model default.
+- For storage heat methods 6 and 8, ``dyohm_storage_inputs`` checks
+  ``lambda_c`` and requires a strictly positive value.
+- A null ``z0m_in``, ``zdm_in``, ``pipecapacity`` or ``runofftowater`` is
+  reported by ``site_required_scheme_fields``.
+
+:Category: ``SITE``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: always; range checks only where the scheme reads the scalar
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.storage_heat``, ``model.physics.roughness_length_momentum``, ``model.physics.roughness_sublayer``, ``sites.*.properties.land_cover``, ``sites.*.properties.z0m_in``, ``sites.*.properties.zdm_in``, ``sites.*.properties.lambda_c``, ``sites.*.properties.pipecapacity``, ``sites.*.properties.runofftowater``, ``sites.*.properties.n_buildings``, ``sites.*.properties.h_std``, ``sites.*.name``, ``sites.*.gridiv``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.site_rules.validate_site_scheme_scalars_present``
+
 .. _validation-rule-morphology:
 
 ``morphology``
@@ -1186,6 +1548,45 @@ fractions sum to exactly 1.0.
 ``sites[*].properties.irrigation``
 ----------------------------------
 
+.. _validation-rule-hourly-profile-complete:
+
+``hourly_profile_complete``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Check hourly coverage, slot values and day/night bounds for all four owners.
+
+:Category: ``EMISSIONS``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: An hourly profile is active or a supplied inactive profile is malformed.
+:Readiness level: ``config_runnable``
+:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``model.physics.emissions``, ``model.physics.snow_use``, ``model.physics.water_use``, ``sites.*.properties.land_cover``, ``sites.*.properties.anthropogenic_emissions``, ``sites.*.properties.irrigation``, ``sites.*.properties.snow``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.emissions_rules.validate_hourly_profile_complete``
+
+.. _validation-rule-irrigation-weekday-flags:
+
+``irrigation_weekday_flags``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Check every supplied weekday flag when water use is modelled.
+
+The engine reads each flag as an on/off switch. Each must be 0 or 1,
+even when no other weekday enables irrigation.
+
+:Category: ``IRRIGATION``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: modelled water use (water_use == 0)
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.water_use``, ``sites.*.properties.irrigation.daywat``, ``sites.*.gridiv``, ``sites.*.name``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.other_rules.validate_irrigation_weekday_flags``
+
 .. _validation-rule-irrigation:
 
 ``irrigation``
@@ -1209,9 +1610,38 @@ the local warm season.
 :Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: active modelled irrigation (water_use == 0 and any daywat == 1)
 :Readiness level: ``config_runnable``
-:Reads: ``model.physics.water_use``, ``sites.*.properties.irrigation``, ``sites.*.properties.lat``
+:Reads: ``model.physics.water_use``, ``model.control.start_time``, ``sites.*.gridiv``, ``sites.*.properties.irrigation``, ``sites.*.properties.lat``, ``sites.*.name``
 :Runs after: :ref:`geographic <validation-rule-geographic>`
 :Implementation: ``supy.data_model.validation.catalogue.other_rules.validate_irrigation_parameters``
+
+.. _validation-rule-irrigation-engine-inputs-present:
+
+``irrigation_engine_inputs_present``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Refuse irrigation inputs the engine reads that are null or unusable.
+
+Under modelled irrigation (``water_use`` modelled and a ``daywat`` flag
+of 1) ``h_maintain`` is needed and ``faut`` must be a finite number in
+[0, 1]; under modelled irrigation or observed water use
+``internalwateruse_h`` is needed; whenever water use is modelled no
+land-cover ``irrigation_fraction`` may be set to null. Wherever it is not
+read, ``faut`` must still not be NaN or infinite.
+
+An omitted field takes its model default (``h_maintain`` and
+``internalwateruse_h`` have none); an inactive placeholder such as
+``"TBD"`` is not reported.
+
+:Category: ``IRRIGATION``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: always; each input only where water use reads it
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.water_use``, ``sites.*.properties.irrigation``, ``sites.*.properties.land_cover``, ``sites.*.name``, ``sites.*.gridiv``
+:Runs after: :ref:`irrigation <validation-rule-irrigation>`
+:Implementation: ``supy.data_model.validation.catalogue.site_rules.validate_irrigation_engine_inputs_present``
 
 ``sites[*].properties.vertical_layers``
 ---------------------------------------
@@ -1236,11 +1666,30 @@ short are padded with nulls for the user to fill in.
 :Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: vertical_layers active (EHC or SPARTACUS)
 :Readiness level: ``config_runnable``
-:Reads: ``model.physics``, ``sites.*.properties.vertical_layers``, ``sites.*.initial_states``
+:Reads: ``model.physics``, ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.vertical_layers``, ``sites.*.initial_states``
 :Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.spartacus_ehc_rules.validate_dimensions``
 
 ``sites[*].properties.building_archetype`` and ``stebbs``
 ---------------------------------------------------------
+
+.. _validation-rule-spartacus-geometry:
+
+``spartacus_geometry``
+~~~~~~~~~~~~~~~~~~~~~~
+
+Check the radiation domain, combined occupancy and vegetation canopy.
+
+:Category: ``PHYSICS``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: SPARTACUS active
+:Readiness level: ``config_runnable``
+:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``model.physics.net_radiation``, ``sites.*.properties.vertical_layers``, ``sites.*.properties.land_cover``, ``model.physics.stebbs``, ``sites.*.properties.building_archetype``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.spartacus_ehc_rules.validate_geometry``
 
 .. _validation-rule-archetype-properties:
 
@@ -1651,6 +2100,24 @@ an ``alb_id`` outside the range is a warning instead of an error.
 :Reads: ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.properties.land_cover``, ``sites.*.initial_states``, ``strict_initial_state_bounds``
 :Runs after: none
 :Implementation: ``supy.data_model.validation.catalogue.land_cover_rules.validate_vegetation_albedo_range``
+
+.. _validation-rule-snow-initial-states-range:
+
+``snow_initial_states_range``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Check initial snow albedo, fractions, stores and density.
+
+:Category: ``MODEL_OPTIONS``
+:Blocking class: ``experimental_feature``
+:Errors block: yes in ``public``; no in ``dev``
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` in ``public``; ``notice`` in ``dev``
+:Applies when: snow_use is enabled
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.snow_use``, ``sites.*.name``, ``sites.*.gridiv``, ``sites.*.initial_states``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.catalogue.snow_rules.validate_snow_states``
 
 .. _validation-rule-veg-albedo:
 

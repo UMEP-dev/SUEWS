@@ -752,8 +752,8 @@ def plan_surface_temperature_patches(
         stebbs = props.get("stebbs") if isinstance(props, Mapping) else None
         gid = site_gridid(site)
 
-        lat = read_scalar(props, "lat")
-        lng = read_scalar(props, "lng")
+        lat = as_float(read_scalar(props, "lat"), allow_bool=True)
+        lng = as_float(read_scalar(props, "lng"), allow_bool=True)
         if lat is None or lng is None:
             continue
 
@@ -1416,8 +1416,8 @@ def plan_seasonal_patches(
         initial_states = site.get("initial_states") or {}
         gid = site_gridid(site)
 
-        lat = read_scalar(props, "lat")
-        lng = get_value_safe(props, "lng")
+        lat = as_float(read_scalar(props, "lat"), allow_bool=True)
+        lng = as_float(get_value_safe(props, "lng"), allow_bool=True)
         if lat is None:
             continue
 

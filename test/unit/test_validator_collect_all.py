@@ -43,6 +43,10 @@ pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")
 INVALID_FIELD = "model.physics.net_radiation"
 
 
+def _dump_yaml(data, **kwargs):
+    return yaml.dump(data, Dumper=getattr(yaml, "CSafeDumper", yaml.SafeDumper), **kwargs)
+
+
 @lru_cache(maxsize=1)
 def _sample() -> dict[str, Any]:
     text = (files("supy") / "sample_data" / "sample_config.yml").read_text(
@@ -153,7 +157,7 @@ def test_scientific_check_alone_blocks_on_an_invalid_field(pipeline: str) -> Non
 def test_an_invalid_nested_stebbs_selector_is_named_at_its_own_path() -> None:
     """A STEBBS option is reported under ``model.physics.stebbs``, where it is written."""
     cfg = _config()
-    cfg["model"]["physics"]["stebbs"]["capacitance"] = "not_a_scheme"
+    cfg["model"]["physics"]["stebbs"].update(enabled=True, setpoint="not_a_scheme")
 
     report = validate_config(cfg, pipeline="B")
 
@@ -163,13 +167,15 @@ def test_an_invalid_nested_stebbs_selector_is_named_at_its_own_path() -> None:
         for issue in phase.issues
         if issue.code == "VALIDATOR.INVALID_FIELD_VALUE"
     }
-    assert paths == {"model.physics.stebbs.capacitance"}
+    assert paths == {"model.physics.stebbs.setpoint"}
     blocked = {
         path
         for record in _records(report)
         for path in record.get("blocked_by") or ()
     }
-    assert blocked == {"model.physics.stebbs.capacitance"}
+    assert blocked == {"model.physics.stebbs.setpoint"}
+    records = {r["rule_id"]: r for r in _records(report)}
+    assert records["setpoint"]["blocked_by"] == ["model.physics.stebbs.setpoint"]
 
 
 def test_an_invalid_stebbs_capacitance_is_named_as_written() -> None:
@@ -235,7 +241,7 @@ def test_an_unrelated_error_does_not_hide_the_engine_contract(tmp_path) -> None:
     """
     path = tmp_path / "config.yml"
     path.write_text(
-        yaml.safe_dump(_missing_drainage(_config()), sort_keys=False),
+        _dump_yaml(_missing_drainage(_config()), sort_keys=False),
         encoding="utf-8",
     )
 
@@ -313,7 +319,7 @@ def _clash_file(tmp_path, *cases: tuple[str, str], stebbs_value: bool = False):
     """:func:`_clash_config` written to a file; no forcing file beside it."""
     path = tmp_path / "config.yml"
     cfg = _clash_config(*cases, stebbs_value=stebbs_value)
-    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    path.write_text(_dump_yaml(cfg, sort_keys=False), encoding="utf-8")
     return path
 
 
@@ -410,13 +416,13 @@ def _validate_with_and_without(tmp_path, cases, *, faults=None, **kwargs):
     if faults is not None:
         cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
         faults(cfg)
-        path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+        path.write_text(_dump_yaml(cfg, sort_keys=False), encoding="utf-8")
     report = validate_config(path, **kwargs)
     cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
     for _, remove in cases:
         block, leaf = _parent(cfg, remove)
         del block[leaf]
-    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    path.write_text(_dump_yaml(cfg, sort_keys=False), encoding="utf-8")
     return report, validate_config(path, **kwargs)
 
 
@@ -568,7 +574,7 @@ def test_stopping_at_the_first_failure_stops_after_the_clash(tmp_path) -> None:
     cfg = _clash_config(case)
     cfg["sites"][0]["properties"]["lat"] = {"value": 500.0}
     path = tmp_path / "config.yml"
-    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    path.write_text(_dump_yaml(cfg, sort_keys=False), encoding="utf-8")
 
     stopped = validate_config(path, forcing="off", continue_on_error=False)
     collected = validate_config(path, forcing="off", continue_on_error=True)
@@ -585,7 +591,7 @@ def _restricted_clash_file(tmp_path):
     path = _clash_file(tmp_path, _CLASH_CASES[0])
     cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
     cfg["model"]["physics"]["stebbs"]["enabled"] = True
-    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    path.write_text(_dump_yaml(cfg, sort_keys=False), encoding="utf-8")
     return path
 
 
@@ -635,7 +641,7 @@ def _two_snow_values(tmp_path, kept: Any, removed: Any | None):
     folder = tmp_path / ("with" if removed is not None else "without")
     folder.mkdir()
     path = folder / "config.yml"
-    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    path.write_text(_dump_yaml(cfg, sort_keys=False), encoding="utf-8")
     return path
 
 
@@ -659,7 +665,6 @@ _SNOW_CLASH = ("A.PIPELINE.SPELLING_CLASH", "model.physics.snow_use")
             "disabled",
             1,
             id="refused-value-in-the-duplicate",
-            # CI measured about 20 CPU-s on the Linux reference runner.
             marks=pytest.mark.medium,
         ),
         pytest.param(1, "disabled", id="refused-value-kept"),
@@ -736,7 +741,7 @@ def test_a_fold_error_of_another_kind_still_gives_a_report(
     cfg = _config()
     cfg["model"]["physics"].update(copy.deepcopy(block))
     path = tmp_path / "config.yml"
-    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    path.write_text(_dump_yaml(cfg, sort_keys=False), encoding="utf-8")
 
     if not extra:
         report = validate_config(path, forcing="on")
@@ -780,7 +785,7 @@ def test_a_checkpoint_does_not_hide_the_engine_contract(tmp_path) -> None:
 
     path = tmp_path / "config.yml"
     path.write_text(
-        yaml.safe_dump(_missing_drainage(_config()), sort_keys=False),
+        _dump_yaml(_missing_drainage(_config()), sort_keys=False),
         encoding="utf-8",
     )
     checkpoint = SUEWSCheckpoint(
@@ -905,7 +910,7 @@ def _run_command(tmp_path, cfg: dict[str, Any], *extra: str):
     from supy.cmd.suews_cli import cli
 
     path = tmp_path / "config.yml"
-    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    path.write_text(_dump_yaml(cfg, sort_keys=False), encoding="utf-8")
     result = CliRunner().invoke(
         cli,
         ["validate", str(path), "--forcing", "off", "--format", "json", *extra],
@@ -980,7 +985,7 @@ def test_command_reports_the_engine_contract_beside_a_missing_forcing_file(
 
     path = tmp_path / "config.yml"
     path.write_text(
-        yaml.safe_dump(_missing_drainage(_config()), sort_keys=False),
+        _dump_yaml(_missing_drainage(_config()), sort_keys=False),
         encoding="utf-8",
     )
     args = ["validate", str(path), "--forcing", "on", "--format", "json"]
@@ -1057,7 +1062,7 @@ def test_a_dry_run_stops_at_the_stage_the_library_stops_at(
     cfg = _config(sfr_off=sfr_off)
     fault(cfg)
     path = tmp_path / "config.yml"
-    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    path.write_text(_dump_yaml(cfg, sort_keys=False), encoding="utf-8")
 
     result = CliRunner().invoke(
         cli,
@@ -1095,7 +1100,7 @@ def test_dry_run_refuses_an_unreadable_label_at_the_entry(tmp_path) -> None:
     cfg = _config(sfr_off=True)
     cfg["schema_version"] = "2099.1"
     path = tmp_path / "config.yml"
-    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    path.write_text(_dump_yaml(cfg, sort_keys=False), encoding="utf-8")
 
     result = CliRunner().invoke(
         cli,
@@ -1117,7 +1122,7 @@ def test_dry_run_reports_a_missing_drainage_block_once(tmp_path) -> None:
 
     path = tmp_path / "config.yml"
     path.write_text(
-        yaml.safe_dump(_missing_drainage(_config()), sort_keys=False),
+        _dump_yaml(_missing_drainage(_config()), sort_keys=False),
         encoding="utf-8",
     )
     result = CliRunner().invoke(

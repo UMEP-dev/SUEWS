@@ -23,11 +23,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from ..core.physics_families import flatten_physics_in_config
 from ..core.profile import (
     normalise_hourly_profile_keys_in_raw_config,
     normalise_ten_minute_profile_keys_in_raw_config,
 )
+from .applicability import flatten_valid_selectors
 from .pipeline import structure_checks as phase_a
 from .pipeline.document import thaw_copy
 
@@ -75,5 +75,5 @@ def normalise_config(raw_data: Any, *, repair: bool = False) -> NormalisedConfig
     else:
         working, _ = normalise_hourly_profile_keys_in_raw_config(working)
         working, _ = normalise_ten_minute_profile_keys_in_raw_config(working)
-    flatten_physics_in_config(working)
+    flatten_valid_selectors(working)
     return NormalisedConfig(data=working)

@@ -1,52 +1,69 @@
+from collections.abc import Mapping, Sequence
+from typing import List, Optional, Union
+
 from ...core.field_names import spellings_of
-from .rules_core import (
-    RulesRegistry,
-    ValidationResult,
-)
-from ..applicability import extract_source_slice
-from ..pipeline.document import is_ref_only, is_ref_wrapper, unwrap_entry
-from ..read_conditions import compile_activation_graph
-from ..source_values import source_view
-from ...core.physics_families import flatten_physics_in_config
+from ...core.model import check_stream_chunk
 from ...core.state import SOILSTORE_DRY_START_MM, SurfaceInitialState
 from ...core.type import (
     is_biogenic_co2_active,
     is_ohm_active_for_storage_heat,
-    is_spartacus_active_for_net_radiation,
-    resolve_emissions_code,
-    resolve_net_radiation_code,
-    resolve_snow_use_code,
-    resolve_soil_moisture_code,
-    resolve_storage_heat_code,
+)
+from ..applicability import (
+    decide_rule_applicability,
+    extract_source_slice,
+    flatten_valid_selectors,
+    inspect_switches,
+    thaw_for_source_view,
 )
 from ..core.yaml_helpers import (
     DLSCheck,
     DSTSchedule,
-    get_value_safe,
+    _unwrap_enum_scalar,
+    read_section,
     resolve_dst_schedule,
+)
+from ..pipeline.document import is_ref_only, is_ref_wrapper, read_scalar, unwrap_entry
+from ..read_conditions import compile_activation_graph
+from ..required_fields import (
+    DRAINAGE_REQUIRED_EQUATIONS,
+    DYOHM_BUILDING_METHODS,
+    WATER_DISTRIBUTION_REQUIRED,
 )
 from ..rules.advisory import (
     check_irrigation_season_advisory,
+    check_observed_ldown_sample_forcing,
+    check_output_provisional_groups,
     check_spartacus_lowest_layer_advisories,
 )
 from ..rules.hard_invariants import (
     LAND_COVER_SUM_AUTO_FIX_TOL,
-    SPARTACUS_METHODS,
+    OutputSiteClock,
     check_dls_doy_pair,
     check_irrigation_doy_pair,
     check_land_cover_fraction_sum,
-    coerce_land_cover_fraction,
+    check_output_daylight_timezone,
+    check_output_frequency_timestep,
+    initial_soilstore_condition,
     is_modelled_irrigation_active,
 )
 from ..rules.typed_view import (
     TypedConfigView,
-    as_float as _as_float,
+    classify_entry,
     is_absent_doy_mapping as _is_absent_doy_mapping,
+    model_land_cover_fractions,
+    read_field,
+    read_selector,
+    surface_fraction,
+    valid_wrapper_metadata,
+    validate_ref_tree,
 )
-from collections.abc import Mapping, Sequence
-import math
-from typing import List, Optional, Union
-
+from ..source_values import source_view
+from .land_cover_rules import drain_equation, routing_block
+from .rules_core import (
+    RulesRegistry,
+    ValidationContext,
+    ValidationResult,
+)
 
 # Alias retained for callers importing SFR_FRACTION_TOL from validation.catalogue.
 SFR_FRACTION_TOL = LAND_COVER_SUM_AUTO_FIX_TOL
@@ -109,24 +126,6 @@ def _surface_thermal_layer_contract(
     return (False, True)
 
 
-def _safe_resolve_selector(resolver, value, *, default=None):
-    """Invoke a physics selector resolver safely, treating malformed/overflowing scalars as unknown."""
-    try:
-        return resolver(value)
-    except (OverflowError, TypeError, ValueError):
-        return default
-
-
-def _safe_physics_value(physics: Mapping, key: str):
-    """Read a physics selector, treating an invalid value as unknown.
-
-    The land-cover rule reads selectors only to narrow which surface fields
-    are required, so an invalid selector (reported by the rules that judge
-    it) must not stop the fraction and parameter checks.
-    """
-    return _safe_resolve_selector(lambda p: get_value_safe(p, key), physics)
-
-
 def _inactive_surface_skip_keys(
     physics: Mapping | None, surface_type: str
 ) -> frozenset[str]:
@@ -134,10 +133,10 @@ def _inactive_surface_skip_keys(
     skip: set[str] = set()
     if surface_type == "water":
         skip.add("waterdist")
-    if not isinstance(physics, Mapping) or not physics:
+    if physics is None:
         return frozenset(skip)
 
-    sh_code = _safe_resolve_selector(resolve_storage_heat_code, physics)
+    sh_code = read_selector(physics, "storage_heat", 1)
     if not is_ohm_active_for_storage_heat(sh_code):
         skip.update(_OHM_SURFACE_FIELDS)
     require_all_thermal, check_supplied_k_cp = _surface_thermal_layer_contract(
@@ -146,113 +145,188 @@ def _inactive_surface_skip_keys(
     if not require_all_thermal and not check_supplied_k_cp:
         skip.add("thermal_layers")
 
-    snow_raw = _safe_physics_value(physics, "snow_use")
-    if snow_raw is not None:
-        snow_code = _safe_resolve_selector(resolve_snow_use_code, snow_raw)
-        if snow_code == 0:
-            skip.update(_SNOW_SURFACE_FIELDS)
-    elif not any(key in physics for key in spellings_of("ModelPhysics", "snow_use")):
-        # Default snow_use is 0 (disabled).
+    if read_selector(physics, "snow_use", 0) == 0:
         skip.update(_SNOW_SURFACE_FIELDS)
-
-    smd_raw = _safe_physics_value(physics, "soil_moisture")
-    if smd_raw is not None:
-        smd_code = _safe_resolve_selector(resolve_soil_moisture_code, smd_raw)
-        if smd_code is not None and smd_code != 1:
-            skip.update(_SOIL_OBS_SURFACE_FIELDS)
-    elif not any(
-        key in physics for key in spellings_of("ModelPhysics", "soil_moisture")
-    ):
+    if read_selector(physics, "soil_moisture", 0) not in (None, 1):
         skip.update(_SOIL_OBS_SURFACE_FIELDS)
 
-    em_code = _safe_resolve_selector(resolve_emissions_code, physics)
+    em_code = read_selector(physics, "emissions", 2)
     if surface_type in _BIOGENIC_SURFACE_TYPES and not is_biogenic_co2_active(em_code):
         skip.update(_BIOGENIC_CO2_LEAF_FIELDS)
 
     return frozenset(skip)
 
 
-def _check_surface_parameters(
-    surface_props: dict,
-    surface_type: str,
-    *,
-    physics: Mapping | None = None,
-) -> List[str]:
-    """Check for missing or empty parameters in a surface configuration mapping.
-
-    When *physics* is provided, fields owned by inactive physical schemes
-    (OHM under observed/EHC storage heat, ``thermal_layers`` outside
-    EHC/DyOHM, ``snowpacklimit`` when snow is off, ``soil_field_capacity``
-    when soil moisture is modelled, and biogenic CO2 when CO2 is disabled)
-    are skipped per #2363.
-    """
-    missing_params = []
-    skip_keys = _inactive_surface_skip_keys(physics, surface_type)
-    require_all_thermal = True
-    check_supplied_k_cp = True
-    if isinstance(physics, Mapping) and physics:
-        require_all_thermal, check_supplied_k_cp = _surface_thermal_layer_contract(
-            _safe_resolve_selector(resolve_storage_heat_code, physics), surface_type
+def _surface_owners(physics, surface, props, soil_included):
+    """Separate active specialist paths from coefficients with unknown activation."""
+    owned, unknown = set(), set()
+    if physics is None:
+        return owned, unknown
+    _, routing_owned = routing_block(props, surface)
+    if routing_owned:
+        owned.add("waterdist")
+    if surface != "water":
+        owned.update(
+            f"waterdist.{k}" for k in WATER_DISTRIBUTION_REQUIRED.get(surface, ())
         )
+        equation = drain_equation(props.get("storage_drain_params"))
+        if equation is not None:
+            owned.add("storage_drain_params.drain_eq")
+            coefficients = (
+                "storage_drain_params.drain_coef_1",
+                "storage_drain_params.drain_coef_2",
+            )
+            if equation.value in DRAINAGE_REQUIRED_EQUATIONS:
+                owned.update(coefficients)
+            elif equation.value is None:
+                unknown.update(coefficients)
+        if soil_included and read_selector(physics, "soil_moisture") == 1:
+            owned.update(("soil_depth", "soil_store_capacity", "soil_field_capacity"))
+    if surface == "bldgs":
+        if (
+            read_selector(physics, "storage_heat") in DYOHM_BUILDING_METHODS
+            and read_section(props, "thermal_layers").state != "malformed"
+        ):
+            owned.update((
+                "thermal_layers",
+                "thermal_layers.dz",
+                "thermal_layers.k",
+                "thermal_layers.rho_cp",
+            ))
+        if read_selector(physics, "roughness_sublayer") == 2 and classify_entry(
+            props.get("faibldg")
+        ).state in {"null", "placeholder"}:
+            owned.add("faibldg")
+    return owned, unknown
 
-    def _check_recursively(props: Mapping, path: str = ""):
+
+_SURFACE_BLOCKS = frozenset({
+    "lai",
+    "lai_power",
+    "waterdist",
+    "thermal_layers",
+    "storage_drain_params",
+    "ohm_coef",
+    "summer_dry",
+    "summer_wet",
+    "winter_dry",
+    "winter_wet",
+})
+
+
+def _rejected_surface_child(key, value):
+    if key in _SURFACE_BLOCKS:
+        return read_section(value).rejected
+    return key == "ref" or (
+        isinstance(value, Mapping)
+        and "value" in value
+        and not valid_wrapper_metadata(value)
+    )
+
+
+def _empty_leaf(value):
+    if not validate_ref_tree(value):
+        return True
+    if isinstance(value, Mapping) and not is_ref_wrapper(value):
+        return classify_entry(value).state == "placeholder"
+    value = unwrap_entry(value)
+    if isinstance(value, (tuple, list)):
+        return not value or any(_empty_leaf(item) for item in value)
+    return value is None or value == ""
+
+
+def scan_surface(surface_props, surface_type, *, physics=None, soil_included=True):
+    """Collect incomplete paths in traversal order, grouped by diagnostic owner."""
+    reported, deferred, unreadable = [], [], []
+    skip = _inactive_surface_skip_keys(physics, surface_type)
+    owned, unknown = _surface_owners(
+        physics, surface_type, surface_props, soil_included
+    )
+    optional = physics is not None and _surface_thermal_layer_contract(
+        read_selector(physics, "storage_heat", 1), surface_type
+    ) == (False, True)
+
+    def visit(props, prefix=""):
         for key, value in props.items():
-            if key == "sfr" or key in skip_keys:
-                continue
-
-            current_path = f"{path}.{key}" if path else key
-
-            if not require_all_thermal and check_supplied_k_cp:
-                if not path and key == "thermal_layers" and (
-                    value is None
-                    or (
-                        isinstance(value, Mapping)
-                        and is_ref_wrapper(value)
-                        and unwrap_entry(value) is None
-                    )
-                ):
-                    continue
-                if path == "thermal_layers":
-                    if key == "dz":
-                        continue
-                    if key in ("k", "rho_cp"):
-                        param_val = (
-                            unwrap_entry(value)
-                            if isinstance(value, Mapping) and is_ref_wrapper(value)
-                            else value
-                        )
-                        if param_val is None:
-                            continue
-                        if param_val == "" or (
-                            isinstance(param_val, (list, tuple))
-                            and (
-                                len(param_val) == 0
-                                or any(v in (None, "") for v in param_val)
-                            )
-                        ):
-                            missing_params.append(current_path)
-                        continue
-
-            if isinstance(value, Mapping):
-                if is_ref_wrapper(value):
-                    param_value = unwrap_entry(value)
-                    if param_value in (None, "") or (
-                        isinstance(param_value, (list, tuple))
-                        and any(v in (None, "") for v in param_value)
-                    ):
-                        missing_params.append(current_path)
-                else:
-                    _check_recursively(value, current_path)
-            elif value in (None, "") or (
-                # ValidationContext freezes lists into tuples.
-                isinstance(value, (list, tuple))
-                and any(v in (None, "") for v in value)
+            if (
+                prefix == "waterdist"
+                and key not in WATER_DISTRIBUTION_REQUIRED.get(surface_type, ())
+                and classify_entry(value).state == "null"
             ):
-                missing_params.append(current_path)
+                continue
+            if key in skip or key in ("sfr", "ref"):
+                continue
+            path = f"{prefix}.{key}" if prefix else key
+            if optional and (
+                path == "thermal_layers.dz"
+                or (
+                    path
+                    in {"thermal_layers", "thermal_layers.k", "thermal_layers.rho_cp"}
+                    and classify_entry(value).state == "null"
+                )
+            ):
+                continue
+            if key in _SURFACE_BLOCKS and read_section(value).rejected:
+                missing = True
+            elif (
+                isinstance(value, Mapping)
+                and "value" not in value
+                and not is_ref_only(value)
+                and (value or key in _SURFACE_BLOCKS)
+            ):
+                if not valid_wrapper_metadata({"ref": value.get("ref")}):
+                    reported.append(path)
+                visit(value, path)
+                continue
+            else:
+                missing = _empty_leaf(value) or (
+                    key == "faibldg" and read_field(props, key).state == "malformed"
+                )
+            if missing:
+                bucket = (
+                    deferred
+                    if path in owned
+                    else unreadable
+                    if path in unknown
+                    else reported
+                )
+                bucket.append(path)
 
-    _check_recursively(surface_props)
-    return missing_params
+    visit(surface_props)
+    return reported, deferred, unreadable
 
+
+def _check_surface_parameters(surface_props, surface_type, *, physics=None):
+    """Return only missing parameters for which the aggregate owns the error."""
+    return scan_surface(surface_props, surface_type, physics=physics)[0]
+
+
+def _specialist_errors(context, view):
+    """Track exact specialist findings, respecting each rule's activation."""
+    rules = (
+        "soil_depth_capacity",
+        "morphology",
+        "forcing_height",
+        "water_distribution_routing",
+        "drainage_coefficients",
+        "vegetation_albedo_range",
+        "deciduous_porosity_range",
+        "vegetation_lai_max_positive",
+        "dyohm_storage_inputs",
+        "rsl_building_frontal_area",
+        "soil_observation_consistency",
+    )
+    inspection = inspect_switches(view.raw)
+    return {
+        (row.site_index, row.parameter)
+        for rule in rules
+        if decide_rule_applicability(
+            RulesRegistry.get_metadata(rule), view, inspection=inspection
+        ).value
+        == "applies"
+        for row in RulesRegistry.rules[rule](context)
+        if row.status == "ERROR"
+    }
 
 
 @RulesRegistry.add_rule(
@@ -294,6 +368,10 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
 
     Notes
     -----
+    - Fractions are read as the model builds them: an omitted surface, an
+      empty ``{}`` surface or a surface without ``sfr`` contributes the
+      model default 1/7, while an explicit ``null`` surface or ``sfr: null``
+      contributes nothing.
     - A fraction sum within 1e-6 of 1.0 passes; a deviation up to 1e-4 is
       a non-blocking warning that ``--science-fixes apply`` can normalise;
       a larger deviation, or all fractions zero or missing, is an error.
@@ -313,13 +391,21 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
     )
     results = []
     spartacus_enabled = view.physics.is_spartacus_enabled
+    complete = not view.physics.rejected
+    specialist_errors = _specialist_errors(context, view) if complete else set()
 
     for site in view.sites:
         site_idx = site.index
-        land_cover = site.land_cover
+        props = read_section(site.raw, "properties").or_default()
+        if props is None:
+            complete = False
+            continue
+        section = read_section(props, "land_cover")
+        land_cover = section.or_default()
         site_gridid = site.gridid
+        fractions = model_land_cover_fractions(land_cover)
 
-        if not land_cover:
+        if fractions is None:
             results.append(
                 ValidationResult(
                     status="ERROR",
@@ -327,17 +413,40 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                     parameter="land_cover",
                     site_index=site_idx,
                     site_gridid=site_gridid,
-                    message="Missing land_cover block",
+                    message=(
+                        "land_cover must be an unwrapped mapping"
+                        if section.state == "malformed"
+                        else "Missing land_cover block"
+                    ),
                     suggested_value="Add land_cover configuration with surface fractions",
                 )
             )
             continue
 
-        raw_surface_types = site.surface_fractions()
+        # Fractions and surface mappings as the model builds them; each
+        # surface's mapping is recorded in ``model_props`` as it is read.
+        model_props = {}
         surface_types = []
         has_invalid_sfr = False
-        for surf_name, raw_sfr in raw_surface_types:
-            num_sfr = coerce_land_cover_fraction(raw_sfr)
+        for surf_name, raw_sfr, model_props[surf_name] in fractions:
+            if read_section(land_cover, surf_name).state == "malformed":
+                has_invalid_sfr = True
+                results.append(
+                    ValidationResult(
+                        status="ERROR",
+                        category="LAND_COVER",
+                        parameter=surf_name,
+                        site_index=site_idx,
+                        site_gridid=site_gridid,
+                        message=f"{surf_name} must be an unwrapped mapping",
+                        verdict="needs_input",
+                    )
+                )
+                continue
+            if raw_sfr.state == "null":
+                complete = False
+                continue
+            num_sfr = raw_sfr.or_none()
             if num_sfr is None:
                 has_invalid_sfr = True
                 results.append(
@@ -348,8 +457,11 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                         site_index=site_idx,
                         site_gridid=site_gridid,
                         message=(
-                            f"Surface fraction '{surf_name}.sfr' ({raw_sfr!r}) is not a finite number"
+                            f"Supply a value for '{surf_name}.sfr'"
+                            if raw_sfr.state == "placeholder"
+                            else f"Surface fraction '{surf_name}.sfr' ({raw_sfr.raw!r}) is not a finite number"
                         ),
+                        verdict="needs_input",
                         suggested_value="Set surface fraction to a finite number between 0.0 and 1.0",
                     )
                 )
@@ -416,28 +528,28 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                 )
             )
 
-        physics_raw = view.physics.raw
-        em_code = _safe_resolve_selector(resolve_emissions_code, physics_raw)
-        biogenic_disabled = not is_biogenic_co2_active(em_code)
-
+        if view.physics.rejected:
+            continue
+        physics_raw = thaw_for_source_view(view.physics.raw)
         for surface_type, sfr_value in surface_types:
             if sfr_value > 0:
-                surface_props = land_cover[surface_type]
-                missing_params = _check_surface_parameters(
-                    surface_props, surface_type, physics=physics_raw
+                surface_props = model_props[surface_type]
+                missing_params, deferred, unreadable = scan_surface(
+                    surface_props,
+                    surface_type,
+                    physics=physics_raw,
+                    soil_included=read_section(props, "soil_observation").state
+                    != "malformed",
                 )
-
-                if biogenic_disabled and surface_type in _BIOGENIC_SURFACE_TYPES:
-                    missing_params = [
-                        p
-                        for p in missing_params
-                        if p.split(".")[-1] not in _BIOGENIC_CO2_LEAF_FIELDS
-                    ]
+                if missing_params or deferred or unreadable:
+                    complete = False
 
                 for param_name in missing_params:
+                    if (site_idx, f"{surface_type}.{param_name}") in specialist_errors:
+                        continue
                     readable_message = (
                         f"Surface '{surface_type}' is active (sfr > 0) but parameter '{param_name}' "
-                        f"is missing or null. Active surfaces require all their parameters to be "
+                        f"is missing, null or malformed. Active surfaces require all their parameters to be "
                         f"properly configured for accurate simulation results."
                     )
 
@@ -461,7 +573,12 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                 if surface_type != "water":
                     results.extend(
                         _check_initial_soilstore(
-                            site, surface_type, surface_props, site_idx, site_gridid
+                            site,
+                            surface_type,
+                            surface_props,
+                            site_idx,
+                            site_gridid,
+                            sfr_value,
                         )
                     )
 
@@ -469,14 +586,18 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
         if zero_sfr_surfaces:
             for surf_type in zero_sfr_surfaces:
                 param_list = []
-                surf_props = land_cover.get(surf_type, {})
+                surf_props = model_props[surf_type]
 
                 def collect_param_names(d: Mapping, prefix: str = ""):
                     for k, v in d.items():
-                        if k == "sfr":
+                        if k == "sfr" or _rejected_surface_child(k, v):
                             continue
                         current_path = f"{prefix}.{k}" if prefix else k
-                        if isinstance(v, Mapping) and not is_ref_wrapper(v) and not is_ref_only(v):
+                        if (
+                            isinstance(v, Mapping)
+                            and not is_ref_wrapper(v)
+                            and not is_ref_only(v)
+                        ):
                             collect_param_names(v, current_path)
                         else:
                             param_list.append(current_path)
@@ -486,7 +607,7 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
 
                 if param_list:
                     message = f"Parameters under sites.properties.land_cover.{surf_type} are not checked because '{surf_type}' surface fraction is 0."
-                    param_names = ", ".join(param_list)
+                    param_names = ", ".join(map(str, param_list))
                     suggested_fix = f"Either set {surf_type} surface fraction > 0 to activate validation, or remove unused parameters: {param_names}"
 
                     results.append(
@@ -501,7 +622,11 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                         )
                     )
 
-    if not any(r.status == "ERROR" for r in results):
+    if (
+        complete
+        and not any(r.status == "ERROR" for r in results)
+        and not specialist_errors
+    ):
         results.append(
             ValidationResult(
                 status="PASS",
@@ -519,11 +644,9 @@ def _has_valid_coordinates(lat: object, lng: object) -> bool:
     return (
         not isinstance(lat, bool)
         and isinstance(lat, (int, float))
-        and math.isfinite(lat)
         and -90 <= lat <= 90
         and not isinstance(lng, bool)
         and isinstance(lng, (int, float))
-        and math.isfinite(lng)
         and -180 <= lng <= 180
     )
 
@@ -707,7 +830,9 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
         context.yaml_data
     )
     results = []
-    effective_fixes = str(getattr(context, "effective_fixes", "suggest") or "suggest").lower()
+    effective_fixes = str(
+        getattr(context, "effective_fixes", "suggest") or "suggest"
+    ).lower()
 
     # Prefer the run year resolved on context (which already falls back to the
     # forcing when start_time is unset); fall back to raw start_time for direct
@@ -721,7 +846,9 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
 
     for site in view.sites:
         site_idx = site.index
-        props = site.properties
+        props = read_section(site.raw, "properties").or_default()
+        if props is None:
+            continue
         site_gridid = site.gridid
 
         lat = site.scalar(props, "lat")
@@ -817,7 +944,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                 )
             )
 
-        anthro_emissions = site.anthropogenic_emissions
+        anthro_emissions = read_section(props, "anthropogenic_emissions").mapping
         if anthro_emissions:
             startdls = site.scalar(anthro_emissions, "startdls")
             enddls = site.scalar(anthro_emissions, "enddls")
@@ -967,7 +1094,11 @@ def validate_irrigation_doy(
     category="IRRIGATION",
     blocking_class="invariant",
     fix="none",
-    reads=("model.physics.water_use", "sites.*.properties.irrigation", "sites.*.properties.lat"),
+    reads=(
+        "model.physics.water_use",
+        "sites.*.properties.irrigation",
+        "sites.*.properties.lat",
+    ),
     depends_on=("geographic",),
     read_when_paths=("sites.*.properties.irrigation.ie_start",),
     when_description="active modelled irrigation (water_use == 0 and any daywat == 1)",
@@ -999,6 +1130,8 @@ def validate_irrigation_parameters(context) -> List[ValidationResult]:
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
     )
+    if view.physics.rejected:
+        return []
     model_year = context.model_year
     physics_raw = view.physics.raw
     if any(key in physics_raw for key in spellings_of("ModelPhysics", "water_use")):
@@ -1012,25 +1145,35 @@ def validate_irrigation_parameters(context) -> List[ValidationResult]:
     if not sites_is_mapping:
         working_doc = extract_source_slice(context.yaml_data)
         try:
-            flatten_physics_in_config(working_doc)
+            flatten_valid_selectors(working_doc)
         except (TypeError, ValueError):
             pass
         src_view = source_view(working_doc)
 
     results = []
     for site in view.sites:
+        props = read_section(site.raw, "properties").or_default()
+        irrigation = read_section(props, "irrigation").or_default()
+        if irrigation is None:
+            continue
         if sites_is_mapping:
-            if not is_modelled_irrigation_active(water_use, site.irrigation):
+            if not is_modelled_irrigation_active(water_use, irrigation):
                 continue
         elif (
-            graph.is_read(src_view, f"sites[{site.index}].properties.irrigation.ie_start")
+            graph.is_read(
+                src_view, f"sites[{site.index}].properties.irrigation.ie_start"
+            )
             is not True
         ):
             continue
-        site_name = site.name if site.raw.get("name") is not None or sites_is_mapping else f"site_{site.index}"
-        lat = site.scalar(site.properties, "lat", 0.0)
-        ie_start = site.scalar(site.irrigation, "ie_start")
-        ie_end = site.scalar(site.irrigation, "ie_end")
+        site_name = (
+            site.name
+            if site.raw.get("name") is not None or sites_is_mapping
+            else f"site_{site.index}"
+        )
+        lat = site.scalar(props, "lat", 0.0)
+        ie_start = site.scalar(irrigation, "ie_start")
+        ie_end = site.scalar(irrigation, "ie_end")
         results.extend(
             validate_irrigation_doy(ie_start, ie_end, lat, model_year, site_name)
         )
@@ -1079,19 +1222,19 @@ def check_missing_vegetation_albedo(context) -> List[ValidationResult]:
     }
 
     for site in view.sites:
-        land_cover = site.land_cover
-        initial_states = site.initial_states
+        land_cover = read_section(site.raw, "properties", "land_cover").or_default()
+        initial_states = read_section(site.raw, "initial_states").mapping
+        if land_cover is None or initial_states is None:
+            continue
         site_gridid = site.gridid
 
         for surf_key, surf_label in surface_labels.items():
-            surf_props = land_cover.get(surf_key, {})
-            surf_state = initial_states.get(surf_key, {})
-            if not isinstance(surf_props, Mapping) or not surf_props:
-                continue
-            if not isinstance(surf_state, Mapping) or not surf_state:
+            surf_props = site.model_surface(surf_key)
+            surf_state = read_section(initial_states, surf_key).mapping
+            if surf_props is None or surf_state is None:
                 continue
 
-            sfr_val = coerce_land_cover_fraction(site.exact_scalar(surf_props, "sfr"))
+            sfr_val = surface_fraction(surf_props)
             if sfr_val is None or sfr_val <= 0:
                 continue
 
@@ -1124,7 +1267,7 @@ SOILSTORE_OMITTED_DEFAULT_MM = float(
 
 
 def _check_initial_soilstore(
-    site, surface_type: str, surface_props: Mapping, site_idx: int, site_gridid
+    site, surface_type: str, surface_props: Mapping, site_idx: int, site_gridid, sfr: float
 ) -> list[ValidationResult]:
     """Check one active non-water surface's initial ``soilstore`` against capacity.
 
@@ -1145,19 +1288,19 @@ def _check_initial_soilstore(
         ),
         None,
     )
-    cap_val = _as_float(cap_entry)
+    cap_val = read_field(
+        {"soil_store_capacity": cap_entry}, "soil_store_capacity"
+    ).or_none()
     if cap_val is None or cap_val < 0.0:
         return []
-    surf_state = (
-        site.initial_states.get(surface_type)
-        if isinstance(site.initial_states, Mapping)
-        else None
-    )
-    if isinstance(surf_state, Mapping) and "soilstore" in surf_state:
+    surf_state = read_section(site.raw, "initial_states", surface_type).or_default()
+    if surf_state is None:
+        return []
+    if "soilstore" in surf_state:
         state_key = "soilstore"
         cur_entry = surf_state.get(state_key)
         omitted = False
-    elif isinstance(surf_state, Mapping) and "soilstore_id" in surf_state:
+    elif "soilstore_id" in surf_state:
         state_key = "soilstore_id"
         cur_entry = surf_state.get(state_key)
         omitted = False
@@ -1165,19 +1308,22 @@ def _check_initial_soilstore(
         state_key = "soilstore"
         cur_entry = SOILSTORE_OMITTED_DEFAULT_MM
         omitted = True
-    cur_raw = unwrap_entry(cur_entry) if not omitted else cur_entry
-    cur_val = _as_float(cur_entry)
+    current = read_field({"soilstore": cur_entry}, "soilstore")
+    if current.state in {"placeholder", "malformed"}:
+        return []
+    cur_val = current.or_none()
     parameter = f"initial_states.{surface_type}.{state_key}"
 
-    if cap_val < SOILSTORE_DRY_START_MM and (
-        cur_raw is None or (cur_val is not None and cur_val > cap_val)
-    ):
+    condition = initial_soilstore_condition(
+        sfr=sfr, capacity=cap_val, store=cur_val, dry_start_mm=SOILSTORE_DRY_START_MM
+    )
+    if condition in {"needs_input", "zero_capacity"}:
         provenance_note = (
             f" (omitted {state_key} defaults to {SOILSTORE_OMITTED_DEFAULT_MM:g} mm)"
             if omitted
             else ""
         )
-        current = "null" if cur_raw is None else f"{cur_val:g} mm"
+        current_label = "null" if current.state == "null" else f"{cur_val:g} mm"
         return [
             ValidationResult(
                 status="ERROR",
@@ -1187,7 +1333,7 @@ def _check_initial_soilstore(
                 site_gridid=site_gridid,
                 message=(
                     f"Surface '{surface_type}' has initial {state_key} "
-                    f"{current}{provenance_note} outside [0, {cap_val:g}] mm "
+                    f"{current_label}{provenance_note} outside [0, {cap_val:g}] mm "
                     f"set by soil_store_capacity={cap_val:g} mm; cannot "
                     f"automatically initialise or clamp {state_key} without "
                     "user input."
@@ -1201,13 +1347,7 @@ def _check_initial_soilstore(
             )
         ]
 
-    if (
-        not omitted
-        and cur_val is not None
-        and cap_val > 0.0
-        and 0.0 <= cur_val < SOILSTORE_DRY_START_MM
-        and cur_val <= cap_val
-    ):
+    if not omitted and condition == "dry":
         return [
             ValidationResult(
                 status="WARNING",
@@ -1228,3 +1368,208 @@ def _check_initial_soilstore(
             )
         ]
     return []
+
+
+def _output(view: TypedConfigView) -> Mapping | None:
+    return read_section(view.raw, "model", "control", "output").mapping
+
+
+def _output_clock(output: Mapping | None) -> str | None:
+    """Output accepts a plain clock enum, without a reference wrapper."""
+    if output is None:
+        return None
+    reference = _unwrap_enum_scalar(output.get("timestamp_reference", "follow"))
+    from ...core.model import OutputTimestampReference  # ruff: ignore[import-outside-top-level]
+
+    return (
+        str(reference)
+        if isinstance(reference, str) and reference in set(OutputTimestampReference)
+        else None
+    )
+
+
+def _forcing_clock(view: TypedConfigView):
+    forcing = read_section(view.raw, "model", "control", "forcing").or_default()
+    if forcing is None:
+        return None
+    source = classify_entry(
+        forcing.get("timestamp_reference", "local_standard_time")
+    ).or_none()
+    from ...core.model import ForcingTimestampReference  # ruff: ignore[import-outside-top-level]
+
+    return (
+        str(source)
+        if isinstance(source, str) and source in set(ForcingTimestampReference)
+        else None
+    )
+
+
+def _control_result(status: str, path: str, message: str) -> ValidationResult:
+    return ValidationResult(
+        status,
+        "MODEL_CONTROL",
+        path.removeprefix("model.control."),
+        path=path,
+        message=message,
+    )
+
+
+@RulesRegistry.add_rule(
+    "output_stream_chunk",
+    category="MODEL_CONTROL",
+    blocking_class="invariant",
+    reads=(
+        "model.control.output.stream_chunk",
+        "model.control.output.freq",
+        "model.control.output.timestamp_reference",
+        "model.control.forcing.timestamp_reference",
+    ),
+    when=lambda view: (
+        (out := _output(view)) is not None and out.get("stream_chunk") is not None
+    ),
+    when_description="output.stream_chunk is set",
+)
+def validate_output_stream_chunk(context: ValidationContext) -> list[ValidationResult]:
+    """Check the output interval and both clocks in model validation order."""
+    output = _output(context.view)
+    if output is None:
+        return []
+    freq = read_field(output, "freq").or_none()
+    reference = _output_clock(output)
+    try:
+        check_stream_chunk(freq, reference if reference is not None else "follow")
+        source = _forcing_clock(context.view)
+        if isinstance(reference, str) and isinstance(source, str):
+            check_stream_chunk(freq, reference, source)
+    except ValueError as exc:
+        return [_control_result("ERROR", "model.control.output.stream_chunk", str(exc))]
+    return []
+
+
+@RulesRegistry.add_rule(
+    "output_provisional_groups",
+    category="MODEL_CONTROL",
+    blocking_class="advisory",
+    reads=("model.control.output.groups", "model.control.output.include_provisional"),
+)
+def validate_output_provisional_groups(
+    context: ValidationContext,
+) -> list[ValidationResult]:
+    """Warn when provisional output groups are requested without opt-in."""
+    output = _output(context.view)
+    if output is None:
+        return []
+    groups = thaw_for_source_view(output.get("groups"))
+    if not isinstance(groups, (list, tuple)) or not all(
+        isinstance(g, str) for g in groups
+    ):
+        return []
+    include = read_field(output, "include_provisional", default=False).or_none()
+    if include is None:
+        return []
+    message = check_output_provisional_groups(groups, include)
+    return (
+        [_control_result("WARNING", "model.control.output.groups", message)]
+        if message
+        else []
+    )
+
+
+@RulesRegistry.add_rule(
+    "output_frequency_timestep",
+    category="MODEL_CONTROL",
+    blocking_class="invariant",
+    reads=("model.control.output.freq", "model.control.tstep"),
+)
+def validate_output_frequency(context: ValidationContext) -> list[ValidationResult]:
+    """Check output frequency against the model timestep."""
+    # OutputControl.freq is a lax Optional[int]: true -> 1, false -> 0.
+    output = _output(context.view)
+    if output is None:
+        return []
+    freq = read_field(output, "freq").or_none()
+    tstep = read_field(context.view.control.raw, "tstep", default=300).or_none()
+    try:
+        check_output_frequency_timestep(freq, tstep)
+    except ValueError as exc:
+        return [_control_result("ERROR", "model.control.output.freq", str(exc))]
+    return []
+
+
+def _uses_local_clock(view: TypedConfigView) -> bool:
+    return _output_clock(_output(view)) in {"local_standard_time", "daylight"}
+
+
+@RulesRegistry.add_rule(
+    "output_daylight_timezone",
+    category="MODEL_CONTROL",
+    blocking_class="invariant",
+    reads=(
+        "model.control.output.timestamp_reference",
+        "sites.*.name",
+        "sites.*.properties.timezone",
+        "sites.*.properties.anthropogenic_emissions.startdls",
+        "sites.*.properties.anthropogenic_emissions.enddls",
+    ),
+    when=_uses_local_clock,
+    when_description="output.timestamp_reference is local_standard_time or daylight",
+)
+def validate_output_daylight(context: ValidationContext) -> list[ValidationResult]:
+    """Report zero offsets and missing daylight-saving dates together."""
+    clocks = []
+    for site in context.view.sites:
+        props = read_section(site.raw, "properties").or_default()
+        anthro = read_section(props, "anthropogenic_emissions").or_default()
+        if anthro is None:
+            continue
+        clocks.append(
+            OutputSiteClock(
+                site.model_name,
+                read_field(props, "timezone", default=0).or_none(),
+                read_scalar(anthro, "startdls"),
+                read_scalar(anthro, "enddls"),
+            )
+        )
+    notices, error = check_output_daylight_timezone(
+        _output_clock(_output(context.view)), clocks
+    )
+    path = "model.control.output.timestamp_reference"
+    results = [_control_result("WARNING", path, notice) for notice in notices]
+    if error:
+        results.append(_control_result("ERROR", path, error))
+    return results
+
+
+@RulesRegistry.add_rule(
+    "net_radiation_observed_ldown_sample_forcing",
+    category="MODEL_CONTROL",
+    blocking_class="advisory",
+    reads=("model.physics.net_radiation", "model.control.forcing.file"),
+    switch_paths=("model.physics.net_radiation",),
+    when=lambda view: view.physics.code("net_radiation") == 1,
+    when_description="net_radiation uses observed Ldown (1)",
+)
+def validate_observed_ldown(context: ValidationContext) -> list[ValidationResult]:
+    """Check the forcing filename for observed longwave radiation."""
+    forcing = read_section(context.view.raw, "model", "control", "forcing").or_default()
+    if forcing is None:
+        return []
+    filename = thaw_for_source_view(forcing.get("file", "forcing.txt"))
+    if is_ref_wrapper(filename):
+        if not valid_wrapper_metadata(filename):
+            return []
+        filename = unwrap_entry(filename)
+    if isinstance(filename, (tuple, list)):
+        filename = [_unwrap_enum_scalar(item) for item in filename]
+    else:
+        filename = classify_entry(filename).or_none()
+        if not isinstance(filename, str):
+            return []
+    message = check_observed_ldown_sample_forcing(
+        context.view.physics.code("net_radiation"), filename
+    )
+    return (
+        [_control_result("WARNING", "model.control.forcing.file", message)]
+        if message
+        else []
+    )

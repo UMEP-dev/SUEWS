@@ -14,14 +14,16 @@ fragile ``isinstance(..., dict)`` / ``.get("value")`` handling.
 
 from __future__ import annotations
 
-from collections import deque
-from collections.abc import Mapping, Sequence, Set as AbstractSet
+from collections import ChainMap, OrderedDict, UserDict, UserList, deque
+from collections.abc import Mapping, MutableSequence, Sequence, Set as AbstractSet
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
-from dataclasses import dataclass, is_dataclass
+from dataclasses import dataclass, field, fields, is_dataclass
 import datetime
 from decimal import Decimal
 from enum import Enum
 from fractions import Fraction
+import gc
 from pathlib import Path, PosixPath, PurePosixPath, PureWindowsPath, WindowsPath
 import re
 from types import GetSetDescriptorType, MappingProxyType, MemberDescriptorType
@@ -37,12 +39,12 @@ from ...core.field_names import folded_leaves
 from ...core.physics_families import (
     PHYSICS_PUBLIC_KEY_ALIASES,
     STEBBS_PUBLIC_KEY_ALIASES,
-    flatten_physics_in_config,
 )
 from ...core.profile import (
     normalise_hourly_profile_key,
     normalise_hourly_profile_keys_in_raw_config,
 )
+from ..applicability import flatten_valid_selectors
 from .style_ledger import (
     PathStyle,
     StyleLedger,
@@ -54,6 +56,7 @@ from .style_ledger import (
 
 if TYPE_CHECKING:
     from ..rules.typed_view import TypedConfigView
+    from .patches import ScienceReplay
 
 _MISSING = object()
 
@@ -907,6 +910,11 @@ def _copy_non_container_payload(value: Any) -> Any:
         )
     if isinstance(value, (np.ndarray, np.void)):
         return _copy_numpy_payload(value)
+    return _copy_snapshot_leaf(value)
+
+
+def _copy_snapshot_leaf(value: Any) -> Any:
+    """Keep enum proxies immutable and export reference leaves for editing."""
     from ..rules.readonly_model import (  # noqa: PLC0415
         ReadOnlyDataclassProxy,
         ReadOnlyEnumProxy,
@@ -915,8 +923,15 @@ def _copy_non_container_payload(value: Any) -> Any:
 
     if isinstance(value, ReadOnlyEnumProxy):
         return value
+    wrapper = canonical_wrapper(value)
+    if wrapper is not value:
+        return wrapper
     if isinstance(value, (ReadOnlyModelProxy, ReadOnlyDataclassProxy)):
         return value.unwrap_copy()
+    if isinstance(value, (BaseModel, memoryview, bytearray)):
+        from ..rules.readonly_model import _safe_snapshot_copy  # ruff: ignore[import-outside-top-level]
+
+        return _safe_snapshot_copy(value)
     return deepcopy(value)
 
 
@@ -931,6 +946,7 @@ def _copy_mapping_key(key: Any) -> Any:
         return key
     if _is_copy_on_read_scalar(key):
         return _clone_copy_on_read_scalar(key)
+    _reject_unsupported_tuple_hooks(key)
     if type(key) in {tuple, _ReadOnlyMaterialisingTuple}:
         return tuple(_copy_mapping_key(item) for item in key)
     if type(key) in {frozenset, _ReadOnlyMaterialisingFrozenSet}:
@@ -952,23 +968,98 @@ def _copy_mapping_key(key: Any) -> Any:
     return copied
 
 
+class _SequenceOverlay(MutableSequence):
+    """Fixed-length replay view. Only detached entries can be replaced."""
+
+    __slots__ = ("_entries", "_rows", "opened_tuple")
+
+    def __init__(self, rows, entries, *, opened_tuple=False):
+        self._rows = rows
+        self._entries = entries
+        self.opened_tuple = opened_tuple
+
+    def __len__(self):
+        return len(self._rows)
+
+    def __getitem__(self, key):
+        if isinstance(key, slice):
+            return [self[i] for i in range(*key.indices(len(self)))]
+        index = range(len(self))[key]
+        if index in self._entries:
+            return self._entries[index]
+        return self._rows[index]
+
+    def __setitem__(self, key, value):
+        index = range(len(self))[key]
+        if index not in self._entries:
+            raise TypeError("Cannot replace peer sites during local replay")
+        self._entries[index] = value
+
+    def __delitem__(self, key):
+        raise TypeError("Cannot remove sites during local replay")
+
+    def insert(self, index, value):
+        raise TypeError(f"Cannot insert sites into a replay of {len(self)} sites")
+
+
+_PATH_SEQUENCES = (list, tuple, _SequenceOverlay)
+_FROZEN_VIEWS = (MappingProxyType, _ReadOnlyMaterialisingMapping, _ReadOnlyMaterialisingTuple)
+
+
+def _reject_unsupported_collection_hooks(value: Any) -> None:
+    """Require planners and writers to see the same mapping and list storage."""
+    if isinstance(value, (dict, list)) and type(value) not in {dict, list, OrderedDict}:
+        base = _storage_base(value)
+        hooks = (
+            "__iter__", "items", "keys", "values",
+            "__getitem__", "get", "__contains__", "__len__",
+        )
+        if any(getattr(type(value), h, None) is not getattr(base, h, None) for h in hooks):
+            raise TypeError(f"Unsupported iteration hooks on {type(value).__name__}")
+
+
+def _reject_unsupported_tuple_hooks(value):
+    """Only our own frozen view may materialise values on access."""
+    if isinstance(value, tuple) and type(value) not in {tuple, _ReadOnlyMaterialisingTuple}:
+        hooks = ("__iter__", "__getitem__", "__len__", "__contains__")
+        if any(getattr(type(value), name) is not getattr(tuple, name) for name in hooks):
+            raise TypeError(f"Unsupported tuple hooks on {type(value).__name__}")
+
+
+def _tuple_items(value):
+    _reject_unsupported_tuple_hooks(value)
+    if type(value) is _ReadOnlyMaterialisingTuple:
+        return iter(value)
+    return _STORAGE_ITERATORS[tuple](value)
+
+
 def _copy_payload(value: Any) -> Any:
     """Defensively copy *value* while preserving tuples and thawing read-only mappings."""
     if value is None or type(value) in {bool, int, float, str, bytes}:
         return value
-    if isinstance(value, (MappingProxyType, _ReadOnlyMaterialisingMapping)):
+    _reject_unsupported_collection_hooks(value)
+    if isinstance(value, _FROZEN_VIEWS):
         return thaw_copy(value)
     if isinstance(value, Mapping):
-        return {_copy_mapping_key(k): _copy_payload(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_copy_payload(item) for item in value]
+        items = _stored_items(value) if isinstance(value, dict) else value.items()
+        return {_copy_mapping_key(k): _copy_payload(v) for k, v in items}
+    if isinstance(value, (list, _SequenceOverlay)):
+        items = _STORAGE_ITERATORS[list](value) if isinstance(value, list) else value
+        return [_copy_payload(item) for item in items]
     if isinstance(value, tuple):
-        return tuple(_copy_payload(item) for item in value)
+        return tuple(_copy_payload(item) for item in _tuple_items(value))
     if isinstance(value, set):
         return {_copy_mapping_key(item) for item in value}
     if isinstance(value, (frozenset, _ReadOnlyMaterialisingFrozenSet)):
         return frozenset(_copy_mapping_key(item) for item in value)
     return _copy_non_container_payload(value)
+
+
+def _copy_document_value(root: Mapping, value: Any) -> Any:
+    """Copy a subtree using the same sequence representation as its editable root."""
+    if isinstance(root, _FROZEN_VIEWS):
+        return thaw_copy(value)
+    return _copy_payload(value)
 
 
 def _prepare_working_dict(target: ConfigDocument | Mapping[str, Any]) -> dict[str, Any]:
@@ -981,9 +1072,7 @@ def _prepare_working_dict(target: ConfigDocument | Mapping[str, Any]) -> dict[st
     """
     if isinstance(target, ConfigDocument):
         return _copy_payload(target.data)
-    if isinstance(target, (MappingProxyType, _ReadOnlyMaterialisingMapping)):
-        return thaw_copy(target)
-    return _copy_payload(target)
+    return _copy_document_value(target, target)
 
 
 def _freeze_mapping_entries(entries: dict[Any, Any]) -> Mapping[Any, Any]:
@@ -1150,29 +1239,22 @@ def _thaw_non_container(value: Any) -> Any:
             thaw_copy(value.stop),
             thaw_copy(value.step),
         )
-    from ..rules.readonly_model import (  # noqa: PLC0415
-        ReadOnlyDataclassProxy,
-        ReadOnlyEnumProxy,
-        ReadOnlyModelProxy,
-    )
-
-    if isinstance(value, ReadOnlyEnumProxy):
-        return value
-    if isinstance(value, (ReadOnlyModelProxy, ReadOnlyDataclassProxy)):
-        return value.unwrap_copy()
     if isinstance(value, (np.ndarray, np.void)):
         return _copy_numpy_payload(value)
-    return deepcopy(value)
+    return _copy_snapshot_leaf(value)
 
 
 def thaw_copy(value: Any) -> Any:
     """Recursively copy *value*, thawing frozen mappings, sequences, and model/dataclass proxies."""
     if value is None or type(value) in {bool, int, float, str, bytes}:
         return value
+    _reject_unsupported_collection_hooks(value)
     if isinstance(value, Mapping):
-        return {_copy_mapping_key(k): thaw_copy(v) for k, v in value.items()}
+        items = _stored_items(value) if isinstance(value, dict) else value.items()
+        return {_copy_mapping_key(k): thaw_copy(v) for k, v in items}
     if isinstance(value, (list, tuple)):
-        return [thaw_copy(item) for item in value]
+        items = _tuple_items(value) if isinstance(value, tuple) else _STORAGE_ITERATORS[list](value)
+        return [thaw_copy(item) for item in items]
     if isinstance(value, set):
         return {_copy_mapping_key(item) for item in value}
     if isinstance(value, (frozenset, _ReadOnlyMaterialisingFrozenSet)):
@@ -1195,6 +1277,15 @@ def is_ref_only(entry: Any) -> bool:
     )
 
 
+def canonical_wrapper(entry: Any) -> Any:
+    """Represent native reference leaves as editable mappings at the write boundary."""
+    if type(entry).__name__ == "ReadOnlyModelProxy" or isinstance(entry, BaseModel):
+        from ..rules.readonly_model import snapshot_reference  # ruff: ignore[import-outside-top-level]
+
+        return snapshot_reference(entry)
+    return entry
+
+
 def is_ref_wrapper(entry: Any) -> bool:
     """Return True for a ``RefValue`` mapping carrying ``"value"`` (and optional ``"ref"``)."""
     return (
@@ -1211,9 +1302,12 @@ def unwrap_entry(entry: Any, default: Any = None) -> Any:
     without ``"value"``. Non-``RefValue`` mappings (such as sub-model sections)
     are returned as-is.
     """
+    entry = canonical_wrapper(entry)
     if isinstance(entry, Mapping):
         if is_ref_wrapper(entry):
-            return entry["value"]
+            from ..rules.typed_view import valid_wrapper_metadata  # ruff: ignore[import-outside-top-level]
+
+            return entry["value"] if valid_wrapper_metadata(entry) else default
         if not entry or is_ref_only(entry):
             return default
         return entry
@@ -1229,12 +1323,10 @@ def read_scalar(container: Any, key: str, default: Any = None) -> Any:
     """
     if not isinstance(container, Mapping) or key not in container:
         return default
-    entry = container[key]
-    if isinstance(entry, Mapping):
-        if is_ref_wrapper(entry):
-            return entry["value"]
+    entry = canonical_wrapper(container[key])
+    if isinstance(entry, Mapping) and not is_ref_wrapper(entry):
         return default
-    return entry
+    return unwrap_entry(entry, default)
 
 
 def _build_new_entry(
@@ -1281,6 +1373,7 @@ def _update_existing_entry(
     has_ref: bool = False,
 ) -> Any:
     """Update an existing bare, ``RefValue``, or ref-only entry preserving metadata."""
+    existing = canonical_wrapper(existing)
     copied = thaw_copy(new_value)
     if copied is None and (
         original_style == "ref_only"
@@ -1292,20 +1385,9 @@ def _update_existing_entry(
             return {
                 "ref": thaw_copy(original_ref) if original_ref is not None else None
             }
-    if isinstance(existing, dict) and (
-        is_ref_wrapper(existing) or is_ref_only(existing)
-    ):
-        existing["value"] = copied
-        return existing
-    if isinstance(existing, Mapping) and (
-        is_ref_wrapper(existing) or is_ref_only(existing)
-    ):
-        return {**thaw_copy(existing), "value": copied}
-    if isinstance(existing, dict) and "value" in existing:
-        existing["value"] = copied
-        return existing
-    if isinstance(existing, Mapping) and "value" in existing:
-        return {**thaw_copy(existing), "value": copied}
+    if isinstance(existing, Mapping) and ("value" in existing or is_ref_only(existing)):
+        wrapper = existing if isinstance(existing, dict) else thaw_copy(existing)
+        return {**wrapper, "value": copied}
     return copied
 
 
@@ -1322,8 +1404,8 @@ def write_scalar(
     """Update ``container[key]`` while preserving ``RefValue`` metadata or bare style.
 
     - Existing ``RefValue`` or ref-only ``dict`` entries (e.g.
-      ``{"value": old, "ref": ...}`` or ``{"ref": ...}``) update ``"value"``
-      in place so ``"ref"`` metadata is preserved.
+      ``{"value": old, "ref": ...}`` or ``{"ref": ...}``) are replaced
+      with an updated copy preserving ``"ref"`` metadata.
     - Existing read-only ``Mapping`` entries are replaced with a thawed dict
       copy carrying the updated ``"value"``.
     - Existing non-mapping entries (bare scalars, lists, or ``None``) stay bare.
@@ -1332,6 +1414,16 @@ def write_scalar(
       back to ``{"value": new_value}`` when ``default_wrapped=True`` or bare
       ``new_value``.
     """
+    with _atomic_edit(container):
+        _write_scalar(
+            container, key, new_value, default_wrapped=default_wrapped,
+            wrapper_style=wrapper_style, ref_metadata=ref_metadata, has_ref=has_ref,
+        )
+
+
+def _write_scalar(
+    container, key, new_value, *, default_wrapped, wrapper_style, ref_metadata, has_ref
+):
     if key in container:
         existing = container[key]
         updated = _update_existing_entry(
@@ -1454,12 +1546,13 @@ def canonicalise_path(path: str) -> str:
 
 
 def _step_read(current: Any, token: PathToken) -> Any:
+    current = canonical_wrapper(current)
     if isinstance(token, MappingKey):
         if isinstance(current, Mapping) and token.key in current:
             return current[token.key]
         return _MISSING
     if isinstance(token, int):
-        if isinstance(current, (list, tuple)) and 0 <= token < len(current):
+        if isinstance(current, _PATH_SEQUENCES) and 0 <= token < len(current):
             return current[token]
         return _MISSING
     if isinstance(current, Mapping) and token in current:
@@ -1522,11 +1615,12 @@ def _can_resolve_parent(
             continue
         if _is_list_index_token(token):
             assert isinstance(token, int)
-            if not isinstance(probe, (list, tuple)) or not (0 <= token < len(probe)):
+            if not isinstance(probe, _PATH_SEQUENCES) or not (0 <= token < len(probe)):
                 return False
             probe = probe[token]
             continue
-        if not isinstance(probe, dict):
+        probe = canonical_wrapper(probe)
+        if not isinstance(probe, Mapping):
             return False
         raw_key = _mapping_key_from_token(token)
         if raw_key not in probe or probe[raw_key] is None:
@@ -1535,7 +1629,12 @@ def _can_resolve_parent(
             creating = True
         else:
             probe = probe[raw_key]
-    return not (creating and _is_list_index_token(tokens[-1]))
+    leaf = tokens[-1]
+    if _is_list_index_token(leaf):
+        return (
+            not creating and isinstance(probe, _PATH_SEQUENCES) and 0 <= leaf < len(probe)
+        )
+    return creating or isinstance(canonical_wrapper(probe), Mapping)
 
 
 def find_first_created_ancestor(
@@ -1549,7 +1648,7 @@ def find_first_created_ancestor(
     for pos, token in enumerate(tokens[:-1]):
         if _is_list_index_token(token):
             assert isinstance(token, int)
-            if not isinstance(current, (list, tuple)) or not (
+            if not isinstance(current, _PATH_SEQUENCES) or not (
                 0 <= token < len(current)
             ):
                 return None
@@ -1576,18 +1675,38 @@ def _ensure_parent_container(
         return None
     current: Any = data
     for token in tokens[:-1]:
-        if _is_list_index_token(token):
-            assert isinstance(token, int)
-            current = current[token]
-        else:
-            raw_key = _mapping_key_from_token(token)
-            if raw_key not in current or current[raw_key] is None:
-                current[raw_key] = {}
-            current = current[raw_key]
+        key = _mapping_key_from_token(token)
+        if isinstance(current, dict) and current.get(key) is None:
+            current[key] = {}
+        current[key] = _editable_branch(current[key])
+        current = current[key]
     return current, tokens[-1]
 
 
 def write_tokens(
+    data: dict[str, Any],
+    tokens: Sequence[PathToken],
+    new_value: Any,
+    *,
+    default_wrapped: bool = True,
+    create_missing: bool = True,
+    style_ledger: StyleLedger | None = None,
+    original_style: WrapperStyle | None = None,
+    original_ref: Mapping[str, Any] | None = None,
+    has_ref: bool | None = None,
+    replace_raw: bool = False,
+) -> bool:
+    """Write *new_value* at *tokens* in *data*, preserving style or replacing raw."""
+    with _atomic_edit(data):
+        return _write_tokens(
+            data, tokens, new_value, default_wrapped=default_wrapped,
+            create_missing=create_missing, style_ledger=style_ledger,
+            original_style=original_style, original_ref=original_ref, has_ref=has_ref,
+            replace_raw=replace_raw,
+        )
+
+
+def _write_tokens(
     data: dict[str, Any],
     tokens: Sequence[PathToken],
     new_value: Any,
@@ -1609,7 +1728,7 @@ def write_tokens(
     if replace_raw:
         if _is_list_index_token(leaf):
             assert isinstance(leaf, int)
-            if not isinstance(parent, list) or not (0 <= leaf < len(parent)):
+            if not isinstance(parent, (list, _SequenceOverlay)) or not (0 <= leaf < len(parent)):
                 return False
             parent[leaf] = _copy_payload(new_value)
             return True
@@ -1629,7 +1748,7 @@ def write_tokens(
             effective_has_ref = style_ledger.has_ref_key(canon_path)
     if _is_list_index_token(leaf):
         assert isinstance(leaf, int)
-        if not isinstance(parent, list) or not (0 <= leaf < len(parent)):
+        if not isinstance(parent, (list, _SequenceOverlay)) or not (0 <= leaf < len(parent)):
             return False
         existing = parent[leaf]
         updated = _update_existing_entry(
@@ -1644,7 +1763,7 @@ def write_tokens(
         return True
     if not isinstance(parent, dict):
         return False
-    write_scalar(
+    _write_scalar(
         parent,
         _mapping_key_from_token(leaf),
         new_value,
@@ -1685,19 +1804,137 @@ def write_path(
     )
 
 
+def _delete_entry(data, tokens, path):
+    """Return the removed entry. Missing keys must not open tuple parents."""
+    if not tokens or not _can_resolve_parent(data, tokens, create_missing=False):
+        raise ValueError(
+            f"Failed to apply 'delete' patch at path {path!r}: parent container not found"
+        )
+    if _is_list_index_token(tokens[-1]):
+        raise ValueError(
+            f"Failed to apply 'delete' patch at path {path!r}: target must be a mapping key"
+        )
+    if read_raw_tokens(data, tokens) is _MISSING:
+        return _MISSING
+    located = _ensure_parent_container(data, tokens, create_missing=False)
+    assert located is not None
+    parent, leaf = located
+    return parent.pop(_mapping_key_from_token(leaf))
+
+
 def delete_path(data: dict[str, Any], path: str) -> bool:
     """Delete the leaf key at *path* in *data* if present."""
     tokens = parse_path_tokens(path)
-    located = _ensure_parent_container(data, tokens, create_missing=False)
-    if located is None:
-        return False
-    parent, leaf = located
-    if not _is_list_index_token(leaf) and isinstance(parent, dict):
-        raw_key = _mapping_key_from_token(leaf)
-        if raw_key in parent:
-            del parent[raw_key]
-            return True
-    return False
+    with _atomic_edit(data):
+        if (
+            not tokens or _is_list_index_token(tokens[-1])
+            or read_raw_tokens(data, tokens) is _MISSING
+        ):
+            return False
+        return _delete_entry(data, tokens, path) is not _MISSING
+
+
+def _editable_branch(value: Any) -> Any:
+    """Detach immutable containers and native references before a tree write."""
+    _reject_unsupported_collection_hooks(value)
+    raw = canonical_wrapper(value)
+    if raw is not value or isinstance(value, _FROZEN_VIEWS):
+        return thaw_copy(raw)
+    if isinstance(raw, tuple):
+        return list(_tuple_items(raw))
+    if isinstance(raw, Mapping) and not isinstance(raw, dict):
+        return _copy_payload(raw)
+    return raw
+
+
+def _format_relative_tokens(tokens: tuple[PathToken, ...]) -> str:
+    if not tokens:
+        return ""
+    return format_path_tokens(tokens)
+
+
+def _collect_nullifiable_token_entries(
+    node: Any,
+    *,
+    prefix_tokens: tuple[PathToken, ...] = (),
+    skip_keys: frozenset[str] = frozenset(),
+    skip_at_root_only: bool = True,
+) -> list[tuple[tuple[PathToken, ...], str, Any, Any]]:
+    """Return ``(tokens, display_path, old_unwrapped_value, new_null_value)`` for every nullified leaf."""
+    entries: list[tuple[tuple[PathToken, ...], str, Any, Any]] = []
+
+    def _collect_wrapper(
+        cur: Mapping[str, Any], cur_tokens: tuple[PathToken, ...]
+    ) -> None:
+        inner = _editable_branch(cur["value"])
+        inner_tokens = (*cur_tokens, "value")
+        if isinstance(inner, list):
+            inner = [_editable_branch(item) for item in inner]
+            if any(isinstance(item, (Mapping, list)) for item in inner):
+                _walk(inner, inner_tokens, False)
+            elif any(item is not None for item in inner):
+                entries.append((
+                    cur_tokens,
+                    _format_relative_tokens(cur_tokens),
+                    _copy_payload(inner),
+                    [None] * len(inner),
+                ))
+        elif isinstance(inner, Mapping):
+            _walk(inner, inner_tokens, False)
+        elif inner is not None:
+            entries.append((
+                cur_tokens,
+                _format_relative_tokens(cur_tokens),
+                _copy_payload(inner),
+                None,
+            ))
+
+    def _walk(cur: Any, cur_tokens: tuple[PathToken, ...], is_root: bool) -> None:
+        if isinstance(cur, Mapping):
+            if is_ref_only(cur):
+                return
+            if is_ref_wrapper(cur):
+                _collect_wrapper(cur, cur_tokens)
+                return
+            for key, raw_val in cur.items():
+                if key == "ref" or (
+                    key in skip_keys and (is_root or not skip_at_root_only)
+                ):
+                    continue
+                val = _editable_branch(raw_val)
+                child_tokens = (*cur_tokens, make_key_token(key))
+                if isinstance(val, (Mapping, list)):
+                    _walk(val, child_tokens, False)
+                elif val is not None:
+                    entries.append((
+                        child_tokens,
+                        _format_relative_tokens(child_tokens),
+                        _copy_payload(val),
+                        None,
+                    ))
+        elif isinstance(cur, list):
+            for idx, raw_item in enumerate(cur):
+                item = _editable_branch(raw_item)
+                child_tokens = (*cur_tokens, idx)
+                if isinstance(item, (Mapping, list)):
+                    _walk(item, child_tokens, False)
+                elif item is not None:
+                    entries.append((
+                        child_tokens,
+                        _format_relative_tokens(child_tokens),
+                        _copy_payload(item),
+                        None,
+                    ))
+        elif cur is not None:
+            entries.append((
+                cur_tokens,
+                _format_relative_tokens(cur_tokens),
+                _copy_payload(cur),
+                None,
+            ))
+
+    _walk(_editable_branch(node), prefix_tokens, True)
+    return entries
 
 
 def nullify_tree_in_place(
@@ -1713,70 +1950,25 @@ def nullify_tree_in_place(
     deterministic input traversal order. Ref-only placeholders (``{"ref": ...}``)
     and sibling ``"ref"`` metadata blocks are left untouched.
     """
-    changed: list[str] = []
-
-    def _nullify_wrapper(cur: dict[str, Any], prefix: str) -> None:
-        inner = cur["value"]
-        if isinstance(inner, list):
-            if any(isinstance(item, (dict, list)) for item in inner):
-                _walk(inner, prefix, False)
-            elif any(item is not None for item in inner):
-                cur["value"] = [None] * len(inner)
-                changed.append(prefix)
-        elif isinstance(inner, dict):
-            _walk(inner, prefix, False)
-        elif inner is not None:
-            cur["value"] = None
-            changed.append(prefix)
-
-    def _walk(cur: Any, prefix: str, is_root: bool) -> None:
-        if isinstance(cur, dict):
-            if is_ref_only(cur):
-                return
-            if is_ref_wrapper(cur):
-                _nullify_wrapper(cur, prefix)
-                return
-            for key, val in cur.items():
-                if key == "ref" or (
-                    key in skip_keys and (is_root or not skip_at_root_only)
-                ):
-                    continue
-                child_path = f"{prefix}.{key}" if prefix else str(key)
-                if isinstance(val, (dict, list)):
-                    _walk(val, child_path, False)
-                elif val is not None:
-                    cur[key] = None
-                    changed.append(child_path)
-        elif isinstance(cur, list):
-            for idx, item in enumerate(cur):
-                child_path = f"{prefix}[{idx}]" if prefix else f"[{idx}]"
-                if isinstance(item, (dict, list)):
-                    _walk(item, child_path, False)
-                elif item is not None:
-                    cur[idx] = None
-                    changed.append(child_path)
-
-    _walk(node, "", _at_root)
-    return changed
-
-
-def _locate_nullify_target(
-    target: dict[str, Any], tokens: Sequence[PathToken]
-) -> tuple[Any, PathToken, Any] | None:
-    """Resolve ``(parent, leaf, node)`` for a valid mutable ``nullify_tree`` target."""
-    located = _ensure_parent_container(target, tokens, create_missing=False)
-    if located is None:
-        return None
-    parent, leaf = located
-    if not _is_list_index_token(leaf):
-        raw_key = _mapping_key_from_token(leaf)
-        if not isinstance(parent, dict) or raw_key not in parent:
-            return None
-        return parent, leaf, parent[raw_key]
-    assert isinstance(leaf, int)
-    if not isinstance(parent, list) or not (0 <= leaf < len(parent)):
-        return None
-    return parent, leaf, parent[leaf]
+    if not isinstance(node, (dict, list)):
+        raise TypeError(
+            "nullify_tree_in_place requires a mutable root container (dict or list), "
+            f"got {type(node).__name__}"
+        )
+    with _atomic_edit(node, allow_list=True):
+        entries = _collect_nullifiable_token_entries(
+            node,
+            skip_keys=skip_keys if _at_root or not skip_at_root_only else frozenset(),
+            skip_at_root_only=skip_at_root_only,
+        )
+        # A temporary mapping lets the same token writer handle a root list.
+        root = {"tree": node}
+        for tokens, path, _, cleared in entries:
+            if not tokens and isinstance(node, dict) and is_ref_wrapper(node):
+                node["value"] = cleared
+            elif not _write_tokens(root, ("tree", *tokens), cleared):
+                raise ValueError(f"Failed to nullify leaf at {path!r}")
+        return [path for _, path, _, _ in entries]
 
 
 def apply_nullify_tree_at_tokens(
@@ -1786,18 +1978,20 @@ def apply_nullify_tree_at_tokens(
     skip_keys: frozenset[str] = frozenset(),
 ) -> bool:
     """Apply ``nullify_tree_in_place`` at *tokens* (supporting dict keys and list indices)."""
-    located = _locate_nullify_target(target, tokens)
-    if located is None:
+    with _atomic_edit(target):
+        return _nullify_at_tokens(target, tokens, skip_keys=skip_keys)
+
+
+def _nullify_at_tokens(target, tokens, *, skip_keys):
+    node = read_raw_tokens(target, tokens)
+    if not tokens or node is _MISSING:
         return False
-    parent, leaf, node = located
-    if isinstance(node, (dict, list)):
-        nullify_tree_in_place(node, skip_keys=skip_keys)
-    elif node is not None:
-        if not _is_list_index_token(leaf):
-            parent[_mapping_key_from_token(leaf)] = None
-        else:
-            assert isinstance(leaf, int)
-            parent[leaf] = None
+    entries = _collect_nullifiable_token_entries(
+        node, prefix_tokens=tuple(tokens), skip_keys=skip_keys
+    )
+    for path, _, _, cleared in entries:
+        if not _write_tokens(target, path, cleared):
+            raise ValueError(f"Failed to nullify leaf at {format_path_tokens(path)!r}")
     return True
 
 
@@ -1850,6 +2044,13 @@ class ConfigPatch:
     write_style: WrapperStyle | None = None
     write_ref: Mapping[str, Any] | None = None
     write_has_ref: bool = False
+    replay: ScienceReplay | None = field(default=None, repr=False, compare=False)
+    # Forward writes remember only the tuple paths they open. Inverse writes
+    # repack those paths from live contents after restoring the atomic entry.
+    tuple_ancestors: tuple[tuple[PathToken, ...], ...] = ()
+    repack_tuples: tuple[tuple[PathToken, ...], ...] = ()
+    # Inverse deletes own only the empty chain up to this original boundary.
+    prune_ancestor: tuple[tuple[PathToken, ...], bool] | None = None
 
     def __post_init__(self) -> None:
         """Defensively copy mutable payloads and freeze ``original_ref`` metadata."""
@@ -1869,6 +2070,44 @@ class ConfigPatch:
             )
         if self.original_raw is not _UNSET:
             object.__setattr__(self, "original_raw", _copy_payload(self.original_raw))
+
+
+def _prune_created_ancestors(target, tokens, boundary):
+    """Undo implicit dict creation without discarding subsequent sibling writes."""
+    if boundary is None:
+        return
+    ancestor, was_none = boundary
+    if not ancestor or tokens[:len(ancestor)] != ancestor or len(ancestor) >= len(tokens):
+        raise ValueError(f"Invalid created ancestor {ancestor!r} for {tokens!r}")
+    for depth in range(len(tokens) - 1, len(ancestor) - 1, -1):
+        parent = read_raw_tokens(target, tokens[:depth - 1])
+        key = _mapping_key_from_token(tokens[depth - 1])
+        if not isinstance(parent, dict):
+            break
+        current = parent.get(key)
+        if not isinstance(current, dict) or current:
+            break
+        if depth == len(ancestor) and was_none:
+            parent[key] = None
+        else:
+            del parent[key]
+
+
+def _repack_tuple_ancestors(target, tokens, paths):
+    """Rebuild just the opened sequences, from innermost to outermost."""
+    for path in reversed(paths):
+        if not (
+            0 < len(path) < len(tokens)
+            and tokens[:len(path)] == path
+            and _is_list_index_token(tokens[len(path)])
+        ):
+            raise ValueError(f"Invalid tuple ancestor {path!r} for {tokens!r}")
+        parent = read_raw_tokens(target, path[:-1])
+        key = _mapping_key_from_token(path[-1])
+        current = parent[key]
+        if not isinstance(current, (list, tuple)):
+            raise ValueError(f"Expected sequence at tuple ancestor {path!r}")
+        parent[key] = tuple(current)
 
 
 def _resolve_patch_write_metadata(
@@ -1899,6 +2138,206 @@ def _resolve_patch_write_metadata(
     return None, None, None
 
 
+def _collection_backings(node):
+    """Inspect the storage of a collection wrapper instead of its public view."""
+    if isinstance(node, ChainMap):
+        # Include shadowed mappings and the backing list itself.
+        return (node.maps,)
+    if isinstance(node, (UserList, UserDict)):
+        return (node.data,)
+    if isinstance(node, MappingProxyType):
+        return gc.get_referents(node)
+    if type(node) in {dict, list, set, deque, bytearray, memoryview}:
+        return ()
+    if isinstance(node, (Mapping, Sequence, AbstractSet)):
+        # CPython exposes both slot and instance-dict references here.
+        # Iterating the wrapper as well would double-count nested values.
+        return [ref for ref in gc.get_referents(node) if not isinstance(ref, type)]
+    return ()
+
+
+def _storage_base(node):
+    if isinstance(node, OrderedDict):
+        return OrderedDict
+    return dict if isinstance(node, dict) else list
+
+
+def _stored_items(node):
+    """Read mapping storage in its original order, bypassing filtered views."""
+    return OrderedDict.items(node) if isinstance(node, OrderedDict) else dict.items(node)
+
+
+_STORAGE_ITERATORS = {
+    list: list.__iter__,
+    tuple: tuple.__iter__,
+    set: set.__iter__,
+    frozenset: frozenset.__iter__,
+    deque: deque.__iter__,
+}
+
+
+def _stored_children(node):
+    """Visit base storage and subclass attributes without using public views."""
+    if isinstance(node, dict):
+        for key, child in _stored_items(node):
+            yield key
+            yield child
+        if type(node) in {dict, OrderedDict}:
+            return
+    else:
+        for base, iterate in _STORAGE_ITERATORS.items():
+            if isinstance(node, base):
+                yield from iterate(node)
+                if type(node) is base:
+                    return
+                break
+    yield from _instance_values(node)
+
+
+def _snapshot_container(node):
+    """Retain child references so rollback also restores caller-held branches."""
+    base = _storage_base(node)
+    if type(node) is not base:
+        hooks = (
+            "__setitem__", "__delitem__", "pop", "clear", "setdefault", "update",
+            "popitem", "insert", "append", "extend", "remove", "__iadd__", "__ior__",
+        )
+        if any(
+            getattr(type(node), name, None) is not getattr(base, name, None)
+            for name in hooks
+        ):
+            raise TypeError(f"Unsupported mutation hooks on {type(node).__name__}")
+    entries = _STORAGE_ITERATORS[list](node) if base is list else _stored_items(node)
+    return node, base, list(entries)
+
+
+def _instance_values(node):
+    """Visit actual attribute storage once, including inherited and private slots."""
+    attributes = _read_instance_dict(node)
+    stored = set()
+    if attributes is not None:
+        stored.update(attributes)
+        yield from attributes.values()
+    for cls in type(node).__mro__:
+        if "__slots__" not in vars(cls):
+            continue
+        for name, descriptor in vars(cls).items():
+            if not isinstance(descriptor, MemberDescriptorType) or descriptor.__name__ != name:
+                continue
+            try:
+                value = descriptor.__get__(node, cls)
+            except AttributeError:
+                continue
+            stored.add(name)
+            yield value
+    if is_dataclass(node):
+        # Defaults and descriptor-backed fields may lack instance storage.
+        for info in fields(node):
+            if info.name not in stored:
+                yield getattr(node, info.name)
+
+
+def _atomic_edit(target, *, allow_list=False):
+    """Check the whole tree before writing and undo live mutations on failure."""
+    if not isinstance(target, dict) and not (allow_list and isinstance(target, list)):
+        raise TypeError(f"In-place edits require a dict root, got {type(target).__name__}")
+    snapshots = []
+    _assert_no_aliased_containers(target, snapshots=snapshots)
+    return _rollback_on_error(snapshots)
+
+
+@contextmanager
+def _rollback_on_error(snapshots):
+    try:
+        yield
+    except BaseException:
+        for node, base, entries in reversed(snapshots):
+            base.clear(node)
+            if base is list:
+                list.extend(node, entries)
+            else:
+                base.update(node, entries)
+        raise
+
+
+def _assert_no_aliased_containers(value: Any, *, snapshots=None) -> None:
+    """Reject targets containing shared/aliased or cyclic containers."""
+    # Keep references alive for the whole traversal, including entries from
+    # custom mappings. Never snapshot a model here: doing so loses identity.
+    seen: dict[int, Any] = {}
+
+    def _walk(node: Any) -> None:
+        if node is None or isinstance(node, (str, bytes, range)) or type(node) in {
+            bool, int, float
+        }:
+            return
+        if not (
+            isinstance(node, (BaseModel, Mapping, Sequence, AbstractSet, deque, np.ndarray))
+            or (is_dataclass(node) and not isinstance(node, type))
+        ):
+            return
+        if id(node) in seen:
+            raise ValueError(
+                "Cannot apply or normalise patches against a target with aliased or cyclic "
+                "containers; construct a detached copy (e.g. ConfigDocument.from_dict "
+                "or thaw_copy) first"
+            )
+        seen[id(node)] = node
+        _reject_unsupported_collection_hooks(node)
+        if isinstance(node, tuple):
+            _reject_unsupported_tuple_hooks(node)
+        if snapshots is not None and isinstance(node, (dict, list)):
+            snapshots.append(_snapshot_container(node))
+        _walk_children(node)
+        if isinstance(node, (tuple, frozenset)):
+            # Repeated immutable values are safe unless they share mutable children.
+            del seen[id(node)]
+
+    def _walk_children(node: Any) -> None:
+        if isinstance(node, (dict, list, tuple, set, frozenset, deque)):
+            for child in _stored_children(node):
+                _walk(child)
+        elif isinstance(node, BaseModel):
+            # Includes both RefValue.value and RefValue.ref, without model_dump.
+            _walk(vars(node))
+            _walk(node.__pydantic_extra__)
+            _walk(node.__pydantic_private__)
+        elif is_dataclass(node):
+            for child in _instance_values(node):
+                _walk(child)
+        elif backings := _collection_backings(node):
+            for backing in backings:
+                _walk(backing)
+        elif isinstance(node, Mapping):
+            for key, child in node.items():
+                _walk(key)
+                _walk(child)
+        elif isinstance(node, np.ndarray):
+            if node.dtype.hasobject:
+                for item in node.flat:
+                    _walk(item)
+        elif isinstance(node, memoryview):
+            _walk(node.obj)
+        elif not isinstance(node, bytearray):
+            for item in node:
+                _walk(item)
+
+    _walk(value)
+
+
+def verify_patch_replay(
+    target: Mapping,
+    patches: Sequence[ConfigPatch],
+    *,
+    style_ledger: StyleLedger | None = None,
+) -> None:
+    """Check collected science groups before writing or rebasing their originals."""
+    if any(p.replay is not None for p in patches):
+        from .patches import verify_science_replay  # ruff: ignore[import-outside-top-level]
+
+        verify_science_replay(target, patches, style_ledger=style_ledger)
+
+
 def apply_patches_in_place(
     target: dict[str, Any],
     patches: Sequence[ConfigPatch],
@@ -1917,19 +2356,45 @@ def apply_patches_in_place(
       key from an existing mapping parent is an idempotent no-op.
     - ``nullify_tree`` raises :class:`ValueError` if the path cannot be resolved.
     """
-    for patch in patches:
+    return _apply_verified_patches_in_place(
+        target, patches, style_ledger=style_ledger, verify_replay=True
+    )
+
+
+def _apply_verified_patches_in_place(
+    target: dict[str, Any],
+    patches: Sequence[ConfigPatch],
+    *,
+    style_ledger: StyleLedger | None = None,
+    verify_replay: bool = False,
+    alias_checked: bool = False,
+) -> dict[str, Any]:
+    """Preflight external writes. Internal callers own an alias-checked tree."""
+    if not patches and isinstance(target, dict):
+        return target
+    paths = [
+        p.path_tokens if p.path_tokens is not None else tuple(parse_path_tokens(p.path))
+        for p in patches
+    ]
+    boundary = nullcontext() if alias_checked else _atomic_edit(target)
+    with boundary:
+        if verify_replay:
+            verify_patch_replay(target, patches, style_ledger=style_ledger)
+            # Exercise unguarded writes too, including deletes after other edits.
+            _write_batch(_prepare_working_dict(target), patches, paths, style_ledger)
+        _write_batch(target, patches, paths, style_ledger)
+    return target
+
+
+def _write_batch(target, patches, paths, style_ledger):
+    for patch, tokens in zip(patches, paths, strict=True):
         if patch.action not in _VALID_PATCH_ACTIONS:
             raise ValueError(
                 f"Unsupported patch action {patch.action!r} at path {patch.path!r}"
             )
-        tokens: tuple[PathToken, ...] = (
-            patch.path_tokens
-            if patch.path_tokens is not None
-            else tuple(parse_path_tokens(patch.path))
-        )
         if patch.action == "set":
             eff_style, eff_ref, eff_has_ref = _resolve_patch_write_metadata(patch)
-            applied = write_tokens(
+            applied = _write_tokens(
                 target,
                 tokens,
                 patch.new_value,
@@ -1943,21 +2408,10 @@ def apply_patches_in_place(
             if not applied:
                 raise ValueError(f"Failed to apply 'set' patch at path {patch.path!r}")
         elif patch.action == "delete":
-            located = _ensure_parent_container(target, tokens, create_missing=False)
-            if located is None:
-                raise ValueError(
-                    f"Failed to apply 'delete' patch at path {patch.path!r}: "
-                    "parent container not found"
-                )
-            parent, leaf = located
-            if not isinstance(parent, dict) or _is_list_index_token(leaf):
-                raise ValueError(
-                    f"Failed to apply 'delete' patch at path {patch.path!r}: "
-                    "target must be a mapping key"
-                )
-            parent.pop(_mapping_key_from_token(leaf), None)
+            _delete_entry(target, tokens, patch.path)
+            _prune_created_ancestors(target, tokens, patch.prune_ancestor)
         elif patch.action == "nullify_tree":
-            applied = apply_nullify_tree_at_tokens(
+            applied = _nullify_at_tokens(
                 target,
                 tokens,
                 skip_keys=frozenset(patch.skip_keys),
@@ -1966,7 +2420,7 @@ def apply_patches_in_place(
                 raise ValueError(
                     f"Failed to apply 'nullify_tree' patch at path {patch.path!r}"
                 )
-    return target
+        _repack_tuple_ancestors(target, tokens, patch.repack_tuples)
 
 
 class ConfigDocument:
@@ -2022,6 +2476,18 @@ class ConfigDocument:
         )
 
     @classmethod
+    def from_yaml(
+        cls,
+        source: str | Path,
+        *,
+        normalise: bool = True,
+        flatten_physics: bool = False,
+    ) -> ConfigDocument:
+        """Load YAML text or a file supplied as a Path through the shared reader."""
+        reader = cls.from_file if isinstance(source, Path) else cls.from_text
+        return reader(source, normalise=normalise, flatten_physics=flatten_physics)
+
+    @classmethod
     def from_file(
         cls,
         path: str | Path,
@@ -2064,7 +2530,7 @@ class ConfigDocument:
             # physics aliases and families are folded, and profile keys made
             # canonical. Older field spellings and forms are not renamed or
             # moved here; the converter owns them (gh#2671).
-            flatten_physics_in_config(working)
+            flatten_valid_selectors(working)
             relocations = _collect_stebbs_physics_relocations(working, ledger)
             if relocations:
                 ledger = ledger.remap_paths(relocations)
@@ -2082,7 +2548,7 @@ class ConfigDocument:
                         profile_renames, parent_key_renames=parent_key_renames
                     )
         if flatten_physics:
-            flatten_physics_in_config(working)
+            flatten_valid_selectors(working)
             stebbs_relocations = _collect_stebbs_physics_relocations(working, ledger)
             if stebbs_relocations:
                 ledger = ledger.remap_paths(stebbs_relocations)
@@ -2147,6 +2613,8 @@ class ConfigDocument:
         normalise: bool = False,
     ) -> ConfigDocument:
         """Return a new :class:`ConfigDocument` with *patches* applied in order."""
+        if patches and not normalise:
+            _assert_no_aliased_containers(self.data)
         effective_patches = self.normalise_patches(patches) if normalise else patches
         target = self.clone()
         apply_patches_in_place(

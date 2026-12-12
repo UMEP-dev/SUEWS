@@ -32,7 +32,7 @@ from .report_writer import REPORT_WRITER, sync_text_report_stopping_phase
 from .report_schema import Issue, PhaseReport
 from ...core._yaml_io import safe_load_yaml
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
-from ...core.physics_families import flatten_physics_in_config
+from ..applicability import flatten_valid_selectors
 from ...core.profile import (
     normalise_hourly_profile_keys_in_raw_config,
     normalise_ten_minute_profile_keys_in_raw_config,
@@ -993,7 +993,10 @@ def _run_pipeline_staged(
     checkpoint: object | None = None,
 ) -> ABCPipelineResult:
     """Execute any phase combination within one invocation staging directory."""
-    from ..readiness import evaluate_runtime_readiness_for_config
+    from ..readiness import (
+        evaluate_runtime_readiness_for_config,
+        merge_scheduled_slot_errors,
+    )
     from .renderers import render_text_report
     from .report_schema import JSON_REPORT_WRITER, SEVERITY_ERROR, ValidationReport
     from .report_writer import format_report_stopping_phase
@@ -1136,6 +1139,7 @@ def _run_pipeline_staged(
             _internal=True,
         )
         reports.append(phase_c_report)
+        merge_scheduled_slot_errors(reports)
 
         if phase_c_report.has_errors:
             if len(reports) > 1 or not publish_rejected_yaml:
@@ -1984,7 +1988,7 @@ Modes:
             try:
                 with open(user_yaml_file, "r", encoding="utf-8") as f:
                     user_yaml_data = safe_load_yaml(f)
-                flatten_physics_in_config(user_yaml_data)
+                flatten_valid_selectors(user_yaml_data)
 
                 from ..engine import check_public_mode_restrictions
 

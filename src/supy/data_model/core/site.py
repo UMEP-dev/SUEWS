@@ -5233,11 +5233,13 @@ class SiteProperties(DataModelBase):
         null_blocks: list[str] = []
         if snow_active is False and "snow" in data and data["snow"] is None:
             null_blocks.append("snow")
-        if stebbs_active is False:
+        # Preserve explicit nulls through nested parsing. The configuration
+        # reports an absent active block together with its sibling's omissions.
+        if stebbs_active is not None:
             if (
                 "stebbs" in data
                 and data["stebbs"] is None
-                and not _STEBBS_SHARED_ACTIVE_FIELDS.get()
+                and (stebbs_active or not _STEBBS_SHARED_ACTIVE_FIELDS.get())
             ):
                 null_blocks.append("stebbs")
             if "building_archetype" in data and data["building_archetype"] is None:

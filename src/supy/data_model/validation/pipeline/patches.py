@@ -15,57 +15,80 @@ from __future__ import annotations
 
 import calendar
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from copy import copy
+from dataclasses import dataclass, field, replace
 from datetime import datetime
+from functools import wraps
+from itertools import groupby
 import math
 from typing import Any
 
-from supy.data_model.core.field_names import bridge_columns, spellings_of
-
 from ...core.field_errors import InvalidFieldValue
+from ...core.field_names import bridge_columns, spellings_of
 from ...core.model import RCMethod
 from ...core.state import SOILSTORE_DRY_START_MM
 from ...core.type import (
-    resolve_emissions_code,
     resolve_stebbs_shared_temp_fields,
 )
 from ..applicability import thaw_for_source_view
 from ..core.yaml_helpers import (
     DLSCheck,
-    _is_stebbs_nested_block,
-    _legacy_stebbs_master_value,
-    _parse_stebbs_enabled_value,
     get_ref_or_bare,
     get_stebbs_block,
-    get_stebbsmethod_value,
-    get_value_safe,
+    read_section,
+    read_stebbs_master,
     resolve_dst_schedule,
 )
 from ..required_fields import STEBBS_PARAMETERISED_WALL_BULK_REQUIRED
 from ..rules.hard_invariants import (
     check_land_cover_fraction_sum,
-    coerce_land_cover_fraction,
 )
-from ..rules.typed_view import as_float, method_code
+from ..rules.typed_view import (
+    Kind,
+    as_float,
+    classify_entry,
+    method_code,
+    model_land_cover_fractions,
+    model_mapping,
+    read_field,
+    read_selector,
+    surface_fraction,
+    validate_ref_tree,
+)
 from .document import (
+    _PATH_SEQUENCES,
     ConfigDocument,
     ConfigPatch,
+    MappingKey,
+    _apply_verified_patches_in_place,
+    _assert_no_aliased_containers,
+    _copy_document_value,
+    _copy_payload,
     _prepare_working_dict,
+    _resolve_patch_write_metadata,
+    _SequenceOverlay,
     apply_patches_in_place,
-    is_ref_only,
-    is_ref_wrapper,
+    nullify_tree_in_place,
+    parse_path_tokens,
+    read_raw_tokens,
     read_scalar,
     site_gridid,
     unwrap_entry,
 )
 from .patch_normaliser import (
     PatchConflict,
+    _collect_nullifiable_token_entries,
+    _normalise_group_for_replay,
+    _resolve_patch_tokens,
     _strict_equal,
+    _strict_hashable_key,
+    _tokens_overlap,
     collect_nullifiable_values,
     detect_patch_conflicts,
     invert_patches,
     normalise_owned_patches,
 )
+from .style_ledger import StyleLedger
 
 SURFACE_TYPES: tuple[str, ...] = (
     "paved",
@@ -163,6 +186,544 @@ class PlannedAdjustment:
         return self.physics or self.destructive or self.fix_kind == "multiple"
 
 
+def science_write_signature(patch: ConfigPatch) -> tuple:
+    """Canonical target and forward write, independent of the display text."""
+    style, ref, has_ref = (
+        _resolve_patch_write_metadata(patch) if patch.action == "set" else (None, None, None)
+    )
+    return (
+        _resolve_patch_tokens(patch),
+        patch.action,
+        frozenset(patch.skip_keys),
+        _copy_payload(patch.new_value),
+        patch.replace_raw,
+        patch.repack_tuples,
+        patch.prune_ancestor,
+        patch.default_wrapped,
+        style,
+        _copy_payload(ref),
+        has_ref,
+    )
+
+
+_SITE_IDENTITY_PATHS = (
+    ("gridiv",),
+    ("name",),
+    ("properties", "lat"),
+    ("properties", "lng"),
+    ("properties", "alt"),
+    ("properties", "timezone"),
+)
+
+
+def _original_entry(data, tokens):
+    missing = object()
+    raw = read_raw_tokens(data, tokens, default=missing)
+    return (False, None) if raw is missing else (True, _copy_document_value(data, raw))
+
+
+def _site_key(data, index):
+    return tuple(
+        _original_entry(data, ("sites", index, *path)) for path in _SITE_IDENTITY_PATHS
+    )
+
+
+def _identity_bucket(value):
+    """Partition candidates structurally, retaining strict equality as the arbiter."""
+    if isinstance(value, Mapping):
+        return frozenset(
+            (_strict_hashable_key(k), _identity_bucket(v)) for k, v in value.items()
+        )
+    if isinstance(value, (tuple, list)):
+        return type(value), tuple(map(_identity_bucket, value))
+    if type(value) in {str, bytes, bool, int, float, type(None)}:
+        return _strict_hashable_key(value)
+    # Arrays and other non-YAML scalars may be unhashable.
+    return type(value)
+
+
+class SiteIdentityIndex:
+    """Index one document state. Never retain a live row in a replay record."""
+
+    def __init__(self, data):
+        self.keys = []
+        self.buckets = {}
+        for index in range(len(_iter_sites(data))):
+            key = _site_key(data, index)
+            self.keys.append(key)
+            self.buckets.setdefault(_identity_bucket(key), set()).add(index)
+
+    def fork(self):
+        """Share immutable row keys, keeping bucket membership independent."""
+        other = copy(self)
+        other.keys = self.keys.copy()
+        other.buckets = {key: rows.copy() for key, rows in self.buckets.items()}
+        return other
+
+    def identity(self, index, key=None):
+        """Allow a projected identity only if no other row has that exact key."""
+        if not 0 <= index < len(self.keys):
+            return None
+        if key is None:
+            key = self.keys[index]
+        peers = self.buckets.get(_identity_bucket(key), ())
+        if any(i != index and _strict_equal(self.keys[i], key) for i in peers):
+            return None
+        return key, len(self.keys) == 1
+
+    def refresh(self, data, changed):
+        """Refresh affected rows, rebuilding only across structural barriers."""
+        if changed is None or len(self.keys) != len(_iter_sites(data)):
+            return SiteIdentityIndex(data)
+        for index in changed:
+            if index >= len(self.keys):
+                continue
+            old = _identity_bucket(self.keys[index])
+            self.buckets[old].remove(index)
+            if not self.buckets[old]:
+                del self.buckets[old]
+            key = _site_key(data, index)
+            self.keys[index] = key
+            self.buckets.setdefault(_identity_bucket(key), set()).add(index)
+        return self
+
+
+def science_input_signature(
+    data: Mapping, site_index: int | None, patches: Sequence[ConfigPatch], *,
+    identities: SiteIdentityIndex | None = None,
+) -> tuple:
+    """Snapshot grid identity and the authored entries affected by a group.
+
+    Preserve omission, explicit null and wrapper shape. Expand tree writes
+    with the normaliser's token walker so dotted keys, list indices and
+    protected QF fields have exactly the same meaning at replay.
+    """
+    identity = ()
+    if site_index is not None:
+        identity = (identities or SiteIdentityIndex(data)).identity(site_index)
+    targets = []
+    for patch in patches:
+        tokens = _resolve_patch_tokens(patch)
+        if patch.action != "nullify_tree":
+            targets.append((tokens, _original_entry(data, tokens)))
+            continue
+        subtree = read_raw_tokens(data, tokens, default=None)
+        leaves = _collect_nullifiable_token_entries(
+            subtree, prefix_tokens=tokens, skip_keys=frozenset(patch.skip_keys)
+        )
+        # Keep null entries too. They are absent from the write list but
+        # distinguish an authored null from a key added after collection.
+        if isinstance(subtree, Mapping):
+            subtree = {
+                k: v
+                for k, v in subtree.items()
+                if k not in patch.skip_keys and k != "ref"
+            }
+        targets.append((
+            tokens,
+            tuple(path for path, *_ in leaves),
+            _copy_document_value(data, subtree),
+        ))
+    return identity, tuple(targets)
+
+
+@dataclass(frozen=True, eq=False)
+class ScienceReplay:
+    """Collection-time evidence shared by all patches of one selection."""
+
+    replan: Callable[[Mapping], PatchPlan]
+    key: tuple
+    writes: tuple
+    inputs: tuple
+
+    def matches(
+        self, data, fresh, group, *, planned_identity=None, identities=None,
+        style_ledger: StyleLedger | None = None,
+    ):
+        """Check both the fresh plan and the selected patches against the original."""
+        if fresh is None or not _strict_equal(self.key, science_group_key(fresh)):
+            return False
+        if not _strict_equal(
+            self.writes, tuple(map(science_write_signature, fresh.patches))
+        ):
+            return False
+        inputs = science_input_signature(
+            data, fresh.site_index, fresh.patches, identities=identities
+        )
+        # Two identical ambiguous identities must never authorise one another.
+        expected = (
+            self.inputs
+            if planned_identity is None
+            else (planned_identity, self.inputs[1])
+        )
+        if self.inputs[0] is None or not _strict_equal(expected, inputs):
+            return False
+        selected = tuple(map(science_write_signature, group))
+        if _strict_equal(self.writes, selected):
+            return True
+        # Normalisation also records explicit write styles on scalar sets.
+        if not all(p.path_tokens is not None for p in group):
+            return False
+        expanded = _normalise_group_for_replay(fresh.patches, data, style_ledger)
+        return _strict_equal(selected, tuple(map(science_write_signature, expanded)))
+
+
+def science_group_key(item):
+    """Identify one adjustment without relying on display text."""
+    return item.rule_id, item.site_index, item.parameter
+
+
+def _suggestion_paths(item):
+    """Expand parameter-only suggestions using their optional site index."""
+    attached = getattr(item, "patches", ())
+    if attached:
+        return [_resolve_patch_tokens(patch) for patch in attached]
+    name = item.parameter
+    if "." not in name:
+        name = "building_archetype." + name
+    return [("sites", item.site_index, "properties", *parse_path_tokens(name))]
+
+
+def _wall_targets(item):
+    """Yield site indices and paths relative to each site. None covers all sites."""
+    try:
+        paths = _suggestion_paths(item)
+    except (AttributeError, TypeError, ValueError):
+        # An unreadable path cannot rule out a write to a protected field.
+        yield None, ()
+        return
+
+    for tokens in paths:
+        malformed = getattr(item, "patches", ()) and any(
+            not isinstance(t, (int, str, MappingKey)) or isinstance(t, bool) for t in tokens
+        )
+        if malformed or not tokens or tokens == ("sites",):
+            yield None, ()
+        elif tokens[0] == "sites":
+            index = tokens[1]
+            if index is not None and not isinstance(index, int):
+                continue
+            relative = tokens[2:]
+            if not relative or (
+                relative[0] == "properties"
+                and (len(relative) == 1 or relative[1] in {"building_archetype", "stebbs"})
+            ):
+                yield index, relative
+
+
+def _unsafe_wall_targets(data, suggestions):
+    """Compare only sites touched by possible wall or window writes."""
+    local = {}
+    global_targets = []
+    for item in suggestions:
+        for index, target in _wall_targets(item):
+            bucket = global_targets if index is None else local.setdefault(index, [])
+            bucket.append((item.rule_id, target))
+    if global_targets:
+        candidates = enumerate(_iter_sites(data))
+    elif local:
+        sites = data.get("sites")
+        if not isinstance(sites, Sequence):
+            return
+        candidates = ((i, sites[i]) for i in sorted(local) if 0 <= i < len(sites))
+    else:
+        return
+
+    physics = _read_physics_mapping(data)
+    active = _stebbs_enabled_state(physics) if physics is not None else None
+    held = held_wall_fields(physics) if active else None
+    for idx, site in candidates:
+        arch = read_section(site, "properties", "building_archetype").mapping
+        ratio = read_field(arch, "ratio_window_to_wall").or_none()
+        for rule_id, target in (*global_targets, *local.get(idx, ())):
+            cleanup = rule_id == "wwr_wall_window_cleanup"
+            if active is False and rule_id == "disabled_scheme_nullification":
+                continue
+            for section, wall, window in (
+                ("building_archetype", WALL_PARAMS_ARCHETYPE, WINDOW_PARAMS_ARCHETYPE),
+                ("stebbs", WALL_PARAMS_STEBBS, WINDOW_PARAMS_STEBBS),
+            ):
+                for leaf in (*wall, *window):
+                    if (
+                        held is not None
+                        and leaf not in held
+                        and (not cleanup or ratio == int(leaf in wall))
+                    ):
+                        continue
+                    if _tokens_overlap(target, ("properties", section, leaf)):
+                        yield idx, site_gridid(site), leaf
+
+
+def _local_write_site(patch):
+    """Return the site index only for writes that cannot change any identity."""
+    tokens = _resolve_patch_tokens(patch)
+    if len(tokens) < 3 or tokens[0] != "sites":
+        return None
+    index = tokens[1]
+    if type(index) is not int or index < 0:
+        return None
+    if any(_tokens_overlap(tokens[2:], path) for path in _SITE_IDENTITY_PATHS):
+        return None
+    return index
+
+
+def _pinned_write_site(patch, site_count):
+    """Identity edits stay local to a row even when they change its peers."""
+    tokens = _resolve_patch_tokens(patch)
+    if len(tokens) < 2 or tokens[0] != "sites" or ("sites",) in patch.repack_tuples:
+        return None
+    index = tokens[1]
+    return index if type(index) is int and 0 <= index < site_count else None
+
+
+def _local_suffixes(groups, site_count):
+    """Link later writes to the same row in the maximal site-local tail."""
+    following = {}
+    suffixes = [None] * len(groups)
+    for i in reversed(range(len(groups))):
+        group = groups[i]
+        sites = {_pinned_write_site(patch, site_count) for patch in group}
+        if None in sites or len(sites) != 1:
+            break
+        site = next(iter(sites))
+        replay = group[0].replay
+        if replay is not None and replay.key[1] != site:
+            break
+        suffixes[i] = site, following.get(site)
+        following[site] = i
+    return suffixes
+
+
+def _stage_site_tail(prefix, groups, suffixes, start, style_ledger):
+    """Build final peers once and retain each new row for advancing the prefix.
+
+    A pinned group can only mutate its own row. Detach that row before each
+    write so later groups cannot overwrite an earlier prefix version.
+    """
+    rows = prefix["sites"].copy()
+    final_state = {**prefix, "sites": rows}
+    versions = {}
+    for i in range(start, len(groups)):
+        site, _ = suffixes[i]
+        rows[site] = _copy_payload(rows[site])
+        _apply_verified_patches_in_place(
+            final_state, groups[i], style_ledger=style_ledger, alias_checked=True
+        )
+        versions[i] = rows[site]
+    return final_state, versions
+
+
+def _stage_suffix(prefix, groups, suffixes, i, style_ledger, final_state):
+    """Use completed peer rows and replay only later writes on the omitted row."""
+    if suffixes[i] is None:
+        others = _prepare_working_dict(prefix)
+        suffix = [p for later in groups[i + 1 :] for p in later]
+    else:
+        site, later = suffixes[i]
+        row = _copy_payload(prefix["sites"][site])
+        overlay = _SequenceOverlay(final_state["sites"], {site: row})
+        others = {**final_state, "sites": overlay}
+        suffix = []
+        while later is not None:
+            suffix.extend(groups[later])
+            _, later = suffixes[later]
+    return _apply_verified_patches_in_place(
+        others, suffix, style_ledger=style_ledger, alias_checked=True
+    )
+
+
+def _identity_changes(group):
+    """Return changed identity rows, or None for a global barrier."""
+    changed = set()
+    for patch in group:
+        tokens = _resolve_patch_tokens(patch)
+        if (
+            len(tokens) < 2 or tokens[0] != "sites"
+            or type(tokens[1]) is not int or tokens[1] < 0
+        ):
+            return None
+        if _local_write_site(patch) is None:
+            changed.add(tokens[1])
+    return changed
+
+
+def _project_timezones(prefix, groups, identities, style_ledger):
+    # Timezone is both an identity field and a planned output. Project only
+    # the verified seasonal correction for this site, never an unbound edit.
+    # All peers still have to replan on the actual staged state.
+    projected = {}
+    for pos, group in enumerate(groups):
+        replay = group[0].replay
+        if replay is None:
+            continue
+        rule, index, parameter = replay.key
+        if rule == "dls_timezone_fix" and parameter == "timezone":
+            rows = prefix["sites"]
+            overlay = _SequenceOverlay(rows, {index: _copy_payload(rows[index])})
+            target = {**prefix, "sites": overlay}
+            _apply_verified_patches_in_place(
+                target, group, style_ledger=style_ledger, alias_checked=True
+            )
+            projected[index] = pos, identities.identity(index, _site_key(target, index))
+    return projected
+
+
+def _staged_replay_states(data, groups, *, identities, style_ledger=None):
+    """Yield the state before each group and with every other write applied.
+
+    Keep groups atomic. Starting the second check from the prefix preserves
+    caller order even when a subsequent write undoes an earlier change.
+    The caller separately validates the original selection against the input.
+    """
+    if not groups:
+        return
+    prefix = _prepare_working_dict(data)
+    identities = identities.fork()
+    projected = _project_timezones(prefix, groups, identities, style_ledger)
+    site_count = len(prefix["sites"]) if isinstance(prefix.get("sites"), list) else 0
+    suffixes = _local_suffixes(groups, site_count)
+    final_state = other_index = previous = None
+    versions = {}
+    for i, group in enumerate(groups):
+        replay = group[0].replay
+        pos, identity = (-1, None)
+        if replay is not None:
+            pos, identity = projected.get(replay.key[1], (-1, None))
+        if pos == i:
+            identity = None
+        if i:
+            yield i, prefix, identity if pos < i else None, identities
+        changed = _identity_changes(group)
+        if i + 1 < len(groups):
+            if suffixes[i] is not None and final_state is None:
+                final_state, versions = _stage_site_tail(
+                    prefix, groups, suffixes, i, style_ledger
+                )
+                other_index = SiteIdentityIndex(final_state)
+                previous = set()
+            others = _stage_suffix(prefix, groups, suffixes, i, style_ledger, final_state)
+            # As with the prefix, consumers inspect this index before advancing.
+            # Moving the omission restores the previous row and changes at most
+            # one more row. Forking every bucket here would cost O(sites) per step.
+            if other_index is None or previous is None or changed is None:
+                other_index = SiteIdentityIndex(others)
+            else:
+                other_index = other_index.refresh(others, previous | changed)
+            previous = changed
+            yield i, others, identity, other_index
+        if i in versions:
+            prefix["sites"][suffixes[i][0]] = versions.pop(i)
+        else:
+            _apply_verified_patches_in_place(
+                prefix, group, style_ledger=style_ledger, alias_checked=True
+            )
+        identities = identities.refresh(prefix, changed)
+        if changed is None:
+            # A global write can replace the entire sites list.
+            count = len(prefix["sites"]) if isinstance(prefix.get("sites"), list) else 0
+            if count != site_count:
+                site_count = count
+                suffixes = _local_suffixes(groups, site_count)
+
+
+class _ReplayScope(dict):
+    """One row for planning, retaining the original state for absolute paths."""
+
+    def __init__(self, state, index, site):
+        super().__init__(state, sites=[site])
+        self.index = index
+        self.state = state
+
+
+def _replay_scope(state, group):
+    """Limit site-local planners to one row without renumbering patch paths."""
+    replay = group[0].replay
+    if replay is None:
+        return state
+    index = replay.key[1]
+    sites = _iter_sites(state)
+    if index is None or not 0 <= index < len(sites):
+        return state
+    if any(_resolve_patch_tokens(p)[:2] != ("sites", index) for p in group):
+        return state
+    return _ReplayScope(state, index, sites[index])
+
+
+def verify_science_replay(data, patches, *, style_ledger: StyleLedger | None = None):
+    """Reject an entire direct batch before any guarded write can go stale."""
+    groups = [list(group) for _, group in groupby(patches, key=lambda p: p.replay)]
+
+    # The closure is shared by exactly one planner invocation, including its
+    # bound arguments. Never reuse its results for a mutable staged prefix.
+    originals = {}
+
+    def check(state, group, identities, identity=None):
+        replay = group[0].replay
+        if replay is None:
+            return
+        if state is data:
+            if replay.replan not in originals:
+                originals[replay.replan] = {
+                    science_group_key(adj): adj for adj in replay.replan(data).adjustments
+                }
+            fresh = originals[replay.replan].get(replay.key)
+        else:
+            plan = replay.replan(_replay_scope(state, group))
+            fresh = next(
+                (adj for adj in plan.adjustments if science_group_key(adj) == replay.key),
+                None,
+            )
+        if (
+            not replay.matches(
+                state, fresh, group, planned_identity=identity, identities=identities,
+                style_ledger=style_ledger,
+            )
+            or next(_unsafe_wall_targets(state, [fresh]), None) is not None
+        ):
+            raise ValueError(f"Stale science patch group at {group[0].path!r}")
+
+    identities = SiteIdentityIndex(data)
+    for group in groups:
+        check(data, group, identities)
+    for i, state, identity, index in _staged_replay_states(
+        data, groups, identities=identities, style_ledger=style_ledger
+    ):
+        check(state, groups[i], index, identity)
+
+
+def _guard_science_plan(planner):
+    """Bind each group's original entries before it leaves the planner.
+
+    Keep only the planner arguments (including any injected climate readers),
+    never the source document. Direct patch users and collected suggestions
+    therefore check the same evidence.
+    """
+
+    @wraps(planner)
+    def guarded(yaml_data, *args, _identities=None, **kwargs):
+        def replan(current):
+            return planner(current, *args, **kwargs)
+
+        plan = replan(yaml_data)
+        if plan.adjustments and _identities is None:
+            _identities = SiteIdentityIndex(yaml_data)
+        for adj in plan.adjustments:
+            replay = ScienceReplay(
+                replan,
+                science_group_key(adj),
+                tuple(map(science_write_signature, adj.patches)),
+                science_input_signature(
+                    yaml_data.state if isinstance(yaml_data, _ReplayScope) else yaml_data,
+                    adj.site_index, adj.patches, identities=_identities
+                ),
+            )
+            adj.patches = tuple(replace(p, replay=replay) for p in adj.patches)
+        plan.patches = [patch for adj in plan.adjustments for patch in adj.patches]
+        return plan
+
+    return guarded
+
+
 def _patches_equal(left: ConfigPatch, right: ConfigPatch) -> bool:
     """Compare two :class:`ConfigPatch` instances safely even with NumPy array payloads."""
     return (
@@ -181,6 +742,9 @@ def _patches_equal(left: ConfigPatch, right: ConfigPatch) -> bool:
         and left.path_tokens == right.path_tokens
         and left.replace_raw == right.replace_raw
         and left.created_ancestor == right.created_ancestor
+        and left.tuple_ancestors == right.tuple_ancestors
+        and left.repack_tuples == right.repack_tuples
+        and left.prune_ancestor == right.prune_ancestor
         and left.write_style == right.write_style
         and left.write_ref == right.write_ref
         and left.write_has_ref == right.write_has_ref
@@ -198,9 +762,7 @@ class PatchPlan:
     adjustments: list[PlannedAdjustment] = field(default_factory=list)
     _bound_patch_count: int = field(default=0, repr=False, compare=False)
 
-    def record(
-        self, adjustment: PlannedAdjustment, *patches: ConfigPatch
-    ) -> None:
+    def record(self, adjustment: PlannedAdjustment, *patches: ConfigPatch) -> None:
         """Append *patches* (if provided) and bind all pending patches to *adjustment*."""
         if patches:
             self.patches.extend(patches)
@@ -319,32 +881,14 @@ class PatchPlan:
     ) -> dict[str, Any]:
         """Apply all patches to *yaml_data* (returning a single copy unless ``in_place``)."""
         if not in_place:
+            if self.patches:
+                _assert_no_aliased_containers(yaml_data)
             copied = _prepare_working_dict(yaml_data)
             apply_patches_in_place(copied, self.patches)
             return copied
         assert isinstance(yaml_data, dict)
         apply_patches_in_place(yaml_data, self.patches)
         return yaml_data
-
-
-def _collect_ref_wrapper_paths(
-    cur: Mapping[str, Any],
-    cur_path: str,
-    *,
-    empty_values: tuple[Any, ...],
-    recurse: Callable[[Any, str], None],
-    paths: list[str],
-) -> None:
-    inner = cur.get("value")
-    if isinstance(inner, (list, tuple)):
-        if any(isinstance(item, (Mapping, list, tuple)) for item in inner):
-            recurse(inner, cur_path)
-        elif any(item not in empty_values for item in inner):
-            paths.append(cur_path)
-    elif isinstance(inner, Mapping):
-        recurse(inner, cur_path)
-    elif inner not in empty_values:
-        paths.append(cur_path)
 
 
 def collect_nullifiable_paths(
@@ -354,101 +898,15 @@ def collect_nullifiable_paths(
     skip_keys: frozenset[str] = frozenset(),
     skip_at_root_only: bool = True,
 ) -> list[str]:
-    """Return paths of non-null leaves that ``nullify_tree_in_place`` would clear.
-
-    Pure read-only traversal (zero deep copies); skips ref-only placeholders
-    and sibling ``"ref"`` metadata blocks.
-    """
-    paths: list[str] = []
-
-    def _walk(cur: Any, cur_path: str, is_root: bool) -> None:
-        if isinstance(cur, Mapping):
-            if is_ref_only(cur):
-                return
-            if is_ref_wrapper(cur):
-                _collect_ref_wrapper_paths(
-                    cur,
-                    cur_path,
-                    empty_values=(None,),
-                    recurse=lambda sub, p: _walk(sub, p, False),
-                    paths=paths,
-                )
-                return
-            for key, val in cur.items():
-                if key == "ref" or (key in skip_keys and (is_root or not skip_at_root_only)):
-                    continue
-                child_path = f"{cur_path}.{key}" if cur_path else str(key)
-                if isinstance(val, (Mapping, list, tuple)):
-                    _walk(val, child_path, False)
-                elif val is not None:
-                    paths.append(child_path)
-        elif isinstance(cur, (list, tuple)):
-            for idx, item in enumerate(cur):
-                child_path = f"{cur_path}[{idx}]" if cur_path else f"[{idx}]"
-                if isinstance(item, (Mapping, list, tuple)):
-                    _walk(item, child_path, False)
-                elif item is not None:
-                    paths.append(child_path)
-
-    _walk(node, prefix, True)
-    return paths
-
-
-def _collect_profile_scalar_paths(
-    cur: Mapping[str, Any], cur_path: str
-) -> list[str]:
-    """Return profile field paths whose values are non-empty non-container scalars."""
-    found: list[str] = []
-    for profile_key in ("working_day", "holiday"):
-        val = cur.get(profile_key)
-        if not isinstance(val, (Mapping, list, tuple)) and val not in (None, ""):
-            found.append(f"{cur_path}.{profile_key}" if cur_path else profile_key)
-    return found
-
-
-def _collect_co2_nullifiable_paths(
-    node: Any,
-    prefix: str = "",
-    *,
-    skip_keys: frozenset[str] = frozenset(),
-) -> list[str]:
-    """Pure read-only twin of ``collect_nullified_paths(before, nullify_co2(before))``."""
-    paths: list[str] = []
-
-    def _walk(cur: Any, cur_path: str, is_root: bool) -> None:
-        if isinstance(cur, Mapping):
-            if is_ref_only(cur):
-                return
-            if is_ref_wrapper(cur):
-                _collect_ref_wrapper_paths(
-                    cur,
-                    cur_path,
-                    empty_values=(None, ""),
-                    recurse=lambda sub, p: _walk(sub, p, False),
-                    paths=paths,
-                )
-                return
-            if "working_day" in cur or "holiday" in cur:
-                paths.extend(_collect_profile_scalar_paths(cur, cur_path))
-                return
-            for key, val in cur.items():
-                if key == "ref" or (is_root and key in skip_keys):
-                    continue
-                child_path = f"{cur_path}.{key}" if cur_path else str(key)
-                if isinstance(val, (Mapping, list, tuple)):
-                    _walk(val, child_path, False)
-                elif val not in (None, ""):
-                    paths.append(child_path)
-        elif isinstance(cur, (list, tuple)):
-            for idx, item in enumerate(cur):
-                child_path = f"{cur_path}[{idx}]" if cur_path else f"[{idx}]"
-                if isinstance(item, (Mapping, list, tuple)):
-                    _walk(item, child_path, False)
-                elif item not in (None, ""):
-                    paths.append(child_path)
-
-    _walk(node, prefix, True)
-    return paths
+    """Display the same ordered paths that patch expansion will write."""
+    return list(
+        collect_nullifiable_values(
+            node,
+            prefix=prefix,
+            skip_keys=skip_keys,
+            skip_at_root_only=skip_at_root_only,
+        )
+    )
 
 
 def get_season_from_doy(doy: int, lat: float) -> str:
@@ -488,6 +946,15 @@ def get_season(start_date: str, lat: float) -> str:
     return get_season_from_doy(start_doy, lat)
 
 
+def _at_target_temperature(current, average):
+    """Compare mutable and frozen temperature profiles without accepting booleans."""
+    return (
+        isinstance(current, (list, tuple))
+        and len(current) == 5
+        and all(not isinstance(value, bool) and value == average for value in current)
+    )
+
+
 def _plan_element_temperature_patches(
     element: Mapping[str, Any],
     base_path: str,
@@ -498,7 +965,7 @@ def _plan_element_temperature_patches(
 
     if "temperature" in element:
         current_temp = get_ref_or_bare(element, "temperature")
-        if current_temp != [avg_temp] * 5:
+        if not _at_target_temperature(current_temp, avg_temp):
             patches.append(
                 ConfigPatch(
                     path=f"{base_path}.temperature",
@@ -652,7 +1119,7 @@ def _plan_roof_wall_temperature_patches(
         if not isinstance(array, (list, tuple)):
             continue
         for element_idx, element in enumerate(array):
-            if not isinstance(element, Mapping):
+            if model_mapping(element) is None:
                 continue
             elem_patches, updated_params = _plan_element_temperature_patches(
                 element,
@@ -680,46 +1147,58 @@ def _plan_roof_wall_temperature_patches(
 
 def _iter_sites(yaml_data: Mapping[str, Any]) -> Sequence[Any]:
     """Return ``sites`` as a sequence, or ``()`` when absent, null, or non-sequence."""
-    sites = yaml_data.get("sites")
-    if isinstance(sites, (list, tuple)):
+    sites = yaml_data.get("sites") if model_mapping(yaml_data) is not None else None
+    if isinstance(sites, _PATH_SEQUENCES):
         return sites
     return ()
 
 
-def _read_physics_mapping(yaml_data: Mapping[str, Any]) -> Mapping[str, Any]:
-    """Return ``model.physics`` as a mapping, or ``{}`` when absent/malformed."""
-    model = yaml_data.get("model")
-    if not isinstance(model, Mapping):
-        return {}
-    physics = model.get("physics")
-    return physics if isinstance(physics, Mapping) else {}
+def _indexed_sites(yaml_data):
+    """Keep absolute patch indices even when replay plans a single row."""
+    start = yaml_data.index if isinstance(yaml_data, _ReplayScope) else 0
+    return enumerate(_iter_sites(yaml_data), start=start)
+
+
+def _read_physics_mapping(yaml_data: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """Reject unsafe controllers before a planner can apply omitted defaults."""
+    physics = read_section(yaml_data, "model", "physics").or_default()
+    if physics is None:
+        return None
+    physics = thaw_for_source_view(physics)
+    master = read_stebbs_master(physics)
+    if master.shape in {
+        "mixed_malformed_block",
+        "unreadable_legacy_scalar",
+        "unreadable_nested_enabled",
+    }:
+        return None
+    return physics
 
 
 def _stebbs_enabled_state(physics: Mapping[str, Any]) -> bool | None:
-    """Return ``True``/``False`` for STEBBS activation (or ``None`` when omitted), without reading ``parameter_source``."""
-    if not isinstance(physics, Mapping) or "stebbs" not in physics:
-        return None
-    raw_stebbs = thaw_for_source_view(physics["stebbs"])
-    if _is_stebbs_nested_block(raw_stebbs):
-        if not raw_stebbs:
-            return None
-        if "enabled" not in raw_stebbs:
-            return False
-        raw_enabled = raw_stebbs["enabled"]
-        if isinstance(raw_enabled, Mapping) and not (
-            "value" in raw_enabled and set(raw_enabled) <= {"value", "ref"}
-        ):
-            raise InvalidFieldValue(
-                "model.physics.stebbs.enabled",
-                "model.physics.stebbs.enabled expects a boolean value.",
-            )
-        return _parse_stebbs_enabled_value(unwrap_entry(raw_enabled))
-    legacy = _legacy_stebbs_master_value(raw_stebbs)
-    if legacy is None:
-        return None
-    return legacy != 0
+    code = read_stebbs_master(physics).code
+    return None if code is None else code != 0
 
 
+REJECTED = object()
+
+
+def _stebbs_switch(physics, key):
+    block = get_stebbs_block(physics)
+    if key not in block:
+        return None
+    entry = classify_entry(block[key])
+    if key.startswith("same_") and entry.state == "null":
+        return None
+    raw = entry.or_none()
+    code = method_code(raw, key)
+    allowed = (0, 1, 2) if key in {"capacitance", "setpoint"} else (0, 1)
+    if isinstance(raw, bool) and key in {"capacitance", "setpoint"}:
+        return REJECTED
+    return code if code in allowed else REJECTED
+
+
+@_guard_science_plan
 def plan_surface_temperature_patches(
     yaml_data: Mapping[str, Any],
     start_date: str,
@@ -732,14 +1211,18 @@ def plan_surface_temperature_patches(
     plan = PatchPlan()
     month = datetime.strptime(start_date, "%Y-%m-%d").month
     physics = _read_physics_mapping(yaml_data)
+    if physics is None:
+        return plan
     stebbs_enabled = _stebbs_enabled_state(physics) is not False
 
-    for site_idx, site in enumerate(_iter_sites(yaml_data)):
+    for site_idx, site in _indexed_sites(yaml_data):
         if not isinstance(site, Mapping):
             continue
-        props = site.get("properties") or {}
-        initial_states = site.get("initial_states") or {}
-        stebbs = props.get("stebbs") if isinstance(props, Mapping) else None
+        props = _site_properties(site)
+        initial_states = read_section(site, "initial_states").or_default()
+        if props is None or initial_states is None:
+            continue
+        stebbs = read_section(props, "stebbs").mapping
         gid = site_gridid(site)
 
         lat = read_scalar(props, "lat")
@@ -753,7 +1236,7 @@ def plan_surface_temperature_patches(
 
         for surface_type in SURFACE_TYPES:
             surf = initial_states.get(surface_type)
-            if not isinstance(surf, Mapping):
+            if model_mapping(surf) is None:
                 continue
             elem_patches, updated_params = _plan_element_temperature_patches(
                 surf,
@@ -809,30 +1292,40 @@ def plan_surface_temperature_patches(
     return plan
 
 
+def _site_properties(site):
+    """Only plan writes through literal site and property mappings."""
+    return read_section(site, "properties").or_default()
+
+
+@_guard_science_plan
 def plan_land_cover_fraction_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
     """Plan auto-correction patches for small floating-point ``sfr`` sum drift."""
     plan = PatchPlan()
 
-    for site_idx, site in enumerate(_iter_sites(yaml_data)):
-        if not isinstance(site, Mapping):
+    for site_idx, site in _indexed_sites(yaml_data):
+        props = _site_properties(site)
+        if props is None:
             continue
-        props = site.get("properties") or {}
-        land_cover = props.get("land_cover") if isinstance(props, Mapping) else None
-        if not isinstance(land_cover, Mapping) or not land_cover:
+        land_cover = props.get("land_cover")
+        if model_mapping(land_cover) is None or not land_cover:
             continue
         gid = site_gridid(site)
 
-        surface_fractions: dict[str, Any] = {}
-        for surface_type, raw_surface in land_cover.items():
-            surface_props = unwrap_entry(raw_surface)
-            if isinstance(surface_props, Mapping):
-                sfr_value = get_ref_or_bare(surface_props, "sfr")
-                if sfr_value is not None:
-                    coerced = coerce_land_cover_fraction(sfr_value)
-                    surface_fractions[surface_type] = (
-                        coerced if coerced is not None else sfr_value
-                    )
-
+        # Judge the same total the ``land_cover`` rule and the model see,
+        # including default fractions of omitted surfaces.
+        fractions = {
+            name: entry
+            for name, entry, _ in model_land_cover_fractions(land_cover) or ()
+        }
+        if any(
+            entry.state in {"malformed", "placeholder"} for entry in fractions.values()
+        ):
+            continue
+        surface_fractions = {
+            name: entry.value
+            for name, entry in fractions.items()
+            if entry.state == "value"
+        }
         if not surface_fractions:
             continue
 
@@ -845,8 +1338,8 @@ def plan_land_cover_fraction_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
             continue
 
         max_surface = sum_check.max_surface
-        raw_old_sfr = get_ref_or_bare(unwrap_entry(land_cover[max_surface]), "sfr")
-        old_value = float(surface_fractions[max_surface])
+        old_value = surface_fractions[max_surface]
+        original = fractions[max_surface]
         new_value = old_value + sum_check.correction
 
         plan.patches.append(
@@ -854,8 +1347,11 @@ def plan_land_cover_fraction_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                 path=f"sites[{site_idx}].properties.land_cover.{max_surface}.sfr",
                 action="set",
                 new_value=new_value,
-                old_value=raw_old_sfr if raw_old_sfr is not None else old_value,
-                had_original=True,
+                old_value=unwrap_entry(original.raw)
+                if original.raw is not None
+                else old_value,
+                # A defaulted fraction is written explicitly for the first time.
+                had_original=original.raw is not None,
                 source="land_cover_fraction",
             )
         )
@@ -889,14 +1385,16 @@ def _plan_disabled_stebbs_patches(
     from ...core.site import ArchetypeProperties  # noqa: PLC0415
 
     bridge_only = frozenset(ArchetypeProperties._BRIDGE_ONLY_FIELDS)
-    for site_idx, site in enumerate(sites):
+    for site_idx, site in sites:
         if not isinstance(site, Mapping):
             continue
-        props = site.get("properties") or {}
+        props = _site_properties(site)
+        if props is None:
+            continue
         gid = site_gridid(site)
         for block_name in ("stebbs", "building_archetype"):
-            block = props.get(block_name)
-            if not isinstance(block, (Mapping, list, tuple)) or not block:
+            block = read_section(props, block_name).mapping
+            if not block or not validate_ref_tree(block):
                 continue
             # Preserve STEBBS temperature fields actively consumed by EHC
             # implicit boundaries or DyOHM deep-soil temperature (#2363).
@@ -960,19 +1458,27 @@ def _plan_site_disabled_biogenic_patches(
     """Append nullification patches for populated biogenic CO2 fields on one site."""
     biogenic_patches: list[ConfigPatch] = []
     biogenic_surfaces_hit: list[str] = []
+    paths = []
     for surface in BIOGENIC_SURFACES:
-        surface_props = land_cover.get(surface)
-        if not isinstance(surface_props, Mapping):
+        surface_props = read_section(land_cover, surface).mapping
+        if surface_props is None:
             continue
         surface_hit = False
         for param in BIOGENIC_CO2_PARAMS:
-            current = get_ref_or_bare(surface_props, param)
+            if not validate_ref_tree(surface_props.get(param)):
+                continue
+            current = read_scalar(surface_props, param)
             if current is None:
                 continue
-            if isinstance(current, (list, tuple)):
-                if all(item is None for item in current):
-                    continue
-                cleared: Any = [None] * len(current)
+            leaves = collect_nullifiable_paths(
+                surface_props[param], prefix=f"land_cover.{surface}.{param}"
+            )
+            if not leaves:
+                continue
+            paths.extend(leaves)
+            if isinstance(current, (Mapping, list, tuple)):
+                cleared = thaw_for_source_view(current)
+                nullify_tree_in_place(cleared)
             else:
                 cleared = None
             surface_hit = True
@@ -993,8 +1499,7 @@ def _plan_site_disabled_biogenic_patches(
         bio_param = "land_cover.dectr.biogenic_params"
         bio_old = "biogenic dectr params present"
         bio_reason = (
-            "emissionsmethod 0..7 (CO2 disabled) - nullified "
-            "dectr biogenic parameters"
+            "emissionsmethod 0..7 (CO2 disabled) - nullified dectr biogenic parameters"
         )
     else:
         surf_label = ", ".join(biogenic_surfaces_hit)
@@ -1009,7 +1514,7 @@ def _plan_site_disabled_biogenic_patches(
             parameter=bio_param,
             site_index=site_idx,
             site_gridid=gid,
-            old_value=bio_old,
+            old_value=f"{bio_old} ({len(paths)} related parameters) - {', '.join(paths)}",
             new_value="null",
             reason=bio_reason,
             physics=False,
@@ -1052,30 +1557,18 @@ def _plan_disabled_co2_patches(
     (#2363).
     """
     co2_skip_keys = _co2_block_qf_skip_keys(emissions_code)
-    for site_idx, site in enumerate(sites):
+    for site_idx, site in sites:
         if not isinstance(site, Mapping):
             continue
-        props = site.get("properties") or {}
+        props = _site_properties(site)
+        if props is None:
+            continue
         gid = site_gridid(site)
-        anth_emis = props.get("anthropogenic_emissions") or {}
-        co2_block = anth_emis.get("co2") if isinstance(anth_emis, Mapping) else None
-        if isinstance(co2_block, Mapping) and co2_block:
-            nullifiable = _collect_co2_nullifiable_paths(
-                co2_block, skip_keys=co2_skip_keys
-            )
-            if not nullifiable:
-                nullifiable = collect_nullifiable_paths(
-                    co2_block,
-                    skip_keys=co2_skip_keys,
-                    skip_at_root_only=True,
-                )
-            if nullifiable:
-                orig_values = collect_nullifiable_values(
-                    co2_block,
-                    prefix="",
-                    skip_keys=co2_skip_keys,
-                    skip_at_root_only=True,
-                )
+        co2_block = read_section(props, "anthropogenic_emissions", "co2").mapping
+        if co2_block and validate_ref_tree(co2_block):
+            orig_values = collect_nullifiable_values(co2_block, skip_keys=co2_skip_keys)
+            if orig_values:
+                nullifiable = list(orig_values)
                 plan.patches.append(
                     ConfigPatch(
                         path=f"sites[{site_idx}].properties.anthropogenic_emissions.co2",
@@ -1107,28 +1600,45 @@ def _plan_disabled_co2_patches(
                     )
                 )
 
-        land_cover = props.get("land_cover") or {}
-        if isinstance(land_cover, Mapping):
+        land_cover = read_section(props, "land_cover").mapping
+        if land_cover is not None:
             _plan_site_disabled_biogenic_patches(plan, site_idx, gid, land_cover)
 
 
+@_guard_science_plan
 def plan_model_dependent_nullification_patches(
     yaml_data: Mapping[str, Any],
 ) -> PatchPlan:
     """Plan nullification patches for disabled STEBBS and CO2 options without copying."""
     plan = PatchPlan()
-    physics = _read_physics_mapping(yaml_data)
-    sites = _iter_sites(yaml_data)
-
-    if _stebbs_enabled_state(physics) is False:
+    physics = read_section(yaml_data, "model", "physics").or_default()
+    if physics is None:
+        return plan
+    physics = thaw_for_source_view(physics)
+    # A malformed block cannot authorise inferred defaults. An explicit
+    # emissions selector remains independent of the STEBBS block.
+    if (
+        "emissions" not in physics
+        and read_stebbs_master(physics).shape == "mixed_malformed_block"
+    ):
+        return plan
+    emissions_code = read_selector(physics, "emissions", 2)
+    storage = read_selector(physics, "storage_heat", 1)
+    # Only EHC uses the coupling switch to determine shared STEBBS fields.
+    if (
+        _stebbs_enabled_state(physics) is False
+        and storage is not None
+        and (storage != 5 or read_selector(physics, "ehc_surface_coupling", 1) is not None)
+    ):
         shared_temps = resolve_stebbs_shared_temp_fields(physics)
         _plan_disabled_stebbs_patches(
-            plan, sites, shared_temp_fields=shared_temps
+            plan, _indexed_sites(yaml_data), shared_temp_fields=shared_temps
         )
 
-    emissions_code = resolve_emissions_code(physics)
-    if emissions_code is not None and emissions_code in (0, 1, 2, 3, 4, 5, 6, 7):
-        _plan_disabled_co2_patches(plan, sites, emissions_code=emissions_code)
+    if emissions_code in range(8):
+        _plan_disabled_co2_patches(
+            plan, _indexed_sites(yaml_data), emissions_code=emissions_code
+        )
 
     return plan
 
@@ -1139,15 +1649,12 @@ def _classify_doy_entry(
     max_dls_doy: int,
     coerce_doy: Callable[[Any, str], int],
 ) -> tuple[str, int | None]:
-    raw = section.get(key)
+    entry = classify_entry(section.get(key))
+    if entry.state == "malformed":
+        return "invalid", None
+    raw = entry.or_none()
     if raw is None:
         return "absent", None
-    if isinstance(raw, Mapping):
-        if not (set(raw.keys()) <= {"value", "ref"}):
-            return "invalid", None
-        raw = raw.get("value")
-        if raw is None:
-            return "absent", None
     try:
         val = coerce_doy(raw, key)
     except ValueError:
@@ -1164,19 +1671,21 @@ def _plan_site_seasonal_lai_patches(
     season: str,
 ) -> None:
     """Append seasonal deciduous-tree LAI patch for one site."""
-    dectr = land_cover.get("dectr") if isinstance(land_cover, Mapping) else None
+    dectr = read_section(land_cover, "dectr").or_default()
     if not isinstance(dectr, Mapping) or not dectr:
         return
-    sfr = coerce_land_cover_fraction(get_ref_or_bare(dectr, "sfr", 0))
+    sfr = surface_fraction(dectr)
     if sfr is None or sfr <= 0:
         return
-    lai = dectr.get("lai") or {}
-    laimin = get_value_safe(lai, "lai_min")
-    if laimin is None:
-        laimin = get_value_safe(lai, bridge_columns("LAIParams")["lai_min"])
-    laimax = get_value_safe(lai, "lai_max")
-    if laimax is None:
-        laimax = get_value_safe(lai, bridge_columns("LAIParams")["lai_max"])
+    lai = read_section(dectr, "lai").or_default()
+    if lai is None:
+        return
+    laimin = read_field(
+        lai, "lai_min", default=lai.get(bridge_columns("LAIParams")["lai_min"])
+    ).or_none()
+    laimax = read_field(
+        lai, "lai_max", default=lai.get(bridge_columns("LAIParams")["lai_max"])
+    ).or_none()
     if laimin is None or laimax is None:
         return
 
@@ -1187,12 +1696,13 @@ def _plan_site_seasonal_lai_patches(
     else:
         lai_val = laimax
 
-    dectr_state = initial_states.get("dectr")
-    current_lai = (
-        get_value_safe(dectr_state, "lai_id")
-        if isinstance(dectr_state, Mapping)
-        else None
-    )
+    dectr_state = read_section(initial_states, "dectr").or_default()
+    if (
+        dectr_state is None
+        or read_field(dectr_state, "lai_id", Kind.FLOAT).state == "malformed"
+    ):
+        return
+    current_lai = read_scalar(dectr_state, "lai_id")
     if current_lai != lai_val:
         plan.patches.append(
             ConfigPatch(
@@ -1210,8 +1720,7 @@ def _plan_site_seasonal_lai_patches(
                 old_value=str(current_lai) if current_lai is not None else "undefined",
                 new_value=str(lai_val),
                 reason=(
-                    f"Set seasonal LAI for {season} "
-                    f"(laimin={laimin}, laimax={laimax})"
+                    f"Set seasonal LAI for {season} (laimin={laimin}, laimax={laimax})"
                 ),
                 physics=True,
                 rule_id="seasonal_lai_albedo",
@@ -1235,18 +1744,21 @@ def _plan_site_seasonal_albedo_patches(
         ("dectr", "deciduous trees"),
         ("evetr", "evergreen trees"),
     ):
-        surf_props = land_cover.get(surf_key)
+        surf_props = read_section(land_cover, surf_key).or_default()
         if not isinstance(surf_props, Mapping):
             continue
-        sfr_val = coerce_land_cover_fraction(get_ref_or_bare(surf_props, "sfr", 0))
+        sfr_val = surface_fraction(surf_props)
         if sfr_val is None or sfr_val <= 0:
             continue
-        surf_state = initial_states.get(surf_key, {})
+        surf_state = read_section(initial_states, surf_key).or_default()
         if not isinstance(surf_state, Mapping):
             continue
-        alb_min = get_value_safe(surf_props, "alb_min")
-        alb_max = get_value_safe(surf_props, "alb_max")
-        alb_id_val = get_value_safe(surf_state, "alb_id")
+        alb_min = read_field(surf_props, "alb_min").or_none()
+        alb_max = read_field(surf_props, "alb_max").or_none()
+        alb = read_field(surf_state, "alb_id")
+        if alb.state == "malformed":
+            continue
+        alb_id_val = alb.or_none()
         if alb_min is None or alb_max is None:
             continue
         if season in ("summer", "tropical", "equatorial"):
@@ -1301,7 +1813,7 @@ def _plan_site_dls_and_tz_patches(
     end_dls = schedule.end
     tz_offset = schedule.utc_offset_hours
 
-    anthro_emissions = props.get("anthropogenic_emissions")
+    anthro_emissions = read_section(props, "anthropogenic_emissions").or_default()
     if (
         isinstance(anthro_emissions, Mapping)
         and anthro_emissions
@@ -1358,8 +1870,8 @@ def _plan_site_dls_and_tz_patches(
                     )
                 )
 
-    if tz_offset is not None:
-        current_timezone = get_ref_or_bare(props, "timezone")
+    if tz_offset is not None and read_field(props, "timezone").state != "malformed":
+        current_timezone = read_scalar(props, "timezone")
         if current_timezone != tz_offset:
             plan.patches.append(
                 ConfigPatch(
@@ -1386,6 +1898,7 @@ def _plan_site_dls_and_tz_patches(
             )
 
 
+@_guard_science_plan
 def plan_seasonal_patches(
     yaml_data: Mapping[str, Any],
     start_date: str,
@@ -1399,21 +1912,27 @@ def plan_seasonal_patches(
     # rather than silently skipping every site.
     datetime.strptime(start_date, "%Y-%m-%d")
 
-    for site_idx, site in enumerate(_iter_sites(yaml_data)):
+    for site_idx, site in _indexed_sites(yaml_data):
         if not isinstance(site, Mapping):
             continue
-        props = site.get("properties") or {}
-        initial_states = site.get("initial_states") or {}
+        props = _site_properties(site)
+        initial_states = read_section(site, "initial_states").or_default()
+        if props is None or initial_states is None:
+            continue
         gid = site_gridid(site)
 
-        lat = read_scalar(props, "lat")
-        lng = get_value_safe(props, "lng")
+        lat = read_field(props, "lat", Kind.FLOAT).or_none()
+        lng = read_field(props, "lng", Kind.FLOAT).or_none()
         if lat is None:
             continue
 
         season = get_season(start_date, lat)
 
-        if season in ("summer", "tropical", "equatorial") and "snowalb" in initial_states:
+        if (
+            season in ("summer", "tropical", "equatorial")
+            and "snowalb" in initial_states
+            and classify_entry(initial_states.get("snowalb")).state in {"value", "null"}
+        ):
             current_snowalb = read_scalar(initial_states, "snowalb")
             plan.patches.append(
                 ConfigPatch(
@@ -1436,7 +1955,7 @@ def plan_seasonal_patches(
                 )
             )
 
-        land_cover = props.get("land_cover") or {}
+        land_cover = read_section(props, "land_cover").or_default()
         _plan_site_seasonal_lai_patches(
             plan, site_idx, gid, land_cover, initial_states, season
         )
@@ -1451,19 +1970,22 @@ def plan_seasonal_patches(
     return plan
 
 
+@_guard_science_plan
 def plan_rcmethod_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
     """Plan outer heat-capacity fraction patches when ``capacitance == 0`` and STEBBS is on."""
     plan = PatchPlan()
     physics = _read_physics_mapping(yaml_data)
-    rcmethod_value = get_value_safe(get_stebbs_block(physics), "capacitance")
+    if physics is None:
+        return plan
+    rcmethod_value = _stebbs_switch(physics, "capacitance")
 
     if rcmethod_value == 0 and _stebbs_enabled_state(physics) is not False:
-        for site_idx, site in enumerate(_iter_sites(yaml_data)):
-            if not isinstance(site, Mapping):
+        for site_idx, site in _indexed_sites(yaml_data):
+            props = _site_properties(site)
+            if props is None:
                 continue
-            props = site.get("properties") or {}
-            building_archetype = props.get("building_archetype") or {}
-            if not isinstance(building_archetype, Mapping):
+            building_archetype = props.get("building_archetype", {})
+            if model_mapping(building_archetype) is None:
                 continue
             gid = site_gridid(site)
 
@@ -1471,7 +1993,9 @@ def plan_rcmethod_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                 "fraction_heat_capacity_roof_external",
                 "fraction_heat_capacity_wall_external",
             ):
-                old_frac = get_ref_or_bare(building_archetype, key)
+                if read_field(building_archetype, key).state == "malformed":
+                    continue
+                old_frac = read_scalar(building_archetype, key)
                 if old_frac != 0.5:
                     plan.patches.append(
                         ConfigPatch(
@@ -1497,22 +2021,26 @@ def plan_rcmethod_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
     return plan
 
 
+@_guard_science_plan
 def plan_setpointmethod_patches(
     yaml_data: Mapping[str, Any], *, skip_when_stebbs_off: bool = True
 ) -> PatchPlan:
     """Plan setpoint scalar/profile cleanup patches based on ``stebbs.setpoint``."""
     plan = PatchPlan()
     physics = _read_physics_mapping(yaml_data)
-    if skip_when_stebbs_off and _stebbs_enabled_state(physics) is False:
+    if physics is None:
+        return plan
+    if _stebbs_enabled_state(physics) is False and skip_when_stebbs_off:
         return plan
 
-    setpointmethod = get_value_safe(get_stebbs_block(physics), "setpoint")
-    for site_idx, site in enumerate(_iter_sites(yaml_data)):
-        if not isinstance(site, Mapping):
-            continue
-        props = site.get("properties") or {}
-        building_archetype = props.get("building_archetype") or {}
-        if not isinstance(building_archetype, Mapping):
+    setpointmethod = _stebbs_switch(physics, "setpoint")
+    if setpointmethod is REJECTED:
+        return plan
+    for site_idx, site in _indexed_sites(yaml_data):
+        building_archetype = read_section(
+            site, "properties", "building_archetype"
+        ).or_default()
+        if building_archetype is None:
             continue
         gid = site_gridid(site)
 
@@ -1522,7 +2050,9 @@ def plan_setpointmethod_patches(
                 "setpoint_temperature_cooling_air",
             ):
                 if param in building_archetype:
-                    old_val = get_ref_or_bare(building_archetype, param)
+                    old_val = read_field(
+                        building_archetype, param, Kind.FLOAT
+                    ).or_none()
                     if old_val is not None:
                         plan.patches.append(
                             ConfigPatch(
@@ -1551,14 +2081,16 @@ def plan_setpointmethod_patches(
                 "profile_setpoint_temperature_cooling_air",
             ):
                 profile = building_archetype.get(prof_param)
-                if not isinstance(profile, Mapping):
+                if model_mapping(profile) is None:
                     continue
                 for daytype in ("working_day", "holiday"):
                     day_profile = profile.get(daytype)
-                    if not isinstance(day_profile, Mapping):
+                    if model_mapping(day_profile) is None or not validate_ref_tree(
+                        day_profile
+                    ):
                         continue
-                    if collect_nullifiable_paths(day_profile):
-                        orig_values = collect_nullifiable_values(day_profile, prefix="")
+                    orig_values = collect_nullifiable_values(day_profile)
+                    if orig_values:
                         plan.patches.append(
                             ConfigPatch(
                                 path=(
@@ -1576,7 +2108,7 @@ def plan_setpointmethod_patches(
                                 parameter=f"building_archetype.{prof_param}.{daytype}",
                                 site_index=site_idx,
                                 site_gridid=gid,
-                                old_value="non-null profile entries",
+                                old_value=f"{len(orig_values)} non-null profile entries - {', '.join(orig_values)}",
                                 new_value="null",
                                 reason="setpoint == 0 or 1, profile entries not needed",
                                 physics=False,
@@ -1591,6 +2123,7 @@ def plan_setpointmethod_patches(
 SOILSTORE_MIN_MM = SOILSTORE_DRY_START_MM
 
 
+@_guard_science_plan
 def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
     """Plan physics-changing SoilstoreState initialisation patches (consent-gated).
 
@@ -1606,16 +2139,16 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
     """
     DEFAULT_SOILSTORE_MM = 150.0
     plan = PatchPlan()
-    for site_idx, site in enumerate(_iter_sites(yaml_data)):
-        if not isinstance(site, Mapping):
+    for site_idx, site in _indexed_sites(yaml_data):
+        props = _site_properties(site)
+        if props is None:
             continue
-        props = site.get("properties") or {}
-        land_cover = props.get("land_cover") if isinstance(props, Mapping) else None
-        if not isinstance(land_cover, Mapping):
+        land_cover = props.get("land_cover")
+        if model_mapping(land_cover) is None:
             continue
         has_initial_states = "initial_states" in site
         initial_states = site.get("initial_states")
-        if has_initial_states and not isinstance(initial_states, Mapping):
+        if has_initial_states and model_mapping(initial_states) is None:
             continue
         gid = site_gridid(site)
 
@@ -1623,33 +2156,39 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
             if surface_type == "water":
                 continue
             surf_props = land_cover.get(surface_type)
-            if not isinstance(surf_props, Mapping):
+            if model_mapping(surf_props) is None:
                 continue
-            sfr = coerce_land_cover_fraction(get_ref_or_bare(surf_props, "sfr", 0))
+            sfr = surface_fraction(surf_props)
             if sfr is None or sfr <= 0:
                 continue
             if isinstance(initial_states, Mapping) and surface_type in initial_states:
                 surf_state = initial_states.get(surface_type)
-                if not isinstance(surf_state, Mapping):
+                if model_mapping(surf_state) is None:
                     continue
             else:
                 surf_state = None
             if isinstance(surf_state, Mapping) and "soilstore" in surf_state:
                 state_key = "soilstore"
                 had_original = True
-                cur_raw = get_ref_or_bare(surf_state, state_key)
             elif isinstance(surf_state, Mapping) and "soilstore_id" in surf_state:
                 state_key = "soilstore_id"
                 had_original = True
-                cur_raw = get_ref_or_bare(surf_state, state_key)
             else:
                 state_key = "soilstore"
                 had_original = False
-                cur_raw = DEFAULT_SOILSTORE_MM
-            if "soil_store_capacity" in surf_props:
-                cap = as_float(surf_props.get("soil_store_capacity"))
-            else:
-                cap = as_float(surf_props.get(bridge_columns("SurfaceProperties")["soil_store_capacity"]))
+            current = read_field(
+                surf_state, state_key, Kind.FLOAT, default=DEFAULT_SOILSTORE_MM
+            )
+            if current.state in {"malformed", "placeholder"}:
+                continue
+            cur_raw = current.or_none()
+            cap = read_field(
+                surf_props,
+                "soil_store_capacity",
+                default=surf_props.get(
+                    bridge_columns("SurfaceProperties")["soil_store_capacity"]
+                ),
+            ).or_none()
             if cap is None or cap < SOILSTORE_MIN_MM:
                 continue
             init_val = round(max(SOILSTORE_MIN_MM, 0.5 * cap), 6)
@@ -1724,26 +2263,27 @@ def detect_wwr_same_surface_contradictions(
     exact archetype properties to be non-null and equal to wall layers.
     """
     physics = _read_physics_mapping(yaml_data)
+    if physics is None:
+        return []
     try:
         if _stebbs_enabled_state(physics) is not True:
             return []
-        stebbs_phys = get_stebbs_block(physics)
-        same_albedo_wall = get_value_safe(stebbs_phys, "same_albedo_wall")
-        same_emissivity_wall = get_value_safe(stebbs_phys, "same_emissivity_wall")
+        same_albedo_wall = _stebbs_switch(physics, "same_albedo_wall")
+        same_emissivity_wall = _stebbs_switch(physics, "same_emissivity_wall")
     except (InvalidFieldValue, TypeError, ValueError):
         return []
     if same_albedo_wall != 1 and same_emissivity_wall != 1:
         return []
 
     contradictions: list[tuple[int, Any, str]] = []
-    for site_idx, site in enumerate(_iter_sites(yaml_data)):
-        if not isinstance(site, Mapping):
+    for site_idx, site in _indexed_sites(yaml_data):
+        props = _site_properties(site)
+        if props is None:
             continue
-        props = site.get("properties") or {}
-        bldgarc = props.get("building_archetype") if isinstance(props, Mapping) else None
-        if not isinstance(bldgarc, Mapping):
+        bldgarc = props.get("building_archetype")
+        if model_mapping(bldgarc) is None:
             continue
-        wwr = read_scalar(bldgarc, "ratio_window_to_wall")
+        wwr = read_field(bldgarc, "ratio_window_to_wall").or_none()
         if wwr != 1.0:
             continue
         gid = site_gridid(site)
@@ -1751,7 +2291,9 @@ def detect_wwr_same_surface_contradictions(
         if same_albedo_wall == 1:
             switches.append("same_albedo_wall=1 (requires reflectivity_wall_external)")
         if same_emissivity_wall == 1:
-            switches.append("same_emissivity_wall=1 (requires emissivity_wall_external)")
+            switches.append(
+                "same_emissivity_wall=1 (requires emissivity_wall_external)"
+            )
         contradictions.append((
             site_idx,
             gid,
@@ -1765,6 +2307,26 @@ def detect_wwr_same_surface_contradictions(
     return contradictions
 
 
+def held_wall_fields(physics):
+    """Return protected archetype fields, or None when WWR cleanup must stop."""
+    capacitance = _stebbs_switch(physics, "capacitance")
+    if capacitance is REJECTED:
+        return None
+    held = (
+        set(STEBBS_PARAMETERISED_WALL_BULK_REQUIRED)
+        if capacitance == RCMethod.PARAMETERISE.value
+        else set()
+    )
+    for switch, name in (
+        ("same_albedo_wall", "reflectivity_wall_external"),
+        ("same_emissivity_wall", "emissivity_wall_external"),
+    ):
+        if _stebbs_switch(physics, switch) in {1, REJECTED}:
+            held.add(name)
+    return held
+
+
+@_guard_science_plan
 def plan_stebbsmethod_wwr_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
     """Plan WWR-dependent window/wall nullification patches when STEBBS is active.
 
@@ -1775,30 +2337,21 @@ def plan_stebbsmethod_wwr_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
     """
     plan = PatchPlan()
     physics = _read_physics_mapping(yaml_data)
-    if _stebbs_enabled_state(physics) is not True:
+    if physics is None or _stebbs_enabled_state(physics) is not True:
         return plan
-    wall_arch_params = WALL_PARAMS_ARCHETYPE
-    # ``method_code`` reads every accepted spelling of the selector: its number,
-    # its name or alias, an enum member, and any of those in a value wrapper.
-    capacitance = method_code(
-        get_value_safe(get_stebbs_block(physics), "capacitance"), "capacitance"
+    held = held_wall_fields(physics)
+    if held is None:
+        return plan
+    wall_arch_params = tuple(
+        param for param in WALL_PARAMS_ARCHETYPE if param not in held
     )
-    if capacitance == RCMethod.PARAMETERISE.value:
-        wall_arch_params = tuple(
-            param
-            for param in WALL_PARAMS_ARCHETYPE
-            if param not in STEBBS_PARAMETERISED_WALL_BULK_REQUIRED
-        )
 
-    for site_idx, site in enumerate(_iter_sites(yaml_data)):
-        if not isinstance(site, Mapping):
-            continue
-        props = site.get("properties") or {}
-        stebbs = props.get("stebbs")
-        bldgarc = props.get("building_archetype")
+    for site_idx, site in _indexed_sites(yaml_data):
+        stebbs = read_section(site, "properties", "stebbs").mapping
+        bldgarc = read_section(site, "properties", "building_archetype").mapping
         gid = site_gridid(site)
 
-        wwr = read_scalar(bldgarc, "ratio_window_to_wall") if isinstance(bldgarc, Mapping) else None
+        wwr = read_field(bldgarc, "ratio_window_to_wall").or_none()
         if wwr == 0.0:
             stebbs_params = WINDOW_PARAMS_STEBBS
             arch_params = WINDOW_PARAMS_ARCHETYPE
@@ -1810,10 +2363,10 @@ def plan_stebbsmethod_wwr_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
         else:
             continue
 
-        if isinstance(stebbs, Mapping):
+        if stebbs is not None:
             for param in stebbs_params:
                 if param in stebbs:
-                    old_val = get_ref_or_bare(stebbs, param)
+                    old_val = read_field(stebbs, param, Kind.FLOAT).or_none()
                     if old_val is not None:
                         plan.patches.append(
                             ConfigPatch(
@@ -1837,10 +2390,10 @@ def plan_stebbsmethod_wwr_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                             )
                         )
 
-        if isinstance(bldgarc, Mapping):
+        if bldgarc is not None:
             for param in arch_params:
                 if param in bldgarc:
-                    old_val = get_ref_or_bare(bldgarc, param)
+                    old_val = read_field(bldgarc, param, Kind.FLOAT).or_none()
                     if old_val is not None:
                         plan.patches.append(
                             ConfigPatch(

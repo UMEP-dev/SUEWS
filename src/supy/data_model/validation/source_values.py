@@ -121,13 +121,19 @@ def _read_source_uncached(pattern: str, raw: Any) -> Any:
 
 @lru_cache(maxsize=4096)
 def _read_source_cached(
-    pattern: str, kind: int, _val_type: type[Any], val: Any
+    pattern: str,
+    kind: int,
+    _val_type: type[Any],
+    val: Any,
+    metadata: tuple[tuple[str, str], ...] | None = None,
 ) -> Any:
     if kind == 0:
         return _read_source_uncached(pattern, val)
     if kind == 1:
         return _read_source_uncached(pattern, {"value": val})
-    return _read_source_uncached(pattern, {"value": val, "ref": None})
+    return _read_source_uncached(
+        pattern, {"value": val, "ref": dict(metadata) if metadata is not None else None}
+    )
 
 
 def read_source(pattern: str, raw: Any) -> Any:
@@ -137,6 +143,12 @@ def read_source(pattern: str, raw: Any) -> Any:
     validated as the field's own value, then as part of the block that holds
     it, by the model's classes; a refusal at either gives :data:`REFUSED`.
     """
+    from .applicability import thaw_for_source_view  # ruff: ignore[import-outside-top-level]
+    from .rules.typed_view import validate_ref_tree  # ruff: ignore[import-outside-top-level]
+
+    raw = thaw_for_source_view(raw)
+    if isinstance(raw, Mapping) and not validate_ref_tree(raw):
+        return REFUSED
     if _is_cacheable_scalar(raw):
         return _read_source_cached(pattern, 0, type(raw), raw)
     if isinstance(raw, Mapping):
@@ -145,15 +157,21 @@ def read_source(pattern: str, raw: Any) -> Any:
             inner = raw["value"]
             if _is_cacheable_scalar(inner):
                 return _read_source_cached(pattern, 1, type(inner), inner)
-        elif (
-            length == 2
-            and "value" in raw
-            and "ref" in raw
-            and raw["ref"] is None
-        ):
-            inner = raw["value"]
-            if _is_cacheable_scalar(inner):
-                return _read_source_cached(pattern, 2, type(inner), inner)
+        elif length == 2 and "value" in raw and "ref" in raw:
+            inner, ref = raw["value"], raw["ref"]
+            # Cache only immutable string pairs, preserving the whole authored
+            # reference and the distinction between an empty and a null ref.
+            simple = isinstance(ref, dict) and all(
+                type(k) is str and type(v) is str for k, v in ref.items()
+            )
+            if _is_cacheable_scalar(inner) and (ref is None or simple):
+                return _read_source_cached(
+                    pattern,
+                    2,
+                    type(inner),
+                    inner,
+                    tuple(ref.items()) if ref is not None else None,
+                )
     return _read_source_uncached(pattern, raw)
 
 
@@ -188,9 +206,7 @@ def source_view(mapping: Any, extra: tuple[str, ...] = (NLAYER,)) -> Any:
 
 
 def _is_block(node: Any) -> bool:
-    return isinstance(node, Mapping) and not (
-        "value" in node and set(node) <= {"value", "ref"}
-    )
+    return isinstance(node, Mapping) and "value" not in node
 
 
 def _set_state(
@@ -198,7 +214,7 @@ def _set_state(
 ) -> Any:
     head, rest = segments[0], segments[1:]
     if head == "*":
-        if not isinstance(node, list):
+        if not isinstance(node, (list, tuple)):
             return node
         return [_set_state(item, rest, pattern, default) for item in node]
     if not _is_block(node):

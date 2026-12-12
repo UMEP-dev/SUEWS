@@ -59,7 +59,6 @@ _STEBBS_ENABLED_DEPENDENT_RULES: frozenset[str] = frozenset({
     "forcing_height",
     "initial_state_temperatures",
     "rcmethod_capacity_fix",
-    "disabled_scheme_nullification",
     "setpoint_cleanup",
     "wwr_wall_window_cleanup",
 })
@@ -67,7 +66,6 @@ _STEBBS_ENABLED_DEPENDENT_RULES: frozenset[str] = frozenset({
 _STEBBS_PLANNER_RULES: frozenset[str] = frozenset({
     "initial_state_temperatures",
     "rcmethod_capacity_fix",
-    "disabled_scheme_nullification",
     "setpoint_cleanup",
     "wwr_wall_window_cleanup",
 })
@@ -85,21 +83,17 @@ _EXPECTED_GATING_SWITCH_DEPENDENTS: dict[str, frozenset[str]] = {
     "model.physics.emissions": frozenset({
         "physics_params",
         "option_dependencies",
-        "disabled_scheme_nullification",
     }),
     "model.physics.storage_heat": frozenset({
         "vertical_layer_dimensions",
         "physics_params",
         "option_dependencies",
-        "disabled_scheme_nullification",
     }),
     "model.physics.ohm_inc_qf": frozenset({
         "physics_params",
         "option_dependencies",
     }),
-    "model.physics.ehc_surface_coupling": frozenset({
-        "disabled_scheme_nullification",
-    }),
+    "model.physics.ehc_surface_coupling": frozenset(),
     "model.physics.roughness_length_momentum": frozenset({
         "physics_params",
     }),
@@ -168,6 +162,10 @@ _EXPECTED_GATING_SWITCH_DEPENDENTS: dict[str, frozenset[str]] = {
         for day in IRRIGATION_WEEKDAYS
     },
 }
+
+
+def _dump_yaml(data, **kwargs):
+    return yaml.dump(data, Dumper=getattr(yaml, "CSafeDumper", yaml.SafeDumper), **kwargs)
 
 
 @lru_cache(maxsize=1)
@@ -540,6 +538,7 @@ def test_direct_planner_entry_points_hold_back_on_malformed_switch() -> None:
         assert len(invalid) == 1, (label, invalid)
         assert invalid[0].path == "model.physics.stebbs.enabled"
         by_id = {rec.rule_id: rec for rec in rec_list}
+        assert by_id["disabled_scheme_nullification"].status == "completed"
         for rid in _STEBBS_PLANNER_RULES:
             assert by_id[rid].status == "skipped", (label, rid, by_id[rid])
             assert by_id[rid].blocked_by == ("model.physics.stebbs.enabled",), (
@@ -615,7 +614,7 @@ def test_staged_file_outputs_preserve_single_invalid_switch_error(
     cfg = _fresh_sample()
     written_path = _mutate_switch(cfg, switch_pattern, invalid_value)
     cfg_path = tmp_path / "case.yml"
-    cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    cfg_path.write_text(_dump_yaml(cfg, sort_keys=False), encoding="utf-8")
 
     report = validate_config(
         cfg_path,
@@ -686,6 +685,7 @@ def test_staged_file_outputs_preserve_single_invalid_switch_error(
     assert written_path in txt_report.read_text(encoding="utf-8")
 
 
+@pytest.mark.medium
 @pytest.mark.parametrize(
     "capacitance_value",
     [
@@ -857,7 +857,7 @@ def test_invalid_snow_selector_direct_helpers_and_cli_stop_on_error(
     _mutate_switch(cfg, "model.physics.snow", 999)
     yaml_path = tmp_path / "bad_snow.yml"
     yaml_path.write_text(
-        yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8"
+        _dump_yaml(cfg, sort_keys=False), encoding="utf-8"
     )
 
     result = CliRunner().invoke(
@@ -884,6 +884,8 @@ def test_invalid_snow_selector_direct_helpers_and_cli_stop_on_error(
     ), envelope
 
 
+@pytest.mark.core
+@pytest.mark.slow
 def test_planners_without_errors_collector_run_when_enabled_and_block_invalid_switches() -> (
     None
 ):
@@ -991,3 +993,27 @@ def test_deprecated_stebbs_same_switches_allow_null_and_block_on_malformed() -> 
             assert records[rid]["blocked_by"] == [
                 "model.physics.stebbs.same_albedo_wall"
             ], (bad_val, rid, records[rid])
+
+
+@pytest.mark.parametrize("pipeline", ["B", None])
+@pytest.mark.parametrize("mode", ["public", "dev"])
+@pytest.mark.parametrize("leaf", ["capacitance", "setpoint", "same_albedo_wall", "same_albedo_roof", "same_emissivity_wall", "same_emissivity_roof"])
+@pytest.mark.parametrize("raw,invalid", [
+    (True, True), ({"value": True}, True), ([], True), (float("nan"), True),
+    ({"value": "NaN"}, True), ({"value": 1, "extra": 2}, True),
+    ({"value": 1, "ref": 5}, True), (None, False), (1, False),
+    ("constant", False), (3.25, False),
+])
+def test_r8_disabled_selector_publication(pipeline, mode, leaf, raw, invalid):
+    # Only selector publication is under test. Keep every mode and phase
+    # combination without repeatedly constructing unrelated site profiles.
+    cfg = {"model": {"physics": {"stebbs": {"enabled": False, leaf: raw}}}}
+    physics = cfg["model"]["physics"]
+    physics.update(storage_heat=0, ohm_inc_qf=None, ehc_surface_coupling=None)
+    kwargs = {"pipeline": pipeline, "_internal": True} if pipeline else {}
+    report = validate_config(cfg, mode=mode, **kwargs)
+    errors = [i.yaml_path for i in _all_issues(report)
+              if i.code == "VALIDATOR.INVALID_FIELD_VALUE"]
+    if leaf.startswith("same_") and raw in (True, {"value": True}):
+        invalid = False
+    assert errors == ([f"model.physics.stebbs.{leaf}"] if invalid else [])

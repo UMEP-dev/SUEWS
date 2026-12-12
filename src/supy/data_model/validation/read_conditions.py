@@ -737,21 +737,23 @@ def _lookup(config: Any, segments: list[str]) -> Any:
     for seg in segments:
         if value is None:
             return None
-        if isinstance(value, RefValue):
-            value = value.value
-        if isinstance(value, list):
+        if isinstance(value, RefValue) or (type(value).__name__ == "ReadOnlyModelProxy" and hasattr(value, "ref")):
+            return None
+        if isinstance(value, (list, tuple)):
             try:
                 value = value[int(seg)]
             except (ValueError, IndexError):
                 return None
         elif isinstance(value, Mapping):
+            if "value" in value:
+                return None
             value = value.get(seg)
         else:
             value = getattr(value, seg, None)
-    if isinstance(value, RefValue):
-        value = value.value
-    elif isinstance(value, Mapping) and "value" in value:
-        value = value["value"]
+    if isinstance(value, RefValue) or type(value).__name__ == "ReadOnlyModelProxy" or (isinstance(value, Mapping) and "value" in value):
+        from .rules.typed_view import classify_entry  # ruff: ignore[import-outside-top-level]
+
+        value = classify_entry(value).or_none()
     return value
 
 

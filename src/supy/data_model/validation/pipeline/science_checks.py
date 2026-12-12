@@ -36,6 +36,7 @@ from ..applicability import (
     canonical_switch_path,
     capture_written_switch_paths,
     decide_catalogue_applicability,
+    flatten_valid_selectors,
 )
 from ..core.yaml_helpers import (
     DLSCheck,
@@ -51,17 +52,25 @@ from ..core.yaml_helpers import (
 from .document import (
     ConfigDocument,
     ConfigPatch,
-    apply_patches_in_place,
+    _apply_verified_patches_in_place,
+    _assert_no_aliased_containers,
     site_gridid as _doc_site_gridid,
     thaw_copy,
 )
 from .patch_normaliser import (
     PatchConflict,
     PatchConflictError,
+    _resolve_patch_tokens,
+    _strict_equal,
     detect_patch_conflicts,
 )
 from .patches import (
     PatchPlan,
+    SiteIdentityIndex,
+    _at_target_temperature,
+    _replay_scope,
+    _staged_replay_states,
+    _unsafe_wall_targets,
     PlannedAdjustment,
     detect_wwr_same_surface_contradictions,
     get_season,
@@ -74,6 +83,7 @@ from .patches import (
     plan_soilstore_initialisation_patches,
     plan_stebbsmethod_wwr_patches,
     plan_surface_temperature_patches,
+    science_group_key,
 )
 from .structure_checks import forcing_date_bounds
 from ..catalogue import (
@@ -169,7 +179,9 @@ def evaluate_skipped_planner_applicability(
             extra_results.append(invalid_field_result(exc))
     return records, extra_results
 
+
 DEFAULT_MAX_FIX_RECHECK_ROUNDS = 5
+
 
 @dataclass
 class ScientificAdjustment:
@@ -340,9 +352,7 @@ VALID_SCIENCE_FIX_MODES = {"suggest", "apply", "off"}
 def _normalise_science_fixes(science_fixes: str) -> str:
     science_fixes = (science_fixes or "suggest").lower()
     if science_fixes not in VALID_SCIENCE_FIX_MODES:
-        raise ValueError(
-            "science_fixes must be one of: suggest, apply, off"
-        )
+        raise ValueError("science_fixes must be one of: suggest, apply, off")
     return science_fixes
 
 
@@ -350,7 +360,10 @@ def _science_source(parameter: str, reason: str) -> str:
     parameter_lower = parameter.lower()
     reason_lower = reason.lower()
 
-    if parameter_lower.startswith("initial_states") or "air_temperature" in parameter_lower:
+    if (
+        parameter_lower.startswith("initial_states")
+        or "air_temperature" in parameter_lower
+    ):
         return (
             "CRU TS climatology-derived initialisation heuristic; may be inappropriate "
             "for observed initial states, spin-up workflows, historical weather cases, "
@@ -361,7 +374,11 @@ def _science_source(parameter: str, reason: str) -> str:
             "CRU TS climatology-derived STEBBS initialisation heuristic; review against "
             "observed building states, spin-up workflows, and case-specific assumptions."
         )
-    if parameter_lower in {"timezone", "anthropogenic_emissions.startdls", "anthropogenic_emissions.enddls"}:
+    if parameter_lower in {
+        "timezone",
+        "anthropogenic_emissions.startdls",
+        "anthropogenic_emissions.enddls",
+    }:
         return (
             "Timezone and daylight-saving calculation from site coordinates; review for "
             "historical timezone settings, policy changes, and local case-study choices."
@@ -493,8 +510,6 @@ def validate_phase_b_inputs(
             raise FileNotFoundError(f"Required file not found: {file_path}")
 
     try:
-        from ...core.physics_families import flatten_physics_in_config
-
         uptodate_data = _load_phase_b_input(uptodate_yaml_file)
         user_data = load_user_yaml_normalised(user_yaml_file)
 
@@ -502,8 +517,8 @@ def validate_phase_b_inputs(
             standard_data = safe_load_yaml(f)
 
         # Collapse readable physics names for raw-dict science checks.
-        flatten_physics_in_config(user_data)
-        flatten_physics_in_config(standard_data)
+        flatten_valid_selectors(user_data)
+        flatten_valid_selectors(standard_data)
 
     except yaml.YAMLError as e:
         raise ValueError(f"Invalid YAML format: {e}")
@@ -661,7 +676,9 @@ def validate_irrigation_parameters(
 
 def check_missing_vegetation_albedo(yaml_data: dict) -> List[ValidationResult]:
     """Delegate to the canonical vegetation-albedo rule in ``catalogue.other_rules``."""
-    return _rules_check_missing_vegetation_albedo(ValidationContext(yaml_data=yaml_data))
+    return _rules_check_missing_vegetation_albedo(
+        ValidationContext(yaml_data=yaml_data)
+    )
 
 
 def get_mean_monthly_air_temperature(
@@ -722,13 +739,14 @@ def get_mean_monthly_air_temperature(
             # Re-raise validation errors
             raise
 
+
 def get_monthly_air_temperature_diffmax(
     lat: float, lon: float, spatial_res: float = 0.5
 ) -> Optional[float]:
     """
     Calculate the maximum difference between mean monthly air temperatures
-    using CRU TS4.06 climatological data. This is defined as the difference 
-    between the warmest and coldest mean monthly temperature within the annual 
+    using CRU TS4.06 climatological data. This is defined as the difference
+    between the warmest and coldest mean monthly temperature within the annual
     cycle at the specified location.
 
     Parameters
@@ -772,6 +790,7 @@ def get_monthly_air_temperature_diffmax(
             return None
         else:
             raise
+
 
 def get_mean_annual_air_temperature(
     lat: float, lon: float, spatial_res: float = 0.5
@@ -853,11 +872,12 @@ def update_temperature_parameters(
     element: dict, avg_temp: float
 ) -> Tuple[dict, List[str]]:
     """Update temperature-related parameters ('temperature', 'tsfc', 'tin') in a dict element."""
+    _assert_no_aliased_containers(element)
     updated_params = []
 
     if "temperature" in element:
         current_temp = get_ref_or_bare(element, "temperature")
-        if current_temp != [avg_temp] * 5:
+        if not _at_target_temperature(current_temp, avg_temp):
             set_ref_or_bare(element, "temperature", [avg_temp] * 5)
             updated_params.append("temperature")
 
@@ -876,10 +896,14 @@ def update_temperature_parameters(
     return element, updated_params
 
 
+# These adjust_* functions consume their own plan immediately. Replanning
+# here would read the climate data twice for each site. Returned patches
+# retain their evidence for any subsequent replay.
 def adjust_surface_temperatures(
     yaml_data: dict, start_date: str
 ) -> Tuple[dict, List[ScientificAdjustment]]:
     """Set initial surface temperatures based on location and season (delegates to ``patches``)."""
+    _assert_no_aliased_containers(yaml_data)
     plan = plan_surface_temperature_patches(
         yaml_data,
         start_date,
@@ -887,7 +911,7 @@ def adjust_surface_temperatures(
         get_diffmax_temp=get_monthly_air_temperature_diffmax,
         get_annual_temp=get_mean_annual_air_temperature,
     )
-    plan.apply_to_dict(yaml_data, in_place=True)
+    _apply_verified_patches_in_place(yaml_data, plan.patches)
     return yaml_data, _to_scientific_adjustments(plan.adjustments)
 
 
@@ -895,8 +919,9 @@ def adjust_land_cover_fractions(
     yaml_data: dict,
 ) -> Tuple[dict, List[ScientificAdjustment]]:
     """Auto-fix small floating-point errors in surface fractions (delegates to ``patches``)."""
+    _assert_no_aliased_containers(yaml_data)
     plan = plan_land_cover_fraction_patches(yaml_data)
-    plan.apply_to_dict(yaml_data, in_place=True)
+    _apply_verified_patches_in_place(yaml_data, plan.patches)
     return yaml_data, _to_scientific_adjustments(plan.adjustments)
 
 
@@ -904,8 +929,9 @@ def adjust_model_dependent_nullification(
     yaml_data: dict,
 ) -> Tuple[dict, List[ScientificAdjustment]]:
     """Nullify parameters for disabled model options (delegates to ``patches``)."""
+    _assert_no_aliased_containers(yaml_data)
     plan = plan_model_dependent_nullification_patches(yaml_data)
-    plan.apply_to_dict(yaml_data, in_place=True)
+    _apply_verified_patches_in_place(yaml_data, plan.patches)
     return yaml_data, _to_scientific_adjustments(plan.adjustments)
 
 
@@ -913,8 +939,9 @@ def adjust_seasonal_parameters(
     yaml_data: dict, start_date: str, model_year: int
 ) -> Tuple[dict, List[ScientificAdjustment]]:
     """Apply seasonal LAI, snowalb, vegetation albedo, DLS, and timezone patches."""
+    _assert_no_aliased_containers(yaml_data)
     plan = plan_seasonal_patches(yaml_data, start_date, model_year, dls_cls=DLSCheck)
-    plan.apply_to_dict(yaml_data, in_place=True)
+    _apply_verified_patches_in_place(yaml_data, plan.patches)
     return yaml_data, _to_scientific_adjustments(plan.adjustments)
 
 
@@ -922,8 +949,9 @@ def adjust_model_option_rcmethod(
     yaml_data: dict,
 ) -> Tuple[dict, List[ScientificAdjustment]]:
     """Adjust outer heat-capacity fractions when ``capacitance == 0`` (delegates to ``patches``)."""
+    _assert_no_aliased_containers(yaml_data)
     plan = plan_rcmethod_patches(yaml_data)
-    plan.apply_to_dict(yaml_data, in_place=True)
+    _apply_verified_patches_in_place(yaml_data, plan.patches)
     return yaml_data, _to_scientific_adjustments(plan.adjustments)
 
 
@@ -933,10 +961,11 @@ def adjust_model_option_setpointmethod(
     skip_when_stebbs_off: bool = True,
 ) -> Tuple[dict, List[ScientificAdjustment]]:
     """Nullify unused setpoint scalars or profiles based on ``stebbs.setpoint``."""
+    _assert_no_aliased_containers(yaml_data)
     plan = plan_setpointmethod_patches(
         yaml_data, skip_when_stebbs_off=skip_when_stebbs_off
     )
-    plan.apply_to_dict(yaml_data, in_place=True)
+    _apply_verified_patches_in_place(yaml_data, plan.patches)
     return yaml_data, _to_scientific_adjustments(plan.adjustments)
 
 
@@ -944,8 +973,9 @@ def adjust_model_option_stebbsmethod(
     yaml_data: dict,
 ) -> Tuple[dict, List[ScientificAdjustment]]:
     """Nullify WWR-dependent window or external wall parameters when STEBBS is active."""
+    _assert_no_aliased_containers(yaml_data)
     plan = plan_stebbsmethod_wwr_patches(yaml_data)
-    plan.apply_to_dict(yaml_data, in_place=True)
+    _apply_verified_patches_in_place(yaml_data, plan.patches)
     return yaml_data, _to_scientific_adjustments(plan.adjustments)
 
 
@@ -953,8 +983,9 @@ def adjust_soilstore_initialisation(
     yaml_data: dict,
 ) -> Tuple[dict, List[ScientificAdjustment]]:
     """Initialise missing or zero non-water ``soilstore_id`` from ``soilstorecap``."""
+    _assert_no_aliased_containers(yaml_data)
     plan = plan_soilstore_initialisation_patches(yaml_data)
-    plan.apply_to_dict(yaml_data, in_place=True)
+    _apply_verified_patches_in_place(yaml_data, plan.patches)
     return yaml_data, _to_scientific_adjustments(plan.adjustments)
 
 
@@ -1022,12 +1053,8 @@ def _canonicalise_for_fingerprint(
             if isinstance(value, Mapping):
                 encoded_items: list[tuple[str, Any, Any]] = []
                 for k, v in value.items():
-                    canon_k = _canonicalise_for_fingerprint(
-                        k, _active_ids=_active_ids
-                    )
-                    canon_v = _canonicalise_for_fingerprint(
-                        v, _active_ids=_active_ids
-                    )
+                    canon_k = _canonicalise_for_fingerprint(k, _active_ids=_active_ids)
+                    canon_v = _canonicalise_for_fingerprint(v, _active_ids=_active_ids)
                     sort_key = json.dumps(canon_k, separators=(",", ":"))
                     encoded_items.append((sort_key, canon_k, canon_v))
                 encoded_items.sort(key=lambda item: item[0])
@@ -1035,12 +1062,11 @@ def _canonicalise_for_fingerprint(
             tag = "frozenset" if isinstance(value, frozenset) else "set"
             encoded_elems: list[tuple[str, Any]] = []
             for elem in value:
-                canon_e = _canonicalise_for_fingerprint(
-                    elem, _active_ids=_active_ids
-                )
-                encoded_elems.append(
-                    (json.dumps(canon_e, separators=(",", ":")), canon_e)
-                )
+                canon_e = _canonicalise_for_fingerprint(elem, _active_ids=_active_ids)
+                encoded_elems.append((
+                    json.dumps(canon_e, separators=(",", ":")),
+                    canon_e,
+                ))
             encoded_elems.sort(key=lambda item: item[0])
             return [tag, [e for _, e in encoded_elems]]
         finally:
@@ -1052,9 +1078,7 @@ def _canonicalise_for_fingerprint(
                 "ndarray",
                 str(value.dtype),
                 list(value.shape),
-                _canonicalise_for_fingerprint(
-                    value.tolist(), _active_ids=_active_ids
-                ),
+                _canonicalise_for_fingerprint(value.tolist(), _active_ids=_active_ids),
             ]
         except Exception:
             pass
@@ -1159,6 +1183,7 @@ def run_fix_recheck_loop(
     if max_rounds < 1:
         raise ValueError(f"max_rounds must be >= 1, got {max_rounds}")
 
+    _assert_no_aliased_containers(yaml_data)
     working = thaw_copy(yaml_data)
     current_fp = _fingerprint_or_record_error(working, errors)
     if current_fp is None:
@@ -1248,6 +1273,8 @@ def _plan_all_scientific_patches(
     records: Optional[List[RuleEvaluationRecord]] = None,
     apply_changes: bool = False,
     written_paths: Mapping[str, str] | None = None,
+    selected_rules: set[str] | None = None,
+    identities: SiteIdentityIndex | None = None,
     already_reported_paths: frozenset[str] = frozenset(),
 ) -> Tuple[Optional[dict], List[ScientificAdjustment]]:
     """Run all Phase B planners cleanly with optional bounded conflict-checked application.
@@ -1268,12 +1295,13 @@ def _plan_all_scientific_patches(
         (
             "adjust_surface_temperatures",
             ("initial_state_temperatures",),
-            lambda data: plan_surface_temperature_patches(
+            lambda data, **kw: plan_surface_temperature_patches(
                 data,
                 start_date,  # type: ignore[arg-type]
                 get_monthly_temp=get_mean_monthly_air_temperature,
                 get_diffmax_temp=get_monthly_air_temperature_diffmax,
                 get_annual_temp=get_mean_annual_air_temperature,
+                **kw,
             ),
             (start_date,),
             True,
@@ -1295,11 +1323,12 @@ def _plan_all_scientific_patches(
         (
             "adjust_seasonal_parameters",
             ("seasonal_lai_albedo", "dls_timezone_fix"),
-            lambda data: plan_seasonal_patches(
+            lambda data, **kw: plan_seasonal_patches(
                 data,
                 start_date,  # type: ignore[arg-type]
                 effective_year,  # type: ignore[arg-type]
                 dls_cls=DLSCheck,
+                **kw,
             ),
             (start_date, effective_year),
             True,
@@ -1314,8 +1343,8 @@ def _plan_all_scientific_patches(
         (
             "adjust_model_option_setpointmethod",
             ("setpoint_cleanup",),
-            lambda data: plan_setpointmethod_patches(
-                data, skip_when_stebbs_off=True
+            lambda data, **kw: plan_setpointmethod_patches(
+                data, skip_when_stebbs_off=True, **kw
             ),
             (),
             False,
@@ -1335,6 +1364,9 @@ def _plan_all_scientific_patches(
             False,
         ),
     ]
+
+    if selected_rules is not None:
+        steps = [step for step in steps if selected_rules.intersection(step[1])]
 
     step_records: dict[str, RuleEvaluationRecord] = {}
     issue_counts: dict[str, int] = {}
@@ -1388,8 +1420,7 @@ def _plan_all_scientific_patches(
 
     # Fast pure path when no adjust_* helper was monkeypatched.
     any_override = any(
-        globals()[name] is not _DEFAULT_ADJUST_FUNCS[name]
-        for name, _, _, _, _ in steps
+        globals()[name] is not _DEFAULT_ADJUST_FUNCS[name] for name, _, _, _, _ in steps
     )
 
     planner_catalogue_items = [
@@ -1425,8 +1456,10 @@ def _plan_all_scientific_patches(
                 errors.append(rule_blocked_result(rid, blocked_by))
 
     if not any_override:
+
         def _build_plan_once(target_data: dict) -> PatchPlan:
             combined = PatchPlan()
+            index = identities or SiteIdentityIndex(target_data)
             decisions: dict[str, Any] = {}
             invalid_fields: dict[str, InvalidFieldValue] = {}
             if isinstance(target_data, Mapping):
@@ -1460,7 +1493,7 @@ def _plan_all_scientific_patches(
                         )
                     continue
                 try:
-                    step_plan = planner(target_data)
+                    step_plan = planner(target_data, _identities=index)
                 except InvalidFieldValue as exc:
                     invalid_fields.setdefault(exc.path, exc)
                     _record_step_blocked(step_rule_ids, (exc.path,))
@@ -1509,9 +1542,7 @@ def _plan_all_scientific_patches(
             if errors is None:
                 raise
             logger_supy.debug("Phase B patch application failed", exc_info=True)
-            errors.append(
-                rule_crash_result("patch application", "apply_patches", exc)
-            )
+            errors.append(rule_crash_result("patch application", "apply_patches", exc))
             _finalise_records()
             return thaw_copy(yaml_data), []
 
@@ -1597,6 +1628,7 @@ def run_scientific_adjustment_pipeline(
     already_reported_paths: frozenset[str] = frozenset(),
 ) -> Tuple[dict, List[ScientificAdjustment]]:
     """Apply automatic scientific corrections in a single patch pass."""
+    _assert_no_aliased_containers(yaml_data)
     updated_data, adjustments = _plan_all_scientific_patches(
         yaml_data,
         start_date,
@@ -1622,6 +1654,7 @@ def collect_science_suggestions(
     already_reported_paths: frozenset[str] = frozenset(),
 ) -> List[ScienceSuggestion]:
     """Collect scientific initialisation suggestions without copying or mutating *yaml_data*."""
+    _assert_no_aliased_containers(yaml_data)
     _, adjustments = _plan_all_scientific_patches(
         yaml_data,
         start_date,
@@ -1633,6 +1666,94 @@ def collect_science_suggestions(
         already_reported_paths=already_reported_paths,
     )
     return [_adjustment_to_suggestion(adjustment) for adjustment in adjustments]
+
+
+def _current_plans(data, rules, start_date, model_year, identities):
+    if not rules:
+        return {}
+    _, planned = _plan_all_scientific_patches(
+        data, start_date, model_year, selected_rules=rules, errors=[], identities=identities
+    )
+    return {science_group_key(adj): adj for adj in planned}
+
+
+def _requires_replay_check(item):
+    return (
+        not item.patches
+        or item.physics
+        or item.destructive
+        or item.rule_id in PHASE_B_PLANNER_RULE_IDS
+        or any(
+            p.replay is not None or p.action in {"delete", "nullify_tree"}
+            for p in item.patches
+        )
+    )
+
+
+def _current_suggestions(data, suggestions, start_date, model_year, errors):
+    """Discard stale selections as units and recheck the surviving batch."""
+    # Report malformed paths as a batch error before the conservative wall
+    # scan can misclassify them as a conflict and leave a partial selection.
+    for item in suggestions:
+        for patch in item.patches:
+            _resolve_patch_tokens(patch)
+    rules = {s.rule_id for s in suggestions if _requires_replay_check(s)}
+    identities = SiteIdentityIndex(data)
+    current = _current_plans(data, rules, start_date, model_year, identities)
+
+    def check(state, item, index, plans=None, identity=None):
+        protected = next(_unsafe_wall_targets(state, [item]), None)
+        if protected is not None:
+            idx, gid, leaf = protected
+            _record_or_raise_oscillation(
+                "building_archetype.ratio_window_to_wall",
+                f"Current STEBBS settings protect {leaf} from this cleanup.",
+                "wwr_wall_window_cleanup",
+                errors,
+                site_index=idx,
+                site_gridid=gid,
+            )
+            return None
+        if not _requires_replay_check(item):
+            return item
+        if plans is None:
+            plans = _current_plans(
+                _replay_scope(state, item.patches), {item.rule_id}, start_date, model_year, index
+            )
+        fresh = plans.get(science_group_key(item))
+        replay = item.patches[0].replay if item.patches else None
+        if (
+            replay is None
+            or fresh is None
+            or not _strict_equal(item.site_gridid, fresh.site_gridid)
+            or not replay.matches(
+                state, fresh, item.patches, planned_identity=identity, identities=index
+            )
+        ):
+            _record_or_raise_oscillation(
+                item.parameter,
+                "The current configuration no longer permits this science adjustment.",
+                item.rule_id,
+                errors,
+                site_index=item.site_index,
+                site_gridid=item.site_gridid,
+            )
+            return None
+        return _adjustment_to_suggestion(fresh)
+
+    selected = [fresh for s in suggestions if (fresh := check(data, s, identities, current))]
+    while selected:
+        groups = [item.patches for item in selected]
+        for i, state, identity, index in _staged_replay_states(
+            data, groups, identities=identities
+        ):
+            if check(state, selected[i], index, identity=identity) is None:
+                # Removing a write changes both prefix and suffix evidence.
+                del selected[i]
+                break
+        else:
+            break
+    return selected
 
 
 def apply_science_suggestions(
@@ -1647,8 +1768,9 @@ def apply_science_suggestions(
     - Passing ``suggestions=[]`` applies nothing and returns an unmodified copy.
     - Passing ``suggestions=None`` runs the full scientific adjustment pipeline.
     - Passing suggestions produced by :func:`collect_science_suggestions` applies
-      only their originating :class:`ConfigPatch` records without recomputing
-      climatology or timezone lookups.
+      only selected writes, rechecking each group against its current inputs.
+    - A parameter name alone cannot authorise a new plan. Selections with
+      no attached writes are reported as stale.
     """
     if suggestions is None:
         return run_scientific_adjustment_pipeline(
@@ -1657,129 +1779,52 @@ def apply_science_suggestions(
     if not suggestions:
         return thaw_copy(yaml_data), []
 
-    # Enforce WWR=1 vs same_*_wall=1 contradiction guard ONLY for the sites and
-    # wall fields actually targeted by the selected suggestions (both attached-patch
-    # and hand-constructed fallback paths).
-    _wall_conflict_fields = {
-        "reflectivity_wall_external",
-        "emissivity_wall_external",
-    }
-    _wall_path_re = re.compile(
-        r"^sites\[(\d+)\]\.properties\.(?:building_archetype|stebbs)\.(\w+)(?:$|\.)"
-    )
-    targeted_wall_fields: set[tuple[Optional[int], str]] = set()
-    for item in suggestions:
-        item_patches = getattr(item, "patches", ())
-        if item_patches:
-            for patch in item_patches:
-                match = _wall_path_re.match(patch.path)
-                if match and match.group(2) in _wall_conflict_fields:
-                    targeted_wall_fields.add((int(match.group(1)), match.group(2)))
-        else:
-            param_field = (
-                item.parameter.split(".", 1)[1]
-                if "." in item.parameter
-                else item.parameter
-            )
-            if param_field in _wall_conflict_fields:
-                targeted_wall_fields.add((item.site_index, param_field))
-
-    if targeted_wall_fields:
-        contradictions = detect_wwr_same_surface_contradictions(yaml_data)
-        matching_contradictions = [
-            (site_idx, gid, msg)
-            for site_idx, gid, msg in contradictions
-            if (
-                "same_albedo_wall=1" in msg
-                and (
-                    (site_idx, "reflectivity_wall_external") in targeted_wall_fields
-                    or (None, "reflectivity_wall_external") in targeted_wall_fields
-                )
-            )
-            or (
-                "same_emissivity_wall=1" in msg
-                and (
-                    (site_idx, "emissivity_wall_external") in targeted_wall_fields
-                    or (None, "emissivity_wall_external") in targeted_wall_fields
-                )
-            )
-        ]
-        if matching_contradictions:
-            for site_idx, gid, msg in matching_contradictions:
-                _record_or_raise_oscillation(
-                    "building_archetype.ratio_window_to_wall",
-                    msg,
-                    "wwr_wall_window_cleanup",
-                    errors,
-                    site_index=site_idx,
-                    site_gridid=gid,
-                )
-            return thaw_copy(yaml_data), []
-
-    if all(getattr(item, "patches", ()) for item in suggestions):
-        patches: List[ConfigPatch] = [
-            patch for item in suggestions for patch in item.patches
-        ]
-        applied_adjustments = [
-            ScientificAdjustment(
-                parameter=item.parameter,
-                site_index=item.site_index,
-                site_gridid=item.site_gridid,
-                old_value=item.old_value,
-                new_value=item.suggested_value,
-                reason=item.message,
-                patches=item.patches,
-                physics=item.physics,
-                destructive=item.destructive,
-                rule_id=item.rule_id,
-                fix_kind=item.fix_kind,
-            )
-            for item in suggestions
-        ]
-        try:
-            conflicts = detect_patch_conflicts(patches, target=yaml_data)
-            if conflicts:
-                _record_or_raise_patch_conflicts(conflicts, errors)
-                return thaw_copy(yaml_data), []
-            copied = thaw_copy(yaml_data)
-            apply_patches_in_place(copied, patches)
-            return copied, applied_adjustments
-        except Exception as exc:
-            if errors is None:
-                raise
-            logger_supy.debug(
-                "Phase B selected-suggestion patch application failed", exc_info=True
-            )
-            errors.append(
-                rule_crash_result("patch application", "apply_science_suggestions", exc)
-            )
-            return thaw_copy(yaml_data), []
-
-    # Fallback for hand-constructed ScienceSuggestion objects without attached patches:
-    # plan and filter to the caller's selected (parameter, site_index) pairs.
-    selected_keys = {(item.parameter, item.site_index) for item in suggestions}
-    _, planned_adjustments = _plan_all_scientific_patches(
-        yaml_data, start_date, model_year, errors=errors, apply_changes=False
-    )
-    matched = [
-        adj
-        for adj in planned_adjustments
-        if (adj.parameter, adj.site_index) in selected_keys
-    ]
-    if not matched:
-        return thaw_copy(yaml_data), []
-    matched_patches = [patch for adj in matched for patch in adj.patches]
+    _assert_no_aliased_containers(yaml_data)
+    copied = thaw_copy(yaml_data)
     try:
-        conflicts = detect_patch_conflicts(matched_patches, target=yaml_data)
+        suggestions = list(
+            _current_suggestions(copied, suggestions, start_date, model_year, errors)
+        )
+    except (TypeError, ValueError) as exc:
+        if errors is None:
+            raise
+        errors.append(
+            rule_crash_result("patch application", "apply_science_suggestions", exc)
+        )
+        return thaw_copy(yaml_data), []
+    patches: List[ConfigPatch] = [
+        patch for item in suggestions for patch in item.patches
+    ]
+    applied_adjustments = [
+        ScientificAdjustment(
+            parameter=item.parameter,
+            site_index=item.site_index,
+            site_gridid=item.site_gridid,
+            old_value=item.old_value,
+            new_value=item.suggested_value,
+            reason=item.message,
+            patches=item.patches,
+            physics=item.physics,
+            destructive=item.destructive,
+            rule_id=item.rule_id,
+            fix_kind=item.fix_kind,
+        )
+        for item in suggestions
+    ]
+    try:
+        conflicts = detect_patch_conflicts(patches, target=copied)
         if conflicts:
             _record_or_raise_patch_conflicts(conflicts, errors)
             return thaw_copy(yaml_data), []
-        copied = thaw_copy(yaml_data)
-        apply_patches_in_place(copied, matched_patches)
-        return copied, matched
+        # _current_suggestions already replanned with the current date and year.
+        _apply_verified_patches_in_place(copied, patches)
+        return copied, applied_adjustments
     except Exception as exc:
         if errors is None:
             raise
+        logger_supy.debug(
+            "Phase B selected-suggestion patch application failed", exc_info=True
+        )
         errors.append(
             rule_crash_result("patch application", "apply_science_suggestions", exc)
         )
@@ -1907,9 +1952,7 @@ def create_science_report(
                 if warning.site_gridid is not None
                 else ""
             )
-            report_lines.append(
-                f"-- {warning.parameter}{site_ref}: {warning.message}"
-            )
+            report_lines.append(f"-- {warning.parameter}{site_ref}: {warning.message}")
         report_lines.append("")
 
     if suggestions:
@@ -1948,12 +1991,12 @@ def create_science_report(
                 # For nullify_tree patches, count the nullified leaf parameters
                 # recorded in the reason string; otherwise count individual patches.
                 if any(p.action == "nullify_tree" for p in adjustment.patches):
-                    import re
-
                     match = re.search(
                         r"nullified (\d+)(?: related)? parameters", adjustment.reason
                     )
-                    total_params_changed += int(match.group(1)) if match else len(adjustment.patches)
+                    total_params_changed += (
+                        int(match.group(1)) if match else len(adjustment.patches)
+                    )
                 else:
                     total_params_changed += len(adjustment.patches)
             else:
@@ -1961,8 +2004,6 @@ def create_science_report(
                 if "temperature, tsfc, tin" in old_value_text:
                     total_params_changed += 3
                 elif "nullified" in adjustment.reason:
-                    import re
-
                     match = re.search(
                         r"nullified (\d+)(?: related)? parameters", adjustment.reason
                     )
@@ -2018,18 +2059,24 @@ def create_science_report(
         report_lines.append(f"- Note ({len(infos)}):")
         for info in infos:
             site_ref = (
-                f" at site [{info.site_gridid}]"
-                if info.site_gridid is not None
-                else ""
+                f" at site [{info.site_gridid}]" if info.site_gridid is not None else ""
             )
             report_lines.append(f"-- {info.parameter}{site_ref}: {info.message}")
         report_lines.append("")
 
-    if not errors and not warnings and not suggestions and not applied_lines and not infos:
+    if (
+        not errors
+        and not warnings
+        and not suggestions
+        and not applied_lines
+        and not infos
+    ):
         report_lines.append("## INFO")
         report_lines.append("- All scientific validation checks passed.")
         if science_fixes == "off":
-            report_lines.append("- Scientific transformation suggestions were disabled.")
+            report_lines.append(
+                "- Scientific transformation suggestions were disabled."
+            )
         report_lines.append("- Model physics parameters are consistent.")
         report_lines.append("- Geographic parameters are valid.")
 
@@ -2144,9 +2191,7 @@ def print_science_check_results(
     if infos:
         for info in infos:
             site_ref = (
-                f" at site [{info.site_gridid}]"
-                if info.site_gridid is not None
-                else ""
+                f" at site [{info.site_gridid}]" if info.site_gridid is not None else ""
             )
             print(f"  Note: {info.parameter}{site_ref}: {info.message}")
 
@@ -2262,11 +2307,9 @@ def run_science_check(
                         )
         uptodate_data = _load_phase_b_input(uptodate_yaml_file)
 
-        model_year, start_date, end_date, bound_notes = (
-            resolve_simulation_parameters(
-                uptodate_data,
-                Path(user_yaml_file).parent if user_yaml_file else None,
-            )
+        model_year, start_date, end_date, bound_notes = resolve_simulation_parameters(
+            uptodate_data,
+            Path(user_yaml_file).parent if user_yaml_file else None,
         )
 
         validation_context = ValidationContext(
@@ -2389,9 +2432,7 @@ def run_science_check(
                 post_results, eval_records = RulesRegistry(
                     context=post_ctx
                 ).run_validation_with_records(profile=mode)
-                pre_fix_infos = [
-                    r for r in rule_results if r.status == "INFO"
-                ]
+                pre_fix_infos = [r for r in rule_results if r.status == "INFO"]
                 post_info_keys = {
                     (r.parameter, r.site_index, r.message)
                     for r in post_results
@@ -2443,10 +2484,7 @@ def run_science_check(
         ]
     has_blocking_eval = any(
         rec.status == "incomplete"
-        or (
-            rec.status == "completed"
-            and (rec.blocks or rec.verdict == "needs_input")
-        )
+        or (rec.status == "completed" and (rec.blocks or rec.verdict == "needs_input"))
         for rec in eval_records
     )
     phase_b_blocked = bool(critical_errors or has_blocking_eval)
@@ -2505,7 +2543,9 @@ def run_science_check(
     if science_yaml_file and not phase_b_blocked:
         header = create_science_yaml_header(phase_a_performed)
         out_dir = os.path.dirname(os.path.abspath(science_yaml_file)) or "."
-        fd, tmp_path = tempfile.mkstemp(prefix=".suews_phase_b_", suffix=".yml", dir=out_dir)
+        fd, tmp_path = tempfile.mkstemp(
+            prefix=".suews_phase_b_", suffix=".yml", dir=out_dir
+        )
         try:
             with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
                 f.write(header)

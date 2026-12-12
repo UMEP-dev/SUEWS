@@ -1,7 +1,7 @@
 {
   "description": "AST inventory at 674dd36cb211933ee850de9c86b4fc93b3a83c7b. D1 includes switch-gated presence/finiteness; partial delegation stays pending. Engine keys cover direct boundary calls and every inline raise site (including aggregate raises), not approximate transitive leaf counts. See check_model_validator_delegation.py for ratchet maintenance.",
   "source_revision": "674dd36cb211933ee850de9c86b4fc93b3a83c7b",
-  "pending_ceiling": 56,
+  "pending_ceiling": 33,
   "entries": {
     "config.py:SUEWSConfig._bind_scheme_owner_refs": {
       "status": "out_of_scope:setter",
@@ -24,23 +24,20 @@
       "reason": "Rejects unknown root keys."
     },
     "config.py:SUEWSConfig._validate_soil_observation": {
-      "status": "pending",
-      "reason": "Observed-soil scheme gates layer bounds, store capacity and shared-grid consistency.",
-      "pr_slice": "P4"
+      "status": "delegates:soil_observation_consistency",
+      "reason": "Shares check_soil_observation with the catalogue."
     },
     "config.py:SUEWSConfig.set_default_vegetation_albedo": {
       "status": "out_of_scope:setter",
       "reason": "Initialises missing vegetation albedo from LAI."
     },
     "config.py:SUEWSConfig.set_surface_types_validation": {
-      "status": "pending",
-      "reason": "Sets surface types then checks water-distribution routing; mixed setter and validation.",
-      "pr_slice": "P4"
+      "status": "delegates:water_distribution_routing",
+      "reason": "Shares check_surface_water_distribution with the catalogue."
     },
     "config.py:SUEWSConfig.validate_albedo_ranges": {
-      "status": "pending",
-      "reason": "Vegetation minimum/maximum and initial albedo relations.",
-      "pr_slice": "P4"
+      "status": "delegates:vegetation_albedo_range",
+      "reason": "Shares check_vegetation_albedo_range with the catalogue."
     },
     "config.py:SUEWSConfig.validate_building_layers": {
       "status": "pending",
@@ -48,9 +45,8 @@
       "pr_slice": "P3c"
     },
     "config.py:SUEWSConfig.validate_deciduous_porosity_ranges": {
-      "status": "pending",
-      "reason": "Deciduous minimum/maximum porosity ordering.",
-      "pr_slice": "P4"
+      "status": "delegates:deciduous_porosity_range",
+      "reason": "Shares check_deciduous_porosity_range with the catalogue."
     },
     "config.py:SUEWSConfig.validate_dls_parameters": {
       "status": "pending",
@@ -68,19 +64,16 @@
       "pr_slice": "P3b"
     },
     "config.py:SUEWSConfig.validate_model_output_config": {
-      "status": "pending",
-      "reason": "Output frequency must be a positive timestep multiple.",
-      "pr_slice": "P1"
+      "status": "delegates:output_frequency_timestep",
+      "reason": "Shares check_output_frequency_timestep with the catalogue."
     },
     "config.py:SUEWSConfig.validate_model_output_timestamp_reference": {
-      "status": "pending",
-      "reason": "Output clock versus site timezone and DLS presence.",
-      "pr_slice": "P1"
+      "status": "delegates:output_daylight_timezone",
+      "reason": "Shares check_output_daylight_timezone with the catalogue."
     },
     "config.py:SUEWSConfig.validate_model_radiation_method": {
-      "status": "pending",
-      "reason": "Observed radiation with sample forcing warns.",
-      "pr_slice": "P1"
+      "status": "delegates:net_radiation_observed_ldown_sample_forcing",
+      "reason": "Shares check_observed_ldown_sample_forcing with the catalogue."
     },
     "config.py:SUEWSConfig.validate_parameter_completeness": {
       "status": "pending",
@@ -121,14 +114,12 @@
       "reason": "Normalises each ten-minute profile key; no scheme-gated presence check in this method."
     },
     "config.py:SUEWSConfig.warn_initial_soilstore_against_capacity": {
-      "status": "pending",
-      "reason": "Initial soilstore versus active-surface capacity.",
-      "pr_slice": "P4"
+      "status": "delegates:land_cover",
+      "reason": "Shares initial_soilstore_condition via check_initial_soilstore_against_capacity with the catalogue."
     },
     "engine:self._check_critical_null_physics_params": {
-      "status": "pending",
-      "reason": "Required physics options.",
-      "pr_slice": "P2"
+      "status": "delegates:critical_physics_nulls",
+      "reason": "Shares find_critical_physics_nulls with the catalogue."
     },
     "engine:self._check_critical_null_site_params": {
       "status": "pending",
@@ -141,14 +132,12 @@
       "pr_slice": "P8"
     },
     "engine:self._iter_drainage_coefficient_issues": {
-      "status": "pending",
-      "reason": "Active-surface drainage coefficients.",
-      "pr_slice": "P4"
+      "status": "delegates:drainage_coefficients",
+      "reason": "Shares check_drainage_coefficients with the catalogue."
     },
     "engine:self._validate_building_dyohm_lambda_c": {
-      "status": "pending",
-      "reason": "Building DyOHM requires positive lambda_c at execution.",
-      "pr_slice": "P2"
+      "status": "delegates:dyohm_storage_inputs",
+      "reason": "Shares check_dyohm_lambda_c_positive with the catalogue."
     },
     "engine:self._validate_conditional_parameters": {
       "status": "pending",
@@ -166,14 +155,12 @@
       "pr_slice": "P8"
     },
     "engine:self._validate_soil_observation": {
-      "status": "pending",
-      "reason": "Observed-soil scheme gates layer bounds, store capacity and shared-grid consistency.",
-      "pr_slice": "P4"
+      "status": "delegates:soil_observation_consistency",
+      "reason": "Shares check_soil_observation with the catalogue."
     },
     "engine:self._validate_storage": {
-      "status": "pending",
-      "reason": "DyOHM 6/7/8 fallback checks material and initial-state requirements.",
-      "pr_slice": "P2"
+      "status": "delegates:dyohm_storage_inputs",
+      "reason": "Shares check_dyohm_storage_inputs and check_dyohm_storage_net_radiation (option_dependencies) with the catalogue."
     },
     "engine:inline:_validate_engine_contracts:raise ValueError('; '.join(bound_errors))": {
       "status": "pending",
@@ -201,14 +188,12 @@
       "pr_slice": "P8"
     },
     "engine:self.validate_active_veg_lai_max": {
-      "status": "pending",
-      "reason": "Active vegetation requires positive finite lai_max.",
-      "pr_slice": "P4"
+      "status": "delegates:vegetation_lai_max_positive",
+      "reason": "Shares check_active_veg_lai_max with the catalogue."
     },
     "engine:self.validate_albedo_ranges": {
-      "status": "pending",
-      "reason": "Vegetation minimum/maximum and initial albedo relations.",
-      "pr_slice": "P4"
+      "status": "delegates:vegetation_albedo_range",
+      "reason": "Shares check_vegetation_albedo_range with the catalogue."
     },
     "engine:self.validate_building_layers": {
       "status": "pending",
@@ -216,9 +201,8 @@
       "pr_slice": "P3c"
     },
     "engine:self.validate_deciduous_porosity_ranges": {
-      "status": "pending",
-      "reason": "Deciduous minimum/maximum porosity ordering.",
-      "pr_slice": "P4"
+      "status": "delegates:deciduous_porosity_range",
+      "reason": "Shares check_deciduous_porosity_range with the catalogue."
     },
     "engine:self.validate_dls_parameters": {
       "status": "pending",
@@ -240,14 +224,12 @@
       "reason": "Shares check_land_cover_fraction_sum with the land_cover catalogue rule."
     },
     "engine:self.validate_model_output_config": {
-      "status": "pending",
-      "reason": "Output frequency must be a positive timestep multiple.",
-      "pr_slice": "P1"
+      "status": "delegates:output_frequency_timestep",
+      "reason": "Shares check_output_frequency_timestep with the catalogue."
     },
     "engine:self.validate_model_output_timestamp_reference": {
-      "status": "pending",
-      "reason": "Output clock versus site timezone and DLS presence.",
-      "pr_slice": "P1"
+      "status": "delegates:output_daylight_timezone",
+      "reason": "Shares check_output_daylight_timezone with the catalogue."
     },
     "engine:self.validate_non_null_ref_values": {
       "status": "pending",
@@ -270,9 +252,8 @@
       "pr_slice": "P6"
     },
     "engine:self.validate_soil_depths": {
-      "status": "pending",
-      "reason": "Active surface soil depth versus positive capacity.",
-      "pr_slice": "P4"
+      "status": "delegates:soil_depth_capacity",
+      "reason": "Shares check_zero_soil_depth with the catalogue."
     },
     "engine:self.validate_stebbs_parameters": {
       "status": "pending",
@@ -290,9 +271,8 @@
       "pr_slice": "P8"
     },
     "engine:self.validate_water_distributions": {
-      "status": "pending",
-      "reason": "Water-distribution routing checks shared with the model setter.",
-      "pr_slice": "P4"
+      "status": "delegates:water_distribution_routing",
+      "reason": "Shares check_surface_water_distribution with the catalogue."
     },
     "human_activity.py:AnthropogenicEmissions._contextualise_anthropogenic_emissions": {
       "status": "out_of_scope:setter",
@@ -311,9 +291,8 @@
       "reason": "Stashes and restores inactive irrigation values and owner context."
     },
     "model.py:ModelControl._check_stream_chunk_clock": {
-      "status": "pending",
-      "reason": "Stream chunk versus forcing and output clocks.",
-      "pr_slice": "P1"
+      "status": "delegates:output_stream_chunk",
+      "reason": "Shares check_stream_chunk with the catalogue."
     },
     "model.py:ModelPhysics._rename_physics_fields": {
       "status": "out_of_scope:setter",
@@ -324,14 +303,12 @@
       "reason": "Restores inactive physics values."
     },
     "model.py:OutputControl._check_stream_chunk": {
-      "status": "pending",
-      "reason": "Stream chunk requires compatible output frequency and clock; kernel has no catalogue rule yet.",
-      "pr_slice": "P1"
+      "status": "delegates:output_stream_chunk",
+      "reason": "Shares check_stream_chunk with the catalogue."
     },
     "model.py:OutputControl._warn_provisional_groups": {
-      "status": "pending",
-      "reason": "Provisional groups versus explicit opt-in.",
-      "pr_slice": "P1"
+      "status": "delegates:output_provisional_groups",
+      "reason": "Shares check_output_provisional_groups with the catalogue."
     },
     "model.py:StebbsPhysics._coerce_public_key_aliases": {
       "status": "out_of_scope:setter",
@@ -375,7 +352,7 @@
     },
     "site.py:SoilObservationConfig._contextualise_soil_observation": {
       "status": "out_of_scope:setter",
-      "reason": "A2 (@sunt05, 2026-12-12): Like the irrigation and SPARTACUS wrap helpers, this stashes inactive-scheme values and supplies placeholders for Pydantic required fields. The active cross-field check remains pending under SUEWSConfig._validate_soil_observation (P4, soil_observation_consistency). Reclassify this helper as pending if it independently rejects active-scheme inputs beyond Pydantic field requirements."
+      "reason": "A2 (@sunt05, 2026-12-12): Like the irrigation and SPARTACUS wrap helpers, this stashes inactive-scheme values and supplies placeholders for Pydantic required fields. The active cross-field check is delegated by SUEWSConfig._validate_soil_observation (P4, soil_observation_consistency). Reclassify this helper as pending if it independently rejects active-scheme inputs beyond Pydantic field requirements."
     },
     "site.py:SoilObservationConfig._finite_observation_values": {
       "status": "pending",

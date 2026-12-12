@@ -470,6 +470,7 @@ def test_module_abc_final_write_failure_keeps_all_phase_evidence(
         assert (_evidence(tmp_path) / f"updated{phase}_sample_config.yml").is_file()
 
 
+@pytest.mark.medium
 @pytest.mark.parametrize("position", [0, 1, 2])
 @pytest.mark.parametrize("previous_run", [False, True])
 def test_module_abc_publication_failure_rolls_back_and_retries(
@@ -634,8 +635,8 @@ def test_module_abc_reports_repeat_exactly_across_hash_seeds(
     for outputs, leftovers in runs:
         snapshots.append(outputs)
         # Under #2363, emissions=2 preserves QF-consumed CO2 metabolism/activity
-        # fields, nullifying the remaining 12 CO2-only parameters deterministically.
-        assert b"nullified 12 related parameters" in outputs["report_sample_config.txt"]
+        # fields. The 12 other parameters and 48 hourly traffic values are cleared.
+        assert b"nullified 60 related parameters" in outputs["report_sample_config.txt"]
         assert not leftovers
     assert snapshots[0] == snapshots[1] == snapshots[2]
 
@@ -665,6 +666,7 @@ def test_nullified_paths_keep_input_order_and_facts():
     ]
 
 
+@pytest.mark.medium
 @pytest.mark.parametrize("partial_cleanup", [False, True])
 def test_module_abc_cleanup_failure_keeps_published_success(
     tmp_path, sample_config, monkeypatch, capsys, partial_cleanup

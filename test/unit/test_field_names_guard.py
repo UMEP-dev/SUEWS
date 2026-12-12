@@ -393,7 +393,7 @@ def test_bridge_literal_guard_detects_case_projections(literal: str) -> None:
     assert _bridge_literal_hits(f'columns = [{literal!r}]') == [(1, literal)]
 
 
-def test_df_state_methods_contain_no_legacy_bridge_column_literals() -> None:
+def _bridge_exceptions():
     """Every source module derives legacy bridge names; non-bridge uses are explicit."""
     exceptions = {
         (
@@ -422,7 +422,7 @@ def test_df_state_methods_contain_no_legacy_bridge_column_literals() -> None:
         ): "Historical RunControl.nml header list for pre-YAML table conversion.",
     }
     exceptions.update({
-        ("data_model/core/config.py", "occupants"):
+        ("data_model/validation/rules/hard_invariants.py", "occupants"):
             "Current ArchetypeProperties field in the required-field list.",
         ("data_model/core/site.py", "occupants"):
             "Current ArchetypeProperties field in the integer-field list.",
@@ -444,7 +444,6 @@ def test_df_state_methods_contain_no_legacy_bridge_column_literals() -> None:
         "ohmincqf": 1,
         "netradiationmethod": 3,
         "stebbsmethod": 3,
-        "smdmethod": 1,
         "emissionsmethod": 1,
         "rcmethod": 2,
     }
@@ -468,6 +467,12 @@ def test_df_state_methods_contain_no_legacy_bridge_column_literals() -> None:
             "internal field_names.bridge_columns is not public user tutorial API."
         )
         expected_counts[key] = count
+    return exceptions, expected_counts
+
+
+def test_df_state_methods_contain_no_legacy_bridge_column_literals() -> None:
+    """Audit every source module against the bridge ledger."""
+    exceptions, expected_counts = _bridge_exceptions()
     exception_counts: Counter = Counter()
     violations: list[str] = []
     scan_files = [path for root in (_SRC_SUPY, _DOCS_DIR, _MCP_SRC)
@@ -706,11 +711,13 @@ def test_r1_bridge_guard_visits_consumer_roots(monkeypatch, root_name, literal):
     """Inject a lookup into each real scan root without changing repository files."""
     root = globals()[root_name]
     probe = root / "r1_probe.py"
-    original_glob = Path.rglob
+    exception_files = {_REPO_ROOT / path for path, _ in _bridge_exceptions()[0]}
     original_read = Path.read_text
 
     def rglob(path, pattern):
-        yield from original_glob(path, pattern)
+        # The unpatched guard scans all files. Keep each injected case to
+        # its probe and the files containing the required exceptions.
+        yield from (file for file in exception_files if file.is_relative_to(path))
         if path == root:
             yield probe
 
@@ -740,6 +747,15 @@ def test_r2_keyword_lookup_mapping_guard(source):
 def test_r2_mapping_exception_counts(monkeypatch, count):
     """The real guard permits exactly one justified occurrence per exemption."""
     target = _SRC_SUPY / "data_model/validation/applicability.py"
+
+    # The full scan is exercised independently. Only the two documented
+    # exceptions contribute to this count, so parse just their source files.
+    def exception_files(root, pattern):
+        if root == _SRC_SUPY:
+            yield target
+            yield target.parent / "pipeline/structure_checks.py"
+
+    monkeypatch.setattr(Path, "rglob", exception_files)
     original = _extract_string_pairs
 
     def extract(source, filename):

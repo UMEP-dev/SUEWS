@@ -222,7 +222,7 @@ TEST_DEFAULT_PATHS := test/tooling test/unit test/native test/physics test/e2e
 # full-year DailyState tests materialises its own year of output (about 1 GB);
 # raise it on a machine with memory to spare: make test TEST_JOBS=8
 TEST_JOBS ?= 4
-test: lint-fortran-constants lint-python-constants
+test: lint-fortran-constants lint-python-constants lint-model-validator-delegation
 	@echo "Running everyday development tests (tooling, unit, native, physics, e2e)..."
 	@echo "NOTE: slow and qgis tests are excluded - run 'make test-all' or"
 	@echo "      'make test-qgis' when touched."
@@ -365,3 +365,7 @@ lint-fortran-constants:
 
 lint-python-constants:
 	$(PYTHON) scripts/lint/check_python_literals.py
+
+.PHONY: lint-model-validator-delegation
+lint-model-validator-delegation:
+	$(PYTHON) scripts/lint/check_model_validator_delegation.py

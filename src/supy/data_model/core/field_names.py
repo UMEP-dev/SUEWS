@@ -510,9 +510,9 @@ def bridge_renames(
     root_version: str = "2026.4",
     version: str = CURRENT_SCHEMA_VERSION,
 ) -> dict[str, str]:
-    """Map each *root_version* bridge column spelling to its flat name at *version*.
+    """Map each legacy bridge column spelling to its flat name at *version*.
 
-    Includes ``2026.4`` names renamed after *root_version* and post-*root_version*
+    Includes live names at *root_version*, later additions and explicit
     ``accept`` bridge spellings (e.g. ``#1830`` STEBBS PascalCase columns),
     excluding fields retired by *version*. With ``owner=None`` merges
     :data:`BRIDGE_OWNERS` and raises :class:`LedgerError` on any collision.
@@ -537,7 +537,7 @@ def bridge_renames(
 
     # Collect candidate bridge roots in deterministic ledger order:
     # 1. live spellings at root_version that changed by version;
-    # 2. post-root accept spellings (PascalCase bridge columns added later).
+    # 2. first spellings of later additions and explicitly accepted columns.
     candidates: list[str] = []
     seen: set[str] = set()
     for spelling, at_root in root_replay.names.items():
@@ -545,15 +545,12 @@ def bridge_renames(
             seen.add(spelling)
             candidates.append(spelling)
     for event in _ordered():
-        if (
-            event.owner in scope
-            and event.kind == "accept"
-            and root_idx < _index(event.at) <= stop_idx
-            and event.old
-            and event.old not in seen
-        ):
-            seen.add(event.old)
-            candidates.append(event.old)
+        if event.owner not in scope or event.kind not in {"add", "accept"}:
+            continue
+        spelling = event.new if event.kind == "add" else event.old
+        if spelling and spelling not in seen and root_idx < _index(event.at) <= stop_idx:
+            seen.add(spelling)
+            candidates.append(spelling)
 
     result: dict[str, str] = {}
     for root in candidates:
@@ -751,6 +748,18 @@ def bridge_columns(
 
 
 @cache
+def raw_reader_renames(owner: str | None = None) -> dict[str, str]:
+    """Try bridge-era and later spellings before aliases retired by 2026.4.
+
+    Keep ledger order within each group. The reverse map still selects the
+    preferred bridge spelling before the reader walks these fallbacks.
+    """
+    names = unguarded_renames(owner, own_only=True, include_public=owner is not None)
+    older = unguarded_renames(owner, own_only=True, version="2026.4")
+    return {key: names[key] for key in sorted(names, key=older.__contains__)}
+
+
+@cache
 def raw_reader_reverse_names() -> dict[str, str]:
     """Preserve the generic raw reader's historical reverse-alias preference.
 
@@ -760,7 +769,7 @@ def raw_reader_reverse_names() -> dict[str, str]:
     when the preferred spelling is absent.
     """
     reverse: dict[str, str] = {}
-    for old, current in unguarded_renames(None).items():
+    for old, current in raw_reader_renames().items():
         reverse.setdefault(current, old)
     reverse.update({current: old for old, current in bridge_renames(None).items()})
     return reverse
@@ -793,16 +802,12 @@ def folded_bridge_columns(
 
 @cache
 def legacy_soil_selectors() -> tuple[str, ...]:
-    """Return every older ``ModelPhysics`` spelling of ``soil_moisture`` from the ledger."""
-    return tuple(
-        sorted(
-            old
-            for old, current in unguarded_renames(
-                "ModelPhysics", own_only=True
-            ).items()
-            if current == "soil_moisture"
-        )
-    )
+    """Context checks prefer the last selector, then the bridge, then intermediates."""
+    owner = "ModelPhysics"
+    key = "soil_moisture"
+    priority = (latest_legacy_names(owner)[key], bridge_columns(owner)[key])
+    aliases = (old for old, current in raw_reader_renames(owner).items() if current == key)
+    return tuple(dict.fromkeys((*priority, *aliases)))
 
 
 @cache

@@ -15,7 +15,7 @@ import pytz
 
 from ....constants import SEC_PER_HOUR
 from ...core.field_errors import InvalidFieldValue
-from ...core.field_names import folded_leaves, raw_reader_reverse_names, spellings_of, unguarded_renames
+from ...core.field_names import folded_leaves, raw_reader_renames, raw_reader_reverse_names, spellings_of
 from ...core.physics_families import (
     STEBBS_PUBLIC_KEY_ALIASES,
     coerce_nested_to_flat,
@@ -133,7 +133,7 @@ def get_value_safe(param_dict, param_key, default=None):
     param = read_renamed_key(
         param_dict,
         param_key,
-        renames=unguarded_renames(None),
+        renames=raw_reader_renames(),
         reverse_renames=raw_reader_reverse_names(),
         default=default,
     )

@@ -35,7 +35,7 @@ from .field_names import (
     bridge_columns,
     bridge_renames,
     public_aliases,
-    unguarded_renames,
+    raw_reader_renames,
 )
 from .physics_orthogonal import (
     SpellingClashError,
@@ -704,7 +704,7 @@ _MISSING = object()
 def _modelphysics_all_renames() -> tuple[dict[str, str], dict[str, str]]:
     """Return ``(old -> current, current -> preferred_legacy)`` for ModelPhysics."""
     merged = {
-        **unguarded_renames("ModelPhysics", include_public=True, own_only=True),
+        **raw_reader_renames("ModelPhysics"),
         **bridge_renames("ModelPhysics", own_only=True),
     }
     reverse = {new: old for old, new in merged.items()}
@@ -727,7 +727,7 @@ def read_renamed_key(
         return default
 
     if renames is None:
-        renames = unguarded_renames(None)
+        renames = raw_reader_renames()
     reverse = (
         reverse_renames
         if reverse_renames is not None

@@ -4,6 +4,7 @@ Static list of the ``df_state`` variables SuPy passes to the SUEWS kernel.
 ``set_var_use`` is read by ``_check`` (rule coverage) and ``_load.trim_df_state``.
 """
 
+from supy.data_model.core.df_column_renames import ANOHM_COLUMNS
 from supy.data_model.core.field_names import bridge_columns
 
 list_var_input_multitsteps = [
@@ -46,7 +47,7 @@ list_var_input_multitsteps = [
     "buildingtype",
     bridge_columns("DectrProperties")["capacity_max_deciduous"],
     bridge_columns("DectrProperties")["capacity_min_deciduous"],
-    "chanohm",
+    ANOHM_COLUMNS["ch_anohm"],
     bridge_columns("CO2Params")["emission_co2_point_source"],
     bridge_columns("StebbsProperties")["fraction_convective_heating"].lower(),
     bridge_columns("ArchetypeProperties")["setpoint_temperature_cooling_air"].lower(),
@@ -55,7 +56,7 @@ list_var_input_multitsteps = [
     "cp_roof",
     "cp_surf",
     "cp_wall",
-    "cpanohm",
+    ANOHM_COLUMNS["rho_cp_anohm"],
     bridge_columns("SnowParams")["water_holding_capacity_max"],
     bridge_columns("SnowParams")["water_holding_capacity_min"],
     bridge_columns("StebbsProperties")["daylight_control"].lower(),
@@ -164,7 +165,7 @@ list_var_input_multitsteps = [
     "k_roof",
     "k_surf",
     "k_wall",
-    "kkanohm",
+    ANOHM_COLUMNS["k_anohm"],
     "kmax",
     "kdown_split_method",
     "ehc_surface_coupling",

@@ -1,5 +1,5 @@
-from .field_names import unguarded_renames
-from .field_names import bridge_columns
+from .df_column_renames import ANOHM_COLUMNS
+from .field_names import bridge_columns, unguarded_renames
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
 from math import isfinite
@@ -946,16 +946,7 @@ class SurfaceProperties(DataModelBase):
         surf_name = self.get_surface_name()
         cols = {("gridiv", "0"): grid_id}
 
-        col_by_field = {
-            **{
-                new: old
-                for old, new in unguarded_renames(
-                    "SurfaceProperties", own_only=True
-                ).items()
-                if new in ("rho_cp_anohm", "ch_anohm", "k_anohm")
-            },
-            **bridge_columns("SurfaceProperties"),
-        }
+        col_by_field = {**ANOHM_COLUMNS, **bridge_columns("SurfaceProperties")}
         surface_df_fields = (
             "sfr",
             "emis",
@@ -1079,16 +1070,7 @@ class SurfaceProperties(DataModelBase):
         # (DataFrame column name, Python field name) pairs derived from the
         # ledger bridge column view.
 
-        col_by_field = {
-            **{
-                new: old
-                for old, new in unguarded_renames(
-                    "SurfaceProperties", own_only=True
-                ).items()
-                if new in ("rho_cp_anohm", "ch_anohm", "k_anohm")
-            },
-            **bridge_columns("SurfaceProperties"),
-        }
+        col_by_field = {**ANOHM_COLUMNS, **bridge_columns("SurfaceProperties")}
         surface_df_fields = (
             "sfr",
             "emis",

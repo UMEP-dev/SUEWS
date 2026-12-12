@@ -16,6 +16,7 @@ from itertools import combinations
 from pathlib import Path
 import sys
 
+import pandas as pd
 import pytest
 
 from supy.data_model.core import (
@@ -26,8 +27,11 @@ from supy.data_model.core import (
     site as site_mod,
 )
 import supy.data_model.core.df_column_renames as df_renames
+from supy.data_model.core.type import resolve_rsl_code
 import supy.data_model.doc_utils as docs_mod
+from supy.data_model.validation.core.yaml_helpers import get_value_safe
 from supy.data_model.validation.pipeline import structure_checks
+from supy.data_model.validation.rules.typed_view import PhysicsView
 from supy.util.converter import yaml_upgrade as yu
 
 pytestmark = [
@@ -188,10 +192,12 @@ def _attribute_pairs(node: ast.AST) -> list[tuple[int, str, str]]:
         targets.extend(value for target in node.targets
                        if isinstance(target, ast.Subscript)
                        and (value := _str_literal(target.slice)) is not None)
-        strings = [sub.value for sub in ast.walk(node.value)
-                   if isinstance(sub, ast.Constant) and isinstance(sub.value, str)]
-        return [(node.lineno, attr, text) for attr in targets for text in strings
-                if attr != text]
+        names = [
+            sub.attr if isinstance(sub, ast.Attribute) else _str_literal(sub)
+            for sub in ast.walk(node.value)
+        ]
+        return [(node.lineno, target, name) for target in targets for name in names
+                if name and target != name]
     return []
 
 
@@ -351,6 +357,7 @@ def test_no_old_to_new_field_name_mapping_outside_ledger() -> None:
 def _bridge_literal_hits(source: str) -> list[tuple[int, str]]:
     """Find exact and lowercased bridge names, excluding ledger query arguments."""
     names = {old for old, new in fn.bridge_renames(None).items() if old != new}
+    names.update(df_renames.ANOHM_COLUMNS.values())
     names |= {name.lower() for name in names}
     tree = ast.parse(source)
     query_literals = _ledger_query_literal_ids(tree)
@@ -606,20 +613,11 @@ def test_every_derived_view_matches_the_ledger() -> None:
     } == site_mod.StebbsProperties._STEBBS_LEGACY_COL_NAMES
 
     # 4. Config soil selector and soil-observation legacy key lists
-    assert tuple(
-        sorted(
-            old
-            for old, current in fn.unguarded_renames(
-                "ModelPhysics", own_only=True
-            ).items()
-            if current == "soil_moisture"
-        )
-    ) == cfg_mod._LEGACY_SOIL_SELECTORS
-    assert set(cfg_mod._LEGACY_SOIL_SELECTORS) == {
+    assert cfg_mod._LEGACY_SOIL_SELECTORS == (
         "soil_moisture_deficit",
         "smdmethod",
         "smd_method",
-    }
+    )
     assert set(cfg_mod._LEGACY_SOIL_OBSERVATION_KEYS) == {
         "depth",
         "smcap",
@@ -739,3 +737,68 @@ def test_r2_mapping_exception_counts(monkeypatch, count):
     else:
         with pytest.raises(AssertionError, match="Mapping exception counts"):
             test_no_old_to_new_field_name_mapping_outside_ledger()
+
+
+def test_r5_internal_mass_bridge_column():
+    frame = site_mod.ArchetypeProperties(area_internal_mass=237.5).to_df_state(1)
+    assert ("area_internal_mass", "0") not in frame.columns
+    assert frame.loc[1, ("internalmassarea", "0")] == pytest.approx(237.5, rel=0, abs=0)
+
+
+def test_r5_internal_mass_legacy_round_trip():
+    legacy = pd.DataFrame({("internalmassarea", "0"): [237.5]}, index=[1])
+    restored = site_mod.ArchetypeProperties.from_df_state(legacy, 1)
+    area = restored.area_internal_mass
+    assert getattr(area, "value", area) == pytest.approx(237.5, rel=0, abs=0)
+    assert restored.to_df_state(1).loc[1, ("internalmassarea", "0")] == pytest.approx(237.5, rel=0, abs=0)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(
+    "key,preferred,older",
+    [
+        ("roughness_sublayer", "rsl_method", "diagmethod"),
+        ("roughness_sublayer_level", "rsl_level", "localclimatemethod"),
+        ("fraction_heat_capacity_roof_external", "roof_outer_heat_capacity_fraction", "Roofx1"),
+        ("fraction_heat_capacity_wall_external", "wall_outer_heat_capacity_fraction", "Wallx1"),
+        ("temperature_air_indoor_initial", "initial_indoor_temperature", "IndoorAirStartTemperature"),
+        ("temperature_air_outdoor_initial", "initial_outdoor_temperature", "OutdoorAirStartTemperature"),
+        ("fraction_heat_capacity_roof_external", "fraction_roof_heat_capacity_outer", "Roofx1"),
+        ("fraction_heat_capacity_wall_external", "fraction_wall_heat_capacity_outer", "Wallx1"),
+        ("temperature_air_annual_mean", "annual_mean_air_temperature", "DeepSoilTemperature"),
+    ],
+)
+def test_r5_reader_priority(key, preferred, older, reverse):
+    pairs = [(preferred, 2), (older, 1)]
+    raw = dict(reversed(pairs) if reverse else pairs)
+    if key == "roughness_sublayer":
+        assert resolve_rsl_code(raw) == 2
+    # Building aliases are outside the physics readers' namespace.
+    expected = 2 if key.startswith("roughness_sublayer") else None
+    assert (
+        pf.read_physics_key(raw, key),
+        PhysicsView(raw).read(key),
+        get_value_safe(raw, key),
+    ) == (expected, expected, 2)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(
+    "preferred,other",
+    list(combinations(("soil_moisture_deficit", "smdmethod", "smd_method"), 2)),
+)
+def test_r5_soil_context_priority(preferred, other, reverse):
+    pairs = [(preferred, 1), (other, 0)]
+    physics = dict(reversed(pairs) if reverse else pairs)
+    context = cfg_mod.SUEWSConfig._resolve_scheme_context_kwargs({"model": {"physics": physics}})
+    assert context["soil_observed"] is True
+
+
+@pytest.mark.parametrize("literal", ["chanohm", "cpanohm", "kkanohm"])
+def test_r5_anohm_bridge_guard(literal):
+    assert _bridge_literal_hits(f"columns = [{literal!r}]") == [(1, literal)]
+
+
+def test_r5_subscript_attribute_guard():
+    source = 'dest["roughness_sublayer"] = source.rsl_method'
+    assert (1, "roughness_sublayer", "rsl_method") in _extract_string_pairs(source, "control.py")

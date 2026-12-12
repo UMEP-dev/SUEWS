@@ -25,7 +25,15 @@ from typing import Any, Dict
 
 import pandas as pd
 
-from .field_names import bridge_renames
+from .field_names import bridge_renames, unguarded_renames
+
+
+# AnOHM columns predate the first YAML release and the 2026.4 bridge registry.
+ANOHM_COLUMNS = {
+    current: old
+    for old, current in unguarded_renames("SurfaceProperties", own_only=True).items()
+    if current in {"rho_cp_anohm", "ch_anohm", "k_anohm"}
+}
 
 
 # -- Per-domain DataFrame column rename maps ---------------------------------

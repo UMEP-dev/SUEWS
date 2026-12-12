@@ -3014,7 +3014,7 @@ class ArchetypeProperties(DataModelBase):
     _ARCHETYPE_LEGACY_COL_NAMES: ClassVar[Dict[str, str]] = {
         # Fortran bridge (src/suews_bridge/src/building_archetype_prm.rs,
         # src/suews/src/suews_type_stebbs.f95) reads these columns by their
-        # 2026.4 PascalCase/fused spellings, derived from the field-name ledger (#2690).
+        # legacy PascalCase/fused spellings, derived from the field-name ledger (#2690).
         new: old
         for old, new in bridge_renames(
             "ArchetypeProperties", own_only=True

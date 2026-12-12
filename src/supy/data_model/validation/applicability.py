@@ -189,7 +189,7 @@ __all__ = [
 ApplicabilityValue = Literal["applies", "does_not_apply", "unknown"]
 
 _TOP_LEVEL_PHYSICS_SWITCHES: tuple[str, ...] = tuple(
-    dict.fromkeys((*REQUIRED_PHYSICS_OPTIONS, "ehc_surface_coupling"))
+    dict.fromkeys((*REQUIRED_PHYSICS_OPTIONS, "ehc_surface_coupling", "laimethod"))
 )
 
 _STEBBS_SUBORDINATE_SWITCHES: tuple[str, ...] = (
@@ -783,7 +783,9 @@ def _evaluate_schema_read_when(
         any_applies = any_applies or applies
         unknown_blocked.extend(blocked)
 
-    if unknown_blocked:
+    # The irrigation window rule rechecks each site against the graph.
+    # An unknown weekday at one site cannot hide another site's active window.
+    if unknown_blocked and not (any_applies and meta.rule_id == "irrigation"):
         return RuleApplicability(
             "unknown", blocked_by=tuple(dict.fromkeys(unknown_blocked))
         )
@@ -874,6 +876,18 @@ def _blocking_switches(meta, inspection, extra_errors):
         emissions = "model.physics.emissions"
         if emissions not in blocked_switches or blocked_switches == {emissions}:
             blocked.clear()
+    if blocked and meta.rule_id == "biogenic_co2_inputs_present":
+        lai = "model.physics.laimethod"
+        if blocked_switches == {lai}:
+            from ..core.type import resolve_emissions_code  # ruff: ignore[import-outside-top-level]
+            from .rules.emissions import biogenic_family  # ruff: ignore[import-outside-top-level]
+
+            model = inspection.src_view.get("model")
+            physics = model.get("physics", {}) if isinstance(model, Mapping) else {}
+            if isinstance(physics, Mapping) and biogenic_family(
+                resolve_emissions_code(physics)
+            ) is not None:
+                blocked.clear()
     return tuple(dict.fromkeys(blocked))
 
 

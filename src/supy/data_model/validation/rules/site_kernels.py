@@ -1,0 +1,485 @@
+"""Shared kernels for site scalars, daylight saving, irrigation and conductance.
+
+Each kernel takes plain values (numbers, strings, mappings) and returns the
+finding text the ``SUEWSConfig`` model validator raises or records, so the
+model adapter and the catalogue rule report the same finding with the same
+words (gh#2622).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+import math
+from numbers import Integral, Real
+from typing import Any
+
+# ---------------------------------------------------------------------------
+# Site required fields (``SUEWSConfig.validate_site_required_fields``)
+# ---------------------------------------------------------------------------
+
+#: State of a site field: present, absent or null, or a ``RefValue`` with a
+#: null value.
+FIELD_PRESENT = "present"
+FIELD_MISSING = "missing"
+FIELD_NO_VALUE = "no_value"
+
+#: Site fields every site needs, whichever schemes run.
+SITE_BASE_REQUIRED_FIELDS: tuple[str, ...] = (
+    "lat",
+    "lng",
+    "alt",
+    "timezone",
+    "surfacearea",
+    "z",
+    "lumps",
+    "conductance",
+    "irrigation",
+    "anthropogenic_emissions",
+    "land_cover",
+)
+
+
+def site_required_field_names(
+    *,
+    roughness_in_active: bool,
+    spartacus_active: bool,
+    vertical_layers_active: bool,
+    snow_active: bool,
+    non_water_active: bool,
+    runoff_to_water_active: bool,
+) -> list[str]:
+    """Return the site fields that must hold a value for one site.
+
+    Parameters
+    ----------
+    roughness_in_active : bool
+        ``z0m_in`` and ``zdm_in`` are read (fixed momentum roughness, or a
+        roughness sublayer method other than RST).
+    spartacus_active : bool
+        ``net_radiation`` selects SPARTACUS.
+    vertical_layers_active : bool
+        EHC storage heat or SPARTACUS reads ``vertical_layers``.
+    snow_active : bool
+        ``snow_use`` is not 0.
+    non_water_active : bool
+        A non-water surface has a positive fraction.
+    runoff_to_water_active : bool
+        Non-water surfaces run off to an open-water surface.
+
+    Returns
+    -------
+    list of str
+        Field names in the order the model checks them.
+    """
+    names = list(SITE_BASE_REQUIRED_FIELDS)
+    if roughness_in_active:
+        names.extend(["z0m_in", "zdm_in"])
+    if spartacus_active:
+        names.append("spartacus")
+    if vertical_layers_active:
+        names.append("vertical_layers")
+    if snow_active:
+        names.append("snow")
+    if non_water_active:
+        names.append("pipecapacity")
+    if runoff_to_water_active:
+        names.append("runofftowater")
+    return names
+
+
+def check_site_required_fields(
+    states: Mapping[str, str], required: Sequence[str], site_name: str
+) -> list[str]:
+    """Return one finding per required field that is missing or has no value.
+
+    Parameters
+    ----------
+    states : Mapping
+        ``FIELD_PRESENT``, ``FIELD_MISSING`` or ``FIELD_NO_VALUE`` for each
+        field; a field absent from the mapping counts as present.
+    required : Sequence of str
+        Field names to check, from :func:`site_required_field_names`.
+    site_name : str
+        Site name used to prefix each finding.
+
+    Returns
+    -------
+    list of str
+        Findings in the order of *required*.
+    """
+    findings: list[str] = []
+    for name in required:
+        state = states.get(name, FIELD_PRESENT)
+        if state == FIELD_MISSING:
+            findings.append(f"{site_name}: Required field '{name}' is missing")
+        elif state == FIELD_NO_VALUE:
+            findings.append(f"{site_name}: Required field '{name}' has no value")
+    return findings
+
+
+def site_missing_properties_message(site_index: int, site_name: str) -> str:
+    """Return the finding for a site whose ``properties`` block is null."""
+    return f"Site {site_index} ({site_name}) is missing properties"
+
+
+def check_roughness_length_order(z0m: Any, zdm: Any, site_name: str) -> str | None:
+    """Return the finding when ``z0m_in`` is not less than ``zdm_in``.
+
+    Only finite real numbers are compared; anything else is left to the
+    field's own check.
+    """
+    if (
+        _is_finite_real_number(z0m)
+        and _is_finite_real_number(zdm)
+        and float(z0m) >= float(zdm)
+    ):
+        return f"{site_name}: z0m_in ({z0m}) must be less than zdm_in ({zdm})"
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Scheme-gated site scalars (``validate_scheme_gated_parameters`` part 5)
+# ---------------------------------------------------------------------------
+
+#: ``(field, rule)`` for each scheme-gated site scalar, in checking order.
+#: ``gt0``: finite and positive; ``ge0``: finite and non-negative; ``unit``:
+#: finite and in [0, 1]; ``int_ge0``: a non-negative integer.
+SITE_SCHEME_SCALAR_RULES: tuple[tuple[str, str], ...] = (
+    ("z0m_in", "gt0"),
+    ("zdm_in", "gt0"),
+    ("lambda_c", "ge0"),
+    ("pipecapacity", "gt0"),
+    ("runofftowater", "unit"),
+    ("n_buildings", "int_ge0"),
+    ("h_std", "ge0"),
+)
+
+
+def site_scheme_scalar_activity(
+    *,
+    roughness_in_active: bool,
+    lambda_c_active: bool,
+    non_water_active: bool,
+    runoff_to_water_active: bool,
+    rsl_may_run: bool,
+) -> dict[str, bool]:
+    """Return whether each scheme-gated site scalar is read, keyed by field."""
+    return {
+        "z0m_in": roughness_in_active,
+        "zdm_in": roughness_in_active,
+        "lambda_c": lambda_c_active,
+        "pipecapacity": non_water_active,
+        "runofftowater": runoff_to_water_active,
+        "n_buildings": rsl_may_run,
+        "h_std": rsl_may_run,
+    }
+
+
+def exact_int(val: Any) -> int | None:
+    """Return an integral real value without coercing strings or booleans."""
+    if isinstance(val, bool) or type(val).__name__ == "bool_":
+        return None
+    if isinstance(val, Integral):
+        return int(val)
+    if isinstance(val, Real):
+        fval = float(val)
+        if math.isfinite(fval) and fval.is_integer():
+            return int(fval)
+    return None
+
+
+_SCALAR_RANGES: Mapping[str, tuple[Any, str]] = {
+    "gt0": (lambda v: v > 0.0, "must be greater than 0"),
+    "ge0": (lambda v: v >= 0.0, "must be greater than or equal to 0"),
+    "unit": (lambda v: 0.0 <= v <= 1.0, "must be in range [0, 1]"),
+}
+
+
+def _scalar_finding(name: str, val: Any, rule: str, site_name: str) -> str | None:
+    label = f"{site_name}: properties.{name} ({val!r})"
+    if rule == "int_ge0":
+        iv = exact_int(val)
+        ok = iv is not None and iv >= 0
+        return None if ok else f"{label} must be a non-negative integer"
+    if not _is_finite_real_number(val):
+        return f"{label} must be a finite number"
+    in_range, requirement = _SCALAR_RANGES[rule]
+    return None if in_range(float(val)) else f"{label} {requirement}"
+
+
+def check_site_scheme_scalars(
+    values: Mapping[str, Any], active: Mapping[str, bool], site_name: str
+) -> list[str]:
+    """Refuse scheme-gated site scalars that are unusable.
+
+    A scalar its scheme reads must be a finite number within its range (a
+    non-negative integer for ``n_buildings``); a scalar no scheme reads must
+    still not be NaN or infinite.
+
+    Parameters
+    ----------
+    values : Mapping
+        Unwrapped value of each scalar keyed by field name; a field absent
+        from the mapping is not checked.
+    active : Mapping
+        Whether each field is read, from :func:`site_scheme_scalar_activity`.
+    site_name : str
+        Site name used to prefix each finding.
+
+    Returns
+    -------
+    list of str
+        Findings in the order of :data:`SITE_SCHEME_SCALAR_RULES`.
+    """
+    findings: list[str] = []
+    for name, rule in SITE_SCHEME_SCALAR_RULES:
+        if name not in values:
+            continue
+        val = values[name]
+        if not active.get(name, False):
+            if _is_non_finite_value(val):
+                findings.append(
+                    f"{site_name}: properties.{name} ({val!r}) must be finite"
+                )
+            continue
+        finding = _scalar_finding(name, val, rule, site_name)
+        if finding is not None:
+            findings.append(finding)
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Daylight saving comparison (``SUEWSConfig.validate_dls_parameters`` step 3)
+# ---------------------------------------------------------------------------
+
+
+def check_dls_schedule_mismatch(
+    startdls: Any,
+    enddls: Any,
+    *,
+    calculated_start: Any,
+    calculated_end: Any,
+    lat: float,
+    lng: float,
+    site_name: str,
+) -> list[tuple[str, str]]:
+    """Compare a configured DST pair with the schedule computed for the site.
+
+    Parameters
+    ----------
+    startdls, enddls : number
+        Configured days of year of the DST start and end.
+    calculated_start, calculated_end : int or None
+        Days of year computed from the site location and the model year;
+        nothing is compared unless both are set.
+    lat, lng : float
+        Site coordinates, quoted in the findings.
+    site_name : str
+        Site name quoted in the findings.
+
+    Returns
+    -------
+    list of (str, str)
+        ``(field, message)`` for each configured day that differs.
+    """
+    if not (calculated_start and calculated_end):
+        return []
+    findings: list[tuple[str, str]] = []
+    for name, user, calc in (
+        ("startdls", startdls, calculated_start),
+        ("enddls", enddls, calculated_end),
+    ):
+        if calc != user:
+            findings.append((
+                name,
+                f"{name} for site {site_name}: DLS values differ from calculated "
+                f"values based on your location (lat={lat:.2f}, lng={lng:.2f}). "
+                f"Check your value ({int(user)}) against the calculated one "
+                f"({int(calc)}). You might need to change your {name}.",
+            ))
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Irrigation
+# ---------------------------------------------------------------------------
+
+
+def find_invalid_daywat_flags(flags: Iterable[tuple[str, Any]]) -> list[str]:
+    """Return ``"<day>=<value>"`` for each set weekday flag other than 0 or 1.
+
+    *flags* yields ``(day, value)`` pairs with each value already coerced
+    as the model holds it; a null flag is not checked.
+    """
+    from .hard_invariants import daywat_flag_is_valid  # ruff: ignore[import-outside-top-level]
+
+    return [
+        f"{day}={value!r}"
+        for day, value in flags
+        if value is not None and not daywat_flag_is_valid(value)
+    ]
+
+
+def daywat_flags_read(water_use_code: int | None) -> bool:
+    """Return True when modelled water use reads the ``daywat`` flags.
+
+    An unresolved method counts as reading them.
+    """
+    from ..required_fields import WATER_USE_MODELLED  # ruff: ignore[import-outside-top-level]
+
+    return water_use_code in {None, WATER_USE_MODELLED}
+
+
+@dataclass(frozen=True)
+class IrrigationInputIssue:
+    """An irrigation-related value the engine reads that is missing or null."""
+
+    field: str
+    path: str
+    user: str
+
+    def error_text(self, site_index: int, site_name: str) -> str:
+        """Return the finding exactly as the model raises it."""
+        return (
+            f"sites[{site_index}] ({site_name}): {self.field} (None) must be a "
+            f"finite number when {self.user}"
+        )
+
+    @property
+    def message(self) -> str:
+        """Short message the model records for this issue."""
+        return f"{self.field} is missing or null but {self.user}"
+
+
+def check_irrigation_engine_inputs(
+    *,
+    irrigation_active: bool,
+    water_use_code: int | None,
+    irrigation_values: Mapping[str, Any] | None,
+    null_irrigation_fraction_surfaces: Sequence[str],
+) -> list[IrrigationInputIssue]:
+    """Return irrigation inputs the engine reads that are missing or null.
+
+    Parameters
+    ----------
+    irrigation_active : bool
+        Modelled irrigation runs (``water_use`` modelled and at least one
+        ``daywat`` flag equal to 1).
+    water_use_code : int or None
+        Resolved ``model.physics.water_use``.
+    irrigation_values : Mapping or None
+        Unwrapped ``h_maintain`` and ``internalwateruse_h`` (with the model
+        defaults for omitted fields); ``None`` when the block itself is null.
+    null_irrigation_fraction_surfaces : Sequence of str
+        Land-cover surfaces whose ``irrigation_fraction`` is explicitly null.
+
+    Returns
+    -------
+    list of IrrigationInputIssue
+        Issues in the order the model reports them.
+    """
+    from ..required_fields import (  # ruff: ignore[import-outside-top-level]
+        IRRIGATION_MODELLED_REQUIRED_FIELDS,
+        IRRIGATION_WATER_USE_REQUIRED_FIELDS,
+        WATER_USE_MODELLED,
+        WATER_USE_OBSERVED,
+    )
+
+    required: list[tuple[str, str]] = []
+    if irrigation_active:
+        required.extend(
+            (name, "modelled irrigation is active")
+            for name in IRRIGATION_MODELLED_REQUIRED_FIELDS
+        )
+    if irrigation_active or water_use_code == WATER_USE_OBSERVED:
+        required.extend(
+            (name, "water use is modelled with irrigation or observed")
+            for name in IRRIGATION_WATER_USE_REQUIRED_FIELDS
+        )
+    # The required-field check owns a null block. Fractions are independent.
+    issues = [
+        IrrigationInputIssue(f"irrigation.{name}", "irrigation", user)
+        for name, user in required
+        if irrigation_values is not None and irrigation_values.get(name) is None
+    ]
+    if water_use_code == WATER_USE_MODELLED:
+        issues.extend(
+            IrrigationInputIssue(
+                f"land_cover.{surface}.irrigation_fraction",
+                f"land_cover/{surface}",
+                "water use is modelled (omit the field to use its default)",
+            )
+            for surface in null_irrigation_fraction_surfaces
+        )
+    return issues
+
+
+def check_irrigation_faut(faut: Any, *, active: bool, site_name: str) -> str | None:
+    """Refuse an ``irrigation.faut`` modelled irrigation cannot use.
+
+    Under active modelled irrigation ``faut`` must be a finite number in
+    [0, 1]; otherwise it must still not be NaN or infinite.
+    """
+    if active:
+        if not _is_finite_real_number(faut) or not 0.0 <= float(faut) <= 1.0:
+            return (
+                f"{site_name}: irrigation.faut ({faut!r}) must be finite and in "
+                "range [0, 1]"
+            )
+        return None
+    if _is_non_finite_value(faut):
+        return f"{site_name}: irrigation.faut ({faut!r}) must be finite"
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Conductance (``SUEWSConfig._check_conductance``)
+# ---------------------------------------------------------------------------
+
+#: Conductance parameters evapotranspiration reads, with their descriptions.
+CONDUCTANCE_CRITICAL_PARAMS: Mapping[str, str] = {
+    "g_max": "Surface conductance scaling coefficient",
+    "g_k": "Conductance parameter for solar radiation",
+    "g_sm": "Conductance parameter for soil moisture",
+    "s1": "Lower soil moisture threshold",
+    "s2": "Soil moisture dependence parameter",
+}
+
+
+def find_missing_conductance_params(values: Mapping[str, Any]) -> list[str]:
+    """Return ``"<name> (<description>)"`` for each null conductance parameter.
+
+    *values* maps each parameter to its unwrapped value; a parameter absent
+    from the mapping counts as null.
+    """
+    return [
+        f"{name} ({description})"
+        for name, description in CONDUCTANCE_CRITICAL_PARAMS.items()
+        if values.get(name) is None
+    ]
+
+
+def conductance_missing_message(missing: Sequence[str]) -> str:
+    """Return the advisory text for missing conductance parameters."""
+    return (
+        "Missing surface conductance parameters needed for evapotranspiration "
+        f"calculations: {', '.join(missing)}"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Shared numeric predicates
+# ---------------------------------------------------------------------------
+
+
+def _is_finite_real_number(value: Any) -> bool:
+    from ...core.type import is_finite_real_number  # ruff: ignore[import-outside-top-level]
+
+    return is_finite_real_number(value)
+
+
+def _is_non_finite_value(value: Any) -> bool:
+    from ...core.type import is_non_finite_value  # ruff: ignore[import-outside-top-level]
+
+    return is_non_finite_value(value)

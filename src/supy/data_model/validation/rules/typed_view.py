@@ -62,10 +62,15 @@ def _freeze_mapping(value: Any) -> Mapping[str, Any]:
     return deep_freeze(value)
 
 
-def as_float(value: Any) -> float | None:
+def model_block(parent, key):
+    """Preserve empty default-constructed sections and explicit nulls."""
+    return model_mapping(parent.get(key, {}))
+
+
+def as_float(value: Any, *, allow_bool: bool = False) -> float | None:
     """Convert an unwrapped or RefValue-wrapped entry to a finite float, or None."""
     unwrapped = unwrap_entry(value)
-    if unwrapped is None or isinstance(unwrapped, bool):
+    if unwrapped is None or (not allow_bool and isinstance(unwrapped, bool)):
         return None
     try:
         num = float(unwrapped)
@@ -78,10 +83,10 @@ _BOOL = TypeAdapter(bool)
 _INT = TypeAdapter(int)
 
 
-def model_integer(value: Any) -> int | None:
-    """Read a lax integer field, excluding booleans even when wrapped."""
+def model_integer(value: Any, *, allow_bool: bool = False) -> int | None:
+    """Read a lax integer field, excluding booleans unless the field admits them."""
     raw = unwrap_entry(value)
-    if isinstance(raw, bool):
+    if not allow_bool and isinstance(raw, bool):
         return None
     try:
         return _INT.validate_python(raw)
@@ -318,6 +323,12 @@ def read_list(container: Mapping, key: str, kind: Kind | None = None) -> FieldRe
 
 # ``sfr`` default of every land-cover surface model (``core/surface.py``).
 MODEL_DEFAULT_SFR = 1.0 / 7.0
+
+
+def model_number(value: Any, *, allow_bool: bool = False) -> Any:
+    """Coerce finite numbers and preserve invalid inputs for kernel diagnostics."""
+    number = as_float(value, allow_bool=allow_bool)
+    return value if number is None else number
 
 
 def surface_fraction(props: Mapping[str, Any]) -> float | None:

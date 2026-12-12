@@ -1225,8 +1225,8 @@ def plan_surface_temperature_patches(
         stebbs = read_section(props, "stebbs").mapping
         gid = site_gridid(site)
 
-        lat = read_scalar(props, "lat")
-        lng = read_scalar(props, "lng")
+        lat = as_float(read_scalar(props, "lat"), allow_bool=True)
+        lng = as_float(read_scalar(props, "lng"), allow_bool=True)
         if lat is None or lng is None:
             continue
 

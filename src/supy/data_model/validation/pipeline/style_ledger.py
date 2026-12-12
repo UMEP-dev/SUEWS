@@ -23,7 +23,14 @@ import weakref
 
 import yaml
 
-from ...core._yaml_io import safe_dump_yaml
+from ...core._yaml_io import (
+    _MAX_DEPTH,
+    GraphError,
+    _is_value_key,
+    _UserLoader,
+    detached_copy,
+    safe_dump_yaml,
+)
 
 WrapperStyle = Literal["bare", "ref_value", "ref_only"]
 
@@ -114,16 +121,23 @@ def _typed_key_id(key: Any) -> tuple[type[Any], Any]:
 
 
 def _node_typed_key(node: yaml.Node, loader: yaml.SafeLoader | None = None) -> Any:
-    """Recover the typed Python key using PyYAML's SafeLoader scalar constructors."""
-    if not isinstance(node, yaml.ScalarNode):
+    """Recover scalar keys and checked compound string keys, including aliases."""
+    scalar = isinstance(node, yaml.ScalarNode)
+    if _is_value_key(node):
+        return node.value
+    if not scalar and node.tag != _YAML_STR_TAG:
         return _NON_SCALAR_KEY
-    if loader is not None:
-        return loader.construct_object(node, deep=True)
-    helper = yaml.SafeLoader("")
+    helper = loader if loader is not None else _UserLoader("")
     try:
-        return helper.construct_object(node, deep=True)
+        key = helper.construct_object(node, deep=True)
+    except yaml.YAMLError:
+        if scalar:
+            raise
+        return _NON_SCALAR_KEY
     finally:
-        helper.dispose()
+        if loader is None:
+            helper.dispose()
+    return key if scalar or isinstance(key, str) else _NON_SCALAR_KEY
 
 
 def _construct_node_value(loader: yaml.SafeLoader, node: yaml.Node) -> Any:
@@ -272,14 +286,16 @@ def _walk_python_data(node: Any, prefix: str, entries: dict[str, PathStyle]) -> 
 
 def _parse_yaml_entries(raw_text: str) -> dict[str, PathStyle] | None:
     """Parse *raw_text* into per-path styles, returning ``None`` for non-mapping roots."""
-    loader = yaml.SafeLoader(raw_text)
+    loader = _UserLoader(raw_text)
     try:
-        root_node = loader.get_single_node()
+        root_node = loader.checked_root()
         if not isinstance(root_node, yaml.MappingNode):
             return None
         entries: dict[str, PathStyle] = {}
         _walk_yaml_node(root_node, "", entries, loader)
         return entries
+    except RecursionError as exc:
+        raise GraphError(f"Configuration nesting depth exceeds {_MAX_DEPTH}.") from exc
     finally:
         loader.dispose()
 
@@ -299,6 +315,7 @@ class PathStyle:
     source_line: int | None = None
     has_ref: bool = False
     is_container: bool = False
+    source_column: int | None = None
 
     def __post_init__(self) -> None:
         """Freeze ``ref`` metadata and deeply freeze ``key_order``."""
@@ -352,6 +369,7 @@ class StyleLedger:
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any]) -> StyleLedger:
         """Capture bare vs ``RefValue`` style, ``ref`` metadata, and key order from *data*."""
+        data = detached_copy(data, copy_leaf=lambda value: value)
         entries: dict[str, PathStyle] = {}
         if isinstance(data, Mapping):
             _walk_python_data(data, "", entries)
@@ -376,7 +394,9 @@ class StyleLedger:
         leading_comments = _extract_leading_comments(raw_text)
         try:
             entries = _parse_yaml_entries(raw_text)
-        except yaml.YAMLError:
+        except (GraphError, yaml.constructor.ConstructorError, yaml.composer.ComposerError):
+            raise
+        except (yaml.scanner.ScannerError, yaml.parser.ParserError, yaml.reader.ReaderError):
             if data is None:
                 raise
             entries = None
@@ -485,6 +505,7 @@ class StyleLedger:
                         value_scalar_style=style.value_scalar_style,
                         key_order=new_order,
                         source_line=style.source_line,
+                        source_column=style.source_column,
                         has_ref=style.has_ref,
                         is_container=style.is_container,
                     )
@@ -522,6 +543,7 @@ class StyleLedger:
                     value_scalar_style=style.value_scalar_style,
                     key_order=new_order,
                     source_line=style.source_line,
+                    source_column=style.source_column,
                     has_ref=style.has_ref,
                     is_container=style.is_container,
                 )
@@ -569,6 +591,11 @@ def _has_nested_yaml_children(seq_node: yaml.SequenceNode) -> bool:
     )
 
 
+def _source_column(node: yaml.Node) -> int | None:
+    """Use the same one-based value position as source_line."""
+    return node.start_mark.column + 1 if node.start_mark is not None else None
+
+
 def _walk_yaml_ref_value(
     node: yaml.MappingNode,
     val_node: yaml.Node | None,
@@ -601,6 +628,7 @@ def _walk_yaml_ref_value(
             value_scalar_style=val_scalar,
             key_order=key_order,
             source_line=line,
+            source_column=_source_column(node),
             has_ref=ref_node is not None,
         )
     inner_prefix = _join_key_path(prefix, "value")
@@ -635,6 +663,7 @@ def _record_scalar_sequence_elements(
         entries[_join_index_path(prefix, idx)] = PathStyle(
             scalar_style=scalar_style,
             source_line=child_line,
+            source_column=_source_column(child_node),
         )
 
 
@@ -661,6 +690,7 @@ def _walk_yaml_mapping(
                 flow_style=node.flow_style,
                 key_order=key_order,
                 source_line=line,
+                source_column=_source_column(node),
                 has_ref=True,
             )
         return
@@ -676,6 +706,7 @@ def _walk_yaml_mapping(
         flow_style=node.flow_style,
         key_order=key_order,
         source_line=line,
+        source_column=_source_column(node),
         is_container=bool(prefix),
     )
     yaml_children: list[tuple[str, yaml.Node]] = [
@@ -710,6 +741,7 @@ def _walk_yaml_node(
                     wrapper_style="bare",
                     flow_style=node.flow_style,
                     source_line=line,
+                    source_column=_source_column(node),
                 )
             _record_scalar_sequence_elements(node, prefix, entries)
             return
@@ -718,6 +750,7 @@ def _walk_yaml_node(
                 wrapper_style="bare",
                 flow_style=node.flow_style,
                 source_line=line,
+                source_column=_source_column(node),
                 is_container=True,
             )
         for idx, child_node in enumerate(node.value):
@@ -731,6 +764,7 @@ def _walk_yaml_node(
             wrapper_style="bare",
             scalar_style=scalar_style,
             source_line=line,
+            source_column=_source_column(node),
         )
 
 
@@ -884,7 +918,7 @@ def dump_yaml_with_style(
         allow_unicode=True,
     )
     root_node = representer.represent_data(data)
-    key_loader = yaml.SafeLoader("")
+    key_loader = _UserLoader("")
     try:
         _apply_style_to_yaml_node(root_node, "", ledger, key_loader)
     finally:

@@ -22,6 +22,7 @@ from packaging.version import Version
 
 from ...constants import SEC_PER_HOUR
 from ..core import SUEWSConfig
+from ..core._yaml_io import load_user_yaml
 from ..core.hydro import DRAINAGE_COEFFICIENT_REQUIREMENT
 from .version import CURRENT_SCHEMA_VERSION, SCHEMA_VERSIONS
 
@@ -697,7 +698,7 @@ def validate_config_against_schema(
 
     # Load configuration
     with open(config_path, "r", encoding="utf-8") as f:
-        config = yaml.safe_load(f)
+        config = load_user_yaml(f)
 
     # Load or generate schema
     if schema_path:

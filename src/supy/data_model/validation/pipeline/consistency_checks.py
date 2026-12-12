@@ -13,7 +13,13 @@ from typing import Any
 from pydantic import BaseModel
 import yaml
 
-from ...core._yaml_io import safe_load_yaml
+from ...core._yaml_io import (
+    check_graph,
+    check_renderable_int_values,
+    detached_copy,
+    is_graph_refusal,
+    load_user_yaml,
+)
 from ...core.field_names import folded_leaves
 from ...core.physics_families import read_physics_key
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
@@ -375,12 +381,37 @@ def _phase_c_skipped_records() -> list[RuleEvaluationRecord]:
     ]
 
 
+_RAW_MISSING = object()
+
+
+def _phase_c_input(raw_data, input_yaml_file, prepared):
+    """Admit standalone inputs before indexing sites or copying model data."""
+    if raw_data is _RAW_MISSING:
+        with open(input_yaml_file, encoding="utf-8") as fh:
+            return load_user_yaml(fh)
+    if prepared:
+        return raw_data
+    from ..rules.readonly_model import _is_config, _safe_snapshot_copy  # ruff: ignore[import-outside-top-level]
+
+    if isinstance(raw_data, Mapping):
+        result = detached_copy(raw_data)
+    elif _is_config(raw_data):
+        result = _safe_snapshot_copy(raw_data, admit=True)
+    else:
+        check_graph(raw_data)
+        result = raw_data
+    check_renderable_int_values(result)
+    return result
+
+
 def validate_phase_c(
     input_yaml_file: str | None = None,
     *,
-    raw_data: dict[str, Any] | None = None,
+    raw_data: Any = _RAW_MISSING,
     check_missing_critical_physics: bool = False,
     source_label: str | None = None,
+    _entry_prepared: bool = False,
+    _written_switch_paths: Mapping[str, str] | None = None,
 ) -> PhaseCResult:
     """Run a single-pass Phase C Pydantic validation and collect structured issues.
 
@@ -425,28 +456,29 @@ def validate_phase_c(
             ],
         )
 
-    if raw_data is None:
-        try:
-            with open(input_yaml_file, encoding="utf-8") as fh:
-                loaded = safe_load_yaml(fh)
-        except (OSError, yaml.YAMLError, ValueError) as exc:
-            issues.append(
-                Issue(
-                    phase="C",
-                    severity=SEVERITY_ERROR,
-                    code="C.PIPELINE.YAML_PARSE_ERROR",
-                    message=str(exc),
-                    category="PIPELINE",
-                    verdict="needs_input",
-                )
+    try:
+        loaded = _phase_c_input(raw_data, input_yaml_file, _entry_prepared)
+    except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
+        category = "PIPELINE"
+        code = "INVALID_DOCUMENT" if is_graph_refusal(exc) else "YAML_PARSE_ERROR"
+        if isinstance(exc, TypeError):
+            category = "CONFIG_CONSISTENCY"
+            code = "INVALID_MODEL_STATE"
+        issues.append(
+            Issue(
+                phase="C",
+                severity=SEVERITY_ERROR,
+                code=f"C.{category}.{code}",
+                message=str(exc),
+                category=category,
+                verdict="needs_input",
             )
-            return PhaseCResult(
-                issues=issues,
-                exception=exc,
-                rule_evaluations=_phase_c_skipped_records(),
-            )
-    else:
-        loaded = raw_data
+        )
+        return PhaseCResult(
+            issues=issues,
+            exception=exc,
+            rule_evaluations=_phase_c_skipped_records(),
+        )
 
     if not isinstance(loaded, dict):
         issues.append(
@@ -479,7 +511,7 @@ def validate_phase_c(
         model_input = {**loaded, "_source_schema_version": source_label}
     try:
         prepared, had_signature = SUEWSConfig._prepare_raw_input(
-            model_input, yaml_path=input_yaml_file
+            model_input, yaml_path=input_yaml_file, _entry_prepared=_entry_prepared
         )
         config = SUEWSConfig._validate_raw_mapping(prepared)
     except ValidationError as exc:
@@ -488,6 +520,8 @@ def validate_phase_c(
         for err in exc.errors():
             loc_tuple = err.get("loc", ())
             gridid_path = format_pydantic_loc(loc_tuple, gridid_map)
+            if _written_switch_paths:
+                gridid_path = _written_switch_paths.get(gridid_path, gridid_path)
             err_type = err.get("type", "value_error")
             code_slug = str(err_type).upper().replace(".", "_")
             message = err.get("msg", str(err))
@@ -747,7 +781,7 @@ def convert_pydantic_location_to_gridid_path(
     if gridid_map is None and "sites" in loc_tuple and input_yaml_file:
         try:
             with open(input_yaml_file, encoding="utf-8") as f:
-                yaml_data = safe_load_yaml(f)
+                yaml_data = load_user_yaml(f)
             gridid_map = site_gridid_map(yaml_data)
         except Exception:
             gridid_map = {}
@@ -921,7 +955,7 @@ def generate_phase_c_report(
                         # Try to get GRIDID for first site as fallback
                         try:
                             with open(input_yaml_file, "r", encoding="utf-8") as f:
-                                yaml_data = yaml.safe_load(f)
+                                yaml_data = load_user_yaml(f)
                             if (
                                 "sites" in yaml_data
                                 and isinstance(yaml_data["sites"], list)

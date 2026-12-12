@@ -153,7 +153,7 @@ def test_scientific_check_alone_blocks_on_an_invalid_field(pipeline: str) -> Non
 def test_an_invalid_nested_stebbs_selector_is_named_at_its_own_path() -> None:
     """A STEBBS option is reported under ``model.physics.stebbs``, where it is written."""
     cfg = _config()
-    cfg["model"]["physics"]["stebbs"]["capacitance"] = "not_a_scheme"
+    cfg["model"]["physics"]["stebbs"].update(enabled=True, setpoint="not_a_scheme")
 
     report = validate_config(cfg, pipeline="B")
 
@@ -163,13 +163,17 @@ def test_an_invalid_nested_stebbs_selector_is_named_at_its_own_path() -> None:
         for issue in phase.issues
         if issue.code == "VALIDATOR.INVALID_FIELD_VALUE"
     }
-    assert paths == {"model.physics.stebbs.capacitance"}
+    assert paths == {"model.physics.stebbs.setpoint"}
     blocked = {
         path
         for record in _records(report)
         for path in record.get("blocked_by") or ()
     }
-    assert blocked == {"model.physics.stebbs.capacitance"}
+    assert blocked == {"model.physics.stebbs.setpoint"}
+    records = {r["rule_id"]: r for r in _records(report)}
+    assert records["stebbs_required_parameters"]["blocked_by"] == [
+        "model.physics.stebbs.setpoint"
+    ]
 
 
 def test_an_invalid_stebbs_capacitance_is_named_as_written() -> None:

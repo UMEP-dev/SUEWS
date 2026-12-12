@@ -1,11 +1,13 @@
 from .rules_core import (
     RulesRegistry,
+    ValidationContext,
     ValidationResult,
 )
 from ..applicability import extract_source_slice
-from ..pipeline.document import is_ref_only, is_ref_wrapper, unwrap_entry
+from ..pipeline.document import is_ref_only, is_ref_wrapper, read_scalar, unwrap_entry
 from ..read_conditions import compile_activation_graph
 from ..source_values import source_view
+from ...core.model import check_stream_chunk
 from ...core.physics_families import flatten_physics_in_config
 from ...core.state import SOILSTORE_DRY_START_MM, SurfaceInitialState
 from ...core.type import (
@@ -26,11 +28,16 @@ from ..core.yaml_helpers import (
 )
 from ..rules.advisory import (
     check_irrigation_season_advisory,
+    check_observed_ldown_sample_forcing,
+    check_output_provisional_groups,
     check_spartacus_lowest_layer_advisories,
 )
 from ..rules.hard_invariants import (
     LAND_COVER_SUM_AUTO_FIX_TOL,
     SPARTACUS_METHODS,
+    OutputSiteClock,
+    check_output_daylight_timezone,
+    check_output_frequency_timestep,
     check_dls_doy_pair,
     check_irrigation_doy_pair,
     check_land_cover_fraction_sum,
@@ -40,6 +47,9 @@ from ..rules.hard_invariants import (
 from ..rules.typed_view import (
     TypedConfigView,
     as_float as _as_float,
+    model_bool,
+    lax_integer,
+    model_integer,
     is_absent_doy_mapping as _is_absent_doy_mapping,
 )
 from collections.abc import Mapping, Sequence
@@ -1228,3 +1238,162 @@ def _check_initial_soilstore(
             )
         ]
     return []
+
+
+def _output(view: TypedConfigView) -> Mapping:
+    output = view.control.raw.get("output")
+    return output if isinstance(output, Mapping) else {}
+
+
+def _control_result(status: str, path: str, message: str) -> ValidationResult:
+    return ValidationResult(
+        status,
+        "MODEL_CONTROL",
+        path.removeprefix("model.control."),
+        path=path,
+        message=message,
+    )
+
+
+@RulesRegistry.add_rule(
+    "output_stream_chunk",
+    category="MODEL_CONTROL",
+    blocking_class="invariant",
+    reads=(
+        "model.control.output.stream_chunk",
+        "model.control.output.freq",
+        "model.control.output.timestamp_reference",
+        "model.control.forcing.timestamp_reference",
+    ),
+    when=lambda view: _output(view).get("stream_chunk") is not None,
+    when_description="output.stream_chunk is set",
+)
+def validate_output_stream_chunk(context: ValidationContext) -> list[ValidationResult]:
+    """Check the output interval and both clocks in model validation order."""
+    output = _output(context.view)
+    freq = lax_integer(output.get("freq"))
+    reference = output.get("timestamp_reference", "follow")
+    forcing = context.view.control.raw.get("forcing")
+    source = read_scalar(forcing, "timestamp_reference", "local_standard_time")
+    if not isinstance(reference, str) or not isinstance(source, str):
+        return []
+    try:
+        check_stream_chunk(freq, reference)
+        check_stream_chunk(freq, reference, source)
+    except ValueError as exc:
+        return [_control_result("ERROR", "model.control.output.stream_chunk", str(exc))]
+    return []
+
+
+@RulesRegistry.add_rule(
+    "output_provisional_groups",
+    category="MODEL_CONTROL",
+    blocking_class="advisory",
+    reads=("model.control.output.groups", "model.control.output.include_provisional"),
+)
+def validate_output_provisional_groups(
+    context: ValidationContext,
+) -> list[ValidationResult]:
+    """Warn when provisional output groups are requested without opt-in."""
+    output = _output(context.view)
+    groups = output.get("groups")
+    if not isinstance(groups, (list, tuple)) or not all(
+        isinstance(g, str) for g in groups
+    ):
+        return []
+    message = check_output_provisional_groups(
+        groups, model_bool(output.get("include_provisional"), default=False)
+    )
+    return (
+        [_control_result("WARNING", "model.control.output.groups", message)]
+        if message
+        else []
+    )
+
+
+@RulesRegistry.add_rule(
+    "output_frequency_timestep",
+    category="MODEL_CONTROL",
+    blocking_class="invariant",
+    reads=("model.control.output.freq", "model.control.tstep"),
+)
+def validate_output_frequency(context: ValidationContext) -> list[ValidationResult]:
+    """Check output frequency against the model timestep."""
+    # OutputControl.freq is a lax Optional[int]: true -> 1, false -> 0.
+    freq = lax_integer(_output(context.view).get("freq"))
+    tstep = model_integer(context.view.control.raw.get("tstep", 300))
+    if tstep is None:
+        return []
+    try:
+        check_output_frequency_timestep(freq, tstep)
+    except ValueError as exc:
+        return [_control_result("ERROR", "model.control.output.freq", str(exc))]
+    return []
+
+
+def _uses_local_clock(view: TypedConfigView) -> bool:
+    reference = read_scalar(_output(view), "timestamp_reference")
+    return isinstance(reference, str) and reference in {"local_standard_time", "daylight"}
+
+
+@RulesRegistry.add_rule(
+    "output_daylight_timezone",
+    category="MODEL_CONTROL",
+    blocking_class="invariant",
+    reads=(
+        "model.control.output.timestamp_reference",
+        "sites.*.name",
+        "sites.*.properties.timezone",
+        "sites.*.properties.anthropogenic_emissions.startdls",
+        "sites.*.properties.anthropogenic_emissions.enddls",
+    ),
+    when=_uses_local_clock,
+    when_description="output.timestamp_reference is local_standard_time or daylight",
+)
+def validate_output_daylight(context: ValidationContext) -> list[ValidationResult]:
+    """Report zero offsets and missing daylight-saving dates together."""
+    clocks = []
+    for site in context.view.sites:
+        props = site.properties
+        anthro = props.get("anthropogenic_emissions")
+        clocks.append(
+            OutputSiteClock(
+                site.model_name,
+                read_scalar(props, "timezone", 0),
+                read_scalar(anthro, "startdls"),
+                read_scalar(anthro, "enddls"),
+            )
+        )
+    notices, error = check_output_daylight_timezone(
+        read_scalar(_output(context.view), "timestamp_reference"), clocks
+    )
+    path = "model.control.output.timestamp_reference"
+    results = [_control_result("WARNING", path, notice) for notice in notices]
+    if error:
+        results.append(_control_result("ERROR", path, error))
+    return results
+
+
+@RulesRegistry.add_rule(
+    "net_radiation_observed_ldown_sample_forcing",
+    category="MODEL_CONTROL",
+    blocking_class="advisory",
+    reads=("model.physics.net_radiation", "model.control.forcing.file"),
+    switch_paths=("model.physics.net_radiation",),
+    when=lambda view: resolve_net_radiation_code(view.physics.raw) == 1,
+    when_description="net_radiation uses observed Ldown (1)",
+)
+def validate_observed_ldown(context: ValidationContext) -> list[ValidationResult]:
+    """Check the forcing filename for observed longwave radiation."""
+    forcing = context.view.control.raw.get("forcing")
+    filename = read_scalar(forcing, "file", "forcing.txt")
+    if isinstance(filename, tuple):
+        filename = list(filename)
+    message = check_observed_ldown_sample_forcing(
+        resolve_net_radiation_code(context.view.physics.raw), filename
+    )
+    return (
+        [_control_result("WARNING", "model.control.forcing.file", message)]
+        if message
+        else []
+    )

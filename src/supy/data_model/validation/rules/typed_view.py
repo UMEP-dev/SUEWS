@@ -17,6 +17,8 @@ from numbers import Integral, Real
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
+from pydantic import TypeAdapter, ValidationError
+
 from ...core.field_renames import read_physics_key
 from ...core.physics_families import resolve_scalar_name
 from ..core.yaml_helpers import (
@@ -29,6 +31,7 @@ from ..pipeline.document import (
     ConfigDocument,
     deep_freeze,
     is_ref_only,
+    is_ref_wrapper,
     read_scalar,
     site_gridid,
     unwrap_entry,
@@ -62,6 +65,67 @@ def as_float(value: Any) -> float | None:
     except (TypeError, ValueError, OverflowError):
         return None
     return num if math.isfinite(num) else None
+
+
+_BOOL = TypeAdapter(bool)
+_INT = TypeAdapter(int)
+
+
+def model_integer(value: Any) -> int | None:
+    """Read a lax integer field, excluding booleans even when wrapped."""
+    raw = unwrap_entry(value)
+    if isinstance(raw, bool):
+        return None
+    try:
+        return _INT.validate_python(raw)
+    except ValidationError:
+        return None
+
+
+def lax_integer(value: Any) -> int | None:
+    """Read a plain lax ``int`` field (such as ``output.freq``) as Pydantic does.
+
+    Unlike :func:`model_integer`, booleans are kept: a lax ``Optional[int]``
+    field reads ``true`` as 1 and ``false`` as 0, so the catalogue must judge
+    the same numbers the model check does.
+    """
+    try:
+        return _INT.validate_python(unwrap_entry(value))
+    except ValidationError:
+        return None
+
+
+def model_mapping(entry: Any) -> Mapping[str, Any] | None:
+    """Read a sub-model entry the way the model constructs it.
+
+    An empty mapping ``{}`` and a ref-only mapping stay mappings, because the
+    model builds the sub-model from its field defaults; a ``RefValue`` wrapper
+    is unwrapped; explicit ``null`` and any non-mapping value give ``None``.
+    Callers represent an *omitted* entry by passing ``{}`` when the parent
+    field has a default factory.
+    """
+    if is_ref_wrapper(entry):
+        entry = entry["value"]
+    return entry if isinstance(entry, Mapping) else None
+
+
+def model_bool(value: Any, *, default: bool) -> bool:
+    """Use the model's boolean grammar, leaving malformed inputs to the schema."""
+    try:
+        return _BOOL.validate_python(unwrap_entry(value))
+    except ValidationError:
+        return default
+
+
+def model_number(value: Any) -> Any:
+    """Coerce finite numbers and preserve invalid inputs for kernel diagnostics."""
+    number = as_float(value)
+    return value if number is None else number
+
+
+def surface_fraction(props: Mapping[str, Any]) -> float | None:
+    """Apply the model's equal-area default only to an omitted fraction."""
+    return as_float(props.get("sfr", 1.0 / 7.0))
 
 
 def is_absent_doy_mapping(value: Any) -> bool:
@@ -393,6 +457,22 @@ class SiteView:
         return site_gridid(self.raw)
 
     @property
+    def model_name(self) -> str:
+        """Use the loader's site name for diagnostics before construction."""
+        from ...core.site import Site  # ruff: ignore[import-outside-top-level]
+
+        return str(read_scalar(self.raw, "name", Site.model_fields["name"].default))
+
+    @property
+    def model_gridiv(self) -> int | None:
+        """Resolve omitted and quoted grid IDs as the model does."""
+        from ...core.site import Site  # ruff: ignore[import-outside-top-level]
+
+        return model_integer(
+            read_scalar(self.raw, "gridiv", Site.model_fields["gridiv"].default)
+        )
+
+    @property
     def raw_gridiv(self) -> Any:
         """Raw ``gridiv`` field as stored on the site mapping."""
         return self.raw.get("gridiv")
@@ -490,6 +570,30 @@ class SiteView:
         """Read an exact-key unwrapped scalar from *section*."""
         return read_scalar(section, key, default)
 
+    def model_surface(self, surface_name: str) -> Mapping[str, Any] | None:
+        """Return a land-cover surface as the model constructs it.
+
+        An omitted surface (or an omitted or empty ``land_cover``) and an empty
+        ``{}`` surface are both built by ``LandCover`` from the surface's field
+        defaults, including ``sfr = 1/7``, so both read as ``{}``; explicit
+        ``null`` stays ``None``. Read fields with :meth:`surface_field`.
+        """
+        land_cover = self.properties.get("land_cover", _EMPTY_MAPPING)
+        land_cover = model_mapping(land_cover)
+        if land_cover is None:
+            return None
+        return model_mapping(land_cover.get(surface_name, _EMPTY_MAPPING))
+
+    @staticmethod
+    def surface_field(surface_name: str, props: Mapping[str, Any], key: str) -> Any:
+        """Read *key* from a surface mapping, falling back to the schema default."""
+        from ...core.site import LandCover  # ruff: ignore[import-outside-top-level]
+
+        schema = LandCover.model_fields[surface_name].default_factory
+        field = schema.model_fields.get(key)
+        default = None if field is None or field.default_factory else field.default
+        return get_value_safe(props, key, default)
+
     def surface_sfr(self, surface_name: str) -> float | None:
         """Return the building/surface fraction for *surface_name* as float."""
         surface = unwrap_entry(self.land_cover.get(surface_name))
@@ -540,8 +644,23 @@ class SiteView:
                     found.append(val)
         return found
 
-    def facet_layer_raw_values(self, layers_key: str, field: str) -> list[Any] | None:
-        """Collect per-layer values of *field* preserving ``None`` entries and indices."""
+    def facet_layer_raw_values(
+        self,
+        layers_key: str,
+        field: str,
+        default: Any = None,
+        *,
+        omitted_layers: int = 0,
+    ) -> list[Any] | None:
+        """Collect per-layer values of *field* preserving ``None`` entries and indices.
+
+        An omitted ``vertical_layers.<layers_key>`` yields *omitted_layers*
+        copies of *default* (the model's default layer list); explicit
+        ``null`` gives ``None`` and ``[]`` gives ``[]``. A ``{}`` layer reads
+        *default*, as the model builds it from the field defaults.
+        """
+        if layers_key not in self.vertical_layers:
+            return [default] * omitted_layers if omitted_layers else None
         layers = unwrap_entry(self.vertical_layers.get(layers_key))
         if layers is None:
             return None
@@ -551,9 +670,10 @@ class SiteView:
             return None
         out: list[Any] = []
         for raw_layer in layers:
-            layer = unwrap_entry(raw_layer)
+            # ``{}`` builds a layer from its field defaults; ``null`` does not.
+            layer = model_mapping(raw_layer)
             if isinstance(layer, Mapping):
-                out.append(get_value_safe(layer, field))
+                out.append(get_value_safe(layer, field, default))
             else:
                 out.append(None)
         return out

@@ -26,8 +26,13 @@ import numpy as np
 from ....constants import C2K
 from ..required_fields import (
     BUILDING_PRESENT_SFR_TOL,
+    DYOHM_BUILDING_LAYERS_REQUIRED,
+    DYOHM_BUILDING_METHODS,
+    RSL_VARIABLE_BLDGS_REQUIRED,
     SPARTACUS_BUILDING_STORAGE_METHODS,
     SPARTACUS_OBSERVED_STORAGE_METHOD,
+    STEBBS_PARAMETERISED_WALL_BULK_REQUIRED,
+    STEBBS_SHADING_REQUIRED_MODES,
     stebbs_shading_requirements,
 )
 
@@ -1282,3 +1287,725 @@ def check_roughness_element_morphology(
             )
         )
     return violations
+
+
+def check_output_frequency_timestep(freq: int | None, tstep: int) -> None:
+    """Require positive output intervals aligned with the model timestep."""
+    if freq is None:
+        return
+    if freq <= 0:
+        raise ValueError(f"Output frequency must be positive, got {freq}s")
+    if not tstep or freq % tstep:
+        raise ValueError(
+            f"Output frequency ({freq}s) must be a multiple of timestep ({tstep}s)"
+        )
+
+
+@dataclass(frozen=True)
+class OutputSiteClock:
+    """Site values needed to label output timestamps."""
+
+    name: str
+    timezone: Any
+    startdls: int | None
+    enddls: int | None
+
+
+def check_output_daylight_timezone(
+    reference: str, sites: Sequence[OutputSiteClock]
+) -> tuple[list[str], str | None]:
+    """Return offset warnings and the combined error for missing DLS dates."""
+    notices = []
+    errors = []
+    for site in sites:
+        try:
+            zero_offset = not float(site.timezone)
+        except (TypeError, ValueError):
+            zero_offset = False
+        if reference in {"local_standard_time", "daylight"} and zero_offset:
+            notices.append(
+                f"{site.name}: output.timestamp_reference={reference!r} "
+                "uses a zero UTC offset, so labels will match UTC except "
+                "for any daylight-saving adjustment."
+            )
+        if reference == "daylight" and (site.startdls is None or site.enddls is None):
+            errors.append(
+                f"{site.name}: output.timestamp_reference='daylight' requires "
+                "both anthropogenic_emissions.startdls and "
+                "anthropogenic_emissions.enddls."
+            )
+    error = None
+    if errors:
+        error = "Output timestamp reference validation failed: " + "; ".join(errors)
+    return notices, error
+
+
+# ---------------------------------------------------------------------------
+# model.physics option dependencies and scheme-gated physics fields (gh#2622)
+# ---------------------------------------------------------------------------
+
+RSL_VARIABLE_METHOD: int = 2
+DYOHM_STEBBS_STORAGE_METHOD: int = 7
+_SPARTACUS_SURFACE_NET_RADIATION: frozenset[int] = frozenset({1001, 1002, 1003})
+
+
+def _coerce_float_or(raw: Any, fallback: float | None) -> float | None:
+    """Return ``float(raw)``, or *fallback* when it cannot be converted."""
+    try:
+        return float(raw)
+    except (TypeError, ValueError, OverflowError):
+        return fallback
+
+
+def check_rsl_building_frontal_area(
+    rsl_code: int | None,
+    bldgs_sfr: Any,
+    bldgs_values: Mapping[str, Any],
+    *,
+    site_name: str,
+    site_index: int | None = None,
+    required_fields: Sequence[str] = RSL_VARIABLE_BLDGS_REQUIRED,
+) -> list[InvariantViolation]:
+    """Require the building frontal area index under the variable RSL method.
+
+    With ``roughness_sublayer`` 2 (``variable``) the roughness sublayer reads
+    the building frontal area index, so a site whose buildings cover part of
+    the plan area (``bldgs.sfr > 0``) must give it.
+
+    Parameters
+    ----------
+    rsl_code : int or None
+        Resolved ``model.physics.roughness_sublayer`` code.
+    bldgs_sfr : Any
+        Unwrapped ``land_cover.bldgs.sfr``; ``None`` when the building block or
+        its fraction is absent. A value that cannot be read as a number counts
+        as no buildings.
+    bldgs_values : Mapping
+        Unwrapped ``land_cover.bldgs`` fields keyed by field name; a field
+        absent from the mapping or ``None`` is missing.
+    site_name : str
+        Site label for messages.
+    site_index : int, optional
+        Site index, used to give each finding its full YAML path.
+    required_fields : sequence of str
+        Building fields the variable RSL method needs.
+
+    Returns
+    -------
+    list of InvariantViolation
+        One violation per missing field (empty when nothing is missing).
+    """
+    if rsl_code != RSL_VARIABLE_METHOD or bldgs_sfr is None:
+        return []
+    sfr = _coerce_float_or(bldgs_sfr, 0.0)
+    if not sfr > 0:
+        return []
+    prefix = f"sites[{site_index}]." if site_index is not None else ""
+    return [
+        InvariantViolation(
+            code="PHYSICS.RSL_BUILDING_FRONTAL_AREA",
+            category="PHYSICS",
+            parameter=f"{prefix}properties.land_cover.bldgs.{field_name}",
+            message=(
+                f"{site_name}: for rsl_method=2 and bldgs.sfr={sfr}, "
+                f"bldgs.{field_name} must be set"
+            ),
+            suggested_value=(
+                f"Set land_cover.bldgs.{field_name}, or choose another "
+                "model.physics.roughness_sublayer method"
+            ),
+        )
+        for field_name in required_fields
+        if bldgs_values.get(field_name) is None
+    ]
+
+
+def _is_finite_number_list(values: Any) -> bool:
+    """Return True for a non-empty list or tuple of finite real numbers."""
+    return (
+        isinstance(values, (list, tuple))
+        and len(values) > 0
+        and all(_is_finite_real_number(v) for v in values)
+    )
+
+
+def check_dyohm_storage_net_radiation(
+    storage_heat_code: int | None,
+    net_radiation_code: int | None,
+    *,
+    site_name: str,
+) -> list[InvariantViolation]:
+    """Require SPARTACUS-Surface radiation for STEBBS storage heat (method 7).
+
+    Kept apart from :func:`check_dyohm_storage_inputs` because the
+    ``option_dependencies`` rule already reports this pairing under its own
+    wording; only the ``SUEWSConfig`` adapter composes the two.
+    """
+    if storage_heat_code != DYOHM_STEBBS_STORAGE_METHOD:
+        return []
+    if net_radiation_code in _SPARTACUS_SURFACE_NET_RADIATION:
+        return []
+    return [
+        InvariantViolation(
+            code="PHYSICS.DYOHM_STORAGE_NET_RADIATION",
+            category="PHYSICS",
+            parameter="model.physics.net_radiation",
+            message=(
+                f"{site_name}: storage_heat_method 7 uses separate STEBBS "
+                "roof and wall temperatures and requires "
+                "model.physics.net_radiation to be a SPARTACUS-Surface "
+                "method (1001, 1002, or 1003)"
+            ),
+        )
+    ]
+
+
+def check_dyohm_storage_inputs(
+    storage_heat_code: int | None,
+    *,
+    bldgs_present: bool,
+    thermal_layers: Mapping[str, Any] | None,
+    lambda_c: Any,
+    site_name: str,
+    site_index: int | None = None,
+) -> list[InvariantViolation]:
+    """Require the building inputs of building DyOHM (storage heat 6 or 8).
+
+    Methods 6 and 8 calculate building DyOHM coefficients from the building
+    thermal layers and the building surface-to-plan-area ratio, so they need
+    a ``land_cover.bldgs`` block whose ``thermal_layers`` ``dz``, ``k`` and
+    ``rho_cp`` are non-empty lists of finite numbers, and a finite
+    ``properties.lambda_c``. Method 7 hands building storage heat to STEBBS
+    and reads none of these.
+
+    Parameters
+    ----------
+    storage_heat_code : int or None
+        Resolved ``model.physics.storage_heat`` code.
+    bldgs_present : bool
+        Whether the site has a ``land_cover.bldgs`` block.
+    thermal_layers : Mapping or None
+        Unwrapped ``land_cover.bldgs.thermal_layers`` arrays keyed by name.
+    lambda_c : Any
+        Unwrapped ``properties.lambda_c``.
+    site_name : str
+        Site label for messages.
+    site_index : int, optional
+        Site index, used to give each finding its full YAML path.
+
+    Returns
+    -------
+    list of InvariantViolation
+        One violation per missing or invalid input.
+    """
+    if storage_heat_code not in DYOHM_BUILDING_METHODS:
+        return []
+    prefix = f"sites[{site_index}]." if site_index is not None else ""
+    violations: list[InvariantViolation] = []
+    if not bldgs_present:
+        violations.append(
+            InvariantViolation(
+                code="PHYSICS.DYOHM_STORAGE_INPUTS",
+                category="PHYSICS",
+                parameter=f"{prefix}properties.land_cover.bldgs",
+                message=(
+                    f"{site_name}: storage_heat_method {storage_heat_code} "
+                    "(building DyOHM) selected -> missing "
+                    "properties.land_cover.bldgs"
+                ),
+            )
+        )
+    else:
+        layers = thermal_layers if isinstance(thermal_layers, Mapping) else {}
+        for arr in DYOHM_BUILDING_LAYERS_REQUIRED:
+            if _is_finite_number_list(layers.get(arr)):
+                continue
+            violations.append(
+                InvariantViolation(
+                    code="PHYSICS.DYOHM_STORAGE_INPUTS",
+                    category="PHYSICS",
+                    parameter=(
+                        f"{prefix}properties.land_cover.bldgs.thermal_layers.{arr}"
+                    ),
+                    message=(
+                        f"{site_name}: storage_heat_method "
+                        f"{storage_heat_code} selected -> "
+                        "properties.land_cover.bldgs.thermal_layers."
+                        f"{arr} must be a non-empty list of finite numeric "
+                        "values (no nulls, NaN, or infinities)"
+                    ),
+                )
+            )
+    if not _is_finite_real_number(lambda_c):
+        violations.append(
+            InvariantViolation(
+                code="PHYSICS.DYOHM_STORAGE_INPUTS",
+                category="PHYSICS",
+                parameter=f"{prefix}properties.lambda_c",
+                message=(
+                    f"{site_name}: storage_heat_method {storage_heat_code} "
+                    "(DyOHM building) selected -> "
+                    "properties.lambda_c must be set and non-null"
+                ),
+            )
+        )
+    return violations
+
+
+def check_dyohm_lambda_c_positive(
+    storage_heat_code: int | None,
+    lambda_c: Any,
+    *,
+    site_label: str,
+    site_index: int | None = None,
+) -> list[InvariantViolation]:
+    """Require ``lambda_c > 0`` when building DyOHM (storage heat 6 or 8) runs.
+
+    The schema bounds ``lambda_c >= 0`` only, but building DyOHM divides by
+    the building surface-to-plan-area ratio and the engine refuses
+    ``lambda_c <= 0``. A missing or non-finite value is left to
+    :func:`check_dyohm_storage_inputs`.
+    """
+    if storage_heat_code not in DYOHM_BUILDING_METHODS:
+        return []
+    if not _is_finite_real_number(lambda_c) or float(lambda_c) > 0.0:
+        return []
+    prefix = f"sites[{site_index}]." if site_index is not None else ""
+    return [
+        InvariantViolation(
+            code="PHYSICS.DYOHM_LAMBDA_C_POSITIVE",
+            category="PHYSICS",
+            parameter=f"{prefix}properties.lambda_c",
+            message=(
+                f"{site_label}: properties.lambda_c "
+                f"({lambda_c!r}) must be greater than 0 when DyOHM "
+                f"storage heat (storage_heat {storage_heat_code}) computes "
+                "building coefficients"
+            ),
+            suggested_value=(
+                "Set properties.lambda_c to the building surface-to-plan-area "
+                "ratio (roof plus wall area over plan area), which is above 0"
+            ),
+        )
+    ]
+
+
+def format_site_label(site_index: int, name: Any, gridiv: Any) -> str:
+    """Return ``sites[i] (name, gridiv=g)``, omitting parts that are absent."""
+    label_parts: list[str] = []
+    if name is not None and str(name).strip():
+        label_parts.append(str(name).strip())
+    if gridiv is not None and not _is_bool_like(gridiv):
+        label_parts.append(f"gridiv={gridiv}")
+    return (
+        f"sites[{site_index}] ({', '.join(label_parts)})"
+        if label_parts
+        else f"sites[{site_index}]"
+    )
+
+
+CRITICAL_PHYSICS_MISSING = "missing"
+CRITICAL_PHYSICS_NULL = "null"
+
+
+def find_critical_physics_nulls(
+    entries: Mapping[str, Any],
+    *,
+    physics_params: Sequence[str],
+    stebbs_params: Sequence[str],
+    ohm_active: bool,
+    stebbs_active: bool,
+    missing: Any,
+) -> list[tuple[str, str]]:
+    """Return the critical physics switches that are missing or null.
+
+    ``ohm_inc_qf`` is checked only while OHM computes storage heat, and the
+    STEBBS switches only while STEBBS is active; an inactive switch is never
+    read by the kernel.
+
+    Parameters
+    ----------
+    entries : Mapping
+        Value of each switch keyed by name: the *missing* sentinel when it is
+        absent, ``None`` when it is null, otherwise its value.
+    physics_params, stebbs_params : sequence of str
+        Required ``model.physics`` and ``model.physics.stebbs`` switches.
+    ohm_active, stebbs_active : bool
+        Whether OHM storage heat and STEBBS are active.
+    missing : Any
+        Sentinel marking an absent switch in *entries*.
+
+    Returns
+    -------
+    list of (str, str)
+        ``(name, CRITICAL_PHYSICS_MISSING | CRITICAL_PHYSICS_NULL)`` in
+        checking order: the physics switches, then the STEBBS switches.
+    """
+    names = [p for p in physics_params if p != "ohm_inc_qf" or ohm_active]
+    if stebbs_active:
+        names.extend(stebbs_params)
+    found: list[tuple[str, str]] = []
+    for name in names:
+        value = entries.get(name, missing)
+        if value is missing:
+            found.append((name, CRITICAL_PHYSICS_MISSING))
+        elif value is None:
+            found.append((name, CRITICAL_PHYSICS_NULL))
+    return found
+
+
+def critical_physics_null_message(name: str) -> str:
+    """Return the finding text for a critical physics switch set to null."""
+    return (
+        f"{name} is set to null and will cause runtime crash - must be set "
+        "to appropriate non-null value"
+    )
+
+
+def check_physics_scheme_fields(
+    values: Mapping[str, Any],
+    active: Mapping[str, bool],
+) -> list[InvariantViolation]:
+    """Refuse scheme-gated physics fields that are null or non-finite.
+
+    A field read by its active scheme (``ohm_inc_qf`` under OHM, the EHC
+    controls and indoor resistances under EHC) cannot be null; any field,
+    read or not, cannot hold a non-finite number.
+
+    Parameters
+    ----------
+    values : Mapping
+        Unwrapped value of each field keyed by field name; a field absent from
+        the mapping is not checked.
+    active : Mapping
+        Whether each field's owning scheme is active, keyed by field name.
+
+    Returns
+    -------
+    list of InvariantViolation
+        One violation per refused field, in the order of *values*.
+    """
+    violations: list[InvariantViolation] = []
+    for field_name, inner in values.items():
+        path = f"model.physics.{field_name}"
+        if _is_non_finite_number(inner):
+            violations.append(
+                InvariantViolation(
+                    code="PHYSICS.SCHEME_FIELD_NON_FINITE",
+                    category="PHYSICS",
+                    parameter=path,
+                    message=f"{path} ({inner!r}) must be finite",
+                )
+            )
+        elif inner is None and active.get(field_name, False):
+            violations.append(
+                InvariantViolation(
+                    code="PHYSICS.SCHEME_FIELD_NULL",
+                    category="PHYSICS",
+                    parameter=path,
+                    message=(
+                        f"{path} cannot be null when its owning scheme is active"
+                    ),
+                    suggested_value=f"Set {path}, or omit it to use its default",
+                )
+            )
+    return violations
+
+
+def _is_non_finite_number(value: Any) -> bool:
+    """Return True for a non-finite number or non-finite numeric string."""
+    # Lazy import avoids circular bootstrap with supy.data_model.core.type.
+    from ...core.type import is_non_finite_value  # ruff: ignore[import-outside-top-level]
+
+    return is_non_finite_value(value)
+
+
+STEBBS_SURFACE_TOL = 1e-6
+STEBBS_REQUIRED_PARAMS = [
+    "convection_coefficient_wall_internal",
+    "convection_coefficient_roof_internal",
+    "convection_coefficient_internal_mass",
+    "convection_coefficient_ground_floor_internal",
+    "convection_coefficient_window_internal",
+    "convection_coefficient_wall_external",
+    "convection_coefficient_roof_external",
+    "convection_coefficient_window_external",
+    "depth_ground",
+    "thermal_conductivity_ground",
+    "threshold_metabolism",
+    "ratio_latent_sensible",
+    "daylight_control",
+    "threshold_lighting_illuminance",
+    "internal_shading",
+    *STEBBS_SHADING_REQUIRED_MODES,
+    "profile_appliance",
+    "power_density_lighting",
+    "efficiency_heating_system_air",
+    "destination_waste_heat",
+    "fraction_convective_heating",
+    "max_power_cooling_system_air",
+    "efficiency_cooling_system_air",
+    "rate_ventilation",
+    "temperature_air_outdoor_initial",
+    "temperature_air_indoor_initial",
+    "temperature_air_annual_mean",
+    "temperature_air_month_mean_diffmax",
+    "thickness_hot_water_tank_wall",
+    "temperature_mains_water",
+    "surface_area_hot_water_tank",
+    "setpoint_temperature_heating_water",
+    "emissivity_hot_water_tank_wall",
+    "thickness_hot_water_vessel_wall",
+    "volume_hot_water",
+    "surface_area_hot_water",
+    "rate_flow_hot_water",
+    "profile_flow_hot_water",
+    "specific_heat_capacity_hot_water",
+    "specific_heat_capacity_hot_water_tank_wall",
+    "specific_heat_capacity_hot_water_vessel_wall",
+    "density_hot_water",
+    "density_hot_water_tank_wall",
+    "density_hot_water_vessel_wall",
+    "conductivity_hot_water_tank_wall",
+    "convection_coefficient_hot_water_tank_wall_internal",
+    "convection_coefficient_hot_water_tank_wall_external",
+    "conductivity_hot_water_vessel_wall",
+    "convection_coefficient_hot_water_tank_vessel_internal",
+    "convection_coefficient_hot_water_tank_vessel_external",
+    "emissivity_hot_water_vessel_wall",
+    "efficiency_heating_system_water",
+]
+
+ARCHETYPE_REQUIRED_PARAMS = [
+    "archetype_name",
+    "archetype_building_count",
+    "occupants",
+    "profile_metabolism",
+    "archetype_height",
+    "area_footprint",
+    "area_wall_external",
+    "ratio_internal_mass_volume",
+    "area_internal_mass",
+    "ratio_window_to_wall",
+    "thickness_wall",
+    "conductivity_wall",
+    "density_wall",
+    "specific_heat_capacity_wall",
+    "fraction_heat_capacity_wall_external",
+    "emissivity_wall_external",
+    "emissivity_wall_internal",
+    "transmissivity_wall_external",
+    "absorptivity_wall_external",
+    "reflectivity_wall_external",
+    "thickness_roof",
+    "conductivity_roof",
+    "density_roof",
+    "specific_heat_capacity_roof",
+    "emissivity_roof_external",
+    "emissivity_roof_internal",
+    "transmissivity_roof_external",
+    "absorptivity_roof_external",
+    "reflectivity_roof_external",
+    "thickness_ground_floor",
+    "conductivity_ground_floor",
+    "density_ground_floor",
+    "specific_heat_capacity_ground_floor",
+    "thickness_window",
+    "conductivity_window",
+    "density_window",
+    "specific_heat_capacity_window",
+    "emissivity_window_external",
+    "emissivity_window_internal",
+    "transmissivity_window_external",
+    "absorptivity_window_external",
+    "reflectivity_window_external",
+    "density_internal_mass",
+    "specific_heat_capacity_internal_mass",
+    "emissivity_internal_mass",
+    "max_power_heating_system_air",
+    "volume_hot_water_tank",
+    "max_power_heating_system_water",
+    "setpoint_temperature_heating_air",
+    "setpoint_temperature_cooling_air",
+    "profile_setpoint_temperature_heating_air",
+    "profile_setpoint_temperature_cooling_air",
+]
+_OUTER_FIELDS = tuple(
+    f"{field}_{facet}_outer"
+    for facet in ("roof", "wall")
+    for field in ("thickness", "conductivity", "density", "specific_heat_capacity")
+)
+ARCHETYPE_INPUTS = (
+    *ARCHETYPE_REQUIRED_PARAMS,
+    "fraction_heat_capacity_roof_external",
+    *_OUTER_FIELDS,
+)
+
+
+def check_stebbs_blocks(
+    site_name: str,
+    *,
+    enabled: bool,
+    shared: Mapping[str, Any],
+    stebbs_present: bool,
+    archetype_present: bool,
+) -> list[str]:
+    """Check whole blocks and boundary temperatures consumed without STEBBS."""
+    if enabled:
+        return [
+            f"{site_name}: Required field '{name}' is missing when STEBBS is enabled"
+            for name, present in (
+                ("stebbs", stebbs_present),
+                ("building_archetype", archetype_present),
+            )
+            if not present
+        ]
+    if shared and not stebbs_present:
+        return [
+            f"{site_name}: properties.stebbs cannot be null when active "
+            f"storage-heat scheme consumes {', '.join(sorted(shared))}"
+        ]
+    return [
+        f"{site_name}: stebbs.{key} ({value!r}) must be a finite number "
+        "for active EHC/DyOHM boundary temperature"
+        for key, value in shared.items()
+        if _coerce_finite_float(value) is None
+    ]
+
+
+def check_ten_minute_keys(day: Any, label: str) -> tuple[dict[str, Any], str | None]:
+    """Return a canonical copy or a labelled refusal without changing the input."""
+    from ...core.profile import normalise_ten_minute_profile_mapping  # ruff: ignore[import-outside-top-level]
+
+    if not isinstance(day, Mapping):
+        return (
+            {},
+            f"{label} must be a mapping keyed by steps '1'..'144', got {type(day).__name__}.",
+        )
+    try:
+        return normalise_ten_minute_profile_mapping(dict(day)), None
+    except ValueError as exc:
+        return {}, f"{label}: {exc}"
+
+
+def check_active_profile(profile: Mapping[str, Any], label: str) -> list[str]:
+    """Check both consumed days after canonicalising keys and numeric strings."""
+    from ...core.profile import CANONICAL_TEN_MINUTE_KEYS  # ruff: ignore[import-outside-top-level]
+
+    errors = []
+    for day in ("working_day", "holiday"):
+        raw = profile.get(day)
+        if not isinstance(raw, Mapping):
+            errors.append(
+                f"{label}.{day} must be a 10-minute mapping when STEBBS is enabled"
+            )
+            continue
+        slots, error = check_ten_minute_keys(raw, f"{label}.{day}")
+        if error:  # The unconditional key rule owns malformed and colliding keys.
+            continue
+        missing = [key for key in CANONICAL_TEN_MINUTE_KEYS if key not in slots]
+        if missing:
+            errors.append(
+                f"{label}.{day}.{missing[0]} is missing "
+                f"({len(missing)} of 144 ten-minute slots missing when STEBBS is enabled)"
+            )
+            continue
+        for key, value in slots.items():
+            try:
+                number = float(value) if isinstance(value, str) else value
+            except ValueError:
+                number = None
+            if not _is_finite_real_number(number):
+                errors.append(
+                    f"{label}.{day}.{key} ({value!r}) must be a finite number when STEBBS is enabled"
+                )
+                break
+    return errors
+
+
+def _covered_missing(key: str, capacitance: int, shading: int | None) -> str | None:
+    """Messages for missing inputs already owned by other catalogue rules."""
+    if "setpoint_temperature_" in key and key.endswith("_air"):
+        requirement = (
+            "a mapping with daytype keys when setpointmethod == 2"
+            if key.startswith("profile_")
+            else "set when setpointmethod == 0 or 1"
+        )
+        return f"{key} must be {requirement}."
+    if key in STEBBS_SHADING_REQUIRED_MODES and shading in {1, 2}:
+        return f"{stebbs_shading_requirements(shading)[key]}."
+    if key in _OUTER_FIELDS:
+        return f"{key} must be provided and non-null when rcmethod == 2."
+    if capacitance == 1 and key.startswith("fraction_heat_capacity_"):
+        return f"{key} must be explicitly provided when rcmethod == 1."
+    if key == "threshold_lighting_illuminance":
+        return "threshold_lighting_illuminance must be provided when daylight_control is 1."
+    return None
+
+
+def check_stebbs_required(
+    stebbs: Mapping[str, Any],
+    archetype: Mapping[str, Any],
+    *,
+    setpoint: int,
+    capacitance: int,
+    include_covered: bool = True,
+) -> list[str]:
+    """Check presence independently of radiation sums, binary flow and metabolism values.
+
+    Model callers also need the existing setpoint, shading, daylight and
+    capacitance refusals. The catalogue emits those under their own rules.
+    """
+    wwr = archetype.get("ratio_window_to_wall")
+    shading = stebbs.get("internal_shading")
+    excluded = set()
+    if wwr in {0, 1}:
+        facet = "window" if wwr == 0 else "wall"
+        excluded.update({
+            f"convection_coefficient_{facet}_internal",
+            f"convection_coefficient_{facet}_external",
+            f"emissivity_{facet}_external",
+            f"emissivity_{facet}_internal",
+            f"transmissivity_{facet}_external",
+            f"absorptivity_{facet}_external",
+            f"reflectivity_{facet}_external",
+            f"thickness_{facet}",
+            f"conductivity_{facet}",
+            f"density_{facet}",
+            f"specific_heat_capacity_{facet}",
+        })
+    if stebbs.get("daylight_control") == 0:
+        excluded.add("threshold_lighting_illuminance")
+    if shading in {0, 1, 2}:
+        excluded.update(
+            STEBBS_SHADING_REQUIRED_MODES.keys()
+            - stebbs_shading_requirements(shading).keys()
+        )
+    for mode in ("heating", "cooling"):
+        prefix = "" if setpoint == 2 else "profile_"
+        excluded.add(f"{prefix}setpoint_temperature_{mode}_air")
+
+    required = list(ARCHETYPE_REQUIRED_PARAMS)
+    if capacitance == 1:
+        required.append("fraction_heat_capacity_roof_external")
+    elif capacitance == 2:
+        # Both outer layers and wall bulk inputs are consumed even at WWR = 1.
+        required.extend(_OUTER_FIELDS)
+        excluded.difference_update(STEBBS_PARAMETERISED_WALL_BULK_REQUIRED)
+
+    missing = []
+    errors = []
+    for block, fields in ((stebbs, STEBBS_REQUIRED_PARAMS), (archetype, required)):
+        for key in fields:
+            if key in excluded or block.get(key) is not None:
+                continue
+            covered = _covered_missing(key, capacitance, shading)
+            if covered is None:
+                missing.append(key)
+            elif include_covered:
+                errors.append(covered)
+    if missing:
+        errors.append(
+            f"Missing required STEBBS parameters: {', '.join(missing)} (required when STEBBS is enabled)"
+        )
+    return errors

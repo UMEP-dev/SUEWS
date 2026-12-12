@@ -6,11 +6,17 @@ from ..applicability import thaw_for_source_view
 from ..pipeline.document import read_scalar, unwrap_entry
 from ..read_conditions import compile_activation_graph
 from ..source_values import source_view
-from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
+from ...core.model import (
+    REQUIRED_PHYSICS_OPTIONS,
+    REQUIRED_STEBBS_SWITCHES,
+    ModelPhysics,
+)
 from ...core.physics_families import flatten_physics_in_config
 from ...core.type import (
+    is_non_finite_value,
     is_ohm_active_for_storage_heat,
     resolve_emissions_code,
+    resolve_stebbs_method_code,
 )
 from ..core.yaml_helpers import (
     _is_stebbs_nested_block,
@@ -18,25 +24,39 @@ from ..core.yaml_helpers import (
     _parse_stebbs_enabled_value,
     get_value_safe,
 )
-from ..required_fields import BUILDING_PRESENT_SFR_TOL
+from ..required_fields import (
+    BUILDING_PRESENT_SFR_TOL,
+    DYOHM_BUILDING_LAYERS_REQUIRED,
+    DYOHM_BUILDING_METHODS,
+    RSL_VARIABLE_BLDGS_REQUIRED,
+)
 from ..rules.advisory import (
     check_building_fai_geometry_advisory,
     check_same_surface_unchecked_advisory,
 )
 from ..rules.hard_invariants import (
+    RSL_VARIABLE_METHOD,
     ROUGHNESS_ELEMENT_FIELDS,
     SPARTACUS_METHODS,
+    check_dyohm_lambda_c_positive,
+    check_dyohm_storage_inputs,
+    check_physics_scheme_fields,
     check_roughness_element_morphology,
+    check_rsl_building_frontal_area,
     check_spartacus_storage_heat,
     check_stebbs_qf_coupling,
+    format_site_label,
 )
 from ..rules.typed_view import (
     TypedConfigView,
     as_float as _as_float,
     method_code as _method_code,
+    model_number,
+    surface_fraction,
 )
 
 from collections.abc import Mapping
+from contextlib import suppress
 from dataclasses import replace
 from typing import List, Optional
 
@@ -162,8 +182,11 @@ def validate_physics_parameters(context) -> List[ValidationResult]:
     ohm_active = graph.is_read(src_view, "model.physics.ohm_inc_qf") is not False
     raw_stebbs = physics.get("stebbs")
     if "stebbs" in physics and not _is_stebbs_nested_block(raw_stebbs):
-        legacy_code = _legacy_stebbs_master_value(raw_stebbs)
-        stebbs_active = legacy_code is None or legacy_code != 0
+        # The model's master-switch resolver: ``stebbs: {}`` is a nested block
+        # with ``enabled`` at its default (False), and an unreadable legacy
+        # scalar stays conservatively active (None).
+        master_code = resolve_stebbs_method_code(physics)
+        stebbs_active = master_code is None or master_code != 0
     else:
         stebbs_active = (
             graph.is_read(src_view, "model.physics.stebbs.capacitance") is not False
@@ -684,7 +707,7 @@ def validate_model_option_dependencies(context) -> List[ValidationResult]:
     smdmethod = physics.read("soil_moisture")
     netradiationmethod = physics.read("net_radiation")
     stebbsmethod = physics.stebbs_method
-    rcmethod = physics.stebbs_value("capacitance")
+    rcmethod = physics.stebbs_value("capacitance") if stebbsmethod else None
     # Reading the field first raises InvalidFieldValue for a name that
     # matches no scheme, so the rule is skipped over it rather than judged
     # with the emissions method unknown.
@@ -743,6 +766,289 @@ def validate_model_option_dependencies(context) -> List[ValidationResult]:
     )
 
     return results
+
+
+_MISSING_KEY = object()
+
+
+def _explicit_physics_code(view: TypedConfigView, key: str) -> int | None:
+    """Return the method code of *key* only when the document sets it.
+
+    The model checks these dependencies only for a value the user gave
+    (``model_fields_set``); an omitted option keeps its default unchecked.
+    Raises ``InvalidFieldValue`` for a value that names no scheme.
+    """
+    if view.physics.read(key, _MISSING_KEY) is _MISSING_KEY:
+        return None
+    return view.physics.code(key)
+
+
+def _site_results(violations, site) -> list[ValidationResult]:
+    """Convert kernel violations for one site into catalogue results."""
+    return [
+        ValidationResult.from_violation(
+            replace(v, site_index=site.index, site_gridid=site.model_gridiv)
+        )
+        for v in violations
+    ]
+
+
+def _when_rsl_variable(view: TypedConfigView) -> bool:
+    """Guard: ``roughness_sublayer`` is set to the variable RSL method (2)."""
+    return _explicit_physics_code(view, "roughness_sublayer") == RSL_VARIABLE_METHOD
+
+
+@RulesRegistry.add_rule(
+    "rsl_building_frontal_area",
+    category="MODEL_OPTIONS",
+    blocking_class="invariant",
+    fix="none",
+    reads=(
+        "model.physics.roughness_sublayer",
+        "sites.*.name",
+        "sites.*.gridiv",
+        "sites.*.properties.land_cover.bldgs",
+    ),
+    depends_on=("physics_params",),
+    switch_paths=("model.physics.roughness_sublayer",),
+    when=_when_rsl_variable,
+    when_description="roughness_sublayer set to the variable RSL method (2)",
+    level="config_runnable",
+)
+def validate_rsl_building_frontal_area(context) -> list[ValidationResult]:
+    """Require the building frontal area index under the variable RSL method.
+
+    The variable roughness-sublayer method (``roughness_sublayer`` 2) reads
+    the building frontal area index of every site with buildings, so each
+    site whose ``land_cover.bldgs.sfr`` is above 0 must set ``faibldg``.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        One result per missing field (empty when nothing is reported).
+    """
+    view = getattr(context, "view", None) or TypedConfigView.from_mapping(
+        context.yaml_data
+    )
+    rsl_code = _explicit_physics_code(view, "roughness_sublayer")
+    results: list[ValidationResult] = []
+    for site in view.sites:
+        # Omitted and ``{}`` bldgs are model-default surfaces (sfr = 1/7).
+        bldgs = site.model_surface("bldgs")
+        if bldgs is None:
+            continue
+        sfr = surface_fraction(bldgs)
+        if sfr is None:
+            continue
+        violations = check_rsl_building_frontal_area(
+            rsl_code,
+            sfr,
+            {
+                field_name: site.surface_field("bldgs", bldgs, field_name)
+                for field_name in RSL_VARIABLE_BLDGS_REQUIRED
+            },
+            site_name=site.model_name,
+            site_index=site.index,
+        )
+        results.extend(_site_results(violations, site))
+    return results
+
+
+def _when_building_dyohm(view: TypedConfigView) -> bool:
+    """Guard: ``storage_heat`` is set to a building DyOHM method (6 or 8)."""
+    return _explicit_physics_code(view, "storage_heat") in DYOHM_BUILDING_METHODS
+
+
+@RulesRegistry.add_rule(
+    "dyohm_storage_inputs",
+    category="MODEL_OPTIONS",
+    blocking_class="invariant",
+    fix="none",
+    reads=(
+        "model.physics.storage_heat",
+        "sites.*.name",
+        "sites.*.gridiv",
+        "sites.*.properties.land_cover.bldgs",
+        "sites.*.properties.lambda_c",
+    ),
+    depends_on=("physics_params",),
+    switch_paths=("model.physics.storage_heat",),
+    when=_when_building_dyohm,
+    when_description="storage_heat set to building DyOHM (dyohm or dyohm_building)",
+    level="config_runnable",
+)
+def validate_dyohm_storage_inputs(context) -> list[ValidationResult]:
+    """Require the building inputs of building DyOHM storage heat.
+
+    Building DyOHM (``storage_heat`` 6 or 8) computes its coefficients from
+    the building thermal layers and the building surface-to-plan-area ratio,
+    so every site needs a ``land_cover.bldgs`` block whose
+    ``thermal_layers`` ``dz``, ``k`` and ``rho_cp`` are non-empty lists of
+    finite numbers, and a ``properties.lambda_c`` above 0.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        One result per missing or invalid input (empty when nothing is
+        reported).
+
+    Notes
+    -----
+    - The STEBBS storage-heat method (7) reads none of these inputs; its
+      SPARTACUS-Surface requirement is checked by ``option_dependencies``.
+    - An omitted ``lambda_c`` takes the schema default of 0, which building
+      DyOHM refuses.
+    """
+    view = getattr(context, "view", None) or TypedConfigView.from_mapping(
+        context.yaml_data
+    )
+    storage_code = _explicit_physics_code(view, "storage_heat")
+    results: list[ValidationResult] = []
+    for site in view.sites:
+        site_name = site.model_name
+        bldgs = site.model_surface("bldgs")
+        thermal_layers = (
+            unwrap_entry(bldgs.get("thermal_layers"))
+            if isinstance(bldgs, Mapping)
+            else None
+        )
+        lambda_c = get_value_safe(site.properties, "lambda_c", _MISSING_KEY)
+        if lambda_c is _MISSING_KEY:
+            from ...core.site import SiteProperties  # ruff: ignore[import-outside-top-level]
+
+            lambda_c = SiteProperties.model_fields["lambda_c"].default
+        lambda_c = model_number(lambda_c)
+        layers = {}
+        if isinstance(thermal_layers, Mapping):
+            for arr in DYOHM_BUILDING_LAYERS_REQUIRED:
+                values = get_value_safe(thermal_layers, arr)
+                layers[arr] = (
+                    [model_number(v) for v in values]
+                    if isinstance(values, (list, tuple))
+                    else values
+                )
+        violations = check_dyohm_storage_inputs(
+            storage_code,
+            bldgs_present=isinstance(bldgs, Mapping),
+            thermal_layers=layers or None,
+            lambda_c=lambda_c,
+            site_name=site_name,
+            site_index=site.index,
+        )
+        violations += check_dyohm_lambda_c_positive(
+            storage_code,
+            lambda_c,
+            site_label=format_site_label(
+                site.index,
+                site_name,
+                site.model_gridiv,
+            ),
+            site_index=site.index,
+        )
+        results.extend(_site_results(violations, site))
+    return results
+
+
+_SCHEME_FIELD_PATHS = tuple(
+    f"model.physics.{name}" for name in ModelPhysics._SCHEME_GATED_PHYSICS_FIELDS
+)
+
+
+def _scheme_inputs(view):
+    physics_doc = {"model": {"physics": thaw_for_source_view(view.physics.raw)}}
+    with suppress(TypeError, ValueError):
+        flatten_physics_in_config(physics_doc)
+    flat_physics = physics_doc["model"]["physics"]
+    if not isinstance(flat_physics, Mapping):
+        flat_physics = {}
+    graph = compile_activation_graph()
+    src_view = source_view(physics_doc)
+    return flat_physics, {
+        path: graph.is_read(src_view, path) is not False for path in _SCHEME_FIELD_PATHS
+    }
+
+
+def _when_scheme_fields(view):
+    fields, active = _scheme_inputs(view)
+    return any(active.values()) or any(
+        is_non_finite_value(unwrap_entry(fields.get(name)))
+        for name in ModelPhysics._SCHEME_GATED_PHYSICS_FIELDS
+    )
+
+
+@RulesRegistry.add_rule(
+    "physics_scheme_fields_present",
+    category="PHYSICS",
+    blocking_class="invariant",
+    fix="none",
+    reads=("model.physics.storage_heat", *_SCHEME_FIELD_PATHS),
+    depends_on=("physics_params",),
+    when=_when_scheme_fields,
+    switch_paths=(
+        "model.physics.storage_heat",
+        "model.physics.ehc_surface_coupling",
+    ),
+    when_description="an OHM or EHC field is read or non-finite",
+    level="config_runnable",
+)
+def validate_physics_scheme_fields_present(context) -> list[ValidationResult]:
+    """Refuse null or non-finite scheme-gated physics fields.
+
+    ``ohm_inc_qf`` (read by OHM storage heat), ``ehc_surface_coupling`` and
+    the implicit EHC controls and indoor resistances (read by EHC storage
+    heat) cannot be null while their scheme reads them; when their scheme
+    does not read them they must still not be NaN or infinite.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        One result per refused field (empty when nothing is reported).
+
+    Notes
+    -----
+    - An omitted field takes its schema default and is not checked.
+    - A null ``ohm_inc_qf`` is reported by ``physics_params``, which owns the
+      required physics switches, so this rule does not repeat it.
+    """
+    view = getattr(context, "view", None) or TypedConfigView.from_mapping(
+        context.yaml_data
+    )
+    flat_physics, reads = _scheme_inputs(view)
+    values: dict[str, object] = {}
+    active: dict[str, bool] = {}
+    for name, path in zip(
+        ModelPhysics._SCHEME_GATED_PHYSICS_FIELDS, _SCHEME_FIELD_PATHS, strict=True
+    ):
+        if name not in flat_physics:
+            continue
+        is_active = reads[path]
+        inner = unwrap_entry(flat_physics[name])
+        if inner is None and is_active and name in REQUIRED_PHYSICS_OPTIONS:
+            continue
+        values[name] = inner
+        active[name] = is_active
+    return [
+        ValidationResult.from_violation(v)
+        for v in check_physics_scheme_fields(values, active)
+    ]
 
 
 def check_rcmethod2_facet(required_params, building_archetype, site_idx, site_gridid, facet):

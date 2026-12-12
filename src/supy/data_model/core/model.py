@@ -2535,16 +2535,14 @@ class OutputControl(DataModelBase):
     @model_validator(mode="after")
     def _warn_provisional_groups(self):
         """Warn early when 'groups' names a provisional group without opt-in."""
-        list_provisional = sorted(set(self.groups or ()) & PROVISIONAL_OUTPUT_GROUPS)
-        if list_provisional and not self.include_provisional:
-            warnings.warn(
-                f"output.groups names provisional group(s) "
-                f"{', '.join(list_provisional)}, whose variables may change "
-                "between releases. Saving them will stop with an error unless "
-                "output.include_provisional is true.",
-                UserWarning,
-                stacklevel=_user_warning_stacklevel(),
-            )
+        # Validation imports the model switch definitions during initialisation.
+        from ..validation.rules.advisory import (  # ruff: ignore[import-outside-top-level]
+            check_output_provisional_groups,
+        )
+
+        message = check_output_provisional_groups(self.groups, self.include_provisional)
+        if message:
+            warnings.warn(message, UserWarning, stacklevel=_user_warning_stacklevel())
         return self
 
 

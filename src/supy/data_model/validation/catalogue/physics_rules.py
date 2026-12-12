@@ -16,6 +16,7 @@ from ...core.type import (
     is_non_finite_value,
     is_ohm_active_for_storage_heat,
     resolve_emissions_code,
+    resolve_stebbs_method_code,
 )
 from ..core.yaml_helpers import (
     _is_stebbs_nested_block,
@@ -181,8 +182,11 @@ def validate_physics_parameters(context) -> List[ValidationResult]:
     ohm_active = graph.is_read(src_view, "model.physics.ohm_inc_qf") is not False
     raw_stebbs = physics.get("stebbs")
     if "stebbs" in physics and not _is_stebbs_nested_block(raw_stebbs):
-        legacy_code = _legacy_stebbs_master_value(raw_stebbs)
-        stebbs_active = legacy_code is None or legacy_code != 0
+        # The model's master-switch resolver: ``stebbs: {}`` is a nested block
+        # with ``enabled`` at its default (False), and an unreadable legacy
+        # scalar stays conservatively active (None).
+        master_code = resolve_stebbs_method_code(physics)
+        stebbs_active = master_code is None or master_code != 0
     else:
         stebbs_active = (
             graph.is_read(src_view, "model.physics.stebbs.capacitance") is not False
@@ -835,8 +839,9 @@ def validate_rsl_building_frontal_area(context) -> list[ValidationResult]:
     rsl_code = _explicit_physics_code(view, "roughness_sublayer")
     results: list[ValidationResult] = []
     for site in view.sites:
-        bldgs = unwrap_entry(site.land_cover.get("bldgs"))
-        if not isinstance(bldgs, Mapping):
+        # Omitted and ``{}`` bldgs are model-default surfaces (sfr = 1/7).
+        bldgs = site.model_surface("bldgs")
+        if bldgs is None:
             continue
         sfr = surface_fraction(bldgs)
         if sfr is None:
@@ -845,7 +850,7 @@ def validate_rsl_building_frontal_area(context) -> list[ValidationResult]:
             rsl_code,
             sfr,
             {
-                field_name: get_value_safe(bldgs, field_name)
+                field_name: site.surface_field("bldgs", bldgs, field_name)
                 for field_name in RSL_VARIABLE_BLDGS_REQUIRED
             },
             site_name=site.model_name,
@@ -913,7 +918,7 @@ def validate_dyohm_storage_inputs(context) -> list[ValidationResult]:
     results: list[ValidationResult] = []
     for site in view.sites:
         site_name = site.model_name
-        bldgs = unwrap_entry(site.land_cover.get("bldgs"))
+        bldgs = site.model_surface("bldgs")
         thermal_layers = (
             unwrap_entry(bldgs.get("thermal_layers"))
             if isinstance(bldgs, Mapping)

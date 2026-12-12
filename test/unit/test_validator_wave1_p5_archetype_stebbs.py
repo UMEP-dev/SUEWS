@@ -1,7 +1,9 @@
 """STEBBS checks on documents and live model mutations."""
 
+import copy
 from importlib.resources import files
 
+from pydantic import ValidationError
 import pytest
 import yaml
 
@@ -319,3 +321,112 @@ def test_r3_profile_identity(document):
         assert {"sites.*.name", "sites.*.gridiv"} <= set(
             RulesRegistry.get_metadata(rule).reads
         )
+
+
+def _model_error(document) -> str:
+    """Return the text ``SUEWSConfig`` refuses *document* with, or ``""``."""
+    try:
+        SUEWSConfig.from_dict(copy.deepcopy(document))
+    except (ValueError, ValidationError) as exc:
+        return str(exc)
+    return ""
+
+
+def _all_findings(document, mode="public"):
+    results, records = RulesRegistry().run_validation_with_records(
+        ValidationContext(document), profile=mode
+    )
+    return results, {r.rule_id: r for r in records}
+
+
+@pytest.mark.parametrize("mode", ["public", "dev"])
+@pytest.mark.parametrize("state", ["empty_layers", "omitted", "null", "empty_list"])
+@pytest.mark.parametrize("facet", ["wall", "roof"])
+@pytest.mark.parametrize(
+    "prop,field,attr,default",
+    [
+        ("albedo", "alb", "reflectivity", 0.1),
+        ("emissivity", "emis", "emissivity", 0.95),
+    ],
+)
+def test_r4_layer_defaults(document, mode, state, facet, prop, field, attr, default):
+    """``{}`` layers and an omitted list take the BuildingLayer defaults."""
+    key = f"same_{prop}_{facet}"
+    layers = f"{facet}s"
+    document["model"]["physics"]["stebbs"].update(enabled=True, **{key: 1})
+    props = document["sites"][0]["properties"]
+    props["building_archetype"][f"{attr}_{facet}_external"] = default
+    vertical = props["vertical_layers"]
+    if state == "omitted":
+        del vertical[layers]
+    else:
+        vertical[layers] = {
+            "empty_layers": [{}, {}, {}],
+            "null": None,
+            "empty_list": [],
+        }[state]
+    results, records = _all_findings(document, mode)
+    assert records[SURFACES].status == "completed"
+    surface_findings = [r for r in results if r.rule_id == SURFACES]
+    model_error = _model_error(document)
+    if state in {"empty_layers", "omitted"}:
+        assert surface_findings == []
+        assert not [
+            r for r in results
+            if r.status == "ERROR" and layers in (r.parameter or "")
+        ]
+        assert key not in model_error
+    else:
+        assert surface_findings[0].code.endswith("NO_LAYERS")
+        assert layers in model_error
+
+
+@pytest.mark.parametrize("mode", ["public", "dev"])
+def test_r4_empty_stebbs_physics(document, mode):
+    """``model.physics.stebbs: {}`` resolves to disabled, so no switch is required."""
+    document["model"]["physics"]["stebbs"] = {}
+    assert not _model_error(document)
+    report = supy.validate_config(copy.deepcopy(document), mode=mode)
+    (record,) = [r for r in report.rule_evaluations if r["rule_id"] == "physics_params"]
+    assert record["status"] == "completed"
+    assert not [
+        i for i in report.issues
+        if i.rule_id == "physics_params" and i.severity in {"ERROR", "WARNING"}
+    ]
+
+
+_SETPOINT_PROFILES = (
+    "profile_setpoint_temperature_heating_air",
+    "profile_setpoint_temperature_cooling_air",
+)
+
+
+@pytest.mark.parametrize("mode", ["public", "dev"])
+@pytest.mark.parametrize("state", ["omitted", "empty", "null", "partial"])
+def test_r4_scheduled_profile_defaults(document, mode, state):
+    """Omitted and ``{}`` scheduled profiles take complete model defaults."""
+    document["model"]["physics"]["stebbs"].update(enabled=True, setpoint=2)
+    arch = document["sites"][0]["properties"]["building_archetype"]
+    for key in _SETPOINT_PROFILES:
+        if state == "omitted":
+            del arch[key]
+        elif state == "partial":
+            arch[key] = {"working_day": arch[key]["working_day"]}
+        else:
+            arch[key] = {} if state == "empty" else None
+    results, records = _all_findings(document, mode)
+    messages = {}
+    for result in results:
+        messages.setdefault(result.rule_id, []).append(result.message)
+    model_error = _model_error(document)
+    assert records["setpoint"].status == "completed"
+    if state in {"omitted", "empty"}:
+        assert "setpoint" not in messages and PROFILES not in messages
+        assert "profile_setpoint" not in model_error
+    else:
+        for key in _SETPOINT_PROFILES:
+            assert any(key in m for m in messages["setpoint"])
+        assert "profile_setpoint_temperature_heating_air" in model_error
+        if state == "partial":
+            assert any("holiday" in m for m in messages["setpoint"])
+            assert any("holiday" in m for m in messages[PROFILES])

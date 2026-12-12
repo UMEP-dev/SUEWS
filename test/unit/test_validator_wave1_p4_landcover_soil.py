@@ -25,6 +25,7 @@ import yaml
 
 import supy
 from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.core.site import GrassProperties
 from supy.data_model.validation.rules.land_cover_kernels import (
     SHARED_SOIL_OBSERVATION_MESSAGE,
     SoilObservationSite,
@@ -534,3 +535,76 @@ def test_r3_endpoint(state, rule, key, default, other, value):
         assert key in refusal and not messages
     else:
         assert messages and messages[0] in refusal
+
+
+def _r4_default_surface(data: dict[str, Any], surface: str, state: str) -> None:
+    """Replace *surface* by a model-default one, keeping the fractions summing to 1."""
+    land_cover = _land_cover(data)
+    donor = max(
+        (name for name in (*NON_WATER, "water") if name != surface),
+        key=lambda name: float(land_cover[name]["sfr"]["value"]),
+    )
+    moved = float(land_cover[surface]["sfr"]["value"]) - 1.0 / 7.0
+    land_cover[donor]["sfr"]["value"] = (
+        float(land_cover[donor]["sfr"]["value"]) + moved
+    )
+    if state == "omitted":
+        del land_cover[surface]
+    else:
+        land_cover[surface] = {} if state == "empty" else None
+
+
+@pytest.mark.parametrize("state", ["empty", "omitted", "null"])
+def test_r4_default_grass_albedo(state: str) -> None:
+    """A default grass surface carries the [0.2, 0.3] albedo bounds."""
+    data = _sample()
+    _r4_default_surface(data, "grass", state)
+    data["sites"][0]["initial_states"]["grass"]["alb_id"] = {"value": 0.9}
+    messages = _messages(_validate(copy.deepcopy(data)), "vegetation_albedo_range")
+    refusal = _model_refusal(data)
+    if state == "null":
+        assert not messages and "grass" in refusal
+        return
+    # The model refuses the default grass first for its missing LAI and soil
+    # inputs, so compare with the kernel run on the model's own default surface.
+    grass = GrassProperties()
+    violations, _ = check_vegetation_albedo_range(
+        site_name="KCL",
+        surface="grass",
+        description="grass",
+        alb_min=getattr(grass.alb_min, "value", grass.alb_min),
+        alb_max=getattr(grass.alb_max, "value", grass.alb_max),
+        alb_id=0.9,
+        strict_initial_state_bounds=True,
+    )
+    assert "land_cover.grass" in refusal
+    assert messages == [v.message for v in violations]
+    assert "[0.2, 0.3]" in messages[0]
+
+
+@pytest.mark.parametrize("state", ["empty", "omitted", "null"])
+def test_r4_default_surface_observed_soil(state: str) -> None:
+    """Observed soil moisture covers default-active surfaces (no soil depth)."""
+    data = _apply(_observed(0.35))
+    _r4_default_surface(data, "bsoil", state)
+    messages = _messages(_validate(copy.deepcopy(data)), "soil_observation_consistency")
+    refusal = _model_refusal(data)
+    if state == "null":
+        assert not messages and "bsoil" in refusal
+    else:
+        assert messages and "bsoil" in messages[0]
+        assert messages[0] in refusal
+
+
+def test_r4_lai_min_default() -> None:
+    """An omitted lai_min takes the schema default 0.1 against a smaller lai_max."""
+    data = _sample()
+    lai = _land_cover(data)["grass"]["lai"]
+    lai.pop("lai_min")
+    lai["lai_max"] = {"value": 0.05}
+    messages = _messages(_validate(copy.deepcopy(data)), "land_cover_parameters_present")
+    assert len(messages) == 1 and "lai_min" in messages[0]
+    cfg = SUEWSConfig.from_dict(copy.deepcopy(data))
+    site = cfg.sites[0]
+    assert cfg._check_lai_ranges(site.properties.land_cover, site.name)
+    assert messages[0] in cfg._validation_summary["detailed_messages"]

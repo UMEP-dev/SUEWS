@@ -48,6 +48,7 @@ from ..rules.typed_view import (
     TypedConfigView,
     as_float as _as_float,
     model_bool,
+    lax_integer,
     model_integer,
     is_absent_doy_mapping as _is_absent_doy_mapping,
 )
@@ -1270,7 +1271,7 @@ def _control_result(status: str, path: str, message: str) -> ValidationResult:
 def validate_output_stream_chunk(context: ValidationContext) -> list[ValidationResult]:
     """Check the output interval and both clocks in model validation order."""
     output = _output(context.view)
-    freq = model_integer(output.get("freq"))
+    freq = lax_integer(output.get("freq"))
     reference = output.get("timestamp_reference", "follow")
     forcing = context.view.control.raw.get("forcing")
     source = read_scalar(forcing, "timestamp_reference", "local_standard_time")
@@ -1318,7 +1319,8 @@ def validate_output_provisional_groups(
 )
 def validate_output_frequency(context: ValidationContext) -> list[ValidationResult]:
     """Check output frequency against the model timestep."""
-    freq = model_integer(_output(context.view).get("freq"))
+    # OutputControl.freq is a lax Optional[int]: true -> 1, false -> 0.
+    freq = lax_integer(_output(context.view).get("freq"))
     tstep = model_integer(context.view.control.raw.get("tstep", 300))
     if tstep is None:
         return []

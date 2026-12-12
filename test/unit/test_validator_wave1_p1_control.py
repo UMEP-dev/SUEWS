@@ -283,7 +283,18 @@ def test_r3_decimal_output(freq, tstep):
 
 
 @pytest.mark.parametrize(
-    "value", [True, False, float("nan"), float("inf"), 1.5, "1.5", "NaN", "Inf"]
+    "value", [float("nan"), float("inf"), 1.5, "1.5", "NaN", "Inf"]
 )
 def test_r3_invalid_integer(value):
     assert not _findings("output_frequency_timestep", {"output": {"freq": value}})
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_r4_boolean_frequency(value):
+    """A lax ``Optional[int]`` reads true as 1 and false as 0, as the model does."""
+    control = {"output": {"freq": value}}
+    with pytest.raises(ValidationError) as caught:
+        SUEWSConfig(sites=[{}], model={"control": control})
+    findings = _findings("output_frequency_timestep", control)
+    assert findings and findings[0][0] == "ERROR"
+    assert findings[0][1] in str(caught.value)

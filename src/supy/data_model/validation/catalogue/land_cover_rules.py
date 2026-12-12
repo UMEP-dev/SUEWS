@@ -55,8 +55,8 @@ def _site_label(site) -> str:
 
 
 def _surface(site, name: str) -> Mapping[str, Any] | None:
-    props = unwrap_entry(site.land_cover.get(name))
-    return props if isinstance(props, Mapping) else None
+    # Omitted and ``{}`` surfaces are model-default surfaces (sfr = 1/7).
+    return site.model_surface(name)
 
 
 def _any_active_surface(view: TypedConfigView, names: Iterable[str]) -> bool:
@@ -589,6 +589,8 @@ def check_land_cover_lai_ranges(context) -> list[ValidationResult]:
     Missing land-cover parameters on active surfaces are errors of the
     ``land_cover`` rule and are not repeated here.
     """
+    from ...core.site import LAIParams  # ruff: ignore[import-outside-top-level]
+
     view = _view(context)
     results: list[ValidationResult] = []
     for site in view.sites:
@@ -606,7 +608,10 @@ def check_land_cover_lai_ranges(context) -> list[ValidationResult]:
             for msg in check_lai_ranges(
                 site_name=site_name,
                 surface=surface,
-                lai_min=model_number(get_value_safe(lai, "lai_min")),
+                # An omitted lai_min takes the LAIParams default (0.1).
+                lai_min=model_number(
+                    get_value_safe(lai, "lai_min", LAIParams.model_fields["lai_min"].default)
+                ),
                 lai_max=model_number(get_value_safe(lai, "lai_max")),
                 base_temperature=model_number(
                     get_value_safe(lai, "base_temperature")
@@ -649,12 +654,12 @@ def _soil_observation_site(site) -> SoilObservationSite:
             SoilObservationSurface(
                 name=name,
                 sfr=0.0 if sfr is None else sfr,
-                soil_depth=model_number(get_value_safe(props, "soil_depth")),
+                soil_depth=model_number(site.surface_field(name, props, "soil_depth")),
                 soil_store_capacity=model_number(
-                    get_value_safe(props, "soil_store_capacity")
+                    site.surface_field(name, props, "soil_store_capacity")
                 ),
                 soil_field_capacity=model_number(
-                    get_value_safe(props, "soil_field_capacity")
+                    site.surface_field(name, props, "soil_field_capacity")
                 ),
             )
         )

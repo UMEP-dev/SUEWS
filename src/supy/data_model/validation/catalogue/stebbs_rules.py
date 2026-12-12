@@ -482,11 +482,12 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
             building_archetype = site.building_archetype
             # rename-aware: resolves the legacy `profile_temperature_air_*_setpoint`
             # spellings in un-normalised (Phase-B-standalone/BC) input.
-            heating_profile = site.scalar(
-                building_archetype, "profile_setpoint_temperature_heating_air", {}
+            # Omitted and ``{}`` profiles take complete model defaults.
+            heating_profile = ten_minute_profile(
+                site, "building_archetype", "profile_setpoint_temperature_heating_air"
             )
-            cooling_profile = site.scalar(
-                building_archetype, "profile_setpoint_temperature_cooling_air", {}
+            cooling_profile = ten_minute_profile(
+                site, "building_archetype", "profile_setpoint_temperature_cooling_air"
             )
 
             # Check heating profile
@@ -831,14 +832,30 @@ def check_blocks(context):
     return results
 
 
+_OMITTED = object()
+
+
+def ten_minute_profile(site, section, key):
+    """Read a 10-minute profile as the model constructs it.
+
+    An omitted profile and ``{}`` both take the profile class's two complete
+    default days (``TenMinuteProfile(**{})``); explicit ``null`` and any
+    populated mapping, including a partial one, are returned as written.
+    """
+    from ...core.site import ArchetypeProperties, StebbsProperties  # ruff: ignore[import-outside-top-level]
+
+    block = site.building_archetype if section == "building_archetype" else site.stebbs
+    profile = site.scalar(block, key, _OMITTED)
+    if profile is _OMITTED or (isinstance(profile, Mapping) and not profile):
+        schema = StebbsProperties if section == "stebbs" else ArchetypeProperties
+        return schema.model_fields[key].default_factory.__init_default_values__()
+    return profile
+
+
 def _profiles(site):
     for section, key in TEN_MINUTE_PROFILE_PATHS:
-        block = (
-            site.building_archetype if section == "building_archetype" else site.stebbs
-        )
-        profile = site.scalar(block, key)
-        # TenMinuteProfile(**{}) supplies two complete uniform days.
-        if isinstance(profile, Mapping) and profile:
+        profile = ten_minute_profile(site, section, key)
+        if isinstance(profile, Mapping):
             yield f"{section}.{key}", profile
 
 
@@ -954,7 +971,7 @@ def check_required_parameters(context):
 )
 def check_uniform_surfaces(context):
     """Require uniform wall or roof layer values equal to the archetype."""
-    from ...core.surface import BuildingLayer  # ruff: ignore[import-outside-top-level]
+    from ...core.surface import BuildingLayer, VerticalLayers  # ruff: ignore[import-outside-top-level]
 
     view = context.view
     results = []
@@ -964,7 +981,13 @@ def check_uniform_surfaces(context):
         for site in view.sites:
             violations = checks.check_same_surface_property(
                 site.facet_layer_raw_values(
-                    layers, field, BuildingLayer.model_fields[field].default
+                    layers,
+                    field,
+                    BuildingLayer.model_fields[field].default,
+                    # An omitted list takes the model's default layers.
+                    omitted_layers=len(
+                        VerticalLayers.model_fields[layers].default_factory()
+                    ),
                 ),
                 _parameter(site, "building_archetype", attr),
                 site_name=site.model_name,

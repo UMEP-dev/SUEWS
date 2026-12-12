@@ -21,6 +21,7 @@ from importlib.resources import files
 import math
 from typing import Any
 
+from pydantic import ValidationError
 import pytest
 import yaml
 
@@ -510,3 +511,37 @@ def test_document_critical_null_text():
     assert issue.message == critical_physics_null_message("stability")
     assert issue.yaml_path == "model.physics.stability"
     assert issue.code == "C.CRITICAL_PARAM.STABILITY"
+
+
+def _r4_default_bldgs(state: str) -> Callable[[dict[str, Any]], None]:
+    """Replace bldgs by a model-default surface, keeping the fractions summing to 1."""
+
+    def mutate(data: dict[str, Any]) -> None:
+        land_cover = _props(data)["land_cover"]
+        moved = float(land_cover["bldgs"]["sfr"]["value"]) - 1.0 / 7.0
+        land_cover["paved"]["sfr"]["value"] = (
+            float(land_cover["paved"]["sfr"]["value"]) + moved
+        )
+        if state == "omitted":
+            del land_cover["bldgs"]
+        else:
+            land_cover["bldgs"] = {} if state == "empty" else None
+
+    return mutate
+
+
+@pytest.mark.parametrize("state", ["empty", "omitted", "null"])
+def test_r4_rsl_default_bldgs(state: str) -> None:
+    """``bldgs: {}`` and an omitted bldgs are default surfaces (sfr = 1/7)."""
+    data = _sample()
+    _r4_default_bldgs(state)(data)
+    report = supy.validate_config(copy.deepcopy(data), mode="dev")
+    hits = [i.message for i in report.issues if i.rule_id == "rsl_building_frontal_area"]
+    with pytest.raises((ValueError, ValidationError)) as caught:
+        SUEWSConfig.from_dict(copy.deepcopy(data)).validate_for_engine()
+    if state == "null":
+        assert not hits
+        assert "bldgs" in str(caught.value)
+    else:
+        assert len(hits) == 1 and "bldgs.faibldg must be set" in hits[0]
+        assert hits[0] in str(caught.value)

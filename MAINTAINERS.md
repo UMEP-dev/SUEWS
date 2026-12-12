@@ -74,7 +74,7 @@ File names below are relative to `src/suews/src/` unless stated otherwise. Modul
 
 | Module / scheme | Label suffix | Implementation | Key scientific question | Who to ask |
 |-----------------|--------------|----------------|-------------------------|------------|
-| Daily state | `dailystate` | `suews_phys_dailystate.f95` | Scientific meaning of daily vegetation, water-use and heating-degree-day updates | Ting Sun ([@sunt05](https://github.com/sunt05)) for current state updates; Sue Grimmond ([@suegrimmond](https://github.com/suegrimmond)) for legacy process assumptions |
+| Daily state | `dailystate` | `suews_phys_dailystate.f95` | Daily accumulation and resets, irrigation budgets and seasonal vegetation properties | Ask Ting about day boundaries, state updates and data passed between schemes. Ask Sue about established assumptions for irrigation demand and how LAI affects albedo, canopy storage capacity and porosity. |
 
 ### Cross-module questions
 

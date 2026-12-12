@@ -50,7 +50,7 @@ Open issues carry the four-tier label hierarchy defined in [`.claude/rules/label
 Assignees are set only when someone is expected to drive the issue. For module
 issues that need scientific input, use the relevant `2-module:*` label and
 `4-needs-science` (or `4-needs-obs` when blocked on observational
-evaluation), then route the discussion to the panel owner listed in
+evaluation), then consult the relevant scheme contact in
 [`MAINTAINERS.md`](../MAINTAINERS.md).
 
 ### 2. PR Triage and Labelling (`/triage-pr`)
@@ -93,8 +93,8 @@ owner's sign-off before merge as specified in [`MAINTAINERS.md`](../MAINTAINERS.
 For PRs requiring scientific validation:
 
 1. Apply the relevant `2-module:*` label.
-2. Request review manually from the domain expert(s) identified by
-   [`MAINTAINERS.md`](../MAINTAINERS.md).
+2. Check [`MAINTAINERS.md`](../MAINTAINERS.md) for required sign-off. For a specific
+   scientific question, request advice manually from the relevant contact.
 3. Provide context about what specifically needs review.
 4. Track review status in PR comments and GitHub's review system.
 
@@ -134,16 +134,16 @@ For PRs authored or reviewed with coding agents:
 - `2-module:dyohm` - Dynamic OHM (suews_phys_dyohm.f95; apply both OHM labels for shared flux assembly)
 - `2-module:anohm` - Analytical OHM
 - `2-module:ehc` - Explicit Heat Conduction
-- `2-module:estm` - Element Surface Temperature Method (disabled; see `ESTM_REACTIVATION.md`)
+- `2-module:estm` - Element Surface Temperature Method (disabled, see [ESTM recovery notes](ESTM_REACTIVATION.md))
 - `2-module:stebbs` - STEBBS building energy model
 - `2-module:lumps` - LUMPS energy balance
 - `2-module:narp` - Net All-wave Radiation Parameterisation
 - `2-module:spartacus` - SPARTACUS radiation
-- `2-module:solweig` - Solar and longwave radiation
+- `2-module:solweig` - Solar and longwave radiation (disabled, see [SOLWEIG recovery notes](SOLWEIG_REACTIVATION.md))
 - `2-module:beers` - Building radiation
 - `2-module:evap` - Evaporation processes
 - `2-module:waterdist` - Water distribution
-- `2-module:bluews` - Building water balance
+- `2-module:bluews` - Building water balance (disabled, see [BLUEWS recovery notes](BLUEWS_REACTIVATION.md))
 - `2-module:snow` - Snow processes
 - `2-module:atmmoiststab` - Atmospheric stability
 - `2-module:resist` - Resistance calculations

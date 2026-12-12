@@ -1,5 +1,10 @@
 """Inventory of externally supplied SUEWS forcing variables."""
 
+import importlib
+import importlib.util
+from pathlib import Path
+import sys
+
 from .registry import (
     ForcingRegistry,
     ForcingRequiredness,
@@ -9,6 +14,44 @@ from .registry import (
     RequirementRule,
     TemporalSemantics,
 )
+
+
+def _physics_bridge_columns() -> dict[str, str]:
+    """Read the ledger in installed and standalone source-tool contexts.
+
+    The forcing artefact and documentation tools import this directory as an
+    isolated package, without loading the model or native extension. Give the
+    ledger its sibling package paths in that context; execute only the ledger
+    and version modules, not the data-model package initialisers.
+    """
+    if "." in __package__:
+        from ..core.field_names import bridge_columns  # ruff: ignore[import-outside-top-level] -- standalone tools use an isolated package
+    else:
+
+        root = Path(__file__).resolve().parents[1]
+        namespace = f"{__package__}._data_model"
+        for suffix, directory in (
+            ("", root),
+            (".core", root / "core"),
+            (".configuration", root / "configuration"),
+        ):
+            name = namespace + suffix
+            if name not in sys.modules:
+                spec = importlib.util.spec_from_file_location(
+                    name, directory / "__init__.py",
+                    submodule_search_locations=[str(directory)],
+                )
+                sys.modules[name] = importlib.util.module_from_spec(spec)
+        bridge_columns = importlib.import_module(
+            f"{namespace}.core.field_names"
+        ).bridge_columns
+    return bridge_columns("ModelPhysics")
+
+
+_LEGACY_PHYSICS_KEYS = _physics_bridge_columns()
+
+# Forcing-column identity, distinct from the ModelPhysics snow selector.
+_SNOW_FORCING_NAME = "snow"
 
 
 def _variable(
@@ -220,7 +263,7 @@ _FORCING_VARIABLES = (
         legacy_position=15,
     ),
     _variable(
-        "snow",
+        _SNOW_FORCING_NAME,
         "1",
         "Observed surface snow-cover fraction",
         "driver",
@@ -465,37 +508,37 @@ _FORCING_REQUIREMENT_RULES = (
     RequirementRule(
         conditions={"net_radiation": (0,)},
         alternatives=(("qn",),),
-        legacy_conditions={"netradiationmethod": (0,)},
+        legacy_conditions={_LEGACY_PHYSICS_KEYS["net_radiation"]: (0,)},
     ),
     RequirementRule(
         conditions={"net_radiation": (1, 11, 100, 1001)},
         alternatives=(("ldown",),),
-        legacy_conditions={"netradiationmethod": (1,)},
+        legacy_conditions={_LEGACY_PHYSICS_KEYS["net_radiation"]: (1,)},
     ),
     RequirementRule(
         conditions={"net_radiation": (2, 12, 200, 1002)},
         alternatives=(("kdown", "fcld"),),
-        legacy_conditions={"netradiationmethod": (2,)},
+        legacy_conditions={_LEGACY_PHYSICS_KEYS["net_radiation"]: (2,)},
     ),
     RequirementRule(
         conditions={"net_radiation": (3, 13, 300, 1003)},
         alternatives=(("kdown",),),
-        legacy_conditions={"netradiationmethod": (3,)},
+        legacy_conditions={_LEGACY_PHYSICS_KEYS["net_radiation"]: (3,)},
     ),
     RequirementRule(
         conditions={"storage_heat": (0,)},
         alternatives=(("qs",),),
-        legacy_conditions={"storageheatmethod": (0,)},
+        legacy_conditions={_LEGACY_PHYSICS_KEYS["storage_heat"]: (0,)},
     ),
     RequirementRule(
         conditions={"emissions": (0,)},
         alternatives=(("qf",),),
-        legacy_conditions={"emissionsmethod": (0,)},
+        legacy_conditions={_LEGACY_PHYSICS_KEYS["emissions"]: (0,)},
     ),
     RequirementRule(
         conditions={"soil_moisture": (1,)},
         alternatives=(("sm",),),
-        legacy_conditions={"smdmethod": (1,)},
+        legacy_conditions={_LEGACY_PHYSICS_KEYS["soil_moisture"]: (1,)},
     ),
     RequirementRule(
         conditions={"laimethod": (0,)},
@@ -519,8 +562,11 @@ _FORCING_REQUIREMENT_RULES = (
     ),
     RequirementRule(
         conditions={"snow_use": (1,), "net_radiation": (0,)},
-        alternatives=(("snow",),),
-        legacy_conditions={"snowuse": (1,), "netradiationmethod": (0,)},
+        alternatives=((_SNOW_FORCING_NAME,),),
+        legacy_conditions={
+            _LEGACY_PHYSICS_KEYS["snow_use"]: (1,),
+            _LEGACY_PHYSICS_KEYS["net_radiation"]: (0,),
+        },
     ),
 )
 

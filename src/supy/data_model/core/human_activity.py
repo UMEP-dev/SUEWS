@@ -1,3 +1,4 @@
+from .field_names import bridge_columns
 from collections.abc import Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -75,9 +76,9 @@ def _is_emissions_inactive_in_df_state(df: pd.DataFrame, grid_id: int) -> bool:
     Observed QF (``0``) and STEBBS anthropogenic heat (``7``) never read the
     ``anthropogenic_emissions`` heat or CO2 inputs.
     """
-    if ("emissionsmethod", "0") not in df.columns:
+    if (bridge_columns("ModelPhysics")["emissions"], "0") not in df.columns:
         return False
-    em_val = df.loc[grid_id, ("emissionsmethod", "0")]
+    em_val = df.loc[grid_id, (bridge_columns("ModelPhysics")["emissions"], "0")]
     if isinstance(em_val, pd.Series):
         em_val = em_val.iloc[0]
     return (
@@ -1965,67 +1966,35 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
     ref: Optional[Reference] = None
 
     def _to_df_state_cols(self, grid_id: int) -> dict:
-        scalar_params = {
-            "co2pointsource": self.emission_co2_point_source.value
-            if isinstance(self.emission_co2_point_source, RefValue)
-            else self.emission_co2_point_source
-            if self.emission_co2_point_source is not None
-            else 0.0,
-            "ef_umolco2perj": self.emission_factor_co2_fuel.value
-            if isinstance(self.emission_factor_co2_fuel, RefValue)
-            else self.emission_factor_co2_fuel
-            if self.emission_factor_co2_fuel is not None
-            else 0.0,
-            "enef_v_jkm": self.emission_factor_energy_vehicle.value
-            if isinstance(self.emission_factor_energy_vehicle, RefValue)
-            else self.emission_factor_energy_vehicle
-            if self.emission_factor_energy_vehicle is not None
-            else 0.0,
-            "frfossilfuel_heat": self.fraction_fossil_fuel_heating.value
-            if isinstance(self.fraction_fossil_fuel_heating, RefValue)
-            else self.fraction_fossil_fuel_heating
-            if self.fraction_fossil_fuel_heating is not None
-            else 0.0,
-            "frfossilfuel_nonheat": self.fraction_fossil_fuel_non_heating.value
-            if isinstance(self.fraction_fossil_fuel_non_heating, RefValue)
-            else self.fraction_fossil_fuel_non_heating
-            if self.fraction_fossil_fuel_non_heating is not None
-            else 0.0,
-            "maxfcmetab": self.emission_co2_metabolism_max.value
-            if isinstance(self.emission_co2_metabolism_max, RefValue)
-            else self.emission_co2_metabolism_max
-            if self.emission_co2_metabolism_max is not None
-            else 0.0,
-            "maxqfmetab": self.emission_heat_metabolism_max.value
-            if isinstance(self.emission_heat_metabolism_max, RefValue)
-            else self.emission_heat_metabolism_max
-            if self.emission_heat_metabolism_max is not None
-            else 0.0,
-            "minfcmetab": self.emission_co2_metabolism_min.value
-            if isinstance(self.emission_co2_metabolism_min, RefValue)
-            else self.emission_co2_metabolism_min
-            if self.emission_co2_metabolism_min is not None
-            else 0.0,
-            "minqfmetab": self.emission_heat_metabolism_min.value
-            if isinstance(self.emission_heat_metabolism_min, RefValue)
-            else self.emission_heat_metabolism_min
-            if self.emission_heat_metabolism_min is not None
-            else 0.0,
-            "trafficunits": self.type_traffic_rate.value
-            if isinstance(self.type_traffic_rate, RefValue)
-            else self.type_traffic_rate
-            if self.type_traffic_rate is not None
-            else 0.0,
-        }
-        cols = {("gridiv", "0"): grid_id}
-        for param_name, value in scalar_params.items():
-            cols[(param_name, "0")] = value
 
-        day_profiles = {
-            "fcef_v_kgkm": self.emission_factor_co2_vehicle,
-            "trafficrate": self.traffic_rate,
-        }
-        for param_name, profile in day_profiles.items():
+        col_by_field = bridge_columns("CO2Params")
+        scalar_fields = (
+            "emission_co2_point_source",
+            "emission_factor_co2_fuel",
+            "emission_factor_energy_vehicle",
+            "fraction_fossil_fuel_heating",
+            "fraction_fossil_fuel_non_heating",
+            "emission_co2_metabolism_max",
+            "emission_heat_metabolism_max",
+            "emission_co2_metabolism_min",
+            "emission_heat_metabolism_min",
+            "type_traffic_rate",
+        )
+        cols = {("gridiv", "0"): grid_id}
+        for field_name in scalar_fields:
+            raw = getattr(self, field_name)
+            value = (
+                raw.value
+                if isinstance(raw, RefValue)
+                else raw
+                if raw is not None
+                else 0.0
+            )
+            cols[(col_by_field.get(field_name, field_name), "0")] = value
+
+        for field_name in ("emission_factor_co2_vehicle", "traffic_rate"):
+            param_name = col_by_field.get(field_name, field_name)
+            profile = getattr(self, field_name)
             merge_df_state_cols(
                 cols, profile._to_df_state_cols(grid_id, param_name), fill_na=True
             )
@@ -2037,12 +2006,16 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
         traffic_default = (
             HourlyProfile() if self._is_traffic_profile_unread_while_active() else None
         )
+        traffic_col = col_by_field.get("profile_traffic_24hr", "profile_traffic_24hr")
+        human_col = col_by_field.get(
+            "profile_human_activity_24hr", "profile_human_activity_24hr"
+        )
         merge_df_state_cols(
             cols,
             _hourly_profile_to_df_state_cols(
                 self.profile_traffic_24hr,
                 grid_id,
-                "traffprof_24hr",
+                traffic_col,
                 unread_default=traffic_default,
             ),
             fill_na=True,
@@ -2050,7 +2023,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
         merge_df_state_cols(
             cols,
             _hourly_profile_to_df_state_cols(
-                self.profile_human_activity_24hr, grid_id, "humactivity_24hr"
+                self.profile_human_activity_24hr, grid_id, human_col
             ),
             fill_na=True,
         )
@@ -2085,20 +2058,29 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             CO2Params: Instance of CO2Params.
         """
 
+        col_by_field = bridge_columns("CO2Params")
+        scalar_fields = (
+            "emission_co2_point_source",
+            "emission_factor_co2_fuel",
+            "emission_factor_energy_vehicle",
+            "fraction_fossil_fuel_heating",
+            "fraction_fossil_fuel_non_heating",
+            "emission_co2_metabolism_max",
+            "emission_heat_metabolism_max",
+            "emission_co2_metabolism_min",
+            "emission_heat_metabolism_min",
+            "type_traffic_rate",
+        )
+        day_fields = ("emission_factor_co2_vehicle", "traffic_rate")
+        traffic_col = col_by_field.get("profile_traffic_24hr", "profile_traffic_24hr")
+        human_col = col_by_field.get(
+            "profile_human_activity_24hr", "profile_human_activity_24hr"
+        )
+
         # Extract scalar attributes
         raw_scalars = {
-            "emission_co2_point_source": df.loc[grid_id, ("co2pointsource", "0")],
-            "emission_factor_co2_fuel": df.loc[grid_id, ("ef_umolco2perj", "0")],
-            "emission_factor_energy_vehicle": df.loc[grid_id, ("enef_v_jkm", "0")],
-            "fraction_fossil_fuel_heating": df.loc[grid_id, ("frfossilfuel_heat", "0")],
-            "fraction_fossil_fuel_non_heating": df.loc[
-                grid_id, ("frfossilfuel_nonheat", "0")
-            ],
-            "emission_co2_metabolism_max": df.loc[grid_id, ("maxfcmetab", "0")],
-            "emission_heat_metabolism_max": df.loc[grid_id, ("maxqfmetab", "0")],
-            "emission_co2_metabolism_min": df.loc[grid_id, ("minfcmetab", "0")],
-            "emission_heat_metabolism_min": df.loc[grid_id, ("minqfmetab", "0")],
-            "type_traffic_rate": df.loc[grid_id, ("trafficunits", "0")],
+            field_name: df.loc[grid_id, (col_by_field.get(field_name, field_name), "0")]
+            for field_name in scalar_fields
         }
         allow_inactive = (
             _EMISSIONS_ACTIVE_CONTEXT.get() is False
@@ -2107,13 +2089,13 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
         if allow_inactive:
             all_scalars_null = all(pd.isna(v) for v in raw_scalars.values())
             all_day_null = all(
-                pd.isna(df.loc[grid_id, (col_name, f"({day_idx},)")])
-                for col_name in ("fcef_v_kgkm", "trafficrate")
+                pd.isna(df.loc[grid_id, (col_by_field.get(field_name, field_name), f"({day_idx},)")])
+                for field_name in day_fields
                 for day_idx in (0, 1)
             )
             all_hourly_null = all(
                 pd.isna(df.loc[grid_id, (col_name, f"({hour}, {day_idx})")])
-                for col_name in ("traffprof_24hr", "humactivity_24hr")
+                for col_name in (traffic_col, human_col)
                 for day_idx in (0, 1)
                 for hour in range(24)
             )
@@ -2125,31 +2107,31 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
 
         # Extract DayProfile attributes
         day_profiles = {
-            "emission_factor_co2_vehicle": DayProfile.from_df_state(
-                df, grid_id, "fcef_v_kgkm"
-            ),
-            "traffic_rate": DayProfile.from_df_state(df, grid_id, "trafficrate"),
+            field_name: DayProfile.from_df_state(
+                df, grid_id, col_by_field.get(field_name, field_name)
+            )
+            for field_name in day_fields
         }
 
         # Extract HourlyProfile attributes
         if allow_inactive:
             hourly_profiles = {
                 "profile_traffic_24hr": _hourly_profile_from_df_state_inactive_aware(
-                    df, grid_id, "traffprof_24hr", inactive=True, day_night=False
+                    df, grid_id, traffic_col, inactive=True, day_night=False
                 ),
                 "profile_human_activity_24hr": _hourly_profile_from_df_state_inactive_aware(
-                    df, grid_id, "humactivity_24hr", inactive=True, day_night=True
+                    df, grid_id, human_col, inactive=True, day_night=True
                 ),
             }
         else:
             hourly_profiles = {
                 "profile_traffic_24hr": HourlyProfile.from_df_state(
-                    df, grid_id, "traffprof_24hr"
+                    df, grid_id, traffic_col
                 ),
                 "profile_human_activity_24hr": DayNightHourlyProfile.from_df_state(
                     df,
                     grid_id,
-                    "humactivity_24hr",
+                    human_col,
                     allow_inactive_sentinels=False,
                 ),
             }
@@ -2327,24 +2309,28 @@ class AnthropogenicEmissions(DataModelBase):
         if self.co2 is not None:
             merge_df_state_cols(cols, self.co2._to_df_state_cols(grid_id))
         else:
+
+            co2_cols = bridge_columns("CO2Params")
             null_co2: dict[tuple[str, str], object] = {("gridiv", "0"): grid_id}
-            for scalar_col in (
-                "co2pointsource",
-                "ef_umolco2perj",
-                "enef_v_jkm",
-                "frfossilfuel_heat",
-                "frfossilfuel_nonheat",
-                "maxfcmetab",
-                "maxqfmetab",
-                "minfcmetab",
-                "minqfmetab",
-                "trafficunits",
+            for scalar_field in (
+                "emission_co2_point_source",
+                "emission_factor_co2_fuel",
+                "emission_factor_energy_vehicle",
+                "fraction_fossil_fuel_heating",
+                "fraction_fossil_fuel_non_heating",
+                "emission_co2_metabolism_max",
+                "emission_heat_metabolism_max",
+                "emission_co2_metabolism_min",
+                "emission_heat_metabolism_min",
+                "type_traffic_rate",
             ):
-                null_co2[(scalar_col, "0")] = None
-            for day_col in ("fcef_v_kgkm", "trafficrate"):
+                null_co2[(co2_cols.get(scalar_field, scalar_field), "0")] = None
+            for day_field in ("emission_factor_co2_vehicle", "traffic_rate"):
+                day_col = co2_cols.get(day_field, day_field)
                 null_co2[(day_col, "(0,)")] = None
                 null_co2[(day_col, "(1,)")] = None
-            for hour_col in ("traffprof_24hr", "humactivity_24hr"):
+            for hour_field in ("profile_traffic_24hr", "profile_human_activity_24hr"):
+                hour_col = co2_cols.get(hour_field, hour_field)
                 for day_idx in (0, 1):
                     for hour in range(24):
                         null_co2[(hour_col, f"({hour}, {day_idx})")] = None

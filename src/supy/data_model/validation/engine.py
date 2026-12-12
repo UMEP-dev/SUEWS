@@ -28,9 +28,10 @@ import yaml
 
 from ..core._yaml_io import safe_load_yaml
 from ..core.field_errors import InvalidFieldValue
-from ..core.field_renames import read_physics_key
+from ..core.field_names import public_aliases
 from ..core.physics_families import (
     coerce_nested_to_flat,
+    read_physics_key,
     drop_spelling_clashes,
     find_spelling_clashes,
 )
@@ -157,12 +158,12 @@ def check_public_mode_restrictions(raw_data: Any) -> list[str]:
         restrictions.append("STEBBS is enabled (stebbs.enabled is true)")
 
     snow_candidate: Any = None
-    if "snow_use" in thawed_physics or "snow" in thawed_physics:
-        raw_snow = (
-            thawed_physics["snow_use"]
-            if "snow_use" in thawed_physics
-            else thawed_physics["snow"]
-        )
+    snow_keys = ("snow_use", *(
+        public for public, internal in public_aliases("ModelPhysics", own_only=True).items()
+        if internal == "snow_use"
+    ))
+    if any(key in thawed_physics for key in snow_keys):
+        raw_snow = next(thawed_physics[key] for key in snow_keys if key in thawed_physics)
         try:
             snow_candidate = coerce_nested_to_flat(
                 "snow_use", coerce_orthogonal_to_flat("snow_use", raw_snow)

@@ -116,9 +116,9 @@ def _field_renames() -> dict[str, str]:
     failing the tool call.
     """
     try:
-        from supy.data_model.core.field_renames import ALL_FIELD_RENAMES
+        from supy.data_model.core.field_names import bridge_renames
 
-        return dict(ALL_FIELD_RENAMES)
+        return dict(bridge_renames(None))
     except Exception:
         return {}
 

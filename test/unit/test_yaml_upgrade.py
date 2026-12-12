@@ -23,13 +23,15 @@ from supy.cmd.table_converter import convert_table_cmd
 from supy.data_model.configuration import CURRENT_SCHEMA_VERSION
 from supy.data_model.configuration.migration import SchemaMigrator
 from supy.data_model.core.config import SUEWSConfig
-from supy.data_model.core.field_renames import CO2PARAMS_RENAMES
+from supy.data_model.core.field_names import bridge_renames
 from supy.util.converter.yaml_upgrade import (
     YamlUpgradeError,
     to_current_schema,
     upgrade_soil_observation,
     upgrade_yaml,
 )
+
+CO2PARAMS_RENAMES = bridge_renames("CO2Params", own_only=True)
 
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-MIGRATE")]
 

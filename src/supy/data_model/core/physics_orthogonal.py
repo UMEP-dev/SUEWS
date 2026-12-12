@@ -11,6 +11,10 @@ from collections.abc import Mapping
 from enum import Enum
 from typing import Any
 
+from supy.data_model.core.field_names import spellings_of
+
+from .field_names import known_spellings
+
 _MISSING = object()
 
 _NARP_CODES: dict[tuple[str, str], int] = {
@@ -62,7 +66,7 @@ _STORAGE_HEAT_FAMILIES = frozenset({
     "dyohm_building",
 })
 _REFVALUE_KEYS = frozenset({"value", "ref"})
-_STORAGE_HEAT_QF_KEYS = ("include_qf", "ohm_inc_qf", "ohmincqf")
+_STORAGE_HEAT_QF_KEYS = ("include_qf", *spellings_of("ModelPhysics", "ohm_inc_qf"))
 _KDOWN_CONSTANT_FRACTION_KEY = "sw_dn_direct_frac"
 
 
@@ -171,7 +175,11 @@ def fold_legacy_nested_storage_heat_qf(values: dict, class_name: str) -> dict:
     if not isinstance(storage, Mapping):
         return values
 
-    qf_keys = [key for key in ("ohm_inc_qf", "ohmincqf") if key in storage]
+    qf_keys = [
+        key
+        for key in known_spellings("ModelPhysics", "ohm_inc_qf", own_only=True)
+        if key in storage
+    ]
     if not qf_keys:
         return values
     if len(qf_keys) > 1:
@@ -301,7 +309,11 @@ def _refuse_flat_beside_nested_qf(
     values: Mapping, nested: str, class_name: str
 ) -> None:
     """Refuse a flat OHMIncQF spelling beside the nested one at *nested*."""
-    flat_qf_keys = [key for key in ("ohm_inc_qf", "ohmincqf") if key in values]
+    flat_qf_keys = [
+        key
+        for key in known_spellings("ModelPhysics", "ohm_inc_qf", own_only=True)
+        if key in values
+    ]
     if flat_qf_keys:
         raise SpellingClashError(
             class_name,

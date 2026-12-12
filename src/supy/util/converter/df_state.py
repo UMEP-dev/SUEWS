@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from ...data_model.core.field_names import bridge_columns
+
 logger = logging.getLogger(__name__)
 
 
@@ -204,7 +206,7 @@ def convert_df_state_format(df_old: pd.DataFrame) -> pd.DataFrame:
         col_name = col[0] if isinstance(col, tuple) else col
 
         # Smart defaults based on column name
-        if "buildingname" in str(col_name).lower():
+        if bridge_columns("ArchetypeProperties")["archetype_name"].lower() in str(col_name).lower():
             default_val = "building_1"
         elif "buildingtype" in str(col_name).lower():
             default_val = "residential"

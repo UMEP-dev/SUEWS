@@ -383,15 +383,16 @@ def test_query_knowledge_attaches_legacy_name_for(
     YAML answer (gh#1402).
     """
     pytest.importorskip(
-        "supy.data_model.core.field_renames",
-        reason="ALL_FIELD_RENAMES not available without supy data-model layer",
+        "supy.data_model.core.field_names",
+        reason="field-name ledger not available without supy data-model layer",
     )
     from suews_mcp.tools import query_knowledge
-    from supy.data_model.core.field_renames import ALL_FIELD_RENAMES
+    from supy.data_model.core.field_names import bridge_renames
 
     # Pick a legacy name we know is in the registry.
-    legacy_sample = next(iter(ALL_FIELD_RENAMES))
-    current_sample = ALL_FIELD_RENAMES[legacy_sample]
+    all_renames = bridge_renames(None)
+    legacy_sample = next(iter(all_renames))
+    current_sample = all_renames[legacy_sample]
 
     captured: dict = {}
     matches = [
@@ -718,20 +719,21 @@ def test_legacy_detection_matches_the_reference_loop_on_the_real_registry() -> N
     including the generated output catalogue that motivated gh#1814.
     """
     pytest.importorskip(
-        "supy.data_model.core.field_renames",
-        reason="ALL_FIELD_RENAMES not available without supy data-model layer",
+        "supy.data_model.core.field_names",
+        reason="field-name ledger not available without supy data-model layer",
     )
     from suews_mcp.tools import knowledge
-    from supy.data_model.core.field_renames import ALL_FIELD_RENAMES
+    from supy.data_model.core.field_names import bridge_renames
 
+    all_renames = bridge_renames(None)
     knowledge.preload_field_renames()
     renames = knowledge._field_renames()
 
     texts = [
         "class SUEWSConfig: pass",
-        f"the legacy {next(iter(ALL_FIELD_RENAMES))} spelling",
+        f"the legacy {next(iter(all_renames))} spelling",
         # Every legacy name at once, which also pins the emitted order.
-        " ".join(ALL_FIELD_RENAMES),
+        " ".join(all_renames),
     ]
     catalogue = (
         Path(__file__).resolve().parents[2]
@@ -746,9 +748,9 @@ def test_legacy_detection_matches_the_reference_loop_on_the_real_registry() -> N
         )
 
     # The full-registry text must report every name, in registry order.
-    assert knowledge._legacy_names_in_text(" ".join(ALL_FIELD_RENAMES)) == [
+    assert knowledge._legacy_names_in_text(" ".join(all_renames)) == [
         {"legacy": legacy, "current": current}
-        for legacy, current in ALL_FIELD_RENAMES.items()
+        for legacy, current in all_renames.items()
     ]
 
 
@@ -760,13 +762,14 @@ def test_legacy_name_past_the_snippet_cap_is_still_annotated(
     yet still reported in ``legacy_name_for`` (gh#1402, gh#1814).
     """
     pytest.importorskip(
-        "supy.data_model.core.field_renames",
-        reason="ALL_FIELD_RENAMES not available without supy data-model layer",
+        "supy.data_model.core.field_names",
+        reason="field-name ledger not available without supy data-model layer",
     )
     from suews_mcp.tools import query_knowledge
-    from supy.data_model.core.field_renames import ALL_FIELD_RENAMES
+    from supy.data_model.core.field_names import bridge_renames
 
-    legacy_sample = next(iter(ALL_FIELD_RENAMES))
+    all_renames = bridge_renames(None)
+    legacy_sample = next(iter(all_renames))
     filler = "padding text with no legacy field name in it. " * 60
     assert len(filler.encode("utf-8")) > 2_000
     assert legacy_sample not in filler
@@ -796,5 +799,5 @@ def test_legacy_name_past_the_snippet_cap_is_still_annotated(
     assert legacy_sample not in match["text"]
     assert {
         "legacy": legacy_sample,
-        "current": ALL_FIELD_RENAMES[legacy_sample],
+        "current": all_renames[legacy_sample],
     } in match["legacy_name_for"]

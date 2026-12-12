@@ -20,12 +20,14 @@ from typing import Any, ClassVar
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 try:
+    from supy.data_model.core.field_names import bridge_columns
     from supy.data_model.core.unit_metadata import resolve_conditional_unit_case
     from supy.data_model.doc_utils import ModelDocExtractor
 except ImportError:
     # If supy is not installed, add src to path for development
     SRC_PATH = PROJECT_ROOT / "src"
     sys.path.insert(0, str(SRC_PATH))
+    from supy.data_model.core.field_names import bridge_columns
     from supy.data_model.core.unit_metadata import resolve_conditional_unit_case
     from supy.data_model.doc_utils import ModelDocExtractor
 
@@ -587,12 +589,11 @@ class RSTGenerator:
         lines.append("")
 
         # Add reference label for physics method fields with relationships
-        # Note: diagmethod→rslmethod, localclimatemethod→rsllevel (legacy rename)
         if field_name in RSTGenerator.RELATIONSHIP_REF_TARGETS or field_name in {
-            "stabilitymethod",
-            "rslmethod",  # was diagmethod
-            "rsllevel",  # was localclimatemethod
-            "gsmodel",
+            bridge_columns("ModelPhysics")["stability"],
+            bridge_columns("ModelPhysics")["roughness_sublayer"],
+            bridge_columns("ModelPhysics")["roughness_sublayer_level"],
+            bridge_columns("ModelPhysics")["surface_conductance"],
         }:
             lines.append(f".. _{field_name}:")
             lines.append("")

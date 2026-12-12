@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 from copy import deepcopy
+import json
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,7 @@ import yaml
 
 from supy.data_model.configuration import CURRENT_SCHEMA_VERSION
 from supy.data_model.configuration.migration import SchemaMigrator, migrate_config_file
-from supy.data_model.core import field_names as fn, field_renames as fr
+from supy.data_model.core import field_names as fn
 from supy.data_model.core.config import SUEWSConfig
 from supy.util.converter import yaml_upgrade as yu
 from supy.util.converter.yaml_upgrade import (
@@ -212,38 +213,75 @@ def test_migrate_document_rejects_cyclic_python_containers():
 # -- 2026.6.dev24 loader table parity ----------------------------------------
 
 
+def _historical_loader_tables():
+    """Reconstruct retired tables independently from the recorded harvest."""
+    harvest_path = _REPO_ROOT / "test" / "fixtures" / "field_names" / "harvest.json"
+    harvest = json.loads(harvest_path.read_text(encoding="utf-8"))
+    version_rank = {ver: idx for idx, (ver, *_rest) in enumerate(harvest["points"])}
+
+    by_table: dict[str, dict[str, str]] = {}
+    best_rank: dict[tuple[str, str], int] = {}
+    dropped_by_domain: dict[str, set[str]] = {
+        "ArchetypeProperties": set(),
+        "StebbsProperties": set(),
+    }
+    for table, old, new, _commit, ver, _in_head in harvest["table_pairs"]:
+        if table == "yaml_upgrade:_ARCH_DROPS_TO_DEV11":
+            dropped_by_domain["ArchetypeProperties"].add(old)
+        elif table == "yaml_upgrade:_STEBBS_DROPS_TO_DEV11":
+            dropped_by_domain["StebbsProperties"].add(old)
+        elif table.startswith("field_renames:"):
+            table_name = table.removeprefix("field_renames:")
+            rank = version_rank.get(ver, -1)
+            if rank >= best_rank.get((table_name, old), -2):
+                best_rank[table_name, old] = rank
+                by_table.setdefault(table_name, {})[old] = new
+
+    # Historical STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC pruned the 2-cycle
+    # against STEBBSPROPERTIES_DEV12_RENAMES (daylight_control <-> control_daylight).
+    dev12 = by_table["STEBBSPROPERTIES_DEV12_RENAMES"]
+    by_table["STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC"] = {
+        old: new
+        for old, new in by_table["STEBBSPROPERTIES_DEV8_RENAMES"].items()
+        if dev12.get(new) != old
+    }
+
+    return by_table, dropped_by_domain
+
+
 def test_loader_rename_tables_match_dev24_field_renames_pair_for_pair():
-    """The ledger-derived ``_loader_rename_tables`` matches the 2026.6.dev24 shims."""
+    """Compare every loader table with independently reconstructed historical pairs."""
+    by_table, dropped_by_domain = _historical_loader_tables()
     expected_sources = {
         "ModelPhysics": (
-            fr.MODELPHYSICS_RENAMES,
-            fr.MODELPHYSICS_SUFFIX_RENAMES,
-            fr.MODELPHYSICS_SOIL_RENAMES,
+            "MODELPHYSICS_RENAMES",
+            "MODELPHYSICS_SUFFIX_RENAMES",
+            "MODELPHYSICS_SOIL_RENAMES",
         ),
-        "LAIParams": (fr.LAIPARAMS_RENAMES,),
+        "LAIParams": ("LAIPARAMS_RENAMES",),
         "SurfaceProperties": (
-            fr.SURFACEPROPERTIES_RENAMES,
-            fr.SURFACEPROPERTIES_ANOHM_RENAMES,
+            "SURFACEPROPERTIES_RENAMES",
+            "SURFACEPROPERTIES_ANOHM_RENAMES",
         ),
-        "VegetatedSurfaceProperties": (fr.VEGETATEDSURFACEPROPERTIES_RENAMES,),
-        "EvetrProperties": (fr.EVETRPROPERTIES_RENAMES,),
-        "DectrProperties": (fr.DECTRPROPERTIES_RENAMES,),
-        "SnowParams": (fr.SNOWPARAMS_RENAMES, fr.SNOWPARAMS_INTERMEDIATE_RENAMES),
+        "VegetatedSurfaceProperties": ("VEGETATEDSURFACEPROPERTIES_RENAMES",),
+        "EvetrProperties": ("EVETRPROPERTIES_RENAMES",),
+        "DectrProperties": ("DECTRPROPERTIES_RENAMES",),
+        "SnowParams": ("SNOWPARAMS_RENAMES", "SNOWPARAMS_INTERMEDIATE_RENAMES"),
         "ArchetypeProperties": (
-            fr.ARCHETYPEPROPERTIES_RENAMES,
-            fr.ARCHETYPEPROPERTIES_PASCAL_RENAMES,
-            fr.ARCHETYPEPROPERTIES_DEV3_RENAMES,
-            fr.ARCHETYPEPROPERTIES_DEV6_RENAMES,
-            fr.ARCHETYPEPROPERTIES_DEV7_RENAMES,
-            fr.ARCHETYPEPROPERTIES_DEV12_RENAMES,
+            "ARCHETYPEPROPERTIES_RENAMES",
+            "ARCHETYPEPROPERTIES_PASCAL_RENAMES",
+            "ARCHETYPEPROPERTIES_DEV3_RENAMES",
+            "ARCHETYPEPROPERTIES_DEV6_RENAMES",
+            "ARCHETYPEPROPERTIES_DEV7_RENAMES",
+            "ARCHETYPEPROPERTIES_DEV12_RENAMES",
         ),
         "StebbsProperties": (
-            fr.STEBBSPROPERTIES_RENAMES,
-            fr.STEBBSPROPERTIES_DEV3_RENAMES,
-            fr.STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC,
-            fr.STEBBSPROPERTIES_DEV12_RENAMES,
+            "STEBBSPROPERTIES_RENAMES",
+            "STEBBSPROPERTIES_DEV3_RENAMES",
+            "STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC",
+            "STEBBSPROPERTIES_DEV12_RENAMES",
         ),
-        "CO2Params": (fr.CO2PARAMS_RENAMES,),
+        "CO2Params": ("CO2PARAMS_RENAMES",),
     }
     models = fn._model_classes()
     actual_tables = yu._loader_rename_tables()
@@ -252,8 +290,12 @@ def test_loader_rename_tables_match_dev24_field_renames_pair_for_pair():
         cls = models[cls_name]
         merged: dict[str, str] = {}
         for base in reversed(cls.__mro__):
-            for t in expected_sources.get(base.__name__, ()):
-                merged.update(t)
+            for table_name in expected_sources.get(base.__name__, ()):
+                assert table_name in by_table, f"missing {table_name} in harvest"
+                merged.update(by_table[table_name])
+        for dropped in dropped_by_domain.get(cls_name, ()):
+            merged.pop(dropped, None)
+
         expected_resolved: dict[str, str] = {}
         for key in merged:
             cur = key

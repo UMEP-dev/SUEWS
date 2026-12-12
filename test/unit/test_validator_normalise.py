@@ -20,7 +20,7 @@ import pytest
 import yaml
 
 from supy.cmd.suews_cli import cli
-from supy.data_model.core.field_renames import RAW_YAML_FIELD_RENAMES
+from supy.data_model.core.field_names import unguarded_renames
 from supy.data_model.core.physics_families import (
     PHYSICS_PUBLIC_KEY_ALIASES,
     STEBBS_PUBLIC_KEY_ALIASES,
@@ -48,7 +48,7 @@ def _older_spellings(cfg: dict) -> list[tuple[tuple, str, str]]:
     visited once.
     """
     older_by_current: dict[str, list[str]] = {}
-    for old, new in RAW_YAML_FIELD_RENAMES.items():
+    for old, new in unguarded_renames(None).items():
         if old not in _CURRENT_ALIASES:
             older_by_current.setdefault(new, []).append(old)
 

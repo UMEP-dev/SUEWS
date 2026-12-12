@@ -347,22 +347,22 @@ _NOT_LOADER_REPAIRS = {
 
 
 def _older_spellings_by_name() -> dict[str, list[str]]:
-    """Every older spelling in the rename tables, keyed by today's name.
+    """Every older spelling from the historical rename tables, keyed by today's name.
 
-    Read from ``field_renames`` directly, not from the converter's own map
-    of which class applies which table, so a table the converter leaves
-    out shows up as a failed load.
+    Read from the committed ``harvest.json`` fixture rather than from the
+    converter's own map of which class applies which table, so a table the
+    converter leaves out still shows up as a failed load.
     """
-    from supy.data_model.core import field_renames
+    import json
 
+    harvest_path = Path(__file__).parents[1] / "fixtures" / "field_names" / "harvest.json"
+    harvest = json.loads(harvest_path.read_text(encoding="utf-8"))
     by_new: dict[str, set[str]] = {}
-    for name in dir(field_renames):
-        table = getattr(field_renames, name)
-        if "RENAME" not in name or not isinstance(table, dict):
+    for table, old, new, *_ in harvest["table_pairs"]:
+        if not table.startswith("field_renames:") or "RENAME" not in table:
             continue
-        for old, new in table.items():
-            if isinstance(old, str) and isinstance(new, str) and old != new:
-                by_new.setdefault(new, set()).add(old)
+        if isinstance(old, str) and isinstance(new, str) and old != new:
+            by_new.setdefault(new, set()).add(old)
     return {new: sorted(olds) for new, olds in by_new.items()}
 
 

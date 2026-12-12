@@ -25,14 +25,7 @@ import typing
 from pydantic import BaseModel
 
 from supy.data_model.core import profile
-from supy.data_model.core.field_renames import (
-    ARCHETYPEPROPERTIES_DEV7_RENAMES,
-    ARCHETYPEPROPERTIES_DEV12_RENAMES,
-    CO2PARAMS_RENAMES,
-    SNOWPARAMS_RENAMES,
-    STEBBSPROPERTIES_DEV8_RENAMES,
-    STEBBSPROPERTIES_DEV12_RENAMES,
-)
+from supy.data_model.core.field_names import bridge_columns, unguarded_renames
 from supy.data_model.core.site import SiteProperties
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -67,14 +60,7 @@ ABBREVIATIONS: dict[str, str] = {
     "anthropogenic_emissions.co2.": "co2.",
 }
 
-_ALL_RENAMES: dict[str, str] = {
-    **CO2PARAMS_RENAMES,
-    **SNOWPARAMS_RENAMES,
-    **ARCHETYPEPROPERTIES_DEV7_RENAMES,
-    **ARCHETYPEPROPERTIES_DEV12_RENAMES,
-    **STEBBSPROPERTIES_DEV8_RENAMES,
-    **STEBBSPROPERTIES_DEV12_RENAMES,
-}
+_ALL_RENAMES: dict[str, str] = unguarded_renames(None)
 
 
 @dataclass(frozen=True)
@@ -130,11 +116,11 @@ _PROFILE_FIELD_DOCS: dict[str, _ProfileFieldDoc] = {
         treatment="Raw daytime population density (people per hectare).",
     ),
     "anthropogenic_emissions.co2.emission_factor_co2_vehicle": _ProfileFieldDoc(
-        former_name="fcef_v_kgkm",
+        former_name=bridge_columns("CO2Params")["emission_factor_co2_vehicle"],
         treatment="Raw vehicle carbon dioxide emission factor (kg per vehicle km).",
     ),
     "anthropogenic_emissions.co2.traffic_rate": _ProfileFieldDoc(
-        former_name="trafficrate",
+        former_name=bridge_columns("CO2Params")["traffic_rate"],
         treatment=(
             "Raw daily traffic activity; per-area or per-capita basis selected by "
             "``type_traffic_rate``."
@@ -159,7 +145,7 @@ _PROFILE_FIELD_DOCS: dict[str, _ProfileFieldDoc] = {
         treatment="Anthropogenic heat multiplier; normalised to daily mean 1.",
     ),
     "anthropogenic_emissions.co2.profile_traffic_24hr": _ProfileFieldDoc(
-        former_name="traffprof_24hr",
+        former_name=bridge_columns("CO2Params")["profile_traffic_24hr"],
         treatment="Traffic heat and carbon dioxide multiplier; normalised to daily mean 1.",
     ),
     "anthropogenic_emissions.heat.popprof_24hr": _ProfileFieldDoc(
@@ -171,7 +157,7 @@ _PROFILE_FIELD_DOCS: dict[str, _ProfileFieldDoc] = {
         ),
     ),
     "anthropogenic_emissions.co2.profile_human_activity_24hr": _ProfileFieldDoc(
-        former_name="humactivity_24hr",
+        former_name=bridge_columns("CO2Params")["profile_human_activity_24hr"],
         treatment=(
             "Raw activity transition in metabolic emissions: 1=night, 2=day, "
             "validated in ``[1.0, 2.0]``."
@@ -186,7 +172,7 @@ _PROFILE_FIELD_DOCS: dict[str, _ProfileFieldDoc] = {
         treatment="Manual irrigation weights; normalised to daily sum 1.",
     ),
     "snow.snow_profile_24hr": _ProfileFieldDoc(
-        former_name="snowprof_24hr",
+        former_name=bridge_columns("SnowParams")["snow_profile_24hr"],
         treatment=(
             "Snow-clearing switch: exactly 1 permits removal on paved/building "
             "surfaces at the reader's end-of-hour timestep."
@@ -360,7 +346,7 @@ def _validate_former_name(path: str, former_name: str | None) -> None:
     leaf = path.rsplit(".", 1)[-1]
     if _ALL_RENAMES.get(former_name) != leaf:
         raise ValueError(
-            f"{path}: former name {former_name!r} does not map to {leaf!r} in field_renames.py"
+            f"{path}: former name {former_name!r} does not map to {leaf!r} in field_names.tsv"
         )
 
 

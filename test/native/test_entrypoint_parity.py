@@ -305,12 +305,12 @@ def _model_and_site_scalar_mappings() -> list[dict[str, Any]]:
         _scalar_entry(("tstep", "0"), "model.control.tstep"),
         _scalar_entry(("diagnose", "0"), "model.control.diagnose"),
     ]
-    for field, col in ModelPhysics._FIELD_COL_PAIRS.default:
+    for field, col in ModelPhysics._field_col_pairs():
         entries.append(_scalar_entry((col, "0"), f"model.physics.{field}"))
     entries.append(
         _scalar_entry(("sw_dn_direct_frac", "0"), "model.physics.sw_dn_direct_frac")
     )
-    for field, col in ModelPhysics._STEBBS_FIELD_COL_PAIRS.default:
+    for field, col in ModelPhysics._stebbs_field_col_pairs():
         entries.append(_scalar_entry((col, "0"), f"model.physics.stebbs.{field}"))
 
     site_groups: tuple[tuple[str, tuple[str, ...]], ...] = (

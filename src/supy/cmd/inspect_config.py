@@ -243,15 +243,18 @@ def _forcing_summary(model_data: Dict[str, Any], path_config_dir: Path) -> Dict[
     therefore reported only when the file exists and is small enough to
     peek at cheaply (we sniff the first line).
     """
+    from supy.data_model.core.field_names import fold_targets  # ruff: ignore[import-outside-top-level]
+
+    old, (container, leaf) = next(iter(fold_targets("ModelControl").items()))
     control = model_data.get("control", {}) or {}
     # Post-gh#1372 shape: model.control.forcing.file. Legacy shape
     # (model.control.forcing_file) is accepted as a fallback so this
     # command stays useful on user YAMLs that have not yet been migrated.
-    forcing_block = control.get("forcing")
-    if isinstance(forcing_block, dict) and "file" in forcing_block:
-        forcing_raw = forcing_block.get("file")
+    forcing_block = control.get(container)
+    if isinstance(forcing_block, dict) and leaf in forcing_block:
+        forcing_raw = forcing_block.get(leaf)
     else:
-        forcing_raw = control.get("forcing_file")
+        forcing_raw = control.get(old)
     forcing_value = _ref_value(forcing_raw)
 
     summary: Dict[str, Any] = {

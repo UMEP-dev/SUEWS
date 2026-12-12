@@ -349,6 +349,8 @@ def _save_supy(
         a list of paths of saved files
 
     """
+    from supy.data_model.core.field_names import bridge_columns  # ruff: ignore[import-outside-top-level]
+
     # adjust logging level
     logger_supy.setLevel(logging_level)
 
@@ -406,7 +408,7 @@ def _save_supy(
         output_format = "txt"
 
     # determine `save_snow` option
-    snowuse = df_state_final.iloc[-1].loc["snowuse"]
+    snowuse = df_state_final.iloc[-1].loc[bridge_columns("ModelPhysics")["snow_use"]]
     # Handle both scalar and array cases safely
     if hasattr(snowuse, "iloc"):
         # If it's a Series (multi-level index), get the first value

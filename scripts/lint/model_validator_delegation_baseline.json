@@ -1,0 +1,451 @@
+{
+  "description": "AST inventory at 674dd36cb211933ee850de9c86b4fc93b3a83c7b. D1 includes switch-gated presence/finiteness; partial delegation stays pending. Engine keys cover direct boundary calls and every inline raise site (including aggregate raises), not approximate transitive leaf counts. See check_model_validator_delegation.py for ratchet maintenance.",
+  "source_revision": "674dd36cb211933ee850de9c86b4fc93b3a83c7b",
+  "pending_ceiling": 56,
+  "entries": {
+    "config.py:SUEWSConfig._bind_scheme_owner_refs": {
+      "status": "out_of_scope:setter",
+      "reason": "Binds scheme owners for mutation context."
+    },
+    "config.py:SUEWSConfig._contextualise_irrigation_validation": {
+      "status": "out_of_scope:setter",
+      "reason": "Establishes scheme context around model construction."
+    },
+    "config.py:SUEWSConfig._prepare_continuation_state_input": {
+      "status": "out_of_scope:single_field",
+      "reason": "Refuses internal continuation state input."
+    },
+    "config.py:SUEWSConfig._prepare_radiation_memory_input": {
+      "status": "out_of_scope:single_field",
+      "reason": "Refuses internal radiation memory input."
+    },
+    "config.py:SUEWSConfig._reject_unknown_top_level_keys": {
+      "status": "out_of_scope:single_field",
+      "reason": "Rejects unknown root keys."
+    },
+    "config.py:SUEWSConfig._validate_soil_observation": {
+      "status": "pending",
+      "reason": "Observed-soil scheme gates layer bounds, store capacity and shared-grid consistency.",
+      "pr_slice": "P4"
+    },
+    "config.py:SUEWSConfig.set_default_vegetation_albedo": {
+      "status": "out_of_scope:setter",
+      "reason": "Initialises missing vegetation albedo from LAI."
+    },
+    "config.py:SUEWSConfig.set_surface_types_validation": {
+      "status": "pending",
+      "reason": "Sets surface types then checks water-distribution routing; mixed setter and validation.",
+      "pr_slice": "P4"
+    },
+    "config.py:SUEWSConfig.validate_albedo_ranges": {
+      "status": "pending",
+      "reason": "Vegetation minimum/maximum and initial albedo relations.",
+      "pr_slice": "P4"
+    },
+    "config.py:SUEWSConfig.validate_building_layers": {
+      "status": "pending",
+      "reason": "Layer dimensions, fractions, vegetation and SPARTACUS requirements.",
+      "pr_slice": "P3c"
+    },
+    "config.py:SUEWSConfig.validate_deciduous_porosity_ranges": {
+      "status": "pending",
+      "reason": "Deciduous minimum/maximum porosity ordering.",
+      "pr_slice": "P4"
+    },
+    "config.py:SUEWSConfig.validate_dls_parameters": {
+      "status": "pending",
+      "reason": "Partly delegates to geographic via check_dls_doy_pair; computed timezone schedule comparisons remain.",
+      "pr_slice": "P3a"
+    },
+    "config.py:SUEWSConfig.validate_hourly_profile_hours": {
+      "status": "pending",
+      "reason": "Active-scheme hourly/day-night profile completeness, null slots and key normalisation.",
+      "pr_slice": "P7"
+    },
+    "config.py:SUEWSConfig.validate_irrigation_parameters": {
+      "status": "pending",
+      "reason": "Partly delegates to irrigation via check_irrigation_doy_pair; active-scheme integer DOY/range checks run before that kernel.",
+      "pr_slice": "P3b"
+    },
+    "config.py:SUEWSConfig.validate_model_output_config": {
+      "status": "pending",
+      "reason": "Output frequency must be a positive timestep multiple.",
+      "pr_slice": "P1"
+    },
+    "config.py:SUEWSConfig.validate_model_output_timestamp_reference": {
+      "status": "pending",
+      "reason": "Output clock versus site timezone and DLS presence.",
+      "pr_slice": "P1"
+    },
+    "config.py:SUEWSConfig.validate_model_radiation_method": {
+      "status": "pending",
+      "reason": "Observed radiation with sample forcing warns.",
+      "pr_slice": "P1"
+    },
+    "config.py:SUEWSConfig.validate_parameter_completeness": {
+      "status": "pending",
+      "reason": "Aggregates conditional physics, active-site, drainage and soil checks; option_dependencies kernels cover only part.",
+      "pr_slice": "P2-P7"
+    },
+    "config.py:SUEWSConfig.validate_schema_compatibility": {
+      "status": "out_of_scope:single_field",
+      "reason": "Checks the schema version and records compatibility warnings."
+    },
+    "config.py:SUEWSConfig.validate_scheme_gated_parameters": {
+      "status": "pending",
+      "reason": "Switch-gated physics, EHC, SPARTACUS, layer, site and profile requirements count under D1.",
+      "pr_slice": "P2-P7"
+    },
+    "config.py:SUEWSConfig.validate_site_required_fields": {
+      "status": "pending",
+      "reason": "Scheme-gated site fields and roughness-length ordering.",
+      "pr_slice": "P3a"
+    },
+    "config.py:SUEWSConfig.validate_snow_parameters": {
+      "status": "pending",
+      "reason": "Active snow presence, finiteness and paired bounds; experimental_feature under D3.",
+      "pr_slice": "P6"
+    },
+    "config.py:SUEWSConfig.validate_stebbs_parameters": {
+      "status": "pending",
+      "reason": "Active STEBBS blocks, shared fields and profiles; mixed normalisation; D3 experimental_feature.",
+      "pr_slice": "P5"
+    },
+    "config.py:SUEWSConfig.validate_surface_states": {
+      "status": "pending",
+      "reason": "Initial-state surface type must match its land-cover slot.",
+      "pr_slice": "P4"
+    },
+    "config.py:SUEWSConfig.validate_ten_minute_profile_keys": {
+      "status": "out_of_scope:single_field",
+      "reason": "Normalises each ten-minute profile key; no scheme-gated presence check in this method."
+    },
+    "config.py:SUEWSConfig.warn_initial_soilstore_against_capacity": {
+      "status": "pending",
+      "reason": "Initial soilstore versus active-surface capacity.",
+      "pr_slice": "P4"
+    },
+    "engine:self._check_critical_null_physics_params": {
+      "status": "pending",
+      "reason": "Required physics options.",
+      "pr_slice": "P2"
+    },
+    "engine:self._check_critical_null_site_params": {
+      "status": "pending",
+      "reason": "Active-site null requirements, including programmatic construction.",
+      "pr_slice": "P3-P7"
+    },
+    "engine:self._check_execution_scalar_bounds": {
+      "status": "pending",
+      "reason": "Residual scalar-bound engine checks need reads-based hold-back under D2.",
+      "pr_slice": "P8"
+    },
+    "engine:self._iter_drainage_coefficient_issues": {
+      "status": "pending",
+      "reason": "Active-surface drainage coefficients.",
+      "pr_slice": "P4"
+    },
+    "engine:self._validate_building_dyohm_lambda_c": {
+      "status": "pending",
+      "reason": "Building DyOHM requires positive lambda_c at execution.",
+      "pr_slice": "P2"
+    },
+    "engine:self._validate_conditional_parameters": {
+      "status": "pending",
+      "reason": "Conditional check aggregator; option_dependencies shared kernels cover only part.",
+      "pr_slice": "P2-P5"
+    },
+    "engine:self._validate_engine_contracts": {
+      "status": "pending",
+      "reason": "Boundary orchestration; P8 must account for each check with reads-based hold-back.",
+      "pr_slice": "P8"
+    },
+    "engine:self._validate_senescence_states": {
+      "status": "pending",
+      "reason": "Residual SDD scalar validation needs reads-based hold-back.",
+      "pr_slice": "P8"
+    },
+    "engine:self._validate_soil_observation": {
+      "status": "pending",
+      "reason": "Observed-soil scheme gates layer bounds, store capacity and shared-grid consistency.",
+      "pr_slice": "P4"
+    },
+    "engine:self._validate_storage": {
+      "status": "pending",
+      "reason": "DyOHM 6/7/8 fallback checks material and initial-state requirements.",
+      "pr_slice": "P2"
+    },
+    "engine:inline:_validate_engine_contracts:raise ValueError('; '.join(bound_errors))": {
+      "status": "pending",
+      "reason": "Raises aggregated execution scalar-bound errors. P8 must reconcile this raising path with collect-all coverage.",
+      "pr_slice": "P8"
+    },
+    "engine:inline:_validate_engine_contracts:raise ValueError(f'Critical validation failed:\\n{error_message}')": {
+      "status": "pending",
+      "reason": "Raises aggregated conditional, active-site and drainage errors. P8 must reconcile this raising path with collect-all coverage.",
+      "pr_slice": "P8"
+    },
+    "engine:inline:validate_for_engine:raise ValueError('SUEWS configuration must define at least one validated Site before execution (use SUEWSConfig.from_dict() or SUEWSConfig.from_yaml()).')": {
+      "status": "pending",
+      "reason": "Requires a non-empty collection of validated Site instances before execution. P8 must reconcile this raising path with collect-all coverage.",
+      "pr_slice": "P8"
+    },
+    "engine:inline:validate_for_engine:raise ValueError('SUEWS configuration requires a validated Model instance before execution (use SUEWSConfig.from_dict() or SUEWSConfig.from_yaml()).')": {
+      "status": "pending",
+      "reason": "Requires a validated Model instance before execution. P8 must reconcile this raising path with collect-all coverage.",
+      "pr_slice": "P8"
+    },
+    "engine:self.revalidate": {
+      "status": "pending",
+      "reason": "Final loader snapshot gate stays on the raising path; reconcile collect-all coverage in P8.",
+      "pr_slice": "P8"
+    },
+    "engine:self.validate_active_veg_lai_max": {
+      "status": "pending",
+      "reason": "Active vegetation requires positive finite lai_max.",
+      "pr_slice": "P4"
+    },
+    "engine:self.validate_albedo_ranges": {
+      "status": "pending",
+      "reason": "Vegetation minimum/maximum and initial albedo relations.",
+      "pr_slice": "P4"
+    },
+    "engine:self.validate_building_layers": {
+      "status": "pending",
+      "reason": "Layer dimensions, fractions, vegetation and SPARTACUS requirements.",
+      "pr_slice": "P3c"
+    },
+    "engine:self.validate_deciduous_porosity_ranges": {
+      "status": "pending",
+      "reason": "Deciduous minimum/maximum porosity ordering.",
+      "pr_slice": "P4"
+    },
+    "engine:self.validate_dls_parameters": {
+      "status": "pending",
+      "reason": "Partly delegates to geographic via check_dls_doy_pair; computed timezone schedule comparisons remain.",
+      "pr_slice": "P3a"
+    },
+    "engine:self.validate_doy_parameters": {
+      "status": "pending",
+      "reason": "Residual integer DOY checks and partial irrigation kernel delegation.",
+      "pr_slice": "P8"
+    },
+    "engine:self.validate_hourly_profile_hours": {
+      "status": "pending",
+      "reason": "Active-scheme hourly/day-night profile completeness, null slots and key normalisation.",
+      "pr_slice": "P7"
+    },
+    "engine:self.validate_land_cover_fractions": {
+      "status": "delegates:land_cover",
+      "reason": "Shares check_land_cover_fraction_sum with the land_cover catalogue rule."
+    },
+    "engine:self.validate_model_output_config": {
+      "status": "pending",
+      "reason": "Output frequency must be a positive timestep multiple.",
+      "pr_slice": "P1"
+    },
+    "engine:self.validate_model_output_timestamp_reference": {
+      "status": "pending",
+      "reason": "Output clock versus site timezone and DLS presence.",
+      "pr_slice": "P1"
+    },
+    "engine:self.validate_non_null_ref_values": {
+      "status": "pending",
+      "reason": "Active thermal/facet/snow/irrigation/defaulted/profile null checks plus residual RefValues.",
+      "pr_slice": "P3-P8"
+    },
+    "engine:self.validate_scheme_gated_parameters": {
+      "status": "pending",
+      "reason": "Switch-gated physics, EHC, SPARTACUS, layer, site and profile requirements count under D1.",
+      "pr_slice": "P2-P7"
+    },
+    "engine:self.validate_site_required_fields": {
+      "status": "pending",
+      "reason": "Scheme-gated site fields and roughness-length ordering.",
+      "pr_slice": "P3a"
+    },
+    "engine:self.validate_snow_parameters": {
+      "status": "pending",
+      "reason": "Active snow presence, finiteness and paired bounds; experimental_feature under D3.",
+      "pr_slice": "P6"
+    },
+    "engine:self.validate_soil_depths": {
+      "status": "pending",
+      "reason": "Active surface soil depth versus positive capacity.",
+      "pr_slice": "P4"
+    },
+    "engine:self.validate_stebbs_parameters": {
+      "status": "pending",
+      "reason": "Active STEBBS blocks, shared fields and profiles; mixed normalisation; D3 experimental_feature.",
+      "pr_slice": "P5"
+    },
+    "engine:self.validate_surface_states": {
+      "status": "pending",
+      "reason": "Initial-state surface type must match its land-cover slot.",
+      "pr_slice": "P4"
+    },
+    "engine:self.validate_ten_minute_profile_keys": {
+      "status": "pending",
+      "reason": "Profile-key validation is single-field in the model; its engine call still needs reads-based hold-back under D2.",
+      "pr_slice": "P8"
+    },
+    "engine:self.validate_water_distributions": {
+      "status": "pending",
+      "reason": "Water-distribution routing checks shared with the model setter.",
+      "pr_slice": "P4"
+    },
+    "human_activity.py:AnthropogenicEmissions._contextualise_anthropogenic_emissions": {
+      "status": "out_of_scope:setter",
+      "reason": "Restores null inactive CO2 block."
+    },
+    "human_activity.py:AnthropogenicHeat._contextualise_anthropogenic_heat": {
+      "status": "out_of_scope:setter",
+      "reason": "Relaxes inactive emissions values and restores context."
+    },
+    "human_activity.py:CO2Params._contextualise_co2_params": {
+      "status": "out_of_scope:setter",
+      "reason": "Relaxes inactive CO2 values and restores context."
+    },
+    "human_activity.py:IrrigationParams._contextualise_irrigation_doys": {
+      "status": "out_of_scope:setter",
+      "reason": "Stashes and restores inactive irrigation values and owner context."
+    },
+    "model.py:ModelControl._check_stream_chunk_clock": {
+      "status": "pending",
+      "reason": "Stream chunk versus forcing and output clocks.",
+      "pr_slice": "P1"
+    },
+    "model.py:ModelPhysics._rename_physics_fields": {
+      "status": "out_of_scope:setter",
+      "reason": "Folds aliases and stashes inactive physics fields."
+    },
+    "model.py:ModelPhysics._restore_inactive_scheme_switches": {
+      "status": "out_of_scope:setter",
+      "reason": "Restores inactive physics values."
+    },
+    "model.py:OutputControl._check_stream_chunk": {
+      "status": "pending",
+      "reason": "Stream chunk requires compatible output frequency and clock; kernel has no catalogue rule yet.",
+      "pr_slice": "P1"
+    },
+    "model.py:OutputControl._warn_provisional_groups": {
+      "status": "pending",
+      "reason": "Provisional groups versus explicit opt-in.",
+      "pr_slice": "P1"
+    },
+    "model.py:StebbsPhysics._coerce_public_key_aliases": {
+      "status": "out_of_scope:setter",
+      "reason": "Folds public STEBBS key aliases."
+    },
+    "model.py:StebbsPhysics._contextualise_stebbs_physics": {
+      "status": "out_of_scope:setter",
+      "reason": "Relaxes inactive subordinate switches; boolean refusal is scalar typing."
+    },
+    "profile.py:TenMinuteProfile._contextualise_ten_minute_profile": {
+      "status": "out_of_scope:setter",
+      "reason": "Normalises and restores inactive profile values; scalar typing remains."
+    },
+    "site.py:ArchetypeProperties._contextualise_archetype_properties": {
+      "status": "out_of_scope:setter",
+      "reason": "Restores inactive archetype fields; boolean refusal is scalar typing."
+    },
+    "site.py:ArchetypeProperties._reject_non_finite_archetype_scalars": {
+      "status": "out_of_scope:single_field",
+      "reason": "Unconditional per-scalar non-finite rejection."
+    },
+    "site.py:SPARTACUSParams._contextualise_spartacus_params": {
+      "status": "out_of_scope:setter",
+      "reason": "Restores inactive SPARTACUS fields."
+    },
+    "site.py:SiteProperties._contextualise_optional_snow_block": {
+      "status": "out_of_scope:setter",
+      "reason": "Restores inactive scheme blocks/scalars and binds context."
+    },
+    "site.py:SiteProperties.validate_timezone": {
+      "status": "out_of_scope:single_field",
+      "reason": "Converts or rejects a single timezone enum value."
+    },
+    "site.py:SnowParams._contextualise_snow_params": {
+      "status": "out_of_scope:setter",
+      "reason": "Restores inactive snow scalars and profiles."
+    },
+    "site.py:SnowParams._reject_non_finite_snow_scalars": {
+      "status": "out_of_scope:single_field",
+      "reason": "Unconditional per-scalar non-finite rejection."
+    },
+    "site.py:SoilObservationConfig._contextualise_soil_observation": {
+      "status": "out_of_scope:setter",
+      "reason": "A2 (@sunt05, 2026-12-12): Like the irrigation and SPARTACUS wrap helpers, this stashes inactive-scheme values and supplies placeholders for Pydantic required fields. The active cross-field check remains pending under SUEWSConfig._validate_soil_observation (P4, soil_observation_consistency). Reclassify this helper as pending if it independently rejects active-scheme inputs beyond Pydantic field requirements."
+    },
+    "site.py:SoilObservationConfig._finite_observation_values": {
+      "status": "pending",
+      "reason": "Scheme-gated presence/finiteness: in scope under D1 Option A, unlike unconditional scalar rejection.",
+      "pr_slice": "P4"
+    },
+    "site.py:StebbsProperties._check_deep_soil_temperature": {
+      "status": "pending",
+      "reason": "Rejects supplied deep_soil_temperature that disagrees with temperature_air_annual_mean; mixed normalisation and cross-field validation.",
+      "pr_slice": "P5"
+    },
+    "site.py:StebbsProperties._reject_non_finite_stebbs_scalars": {
+      "status": "out_of_scope:single_field",
+      "reason": "Unconditional per-scalar non-finite rejection."
+    },
+    "site.py:StebbsProperties._validate_internal_shading_parameters": {
+      "status": "delegates:internal_shading",
+      "reason": "Shares check_stebbs_internal_shading with the internal_shading catalogue rule."
+    },
+    "state.py:HDD_ID._from_legacy_list": {
+      "status": "out_of_scope:single_field",
+      "reason": "Checks a single HDD_ID list length and converts it."
+    },
+    "state.py:InitialStateVeg.reject_water_use_memory_input": {
+      "status": "out_of_scope:single_field",
+      "reason": "Refuses internal water-use memory input."
+    },
+    "state.py:InitialStates._clear_building_surface_snow": {
+      "status": "out_of_scope:setter",
+      "reason": "Clears building surface snow values."
+    },
+    "state.py:InitialStates._contextualise_lumped_ehc_facet_states": {
+      "status": "out_of_scope:setter",
+      "reason": "Restores inactive facet thermal states and binds context."
+    },
+    "state.py:InitialStates._contextualise_snowalb": {
+      "status": "out_of_scope:setter",
+      "reason": "Restores inactive snow albedo."
+    },
+    "state.py:InitialStates.reject_continuation_state_input": {
+      "status": "out_of_scope:single_field",
+      "reason": "Refuses internal continuation-state inputs."
+    },
+    "state.py:InitialStates.reject_radiation_memory_input": {
+      "status": "out_of_scope:single_field",
+      "reason": "Refuses internal radiation memory input."
+    },
+    "state.py:SurfaceInitialState._contextualise_snow_initial_state": {
+      "status": "out_of_scope:setter",
+      "reason": "Restores inactive snow and EHC states."
+    },
+    "state.py:SurfaceInitialState._reject_non_finite_snow_states": {
+      "status": "out_of_scope:single_field",
+      "reason": "Unconditional per-state non-finite rejection."
+    },
+    "surface.py:BuildingLayer._rename_building_layer_fields": {
+      "status": "out_of_scope:setter",
+      "reason": "Strips cross-facet aliases and stashes inactive layer values."
+    },
+    "surface.py:BuildingLayer._restore_building_layer_inactive_fields": {
+      "status": "out_of_scope:setter",
+      "reason": "Restores inactive building-layer fields."
+    },
+    "surface.py:SurfaceProperties._contextualise_soil_field_capacity": {
+      "status": "out_of_scope:setter",
+      "reason": "Restores inactive soil field capacity."
+    },
+    "surface.py:VerticalLayers._contextualise_vertical_layers": {
+      "status": "out_of_scope:setter",
+      "reason": "Restores inactive vertical-layer and facet fields."
+    }
+  }
+}

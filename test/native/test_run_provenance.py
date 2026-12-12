@@ -225,12 +225,13 @@ def test_inputs_replaced_after_run_do_not_relabel_output(tmp_path):
     assert prov["period"]["actual"]["n_timesteps"] == SHORT_STEPS
 
 
-def test_edited_in_memory_config_changes_effective_hash(tmp_path):
+def test_edited_in_memory_config_changes_effective_hash(tmp_path, sample_yaml_path):
     sim_a = SUEWSSimulation.from_sample_data()
     sim_a.update_forcing(sim_a.forcing.df.iloc[:SHORT_STEPS].copy())
     sim_a.run(end_date=sim_a.forcing.index[-1], n_jobs=1)
     sim_b = SUEWSSimulation.from_sample_data()
     sim_b.update_config({"model": {"control": {"tstep": 600}}})
+    sim_b.update_forcing(sample_yaml_path.parent / "Kc_2012_data_60.txt")
     sim_b.update_forcing(sim_b.forcing.df.iloc[:SHORT_STEPS].copy())
     sim_b.run(end_date=sim_b.forcing.index[-1], n_jobs=1)
     hash_a = sim_a._run_metadata["inputs"]["config"]["effective_sha256"]

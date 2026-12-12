@@ -4,6 +4,7 @@ from importlib import import_module
 from pathlib import Path
 import warnings
 
+from conftest import load_stebbs_probe_forcing
 import numpy as np
 import pytest
 
@@ -45,10 +46,10 @@ def _run_one_second_stebbs_probe(external_ground_conductivity=None):
         stebbs_properties.thermal_conductivity_ground.value = (
             external_ground_conductivity
         )
-    simulation._df_state_init = simulation.config.to_df_state()
-
+    simulation.update_config(simulation.config, auto_load_forcing=False)
+    # Match the one-second model step using the original interval means.
+    simulation.update_forcing(load_stebbs_probe_forcing())
     forcing = simulation.forcing.df.loc["2017-08-26"].iloc[:8].copy()
-    simulation._df_forcing = forcing
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         output = simulation.run(
@@ -101,10 +102,10 @@ def _run_heating_waste_probe(
         stebbs.fraction_convective_heating = fraction_convective_heating
     if window_to_wall is not None:
         properties.building_archetype.ratio_window_to_wall = window_to_wall
-    simulation._df_state_init = simulation.config.to_df_state()
-
+    simulation.update_config(simulation.config, auto_load_forcing=False)
+    # Match the one-second model step using the original interval means.
+    simulation.update_forcing(load_stebbs_probe_forcing())
     forcing = simulation.forcing.df.loc["2017-08-26"].iloc[:2].copy()
-    simulation._df_forcing = forcing
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         output = simulation.run(
@@ -315,10 +316,10 @@ def _run_hot_water_heating_probe(water_heater_efficiency):
     for day in (profile.working_day, profile.holiday):
         for slot in day:
             day[slot] = 1.0
-    simulation._df_state_init = simulation.config.to_df_state()
-
+    simulation.update_config(simulation.config, auto_load_forcing=False)
+    # Match the one-second model step using the original interval means.
+    simulation.update_forcing(load_stebbs_probe_forcing())
     forcing = simulation.forcing.df.loc["2017-08-26"].iloc[:3].copy()
-    simulation._df_forcing = forcing
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         output = simulation.run(
@@ -366,10 +367,10 @@ def _run_vessel_wall_probe(external_convection=None, emissivity=None):
         )
     if emissivity is not None:
         stebbs.emissivity_hot_water_vessel_wall.value = emissivity
-    simulation._df_state_init = simulation.config.to_df_state()
-
+    simulation.update_config(simulation.config, auto_load_forcing=False)
+    # Match the one-second model step using the original interval means.
+    simulation.update_forcing(load_stebbs_probe_forcing())
     forcing = simulation.forcing.df.loc["2017-08-26"].iloc[:2].copy()
-    simulation._df_forcing = forcing
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         output = simulation.run(

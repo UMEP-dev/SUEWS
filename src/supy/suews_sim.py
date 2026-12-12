@@ -113,6 +113,7 @@ class SUEWSSimulation:
     Updating configuration:
 
     >>> sim.update_config({"model": {"control": {"tstep": 600}}})
+    >>> sim.update_forcing("forcing.txt")  # Reload the original forcing
     >>> sim.reset()
     >>> sim.run()
 
@@ -210,6 +211,12 @@ class SUEWSSimulation:
         >>> sim.update_config("new_config.yaml")
         >>> sim.update_config({"model": {"control": {"tstep": 300}}})
         >>> sim.update_config("config.yaml").update_forcing("forcing.txt")
+
+        Changing ``tstep`` in a partial update retains the prepared forcing.
+        Call ``update_forcing(original_data_or_path)`` before running again;
+        ``reset()`` resets model state but does not reprepare forcing.
+        If the original input is finer than the new timestep, choose a
+        matching timestep or explicitly aggregate the original data first.
 
         Explicit forcing control:
 
@@ -516,9 +523,15 @@ class SUEWSSimulation:
 
         Notes
         -----
-        Regardless of input type, forcing data is resampled to match the
+        Regardless of input type, coarser forcing is resampled to the
         model timestep from ``model.control.tstep`` in the configuration
-        (defaulting to 300 seconds when no configuration is loaded). In-memory
+        (defaulting to 300 seconds when no configuration is loaded). Finer
+        forcing is not downsampled: ``run()`` rejects a cadence mismatch.
+        After changing the timestep, reload the original data rather than
+        already resampled forcing. If the original input is finer than the
+        target, choose a matching timestep or explicitly aggregate the original
+        data using appropriate rules for each variable before loading it.
+        In-memory
         inputs (DataFrame or :class:`~supy.SUEWSForcing`) are validated as
         already being in the model-ready canonical form -- canonical column
         names, a :class:`pandas.DatetimeIndex`, and pressure in hPa -- and
@@ -832,7 +845,8 @@ class SUEWSSimulation:
         """Assess unified two-level readiness (``config_runnable`` vs ``run_ready``).
 
         Runs the shared configuration validator together with live engine
-        contracts, forcing validation, run-period coverage, restart/checkpoint
+        contracts, forcing validation, prepared forcing cadence against
+        ``model.control.tstep``, run-period coverage, restart/checkpoint
         continuity, and Rust backend checks.
 
         Parameters
@@ -929,7 +943,11 @@ class SUEWSSimulation:
         ValueError
             If the forcing does not cover the requested period and
             ``clip_to_forcing`` is False, or if the request and the forcing
-            do not overlap at all.
+            do not overlap at all, or prepared forcing cadence differs from
+            ``model.control.tstep``. Reload the original forcing with
+            ``update_forcing(original_data_or_path)`` after changing the timestep.
+            If the original input is finer than the target, choose a matching
+            timestep or explicitly aggregate the original data before loading.
 
         Notes
         -----

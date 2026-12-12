@@ -195,6 +195,36 @@ def _forcing_step(
     return None
 
 
+def _check_forcing_cadence(index: pd.DatetimeIndex, tstep: int) -> None:
+    """Check prepared forcing before slicing; never infer cadence from a median.
+
+    One row without frequency metadata has no measurable interval, so retains
+    the existing model-timestep fallback. Two rows suffice otherwise. Inspect
+    the full prepared index so a one-row run cannot hide a stale cadence.
+    """
+    step = _forcing_step(index)
+    guidance = (
+        "Reload the original forcing with update_forcing(original_data_or_path) "
+        "after updating model.control.tstep; do not reload already resampled forcing. "
+        "If the original input is finer than the model timestep, reloading alone "
+        "cannot resolve this: choose a matching timestep or explicitly aggregate "
+        "the original data using appropriate rules for each variable before loading. "
+        "No automatic aggregation is performed."
+    )
+    if step is None:
+        if len(index) > 1:
+            raise ValueError(
+                "Prepared forcing has irregular or non-increasing intervals; "
+                f"configured model.control.tstep is {tstep} s. {guidance}"
+            )
+        return
+    if step != pd.Timedelta(seconds=tstep):
+        raise ValueError(
+            f"Prepared forcing interval is {step.total_seconds():g} s, but "
+            f"configured model.control.tstep is {tstep} s. {guidance}"
+        )
+
+
 def _snap_to_grid(
     instant: pd.Timestamp,
     origin: pd.Timestamp,
@@ -351,7 +381,8 @@ def slice_forcing_to_period(
     actual periods. Raises :class:`ValueError` when the request is not
     covered and ``clip_to_forcing`` is False, and always when the request
     and the forcing do not overlap at all. ``tstep`` (model timestep in
-    seconds) is the fallback row spacing when the index carries none.
+    seconds) must match the prepared forcing cadence when it is known;
+    it is the fallback row spacing for a single row without frequency metadata.
     """
     if df_forcing.empty:
         raise ValueError("forcing data is empty")
@@ -363,6 +394,9 @@ def slice_forcing_to_period(
         return df_slice, _period_metadata(
             period, df_slice, clipped=False, clip_to_forcing=clip_to_forcing
         )
+
+    if tstep is not None:
+        _check_forcing_cadence(index, tstep)
 
     df_slice = _select_rows(df_forcing, period)
     if df_slice.empty:

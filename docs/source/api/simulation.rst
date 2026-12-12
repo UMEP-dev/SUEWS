@@ -177,8 +177,25 @@ starter configuration and forcing file (see :doc:`/workflow`).
 
     # Update configuration and re-run
     sim.update_config({'model': {'control': {'tstep': 600}}})
+    sim.update_forcing('forcing_data.txt')  # Reload the original forcing data
     sim.reset()
     sim.run()
+
+A timestep update retains the prepared forcing. Reload the original file or
+in-memory data with :meth:`~supy.SUEWSSimulation.update_forcing` before running
+again. :meth:`~supy.SUEWSSimulation.reset` resets model state, but does not
+resample forcing. :meth:`~supy.SUEWSSimulation.check_readiness` reports a known
+conflict between the prepared forcing interval and ``model.control.tstep``.
+:meth:`~supy.SUEWSSimulation.run` rejects it before stepping, including short
+and resumed runs and when optional forcing validation is disabled.
+
+Coarser original forcing is resampled during loading; finer forcing is not
+downsampled. If the original input is finer than the target timestep,
+reloading alone cannot resolve the conflict. Choose a matching model timestep
+or explicitly aggregate the original data using appropriate rules for each
+variable before loading it. For example, accumulated rain needs a sum over
+the target interval. No automatic aggregation is performed when loading or
+running.
 
 .. note::
 

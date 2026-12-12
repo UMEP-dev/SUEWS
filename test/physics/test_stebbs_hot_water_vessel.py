@@ -4,6 +4,7 @@ from importlib import import_module
 from pathlib import Path
 import warnings
 
+from conftest import load_stebbs_probe_forcing
 import pytest
 
 import supy as sp
@@ -53,10 +54,10 @@ def _run_vessel_probe(volume):
     for day in (profile.working_day, profile.holiday):
         for slot in day:
             day[slot] = 1.0
-    simulation._df_state_init = simulation.config.to_df_state()
-
+    simulation.update_config(simulation.config, auto_load_forcing=False)
+    # Match the one-second model step using the original interval means.
+    simulation.update_forcing(load_stebbs_probe_forcing())
     forcing = simulation.forcing.df.loc["2017-08-26"].iloc[:8].copy()
-    simulation._df_forcing = forcing
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         output = simulation.run(

@@ -34,6 +34,8 @@ def _load_script(name: str, path: Path):
 
 
 freezer = _load_script("freeze_configuration_schema", SCRIPT)
+# The tree's artefacts, before any fixture points the freezer elsewhere.
+TREE_ARTEFACTS = freezer.ARTEFACTS
 
 
 def test_artefacts_are_consistent() -> None:
@@ -325,6 +327,8 @@ def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     copied = tmp_path / "artefacts"
     lineage, release = _newest_frozen(freezer.ARTEFACTS)
     shutil.copytree(freezer.ARTEFACTS / lineage / release, copied / lineage / release)
+    # --check also wants one supplement per frozen leaf; carry the copied one.
+    _isolated_supplement(copied)
     release_lineage = {
         leaf.name: leaf.parent.name for leaf in copied.glob("*/*") if leaf.is_dir()
     }
@@ -912,14 +916,7 @@ def test_closing_and_check_refuse_unsafe_structure(
     ):
         with pytest.raises(freezer.inner.UnhandledSchemaForm, match=re.escape(message)):
             guard(schema)
-    lineage, release = _newest_frozen(isolated)
-    leaf = isolated / lineage / release
-    data = freezer.inner.canonical_bytes(schema)
-    (leaf / "schema.json").write_bytes(data)
-    manifest = json.loads((leaf / "manifest.json").read_bytes())
-    manifest["files"]["schema.json"] = freezer.digest_bytes(data)
-    (leaf / "manifest.json").write_bytes(freezer.dump_json(manifest))
-    _write_index([])
+    _replace_isolated_schema(isolated, schema)
     problems = freezer.check()
     assert len(problems) == 1
     assert message in problems[0]
@@ -989,9 +986,12 @@ def test_check_reports_a_damaged_manifest_as_a_fail_line(
         f"{lineage}/{release}/manifest.json is not a JSON object with a "
         "schema.json digest under files"
     )
-    # main() prints check()'s problems one per line, so this pins both.
+    # The standalone supplement check also needs the manifest digest.
     assert freezer.main(["--check"]) == 1
-    assert capsys.readouterr().err == f"FAIL {problem}\n"
+    assert capsys.readouterr().err == (
+        f"FAIL {problem}\n"
+        f"FAIL input_forms/{release}.json: missing or invalid schema.json digest in manifest.json\n"
+    )
 
 
 def test_check_reports_a_schema_that_is_not_json(isolated: Path) -> None:
@@ -1709,7 +1709,7 @@ def _commit(repo: Path, message: str, date: str = BASE_DATE) -> str:
 
 # A frozen leaf at the base of the append-only tests, and the source tree
 # the release-source and re-export tests archive.
-BASE_MANIFEST = {"files": {"schema.json": "sha256:0"}, "release": "2026.1.1"}
+BASE_MANIFEST = {"files": {"schema.json": freezer.digest_bytes(b"{}\n")}, "release": "2026.1.1"}
 SOURCE_FILES = {"src/supy/data_model/model.py": b"X = 1\n", "src/supy/a.json": b"{}\n"}
 
 
@@ -1764,11 +1764,12 @@ def _freeze_new_leaf(artefacts: Path) -> None:
 def test_append_only_accepts_additions(repo, capsys) -> None:
     _, base = repo
     artefacts = freezer.ARTEFACTS
+    _write_base_forms()
     assert freezer.append_only_problems(base) == []
     # A release PR marks a newer tag pending; the freeze PR adds its leaf and
     # drops it from pending.
     _edit_json(artefacts / "index.json", lambda i: i["pending"].append("2026.3.1"))
-    _freeze_new_leaf(artefacts)
+    _append_supplement()
     assert freezer.main(["--append-only", base]) == 0
     assert "unchanged since" in capsys.readouterr().out
 
@@ -1818,8 +1819,258 @@ def test_append_only_refuses_a_change_to_the_base(repo, edit, problem) -> None:
     _, base = repo
     edit(freezer.ARTEFACTS)
     problems = freezer.append_only_problems(base)
-    assert len(problems) == 1
-    assert problems[0].startswith(problem.format(base=base))
+    assert len(problems) == 2
+    assert problems[0] == "input_forms/index.json is missing"
+    assert problems[1].startswith(problem.format(base=base))
+
+
+def _write_base_forms() -> None:
+    forms = freezer.ARTEFACTS / "input_forms"
+    forms.mkdir()
+    data = freezer.dump_json({**APPENDED_FORMS, "release": "2026.1.1"})
+    (forms / "2026.1.1.json").write_bytes(data)
+    index = {"2026.1.1": freezer.digest_bytes(data)}
+    (forms / "index.json").write_bytes(freezer.dump_json(index))
+
+
+def _with_input_forms(root: Path) -> str:
+    """Record one release supplement digest at a new base commit."""
+    _write_base_forms()
+    return _commit(root, "input forms")
+
+
+@pytest.mark.parametrize(
+    ("damage", "message"),
+    [
+        ("absent", "input_forms/index.json is missing"),
+        ("empty", "has no entry for frozen release 2026.1.1"),
+        ("unlisted", "has no entry for frozen release 2026.2.1"),
+        ("missing", "input_forms/2026.2.1.json is missing"),
+    ],
+)
+def test_r8_standalone_append_only_coverage(repo, capsys, damage, message):
+    root, base = repo
+    if damage == "empty":
+        forms = freezer.ARTEFACTS / "input_forms"
+        forms.mkdir()
+        (forms / "index.json").write_bytes(b"{}")
+    elif damage in {"unlisted", "missing"}:
+        base = _with_input_forms(root)
+        if damage == "unlisted":
+            _freeze_new_leaf(freezer.ARTEFACTS)
+        else:
+            _append_supplement().unlink()
+    assert freezer.main(["--append-only", base]) == 1
+    assert message in capsys.readouterr().err
+
+
+APPENDED_SCHEMA = freezer.digest_bytes(b"{}\n")
+APPENDED_FORMS = {
+    "release": "2026.2.1",
+    "schema_sha256": APPENDED_SCHEMA,
+    "properties": {},
+    "exclusive": {},
+    "alternatives": {},
+    "bookkeeping": {},
+}
+
+
+def _append_supplement(supplement: bytes | None = None, digest: str | None = None):
+    """Freeze 2026.2.1 and list its supplement; return the supplement path."""
+    _freeze_new_leaf(freezer.ARTEFACTS)
+    manifest = {"files": {"schema.json": APPENDED_SCHEMA}, "release": "2026.2.1"}
+    leaf = freezer.ARTEFACTS / "2026.2" / "2026.2.1"
+    (leaf / "manifest.json").write_bytes(freezer.dump_json(manifest))
+    forms = freezer.ARTEFACTS / "input_forms"
+    forms.mkdir(exist_ok=True)
+    if supplement is None:
+        supplement = freezer.dump_json(APPENDED_FORMS)
+    path = forms / "2026.2.1.json"
+    path.write_bytes(supplement)
+    entry = {"2026.2.1": digest or freezer.digest_bytes(supplement)}
+    index = forms / "index.json"
+    if index.is_file():
+        _edit_json(index, lambda i: i.update(entry))
+    else:
+        index.write_bytes(freezer.dump_json(entry))
+    return path
+
+
+def test_r5_input_forms_index_accepts_an_appended_release(repo) -> None:
+    root, _ = repo
+    base = _with_input_forms(root)
+    _append_supplement()
+    assert freezer.append_only_problems(base) == []
+
+
+@pytest.mark.parametrize(
+    ("edit", "problem"),
+    [
+        (
+            lambda i: i.update({"2026.1.1": "sha256:c"}),
+            "input_forms/index.json changes the digest of 2026.1.1 recorded at {base}",
+        ),
+        (
+            lambda i: i.pop("2026.1.1"),
+            "input_forms/index.json no longer lists 2026.1.1, which it lists at {base}",
+        ),
+    ],
+    ids=["mutated", "deleted"],
+)
+def test_r5_input_forms_index_refuses_a_recorded_digest_change(
+    repo, edit, problem
+) -> None:
+    root, _ = repo
+    base = _with_input_forms(root)
+    _edit_json(freezer.ARTEFACTS / "input_forms" / "index.json", edit)
+    problems = freezer.append_only_problems(base)
+    if "digest" in problem:
+        assert problems == [
+            "input_forms/2026.1.1.json: digest does not match input_forms/index.json",
+            problem.format(base=base) + "; a released supplement never changes",
+        ]
+    else:
+        assert problems == [
+            "input_forms/index.json has no entry for frozen release 2026.1.1",
+            "input_forms/2026.1.1.json is not listed in input_forms/index.json",
+            problem.format(base=base),
+        ]
+
+
+@pytest.mark.parametrize("with_base_index", [True, False], ids=["indexed", "unindexed"])
+@pytest.mark.parametrize(
+    ("damage", "problem"),
+    [
+        (
+            "digest",
+            "input_forms/2026.2.1.json: digest does not match input_forms/index.json",
+        ),
+        (
+            "missing",
+            "input_forms/2026.2.1.json is missing (input_forms/index.json lists it)",
+        ),
+        (
+            "schema",
+            "input_forms/2026.2.1.json: schema_sha256 does not match "
+            "2026.2/2026.2.1/manifest.json",
+        ),
+    ],
+)
+def test_r6_append_only_checks_an_appended_supplement(
+    repo, with_base_index, damage, problem
+) -> None:
+    """An appended supplement must match its index digest and its release schema.
+
+    ``unindexed`` is a base with no supplement index at all, where every
+    listed supplement is appended.
+    """
+    root, base = repo
+    if with_base_index:
+        base = _with_input_forms(root)
+    else:
+        _write_base_forms()
+    if damage == "schema":
+        _append_supplement(
+            freezer.dump_json({**APPENDED_FORMS, "schema_sha256": "sha256:9"})
+        )
+    else:
+        path = _append_supplement(digest="sha256:b" if damage == "digest" else None)
+        if damage == "missing":
+            path.unlink()
+    assert freezer.append_only_problems(base) == [problem]
+
+
+def _isolated_supplement(isolated: Path) -> tuple[str, Path]:
+    """Give the isolated leaf its real supplement and index; return both."""
+    _, release = _newest_frozen(isolated)
+    forms = isolated / "input_forms"
+    forms.mkdir(exist_ok=True)
+    data = (TREE_ARTEFACTS / "input_forms" / f"{release}.json").read_bytes()
+    (forms / f"{release}.json").write_bytes(data)
+    (forms / "index.json").write_bytes(
+        freezer.dump_json({release: freezer.digest_bytes(data)})
+    )
+    return release, forms
+
+
+def _replace_isolated_schema(isolated: Path, schema: dict) -> None:
+    _, release, leaf = _newest_leaf(isolated)
+    data = freezer.inner.canonical_bytes(schema)
+    (leaf / "schema.json").write_bytes(data)
+    manifest = json.loads((leaf / "manifest.json").read_bytes())
+    manifest["files"]["schema.json"] = freezer.digest_bytes(data)
+    (leaf / "manifest.json").write_bytes(freezer.dump_json(manifest))
+    _resign_supplement(isolated, release, freezer.digest_bytes(data))
+    _write_index([])
+
+
+def _resign_supplement(isolated: Path, release: str, schema_digest: str) -> None:
+    """Point the isolated supplement at a rewritten schema, as a refreeze would."""
+    forms = isolated / "input_forms"
+    # The synthetic schema has no release-model definitions to augment.
+    supplement = {**APPENDED_FORMS, "release": release, "schema_sha256": schema_digest}
+    data = freezer.dump_json(supplement)
+    (forms / f"{release}.json").write_bytes(data)
+    _edit_json(
+        forms / "index.json", lambda i: i.update({release: freezer.digest_bytes(data)})
+    )
+
+
+def test_r6_input_forms_of_the_tree_are_complete_and_intact() -> None:
+    assert freezer.input_forms_problems() == []
+
+
+def test_r6_check_reports_input_form_problems(isolated: Path, capsys) -> None:
+    release, forms = _isolated_supplement(isolated)
+    assert freezer.check() == []
+    assert freezer.input_forms_problems() == []
+    assert freezer.main(["--check"]) == 0
+    assert "input-form supplements: OK" in capsys.readouterr().out
+
+    (forms / f"{release}.json").unlink()
+    assert freezer.input_forms_problems() == [
+        f"input_forms/{release}.json is missing (input_forms/index.json lists it)"
+    ]
+    assert freezer.main(["--check"]) == 1
+    assert capsys.readouterr().err == (
+        f"FAIL input_forms/{release}.json is missing (input_forms/index.json "
+        "lists it)\n"
+    )
+
+
+def test_r6_check_reports_a_supplement_with_a_wrong_digest(isolated: Path) -> None:
+    release, forms = _isolated_supplement(isolated)
+    path = forms / f"{release}.json"
+    path.write_bytes(path.read_bytes() + b" ")
+    assert freezer.input_forms_problems() == [
+        f"input_forms/{release}.json: digest does not match input_forms/index.json"
+    ]
+
+
+def test_r6_check_reports_a_supplement_of_another_schema(isolated: Path) -> None:
+    release, forms = _isolated_supplement(isolated)
+    path = forms / f"{release}.json"
+    supplement = json.loads(path.read_bytes())
+    supplement["schema_sha256"] = "sha256:" + "0" * 64
+    data = json.dumps(supplement, sort_keys=True, indent=1).encode() + b"\n"
+    path.write_bytes(data)
+    _edit_json(forms / "index.json", lambda i: i.update({release: freezer.digest_bytes(data)}))
+    lineage, _ = _newest_frozen(isolated)
+    assert freezer.input_forms_problems() == [
+        f"input_forms/{release}.json: schema_sha256 does not match "
+        f"{lineage}/{release}/manifest.json"
+    ]
+
+
+def test_r6_check_reports_uncovered_and_unlisted_supplements(isolated: Path) -> None:
+    release, forms = _isolated_supplement(isolated)
+    (forms / "index.json").write_bytes(freezer.dump_json({}))
+    assert freezer.input_forms_problems() == [
+        f"input_forms/index.json has no entry for frozen release {release}",
+        f"input_forms/{release}.json is not listed in input_forms/index.json",
+    ]
+    (forms / "index.json").unlink()
+    assert freezer.input_forms_problems() == ["input_forms/index.json is missing"]
 
 
 def test_append_only_reports_an_unknown_base(repo, capsys) -> None:
@@ -2370,3 +2621,183 @@ def test_release_keeps_the_committed_source_of_a_frozen_release(
     assert freezer.main([*argv, "--source-commit", "d" * 40]) == 1
     assert "give --force only to fix it" in capsys.readouterr().err
     assert _snapshot(isolated) == frozen
+
+
+@pytest.mark.parametrize("section", ["properties", "exclusive", "alternatives", "bookkeeping"])
+def test_r7_check_refuses_missing_section(isolated, section, capsys):
+    release, forms = _isolated_supplement(isolated)
+    path = forms / f"{release}.json"
+    _edit_json(path, lambda data: data.pop(section))
+    digest = freezer.digest_bytes(path.read_bytes())
+    _edit_json(forms / "index.json", lambda index: index.update({release: digest}))
+    assert freezer.main(["--check"]) == 1
+    assert section in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("section", ["properties", "exclusive", "alternatives", "bookkeeping"])
+@pytest.mark.parametrize("damage", ["missing", "wrong type", "malformed entry"])
+def test_r7_append_only_refuses_invalid_section(repo, section, damage, capsys):
+    _, base = repo
+    forms = APPENDED_FORMS.copy()
+    if damage == "missing":
+        forms.pop(section)
+    else:
+        forms[section] = [] if damage == "wrong type" else {"ModelPhysics": None}
+    _append_supplement(freezer.dump_json(forms))
+    assert freezer.main(["--append-only", base]) == 1
+    assert section in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("indexed", [False, True])
+@pytest.mark.parametrize("damage", ["missing", "unreadable", "no digest", "invalid digest"])
+def test_r7_append_only_requires_manifest_digest(repo, indexed, damage, capsys):
+    root, base = repo
+    if indexed:
+        base = _with_input_forms(root)
+    _append_supplement()
+    path = freezer.ARTEFACTS / "2026.2" / "2026.2.1" / "manifest.json"
+    if damage == "missing":
+        path.unlink()
+    elif damage == "unreadable":
+        path.write_bytes(b"{")
+    elif damage == "no digest":
+        _edit_json(path, lambda data: data["files"].pop("schema.json"))
+    else:
+        _edit_json(path, lambda data: data["files"].update({"schema.json": 42}))
+    assert freezer.main(["--append-only", base]) == 1
+    assert "manifest.json" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("section", "bad"),
+    [
+        ("properties", {"ModelPhysics": {"stebbs": []}}),
+        ("exclusive", {"ModelPhysics": [["stebbs", 1]]}),
+        ("exclusive", {"ModelPhysics": [["stebbs"]]}),
+        ("alternatives", {"ModelPhysics": []}),
+        ("bookkeeping", {"_path": "string"}),
+    ],
+)
+def test_r7_nested_supplement_shapes(isolated, section, bad):
+    release, forms = _isolated_supplement(isolated)
+    path = forms / f"{release}.json"
+    _edit_json(path, lambda data: data.update({section: bad}))
+    digest = freezer.digest_bytes(path.read_bytes())
+    _edit_json(forms / "index.json", lambda index: index.update({release: digest}))
+    assert any(section in error for error in freezer.input_forms_problems())
+
+
+@pytest.mark.parametrize("mode", ["--check", "--append-only"])
+@pytest.mark.parametrize(
+    ("damage", "message"),
+    [
+        ({"type": "invalid-type"}, "invalid input schema"),
+        ({"$ref": "#/$defs/DoesNotExist"}, "unresolved local $ref"),
+        (None, "duplicate release"),
+    ],
+)
+def test_r9_candidate_integrity(isolated, monkeypatch, capsys, mode, damage, message):
+    _assert_candidate_result(isolated, monkeypatch, capsys, mode, damage, message)
+
+
+@pytest.mark.parametrize("mode", ["--check", "--append-only"])
+def test_r10_ref_to_title(isolated, monkeypatch, capsys, mode):
+    _assert_candidate_result(
+        isolated, monkeypatch, capsys, mode, {"$ref": "#/title"}, "does not target a schema"
+    )
+
+
+@pytest.mark.parametrize("mode", ["--check", "--append-only"])
+@pytest.mark.parametrize("ref", ["#MissingAnchor", "https://example.invalid/schema.json"])
+def test_r11_unsupported_ref(isolated, monkeypatch, capsys, mode, ref):
+    _assert_candidate_result(
+        isolated, monkeypatch, capsys, mode, {"$ref": ref}, f"unsupported $ref {ref!r}"
+    )
+
+
+@pytest.mark.parametrize("mode", ["--check", "--append-only"])
+@pytest.mark.parametrize(
+    "damage",
+    [
+        {"$id": "urn:example:inner", "$ref": "#/$defs/Reference"},
+        {"$anchor": "meta"},
+        {"$dynamicAnchor": "meta"},
+        {"$dynamicRef": "#meta"},
+        {"$recursiveAnchor": True},
+        {"$recursiveRef": "#"},
+    ],
+)
+def test_r12_resource_keywords(isolated, monkeypatch, capsys, mode, damage):
+    keyword = next(iter(damage))
+    _assert_candidate_result(
+        isolated, monkeypatch, capsys, mode, damage, f"unsupported {keyword} in input schema"
+    )
+
+
+@pytest.mark.parametrize("mode", ["--check", "--append-only"])
+@pytest.mark.parametrize(
+    ("ref", "error"),
+    [
+        ("#/$defs/Conductance/properties/ref/default", "does not target a schema location"),
+        ("#/$defs/bad~2name", "malformed JSON Pointer escape"),
+        ("#/$defs/bad~02name", None),
+        ("#/$defs/bad%ZZname", "malformed percent escape"),
+        ("#/$defs/a%2Fb", None),
+        ("#/$defs/choices/anyOf/0", None),
+        ("#/$defs/choices/anyOf/00", "unresolved local $ref"),
+        ("#/additionalProperties", None),
+        ("#", None),
+    ],
+)
+def test_r13_schema_pointers(isolated, monkeypatch, capsys, mode, ref, error):
+    _, _, leaf = _newest_leaf(isolated)
+    schema = json.loads((leaf / "schema.json").read_bytes())
+    schema["$defs"].update({"bad~2name": {}, "bad%ZZname": {}, "a/b": {}})
+    schema["$defs"]["choices"] = {"anyOf": [True]}
+    assert schema["additionalProperties"] is False
+    assert isinstance(schema["$defs"]["Conductance"]["properties"]["ref"]["default"], dict)
+    _replace_isolated_schema(isolated, schema)
+    _assert_candidate_result(isolated, monkeypatch, capsys, mode, {"$ref": ref}, error)
+
+
+@pytest.mark.parametrize("mode", ["--check", "--append-only"])
+def test_r13_ref_in_default(isolated, monkeypatch, capsys, mode):
+    _assert_candidate_result(
+        isolated,
+        monkeypatch,
+        capsys,
+        mode,
+        {"default": {"$ref": "#"}},
+        "outside a schema location",
+    )
+
+
+def _assert_candidate_result(isolated, monkeypatch, capsys, mode, damage, message):
+    lineage, release = _newest_frozen(isolated)
+    args = [mode]
+    if mode == "--append-only":
+        # Start with an empty base so immutability cannot mask a bad new leaf.
+        root = isolated.parent
+        for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+            monkeypatch.delenv(name, raising=False)
+        _git(root, "init", "-q")
+        _git(root, "commit", "-q", "--allow-empty", "-m", "base")
+        monkeypatch.setattr(freezer, "REPO", root)
+        args.append("HEAD")
+    if damage is None:
+        shutil.copytree(isolated / lineage / release, isolated / NEW_LINEAGE / release)
+    else:
+        forms = isolated / "input_forms"
+        path = forms / f"{release}.json"
+        supplement = json.loads(path.read_bytes())
+        supplement["properties"] = {"ModelPhysics": {"stebbs": damage}}
+        path.write_bytes(freezer.dump_json(supplement))
+        digest = freezer.digest_bytes(path.read_bytes())
+        _edit_json(forms / "index.json", lambda index: index.update({release: digest}))
+    status = freezer.main(args)
+    stderr = capsys.readouterr().err
+    if message is None:
+        assert status == 0, stderr
+    else:
+        assert status == 1
+        assert message in stderr

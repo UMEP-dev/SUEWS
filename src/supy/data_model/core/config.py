@@ -5,6 +5,7 @@ from .field_names import (
 )
 from .field_names import unguarded_renames
 from contextlib import contextmanager
+from contextvars import ContextVar
 import math
 from collections.abc import Iterable, Mapping
 from typing import (
@@ -34,7 +35,6 @@ import numpy as np
 import pandas as pd
 import yaml
 import ast
-
 import calendar
 import csv
 import os
@@ -42,6 +42,8 @@ from copy import deepcopy
 from pathlib import Path
 import warnings
 
+from ..configuration.frozen_schema import plain_mapping_data
+from ..configuration.migration import _is_unquoted_number, _schema_label_value
 from ._yaml_io import safe_load_yaml
 from .model import (
     DEPRECATED_STEBBS_SWITCHES,
@@ -329,9 +331,9 @@ _MISSING = object()
 def _unlabelled_yaml_to_current(config_data: dict) -> dict:
     """Decide what an unlabelled mapping is: here, current, and loaded strictly.
 
-    Kept as one function so another policy (for example, reading the schema
-    from the content, gh#2734) can replace it. An older spelling is then
-    refused, and the refusal suggests ``suews-convert -f <release-tag>``.
+    Loaders retain this policy even though converters infer an unlabelled
+    source from release content. An older spelling is refused, and the
+    refusal suggests ``suews-convert -f <release-tag>``.
     """
     return config_data
 
@@ -394,20 +396,29 @@ def convert_to_current_schema(
     ValueError
         If the label is one the converter cannot read (newer or unknown), or
         the document cannot be converted on its own (observed soil moisture).
+    YamlUpgradeError
+        If a recursive or excessive alias prevents reading the document.
     """
+    from ...util.converter.yaml_upgrade import (
+        YamlUpgradeError,
+        _detached,
+        to_current_schema,
+    )
+
+    # Graph errors prevent validation altogether. Only label and migration
+    # refusals below should be reported against the schema_version field.
+    config_data = _detached(config_data, detach=False)
     if not isinstance(config_data, dict):
         return config_data, None, None
-    if "schema_version" not in config_data:
+    if config_data.get("schema_version") is None:
         return _unlabelled_yaml_to_current(config_data), None, None
-
-    from ...util.converter.yaml_upgrade import YamlUpgradeError, to_current_schema
 
     try:
         result = to_current_schema(config_data)
     except YamlUpgradeError as exc:
         raise ValueError(_conversion_refusal(where, config_data, exc)) from exc
     if result.source_label is None:
-        return config_data, None, None
+        return result.document, None, None
     from ..configuration import CURRENT_SCHEMA_VERSION
 
     notice = (
@@ -825,6 +836,9 @@ def _strip_internal_fields(data, model_cls):
         data.pop(key, None)
 
 
+_LOADER_SNAPSHOT: ContextVar[dict | None] = ContextVar("_LOADER_SNAPSHOT", default=None)
+
+
 class SUEWSConfig(DataModelBase):
     """Main SUEWS configuration."""
 
@@ -1240,6 +1254,36 @@ class SUEWSConfig(DataModelBase):
                     InitialStates.reject_continuation_state_input(site.get("initial_states"))
                 except ValueError as exc:
                     raise cls._older_file_refusal(values, exc) from exc
+        return values
+
+    @model_validator(mode="before")
+    @classmethod
+    def _resolve_reused_schema_label(cls, values):
+        """Resolve explicit reused labels before current-schema validators run.
+
+        Any read-only mapping (``MappingProxyType`` and other
+        ``collections.abc.Mapping`` types), at any depth, is read as a plain
+        ``dict`` first, so it takes the same route as the equivalent
+        dictionary.
+        """
+        # _prepare_raw_input already bounded and converted the user document.
+        # Its internal _yaml_raw snapshot must not consume the allowance again.
+        snapshot = _LOADER_SNAPSHOT.get()
+        if (
+            snapshot is not None
+            and isinstance(values, dict)
+            and values.get("_yaml_raw") is snapshot
+        ):
+            return values
+        values = plain_mapping_data(values)
+        if not isinstance(values, dict):
+            return values
+        raw_label = values.get("schema_version")
+        label = _schema_label_value(raw_label)
+        if _is_unquoted_number(raw_label) or (
+            isinstance(label, str) and label in {"0.1", "2025.12", "2026.5"}
+        ):
+            return _mapping_to_current_schema(values, None)
         return values
 
     name: str = Field(
@@ -9378,7 +9422,11 @@ class SUEWSConfig(DataModelBase):
         if line_errors:
             raise ValidationError.from_exception_data("SUEWSConfig", line_errors)
 
-        return cls(**prepared)
+        token = _LOADER_SNAPSHOT.set(prepared.get("_yaml_raw"))
+        try:
+            return cls(**prepared)
+        finally:
+            _LOADER_SNAPSHOT.reset(token)
 
     @classmethod
     def _transform_validation_error(
@@ -9503,11 +9551,9 @@ class SUEWSConfig(DataModelBase):
         the loader's `TypeError`/`AttributeError` path and the
         `extra_forbidden` branch in `_transform_validation_error` agree.
 
-        When `had_signature` is False the YAML predates schema versioning,
-        so the recommended command includes an explicit `-f/--from-ver` flag
-        (the CLI rejects unsigned YAMLs without one). This avoids the
-        self-contradictory hint that pointed users at a command that could
-        not work.
+        For unlabelled YAML the converter infers the source when exactly one
+        release matches the content. The hint shows ``-f <release tag>`` so
+        users can specify the source if several releases match or none does.
         """
         from ..configuration import CURRENT_SCHEMA_VERSION
         from ..configuration.migration import SchemaMigrator
@@ -9650,8 +9696,11 @@ class SUEWSConfig(DataModelBase):
         if not strict:
             _warn_deprecated_strict_false("SUEWSConfig.from_yaml", stacklevel=3)
 
+        # The converter imports the configuration models during initialisation.
+        from ...util.converter.yaml_upgrade import load_yaml_bounded  # ruff: ignore[import-outside-top-level]
+
         with open(path, "r", encoding="utf-8") as file:
-            config_data = safe_load_yaml(file)
+            config_data = load_yaml_bounded(file)
 
         return cls._from_dict_impl(
             config_data,
@@ -9680,7 +9729,7 @@ class SUEWSConfig(DataModelBase):
         # Work on a copy so the caller's dict is never mutated. An older
         # label is converted first, whichever route the mapping came by.
         config_data = _mapping_to_current_schema(
-            deepcopy(config_data),
+            plain_mapping_data(config_data, detach=True),
             None if yaml_path is None else str(yaml_path),
         )
         config_data = cls._prepare_radiation_memory_input(config_data)
@@ -9704,7 +9753,7 @@ class SUEWSConfig(DataModelBase):
         # Remember whether the source YAML carried a schema_version field so the
         # drift-hint builder does not report the default-stamped CURRENT_SCHEMA_VERSION
         # as "detected". Unsigned YAMLs need a hint that asks for -f/--from-ver.
-        had_signature = "schema_version" in config_data
+        had_signature = config_data.get("schema_version") is not None
 
         if had_signature:
             # A re-validation at export repeats a load that was already logged.

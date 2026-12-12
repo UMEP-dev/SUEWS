@@ -1,0 +1,217 @@
+{
+ "alternatives": {
+  "HourlyProfile": {
+   "const": {}
+  }
+ },
+ "bookkeeping": {
+  "_auto_generate_annotated": {
+   "type": "boolean"
+  },
+  "_yaml_path": {
+   "type": "string"
+  }
+ },
+ "exclusive": {},
+ "ignored_extra_transforms": [],
+ "package": {
+  "exclude_newer": "2025-10-15T18:05:28Z",
+  "name": "supy",
+  "version": "2025.10.15",
+  "wheel": "supy-2025.10.15-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+  "wheel_sha256": "fd4b4694b5abc44f30b5ed930c13a8803dd8ad222a2a52a9a2ec031a91bba9aa"
+ },
+ "properties": {
+  "HourlyProfile": {
+   "holiday": {
+    "anyOf": [
+     {
+      "additionalProperties": {
+       "type": "number"
+      },
+      "title": "Holiday",
+      "type": "object"
+     },
+     {
+      "additionalProperties": {
+       "anyOf": [
+        {
+         "type": "number"
+        },
+        {
+         "pattern": "^\\s*[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?\\s*$",
+         "type": "string"
+        }
+       ]
+      },
+      "title": "Holiday",
+      "type": "object"
+     }
+    ]
+   },
+   "working_day": {
+    "anyOf": [
+     {
+      "additionalProperties": {
+       "type": "number"
+      },
+      "title": "Working Day",
+      "type": "object"
+     },
+     {
+      "additionalProperties": {
+       "anyOf": [
+        {
+         "type": "number"
+        },
+        {
+         "pattern": "^\\s*[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?\\s*$",
+         "type": "string"
+        }
+       ]
+      },
+      "title": "Working Day",
+      "type": "object"
+     }
+    ]
+   }
+  },
+  "InitialStates": {
+   "hdd_id": {
+    "anyOf": [
+     {
+      "$ref": "#/$defs/HDD_ID",
+      "description": "Heating degree days and meteorological tracking parameters (internal use only)",
+      "display_name": "Heating Degree Days ID",
+      "internal_only": true
+     },
+     {
+      "anyOf": [
+       {
+        "maxItems": 11,
+        "type": "array"
+       },
+       {
+        "minItems": 12,
+        "prefixItems": [
+         {
+          "default": 0.0,
+          "description": "Current day's heating degree days accumulation [degC]",
+          "display_name": "Hdd Accum",
+          "internal_only": true,
+          "title": "Hdd Accum",
+          "type": "number",
+          "unit": "degC"
+         },
+         {
+          "default": 0.0,
+          "description": "Current day's cooling degree days accumulation [degC]",
+          "display_name": "Cdd Accum",
+          "internal_only": true,
+          "title": "Cdd Accum",
+          "type": "number",
+          "unit": "degC"
+         },
+         {
+          "default": 0.0,
+          "description": "Current day's temperature accumulation for daily mean [degC]",
+          "display_name": "Temp Accum",
+          "internal_only": true,
+          "title": "Temp Accum",
+          "type": "number",
+          "unit": "degC"
+         },
+         {
+          "default": 0.0,
+          "description": "5-day running mean temperature accumulation [degC]",
+          "display_name": "Temp 5Day Accum",
+          "internal_only": true,
+          "title": "Temp 5Day Accum",
+          "type": "number",
+          "unit": "degC"
+         },
+         {
+          "default": 0.0,
+          "description": "Current day's precipitation total [mm]",
+          "display_name": "Precip Accum",
+          "internal_only": true,
+          "title": "Precip Accum",
+          "type": "number",
+          "unit": "mm"
+         },
+         {
+          "default": 0.0,
+          "description": "Days since rain counter (current) [days]",
+          "display_name": "Days Since Rain Accum",
+          "internal_only": true,
+          "title": "Days Since Rain Accum",
+          "type": "number",
+          "unit": "days"
+         },
+         {
+          "default": 0.0,
+          "description": "Previous day's heating degree days for QF calculations [degC]",
+          "display_name": "Hdd Daily",
+          "internal_only": true,
+          "title": "Hdd Daily",
+          "type": "number",
+          "unit": "degC"
+         },
+         {
+          "default": 0.0,
+          "description": "Previous day's cooling degree days for QF calculations [degC]",
+          "display_name": "Cdd Daily",
+          "internal_only": true,
+          "title": "Cdd Daily",
+          "type": "number",
+          "unit": "degC"
+         },
+         {
+          "default": 0.0,
+          "description": "Previous day's mean temperature for water use calculations [degC]",
+          "display_name": "Temp Daily Mean",
+          "internal_only": true,
+          "title": "Temp Daily Mean",
+          "type": "number",
+          "unit": "degC"
+         },
+         {
+          "default": 0.0,
+          "description": "Previous 5-day running mean temperature for QF calculations [degC]",
+          "display_name": "Temp 5Day Mean",
+          "internal_only": true,
+          "title": "Temp 5Day Mean",
+          "type": "number",
+          "unit": "degC"
+         },
+         {
+          "default": 0.0,
+          "description": "Previous day's precipitation total [mm]",
+          "display_name": "Precip Daily Total",
+          "internal_only": true,
+          "title": "Precip Daily Total",
+          "type": "number",
+          "unit": "mm"
+         },
+         {
+          "default": 0.0,
+          "description": "Days since rain for irrigation calculations [days]",
+          "display_name": "Days Since Rain",
+          "internal_only": true,
+          "title": "Days Since Rain",
+          "type": "number",
+          "unit": "days"
+         }
+        ],
+        "type": "array"
+       }
+      ]
+     }
+    ]
+   }
+  }
+ },
+ "pydantic": "2.12.2",
+ "release": "2025.10.15",
+ "schema_sha256": "sha256:de24853f5673377cee2dee669f76202e71d30e09dc1d93069a44509100884561"
+}

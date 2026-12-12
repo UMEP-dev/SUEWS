@@ -33,12 +33,11 @@ from .yaml_upgrade import (
     CURRENT_SCHEMA_VERSION,
     SoilMigrationContext,
     YamlUpgradeError,
-    _detect_signature,
     _load_detached,
-    _resolve_package_to_schema,
     _soil_method,
     _soil_raw,
     migrate_document,
+    resolve_document_schema,
 )
 
 SOURCE_CONTRACTS = ("1.0.0", "1.1.0", "1.2.0", "2.0.0")
@@ -207,6 +206,33 @@ def _conversion_parameters(cfg, method, source_unit, layer_top, layer_depth):
 
 
 # The paired contract branches are kept together to make refusal order explicit.
+def _raw_physics(cfg) -> dict:
+    """Return ``model.physics`` of a raw document, refusing a non-mapping node.
+
+    A YAML ``model: null`` (or any other non-mapping where a section belongs)
+    is a conversion error, reported like the other refusals, not a crash.
+    """
+    node = cfg
+    sections = (("the configuration", None), ("model", "model"), ("model.physics", "physics"))
+    for where, key in sections:
+        if key is not None:
+            node = node.get(key, {})
+        if not isinstance(node, dict):
+            raise YamlUpgradeError(
+                f"{where} must be a mapping, not {type(node).__name__} "
+                f"({node!r}); the soil selector cannot be read."
+            )
+    return node
+
+
+def _soil_selector_names(physics):
+    """Refuse mixed soil selectors before either inference or conversion."""
+    names = [key for key in spellings_of("ModelPhysics", "soil_moisture") if key in physics]
+    if len(names) > 1:
+        raise YamlUpgradeError(CONFLICT)
+    return names
+
+
 def _prepare(  # ruff: ignore[too-many-statements]
     cfg,
     text,
@@ -229,12 +255,8 @@ def _prepare(  # ruff: ignore[too-many-statements]
         nonlocal lines, frame, names, method, original_method, source_unit
         nonlocal legacy, changes, parameters, context
         lines, header_line, rows, header, frame = _read_table(text, source_contract)
-        physics = checked_cfg.get("model", {}).get("physics", {})
-        names = [
-            k for k in spellings_of("ModelPhysics", "soil_moisture") if k in physics
-        ]
-        if len(names) > 1:
-            raise YamlUpgradeError(CONFLICT)
+        physics = _raw_physics(checked_cfg)
+        names = _soil_selector_names(physics)
         method = _soil_method(physics[names[0]]) if names else 0
         canonical = not _predates_observed_soil_layers(source_schema)
         legacy = "xsmd" in header
@@ -431,12 +453,8 @@ def convert_soil_observation_files(  # ruff: ignore[too-many-locals]
                 "Conversion outputs must be new, distinct paths; input files are never overwritten."
             )
         raw = _load_detached(inputs[0].read_text(encoding="utf-8"))
-        signature = from_ver or _detect_signature(raw)
-        if signature is None:
-            raise YamlUpgradeError(
-                "Specify from_ver for a YAML without a schema version."
-            )
-        source_schema = _resolve_package_to_schema(signature)
+        _soil_selector_names(_raw_physics(raw))
+        source_schema = resolve_document_schema(raw, from_ver)
         cfg, forcing, details = _prepare(
             raw,
             inputs[1].read_bytes().decode("utf-8"),

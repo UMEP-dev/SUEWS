@@ -173,10 +173,11 @@ def test_old_spelling_in_unlabelled_file_refused_with_convert_hint(tmp_path):
     assert "model.physics.netradiationmethod" in message
     assert "suews-convert" in message
     assert "-f <release-tag>" in message
+    assert "Cannot resolve configuration" not in message
 
 
-def test_unlabelled_release_sample_refused_until_converted(tmp_path):
-    """An unlabelled 2026.4.3 sample is read as current; converting it loads it."""
+def test_unlabelled_release_sample_requires_conversion(tmp_path):
+    """Loaders refuse old unlabelled forms; the converter infers their source."""
     release = RELEASE_DIR / "2026.4.3.yml"
     assert "schema_version" not in yaml.safe_load(release.read_text(encoding="utf-8"))
 
@@ -184,7 +185,7 @@ def test_unlabelled_release_sample_refused_until_converted(tmp_path):
         SUEWSConfig.from_yaml(str(release))
 
     converted = tmp_path / "converted.yml"
-    upgrade_yaml(release, converted, from_ver="2026.4.3")
+    upgrade_yaml(release, converted)
     assert (
         SUEWSConfig.from_yaml(str(converted)).schema_version == CURRENT_SCHEMA_VERSION
     )
@@ -209,6 +210,11 @@ def test_labelled_older_file_converted_in_memory_with_notice(
     labelled = _write(tmp_path / "labelled.yml", data)
     converted = tmp_path / "converted.yml"
     upgrade_yaml(source, converted, from_ver=release)
+
+    if label == "0.1":
+        with pytest.raises(ValueError, match=r"several releases fit.*-f <release tag>"):
+            SUEWSConfig.from_yaml(str(labelled))
+        return
 
     with caplog.at_level(logging.WARNING, logger="SuPy"):
         loaded = SUEWSConfig.from_yaml(str(labelled))
@@ -326,6 +332,13 @@ def test_cli_convert_matches_in_memory_conversion(tmp_path, release, label):
     out = tmp_path / "out.yml"
 
     result = CliRunner().invoke(cli, ["convert", "-i", str(labelled), "-o", str(out)])
+
+    if label == "0.1":
+        assert result.exit_code != 0
+        assert "several releases fit" in result.output
+        assert "-f <release tag>" in result.output
+        assert not out.exists()
+        return
 
     assert result.exit_code == 0, result.output
     written = yaml.safe_load(out.read_text(encoding="utf-8"))
@@ -538,15 +551,24 @@ def test_converter_rename_tables_name_live_model_classes():
 
 
 def test_model_validate_reads_a_mapping_as_current():
-    """``model_validate`` is the plain Pydantic entry: it does not convert labels."""
+    """``model_validate`` strictly validates a mapping labelled current."""
     data = _sample()
-    data["schema_version"] = "2026.5"
+    data["schema_version"] = CURRENT_SCHEMA_VERSION
 
     config = SUEWSConfig.model_validate(data)
 
-    assert config.schema_version == "2026.5"
+    assert config.schema_version == CURRENT_SCHEMA_VERSION
     with pytest.raises(Exception, match="netradiationmethod"):
         SUEWSConfig.model_validate(_with_old_physics_spelling(data))
+
+
+def test_r12_model_validate_refuses_current_sample_stamped_2026_5():
+    """The current sample contains physics fields absent from the June release."""
+    data = _sample()
+    assert "kdown_split_method" in data["model"]["physics"]
+    data["schema_version"] = "2026.5"
+    with pytest.raises(ValueError, match=r"no release fits.*2026\.6\.5"):
+        SUEWSConfig.model_validate(data)
 
 
 def test_dev24_forcing_file_beside_forcing_block_is_reported_as_dropped(caplog):

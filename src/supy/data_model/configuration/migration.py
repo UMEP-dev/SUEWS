@@ -6,8 +6,8 @@ different schema versions. It includes automatic detection, migration
 handlers, and validation.
 """
 
-from copy import deepcopy
 from functools import partial
+from importlib import import_module
 import logging
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
@@ -16,6 +16,7 @@ import warnings
 from packaging.version import InvalidVersion, Version
 import yaml
 
+from .frozen_schema import plain_mapping_data
 from .version import CURRENT_SCHEMA_VERSION, SCHEMA_VERSIONS
 
 logger = logging.getLogger(__name__)
@@ -60,6 +61,11 @@ def _is_unquoted_number(label: Any) -> bool:
     return isinstance(label, (int, float)) and not isinstance(label, bool)
 
 
+def _schema_label_value(label: Any) -> Any:
+    """Read numeric YAML labels as strings, without treating booleans as numbers."""
+    return str(label) if _is_unquoted_number(label) else label
+
+
 def _unquoted_label_hint(label: int | float) -> str:
     """Explain that an unquoted ``schema_version`` was read as a number.
 
@@ -71,6 +77,31 @@ def _unquoted_label_hint(label: int | float) -> str:
         f"it as the number {label!r}, which may not be the label you wrote "
         "(an unquoted 2025.10 reads as 2025.1). Put the label in quotes, for "
         'example schema_version: "2025.12", and run the command again.'
+    )
+
+
+class ResolvedSchemaVersion(str):
+    """A source schema already resolved from a document's label and content.
+
+    ``SchemaMigrator.auto_detect_version`` returns one, so that ``migrate``
+    takes it as the identified source rather than as a raw file label to
+    resolve again: a lineage such as ``2025.12`` is itself a reused label,
+    and resolving it twice could refuse a document identified once.
+    """
+
+
+def _resolve_source(config, from_version=None):
+    """Defer the converter import because its registry imports SchemaMigrator."""
+    if isinstance(from_version, ResolvedSchemaVersion):
+        return from_version
+    upgrade = import_module("...util.converter.yaml_upgrade", __package__)
+    return ResolvedSchemaVersion(upgrade.resolve_document_schema(config, from_version))
+
+
+def _has_dual_version_fields(config: dict[str, Any]) -> bool:
+    """Say whether a file carries the pre-0.1 dual-version fields only."""
+    return config.get("schema_version") is None and (
+        "version" in config or "config_version" in config
     )
 
 
@@ -113,27 +144,15 @@ class SchemaMigrator:
             config_dict: Configuration dictionary from YAML
 
         Returns:
-            Detected schema version string
+            Detected schema version string, resolved once: passing it back
+            to ``migrate`` as ``from_version`` does not resolve it again.
         """
-        # Check for explicit schema_version field. An unquoted label such as
-        # `schema_version: 2025.12` reaches here as a YAML number; read it as
-        # text, as `suews convert` does, so both commands see the same label.
-        if "schema_version" in config_dict:
-            label = config_dict["schema_version"]
-            if _is_unquoted_number(label):
-                return str(label)
-            return label
-
-        # Check for old dual-version fields (from previous implementation)
-        if "version" in config_dict or "config_version" in config_dict:
-            # This is from the old dual-version implementation
-            return "0.0"  # Pre-schema version
-
-        # Heuristics for detecting version from structure
-        # Add more heuristics as schema evolves
-
-        # Default to current version if no indicators found
-        return CURRENT_SCHEMA_VERSION
+        config_dict = plain_mapping_data(config_dict)
+        # The old dual-version fields (``version`` + ``config_version``)
+        # predate ``schema_version`` and take the registered 0.0 -> 0.1 route.
+        if isinstance(config_dict, dict) and _has_dual_version_fields(config_dict):
+            return ResolvedSchemaVersion("0.0")
+        return _resolve_source(config_dict)
 
     def migrate(
         self,
@@ -157,16 +176,23 @@ class SchemaMigrator:
         Raises:
             ValueError: If migration path is not available
         """
-        # Make a deep copy to avoid modifying original
-        config = deepcopy(config_dict)
+        from ...util.converter.yaml_upgrade import (  # ruff: ignore[import-outside-top-level]
+            _detached,
+            migrate_document,
+        )
+
+        # Preserve the converter's graph errors before copying any proxy.
+        config = _detached(config_dict)
 
         # Auto-detect source version if not provided
         if from_version is None:
             from_version = self.auto_detect_version(config)
+        elif not isinstance(from_version, ResolvedSchemaVersion):
+            from_version = _resolve_source(config, from_version)
+        # Plain text from here on, so it serialises like any other label.
+        from_version = str(from_version)
 
         older_warning = get_older_target_warning(to_version)
-
-        from ...util.converter.yaml_upgrade import migrate_document  # noqa: PLC0415
 
         # No migration needed if versions match: the document is still
         # checked (one spelling per field) and given the current raw checks.

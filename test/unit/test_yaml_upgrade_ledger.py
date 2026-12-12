@@ -389,7 +389,7 @@ def test_a_shared_anchor_is_detached_before_any_step(tmp_path):
     )
     target = tmp_path / "out.yml"
 
-    upgrade_yaml(source, target)
+    upgrade_yaml(source, target, from_ver="2026.6.5")
 
     out = yaml.safe_load(target.read_text(encoding="utf-8"))
     assert out["model"]["physics"]["frontal_area_index"] == {"value": "observed"}
@@ -475,6 +475,10 @@ def test_legacy_anohm_code_3_emits_converter_warning_and_advisory(
         "model": {"physics": {key: value}},
         "sites": [],
     }
+    # These synthetic handler probes do not claim to fit a complete release.
+    # Select the exact release to test its advisory independently of inference.
+    if schema_version == "2026.5":
+        doc["schema_version"] = "2026.6.5"
     res = yaml_upgrade.to_current_schema(doc)
     assert any("storage heat method 3 (AnOHM)" in msg for msg in res.advisories)
 
@@ -506,5 +510,9 @@ def test_anohm_warning_does_not_fire_for_dev3_plus_or_other_codes(
         "model": {"physics": {key: value}},
         "sites": [],
     }
+    # These synthetic handler probes do not claim to fit a complete release.
+    # Select the exact release to test its advisory independently of inference.
+    if schema_version == "2026.5":
+        doc["schema_version"] = "2026.6.5"
     res = yaml_upgrade.to_current_schema(doc)
     assert not any("storage heat method 3 (AnOHM)" in msg for msg in res.advisories)

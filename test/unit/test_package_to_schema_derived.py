@@ -7,6 +7,7 @@ import supy._model_registry as _registry
 from supy.util.converter.yaml_upgrade import (
     _PACKAGE_TO_SCHEMA,
     _PACKAGE_TO_SCHEMA_FALLBACK,
+    YamlUpgradeError,
     _build_package_to_schema,
     _resolve_package_to_schema,
 )
@@ -38,9 +39,10 @@ def test_resolve_still_works():
     assert _resolve_package_to_schema("2026.4.3") == "2026.4"
 
 
-def test_label_0_1_starts_from_the_oldest_schema():
-    """``0.1`` (written by 2025.10.15 and 2025.11.20) starts from ``2025.10`` (gh#2733)."""
-    assert _resolve_package_to_schema("0.1") == "2025.10"
+def test_label_0_1_requires_content():
+    """A reused label cannot select the oldest shape without content."""
+    with pytest.raises(YamlUpgradeError, match="content-based resolution"):
+        _resolve_package_to_schema("0.1")
 
 
 def test_build_degrades_to_fallback_on_broken_registry(monkeypatch):

@@ -240,7 +240,10 @@ def test_current_routes_forward_context_and_apply_water_delta_once(
             "bulk_density": 1.25,
         }
         before = deepcopy(cfg)
-        result = SchemaMigrator().migrate(cfg, migration_context=context)
+        explicit_source = {"2025.12": "2025.11.20", "2026.5": "2026.6.5"}.get(source, source)
+        result = SchemaMigrator().migrate(
+            cfg, from_version=explicit_source, migration_context=context
+        )
         assert water_calls == [True], source
         assert "to_paved" not in _dist(result)
         observation = result["sites"][0]["properties"]["soil_observation"]

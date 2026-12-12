@@ -318,7 +318,7 @@ def test_schema_subcommands_exit_nonzero_on_non_mapping_yaml(
 
 @pytest.mark.parametrize("quiet_flag", [[], ["--quiet"]])
 @pytest.mark.parametrize("dry_run_flag", [[], ["--dry-run"]])
-def test_schema_migrate_exits_nonzero_on_unsupported_migration_path(
+def test_schema_migrate_exits_nonzero_on_ambiguous_source(
     tmp_path: Path, quiet_flag: list[str], dry_run_flag: list[str]
 ) -> None:
     from supy.cmd.suews_cli import cli
@@ -338,9 +338,12 @@ def test_schema_migrate_exits_nonzero_on_unsupported_migration_path(
     if quiet_flag:
         err = _stderr_or_output(result)
         assert "unsupported.yml:" in err
-        assert "No migration path available" in err
+        assert "several releases fit" in err
     else:
-        assert "No migration path available" in result.output
+        assert "several releases fit" in result.output
+
+    assert "2025.10.15" in result.output
+    assert "2025.11.20" in result.output
 
 
 _RELEASE_2025_11_20 = (

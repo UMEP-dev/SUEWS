@@ -50,7 +50,7 @@ Open issues carry the four-tier label hierarchy defined in [`.claude/rules/label
 Assignees are set only when someone is expected to drive the issue. For module
 issues that need scientific input, use the relevant `2-module:*` label and
 `4-needs-science` (or `4-needs-obs` when blocked on observational
-evaluation), then route the discussion to the panel owner listed in
+evaluation), then consult the relevant scheme contact in
 [`MAINTAINERS.md`](../MAINTAINERS.md).
 
 ### 2. PR Triage and Labelling (`/triage-pr`)
@@ -68,7 +68,7 @@ Every PR carries:
 Per [`.claude/rules/physics-change-evidence.md`](../.claude/rules/physics-change-evidence.md):
 - **Every `0-physics:change` PR** MUST include:
   1. **A `## Scientific evidence` section in the PR body** following the tiered presentation, figure-hosting, data-licensing, and commit-provenance protocol in [`.claude/rules/physics-change-evidence.md`](../.claude/rules/physics-change-evidence.md) (narrow fixes complete in the body; formulation or multi-site changes use an executive summary plus linked PR comments for figures and full tables).
-  2. **Domain-owner sign-off** where the rule requires it: the person in the "Sign-off required from" column of [`MAINTAINERS.md`](../MAINTAINERS.md), or the software maintainer for a module with no named owner, plus manual requests to the advisory reviewers listed there (see "Scientific Review Request" below).
+  2. **Domain-owner sign-off** from the owner specified in [`MAINTAINERS.md`](../MAINTAINERS.md) or, by default, the software maintainer.
   3. **Reference-fixture refresh in the same PR**, generated from the CI `reference-regenerated-cp312-manylinux-x86_64` artefact (`scripts/suews/gen_sample_output.py`, updating both the shards and `test/fixtures/data_test/provenance.json`).
   4. **Green `physics-full` CI tier** before merge (`determine-matrix.sh` automatically selects `test_tier=physics-full` on ready PRs and merge-queue runs carrying `0-physics:change` or `0-numerics:change`).
 - **Every `0-numerics:change` PR** (no process-formulation change; constant precision, unit conversions, or floating-point representation strictly within the threshold in [`.claude/rules/physics-change-evidence.md`](../.claude/rules/physics-change-evidence.md)) MUST include same-PR fixture refresh, a per-variable numerical change table in the PR body, and green `physics-full` CI, without requiring `## Scientific evidence` or domain-owner sign-off.
@@ -84,23 +84,15 @@ Request scientific review when a PR:
   changed
 - updates module documentation in a way that needs domain judgement
 
-For draft PRs, request early advice only when the reviewer is being asked for
-design input. Otherwise wait until the PR is ready enough for a focused review.
-Scientific reviewers are requested by hand; they are not wired into GitHub
-automatic review requests, and their review is advisory.
-
-For PRs requiring scientific validation:
-
-1. Apply the relevant `2-module:*` label.
-2. Request review manually from the domain expert(s) identified by
-   [`MAINTAINERS.md`](../MAINTAINERS.md).
-3. Provide context about what specifically needs review.
-4. Track review status in PR comments and GitHub's review system.
+Apply the relevant `2-module:*` labels and check [`MAINTAINERS.md`](../MAINTAINERS.md)
+for required sign-off. Record approval in the PR before merging. For a specific
+scientific question, request advice manually and include the relevant evidence.
+Ask at draft stage only for design input. Advisory review adds no approval requirement.
 
 Example comment:
 ```
-<@reviewer> <@reviewer> - This PR modifies 2-module:stebbs temperature calculations.
-Please review for scientific validity, particularly the changes to surface temperature iteration in suews_phys_stebbs.f95.
+<@stebbs-owner> This PR changes the STEBBS surface temperature iteration in suews_phys_stebbs.f95.
+Please review the revised calculation and sign off before merge if you agree with it.
 ```
 
 ### 5. Code and Scientific Review (`/audit-pr`)
@@ -133,23 +125,24 @@ For PRs authored or reviewed with coding agents:
 - `2-module:dyohm` - Dynamic OHM (suews_phys_dyohm.f95; apply both OHM labels for shared flux assembly)
 - `2-module:anohm` - Analytical OHM
 - `2-module:ehc` - Explicit Heat Conduction
-- `2-module:estm` - Element Surface Temperature Method (disabled; see `ESTM_REACTIVATION.md`)
+- `2-module:estm` - Element Surface Temperature Method (disabled, see [ESTM recovery notes](ESTM_REACTIVATION.md))
 - `2-module:stebbs` - STEBBS building energy model
 - `2-module:lumps` - LUMPS energy balance
 - `2-module:narp` - Net All-wave Radiation Parameterisation
 - `2-module:spartacus` - SPARTACUS radiation
-- `2-module:solweig` - Solar and longwave radiation
+- `2-module:solweig` - Solar and longwave radiation (disabled, see [SOLWEIG recovery notes](SOLWEIG_REACTIVATION.md))
 - `2-module:beers` - Building radiation
 - `2-module:evap` - Evaporation processes
 - `2-module:waterdist` - Water distribution
-- `2-module:bluews` - Building water balance
+- `2-module:bluews` - Building water balance (disabled, see [BLUEWS recovery notes](BLUEWS_REACTIVATION.md))
 - `2-module:snow` - Snow processes
 - `2-module:atmmoiststab` - Atmospheric stability
 - `2-module:resist` - Resistance calculations
 - `2-module:rslprof` - Roughness sublayer profiles
 - `2-module:anthro` - Anthropogenic heat
 - `2-module:biogenco2` - Biogenic CO2
-- `2-module:dailystate` - Daily state updates and LAI phenology
+- `2-module:dailystate` - Daily state updates
+- `2-module:lai` - LAI phenology (suews_phys_lai.f95)
 
 ## Escalation
 

@@ -185,7 +185,8 @@ A timestep update retains the prepared forcing. Reload the original file or
 in-memory data with :meth:`~supy.SUEWSSimulation.update_forcing` before running
 again. :meth:`~supy.SUEWSSimulation.reset` resets model state, but does not
 resample forcing. :meth:`~supy.SUEWSSimulation.check_readiness` reports a known
-conflict between the prepared forcing interval and ``model.control.tstep``.
+conflict between the prepared forcing interval and ``model.control.tstep``
+as ``A.FORCING.TIMESTEP`` before checking period coverage.
 :meth:`~supy.SUEWSSimulation.run` rejects it before stepping, including short
 and resumed runs and when optional forcing validation is disabled.
 

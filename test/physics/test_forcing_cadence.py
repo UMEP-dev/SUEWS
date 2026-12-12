@@ -4,9 +4,11 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+import yaml
 
 # ruff: disable[import-private-name]
-from supy import SUEWSForcing, SUEWSSimulation
+from supy import SUEWSForcing, SUEWSSimulation, validate_config
+from supy._check import ForcingCadenceError, validate_forcing_cadence
 from supy._run_period import resolve_run_period, slice_forcing_to_period
 from supy.util import read_forcing
 
@@ -31,9 +33,18 @@ def _simulation(sample_config_loaded, original_hourly, tstep):
     return sim
 
 
-def _assert_readiness_conflict(sim, start, end, initial, target):
-    report = sim.check_readiness(start_date=start, end_date=end)
-    assert report.verdict != "run_ready"
+def _assert_readiness_conflict(report, initial, target):
+    assert report.verdict == "cannot_run"
+    (issue,) = [i for i in report.errors if i.code == "A.FORCING.TIMESTEP"]
+    assert issue.yaml_path == "model.control.tstep"
+    assert issue.rule_id == "forcing_data"
+    assert issue.verdict == "needs_input"
+    assert not any(i.code == "A.FORCING.RUN_PERIOD" for i in report.errors)
+    records = report.rule_evaluations
+    (forcing,) = [r for r in records if r["rule_id"] == "forcing_data"]
+    assert forcing["blocks"] and forcing["issue_count"] == 1
+    (period,) = [r for r in records if r["rule_id"] == "run_period"]
+    assert period["status"] == "skipped"
     for message in (report.to_text(), str(report.to_dict())):
         assert f"{initial} s" in message and f"{target} s" in message
         assert "update_forcing" in message and "original" in message
@@ -56,7 +67,9 @@ def test_partial_update_reset_rejects_stale_forcing_before_short_run(
                     sim.reset()
                 state = sim.state_init.copy(deep=True)
                 checkpoint = sim.checkpoint
-                _assert_readiness_conflict(sim, index[0], index[0], initial, target)
+                period, metadata = sim._run_period, sim._run_metadata
+                report = sim.check_readiness(start_date=index[0], end_date=index[0])
+                _assert_readiness_conflict(report, initial, target)
                 for validate in [True, False]:
                     with pytest.raises(ValueError) as error:
                         sim.run(
@@ -68,6 +81,8 @@ def test_partial_update_reset_rejects_stale_forcing_before_short_run(
                     assert "update_forcing" in message and "original" in message
                     pd.testing.assert_frame_equal(sim.state_init, state)
                     assert sim.checkpoint is checkpoint
+                    assert sim._run_period is period
+                    assert sim._run_metadata is metadata
             sim.update_config({"model": {"control": {"tstep": initial}}})
             sim.reset()
 
@@ -89,7 +104,8 @@ def test_checkpoint_cannot_hide_stale_forcing(checkpoint_source, original_hourly
     resumed = SUEWSSimulation.from_checkpoint(sim.config, output.checkpoint)
     resumed.update_forcing(original_hourly.copy(deep=True))
     resumed.update_config({"model": {"control": {"tstep": target}}})
-    _assert_readiness_conflict(resumed, index[2], index[2], initial, target)
+    report = resumed.check_readiness(start_date=index[2], end_date=index[2])
+    _assert_readiness_conflict(report, initial, target)
     for validate in [True, False]:
         with pytest.raises(ValueError, match=rf"{initial} s.*{target} s.*update_forcing"):
             resumed.run(
@@ -146,26 +162,28 @@ def test_original_reload_matches_direct_timestep(reloaded_run, original_hourly):
 
 @pytest.mark.parametrize("unit", ["ns", "us", "ms", "s"])
 @pytest.mark.parametrize("rows", [1, 2, 4])
-def test_period_guard_uses_index_units_and_frequency(unit, rows):
+def test_prepared_cadence_uses_index_units_and_frequency(unit, rows):
     index = pd.date_range("2012-01-01 00:05", periods=rows, freq="5min").as_unit(unit)
     frame = pd.DataFrame({"Tair": 10.0}, index=index)
     period = resolve_run_period(index[0], index[0], index)
-    with pytest.raises(ValueError, match=r"300 s.*600 s.*update_forcing"):
-        slice_forcing_to_period(frame, period, tstep=600)
-    selected, _ = slice_forcing_to_period(frame, period, tstep=300)
-    assert len(selected) == 1
+    with pytest.raises(ForcingCadenceError, match=r"300 s.*600 s.*update_forcing"):
+        validate_forcing_cadence(index, 600)
+    validate_forcing_cadence(index, 300)
+    # The period selector uses tstep only as a fallback for coverage.
+    for tstep in (300, 600):
+        selected, _ = slice_forcing_to_period(frame, period, tstep=tstep)
+        assert len(selected) == 1
 
 
 @pytest.mark.parametrize("minutes", [[5, 10], [5, 10, 15]])
-def test_period_guard_without_frequency_metadata(minutes):
+def test_prepared_cadence_without_frequency_metadata(minutes):
     index = pd.DatetimeIndex([
         pd.Timestamp("2012-01-01") + pd.Timedelta(minutes=m) for m in minutes
     ])
     assert index.freq is None
-    frame = pd.DataFrame({"Tair": 10.0}, index=index)
-    period = resolve_run_period(index[0], index[0], index)
-    with pytest.raises(ValueError, match=r"300 s.*600 s"):
-        slice_forcing_to_period(frame, period, tstep=600)
+    validate_forcing_cadence(index, 300)
+    with pytest.raises(ForcingCadenceError, match=r"300 s.*600 s"):
+        validate_forcing_cadence(index, 600)
 
 
 @pytest.mark.parametrize("minutes", [[5, 10, 20], [10, 5], [5, 5]])
@@ -173,10 +191,8 @@ def test_irregular_gapped_or_duplicate_intervals_are_not_a_cadence(minutes):
     index = pd.DatetimeIndex([
         pd.Timestamp("2012-01-01") + pd.Timedelta(minutes=m) for m in minutes
     ])
-    frame = pd.DataFrame({"Tair": 10.0}, index=index)
-    period = resolve_run_period(None, None, index)
-    with pytest.raises(ValueError, match=r"irregular.*300 s.*update_forcing"):
-        slice_forcing_to_period(frame, period, tstep=300)
+    with pytest.raises(ForcingCadenceError, match=r"irregular.*300 s.*update_forcing"):
+        validate_forcing_cadence(index, 300)
 
 
 def test_two_row_prepared_input_rejects_changed_timestep(
@@ -194,17 +210,39 @@ def test_readiness_reports_same_cadence_error(sample_config_loaded, original_hou
     sim = _simulation(sample_config_loaded, original_hourly, 300)
     sim.update_config({"model": {"control": {"tstep": 600}}})
     report = sim.check_readiness(start_date="2012-01-01", end_date="2012-01-01")
-    assert report.verdict != "run_ready"
-    messages = str(report.to_dict())
-    assert "300 s" in messages and "600 s" in messages
-    assert "update_forcing" in messages
+    _assert_readiness_conflict(report, 300, 600)
+
+    sim.update_config({"model": {"control": {"tstep": 300}}})
+    uncovered = sim.check_readiness(start_date="2011-12-31", end_date="2012-01-01")
+    assert uncovered.verdict == "cannot_run"
+    (issue,) = uncovered.errors
+    assert issue.code == "A.FORCING.RUN_PERIOD"
+    assert issue.yaml_path == "model.control.start_time"
+    assert issue.rule_id == "run_period"
 
 
-def test_finer_original_input_needs_explicit_aggregation(sample_config_loaded):
-    path = (
+@pytest.fixture
+def finer_file():
+    return (
         Path(__file__).parents[1] / "fixtures" / "benchmark1" / "forcing"
         / "Kc1_2011_data_5_tiny.txt"
     )
+
+
+def test_effective_file_cadence(sample_yaml_path, finer_file, tmp_path):
+    data = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    control = data["model"]["control"]
+    control.update(tstep=600, start_time=None, end_time=None)
+    control["forcing"]["file"] = str(finer_file)
+    config = tmp_path / "config.yml"
+    config.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+    assert validate_config(config).verdict == "config_runnable"
+    _assert_readiness_conflict(validate_config(config, forcing="on"), 300, 600)
+
+
+def test_finer_original_input_needs_explicit_aggregation(sample_config_loaded, finer_file):
+    path = finer_file
     original = read_forcing(str(path), tstep_mod=None)
     sim = _simulation(sample_config_loaded, original, 600)
     prepared = sim.forcing.df.copy(deep=True)
@@ -213,7 +251,7 @@ def test_finer_original_input_needs_explicit_aggregation(sample_config_loaded):
         sim.update_forcing(source)
         pd.testing.assert_frame_equal(sim.forcing.df, prepared)
         report = sim.check_readiness(start_date=start, end_date=end)
-        assert report.verdict != "run_ready"
+        _assert_readiness_conflict(report, 300, 600)
         with pytest.raises(ValueError) as error:
             sim.run(start_date=start, end_date=end, n_jobs=1)
         for message in (str(error.value), report.to_text(), str(report.to_dict())):
@@ -233,6 +271,7 @@ def test_finer_original_input_needs_explicit_aggregation(sample_config_loaded):
 def test_single_row_unknown_frequency_keeps_timestep_fallback(tstep):
     index = pd.DatetimeIndex(["2012-01-01 00:10"])
     assert index.freq is None
+    validate_forcing_cadence(index, tstep)
     frame = pd.DataFrame({"Tair": [10.0]}, index=index)
     period = resolve_run_period(index[0], index[0], index)
     selected, _ = slice_forcing_to_period(frame, period, tstep=tstep)

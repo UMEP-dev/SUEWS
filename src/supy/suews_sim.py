@@ -15,7 +15,7 @@ import warnings
 import pandas as pd
 from pydantic import BaseModel
 
-from ._check import check_forcing
+from ._check import check_forcing, validate_forcing_cadence
 from ._env import logger_supy
 from ._filename import safe_filename_component
 from ._load import merge_forcing_frames
@@ -89,6 +89,22 @@ def _validate_n_jobs(n_jobs: int) -> Optional[int]:
     if n_jobs == 0 or n_jobs < -1:
         raise ValueError("n_jobs must be -1, 1, or a positive integer")
     return None if n_jobs == -1 else n_jobs
+
+
+def _select_run_forcing(
+    df_forcing: pd.DataFrame,
+    start_date: Any,
+    end_date: Any,
+    *,
+    tstep: int,
+    clip_to_forcing: bool = False,
+) -> tuple[pd.DataFrame, dict]:
+    """Check the full prepared cadence before selecting even a single row."""
+    validate_forcing_cadence(df_forcing.index, tstep)
+    period = resolve_run_period(start_date, end_date, df_forcing.index)
+    return slice_forcing_to_period(
+        df_forcing, period, clip_to_forcing=clip_to_forcing, tstep=tstep
+    )
 
 
 class SUEWSSimulation:
@@ -1084,15 +1100,13 @@ class SUEWSSimulation:
             ):
                 end_date = self._config.model.control.end_time
 
-        # Resolve the requested period under interval-end semantics and
-        # reject forcing that does not cover it (gh#1268). This runs
-        # regardless of _validate_forcing so no public path can skip it.
-        period = resolve_run_period(start_date, end_date, self._df_forcing.index)
+        # Cadence and coverage are mandatory even with _validate_forcing=False.
         tstep_cfg = self._config.model.control.tstep
         tstep_cfg = int(getattr(tstep_cfg, "value", tstep_cfg))
-        df_forcing_slice, self._run_period = slice_forcing_to_period(
+        df_forcing_slice, self._run_period = _select_run_forcing(
             self._df_forcing,
-            period,
+            start_date,
+            end_date,
             clip_to_forcing=clip_to_forcing,
             tstep=tstep_cfg,
         )

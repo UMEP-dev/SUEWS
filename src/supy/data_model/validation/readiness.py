@@ -497,6 +497,33 @@ def _resolve_forcing_physics_inputs(
     return physics_obj, raw_phys if isinstance(raw_phys, Mapping) else None
 
 
+def _forcing_failure(
+    exc: Exception, *, period_path: str
+) -> tuple[list[Issue], RuleEvaluationRecord]:
+    """Distinguish a prepared timestep conflict from a run-period failure."""
+    from ..._check import ForcingCadenceError  # ruff: ignore[import-outside-top-level]
+
+    cadence = isinstance(exc, ForcingCadenceError)
+    rule_id = "forcing_data" if cadence else "run_period"
+    issue = Issue(
+        phase="A",
+        severity=SEVERITY_ERROR,
+        code="A.FORCING.TIMESTEP" if cadence else "A.FORCING.RUN_PERIOD",
+        message=str(exc),
+        yaml_path="model.control.tstep" if cadence else period_path,
+        category="FORCING",
+        verdict="needs_input",
+        rule_id=rule_id,
+    )
+    return [issue], RuleEvaluationRecord(
+        rule_id=rule_id,
+        status="completed",
+        verdict="needs_input",
+        blocks=True,
+        issue_count=1,
+    )
+
+
 def _validate_effective_config_forcing_and_period(
     raw_data: Any, source_path: Path
 ) -> tuple[Any | None, int | None, list[Issue], RuleEvaluationRecord]:
@@ -507,10 +534,7 @@ def _validate_effective_config_forcing_and_period(
     are both unset, then runs the same physics-aware forcing checks as
     :meth:`SUEWSSimulation.run` on the selected model-timestep frame.
     """
-    from ..._run_period import (  # noqa: PLC0415
-        resolve_run_period,
-        slice_forcing_to_period,
-    )
+    from ...suews_sim import _select_run_forcing  # ruff: ignore[import-outside-top-level]
     from .pipeline import structure_checks as phase_a  # noqa: PLC0415
 
     tstep: int | None = None
@@ -519,13 +543,11 @@ def _validate_effective_config_forcing_and_period(
             raw_data, source_path
         )
         control = cfg_data.get("model", {}).get("control", {})
-        period = resolve_run_period(
+        df_slice, _ = _select_run_forcing(
+            df_forcing,
             phase_a._unwrap_ref(control.get("start_time")),
             phase_a._unwrap_ref(control.get("end_time")),
-            df_forcing.index,
-        )
-        df_slice, _ = slice_forcing_to_period(
-            df_forcing, period, clip_to_forcing=False, tstep=tstep
+            tstep=tstep,
         )
         physics_obj, physics_dict = _resolve_forcing_physics_inputs(cfg_data)
         forcing_issues = _validate_forcing_frame_against_physics(
@@ -534,24 +556,8 @@ def _validate_effective_config_forcing_and_period(
         if forcing_issues:
             raise ValueError("; ".join(forcing_issues))
     except Exception as exc:
-        issue = Issue(
-            phase="A",
-            severity=SEVERITY_ERROR,
-            code="A.FORCING.RUN_PERIOD",
-            message=str(exc),
-            yaml_path="model.control.forcing",
-            category="FORCING",
-            verdict="needs_input",
-            rule_id="run_period",
-        )
-        rec = RuleEvaluationRecord(
-            rule_id="run_period",
-            status="completed",
-            verdict="needs_input",
-            blocks=True,
-            issue_count=1,
-        )
-        return None, tstep, [issue], rec
+        issues, rec = _forcing_failure(exc, period_path="model.control.forcing")
+        return None, tstep, issues, rec
 
     return (
         df_slice.index,
@@ -913,7 +919,11 @@ def evaluate_runtime_readiness_for_config(
 
     backend_issues, backend_record = _probe_backend_readiness(blocking=False)
     issues.extend(backend_issues)
-    return issues, [period_record, restart_record, backend_record]
+    records = [period_record]
+    if period_record.rule_id == "forcing_data":
+        _drop_phase_a_forcing_record(phases)
+        records.append(RuleEvaluationRecord(rule_id="run_period", status="skipped"))
+    return issues, [*records, restart_record, backend_record]
 
 
 def _resolve_sim_config(
@@ -981,10 +991,7 @@ def _check_sim_run_period(
     clip_to_forcing: bool,
 ) -> tuple[Any | None, list[Issue], RuleEvaluationRecord]:
     """Validate and slice forcing against the requested run period."""
-    from ..._run_period import (  # noqa: PLC0415
-        resolve_run_period,
-        slice_forcing_to_period,
-    )
+    from ...suews_sim import _select_run_forcing  # ruff: ignore[import-outside-top-level]
 
     control = getattr(getattr(config_obj, "model", None), "control", None)
     eff_start = (
@@ -992,34 +999,18 @@ def _check_sim_run_period(
     )
     eff_end = getattr(control, "end_time", None) if end_date is None else end_date
     try:
-        period = resolve_run_period(eff_start, eff_end, df_forcing.index)
         tstep_cfg = config_obj.model.control.tstep
         tstep_val = int(getattr(tstep_cfg, "value", tstep_cfg))
-        df_slice, _ = slice_forcing_to_period(
+        df_slice, _ = _select_run_forcing(
             df_forcing,
-            period,
+            eff_start,
+            eff_end,
             clip_to_forcing=clip_to_forcing,
             tstep=tstep_val,
         )
     except Exception as exc:
-        issue = Issue(
-            phase="A",
-            severity=SEVERITY_ERROR,
-            code="A.FORCING.RUN_PERIOD",
-            message=str(exc),
-            yaml_path="model.control.start_time",
-            category="FORCING",
-            verdict="needs_input",
-            rule_id="run_period",
-        )
-        rec = RuleEvaluationRecord(
-            rule_id="run_period",
-            status="completed",
-            verdict="needs_input",
-            blocks=True,
-            issue_count=1,
-        )
-        return None, [issue], rec
+        issues, rec = _forcing_failure(exc, period_path="model.control.start_time")
+        return None, issues, rec
 
     return (
         df_slice,
@@ -1153,6 +1144,18 @@ def _check_sim_restart(
     return restart_issues, rec
 
 
+def _drop_phase_a_forcing_record(phases: Sequence[PhaseReport]) -> None:
+    """Let the effective forcing result supersede the raw file check."""
+    for phase_rep in phases:
+        if phase_rep.phase != "A":
+            continue
+        evals = phase_rep.extra.get("rule_evaluations", [])
+        if isinstance(evals, list):
+            phase_rep.extra["rule_evaluations"] = [
+                rec for rec in evals if rec.get("rule_id") != "forcing_data"
+            ]
+
+
 def _merge_runtime_phase_records(
     phases: list[PhaseReport],
     runtime_issues: list[Issue],
@@ -1160,14 +1163,7 @@ def _merge_runtime_phase_records(
 ) -> list[PhaseReport]:
     """Attach runtime evaluation records and issues to Phase C."""
     if any(rec.rule_id == "forcing_data" for rec in runtime_records):
-        for phase_rep in phases:
-            if phase_rep.phase != "A":
-                continue
-            evals = phase_rep.extra.get("rule_evaluations", [])
-            if isinstance(evals, list):
-                phase_rep.extra["rule_evaluations"] = [
-                    rec for rec in evals if rec.get("rule_id") != "forcing_data"
-                ]
+        _drop_phase_a_forcing_record(phases)
 
     target_phase = next((p for p in phases if p.phase == "C"), None)
     if target_phase is None:
@@ -1257,11 +1253,14 @@ def assess_simulation_readiness(
         runtime_issues.extend(issues)
         runtime_records.append(rec)
 
-        issues, rec = _check_sim_forcing(
-            config_obj, df_slice if df_slice is not None else df_forcing
-        )
-        runtime_issues.extend(issues)
-        runtime_records.append(rec)
+        # On a cadence failure the config-only pass already marks the period
+        # skipped. Do not replace the failure with a check on unsliced data.
+        if rec.rule_id != "forcing_data":
+            issues, rec = _check_sim_forcing(
+                config_obj, df_slice if df_slice is not None else df_forcing
+            )
+            runtime_issues.extend(issues)
+            runtime_records.append(rec)
 
         issues, rec = _check_sim_restart(sim, config_obj, df_slice)
         runtime_issues.extend(issues)

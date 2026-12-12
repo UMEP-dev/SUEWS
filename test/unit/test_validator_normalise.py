@@ -138,7 +138,9 @@ def test_validate_refuses_flat_switch_beside_nested_stebbs() -> None:
     report = validate_config(_sample_with_nested_and_flat_setpoint(), mode="dev")
     assert report.verdict == "cannot_run"
     assert any(
-        i.code == "C.PYDANTIC.EXTRA_FORBIDDEN" and "setpoint" in str(i.yaml_path)
+        i.code == "A.PIPELINE.SPELLING_CLASH"
+        and "setpoint" in str(i.yaml_path)
+        and "stebbs.setpoint" in i.message
         for i in report.errors
     ), report.errors
 

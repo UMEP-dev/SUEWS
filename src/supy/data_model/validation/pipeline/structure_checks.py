@@ -20,7 +20,7 @@ from pydantic_core import PydanticUndefined
 import yaml
 
 from .report_writer import REPORT_WRITER
-from ...core._yaml_io import safe_dump_yaml, safe_load_yaml
+from ...core._yaml_io import load_user_yaml, safe_dump_yaml, safe_load_yaml
 from ...core.model import (
     DEPRECATED_STEBBS_SWITCHES,
     REQUIRED_PHYSICS_OPTIONS,
@@ -702,7 +702,7 @@ def find_missing_parameters_from_schema(
                     if isinstance(item, (dict, BaseModel)):
                         raw_item = raw_child[index] if isinstance(raw_child, list) and index < len(raw_child) else {}
                         _walk(item, raw_item, nested, f"{full_path}[{index}]")
-            elif isinstance(child, (dict, BaseModel)) and nested is not None:
+            elif full_path != "sites" and isinstance(child, (dict, BaseModel)) and nested is not None:
                 _walk(child, raw_child, nested, full_path)
 
     _walk(values, user_data, SUEWSConfig, "")
@@ -2041,7 +2041,7 @@ def validate_forcing_data(
         # Load user YAML to extract forcing file path
         if _preloaded_user_data is _MISSING:
             with open(user_yaml_file, "r", encoding="utf-8") as f:
-                user_data = safe_load_yaml(f)
+                user_data = load_user_yaml(f)
         else:
             user_data = _preloaded_user_data
 
@@ -2682,7 +2682,7 @@ def annotate_missing_parameters(
         # A mix of legacy and canonical inputs is kept as given and reported.
         if _preloaded_user_data is _MISSING:
             try:
-                raw_user_data = safe_load_yaml(original_yaml_content)
+                raw_user_data = load_user_yaml(original_yaml_content)
             except ValueError as e:
                 raise yaml.YAMLError(str(e)) from e
         else:

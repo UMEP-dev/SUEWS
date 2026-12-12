@@ -1055,7 +1055,11 @@ _STEBBS_METHOD_NAME_CODES: dict[str, int] = {
 
 def _unwrap_selector_raw(value: Any) -> Any:
     """Unwrap RefValue, single-key ``{"value": ...}`` mappings, Enum, and NumPy scalars."""
+    seen: set[int] = set()
     while True:
+        if id(value) in seen:
+            return None
+        seen.add(id(value))
         if isinstance(value, RefValue):
             value = value.value
             continue

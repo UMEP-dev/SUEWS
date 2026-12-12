@@ -55,6 +55,7 @@ from pydantic import BaseModel
 from pydantic._internal._model_construction import make_hash_func
 from pydantic_core import PydanticUndefinedType, SchemaSerializer
 
+from ...core._yaml_io import GraphProxy, check_graph
 from ..pipeline.document import (
     _ENUM_INTERNAL_ATTRS,
     _LAZY_FROZEN_SPECS,
@@ -3464,7 +3465,7 @@ def _freeze_model_fields(model_cls: type[BaseModel]) -> Mapping[str, ReadOnlyFie
     return MappingProxyType(frozen)
 
 
-class ReadOnlyModelProxy:
+class ReadOnlyModelProxy(GraphProxy):
     """Deeply immutable attribute-access proxy over a Pydantic ``BaseModel``.
 
     All attribute writes and deletions raise :class:`TypeError`. Nested
@@ -3502,6 +3503,8 @@ class ReadOnlyModelProxy:
             raise TypeError(
                 f"ReadOnlyModelProxy requires a Pydantic BaseModel, got {type(model).__name__}"
             )
+        if not _detached:
+            _check_config_graph(model)
         snapshot = model if _detached else _safe_snapshot_copy(model)
         if _enum_snapshots is None or _field_snapshots is None:
             collected_enums, collected_fields = _collect_proxy_snapshots(snapshot)
@@ -3591,6 +3594,7 @@ class ReadOnlyModelProxy:
         adversarial in-process CPython security sandbox.
         """
         target = _PROXY_STATE[id(self)][0]
+        _check_config_graph(target)
         _assert_exportable_class_attrs(target)
         return _isolate_exported_classes(_safe_snapshot_copy(target, reject_enums=True))
 
@@ -3942,9 +3946,18 @@ def _enum_snapshots_drifted(
     )
 
 
+def _check_config_graph(model: BaseModel) -> None:
+    """Apply configuration limits without restricting unrelated proxy targets."""
+    from ...core.config import SUEWSConfig  # ruff: ignore[import-outside-top-level]
+
+    if isinstance(model, SUEWSConfig):
+        check_graph(model)
+
+
 def _unwrap_model_for_validation(proxy: ReadOnlyModelProxy) -> BaseModel:
     """Return a detached working model copy for the validation engine after isolation and drift checks."""
     target, _cache, enum_snapshots, _fields = _PROXY_STATE[id(proxy)]
+    _check_config_graph(target)
     _validate_enum_dump_isolation(target, has_user_fallback=False)
     if enum_snapshots and _enum_snapshots_drifted(enum_snapshots):
         raise TypeError(

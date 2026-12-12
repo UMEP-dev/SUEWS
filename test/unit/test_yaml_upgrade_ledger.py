@@ -72,7 +72,7 @@ def test_a_release_sample_passes_the_checks_and_converts_as_without_them(
 
     checked = tmp_path / "checked.yml"
     upgrade_yaml(sample, checked, from_ver=_from_ver(sample))
-    monkeypatch.setattr(yaml_upgrade, "_load_detached", yaml.safe_load)
+    monkeypatch.setattr(yaml_upgrade, "load_yaml_bounded", yaml.safe_load)
     monkeypatch.setattr(yaml_upgrade, "_refuse_spelling_clashes", lambda cfg: None)
     plain = tmp_path / "plain.yml"
     upgrade_yaml(sample, plain, from_ver=_from_ver(sample))

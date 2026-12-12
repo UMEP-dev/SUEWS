@@ -2997,25 +2997,38 @@ def test_validate_single_file_reports_a_missing_physics_switch(tmp_path: Path) -
 _RECURSIVE_ALIAS = "a: &a [*a]\n"
 
 
-def test_dry_run_reports_an_engine_that_could_not_finish(tmp_path: Path) -> None:
-    """An engine exception is an incomplete entry, not a traceback.
-
-    With ``-p C --dry-run`` the other files keep their results.
-    """
-    from supy.cmd.validate_config import cli as validate_cli
-    from supy.cmd.validate_config import validate_single_file
+@pytest.mark.parametrize("engine_failure", [False, True])
+def test_dry_run_reports_an_engine_that_could_not_finish(
+    tmp_path: Path, monkeypatch, engine_failure: bool
+) -> None:
+    """Distinguish a refused graph from an engine failure and keep other results."""
+    from supy.cmd import validate_config as validate_command
+    from supy.data_model.validation import engine
 
     bad = tmp_path / "recursive.yml"
     bad.write_text(_RECURSIVE_ALIAS, encoding="utf-8")
+    expected = "A.PIPELINE.INVALID_DOCUMENT"
+    if engine_failure:
+        validate = engine.validate_for_publication
+
+        def fail_one(path, **kwargs):
+            if Path(path) == bad:
+                raise RuntimeError("injected engine failure")
+            return validate(path, **kwargs)
+
+        monkeypatch.setattr(engine, "validate_for_publication", fail_one)
+        expected = "validation_incomplete"
+
     good = tmp_path / "sample.yml"
     _write_yaml(good, _load_sample_dict())
 
     is_valid, errors = _dry_run_errors(bad)
     assert not is_valid
-    assert [err["issue_code"] for err in errors] == ["validation_incomplete"]
+    assert [err["issue_code"] for err in errors] == [expected]
+    assert ("injected engine failure" if engine_failure else "recursive alias") in errors[0]["message"]
 
     result = CliRunner().invoke(
-        validate_cli,
+        validate_command.cli,
         ["-p", "C", "--dry-run", "--format", "json", str(bad), str(good)],
     )
     files = {
@@ -3024,6 +3037,6 @@ def test_dry_run_reports_an_engine_that_could_not_finish(tmp_path: Path) -> None
     assert files["recursive.yml"]["valid"] is False
     assert files["sample.yml"]["valid"] is True
 
-    lib_valid, lib_errors = validate_single_file(bad, {})
+    lib_valid, lib_errors = validate_command.validate_single_file(bad, {})
     assert not lib_valid
-    assert [err.details["issue_code"] for err in lib_errors] == ["validation_incomplete"]
+    assert [err.details["issue_code"] for err in lib_errors] == [expected]

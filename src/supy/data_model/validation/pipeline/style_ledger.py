@@ -23,7 +23,7 @@ import weakref
 
 import yaml
 
-from ...core._yaml_io import safe_dump_yaml
+from ...core._yaml_io import checked_yaml_root, detached_copy, safe_dump_yaml
 
 WrapperStyle = Literal["bare", "ref_value", "ref_only"]
 
@@ -274,7 +274,7 @@ def _parse_yaml_entries(raw_text: str) -> dict[str, PathStyle] | None:
     """Parse *raw_text* into per-path styles, returning ``None`` for non-mapping roots."""
     loader = yaml.SafeLoader(raw_text)
     try:
-        root_node = loader.get_single_node()
+        root_node = checked_yaml_root(loader)
         if not isinstance(root_node, yaml.MappingNode):
             return None
         entries: dict[str, PathStyle] = {}
@@ -352,6 +352,7 @@ class StyleLedger:
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any]) -> StyleLedger:
         """Capture bare vs ``RefValue`` style, ``ref`` metadata, and key order from *data*."""
+        data = detached_copy(data, copy_leaf=lambda value: value)
         entries: dict[str, PathStyle] = {}
         if isinstance(data, Mapping):
             _walk_python_data(data, "", entries)

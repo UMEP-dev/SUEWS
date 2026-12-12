@@ -458,7 +458,7 @@ def is_schema_compatible(
     return (config_version, current_version) in _migration_pair_registry()
 
 
-def get_schema_compatibility_message(config_version: Optional[str]) -> Optional[str]:  # noqa: PLR0911
+def get_schema_compatibility_message(config_version: str | int | float | None) -> Optional[str]:  # noqa: PLR0911
     """
     Generate an appropriate message about schema compatibility.
 
@@ -473,6 +473,8 @@ def get_schema_compatibility_message(config_version: Optional[str]) -> Optional[
         # No version specified - assume current and don't warn
         return None
 
+    # YAML may parse an unquoted label as a number. Keep the raw input intact.
+    config_version = str(config_version)
     if config_version == CURRENT_SCHEMA_VERSION:
         # Exact match - no message needed
         return None

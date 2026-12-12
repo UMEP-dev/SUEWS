@@ -389,11 +389,32 @@ def _other_errors(report) -> list[tuple[str, str | None, str]]:
     )
 
 
+def _expected_clash_paths(cases):
+    # The current OHM block outranks the flat keys, with the canonical
+    # internal name first among the alternatives in that block.
+    paths = [remove for keep, remove in cases if keep != _OHM]
+    ohm = [remove for keep, remove in cases if keep == _OHM]
+    if ohm:
+        paths.append(max(ohm, key=lambda path: path.count(".")))
+    return sorted(paths)
+
+
 def _assert_each_clash_once_beside_the_other_faults(report, cases, without) -> None:
     """*report* is *without* (the same file minus the clashes) plus each clash once."""
     clashes = _clash_issues(report)
-    # One issue per case, at the place to remove.
-    assert sorted(i.yaml_path for i in clashes) == sorted(r for _, r in cases)
+    # One issue per quantity. Every displaced path must still be named.
+    assert sorted(i.yaml_path for i in clashes) == _expected_clash_paths(cases)
+    ohm = [remove for keep, remove in cases if keep == _OHM]
+    if ohm:
+        [issue] = [i for i in clashes if "include_qf" in i.message]
+        if len(ohm) == 1:
+            assert issue.yaml_path == ohm[0]
+            assert issue.message == str(_loader_refusal(_clash_config((_OHM, ohm[0]))))
+        else:
+            listed = issue.message.split("(", 1)[1].split(")", 1)[0].split(", ")
+            assert sorted(listed) == sorted(
+                path.removeprefix("model.physics.") for path in [_OHM, *ohm]
+            )
     assert {i.code for i in clashes} == {"A.PIPELINE.SPELLING_CLASH"}
     for clash in clashes:
         assert [i for i in report.errors if clash.message in i.message] == [clash]
@@ -525,7 +546,7 @@ def test_every_clash_in_one_file_is_named_once_by_the_command(
     """Every case in one file: each command route names each clash once."""
     path = _clash_file(tmp_path, *_CLASH_CASES)
     messages = [i.message for i in _clash_issues(validate_config(path))]
-    assert len(messages) == len(_CLASH_CASES)
+    assert len(messages) == len(_expected_clash_paths(_CLASH_CASES))
 
     errors = _command_errors(path, extra)
 
@@ -535,7 +556,7 @@ def test_every_clash_in_one_file_is_named_once_by_the_command(
             e.get("yaml_path")
             for e in errors
             if e.get("code") == "A.PIPELINE.SPELLING_CLASH"
-        ) == sorted(remove for _, remove in _CLASH_CASES)
+        ) == _expected_clash_paths(_CLASH_CASES)
 
 
 @pytest.mark.parametrize(("keep", "remove"), _ONE_CASE_PER_FORM, ids=_ONE_CASE_PER_FORM_IDS)
@@ -605,10 +626,10 @@ def test_a_policy_stop_lists_the_clash_beside_the_policy_error(
     ]
 
 
-def test_a_staged_selector_stopped_by_the_policy_reports_the_clash_as_before(
+def test_a_staged_selector_stopped_by_policy_reports_entry_clash(
     tmp_path,
 ) -> None:
-    """The legacy staged selectors are left as they were."""
+    """Staged selectors report entry clashes even when policy stops the run."""
     path = _restricted_clash_file(tmp_path)
 
     with pytest.warns(DeprecationWarning):
@@ -618,7 +639,8 @@ def test_a_staged_selector_stopped_by_the_policy_reports_the_clash_as_before(
 
     codes = [issue.code for issue in report.errors]
     assert "MODE.PUBLIC.RESTRICTED_FEATURE" in codes
-    assert not _clash_issues(report)
+    assert len(_clash_issues(report)) == 1
+    assert _clash_issues(report)[0].code == "A.PIPELINE.SPELLING_CLASH"
 
 
 def _two_snow_values(tmp_path, kept: Any, removed: Any | None):
@@ -756,7 +778,7 @@ def test_a_clash_the_entry_does_not_list_is_still_reported(
     tmp_path, monkeypatch, keep: str, remove: str
 ) -> None:
     """Nothing silences a clash: one the scan missed reaches the structure check."""
-    monkeypatch.setattr(engine, "find_spelling_clashes", lambda _: [])
+    monkeypatch.setattr(engine, "find_spelling_clashes", lambda _, *, schema: ())
     case = (keep, remove)
     path = _clash_file(tmp_path, case)
     message = str(_loader_refusal(_clash_config(case)))

@@ -42,7 +42,8 @@ from copy import deepcopy
 from pathlib import Path
 import warnings
 
-from ._yaml_io import safe_load_yaml
+from ..configuration import CURRENT_SCHEMA_VERSION
+from ._yaml_io import GraphError, detached_copy, load_user_yaml
 from .model import (
     DEPRECATED_STEBBS_SWITCHES,
     FAIMethod,
@@ -343,14 +344,19 @@ def _conversion_refusal(where: str, config_data: dict, exc: Exception) -> str:
     load cannot do: name a mix of legacy and canonical soil inputs, or give
     the coordinated command, instead of the converter's file-oriented wording.
     """
-    from ...util.converter.yaml_upgrade import SOIL_MIGRATION_MESSAGE
+    from ...util.converter.yaml_upgrade import (
+        SOIL_MIGRATION_MESSAGE,
+        YamlSpellingClashError,
+    )
 
     label = config_data.get("schema_version")
     conflicts = _soil_contract_conflicts(config_data)
     if conflicts:
+        clash = isinstance(exc, YamlSpellingClashError) or getattr(exc, "fold_clashes", ())
         return (
             f"{where} is labelled schema {label} and cannot be converted on load. "
             + _soil_contract_conflict_message(conflicts)
+            + (f" {exc}" if clash else "")
         )
     if str(exc) == SOIL_MIGRATION_MESSAGE:
         from ...util._forcing import SOIL_CONVERT_HINT
@@ -361,6 +367,22 @@ def _conversion_refusal(where: str, config_data: dict, exc: Exception) -> str:
             f"load. {SOIL_CONVERT_HINT}"
         )
     return f"{where}: {exc}"
+
+
+def _check_live_label(config):
+    """A deleted field on a live model is distinct from an omitted YAML key."""
+    label = getattr(config, "schema_version", _MISSING)
+    if label is _MISSING:
+        raise ValueError("schema_version is missing from the live configuration")
+    _check_snapshot_label(label)
+
+
+def _check_snapshot_label(label):
+    """A typed or already converted snapshot must describe current content."""
+    if label is not None and not isinstance(label, str):
+        raise ValueError(f"schema_version\n  Input should be a valid string, got {label!r}")
+    if label is not None and label != CURRENT_SCHEMA_VERSION:
+        raise ValueError(f"Expected current schema_version {CURRENT_SCHEMA_VERSION}, got {label!r}")
 
 
 def convert_to_current_schema(
@@ -395,20 +417,32 @@ def convert_to_current_schema(
         If the label is one the converter cannot read (newer or unknown), or
         the document cannot be converted on its own (observed soil moisture).
     """
-    if not isinstance(config_data, dict):
+    from ...util.converter.yaml_upgrade import to_current_schema
+
+    return _convert_mapping(config_data, where, to_current_schema)
+
+
+def _convert_ranked_to_current(config_data, where):
+    from ...util.converter.yaml_upgrade import _to_current_schema_unchecked  # ruff: ignore[import-outside-top-level]
+
+    return _convert_mapping(config_data, where, _to_current_schema_unchecked)
+
+
+def _convert_mapping(config_data, where, convert):
+    from ...util.converter.yaml_upgrade import YamlUpgradeError  # ruff: ignore[import-outside-top-level]
+
+    if not isinstance(config_data, Mapping):
         return config_data, None, None
-    if "schema_version" not in config_data:
-        return _unlabelled_yaml_to_current(config_data), None, None
-
-    from ...util.converter.yaml_upgrade import YamlUpgradeError, to_current_schema
-
     try:
-        result = to_current_schema(config_data)
+        result = convert(config_data)
+    except GraphError:
+        raise
     except YamlUpgradeError as exc:
         raise ValueError(_conversion_refusal(where, config_data, exc)) from exc
+    if "schema_version" not in result.document:
+        return _unlabelled_yaml_to_current(result.document), None, None
     if result.source_label is None:
-        return config_data, None, None
-    from ..configuration import CURRENT_SCHEMA_VERSION
+        return result.document, None, None
 
     notice = (
         f"{where} is labelled schema {result.source_label}; converted in memory "
@@ -477,7 +511,11 @@ def _soil_selector_code(value) -> Optional[int]:
     Numbers (``1``, ``1.0``, ``"2.0"``) are compared by value; only textual
     enum names have a qualified prefix (``SMDMethod.OBSERVED``) stripped.
     """
+    seen: set[int] = set()
     while isinstance(value, Mapping) and "value" in value:
+        if id(value) in seen:
+            return None
+        seen.add(id(value))
         value = value["value"]
     if isinstance(value, bool):
         return None
@@ -3623,7 +3661,7 @@ class SUEWSConfig(DataModelBase):
 
         # Validate land cover parameters
         if land_cover:
-            if self._check_land_cover(land_cover, site_name):
+            if self._check_land_cover(land_cover, site_name, site_index):
                 site_has_issues = True
 
         # Validate LAI range parameters
@@ -3734,7 +3772,7 @@ class SUEWSConfig(DataModelBase):
             return True
         return False
 
-    def _check_land_cover(self, land_cover, site_name: str) -> bool:
+    def _check_land_cover(self, land_cover, site_name: str, site_index: int) -> bool:
         """
         Check land cover parameters for all surface types.
 
@@ -3761,13 +3799,15 @@ class SUEWSConfig(DataModelBase):
             if hasattr(land_cover, surface_type):
                 surface = getattr(land_cover, surface_type)
                 if surface:
-                    if self._check_surface_parameters(surface, surface_type, site_name):
+                    if self._check_surface_parameters(
+                        surface, surface_type, site_name, site_index=site_index
+                    ):
                         has_issues = True
 
         return has_issues
 
     def _check_surface_parameters(
-        self, surface, surface_type: str, site_name: str
+        self, surface, surface_type: str, site_name: str, *, site_index: int = 0
     ) -> bool:
         """
         Check parameters for a specific surface type.
@@ -3780,6 +3820,8 @@ class SUEWSConfig(DataModelBase):
             The type of surface being checked (e.g., "bldgs", "grass").
         site_name : str
             The name of the site for reporting issues.
+        site_index : int
+            Position in the captured configuration.
 
         Returns
         -------
@@ -3878,6 +3920,7 @@ class SUEWSConfig(DataModelBase):
                         surface.thermal_layers,
                         surface_type,
                         site_name,
+                        site_index=site_index,
                         require_all=require_all_thermal,
                     ):
                         has_issues = True
@@ -3897,6 +3940,7 @@ class SUEWSConfig(DataModelBase):
         surface_type: str,
         site_name: str,
         *,
+        site_index: int,
         require_all: bool = True,
     ) -> bool:
         """
@@ -3914,6 +3958,8 @@ class SUEWSConfig(DataModelBase):
             The type of surface being checked (e.g., "walls", "roofs").
         site_name : str
             The name of the site for reporting issues.
+        site_index : int
+            Position in the captured configuration.
         require_all : bool, default True
             When True, require non-empty ``dz``, ``k``, and ``rho_cp``. When False
             (diagnostic layer-1 consumer only, e.g. OHM/AnOHM/LUMPS), skip ``dz``
@@ -3961,10 +4007,9 @@ class SUEWSConfig(DataModelBase):
             missing_params.append("rho_cp (Volumetric heat capacity)")
 
         yaml_path = getattr(self, "_yaml_path", None)
-        surface_path = f"sites/0/properties/land_cover/{surface_type}"
+        surface_path = f"sites/{site_index}/properties/land_cover/{surface_type}"
         has_cp_naming_issue = bool(
-            yaml_path
-            and (missing_rho_cp or not rho_cp_supplied)
+            (missing_rho_cp or not rho_cp_supplied)
             and self._check_raw_yaml_for_cp_field(yaml_path, surface_path)
         )
         if has_cp_naming_issue:
@@ -4091,11 +4136,15 @@ class SUEWSConfig(DataModelBase):
 
         return has_issues
 
-    def _check_raw_yaml_for_cp_field(self, yaml_path: str, surface_path: str) -> bool:
-        """Check if the raw YAML file has 'cp' instead of 'rho_cp' in thermal_layers."""
+    def _check_raw_yaml_for_cp_field(self, yaml_path: str | None, surface_path: str) -> bool:
+        """Prefer the captured configuration even when the source file changes."""
         try:
-            with open(yaml_path, "r", encoding="utf-8") as f:
-                data = safe_load_yaml(f)
+            data = getattr(self, "_yaml_raw", None)
+            if data is None:
+                if not yaml_path:
+                    return False
+                with open(yaml_path, "r", encoding="utf-8") as f:
+                    data = load_user_yaml(f)
 
             # Navigate to the surface using path like "sites[0]/properties/land_cover/paved"
             path_parts = surface_path.replace("[", "/").replace("]", "").split("/")
@@ -6140,6 +6189,7 @@ class SUEWSConfig(DataModelBase):
             With the message ``from_dict`` gives for the same input, if the
             loader would refuse the configuration as it now stands.
         """
+        _check_live_label(self)
         exit_gate.revalidate(self, type(self)._validate_snapshot)
 
     @classmethod
@@ -6153,7 +6203,11 @@ class SUEWSConfig(DataModelBase):
         does. Errors are reported as ``from_dict`` reports them.
         """
         data = {key: value for key, value in data.items() if not key.startswith("_")}
-        prepared, had_signature = cls._prepare_raw_input(data)
+
+        _check_snapshot_label(data.get("schema_version"))
+        prepared, had_signature = cls._prepare_raw_input(
+            data, _entry_prepared=data.get("schema_version") == CURRENT_SCHEMA_VERSION
+        )
         try:
             return cls._validate_raw_mapping(prepared)
         except ValidationError as error:
@@ -8326,7 +8380,7 @@ class SUEWSConfig(DataModelBase):
 
                             # First check if the raw YAML contains 'cp' instead of 'rho_cp'
                             yaml_path = getattr(self, "_yaml_path", None)
-                            if yaml_path and self._check_raw_yaml_for_cp_field(
+                            if self._check_raw_yaml_for_cp_field(
                                 yaml_path, path
                             ):
                                 annotator.add_issue(
@@ -9651,7 +9705,7 @@ class SUEWSConfig(DataModelBase):
             _warn_deprecated_strict_false("SUEWSConfig.from_yaml", stacklevel=3)
 
         with open(path, "r", encoding="utf-8") as file:
-            config_data = safe_load_yaml(file)
+            config_data = load_user_yaml(file)
 
         return cls._from_dict_impl(
             config_data,
@@ -9668,21 +9722,32 @@ class SUEWSConfig(DataModelBase):
         *,
         yaml_path: Optional[str] = None,
         auto_generate_annotated: bool = False,
+        _entry_prepared: bool = False,
     ) -> tuple:
         """Copy a raw YAML mapping and add the loader's bookkeeping keys.
 
         Shared by ``from_dict`` and any caller that must validate exactly as
         the loader does (the soil-observation converter): the ``_yaml_raw``
         snapshot gates the site-completeness checks, so validating a mapping
-        without it silently skips them. Returns the prepared copy and whether
+        without it silently skips them. Internal callers set ``_entry_prepared``
+        only after entry scanning and conversion; model validation still runs.
+        Returns the prepared copy and whether
         the input declared ``schema_version``.
         """
         # Work on a copy so the caller's dict is never mutated. An older
         # label is converted first, whichever route the mapping came by.
-        config_data = _mapping_to_current_schema(
-            deepcopy(config_data),
-            None if yaml_path is None else str(yaml_path),
-        )
+        config_data = detached_copy(config_data)
+        if _entry_prepared:
+            # Conversion deliberately leaves an older label on malformed sites.
+            # Let Pydantic report the original list_type error in that case.
+            sites = config_data.get("sites")
+            if sites is None or isinstance(sites, list):
+                _check_snapshot_label(config_data.get("schema_version"))
+        else:
+            config_data = _mapping_to_current_schema(
+                config_data,
+                None if yaml_path is None else str(yaml_path),
+            )
         config_data = cls._prepare_radiation_memory_input(config_data)
         config_data = cls._prepare_continuation_state_input(config_data)
 
@@ -9791,12 +9856,14 @@ class SUEWSConfig(DataModelBase):
         auto_generate_annotated: bool = False,
         yaml_path: str | None = None,
         _caller_stacklevel: int = 3,
+        _entry_prepared: bool = False,
     ) -> "SUEWSConfig":
         """Shared validated dict loader backing ``from_dict`` and ``from_yaml``."""
         config_data, had_signature = cls._prepare_raw_input(
             config_data,
             yaml_path=yaml_path,
             auto_generate_annotated=auto_generate_annotated,
+            _entry_prepared=_entry_prepared,
         )
 
         if use_conditional_validation:

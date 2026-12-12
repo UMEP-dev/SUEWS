@@ -30,9 +30,16 @@ from packaging.version import Version as _PkgVersion
 
 from ...constants import C2K
 from ...data_model.core import field_names as ledger
+from ...data_model.core._entry import check_entry_label, scan_entry_clashes
+from ...data_model.core._yaml_io import (
+    MAX_REPEATED_ENTRIES,
+    DuplicateKeyError,
+    GraphError,
+    detached_copy,
+    load_user_yaml,
+)
 from ...data_model.core.field_names import (
     SpellingClashError,
-    find_spelling_clashes,
 )
 from ...data_model.core.physics_families import STEBBS_PUBLIC_KEY_ALIASES, coerce_nested_to_flat
 from ...data_model.core.surface import (
@@ -701,16 +708,7 @@ def _apply_stebbs_physics_fold(cfg: dict) -> None:
     master_alias = master_aliases[0] if master_aliases else None
     existing = physics.get("stebbs")
     leaf_renames = _stebbs_physics_leaf_renames()
-    nested_keys = {
-        "enabled",
-        *ledger.spellings_of("StebbsPhysics", "parameters", include_retired=True),
-        *[old for old, _new in leaf_renames],
-        *[new for _old, new in leaf_renames],
-    }
-    already_nested = isinstance(existing, dict) and (
-        any(k in existing for k in nested_keys)
-        or (existing and ledger.is_fold_block_mapping("ModelPhysics", "stebbs", existing))
-    )
+    already_nested = ledger.is_fold_block_mapping("ModelPhysics", "stebbs", existing)
 
     if already_nested:
         flat_conflicts = _stebbs_flat_leaf_siblings(physics)
@@ -1566,10 +1564,33 @@ def _scaled_soil_value(value, scale):
     return float(_soil_raw(value)) * scale
 
 
+def _soil_migration_physics(document: dict) -> dict:
+    """Validate the containers read by the soil migration before changing them."""
+    model = document.get("model", {})
+    if not isinstance(model, dict):
+        raise YamlUpgradeError("model must be a mapping")
+    physics = model.get("physics", {})
+    if not isinstance(physics, dict):
+        raise YamlUpgradeError("model.physics must be a mapping")
+    sites = document.get("sites", [])
+    if not isinstance(sites, list):
+        raise YamlUpgradeError("sites must be a list for soil migration")
+    for index, site in enumerate(sites):
+        if not isinstance(site, dict):
+            raise YamlUpgradeError(f"sites[{index}] must be a mapping")
+        props = site.get("properties", {})
+        if not isinstance(props, dict):
+            raise YamlUpgradeError(f"sites[{index}].properties must be a mapping")
+        sensor = props.get("soil_observation")
+        if sensor is not None and not isinstance(sensor, dict):
+            raise YamlUpgradeError(f"sites[{index}].properties.soil_observation must be a mapping")
+    return physics
+
+
 def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) -> dict:
     """Apply the soil delta transactionally, retaining original method evidence."""
     result = deepcopy(cfg)
-    physics = result.get("model", {}).get("physics", {})
+    physics = _soil_migration_physics(result)
     aliases = ledger.spellings_of("ModelPhysics", "soil_moisture")
     present = [key for key in aliases if key in physics]
     if len(present) > 1:
@@ -3888,7 +3909,7 @@ def _walk_loader_renames(node, cls, tables: dict, path: str) -> None:
             _walk_loader_renames(value, child_cls, tables, child)
 
 
-_LOADER_STEBBS_REFVALUE_KEYS = frozenset({"value", "ref"})
+_LOADER_STEBBS_REFVALUE_KEYS = frozenset({"value", "ref", "units"})
 
 
 def _loader_stebbs_leaf_renames() -> dict[str, str]:
@@ -4138,7 +4159,7 @@ def _has_legacy_stebbs_switches(physics: dict) -> bool:
     block = physics.get("stebbs")
     if block is None:
         return False
-    if not isinstance(block, Mapping) or set(block) <= {"value", "ref"}:
+    if not ledger.is_fold_block_mapping("ModelPhysics", "stebbs", block):
         return True
     return any(
         old != new and old in block for old, new in _stebbs_physics_leaf_renames()
@@ -4498,6 +4519,10 @@ class YamlUpgradeError(RuntimeError):
     """Raised when a YAML cannot be upgraded (no handler, missing signature, ...)."""
 
 
+class YamlGraphError(GraphError, YamlUpgradeError):
+    """Graph refusal at a converter boundary."""
+
+
 class YamlSpellingClashError(SpellingClashError, YamlUpgradeError):
     """Raised when the input YAML spells one field more than one way.
 
@@ -4506,84 +4531,59 @@ class YamlSpellingClashError(SpellingClashError, YamlUpgradeError):
     between two values; the message names every spelling and which is old.
     """
 
+    def __init__(self, location, clashes, *, fold_clashes=()):
+        self.fold_clashes = fold_clashes
+        super().__init__(location, clashes)
+
+    def __str__(self):
+        """Keep the converter specific STEBBS advice alongside the written keys."""
+        message = super().__str__()
+        if self.fold_clashes:
+            message += "; " + _fold_messages(self.fold_clashes)
+        for clash in self.clashes:
+            if clash.owner != "ModelPhysics":
+                continue
+            nested = [s.spelling.startswith("stebbs.") for s in clash.spellings]
+            if all(nested):
+                return f"Multiple nested STEBBS physics switches. {message}"
+            if any(nested):
+                return f"Both nested and flat STEBBS physics switches. {message}"
+        return message
+
+
+def _document_schema(cfg):
+    signature = _detect_signature(cfg) if isinstance(cfg, Mapping) else None
+    return _resolve_package_to_schema(signature) if signature else ""
+
+
+def _fold_messages(folds):
+    return "; ".join(f"{path}: {error}" for path, error in folds)
+
 
 def _refuse_spelling_clashes(cfg: dict) -> None:
-    """Refuse *cfg*, as written, if it spells a field twice (by ledger identity)."""
-    clashes = find_spelling_clashes(cfg)
+    """Report independent ledger and fold conflicts in one refusal."""
+    found = scan_entry_clashes(cfg, schema=_document_schema(cfg))
+    clashes = tuple(item.ledger_clash for item in found if item.ledger_clash)
+    folds = tuple((item.path, str(item.error)) for item in found if not item.ledger_clash)
     if clashes:
-        raise YamlSpellingClashError(clashes[0].location, clashes)
+        raise YamlSpellingClashError(clashes[0].location, clashes, fold_clashes=folds)
+    if folds:
+        error = YamlUpgradeError(_fold_messages(folds))
+        error.fold_clashes = folds
+        raise error
 
 
-# How many entries YAML aliases (and merge keys) may repeat when a document
-# is read. Sharing a few blocks between sites stays far below it; an alias
-# bomb (nested aliases that each repeat the last level many times) or a long
-# chain of merge keys passes it at once.
-_ALIAS_EXPANSION_LIMIT = 1_000_000
-
-
-def _expanded_size(root: yaml.Node) -> tuple[int, int]:
-    """Return (entries once every alias is expanded, distinct entries) of a node graph.
-
-    Counted on the composed graph, before any Python object is built, so
-    the count bounds the work of construction (merge keys included) as well
-    as of :func:`_detached`. Each node is sized once, so the count costs one
-    pass over the graph however far the aliases would expand; a node an
-    alias names again adds its size again. A recursive alias raises
-    :class:`YamlUpgradeError`.
-    """
-    sizes: dict[int, int] = {}
-    open_nodes: set[int] = set()
-
-    def size(node: yaml.Node) -> int:
-        key = id(node)
-        if key in sizes:
-            return sizes[key]
-        if key in open_nodes:
-            raise YamlUpgradeError(
-                "The YAML holds a recursive alias (a mapping or list that "
-                "contains itself); the converter cannot write it out."
-            )
-        open_nodes.add(key)
-        if isinstance(node, yaml.MappingNode):
-            children = [part for pair in node.value for part in pair]
-        elif isinstance(node, yaml.SequenceNode):
-            children = node.value
-        else:
-            children = []
-        total = 1 + sum(size(child) for child in children)
-        open_nodes.discard(key)
-        sizes[key] = total
-        return total
-
-    expanded = size(root)
-    return expanded, len(sizes)
+_ALIAS_EXPANSION_LIMIT = MAX_REPEATED_ENTRIES
 
 
 def load_yaml_bounded(text: str) -> object:
-    """Read YAML *text* as ``yaml.safe_load`` does, refusing an alias bomb first.
-
-    The document is composed and its expanded size measured on the node
-    graph before any Python object is built: more than
-    :data:`_ALIAS_EXPANSION_LIMIT` repeated entries (aliases and merge keys
-    included), or a recursive alias, raises :class:`YamlUpgradeError`.
-    Malformed YAML raises ``yaml.YAMLError`` as ``yaml.safe_load`` does.
-    Places an alias names still share one Python object.
-    """
-    loader = yaml.SafeLoader(text)
+    """Check composed aliases and explicit keys before construction."""
     try:
-        root = loader.get_single_node()
-        if root is None:
-            return None
-        expanded, distinct = _expanded_size(root)
-        if expanded - distinct > _ALIAS_EXPANSION_LIMIT:
-            raise YamlUpgradeError(
-                "The YAML's aliases expand to more than "
-                f"{_ALIAS_EXPANSION_LIMIT:,} repeated entries; the converter "
-                "refuses it rather than expand it."
-            )
-        return loader.construct_document(root)
-    finally:
-        loader.dispose()
+        return load_user_yaml(text, limit=_ALIAS_EXPANSION_LIMIT)
+    except GraphError as exc:
+        raise YamlGraphError(str(exc)) from exc
+    except DuplicateKeyError as exc:
+        raise YamlUpgradeError(str(exc)) from exc
 
 
 def _load_detached(text: str) -> object:
@@ -4599,85 +4599,16 @@ def _load_detached(text: str) -> object:
     return _detached(load_yaml_bounded(text))
 
 
-def _expanded_python_size(root: object) -> tuple[int, int]:
-    """Return (expanded entries, distinct entries) for a Python dict/list graph.
-
-    Mirrors :func:`_expanded_size` on composed YAML nodes: each distinct
-    container is sized once with cycle detection, so shared scalar-heavy
-    containers (for example a large list referenced many times) are measured
-    and rejected before any copying takes place.
-    """
-    sizes: dict[int, int] = {}
-    open_ids: set[int] = set()
-    distinct = 0
-
-    def size(node: object) -> int:
-        nonlocal distinct
-        if not isinstance(node, (dict, list)):
-            return 1
-        key = id(node)
-        if key in sizes:
-            return sizes[key]
-        if key in open_ids:
-            raise YamlUpgradeError(
-                "The YAML holds a recursive alias (a mapping or list that "
-                "contains itself); the converter cannot write it out."
-            )
-        open_ids.add(key)
-        try:
-            distinct += 1
-            total = 1
-            if isinstance(node, dict):
-                for _name, value in node.items():
-                    distinct += 1
-                    total += 1
-                    if isinstance(value, (dict, list)):
-                        total += size(value)
-                    else:
-                        distinct += 1
-                        total += 1
-            else:
-                for value in node:
-                    if isinstance(value, (dict, list)):
-                        total += size(value)
-                    else:
-                        distinct += 1
-                        total += 1
-        finally:
-            open_ids.discard(key)
-        sizes[key] = total
-        return total
-
-    expanded = size(root)
-    if not isinstance(root, (dict, list)):
-        distinct = 1
-    return expanded, distinct
-
-
 def _detached(cfg: object) -> object:
-    """Return a copy of *cfg* in which no two places share a mapping or list.
-
-    Preflights the Python object graph for cyclic containers and bounds total
-    repeated entries by :data:`_ALIAS_EXPANSION_LIMIT` before copying, so
-    direct Python-dict callers of :func:`migrate_document` are protected
-    identically to YAML-text callers.
-    """
-    expanded, distinct = _expanded_python_size(cfg)
-    if expanded - distinct > _ALIAS_EXPANSION_LIMIT:
-        raise YamlUpgradeError(
-            "The YAML's aliases expand to more than "
-            f"{_ALIAS_EXPANSION_LIMIT:,} repeated entries; the converter "
-            "refuses it rather than expand it."
-        )
-
-    def copy_node(node: object) -> object:
-        if isinstance(node, dict):
-            return {name: copy_node(value) for name, value in node.items()}
-        if isinstance(node, list):
-            return [copy_node(value) for value in node]
-        return node
-
-    return copy_node(cfg)
+    """Isolate all occurrences before scanning, even for frozen input."""
+    try:
+        document = detached_copy(cfg, limit=_ALIAS_EXPANSION_LIMIT)
+        check_entry_label(document)
+        return document
+    except GraphError as exc:
+        raise YamlGraphError(str(exc)) from exc
+    except ValueError as exc:
+        raise YamlUpgradeError(str(exc)) from exc
 
 
 def _detect_signature(cfg: dict) -> str | None:
@@ -4690,7 +4621,8 @@ def _detect_signature(cfg: dict) -> str | None:
     """
     for key in ("schema_version", "version", "config_version"):
         if key in cfg:
-            return str(cfg[key])
+            value = cfg[key]
+            return None if isinstance(value, (Mapping, list, tuple)) else str(value)
     return None
 
 
@@ -4729,6 +4661,13 @@ def to_current_schema(document) -> CurrentSchemaDocument:
     ``YamlUpgradeError``: its fields cannot be assumed to mean what today's
     fields mean.
     """
+    document = _detached(document)
+    _refuse_spelling_clashes(document)
+    return _to_current_schema_unchecked(document)
+
+
+def _to_current_schema_unchecked(document) -> CurrentSchemaDocument:
+    """Convert the winners of a completed entry scan."""
     if not isinstance(document, dict) or "schema_version" not in document:
         return CurrentSchemaDocument(document)
     raw_label = document["schema_version"]
@@ -4759,16 +4698,12 @@ def to_current_schema(document) -> CurrentSchemaDocument:
     # A list whose items are not mappings cannot be converted either.
     sites = document.get("sites")
     if sites is not None and not isinstance(sites, list):
-        return CurrentSchemaDocument(document, source_label=label)
-    if isinstance(sites, list) and not all(isinstance(s, dict) for s in sites):
-        raise YamlUpgradeError(
-            "sites must be a list of mappings before the document can be "
-            f"converted from schema {label}"
-        )
+        _check_migration_shape(document)
+        return CurrentSchemaDocument(document)
     messages: list = []
     token = _LOG_SINK.set(messages)
     try:
-        converted = apply_migration_handler(handler, deepcopy(document))
+        converted = _run_migration(document, [((source, CURRENT_SCHEMA_VERSION), handler)])
     finally:
         _LOG_SINK.reset(token)
     converted["schema_version"] = CURRENT_SCHEMA_VERSION
@@ -4806,34 +4741,83 @@ def migrate_document(
     migration_context: object = None,
     log: Callable[[str], None] | None = None,
 ) -> dict:
-    """Migrate *document* from schema *from_schema* to *to_schema*.
-
-    The single entry point for converter migrations: ``upgrade_yaml``
-    (``suews convert``), ``SchemaMigrator.migrate`` (``suews schema migrate``)
-    and the paired YAML and forcing conversion (``suews convert --forcing``)
-    all call it, including when the document is already at *to_schema*.
-
-    Detaches shared containers (:func:`_detached`), refuses any unguarded
-    spelling clash (:func:`_refuse_spelling_clashes`) on the document as
-    written before any step runs, optionally constructs *migration_context*
-    from the checked document when callable, applies each step in order, and
-    stamps ``schema_version`` to *to_schema* on mapping results.
-    """
+    """Scan the document under its declared source label before migration."""
     document = _detached(document)
-    _refuse_spelling_clashes(document)
-    if callable(migration_context):
-        migration_context = migration_context(document)
+    view = {**document, "schema_version": from_schema} if isinstance(document, Mapping) else document
+    _refuse_spelling_clashes(view)
     if steps is None:
         steps = _resolve_handler_chain(from_schema, to_schema)
+    result = _run_migration(document, steps, migration_context=migration_context, log=log)
+    result["schema_version"] = to_schema
+    return result
+
+
+def _check_migration_shape(document):
+    """Check only containers common to the historical migration routes."""
+    errors = []
+
+    def mapping(value, path):
+        if isinstance(value, Mapping):
+            return True
+        errors.append(f"{path} must be a mapping (got {type(value).__name__})")
+        return False
+
+    if not isinstance(document, Mapping):
+        raise YamlUpgradeError("root must be a mapping")
+    model = document.get("model", {})
+    if not isinstance(model, Mapping):
+        errors.append("model must be a mapping")
+    else:
+        for key in ("control", "physics"):
+            if key in model and not isinstance(model[key], Mapping):
+                errors.append(f"model.{key} must be a mapping")
+    sites = document.get("sites", [])
+    if sites is None:
+        errors.append("sites must be a list of mappings")
+    if isinstance(sites, list):
+        for index, site in enumerate(sites):
+            path = f"sites[{index}]"
+            if mapping(site, path):
+                props = site.get("properties", {})
+                if mapping(props, f"{path}.properties"):
+                    # Historical surface handlers silently skip malformed land cover.
+                    mapping(props.get("land_cover", {}), f"{path}.properties.land_cover")
+            else:
+                errors.append(f"sites must be a list of mappings (invalid {path})")
+    if errors:
+        raise YamlUpgradeError("; ".join(errors))
+
+
+def _run_migration(document, steps, *, migration_context=None, log=None):
+    """Check the detached document before a context or handler sees it."""
+    _check_migration_shape(document)
+    # Legacy handlers iterate sites. Preserve malformed non-list values for
+    # public list_type diagnostics without exposing them to those handlers.
+    invalid_sites = None
+    if "sites" in document and not isinstance(document["sites"], list):
+        invalid_sites = document["sites"]
+        document = {**document, "sites": []}
+    if callable(migration_context):
+        try:
+            migration_context = migration_context(document)
+        except (AttributeError, TypeError, KeyError, IndexError) as exc:
+            raise YamlUpgradeError(
+                f"unexpected structure while preparing migration context: {exc}"
+            ) from exc
     for (step_from, step_to), handler in steps:
+        name = getattr(handler, "__name__", type(handler).__name__)
         if log is not None:
-            name = getattr(handler, "__name__", type(handler).__name__)
             log(f"{step_from} -> {step_to}: {name}")
-        document = apply_migration_handler(
-            handler, document, migration_context=migration_context
-        )
-    if isinstance(document, dict):
-        document["schema_version"] = to_schema
+        try:
+            document = apply_migration_handler(
+                handler, document, migration_context=migration_context
+            )
+        except (AttributeError, TypeError, KeyError, IndexError) as exc:
+            raise YamlUpgradeError(
+                f"unexpected structure while converting {step_from} -> {step_to} ({name}): {exc}"
+            ) from exc
+    if invalid_sites is not None:
+        document["sites"] = invalid_sites
     return document
 
 
@@ -4860,10 +4844,14 @@ def upgrade_yaml(
     output_path = Path(output_path)
 
     with input_path.open("r", encoding="utf-8") as f:
-        cfg = _load_detached(f.read()) or {}
+        cfg = _load_detached(f.read())
+    if not isinstance(cfg, dict):
+        raise YamlUpgradeError("root must be a mapping")
 
     signature = _detect_signature(cfg)
-    _refuse_spelling_clashes(cfg)
+    _refuse_spelling_clashes(
+        cfg if from_ver is None else {**cfg, "schema_version": from_ver}
+    )
 
     if from_ver is None:
         if signature is None:
@@ -4898,10 +4886,9 @@ def upgrade_yaml(
             f"{output_path}."
         )
 
-    cfg = migrate_document(
+    cfg = _run_migration(
         cfg,
-        source_schema,
-        target_schema,
+        _resolve_handler_chain(source_schema, target_schema),
         migration_context=migration_context,
         log=lambda step: _log(f"[yaml-upgrade] Applying handler {step}"),
     )

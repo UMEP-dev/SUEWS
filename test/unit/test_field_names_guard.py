@@ -1,24 +1,43 @@
 """Guard tests for the single field-name ledger (#2690).
 
-Verifies the ledger-consumer retirement scope of #2690:
+Verifies the ledger consumers and validation entry contract of #2690:
 
 1. No old-to-new field-name mapping literal exists outside ``field_names.tsv`` /
    ``field_names.py``, and ``field_renames.py`` is gone and unimported.
 2. Every consumer view derived from the ledger matches the ledger.
+3. Validation and loader routes scan written clashes exactly once.
 """
 
 from __future__ import annotations
 
 import ast
+import builtins
 from collections import Counter
+from collections.abc import Generator
+from contextlib import contextmanager
+from copy import deepcopy
+from importlib.resources import files
 import importlib.util
+import io
 from itertools import combinations
+import json
 from pathlib import Path
+import re
 import sys
+from types import MappingProxyType
 
+from click.testing import CliRunner
 import pandas as pd
 import pytest
+import yaml
 
+from supy.cmd.validate_config import cli as validate_cli, validate_single_file
+from supy.data_model.configuration import (
+    CURRENT_SCHEMA_VERSION,
+    update_yaml_schema_version,
+    validate_config_against_schema,
+)
+from supy.data_model.configuration.migration import SchemaMigrator
 from supy.data_model.core import (
     config as cfg_mod,
     field_names as fn,
@@ -29,10 +48,19 @@ from supy.data_model.core import (
 import supy.data_model.core.df_column_renames as df_renames
 from supy.data_model.core.type import resolve_rsl_code
 import supy.data_model.doc_utils as docs_mod
+from supy.data_model.validation import engine, readiness, validate_config
 from supy.data_model.validation.core.yaml_helpers import get_value_safe
-from supy.data_model.validation.pipeline import structure_checks
+from supy.data_model.validation.pipeline import (
+    orchestrator,
+    structure_checks,
+    style_ledger,
+)
+from supy.data_model.validation.pipeline.document import ConfigDocument
+from supy.data_model.validation.rules.readonly_model import freeze_model
 from supy.data_model.validation.rules.typed_view import PhysicsView
+from supy.suews_checkpoint import CURRENT_CHECKPOINT_SCHEMA_VERSION, SUEWSCheckpoint
 from supy.util.converter import yaml_upgrade as yu
+from supy.util.converter.soil_forcing import convert_soil_observation_files
 
 pytestmark = [
     pytest.mark.unit,
@@ -838,3 +866,1559 @@ def test_r6_guard_detects_annotated_column_assignment():
 def test_r6_guard_detects_direct_same_name_fold():
     source = 'nested["setpoint"] = raw.pop("setpoint")'
     assert (1, "setpoint", "stebbs.setpoint") in _extract_string_pairs(source, "control.py")
+
+
+_SAMPLE_CONFIG = files("supy") / "sample_data" / "sample_config.yml"
+_RELEASE_2026_4 = _REPO_ROOT / "test" / "fixtures" / "release_configs" / "2026.4.3.yml"
+
+# ---------------------------------------------------------------------------
+# Guard 3: Each public route applies the ledger views once
+# ---------------------------------------------------------------------------
+
+
+class _CallLog(Counter):
+    def __init__(self):
+        super().__init__()
+        self.events = []
+        self.order = []
+        self.handler_depth = 0
+        self.fallback_depths = []
+
+
+@contextmanager
+def _profile_calls(
+    *targets: object,
+) -> Generator[_CallLog]:
+    """Profile only the selected Python functions, without replacing them."""
+    monitor = sys.monitoring
+    start, finish = monitor.events.PY_START, monitor.events.PY_RETURN
+    targets_by_code = {target.__code__: target for target in targets}
+    counts = _CallLog()
+
+    def on_call(code, _offset):
+        target = targets_by_code[code]
+        counts.events.append(target)
+        counts[target] += 1
+        if target is yu.apply_migration_handler:
+            counts.handler_depth += 1
+            counts.order.append(target)
+        elif target is readiness._resolve_config_model_from_raw:
+            counts.fallback_depths.append(counts.handler_depth)
+
+    def on_return(code, _offset, _result):
+        target = targets_by_code[code]
+        if target is yu.apply_migration_handler:
+            counts.handler_depth -= 1
+        else:
+            counts.order.append(target)
+
+    tool = next(index for index in range(6) if monitor.get_tool(index) is None)
+    monitor.use_tool_id(tool, "entry order")
+    try:
+        monitor.register_callback(tool, start, on_call)
+        monitor.register_callback(tool, finish, on_return)
+        for code in targets_by_code:
+            monitor.set_local_events(tool, code, start | finish)
+        yield counts
+    finally:
+        for code in targets_by_code:
+            monitor.set_local_events(tool, code, 0)
+        monitor.register_callback(tool, start, None)
+        monitor.register_callback(tool, finish, None)
+        monitor.free_tool_id(tool)
+
+
+def test_pr2a_converter_applies_ledger_views_once(tmp_path: Path) -> None:
+    """File conversion scans the ledger once before its migration chain."""
+    path = tmp_path / "older.yml"
+    path.write_text(_RELEASE_2026_4.read_text(encoding="utf-8"), encoding="utf-8")
+    with _profile_calls(*_ENTRY_CALLS, yu._run_migration) as calls:
+        yu.upgrade_yaml(path, tmp_path / "converted.yml", from_ver="2026.4.3")
+    _assert_entry_order(calls, migrate=True)
+    assert calls[yu._run_migration] == 1
+    assert calls.events.index(fn.find_spelling_clashes) < calls.events.index(yu._run_migration)
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        "yaml",
+        "dict",
+        "converter",
+        "memory",
+        "mapping",
+        "published",
+        "cli",
+        "dryrun",
+        "helper",
+    ],
+)
+@pytest.mark.parametrize("label", ["2026.6.dev24", CURRENT_SCHEMA_VERSION])
+def test_pr2a_public_routes_apply_ledger_views_once(tmp_path, route, label):
+    """Every accepting loader and validator scans once, before any conversion."""
+    cfg = _load_sample()
+    cfg["schema_version"] = label
+    if label != CURRENT_SCHEMA_VERSION:
+        cfg["model"]["physics"]["netradiationmethod"] = cfg["model"]["physics"].pop(
+            "net_radiation"
+        )
+    path = tmp_path / "input.yml"
+    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    targets = (
+        *_ENTRY_CALLS,
+        yu._migrate_2026_6_dev24_to_2026_6_dev25,
+    )
+    with _profile_calls(*targets) as calls:
+        if route == "yaml":
+            cfg_mod.SUEWSConfig.from_yaml(str(path))
+        elif route == "dict":
+            cfg_mod.SUEWSConfig.from_dict(cfg)
+        elif route == "converter":
+            yu.to_current_schema(cfg)
+        elif route in {"memory", "mapping", "published"}:
+            assert validate_config(
+                cfg if route == "mapping" else path, write_outputs=route == "published"
+            ).is_valid
+        elif route in {"cli", "dryrun"}:
+            result = CliRunner().invoke(
+                validate_cli,
+                [
+                    "--forcing",
+                    "off",
+                    "--format",
+                    "json",
+                    "--stop-on-error",
+                    *(["--dry-run"] if route == "dryrun" else []),
+                    str(path),
+                ],
+            )
+            assert result.exit_code == 0, result.output
+        else:
+            assert validate_single_file(path, {})[0]
+    _assert_entry_order(
+        calls, migrate=label != CURRENT_SCHEMA_VERSION,
+        scan_in_converter=route in {"yaml", "dict", "converter"},
+    )
+    if label != CURRENT_SCHEMA_VERSION:
+        migrate = yu._migrate_2026_6_dev24_to_2026_6_dev25
+        assert calls.events.index(fn.find_spelling_clashes) < calls.events.index(migrate)
+    assert calls[yu._migrate_2026_6_dev24_to_2026_6_dev25] == (
+        label != CURRENT_SCHEMA_VERSION
+    )
+
+
+def _load_sample() -> dict:
+    return yaml.safe_load(_SAMPLE_CONFIG.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("selector", [None, "A", "B", "C", "AB", "AC", "BC"])
+def test_published_updated_yaml_writes_current_spelling_after_older_schema_conversion(
+    tmp_path: Path,
+    selector: str | None,
+) -> None:
+    """An older-labelled file is converted once at entry; the published YAML keeps the current spelling."""
+    case_dir = tmp_path / "case_older"
+    case_dir.mkdir()
+    older_doc = deepcopy(_load_sample())
+    older_doc["schema_version"] = "2026.6.dev24"
+    older_doc["model"]["physics"]["netradiationmethod"] = older_doc["model"][
+        "physics"
+    ].pop("net_radiation")
+    older_path = case_dir / "older_dev24.yml"
+    older_path.write_text(yaml.safe_dump(older_doc, sort_keys=False), encoding="utf-8")
+
+    if selector is None:
+        result = CliRunner().invoke(
+            validate_cli,
+            ["--forcing", "off", "--format", "json", str(older_path)],
+        )
+        assert result.exit_code == 0, result.output
+    else:
+        with pytest.warns(DeprecationWarning):
+            report = validate_config(older_path, pipeline=selector, write_outputs=True)
+        assert report.is_valid
+
+    updated_path = older_path.with_name(f"updated_{older_path.name}")
+    assert updated_path.exists(), list(case_dir.iterdir())
+    published_doc = yaml.safe_load(updated_path.read_text(encoding="utf-8"))
+    assert published_doc["schema_version"] == CURRENT_SCHEMA_VERSION
+    assert "net_radiation" in published_doc["model"]["physics"]
+    assert "netradiationmethod" not in published_doc["model"]["physics"]
+
+
+def test_non_abc_pipelines_report_ledger_ranked_clashes(tmp_path: Path) -> None:
+    """Non-ABC publication reports clashes and retains both written spellings."""
+    base = deepcopy(_load_sample())
+    base["model"]["physics"]["netradiationmethod"] = 3
+    base["model"]["physics"]["net_radiation"] = 3
+
+    # Library in-memory pipeline="A" and pipeline="B"
+    mem_path = tmp_path / "clash_mem.yml"
+    mem_path.write_text(yaml.safe_dump(base, sort_keys=False), encoding="utf-8")
+    with pytest.warns(DeprecationWarning):
+        rep_a = validate_config(mem_path, pipeline="A")
+    assert any(i.code == "A.PIPELINE.SPELLING_CLASH" for i in rep_a.errors)
+
+    with pytest.warns(DeprecationWarning):
+        rep_b = validate_config(mem_path, pipeline="B")
+    assert any(i.code == "B.PIPELINE.SPELLING_CLASH" for i in rep_b.errors)
+
+    # CLI published -p A reports A.PIPELINE.SPELLING_CLASH and preserves both keys
+    dir_a = tmp_path / "cli_a"
+    dir_a.mkdir()
+    path_a = dir_a / "clash_a.yml"
+    path_a.write_text(yaml.safe_dump(base, sort_keys=False), encoding="utf-8")
+    res_a = CliRunner().invoke(
+        validate_cli,
+        ["-p", "A", "--forcing", "off", "--format", "json", str(path_a)],
+    )
+    assert res_a.exit_code != 0, res_a.output
+    report_a_json = json.loads(
+        path_a.with_name(f"report_{path_a.stem}.json").read_text(encoding="utf-8")
+    )
+    codes_a = {
+        issue.get("code")
+        for phase in report_a_json.get("phases", [])
+        for issue in phase.get("issues", [])
+    }
+    assert "A.PIPELINE.SPELLING_CLASH" in codes_a, codes_a
+    updated_a = yaml.safe_load(
+        path_a.with_name(f"updatedA_{path_a.name}").read_text(encoding="utf-8")
+    )
+    assert "netradiationmethod" in updated_a["model"]["physics"]
+    assert "net_radiation" in updated_a["model"]["physics"]
+
+
+def test_clash_suppresses_science_fixes(tmp_path: Path) -> None:
+    """Science-fix publication retains raw values when a spelling clash exists."""
+    base = _load_sample()
+    base["model"]["physics"].update(netradiationmethod=3, net_radiation=3)
+    # CLI published -p B --science-fixes apply reports B.PIPELINE.SPELLING_CLASH
+    # and suppresses science-fix application on a clashing file.
+    dir_b = tmp_path / "cli_b"
+    dir_b.mkdir()
+    path_b = dir_b / "clash_b.yml"
+    cfg_b = deepcopy(base)
+    # Introduce a Phase B auto-fixable issue (sfr sum != 1) alongside the clash.
+    cfg_b["sites"][0]["properties"]["land_cover"]["paved"]["sfr"]["value"] = 0.99
+    path_b.write_text(yaml.safe_dump(cfg_b, sort_keys=False), encoding="utf-8")
+    res_b = CliRunner().invoke(
+        validate_cli,
+        [
+            "-p",
+            "B",
+            "--science-fixes",
+            "apply",
+            "--format",
+            "json",
+            str(path_b),
+        ],
+    )
+    assert res_b.exit_code != 0, res_b.output
+    report_b_json = json.loads(
+        path_b.with_name(f"report_{path_b.stem}.json").read_text(encoding="utf-8")
+    )
+    codes_b = {
+        issue.get("code")
+        for phase in report_b_json.get("phases", [])
+        for issue in phase.get("issues", [])
+    }
+    assert "B.PIPELINE.SPELLING_CLASH" in codes_b, codes_b
+    applied_fixes_b = [
+        issue
+        for phase in report_b_json.get("phases", [])
+        for issue in phase.get("issues", [])
+        if issue.get("fix_applied") is True
+    ]
+    assert applied_fixes_b == [], applied_fixes_b
+
+    updated_b = yaml.safe_load(
+        path_b.with_name(f"updatedB_{path_b.name}").read_text(encoding="utf-8")
+    )
+    assert {"netradiationmethod", "net_radiation"} <= updated_b["model"][
+        "physics"
+    ].keys()
+    mem_path = tmp_path / "memory.yml"
+    mem_path.write_text(yaml.safe_dump(base), encoding="utf-8")
+    for selector in ("B", "C", "BC"):
+        with pytest.warns(DeprecationWarning):
+            report = validate_config(mem_path, pipeline=selector, write_outputs=True)
+        assert any(
+            i.code == f"{selector[0]}.PIPELINE.SPELLING_CLASH" for i in report.errors
+        )
+        published = yaml.safe_load(
+            mem_path.with_name(f"updated_{mem_path.name}").read_text(encoding="utf-8")
+        )
+        assert {"netradiationmethod", "net_radiation"} <= published["model"][
+            "physics"
+        ].keys()
+
+
+_ENTRY_CALLS = (
+    engine.find_spelling_clashes,
+    fn.find_spelling_clashes,
+    yu.to_current_schema,
+    yu.apply_migration_handler,
+)
+
+
+def _assert_entry_order(calls, *, migrate, scan_in_converter=False):
+    for scan in (engine.find_spelling_clashes, fn.find_spelling_clashes):
+        assert calls[scan] == 1
+        if migrate:
+            assert calls[yu.apply_migration_handler] > 0
+            assert calls.order.index(scan) < calls.order.index(yu.apply_migration_handler)
+        else:
+            assert calls[yu.apply_migration_handler] == 0
+    assert calls[yu.to_current_schema] <= 1
+    if migrate and calls[yu.to_current_schema]:
+        converter = calls.events.index(yu.to_current_schema)
+        scan = calls.events.index(engine.find_spelling_clashes)
+        assert (converter < scan) == scan_in_converter
+
+
+@pytest.mark.parametrize("selector", ["A", "B", "C", "AB", "AC", "BC", "ABC"])
+@pytest.mark.parametrize("keep_going", [False, True])
+@pytest.mark.parametrize("snow", [0, 1])
+@pytest.mark.parametrize("label", [CURRENT_SCHEMA_VERSION, "2026.5", "2026.6.dev24"])
+@pytest.mark.parametrize("route", ["memory", "mapping", "staged", "cli"])
+@pytest.mark.parametrize("mode", ["public", "dev"])
+def test_policy_clashes_rank_raw_spellings_once(
+    tmp_path, selector, keep_going, snow, label, route, mode
+):
+    """All selectors judge policy on the public winner and retain clash evidence."""
+    cfg = _load_sample()
+    cfg["schema_version"] = label
+    cfg["model"]["physics"].update(snow=snow, snow_use=1 - snow)
+    path = tmp_path / "policy.yml"
+    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    with _profile_calls(*_ENTRY_CALLS) as calls:
+        if route == "cli":
+            result = CliRunner().invoke(
+                validate_cli,
+                [
+                    "--pipeline",
+                    selector,
+                    "--mode",
+                    mode,
+                    "--forcing",
+                    "off",
+                    "--format",
+                    "json",
+                    "--continue-on-error" if keep_going else "--stop-on-error",
+                    str(path),
+                ],
+            )
+            assert result.exit_code == 1, result.output
+            payload = json.loads(result.stdout)
+            text = json.dumps(payload)
+            codes = [e["code"] for e in payload["errors"]]
+            assert codes.count(f"{selector[0]}.PIPELINE.SPELLING_CLASH") == 1
+            restricted = (
+                "RESTRICTED_FEATURE" in text
+                or "experimental_features_restricted" in text
+            )
+            assert restricted == (bool(snow) and mode == "public"), text
+            if mode == "dev":
+                assert ("MODE.DEV.EXPERIMENTAL_FEATURE" in text) == bool(snow), text
+        else:
+            with pytest.warns(DeprecationWarning):
+                report = validate_config(
+                    cfg if route == "mapping" else path,
+                    pipeline=selector,
+                    mode=mode,
+                    forcing="off",
+                    continue_on_error=keep_going,
+                    write_outputs=route == "staged",
+                )
+            issues = [i for phase in report.phases for i in phase.issues]
+            assert sum(i.code.endswith("SPELLING_CLASH") for i in issues) == 1
+            assert any(i.code == "MODE.PUBLIC.RESTRICTED_FEATURE" for i in issues) == (
+                bool(snow) and mode == "public"
+            )
+            if mode == "dev":
+                assert any(
+                    i.code == "MODE.DEV.EXPERIMENTAL_FEATURE" for i in issues
+                ) == bool(snow)
+            assert not any("SCHEMA_VERSION" in i.code for i in issues)
+            assert "".join(p.phase for p in report.phases) == (
+                selector if keep_going else selector[0]
+            )
+    _assert_entry_order(calls, migrate=label != CURRENT_SCHEMA_VERSION)
+
+
+@pytest.mark.parametrize("selector", ["A", "B", "C", "AB", "AC", "BC", "ABC"])
+@pytest.mark.parametrize("label", ["2026.5", "2026.6.dev24"])
+@pytest.mark.parametrize("kind", ["forcing", "emissions"])
+@pytest.mark.parametrize("route", ["publication", "pipeline"])
+def test_old_schema_clashes_survive_conversion(
+    tmp_path, selector, label, kind, route
+):
+    """Conversion reports a clash once even for folded keys."""
+    from supy.data_model.validation.pipeline.orchestrator import run_pipeline  # ruff: ignore[import-outside-top-level]
+
+    cfg = _load_sample()
+    cfg["schema_version"] = label
+    if kind == "forcing":
+        cfg["model"]["control"].update(
+            forcing_file="loser.txt", forcing={"file": "winner.txt"}
+        )
+    else:
+        cfg["model"]["physics"].update(emissions=0, emissions_method=1)
+    path = tmp_path / "older.yml"
+    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    with _profile_calls(*_ENTRY_CALLS) as calls:
+        if route == "publication":
+            report, document = engine.ValidationEngine()._validate_in_memory(
+                path,
+                pipeline_norm=selector,
+                mode_norm="public",
+                forcing_norm="off",
+                fixes_norm="suggest",
+                continue_on_error=True,
+                want_document=True,
+            )
+            assert document is not None
+        else:
+            report = run_pipeline(
+                str(path), pipeline=selector, forcing="off", continue_on_error=True
+            )
+            updated = list(tmp_path.glob("updated*.yml"))
+            assert len(updated) == 1
+    _assert_entry_order(calls, migrate=True)
+    issues = [i for phase in report.phases for i in phase.issues]
+    assert sum(i.code.endswith("SPELLING_CLASH") for i in issues) == 1
+    assert not any("SCHEMA_VERSION" in i.code for i in issues)
+
+
+@pytest.mark.parametrize("selector", ["A", "B", "C", "AB", "AC", "BC", "ABC"])
+@pytest.mark.parametrize(
+    "case",
+    ["legacy_pair", "renamed_parent", "parent_pair", "stebbs_old", "stebbs_current"],
+)
+def test_entry_clash_regressions(tmp_path, selector, case):
+    cfg = _load_sample()
+    cfg["schema_version"] = (
+        CURRENT_SCHEMA_VERSION if case == "stebbs_current" else "2026.6.dev24"
+    )
+    physics = cfg["model"]["physics"]
+    control = cfg["model"]["control"]
+    if case == "legacy_pair":
+        physics.pop("net_radiation")
+        physics.update(netradiationmethod=3, net_radiation_method=3)
+    elif case == "renamed_parent":
+        control.pop("output", None)
+        control["output_file"] = {"path": "old", "dir": "new"}
+    elif case == "parent_pair":
+        control.update(output_file={"path": "old"}, output={"dir": "new"})
+    else:
+        physics["capacitance"] = 0
+        physics["stebbs"]["capacitance"] = 1
+    path = tmp_path / "clash.yml"
+    path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+    result = CliRunner().invoke(
+        validate_cli,
+        ["--pipeline", selector, "--forcing", "off", "--format", "json", str(path)],
+    )
+    assert result.exit_code == 1, result.output
+    payload = json.loads(result.stdout)
+    codes = [e["code"] for e in payload["errors"]]
+    assert codes.count(f"{selector[0]}.PIPELINE.SPELLING_CLASH") == 1
+    if case != "stebbs_current":
+        issues = payload["data"]["validation_report"]["phases"][0]["issues"]
+        warnings = [i["code"] for i in issues if i["severity"] == "WARNING"]
+        assert warnings.count(f"{selector[0]}.PIPELINE.SCHEMA_CONVERTED") == 1
+    assert not any(code.endswith("PIPELINE.SCHEMA_VERSION") for code in codes)
+
+
+@pytest.mark.parametrize("route", ["yaml", "dict", "converter"])
+@pytest.mark.parametrize("label", ["2026.6.dev24", CURRENT_SCHEMA_VERSION, None])
+def test_loader_entry_clash_rejection_once(tmp_path, route, label):
+    cfg = _load_sample()
+    if label is None:
+        cfg.pop("schema_version")
+    else:
+        cfg["schema_version"] = label
+    cfg["model"]["control"].update(forcing_file="old.txt", forcing={"file": "new.txt"})
+    path = tmp_path / "clash.yml"
+    path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+    with (
+        _profile_calls(*_ENTRY_CALLS) as calls,
+        pytest.raises((ValueError, yu.YamlUpgradeError), match="forcing_file"),
+    ):
+        if route == "yaml":
+            cfg_mod.SUEWSConfig.from_yaml(str(path))
+        elif route == "dict":
+            cfg_mod.SUEWSConfig.from_dict(cfg)
+        else:
+            yu.to_current_schema(cfg)
+    _assert_entry_order(calls, migrate=False)
+
+
+def _clash_path(tmp_path, cfg):
+    path = tmp_path / "clash.yml"
+    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("case", ["flat", "nested", "ohm", "snow"])
+def test_competing_spellings(tmp_path, case):
+    cfg = _load_sample()
+    cfg["schema_version"] = "2026.5"
+    physics = cfg["model"]["physics"]
+    block = physics
+    if case == "flat":
+        physics["stebbs"].pop("capacitance", None)
+        written = {"rcmethod": 0, "outer_cap_fraction": 1}
+    elif case == "nested":
+        block = physics["stebbs"]
+        written = {"outer_cap_fraction": 0, "capacitance": 1}
+    elif case == "ohm":
+        written = {"storage_heat": {"scheme": 1, "ohm_inc_qf": 1}, "ohm_inc_qf": 0}
+    else:
+        written = {"snow": 0, "snow_use": 1, "snowuse": 1}
+    block.update(written)
+    path = _clash_path(tmp_path, cfg)
+    report, _ = engine.validate_for_publication(path, forcing="off")
+    clashes = [i for i in report.errors if i.code == "A.PIPELINE.SPELLING_CLASH"]
+    assert len(clashes) == 1
+    assert not any(i.code.endswith("SCHEMA_VERSION") for i in report.errors)
+    for name in written:
+        assert name in clashes[0].message
+
+
+@pytest.mark.parametrize("staged", [False, True])
+@pytest.mark.parametrize("label", [CURRENT_SCHEMA_VERSION, "2026.6.dev24"])
+@pytest.mark.parametrize("mismatch", [True, False])
+def test_pr2a_r5_rejected_checkpoint(tmp_path, staged, label, monkeypatch, mismatch):
+    snapshots = []
+    resolve = readiness._resolve_config_model_from_raw
+
+    def record(raw_data, **kwargs):
+        snapshots.append(deepcopy(raw_data))
+        return resolve(raw_data, **kwargs)
+
+    monkeypatch.setattr(readiness, "_resolve_config_model_from_raw", record)
+    cfg = _load_sample()
+    cfg["schema_version"] = label
+    cfg["model"]["control"]["tstep"] = "invalid"
+    cfg["model"]["physics"].update(snow=0, snow_use=1)
+    path = _clash_path(tmp_path, cfg)
+    checkpoint = SUEWSCheckpoint(
+        checkpoint_schema_version=CURRENT_CHECKPOINT_SCHEMA_VERSION,
+        last_timestamp="2012-01-01T00:30:00",
+        grid_states={(999 if mismatch else 1): json.dumps({"state": {"members": {}}})},
+    )
+    checkpoint.validate_for_continuation()
+    with _profile_calls(
+        *_ENTRY_CALLS,
+        readiness._resolve_config_model_from_raw,
+    ) as calls:
+        if staged:
+            result = orchestrator.run_pipeline(
+                str(path), pipeline="ABC", forcing="off", checkpoint=checkpoint,
+                continue_on_error=True,
+            )
+        else:
+            result = validate_config(path, forcing="off", checkpoint=checkpoint)
+    [snapshot] = snapshots
+    assert snapshot["schema_version"] == CURRENT_SCHEMA_VERSION
+    assert snapshot["model"]["control"]["tstep"] == "invalid"
+    physics = snapshot["model"]["physics"]
+    assert physics["snow"] == 0
+    assert {"snow_use", "snowuse"}.isdisjoint(physics)
+    assert any(
+        issue.code == "C.RUNTIME.RESTART_GRID_MISMATCH"
+        for phase in result.phases for issue in phase.issues
+    ) is mismatch
+    assert calls[readiness._resolve_config_model_from_raw] == 1
+    _assert_entry_order(calls, migrate=label != CURRENT_SCHEMA_VERSION)
+    assert calls.fallback_depths == [0]
+    fallback = calls.events.index(readiness._resolve_config_model_from_raw)
+    assert all(calls.events.index(scan) < fallback for scan in _ENTRY_CALLS[:2])
+    if label != CURRENT_SCHEMA_VERSION:
+        assert max(i for i, event in enumerate(calls.events) if event is yu.apply_migration_handler) < fallback
+    issues = [i for phase in result.phases for i in phase.issues]
+    assert any(i.code == "A.PIPELINE.SPELLING_CLASH" for i in issues)
+
+
+def test_malformed_cli(tmp_path):
+    path = _clash_path(tmp_path, {"schema_version": "2026.6.dev8", "model": None})
+    result = CliRunner().invoke(validate_cli, ["--format", "json", str(path)])
+    assert result.exit_code == 1
+    payload = json.loads(result.stdout)
+    assert payload["status"] == "error"
+    assert payload["errors"][0]["code"] == "A.PIPELINE.SCHEMA_VERSION"
+    assert "model must be a mapping" in payload["errors"][0]["message"]
+
+
+@pytest.mark.parametrize("route", ["engine", "ABC", "C", "library-ABC", "library-C"])
+def test_unreadable_label(tmp_path, route):
+    cfg = _load_sample()
+    cfg["schema_version"] = "unreadable"
+    cfg["model"]["physics"].update(snow=0, snow_use=1)
+    path = _clash_path(tmp_path, cfg)
+    if route == "engine":
+        report, document = engine.validate_for_publication(path)
+        codes = [i.code for i in report.errors]
+        prefix = "A"
+    elif route.startswith("library-"):
+        selector = route.split("-")[1]
+        with pytest.warns(DeprecationWarning):
+            report = validate_config(path, pipeline=selector, write_outputs=True)
+        codes = [i.code for i in report.errors]
+        prefix = selector[0]
+    else:
+        result = CliRunner().invoke(
+            validate_cli, ["-p", route, "--format", "json", str(path)]
+        )
+        assert result.exit_code == 1
+        codes = [e["code"] for e in json.loads(result.stdout)["errors"]]
+        prefix = route[0]
+    assert sorted(codes) == [f"{prefix}.PIPELINE.SCHEMA_VERSION", f"{prefix}.PIPELINE.SPELLING_CLASH"]
+
+    if route == "engine":
+        assert document is not None
+        text = document.text
+    else:
+        [updated] = tmp_path.glob("updated*.yml")
+        text = updated.read_text(encoding="utf-8")
+    assert text == path.read_text(encoding="utf-8")
+    assert yaml.safe_load(text)["model"]["physics"] == cfg["model"]["physics"]
+
+
+def test_processor_gate(tmp_path, monkeypatch, capsys):
+    cfg = _load_sample()
+    cfg["model"]["physics"].update(snow=1, snowuse=0)
+    path = _clash_path(tmp_path, cfg)
+    monkeypatch.setattr(sys, "argv", ["processor", str(path), "-p", "C"])
+    with _profile_calls(engine.find_spelling_clashes, engine.check_public_mode_restrictions) as calls:
+        assert orchestrator.main() == 1
+    assert calls[engine.find_spelling_clashes] == 1
+    assert calls[engine.check_public_mode_restrictions] == 1
+    assert calls.events[0] is engine.find_spelling_clashes
+    output = capsys.readouterr().out
+    assert output.count("C.PIPELINE.SPELLING_CLASH") == 1
+    assert "Set snow_use" not in output
+
+
+def test_clash_snapshot(tmp_path, monkeypatch):
+    cfg = _load_sample()
+    cfg["model"]["physics"].update(snow=0, snow_use=1)
+    path = _clash_path(tmp_path, cfg)
+    original = Path.read_text
+    reads = []
+
+    def read_text(self, *args, **kwargs):
+        if self == path:
+            reads.append(self)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    orchestrator.run_pipeline(str(path), pipeline="C", forcing="off")
+    assert reads == [path]
+    assert yaml.safe_load(next(tmp_path.glob("updated*.yml")).read_text(encoding="utf-8")) == cfg
+
+
+@pytest.mark.parametrize("route", ["yaml", "dict", "converter"])
+def test_mixed_ohm_rejected_before_migration(tmp_path, route):
+    cfg = _load_sample()
+    cfg["schema_version"] = "2026.5"
+    cfg["model"]["physics"]["storage_heat"]["ohm_inc_qf"] = 1
+    path = _clash_path(tmp_path, cfg)
+    with (
+        _profile_calls(*_ENTRY_CALLS) as calls,
+        pytest.raises((ValueError, yu.YamlUpgradeError)) as caught,
+    ):
+        if route == "yaml":
+            cfg_mod.SUEWSConfig.from_yaml(str(path))
+        elif route == "dict":
+            cfg_mod.SUEWSConfig.from_dict(cfg)
+        else:
+            yu.to_current_schema(cfg)
+    _assert_entry_order(calls, migrate=False)
+    assert "storage_heat.ohm.include_qf" in str(caught.value)
+    assert "storage_heat.ohm_inc_qf" in str(caught.value)
+
+
+def test_retired_stebbs_aliases(tmp_path):
+    cfg = _load_sample()
+    cfg["schema_version"] = "2026.6.dev27"
+    block = cfg["model"]["physics"]["stebbs"]
+    block.update(parameters=1, parameter_source=2)
+    path = _clash_path(tmp_path, cfg)
+    with _profile_calls(*_ENTRY_CALLS) as calls:
+        report, _ = engine.validate_for_publication(path, forcing="off")
+    _assert_entry_order(calls, migrate=True)
+    [issue] = [i for i in report.errors if i.code.endswith("SPELLING_CLASH")]
+    assert issue.yaml_path == "model.physics.stebbs.parameters"
+    assert "parameter_source" in issue.message
+    assert not any(i.code.endswith("SCHEMA_VERSION") for i in report.errors)
+
+
+@pytest.mark.parametrize("library", [True, False])
+@pytest.mark.parametrize("selector", ["C", "AC"])
+def test_pr2a_staged_snapshot(tmp_path, monkeypatch, library, selector):
+    cfg = _load_sample()
+    if selector == "AC":
+        del cfg["model"]["physics"]["net_radiation"]
+    path = _clash_path(tmp_path, cfg)
+    reads = []
+
+    def observe(reader):
+        def tracked(file, *args, **kwargs):
+            if isinstance(file, (str, Path)) and Path(file) == path:
+                reads.append(reader.__name__)
+            return reader(file, *args, **kwargs)
+
+        return tracked
+
+    monkeypatch.setattr(builtins, "open", observe(builtins.open))
+    monkeypatch.setattr(Path, "read_text", observe(Path.read_text))
+    options = {"pipeline": selector, "forcing": "off", "continue_on_error": True}
+    if library:
+        with pytest.warns(DeprecationWarning):
+            report = validate_config(path, write_outputs=True, **options)
+    else:
+        report = orchestrator.run_pipeline(str(path), **options)
+    assert "".join(p.phase for p in report.phases) == selector
+    if selector == "AC":
+        assert report.phases[0].has_errors
+    assert len(reads) == 1, reads
+
+
+@pytest.mark.parametrize(
+    "label, physics, paths",
+    [
+        (
+            "2026.5",
+            {"storage_heat_method": {"scheme": 1, "ohm_inc_qf": 0}, "ohm_inc_qf": 1},
+            ("storage_heat_method.ohm_inc_qf", "ohm_inc_qf"),
+        ),
+        (
+            "2026.4",
+            {"stebbsmethod": {"value": 0}, "stebbs_method": {"value": 1}},
+            ("stebbsmethod", "stebbs_method"),
+        ),
+    ],
+)
+@pytest.mark.parametrize("route", ["mapping", "file"])
+def test_pr2a_historical_clash(tmp_path, label, physics, paths, route):
+    cfg = {"schema_version": label, "model": {"physics": physics}}
+    with _profile_calls(*_ENTRY_CALLS) as calls, pytest.raises(yu.YamlUpgradeError) as exc:
+        if route == "mapping":
+            yu.to_current_schema(cfg)
+        else:
+            yu.upgrade_yaml(_clash_path(tmp_path, cfg), tmp_path / "converted.yml")
+    _assert_entry_order(calls, migrate=False)
+    assert set(paths) <= set(re.findall(r"[a-z_]+(?:\.[a-z_]+)*", str(exc.value)))
+
+
+def test_pr2a_parse_failure_is_terminal(tmp_path):
+    path = tmp_path / "input.yml"
+    path.write_text("[broken", encoding="utf-8")
+
+    def replace_input(_message):
+        path.write_text(_SAMPLE_CONFIG.read_text(encoding="utf-8"), encoding="utf-8")
+
+    report = orchestrator.run_pipeline(str(path), pipeline="C", progress=replace_input)
+    assert [i.code for phase in report.phases for i in phase.issues] == [
+        "C.PIPELINE.YAML_PARSE_ERROR"
+    ]
+
+
+@pytest.mark.parametrize("text", ["null", "[]"])
+def test_pr2a_non_mapping_snapshot(tmp_path, text):
+    path = _clash_path(tmp_path, _load_sample())
+    report, _ = engine.validate_for_publication(path, pipeline="C", source_text=text)
+    assert any(i.code == "C.PIPELINE.YAML_NOT_MAPPING" for i in report.errors)
+    issues, _ = readiness.evaluate_runtime_readiness_for_config(
+        yaml.safe_load(text), source_path=path, forcing="off", phases=[], _entry_prepared=True
+    )
+    assert any("mapping is unavailable" in issue.message for issue in issues)
+
+
+def test_pr2a_bad_migration_shape(tmp_path):
+    cfg = {
+        "schema_version": "2026.6.dev8",
+        "model": {"physics": {"snow": 0, "snow_use": 1}},
+        "sites": [{"properties": None}],
+    }
+    path = _clash_path(tmp_path, cfg)
+    report, document = engine.validate_for_publication(path, forcing="off")
+    assert document.text == path.read_text(encoding="utf-8")
+    assert any(i.code.endswith("SPELLING_CLASH") for i in report.errors)
+    assert any("sites[0].properties" in i.message for i in report.errors)
+
+
+def test_pr2a_mutated_snapshot_label():
+    model = cfg_mod.SUEWSConfig.from_dict(_load_sample())
+    mutated = model.model_copy(update={"schema_version": "unreadable"})
+    with pytest.raises(ValueError, match="unreadable"):
+        mutated.revalidate()
+
+
+@pytest.mark.parametrize("text, path, marks", [
+    ("model:\n  physics:\n    stebbs:\n      enabled: false\n      'enabled': true\n",
+     "model.physics.stebbs.enabled", ((3, 6), (4, 6))),
+    ("sites:\n- &site {x: 1, x: 1}\n- *site\n", "sites[0].x", ((1, 9), (1, 15))),
+    ("1: a\n1.0: b\n", "1.0", ((0, 0), (1, 0))),
+    ("model: {<<: {x: 1, x: 2}}", "model.<<.x", ((0, 13), (0, 19))),
+])
+def test_pr2a_r5_duplicates(tmp_path, text, path, marks):
+    source = tmp_path / "input.yml"
+    source.write_text(text, encoding="utf-8")
+    target = tmp_path / "out.yml"
+    with _profile_calls(yu.apply_migration_handler) as calls:
+        with pytest.raises(yaml.constructor.ConstructorError) as caught:
+            cfg_mod.SUEWSConfig.from_yaml(str(source))
+        error = caught.value
+        assert error.path == path
+        assert tuple((m.line, m.column) for m in (error.first_mark, error.problem_mark)) == marks
+        for selector in ("A", "C", "ABC"):
+            [issue] = validate_config(source, pipeline=selector).errors
+            assert issue.code == f"{selector[0]}.PIPELINE.YAML_PARSE_ERROR"
+            assert issue.yaml_path == path
+            assert f"line {marks[1][0] + 1}" in issue.message
+        with pytest.raises(yu.YamlUpgradeError) as refused:
+            yu.upgrade_yaml(source, target)
+        assert isinstance(refused.value.__cause__, type(error))
+    assert calls[yu.apply_migration_handler] == 0
+    assert not target.exists()
+    assert source.read_text(encoding="utf-8") == text
+
+
+def test_pr2a_r5_merge_controls():
+    data = cfg_mod.load_user_yaml(
+        "a: &a {k: 1}\nb: &b {k: 2}\nc: {<<: *a, k: 3}\n"
+        "d: {k: 4, <<: *a}\ne: {<<: [*a, *b]}\nf: &f {<<: *f}\ng: {'<<': 5}"
+    )
+    assert [data[k]["k"] for k in "cde"] == [3, 4, 1]
+    assert data["f"] == {}
+    assert data["g"] == {"<<": 5}
+
+
+def test_pr2a_r5_shared_anchor(tmp_path, monkeypatch):
+    text = (_RELEASE_2026_4.parent / "2026.6.5.yml").read_text(encoding="utf-8")
+    text = text.replace("file:\n        value: Kc_2012_data_60.txt",
+                        "file: &shared\n        value: provided", 1)
+    text = text.replace("frontal_area_index: observed", "frontal_area_index: *shared", 1)
+    cfg = yaml.safe_load(text)
+    before = deepcopy(cfg)
+    source, target = tmp_path / "shared.yml", tmp_path / "result.yml"
+    source.write_text(text, encoding="utf-8")
+
+    def check(document):
+        model = document["model"]
+        assert model["physics"]["frontal_area_index"] == {"value": "observed"}
+        assert model["control"]["forcing"]["file"] == {"value": "provided"}
+
+    yu.upgrade_yaml(source, target)
+    check(yaml.safe_load(target.read_text(encoding="utf-8")))
+    check(yu.migrate_document(cfg, "2026.5"))
+    check(yu.to_current_schema(cfg).document)
+    for obj in (cfg_mod.SUEWSConfig.from_yaml(str(source)), cfg_mod.SUEWSConfig.from_dict(cfg)):
+        assert obj.model.physics.frontal_area_index.value.name == "OBSERVED"
+        assert obj.model.control.forcing.file.value == "provided"
+
+    seen = []
+    prepare = engine._prepare_validation_entry
+
+    def capture(*args, **kwargs):
+        result = prepare(*args, **kwargs)
+        seen.append(deepcopy(result.document))
+        return result
+
+    monkeypatch.setattr(engine, "_prepare_validation_entry", capture)
+    validate_config(source)
+    validate_config(cfg)
+    orchestrator.run_pipeline(str(source), pipeline="BC", forcing="off")
+    assert len(seen) == 3
+    for document in seen:
+        check(document)
+    assert cfg == before
+    assert cfg["model"]["physics"]["frontal_area_index"] is cfg["model"]["control"]["forcing"]["file"]
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+@pytest.mark.parametrize("nested", [None, {"enabled": False}, {"capacitance": 1}])
+def test_pr2a_r5_master(tmp_path, nested, reverse, monkeypatch):
+    keys = ["stebbs_method", "stebbsmethod"]
+    preferred = "stebbs_method"
+    physics = {key: 2 if key == preferred else 0 for key in keys}
+    if nested is not None:
+        physics["stebbs"] = nested
+    if reverse:
+        physics = dict(reversed(physics.items()))
+    cfg = {"schema_version": "2026.4", "model": {"physics": physics}}
+    with pytest.raises(yu.YamlSpellingClashError):
+        yu.upgrade_yaml(_clash_path(tmp_path, cfg), tmp_path / "converted.yml")
+    with pytest.raises(ValueError):
+        cfg_mod.SUEWSConfig.from_dict(cfg)
+    decomposed = []
+    decompose = yu._decompose_stebbs_master_value
+
+    def record(value):
+        result = decompose(value)
+        decomposed.append(deepcopy(result))
+        return result
+
+    monkeypatch.setattr(yu, "_decompose_stebbs_master_value", record)
+    entry = engine._prepare_validation_entry(cfg, cfg, None, first_phase="A")
+    [clash] = entry.clashes
+    assert entry.refusal is None
+    ranked = entry.ranked["model"]["physics"]
+    block = entry.document["model"]["physics"]["stebbs"]
+    if nested is not None:
+        assert clash.keep == "model.physics.stebbs.enabled"
+        assert set(clash.removals) == {"model.physics." + k for k in keys}
+        assert ranked == {"stebbs": nested} and block == nested
+        assert not engine.check_public_mode_restrictions(entry.document)
+        assert not decomposed
+    else:
+        assert ranked == {preferred: 2}
+        assert decomposed == [({"value": True}, {"value": 2})]
+        assert block["enabled"] == {"value": True}
+        assert "parameters" not in block
+
+
+def test_pr2a_r5_output(tmp_path, capsys):
+    control = {"output_file": {"path": "old"}, "output": {"dir": "new"}}
+    cfg = {"schema_version": "2026.6.dev24", "model": {"control": control}}
+    target = tmp_path / "converted.yml"
+    with _profile_calls(yu.apply_migration_handler) as calls:
+        with pytest.raises(ValueError, match="output_file"):
+            cfg_mod.SUEWSConfig.from_dict(cfg)
+        with pytest.raises(yu.YamlSpellingClashError):
+            yu.upgrade_yaml(_clash_path(tmp_path, cfg), target)
+        with pytest.raises(yu.YamlSpellingClashError):
+            yu.migrate_document(cfg, cfg["schema_version"])
+    assert not target.exists() and not calls[yu.apply_migration_handler]
+    report = validate_config(cfg)
+    assert any(i.code.endswith("SPELLING_CLASH") and i.yaml_path == "model.control.output_file"
+               for i in report.errors)
+    entry = engine._prepare_validation_entry(cfg, cfg, None, first_phase="A")
+    assert entry.ranked["model"]["control"] == {"output": {"dir": "new"}}
+    for schema in (CURRENT_SCHEMA_VERSION, ""):
+        assert not engine.find_spelling_clashes(cfg, schema=schema)
+    control["output_file"] = "legacy"
+    converted = yu.to_current_schema(cfg)
+    assert converted.document["model"]["control"]["output"] == {"dir": "new"}
+    assert "output_file" not in converted.document["model"]["control"]
+    yu.upgrade_yaml(_clash_path(tmp_path, cfg), target)
+    assert "dropped model.control.output_file" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_pr2a_r5_all_ohm_paths(reverse):
+    physics = {"storage_heat": {"ohm": {"include_qf": False}},
+               "storage_heat_method": {"scheme": 1, "ohm_inc_qf": True}, "ohm_inc_qf": 0}
+    cfg = {"model": {"physics": dict(reversed(physics.items())) if reverse else physics}}
+    clashes = engine.find_spelling_clashes(cfg, schema="2026.5")
+    assert len(clashes) == 2
+    [leaf] = [item for item in clashes if len(item.removals) == 2]
+    assert leaf.keep == "model.physics.storage_heat.ohm.include_qf"
+    assert set(leaf.removals) == {"model.physics.storage_heat_method.ohm_inc_qf", "model.physics.ohm_inc_qf"}
+    assert engine._ranked_copy(cfg, clashes)["model"]["physics"] == {
+        "storage_heat": {"ohm": {"include_qf": False}}
+    }
+
+
+def test_pr2a_r5_mixed_converter(tmp_path):
+    ledger = {"netradiationmethod": 1, "net_radiation": 2}
+    fold = {"storage_heat": {"ohm": {"include_qf": False}}, "ohm_inc_qf": 1}
+
+    def refuse(physics):
+        cfg = {"schema_version": "2026.5", "model": {"physics": physics}}
+        target = tmp_path / "converted.yml"
+        with pytest.raises(yu.YamlUpgradeError) as caught:
+            yu.upgrade_yaml(_clash_path(tmp_path, cfg), target)
+        assert not target.exists()
+        return caught.value
+
+    plain = refuse(ledger)
+    assert isinstance(plain, yu.YamlSpellingClashError)
+    assert str(plain) == str(fn.SpellingClashError("model.physics", plain.clashes))
+    single = refuse(fold)
+    assert type(single) is yu.YamlUpgradeError
+    combined = refuse(ledger | fold)
+    assert isinstance(combined, yu.YamlSpellingClashError)
+    assert len(combined.clashes) == len(combined.fold_clashes) == 1
+    assert str(combined) == f"{plain}; {single}"
+
+
+@pytest.mark.parametrize("selector", ["A", "B", "C", "BC", "ABC"])
+@pytest.mark.parametrize("text", ["null", "[]", None])
+def test_pr2a_r5_staged_replace(tmp_path, monkeypatch, selector, text):
+    source = tmp_path / "input.yml"
+    source.write_text(text or _SAMPLE_CONFIG.read_text(encoding="utf-8"), encoding="utf-8")
+    options = {"pipeline": selector, "forcing": "off", "continue_on_error": True}
+    baseline = orchestrator.run_pipeline(str(source), **options)
+    reads = []
+    original = Path.read_text
+    opened = builtins.open
+
+    def track(reader):
+        def observe(file, *args, **kwargs):
+            if isinstance(file, (Path, str)) and Path(file) == source:
+                reads.append(reader.__name__)
+            return reader(file, *args, **kwargs)
+        return observe
+
+    monkeypatch.setattr(Path, "read_text", track(original))
+    monkeypatch.setattr(builtins, "open", track(opened))
+
+    def replace_file(_message):
+        if reads:
+            source.write_text("schema_version: replacement\nmodel: {physics: {stebbs: {enabled: true}}}",
+                              encoding="utf-8")
+
+    result = orchestrator.run_pipeline(str(source), progress=replace_file, **options)
+    assert "replacement" in original(source, encoding="utf-8")
+    assert len(reads) == 1
+    assert [i.code for p in result.phases for i in p.issues] == [
+        i.code for p in baseline.phases for i in p.issues
+    ]
+    assert "replacement" not in str(result.phases)
+    if text:
+        with pytest.raises(ValueError, match="unavailable"):
+            readiness._load_effective_config_forcing(yaml.safe_load(text), source)
+        assert len(reads) == 1
+
+
+@pytest.mark.parametrize("label", ["unreadable", "2026.5", "2099.1", 12, CURRENT_SCHEMA_VERSION.encode()])
+def test_pr2a_r6_typed_label(label):
+    model = cfg_mod.SUEWSConfig.from_dict(_load_sample())
+    assert not validate_config(model, pipeline="C").errors
+    mutated = model.model_copy(update={"schema_version": label})
+    with _profile_calls(yu.apply_migration_handler) as calls:
+        for source in (mutated, freeze_model(mutated)):
+            for selector in ("A", "B", "C", "BC", "ABC", None):
+                result = (validate_config(source, pipeline=selector) if selector
+                          else engine.ValidationEngine().validate(source))
+                [issue] = result.errors
+                assert issue.code == f"{(selector or 'A')[0]}.PIPELINE.SCHEMA_VERSION"
+                assert issue.yaml_path == "schema_version" and str(label) in issue.message
+        with pytest.raises(ValueError, match=str(label)):
+            mutated.revalidate()
+        with pytest.raises(ValueError, match=str(label)):
+            cfg_mod.SUEWSConfig._prepare_raw_input({"schema_version": label}, _entry_prepared=True)
+    assert calls[yu.apply_migration_handler] == 0
+
+
+@pytest.mark.parametrize("label", sorted(s for s, t in yu._HANDLERS if t == CURRENT_SCHEMA_VERSION and s != t))
+@pytest.mark.parametrize("shape, path", [
+    ({"model": ["x"]}, "model"),
+    ({"model": {"physics": []}}, "model.physics"),
+    ({"model": {"control": "x"}}, "model.control"),
+    ({"sites": [1]}, "sites[0]"),
+    ({"sites": [{"properties": ["x"]}]}, "sites[0].properties"),
+])
+def test_pr2a_r5_migration_spine(label, shape, path):
+    cfg = {"schema_version": label, **shape}
+    before = deepcopy(cfg)
+    with _profile_calls(yu.apply_migration_handler) as calls:
+        for convert in (yu.to_current_schema, lambda doc: yu.migrate_document(doc, label)):
+            with pytest.raises(yu.YamlUpgradeError) as caught:
+                convert(cfg)
+            assert path in str(caught.value)
+            assert "unexpected structure" not in str(caught.value)
+    assert calls[yu.apply_migration_handler] == 0 and cfg == before
+
+
+def test_pr2a_r5_malformed_collect():
+    cfg = {"schema_version": "2026.6.dev17",
+           "model": {"control": "x", "physics": {"snow": 0, "snow_use": 1}},
+           "sites": [{"properties": []}]}
+    issues = validate_config(cfg).errors
+    assert {i.code for i in issues} == {"A.PIPELINE.SPELLING_CLASH", "A.PIPELINE.SCHEMA_VERSION"}
+    [error] = [i for i in issues if i.code.endswith("SCHEMA_VERSION")]
+    assert "model.control" in error.message and "sites[0].properties" in error.message
+    with pytest.raises(yu.YamlUpgradeError, match=r"sites\[0\]\.properties\.land_cover"):
+        yu.to_current_schema({"schema_version": "2026.6.dev10",
+                              "sites": [{"properties": {"land_cover": [1]}}]})
+
+
+@pytest.mark.parametrize("release", sorted(_RELEASE_2026_4.parent.glob("*.yml")), ids=lambda p: p.stem)
+def test_pr2a_r5_release(release, tmp_path):
+    target = tmp_path / release.name
+    yu.upgrade_yaml(release, target, from_ver=release.stem)
+    assert cfg_mod.SUEWSConfig.from_yaml(str(target)).schema_version == CURRENT_SCHEMA_VERSION
+
+
+def test_pr2a_r5_below_spine():
+    def handler(document):
+        return document["model"]["control"]["forcing"].get("file")
+
+    cfg = {"model": {"control": {"forcing": [1]}}}
+    with pytest.raises(yu.YamlUpgradeError, match="unexpected structure") as caught:
+        yu.migrate_document(cfg, "2026.5", steps=[(("2026.5", CURRENT_SCHEMA_VERSION), handler)])
+    assert isinstance(caught.value.__cause__, AttributeError)
+    assert "2026.5 -> " + CURRENT_SCHEMA_VERSION + " (handler)" in str(caught.value)
+
+
+@pytest.mark.parametrize("value", [0, 1, 2])
+def test_pr2a_r5_wrapped_master_and_scalar_selector(value):
+    physics = {"stebbs": {"value": value}, "stebbs_method": 1, "net_radiation": 1}
+    cfg = {"schema_version": "2026.4", "model": {"physics": physics}}
+    entry = engine._prepare_validation_entry(cfg, cfg, None, first_phase="A")
+    assert entry.ranked["model"]["physics"] == {
+        "stebbs": {"value": value}, "net_radiation": 1
+    }
+    assert entry.document["model"]["physics"]["stebbs"]["enabled"] == {"value": bool(value)}
+    assert "parameters" not in entry.document["model"]["physics"]["stebbs"]
+
+
+def test_pr2a_r6_ohm_winner_in_losing_parent():
+    cfg = {"model": {"physics": {
+        "storage_heat": {"scheme": 1},
+        "storage_heat_method": {"ohm": {"include_qf": False}},
+        "ohm_inc_qf": True,
+    }}}
+    clashes = engine.find_spelling_clashes(cfg, schema="2026.5")
+    ranked = engine._ranked_copy(cfg, clashes)
+    control = _load_sample()
+    control["model"]["physics"]["storage_heat"] = {"ohm": {"include_qf": False}}
+    candidate = deepcopy(control)
+    candidate["model"]["physics"].update(ranked["model"]["physics"])
+    assert cfg_mod.SUEWSConfig.from_dict(candidate).model.physics == (
+        cfg_mod.SUEWSConfig.from_dict(control).model.physics
+    )
+    report = validate_config(candidate)
+    assert not report.errors
+    assert report.issues == validate_config(control).issues
+    assert ranked["model"]["physics"] == {
+        "storage_heat": {"value": 1}, "ohm_inc_qf": "exclude"
+    }
+    assert cfg["model"]["physics"]["storage_heat"] == {"scheme": 1}
+
+
+@pytest.mark.parametrize("schema", ["2026.5", "2026.6.dev24"])
+@pytest.mark.parametrize("nested", [True, False])
+def test_pr2a_r6_master_window(schema, nested):
+    physics = {"stebbs_method": 2}
+    if nested:
+        physics["stebbs"] = {"enabled": False}
+    else:
+        physics["stebbsmethod"] = 0
+    cfg = {"schema_version": schema, "model": {"physics": physics}}
+    with pytest.raises(yu.YamlSpellingClashError):
+        yu.to_current_schema(cfg)
+    entry = engine._prepare_validation_entry(cfg, cfg, None, first_phase="A")
+    assert entry.refusal is None
+    assert len(entry.clashes) == 1
+    assert entry.ranked["model"]["physics"] == (
+        {"stebbs": {"enabled": False}} if nested else {"stebbs_method": 2}
+    )
+
+
+@pytest.mark.parametrize("pipeline", ["C", "ABC"])
+def test_pr2a_r6_thermal_capture(tmp_path, monkeypatch, pipeline):
+    cfg = _load_sample()
+    paved = cfg["sites"][0]["properties"]["land_cover"]["paved"]
+    assert paved["sfr"]["value"] > 0 and "ohm" in cfg["model"]["physics"]["storage_heat"]
+    layers = paved["thermal_layers"]
+    assert layers["dz"] and layers["k"]
+    capacity = layers.pop("rho_cp")
+    source = _clash_path(tmp_path, cfg)
+    baseline = validate_config(source, pipeline=pipeline)
+    layers["cp"] = capacity
+    replacement = yaml.safe_dump(cfg)
+    reads = []
+    prepare = engine._prepare_validation_entry
+
+    def replace_after_capture(*args, **kwargs):
+        source.write_text(replacement, encoding="utf-8")
+        return prepare(*args, **kwargs)
+
+    def track(reader):
+        def observe(file, mode="r", *args, **kwargs):
+            if "r" in mode and isinstance(file, (str, Path)) and Path(file) == source:
+                reads.append(file)
+            return reader(file, mode, *args, **kwargs)
+        return observe
+
+    with monkeypatch.context() as patch:
+        patch.setattr(engine, "_prepare_validation_entry", replace_after_capture)
+        patch.setattr(builtins, "open", track(builtins.open))
+        patch.setattr(io, "open", track(io.open))
+        result = validate_config(source, pipeline=pipeline)
+    assert source.read_text(encoding="utf-8") == replacement
+    assert len(reads) == 1
+    assert result.phases[-1].phase == "C"
+    assert result.issues == baseline.issues
+
+
+def test_pr2a_r6_duplicate_readers(tmp_path, capsys):
+    source = tmp_path / "input.yml"
+    original = b"model:\n  control:\n    tstep: 300\n    tstep: 600\n"
+    source.write_bytes(original)
+    assert not update_yaml_schema_version(source, CURRENT_SCHEMA_VERSION)
+    assert source.read_bytes() == original
+    assert "duplicate key at model.control.tstep" in capsys.readouterr().out
+
+
+def test_pr2a_r6_duplicate_schema_validation(tmp_path):
+    source = tmp_path / "input.yml"
+    source.write_text("model:\n  control:\n    tstep: 300\n    tstep: 600\n", encoding="utf-8")
+    schema = tmp_path / "schema.json"
+    schema.write_text("{}", encoding="utf-8")
+    with pytest.raises(yu.DuplicateKeyError, match=r"model\.control\.tstep"):
+        validate_config_against_schema(source, schema)
+
+
+@pytest.mark.parametrize(("model", "path"), [
+    (None, "model"), ({"physics": None}, "model.physics"), ({"control": None}, "model.control"),
+])
+def test_pr2a_r6_null_pair(tmp_path, model, path):
+    cfg = {"schema_version": "2026.5", "model": model}
+    source = _clash_path(tmp_path, cfg)
+    forcing = tmp_path / "forcing.txt"
+    forcing.write_text("iy id it imin sm\n2026 1 0 0 0.2\n", encoding="utf-8")
+    outputs = [tmp_path / name for name in ("out.yml", "out.txt", "manifest.json")]
+    with pytest.raises(yu.YamlUpgradeError, match=f"{path} must be a mapping"):
+        convert_soil_observation_files(source, forcing, *outputs)
+    assert not any(output.exists() for output in outputs)
+    with pytest.raises(yu.YamlUpgradeError, match=f"{path} must be a mapping"):
+        yu.to_current_schema(cfg)
+
+
+def test_pr2a_r6_context_error():
+    def bad_context(document):
+        return document["missing"]
+
+    with pytest.raises(yu.YamlUpgradeError, match="missing") as caught:
+        yu.migrate_document({}, "2026.5", migration_context=bad_context)
+    assert isinstance(caught.value.__cause__, KeyError)
+
+
+def test_pr2a_r6_scalar_alias_marks():
+    with pytest.raises(yu.DuplicateKeyError) as caught:
+        cfg_mod.load_user_yaml("&field tstep: 300\n*field : 600\n")
+    error = caught.value
+    assert (error.first_mark.line + 1, error.duplicate_mark.line + 1) == (1, 2)
+    with pytest.raises(yu.YamlUpgradeError) as bounded:
+        yu.load_yaml_bounded("&field tstep: 300\n*field : 600\n")
+    assert bounded.value.__cause__.duplicate_mark.line == 1
+
+
+@pytest.mark.parametrize("parent", [1, {"value": 1}, {"scheme": 1}, {"ohm": {}}])
+def test_pr2a_r7_ohm_parent(parent):
+    control = _load_sample()
+    control["model"]["physics"]["storage_heat"] = {"ohm": {"include_qf": False}}
+    cfg = deepcopy(control)
+    cfg["model"]["physics"].update({
+        "storage_heat": parent,
+        "storage_heat_method": {"ohm": {"include_qf": False}},
+        "ohm_inc_qf": True,
+    })
+    ranked, issues = engine.read_without_spelling_clashes(cfg, first_phase="A")
+    assert len(issues) == 2
+    assert cfg_mod.SUEWSConfig.from_dict(ranked).model.physics == (
+        cfg_mod.SUEWSConfig.from_dict(control).model.physics
+    )
+    expected = validate_config(control)
+    assert not expected.errors
+    assert validate_config(ranked).issues == expected.issues
+    assert [i for i in validate_config(cfg).issues if not i.code.endswith("SPELLING_CLASH")] == expected.issues
+
+
+@pytest.mark.parametrize("winner", [{"dir": "new"}, {}])
+def test_pr2a_r7_output_parent(winner):
+    cfg = {"schema_version": "2026.6.dev24", "model": {"control": {
+        "output_file": {"path": "older", "dir": "stale"}, "output": winner,
+    }}}
+    ranked, issues = engine.read_without_spelling_clashes(cfg, first_phase="A")
+    assert ranked["model"]["control"] == {"output": winner}
+    assert {i.yaml_path for i in issues} == {"model.control.output_file", "model.control.output_file.path"}
+    assert all(i.code.endswith("SPELLING_CLASH") for i in issues)
+
+
+@pytest.mark.parametrize("model", [None, {"control": None}, {"physics": None}])
+def test_pr2a_r7_malformed_spine(model):
+    cfg = {"schema_version": "2026.5", "model": model, "sites": {}}
+    with pytest.raises(yu.YamlUpgradeError, match=r"model.*must be a mapping"):
+        yu.to_current_schema(cfg)
+    with pytest.raises(yu.YamlUpgradeError, match=r"model.*must be a mapping"):
+        yu.migrate_document(cfg, "2026.5")
+
+
+def test_pr2a_r7_skipped_migration():
+    cfg = {"schema_version": "2026.5", "model": {}, "sites": {}}
+    assert cfg_mod.convert_to_current_schema(cfg) == (cfg, None, None)
+    assert yu.to_current_schema(cfg).source_label is None
+
+
+def test_pr2a_r7_deleted_label():
+    model = cfg_mod.SUEWSConfig.from_dict(_load_sample())
+    del model.schema_version
+    for source in (model, freeze_model(model)):
+        for result in (validate_config(source), engine.ValidationEngine().validate(source)):
+            [issue] = result.errors
+            assert issue.code == "A.PIPELINE.SCHEMA_VERSION"
+            assert issue.yaml_path == "schema_version" and "missing" in issue.message
+    with pytest.raises(ValueError, match=r"schema_version.*missing"):
+        model.revalidate()
+
+
+@pytest.mark.parametrize("legacy", [0, 1])
+def test_pr2a_r7_thermal_sites(tmp_path, monkeypatch, legacy):
+    cfg = _load_sample()
+    cfg["sites"].append(deepcopy(cfg["sites"][0]))
+    model = cfg_mod.SUEWSConfig.from_dict(deepcopy(cfg))
+    layers = cfg["sites"][legacy]["properties"]["land_cover"]["paved"]["thermal_layers"]
+    layers["cp"] = layers.pop("rho_cp")
+    source = _clash_path(tmp_path, cfg)
+    model._yaml_path = str(source)
+    model._yaml_raw = cfg
+
+    def unexpected_open(*args, **kwargs):
+        pytest.fail("thermal checks reopened the captured file")
+
+    monkeypatch.setattr(builtins, "open", unexpected_open)
+    monkeypatch.setattr(io, "open", unexpected_open)
+    for index, site in enumerate(model.sites):
+        # Both typed surfaces need the raw-key check, even on the control site.
+        site.properties.land_cover.paved.thermal_layers.rho_cp = None
+        model._validation_summary["issue_types"].clear()
+        model._validate_site_parameters(site, site_index=index)
+        found = "Incorrect naming of thermal layer parameters" in model._validation_summary["issue_types"]
+        assert found == (index == legacy)
+
+
+def _deep_cycle():
+    root = []
+    cursor = root
+    for _ in range(1100):
+        child = []
+        cursor.append(child)
+        cursor = child
+    cursor.append(root)
+    return root
+
+
+def _merge_graph():
+    # Every merge produces just one distinct key after construction.
+    rows = ["schema_version: '2026.5'", "a0: &a0 {x: 1}"]
+    for i in range(1, 19):
+        rows.append(f"a{i}: &a{i} {{<<: [*a{i - 1}, *a{i - 1}]}}")
+    return "\n".join(rows)
+
+
+def test_pr2a_r8_merge_limit(tmp_path, monkeypatch):
+    text = _merge_graph()
+    source = tmp_path / "input.yml"
+    source.write_text(text, encoding="utf-8")
+    target = tmp_path / "output.yml"
+
+    def unexpected_construction(loader, node):
+        pytest.fail("oversized merge reached construction")
+
+    monkeypatch.setattr(yaml.SafeLoader, "construct_document", unexpected_construction)
+    with pytest.raises(ValueError, match="repeated entries"):
+        cfg_mod.load_user_yaml(text)
+    assert any("repeated entries" in i.message for i in validate_config(source).errors)
+    with pytest.raises(ValueError, match="repeated entries"):
+        cfg_mod.SUEWSConfig.from_yaml(source)
+    with pytest.raises(yu.YamlUpgradeError, match="repeated entries"):
+        yu.upgrade_yaml(source, target)
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("text", ["a: &a [*a]", _merge_graph(), "a: " + "[" * 140 + "]" * 140])
+def test_pr2a_r8_document_text(text):
+    with pytest.raises(ValueError, match=r"recursive alias|repeated entries|depth"):
+        ConfigDocument.from_text(text)
+
+
+@pytest.mark.parametrize("method", ["from_dict", "from_mapping"])
+def test_pr2a_r8_document_mapping(method):
+    capture = getattr(ConfigDocument, method)
+    with pytest.raises(ValueError, match="depth"):
+        capture({"deep": _deep_cycle()})
+    cycle = []
+    cycle.append(cycle)
+    with pytest.raises(ValueError, match="recursive alias"):
+        capture({"a": cycle})
+    with pytest.raises(ValueError, match="repeated entries"):
+        capture({"a": [[0] * 1000] * 1001})
+
+
+@pytest.mark.parametrize("parent", [{"ohm": {"value": 1}}, {"ohm": {"value": 1, "ref": {"desc": "test"}}}])
+def test_pr2a_r8_ohm_numeric(parent):
+    control = _load_sample()
+    control["model"]["physics"].update(storage_heat=parent, ohm_inc_qf="exclude")
+    cfg = deepcopy(control)
+    cfg["model"]["physics"].update(
+        storage_heat_method={"ohm": {"include_qf": False}}, ohm_inc_qf=True
+    )
+    ranked, issues = engine.read_without_spelling_clashes(cfg, first_phase="A")
+    assert len(issues) == 2
+    assert ranked == control
+    _check_ohm_control(cfg, ranked, control)
+
+
+def _check_ohm_control(cfg, ranked, control):
+    validate = cfg_mod.ModelPhysics.model_validate
+    assert validate(ranked["model"]["physics"]) == validate(control["model"]["physics"])
+    assert cfg_mod.SUEWSConfig.from_dict(ranked).model.physics == (
+        cfg_mod.SUEWSConfig.from_dict(control).model.physics
+    )
+    expected = validate_config(control)
+    assert not expected.errors
+    assert validate_config(ranked).issues == expected.issues
+    assert [i for i in validate_config(cfg).issues if not i.code.endswith("SPELLING_CLASH")] == expected.issues
+
+
+@pytest.mark.parametrize("historical, flat", [(False, False), (True, False), (True, True)])
+def test_pr2a_r8_displaced_ohm(historical, flat):
+    parent, older = ("storage_heat_method", "storageheatmethod") if historical else (
+        "storage_heat", "storage_heat_method"
+    )
+    cfg = _load_sample()
+    physics = cfg["model"]["physics"]
+    physics.pop("storage_heat", None)
+    physics.pop("ohm_inc_qf", None)
+    physics[parent] = {"ohm": {}} if historical else 1
+    physics[older] = {"ohm": {"include_qf": True}}
+    if flat:
+        physics["ohm_inc_qf"] = "exclude"
+    control = deepcopy(cfg)
+    winner = control["model"]["physics"]
+    winner.pop(older)
+    winner.pop("ohm_inc_qf", None)
+    if historical:
+        cfg["schema_version"] = control["schema_version"] = "2026.5"
+        winner[parent] = {"ohm": {"include_qf": True}}
+    else:
+        winner["ohm_inc_qf"] = "include"
+    ranked, issues = engine.read_without_spelling_clashes(cfg, first_phase="A")
+    assert len(issues) == 1 + int(flat)
+    assert ranked == control
+    current = yu.to_current_schema(ranked).document
+    expected = yu.to_current_schema(control).document
+    assert cfg_mod.ModelPhysics.model_validate(current["model"]["physics"]) == (
+        cfg_mod.ModelPhysics.model_validate(expected["model"]["physics"])
+    )
+    # Keeping the authored True exposes the same dependency error as the control.
+    report = validate_config(control)
+    assert [i.code for i in report.errors] == ["MODEL_OPTIONS.STORAGEHEATMETHOD-OHMINCQF"]
+    assert validate_config(ranked).issues == report.issues
+    assert [i for i in validate_config(cfg).issues if not i.code.endswith("SPELLING_CLASH")] == report.issues
+
+
+@pytest.mark.parametrize("label", sorted(
+    {s for s, t in yu._HANDLERS if t == CURRENT_SCHEMA_VERSION and s != t}
+    | set(yu._PACKAGE_TO_SCHEMA)
+))
+@pytest.mark.parametrize("shape, path", [
+    ({"model": None}, "model"),
+    ({"model": {"control": None}}, "model.control"),
+    ({"model": {"physics": None}}, "model.physics"),
+    ({"sites": None}, "sites"),
+    ({"sites": [None]}, "sites[0]"),
+    ({"sites": [{"properties": None}]}, "sites[0].properties"),
+    ({"sites": [{"properties": {"land_cover": None}}]}, "sites[0].properties.land_cover"),
+])
+def test_pr2a_r8_null_spine(tmp_path, label, shape, path):
+    cfg = {"schema_version": label, "model": {}, **shape}
+    before = deepcopy(cfg)
+    schema = yu._resolve_package_to_schema(label)
+    for convert in (yu.to_current_schema, lambda doc: yu.migrate_document(doc, schema)):
+        with pytest.raises(yu.YamlUpgradeError, match=re.escape(path)):
+            convert(cfg)
+    with pytest.raises(ValueError, match=re.escape(path)):
+        cfg_mod.SUEWSConfig.from_dict(cfg)
+    source = _clash_path(tmp_path, cfg)
+    target = tmp_path / "output.yml"
+    with pytest.raises(ValueError, match=re.escape(path)):
+        cfg_mod.SUEWSConfig.from_yaml(source)
+    with pytest.raises(yu.YamlUpgradeError, match=re.escape(path)):
+        yu.upgrade_yaml(source, target)
+    assert cfg == before and not target.exists()
+
+
+@pytest.mark.parametrize("file", [True, False])
+def test_pr2a_r8_soil_clash(tmp_path, file):
+    cfg = {
+        "schema_version": "2026.5",
+        "model": {"physics": {"snow": 0, "snow_use": 1, "soil_moisture": 2}},
+        "sites": [{"properties": {"soil_observation": {"layer_top": 0}}}],
+    }
+    with pytest.raises(ValueError, match="legacy xsmd") as caught:
+        if file:
+            cfg_mod.SUEWSConfig.from_yaml(_clash_path(tmp_path, cfg))
+        else:
+            cfg_mod.SUEWSConfig.from_dict(cfg)
+    message = str(caught.value)
+    assert "snow_use" in message and "'snow'" in message and "layer_top" in message
+
+
+def test_pr2a_r9_frozen_control():
+    control = {"output_file": {"path": "old"}, "output": {"dir": "new"}}
+    messages = []
+    for node in (control, MappingProxyType(control)):
+        cfg = {"model": {"control": node}}
+        with pytest.raises(yu.YamlSpellingClashError, match="output_file") as caught:
+            yu.migrate_document(cfg, "2026.6.dev24")
+        messages.append(str(caught.value))
+        assert yu.scan_entry_clashes(cfg, schema="2026.6.dev24")
+    assert messages[0] == messages[1]
+    assert control == {"output_file": {"path": "old"}, "output": {"dir": "new"}}
+
+
+@pytest.mark.parametrize("site", [None, {"properties": None}, {"properties": {"land_cover": None}}])
+def test_pr2a_r9_tuple_sites(site):
+    messages = []
+    for sites in ([site], (site,)):
+        with pytest.raises(yu.YamlUpgradeError, match=r"sites\[0\]") as caught:
+            yu.migrate_document({"model": {}, "sites": sites}, "2026.6.dev24")
+        messages.append(str(caught.value))
+    assert messages[0] == messages[1]
+
+
+def test_pr2a_r9_migrator_depth():
+    with pytest.raises(yu.YamlUpgradeError, match="depth"):
+        SchemaMigrator().migrate({"extra": _deep_cycle()}, "2026.6.dev24")
+
+
+def test_pr2a_r9_large_independent_sites():
+    # More than one million entries, with no shared containers.
+    sites = [{"gridiv": i, "properties": dict.fromkeys(range(3200), 0)} for i in range(160)]
+    assert yu._detached({"sites": sites})["sites"] == sites
+    # A zero repeat budget also permits every independently written YAML pair.
+    text = "sites:\n" + "".join(f"- gridiv: {i}\n  properties: {{x: 0}}\n" for i in range(160))
+    assert len(cfg_mod.load_user_yaml(text, limit=0)["sites"]) == 160
+
+
+def test_pr2a_r9_merge_before_construction(monkeypatch):
+    def unexpected_construction(loader, node):
+        pytest.fail("oversized merge reached construction")
+
+    monkeypatch.setattr(yaml.SafeLoader, "construct_document", unexpected_construction)
+    with pytest.raises(yu.YamlUpgradeError, match="repeated entries"):
+        yu.load_yaml_bounded(_merge_graph())
+
+
+def test_pr2a_r9_excess_boundary():
+    shared = [0] * 999
+    assert len(yu._detached({"sites": [shared] * 1001})["sites"]) == 1001
+    with pytest.raises(yu.YamlUpgradeError, match="repeated entries"):
+        yu._detached({"sites": [shared] * 1002})
+    assert cfg_mod.load_user_yaml("a: [&s x, *s]", limit=1) == {"a": ["x", "x"]}
+    with pytest.raises(ValueError, match="repeated entries"):
+        cfg_mod.load_user_yaml("a: [&s x, *s, *s]", limit=1)
+
+
+@pytest.mark.parametrize("text", ["a: &a [*a]", _merge_graph(), "a: " + "[" * 1100 + "]" * 1100])
+@pytest.mark.parametrize("direct", [True, False])
+def test_pr2a_r9_style_preflight(text, direct, monkeypatch):
+    def unexpected_walk(*args):
+        pytest.fail("unsafe graph reached style collection")
+
+    monkeypatch.setattr(style_ledger, "_walk_yaml_node", unexpected_walk)
+    with pytest.raises(ValueError, match=r"recursive alias|depth|repeated entries"):
+        if direct:
+            style_ledger.StyleLedger.from_yaml_text(text)
+        else:
+            ConfigDocument.from_mapping({}, raw_text=text)

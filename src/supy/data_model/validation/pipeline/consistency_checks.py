@@ -13,7 +13,7 @@ from typing import Any
 from pydantic import BaseModel
 import yaml
 
-from ...core._yaml_io import safe_load_yaml
+from ...core._yaml_io import GraphError, check_graph, detached_copy, load_user_yaml
 from ...core.field_names import folded_leaves
 from ...core.physics_families import read_physics_key
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
@@ -375,12 +375,29 @@ def _phase_c_skipped_records() -> list[RuleEvaluationRecord]:
     ]
 
 
+_RAW_MISSING = object()
+
+
+def _phase_c_input(raw_data, input_yaml_file, prepared):
+    """Admit standalone inputs before indexing sites or copying model data."""
+    if raw_data is _RAW_MISSING:
+        with open(input_yaml_file, encoding="utf-8") as fh:
+            return load_user_yaml(fh)
+    if prepared:
+        return raw_data
+    if isinstance(raw_data, Mapping):
+        return detached_copy(raw_data)
+    check_graph(raw_data)
+    return raw_data
+
+
 def validate_phase_c(
     input_yaml_file: str | None = None,
     *,
-    raw_data: dict[str, Any] | None = None,
+    raw_data: Any = _RAW_MISSING,
     check_missing_critical_physics: bool = False,
     source_label: str | None = None,
+    _entry_prepared: bool = False,
 ) -> PhaseCResult:
     """Run a single-pass Phase C Pydantic validation and collect structured issues.
 
@@ -425,28 +442,25 @@ def validate_phase_c(
             ],
         )
 
-    if raw_data is None:
-        try:
-            with open(input_yaml_file, encoding="utf-8") as fh:
-                loaded = safe_load_yaml(fh)
-        except (OSError, yaml.YAMLError, ValueError) as exc:
-            issues.append(
-                Issue(
-                    phase="C",
-                    severity=SEVERITY_ERROR,
-                    code="C.PIPELINE.YAML_PARSE_ERROR",
-                    message=str(exc),
-                    category="PIPELINE",
-                    verdict="needs_input",
-                )
+    try:
+        loaded = _phase_c_input(raw_data, input_yaml_file, _entry_prepared)
+    except (OSError, yaml.YAMLError, ValueError) as exc:
+        code = "INVALID_DOCUMENT" if isinstance(exc, GraphError) else "YAML_PARSE_ERROR"
+        issues.append(
+            Issue(
+                phase="C",
+                severity=SEVERITY_ERROR,
+                code=f"C.PIPELINE.{code}",
+                message=str(exc),
+                category="PIPELINE",
+                verdict="needs_input",
             )
-            return PhaseCResult(
-                issues=issues,
-                exception=exc,
-                rule_evaluations=_phase_c_skipped_records(),
-            )
-    else:
-        loaded = raw_data
+        )
+        return PhaseCResult(
+            issues=issues,
+            exception=exc,
+            rule_evaluations=_phase_c_skipped_records(),
+        )
 
     if not isinstance(loaded, dict):
         issues.append(
@@ -479,7 +493,7 @@ def validate_phase_c(
         model_input = {**loaded, "_source_schema_version": source_label}
     try:
         prepared, had_signature = SUEWSConfig._prepare_raw_input(
-            model_input, yaml_path=input_yaml_file
+            model_input, yaml_path=input_yaml_file, _entry_prepared=_entry_prepared
         )
         config = SUEWSConfig._validate_raw_mapping(prepared)
     except ValidationError as exc:
@@ -747,7 +761,7 @@ def convert_pydantic_location_to_gridid_path(
     if gridid_map is None and "sites" in loc_tuple and input_yaml_file:
         try:
             with open(input_yaml_file, encoding="utf-8") as f:
-                yaml_data = safe_load_yaml(f)
+                yaml_data = load_user_yaml(f)
             gridid_map = site_gridid_map(yaml_data)
         except Exception:
             gridid_map = {}
@@ -921,7 +935,7 @@ def generate_phase_c_report(
                         # Try to get GRIDID for first site as fallback
                         try:
                             with open(input_yaml_file, "r", encoding="utf-8") as f:
-                                yaml_data = yaml.safe_load(f)
+                                yaml_data = load_user_yaml(f)
                             if (
                                 "sites" in yaml_data
                                 and isinstance(yaml_data["sites"], list)

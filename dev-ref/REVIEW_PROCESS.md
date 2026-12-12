@@ -68,7 +68,7 @@ Every PR carries:
 Per [`.claude/rules/physics-change-evidence.md`](../.claude/rules/physics-change-evidence.md):
 - **Every `0-physics:change` PR** MUST include:
   1. **A `## Scientific evidence` section in the PR body** following the tiered presentation, figure-hosting, data-licensing, and commit-provenance protocol in [`.claude/rules/physics-change-evidence.md`](../.claude/rules/physics-change-evidence.md) (narrow fixes complete in the body; formulation or multi-site changes use an executive summary plus linked PR comments for figures and full tables).
-  2. **Domain-owner sign-off** where the rule requires it: the person explicitly marked "Sign-off required from" in [`MAINTAINERS.md`](../MAINTAINERS.md), or otherwise the software maintainer, with a manual consultation request to the relevant contact when a concrete scientific question arises (see "Scientific Review Request" below).
+  2. **Domain-owner sign-off** from the owner specified in [`MAINTAINERS.md`](../MAINTAINERS.md) or, by default, the software maintainer.
   3. **Reference-fixture refresh in the same PR**, generated from the CI `reference-regenerated-cp312-manylinux-x86_64` artefact (`scripts/suews/gen_sample_output.py`, updating both the shards and `test/fixtures/data_test/provenance.json`).
   4. **Green `physics-full` CI tier** before merge (`determine-matrix.sh` automatically selects `test_tier=physics-full` on ready PRs and merge-queue runs carrying `0-physics:change` or `0-numerics:change`).
 - **Every `0-numerics:change` PR** (no process-formulation change; constant precision, unit conversions, or floating-point representation strictly within the threshold in [`.claude/rules/physics-change-evidence.md`](../.claude/rules/physics-change-evidence.md)) MUST include same-PR fixture refresh, a per-variable numerical change table in the PR body, and green `physics-full` CI, without requiring `## Scientific evidence` or domain-owner sign-off.
@@ -84,19 +84,10 @@ Request scientific review when a PR:
   changed
 - updates module documentation in a way that needs domain judgement
 
-For draft PRs, request early advice only when the reviewer is being asked for
-design input. Otherwise wait until the PR is ready enough for a focused review.
-Request scientific advice manually. Consultation is advisory.
-For changes to STEBBS physics or behaviour, obtain and record the STEBBS
-owner's sign-off before merge as specified in [`MAINTAINERS.md`](../MAINTAINERS.md).
-
-For PRs requiring scientific validation:
-
-1. Apply the relevant `2-module:*` label.
-2. Check [`MAINTAINERS.md`](../MAINTAINERS.md) for required sign-off. For a specific
-   scientific question, request advice manually from the relevant contact.
-3. Provide context about what specifically needs review.
-4. Track review status in PR comments and GitHub's review system.
+Apply the relevant `2-module:*` labels and check [`MAINTAINERS.md`](../MAINTAINERS.md)
+for required sign-off. Record approval in the PR before merging. For a specific
+scientific question, request advice manually and include the relevant evidence.
+Ask at draft stage only for design input. Advisory review adds no approval requirement.
 
 Example comment:
 ```

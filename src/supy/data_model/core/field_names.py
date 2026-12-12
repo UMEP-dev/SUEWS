@@ -103,13 +103,14 @@ Every spelling the harvest finds (in the history of the rename tables of
 ``field_renames``, ``physics_families``, ``df_column_renames``, the key
 pre-check (``validation/pipeline/phase_a.py``) and ``yaml_upgrade``, in the keys the converter moves as code, in
 the data-model classes and in the sample configurations) is either recorded
-here or named by ``test/unit/test_field_names.py`` as out of scope. Not
-recorded:
+here or named by ``test/unit/test_field_names.py`` as out of scope. The ledger
+includes legacy AnOHM spellings such as ``cpanohm``. The bridge derives
+``ANOHM_COLUMNS`` from those entries in ``df_column_renames.py``.
+
+Not recorded:
 
 - Fortran-internal TYPE member renames (``FORTRAN_INTERNAL_RENAMES``); they
   never reach the YAML surface.
-- The spellings the Fortran/Rust bridge keys state on (legacy column names
-  such as ``cpanohm``); they belong with the bridge consumer, not here.
 - Changes to accepted *values* (selector strings such as the retired
   ``frontal_area_index`` synonyms in the ``2026.5`` cycle, profile key forms);
   those stay in the handlers.

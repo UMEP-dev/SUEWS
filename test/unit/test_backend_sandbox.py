@@ -5,6 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from suews_mcp.backend.sandbox import ProjectRoot, SUEWSMCPSandboxError
+
+from supy.data_model.core import field_names
 
 pytestmark = [
     pytest.mark.unit,
@@ -14,8 +17,6 @@ pytestmark = [
 
 
 def test_resolves_relative_path_under_root(tmp_path: Path) -> None:
-    from suews_mcp.backend.sandbox import ProjectRoot
-
     (tmp_path / "case01").mkdir()
     (tmp_path / "case01" / "config.yml").write_text("x: 1", encoding="utf-8")
 
@@ -25,8 +26,6 @@ def test_resolves_relative_path_under_root(tmp_path: Path) -> None:
 
 
 def test_resolves_absolute_path_under_root(tmp_path: Path) -> None:
-    from suews_mcp.backend.sandbox import ProjectRoot
-
     config = tmp_path / "case01" / "config.yml"
     config.parent.mkdir()
     config.write_text("x: 1", encoding="utf-8")
@@ -36,8 +35,6 @@ def test_resolves_absolute_path_under_root(tmp_path: Path) -> None:
 
 
 def test_rejects_path_above_root(tmp_path: Path) -> None:
-    from suews_mcp.backend.sandbox import ProjectRoot, SUEWSMCPSandboxError
-
     (tmp_path / "case01").mkdir()
     root = ProjectRoot(tmp_path / "case01")
 
@@ -46,8 +43,6 @@ def test_rejects_path_above_root(tmp_path: Path) -> None:
 
 
 def test_rejects_unrelated_absolute_path(tmp_path: Path) -> None:
-    from suews_mcp.backend.sandbox import ProjectRoot, SUEWSMCPSandboxError
-
     (tmp_path / "case01").mkdir()
     root = ProjectRoot(tmp_path / "case01")
 
@@ -56,15 +51,11 @@ def test_rejects_unrelated_absolute_path(tmp_path: Path) -> None:
 
 
 def test_root_property_is_absolute(tmp_path: Path) -> None:
-    from suews_mcp.backend.sandbox import ProjectRoot
-
     root = ProjectRoot(tmp_path)
     assert root.root.is_absolute()
 
 
 def test_default_root_from_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    from suews_mcp.backend.sandbox import ProjectRoot
-
     monkeypatch.setenv("SUEWS_MCP_PROJECT_ROOT", str(tmp_path))
     root = ProjectRoot()
     assert root.root == tmp_path.resolve()
@@ -77,8 +68,6 @@ def test_rejection_message_names_root_and_flag(tmp_path: Path) -> None:
     cwd because no ``--root`` was passed) cannot see why a
     workspace-absolute path is being rejected.
     """
-    from suews_mcp.backend.sandbox import ProjectRoot, SUEWSMCPSandboxError
-
     (tmp_path / "case01").mkdir()
     root = ProjectRoot(tmp_path / "case01")
 
@@ -94,11 +83,27 @@ def test_rejection_message_names_root_and_flag(tmp_path: Path) -> None:
 def test_requested_root_cannot_escape_session_root(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from suews_mcp.backend.sandbox import ProjectRoot
-
     session_root = tmp_path / "session"
     session_root.mkdir()
     monkeypatch.setenv("SUEWS_MCP_PROJECT_ROOT", str(session_root))
 
     root = ProjectRoot("/")
     assert root.root == session_root.resolve()
+
+
+def test_r6_preflight_without_spellings_of(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delattr(field_names, "spellings_of", raising=False)
+    project = tmp_path / "project"
+    project.mkdir()
+    root = ProjectRoot(project)
+    config = project / "config.yml"
+    (project / "forcing.txt").touch()
+    (tmp_path / "outside.txt").touch()
+    for key in ("forcing_file", "forcing:\n      file"):
+        config.write_text(f"model:\n  control:\n    {key}: forcing.txt\n", encoding="utf-8")
+        root.check_config(config)
+        config.write_text(f"model:\n  control:\n    {key}: ../outside.txt\n", encoding="utf-8")
+        with pytest.raises(SUEWSMCPSandboxError, match="outside the project root"):
+            root.check_config(config)

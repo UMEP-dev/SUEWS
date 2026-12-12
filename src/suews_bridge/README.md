@@ -210,7 +210,7 @@ Fortran facades under `c_api/`, and `47` bridged derived types in
 | File | Role |
 |---|---|
 | `src/yaml_config.rs` | Parses resolved engine YAML into `RunConfig` (`physics`-gated) using strict `require_*` helpers and remaining tracked legacy optional readers (ratcheted by `check_rust_optional_reads.py`). |
-| `src/field_renames.rs` | YAML key-name preprocessor (`FIELD_RENAMES` and `FIELD_COMPAT_ALIASES`) bridging Python `snake_case` and legacy Fortran/YAML spellings; audited against `src/supy/data_model/core/field_renames.py`. |
+| `src/field_renames.rs` | YAML key-name preprocessor (`FIELD_RENAMES` and `FIELD_COMPAT_ALIASES`) bridging Python `snake_case` and legacy Fortran/YAML spellings; audited against `src/supy/data_model/core/field_names.tsv`. |
 | `src/config.rs` | `SuewsConfig` codec (physics method switches and control flags matching `SUEWS_CONFIG`). |
 | `src/timer.rs` | `SuewsTimer` codec (calendar fields, timestep and elapsed counters matching `SUEWS_TIMER`). |
 | `src/codec.rs` | Shared `StateCodec` / `CompositeCodec` traits, `TypeSchema` / `ValuesPayload` / `ValuesPayloadWithDims` types, flat-length and dimension checks, and the `impl_state_module_fns!` macro generating per-type FFI helpers. |
@@ -262,7 +262,7 @@ field order with the module's own Fortran pack and unpack routines.
 | `scripts/suews/check_bridge_manifest.py` | CI check ensuring every `TYPE, PUBLIC` in `src/suews/src/*.f95` is tracked in `bridge-manifest.json`. |
 | `scripts/suews/gen_bridge_fixtures.py` | Regenerates resolved engine YAML test fixtures in `test/fixtures/bridge/`. |
 | `scripts/lint/check_rust_optional_reads.py` | Downward-only CI ratchet (`rust_optional_reads_baseline.json`) forbidding new legacy optional reader calls in `src/yaml_config.rs`. |
-| `scripts/lint/check_rust_yaml_aliases.py` | CI parity check between `src/field_renames.rs` and `src/supy/data_model/core/field_renames.py`. |
+| `scripts/lint/check_rust_yaml_aliases.py` | CI parity check between `src/field_renames.rs` and `src/supy/data_model/core/field_names.tsv`. |
 
 ## `suews-engine run` takes resolved YAML only
 

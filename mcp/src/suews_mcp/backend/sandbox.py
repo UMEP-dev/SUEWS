@@ -174,7 +174,7 @@ class ProjectRoot:
 
         if not path.is_file():
             return  # The CLI supplies the missing-file diagnostic.
-        from supy.data_model.core.field_names import spellings_of  # ruff: ignore[import-outside-top-level] -- optional runtime dependency
+        from supy.data_model.core.field_names import folds_for  # ruff: ignore[import-outside-top-level] -- optional runtime dependency
         from supy.util.converter.yaml_upgrade import (
             YamlUpgradeError,
             load_yaml_bounded,
@@ -190,8 +190,8 @@ class ProjectRoot:
                 else next(
                     (
                         control[key]
-                        for key in spellings_of("ModelControl", "forcing.file")[1:]
-                        if key in control
+                        for key, target in folds_for("ModelControl").items()
+                        if target == "forcing.file" and key in control
                     ),
                     None,
                 )

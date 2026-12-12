@@ -113,6 +113,35 @@ def _ledger_query_literal_ids(tree: ast.AST) -> set[int]:
     return query_literals
 
 
+def _targets(stmt: ast.Assign | ast.AnnAssign):
+    return stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+
+
+def _popped_key(value: ast.AST | None) -> str | None:
+    if (
+        isinstance(value, ast.Call)
+        and isinstance(value.func, ast.Attribute)
+        and value.func.attr == "pop"
+        and value.args
+    ):
+        return _str_literal(value.args[0])
+    return None
+
+
+def _fold_moves(stmt: ast.Assign | ast.AnnAssign, old: str | None):
+    if old is None:
+        return []
+    return [
+        (stmt.lineno, old, event.new)
+        for target in _targets(stmt)
+        if isinstance(target, ast.Subscript)
+        for event in fn.EVENTS
+        if event.kind == "fold"
+        and event.old == old
+        and event.new.rsplit(".", 1)[-1] == _str_literal(target.slice)
+    ]
+
+
 def _extract_function_fold_pairs(tree: ast.AST) -> list[tuple[int, str, str]]:
     """Find split-statement folds within each function."""
     found: list[tuple[int, str, str]] = []
@@ -131,33 +160,19 @@ def _extract_function_fold_pairs(tree: ast.AST) -> list[tuple[int, str, str]]:
             # Track a popped legacy value across statements, including folds
             # whose old flat spelling is also the current nested leaf name.
             popped = {
-                target.id: _str_literal(stmt.value.args[0])
+                target.id: old
                 for stmt in ast.walk(node)
-                if isinstance(stmt, ast.Assign)
-                and isinstance(stmt.value, ast.Call)
-                and isinstance(stmt.value.func, ast.Attribute)
-                and stmt.value.func.attr == "pop"
-                and stmt.value.args
-                for target in stmt.targets
+                if isinstance(stmt, (ast.Assign, ast.AnnAssign))
+                and (old := _popped_key(stmt.value)) is not None
+                for target in _targets(stmt)
                 if isinstance(target, ast.Name)
             }
             for stmt in ast.walk(node):
-                if not isinstance(stmt, ast.Assign) or not isinstance(
+                if not isinstance(stmt, (ast.Assign, ast.AnnAssign)) or not isinstance(
                     stmt.value, ast.Name
                 ):
                     continue
-                old = popped.get(stmt.value.id)
-                for target in stmt.targets:
-                    if not isinstance(target, ast.Subscript):
-                        continue
-                    leaf = _str_literal(target.slice)
-                    found.extend(
-                        (stmt.lineno, old, event.new)
-                        for event in fn.EVENTS
-                        if event.kind == "fold"
-                        and event.old == old
-                        and event.new.rsplit(".", 1)[-1] == leaf
-                    )
+                found.extend(_fold_moves(stmt, popped.get(stmt.value.id)))
             literals = {_str_literal(sub) for sub in ast.walk(node)}
             found.extend(
                 (node.lineno, old, new)
@@ -187,17 +202,21 @@ def _attribute_pairs(node: ast.AST) -> list[tuple[int, str, str]]:
                    if isinstance(sub, ast.Constant) and isinstance(sub.value, str)]
         return [(node.lineno, attr, text) for attr in attrs for text in strings
                 if attr != text]
-    if isinstance(node, ast.Assign):
-        targets = [target.attr for target in node.targets if isinstance(target, ast.Attribute)]
-        targets.extend(value for target in node.targets
+    if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+        targets = [target.attr for target in _targets(node) if isinstance(target, ast.Attribute)]
+        targets.extend(value for target in _targets(node)
                        if isinstance(target, ast.Subscript)
                        and (value := _str_literal(target.slice)) is not None)
         names = [
             sub.attr if isinstance(sub, ast.Attribute) else _str_literal(sub)
             for sub in ast.walk(node.value)
         ]
-        return [(node.lineno, target, name) for target in targets for name in names
-                if name and target != name]
+        return _fold_moves(node, _popped_key(node.value)) + [
+            (node.lineno, target, name)
+            for target in targets
+            for name in names
+            if name and target != name
+        ]
     return []
 
 
@@ -802,3 +821,20 @@ def test_r5_anohm_bridge_guard(literal):
 def test_r5_subscript_attribute_guard():
     source = 'dest["roughness_sublayer"] = source.rsl_method'
     assert (1, "roughness_sublayer", "rsl_method") in _extract_string_pairs(source, "control.py")
+
+
+@pytest.mark.parametrize("keys", [("rslmethod", "diagmethod"), ("diagmethod", "rslmethod")])
+def test_r6_default_raw_reader_prefers_bridge_spelling(keys):
+    values = {"rslmethod": 2, "diagmethod": 1}
+    data = {key: values[key] for key in keys}
+    assert pf.read_renamed_key(data, "roughness_sublayer") == 2
+
+
+def test_r6_guard_detects_annotated_column_assignment():
+    source = 'dest["roughness_sublayer"]: int = source.rsl_method'
+    assert (1, "roughness_sublayer", "rsl_method") in _extract_string_pairs(source, "control.py")
+
+
+def test_r6_guard_detects_direct_same_name_fold():
+    source = 'nested["setpoint"] = raw.pop("setpoint")'
+    assert (1, "setpoint", "stebbs.setpoint") in _extract_string_pairs(source, "control.py")

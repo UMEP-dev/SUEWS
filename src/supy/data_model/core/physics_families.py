@@ -36,6 +36,7 @@ from .field_names import (
     bridge_renames,
     public_aliases,
     raw_reader_renames,
+    raw_reader_reverse_names,
 )
 from .physics_orthogonal import (
     SpellingClashError,
@@ -728,6 +729,8 @@ def read_renamed_key(
 
     if renames is None:
         renames = raw_reader_renames()
+        if reverse_renames is None:
+            reverse_renames = raw_reader_reverse_names()
     reverse = (
         reverse_renames
         if reverse_renames is not None

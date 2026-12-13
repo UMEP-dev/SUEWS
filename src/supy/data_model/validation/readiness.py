@@ -36,6 +36,8 @@ from .pipeline.report_schema import (
 
 if TYPE_CHECKING:
     from ...suews_sim import SUEWSSimulation
+    from ..core.config import SUEWSConfig
+    from .rules.readonly_model import ReadOnlyModelProxy
 
 RUN_READY_RULE_IDS: tuple[str, ...] = (
     "forcing_data",
@@ -244,16 +246,19 @@ def _validate_streaming_output_preflight(
     )
 
 
+_RAW_MISSING = object()
+
+
 def _resolve_raw_mapping(raw_data: Any, source_path: Path | None) -> Any:
-    """Return *raw_data* if already a mapping, otherwise load *source_path* YAML."""
-    if isinstance(raw_data, Mapping):
+    """Return *raw_data* when supplied, otherwise load *source_path* YAML."""
+    if raw_data is not _RAW_MISSING:
         return raw_data
     if source_path is None:
         return None
-    from ..core._yaml_io import safe_load_yaml  # noqa: PLC0415
+    from ..core._yaml_io import load_user_yaml  # noqa: PLC0415
 
     try:
-        return safe_load_yaml(source_path.read_text(encoding="utf-8"))
+        return load_user_yaml(source_path.read_text(encoding="utf-8"))
     except Exception:
         return None
 
@@ -293,21 +298,27 @@ def _run_native_checkpoint_preflight(config_obj: Any, ckpt: Any) -> None:
     validate_checkpoint_preflight(config_obj, ckpt)
 
 
-def _resolve_config_model_with_error(raw_data: Any) -> tuple[Any | None, str | None]:
+def _resolve_config_model_with_error(
+    raw_data: Any, *, _entry_prepared: bool = False
+) -> tuple[Any | None, str | None]:
     """Build a ``SUEWSConfig`` from *raw_data*, returning ``(config, error)``."""
     if not isinstance(raw_data, Mapping):
         return None, "configuration mapping is unavailable"
     from ..core.config import SUEWSConfig  # noqa: PLC0415
 
     try:
+        if _entry_prepared:
+            return SUEWSConfig._from_dict_impl(dict(raw_data), _entry_prepared=True), None
         return SUEWSConfig.from_dict(dict(raw_data)), None
     except Exception as exc:
         return None, str(exc)
 
 
-def _resolve_config_model_from_raw(raw_data: Any) -> Any | None:
+def _resolve_config_model_from_raw(
+    raw_data: Any, *, _entry_prepared: bool = False
+) -> Any | None:
     """Build a ``SUEWSConfig`` from *raw_data* when valid; return ``None`` otherwise."""
-    config_obj, _ = _resolve_config_model_with_error(raw_data)
+    config_obj, _ = _resolve_config_model_with_error(raw_data, _entry_prepared=_entry_prepared)
     return config_obj
 
 
@@ -319,6 +330,7 @@ def _check_checkpoint_compatibility(
     tstep: int | None = None,
     source_path: Path | None = None,
     config_obj: Any | None = None,
+    _entry_prepared: bool = False,
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
     """Validate an explicit checkpoint file or ``SUEWSCheckpoint`` against *raw_data*.
 
@@ -356,7 +368,7 @@ def _check_checkpoint_compatibility(
     resolved_config = (
         config_obj
         if config_obj is not None
-        else _resolve_config_model_from_raw(cfg_data)
+        else _resolve_config_model_from_raw(cfg_data, _entry_prepared=_entry_prepared)
     )
     try:
         _validate_unique_site_gridids(resolved_config, cfg_data)
@@ -443,12 +455,12 @@ def _load_effective_config_forcing(
 ) -> tuple[Any, int, Mapping[str, Any]]:
     """Load the effective combined forcing DataFrame for *raw_data* as runtime does."""
     from ...suews_sim import SUEWSSimulation  # noqa: PLC0415
-    from ..core._yaml_io import safe_load_yaml  # noqa: PLC0415
+    from ..core._yaml_io import load_user_yaml  # noqa: PLC0415
     from .pipeline import structure_checks as phase_a  # noqa: PLC0415
 
     cfg_data = raw_data
-    if not isinstance(cfg_data, Mapping):
-        cfg_data = safe_load_yaml(source_path.read_text(encoding="utf-8"))
+    if raw_data is _RAW_MISSING:
+        cfg_data = load_user_yaml(source_path.read_text(encoding="utf-8"))
     if not isinstance(cfg_data, Mapping):
         raise ValueError("Configuration data is unavailable for forcing load.")
     model = cfg_data.get("model")
@@ -481,10 +493,10 @@ def _load_effective_config_forcing(
 
 
 def _resolve_forcing_physics_inputs(
-    cfg_data: Mapping[str, Any],
+    cfg_data: Mapping[str, Any], *, _entry_prepared: bool = False
 ) -> tuple[Any | None, Mapping[str, Any] | None]:
     """Extract ``(physics_obj, physics_dict)`` from *cfg_data* for forcing checks."""
-    config_obj = _resolve_config_model_from_raw(cfg_data)
+    config_obj = _resolve_config_model_from_raw(cfg_data, _entry_prepared=_entry_prepared)
     physics_obj = (
         getattr(getattr(config_obj, "model", None), "physics", None)
         if config_obj is not None
@@ -525,7 +537,7 @@ def _forcing_failure(
 
 
 def _validate_effective_config_forcing_and_period(
-    raw_data: Any, source_path: Path
+    raw_data: Any, source_path: Path, *, _entry_prepared: bool = False
 ) -> tuple[Any | None, int | None, list[Issue], RuleEvaluationRecord]:
     """Validate effective resampled forcing, period coverage, and slice for *raw_data*.
 
@@ -549,7 +561,9 @@ def _validate_effective_config_forcing_and_period(
             phase_a._unwrap_ref(control.get("end_time")),
             tstep=tstep,
         )
-        physics_obj, physics_dict = _resolve_forcing_physics_inputs(cfg_data)
+        physics_obj, physics_dict = _resolve_forcing_physics_inputs(
+            cfg_data, _entry_prepared=_entry_prepared
+        )
         forcing_issues = _validate_forcing_frame_against_physics(
             df_slice, physics_obj=physics_obj, physics_dict=physics_dict
         )
@@ -689,6 +703,7 @@ def _evaluate_config_restart_readiness(
     forcing_index: Any,
     tstep: int | None,
     source_path: Path | None,
+    _entry_prepared: bool = False,
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
     """Evaluate grid-ID uniqueness, checkpoint compatibility, and streaming preflight."""
     restart_issues: list[Issue] = []
@@ -706,6 +721,7 @@ def _evaluate_config_restart_readiness(
             tstep=tstep,
             source_path=source_path,
             config_obj=config_obj,
+            _entry_prepared=_entry_prepared,
         )
         restart_issues.extend(ckpt_issues)
     else:
@@ -744,10 +760,11 @@ def _evaluate_config_restart_readiness(
 
 
 def engine_contract_issues_alongside_errors(
-    raw_data: Any,
+    raw_data: Any = _RAW_MISSING,
     *,
     source_path: Path | None,
     reported_messages: Iterable[str] = (),
+    _entry_prepared: bool = False,
 ) -> list[Issue]:
     """Check the configuration-only engine contract when other checks failed.
 
@@ -766,7 +783,7 @@ def engine_contract_issues_alongside_errors(
     dropped only when none remain.
     """
     cfg_data = _resolve_raw_mapping(raw_data, source_path)
-    config_obj, _ = _resolve_config_model_with_error(cfg_data)
+    config_obj, _ = _resolve_config_model_with_error(cfg_data, _entry_prepared=_entry_prepared)
     if config_obj is None:
         return []
     known = [msg for msg in reported_messages if msg]
@@ -973,12 +990,13 @@ def _drop_reported_findings(message: str, known: Sequence[str]) -> str | None:
 
 
 def evaluate_runtime_readiness_for_config(
-    raw_data: Any,
+    raw_data: Any = _RAW_MISSING,
     *,
     source_path: Path | None,
     forcing: str,
     phases: Sequence[PhaseReport],
     checkpoint: Any = None,
+    _entry_prepared: bool = False,
 ) -> tuple[list[Issue], list[RuleEvaluationRecord]]:
     """Evaluate configuration-only engine invariants and runtime readiness checks.
 
@@ -1000,7 +1018,9 @@ def evaluate_runtime_readiness_for_config(
     """
     issues: list[Issue] = []
     cfg_data = _resolve_raw_mapping(raw_data, source_path)
-    config_obj, config_err = _resolve_config_model_with_error(cfg_data)
+    config_obj, config_err = _resolve_config_model_with_error(
+        cfg_data, _entry_prepared=_entry_prepared
+    )
     if not any(phase.has_errors for phase in phases):
         issues.extend(_check_config_engine_contract(config_obj, config_err))
 
@@ -1018,6 +1038,7 @@ def evaluate_runtime_readiness_for_config(
                 cfg_data,
                 source_path=source_path,
                 config_obj=config_obj,
+                _entry_prepared=_entry_prepared,
             )
             issues.extend(ckpt_issues)
         return issues, [
@@ -1027,7 +1048,9 @@ def evaluate_runtime_readiness_for_config(
         ]
 
     selected_index, tstep, period_issues, period_record = (
-        _validate_effective_config_forcing_and_period(cfg_data, source_path)
+        _validate_effective_config_forcing_and_period(
+            cfg_data, source_path, _entry_prepared=_entry_prepared
+        )
     )
     issues.extend(period_issues)
 
@@ -1039,6 +1062,7 @@ def evaluate_runtime_readiness_for_config(
         forcing_index=selected_index,
         tstep=tstep,
         source_path=source_path,
+        _entry_prepared=_entry_prepared,
     )
     issues.extend(restart_issues)
 
@@ -1052,11 +1076,16 @@ def evaluate_runtime_readiness_for_config(
 
 
 def _resolve_sim_config(
-    sim: SUEWSSimulation, mode: str
+    sim: SUEWSSimulation | SUEWSConfig | ReadOnlyModelProxy | Mapping[str, Any],
+    mode: str,
 ) -> tuple[Any | None, ValidationReport | None]:
     """Return ``(config_obj, error_report)`` for *sim*."""
     from ...suews_sim import SUEWSSimulation as _SimCls  # noqa: PLC0415
+    from ..core.config import SUEWSConfig  # ruff: ignore[import-outside-top-level]
+    from .rules.readonly_model import ReadOnlyModelProxy  # ruff: ignore[import-outside-top-level]
 
+    if isinstance(sim, (SUEWSConfig, ReadOnlyModelProxy, Mapping)):
+        return sim, None
     config_obj = getattr(sim, "_config", None)
     df_state_init = getattr(sim, "_df_state_init", None)
     if config_obj is None and df_state_init is not None:
@@ -1304,15 +1333,17 @@ def _merge_runtime_phase_records(
 
 
 def assess_simulation_readiness(
-    sim: SUEWSSimulation,
+    sim: SUEWSSimulation | SUEWSConfig | ReadOnlyModelProxy | Mapping[str, Any],
     *,
     start_date: Any = None,
     end_date: Any = None,
     clip_to_forcing: bool = False,
     mode: str = "dev",
 ) -> ValidationReport:
-    """Assess two-level readiness (``config_runnable`` vs ``run_ready``) for a ``SUEWSSimulation``.
+    """Assess two-level readiness (``config_runnable`` vs ``run_ready``) for a simulation or live config.
 
+    A bare config has no simulation forcing or checkpoint to check.
+    A raw mapping receives the configuration checks only.
     Runs the same unified config validation engine as ``supy.validate_config``
     plus live ``validate_for_engine()``, forcing validation, run-period coverage,
     checkpoint/restart continuity, and Rust backend checks.
@@ -1323,8 +1354,10 @@ def assess_simulation_readiness(
     if cfg_error is not None:
         return cfg_error
 
+    admitted = []
     report = ValidationEngine().validate(
         config_obj,
+        _admitted_models=admitted,
         pipeline="ABC",
         mode=mode,
         forcing="off",
@@ -1333,6 +1366,10 @@ def assess_simulation_readiness(
         _internal=True,
         _preserve_resolved_defaults=True,
     )
+    if not admitted:
+        return report
+    [config_obj] = admitted
+
     runtime_issues: list[Issue] = []
     runtime_records: list[RuleEvaluationRecord] = []
 

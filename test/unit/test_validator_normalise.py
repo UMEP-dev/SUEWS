@@ -33,12 +33,13 @@ pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")
 # Current readable aliases the loader folds itself; normalise folds them too.
 _CURRENT_ALIASES = set(PHYSICS_PUBLIC_KEY_ALIASES) | set(STEBBS_PUBLIC_KEY_ALIASES)
 
+_SAMPLE_CACHE = yaml.safe_load(
+    (files("supy") / "sample_data" / "sample_config.yml").read_text(encoding="utf-8")
+)
+
 
 def _sample() -> dict:
-    text = (files("supy") / "sample_data" / "sample_config.yml").read_text(
-        encoding="utf-8"
-    )
-    return yaml.safe_load(text)
+    return copy.deepcopy(_SAMPLE_CACHE)
 
 
 def _older_spellings(cfg: dict) -> list[tuple[tuple, str, str]]:
@@ -75,14 +76,18 @@ def _parent(cfg: dict, path: tuple):
     return node
 
 
-@pytest.mark.medium  # Walks every older spelling in the rename table through the normaliser: about 21 CPU-s.
-def test_every_older_spelling_is_left_as_written() -> None:
+# Distribute the full ledger walk across short, independent cases.
+_SPELLING_BATCHES = 5
+
+
+@pytest.mark.parametrize("batch", range(_SPELLING_BATCHES))
+def test_every_older_spelling_is_left_as_written(batch) -> None:
     sample = _sample()
     sites = _older_spellings(sample)
     assert len(sites) > 100, "the sample should exercise most of the rename table"
 
     renamed = []
-    for path, current, older in sites:
+    for path, current, older in sites[batch::_SPELLING_BATCHES]:
         cfg = copy.deepcopy(sample)
         parent = _parent(cfg, path)
         parent[older] = parent.pop(current)
@@ -138,7 +143,9 @@ def test_validate_refuses_flat_switch_beside_nested_stebbs() -> None:
     report = validate_config(_sample_with_nested_and_flat_setpoint(), mode="dev")
     assert report.verdict == "cannot_run"
     assert any(
-        i.code == "C.PYDANTIC.EXTRA_FORBIDDEN" and "setpoint" in str(i.yaml_path)
+        i.code == "A.PIPELINE.SPELLING_CLASH"
+        and "setpoint" in str(i.yaml_path)
+        and "stebbs.setpoint" in i.message
         for i in report.errors
     ), report.errors
 

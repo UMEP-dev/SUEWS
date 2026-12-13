@@ -14,7 +14,12 @@ from ...core.type import (
     is_non_finite_value,
     is_ohm_active_for_storage_heat,
 )
-from ..applicability import flatten_valid_selectors, thaw_for_source_view
+from ..applicability import (
+    canonical_switch_path,
+    display_switch_path,
+    flatten_valid_selectors,
+    thaw_for_source_view,
+)
 from ..core.yaml_helpers import (
     get_value_safe,
     read_section,
@@ -581,6 +586,16 @@ def validate_smdmethod_dependency(smdmethod, yaml_data):
     return results
 
 
+def _locate_displaced_ohm_error(results, written_paths):
+    """Point a compatibility error at a switch moved from a discarded selector."""
+    switch = "model.physics.ohm_inc_qf"
+    written = display_switch_path(switch, written_paths or {})
+    if canonical_switch_path(written) != switch:
+        for finding in results:
+            if finding.status == "ERROR" and finding.parameter == "storageheatmethod-ohmincqf":
+                finding.path = written
+
+
 @RulesRegistry.add_rule(
     "option_dependencies",
     category="MODEL_OPTIONS",
@@ -663,14 +678,14 @@ def validate_model_option_dependencies(context) -> List[ValidationResult]:
         results.append(result)
 
     # Storage heat method and OhmIncQf compatibility check
-    results.extend(
-        validate_storageheatmethod_dependencies(
-            storageheatmethod=storageheatmethod,
-            ohmincqf=ohmincqf,
-            netradiationmethod=netradiationmethod,
-            stebbsmethod=stebbsmethod,
-        )
+    storage_results = validate_storageheatmethod_dependencies(
+        storageheatmethod=storageheatmethod,
+        ohmincqf=ohmincqf,
+        netradiationmethod=netradiationmethod,
+        stebbsmethod=stebbsmethod,
     )
+    _locate_displaced_ohm_error(storage_results, getattr(context, "written_switch_paths", None))
+    results.extend(storage_results)
 
     # RC/capacitance method and STEBBS compatibility check
     results.extend(

@@ -3115,15 +3115,22 @@ def test_r19_shared_reference_payload(route, reverse):
         "batch": lambda: apply_patches_in_place(data, patches),
         "normalise": lambda: normalise_patches(patches, data),
         "copy": lambda: planner_reads.PatchPlan(patches).apply_to_dict(data),
-        "document": lambda: ConfigDocument(data).apply_patches(patches),
-        "document_normalise": lambda: ConfigDocument(data).normalise_patches(patches),
         "write": lambda: write_path(data, "clear[0]", 2),
         "delete": lambda: delete_path(data, "clear"),
         "scalar": lambda: write_scalar(data, "clear", 2),
         "co2": lambda: yaml_helpers.nullify_co2_block_recursive(data),
     }
-    with pytest.raises(ValueError, match="aliased"):
-        actions[route]()
+    if route in {"document", "document_normalise"}:
+        # ConfigDocument works on its own detached copy, so the caller's
+        # aliasing does not reach the patched document.
+        patched = ConfigDocument(data).apply_patches(patches)
+        assert patched.data["clear"] == [None]
+        assert document.unwrap_entry(patched.data["keep"]) == [7]
+        if route == "document_normalise":
+            ConfigDocument(data).normalise_patches(patches)
+    else:
+        with pytest.raises(ValueError, match="aliased"):
+            actions[route]()
     assert set(data) == {"keep", "clear"}
     assert data["keep"] is held and data["clear"] is held.value
     assert held.value == [7]
@@ -4246,21 +4253,30 @@ def test_r24_filtered_emissions(route):
         "sites": [{"properties": {"anthropogenic_emissions": {"co2": co2}}}],
     }
     item = _r15_choice(data, "anthropogenic_emissions.co2")
-    doc = ConfigDocument(data)
     data["model"]["physics"] = FilteredDict(emissions=11)
-    with pytest.raises(TypeError, match="Unsupported iteration hooks on FilteredDict"):
-        if route == "collect":
-            collect_science_suggestions(data, None, None)
-        elif route == "selected":
-            apply_science_suggestions(data, [item], None, None)
-        elif route == "pipeline":
-            science_checks.run_scientific_adjustment_pipeline(data, None, None)
-        elif route == "document":
-            doc.apply_patches(item.patches)
-        elif route == "normalise":
-            normalise_patches(item.patches, data)
-        else:
-            apply_patches_in_place(data, item.patches)
+    if route == "document":
+        # ConfigDocument detaches the payload on construction, so the patch
+        # applies to its own copy and never reaches the caller's FilteredDict.
+        doc = ConfigDocument(data)
+        patched = doc.apply_patches(item.patches)
+        site_props = patched.data["sites"][0]["properties"]
+        assert site_props["anthropogenic_emissions"]["co2"] == {
+            "emission_co2_point_source": None
+        }
+    else:
+        with pytest.raises(
+            TypeError, match="Unsupported iteration hooks on FilteredDict"
+        ):
+            if route == "collect":
+                collect_science_suggestions(data, None, None)
+            elif route == "selected":
+                apply_science_suggestions(data, [item], None, None)
+            elif route == "pipeline":
+                science_checks.run_scientific_adjustment_pipeline(data, None, None)
+            elif route == "normalise":
+                normalise_patches(item.patches, data)
+            else:
+                apply_patches_in_place(data, item.patches)
     assert data["model"]["physics"]["emissions"] == 11
     assert co2 == {"emission_co2_point_source": 7}
 

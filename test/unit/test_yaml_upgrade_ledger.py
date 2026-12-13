@@ -182,7 +182,7 @@ def test_two_spellings_a_guarded_event_joins_are_left_to_its_step(
 ):
     """A guarded event joins different quantities, so the pair is no clash.
 
-    ``output_file`` could be a plain file name, ``soil_moisture_deficit``
+    A string ``output_file`` selects a format. ``soil_moisture_deficit``
     held a value that the guarded step maps, so neither is the same quantity
     as today's field. The check stays out of the way: the conversion is the
     same as with the check replaced by a no-op.
@@ -192,7 +192,7 @@ def test_two_spellings_a_guarded_event_joins_are_left_to_its_step(
     for step in where:
         node = node[step]
     assert new in node
-    node[old] = node[new]
+    node[old] = "txt" if old == "output_file" else node[new]
     assert field_names.find_spelling_clashes(cfg) == ()
 
     checked = tmp_path / "checked.yml"
@@ -201,6 +201,21 @@ def test_two_spellings_a_guarded_event_joins_are_left_to_its_step(
     plain = tmp_path / "plain.yml"
     upgrade_yaml(_write(cfg, tmp_path, "again.yml"), plain)
     assert checked.read_text(encoding="utf-8") == plain.read_text(encoding="utf-8")
+
+
+def test_output_mapping_alias_is_a_clash_even_for_identical_blocks(
+    sample_yaml_path, tmp_path
+):
+    """The entry scan distinguishes an aliased block from a format selector."""
+    cfg = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    control = cfg["model"]["control"]
+    control["output_file"] = control["output"]
+    assert field_names.find_spelling_clashes(cfg) == ()
+    target = tmp_path / "checked.yml"
+    with pytest.raises(YamlSpellingClashError, match="output_file") as caught:
+        upgrade_yaml(_write(cfg, tmp_path), target)
+    assert caught.value.location == "model.control"
+    assert not target.exists()
 
 
 def test_a_sensor_depth_beside_a_layer_depth_is_no_clash():

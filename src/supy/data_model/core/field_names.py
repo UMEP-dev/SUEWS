@@ -121,7 +121,8 @@ Not recorded:
   a schema drops them.
 """
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field as dataclass_field
 from functools import cache, lru_cache
 from importlib import import_module, resources
 from importlib.resources.abc import Traversable
@@ -1194,6 +1195,7 @@ class SpellingClash:
     field: str
     spellings: tuple[Spelling, ...]
     location: str = ""
+    steps: tuple[object, ...] = dataclass_field(default=(), compare=False, repr=False)
 
 
 def _leaving(owner: str, spelling: str) -> tuple[int, Event | None]:
@@ -1226,6 +1228,15 @@ def _preference(owner: str, spelling: str) -> tuple[int, int, int]:
     """
     shape = SHAPE_NESTED if "." in spelling else SHAPE_FLAT
     _, role = rank(owner, spelling, _LINEAGE[-1])
+    # A retired alias still outranks the internal spelling it exposed.
+    if role == ROLE_UNKNOWN and spelling in _replay(owner, _LINEAGE[-1], True).public:
+        role = ROLE_PUBLIC
+    if shape == SHAPE_NESTED and role == ROLE_UNKNOWN:
+        block, leaf = spelling.split(".", 1)
+        if block in _reused_blocks(owner) and leaf in folded_leaves(owner, block):
+            # Legacy leaves inside the block inherit the flat rename history.
+            spelling = leaf
+            _, role = rank(owner, spelling, _LINEAGE[-1])
     return shape, role, _leaving(owner, spelling)[0]
 
 
@@ -1365,7 +1376,7 @@ def _walk_in(
     prune: frozenset[tuple[str, str]],
 ) -> typing.Iterator[tuple[str, str, dict, Steps, tuple[int, ...]]]:
     classes, prefixes = _places()
-    if isinstance(node, dict):
+    if isinstance(node, Mapping):
         owner = classes.get(path)
         if owner is not None:
             yield owner, where, node, steps, place
@@ -1373,7 +1384,7 @@ def _walk_in(
             if (owner, key) in prune:
                 continue
             for step in (_field_step(owner, key), "{}"):
-                if (*path, step) in prefixes:
+                if step != "[]" and (*path, step) in prefixes:
                     yield from _walk_in(
                         child,
                         (*path, step),
@@ -1383,7 +1394,7 @@ def _walk_in(
                         prune,
                     )
                     break
-    elif isinstance(node, list) and (*path, "[]") in prefixes:
+    elif isinstance(node, (list, tuple)) and (*path, "[]") in prefixes:
         for index, child in enumerate(list(node)):
             yield from _walk_in(
                 child,
@@ -1412,10 +1423,10 @@ def _join(where: str, key: str) -> str:
     return f"{where}.{key}" if where else key
 
 
-def _clash_in(node: dict, owner: str, keys: list[str], where: str) -> SpellingClash:
+def _clash_in(node: dict, owner: str, keys: list[str], where: str, steps: Steps = ()) -> SpellingClash:
     spellings = spellings_by_age(owner, keys)
     name = name_at(owner, keys[0], _LINEAGE[-1])
-    return SpellingClash(owner, name or spellings[0].spelling, spellings, where)
+    return SpellingClash(owner, name or spellings[0].spelling, spellings, where, steps)
 
 
 @cache
@@ -1485,7 +1496,7 @@ def _spellings_written(owner: str, key: object, value: object) -> list[str]:
         for spelling in _same_quantity(owner)
         if "." in spelling
     }
-    if key in blocks and isinstance(value, dict):
+    if key in blocks and isinstance(value, Mapping):
         return [f"{key}.{leaf}" for leaf in value if isinstance(leaf, str)]
     return [key] if "." not in key else []
 
@@ -1542,8 +1553,8 @@ def find_spelling_clashes(document: object) -> tuple[SpellingClash, ...]:
     written before a sibling clash of the enclosing node comes first.
     """
     found = [
-        (_spelling_place(node, place, keys), _clash_in(node, owner, keys, where))
-        for owner, where, node, _, place in _walk(document, _pruned())
+        (_spelling_place(node, place, keys), _clash_in(node, owner, keys, where, steps))
+        for owner, where, node, steps, place in _walk(document, _pruned())
         for keys in _fields_in(owner, node).values()
         if len(keys) > 1
     ]
@@ -1570,7 +1581,7 @@ def _spelling_place(
     return min(placed)
 
 
-def node_clashes(node: dict, owner: str, where: str = "") -> tuple[SpellingClash, ...]:
+def node_clashes(node: dict, owner: str, where: str = "", *, steps: Steps = ()) -> tuple[SpellingClash, ...]:
     """Return every field that *node*, one mapping of *owner*, spells twice.
 
     The check :func:`find_spelling_clashes` runs on each node, for handler
@@ -1578,10 +1589,55 @@ def node_clashes(node: dict, owner: str, where: str = "") -> tuple[SpellingClash
     block lifted to a new key) and must not choose between two values.
     """
     return tuple(
-        _clash_in(node, owner, keys, where)
+        _clash_in(node, owner, keys, where, steps)
         for keys in _fields_in(owner, node).values()
         if len(keys) > 1
     )
+
+
+def reused_block_clashes(
+    owner: str, location: str, node: dict, *, schema: str, steps: Steps = ()
+) -> list[SpellingClash]:
+    """Group flat and nested leaf aliases omitted by the generic ledger scan.
+
+    Include the nested owner's own aliases, even after retirement. The
+    legacy scalar switch still does not participate in the leaf scan.
+    """
+    clashes = []
+    for block in _reused_blocks(owner):
+        nested = node.get(block)
+        is_block = is_fold_block_mapping(owner, block, nested)
+        switches = [
+            key for key in spellings_of(owner, block, include_retired=True)
+            if key in node and not (is_block and key == block)
+        ]
+        # The dev24 compatibility handler still consumes STEBBS master
+        # aliases after the original fold. Later readers treat them as extras.
+        if switches and (is_block or len(switches) > 1) and any(
+            event.owner == owner and event.kind == "fold" and event.old == block
+            and precedes(schema, "2026.6.dev25" if event.guard == "stebbs_master_toggle" else event.at)
+            for event in EVENTS
+        ):
+            if is_block:
+                switches.append(f"{block}.enabled" if "enabled" in nested else block)
+            clashes.append(_clash_in(node, owner, switches, location, steps))
+        if not is_block:
+            nested = {}
+        elif owner == "ModelPhysics" and block == "stebbs":
+            clashes.extend(node_clashes(
+                nested, "StebbsPhysics", _join(location, block), steps=(*steps, block)
+            ))
+        groups: dict[str, list[str]] = {}
+        for spelling, leaf in folded_leaves(owner, block, own_only=True).items():
+            if spelling in node:
+                groups.setdefault(leaf, []).append(spelling)
+            if spelling in nested:
+                groups.setdefault(leaf, []).append(f"{block}.{spelling}")
+        for leaf, names in groups.items():
+            if len(names) > 1:
+                ranked = spellings_by_age(owner, names)
+                clashes.append(SpellingClash(owner, f"{block}.{leaf}", ranked, location, steps))
+    return clashes
 
 
 def is_fold_block_mapping(owner: str, key: str, value: object) -> bool:
@@ -1593,7 +1649,7 @@ def is_fold_block_mapping(owner: str, key: str, value: object) -> bool:
     mapping (including ``{"parameters": {"value": 2}}``, ``{"enabled": False}``
     or an empty mapping) is the nested block.
     """
-    if key not in _reused_blocks(owner) or not isinstance(value, dict):
+    if key not in _reused_blocks(owner) or not isinstance(value, Mapping):
         return False
     return not ("value" in value and set(value) <= {"value", "ref", "units"})
 

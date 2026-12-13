@@ -3,6 +3,8 @@
 import subprocess
 
 import pytest
+from suews_mcp.backend import ProjectRoot
+from suews_mcp.backend.sandbox import SUEWSMCPSandboxError
 import yaml
 
 pytestmark = [pytest.mark.unit, pytest.mark.os_compat, pytest.mark.contract("C-ERROR")]
@@ -171,7 +173,6 @@ def test_runcontrol_escape_rejected_before_cli(project, no_cli, mode):
 
 
 def test_in_root_aliases_and_config_relative_forcing(project):
-    from suews_mcp.backend import ProjectRoot
     from suews_mcp.resources.runs import read_run_resource
 
     data = project / "data"
@@ -227,7 +228,6 @@ def test_spartacus_fileinputpath_override_rejected(project, no_cli):
 
 
 def test_versioned_conversion_cannot_relocate_parent_paths(project, no_cli):
-    from suews_mcp.backend import ProjectRoot
     from suews_mcp.tools import convert_config
 
     case = project / "case"
@@ -315,9 +315,6 @@ def built(monkeypatch):
 
 @pytest.mark.parametrize("kind", sorted(_UNSAFE_YAML))
 def test_check_config_refuses_unsafe_aliases_before_building(project, built, kind):
-    from suews_mcp.backend import ProjectRoot
-    from suews_mcp.backend.sandbox import SUEWSMCPSandboxError
-
     text, reason = _UNSAFE_YAML[kind]
     config = project / "config.yml"
     config.write_text(text(), encoding="utf-8")
@@ -350,9 +347,6 @@ def test_config_tools_refuse_unsafe_aliases_before_the_cli(
 
 
 def test_check_config_reads_shared_anchors_and_confines_through_them(project):
-    from suews_mcp.backend import ProjectRoot
-    from suews_mcp.backend.sandbox import SUEWSMCPSandboxError
-
     (project / "forcing.txt").write_text("header\n", encoding="utf-8")
     config = project / "config.yml"
     config.write_text(
@@ -371,3 +365,14 @@ def test_check_config_reads_shared_anchors_and_confines_through_them(project):
     )
     with pytest.raises(SUEWSMCPSandboxError):
         root.check_config(config)
+
+
+def test_pr2a_r5_duplicate_forcing_path_fails_closed(project, built):
+    config = project / "config.yml"
+    config.write_text(
+        "model:\n  control:\n    forcing:\n      file: inside\n      file: ../outside\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(SUEWSMCPSandboxError, match=r"duplicate key at model\.control\.forcing\.file"):
+        ProjectRoot(project).check_config(config)
+    assert built == []

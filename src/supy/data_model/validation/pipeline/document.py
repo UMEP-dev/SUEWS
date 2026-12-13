@@ -34,7 +34,12 @@ from zoneinfo import ZoneInfo
 import numpy as np
 from pydantic import BaseModel
 
-from ...core._yaml_io import safe_load_yaml
+from ...core._yaml_io import (
+    GraphError,
+    check_renderable_int_values,
+    detached_copy,
+    load_user_yaml,
+)
 from ...core.field_names import folded_leaves
 from ...core.physics_families import (
     PHYSICS_PUBLIC_KEY_ALIASES,
@@ -919,6 +924,7 @@ def _copy_snapshot_leaf(value: Any) -> Any:
         ReadOnlyDataclassProxy,
         ReadOnlyEnumProxy,
         ReadOnlyModelProxy,
+        _detach_snapshot_tree,
     )
 
     if isinstance(value, ReadOnlyEnumProxy):
@@ -928,15 +934,19 @@ def _copy_snapshot_leaf(value: Any) -> Any:
         return wrapper
     if isinstance(value, (ReadOnlyModelProxy, ReadOnlyDataclassProxy)):
         return value.unwrap_copy()
-    if isinstance(value, (BaseModel, memoryview, bytearray)):
-        from ..rules.readonly_model import _safe_snapshot_copy  # ruff: ignore[import-outside-top-level]
-
-        return _safe_snapshot_copy(value)
+    if isinstance(value, (BaseModel, memoryview, bytearray)) or (
+        is_dataclass(value) and not isinstance(value, type)
+    ):
+        # deepcopy populates a mutable __slotnames__ cache on a dataclass's
+        # class, which prevents a later frozen_data() round trip.
+        return _detach_snapshot_tree(value, {})
     return deepcopy(value)
 
 
 def _copy_mapping_key(key: Any) -> Any:
     """Copy a mapping/set key while preserving exact runtime dict-slot lookup semantics."""
+    if isinstance(key, range):
+        raise GraphError("Unsupported mapping key of type 'range'")
     if (
         key is None
         or type(key) is object
@@ -1295,6 +1305,41 @@ def is_ref_wrapper(entry: Any) -> bool:
     )
 
 
+def _native_reference_raw(entry: Any) -> Any:
+    """Return the model behind a native or read-only reference leaf, else ``None``.
+
+    Read-only helpers inspect native ``RefValue`` / ``Reference`` leaves in
+    place; only write-boundary callers export them through
+    :func:`canonical_wrapper`.
+    """
+    if type(entry).__name__ == "ReadOnlyModelProxy":
+        from ..rules.readonly_model import _PROXY_STATE  # noqa: PLC0415
+
+        raw = _PROXY_STATE[id(entry)][0]
+    elif isinstance(entry, BaseModel):
+        raw = entry
+    else:
+        return None
+    from ...core.type import Reference, RefValue  # noqa: PLC0415
+
+    return raw if isinstance(raw, (Reference, RefValue)) else None
+
+
+def _unwrap_native_reference(entry: Any, raw: Any, default: Any) -> Any:
+    """Read a native reference leaf without snapshotting the model tree."""
+    from ...core.type import Reference  # noqa: PLC0415
+
+    if isinstance(raw, Reference):
+        return default
+    ref = entry.ref
+    if ref is not None and not isinstance(_native_reference_raw(ref), Reference):
+        from ..rules.typed_view import valid_wrapper_metadata  # noqa: PLC0415
+
+        if not valid_wrapper_metadata({"value": None, "ref": ref}):
+            return default
+    return entry.value
+
+
 def unwrap_entry(entry: Any, default: Any = None) -> Any:
     """Extract the inner value from a ``RefValue`` mapping or return a bare value.
 
@@ -1302,7 +1347,9 @@ def unwrap_entry(entry: Any, default: Any = None) -> Any:
     without ``"value"``. Non-``RefValue`` mappings (such as sub-model sections)
     are returned as-is.
     """
-    entry = canonical_wrapper(entry)
+    raw = _native_reference_raw(entry)
+    if raw is not None:
+        return _unwrap_native_reference(entry, raw, default)
     if isinstance(entry, Mapping):
         if is_ref_wrapper(entry):
             from ..rules.typed_view import valid_wrapper_metadata  # ruff: ignore[import-outside-top-level]
@@ -1323,8 +1370,12 @@ def read_scalar(container: Any, key: str, default: Any = None) -> Any:
     """
     if not isinstance(container, Mapping) or key not in container:
         return default
-    entry = canonical_wrapper(container[key])
-    if isinstance(entry, Mapping) and not is_ref_wrapper(entry):
+    entry = container[key]
+    if (
+        _native_reference_raw(entry) is None
+        and isinstance(entry, Mapping)
+        and not is_ref_wrapper(entry)
+    ):
         return default
     return unwrap_entry(entry, default)
 
@@ -2440,7 +2491,7 @@ class ConfigDocument:
         raw_text: str | None = None,
         style_ledger: StyleLedger | None = None,
     ) -> None:
-        self.data: dict[str, Any] = data
+        self.data = detached_copy(data, copy_leaf=_copy_payload, preserve_tuples=True)
         self.source_path: Path | None = (
             Path(source_path) if source_path is not None else None
         )
@@ -2448,9 +2499,9 @@ class ConfigDocument:
         if style_ledger is not None:
             self.style_ledger: StyleLedger = style_ledger
         elif raw_text is not None:
-            self.style_ledger = StyleLedger.from_yaml_text(raw_text, data=data)
+            self.style_ledger = StyleLedger.from_yaml_text(raw_text, data=self.data)
         else:
-            self.style_ledger = StyleLedger.from_mapping(data)
+            self.style_ledger = StyleLedger.from_mapping(self.data)
 
     @classmethod
     def from_text(
@@ -2462,7 +2513,7 @@ class ConfigDocument:
         flatten_physics: bool = False,
     ) -> ConfigDocument:
         """Load YAML text into a :class:`ConfigDocument`, capturing its :class:`StyleLedger`."""
-        loaded = safe_load_yaml(raw_text)
+        loaded = load_user_yaml(raw_text)
         if not isinstance(loaded, dict):
             raise ValueError("YAML root is not a mapping")
         ledger = StyleLedger.from_yaml_text(raw_text, data=loaded)
@@ -2517,7 +2568,11 @@ class ConfigDocument:
         style_ledger: StyleLedger | None = None,
     ) -> ConfigDocument:
         """Construct a :class:`ConfigDocument` from an in-memory mapping."""
-        working = _prepare_working_dict(data)
+        frozen = isinstance(data, (MappingProxyType, _ReadOnlyMaterialisingMapping))
+        working = detached_copy(
+            data, copy_leaf=thaw_copy if frozen else _copy_payload, preserve_tuples=not frozen
+        )
+        check_renderable_int_values(working)
         if style_ledger is not None:
             ledger = style_ledger
         elif raw_text is not None:
@@ -2559,6 +2614,8 @@ class ConfigDocument:
             raw_text=raw_text,
             style_ledger=ledger,
         )
+
+    from_mapping = from_dict
 
     def clone(self) -> ConfigDocument:
         """Return an independent deep copy of this document preserving its style ledger."""

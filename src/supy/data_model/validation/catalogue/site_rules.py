@@ -16,6 +16,7 @@ from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
 
+from ...core.field_names import spellings_of
 from ...core.physics_families import flatten_physics_in_config
 from ...core.type import (
     is_lambda_c_active,
@@ -649,13 +650,13 @@ def validate_dls_schedule_mismatch(
 def _water_use(view: TypedConfigView) -> Any:
     """Read ``water_use``; an omitted selector takes the model default (modelled)."""
     raw = view.physics.raw
-    if "water_use" in raw or "waterusemethod" in raw:
+    if any(key in raw for key in spellings_of("ModelPhysics", "water_use")):
         return view.physics.read("water_use")
     return view.physics.read("water_use", WATER_USE_MODELLED)
 
 
 def _irrigation_fraction_is_null(surface: Mapping[str, Any]) -> bool:
-    for key in ("irrigation_fraction", "irrfrac"):
+    for key in spellings_of(None, "irrigation_fraction"):
         if key in surface:
             return unwrap_entry(surface[key]) is None
     return False

@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 
+from ...core.field_names import spellings_of
 from ...core.model import LAIMethod
 from ...core.profile import (
     CANONICAL_HOUR_KEYS,
@@ -265,7 +266,7 @@ def _vegetation(site):
 def _modelled_lai(view) -> bool:
     """Default only an omitted selector. Unresolved inputs cannot require powers."""
     physics = view.physics
-    if "leaf_area_index" not in physics.raw and "laimethod" not in physics.raw:
+    if not any(key in physics.raw for key in spellings_of("ModelPhysics", "laimethod")):
         return True
     try:
         return physics.code("laimethod") == LAIMethod.MODELLED.value

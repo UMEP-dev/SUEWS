@@ -4807,6 +4807,8 @@ def test_duration_guard_base_run_step_wiring() -> None:
     assert base_step["if"] == "steps.bypass.outputs.bypass != 'true'"
     # Fail-soft: a missing base run must never block the PR.
     assert base_step["continue-on-error"] is True
+    # ...nor use up the job's time before the guard runs.
+    assert base_step["timeout-minutes"] < job["timeout-minutes"]
     assert base_step["env"] == {
         "GH_TOKEN": "${{ github.token }}",
         "REPO": "${{ github.repository }}",
@@ -4838,6 +4840,25 @@ def test_duration_guard_base_run_step_wiring() -> None:
 _STUB_SECOND_PARENT = "f" * 40
 
 
+# The metrics artefacts of merge-queue run 49156133341 (13 Dec 2026), as
+# `gh api repos/UMEP-dev/SUEWS/actions/runs/49156133341/artifacts` lists them.
+_MERGE_QUEUE_METRICS_ARTEFACTS = (
+    "ci-metrics-native-cp312-manylinux-x86_64-shard-1-of-2",
+    "ci-metrics-native-cp312-manylinux-x86_64-shard-2-of-2",
+    "ci-metrics-native-cp312-win-AMD64",
+    "ci-metrics-os_compat-cp312-win-AMD64",
+    "ci-metrics-physics-cp312-manylinux-x86_64",
+    "ci-metrics-physics-cp312-manylinux-x86_64-shard-1-of-3",
+    "ci-metrics-physics-cp312-manylinux-x86_64-shard-2-of-3",
+    "ci-metrics-physics-cp312-manylinux-x86_64-shard-3-of-3",
+    "ci-metrics-physics-cp312-win-AMD64",
+    "ci-metrics-tooling-cp312-manylinux-x86_64",
+    "ci-metrics-unit-cp312-manylinux-x86_64-shard-1-of-2",
+    "ci-metrics-unit-cp312-manylinux-x86_64-shard-2-of-2",
+    "ci-metrics-workflow-49156133341",
+)
+
+
 def _write_gh_base_run_stub(bin_dir: Path, jq_bin: str) -> None:
     """Stub `gh` that serves representative API JSON and applies the step's own ``--jq``.
 
@@ -4848,7 +4869,9 @@ def _write_gh_base_run_stub(bin_dir: Path, jq_bin: str) -> None:
     not be used.  ``STUB_RUN_LANES`` names the lanes each run recorded
     (``run:lane,lane ...``; a run not named recorded all four).  A lane a run
     did not record fails to download after leaving a partial file behind, as
-    an interrupted extraction would.
+    an interrupted extraction would.  Downloads match the step's ``-p``
+    pattern against the artefact names of a real merge-queue run, so a
+    pattern that misses the shards or picks up another platform shows.
     """
     gh_stub = bin_dir / "gh"
     gh_stub.write_text(
@@ -4884,12 +4907,18 @@ def _write_gh_base_run_stub(bin_dir: Path, jq_bin: str) -> None:
         "  exit 0\n"
         "fi\n"
         'if [ "$1" = "run" ] && [ "$2" = "download" ]; then\n'
-        '  run="$3"; dest="${9}"; lane="${7#ci-metrics-}"; lane="${lane%%-*}"\n'
-        '  mkdir -p "${dest}/ci-metrics-${lane}"\n'
-        '  printf "{}\\n" > "${dest}/ci-metrics-${lane}/${lane}-cp312-manylinux-x86_64.json"\n'
+        '  run="$3"; pattern="$7"; dest="${9}"; matched=0\n'
         '  lanes="$(lookup "$run" "${STUB_RUN_LANES:-}" || echo tooling,unit,native,physics)"\n'
-        '  [[ ",${lanes}," == *",${lane},"* ]] || { echo "no artifact" >&2; exit 1; }\n'
-        '  printf "%s\\n" "${run}" > "${dest}/ci-metrics-${lane}/run"\n'
+        f'  for name in {" ".join(_MERGE_QUEUE_METRICS_ARTEFACTS)}; do\n'
+        '    [[ "$name" == $pattern ]] || continue\n'
+        '    lane="${name#ci-metrics-}"; lane="${lane%%-*}"\n'
+        '    mkdir -p "${dest}/${name}"\n'
+        '    printf "{}\\n" > "${dest}/${name}/${name#ci-metrics-}.json"\n'
+        '    [[ ",${lanes}," == *",${lane},"* ]] || { echo "no artifact" >&2; exit 1; }\n'
+        '    printf "%s\\n" "${run}" > "${dest}/${name}/run"\n'
+        "    matched=1\n"
+        "  done\n"
+        '  [ "$matched" = 1 ] || { echo "no artifact matches ${pattern}" >&2; exit 1; }\n'
         "  exit 0\n"
         "fi\n"
         'echo "unexpected gh args: $*" >&2\n'
@@ -4945,12 +4974,15 @@ def test_duration_guard_base_run_step_finds_the_base_commit_run(
         root = work / "base-metrics"
         if not root.exists():
             return {}
-        return {
-            lane.name: (lane / f"ci-metrics-{lane.name}" / "run")
-            .read_text(encoding="utf-8")
-            .strip()
-            for lane in root.iterdir()
-        }
+        runs: dict[str, str] = {}
+        for lane in root.iterdir():
+            found = {
+                (art / "run").read_text(encoding="utf-8").strip()
+                for art in lane.iterdir()
+            }
+            assert len(found) == 1, (lane.name, found)
+            runs[lane.name] = found.pop()
+        return runs
 
     all_lanes = ("tooling", "unit", "native", "physics")
 
@@ -4958,6 +4990,16 @@ def test_duration_guard_base_run_step_finds_the_base_commit_run(
     rc, out, calls, _, work = _run("found")
     assert (rc, out) == (0, "found=true\n")
     assert _lane_runs(work) == dict.fromkeys(all_lanes, "48600000001")
+    # Every Linux cp312 artefact of a lane, shards and the unsuffixed physics
+    # bundle included, and none from another platform.
+    downloaded = sorted(
+        art.name for lane in (work / "base-metrics").iterdir() for art in lane.iterdir()
+    )
+    assert downloaded == sorted(
+        name
+        for name in _MERGE_QUEUE_METRICS_ARTEFACTS
+        if "-cp312-manylinux-x86_64" in name
+    )
     # The first parent is followed, never the second (the PR head).
     assert _STUB_SECOND_PARENT not in calls
     # The newest listed run is used, and the search stops once every lane is found.
@@ -5044,9 +5086,21 @@ json.dump(sys.argv[1:], open({argv_file!r}, "w", encoding="utf-8"))
         ("true", "parser.add_argument('--base-run', action='append')", True),
         ("true", "", False),
         ("true", 'parser.add_argument("--base-run-extra")', False),
+        (
+            "true",
+            'parser.add_argument("--other", help="unlike --base-run, this does nothing")',
+            False,
+        ),
         ("false", 'parser.add_argument("--base-run", action="append")', False),
     ],
-    ids=["accepts", "accepts-single-quoted", "comment-only", "other-option", "not-found"],
+    ids=[
+        "accepts",
+        "accepts-single-quoted",
+        "comment-only",
+        "other-option",
+        "description-only",
+        "not-found",
+    ],
 )
 def test_duration_guard_check_step_passes_base_run_only_when_usable(
     tmp_path: Path,
@@ -5098,3 +5152,52 @@ def test_duration_guard_check_step_passes_base_run_only_when_usable(
     assert ("--base-run" in argv) is expect_base_run
     if expect_base_run:
         assert argv[argv.index("--base-run") + 1] == "base-metrics"
+
+
+def test_duration_guard_check_step_fails_when_the_base_script_cannot_print_help(
+    tmp_path: Path, workflow_bash_and_jq: tuple[str, str]
+) -> None:
+    """A probe that fails is a broken script, not an old one: the step fails."""
+    bash_bin, _ = workflow_bash_and_jq
+    _, steps = _duration_guard_steps()
+    check_step = next(
+        s
+        for s in steps
+        if s.get("name") == "Check runner-normalised test durations against baseline"
+    )
+    lint = tmp_path / "scripts" / "lint"
+    lint.mkdir(parents=True)
+    argv_file = tmp_path / "argv.json"
+    (lint / "check_test_duration.py").write_text(
+        "import sys\n"
+        "if '--help' in sys.argv:\n"
+        "    sys.exit('ImportError: broken')\n"
+        + _GUARD_STAND_IN.format(
+            option='parser.add_argument("--base-run", action="append")',
+            argv_file=str(argv_file),
+        ),
+        encoding="utf-8",
+    )
+    (lint / "test_duration_baseline.json").write_text("{}", encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "python").symlink_to(sys.executable)
+    env = os.environ | {
+        "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+        "TESTS_FILES": "[]",
+        "TEST_TIER": "physics-core",
+        "BASE_RUN_FOUND": "true",
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
+    }
+    proc = subprocess.run(
+        [bash_bin, "-e", "-o", "pipefail", "-c", check_step["run"]],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 1
+    assert "failed to print its options" in proc.stdout
+    assert "ImportError: broken" in proc.stdout
+    assert not argv_file.exists()

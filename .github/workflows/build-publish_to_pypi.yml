@@ -1217,6 +1217,8 @@ jobs:
         id: base_run
         if: steps.bypass.outputs.bypass != 'true'
         continue-on-error: true
+        # Leave most of the job's ten minutes to the guard itself.
+        timeout-minutes: 3
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1314,10 +1316,17 @@ jobs:
           fi
           # The base script may predate --base-run (#2828); then the guard
           # judges against the committed baseline alone. Ask the script's own
-          # argument parser rather than searching its source.
+          # argument parser rather than searching its source: argparse lists
+          # each option at the start of a line, indented by two spaces. A
+          # script that cannot print its help is broken, not old, so the
+          # step fails instead of quietly dropping the base run.
           if [ "$BASE_RUN_FOUND" = "true" ]; then
-            guard_help="$(python scripts/lint/check_test_duration.py --help 2>/dev/null || true)"
-            if grep -qE -- '(^|[[:space:]])--base-run([[:space:]=,]|$)' <<<"$guard_help"; then
+            if ! guard_help="$(python scripts/lint/check_test_duration.py --help 2>&1)"; then
+              echo "::error title=Duration guard::The base branch's guard script failed to print its options."
+              printf '%s\n' "$guard_help"
+              exit 1
+            fi
+            if grep -qE -- '^  (-[A-Za-z], )?--base-run([ =,]|$)' <<<"$guard_help"; then
               args+=(--base-run base-metrics)
             else
               echo "The base branch's guard script has no --base-run option; judging against the committed baseline."

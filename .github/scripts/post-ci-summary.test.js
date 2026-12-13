@@ -411,7 +411,7 @@ test('duration-guard section names the base run when lanes were judged against i
   };
   assert.match(
     durationGuardSection(mixed),
-    /within \+10% of baseline \(api \+0\.0% vs base run, physics \+0\.0%; runner-normalised\)/
+    /within \+10% of each lane's reference \(api \+0\.0% vs base run, physics \+0\.0% vs baseline; runner-normalised\)/
   );
 
   const regressed = {

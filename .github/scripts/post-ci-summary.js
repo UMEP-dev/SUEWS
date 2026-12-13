@@ -734,11 +734,14 @@ function durationGuardSection(report, { testTier, bypassed = false } = {}) {
   // compared with whenever it was not the committed baseline.
   const againstBaseRun = l => l.comparison === 'base-run';
   const allBaseRun = evaluated.length > 0 && evaluated.every(againstBaseRun);
-  const reference = allBaseRun ? "the base commit's run" : 'baseline';
+  const mixedReferences = !allBaseRun && evaluated.some(againstBaseRun);
+  const reference = allBaseRun
+    ? "the base commit's run"
+    : mixedReferences ? "each lane's reference" : 'baseline';
+  const laneReference = l =>
+    mixedReferences ? (againstBaseRun(l) ? ' vs base run' : ' vs baseline') : '';
   const laneParts = evaluated.map(
-    l =>
-      `${sanitiseInlineText(l.lane)} ${formatSignedPercent(l.delta_percent)}` +
-      (againstBaseRun(l) && !allBaseRun ? ' vs base run' : '')
+    l => `${sanitiseInlineText(l.lane)} ${formatSignedPercent(l.delta_percent)}${laneReference(l)}`
   );
 
   const skippedLine = lane =>

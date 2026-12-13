@@ -141,7 +141,8 @@ Propose, do not create:
   can be swept in order.
 - Creating the child issues and the parent/child links is human-gated: in
   autonomous mode `triage-issue` always emits `needs-discussion` (`Applied:
-  none`) with the proposed decomposition table in `Next:`, and in interactive
+  none`) with the proposed decomposition table in `Next:` and the drafted child
+  bodies in its report, and in interactive
   mode it presents the decomposition table and the drafted child bodies for
   approval before creating anything. Once a maintainer approves the table,
   executing it (posting the table comment, creating and linking the listed

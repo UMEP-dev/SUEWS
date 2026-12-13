@@ -135,7 +135,7 @@ tiered labels only and stop at the human merge gate in
 five-stage pipeline stops at "umbrella proposed" until a maintainer approves the
 decomposition table below; once approved, an agent may create and link the
 listed children using the child template, and each child re-enters the pipeline
-as its own leaf issue. [decision: software maintainer, 2026-12-02] [procedure: Principle 2]
+as its own leaf issue. [decision: software maintainer, 2026-12-02; amended 2026-12-13] [procedure: Principle 2]
 
 ### Canonical decomposition table and child template
 
@@ -179,39 +179,49 @@ Done (approved in <link to approval comment>[, amended in <link>, <link>]):
 ```
 
 - **The approval fixes the table, not the prose.** Approving the table fixes
-  each child's title, Done line, wave and labels. Description, Context and
-  Related explain the Done line; they are shown with the table but not frozen
-  by it. [decision: software maintainer, 2026-12-13]
+  each child's title, Done line, wave, labels and `Opens PR?` cell. Description,
+  Context and Related explain the Done line; they are shown with the table but
+  not frozen by it. Where the prose and the Done line disagree, the Done line
+  governs and the prose is corrected. [decision: software maintainer, 2026-12-13;
+  overturn if editable prose is found to change what a child accepts]
 - **Keep the explanation accurate.** Before and after a child is created, its
   Description, Context and Related may be edited to stay accurate (sibling
   issue numbers, a moved file, a superseded decision), provided the edit leaves
-  the Done text and its `approved in` line unchanged, adds no scope or
-  acceptance criterion, and states no fact that is not in the parent, its
-  linked decisions or the tree. Progress (what has landed, which PR is open)
-  goes in comments, not in the body. A child created under the earlier minimal
-  body is brought into this format the same way. [decision: software maintainer, 2026-12-13]
+  the Done text and its approval and amendment links unchanged (only a delta
+  table changes them), adds no scope or acceptance criterion, and states no
+  fact that is not in the parent, its linked decisions or the tree. Progress
+  (what has landed, which PR is open) goes in comments, not in the body. A
+  child created under the earlier minimal body is brought into this format the
+  same way. Such an edit is confidence-gated (`autonomous-workflow.md`, "Gating
+  model"): an agent applies it unattended only when every condition in this
+  bullet holds, and otherwise escalates. [decision: software maintainer, 2026-12-13]
 - **Changes to the table go through a delta table.** A delta table uses the
-  canonical columns and is posted on the parent with approver name and date.
-  A row for a new child is created under the same four actions as the table. A
-  row for an existing child changes what the row changes (title, Done, wave or
-  labels); a changed Done text replaces the old one in the child, and the
-  delta's link is added to the `amended in` list, the only place the body
-  records amendments. [decision: software maintainer, 2026-12-13]
+  canonical columns, is approved by a maintainer before any of it is applied,
+  and is recorded like the table, by posting it on the parent with approver
+  name and date. That approval covers the four actions below for each new
+  row, and, for each row naming an existing child, only the edits that row
+  makes (title, Done text, wave, labels or `Opens PR?`); a changed Done text
+  replaces the old one in the child, and the delta's link is added to the
+  `amended in` list, the only place the body records amendments. [decision: software maintainer, 2026-12-13]
 - **A child that needs its own split becomes an umbrella.** When a child's
   Done line needs more PRs than the leaf split bound allows ("A right-sized
   issue" above), decompose that child under this same procedure before work
-  starts, rather than running the split as unnamed waves. This second umbrella
-  level is the accepted exception to "prefer one umbrella level". [decision: software maintainer, 2026-12-13]
+  starts, or, if work has already begun, before its next PR, rather than
+  running the split as unnamed waves. This second umbrella level is the
+  accepted exception to "prefer one umbrella level". [decision: software maintainer, 2026-12-13;
+  overturn if second-level umbrellas become routine rather than the exception]
 
 (origin: the #2618 children, whose minimal bodies gave a contributor no problem statement or context, recorded amendments in two styles, and let #2622 run as unnamed waves; software maintainer decision, 13 Dec 2026; recognised from drafted or edited child bodies before `gh issue create` or a body-modifying `gh issue edit`, and during `/triage-issue`)
 
 Maintainer approval of the table (recorded by posting the scrubbed table with
 approver name and date as a comment on the parent issue) covers exactly four
 actions: (1) posting that table comment on the parent, (2) creating each listed
-sub-issue from the child template, with the drafted body shown alongside the
-table, (3) linking them via GitHub native `Sub-issues`, and (4) updating and
+sub-issue from the child template (its drafted body having been shown with the
+table), (3) linking them via GitHub native `Sub-issues`, and (4) updating and
 ticking the parent body checklist (`- [ ] #N <task-id>: <title>`) as each leaf
-closes. Approval **never** covers merging, enqueueing, closing issues, or work
+closes. An approved delta table covers the same four actions for its new rows
+and the edits its rows name for existing children ("Changes to the table go
+through a delta table" above). Approval **never** covers merging, enqueueing, closing issues, or work
 outside a leaf's approved Done line (newly discovered scope enters a delta
 table). A status diagram (for example a mermaid graph with todo/wip/done/blocked
 classes) on the parent is optional. [decision: software maintainer, 2026-12-02; amended 2026-12-13] [procedure: Principle 2]
@@ -260,7 +270,7 @@ it as a leaf issue. [procedure: Principle 1, 2] (origin: `#2083` / `#2349`; reco
   single-concern issues routinely require 3+ independent parallel PRs). [decision: software maintainer, 2026-12-02]
 - One large/multi-concern issue -> umbrella + native leaf sub-issues via an
   approved decomposition table ("Canonical decomposition table and child
-  template" above). [decision: software maintainer, 2026-12-02]
+  template" above). [decision: software maintainer, 2026-12-02; amended 2026-12-13]
 - Avoid many issues -> one PR; bundle only trivially related changes within one
   coherent leaf. [decision: software maintainer, 2026-12-02]
 

@@ -217,9 +217,9 @@ rubric readiness status to a verdict:
 - `needs-repro`, `needs-scope`, `needs-acceptance` -> `needs-discussion`
   (state the precise missing item; do not ping the reporter).
 - `needs-split` -> `needs-discussion` (propose the decomposition into focused
-  child issues using the canonical decomposition table and fixed minimal child
-  body template in `.claude/rules/work-sizing.md`, "Canonical decomposition table
-  and minimal child template"; autonomous `triage-issue` never auto-creates
+  child issues using the canonical decomposition table and child body template
+  in `.claude/rules/work-sizing.md`, "Canonical decomposition table and child
+  template"; autonomous `triage-issue` never auto-creates
   issues or parent/child links -- executing a maintainer-approved decomposition
   table is a separate post-approval step per `.claude/rules/work-sizing.md`,
   after which each created leaf enters the pipeline on its own).

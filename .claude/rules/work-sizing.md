@@ -134,17 +134,17 @@ tiered labels only and stop at the human merge gate in
 `.claude/rules/autonomous-workflow.md`) can sweep them in order. The SUEWS
 five-stage pipeline stops at "umbrella proposed" until a maintainer approves the
 decomposition table below; once approved, an agent may create and link the
-listed children using the fixed template, and each child re-enters the pipeline
+listed children using the child template, and each child re-enters the pipeline
 as its own leaf issue. [decision: software maintainer, 2026-12-02] [procedure: Principle 2]
 
-### Canonical decomposition table and minimal child template
+### Canonical decomposition table and child template
 
 The parent issue carries the maintainer summary, the overall "Done", and the
 preserved original report and raiser attribution. Before creating sub-issues for
 a `needs-split` issue or umbrella, present one compact, privacy-scrubbed table
 (no private tracker IDs, local paths, private host names, or external
-`@`-mentions) alongside the fixed minimal child body template below
-(`triage-issue` uses this exact format): [decision: software maintainer, 2026-12-02]
+`@`-mentions) together with the body each child will get, drafted from the
+child template below (`triage-issue` uses this exact format): [decision: software maintainer, 2026-12-02; child bodies shown with the table: software maintainer, 2026-12-13]
 
 | Column | Content |
 |---|---|
@@ -154,20 +154,46 @@ a `needs-split` issue or umbrella, present one compact, privacy-scrubbed table
 | `Labels` | Tiered repo labels only (`1-`, `2-`, `3-`, `4-`, and `0-` where a rule calls for them) |
 | `Opens PR?` | `yes`, `no`, or `blocked` (`4-needs-science` / `4-needs-discussion`) |
 
-Fixed minimal child body template (no agent-invented prose, zero `@`-mentions):
+A child is an ordinary issue that someone may pick up without reading the
+parent, so its body follows `.github/ISSUE_TEMPLATE/general.md`, and the
+approved Done cell is its acceptance criterion. Child body template (zero
+`@`-mentions; one line per paragraph, as in `issue-description.md`): [decision: software maintainer, 2026-12-13]
 
 ```markdown
-Parent: #<parent>
-Approved decomposition: <link to parent approval comment>
+**Description**
+<What is wrong or missing and what this issue changes, in a few sentences a contributor can act on without reading the parent.>
 
-## Done
-<verbatim Done cell from approved table>
+**Context**
+<Why it matters, the maintainer decisions it carries (with links), the code or files involved, and what has already landed.>
+
+**Proposed scope / acceptance criteria**
+
+Done (approved in <link to approval comment>[, amended in <link>, <link>]):
+
+<verbatim Done cell from the approved table, as last amended>
+
+**Related**
+
+- Parent: #<parent> (<wave>)
+- <Depends on #N; blocks #M; related #K, where they exist.>
 ```
+
+- **Description and Context are approved with the table.** They restate what
+  the decomposition comment and the parent already say; they add no scope and
+  no acceptance criterion beyond the Done line. [decision: software maintainer, 2026-12-13]
+- **One place for amendments.** A later Done amendment, posted on the parent
+  with approver name and date like the table, replaces the Done text in the
+  child and adds its link to the `amended in` list; nothing else in the body
+  records amendments. [decision: software maintainer, 2026-12-13]
+- **A child that needs its own split becomes an umbrella.** When a Done line
+  says the work lands as several PRs by domain or section, decompose that child
+  under this same procedure before work starts, rather than running the split
+  as unnamed waves. [decision: software maintainer, 2026-12-13]
 
 Maintainer approval of the table (recorded by posting the scrubbed table with
 approver name and date as a comment on the parent issue) covers exactly four
 actions: (1) posting that table comment on the parent, (2) creating each listed
-sub-issue using the fixed minimal template above, (3) linking them via GitHub
+sub-issue with the body shown alongside the table, (3) linking them via GitHub
 native `Sub-issues`, and (4) updating and ticking the parent body checklist
 (`- [ ] #N <task-id>: <title>`) as each leaf closes. Approval **never** covers
 merging, enqueueing, closing issues, or work outside a leaf's approved Done line
@@ -217,8 +243,8 @@ it as a leaf issue. [procedure: Principle 1, 2] (origin: `#2083` / `#2349`; reco
   capped at 2 (more than 2 signals `needs-split`; overturn if genuinely
   single-concern issues routinely require 3+ independent parallel PRs). [decision: software maintainer, 2026-12-02]
 - One large/multi-concern issue -> umbrella + native leaf sub-issues via an
-  approved decomposition table ("Canonical decomposition table and minimal
-  child template" above). [decision: software maintainer, 2026-12-02]
+  approved decomposition table ("Canonical decomposition table and child
+  template" above). [decision: software maintainer, 2026-12-02]
 - Avoid many issues -> one PR; bundle only trivially related changes within one
   coherent leaf. [decision: software maintainer, 2026-12-02]
 

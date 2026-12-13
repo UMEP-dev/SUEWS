@@ -14,7 +14,7 @@ Every new GitHub issue opened on `UMEP-dev/SUEWS` MUST use the matching template
 - `.github/ISSUE_TEMPLATE/general.md` -- dev tasks, maintenance, umbrellas, refactoring, CI, or discussions. [decision: software maintainer, 2026-12-03]
 - `.github/ISSUE_TEMPLATE/release-checklist.md` -- releases. [decision: software maintainer, 2026-12-03]
 
-Two dedicated governance workflows use their own prescribed issue formats while preserving the separation from PR descriptions: child sub-issues created under a maintainer-approved decomposition table use the fixed minimal child body template in `.claude/rules/work-sizing.md` ("Canonical decomposition table and minimal child template"), and maintainer-ready rewrites or minimal maintainer summaries preserve the original report under `.agents/skills/triage-issue/references/rewrite-template.md`. [decision: software maintainer, 2026-12-03]
+Child sub-issues created under a maintainer-approved decomposition table follow `general.md` through the child template in `.claude/rules/work-sizing.md` ("Canonical decomposition table and child template"), with the approved Done line as their acceptance criterion. [decision: software maintainer, 2026-12-13] Maintainer-ready rewrites or minimal maintainer summaries preserve the original report under `.agents/skills/triage-issue/references/rewrite-template.md`. [decision: software maintainer, 2026-12-03]
 
 ---
 
@@ -47,5 +47,5 @@ An issue frames what needs to be solved, decided, or built using the chosen temp
 - `.github/ISSUE_TEMPLATE/` -- directory holding the five `.md` issue templates listed above. [fact: ls .github/ISSUE_TEMPLATE/*.md]
 - `.claude/rules/pr-description.md` -- pull request descriptions (for PRs only, not issues). [decision: software maintainer, 2026-12-03]
 - `.claude/rules/labels.md` -- four-tier issue and PR label hierarchy. [fact: git grep -n "four-tier hierarchy" .claude/rules/labels.md]
-- `.claude/rules/work-sizing.md` -- "A right-sized issue" and "Canonical decomposition table and minimal child template". [fact: git grep -n "A right-sized issue\|Canonical decomposition table" .claude/rules/work-sizing.md]
+- `.claude/rules/work-sizing.md` -- "A right-sized issue" and "Canonical decomposition table and child template". [fact: git grep -n "A right-sized issue\|Canonical decomposition table" .claude/rules/work-sizing.md]
 - `.claude/rules/autonomous-workflow.md` -- human gate on creating issues and public-safe privacy invariant. [fact: git grep -n "Creating issues or parent/child links\|Privacy is a hard invariant" .claude/rules/autonomous-workflow.md]

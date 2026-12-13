@@ -1202,12 +1202,17 @@ jobs:
       # refresh would count against every later PR (#2828). Fetch the lane
       # metrics of the merge-queue run that tested the commit this PR is
       # merged onto (the first parent of the PR merge commit), so the guard can
-      # judge the PR against that run instead. Fail-soft: with no such run
-      # (artefacts expired, a direct push, an API error), `found` stays unset
-      # and the guard judges against the committed baseline as before. Each
-      # lane is downloaded into a staging directory and kept only when the
-      # download succeeds, so a failed download leaves nothing behind; the
-      # guard then decides per lane whether what arrived can judge it.
+      # judge the PR against that run instead. A merge-queue run skips the
+      # lanes a commit cannot affect (a docs- or rules-only commit runs no
+      # tests), and such a commit leaves those lanes' tests as its parent had
+      # them, so for each lane the step walks back along first parents (at
+      # most BASE_RUN_MAX_DEPTH commits) to the nearest successful merge-queue
+      # run that recorded it. Each lane is downloaded into a staging directory
+      # and kept only when the download succeeds, so a failed download leaves
+      # nothing behind; the guard then decides per lane whether what arrived
+      # can judge it. Fail-soft: a lane with no such run (artefacts expired, a
+      # direct push, an API error) is judged against the committed baseline as
+      # before, and `found` stays unset when no lane arrived.
       - name: Download the base commit's merge-queue metrics
         id: base_run
         if: steps.bypass.outputs.bypass != 'true'
@@ -1218,48 +1223,67 @@ jobs:
           REPO: ${{ github.repository }}
           MERGE_SHA: ${{ github.sha }}
           WORKFLOW_FILE: build-publish_to_pypi.yml
+          BASE_RUN_MAX_DEPTH: '8'
         run: |
           set -uo pipefail
           fallback() {
             echo "::notice title=Duration guard::$1; judging against the committed baseline."
           }
-          if ! base_sha="$(gh api "repos/${REPO}/commits/${MERGE_SHA}" --jq '.parents[0].sha')"; then
+          first_parent() {
+            gh api "repos/${REPO}/commits/$1" --jq '.parents[0].sha'
+          }
+          if ! sha="$(first_parent "$MERGE_SHA")"; then
             fallback "Could not look up the parents of ${MERGE_SHA}"
             exit 0
           fi
-          if [[ ! "$base_sha" =~ ^[0-9a-f]{40}$ ]]; then
-            fallback "No base commit found for ${MERGE_SHA}"
-            exit 0
-          fi
-          if ! run_id="$(gh api "repos/${REPO}/actions/workflows/${WORKFLOW_FILE}/runs?event=merge_group&head_sha=${base_sha}&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')"; then
-            fallback "Could not look up the merge-queue run of base commit ${base_sha}"
-            exit 0
-          fi
-          if [[ ! "$run_id" =~ ^[0-9]+$ ]]; then
-            fallback "No successful merge-queue run for base commit ${base_sha}"
-            exit 0
-          fi
+          pending=(tooling unit native physics)
           found=false
-          for lane in tooling unit native physics; do
-            staging="base-metrics-staging/${lane}"
-            rm -rf "$staging"
-            if gh run download "$run_id" -R "$REPO" \
-                -p "ci-metrics-${lane}-cp312-manylinux-x86_64*" \
-                -D "$staging" \
-              && [ -n "$(find "$staging" -name '*.json' -print -quit 2>/dev/null)" ]; then
-              mkdir -p base-metrics
-              mv "$staging" "base-metrics/${lane}"
-              found=true
+          depth=0
+          while [ "${#pending[@]}" -gt 0 ] && [ "$depth" -lt "$BASE_RUN_MAX_DEPTH" ]; do
+            if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "Stopped at a commit with no usable parent after ${depth} step(s)."
+              break
+            fi
+            depth=$((depth + 1))
+            if ! run_id="$(gh api "repos/${REPO}/actions/workflows/${WORKFLOW_FILE}/runs?event=merge_group&head_sha=${sha}&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')"; then
+              echo "Could not look up the merge-queue run of ${sha}; stopping the search."
+              break
+            fi
+            if [[ "$run_id" =~ ^[0-9]+$ ]]; then
+              still=()
+              for lane in "${pending[@]}"; do
+                staging="base-metrics-staging/${lane}"
+                rm -rf "$staging"
+                if gh run download "$run_id" -R "$REPO" \
+                    -p "ci-metrics-${lane}-cp312-manylinux-x86_64*" \
+                    -D "$staging" >/dev/null 2>&1 \
+                  && [ -n "$(find "$staging" -name '*.json' -print -quit 2>/dev/null)" ]; then
+                  mkdir -p base-metrics
+                  mv "$staging" "base-metrics/${lane}"
+                  echo "Base ${lane} metrics: commit ${sha}, merge-queue run ${run_id}."
+                  found=true
+                else
+                  still+=("$lane")
+                fi
+              done
+              pending=("${still[@]}")
             else
-              echo "No ${lane} metrics taken from merge-queue run ${run_id}; that lane keeps the committed baseline."
+              echo "No successful merge-queue run for ${sha}."
+            fi
+            [ "${#pending[@]}" -eq 0 ] && break
+            if ! sha="$(first_parent "$sha")"; then
+              echo "Could not look up the parent of ${sha}; stopping the search."
+              break
             fi
           done
           rm -rf base-metrics-staging
+          for lane in "${pending[@]}"; do
+            echo "No ${lane} metrics found within ${depth} base commit(s); that lane keeps the committed baseline."
+          done
           if [ "$found" = true ]; then
-            echo "Base commit ${base_sha}: merge-queue run ${run_id}."
             echo "found=true" >> "$GITHUB_OUTPUT"
           else
-            fallback "Merge-queue run ${run_id} has no lane metrics left"
+            fallback "No merge-queue lane metrics found within ${depth} base commit(s)"
           fi
 
       - name: Check runner-normalised test durations against baseline

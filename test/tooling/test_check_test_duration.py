@@ -4812,6 +4812,7 @@ def test_duration_guard_base_run_step_wiring() -> None:
         "REPO": "${{ github.repository }}",
         "MERGE_SHA": "${{ github.sha }}",
         "WORKFLOW_FILE": "build-publish_to_pypi.yml",
+        "BASE_RUN_MAX_DEPTH": "8",
     }
     assert "${{" not in base_step["run"]
     assert (REPO_ROOT / ".github/workflows" / base_step["env"]["WORKFLOW_FILE"]).is_file()
@@ -4834,45 +4835,61 @@ def test_duration_guard_base_run_step_wiring() -> None:
     )
 
 
-_STUB_FIRST_PARENT = "a" * 40
-_STUB_SECOND_PARENT = "c" * 40
+_STUB_SECOND_PARENT = "f" * 40
 
 
 def _write_gh_base_run_stub(bin_dir: Path, jq_bin: str) -> None:
     """Stub `gh` that serves representative API JSON and applies the step's own ``--jq``.
 
-    The commit has two parents and the runs listing two runs, so a selector
-    that picked the wrong parent or run would query or download the wrong
-    thing.  A failing lane download leaves a partial file behind, as an
-    interrupted extraction would.
+    ``STUB_PARENTS`` maps commits to first parents (``child:parent ...``); every
+    commit also lists a second parent, so a selector that picked the wrong
+    one would walk the wrong history.  ``STUB_RUNS`` maps commits to their
+    merge-queue run (``sha:run ...``), listed ahead of an older run that must
+    not be used.  ``STUB_RUN_LANES`` names the lanes each run recorded
+    (``run:lane,lane ...``; a run not named recorded all four).  A lane a run
+    did not record fails to download after leaving a partial file behind, as
+    an interrupted extraction would.
     """
     gh_stub = bin_dir / "gh"
     gh_stub.write_text(
         "#!/usr/bin/env bash\n"
         "set -euo pipefail\n"
         'printf "%s\\n" "$*" >> "${STUB_GH_LOG}"\n'
+        "lookup() {\n"
+        '  local key="$1" map="$2" pair\n'
+        '  for pair in $map; do [ "${pair%%:*}" = "$key" ] && { printf "%s" "${pair#*:}"; return 0; }; done\n'
+        "  return 1\n"
+        "}\n"
         "jq_filter() {\n"
         '  [ "${3:-}" = "--jq" ] || { echo "expected --jq" >&2; exit 98; }\n'
         f'  "{jq_bin}" -r "$4"\n'
         "}\n"
-        'if [ "$1" = "api" ] && [ "$2" = "repos/${REPO}/commits/${MERGE_SHA}" ]; then\n'
-        '  [ "${STUB_PARENT_FAIL:-0}" = "1" ] && { echo "api down" >&2; exit 17; }\n'
+        'if [ "$1" = "api" ] && [[ "$2" == repos/${REPO}/commits/* ]]; then\n'
+        '  sha="${2##*/}"\n'
+        '  [ "${STUB_PARENT_FAIL:-}" = "$sha" ] && { echo "api down" >&2; exit 17; }\n'
+        '  parent="$(lookup "$sha" "${STUB_PARENTS:-}" || true)"\n'
         '  printf \'{"sha": "%s", "parents": [{"sha": "%s"}, {"sha": "%s"}]}\' \\\n'
-        '    "${MERGE_SHA}" "${STUB_PARENT_SHA}" "' + _STUB_SECOND_PARENT + '" | jq_filter "$@"\n'
+        '    "$sha" "$parent" "' + _STUB_SECOND_PARENT + '" | jq_filter "$@"\n'
         "  exit 0\n"
         "fi\n"
         'if [ "$1" = "api" ] && [[ "$2" == repos/${REPO}/actions/workflows/build-publish_to_pypi.yml/runs\\?event=merge_group\\&head_sha=*\\&status=success\\&per_page=1 ]]; then\n'
         '  [ "${STUB_RUNS_FAIL:-0}" = "1" ] && { echo "api down" >&2; exit 17; }\n'
-        '  printf \'{"total_count": %s, "workflow_runs": [%s]}\' "${STUB_RUNS_COUNT:-2}" "${STUB_RUNS_JSON}" | jq_filter "$@"\n'
+        '  sha="${2#*head_sha=}"; sha="${sha%%&*}"\n'
+        '  if run="$(lookup "$sha" "${STUB_RUNS:-}")"; then\n'
+        '    runs="{\\"id\\": ${run}}, {\\"id\\": 40000000009}"\n'
+        "  else\n"
+        '    runs=""\n'
+        "  fi\n"
+        '  printf \'{"workflow_runs": [%s]}\' "$runs" | jq_filter "$@"\n'
         "  exit 0\n"
         "fi\n"
         'if [ "$1" = "run" ] && [ "$2" = "download" ]; then\n'
-        '  dest="${9}"; lane="${7#ci-metrics-}"; lane="${lane%%-*}"\n'
+        '  run="$3"; dest="${9}"; lane="${7#ci-metrics-}"; lane="${lane%%-*}"\n'
         '  mkdir -p "${dest}/ci-metrics-${lane}"\n'
         '  printf "{}\\n" > "${dest}/ci-metrics-${lane}/${lane}-cp312-manylinux-x86_64.json"\n'
-        '  for failing in ${STUB_DOWNLOAD_FAIL_LANES:-}; do\n'
-        '    [ "$failing" = "$lane" ] && { echo "no artifact" >&2; exit 1; }\n'
-        "  done\n"
+        '  lanes="$(lookup "$run" "${STUB_RUN_LANES:-}" || echo tooling,unit,native,physics)"\n'
+        '  [[ ",${lanes}," == *",${lane},"* ]] || { echo "no artifact" >&2; exit 1; }\n'
+        '  printf "%s\\n" "${run}" > "${dest}/ci-metrics-${lane}/run"\n'
         "  exit 0\n"
         "fi\n"
         'echo "unexpected gh args: $*" >&2\n'
@@ -4885,17 +4902,15 @@ def _write_gh_base_run_stub(bin_dir: Path, jq_bin: str) -> None:
 def test_duration_guard_base_run_step_finds_the_base_commit_run(
     tmp_path: Path, workflow_bash_and_jq: tuple[str, str]
 ) -> None:
-    """The step takes the first parent's newest successful merge-queue run, lane by lane."""
+    """Each lane comes from the nearest first-parent merge-queue run that recorded it."""
     bash_bin, jq_bin = workflow_bash_and_jq
     _, steps = _duration_guard_steps()
     base_step = next(s for s in steps if s.get("id") == "base_run")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     _write_gh_base_run_stub(bin_dir, jq_bin)
-    runs_json = (
-        '{"id": 48600000001, "head_sha": "' + _STUB_FIRST_PARENT + '"}, '
-        '{"id": 48500000002, "head_sha": "' + _STUB_FIRST_PARENT + '"}'
-    )
+    merge, base, older, oldest = "b" * 40, "a" * 40, "c" * 40, "d" * 40
+    chain = f"{merge}:{base} {base}:{older} {older}:{oldest}"
 
     def _run(case_id: str, **stub: str) -> tuple[int, str, str, str, Path]:
         work = tmp_path / case_id
@@ -4907,12 +4922,13 @@ def test_duration_guard_base_run_step_finds_the_base_commit_run(
             "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
             "GH_TOKEN": "stub",
             "REPO": "UMEP-dev/SUEWS",
-            "MERGE_SHA": "b" * 40,
+            "MERGE_SHA": merge,
             "WORKFLOW_FILE": "build-publish_to_pypi.yml",
+            "BASE_RUN_MAX_DEPTH": base_step["env"]["BASE_RUN_MAX_DEPTH"],
             "GITHUB_OUTPUT": str(gh_out),
             "STUB_GH_LOG": str(log),
-            "STUB_PARENT_SHA": _STUB_FIRST_PARENT,
-            "STUB_RUNS_JSON": runs_json,
+            "STUB_PARENTS": chain,
+            "STUB_RUNS": f"{base}:48600000001 {older}:48500000002",
         } | stub
         proc = subprocess.run(
             [bash_bin, "-e", "-o", "pipefail", "-c", base_step["run"]],
@@ -4925,55 +4941,82 @@ def test_duration_guard_base_run_step_finds_the_base_commit_run(
         calls = log.read_text(encoding="utf-8") if log.exists() else ""
         return proc.returncode, gh_out.read_text(encoding="utf-8"), calls, proc.stdout, work
 
+    def _lane_runs(work: Path) -> dict[str, str]:
+        root = work / "base-metrics"
+        if not root.exists():
+            return {}
+        return {
+            lane.name: (lane / f"ci-metrics-{lane.name}" / "run").read_text().strip()
+            for lane in root.iterdir()
+        }
+
+    all_lanes = ("tooling", "unit", "native", "physics")
+
+    # The base commit's run recorded every lane: all four come from it.
     rc, out, calls, _, work = _run("found")
-    assert rc == 0
-    assert out == "found=true\n"
-    # The first parent (the base branch) is queried, never the second (the PR head).
-    assert f"head_sha={_STUB_FIRST_PARENT}&" in calls
-    assert _STUB_SECOND_PARENT not in calls
-    for lane in ("tooling", "unit", "native", "physics"):
-        # The newest run listed is downloaded, not an older one.
-        assert f"run download 48600000001 -R UMEP-dev/SUEWS -p ci-metrics-{lane}-" in calls
-        assert (
-            work / "base-metrics" / lane / f"ci-metrics-{lane}"
-            / f"{lane}-cp312-manylinux-x86_64.json"
-        ).is_file()
-    assert "48500000002" not in calls
-    assert not (work / "base-metrics-staging").exists()
-
-    # Some lanes fail part-way: their partial files are dropped, the rest kept.
-    rc, out, _, stdout, work = _run("partial", STUB_DOWNLOAD_FAIL_LANES="unit physics")
     assert (rc, out) == (0, "found=true\n")
-    assert sorted(p.name for p in (work / "base-metrics").iterdir()) == ["native", "tooling"]
-    assert "No unit metrics taken" in stdout and "No physics metrics taken" in stdout
+    assert _lane_runs(work) == dict.fromkeys(all_lanes, "48600000001")
+    # The first parent is followed, never the second (the PR head).
+    assert _STUB_SECOND_PARENT not in calls
+    # The newest listed run is used, and the search stops once every lane is found.
+    assert "40000000009" not in calls
+    assert f"head_sha={older}" not in calls
     assert not (work / "base-metrics-staging").exists()
 
-    # Every lane fails (artefacts expired): no found, nothing left behind.
+    # The base commit ran no tests (a rules-only change) and its parent ran
+    # only some lanes: each lane comes from the nearest run that recorded it.
     rc, out, _, stdout, work = _run(
-        "expired", STUB_DOWNLOAD_FAIL_LANES="tooling unit native physics"
+        "walk_back",
+        STUB_RUNS=f"{base}:48600000001 {older}:48500000002 {oldest}:48400000003",
+        STUB_RUN_LANES="48600000001:none 48500000002:unit,native",
+    )
+    assert (rc, out) == (0, "found=true\n")
+    assert _lane_runs(work) == {
+        "unit": "48500000002",
+        "native": "48500000002",
+        "tooling": "48400000003",
+        "physics": "48400000003",
+    }
+    assert f"Base unit metrics: commit {older}" in stdout
+    assert not (work / "base-metrics-staging").exists()
+
+    # A lane no run within reach recorded keeps the committed baseline.
+    rc, out, _, stdout, work = _run(
+        "partial", STUB_RUN_LANES="48600000001:unit 48500000002:native"
+    )
+    assert (rc, out) == (0, "found=true\n")
+    assert sorted(_lane_runs(work)) == ["native", "unit"]
+    assert "No tooling metrics found within 3 base commit(s)" in stdout
+    assert "No physics metrics found" in stdout
+
+    # The walk stops at BASE_RUN_MAX_DEPTH commits.
+    rc, out, calls, stdout, _ = _run(
+        "depth", STUB_RUN_LANES="48600000001:none", BASE_RUN_MAX_DEPTH="1"
+    )
+    assert (rc, out) == (0, "")
+    assert f"head_sha={older}" not in calls
+    assert "No merge-queue lane metrics found within 1 base commit(s)" in stdout
+
+    # Every lane fails everywhere (artefacts expired): no found, nothing left behind.
+    rc, out, _, stdout, work = _run(
+        "expired", STUB_RUN_LANES="48600000001:none 48500000002:none"
     )
     assert (rc, out) == (0, "")
     assert not (work / "base-metrics").exists()
-    assert "has no lane metrics left; judging against the committed baseline" in stdout
-
-    # No successful merge-queue run for the base commit: no download, no found.
-    rc, out, calls, stdout, _ = _run("no_run", STUB_RUNS_JSON="", STUB_RUNS_COUNT="0")
-    assert (rc, out) == (0, "")
-    assert "run download" not in calls
-    assert "No successful merge-queue run for base commit" in stdout
+    assert "judging against the committed baseline" in stdout
 
     # A parent that is not a full commit SHA is never put into a query.
-    rc, out, calls, _, _ = _run("bad_parent", STUB_PARENT_SHA="master; echo pwned")
+    rc, out, calls, _, _ = _run("bad_parent", STUB_PARENTS=f"{merge}:master;echo")
     assert (rc, out) == (0, "")
     assert "actions/workflows" not in calls
 
     # Either API lookup failing ends the step cleanly with a notice; found stays unset.
-    rc, out, _, stdout, _ = _run("parent_api_error", STUB_PARENT_FAIL="1")
+    rc, out, _, stdout, _ = _run("parent_api_error", STUB_PARENT_FAIL=merge)
     assert (rc, out) == (0, "")
     assert "Could not look up the parents of" in stdout
     rc, out, calls, stdout, _ = _run("runs_api_error", STUB_RUNS_FAIL="1")
     assert (rc, out) == (0, "")
-    assert "Could not look up the merge-queue run of base commit" in stdout
+    assert "Could not look up the merge-queue run of" in stdout
     assert "run download" not in calls
 
 

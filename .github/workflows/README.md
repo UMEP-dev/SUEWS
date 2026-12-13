@@ -153,7 +153,9 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
   estimator, and the job summary names the comparison each lane used (#2675).
   The job also downloads the lane metrics of the successful `merge_group` run
   of the commit the PR is merged onto (the first parent of the PR merge
-  commit) and, once the base branch's script accepts `--base-run`, judges each
+  commit; for a lane that run skipped, the nearest earlier first-parent
+  merge-queue run that recorded it, at most eight commits back) and, once
+  the base branch's script accepts `--base-run`, judges each
   lane by its scaled total against that run's, so tests merged since the last
   baseline refresh no longer count against the PR; a lane that run cannot
   judge, or a base commit with no such run left, falls back to the committed

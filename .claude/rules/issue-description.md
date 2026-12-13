@@ -14,7 +14,7 @@ Every new GitHub issue opened on `UMEP-dev/SUEWS` MUST use the matching template
 - `.github/ISSUE_TEMPLATE/general.md` -- dev tasks, maintenance, umbrellas, refactoring, CI, or discussions. [decision: software maintainer, 2026-12-03]
 - `.github/ISSUE_TEMPLATE/release-checklist.md` -- releases. [decision: software maintainer, 2026-12-03]
 
-Two dedicated governance workflows use their own prescribed issue formats while preserving the separation from PR descriptions: child sub-issues created under a maintainer-approved decomposition table use the fixed minimal child body template in `.claude/rules/work-sizing.md` ("Canonical decomposition table and minimal child template"), and maintainer-ready rewrites or minimal maintainer summaries preserve the original report under `.agents/skills/triage-issue/references/rewrite-template.md`. [decision: software maintainer, 2026-12-03]
+Child sub-issues created under a maintainer-approved decomposition table follow `general.md` through the child template in `.claude/rules/work-sizing.md` ("Canonical decomposition table and child template"), with the approved Done line as their acceptance criterion. [decision: software maintainer, 2026-12-13] Maintainer-ready rewrites or minimal maintainer summaries preserve the original report under `.agents/skills/triage-issue/references/rewrite-template.md`. [decision: software maintainer, 2026-12-03]
 
 ---
 
@@ -22,7 +22,7 @@ Two dedicated governance workflows use their own prescribed issue formats while 
 
 NEVER apply pull-request description conventions (`.claude/rules/pr-description.md`: `## Why`, `## What to change`, `## What changed`, `## How to review`, `## Verification`, or a bare `Refs #N` lead line) when drafting or editing newly authored issue prose. [decision: software maintainer, 2026-12-03] (origin: `#2161`, `#2165`, `#2187`, `#2188`, `#2448`, `#2491`, `#2507`; recognised from drafted or edited issue bodies before `gh issue create` or a body-modifying `gh issue edit` and during `/triage-issue`).
 
-An issue frames what needs to be solved, decided, or built using the chosen template's structure (`**Heading**` sections for `bug_report.md`, `docs-issue-report.md`, `feature_request.md`, and `general.md`; the `##` checklist sections for `release-checklist.md`; or the prescribed formats in `.claude/rules/work-sizing.md` and `.agents/skills/triage-issue/references/rewrite-template.md`), whereas a PR explains what changed and how it was verified (`.claude/rules/pr-description.md`). [decision: software maintainer, 2026-12-03]
+An issue frames what needs to be solved, decided, or built using the chosen template's structure (`**Heading**` sections for `bug_report.md`, `docs-issue-report.md`, `feature_request.md`, and `general.md`; the `##` checklist sections for `release-checklist.md`; or the original-report format in `.agents/skills/triage-issue/references/rewrite-template.md`), whereas a PR explains what changed and how it was verified (`.claude/rules/pr-description.md`). [decision: software maintainer, 2026-12-03; amended 2026-12-13]
 
 ---
 
@@ -37,7 +37,7 @@ An issue frames what needs to be solved, decided, or built using the chosen temp
 
 ## Where this is checked
 
-- **Before `gh issue create` or a body-modifying `gh issue edit`:** Agents verify alignment of newly authored body text with the chosen template (or the prescribed formats in `.claude/rules/work-sizing.md` and `.agents/skills/triage-issue/references/rewrite-template.md`), absence of the PR-style headings listed in "Keep issues separate from pull requests" above in newly authored prose while leaving any preserved original report untouched, duplicate check, one-line-per-paragraph formatting, public-safe text, and tiered labels; metadata-only edits (such as labels or title updates that leave the body unchanged) are exempt from body-format checks. [procedure: Principle 1, 2, 3]
+- **Before `gh issue create` or a body-modifying `gh issue edit`:** Agents verify alignment of newly authored body text with the chosen template (for decomposition children, the child template in `.claude/rules/work-sizing.md`; for rewrites, `.agents/skills/triage-issue/references/rewrite-template.md`), absence of the PR-style headings listed in "Keep issues separate from pull requests" above in newly authored prose while leaving any preserved original report untouched, duplicate check, one-line-per-paragraph formatting, public-safe text, and tiered labels; metadata-only edits (such as labels or title updates that leave the body unchanged) are exempt from body-format checks. [procedure: Principle 1, 2, 3]
 - **During `/triage-issue`:** Flag PR-framed or untemplated issues for a template-aligned rewrite or maintainer summary, preserving the original report verbatim per `.agents/skills/triage-issue/references/rewrite-template.md`. [procedure: Principle 1, 2]
 
 ---
@@ -47,5 +47,5 @@ An issue frames what needs to be solved, decided, or built using the chosen temp
 - `.github/ISSUE_TEMPLATE/` -- directory holding the five `.md` issue templates listed above. [fact: ls .github/ISSUE_TEMPLATE/*.md]
 - `.claude/rules/pr-description.md` -- pull request descriptions (for PRs only, not issues). [decision: software maintainer, 2026-12-03]
 - `.claude/rules/labels.md` -- four-tier issue and PR label hierarchy. [fact: git grep -n "four-tier hierarchy" .claude/rules/labels.md]
-- `.claude/rules/work-sizing.md` -- "A right-sized issue" and "Canonical decomposition table and minimal child template". [fact: git grep -n "A right-sized issue\|Canonical decomposition table" .claude/rules/work-sizing.md]
-- `.claude/rules/autonomous-workflow.md` -- human gate on creating issues and public-safe privacy invariant. [fact: git grep -n "Creating issues or parent/child links\|Privacy is a hard invariant" .claude/rules/autonomous-workflow.md]
+- `.claude/rules/work-sizing.md` -- "A right-sized issue" and "Canonical decomposition table and child template". [fact: git grep -n "A right-sized issue\|Canonical decomposition table" .claude/rules/work-sizing.md]
+- `.claude/rules/autonomous-workflow.md` -- human gate on creating issues and public-safe privacy invariant. [fact: git grep -n "Creating issues, or creating or removing parent/child links\|Privacy is a hard invariant" .claude/rules/autonomous-workflow.md]

@@ -178,9 +178,10 @@ Done (approved in <link to approval comment>[, amended in <link>, <link>]):
 - <Depends on #N; blocks #M; related #K, where they exist.>
 ```
 
-- **The approved cells stay true.** A child's title, Done text (with its
-  `approved in` and `amended in` links) and wave always equal its latest
-  approved cells: the table, or the latest delta table that names the child.
+- **The approved cells stay true.** A child's title, Done text and wave always
+  equal its latest approved cells: the table, or the latest approved delta
+  table that names the child; its `approved in` and `amended in` links point to
+  the table comment and to every approved delta that changed its Done text.
   Every route that edits a child keeps this true: creation, a prose
   correction, bringing a child created under the earlier minimal body into
   this format (its existing links move into the one `approved in` line with
@@ -190,11 +191,12 @@ Done (approved in <link to approval comment>[, amended in <link>, <link>]):
   parent. [decision: software maintainer, 2026-12-13; overturn if a child is
   found whose title, Done text or wave differs from its latest approved cells
   without a delta table]
-- **Everything else follows the ordinary issue rules.** Description, Context
+- **The rest of the body is kept accurate.** Description, Context
   and Related explain the Done line. They are shown with the table but not
-  frozen by it, and they are kept accurate under the gates that apply to any
-  issue-body edit (`issue-description.md`; the Gating model in
-  `autonomous-workflow.md`). At every stage they add no scope or acceptance
+  frozen by it, and an edit that keeps them accurate is confidence-gated
+  (`autonomous-workflow.md`, "Gating model"): an agent applies it unattended
+  only when every condition in this bullet holds, and otherwise escalates. At
+  every stage they add no scope or acceptance
   criterion and state no fact that is not in the parent, its linked decisions
   or the tree; where they disagree with the Done line, the Done line governs.
   Progress (what has landed, which PR is open) goes in comments, not in the

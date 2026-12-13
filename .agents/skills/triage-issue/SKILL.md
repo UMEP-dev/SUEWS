@@ -201,7 +201,9 @@ gate holds):
   table), a rewrite or retitle also keeps the child's title, Done text with its
   approval and amendment links, and wave equal to its latest approved cells
   (`.claude/rules/work-sizing.md`, "The approved cells stay true"); a change
-  to any of them is proposed as a delta table -> `needs-discussion`.
+  to any of them is proposed as a delta table -> `needs-discussion`. The
+  rewritten body keeps the child template, not `references/rewrite-template.md`,
+  and adds no acceptance criterion.
 
 Human-gated (always force `needs-discussion`, never auto-applied):
 

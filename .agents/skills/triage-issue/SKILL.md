@@ -197,6 +197,11 @@ gate holds):
   established in the thread, and a retitle is applied only together with the body
   rewrite (never standalone). The original title is preserved in the "Original
   report" section and remains in GitHub's edit timeline.
+- On a child of a decomposition (a native sub-issue created from an approved
+  table), a rewrite or retitle also keeps the child's title, Done text with its
+  approval and amendment links, and wave equal to its latest approved cells
+  (`.claude/rules/work-sizing.md`, "The approved cells stay true"); a change
+  to any of them is proposed as a delta table -> `needs-discussion`.
 
 Human-gated (always force `needs-discussion`, never auto-applied):
 

@@ -245,14 +245,15 @@ Every stage partitions its actions into three tiers:
   human-gated per the always-human-gated list below; queue-pr's scan and ordering).
 - Confidence-gated: applied unattended only when stated gates hold, else escalate
   (e.g. triage-issue's body-rewrite and retitle, which must preserve the original
-  report and raiser).
+  report and raiser and, on a decomposition child, its approved title, Done
+  text and wave (`work-sizing.md`)). [procedure: Principle 2]
 - Human-gated: never auto-applied; the autonomous terminal is escalate-to-human.
 
 The following are ALWAYS human-gated, in every stage and both modes:
 
 - Merging or enqueuing a PR (`queue-pr --enqueue` / any `gh pr merge`).
 - Closing, superseding, or marking an issue duplicate manually or outside merge. Placing a closing keyword (`Fixes #N`) in a PR body or commit message is covered by the human merge gate above rather than being a separate close action (`.claude/rules/pr-description.md`, "Issue links (Fixes vs Refs)"). [decision: software maintainer, 2026-12-02]
-- Creating issues or parent/child links (umbrella decomposition), except where a maintainer has approved a decomposition table (`work-sizing.md`), which covers posting that table comment on the parent, creating and natively linking the listed sub-issues from the child template, and ticking the parent checklist, or a delta table, which covers the same for its new rows and the edits its rows name for existing children -- never merging, enqueueing, closing, or adding work outside a leaf's approved Done line. [decision: software maintainer, 2026-12-02; amended 2026-12-13]
+- Creating issues or parent/child links (umbrella decomposition), except where a maintainer has approved a decomposition table (`work-sizing.md`), which covers posting that table comment on the parent, creating and natively linking the listed sub-issues from the child template, and ticking the parent checklist, or a maintainer-approved delta table, which covers the same for its new rows and the edits its rows name for existing children -- never merging, enqueueing, closing, or adding work outside a leaf's approved Done line. [decision: software maintainer, 2026-12-02; amended 2026-12-13]
 - Pushing to a branch the agent did not create this run (including any force-push
   or rewrite), or editing the body/metadata of a PR you do not own.
 - Posting to a reporter or onto a PR you do not own.

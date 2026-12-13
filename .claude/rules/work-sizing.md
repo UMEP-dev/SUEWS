@@ -178,39 +178,42 @@ Done (approved in <link to approval comment>[, amended in <link>, <link>]):
 - <Depends on #N; blocks #M; related #K, where they exist.>
 ```
 
-- **The approval fixes the table, not the prose.** Approving the table fixes
-  each child's title, Done line and wave; its labels and `Opens PR?` value are
-  the ones the child is created with, after which status (`4-*`) and `0-*`
-  labels are kept current under `labels.md`. Description, Context and Related
-  explain the Done line; they are shown with the table but not frozen by it.
-  Where the prose and the Done line disagree, the Done line governs and the
-  prose is corrected; if the Done line is the stale one, a delta table is
-  proposed. `triage-issue`'s confidence-gated rewrite and retitle never change
-  a child's title or Done line. [decision: software maintainer, 2026-12-13;
-  overturn if editable prose is found to change what a child accepts]
-- **Keep the explanation accurate.** Before a child is created, its drafted
-  body changes only to fill placeholders (the approval link, sibling issue
-  numbers). After creation, its Description, Context and Related may be edited
-  to stay accurate (sibling issue numbers, a moved file, a superseded
-  decision), provided the edit leaves the Done text, its approval and amendment
-  links and the wave unchanged (only a delta table changes them), adds no scope
-  or acceptance criterion, and states no fact that is not in the parent, its
-  linked decisions or the tree. Progress (what has landed, which PR is open)
-  goes in comments, not in the body. A child created under the earlier minimal
-  body is brought into this format under the same conditions; its existing
-  approval and amendment links move into the one `approved in` line with their
-  targets unchanged. Such an edit is confidence-gated (`autonomous-workflow.md`, "Gating
-  model"): an agent applies it unattended only when every condition in this
-  bullet holds, and otherwise escalates. [decision: software maintainer, 2026-12-13]
+- **The approved cells stay true.** A child's title, Done text (with its
+  `approved in` and `amended in` links) and wave always equal its latest
+  approved cells: the table, or the latest delta table that names the child.
+  Every route that edits a child keeps this true: creation, a prose
+  correction, bringing a child created under the earlier minimal body into
+  this format (its existing links move into the one `approved in` line with
+  their targets unchanged), a label change, and `triage-issue`'s rewrite or
+  retitle. An edit that would break it is proposed as a delta table instead. A
+  reviewer checks it by comparing the child with the approval comments on the
+  parent. [decision: software maintainer, 2026-12-13; overturn if a child is
+  found whose title, Done text or wave differs from its latest approved cells
+  without a delta table]
+- **Everything else follows the ordinary issue rules.** Description, Context
+  and Related explain the Done line. They are shown with the table but not
+  frozen by it, and they are kept accurate under the gates that apply to any
+  issue-body edit (`issue-description.md`; the Gating model in
+  `autonomous-workflow.md`). At every stage they add no scope or acceptance
+  criterion and state no fact that is not in the parent, its linked decisions
+  or the tree; where they disagree with the Done line, the Done line governs.
+  Progress (what has landed, which PR is open) goes in comments, not in the
+  body. Labels and `Opens PR?` are the values the child is created with;
+  labels are then kept current under `labels.md`, and `Opens PR?` lives only
+  in the table. [decision: software maintainer, 2026-12-13; overturn if
+  editable prose is found to change what a child accepts]
 - **Changes to the table go through a delta table.** A delta table uses the
   canonical columns, is approved by a maintainer before any of it is applied,
   and is recorded like the table, by posting it on the parent with approver
   name and date. That approval covers the four actions below for each new
   row, and, for each row naming an existing child, only the edits that row
-  makes (title, Done text, wave, labels or `Opens PR?`); a changed Done text
-  replaces the old one in the child, and the delta's link is added to the
-  `amended in` list, the only place the body records amendments. A row may
-  propose withdrawing a child; closing it stays human-gated. [decision: software maintainer, 2026-12-13]
+  makes (title, Done text, wave or labels, with the matching parent checklist
+  line); a changed Done text replaces the old one in the child, and the
+  delta's link is added to the `amended in` list, the only place the body
+  records amendments. A row may propose withdrawing a child; its approval
+  records the proposal only, and unlinking and closing stay human-gated.
+  [decision: software maintainer, 2026-12-13; overturn if delta tables are
+  found to let an approved Done line change without a maintainer seeing it]
 - **A child that needs its own split becomes an umbrella.** When a child's
   Done line needs more PRs than the leaf split bound allows ("A right-sized
   issue" above), decompose that child under this same procedure before work

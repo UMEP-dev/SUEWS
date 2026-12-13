@@ -58,7 +58,7 @@ def test_only_migrate_document_runs_converter_handler_chains():
 
     Allowed callers inside ``yaml_upgrade.py``:
     - ``migrate_document`` (the single converter entry point);
-    - ``to_current_schema`` (the strict loader's in-memory pre-dev25 adapter);
+    - ``upgrade_yaml`` (file route selection) and ``_run_migration`` (execution);
     - ``_with_*`` handler composers wrapping ``_HANDLERS`` entries;
     - ``_resolve_handler_chain`` and ``apply_migration_handler`` definitions.
     """
@@ -90,7 +90,8 @@ def test_only_migrate_document_runs_converter_handler_chains():
                     allowed = self.rel_path == "util/converter/yaml_upgrade.py" and (
                         self.stack
                         and (
-                            self.stack[0] in {"migrate_document", "to_current_schema"}
+                            (name == "_resolve_handler_chain" and self.stack[0] in {"migrate_document", "upgrade_yaml"})
+                            or (name == "apply_migration_handler" and self.stack[0] == "_run_migration")
                             or self.stack[0].startswith("_with_")
                         )
                     )

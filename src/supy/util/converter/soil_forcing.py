@@ -23,6 +23,7 @@ import yaml
 
 from supy.data_model.core.field_names import spellings_of
 
+from ...data_model.core._yaml_io import is_graph_refusal
 from ...data_model.core.config import SUEWSConfig, _predates_observed_soil_layers
 from .._forcing import (
     SOIL_CONTRACT_CONFLICT,
@@ -38,6 +39,7 @@ from .yaml_upgrade import (
     _resolve_package_to_schema,
     _soil_method,
     _soil_raw,
+    is_invalid_yaml_error,
     migrate_document,
 )
 
@@ -144,7 +146,8 @@ def _strict_validate(cfg):
     that its site-completeness checks need; without it a converted YAML the
     loader rejects (for example a missing conductance parameter) would pass.
     """
-    prepared, _ = SUEWSConfig._prepare_raw_input(cfg)
+    # Both calls follow migrate_document's scan of the authored spellings.
+    prepared, _ = SUEWSConfig._prepare_raw_input(cfg, _entry_prepared=True)
     return SUEWSConfig._validate_raw_mapping(prepared)
 
 
@@ -211,6 +214,7 @@ def _prepare(  # ruff: ignore[too-many-statements]
     cfg,
     text,
     *,
+    forcing_sha256,
     source_schema,
     source_contract,
     source_unit,
@@ -321,7 +325,7 @@ def _prepare(  # ruff: ignore[too-many-statements]
                     "completed": True,
                     "original_method": method,
                     "source_unit": source_unit,
-                    "input_sha256": sha256(text.encode()).hexdigest(),
+                    "input_sha256": forcing_sha256,
                     "output_sha256": sha256("".join(lines).encode()).hexdigest(),
                 }
                 context = SoilMigrationContext(
@@ -409,6 +413,7 @@ def convert_soil_observation_files(  # ruff: ignore[too-many-locals]
     Explicit layer bounds are in metres. The returned manifest includes hashes,
     the original method, conversions and warnings. A dry run returns missing
     decisions in ``errors`` and never creates output files or directories.
+    Input basenames and output basenames must each be unique in the manifest.
     Destinations must be distinct, new paths. YAML is written last, after the
     forcing and manifest; validation failures therefore publish no runnable YAML.
     """
@@ -422,15 +427,25 @@ def convert_soil_observation_files(  # ruff: ignore[too-many-locals]
             "Validate and upgrade the YAML/forcing pair",
             "Retain inputs and record hashes before publishing separate outputs",
         ],
-        "input_hashes": {p.name: sha256(p.read_bytes()).hexdigest() for p in inputs},
+        "input_hashes": {},
     }
     try:  # ruff: ignore[too-many-statements-in-try-clause] - one dry-run boundary encloses the transaction
+        if len({p.name for p in inputs}) != len(inputs):
+            raise YamlUpgradeError("Conversion inputs must have distinct basenames.")
+        if len({p.name for p in outputs}) != len(outputs):
+            raise YamlUpgradeError("Conversion outputs must have distinct basenames.")
+        payloads = {p: p.read_bytes() for p in inputs}
+        forcing_sha256 = sha256(payloads[inputs[1]]).hexdigest()
+        report["input_hashes"] = {
+            inputs[0].name: sha256(payloads[inputs[0]]).hexdigest(),
+            inputs[1].name: forcing_sha256,
+        }
         resolved = [p.resolve() for p in inputs + outputs]
         if len(set(resolved)) != len(resolved) or any(p.exists() for p in outputs):
             raise YamlUpgradeError(
                 "Conversion outputs must be new, distinct paths; input files are never overwritten."
             )
-        raw = _load_detached(inputs[0].read_text(encoding="utf-8"))
+        raw = _load_detached(payloads[inputs[0]])
         signature = from_ver or _detect_signature(raw)
         if signature is None:
             raise YamlUpgradeError(
@@ -439,7 +454,8 @@ def convert_soil_observation_files(  # ruff: ignore[too-many-locals]
         source_schema = _resolve_package_to_schema(signature)
         cfg, forcing, details = _prepare(
             raw,
-            inputs[1].read_bytes().decode("utf-8"),
+            payloads[inputs[1]].decode("utf-8"),
+            forcing_sha256=forcing_sha256,
             source_schema=source_schema,
             source_contract=source_contract,
             source_unit=source_unit,
@@ -494,5 +510,9 @@ def convert_soil_observation_files(  # ruff: ignore[too-many-locals]
             exc = plain
         if not dry_run:
             raise
+        if is_invalid_yaml_error(exc):
+            report["error_code"] = "INVALID_YAML"
+        elif is_graph_refusal(exc):
+            report["issue_code"] = "INVALID_DOCUMENT"
         report["errors"].append(str(exc))
         return report

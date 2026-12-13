@@ -48,7 +48,17 @@ def _sample() -> dict[str, Any]:
     text = (files("supy") / "sample_data" / "sample_config.yml").read_text(
         encoding="utf-8"
     )
-    return yaml.safe_load(text)
+    # These tests inspect diagnostics and authored values, never citations.
+    sample = yaml.safe_load(text)
+    pending = [sample]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, dict):
+            node.pop("ref", None)
+            pending.extend(node.values())
+        elif isinstance(node, list):
+            pending.extend(node)
+    return sample
 
 
 def _config(*, bad_scheme: bool = False, sfr_off: bool = False) -> dict[str, Any]:
@@ -389,11 +399,32 @@ def _other_errors(report) -> list[tuple[str, str | None, str]]:
     )
 
 
+def _expected_clash_paths(cases):
+    # The current OHM block outranks the flat keys, with the canonical
+    # internal name first among the alternatives in that block.
+    paths = [remove for keep, remove in cases if keep != _OHM]
+    ohm = [remove for keep, remove in cases if keep == _OHM]
+    if ohm:
+        paths.append(max(ohm, key=lambda path: path.count(".")))
+    return sorted(paths)
+
+
 def _assert_each_clash_once_beside_the_other_faults(report, cases, without) -> None:
     """*report* is *without* (the same file minus the clashes) plus each clash once."""
     clashes = _clash_issues(report)
-    # One issue per case, at the place to remove.
-    assert sorted(i.yaml_path for i in clashes) == sorted(r for _, r in cases)
+    # One issue per quantity. Every displaced path must still be named.
+    assert sorted(i.yaml_path for i in clashes) == _expected_clash_paths(cases)
+    ohm = [remove for keep, remove in cases if keep == _OHM]
+    if ohm:
+        [issue] = [i for i in clashes if "include_qf" in i.message]
+        if len(ohm) == 1:
+            assert issue.yaml_path == ohm[0]
+            assert issue.message == str(_loader_refusal(_clash_config((_OHM, ohm[0]))))
+        else:
+            listed = issue.message.split("(", 1)[1].split(")", 1)[0].split(", ")
+            assert sorted(listed) == sorted(
+                path.removeprefix("model.physics.") for path in [_OHM, *ohm]
+            )
     assert {i.code for i in clashes} == {"A.PIPELINE.SPELLING_CLASH"}
     for clash in clashes:
         assert [i for i in report.errors if clash.message in i.message] == [clash]
@@ -525,7 +556,7 @@ def test_every_clash_in_one_file_is_named_once_by_the_command(
     """Every case in one file: each command route names each clash once."""
     path = _clash_file(tmp_path, *_CLASH_CASES)
     messages = [i.message for i in _clash_issues(validate_config(path))]
-    assert len(messages) == len(_CLASH_CASES)
+    assert len(messages) == len(_expected_clash_paths(_CLASH_CASES))
 
     errors = _command_errors(path, extra)
 
@@ -535,7 +566,7 @@ def test_every_clash_in_one_file_is_named_once_by_the_command(
             e.get("yaml_path")
             for e in errors
             if e.get("code") == "A.PIPELINE.SPELLING_CLASH"
-        ) == sorted(remove for _, remove in _CLASH_CASES)
+        ) == _expected_clash_paths(_CLASH_CASES)
 
 
 @pytest.mark.parametrize(("keep", "remove"), _ONE_CASE_PER_FORM, ids=_ONE_CASE_PER_FORM_IDS)
@@ -605,10 +636,10 @@ def test_a_policy_stop_lists_the_clash_beside_the_policy_error(
     ]
 
 
-def test_a_staged_selector_stopped_by_the_policy_reports_the_clash_as_before(
+def test_a_staged_selector_stopped_by_policy_reports_entry_clash(
     tmp_path,
 ) -> None:
-    """The legacy staged selectors are left as they were."""
+    """Staged selectors report entry clashes even when policy stops the run."""
     path = _restricted_clash_file(tmp_path)
 
     with pytest.warns(DeprecationWarning):
@@ -618,7 +649,8 @@ def test_a_staged_selector_stopped_by_the_policy_reports_the_clash_as_before(
 
     codes = [issue.code for issue in report.errors]
     assert "MODE.PUBLIC.RESTRICTED_FEATURE" in codes
-    assert not _clash_issues(report)
+    assert len(_clash_issues(report)) == 1
+    assert _clash_issues(report)[0].code == "A.PIPELINE.SPELLING_CLASH"
 
 
 def _two_snow_values(tmp_path, kept: Any, removed: Any | None):
@@ -655,18 +687,14 @@ _SNOW_CLASH = ("A.PIPELINE.SPELLING_CLASH", "model.physics.snow_use")
 @pytest.mark.parametrize(
     ("kept", "removed"),
     [
-        pytest.param(
-            "disabled",
-            1,
-            id="refused-value-in-the-duplicate",
-            # CI measured about 20 CPU-s on the Linux reference runner.
-            marks=pytest.mark.medium,
-        ),
+        pytest.param("disabled", 1, id="refused-value-in-the-duplicate"),
         pytest.param(1, "disabled", id="refused-value-kept"),
     ],
 )
+@pytest.mark.parametrize("route", ["library", "command"])
+@pytest.mark.parametrize("keep_going", [True, False])
 def test_the_checks_judge_the_value_kept_not_the_duplicate(
-    tmp_path, kept: Any, removed: Any
+    tmp_path, kept: Any, removed: Any, route, keep_going
 ) -> None:
     """Where the two places disagree, every route judges the place to keep.
 
@@ -678,25 +706,25 @@ def test_the_checks_judge_the_value_kept_not_the_duplicate(
     with_clash = _two_snow_values(tmp_path, kept, removed)
     without = _two_snow_values(tmp_path, kept, None)
 
-    for continue_on_error, write_outputs in ((True, True), (False, False)):
+    if route == "library":
         report = validate_config(
             with_clash,
             forcing="off",
-            continue_on_error=continue_on_error,
-            write_outputs=write_outputs,
+            continue_on_error=keep_going,
+            write_outputs=keep_going,
         )
         clean = validate_config(
             without,
             forcing="off",
-            continue_on_error=continue_on_error,
-            write_outputs=write_outputs,
+            continue_on_error=keep_going,
+            write_outputs=keep_going,
         )
         assert [(i.code, i.yaml_path) for i in _clash_issues(report)] == [
             _SNOW_CLASH
         ]
         assert _other_errors(report) == _other_errors(clean)
-
-    for extra in ((), ("--stop-on-error",)):
+    else:
+        extra = () if keep_going else ("--stop-on-error",)
         expected = sorted([*_command_errors_json(without, *extra), _SNOW_CLASH])
         assert _command_errors_json(with_clash, *extra) == expected
 
@@ -756,7 +784,7 @@ def test_a_clash_the_entry_does_not_list_is_still_reported(
     tmp_path, monkeypatch, keep: str, remove: str
 ) -> None:
     """Nothing silences a clash: one the scan missed reaches the structure check."""
-    monkeypatch.setattr(engine, "find_spelling_clashes", lambda _: [])
+    monkeypatch.setattr(engine, "find_spelling_clashes", lambda _, *, schema: ())
     case = (keep, remove)
     path = _clash_file(tmp_path, case)
     message = str(_loader_refusal(_clash_config(case)))
@@ -1129,3 +1157,56 @@ def test_dry_run_reports_a_missing_drainage_block_once(tmp_path) -> None:
     errors = json.loads(result.stdout)["errors"]
     drainage = [err for err in errors if "storage_drain_params" in json.dumps(err)]
     assert len(drainage) == 1, errors
+
+
+@pytest.mark.parametrize(("keep", "remove"), _ONE_CASE_PER_FORM, ids=_ONE_CASE_PER_FORM_IDS)
+@pytest.mark.parametrize("value", [None, 1, "x", [], {}, {"value": None}, {1: 2}])
+def test_r20_ranking_is_total(keep, remove, value):
+    """Neither a bad winner nor a bad loser is a graph refusal."""
+    for path in (keep, remove):
+        cfg = _clash_config((keep, remove))
+        block, leaf = _parent(cfg, path)
+        block[leaf] = value
+        if keep == _OHM:
+            cfg["model"]["physics"]["ohmincqf"] = False
+        report = validate_config(cfg, continue_on_error=True)
+        assert _clash_issues(report)
+        assert not any(i.code.endswith("INVALID_DOCUMENT") for i in report.errors)
+
+
+@pytest.mark.parametrize("shape", [1, {"value": 1}, {"scheme": 1, "ref": {}}, {"ohm": {}}])
+def test_r20_valid_displaced_value_unchanged(shape):
+    cfg = _config()
+    physics = cfg["model"]["physics"]
+    physics["storage_heat"] = shape
+    physics["storage_heat_method"] = {"ohm": {"include_qf": True}}
+    ranked, issues = engine.read_without_spelling_clashes(cfg, first_phase="A")
+    assert len(issues) == 1 and issues[0].code.endswith("SPELLING_CLASH")
+    expected = copy.deepcopy(physics)
+    del expected["storage_heat_method"]
+    if shape == {"ohm": {}}:
+        expected["storage_heat"] = {"ohm": {"include_qf": True}}
+    else:
+        expected["ohm_inc_qf"] = "include"
+        if isinstance(shape, dict) and "scheme" in shape:
+            expected["storage_heat"] = {"value": 1, "ref": {}}
+    entry = engine._prepare_validation_entry(cfg, cfg, None, first_phase="A")
+    assert entry.written_switch_paths["model.physics.ohm_inc_qf"] == (
+        "model.physics.storage_heat_method.ohm.include_qf"
+    )
+    assert ranked["model"]["physics"] == expected
+
+
+@pytest.mark.parametrize("shape", [1, {"value": 1}, {"scheme": 1, "ref": {}}, {"ohm": {}}])
+def test_r22_displaced_ohm_diagnostic_path(shape):
+    cfg = _config()
+    physics = cfg["model"]["physics"]
+    physics["storage_heat"] = shape
+    physics["storage_heat_method"] = {"ohm": {"include_qf": True}}
+    report = validate_config(cfg, continue_on_error=True)
+    assert _clash_issues(report)
+    assert any(
+        issue.yaml_path == "model.physics.storage_heat_method.ohm.include_qf"
+        and "OhmIncQf" in issue.message
+        for issue in report.errors
+    )

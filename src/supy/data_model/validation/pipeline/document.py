@@ -32,7 +32,12 @@ from zoneinfo import ZoneInfo
 import numpy as np
 from pydantic import BaseModel
 
-from ...core._yaml_io import safe_load_yaml
+from ...core._yaml_io import (
+    GraphError,
+    check_renderable_int_values,
+    detached_copy,
+    load_user_yaml,
+)
 from ...core.field_names import folded_leaves
 from ...core.physics_families import (
     PHYSICS_PUBLIC_KEY_ALIASES,
@@ -911,17 +916,24 @@ def _copy_non_container_payload(value: Any) -> Any:
         ReadOnlyDataclassProxy,
         ReadOnlyEnumProxy,
         ReadOnlyModelProxy,
+        _detach_snapshot_tree,
     )
 
     if isinstance(value, ReadOnlyEnumProxy):
         return value
     if isinstance(value, (ReadOnlyModelProxy, ReadOnlyDataclassProxy)):
         return value.unwrap_copy()
+    if is_dataclass(value) and not isinstance(value, type):
+        # deepcopy populates a mutable __slotnames__ cache on the caller's
+        # class, which prevents a later frozen_data() round trip.
+        return _detach_snapshot_tree(value, {})
     return deepcopy(value)
 
 
 def _copy_mapping_key(key: Any) -> Any:
     """Copy a mapping/set key while preserving exact runtime dict-slot lookup semantics."""
+    if isinstance(key, range):
+        raise GraphError("Unsupported mapping key of type 'range'")
     if (
         key is None
         or type(key) is object
@@ -1986,7 +1998,7 @@ class ConfigDocument:
         raw_text: str | None = None,
         style_ledger: StyleLedger | None = None,
     ) -> None:
-        self.data: dict[str, Any] = data
+        self.data = detached_copy(data, copy_leaf=_copy_payload, preserve_tuples=True)
         self.source_path: Path | None = (
             Path(source_path) if source_path is not None else None
         )
@@ -1994,9 +2006,9 @@ class ConfigDocument:
         if style_ledger is not None:
             self.style_ledger: StyleLedger = style_ledger
         elif raw_text is not None:
-            self.style_ledger = StyleLedger.from_yaml_text(raw_text, data=data)
+            self.style_ledger = StyleLedger.from_yaml_text(raw_text, data=self.data)
         else:
-            self.style_ledger = StyleLedger.from_mapping(data)
+            self.style_ledger = StyleLedger.from_mapping(self.data)
 
     @classmethod
     def from_text(
@@ -2008,7 +2020,7 @@ class ConfigDocument:
         flatten_physics: bool = False,
     ) -> ConfigDocument:
         """Load YAML text into a :class:`ConfigDocument`, capturing its :class:`StyleLedger`."""
-        loaded = safe_load_yaml(raw_text)
+        loaded = load_user_yaml(raw_text)
         if not isinstance(loaded, dict):
             raise ValueError("YAML root is not a mapping")
         ledger = StyleLedger.from_yaml_text(raw_text, data=loaded)
@@ -2051,7 +2063,11 @@ class ConfigDocument:
         style_ledger: StyleLedger | None = None,
     ) -> ConfigDocument:
         """Construct a :class:`ConfigDocument` from an in-memory mapping."""
-        working = _prepare_working_dict(data)
+        frozen = isinstance(data, (MappingProxyType, _ReadOnlyMaterialisingMapping))
+        working = detached_copy(
+            data, copy_leaf=thaw_copy if frozen else _copy_payload, preserve_tuples=not frozen
+        )
+        check_renderable_int_values(working)
         if style_ledger is not None:
             ledger = style_ledger
         elif raw_text is not None:
@@ -2093,6 +2109,8 @@ class ConfigDocument:
             raw_text=raw_text,
             style_ledger=ledger,
         )
+
+    from_mapping = from_dict
 
     def clone(self) -> ConfigDocument:
         """Return an independent deep copy of this document preserving its style ledger."""

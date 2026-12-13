@@ -38,6 +38,15 @@ import weakref
 
 from pydantic import BaseModel
 
+from ._yaml_io import (
+    _MAX_DEPTH,
+    _SCALARS,
+    MAX_REPEATED_ENTRIES,
+    GraphError,
+    _plain_mapping_key,
+    check_renderable_int_values,
+)
+
 ADMISSION_VALIDATED = "validated"
 ADMISSION_UNCHECKED = "unchecked"
 ADMISSION_LEGACY_DF_STATE = "legacy_df_state"
@@ -203,8 +212,8 @@ def fingerprint(value: Any) -> str | None:
     if type(value) is dict:
         parts = []
         for key, item in value.items():
-            spelt_key = _plain_leaf(key)
-            spelt_item = fingerprint(item)
+            spelt_key = repr(key) if type(key) is str else _plain_leaf(key)
+            spelt_item = repr(item) if type(item) in _PLAIN_TYPES else fingerprint(item)
             if spelt_key is None or spelt_item is None:
                 return None
             parts.append(f"{spelt_key}:{spelt_item}")
@@ -229,6 +238,135 @@ def _remember_passed(model: BaseModel, spelt: str) -> None:
     _PASSED[key] = (weakref.ref(model, _forget), spelt)
 
 
+class _NeedsIsolation(Exception):
+    """Non-standard state requires the snapshot copier's specialised handlers."""
+
+
+def _select_model(value, depth, visit, layouts, pending_defaults):
+    """Select fields only after their stored values have passed admission."""
+    kind = type(value)
+    if kind not in layouts:
+        if kind.__slots__ != BaseModel.__slots__ or kind.__getattribute__ != object.__getattribute__:
+            raise _NeedsIsolation
+        layouts[kind] = kind.model_fields
+    fields_set = value.__pydantic_fields_set__
+    extras = value.__pydantic_extra__
+    private = value.__pydantic_private__
+    if (
+        type(fields_set) is not set
+        or (extras is not None and type(extras) is not dict)
+        or (private is not None and type(private) is not dict)
+    ):
+        raise _NeedsIsolation
+    visit(fields_set, depth + 1)
+    if extras is not None:
+        visit(extras, depth + 1)
+    if private is not None:
+        visit(private, depth + 1)
+    selection = visit(value.__dict__, depth + 1)
+    if selection is True:
+        selection = {}
+    fields = layouts[kind]
+    if selection.keys() != fields_set or selection.keys() != fields.keys():
+        for name in tuple(selection):
+            if name not in fields:
+                del selection[name]
+            elif name not in fields_set and not (extras and name in extras):
+                pending_defaults.append((selection, kind, name, value.__dict__[name]))
+    if extras:
+        selection.update(dict.fromkeys(extras, True))
+    return selection
+
+
+def _admitted_dump(model: BaseModel) -> dict[str, Any]:
+    """Check the serialised values from either admission path before fingerprinting."""
+    data = _snapshot(model)
+    check_renderable_int_values(data)
+    return data
+
+
+def _snapshot(model: BaseModel) -> dict[str, Any]:
+    """Build the provenance selection while admitting ordinary model storage.
+
+    A tree needs only an identity set and a depth counter. Shared containers
+    need expanded-size accounting, so hand them to the general admission
+    copier. Stop before reading any custom iterable, preserving single capture.
+    The native serialiser applies field serializers and exclusions after admission.
+    """
+    from .human_activity import _IntegerDOYValueValidator  # ruff: ignore[import-outside-top-level]
+    from .type import _SchemeActiveGuard, _WeakConfigRef  # ruff: ignore[import-outside-top-level]
+
+    seen = set()
+    layouts = {}
+    pending_defaults = []
+    repeated = 0
+    opaque = {_SchemeActiveGuard, _WeakConfigRef}
+    containers = {dict, list, tuple, set}
+
+    def visit(value, depth):
+        nonlocal repeated
+        kind = type(value)
+        if kind in _SCALARS or (
+            kind not in containers and kind not in layouts and isinstance(value, enum.Enum)
+        ):
+            return True
+        if depth >= _MAX_DEPTH:
+            raise GraphError(f"Configuration nesting depth exceeds {_MAX_DEPTH}.")
+        identity = id(value)
+        if identity in seen:
+            # Weak owner links are opaque, size-one leaves in the copier.
+            if kind not in opaque:
+                raise _NeedsIsolation
+            repeated += 1
+            if repeated > MAX_REPEATED_ENTRIES:
+                raise _NeedsIsolation
+            return True
+        seen.add(identity)
+        if kind is dict:
+            selection = {}
+            for key, child in value.items():
+                if type(key) is not str and not _plain_mapping_key(key):
+                    raise _NeedsIsolation
+                selection[key] = True if type(child) in _SCALARS else visit(child, depth + 1)
+            return selection or True
+        if kind is list or kind is tuple:
+            return {i: visit(child, depth + 1) for i, child in enumerate(value)} or True
+        if kind is set:
+            for item in value:
+                if type(item) not in _SCALARS:
+                    raise _NeedsIsolation
+        elif isinstance(value, BaseModel):
+            return _select_model(value, depth, visit, layouts, pending_defaults)
+        elif kind is _IntegerDOYValueValidator:
+            visit(value.field_name, depth + 1)
+        elif kind not in opaque:
+            raise _NeedsIsolation
+        return True
+
+    try:
+        include = visit(model, 0)
+    except _NeedsIsolation:
+        from ..validation.rules.readonly_model import _safe_snapshot_copy  # ruff: ignore[import-outside-top-level]
+
+        return provenance_dump(_safe_snapshot_copy(model, admit=True))
+    finally:
+        visit = None
+    # A later sibling can still fail admission. Only now may a factory run
+    # or a previously unseen field enter the shared defaults cache.
+    for selection, kind, name, child in pending_defaults:
+        default = _field_default(kind, name, layouts[kind][name])
+        if default is not _NO_DEFAULT and same_value(child, default):
+            del selection[name]
+    return model.model_dump(
+        mode="python", round_trip=True, include=include, warnings=False
+    )
+
+
+def should_revalidate(model: BaseModel) -> bool:
+    """Apply the same bypasses to live checks and snapshot validation."""
+    return not REVALIDATING.get() and admission(model) == ADMISSION_VALIDATED
+
+
 def revalidate(model: BaseModel, validate: Callable[[dict[str, Any]], Any]) -> None:
     """Re-run ``validate`` on a provenance-preserving snapshot of ``model``.
 
@@ -240,13 +378,13 @@ def revalidate(model: BaseModel, validate: Callable[[dict[str, Any]], Any]) -> N
     remembered (:func:`fingerprint`); one holding any other object is
     validated at every export.
     """
-    if REVALIDATING.get() or admission(model) != ADMISSION_VALIDATED:
+    if not should_revalidate(model):
         return
     with warnings.catch_warnings():
         # A plain mapping put in place of a sub-model serialises with a
         # warning; validating the snapshot is what reports it.
         warnings.simplefilter("ignore")
-        data = provenance_dump(model)
+        data = _admitted_dump(model)
     # Extras with a leading underscore are load bookkeeping (``_yaml_raw``
     # and the like), not configuration; the validator rebuilds them.
     data = {key: value for key, value in data.items() if not str(key).startswith("_")}

@@ -46,6 +46,7 @@ from ..core.physics_families import (
 from ..core.physics_orthogonal import (
     SpellingClashError,
     coerce_orthogonal_to_flat,
+    storage_heat_qf_paths,
 )
 from ..core.read_when import IRRIGATION_WEEKDAYS
 from ..core.type import RefValue
@@ -265,14 +266,9 @@ def capture_written_switch_paths(raw_data: Any) -> dict[str, str]:
         elif internal_key in physics:
             written[f"model.physics.{internal_key}"] = f"model.physics.{internal_key}"
 
-    if "ohm_inc_qf" not in physics:
-        storage_heat = physics.get("storage_heat")
-        if isinstance(storage_heat, Mapping):
-            ohm = storage_heat.get("ohm")
-            if isinstance(ohm, Mapping) and "include_qf" in ohm:
-                written["model.physics.ohm_inc_qf"] = (
-                    "model.physics.storage_heat.ohm.include_qf"
-                )
+    current_qf, legacy_qf, flat_qf = storage_heat_qf_paths(physics)
+    if not flat_qf and (current_qf or legacy_qf):
+        written["model.physics.ohm_inc_qf"] = f"model.physics.{(current_qf + legacy_qf)[0]}"
 
     stebbs = physics.get("stebbs")
     if isinstance(stebbs, Mapping) and _is_stebbs_nested_block(stebbs):

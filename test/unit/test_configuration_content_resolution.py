@@ -3168,7 +3168,7 @@ def test_r25_merge_commands(tmp_path, merge, route):
     result = CliRunner().invoke(cli, args)
     if merge.startswith("&"):
         assert result.exit_code == 1, result.output
-        assert "recursive alias" in result.output
+        assert "recursive alias" in " ".join(result.output.replace("|", " ").split())
         assert not dest.exists()
     else:
         assert result.exit_code == 0, result.output

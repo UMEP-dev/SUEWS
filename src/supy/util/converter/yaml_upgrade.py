@@ -5115,6 +5115,7 @@ def _to_current_schema_unchecked(
             converted = _run_migration(
                 _detached(document), [((source, CURRENT_SCHEMA_VERSION), handler)]
             )
+            _normalise_hdd_lists(converted)
             converted["schema_version"] = CURRENT_SCHEMA_VERSION
     return CurrentSchemaDocument(
         converted,
@@ -5365,8 +5366,7 @@ def _yaml_values_identical(left: object, right: object) -> bool:
     )
 
 
-def _validate_current_target(document: dict, *, strict: bool) -> None:
-    """Check supplied HDD lists even in fragments, then load complete outputs."""
+def _normalise_hdd_lists(document: dict) -> None:
     for index, site, raw, items in _hdd_lists(document):
         if len(items) < HDD_ID.N_SLOTS:
             raise YamlUpgradeError(
@@ -5374,8 +5374,13 @@ def _validate_current_target(document: dict, *, strict: bool) -> None:
                 f"{HDD_ID.N_SLOTS} entries (received {len(items)}). Supply all values or omit hdd_id "
                 "to start from zero."
             )
-        if isinstance(raw, dict) and raw.keys() == {"value"}:
+        if _valid_hdd_wrapper(raw):
             site["initial_states"]["hdd_id"] = items
+
+
+def _validate_current_target(document: dict, *, strict: bool) -> None:
+    """Check supplied HDD lists even in fragments, then load complete outputs."""
+    _normalise_hdd_lists(document)
 
     if strict:
         from ...data_model.core.config import SUEWSConfig  # ruff: ignore[import-outside-top-level]

@@ -519,15 +519,8 @@ def migrate(ctx, files, from_version, target_version, output_dir, backup, dry_ru
         ctx.with_resource(silent_supy_logger())
 
     migrator = SchemaMigrator()
-    try:
-        target = migrator.resolve_target(
-            CURRENT_SCHEMA_VERSION if target_version is None else target_version
-        )
-    except YamlUpgradeError as exc:
-        raise click.ClickException(str(exc)) from exc
-    older_target_warning = get_older_target_warning(target)
+    target = CURRENT_SCHEMA_VERSION if target_version is None else target_version
     surfaced_older_target_warning: str | None = None
-    output_path = Path(output_dir) if output_dir else None
 
     def refuse(errors, *, rows=None):
         if not json_mode:
@@ -541,6 +534,12 @@ def migrate(ctx, files, from_version, target_version, output_dir, backup, dry_ru
         ).emit()
         ctx.exit(1)
 
+    try:
+        target = migrator.resolve_target(target)
+    except YamlUpgradeError as exc:
+        refuse([{"file": Path(raw).name or str(raw), "source_path": str(raw), "message": str(exc)} for raw in files] or [{"message": str(exc)}])
+    older_target_warning = get_older_target_warning(target)
+    output_path = Path(output_dir) if output_dir else None
     files, destinations, failures = _migration_paths(files, output_path)
     # A JSON dry run can still report the plan for other, valid inputs.
     if failures and not (json_mode and dry_run and files):

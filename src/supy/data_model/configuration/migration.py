@@ -421,6 +421,8 @@ def migrate_config_file(
 
     output_file = Path(output_path) if output_path is not None else input_file.with_suffix(".migrated.yml")
     _protect_input(input_file, output_file)
+    if output_path is None and output_file.exists():
+        raise FileExistsError(f"Default migration output already exists: {output_file}; pass output_path explicitly to overwrite.")
 
     with open(input_file, "r", encoding="utf-8") as f:
         config = load_yaml_bounded(f)
@@ -432,7 +434,7 @@ def migrate_config_file(
     )
 
     # Save
-    with open(output_file, "w", encoding="utf-8") as f:
+    with open(output_file, "x" if output_path is None else "w", encoding="utf-8") as f:
         yaml.dump(migrated, f, default_flow_style=False, sort_keys=False)
 
     logger.info(f"Migrated configuration saved to {output_file}")

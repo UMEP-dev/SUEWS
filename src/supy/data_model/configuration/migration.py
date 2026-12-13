@@ -7,6 +7,7 @@ handlers, and validation.
 """
 
 from functools import partial
+from importlib import import_module
 import logging
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
@@ -15,8 +16,8 @@ import warnings
 from packaging.version import InvalidVersion, Version
 import yaml
 
+from .frozen_schema import _is_unquoted_number, plain_mapping_data
 from supy.data_model.core._yaml_io import load_user_yaml
-
 from .version import CURRENT_SCHEMA_VERSION, SCHEMA_VERSIONS
 
 logger = logging.getLogger(__name__)
@@ -54,11 +55,6 @@ def get_older_target_warning(
         "schema and may fail current validation or engine load; omit to_version "
         "(or --target-version in the CLI) to migrate to the current schema."
     )
-
-
-def _is_unquoted_number(label: Any) -> bool:
-    """Return True when a ``schema_version`` value was read by YAML as a number."""
-    return isinstance(label, (int, float)) and not isinstance(label, bool)
 
 
 def _unquoted_label_hint(label: int | float) -> str:
@@ -114,27 +110,22 @@ class SchemaMigrator:
             config_dict: Configuration dictionary from YAML
 
         Returns:
-            Detected schema version string
+            Schema lineage string suitable for passing back to ``migrate``.
         """
-        # Check for explicit schema_version field. An unquoted label such as
-        # `schema_version: 2025.12` reaches here as a YAML number; read it as
-        # text, as `suews convert` does, so both commands see the same label.
-        if "schema_version" in config_dict:
-            label = config_dict["schema_version"]
-            if _is_unquoted_number(label):
-                return str(label)
-            return label
+        config_dict = plain_mapping_data(config_dict)
+        return self.resolve_source(config_dict)
 
-        # Check for old dual-version fields (from previous implementation)
-        if "version" in config_dict or "config_version" in config_dict:
-            # This is from the old dual-version implementation
-            return "0.0"  # Pre-schema version
+    def resolve_source(self, config: dict, from_version: str | None = None) -> str:
+        """Resolve writer labels with content and honour this instance's routes."""
+        # Defer the converter import because its registry imports SchemaMigrator.
+        upgrade = import_module("...util.converter.yaml_upgrade", __package__)
+        source = upgrade.resolve_document_schema(config, from_version, _migrator=self)
+        return upgrade._migration_endpoint(source, self)
 
-        # Heuristics for detecting version from structure
-        # Add more heuristics as schema evolves
-
-        # Default to current version if no indicators found
-        return CURRENT_SCHEMA_VERSION
+    def resolve_target(self, to_version: str) -> str:
+        """Resolve a target release or development label without writer inference."""
+        upgrade = import_module("...util.converter.yaml_upgrade", __package__)
+        return upgrade._migration_endpoint(to_version, self)
 
     def migrate(
         self,
@@ -158,40 +149,45 @@ class SchemaMigrator:
         Raises:
             ValueError: If migration path is not available
         """
-        from ...util.converter.yaml_upgrade import (  # noqa: PLC0415
+        from ...util.converter.yaml_upgrade import (  # ruff: ignore[import-outside-top-level]
             YamlUpgradeError,
             _detached,
-            migrate_document,
+            _migrate_resolved_document,
         )
 
+        # Preserve the converter's graph errors before copying any proxy.
         config = _detached(config_dict)
         if not isinstance(config, dict):
             raise YamlUpgradeError("root must be a mapping")
-
-        # Auto-detect source version if not provided
-        if from_version is None:
-            from_version = self.auto_detect_version(config)
-            if from_version is None:
-                from_version = CURRENT_SCHEMA_VERSION
-        if not isinstance(from_version, str) or not isinstance(to_version, str):
+        if (from_version is not None and not isinstance(from_version, str)) or not isinstance(
+            to_version, str
+        ):
             raise YamlUpgradeError("schema_version overrides must be strings")
 
+        from_version = self.resolve_source(config, from_version)
+        to_version = self.resolve_target(to_version)
         older_warning = get_older_target_warning(to_version)
 
         # No migration needed if versions match: the document is still
         # checked (one spelling per field) and given the current raw checks.
         if from_version == to_version:
-            config = migrate_document(
+            config = _migrate_resolved_document(
                 config,
                 from_version,
                 to_version,
                 steps=[((from_version, to_version), self._raw_checks(to_version))],
+                _migrator=self,
                 migration_context=migration_context,
             )
             logger.info(f"Configuration already at schema version {to_version}")
             if older_warning is not None:
                 warnings.warn(older_warning, UserWarning, stacklevel=2)
             return config
+
+        if from_version == "0.0" and to_version == CURRENT_SCHEMA_VERSION:
+            return _migrate_resolved_document(
+                config, from_version, to_version, _migrator=self, migration_context=migration_context
+            )
 
         # Find migration path
         migration_path = self._find_migration_path(from_version, to_version)
@@ -217,17 +213,15 @@ class SchemaMigrator:
             steps.append(((current_version, next_version), handler))
             current_version = next_version
 
-        config = migrate_document(
+        config = _migrate_resolved_document(
             config,
             from_version,
             to_version,
             steps=steps,
+            _migrator=self,
             migration_context=migration_context,
             log=lambda step: logger.info(f"Migrating {step}"),
         )
-
-        # Set the target schema version
-        config["schema_version"] = to_version
 
         if older_warning is not None:
             warnings.warn(older_warning, UserWarning, stacklevel=2)
@@ -236,6 +230,7 @@ class SchemaMigrator:
 
     def _raw_checks(self, to_version: str) -> Callable[[Dict[str, Any]], Dict[str, Any]]:
         """Return the same-version raw validation/normalisation step for *to_version*."""
+        to_version = self.resolve_target(to_version)
         if to_version not in SCHEMA_VERSIONS:
             return lambda cfg: cfg
 
@@ -374,10 +369,7 @@ class SchemaMigrator:
         This handles configurations from the previous implementation that had
         both 'version' and 'config_version' fields.
         """
-        # Remove old version fields
-        config.pop("version", None)
-        config.pop("config_version", None)
-
+        # The migration steps have already consumed the legacy metadata.
         # Add new schema_version field
         config["schema_version"] = "0.1"
 
@@ -408,6 +400,7 @@ def migrate_config_file(
     output_path: Optional[str] = None,
     to_version: str = CURRENT_SCHEMA_VERSION,
     *,
+    from_version: str | None = None,
     migration_context=None,
 ) -> None:
     """
@@ -415,26 +408,33 @@ def migrate_config_file(
 
     Args:
         input_path: Path to input YAML file
-        output_path: Path to output YAML file (overwrites input if None)
+        output_path: Destination (defaults to a sibling .migrated.yml file)
         to_version: Target schema version
+        from_version: Optional source release or schema override
     """
     input_file = Path(input_path)
     if not input_file.exists():
         raise FileNotFoundError(f"Input file not found: {input_path}")
 
-    # Load configuration (alias-bomb bounded and detached)
-    from ...util.converter.yaml_upgrade import _load_detached  # noqa: PLC0415
+    # Bound the graph here. SchemaMigrator detaches it before dispatch.
+    from ...util.converter.yaml_upgrade import _protect_input, load_yaml_bounded  # noqa: PLC0415
+
+    output_file = Path(output_path) if output_path is not None else input_file.with_suffix(".migrated.yml")
+    _protect_input(input_file, output_file)
+    if output_path is None and output_file.exists():
+        raise FileExistsError(f"Default migration output already exists: {output_file}; pass output_path explicitly to overwrite.")
 
     with open(input_file, "r", encoding="utf-8") as f:
-        config = _load_detached(f.read())
+        config = load_yaml_bounded(f)
 
     # Migrate
     migrator = SchemaMigrator()
-    migrated = migrator.migrate(config, to_version=to_version, migration_context=migration_context)
+    migrated = migrator.migrate(
+        config, from_version=from_version, to_version=to_version, migration_context=migration_context
+    )
 
     # Save
-    output_file = Path(output_path) if output_path else input_file
-    with open(output_file, "w", encoding="utf-8") as f:
+    with open(output_file, "x" if output_path is None else "w", encoding="utf-8") as f:
         yaml.dump(migrated, f, default_flow_style=False, sort_keys=False)
 
     logger.info(f"Migrated configuration saved to {output_file}")
@@ -444,13 +444,14 @@ _UNSET = object()
 
 
 def check_migration_needed(
-    config_path: str, *, _parsed_config: Any = _UNSET
+    config_path: str, *, from_version: str | None = None, _parsed_config: Any = _UNSET
 ) -> bool:
     """
     Check if a configuration file needs migration.
 
     Args:
         config_path: Path to YAML configuration file
+        from_version: Optional source release or schema override
         _parsed_config: Optional pre-parsed YAML document from the same file
             (internal fast path for callers that already loaded ``config_path``
             via ``load_user_yaml``).
@@ -465,6 +466,6 @@ def check_migration_needed(
         config = _parsed_config
 
     migrator = SchemaMigrator()
-    detected_version = migrator.auto_detect_version(config)
+    detected_version = migrator.resolve_source(config, from_version)
 
     return detected_version != CURRENT_SCHEMA_VERSION

@@ -53,12 +53,12 @@ def test_yaml_upgrade_imports_no_rename_tables_from_field_renames():
     assert imported == []
 
 
-def test_only_migrate_document_runs_converter_handler_chains():
-    """No code outside ``migrate_document`` (and internal wrappers) runs handler chains.
+def test_only_resolved_document_runs_converter_handler_chains():
+    """No code outside ``_migrate_resolved_document`` (and internal wrappers) runs handler chains.
 
     Allowed callers inside ``yaml_upgrade.py``:
-    - ``migrate_document`` (the single converter entry point);
-    - ``upgrade_yaml`` (file route selection) and ``_run_migration`` (execution);
+    - ``_migrate_resolved_document`` (route selection after source resolution);
+    - ``_run_migration`` (execution of the resolved handler chain);
     - ``_with_*`` handler composers wrapping ``_HANDLERS`` entries;
     - ``_resolve_handler_chain`` and ``apply_migration_handler`` definitions.
     """
@@ -90,7 +90,7 @@ def test_only_migrate_document_runs_converter_handler_chains():
                     allowed = self.rel_path == "util/converter/yaml_upgrade.py" and (
                         self.stack
                         and (
-                            (name == "_resolve_handler_chain" and self.stack[0] in {"migrate_document", "upgrade_yaml"})
+                            (name == "_resolve_handler_chain" and self.stack[0] == "_migrate_resolved_document")
                             or (name == "apply_migration_handler" and self.stack[0] == "_run_migration")
                             or self.stack[0].startswith("_with_")
                         )
@@ -197,9 +197,12 @@ def test_stebbs_block_holding_only_parameters_upgrades_cleanly():
         "model": {"physics": {"stebbs": {"parameters": {"value": 2}}}},
         "sites": [],
     }
-    to_dev27 = migrate_document(deepcopy(cfg), "2026.5", "2026.6.dev27")
+    # This synthetic fragment does not fit a released writer shape.
+    with pytest.raises(YamlUpgradeError, match="no release fits"):
+        migrate_document(cfg, "2026.5", "2026.6.dev27")
+    to_dev27 = migrate_document(deepcopy(cfg), "2026.6.5", "2026.6.dev27")
     assert to_dev27["model"]["physics"]["stebbs"] == {"parameters": {"value": 2}}
-    migrated = migrate_document(cfg, "2026.5", CURRENT_SCHEMA_VERSION)
+    migrated = migrate_document(cfg, "2026.6.5", CURRENT_SCHEMA_VERSION)
     assert migrated["model"]["physics"]["stebbs"] == {}
 
 
@@ -399,9 +402,11 @@ def test_python_dict_repeated_scalar_container_and_cycle_rejected_before_copy():
         "extra": [shared_physics, shared_physics],
         "sites": [],
     }
+    with pytest.raises(YamlUpgradeError, match="no release fits"):
+        migrate_document(small, "2026.5")
     migrated = migrate_document(
         small,
-        from_schema="2026.5",
+        from_schema="2026.6.5",
         to_schema=CURRENT_SCHEMA_VERSION,
     )
     assert shared_physics == {"snowuse": 0}

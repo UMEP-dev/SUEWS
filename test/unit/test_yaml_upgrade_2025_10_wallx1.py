@@ -176,7 +176,7 @@ def test_2025_12_upgrade_does_not_copy_wallx1_to_roof():
     assert "Roofx1" not in _archetype(raw)
 
     # ACT
-    converted = to_current_schema(raw)
+    converted = to_current_schema(raw, from_ver="2025.11.20")
     arch = _archetype(converted.document)
 
     # ASSERT

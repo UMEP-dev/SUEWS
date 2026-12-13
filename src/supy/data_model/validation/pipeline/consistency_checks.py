@@ -9,7 +9,7 @@ import os
 import re
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 import yaml
 
 from ...core._yaml_io import (
@@ -445,8 +445,6 @@ def validate_phase_c(
     issues: list[Issue] = []
 
     try:
-        from pydantic import ValidationError
-
         from supy.data_model import SUEWSConfig
         from supy.data_model.core.config import _legacy_yaml_key_suggestion
     except ImportError as exc:

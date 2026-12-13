@@ -319,26 +319,13 @@ def test_the_message_names_the_root_location():
     assert "at <root>:" in str(error)
 
 
-def test_conflicting_schema_labels_pass_and_the_first_picks_the_steps(
-    sample_yaml_path, tmp_path
-):
-    """``schema_version``, ``version`` and ``config_version`` are not in the ledger.
-
-    The converter reads the label from the first of them present, as on
-    master; the ledger records no relation between them (they are not
-    spellings of one field), so a file holding two different labels passes
-    the clash check and ``schema_version`` decides which steps run. A known
-    limit, pinned here.
-    """
+def test_conflicting_schema_labels_refused_outside_ledger(sample_yaml_path, tmp_path):
+    """The converter classifies metadata separately from spelling clashes."""
     cfg = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
-    label = cfg["schema_version"]
     cfg["version"] = "2026.4"
     assert field_names.find_spelling_clashes(cfg) == ()
-
-    converted = _converted(cfg, tmp_path)
-
-    assert converted["schema_version"] == label
-    assert converted["version"] == "2026.4"
+    with pytest.raises(YamlUpgradeError, match="Conflicting version metadata"):
+        _converted(cfg, tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -404,7 +391,10 @@ def test_a_shared_anchor_is_detached_before_any_step(tmp_path):
     )
     target = tmp_path / "out.yml"
 
-    upgrade_yaml(source, target)
+    with pytest.raises(YamlUpgradeError, match="no release fits"):
+        upgrade_yaml(source, target)
+    assert not target.exists()
+    upgrade_yaml(source, target, from_ver="2026.6.5")
 
     out = yaml.safe_load(target.read_text(encoding="utf-8"))
     assert out["model"]["physics"]["frontal_area_index"] == {"value": "observed"}
@@ -490,6 +480,10 @@ def test_legacy_anohm_code_3_emits_converter_warning_and_advisory(
         "model": {"physics": {key: value}},
         "sites": [],
     }
+    # These synthetic handler probes do not claim to fit a complete release.
+    # Select the exact release to test its advisory independently of inference.
+    if schema_version == "2026.5":
+        doc["schema_version"] = "2026.6.5"
     res = yaml_upgrade.to_current_schema(doc)
     assert any("storage heat method 3 (AnOHM)" in msg for msg in res.advisories)
 
@@ -521,5 +515,9 @@ def test_anohm_warning_does_not_fire_for_dev3_plus_or_other_codes(
         "model": {"physics": {key: value}},
         "sites": [],
     }
+    # These synthetic handler probes do not claim to fit a complete release.
+    # Select the exact release to test its advisory independently of inference.
+    if schema_version == "2026.5":
+        doc["schema_version"] = "2026.6.5"
     res = yaml_upgrade.to_current_schema(doc)
     assert not any("storage heat method 3 (AnOHM)" in msg for msg in res.advisories)

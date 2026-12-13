@@ -52,10 +52,10 @@ Add the ``schema_version`` field to the top level of your configuration:
    sites:
      # ... site configuration ...
 
-If no ``schema_version`` is specified, SUEWS assumes the current schema
-version and suppresses the compatibility warning. For reproducible
-runs you should always set the field explicitly so future readers can
-tell which shape the file targets.
+Strict loading reads an unlabelled file as current. Conversion and
+migration infer the source of an unlabelled file. See
+:ref:`configuration source resolution <configuration_source_resolution>` for the selection rule.
+Record the schema version in files you keep or share.
 
 Schema Version Policy
 ---------------------
@@ -102,40 +102,18 @@ bump the schema, provided every previously valid YAML behaves as before.
 Compatibility Checking
 ----------------------
 
-SUEWS checks schema compatibility when loading a configuration.
-Compatibility is derived from the **migration handler registry**
-(``_HANDLERS`` in ``src/supy/util/converter/yaml_upgrade.py``) rather
-than a static compatibility table: a version is compatible with the current
-one if and only if it equals the current version or a
-``(config_version, current_version)`` handler is registered. Adding a
-handler is what makes the previous schema compatible; there is no
-separate table to update.
+A file label identifies what its writer recorded. Several releases can
+write the same label even when their inputs differ. The loader resolves
+the source as described under :ref:`configuration source resolution <configuration_source_resolution>`.
+For an older, supported source it runs the registered migration in memory
+before validating against the current model. The original file stays
+unchanged. Run ``suews schema migrate`` to save an upgraded copy.
 
-The message is written to the SuPy log (at ``INFO`` level) when a
-configuration with a ``schema_version`` is loaded; ``<current>`` below
-stands for the installed ``CURRENT_SCHEMA_VERSION``. The four outcomes:
-
-**Current version**
-   Configuration loads with no message.
-
-**Older schema with a registered migration**
-   .. code-block:: text
-
-      Configuration uses schema 2026.5, current is <current> (compatible)
-
-   A migration path is available. Loading does not apply it: upgrade the
-   file with ``suews schema migrate`` (or :doc:`/inputs/converter`) before
-   loading it if it uses retired selectors or field names.
-
-**Older schema with no registered migration**
-   .. code-block:: text
-
-      Configuration uses older schema 2025.8, current is <current>. Consider updating your configuration.
-
-**Newer schema than this SUEWS knows about**
-   .. code-block:: text
-
-      Configuration uses newer schema 2027.1, this version supports <current>. Please update SUEWS or use an older configuration.
+The migration registry (``_HANDLERS`` in
+``src/supy/util/converter/yaml_upgrade.py``) determines which conversions
+are available. A registered route alone cannot identify the source of
+a particular file. Loading refuses an unknown or newer label, an
+unresolved source or an older schema without a migration path.
 
 Migration
 ---------
@@ -222,15 +200,32 @@ the schema that shipped with it in the model-version registry,
    log; model output is unchanged. Run ``suews schema migrate config.yml``
    to save a configuration without the retired field.
 
+.. _configuration_source_resolution:
+
 **Schema 2026.6.dev25** (development)
 
-   The loader reads only the current schema. Every configuration node,
-   ``ref`` blocks and profile blocks included, refuses keys it does not
-   declare, and the loader no longer renames older spellings or moves older
-   shapes; the converter alone does that. A file labelled with an older
-   ``schema_version`` is converted in memory when loaded, with a notice; an
-   unlabelled file is read as current; a label no release used, or a newer
-   one, is refused. Two steps move from the loader to the converter's 2026.5
+   **Configuration source resolution.** Strict loading treats unlabelled
+   input as current. For a release writer's label, loading, conversion and
+   migration consider only the releases that wrote that label. Conversion
+   and migration also infer unlabelled input against all frozen releases.
+   Exactly one release must match. If none or several fit, supply the
+   source release tag explicitly, for example ``suews convert -f 2026.1.28``
+   or ``suews schema migrate -f 2026.1.28 config.yml``. A release tag selects
+   its lineage directly. Development labels retain their registered routes.
+
+   ``matching_releases()`` checks each closed frozen schema together with
+   the input forms measured from that wheel's model and field validators
+   in before mode and the bookkeeping keys it writes on save.
+   ``input_schema()`` is a structural projection. JSON Schema alone cannot
+   distinguish integer and floating-point tokens or reproduce Python
+   profile parsing and precedence across nested fields. Subsequent
+   scientific and whole-configuration checks, including bounds
+   (``ge``/``le``) outside the schema, 24-hour profile completeness and
+   output group names, belong to the target validation engine.
+
+   The strict loader accepts only current keys, including inside ``ref``
+   and profile blocks. The converter applies historical renames and moves.
+   Two steps move from the loader to the converter's 2026.5
    route: the 2026.5 ``storage_heat.ohm_inc_qf`` and the
    ``sites[*].properties.spartacus.sw_dn_direct_frac`` copy into
    ``model.physics``. The (2026.6.dev24 -> 2026.6.dev25) migration applies
@@ -644,8 +639,9 @@ FAQ
 ---
 
 **Q: Do I need to add ``schema_version`` to my configs?**
-   It is optional; if absent, SUEWS assumes the current version. For
-   anything you intend to keep or share, add it.
+   Strict loading assumes the current schema when the label is absent.
+   The converter and migrator infer the source instead. See
+   :ref:`configuration source resolution <configuration_source_resolution>`.
 
 **Q: How often do schema versions change?**
    A released schema label changes at most once per SUEWS release; a
@@ -655,14 +651,9 @@ FAQ
    the ``.devN`` label moves with every structural change.
 
 **Q: What if I pin a schema that this SUEWS does not know about?**
-   If the label is *older* and a migration handler is registered, the
-   loader logs that the version is compatible but does not migrate the
-   file: a configuration that still uses retired field names or
-   selectors is rejected, with a hint to convert it. Run
-   ``suews schema migrate`` first. If the label is *newer* (you are
-   running an old SUEWS against a new YAML) or older with no handler,
-   the loader logs a message and you may need to upgrade SUEWS or
-   regenerate the YAML.
+   Loading refuses unknown labels. Check which release wrote the
+   configuration and follow :ref:`configuration source resolution <configuration_source_resolution>`.
+   For a file from a newer release, use a version that supports it.
 
 **Q: Is this the same as the SUEWS model version?**
    No. The schema version tracks the YAML shape. The model version

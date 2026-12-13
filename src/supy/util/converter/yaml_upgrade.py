@@ -12,23 +12,38 @@ from __future__ import annotations
 
 import calendar
 from collections.abc import Iterable, Mapping
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
-from pathlib import Path
-from copy import deepcopy
 from dataclasses import dataclass, field
 from functools import cache, wraps
 import math
 import numbers
+import os
+from pathlib import Path
 import sys
-import warnings
 from typing import Callable, Optional, Union
+import unicodedata
+import warnings
 
+from packaging.version import InvalidVersion as _InvalidVersion, Version as _PkgVersion
 import yaml
-from packaging.version import InvalidVersion as _InvalidVersion
-from packaging.version import Version as _PkgVersion
 
 from ...constants import C2K
+from ...data_model.configuration import CURRENT_SCHEMA_VERSION
+from ...data_model.configuration.frozen_schema import (
+    FrozenSchemaError,
+    _is_unquoted_number,
+    _schema_label_value,
+    candidate_releases,
+    matching_releases,
+    matching_writer_labels,
+    release_file_labels,
+)
+from ...data_model.configuration.migration import (
+    SchemaMigrator,
+    _unquoted_label_hint,
+)
+from ...data_model.configuration.version import SCHEMA_VERSIONS
 from ...data_model.core import field_names as ledger
 from ...data_model.core._entry import (
     SIGNATURE_KEYS,
@@ -37,6 +52,7 @@ from ...data_model.core._entry import (
     signature_text,
 )
 from ...data_model.core._yaml_io import (
+    _MAX_DEPTH,
     MAX_REPEATED_ENTRIES,
     DuplicateKeyError,
     GraphError,
@@ -57,9 +73,7 @@ from ...data_model.core.profile import (
     normalise_ten_minute_profile_key,
     normalise_ten_minute_profile_mapping,
 )
-from ...data_model.core.state import validate_sdd_id
-from ...data_model.configuration import CURRENT_SCHEMA_VERSION
-from ...data_model.configuration.migration import SchemaMigrator
+from ...data_model.core.state import HDD_ID, validate_sdd_id
 from ...data_model.validation.required_fields import (
     NON_WATER_SURFACES,
     WATER_DISTRIBUTION_REQUIRED,
@@ -132,6 +146,7 @@ def _build_package_to_schema() -> dict[str, str]:
 
 
 _PACKAGE_TO_SCHEMA: dict[str, str] = _build_package_to_schema()
+_COLLAPSED_DEV_LABELS = frozenset(f"2026.5.dev{i}" for i in range(1, 15))
 
 
 def _resolve_package_to_schema(version: str) -> str:
@@ -143,19 +158,35 @@ def _resolve_package_to_schema(version: str) -> str:
     """
     if version in _PACKAGE_TO_SCHEMA:
         return _PACKAGE_TO_SCHEMA[version]
-    # Two labels have no schema of their own (known limits until labels are
-    # read from content, gh#2734): ``0.1``, written by releases 2025.10.15 and
-    # 2025.11.20, starts from the oldest release schema; ``2026.5.devN``, the
-    # collapsed 2026.5 development cycle, starts from the released ``2026.5``.
+    # A reused label cannot be resolved without the document's content.
     if version == "0.1":
-        return min(set(_PACKAGE_TO_SCHEMA.values()), key=_schema_sort_key)
-    try:
-        parsed = _PkgVersion(version)
-    except _InvalidVersion:
-        return version
-    if parsed.release[:2] == (2026, 5) and parsed.is_devrelease:
+        raise YamlUpgradeError(
+            "Label '0.1' requires content-based resolution; candidates are "
+            f"{', '.join(_LABEL_0_1_RELEASES)}. Specify -f <release tag>."
+        )
+    # The collapsed development cycle retains its released migration route.
+    if version in _COLLAPSED_DEV_LABELS:
         return "2026.5"
     return version
+
+
+def _migration_endpoint(version: str, migrator: SchemaMigrator | None = None) -> str:
+    """Resolve a route endpoint before accepting even an identity migration.
+
+    The legacy 0.1 target is registered on SchemaMigrator. As a source
+    writer label it still needs content resolution before reaching here.
+    """
+    if isinstance(version, str):
+        lineage = "0.1" if version == "0.1" else _resolve_package_to_schema(version)
+        routes = _HANDLERS if migrator is None else migrator.migration_handlers
+        if (
+            lineage in {"0.0", CURRENT_SCHEMA_VERSION}
+            or lineage in SCHEMA_VERSIONS
+            or lineage in _PACKAGE_TO_SCHEMA.values()
+            or any(lineage in edge for edge in routes)
+        ):
+            return lineage
+    raise _UnknownMigrationVersion(f"No migration path available for unknown schema {version!r}")
 
 
 def _schema_sort_key(label: str):
@@ -173,13 +204,14 @@ _LABEL_0_1_RELEASES = ("2025.10.15", "2025.11.20")
 def _signature_agrees(signature: str, source_schema: str) -> bool:
     """Say whether a file's label is consistent with the schema of ``--from``.
 
-    ``0.1`` was written by two releases with different schemas, so it agrees
-    with the schema of either; any other label agrees with its own schema.
+    Reused labels agree with any release that wrote them.
     """
-    if signature == "0.1":
-        return source_schema in {
-            _PACKAGE_TO_SCHEMA.get(release) for release in _LABEL_0_1_RELEASES
-        }
+    try:
+        writers = candidate_releases(signature)
+    except FrozenSchemaError as exc:
+        raise YamlUpgradeError(f"Cannot verify configuration signature: {exc}") from exc
+    if writers:
+        return source_schema in writers.values()
     return _resolve_package_to_schema(signature) == source_schema
 
 
@@ -192,13 +224,38 @@ def _signature_agrees(signature: str, source_schema: str) -> bool:
 # An in-memory conversion (``to_current_schema``) collects the converter's
 # messages here instead of printing them; a context variable keeps
 # concurrent loads in other threads or tasks apart.
-_LOG_SINK: ContextVar[Optional[list]] = ContextVar("_yaml_upgrade_log_sink", default=None)
+_LOG_SINK: ContextVar[tuple[list[str], bool] | None] = ContextVar(
+    "_yaml_upgrade_log_sink", default=None
+)
+
+
+@contextmanager
+def capture_upgrade_log(*, warnings_only: bool = False):
+    """Capture one conversion and restore the outer sink even on failure."""
+    messages: list[str] = []
+    token = _LOG_SINK.set((messages, warnings_only))
+    try:
+        yield messages
+    finally:
+        _LOG_SINK.reset(token)
+
+
+def _advise(message: str) -> None:
+    """Keep advisories even when the caller suppresses progress messages."""
+    sink = _LOG_SINK.get()
+    if sink is None:
+        _log(message)
+    else:
+        messages, _ = sink
+        messages.append(message)
 
 
 def _log(message: str) -> None:
     sink = _LOG_SINK.get()
     if sink is not None:
-        sink.append(message)
+        messages, warnings_only = sink
+        if not warnings_only or message.lower().startswith("warning:"):
+            messages.append(message)
         return
     # Dereference sys.stderr at call time so pytest capsys / CliRunner can
     # intercept. Binding it in the signature would cache the original
@@ -443,6 +500,31 @@ def _identity(cfg: dict) -> dict:
     return cfg
 
 
+def _january_ten_minute_profile_default() -> dict:
+    """Return release 2026.1.28's constructor default for ``TenMinuteProfile``.
+
+    That release turned an empty mapping (``{}``) given for a
+    ``TenMinuteProfile`` field, ``HeatingSetpointTemperature`` and
+    ``CoolingSetpointTemperature`` included, into a uniform ``1/144`` value
+    in each of the 144 ten-minute bins of both day types
+    (``TenMinuteProfile.__init_default_values__`` in
+    ``src/supy/data_model/core/profile.py`` at tag 2026.1.28).
+    """
+    bins = {str(i): 1.0 / 144.0 for i in range(1, 145)}
+    return {"working_day": dict(bins), "holiday": dict(bins)}
+
+
+def _coerce_finite_profile_scalar(value: object) -> float | None:
+    """Read a numeric YAML scalar, including quoted numbers but excluding flags."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        number = float(value)
+    except (ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
 def _split_profile_fields(building_archetype: dict) -> bool:
     """Split pre-#1261 profile-shaped setpoint fields into scalar + Profile.
 
@@ -450,8 +532,11 @@ def _split_profile_fields(building_archetype: dict) -> bool:
     held a `{working_day, holiday}` day-profile dict. After the split the
     scalar field carries a single temperature and the schedule moves to a new
     `*Profile` sibling. This function keeps the user's hourly values intact by
-    relocating them and synthesising a scalar from the first working-day
-    value (falling back to a schema-default if the profile is absent).
+    relocating them and synthesising a scalar from the earliest working-day
+    bin (falling back to a schema-default if the profile is absent).
+    An empty mapping, which release 2026.1.28 read as its default profile,
+    is materialised as that profile first and keeps the schema-default
+    scalar.
 
     Returns True iff at least one profile-shaped field was actually relocated
     into a `*Profile` sibling. Callers use this signal to decide whether the
@@ -468,12 +553,17 @@ def _split_profile_fields(building_archetype: dict) -> bool:
     """
     if not isinstance(building_archetype, dict):
         return False
-    to_split: list[tuple[str, float, dict]] = []
+    to_split: list[tuple[str, float, dict, bool]] = []
     for name, default_scalar in _PROFILE_RENAME_PAIRS:
         old = building_archetype.get(name)
         if not isinstance(old, dict):
             continue
-        if "working_day" not in old and "holiday" not in old:
+        # An empty mapping was the release's whole default profile, not an
+        # absent one: materialise it so the schedule it ran with survives.
+        materialised = old == {}
+        if materialised:
+            old = _january_ten_minute_profile_default()
+        elif "working_day" not in old and "holiday" not in old:
             continue
         destination = name + "Profile"
         if building_archetype.get(destination) is not None:
@@ -484,19 +574,40 @@ def _split_profile_fields(building_archetype: dict) -> bool:
                 f"{building_archetype[destination]!r}. Keep only one of the two "
                 "profiles and convert again."
             )
-        to_split.append((name, default_scalar, old))
+        to_split.append((name, default_scalar, old, materialised))
     split_any = False
-    for name, default_scalar, old in to_split:
+    for name, default_scalar, old, materialised in to_split:
         building_archetype[name + "Profile"] = old
         scalar = default_scalar
         working_day = old.get("working_day")
-        if isinstance(working_day, dict) and working_day:
-            first_value = next(iter(working_day.values()), None)
-            if isinstance(first_value, (int, float)):
-                # Keep out-of-range integers for the field validator to report.
+        # A materialised default profile holds no setpoint the user chose;
+        # the scalar fallback keeps the valid schema default instead of 1/144.
+        if not materialised and isinstance(working_day, dict) and working_day:
+            # Keep the original profile for path-specific validation later.
+            try:
+                bins = normalise_ten_minute_profile_mapping(working_day)
+            except ValueError:
+                seed = None
+            else:
+                first = min(bins, key=int)
+                seed = bins[first]
+                if isinstance(seed, bool):
+                    # January read slots through float(). Retain that schedule
+                    # value without treating a flag as the new scalar setpoint.
+                    bins[first] = float(seed)
+                    building_archetype[name + "Profile"] = {**old, "working_day": bins}
+            first_value = _coerce_finite_profile_scalar(seed)
+            if first_value is not None:
                 scalar = first_value
-                with suppress(OverflowError):
-                    scalar = float(first_value)
+            elif isinstance(seed, int) and not isinstance(seed, bool):
+                # Keep out-of-range integers for the field validator to report.
+                scalar = seed
+            elif seed is not None and (not isinstance(seed, str) or seed.strip()):
+                _advise(
+                    f"[yaml-upgrade]   {name!r}: first working-day value {seed!r} "
+                    f"cannot seed a finite setpoint. Keeping the profile and "
+                    f"using the default scalar {default_scalar}."
+                )
         building_archetype[name] = {"value": scalar}
         _log(
             f"[yaml-upgrade]   split {name!r} profile -> {name + 'Profile'!r} "
@@ -656,11 +767,17 @@ def _format_stebbs_leaf_alias_conflicts(
     )
 
 
+# Readable names the June 2026.6.5 release resolved for the flat master
+# toggle before decomposing it (case-insensitive, surrounding blanks ignored).
+_STEBBS_MASTER_NAMES = {"none": 0, "default": 1, "provided": 2}
+
+
 def _decompose_stebbs_master_value(entry):
     """Decompose a legacy flat `stebbs` master toggle into (enabled, params).
 
     Returns RefValue-wrapped scalars. 0 -> (False, 1); 1 -> (True, 1);
-    2 -> (True, 2).
+    2 -> (True, 2). The readable names ``none``, ``default`` and
+    ``provided`` stand for 0, 1 and 2, as in the release that accepted them.
     """
     ref = entry.get("ref") if isinstance(entry, dict) else None
 
@@ -677,6 +794,8 @@ def _decompose_stebbs_master_value(entry):
         )
 
     raw = entry.get("value") if isinstance(entry, dict) and "value" in entry else entry
+    if isinstance(raw, str) and raw.strip().lower() in _STEBBS_MASTER_NAMES:
+        raw = _STEBBS_MASTER_NAMES[raw.strip().lower()]
     if isinstance(raw, bool):
         code = int(raw)
     elif isinstance(raw, int):
@@ -762,7 +881,7 @@ def _apply_stebbs_physics_fold(cfg: dict) -> None:
             continue
         if nested_leaf in stebbs_block:
             stebbs_block.pop(old_nested)
-            _log(
+            _advise(
                 f"[yaml-upgrade]   rename 'stebbs.{old_nested}' -> "
                 f"'stebbs.{nested_leaf}' skipped (target already present, "
                 f"dropping stale 'stebbs.{old_nested}' value)"
@@ -778,7 +897,7 @@ def _apply_stebbs_physics_fold(cfg: dict) -> None:
         if old_flat in physics:
             if nested_leaf in stebbs_block:
                 physics.pop(old_flat)
-                _log(
+                _advise(
                     f"[yaml-upgrade]   rename {old_flat!r} -> "
                     f"'stebbs.{nested_leaf}' skipped (target already present, "
                     f"dropping stale {old_flat!r} value)"
@@ -1324,7 +1443,7 @@ def _warn_if_legacy_anohm_selected(cfg: dict) -> None:
         raw = physics[key]
         if isinstance(raw, bool):
             continue
-        val = deepcopy(raw)
+        val = _detached(raw)
         try:
             val = coerce_orthogonal_to_flat("storage_heat", val)
             val = coerce_nested_to_flat("storage_heat", val)
@@ -1352,7 +1471,7 @@ def _warn_if_legacy_anohm_selected(cfg: dict) -> None:
             and val == 3
         ) or (isinstance(val, str) and val.strip() == "3")
         if is_anohm:
-            _log(
+            _advise(
                 "[yaml-upgrade] WARNING: model.physics selects storage heat method 3 "
                 "(AnOHM), which was inactive in releases up to 2026.6.5 (computed zero "
                 "storage heat) and now runs AnOHM (#1573); verify this choice."
@@ -1576,7 +1695,7 @@ def _scaled_soil_value(value, scale):
     except OverflowError as exc:
         raise YamlUpgradeError("Soil observation exceeds the range for unit conversion.") from exc
     if isinstance(value, dict):
-        result = deepcopy(value)
+        result = _detached(value)
         result["value"] = scaled
         return result
     return scaled
@@ -1607,7 +1726,7 @@ def _soil_migration_physics(document: dict) -> dict:
 
 def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) -> dict:
     """Apply the soil delta transactionally, retaining original method evidence."""
-    result = deepcopy(cfg)
+    result = _detached(cfg)
     physics = _soil_migration_physics(result)
     aliases = ledger.spellings_of("ModelPhysics", "soil_moisture")
     present = [key for key in aliases if key in physics]
@@ -1730,7 +1849,7 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
         # rest of the way as the 2026.6.dev24 -> dev25 step does (older
         # spellings, STEBBS and control-file shapes); its messages belong to
         # that step and are discarded here.
-        token = _LOG_SINK.set([])
+        token = _LOG_SINK.set(([], False))
         try:
             candidate = _migrate_2026_6_dev24_to_2026_6_dev25(candidate)
         finally:
@@ -2019,7 +2138,7 @@ def _migrate_2026_6_dev10_to_2026_6_dev11(cfg: dict) -> dict:
     ``soil_depth`` when soil store capacity is zero or absent) receive explicit
     ``0.0`` while preserving any reference metadata.
     """
-    result = deepcopy(cfg)
+    result = _detached(cfg)
     invalid_depths: list[str] = []
     pending_logs: list[str] = []
     for site_idx, site in enumerate(result.get("sites", []) or []):
@@ -2060,7 +2179,7 @@ def _migrate_2026_6_dev11_to_2026_6_dev12(cfg: dict) -> dict:
     from ...data_model.core.hydro import WaterDistribution
     from ...data_model.core.type import SurfaceType
 
-    result = deepcopy(cfg)
+    result = _detached(cfg)
     pending_logs: list[str] = []
     for site_idx, site in enumerate(result.get("sites", []) or []):
         if not isinstance(site, dict):
@@ -2148,7 +2267,7 @@ _HANDLERS: dict[tuple[str, str], Handler] = {
 def _with_soil_delta(handler):
     @wraps(handler)
     def migrate(cfg, *, migration_context=None):
-        cfg = handler(deepcopy(cfg))
+        cfg = handler(_detached(cfg))
         return _migrate_2026_6_dev8_to_2026_6_dev9(cfg, migration_context=migration_context)
     return migrate
 
@@ -2183,7 +2302,7 @@ def _with_soil_params_delta(handler):
     @wraps(handler)
     def migrate(cfg, *, migration_context=None):
         cfg = apply_migration_handler(
-            handler, deepcopy(cfg), migration_context=migration_context
+            handler, _detached(cfg), migration_context=migration_context
         )
         return _migrate_2026_6_dev10_to_2026_6_dev11(cfg)
     return migrate
@@ -2202,7 +2321,7 @@ def _with_water_distribution_delta(handler):
     @wraps(handler)
     def migrate(cfg, *, migration_context=None):
         cfg = apply_migration_handler(
-            handler, deepcopy(cfg), migration_context=migration_context
+            handler, _detached(cfg), migration_context=migration_context
         )
         return _migrate_2026_6_dev11_to_2026_6_dev12(cfg)
     return migrate
@@ -2221,7 +2340,7 @@ def _drop_legacy_radiation_memory_zeros(cfg: dict) -> tuple[dict, list[str]]:
     Returns the copied mapping and pending log messages; refuses non-zero
     values with ``YamlUpgradeError`` so restart memory is never discarded.
     """
-    cfg = deepcopy(cfg)
+    cfg = _detached(cfg)
     pending_logs: list[str] = []
     sites = cfg.get("sites")
     if not isinstance(sites, list):
@@ -2266,7 +2385,7 @@ def _with_radiation_memory_delta(handler):
     @wraps(handler)
     def migrate(cfg, *, migration_context=None):
         cfg = apply_migration_handler(
-            handler, deepcopy(cfg), migration_context=migration_context
+            handler, _detached(cfg), migration_context=migration_context
         )
         return _migrate_2026_6_dev12_to_2026_6_dev13(cfg)
     return migrate
@@ -2326,10 +2445,10 @@ def _is_legacy_zero_wu(wu: object) -> bool:
         return False
     if wu.get("ref") is not None:
         return False
-    for field in ("wu_total", "wu_auto", "wu_manual"):
-        if field not in wu:
+    for water_use_field in ("wu_total", "wu_auto", "wu_manual"):
+        if water_use_field not in wu:
             continue
-        entry = wu[field]
+        entry = wu[water_use_field]
         if _is_real_zero(entry):
             continue
         if (
@@ -2350,7 +2469,7 @@ def _drop_legacy_continuation_state_placeholders(cfg: dict) -> tuple[dict, list[
     Returns the copied mapping and pending log messages; refuses non-placeholder
     values with ``YamlUpgradeError`` so restart state is never silently dropped.
     """
-    cfg = deepcopy(cfg)
+    cfg = _detached(cfg)
     pending_logs: list[str] = []
     sites = cfg.get("sites")
     if not isinstance(sites, list):
@@ -2440,7 +2559,7 @@ def _with_continuation_state_delta(handler):
     @wraps(handler)
     def migrate(cfg, *, migration_context=None):
         cfg = apply_migration_handler(
-            handler, deepcopy(cfg), migration_context=migration_context
+            handler, _detached(cfg), migration_context=migration_context
         )
         return _migrate_2026_6_dev13_to_2026_6_dev14(cfg)
     return migrate
@@ -2455,7 +2574,7 @@ _HANDLERS[("2026.6.dev13", CURRENT_SCHEMA_VERSION)] = _migrate_2026_6_dev13_to_2
 
 def _migrate_2026_6_dev14_to_2026_6_dev15(cfg: dict) -> dict:
     """Preserve supplied drainage coefficients; never infer them from omission."""
-    result = deepcopy(cfg)
+    result = _detached(cfg)
     sites = result.get("sites")
     if not isinstance(sites, list):
         return result
@@ -2509,7 +2628,7 @@ def _with_drainage_delta(handler):
     @wraps(handler)
     def migrate(cfg, *, migration_context=None):
         cfg = apply_migration_handler(
-            handler, deepcopy(cfg), migration_context=migration_context
+            handler, _detached(cfg), migration_context=migration_context
         )
         return _migrate_2026_6_dev14_to_2026_6_dev15(cfg)
     return migrate
@@ -2681,7 +2800,7 @@ def _with_senescence_check(handler):
 
 def _migrate_2026_6_dev15_to_2026_6_dev16(cfg: dict) -> dict:
     validate_vegetation_sdd_raw(cfg)
-    return deepcopy(cfg)
+    return _detached(cfg)
 
 
 for (_source, _target), _handler in list(_HANDLERS.items()):
@@ -2704,7 +2823,7 @@ def _check_and_normalise_integer_doys(cfg: dict) -> dict:
     """
     from ...data_model.core.human_activity import coerce_integer_doy_scalar
 
-    cfg = deepcopy(cfg)
+    cfg = _detached(cfg)
     sites = cfg.get("sites")
     if not isinstance(sites, list):
         return cfg
@@ -2813,7 +2932,7 @@ def _migrate_2026_6_dev17_to_2026_6_dev18(cfg: dict) -> dict:
         isinstance(storage_heat, dict) and "ehc" in storage_heat
     )
     if is_ehc and "ehc_surface_coupling" not in physics:
-        _log(
+        _advise(
             "[yaml-upgrade] model.physics.ehc_surface_coupling omitted with storage_heat=5: "
             "2026.6.dev18 defaults to implicit coupling; set ehc_surface_coupling: explicit "
             "to retain legacy explicit coupling"
@@ -2825,7 +2944,7 @@ def _with_ehc_implicit_default_delta(handler):
     @wraps(handler)
     def migrate(cfg, *, migration_context=None):
         cfg = apply_migration_handler(
-            handler, deepcopy(cfg), migration_context=migration_context
+            handler, _detached(cfg), migration_context=migration_context
         )
         return _migrate_2026_6_dev17_to_2026_6_dev18(cfg)
 
@@ -2870,7 +2989,16 @@ def _weekly_profile_is_asymmetric(profile: object) -> bool:
             raw = raw["value"]
         if isinstance(raw, float) and math.isnan(raw):
             return True
-        values.append(raw)
+        if isinstance(raw, str):
+            # Quoted numbers compare as numbers; other text compares as text.
+            val = _coerce_finite_profile_scalar(raw)
+            values.append(val if val is not None else (str, raw))
+        elif isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            # Do not compare a boolean as equal to a numeric zero or one.
+            values.append((type(raw), raw))
+        else:
+            # Compare numbers exactly, without narrowing large integers.
+            values.append(raw)
     first = values[0]
     return any(val != first for val in values[1:])
 
@@ -2890,7 +3018,7 @@ def _migrate_2026_6_dev18_to_2026_6_dev19(cfg: dict) -> dict:
             if field_name not in irrigation:
                 continue
             if _weekly_profile_is_asymmetric(irrigation[field_name]):
-                _log(
+                _advise(
                     f"[yaml-upgrade] sites[{index}].properties.irrigation.{field_name} "
                     "has an asymmetric weekday schedule: 2026.6.dev19 aligns irrigation "
                     "weekday slots with calendar days (1=Sunday .. 7=Saturday in legacy "
@@ -2906,7 +3034,7 @@ def _with_irrigation_weekday_advisory_delta(handler):
     @wraps(handler)
     def migrate(cfg, *, migration_context=None):
         cfg = apply_migration_handler(
-            handler, deepcopy(cfg), migration_context=migration_context
+            handler, _detached(cfg), migration_context=migration_context
         )
         return _migrate_2026_6_dev18_to_2026_6_dev19(cfg)
 
@@ -3015,7 +3143,7 @@ def _canonicalise_ten_minute_profile_names_for_dev9_candidate(candidate: dict) -
 
 def _check_and_normalise_ten_minute_profile_keys(cfg: dict) -> dict:
     """Normalise valid 10-minute STEBBS profile keys and reject malformed/colliding keys."""
-    cfg = deepcopy(cfg)
+    cfg = _detached(cfg)
     sites = cfg.get("sites")
     if not isinstance(sites, list):
         return cfg
@@ -3083,7 +3211,7 @@ def _with_ten_minute_profile_key_delta(handler):
     @wraps(handler)
     def migrate(cfg, *, migration_context=None):
         cfg = apply_migration_handler(
-            handler, deepcopy(cfg), migration_context=migration_context
+            handler, _detached(cfg), migration_context=migration_context
         )
         return _check_and_normalise_ten_minute_profile_keys(cfg)
 
@@ -3160,7 +3288,7 @@ def _advise_land_cover_and_dst_policy(cfg: dict) -> dict:
             if fractions:
                 sum_check = check_land_cover_fraction_sum(fractions)
                 if sum_check.band == "error" and sum_check.violation is not None:
-                    _log(
+                    _advise(
                         f"[yaml-upgrade] sites[{index}].properties.land_cover: "
                         f"{sum_check.violation.message}. Schema 2026.6.dev21 rejects "
                         "land-cover surface fraction sum deviations exceeding 1e-4 "
@@ -3168,7 +3296,7 @@ def _advise_land_cover_and_dst_policy(cfg: dict) -> dict:
                         "and SUEWSSimulation.run()."
                     )
                 elif sum_check.band == "auto_fix" and sum_check.violation is not None:
-                    _log(
+                    _advise(
                         f"[yaml-upgrade] sites[{index}].properties.land_cover: "
                         f"{sum_check.violation.message}"
                     )
@@ -3178,7 +3306,7 @@ def _advise_land_cover_and_dst_policy(cfg: dict) -> dict:
             start_present = _is_present_doy_entry(anthro.get("startdls"))
             end_present = _is_present_doy_entry(anthro.get("enddls"))
             if start_present != end_present:
-                _log(
+                _advise(
                     f"[yaml-upgrade] sites[{index}].properties.anthropogenic_emissions: "
                     "only one of startdls/enddls is specified. Schema 2026.6.dev21 "
                     "treats half-specified daylight saving as a blocking Phase B error "
@@ -3193,7 +3321,7 @@ def _with_land_cover_and_dst_advisory_delta(handler):
     @wraps(handler)
     def migrate(cfg, *, migration_context=None):
         cfg = apply_migration_handler(
-            handler, deepcopy(cfg), migration_context=migration_context
+            handler, _detached(cfg), migration_context=migration_context
         )
         return _advise_land_cover_and_dst_policy(cfg)
 
@@ -3272,7 +3400,7 @@ def _strip_non_owning_vertical_layer_optical_keys(cfg: dict) -> dict:
             f"{_format_site_label(site_idx, site_obj)} "
             f"properties.vertical_layers.{facet_attr}[{layer_idx}]"
         )
-        _log(
+        _advise(
             f"[yaml-upgrade] {prefix}: dropped {key!r} "
             f"(deprecated cross-facet key ignored on {facet_attr}; owned by {owner_path})"
         )
@@ -3283,7 +3411,7 @@ def _with_vertical_layer_split_delta(handler):
     @wraps(handler)
     def migrate(cfg, *, migration_context=None):
         cfg = apply_migration_handler(
-            handler, deepcopy(cfg), migration_context=migration_context
+            handler, _detached(cfg), migration_context=migration_context
         )
         return _strip_non_owning_vertical_layer_optical_keys(cfg)
 
@@ -3373,16 +3501,13 @@ def _advise_lai_daily_increment_phenology(cfg: dict) -> dict:
                 raw_sdd = surf_init["sdd_id"]
                 if isinstance(raw_sdd, Mapping) and "value" in raw_sdd:
                     raw_sdd = raw_sdd["value"]
-                if (
-                    isinstance(raw_sdd, (int, float))
-                    and not isinstance(raw_sdd, bool)
-                    and raw_sdd != 0
-                ):
+                sdd = _coerce_finite_profile_scalar(raw_sdd)
+                if sdd is not None and sdd != 0:
                     has_nonzero_sdd = True
                     break
 
         if has_lai_cfg or has_nonzero_sdd:
-            _log(
+            _advise(
                 f"[yaml-upgrade] {_format_site_label(index, site)}: schema "
                 "2026.6.dev23 computes modelled LAI from daily GDD/SDD "
                 "increments within fixed growth/senescence seasons (DOY 15 / "
@@ -3400,7 +3525,7 @@ def _with_lai_daily_increment_advisory_delta(handler):
     @wraps(handler)
     def migrate(cfg, *, migration_context=None):
         cfg = apply_migration_handler(
-            handler, deepcopy(cfg), migration_context=migration_context
+            handler, _detached(cfg), migration_context=migration_context
         )
         return _advise_lai_daily_increment_phenology(cfg)
 
@@ -3443,14 +3568,6 @@ def _hourly_tuple_to_dict(values: tuple[float, ...]) -> dict[str, float]:
     return {str(hour): val for hour, val in enumerate(values, start=1)}
 
 
-def _parse_profile_number(raw_v: Any) -> float | None:
-    """Parse a finite numeric hourly-profile value (accepting numeric strings like HourlyProfile)."""
-    if not isinstance(raw_v, (int, float, str)):
-        return None
-    fval = _as_numeric_float(raw_v)
-    return fval if fval is not None and math.isfinite(fval) else None
-
-
 def _extract_complete_24hr_values(day_map: Mapping) -> list[float] | None:
     """Return 24 finite float values ordered hours 1..24 if all 24 slots are numeric."""
     from ...data_model.core.profile import normalise_hourly_profile_mapping  # noqa: PLC0415
@@ -3463,7 +3580,7 @@ def _extract_complete_24hr_values(day_map: Mapping) -> list[float] | None:
         return None
     values: list[float] = []
     for hour in range(1, 25):
-        fval = _parse_profile_number(normalised.get(str(hour)))
+        fval = _coerce_finite_profile_scalar(normalised.get(str(hour)))
         if fval is None:
             return None
         values.append(fval)
@@ -3570,7 +3687,7 @@ def _migrate_day_night_hourly_profiles(cfg: dict) -> dict:
     if not isinstance(sites, list):
         return cfg
 
-    result = deepcopy(cfg)
+    result = _detached(cfg)
     profile_specs = (
         (
             "heat",
@@ -3644,7 +3761,7 @@ def _migrate_day_night_hourly_profiles(cfg: dict) -> dict:
                 for raw_k, raw_v in normalised_day_map.items():
                     if raw_v is None:
                         continue
-                    fval = _parse_profile_number(raw_v)
+                    fval = _coerce_finite_profile_scalar(raw_v)
                     if fval is None or not (1.0 <= fval <= 2.0):
                         bad_entries.append(f"{raw_k}={raw_v!r}")
 
@@ -3689,7 +3806,7 @@ def _migrate_day_night_hourly_profiles(cfg: dict) -> dict:
                         day_type,
                         _hourly_tuple_to_dict(target_seq),
                     )
-                    _log(
+                    _advise(
                         f"[yaml-upgrade] {site_label}: replaced off-scale shipped "
                         f"London QF profile ({source_code}) in "
                         f"anthropogenic_emissions.{section_name}.{field_name}.{day_type} "
@@ -3717,7 +3834,7 @@ def _with_day_night_profile_scale_delta(handler):
     @wraps(handler)
     def migrate(cfg, *, migration_context=None):
         cfg = apply_migration_handler(
-            handler, deepcopy(cfg), migration_context=migration_context
+            handler, _detached(cfg), migration_context=migration_context
         )
         return _migrate_day_night_hourly_profiles(cfg)
 
@@ -4064,7 +4181,7 @@ def fold_stebbs_physics(
     nested_already = (
         isinstance(existing, Mapping)
         and not _loader_is_stebbs_refvalue_scalar(existing)
-        and any(k in existing for k in nested_keys)
+        and (not existing or any(k in existing for k in nested_keys))
     )
 
     moved: list[str] = []
@@ -4185,7 +4302,7 @@ def _move_loader_control_files(control: dict, path: str) -> None:
         legacy = control.pop(old_forcing)
         forcing = control.get(container)
         if isinstance(forcing, dict) and leaf in forcing:
-            _log(
+            _advise(
                 f"[yaml-upgrade]   dropped {path}.forcing_file {legacy!r}: "
                 f"{path}.forcing.file is also given and wins"
             )
@@ -4199,7 +4316,7 @@ def _move_loader_control_files(control: dict, path: str) -> None:
     if old_output in control:
         legacy = _take_legacy_output(control, old_output)
         if output in control:
-            _log(
+            _advise(
                 f"[yaml-upgrade]   dropped {path}.output_file: {path}.output is "
                 "also given and wins"
             )
@@ -4213,7 +4330,7 @@ def _move_loader_control_files(control: dict, path: str) -> None:
                 f"[yaml-upgrade]   moved {path}.output_file -> {path}.output (path -> dir)"
             )
         else:
-            _log(
+            _advise(
                 f"[yaml-upgrade]   dropped {path}.output_file string {legacy!r}: "
                 "it was never read; use the output: block"
             )
@@ -4233,7 +4350,7 @@ def _migrate_2026_6_dev24_to_2026_6_dev25(cfg: dict) -> dict:
     """
     from ...data_model.core.config import SUEWSConfig
 
-    cfg = deepcopy(cfg)
+    cfg = _detached(cfg)
     if not isinstance(cfg, dict):
         return cfg
     _walk_loader_renames(cfg, SUEWSConfig, _loader_rename_tables(), "")
@@ -4293,7 +4410,7 @@ def _with_dev25_delta(handler):
     @wraps(handler)
     def migrate(cfg, *, migration_context=None):
         cfg = apply_migration_handler(
-            handler, deepcopy(cfg), migration_context=migration_context
+            handler, _detached(cfg), migration_context=migration_context
         )
         return _migrate_2026_6_dev24_to_2026_6_dev25(cfg)
     return migrate
@@ -4331,7 +4448,7 @@ def _drop_narp_trans_site(cfg: dict) -> dict:
         for site in sites
     ):
         return cfg
-    cfg = deepcopy(cfg)
+    cfg = _detached(cfg)
     for index, site in enumerate(cfg["sites"]):
         props = site.get("properties") if isinstance(site, dict) else None
         if isinstance(props, dict):
@@ -4365,7 +4482,7 @@ def _with_narp_trans_site_drop_delta(handler):
     @wraps(handler)
     def migrate(cfg, *, migration_context=None):
         cfg = apply_migration_handler(
-            handler, deepcopy(cfg), migration_context=migration_context
+            handler, _detached(cfg), migration_context=migration_context
         )
         return _drop_narp_trans_site(cfg)
 
@@ -4423,7 +4540,7 @@ def _drop_stebbs_parameters(cfg: dict) -> dict:
     )
     if not any(key in stebbs for key in stebbs_param_keys):
         return cfg
-    cfg = deepcopy(cfg)
+    cfg = _detached(cfg)
     cfg["model"] = model = dict(cfg["model"])
     model["physics"] = physics = dict(model["physics"])
     physics["stebbs"] = stebbs = dict(physics["stebbs"])
@@ -4455,7 +4572,7 @@ def _with_stebbs_parameters_drop_delta(handler):
     @wraps(handler)
     def migrate(cfg, *, migration_context=None):
         cfg = apply_migration_handler(
-            handler, deepcopy(cfg), migration_context=migration_context
+            handler, _detached(cfg), migration_context=migration_context
         )
         return _drop_stebbs_parameters(cfg)
 
@@ -4486,7 +4603,7 @@ def _propagate_2025_10_wallx1_to_roof(cfg: dict) -> dict:
     """
     for arch in _walk_site_container(cfg, "building_archetype"):
         if "Wallx1" in arch and arch["Wallx1"] is not None and "Roofx1" not in arch:
-            arch["Roofx1"] = deepcopy(arch["Wallx1"])
+            arch["Roofx1"] = _detached(arch["Wallx1"])
             _log(
                 "[yaml-upgrade]   copied 2025.10 'building_archetype.Wallx1' to "
                 "'Roofx1' (shared walls-and-roof heat-capacity weighting in 2025.10.15)"
@@ -4533,6 +4650,10 @@ class YamlGraphError(GraphError, YamlUpgradeError):
     """Graph refusal at a converter boundary."""
 
 
+class _UnknownMigrationVersion(YamlUpgradeError, ValueError):
+    """Invalid endpoint for both the converter and SchemaMigrator APIs."""
+
+
 class _YamlConstructionError(yaml.constructor.ConstructorError, YamlUpgradeError):
     """Keep the public bounded reader's construction marks for existing callers."""
 
@@ -4574,7 +4695,14 @@ class YamlSpellingClashError(SpellingClashError, YamlUpgradeError):
 
 
 def _document_schema(cfg):
+    """Return the lineage the entry scan ranks spellings against.
+
+    The reused ``0.1`` label names releases that all share the first YAML
+    lineage, so the scan can rank against it without content resolution.
+    """
     signature = _detect_signature(cfg) if isinstance(cfg, Mapping) else None
+    if signature == "0.1":
+        return _PACKAGE_TO_SCHEMA.get(_LABEL_0_1_RELEASES[0], "2025.10")
     return _resolve_package_to_schema(signature) if signature else ""
 
 
@@ -4646,10 +4774,53 @@ def _load_detached(text: str | bytes) -> object:
     return _detached(load_yaml_bounded(text))
 
 
-def _detached(cfg: object) -> object:
-    """Isolate all occurrences before scanning, even for frozen input."""
+_PLAIN_SCALARS = frozenset((str, bytes, int, float, bool, type(None)))
+
+
+def _is_plain_unshared_tree(root: object) -> bool:
+    """Return True only for an unshared dict/list tree with string keys and immutable scalars."""
+    if type(root) is not dict and type(root) is not list:
+        return False
+    seen: set[int] = set()
+    level: list[object] = [root]
+    for _ in range(_MAX_DEPTH):
+        pending: list[object] = []
+        for node in level:
+            identity = id(node)
+            if identity in seen:
+                return False
+            seen.add(identity)
+            if type(node) is dict:
+                for key in node:
+                    if type(key) is not str:
+                        return False
+                values = node.values()
+            else:
+                values = node
+            for child in values:
+                kind = type(child)
+                if kind is dict or kind is list:
+                    pending.append(child)
+                elif kind not in _PLAIN_SCALARS:
+                    return False
+        if not pending:
+            return True
+        level = pending
+    return False
+
+
+def _detached(cfg: object, *, detach: bool = True) -> object:
+    """Isolate all occurrences before scanning, even for frozen input.
+
+    With ``detach=False`` an already-plain unshared dict/list tree is checked
+    without copying, while proxies, shared aliases and mutable leaves are
+    normalised through ``detached_copy``.
+    """
     try:
-        document = detached_copy(cfg, limit=_ALIAS_EXPANSION_LIMIT)
+        if detach or not _is_plain_unshared_tree(cfg):
+            document = detached_copy(cfg, limit=_ALIAS_EXPANSION_LIMIT)
+        else:
+            document = cfg
         check_renderable_int_values(document)
         check_entry_label(document)
         return document
@@ -4659,32 +4830,196 @@ def _detached(cfg: object) -> object:
         raise YamlUpgradeError(str(exc)) from exc
 
 
+def _scan_view(cfg: object, label: str | None) -> object:
+    """Present *cfg* to the entry scan under *label*, without version metadata."""
+    if label is None or not isinstance(cfg, Mapping):
+        return cfg
+    view = {key: value for key, value in cfg.items() if key not in _LEGACY_VERSION_FIELDS}
+    view["schema_version"] = label
+    return view
+
+
+_LEGACY_VERSION_FIELDS = frozenset({"version", "config_version"})
+
+
 def _detect_signature(cfg: dict) -> str | None:
     """Return the raw schema signature from the YAML dict, or None if missing.
 
-    Distinct from `SchemaMigrator.auto_detect_version`, which falls back to
-    the current schema when no signature is found. Here we want to know
-    whether a signature is *actually present* so the CLI can nudge the user
-    to supply `--from` when it isn't.
+    Keep absence distinct from a resolved shape so the resolver can test
+    unlabelled content against the frozen release candidates.
     """
+    if not isinstance(cfg, dict):
+        raise YamlUpgradeError("Configuration must be a mapping")
     for key in SIGNATURE_KEYS:
-        if key in cfg:
-            value = cfg[key]
-            if isinstance(value, (Mapping, list, tuple)):
-                return None
+        value = cfg.get(key)
+        if isinstance(value, (str, int, float)) and not isinstance(value, bool):
             try:
-                return signature_text(key, value)
+                signature_text(key, value)
             except ValueError as exc:
                 raise YamlUpgradeError(str(exc)) from exc
-    return None
+    if not _LEGACY_VERSION_FIELDS.isdisjoint(cfg):
+        if "schema_version" in cfg:
+            raise YamlUpgradeError("Conflicting version metadata alongside schema_version")
+        # Dual-version files predate the first formal YAML release.
+        if "version" in cfg:
+            version = cfg["version"]
+            try:
+                legacy = isinstance(version, str) and _PkgVersion(version) < _PkgVersion("2025.10.15")
+            except _InvalidVersion:
+                legacy = False
+            if not legacy:
+                raise YamlUpgradeError(f"Unrecognised legacy version: {version!r}")
+        if "config_version" in cfg and cfg["config_version"] != "v1.0":
+            raise YamlUpgradeError("Unrecognised legacy config_version")
+        return "0.0"
+    label = _schema_label_value(cfg.get("schema_version"))
+    if label is not None and not isinstance(label, str):
+        raise YamlUpgradeError("schema_version must be a string or a numeric YAML label")
+    return label
+
+
+def _resolve_unique_label(label, cfg, from_version):
+    source = _resolve_package_to_schema(label)
+    raw_label = cfg.get("schema_version")
+    if (
+        from_version is None
+        and _is_unquoted_number(raw_label)
+        and source not in SCHEMA_VERSIONS
+    ):
+        raise YamlUpgradeError(
+            f"No migration path available from schema {label} "
+            "(no SUEWS release used that schema)"
+            + _unquoted_label_hint(raw_label)
+        )
+    return source
+
+
+def _hdd_lists(document: dict):
+    """Yield only explicitly supplied legacy HDD sequences."""
+    sites = document.get("sites")
+    if not isinstance(sites, list):
+        return
+    for index, site in enumerate(sites):
+        states = site.get("initial_states") if isinstance(site, dict) else None
+        if isinstance(states, dict):
+            raw = states.get("hdd_id")
+            items = _unwrap_scalar(raw)
+            if isinstance(items, list):
+                yield index, site, raw, items
+
+
+def _valid_hdd_wrapper(raw: object) -> bool:
+    """Return True when a wrapped hdd_id mapping carries no invalid Reference."""
+    if not (isinstance(raw, dict) and raw.keys() <= {"value", "ref"}):
+        return False
+    if "ref" not in raw or raw["ref"] is None:
+        return True
+    from ...data_model.core.type import Reference  # ruff: ignore[import-outside-top-level]
+
+    try:
+        Reference.model_validate(raw["ref"])
+    except ValueError:
+        return False
+    return True
+
+
+def _source_matches(document: dict, label: str | None) -> list[str]:
+    """Retry a failed match with bare HDD lists, leaving frozen forms intact."""
+    matches = matching_releases(document, label)
+    if matches:
+        return matches
+    probe = None
+    for index, _, raw, items in _hdd_lists(document):
+        if _valid_hdd_wrapper(raw):
+            if probe is None:
+                probe = _detached(document)
+            probe["sites"][index]["initial_states"]["hdd_id"] = items
+    return matching_releases(probe, label) if probe is not None else matches
+
+
+def _identifies_lineage(document, label, lineage):
+    """Check whether the writer label or unlabelled content uniquely identifies this lineage."""
+    matches = _source_matches(document, label)
+    return len(matches) == 1 and candidate_releases(label)[matches[0]] == lineage
+
+
+def _matches_detected_lineage(cfg, signature, lineage, writers):
+    """Keep a detected lineage when its text doubles as a writer label."""
+    if signature is not None and signature not in writers:
+        # A collapsed development label identifies its own migration route.
+        return _resolve_unique_label(signature, cfg, None) == lineage
+    return signature != lineage and _identifies_lineage(cfg, signature, lineage)
+
+
+def resolve_document_schema(
+    cfg: dict, from_version: str | None = None, *, _migrator: SchemaMigrator | None = None
+) -> str:
+    """Resolve a source shape, refusing absent or ambiguous content evidence.
+
+    A release tag supplied explicitly is authoritative. Reused file labels
+    and unlabelled inputs require exactly one fit against released shapes.
+    """
+    cfg = _detached(cfg, detach=False)
+    signature = _detect_signature(cfg)
+    if from_version is not None and from_version != "0.1":
+        lineage = _migration_endpoint(from_version, _migrator)
+        if from_version in _PACKAGE_TO_SCHEMA:
+            return lineage
+    # A file can carry a full release tag. Passing its detected lineage
+    # back to the migrator must retain that same unambiguous source.
+    if signature in _PACKAGE_TO_SCHEMA and _PACKAGE_TO_SCHEMA[signature] == from_version:
+        return from_version
+    label = from_version if from_version is not None else signature
+    explicit_lineage = from_version is not None and from_version in _PACKAGE_TO_SCHEMA.values()
+    try:
+        writers = release_file_labels(required_releases=_PACKAGE_TO_SCHEMA)
+        if label is not None and label not in writers:
+            return _resolve_unique_label(label, cfg, from_version)
+        # A returned lineage is plain text. Check the document's own evidence
+        # before interpreting that text as a different release's writer label.
+        if explicit_lineage and _matches_detected_lineage(cfg, signature, from_version, writers):
+            return from_version
+        candidates = candidate_releases(label)
+        matches = _source_matches(cfg, label)
+    except FrozenSchemaError as exc:
+        raise YamlUpgradeError(f"Cannot resolve configuration shape: {exc}") from exc
+    if len(matches) == 1:
+        resolved = candidates[matches[0]]
+        if not explicit_lineage or resolved == from_version:
+            return resolved
+        reason = (
+            f"Explicit from_version names schema lineage {from_version}, but "
+            f"writer-label matching selected release {matches[0]} (lineage {resolved}). "
+            "Pass an authoritative release tag."
+        )
+        candidates = {
+            tag: lineage for tag, lineage in _PACKAGE_TO_SCHEMA.items()
+            if lineage == from_version
+        } | candidates
+    else:
+        _refuse_spelling_clashes(cfg)
+        # A malformed spine cannot fit any release; name the broken container.
+        _check_migration_shape(cfg)
+        description = "no label" if label is None else f"label {label!r}"
+        outcome = "no release fits" if not matches else f"several releases fit: {', '.join(matches)}"
+        reason = f"Cannot resolve configuration with {description}: {outcome}."
+    raise YamlUpgradeError(
+        f"{reason} Candidates: {', '.join(candidates)}. "
+        "Select the source with 'suews convert -f <release tag>' or "
+        "'suews schema migrate --from <release tag>'. In the "
+        "library, pass "
+        "the release tag as from_ver= to upgrade_yaml() or "
+        "convert_soil_observation_files(), or as from_version= to "
+        "SchemaMigrator.migrate()."
+    )
 
 
 @dataclass
 class CurrentSchemaDocument:
     """A document brought to the current schema in memory.
 
-    ``source_label`` is the ``schema_version`` the document carried, or None
-    when it was already current or unlabelled. ``advisories`` are the
+    ``source_label`` is the label converted from, or None when no
+    conversion took place. ``advisories`` are the
     converter's messages that need the user's attention; routine renames are
     left out.
     """
@@ -4701,67 +5036,87 @@ def _is_routine_message(message: str) -> bool:
     )
 
 
-def to_current_schema(document) -> CurrentSchemaDocument:
+def to_current_schema(document, *, from_ver: str | None = None) -> CurrentSchemaDocument:
     """Bring a loaded YAML mapping to the current schema, in memory.
 
     The one place that decides what an older document means for loading:
     every mapping route of ``SUEWSConfig`` and ``suews validate`` read labels
     through it. It runs the same conversion routes as ``suews convert``. An
-    unlabelled document, or one labelled with the current schema, is
-    returned unchanged (the loader reads it strictly). A document labelled
+    explicit from_ver release tag selects the source regardless of the file label.
+    Otherwise an unlabelled document is loaded strictly as current; an explicit reused
+    label requires exactly one frozen release fit. A current label is returned
+    unchanged. A document labelled
     with an older schema is converted by that schema's route and stamped
     current. A label with no route, newer or unknown, raises
     ``YamlUpgradeError``: its fields cannot be assumed to mean what today's
     fields mean.
     """
     document = _detached(document)
-    _refuse_spelling_clashes(document)
-    return _to_current_schema_unchecked(document)
+    _refuse_spelling_clashes(_scan_view(document, from_ver))
+    return _to_current_schema_unchecked(document, from_ver=from_ver)
 
 
-def _to_current_schema_unchecked(document) -> CurrentSchemaDocument:
+def _to_current_schema_unchecked(
+    document, *, from_ver: str | None = None
+) -> CurrentSchemaDocument:
     """Convert the winners of a completed entry scan."""
-    if not isinstance(document, dict) or "schema_version" not in document:
+    if not isinstance(document, dict) or (from_ver is None and document.get("schema_version") is None):
         return CurrentSchemaDocument(document)
-    raw_label = document["schema_version"]
-    if isinstance(raw_label, bool) or not isinstance(raw_label, (str, int, float)):
+    raw_label = document.get("schema_version")
+    if from_ver is None and (isinstance(raw_label, bool) or not isinstance(raw_label, (str, int, float))):
         # Not a version at all: left for the loader to refuse (it is not
         # converted, and no conversion route is guessed from it).
         return CurrentSchemaDocument(document)
-    label = str(raw_label)
-    if label == CURRENT_SCHEMA_VERSION:
-        return CurrentSchemaDocument(document)
-    source = _resolve_package_to_schema(label)
-    if source == CURRENT_SCHEMA_VERSION:
-        return CurrentSchemaDocument(document)
-    handler = _HANDLERS.get((source, CURRENT_SCHEMA_VERSION))
-    if handler is None:
-        newer = _schema_sort_key(source) > _schema_sort_key(CURRENT_SCHEMA_VERSION)
-        reason = (
-            "it was written by a newer SUEWS; upgrade SUEWS to read it"
-            if newer
-            else "no SUEWS release used that schema"
-        )
-        raise YamlUpgradeError(
-            f"schema_version {label!r} is not one this SUEWS can read ({reason}). "
-            f"The current schema is {CURRENT_SCHEMA_VERSION}."
-        )
-    # A ``sites`` value that is not a list is not converted: validation
-    # reports it as on any other route (the conversion steps assume a list).
-    # A list whose items are not mappings cannot be converted either.
-    sites = document.get("sites")
-    if sites is not None and not isinstance(sites, list):
-        _check_migration_shape(document)
-        if not isinstance(raw_label, str):
+    raw_label = document.get("schema_version")
+    label = _detect_signature(document)
+    if from_ver is None and label == CURRENT_SCHEMA_VERSION:
+        if _is_unquoted_number(raw_label):
             document = {**document, "schema_version": label}
         return CurrentSchemaDocument(document)
-    messages: list = []
-    token = _LOG_SINK.set(messages)
-    try:
-        converted = _run_migration(document, [((source, CURRENT_SCHEMA_VERSION), handler)])
-    finally:
-        _LOG_SINK.reset(token)
-    converted["schema_version"] = CURRENT_SCHEMA_VERSION
+    # A ``sites`` value that is not a list is not converted: validation
+    # reports it as on any other route (the conversion steps assume a list),
+    # so the label's lineage is read without matching the content.
+    sites = document.get("sites")
+    unconverted = from_ver is None and sites is not None and not isinstance(sites, list)
+    source = _document_schema(document) if unconverted else resolve_document_schema(document, from_ver)
+    label = label or source
+    legacy_override = from_ver is not None and not _LEGACY_VERSION_FIELDS.isdisjoint(document)
+    if not legacy_override:
+        if source == CURRENT_SCHEMA_VERSION and not unconverted:
+            return CurrentSchemaDocument(
+                _migrate_resolved_document(_detached(document), source, _scan=False)
+            )
+        handler = _HANDLERS.get((source, CURRENT_SCHEMA_VERSION))
+        if handler is None and source != CURRENT_SCHEMA_VERSION:
+            newer = _schema_sort_key(source) > _schema_sort_key(CURRENT_SCHEMA_VERSION)
+            reason = (
+                "it was written by a newer SUEWS; upgrade SUEWS to read it"
+                if newer
+                else "no SUEWS release used that schema"
+            )
+            raise YamlUpgradeError(
+                f"schema_version {label!r} is not one this SUEWS can read ({reason}). "
+                f"The current schema is {CURRENT_SCHEMA_VERSION}."
+            )
+        # A list whose items are not mappings cannot be converted either.
+        if sites is not None and not isinstance(sites, list):
+            _check_migration_shape(document)
+            if raw_label is not None and not isinstance(raw_label, str):
+                document = {**document, "schema_version": label}
+            return CurrentSchemaDocument(document)
+        if isinstance(sites, list) and not all(isinstance(s, dict) for s in sites):
+            _check_migration_shape(document)
+    with capture_upgrade_log() as messages:
+        if legacy_override:
+            # Even identity overrides must strip metadata and reload strictly.
+            converted = _migrate_resolved_document(_detached(document), source, _scan=False)
+        else:
+            # Ordinary loads preserve the handler's spelling-conflict advisories.
+            converted = _run_migration(
+                _detached(document), [((source, CURRENT_SCHEMA_VERSION), handler)]
+            )
+            _normalise_hdd_lists(converted)
+            converted["schema_version"] = CURRENT_SCHEMA_VERSION
     return CurrentSchemaDocument(
         converted,
         source_label=label,
@@ -4778,6 +5133,11 @@ def _resolve_handler_chain(
     land alongside structural schema changes. For now this raises when a
     non-trivial upgrade is asked for.
     """
+    if from_schema == to_schema and to_schema in _PACKAGE_TO_SCHEMA.values():
+        return
+    if from_schema == "0.0" and to_schema == CURRENT_SCHEMA_VERSION:
+        yield (from_schema, to_schema), _HANDLERS[to_schema, to_schema]
+        return
     if (from_schema, to_schema) in _HANDLERS:
         yield (from_schema, to_schema), _HANDLERS[from_schema, to_schema]
         return
@@ -4785,6 +5145,60 @@ def _resolve_handler_chain(
         f"No upgrade handler registered for schema {from_schema} -> {to_schema}. "
         "Add one to src/supy/util/converter/yaml_upgrade.py (see #1304)."
     )
+
+
+def _historical_label(document, source, target, signature):
+    """Choose a writer when a lineage doubles as another release's label."""
+    if (
+        source == target
+        and signature is not None
+        and _identifies_lineage(document, signature, target)
+    ):
+        return signature
+
+    # Prefer a real writer label that survives re-reading. An ambiguous
+    # writer (such as October's 0.1) needs the direct lineage stamp instead.
+    if candidate_releases(target) and _identifies_lineage(document, target, target):
+        return str(target)
+    labels = matching_writer_labels(document, target)
+    if len(labels) == 1:
+        label = next(iter(labels))
+        if label not in release_file_labels() or _identifies_lineage(document, label, target):
+            return label
+    return str(target)
+
+
+def _target_lineages(target: str) -> set[str] | None:
+    """Return the allowed lineages, or None for a private handler target."""
+    if target in _PACKAGE_TO_SCHEMA.values():
+        return {target}
+    if target in release_file_labels(required_releases=_PACKAGE_TO_SCHEMA):
+        return set(candidate_releases(target).values())
+    return None
+
+
+def _stamp_migration_target(document, source, target, signature):
+    """Check historical outputs against the requested lineage or writer label."""
+    if target == CURRENT_SCHEMA_VERSION:
+        document["schema_version"] = str(target)
+        return
+
+    try:
+        expected = _target_lineages(target)
+        document["schema_version"] = (
+            _historical_label(document, source, target, signature)
+            if target in _PACKAGE_TO_SCHEMA.values() else str(target)
+        )
+        if expected is None:
+            return
+        detected = resolve_document_schema(document)
+    except (FrozenSchemaError, YamlUpgradeError) as exc:
+        raise YamlUpgradeError(f"Cannot verify historical target {target}: {exc}") from exc
+    if detected not in expected:
+        raise YamlUpgradeError(
+            f"Cannot write historical target {target}: the output would be "
+            f"read as schema {detected}."
+        )
 
 
 def migrate_document(
@@ -4795,16 +5209,70 @@ def migrate_document(
     steps: Iterable[tuple[tuple[str, str], Handler]] | None = None,
     migration_context: object = None,
     log: Callable[[str], None] | None = None,
+    _migrator: SchemaMigrator | None = None,
 ) -> dict:
-    """Scan the document under its declared source label before migration."""
+    """Resolve a writer label, schema or authoritative release before migration.
+
+    Detach shared containers once so neither handlers nor metadata updates
+    can modify the caller's document, even on an identity migration.
+    This low-level transformation also accepts fragments and unsanitised
+    profiles for inspection. File writers validate the complete result.
+    """
     document = _detached(document)
-    view = {**document, "schema_version": from_schema} if isinstance(document, Mapping) else document
-    _refuse_spelling_clashes(view)
+    source = resolve_document_schema(document, from_schema, _migrator=_migrator)
+    if _migrator is None and (source, to_schema) == ("0.0", "0.1"):
+        # This pre-release hop is registered only on SchemaMigrator.
+        _migrator = SchemaMigrator()
+    return _migrate_resolved_document(
+        document, source, to_schema, steps=steps, migration_context=migration_context,
+        log=log, _migrator=_migrator, validate_output=False,
+    )
+
+
+def _migrate_resolved_document(
+    document: dict,
+    from_schema: str,
+    to_schema: str = CURRENT_SCHEMA_VERSION,
+    *,
+    steps: Iterable[tuple[tuple[str, str], Handler]] | None = None,
+    migration_context: object = None,
+    log: Callable[[str], None] | None = None,
+    _migrator: SchemaMigrator | None = None,
+    validate_output: bool = True,
+    _scan: bool = True,
+) -> dict:
+    """Apply checked steps to an owned document with a resolved source lineage."""
+    from_schema = _migration_endpoint(from_schema, _migrator)
+    to_schema = _migration_endpoint(to_schema, _migrator)
+    signature = _detect_signature(document)
+    # Steps can synthesise a model block on a site-only fragment. Decide
+    # whether this is a complete output before applying those steps.
+    sites = document.get("sites")
+    complete = validate_output and isinstance(sites, list) and bool(sites) and (
+        "model" in document
+        or any(isinstance(site, dict) and "initial_states" in site and "properties" in site
+               for site in sites)
+    )
+    # Version metadata is outside the field spelling ledger.
+    consumed_legacy_metadata = not _LEGACY_VERSION_FIELDS.isdisjoint(document)
+    for key in _LEGACY_VERSION_FIELDS:
+        document.pop(key, None)
+    if _scan:
+        _refuse_spelling_clashes(_scan_view(document, from_schema))
     if steps is None:
-        steps = _resolve_handler_chain(from_schema, to_schema)
-    result = _run_migration(document, steps, migration_context=migration_context, log=log)
-    result["schema_version"] = to_schema
-    return result
+        edge = from_schema, to_schema
+        if _migrator is not None and edge in _migrator.migration_handlers:
+            steps = [(edge, _migrator.migration_handlers[edge])]
+        else:
+            steps = _resolve_handler_chain(from_schema, to_schema)
+    document = _run_migration(document, steps, migration_context=migration_context, log=log)
+    if isinstance(document, dict):
+        _stamp_migration_target(document, from_schema, to_schema, signature)
+        if to_schema == CURRENT_SCHEMA_VERSION:
+            _validate_current_target(
+                document, strict=complete or from_schema == "0.0" or consumed_legacy_metadata
+            )
+    return document
 
 
 def _check_migration_shape(document):
@@ -4876,6 +5344,120 @@ def _run_migration(document, steps, *, migration_context=None, log=None):
     return document
 
 
+def _yaml_values_identical(left: object, right: object) -> bool:
+    """Return True when two YAML structures match in both values and scalar types."""
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return len(left) == len(right) and all(
+            type(k_left) is type(k_right)
+            and k_left == k_right
+            and _yaml_values_identical(v_left, v_right)
+            for (k_left, v_left), (k_right, v_right) in zip(
+                left.items(), right.items(), strict=True
+            )
+        )
+    if isinstance(left, list):
+        return len(left) == len(right) and all(
+            _yaml_values_identical(a, b) for a, b in zip(left, right, strict=True)
+        )
+    return (isinstance(left, float) and math.isnan(left) and math.isnan(right)) or (
+        left == right
+    )
+
+
+def _normalise_hdd_lists(document: dict) -> None:
+    for index, site, raw, items in _hdd_lists(document):
+        if len(items) < HDD_ID.N_SLOTS:
+            raise YamlUpgradeError(
+                f"{_format_site_label(index, site)}: initial_states.hdd_id requires "
+                f"{HDD_ID.N_SLOTS} entries (received {len(items)}). Supply all values or omit hdd_id "
+                "to start from zero."
+            )
+        if _valid_hdd_wrapper(raw):
+            site["initial_states"]["hdd_id"] = items
+
+
+def _validate_current_target(document: dict, *, strict: bool) -> None:
+    """Check supplied HDD lists even in fragments, then load complete outputs."""
+    _normalise_hdd_lists(document)
+
+    if strict:
+        from ...data_model.core.config import SUEWSConfig  # ruff: ignore[import-outside-top-level]
+
+        # A current-labelled file may still carry a redundant legacy field.
+        # Only discard an exact duplicate, never choose between different inputs.
+        model = document.get("model")
+        for section, owner, name in (
+            ("control", "ModelControl", "output"),
+            ("physics", "ModelPhysics", "soil_moisture"),
+        ):
+            block = model.get(section) if isinstance(model, dict) else None
+            if not isinstance(block, dict) or name not in block:
+                continue
+            for old in ledger.spellings_of(owner, name)[1:]:
+                if old in block and (
+                    (section == "control" and isinstance(block[old], str))
+                    or _yaml_values_identical(block[old], block[name])
+                ):
+                    del block[old]
+                    _log(f"[yaml-upgrade] dropped duplicate model.{section}.{old}")
+        # The caller scanned the source at entry; validate without a second scan.
+        SUEWSConfig._from_dict_impl(_detached(document), _entry_prepared=True)
+
+
+def _dir_is_case_insensitive(directory: Path) -> bool:
+    """Assume case aliases unless a read-only lookup inside the directory disproves them."""
+    # The directory's own name is looked up on its parent's filesystem,
+    # which may have different case rules across a mount boundary.
+    with suppress(OSError), os.scandir(directory) as entries:
+        for entry in entries:
+            name = entry.name
+            if not name.isascii() or name == name.swapcase() or entry.is_symlink():
+                continue
+            path = directory / name
+            try:
+                return os.path.samefile(path, directory / name.swapcase())
+            except FileNotFoundError:
+                # Only a missing alternative is evidence of distinct names.
+                path.stat()
+                return False
+    return True
+
+
+def _destination_parts(path: Path) -> tuple[Path, tuple[str, ...]]:
+    """Keep the filename in the tail even if only one spelling exists."""
+    resolved = path.resolve()
+    ancestor = resolved.parent
+    while not ancestor.is_dir() and ancestor != ancestor.parent:
+        ancestor = ancestor.parent
+    return ancestor, resolved.relative_to(ancestor).parts
+
+
+def _same_file(left: Path, right: Path) -> bool:
+    """Include hard links, resolved aliases and future Unicode or case collisions."""
+    if left.exists() and right.exists() and os.path.samefile(left, right):
+        return True
+    left_dir, left_tail = _destination_parts(left)
+    right_dir, right_tail = _destination_parts(right)
+    if left_dir != right_dir and not os.path.samefile(left_dir, right_dir):
+        return False
+    # Even case-sensitive APFS treats canonically equivalent names as aliases.
+    left_nfc = tuple(unicodedata.normalize("NFC", part) for part in left_tail)
+    right_nfc = tuple(unicodedata.normalize("NFC", part) for part in right_tail)
+    if left_nfc == right_nfc:
+        return True
+    return (
+        tuple(map(str.casefold, left_nfc)) == tuple(map(str.casefold, right_nfc))
+        and _dir_is_case_insensitive(left_dir.joinpath(*left_tail[:-1]))
+    )
+
+
+def _protect_input(input_path: Path, output_path: Path) -> None:
+    if _same_file(input_path, output_path):
+        raise YamlUpgradeError(f"Refusing to overwrite input file {input_path}")
+
+
 def upgrade_yaml(
     input_path: str | Path,
     output_path: str | Path,
@@ -4892,34 +5474,41 @@ def upgrade_yaml(
     output_path : str or Path
         Destination for the upgraded YAML.
     from_ver : str, optional
-        Source schema version or release tag. When omitted, the source version
-        is auto-detected from the YAML's `schema_version` / `version` field.
+        Source schema version or release tag. By default the converter reads
+        the YAML's ``schema_version`` or ``version`` field. For unlabelled YAML
+        it infers the source if exactly one release matches the content.
+        If several releases match or none does, pass a release tag as
+        ``from_ver`` (CLI ``-f <release tag>``).
     """
     input_path = Path(input_path)
     output_path = Path(output_path)
+    _protect_input(input_path, output_path)
 
     cfg = _load_detached(input_path.read_bytes())
     if not isinstance(cfg, dict):
         raise YamlUpgradeError("root must be a mapping")
 
     signature = _detect_signature(cfg)
-    _refuse_spelling_clashes(
-        cfg if from_ver is None else {**cfg, "schema_version": from_ver}
-    )
+    _refuse_spelling_clashes(_scan_view(cfg, from_ver))
 
     if from_ver is None:
+        source_schema = resolve_document_schema(cfg)
         if signature is None:
-            raise YamlUpgradeError(
-                "No schema_version field found. This YAML predates the "
-                f"v{CURRENT_SCHEMA_VERSION} schema. Re-run with -f/--from "
-                "<tag> to specify the source version explicitly."
-            )
-        source_schema = _resolve_package_to_schema(signature)
-        _log(f"[yaml-upgrade] Detected schema version from file: {signature}")
+            _log(f"[yaml-upgrade] Inferred source schema from content: {source_schema}")
+        else:
+            _log(f"[yaml-upgrade] Detected schema version from file: {signature}")
     else:
-        source_schema = _resolve_package_to_schema(from_ver)
+        try:
+            source_schema = resolve_document_schema(cfg, from_ver)
+        except _UnknownMigrationVersion:
+            if signature is not None and signature != from_ver:
+                _advise(
+                    f"[yaml-upgrade] WARNING: unknown --from={from_ver} "
+                    f"disagrees with file signature {signature}."
+                )
+            raise
         if signature is not None and not _signature_agrees(signature, source_schema):
-            _log(
+            _advise(
                 f"[yaml-upgrade] WARNING: user-supplied --from={from_ver} "
                 f"(schema {source_schema}) disagrees with file signature "
                 f"{signature}. Respecting user override."
@@ -4940,14 +5529,15 @@ def upgrade_yaml(
             f"{output_path}."
         )
 
-    cfg = _run_migration(
+    # The entry scan above already checked this document's spellings.
+    cfg = _migrate_resolved_document(
         cfg,
-        _resolve_handler_chain(source_schema, target_schema),
+        source_schema,
+        target_schema,
         migration_context=migration_context,
         log=lambda step: _log(f"[yaml-upgrade] Applying handler {step}"),
+        _scan=False,
     )
-
-    cfg["schema_version"] = target_schema
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("w", encoding="utf-8") as f:

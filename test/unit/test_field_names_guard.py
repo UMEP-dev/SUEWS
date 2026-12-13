@@ -1237,33 +1237,33 @@ def ranked_models(monkeypatch):
     "selector,keep_going,snow,label,route,mode",
     [
         ("A", False, 1, CURRENT_SCHEMA_VERSION, "memory", "public"),
-        ("B", True, 0, "2026.5", "memory", "dev"),
+        ("B", True, 0, "2026.6.5", "memory", "dev"),
         ("C", False, 0, "2026.6.dev24", "memory", "public"),
         ("AB", True, 1, "2026.6.dev24", "memory", "dev"),
-        ("AC", False, 1, "2026.5", "memory", "dev"),
+        ("AC", False, 1, "2026.6.5", "memory", "dev"),
         ("BC", True, 1, CURRENT_SCHEMA_VERSION, "memory", "public"),
-        ("ABC", True, 0, "2026.5", "memory", "public"),
+        ("ABC", True, 0, "2026.6.5", "memory", "public"),
         ("A", True, 0, "2026.6.dev24", "mapping", "dev"),
         ("B", False, 1, CURRENT_SCHEMA_VERSION, "mapping", "public"),
-        ("C", True, 1, "2026.5", "mapping", "dev"),
-        ("AB", True, 1, "2026.5", "mapping", "public"),
+        ("C", True, 1, "2026.6.5", "mapping", "dev"),
+        ("AB", True, 1, "2026.6.5", "mapping", "public"),
         ("AC", True, 0, CURRENT_SCHEMA_VERSION, "mapping", "public"),
         ("BC", False, 0, "2026.6.dev24", "mapping", "dev"),
         ("ABC", True, 1, "2026.6.dev24", "mapping", "dev"),
-        ("A", False, 0, "2026.5", "staged", "public"),
+        ("A", False, 0, "2026.6.5", "staged", "public"),
         ("B", True, 1, "2026.6.dev24", "staged", "dev"),
         ("C", False, 1, CURRENT_SCHEMA_VERSION, "staged", "dev"),
         ("AB", False, 0, CURRENT_SCHEMA_VERSION, "staged", "public"),
         ("AC", True, 1, "2026.6.dev24", "staged", "public"),
-        ("BC", True, 0, "2026.5", "staged", "dev"),
+        ("BC", True, 0, "2026.6.5", "staged", "dev"),
         ("ABC", False, 1, CURRENT_SCHEMA_VERSION, "staged", "public"),
-        ("A", True, 1, "2026.5", "cli", "dev"),
+        ("A", True, 1, "2026.6.5", "cli", "dev"),
         ("B", False, 0, "2026.6.dev24", "cli", "public"),
         ("C", True, 0, CURRENT_SCHEMA_VERSION, "cli", "public"),
-        ("AB", False, 0, "2026.5", "cli", "dev"),
+        ("AB", False, 0, "2026.6.5", "cli", "dev"),
         ("AC", False, 0, CURRENT_SCHEMA_VERSION, "cli", "dev"),
         ("BC", True, 1, "2026.6.dev24", "cli", "dev"),
-        ("ABC", True, 1, "2026.5", "cli", "public"),
+        ("ABC", True, 1, "2026.6.5", "cli", "public"),
     ],
 )
 def test_policy_clashes_rank_raw_spellings_once(
@@ -1340,19 +1340,19 @@ def test_policy_clashes_rank_raw_spellings_once(
 @pytest.mark.parametrize(
     "selector,label,kind,route",
     [
-        ("A", "2026.5", "forcing", "publication"),
+        ("A", "2026.6.5", "forcing", "publication"),
         ("A", "2026.6.dev24", "emissions", "pipeline"),
-        ("B", "2026.5", "emissions", "publication"),
+        ("B", "2026.6.5", "emissions", "publication"),
         ("B", "2026.6.dev24", "forcing", "pipeline"),
-        ("C", "2026.5", "forcing", "pipeline"),
+        ("C", "2026.6.5", "forcing", "pipeline"),
         ("C", "2026.6.dev24", "emissions", "publication"),
-        ("AB", "2026.5", "emissions", "pipeline"),
+        ("AB", "2026.6.5", "emissions", "pipeline"),
         ("AB", "2026.6.dev24", "forcing", "publication"),
-        ("AC", "2026.5", "forcing", "publication"),
+        ("AC", "2026.6.5", "forcing", "publication"),
         ("AC", "2026.6.dev24", "emissions", "pipeline"),
-        ("BC", "2026.5", "emissions", "publication"),
+        ("BC", "2026.6.5", "emissions", "publication"),
         ("BC", "2026.6.dev24", "forcing", "pipeline"),
-        ("ABC", "2026.5", "forcing", "pipeline"),
+        ("ABC", "2026.6.5", "forcing", "pipeline"),
         ("ABC", "2026.6.dev24", "emissions", "publication"),
     ],
 )
@@ -1508,7 +1508,7 @@ def _clash_path(tmp_path, cfg):
 @pytest.mark.parametrize("case", ["flat", "nested", "ohm", "snow"])
 def test_competing_spellings(tmp_path, case):
     cfg = _load_sample()
-    cfg["schema_version"] = "2026.5"
+    cfg["schema_version"] = "2026.6.5"
     physics = cfg["model"]["physics"]
     block = physics
     if case == "flat":
@@ -1847,9 +1847,16 @@ def test_pr2a_r5_shared_anchor(tmp_path, monkeypatch):
     text = text.replace("file:\n        value: Kc_2012_data_60.txt",
                         "file: &shared\n        value: provided", 1)
     text = text.replace("frontal_area_index: observed", "frontal_area_index: *shared", 1)
+    source, target = tmp_path / "shared.yml", tmp_path / "result.yml"
+    # The retired selector value fits no frozen release under the reused label.
+    source.write_text(text, encoding="utf-8")
+    with pytest.raises(yu.YamlUpgradeError, match="no release fits"):
+        yu.upgrade_yaml(source, target)
+    assert not target.exists()
+    # The authoritative release tag selects the source on every route.
+    text = text.replace("schema_version: '2026.5'", "schema_version: '2026.6.5'", 1)
     cfg = yaml.safe_load(text)
     before = deepcopy(cfg)
-    source, target = tmp_path / "shared.yml", tmp_path / "result.yml"
     source.write_text(text, encoding="utf-8")
 
     def check(document):
@@ -1857,9 +1864,10 @@ def test_pr2a_r5_shared_anchor(tmp_path, monkeypatch):
         assert model["physics"]["frontal_area_index"] == {"value": "observed"}
         assert model["control"]["forcing"]["file"] == {"value": "provided"}
 
-    yu.upgrade_yaml(source, target)
+    yu.upgrade_yaml(source, target, from_ver="2026.6.5")
     check(yaml.safe_load(target.read_text(encoding="utf-8")))
-    check(yu.migrate_document(cfg, "2026.5"))
+    check(yu.migrate_document(cfg, "2026.6.5"))
+    check(yu.to_current_schema(cfg, from_ver="2026.6.5").document)
     check(yu.to_current_schema(cfg).document)
     for obj in (cfg_mod.SUEWSConfig.from_yaml(str(source)), cfg_mod.SUEWSConfig.from_dict(cfg)):
         assert obj.model.physics.frontal_area_index.value.name == "OBSERVED"
@@ -2116,7 +2124,7 @@ def test_pr2a_r5_below_spine():
 
     cfg = {"model": {"control": {"forcing": [1]}}}
     with pytest.raises(yu.YamlUpgradeError, match="unexpected structure") as caught:
-        yu.migrate_document(cfg, "2026.5", steps=[(("2026.5", CURRENT_SCHEMA_VERSION), handler)])
+        yu.migrate_document(cfg, "2026.6.5", steps=[(("2026.5", CURRENT_SCHEMA_VERSION), handler)])
     assert isinstance(caught.value.__cause__, AttributeError)
     assert "2026.5 -> " + CURRENT_SCHEMA_VERSION + " (handler)" in str(caught.value)
 
@@ -2308,7 +2316,7 @@ def test_pr2a_r7_malformed_spine(model):
 
 
 def test_pr2a_r7_skipped_migration():
-    cfg = {"schema_version": "2026.5", "model": {}, "sites": {}}
+    cfg = {"schema_version": "2026.6.5", "model": {}, "sites": {}}
     assert cfg_mod.convert_to_current_schema(cfg) == (cfg, None, None)
     assert yu.to_current_schema(cfg).source_label is None
 
@@ -2452,7 +2460,7 @@ def test_pr2a_r8_displaced_ohm(historical, flat):
     winner.pop(older)
     winner.pop("ohm_inc_qf", None)
     if historical:
-        cfg["schema_version"] = control["schema_version"] = "2026.5"
+        cfg["schema_version"] = control["schema_version"] = "2026.6.5"
         winner[parent] = {"ohm": {"include_qf": True}}
     else:
         winner["ohm_inc_qf"] = "include"

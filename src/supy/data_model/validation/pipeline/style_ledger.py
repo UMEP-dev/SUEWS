@@ -387,7 +387,7 @@ class StyleLedger:
     ) -> StyleLedger:
         """Capture full node-level YAML formatting and wrapper style from *raw_text*.
 
-        Uses :func:`yaml.compose` via ``SafeLoader`` so flow/block layout,
+        Uses the bounded YAML node graph so flow/block layout,
         scalar quoting, key order, leading comments, and 1-based line numbers
         are preserved without adding any external YAML parser dependency.
         """

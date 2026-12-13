@@ -175,7 +175,7 @@ def find_yaml_configs(
                         "model" in content or "sites" in content
                     ):
                         config_files.append(f)
-            except:
+            except Exception:
                 pass  # Skip files that can't be parsed
 
     return config_files

@@ -266,7 +266,7 @@ def _is_stebbs_nested_block(entry):
     """Return True when ``entry`` is the nested STEBBS physics object."""
     return (
         model_mapping(entry) is not None
-        and any(key in entry for key in _STEBBS_NESTED_KEYS)
+        and (not entry or any(key in entry for key in _STEBBS_NESTED_KEYS))
     )
 
 

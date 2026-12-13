@@ -249,7 +249,7 @@ def _call(route, data, path, target, text):
         "from_yaml": lambda: SUEWSConfig.from_yaml(path),
         "convert": lambda: cfg_mod.convert_to_current_schema(data)[0],
         "current": lambda: yu.to_current_schema(data).document,
-        "migrate": lambda: yu.migrate_document(data, "2026.5"),
+        "migrate": lambda: yu.migrate_document(data, "2026.6.5"),
         "migrator": lambda: SchemaMigrator().migrate(data),
         "upgrade": lambda: yu.upgrade_yaml(path, target),
         "direct": lambda: validate_phase_c(raw_data=data).issues,
@@ -457,7 +457,7 @@ def test_independent_sites():
 
 
 def _admitted_input(case, site_count=12):
-    data = {"schema_version": "2026.5"}
+    data = {"schema_version": "2026.6.5"}
     if case == "label":
         data["schema_version"] = []
     elif case == "sites":
@@ -1899,7 +1899,7 @@ def test_r19_object_array_children(route):
     assert first[0] == [1, 2] and first[0] is not array[0]
 
 
-@pytest.mark.parametrize("label", ["2026.5", "2026.6.dev24", CURRENT_SCHEMA_VERSION, None])
+@pytest.mark.parametrize("label", ["2026.6.5", "2026.6.dev24", CURRENT_SCHEMA_VERSION, None])
 @pytest.mark.parametrize("route", ["mapping", "json"])
 @pytest.mark.parametrize("reverse", [False, True])
 def test_r19_output_competitor(route, label, reverse, tmp_path):
@@ -1935,7 +1935,7 @@ def _field_errors(errors, prefix):
     return [(i.code, i.yaml_path, i.message) for i in errors if (i.yaml_path or "").startswith(prefix)]
 
 
-@pytest.mark.parametrize("label", [None, CURRENT_SCHEMA_VERSION, "2026.5"])
+@pytest.mark.parametrize("label", [None, CURRENT_SCHEMA_VERSION, "2026.6.5"])
 @pytest.mark.parametrize("survivor", [1, {"value": 1}, {"scheme": 1}, {"ohm": {}}])
 @pytest.mark.parametrize("key", ["include_qf", "ohm_inc_qf", "ohmincqf"])
 @pytest.mark.parametrize("value", ["bogus", {"value": True}, [1], 2, None, {1: 2}])
@@ -3312,7 +3312,7 @@ def test_r27_missing_input(tmp_path, monkeypatch, out_format):
 @pytest.mark.parametrize("leaf", ["ohm_inc_qf", "ohmincqf"])
 def test_r27_nested_ohm_winner(parent, leaf):
     physics = {parent: {"scheme": 1, leaf: "bogus"}, "ohm_inc_qf": 0}
-    data = {"schema_version": "2026.5", "model": {"physics": physics}}
+    data = {"schema_version": "2026.6.5", "model": {"physics": physics}}
     errors = validate_config(data, mode="dev", continue_on_error=True).errors
     flat = "model.physics.ohm_inc_qf"
     nested = f"model.physics.{parent}.{leaf}"

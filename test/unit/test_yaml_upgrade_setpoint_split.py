@@ -141,7 +141,8 @@ def test_cli_reports_conflict_from_issue_reproduction(tmp_path: Path):
 
     # ACT
     result = CliRunner().invoke(
-        convert_table_cmd, ["--input", str(source), "--output", str(out)]
+        convert_table_cmd,
+        ["--input", str(source), "--output", str(out), "-f", PRE_SPLIT_RELEASE]
     )
 
     # ASSERT

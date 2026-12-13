@@ -111,7 +111,9 @@ Usage::
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
+import contextlib
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 import hashlib
@@ -464,6 +466,7 @@ class DurationReport:
     restricted_to: tuple[str, ...] | None
     sources: list[str]
     tier: str | None = None
+    base_run_unusable: str | None = None
 
     @property
     def regressed_lanes(self) -> list[LaneResult]:
@@ -516,6 +519,7 @@ class DurationReport:
                 None if self.restricted_to is None else list(self.restricted_to)
             ),
             "sources": list(self.sources),
+            "base_run_unusable": self.base_run_unusable,
             "lanes": {
                 lane: {
                     "lane": res.lane,
@@ -708,6 +712,24 @@ class DurationReport:
             "changed test detected."
         )
 
+    def _base_run_notes(self) -> list[str]:
+        """Return the summary lines that explain the base-run comparison (#2828)."""
+        notes: list[str] = []
+        if self.base_run_unusable is not None:
+            notes.extend([
+                "",
+                "Base run not used: "
+                f"`{_sanitise_markdown_code(self.base_run_unusable)}`; every lane "
+                "keeps its committed-baseline judgement (#2828).",
+            ])
+        if any(res.comparison == COMPARISON_BASE_RUN for res in self.lanes.values()):
+            notes.extend([
+                "",
+                "Lanes compared with the base commit's run show that run's "
+                "normalised total in the Baseline column (#2828).",
+            ])
+        return notes
+
     def markdown(self) -> str:
         """Render a GitHub Actions step summary in ASCII Markdown."""
         threshold_pct = self.max_regression * 100.0
@@ -733,7 +755,7 @@ class DurationReport:
                     f"{res.baseline_total_seconds:.1f} | {_format_signed_pct(res.delta_ratio)} | "
                     f"{res.raw_total_seconds:.1f} | {res.factor_summary()} | "
                     f"{res.measured_count} | "
-                    f"{_sanitise_markdown_code(res.comparison_summary())} |"
+                    f"`{_sanitise_markdown_code(res.comparison_summary())}` |"
                 )
             else:
                 lines.append(
@@ -742,12 +764,7 @@ class DurationReport:
                     f"{res.raw_total_seconds:.1f} | n/a | {res.measured_count} | - |"
                 )
 
-        if any(res.comparison == COMPARISON_BASE_RUN for res in self.lanes.values()):
-            lines.extend([
-                "",
-                "Lanes compared with the base commit's run show that run's "
-                "normalised total in the Baseline column (#2828).",
-            ])
+        lines.extend(self._base_run_notes())
         skipped_lanes = [res for res in self.lanes.values() if res.status == "skipped"]
         if self.incomplete_lanes or skipped_lanes:
             lines.append("")
@@ -3167,6 +3184,32 @@ def _two_band_total(scaled: Sequence[ScaledTest]) -> float:
     return sum(item.scaled_cpu_seconds for item in scaled)
 
 
+def _base_lane_rejection(lane: str, base_artefacts: Sequence[ArtefactTests]) -> str | None:
+    """Say why a base lane's artefacts cannot be one run's measurement of the lane."""
+    if not base_artefacts:
+        return f"no {lane} artefacts in the base run"
+    unsharded = [
+        art
+        for art in base_artefacts
+        if (art.shard or parse_shard_from_name(art.source)) is None
+    ]
+    if len(unsharded) > 1:
+        return (
+            f"{len(unsharded)} unsharded {lane} artefacts in the base run "
+            "(expected one per run)"
+        )
+    measured_ids = Counter(
+        test.node_id for art in base_artefacts for test in art.tests if test.measured
+    )
+    repeated = sum(1 for count in measured_ids.values() if count > 1)
+    if repeated:
+        # Repeated records would count twice towards the reference minimum
+        # and the runner factor, so one cheap reference copied five times
+        # could shrink the factor and inflate the base total.
+        return f"{repeated} test(s) measured more than once in the base run"
+    return None
+
+
 def _compare_with_base_run(
     result: LaneResult,
     head_scaled: Sequence[ScaledTest],
@@ -3193,7 +3236,8 @@ def _compare_with_base_run(
     ``result`` (the committed-baseline judgement) is returned, naming why:
     ``unusable`` (the whole base run was rejected), no base artefacts for the
     lane, more than one unsharded base artefact for it (two runs mixed, so
-    neither total is the base commit's), or a base lane that cannot be judged.
+    neither total is the base commit's), a test measured more than once in
+    the base lane, or a base lane that cannot be judged.
     """
 
     def keep(reason: str) -> LaneResult:
@@ -3206,18 +3250,9 @@ def _compare_with_base_run(
         return result
     if unusable is not None:
         return keep(_sanitise_identifier(unusable))
-    if not base_artefacts:
-        return keep(f"no {result.lane} artefacts in the base run")
-    unsharded = [
-        art
-        for art in base_artefacts
-        if (art.shard or parse_shard_from_name(art.source)) is None
-    ]
-    if len(unsharded) > 1:
-        return keep(
-            f"{len(unsharded)} unsharded {result.lane} artefacts in the base run "
-            "(expected one per run)"
-        )
+    rejection = _base_lane_rejection(result.lane, base_artefacts)
+    if rejection is not None:
+        return keep(rejection)
     base_result, base_scaled = _evaluate_lane(
         result.lane,
         base_artefacts,
@@ -3419,8 +3454,11 @@ def check_durations(
     base_run_unusable : str | None, optional
         Why a base run that was asked for cannot be used at all (for example
         an unsupported schema or input that overlaps the head run).  Every
-        lane then keeps its committed-baseline judgement and names this
-        reason; ``base_artefacts`` is ignored.
+        lane keeps its committed-baseline judgement, each judged lane names
+        this reason, and the report records it as ``base_run_unusable``;
+        ``base_artefacts`` is ignored.  Base artefacts that repeat head
+        artefacts (the same objects, or copies with the same generation time
+        and records) are rejected the same way.
 
     Returns
     -------
@@ -3467,12 +3505,9 @@ def check_durations(
         if artefact.lane in by_lane:
             by_lane[artefact.lane].append(artefact)
 
-    base_by_lane: dict[str, list[ArtefactTests]] | None = None
-    if base_artefacts is not None or base_run_unusable is not None:
-        base_by_lane = {lane: [] for lane in active_lanes}
-        for artefact in () if base_run_unusable is not None else base_artefacts or ():
-            if artefact.lane in base_by_lane:
-                base_by_lane[artefact.lane].append(artefact)
+    base_by_lane, base_run_unusable = _group_base_artefacts(
+        active_lanes, artefact_list, base_artefacts, base_run_unusable
+    )
 
     lane_results: dict[str, LaneResult] = {}
     all_scaled: list[ScaledTest] = []
@@ -3566,6 +3601,59 @@ def check_durations(
             artefact.source for artefact in artefact_list if artefact.lane in by_lane
         ],
         tier=tier,
+        base_run_unusable=(
+            None
+            if base_run_unusable is None
+            else _sanitise_identifier(base_run_unusable)
+        ),
+    )
+
+
+def _group_base_artefacts(
+    active_lanes: Mapping[str, LaneBaseline],
+    head: Sequence[ArtefactTests],
+    base_artefacts: Iterable[ArtefactTests] | None,
+    base_run_unusable: str | None,
+) -> tuple[dict[str, list[ArtefactTests]] | None, str | None]:
+    """Group a base run's artefacts by active lane, or say why it cannot be used.
+
+    Returns ``(None, None)`` when no base run was asked for.  A rejected base
+    run gives every lane an empty list, so each judged lane names the reason.
+    """
+    if base_artefacts is None and base_run_unusable is None:
+        return None, None
+    base_list = [] if base_run_unusable is not None else list(base_artefacts or ())
+    repeated_head = _base_artefacts_repeating_head(head, base_list)
+    if repeated_head:
+        base_run_unusable = (
+            f"{repeated_head} base run artefact(s) repeat a head run artefact"
+        )
+        base_list = []
+    by_lane: dict[str, list[ArtefactTests]] = {lane: [] for lane in active_lanes}
+    for artefact in base_list:
+        if artefact.lane in by_lane:
+            by_lane[artefact.lane].append(artefact)
+    return by_lane, base_run_unusable
+
+
+def _base_artefacts_repeating_head(
+    head: Sequence[ArtefactTests], base: Sequence[ArtefactTests]
+) -> int:
+    """Count base artefacts that are a head artefact passed again.
+
+    The same object, or a copy with the same generation time and the same
+    test records, is the head run measured once, not the base commit's run:
+    comparing it with the head would read 0% and clear a regression.
+    """
+    head_ids = {id(art) for art in head}
+    head_records = {
+        (art.generated_at, art.tests) for art in head if art.generated_at is not None
+    }
+    return sum(
+        1
+        for art in base
+        if id(art) in head_ids
+        or (art.generated_at is not None and (art.generated_at, art.tests) in head_records)
     )
 
 
@@ -3801,18 +3889,29 @@ def _emit_cli_output(
 def _overlapping_inputs(
     head_paths: Iterable[Path], base_paths: Iterable[Path]
 ) -> list[str]:
-    """Return the sanitised names of metrics files reached from both inputs.
+    """Return the sanitised names of head metrics files the base input repeats.
 
-    A base run that shares files with the head run would compare a run with
-    itself (or inflate the base with head measurements) and hide a
-    regression, so such a base run is not used.
+    A head file is repeated when the base input reaches the same path or a
+    byte-identical file, such as a hard link or a copy (two runs never write
+    identical metrics: each records its own generation time).  A base
+    run that repeats head files would compare a run with itself (or inflate
+    the base with head measurements) and hide a regression, so it is not used.
     """
 
-    def resolved(paths: Iterable[Path]) -> set[Path]:
+    def identities(paths: Iterable[Path]) -> dict[Path, set[tuple[Any, ...]]]:
         existing = [path for path in paths if path.exists()]
-        return {path.resolve() for path in cost_markers.iter_artefact_paths(existing)}
+        found: dict[Path, set[tuple[Any, ...]]] = {}
+        for path in cost_markers.iter_artefact_paths(existing):
+            keys: set[tuple[Any, ...]] = {("path", path.resolve())}
+            with contextlib.suppress(OSError):
+                keys.add(("sha256", hashlib.sha256(path.read_bytes()).hexdigest()))
+            found[path] = keys
+        return found
 
-    shared = resolved(head_paths) & resolved(base_paths)
+    base_keys = set().union(*identities(base_paths).values())
+    shared = [
+        path for path, keys in identities(head_paths).items() if keys & base_keys
+    ]
     return sorted(_sanitise_filename(path.name) for path in shared)
 
 
@@ -3838,6 +3937,13 @@ def _emit_cli_error(prefix: str, exc: BaseException, *, emit_annotations: bool) 
 
 def _run_write_baseline(args: argparse.Namespace) -> int:
     """Handle ``--write-baseline`` mode and return the CLI exit code."""
+    if args.base_run:
+        _emit_cli_error(
+            "",
+            ValueError("--base-run is used only when checking, not with --write-baseline"),
+            emit_annotations=args.annotations,
+        )
+        return 2
     if args.tier is not None:
         _emit_cli_error(
             "",
@@ -3930,7 +4036,8 @@ def main(argv: list[str] | None = None) -> int:
         if overlap:
             base_run_unusable = (
                 f"{len(overlap)} metrics file(s) were given as both head and "
-                f"base run input (first: {overlap[0]})"
+                f"base run input, by path, hard link or identical copy "
+                f"(first: {overlap[0]})"
             )
         else:
             try:

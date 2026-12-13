@@ -346,6 +346,10 @@ class LaneResult:
     two_band_artefacts: tuple[ArtefactScale, ...] = field(
         default=(), repr=False, compare=False
     )
+    # The validated baseline key of the hardware kind, unsanitised: the
+    # identity a base-run comparison matches on.  ``hardware_kind`` holds the
+    # sanitised display form, which can map two distinct keys to one string.
+    hardware_kind_key: str | None = field(default=None, repr=False, compare=False)
 
     def comparison_summary(self) -> str:
         """Name the comparison that judged this lane, as ASCII plain text."""
@@ -641,9 +645,7 @@ class DurationReport:
         for lane, res in self.lanes.items():
             if res.scaled_total_seconds is not None and res.delta_ratio is not None:
                 tag = "[X]" if res.regressed else "[OK]"
-                against = (
-                    "base run" if res.comparison == COMPARISON_BASE_RUN else "baseline"
-                )
+                against = _denominator_name(res)
                 lines.append(
                     f"  {tag} {lane}: {res.scaled_total_seconds:.1f} s normalised vs "
                     f"{res.baseline_total_seconds:.1f} s {against} "
@@ -3121,6 +3123,7 @@ def _compare_with_kind(
         artefacts=scales,
         comparison=COMPARISON_KIND,
         hardware_kind=_sanitise_identifier(kind),
+        hardware_kind_key=kind,
         kind_source_runs=kind_base.source_run_count,
         comparison_reason=None,
         two_band_delta_ratio=result.delta_ratio,
@@ -3175,6 +3178,7 @@ def _compare_with_base_run(
     min_reference_matches: int,
     min_coverage_ratio: float,
     min_kind_runs: int,
+    unusable: str | None = None,
 ) -> LaneResult:
     """Judge a compared lane against the run of the commit the PR is tested on (#2828).
 
@@ -3186,7 +3190,10 @@ def _compare_with_base_run(
     with the committed references, excluding the same changed files, and use
     one estimator: their hardware kind when both qualified for the same kind,
     otherwise the two-band scaling.  When the base run cannot judge the lane,
-    ``result`` (the committed-baseline judgement) is returned, naming why.
+    ``result`` (the committed-baseline judgement) is returned, naming why:
+    ``unusable`` (the whole base run was rejected), no base artefacts for the
+    lane, more than one unsharded base artefact for it (two runs mixed, so
+    neither total is the base commit's), or a base lane that cannot be judged.
     """
 
     def keep(reason: str) -> LaneResult:
@@ -3197,8 +3204,20 @@ def _compare_with_base_run(
 
     if result.delta_ratio is None or result.scaled_total_seconds is None:
         return result
+    if unusable is not None:
+        return keep(_sanitise_identifier(unusable))
     if not base_artefacts:
         return keep(f"no {result.lane} artefacts in the base run")
+    unsharded = [
+        art
+        for art in base_artefacts
+        if (art.shard or parse_shard_from_name(art.source)) is None
+    ]
+    if len(unsharded) > 1:
+        return keep(
+            f"{len(unsharded)} unsharded {result.lane} artefacts in the base run "
+            "(expected one per run)"
+        )
     base_result, base_scaled = _evaluate_lane(
         result.lane,
         base_artefacts,
@@ -3218,7 +3237,8 @@ def _compare_with_base_run(
     if (
         result.comparison == COMPARISON_KIND
         and base_result.comparison == COMPARISON_KIND
-        and result.hardware_kind == base_result.hardware_kind
+        and result.hardware_kind_key is not None
+        and result.hardware_kind_key == base_result.hardware_kind_key
     ):
         estimator = COMPARISON_KIND
         head_total = result.scaled_total_seconds
@@ -3258,6 +3278,9 @@ def _compare_with_base_run(
         comparison=COMPARISON_BASE_RUN,
         comparison_reason=None,
         hardware_kind=result.hardware_kind if estimator == COMPARISON_KIND else None,
+        hardware_kind_key=(
+            result.hardware_kind_key if estimator == COMPARISON_KIND else None
+        ),
         kind_source_runs=(
             result.kind_source_runs if estimator == COMPARISON_KIND else None
         ),
@@ -3345,6 +3368,7 @@ def check_durations(
     tier: str | None = None,
     min_kind_runs: int = DEFAULT_MIN_KIND_RUNS,
     base_artefacts: Iterable[ArtefactTests] | None = None,
+    base_run_unusable: str | None = None,
 ) -> DurationReport:
     """Evaluate normalised lane totals and cost markers of changed tests.
 
@@ -3392,6 +3416,11 @@ def check_durations(
         a lane the base run cannot judge keeps the committed-baseline
         judgement.  ``None`` (the default) judges every lane against the
         committed baseline only.
+    base_run_unusable : str | None, optional
+        Why a base run that was asked for cannot be used at all (for example
+        an unsupported schema or input that overlaps the head run).  Every
+        lane then keeps its committed-baseline judgement and names this
+        reason; ``base_artefacts`` is ignored.
 
     Returns
     -------
@@ -3439,9 +3468,9 @@ def check_durations(
             by_lane[artefact.lane].append(artefact)
 
     base_by_lane: dict[str, list[ArtefactTests]] | None = None
-    if base_artefacts is not None:
+    if base_artefacts is not None or base_run_unusable is not None:
         base_by_lane = {lane: [] for lane in active_lanes}
-        for artefact in base_artefacts:
+        for artefact in () if base_run_unusable is not None else base_artefacts or ():
             if artefact.lane in base_by_lane:
                 base_by_lane[artefact.lane].append(artefact)
 
@@ -3474,6 +3503,7 @@ def check_durations(
                 min_reference_matches=min_reference_matches,
                 min_coverage_ratio=min_coverage_ratio,
                 min_kind_runs=min_kind_runs,
+                unusable=base_run_unusable,
             )
         lane_results[lane] = result
         all_scaled.extend(scaled_lane)
@@ -3741,6 +3771,8 @@ def _emit_cli_output(
     skipped: Sequence[str],
     *,
     emit_annotations: bool,
+    base_skipped: Sequence[str] = (),
+    base_run_unusable: str | None = None,
 ) -> None:
     """Print sanitised plain-text output, guarded by ``::stop-commands::`` when emitting annotations."""
     stop_token = (
@@ -3752,11 +3784,36 @@ def _emit_cli_output(
         print(
             f"[skip] {_sanitise_identifier(path_str)}: not a lane pytest metrics artefact"
         )
+    for path_str in base_skipped:
+        print(
+            f"[skip] base run {_sanitise_identifier(path_str)}: not a lane pytest "
+            "metrics artefact (unreadable, malformed, metadata or another lane)"
+        )
+    if base_run_unusable is not None:
+        print(f"[skip] base run not used: {_sanitise_identifier(base_run_unusable)}")
     print(report.message())
     if stop_token is not None:
         print(f"::{stop_token}::")
         for command in report.annotations():
             print(command)
+
+
+def _overlapping_inputs(
+    head_paths: Iterable[Path], base_paths: Iterable[Path]
+) -> list[str]:
+    """Return the sanitised names of metrics files reached from both inputs.
+
+    A base run that shares files with the head run would compare a run with
+    itself (or inflate the base with head measurements) and hide a
+    regression, so such a base run is not used.
+    """
+
+    def resolved(paths: Iterable[Path]) -> set[Path]:
+        existing = [path for path in paths if path.exists()]
+        return {path.resolve() for path in cost_markers.iter_artefact_paths(existing)}
+
+    shared = resolved(head_paths) & resolved(base_paths)
+    return sorted(_sanitise_filename(path.name) for path in shared)
 
 
 def _emit_cli_line(line: str, *, emit_annotations: bool) -> None:
@@ -3862,25 +3919,29 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     base_artefacts: list[ArtefactTests] | None = None
+    base_skipped: list[str] = []
+    base_run_unusable: str | None = None
     if args.base_run:
-        base_skipped: list[str] = []
-        try:
-            base_artefacts = load_artefacts(
-                args.base_run,
-                phase=baseline.phase,
-                skipped=base_skipped,
-                allowed_lanes=tuple(baseline.lanes),
+        # The base run only sharpens the comparison: when it cannot be used,
+        # every lane keeps its committed-baseline judgement and the report
+        # says why.  Messages carry artefact data, so they reach the log only
+        # through the guarded output.
+        overlap = _overlapping_inputs(args.paths, args.base_run)
+        if overlap:
+            base_run_unusable = (
+                f"{len(overlap)} metrics file(s) were given as both head and "
+                f"base run input (first: {overlap[0]})"
             )
-        except cost_markers.UnsupportedMetricsSchema as exc:
-            # The base run only sharpens the comparison; without it every
-            # lane keeps its committed-baseline judgement.  The message
-            # carries artefact data, so it goes through the same guarded
-            # output as every other diagnostic.
-            _emit_cli_line(
-                f"[skip] base run not used: {_sanitise_identifier(str(exc))}",
-                emit_annotations=args.annotations,
-            )
-            base_artefacts = []
+        else:
+            try:
+                base_artefacts = load_artefacts(
+                    args.base_run,
+                    phase=baseline.phase,
+                    skipped=base_skipped,
+                    allowed_lanes=tuple(baseline.lanes),
+                )
+            except cost_markers.UnsupportedMetricsSchema as exc:
+                base_run_unusable = f"unsupported base run metrics: {exc}"
 
     changed_test_files: list[str] | None
     if args.test_files:
@@ -3904,11 +3965,18 @@ def main(argv: list[str] | None = None) -> int:
             tier=args.tier,
             min_kind_runs=args.min_kind_runs,
             base_artefacts=base_artefacts,
+            base_run_unusable=base_run_unusable,
         )
     except ValueError as exc:
         _emit_cli_error("", exc, emit_annotations=args.annotations)
         return 2
-    _emit_cli_output(report, skipped, emit_annotations=args.annotations)
+    _emit_cli_output(
+        report,
+        skipped,
+        emit_annotations=args.annotations,
+        base_skipped=base_skipped,
+        base_run_unusable=base_run_unusable,
+    )
     if args.markdown:
         args.markdown.parent.mkdir(parents=True, exist_ok=True)
         with args.markdown.open("a", encoding="utf-8") as handle:

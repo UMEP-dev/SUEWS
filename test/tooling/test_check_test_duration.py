@@ -4179,7 +4179,7 @@ def test_schema3_base_run_on_different_kinds_uses_two_band_on_both_sides(
     """
     v2 = _write_kind_baseline(tmp_path / "v2", schema=2)
     capsys.readouterr()
-    rc, payload, markdown, base = _base_run_judgement(
+    rc, payload, markdown, _ = _base_run_judgement(
         tmp_path, _SLOW_KIND, _FAST_KIND, name="mixed"
     )
     tooling = payload["lanes"]["tooling"]
@@ -4259,39 +4259,67 @@ def test_schema3_missing_base_lane_keeps_the_kind_judgement_and_says_why(
     assert payload["lanes"]["native"]["comparison"] == "base-run"
 
 
-def test_unsupported_base_run_schema_is_reported_inside_stop_commands(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """An unreadable base-run schema is a guarded notice, not a failure, under --annotations."""
-    baseline_path = tmp_path / "baseline.json"
-    guard.write_baseline(_synthetic_baseline(), baseline_path)
+def _schema2_head(tmp_path: Path, *, regressed: bool) -> tuple[Path, Path]:
+    """Write a schema 2 baseline and a complete head run that passes or regresses."""
+    baseline_path = _build_schema2_baseline_file(tmp_path)
     head = tmp_path / "head"
-    head.mkdir()
-    _write_artefact(
-        head / "api-cp312-manylinux-x86_64.json",
-        [_record("test/core/test_x.py::test_1", call=2.0)],
+    _write_multi_axis_run(
+        head,
+        factors={"tooling": 1.0, "native": 1.0, "physics": 1.0},
+        unit_shard_factors=(1.0, 1.0),
+        extra_unit=(
+            ("test/data_model/test_merged.py::test_m", 20.0) if regressed else None
+        ),
     )
+    return baseline_path, head
+
+
+@pytest.mark.parametrize("regressed", [False, True], ids=["passing", "regressed"])
+def test_unsupported_base_run_schema_keeps_every_judgement_inside_stop_commands(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], regressed: bool
+) -> None:
+    """An unreadable base-run schema leaves every lane on the committed baseline.
+
+    The exit code is the committed-baseline one (0 for a passing head, 1 for
+    a regressed head), every lane names why the base run was not used, and
+    the notice, which carries artefact data, stays inside stop-commands.
+    """
+    baseline_path, head = _schema2_head(tmp_path, regressed=regressed)
+    plain = tmp_path / "plain.json"
+    capsys.readouterr()
+    plain_rc = guard.main([
+        str(head), "--baseline", str(baseline_path), "--no-changed-test-files",
+        "--json", str(plain),
+    ])
+    assert plain_rc == (1 if regressed else 0)
     bad_base = tmp_path / "base"
     bad_base.mkdir()
     name = (
-        "api[click](https__evil.test)~bad.json"
+        "unit[click](https__evil.test)~bad.json"
         if sys.platform == "win32"
-        else "api\n::error title=forged::pwned.json"
+        else "unit\n::error title=forged::pwned.json"
     )
     (bad_base / name).write_text(
         json.dumps({"schema_version": 99, "tests": [_record("t.py::t", call=1.0)]}),
         encoding="utf-8",
     )
-    guard.main([
-        str(head),
-        "--baseline",
-        str(baseline_path),
-        "--no-changed-test-files",
-        "--base-run",
-        str(bad_base),
-        "--annotations",
+    judged = tmp_path / "judged.json"
+    capsys.readouterr()
+    rc = guard.main([
+        str(head), "--baseline", str(baseline_path), "--no-changed-test-files",
+        "--base-run", str(bad_base), "--annotations", "--json", str(judged),
     ])
     captured = capsys.readouterr()
+    assert rc == plain_rc
+    payload = json.loads(judged.read_text(encoding="utf-8"))
+    before = json.loads(plain.read_text(encoding="utf-8"))
+    for lane, entry in payload["lanes"].items():
+        assert entry["comparison"] != "base-run"
+        assert entry["regressed"] == before["lanes"][lane]["regressed"]
+        assert entry["delta_percent"] == before["lanes"][lane]["delta_percent"]
+        assert entry["comparison_reason"].startswith(
+            "base run not used: unsupported base run metrics"
+        )
     lines = captured.out.splitlines()
     assert captured.err == ""
     assert not any(line.lstrip().startswith("::error") for line in lines), lines
@@ -4300,3 +4328,124 @@ def test_unsupported_base_run_schema_is_reported_inside_stop_commands(
     assert any(start < notice for start in starts), lines
     token = lines[max(i for i in starts if i < notice)].removeprefix("::stop-commands::")
     assert f"::{token}::" in lines[notice + 1 :]
+
+
+@pytest.mark.parametrize("layout", ["same", "parent"])
+def test_base_run_sharing_files_with_the_head_is_not_used(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], layout: str
+) -> None:
+    """A base run that reaches the head's own files would hide a regression.
+
+    Passing the head directory itself, or a parent holding both runs, as the
+    base run must leave the regressed head failing against the committed
+    baseline.
+    """
+    baseline_path, head = _schema2_head(tmp_path, regressed=True)
+    if layout == "same":
+        base = head
+    else:
+        base = tmp_path / "both"
+        base.mkdir()
+        head = head.rename(base / "head")
+        _write_multi_axis_run(
+            base / "base",
+            factors={"tooling": 1.0, "native": 1.0, "physics": 1.0},
+            unit_shard_factors=(1.0, 1.0),
+        )
+    judged = tmp_path / "judged.json"
+    capsys.readouterr()
+    rc = guard.main([
+        str(head), "--baseline", str(baseline_path), "--no-changed-test-files",
+        "--base-run", str(base), "--json", str(judged),
+    ])
+    out = capsys.readouterr().out
+    assert rc == 1
+    unit = json.loads(judged.read_text(encoding="utf-8"))["lanes"]["unit"]
+    assert unit["regressed"] is True
+    assert unit["comparison"] != "base-run"
+    assert "given as both head and base run input" in unit["comparison_reason"]
+    assert "base run not used" in out
+
+
+def test_base_run_with_two_unsharded_artefacts_for_a_lane_is_not_used(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Two runs mixed in the base directory: the lane keeps its committed judgement.
+
+    Deduplication keeps the larger measurement per test, so a mixed base
+    could inflate the denominator; one unsharded artefact per lane is the
+    only base a run produces.
+    """
+    baseline_path, head = _schema2_head(tmp_path, regressed=True)
+    base = tmp_path / "base"
+    for run in ("one", "two"):
+        _write_multi_axis_run(
+            base / run,
+            factors={"tooling": 1.0, "native": 1.0, "physics": 1.0},
+            unit_shard_factors=(1.0, 1.0),
+        )
+    judged = tmp_path / "judged.json"
+    capsys.readouterr()
+    guard.main([
+        str(head), "--baseline", str(baseline_path), "--no-changed-test-files",
+        "--base-run", str(base), "--json", str(judged),
+    ])
+    capsys.readouterr()
+    native = json.loads(judged.read_text(encoding="utf-8"))["lanes"]["native"]
+    assert native["comparison"] != "base-run"
+    assert native["comparison_reason"].startswith(
+        "base run not used: 2 unsharded native artefacts in the base run"
+    )
+
+
+def test_base_run_skipped_files_are_listed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Unreadable base-run files are named in the output, apart from head skips."""
+    baseline_path, head = _schema2_head(tmp_path, regressed=False)
+    base = tmp_path / "base"
+    _write_multi_axis_run(
+        base,
+        factors={"tooling": 1.0, "native": 1.0, "physics": 1.0},
+        unit_shard_factors=(1.0, 1.0),
+    )
+    (base / "native" / "native-broken.json").write_text("{not json", encoding="utf-8")
+    capsys.readouterr()
+    rc = guard.main([
+        str(head), "--baseline", str(baseline_path), "--no-changed-test-files",
+        "--base-run", str(base),
+    ])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "[skip] base run " in out and "native-broken.json" in out
+
+
+def test_kinds_whose_display_forms_collide_are_still_different_kinds(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Head and base on two kinds that display alike: two-band on both sides.
+
+    ``hardware_kind`` is sanitised for display, which maps both keys here to
+    one string; the base-run comparison must match on the validated key.
+    """
+    kinds = ("Example Fast CPU \u00e9", "Example Fast CPU \u00e8")
+    runs = [
+        _write_kind_run(tmp_path / "runs" / f"{5000 + 100 * k + i}", kind)
+        for k, kind in enumerate(kinds)
+        for i in range(5)
+    ]
+    v3 = tmp_path / "baseline_v3.json"
+    assert guard.main([
+        "--write-baseline", "--baseline-schema", "3", "--baseline", str(v3),
+        *(str(run) for run in runs),
+    ]) == 0
+    stored = json.loads(v3.read_text(encoding="utf-8"))["lanes"]["tooling"]
+    assert set(stored["hardware_kinds"]) == set(kinds)
+    head = _write_kind_run(tmp_path / "pair" / "7301", kinds[0])
+    base = _write_kind_run(tmp_path / "pair" / "7302", kinds[1])
+    capsys.readouterr()
+    _, payload, _ = _judge(head, v3, "--no-changed-test-files", "--base-run", str(base))
+    capsys.readouterr()
+    tooling = payload["lanes"]["tooling"]
+    assert tooling["comparison"] == "base-run"
+    assert tooling["base_estimator"] == "two-band"

@@ -113,7 +113,6 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-import contextlib
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 import hashlib
@@ -3889,29 +3888,22 @@ def _emit_cli_output(
 def _overlapping_inputs(
     head_paths: Iterable[Path], base_paths: Iterable[Path]
 ) -> list[str]:
-    """Return the sanitised names of head metrics files the base input repeats.
+    """Return the sanitised names of metrics files reached from both inputs.
 
-    A head file is repeated when the base input reaches the same path or a
-    byte-identical file, such as a hard link or a copy (two runs never write
-    identical metrics: each records its own generation time).  A base
-    run that repeats head files would compare a run with itself (or inflate
-    the base with head measurements) and hide a regression, so it is not used.
+    A base run that shares files with the head run would compare a run with
+    itself (or inflate the base with head measurements) and hide a
+    regression, so such a base run is not used.  Copies and hard links of
+    head artefacts under another path are caught after loading, by
+    ``check_durations`` (same generation time and test records); comparing
+    file bytes here would also match metadata files such as the test
+    inventory, which two runs of one suite can write identically.
     """
 
-    def identities(paths: Iterable[Path]) -> dict[Path, set[tuple[Any, ...]]]:
+    def resolved(paths: Iterable[Path]) -> set[Path]:
         existing = [path for path in paths if path.exists()]
-        found: dict[Path, set[tuple[Any, ...]]] = {}
-        for path in cost_markers.iter_artefact_paths(existing):
-            keys: set[tuple[Any, ...]] = {("path", path.resolve())}
-            with contextlib.suppress(OSError):
-                keys.add(("sha256", hashlib.sha256(path.read_bytes()).hexdigest()))
-            found[path] = keys
-        return found
+        return {path.resolve() for path in cost_markers.iter_artefact_paths(existing)}
 
-    base_keys = set().union(*identities(base_paths).values())
-    shared = [
-        path for path, keys in identities(head_paths).items() if keys & base_keys
-    ]
+    shared = resolved(head_paths) & resolved(base_paths)
     return sorted(_sanitise_filename(path.name) for path in shared)
 
 
@@ -4036,8 +4028,7 @@ def main(argv: list[str] | None = None) -> int:
         if overlap:
             base_run_unusable = (
                 f"{len(overlap)} metrics file(s) were given as both head and "
-                f"base run input, by path, hard link or identical copy "
-                f"(first: {overlap[0]})"
+                f"base run input (first: {overlap[0]})"
             )
         else:
             try:

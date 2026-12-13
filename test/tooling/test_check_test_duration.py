@@ -4345,6 +4345,12 @@ def test_base_run_sharing_files_with_the_head_is_not_used(
     if layout == "same":
         base = head
     elif layout in {"hardlink", "copy"}:
+        # Real artefacts record when they were written; a copy keeps that.
+        for path in sorted(head.rglob("*.json")):
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(doc, dict) and "tests" in doc:
+                doc["generated_at"] = "2026-12-13T21:00:00Z"
+                path.write_text(json.dumps(doc), encoding="utf-8")
         base = tmp_path / layout
         for path in sorted(head.rglob("*.json")):
             target = base / path.relative_to(head)
@@ -4373,7 +4379,12 @@ def test_base_run_sharing_files_with_the_head_is_not_used(
     unit = json.loads(judged.read_text(encoding="utf-8"))["lanes"]["unit"]
     assert unit["regressed"] is True
     assert unit["comparison"] != "base-run"
-    assert "given as both head and base run input" in unit["comparison_reason"]
+    reason = (
+        "repeat a head run artefact"
+        if layout in {"hardlink", "copy"}
+        else "given as both head and base run input"
+    )
+    assert reason in unit["comparison_reason"]
     assert "base run not used" in out
 
 

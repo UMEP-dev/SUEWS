@@ -35,13 +35,11 @@ from ..applicability import (
     decide_rule_applicability,
     display_switch_path,
     inspect_switches,
-)
-from ..core.yaml_helpers import (
-    get_value_safe,
+    publish_unconditional_switch_errors,
 )
 from ..rules.readonly_model import ReadOnlyModelProxy, freeze_model
 from ...core.field_errors import InvalidFieldValue
-from ..rules.typed_view import TypedConfigView, method_code
+from ..rules.typed_view import TypedConfigView, stebbs_switch as _switch
 from ..pipeline.document import deep_freeze, thaw_copy
 
 
@@ -856,11 +854,12 @@ def resolve_rule_execution_order(
 
 def _when_stebbs_capacitance_default(view: TypedConfigView) -> bool:
     """Guard: STEBBS capacitance selects default mode (``capacitance == 0``)."""
-    stebbs_block = view.physics.stebbs_block
-    if not stebbs_block:
-        return True
-    raw_cap = get_value_safe(stebbs_block, "capacitance", 0)
-    code = method_code(raw_cap, "capacitance")
+    from ..core.yaml_helpers import read_stebbs_master  # ruff: ignore[import-outside-top-level]
+
+    if view.physics.rejected or read_stebbs_master(view.physics.raw).shape in {"mixed_malformed_block", "unreadable_nested_enabled"}:
+        return False
+    raw_cap = view.physics.stebbs_block.get("capacitance", 0)
+    code = _switch(view, "capacitance")
     if code is None:
         raise InvalidFieldValue(
             "model.physics.stebbs.capacitance",
@@ -1655,6 +1654,7 @@ class RulesRegistry:
         written_paths = getattr(context, "written_switch_paths", None)
         inspection = inspect_switches(view.raw, written_paths=written_paths)
         invalid_fields: dict[str, InvalidFieldValue] = {}
+        publish_unconditional_switch_errors(inspection, invalid_fields)
         applicability_map: dict[str, RuleApplicability] = {}
         predicate_crashes: dict[str, BaseException] = {}
         has_start_date = getattr(context, "start_date", None) is not None

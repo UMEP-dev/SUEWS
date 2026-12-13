@@ -809,18 +809,29 @@ def _finding_reported(finding: str, known: Sequence[str]) -> bool:
     )
 
 
-def _split_findings(line: str) -> list[str]:
+def _split_findings(line: str, known: Sequence[str] = ()) -> list[str]:
     """Split *line* at each ``"; "`` outside brackets.
 
     A check joins the findings for several sites with ``"; "`` and names each
     site in brackets (``sites[0] (North): ...``), so a separator inside a
-    bracketed site name is part of that name, not a boundary.
+    bracketed site name is part of that name, not a boundary. Consume known
+    diagnostics whole because their site names can also be unbracketed.
     """
     parts: list[str] = []
     depth = 0
     start = 0
     i = 0
     while i < len(line):
+        if i == start and known:
+            for message in known:
+                end = i + len(message)
+                if line.startswith(message, i) and (
+                    end == len(line) or line.startswith("; ", end)
+                ):
+                    i = end
+                    break
+            if i == len(line):
+                break
         char = line[i]
         if char in "([{":
             depth += 1
@@ -834,6 +845,120 @@ def _split_findings(line: str) -> list[str]:
         i += 1
     parts.append(line[start:])
     return parts
+
+
+def _same_setpoint_slot(model: Issue, profile: Issue) -> bool:
+    """Match the original site position and day, independently of display IDs."""
+    if model.site_index is None or model.site_index != profile.site_index:
+        return False
+    path = profile.yaml_path or ""
+    location = model.yaml_path or ""
+    if not location.startswith("sites."):
+        return False
+    message = model.message.removeprefix("Value error, ")
+    if profile.code == "STEBBS.PROFILE_KEYS":
+        # Key findings already include the day in their parameter.
+        return location.endswith(f".properties.{path}") and (
+            (model.code == "C.PYDANTIC.DICT_TYPE"
+             and f"{path} must be a mapping keyed by steps" in profile.message)
+            or (model.code == "C.PYDANTIC.VALUE_ERROR"
+                and profile.message.endswith(f"{path}: {message}"))
+        )
+    day = location.rsplit(".", 1)[-1]
+    if day not in {"working_day", "holiday"} or not location.endswith(
+        f".properties.{path}.{day}"
+    ):
+        return False
+    if model.code == "C.PYDANTIC.MISSING":
+        return f"properties.{path}.{day} must be a 10-minute mapping" in profile.message
+    return model.code == "C.PYDANTIC.VALUE_ERROR" and _same_slot_value(
+        profile, day, message
+    )
+
+
+def _same_slot_value(profile: Issue, day: str, message: str) -> bool:
+    # A conversion failure is located on the day. The model names the step
+    # for containers and booleans, but float() names only the rejected string.
+    location = f"properties.{profile.yaml_path}.{day}."
+    _, _, detail = profile.message.partition(location)
+    step, _, value = detail.partition(" ")
+    if not step.isdecimal():
+        return False
+    prefix = "could not convert string to float: "
+    if message.startswith(prefix):
+        return value.startswith(f"({message.removeprefix(prefix)}) ")
+    return message.startswith((
+        f"Ten-minute profile value for step '{step}' must be a number",
+        f"{day}.{step} must be a plain number or null",
+    ))
+
+
+def merge_scheduled_slot_errors(phases: Sequence[PhaseReport]) -> None:
+    """Merge shared STEBBS findings while retaining the model's blocking verdict."""
+    science = next((p for p in phases if p.phase == "B"), None)
+    model = next((p for p in phases if p.phase == "C"), None)
+    if science is None or model is None:
+        return
+    slots = [
+        issue
+        for issue in science.issues
+        if issue.code in {"STEBBS.PROFILE_INCOMPLETE", "STEBBS.PROFILE_KEYS"}
+        and (issue.yaml_path or "").startswith("building_archetype.profile_setpoint_")
+    ]
+    shared = [
+        issue for issue in science.issues
+        if issue.code in {"STEBBS.BLOCKS", "STEBBS.REQUIRED_PARAMETERS"}
+    ]
+    if not slots and not shared:
+        return
+
+    kept = []
+    merged_rules = set()
+    messages = sorted({item.message for item in slots + shared}, key=len, reverse=True)
+    for issue in model.issues:
+        # The model validator joins shared kernel messages at the root.
+        # Preserve any independent findings in the same rejection.
+        if issue.yaml_path:
+            matches = [slot for slot in slots if _same_setpoint_slot(issue, slot)]
+        elif issue.code == "C.PYDANTIC.VALUE_ERROR":
+            body = issue.message.removeprefix("Value error, ")
+            heading = "Critical validation failed:\n"
+            parts = [
+                part
+                for line in body.removeprefix(heading).splitlines()
+                for part in _split_findings(line, messages)
+            ]
+            matches = [item for item in slots + shared if item.message in parts]
+        else:
+            matches = []
+        if not matches:
+            kept.append(issue)
+            continue
+        for slot in matches:
+            merged_rules.add(slot.rule_id)
+            slot.severity = SEVERITY_ERROR
+            slot.verdict = "needs_input"
+        if not issue.yaml_path:
+            reported = {slot.message for slot in matches}
+            remaining = [part for part in parts if part not in reported]
+            if remaining:
+                detail = (
+                    heading + "\n".join(remaining)
+                    if body.startswith(heading) else "; ".join(remaining)
+                )
+                issue.message = "Value error, " + detail
+                kept.append(issue)
+    if not merged_rules:
+        return
+    # The model still refused the input even when all its errors are
+    # displayed under the corresponding science rules. Keep its blocking record intact.
+    for record in model.rule_evaluations:
+        if record["rule_id"] == "pydantic_model":
+            record["issue_count"] -= len(model.issues) - len(kept)
+    model.issues = kept
+    for record in science.rule_evaluations:
+        if record["rule_id"] in merged_rules:
+            record.update(blocks=True, verdict="needs_input")
 
 
 def _drop_reported_findings(message: str, known: Sequence[str]) -> str | None:

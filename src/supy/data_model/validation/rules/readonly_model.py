@@ -1336,6 +1336,40 @@ def _safe_snapshot_copy(
     )
 
 
+def snapshot_reference(value: Any) -> Any:
+    """Export native and frozen reference leaves through one detached snapshot."""
+    from ...core.type import Reference, RefValue  # ruff: ignore[import-outside-top-level]
+
+    raw, snapshots = value, None
+    if isinstance(value, ReadOnlyModelProxy):
+        raw, _, snapshots, _ = _PROXY_STATE[id(value)]
+    if isinstance(raw, Reference):
+        return _detach_snapshot_tree(raw.model_dump(exclude_none=True), {})
+    if isinstance(raw, RefValue):
+        result = {"value": _snapshot_reference_leaf(raw.value, snapshots)}
+        if raw.ref is not None:
+            result["ref"] = (
+                snapshot_reference(raw.ref)
+                if isinstance(raw.ref, Reference)
+                else _snapshot_reference_leaf(raw.ref, snapshots)
+            )
+        return result
+    return value
+
+
+def _snapshot_reference_leaf(
+    value: Any, snapshots: Mapping[int, ReadOnlyEnumProxy] | None
+) -> Any:
+    """Detach one reference payload without the tree-isolation clone path.
+
+    ``_safe_snapshot_copy`` is reserved for whole-tree isolation (exit-gate
+    snapshots), so reference export detaches its leaves directly.
+    """
+    if value is None or type(value) in {bool, int, float, str, bytes}:
+        return value
+    return _detach_snapshot_tree(value, {}, wrap_enums=snapshots)
+
+
 def _snapshot_enum_extra_attrs(member: Enum) -> Mapping[str, Any]:
     """Snapshot and freeze non-private custom attributes on *member* without custom hooks."""
     attrs: dict[str, Any] = {}

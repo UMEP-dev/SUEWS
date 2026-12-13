@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import (
     Any,
+    Literal,
     List,
     Optional,
     Tuple,
@@ -137,6 +138,11 @@ def get_value_safe(param_dict, param_key, default=None):
         reverse_renames=raw_reader_reverse_names(),
         default=default,
     )
+    from ..pipeline.document import canonical_wrapper, unwrap_entry  # ruff: ignore[import-outside-top-level]
+
+    param = canonical_wrapper(param)
+    if isinstance(param, Mapping) and "value" in param:
+        return unwrap_entry(param, default) if param.keys() <= {"value", "ref"} else default
     return unwrap_read_entry(param_dict, param_key, param, default)
 
 
@@ -147,12 +153,9 @@ def get_ref_or_bare(container, key: str, default=None):
     or the entry is a mapping without a ``"value"`` key (such as ``{}`` or a
     ref-only dict).
     """
-    if not isinstance(container, Mapping) or key not in container:
-        return default
-    entry = container[key]
-    if isinstance(entry, Mapping):
-        return entry.get("value", default)
-    return entry
+    from ..pipeline.document import read_scalar  # ruff: ignore[import-outside-top-level]
+
+    return read_scalar(container, key, default)
 
 
 def is_ref_only(entry) -> bool:
@@ -177,6 +180,9 @@ def set_ref_or_bare(container: dict, key: str, new_value) -> None:
     - Existing non-mapping entries (bare scalars, lists, or ``None``) remain bare.
     - Absent keys are inserted as ``{"value": new_value}``.
     """
+    from ..pipeline.document import _assert_no_aliased_containers  # ruff: ignore[import-outside-top-level]
+
+    _assert_no_aliased_containers(container)
     if key in container:
         existing = container[key]
         if isinstance(existing, dict):
@@ -189,7 +195,6 @@ def set_ref_or_bare(container: dict, key: str, new_value) -> None:
         container[key] = {"value": new_value}
 
 
-_STEBBS_MISSING = object()
 _STEBBS_REFVALUE_KEYS = frozenset({"value", "ref"})
 _STEBBS_LEAF_RENAMES = folded_leaves("ModelPhysics", "stebbs", own_only=True)
 _STEBBS_NESTED_KEYS = frozenset({
@@ -203,16 +208,49 @@ _STEBBS_BOOL_TRUE = frozenset({"1", "true", "t", "yes", "y", "on"})
 _STEBBS_BOOL_FALSE = frozenset({"0", "false", "f", "no", "n", "off"})
 
 
-def _read_raw_stebbs_entry(physics):
-    """Read ``model.physics.stebbs`` as written.
+def model_mapping(entry: Any) -> Mapping[str, Any] | None:
+    """Accept literal sections only. Scalar wrappers cannot carry sub-models.
 
-    gh#2671: older master-toggle spellings (``stebbsmethod``,
-    ``stebbs_method``) are not looked up; in a current document they are keys
-    the model check refuses.
+    Pass ``{}`` for an omitted section with a default factory. An explicit
+    null or malformed section must never acquire that default.
     """
-    if not isinstance(physics, Mapping):
-        return _STEBBS_MISSING
-    return physics.get("stebbs", _STEBBS_MISSING)
+    return entry if isinstance(entry, Mapping) and "value" not in entry else None
+
+
+@dataclass(frozen=True, slots=True)
+class SectionRead:
+    """A literal section or the first ancestor that prevented traversal."""
+
+    state: Literal["missing", "null", "valid", "malformed"]
+    raw: Any = None
+    rejected_at: tuple[str, ...] | None = None
+
+    @property
+    def rejected(self) -> bool:
+        return self.rejected_at is not None
+
+    @property
+    def mapping(self) -> Mapping[str, Any] | None:
+        return self.raw if self.state == "valid" else None
+
+    def or_default(self) -> Mapping[str, Any] | None:
+        """Apply a default factory only for genuine omission."""
+        return {} if self.state == "missing" else self.mapping
+
+
+def read_section(root: Any, *keys: str) -> SectionRead:
+    """Read a chain of mapping slots without unwrapping scalar references."""
+    node = root
+    depth = 0
+    while model_mapping(node) is not None:
+        if depth == len(keys):
+            return SectionRead("valid", node)
+        key = keys[depth]
+        if key not in node:
+            return SectionRead("missing")
+        node = node[key]
+        depth += 1
+    return SectionRead("null" if node is None else "malformed", node, keys[:depth])
 
 
 def _is_stebbs_refvalue_scalar(entry):
@@ -227,8 +265,7 @@ def _is_stebbs_refvalue_scalar(entry):
 def _is_stebbs_nested_block(entry):
     """Return True when ``entry`` is the nested STEBBS physics object."""
     return (
-        isinstance(entry, Mapping)
-        and not _is_stebbs_refvalue_scalar(entry)
+        model_mapping(entry) is not None
         and any(key in entry for key in _STEBBS_NESTED_KEYS)
     )
 
@@ -251,6 +288,11 @@ def _legacy_stebbs_master_value(entry):
     is treated as absent rather than raised (gh#2671): the model check, not a
     crashing rule, gives the verdict.
     """
+    from ..rules.typed_view import classify_entry  # ruff: ignore[import-outside-top-level]
+
+    entry = classify_entry(entry).or_none()
+    if isinstance(entry, str) and entry.strip() in {"0", "1", "2"}:
+        return int(entry)
     try:
         entry = coerce_nested_to_flat("stebbs", entry)
     except ValueError:
@@ -306,6 +348,67 @@ def _fold_stebbs_public_keys(stebbs_block):
     return folded
 
 
+@dataclass(frozen=True, slots=True)
+class StebbsMaster:
+    """Keep unreadable legacy switches distinct from rejected blocks."""
+
+    shape: Literal["missing", "valid_nested", "legacy_scalar",
+                   "unreadable_nested_enabled", "unreadable_legacy_scalar", "mixed_malformed_block"]
+    block: Mapping[str, Any] | None = None
+    code: int | None = None
+
+
+def read_stebbs_master(physics: Any) -> StebbsMaster:
+    """Classify the block before interpreting its optional master switch."""
+    section = read_section(physics, "stebbs")
+    if section.state == "missing":
+        return StebbsMaster("missing")
+    from ..rules.typed_view import validate_ref_tree  # ruff: ignore[import-outside-top-level]
+
+    if section.mapping is not None:
+        if section.mapping and (not _is_stebbs_nested_block(section.mapping) or not validate_ref_tree({"ref": section.mapping.get("ref")})):
+            return StebbsMaster("mixed_malformed_block")
+        from ..rules.typed_view import classify_entry  # ruff: ignore[import-outside-top-level]
+
+        enabled = classify_entry(section.mapping.get("enabled", False))
+        try:
+            code = int(_parse_stebbs_enabled_value(enabled.or_none()))
+        except InvalidFieldValue:
+            return StebbsMaster("unreadable_nested_enabled", section.mapping)
+        return StebbsMaster("valid_nested", section.mapping, code)
+    if section.rejected_at != ("stebbs",):
+        return StebbsMaster("mixed_malformed_block")
+    return _read_legacy_master(section.raw)
+
+
+def stebbs_requires_switches(physics: Mapping) -> bool:
+    """Retain conservative checks for unreadable scalar masters with valid metadata."""
+    from ..rules.typed_view import validate_ref_tree  # ruff: ignore[import-outside-top-level]
+
+    master = read_stebbs_master(physics)
+    if master.shape == "unreadable_nested_enabled":
+        return validate_ref_tree(master.block.get("enabled"))
+    if master.shape == "unreadable_legacy_scalar":
+        return validate_ref_tree(physics["stebbs"])
+    return master.code in {1, 2}
+
+
+def _read_legacy_master(entry: Any) -> StebbsMaster:
+    """Only genuine scalar toggles can use the conservative legacy fallback."""
+    from ..pipeline.document import canonical_wrapper  # ruff: ignore[import-outside-top-level]
+
+    raw = canonical_wrapper(entry)
+    if isinstance(raw, Mapping) and not _is_stebbs_refvalue_scalar(raw):
+        return StebbsMaster("mixed_malformed_block")
+    scalar = raw["value"] if isinstance(raw, Mapping) else raw
+    if scalar is None or isinstance(scalar, (Mapping, list, tuple)):
+        return StebbsMaster("mixed_malformed_block")
+    code = _legacy_stebbs_master_value(raw)
+    if code is None:
+        return StebbsMaster("unreadable_legacy_scalar")
+    return StebbsMaster("legacy_scalar", code=code)
+
+
 def get_stebbs_block(physics):
     """Return the nested ``model.physics.stebbs`` block as written (or {}).
 
@@ -330,17 +433,14 @@ def get_stebbs_block(physics):
         A copy of the nested ``stebbs`` sub-dict, or ``{}`` when it is absent
         or not a nested block.
     """
-    if not isinstance(physics, Mapping):
-        return {}
-    block = _read_raw_stebbs_entry(physics)
-    return dict(block) if _is_stebbs_nested_block(block) else {}
+    block = read_stebbs_master(physics).block
+    return dict(block) if block is not None else {}
 
 
 def get_stebbsmethod_value(physics):
     """Return the composed legacy ``stebbsmethod`` integer from physics.
 
-    Reads the nested shape (``model.physics.stebbs.enabled`` +
-    ``.parameters``, composing to ``0`` / ``int(parameters)``) and the older
+    Reads the nested enabled flag as 0 or 1 and the older
     scalar ``stebbs`` tri-state when its value is 0, 1 or 2. Older spellings
     of the master toggle (``stebbsmethod``, ``stebbs_method``) are not looked
     up and an unreadable scalar is treated as absent (gh#2671): the model
@@ -357,22 +457,17 @@ def get_stebbsmethod_value(physics):
         The composed ``stebbsmethod`` code (0/1/2), or ``None`` when the
         master toggle is absent.
     """
-    if not isinstance(physics, Mapping):
-        return None
+    master = read_stebbs_master(physics)
+    if master.shape == "unreadable_nested_enabled":
+        from ..rules.typed_view import classify_entry  # ruff: ignore[import-outside-top-level]
 
-    raw_stebbs = _read_raw_stebbs_entry(physics)
-    stebbs_block = get_stebbs_block(physics)
-
-    if raw_stebbs is not _STEBBS_MISSING and not _is_stebbs_nested_block(raw_stebbs):
-        return _legacy_stebbs_master_value(raw_stebbs)
-
-    if stebbs_block:
-        enabled = _parse_stebbs_enabled_value(
-            get_value_safe(stebbs_block, "enabled", False)
+        if classify_entry(master.block["enabled"]).state != "value":
+            return None
+        raise InvalidFieldValue(
+            "model.physics.stebbs.enabled",
+            "model.physics.stebbs.enabled expects a boolean value.",
         )
-        return 1 if enabled else 0
-
-    return None
+    return master.code
 
 
 def unwrap_value(val):
@@ -682,6 +777,13 @@ def nullify_co2_block_recursive(block: Any) -> None:
     - Recurse into nested dicts and lists; scalar leaves are replaced with None.
     - Robust to empty/missing keys and arbitrary shapes.
     """
+    from ..pipeline.document import _assert_no_aliased_containers  # ruff: ignore[import-outside-top-level]
+
+    _assert_no_aliased_containers(block)
+    _nullify_co2_children(block)
+
+
+def _nullify_co2_children(block: Any) -> None:
     if isinstance(block, dict):
         # Ref-only placeholder ({"ref": ...}): already value-less; leave its
         # metadata intact rather than nullifying ref.desc / ref.DOI (gh#2297).
@@ -718,14 +820,14 @@ def nullify_co2_block_recursive(block: Any) -> None:
         # Recurse into dict entries; scalar leaves -> None
         for k, v in list(block.items()):
             if isinstance(v, (dict, list)):
-                nullify_co2_block_recursive(v)
+                _nullify_co2_children(v)
             else:
                 block[k] = None
 
     elif isinstance(block, list):
         for i, item in enumerate(block):
             if isinstance(item, (dict, list)):
-                nullify_co2_block_recursive(item)
+                _nullify_co2_children(item)
             else:
                 block[i] = None
 
@@ -808,6 +910,9 @@ def collect_nullified_paths(before: Any, after: Any, path: str = "") -> List[str
 
 def _nullify_biogenic_in_props(props: dict) -> bool:
     """Nullify biogenic CO2 params under properties.land_cover for selected surfaces."""
+    from ..pipeline.document import _assert_no_aliased_containers  # ruff: ignore[import-outside-top-level]
+
+    _assert_no_aliased_containers(props)
     if not isinstance(props, dict):
         return False
     land_cover = props.get("land_cover") or {}

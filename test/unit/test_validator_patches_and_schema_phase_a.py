@@ -17,6 +17,7 @@ Verifies:
 from __future__ import annotations
 
 from copy import deepcopy
+from functools import lru_cache
 from importlib.resources import files
 import json
 import os
@@ -51,6 +52,11 @@ pytestmark = [
 
 
 def _load_sample_dict() -> dict:
+    return deepcopy(_sample_template())
+
+
+@lru_cache(maxsize=1)
+def _sample_template() -> dict:
     text = (files("supy") / "sample_data" / "sample_config.yml").read_text(
         encoding="utf-8"
     )
@@ -166,6 +172,12 @@ def test_plan_patches_are_pure_and_apply_via_config_document() -> None:
                     "land_cover": {
                         "paved": {"sfr": 0.600001},
                         "bldgs": {"sfr": {"value": 0.4, "ref": {"ID": "b"}}},
+                        # Omitted surfaces default to sfr = 1/7 in the model.
+                        "evetr": {"sfr": 0.0},
+                        "dectr": {"sfr": 0.0},
+                        "grass": {"sfr": 0.0},
+                        "bsoil": {"sfr": 0.0},
+                        "water": {"sfr": 0.0},
                     },
                     "building_archetype": {
                         "fraction_heat_capacity_wall_external": {
@@ -754,18 +766,18 @@ def test_patch_plan_apply_to_dict_copies_once_and_preserves_input(
         "sites": [{"properties": {}}]
     }
 
-    # 5. Selective apply_science_suggestions also performs a single thaw_copy.
+    # 5. Selective apply_science_suggestions also performs a single working copy.
     from supy.data_model.validation.pipeline import science_checks as phase_b_mod
 
     pb_copy_calls = 0
-    real_pb_thaw = phase_b_mod.thaw_copy
+    real_pb_prepare = phase_b_mod._prepare_working_dict
 
-    def _counting_pb_thaw(obj):
+    def _counting_pb_prepare(obj):
         nonlocal pb_copy_calls
         pb_copy_calls += 1
-        return real_pb_thaw(obj)
+        return real_pb_prepare(obj)
 
-    monkeypatch.setattr(phase_b_mod, "thaw_copy", _counting_pb_thaw)
+    monkeypatch.setattr(phase_b_mod, "_prepare_working_dict", _counting_pb_prepare)
     suggestion = phase_b_mod.ScienceSuggestion(
         parameter="lat",
         message="Update lat",

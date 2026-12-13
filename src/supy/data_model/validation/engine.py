@@ -78,6 +78,7 @@ from .pipeline.renderers import warn_legacy_phase_deprecation
 from .readiness import (
     engine_contract_issues_alongside_errors,
     evaluate_runtime_readiness_for_config,
+    merge_scheduled_slot_errors,
 )
 from .catalogue import (
     _DEFAULT_RUN_VALIDATION,
@@ -2594,6 +2595,7 @@ class ValidationEngine:
                 written_switch_paths=written_switch_paths,
             )
             phases.append(phase_c_report)
+            merge_scheduled_slot_errors(phases)
             if (
                 want_document
                 and document is not None

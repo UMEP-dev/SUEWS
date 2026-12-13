@@ -1023,7 +1023,10 @@ def _run_pipeline_staged(
     _prepared_conversion: _StagedConversion | None = None,
 ) -> ABCPipelineResult:
     """Execute any phase combination within one invocation staging directory."""
-    from ..readiness import evaluate_runtime_readiness_for_config
+    from ..readiness import (
+        evaluate_runtime_readiness_for_config,
+        merge_scheduled_slot_errors,
+    )
     from .renderers import render_text_report
     from .report_schema import JSON_REPORT_WRITER, SEVERITY_ERROR, ValidationReport
     from .report_writer import format_report_stopping_phase
@@ -1202,6 +1205,7 @@ def _run_pipeline_staged(
             _internal=True,
         )
         reports.append(phase_c_report)
+        merge_scheduled_slot_errors(reports)
 
         if phase_c_report.has_errors:
             if len(reports) > 1 or not publish_rejected_yaml:

@@ -32,9 +32,7 @@ from ..read_conditions import compile_activation_graph, pattern_of
 from ...core.surface import (
     normalise_vertical_layer_optical_keys_in_raw_config,
 )
-from ...core.physics_families import (
-    flatten_physics_in_config,
-)
+from ..applicability import flatten_valid_selectors
 from ...core.profile import (
     HOURLY_PROFILE_FIELD_NAMES,
     TEN_MINUTE_PROFILE_ALIAS_GROUPS,
@@ -482,7 +480,7 @@ def find_extra_parameters_from_schema(user_data, *, _normalised: bool = False) -
         user_data = deepcopy(user_data)
         user_data = _strip_ref_blocks(user_data)
         user_data = _normalise_phase_a_compatibility(user_data)
-        flatten_physics_in_config(user_data)
+        flatten_valid_selectors(user_data)
     if not isinstance(user_data, dict):
         return []
     return _undeclared_schema_paths(user_data, SUEWSConfig, "")
@@ -497,7 +495,7 @@ def _phase_a_physics_read_view(user_data: object) -> object | None:
     if not isinstance(physics, dict) or not physics:
         return None
     probe = {"model": {"physics": _strip_ref_blocks(deepcopy(physics))}}
-    flatten_physics_in_config(probe)
+    flatten_valid_selectors(probe)
     return _phase_a_read_view(probe)
 
 
@@ -649,7 +647,7 @@ def find_missing_parameters_from_schema(
     if not _normalised:
         user_data = _strip_ref_blocks(deepcopy(user_data))
         user_data = _normalise_phase_a_compatibility(user_data)
-        flatten_physics_in_config(user_data)
+        flatten_valid_selectors(user_data)
     graph = compile_activation_graph()
     if not isinstance(user_data, dict):
         # Empty/non-mapping documents still lack the schema's authored roots.
@@ -755,8 +753,8 @@ def find_extra_parameters(
     if current_path == "" and not _normalised:
         user_data = _normalise_phase_a_compatibility(user_data)
         standard_data = _normalise_phase_a_compatibility(standard_data)
-        flatten_physics_in_config(user_data)
-        flatten_physics_in_config(standard_data)
+        flatten_valid_selectors(user_data)
+        flatten_valid_selectors(standard_data)
 
     if isinstance(user_data, dict) and isinstance(standard_data, dict):
         for key, user_value in user_data.items():
@@ -865,8 +863,8 @@ def find_missing_parameters(
     if current_path == "" and not _normalised:
         user_data = _normalise_phase_a_compatibility(user_data)
         standard_data = _normalise_phase_a_compatibility(standard_data)
-        flatten_physics_in_config(user_data)
-        flatten_physics_in_config(standard_data)
+        flatten_valid_selectors(user_data)
+        flatten_valid_selectors(standard_data)
     if current_path == "" and _read_view is None and isinstance(user_data, dict):
         _read_view = _phase_a_read_view(user_data)
 
@@ -2550,10 +2548,10 @@ def _load_normalised_standard_data(standard_file: str):
     stream = io.StringIO(raw_bytes.decode("utf-8"))
     stream.name = str(standard_file)
     standard_data = safe_load_yaml(stream)
-    flatten_physics_in_config(standard_data)
+    flatten_valid_selectors(standard_data)
     standard_data_no_ref = _strip_ref_blocks(standard_data)
     standard_data_no_ref = _normalise_phase_a_compatibility(standard_data_no_ref)
-    flatten_physics_in_config(standard_data_no_ref)
+    flatten_valid_selectors(standard_data_no_ref)
 
     if len(_STANDARD_DATA_CACHE) >= 4:
         _STANDARD_DATA_CACHE.clear()
@@ -2765,7 +2763,7 @@ def annotate_missing_parameters(
             original_yaml_content, raw_user_data
         )
         # Collapse readable physics names before schema checks.
-        flatten_physics_in_config(user_data)
+        flatten_valid_selectors(user_data)
     except FileNotFoundError as e:
         print(f"Error: File not found - {e}")
         return _phase_a_failure_report(

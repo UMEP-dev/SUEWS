@@ -25,6 +25,7 @@ from .rules_core import (
 from . import physics_rules as _physics_rules
 from . import other_rules as _other_rules
 from . import stebbs_rules as _stebbs_rules
+from . import land_cover_rules as _land_cover_rules  # ruff: ignore[unused-import]
 from .other_rules import validate_irrigation_doy
 from .physics_rules import (
     validate_rslmethod_dependency,
@@ -36,7 +37,18 @@ from .physics_rules import (
 DEFAULT_RULE_ORDER = (
     "physics_params",
     "option_dependencies",
+    "rsl_building_frontal_area",
+    "dyohm_storage_inputs",
+    "physics_scheme_fields_present",
     "land_cover",
+    "vegetation_albedo_range",
+    "deciduous_porosity_range",
+    "water_distribution_routing",
+    "soil_depth_capacity",
+    "vegetation_lai_max_positive",
+    "drainage_coefficients",
+    "land_cover_parameters_present",
+    "soil_observation_consistency",
     "geographic",
     "irrigation",
     "archetype_properties",
@@ -44,6 +56,11 @@ DEFAULT_RULE_ORDER = (
     "daylight_control",
     "internal_shading",
     "stebbs_props",
+    "ten_minute_profile_keys",
+    "stebbs_blocks_present",
+    "stebbs_ten_minute_profiles_complete",
+    "stebbs_required_parameters",
+    "same_surface_property_uniform",
     "setpoint",
     "rcmethod",
     "same_albedo",
@@ -51,6 +68,11 @@ DEFAULT_RULE_ORDER = (
     "forcing_height",
     "morphology",
     "veg_albedo",
+    "output_stream_chunk",
+    "output_provisional_groups",
+    "output_frequency_timestep",
+    "output_daylight_timezone",
+    "net_radiation_observed_ldown_sample_forcing",
 )
 
 SFR_FRACTION_TOL = _other_rules.SFR_FRACTION_TOL

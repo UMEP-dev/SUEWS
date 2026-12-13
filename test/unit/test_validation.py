@@ -591,7 +591,8 @@ def test_phase_b_stebbs_rules_fire_with_nested_enabled_form(registry):
                         "reflectivity_wall_external": {"value": 0.5},
                         "absorptivity_wall_external": {"value": 0.5},
                         "transmissivity_wall_external": {"value": 0.5},
-                        # setpointmethod==0 -> scalar setpoints required and missing
+                        "setpoint_temperature_heating_air": None,
+                        "setpoint_temperature_cooling_air": None,
                     },
                 },
             }
@@ -625,7 +626,7 @@ def test_phase_b_validate_model_option_same_albedo_disabled(registry):
     yaml_data_wall = {
         "model": {
             "physics": {
-                "stebbs": {"enabled": {"value": True}, "same_albedo_wall": {"value": 0}}
+                "stebbs": {"enabled": {"value": True}, "same_albedo_wall": {"value": 0}, "same_albedo_roof": 1}
             }
         },
         "sites": [{"name": "site1", "properties": {}}],
@@ -640,7 +641,7 @@ def test_phase_b_validate_model_option_same_albedo_disabled(registry):
     yaml_data_roof = {
         "model": {
             "physics": {
-                "stebbs": {"enabled": {"value": True}, "same_albedo_roof": {"value": 0}}
+                "stebbs": {"enabled": {"value": True}, "same_albedo_roof": {"value": 0}, "same_albedo_wall": 1}
             }
         },
         "sites": [{"name": "site1", "properties": {}}],
@@ -658,7 +659,7 @@ def test_phase_b_validate_model_option_same_emissivity_disabled(registry):
     yaml_data_wall = {
         "model": {
             "physics": {
-                "stebbs": {"enabled": {"value": True}, "same_emissivity_wall": {"value": 0}}
+                "stebbs": {"enabled": {"value": True}, "same_emissivity_wall": {"value": 0}, "same_emissivity_roof": 1}
             }
         },
         "sites": [{"name": "site1", "properties": {}}],
@@ -671,7 +672,7 @@ def test_phase_b_validate_model_option_same_emissivity_disabled(registry):
     yaml_data_roof = {
         "model": {
             "physics": {
-                "stebbs": {"enabled": {"value": True}, "same_emissivity_roof": {"value": 0}}
+                "stebbs": {"enabled": {"value": True}, "same_emissivity_roof": {"value": 0}, "same_emissivity_wall": 1}
             }
         },
         "sites": [{"name": "site1", "properties": {}}],
@@ -1031,7 +1032,10 @@ def test_validate_model_option_rcmethod_missing_params(registry):
         "sites": [{
             "name": "site1",
             "properties": {
-                "building_archetype": {},
+                "building_archetype": {
+                    "fraction_heat_capacity_roof_external": None,
+                    "fraction_heat_capacity_wall_external": None,
+                },
             }
         }],
     }
@@ -1214,11 +1218,12 @@ def test_validate_model_option_rcmethod2_missing_params(registry):
             "properties": {"building_archetype": {}},
         }],
     }
-    results = registry["rcmethod"](ValidationContext(yaml_data=yaml_data))
     required = [
         "thickness_wall_outer", "conductivity_wall_outer", "density_wall_outer", "specific_heat_capacity_wall_outer",
         "thickness_roof_outer", "conductivity_roof_outer", "density_roof_outer", "specific_heat_capacity_roof_outer"
     ]
+    yaml_data["sites"][0]["properties"]["building_archetype"] = dict.fromkeys(required)
+    results = registry["rcmethod"](ValidationContext(yaml_data=yaml_data))
     expected = [f"building_archetype.{p}" for p in required]
     error_params = [r.parameter for r in results if r.status == "ERROR"]
     for p in expected:
@@ -1268,9 +1273,9 @@ def test_validate_model_option_rcmethod2_some_params_missing(registry):
                     "thickness_wall_outer": {"value": 0.2},
                     "conductivity_wall_outer": {},
                     "density_wall_outer": {"value": 2200},
-                    # specific_heat_capacity_wall_outer missing
+                    "specific_heat_capacity_wall_outer": None,
                     "thickness_roof_outer": {"value": 0.18},
-                    # conductivity_roof_outer missing
+                    "conductivity_roof_outer": None,
                     "density_roof_outer": {"value": 2300},
                     "specific_heat_capacity_roof_outer": {"value": 1000},
                 }
@@ -1309,7 +1314,7 @@ def test_validate_model_option_setpointmethod_0_or_1_missing_params(registry):
             "name": "site1",
             "properties": {
                 "building_archetype": {
-                    # "setpoint_temperature_heating_air" missing
+                    "setpoint_temperature_heating_air": None,
                     "setpoint_temperature_cooling_air": {"value": 25.0},
                 }
             }
@@ -1356,22 +1361,36 @@ def test_validate_model_option_setpointmethod_2_missing_profile_entries(registry
             "properties": {
                 "building_archetype": {
                     "profile_setpoint_temperature_heating_air": {
-                        "working_day": {"0": None, "1": 19.5},
-                        "holiday": {"0": 19.0, "1": None},
+                        "working_day": {"2": None, "1": 19.5},
+                        "holiday": {"2": 19.0, "1": None},
                     },
                     "profile_setpoint_temperature_cooling_air": {
-                        "working_day": {"0": 26.0, "1": None},
-                        "holiday": {"0": None, "1": 26.5},
+                        "working_day": {"2": 26.0, "1": None},
+                        "holiday": {"2": None, "1": 26.5},
                     },
                 }
             }
         }],
     }
-    results = registry["setpoint"](ValidationContext(yaml_data=yaml_data))
-    error_params = [r.parameter for r in results if r.status == "ERROR"]
-    assert "profile_setpoint_temperature_heating_air" in error_params
-    assert "profile_setpoint_temperature_cooling_air" in error_params
-    assert any("null entries" in r.message for r in results if r.status == "ERROR")
+    context = ValidationContext(yaml_data=yaml_data)
+    assert not registry["setpoint"](context)
+    profiles = registry["stebbs_ten_minute_profiles_complete"]
+    results = profiles(context)
+    arch = yaml_data["sites"][0]["properties"]["building_archetype"]
+    assert len(results) == 4
+    assert {r.parameter for r in results} == {f"building_archetype.{key}" for key in arch}
+    assert all(r.status == "ERROR" and "142 of 144" in r.message for r in results)
+
+    # Complete the missing slices to expose each original null independently.
+    for profile in arch.values():
+        for day in profile.values():
+            day.update({str(i): 20.0 for i in range(3, 145)})
+    context = ValidationContext(yaml_data=yaml_data)
+    assert not registry["setpoint"](context)
+    results = profiles(context)
+    assert len(results) == 4
+    assert all(r.status == "ERROR" and "(None) must be a finite number" in r.message for r in results)
+
 
 def test_validate_model_option_setpointmethod_2_out_of_range(registry):
     # gh#1456: STEBBS master toggle + setpoint method nested under model.physics.stebbs.
@@ -1382,12 +1401,12 @@ def test_validate_model_option_setpointmethod_2_out_of_range(registry):
             "properties": {
                 "building_archetype": {
                     "profile_setpoint_temperature_heating_air": {
-                        "working_day": {"0": 31.0, "1": 19.5},
-                        "holiday": {"0": 19.0, "1": 30.0},
+                        "working_day": {"2": 31.0, "1": 19.5},
+                        "holiday": {"2": 19.0, "1": 30.0},
                     },
                     "profile_setpoint_temperature_cooling_air": {
-                        "working_day": {"0": 14.0, "1": 27.0},
-                        "holiday": {"0": 25.5, "1": 15.0},
+                        "working_day": {"2": 14.0, "1": 27.0},
+                        "holiday": {"2": 25.5, "1": 15.0},
                     },
                 }
             }
@@ -1419,15 +1438,23 @@ def test_validate_model_option_setpointmethod_2_invalid_slice_keys(registry):
             }
         }],
     }
-    results = registry["setpoint"](ValidationContext(yaml_data=yaml_data))
-    error_params = [r.parameter for r in results if r.status == "ERROR"]
-    assert "profile_setpoint_temperature_heating_air.working_day" in error_params
-    assert "profile_setpoint_temperature_cooling_air.working_day" in error_params
+    results = registry["ten_minute_profile_keys"](ValidationContext(yaml_data=yaml_data))
+    errors = [r for r in results if r.status == "ERROR"]
+    assert len(errors) == 2
     assert any(
-        "Only entries 1-144 are valid." in r.message
-        for r in results
-        if r.status == "ERROR"
+        r.parameter.endswith("profile_setpoint_temperature_heating_air.working_day")
+        and "key '0'" in r.message and "between 1 and 144" in r.message
+        for r in errors
     )
+    assert any(
+        r.parameter.endswith("profile_setpoint_temperature_cooling_air.working_day")
+        and "key '145'" in r.message and "outside valid range 1..144" in r.message
+        for r in errors
+    )
+    assert not [
+        r for r in registry["setpoint"](ValidationContext(yaml_data=yaml_data))
+        if r.parameter.endswith(".working_day")
+    ]
     
 def test_validate_model_option_stebbsmethod_hotwaterflowprofile_valid(registry):
     """Test profile_flow_hot_water accepts only 0 or 1 values."""
@@ -1560,8 +1587,8 @@ def test_validate_model_option_stebbsmethod_daylightcontrol_missing_lit(registry
             "name": "site1",
             "properties": {
                 "stebbs": {
-                    "daylight_control": {"value": 1}
-                    # threshold_lighting_illuminance missing
+                    "daylight_control": {"value": 1},
+                    "threshold_lighting_illuminance": None,
                 }
             }
         }],
@@ -4922,6 +4949,18 @@ def _phase_b_science_fixture():
                     "lng": {"value": -0.1},
                     "land_cover": {
                         "paved": {"sfr": {"value": 0.99995}},
+                        # Omitted surfaces take the model default sfr = 1/7.
+                        **{
+                            name: {"sfr": {"value": 0.0}}
+                            for name in (
+                                "bldgs",
+                                "evetr",
+                                "dectr",
+                                "grass",
+                                "bsoil",
+                                "water",
+                            )
+                        },
                     },
                     "stebbs": {
                         "temperature_air_outdoor_initial": {"value": 0.0},

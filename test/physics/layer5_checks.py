@@ -75,6 +75,13 @@ DAILYSTATE_ABSENT_UNDER_EHC: tuple[str, ...] = ("a1", "a2", "a3")
 # populates these diagnostics).
 SUEWS_ABSENT_UNDER_OBSERVED_QN: tuple[str, ...] = ("Kup", "Ldown", "Lup")
 
+# Ordinary OHM does not advance the conductive temperature diagnostic.
+# Require absence explicitly, rather than accepting either finite or missing.
+SUEWS_ABSENT_UNDER_OHM: tuple[str, ...] = tuple(
+    f"Ts_{surface}_dyohm"
+    for surface in ("Paved", "Bldgs", "EveTr", "DecTr", "Grass", "BSoil", "Water")
+)
+
 # SUEWS per-surface soil moisture deficits legitimately set to NAN
 # (-999 -> NaN) when SMDMethod == 1 (observed bulk soil moisture,
 # src/suews/src/suews_phys_waterdist.f95:970-974).
@@ -1468,6 +1475,8 @@ def assert_active_output_finiteness(
     assert "Fcld" in suews, "SUEWS: missing required output column Fcld"
     assert_forcing_cloud(suews["Fcld"], forcing, tstep=tstep)
     suews_absent: tuple[str, ...] = ()
+    if int(storage_heat) == 1:
+        suews_absent += SUEWS_ABSENT_UNDER_OHM
     if int(net_radiation) == 0 and int(snow_use) == 0:
         suews_absent += SUEWS_ABSENT_UNDER_OBSERVED_QN
     if int(soil_moisture) == 1:

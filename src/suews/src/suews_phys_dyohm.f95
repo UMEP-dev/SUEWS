@@ -1,7 +1,7 @@
 ! DyOHM coefficient and surface-temperature calculations.
 ! Scheme dispatch and common OHM flux assembly remain with their callers.
 MODULE module_phys_dyohm
-   USE module_ctrl_const_options, ONLY: SHM_DYOHM_BUILDING, SHM_STEBBS
+   USE module_ctrl_const_options, ONLY: SHM_OHM, SHM_DYOHM_BUILDING, SHM_STEBBS
    USE module_ctrl_const_allocate, ONLY: BldgSurf, nsurf
    USE module_ctrl_type, ONLY: error_state
    USE module_ctrl_error_state, ONLY: set_supy_error
@@ -266,6 +266,11 @@ CONTAINS
             )
 
             !============= calculate surface temperature based on QS ===============
+            ! Ordinary OHM does not use conductive diagnostic temperatures.
+            ! Preserve its inactive profiles for restart; output packing marks
+            ! the seven diagnostic outputs missing without changing state.
+            IF (StorageHeatMethod == SHM_OHM) RETURN
+
             ! Method 8 (dyohm_building) does not calculate DyOHM conductive
             ! surface temperatures. Method 7 leaves the building temperature
             ! to STEBBS and updates only its non-building DyOHM surfaces.

@@ -6,6 +6,7 @@ import math
 from conftest import TIMESTEPS_PER_DAY
 from layer5_checks import (
     ALWAYS_ACTIVE_NON_SUEWS_GROUPS,
+    SUEWS_ABSENT_UNDER_OHM,
     SUEWS_MISSING_SENTINEL,
     assert_active_output_finiteness,
     assert_dailystate_group_occurrence,
@@ -890,6 +891,7 @@ def _assert_matches_independent_oracle(
     output_step: int,
     label: str,
     native: pd.DataFrame | None = None,
+    storage_heat: StorageHeatMethod = StorageHeatMethod.OHM_WITHOUT_QF,
 ) -> tuple[pd.DatetimeIndex, pd.DatetimeIndex]:
     """Assert combined resampled index, cloud values, and group bins independently."""
     expected_bins, expected_ds_all, expected_ds_only = _independent_cloud_expectations(
@@ -899,20 +901,28 @@ def _assert_matches_independent_oracle(
     ds_all_index = pd.DatetimeIndex(expected_ds_all)
     ds_only_index = pd.DatetimeIndex(expected_ds_only)
     assert combined.index.equals(bin_index.union(ds_only_index))
+    # Fixture configuration owns this expectation, never observed native values.
+    assert storage_heat in {StorageHeatMethod.OHM_WITHOUT_QF, StorageHeatMethod.EHC}
+    diagnostic_columns = list(SUEWS_ABSENT_UNDER_OHM)
+    inactive = (
+        diagnostic_columns if storage_heat == StorageHeatMethod.OHM_WITHOUT_QF else []
+    )
+    diagnostics = combined["SUEWS"].loc[bin_index, diagnostic_columns]
+    if inactive:
+        assert diagnostics.isna().all().all(), "expected missing conductive diagnostics"
+    else:
+        values = diagnostics.to_numpy(dtype=float)
+        assert np.isfinite(values).all() and not np.equal(
+            values, SUEWS_MISSING_SENTINEL
+        ).any(), "expected finite conductive diagnostics"
+    non_cloud_frame = combined["SUEWS"].drop(columns=["Fcld", *inactive])
     for stamp, expected_val in expected_bins.items():
         actual_val = combined.loc[pd.Timestamp(stamp), ("SUEWS", "Fcld")]
         if np.isnan(expected_val):
             assert pd.isna(actual_val), f"{label}@{output_step}s {stamp}: expected NaN"
         else:
             assert actual_val == pytest.approx(expected_val, abs=1e-15, rel=0)
-        # These controlled sample runs populate every non-cloud SUEWS diagnostic.
-        # The shared structural check requires just one valid diagnostic per row.
-        non_cloud = (
-            combined["SUEWS"]
-            .drop(columns="Fcld")
-            .loc[pd.Timestamp(stamp)]
-            .to_numpy(dtype=float)
-        )
+        non_cloud = non_cloud_frame.loc[pd.Timestamp(stamp)].to_numpy(dtype=float)
         assert (
             np.isfinite(non_cloud).all()
             and not np.equal(non_cloud, SUEWS_MISSING_SENTINEL).any()
@@ -1291,6 +1301,7 @@ def _assert_active_group_mutation_rejected(
     output_step: int,
     group: str,
     label: str,
+    storage_heat: StorageHeatMethod = StorageHeatMethod.OHM_WITHOUT_QF,
     check_without_native: bool = True,
 ) -> None:
     """Verify aggregate checks reject an active-group erasure or column drop."""
@@ -1305,7 +1316,7 @@ def _assert_active_group_mutation_rejected(
         assert_output_group_occurrence(
             mutated, native, tstep=300, output_step=output_step
         )
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match=group):
         _assert_matches_independent_oracle(
             mutated,
             forcing,
@@ -1313,6 +1324,7 @@ def _assert_active_group_mutation_rejected(
             output_step=output_step,
             label=label,
             native=native,
+            storage_heat=storage_heat,
         )
 
 
@@ -1323,6 +1335,7 @@ def _assert_active_group_accepted(
     *,
     output_step: int,
     label: str,
+    storage_heat: StorageHeatMethod = StorageHeatMethod.OHM_WITHOUT_QF,
 ) -> None:
     """Verify all aggregate checks pass intact or partially-missing active groups."""
     assert_forcing_cloud(frame, forcing, tstep=300, output_step=output_step)
@@ -1337,6 +1350,7 @@ def _assert_active_group_accepted(
         output_step=output_step,
         label=label,
         native=native,
+        storage_heat=storage_heat,
     )
 
 
@@ -1347,6 +1361,7 @@ def _assert_dailystate_mutation_rejected(
     *,
     output_step: int,
     label: str,
+    storage_heat: StorageHeatMethod = StorageHeatMethod.OHM_WITHOUT_QF,
 ) -> None:
     """Verify every aggregate checker rejects a DailyState group-occurrence defect."""
     with pytest.raises(AssertionError, match="Fcld"):
@@ -1359,7 +1374,7 @@ def _assert_dailystate_mutation_rejected(
         assert_dailystate_group_occurrence(
             mutated, native, tstep=300, output_step=output_step
         )
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match="DailyState"):
         _assert_matches_independent_oracle(
             mutated,
             forcing,
@@ -1367,6 +1382,7 @@ def _assert_dailystate_mutation_rejected(
             output_step=output_step,
             label=label,
             native=native,
+            storage_heat=storage_heat,
         )
 
 
@@ -1377,6 +1393,7 @@ def _assert_dailystate_mutation_accepted(
     *,
     output_step: int,
     label: str,
+    storage_heat: StorageHeatMethod = StorageHeatMethod.OHM_WITHOUT_QF,
 ) -> None:
     """Verify group-existence checks accept legitimate partial DailyState missingness."""
     assert_forcing_cloud(mutated, forcing, tstep=300, output_step=output_step)
@@ -1393,6 +1410,7 @@ def _assert_dailystate_mutation_accepted(
         output_step=output_step,
         label=label,
         native=native,
+        storage_heat=storage_heat,
     )
 
 
@@ -1463,8 +1481,10 @@ def test_overlapping_and_exclusive_dailystate_resample_controls(seven_hour_overl
     # Confirm the 7-hour right-labelled resample aligns both DailyState rows onto
     # SUEWS bins with zero exclusive legacy left-labelled rows.
     assert pd.Timestamp("2012-01-04 21:00:00") not in combined.index
-    assert combined["SUEWS"].loc[day1_ts].notna().all()
-    assert combined["SUEWS"].loc[day2_ts].notna().all()
+    for stamp in (day1_ts, day2_ts):
+        row = combined["SUEWS"].loc[stamp]
+        assert row.loc[list(SUEWS_ABSENT_UNDER_OHM)].isna().all()
+        assert row.drop(labels=list(SUEWS_ABSENT_UNDER_OHM)).notna().all()
     assert combined["SUEWS", "Fcld"].loc[day1_ts] == pytest.approx(
         0.4, abs=1e-15, rel=0
     )
@@ -1533,6 +1553,26 @@ def test_overlapping_and_exclusive_dailystate_resample_controls(seven_hour_overl
         erased_suews.at[day2_ts, ("SUEWS", col)] = np.nan
     with pytest.raises(AssertionError, match="Fcld"):
         assert_forcing_cloud(erased_suews, forcing, tstep=300, output_step=25200)
+
+
+def test_oracle_rejects_populated_ohm_diagnostics(seven_hour_overlap_run):
+    """Matching native and aggregate corruption cannot activate OHM diagnostics."""
+    forcing, output = seven_hour_overlap_run
+    native = output.df.loc[1].copy()
+    combined = output.resample("25200s").df.loc[1].copy()
+    diagnostic_columns = [("SUEWS", col) for col in SUEWS_ABSENT_UNDER_OHM]
+    native.loc[:, diagnostic_columns] = 12.5
+    combined.loc[:, diagnostic_columns] = 12.5
+    with pytest.raises(AssertionError, match="expected missing conductive diagnostics"):
+        _assert_matches_independent_oracle(
+            combined,
+            forcing,
+            tstep=300,
+            output_step=25200,
+            label="ohm-both-diagnostics-populated",
+            native=native,
+            storage_heat=StorageHeatMethod.OHM_WITHOUT_QF,
+        )
 
 
 def test_native_dailystate_subset_origin_and_contract_boundaries(
@@ -1807,7 +1847,12 @@ def test_dailystate_occurrence_ehc_legitimate_missing_fields(
     assert native_ehc["DailyState"][["a1", "a2", "a3"]].isna().all().all()
     assert res_ehc["DailyState"][["a1", "a2", "a3"]].isna().all().all()
     _assert_dailystate_mutation_accepted(
-        res_ehc, sim_ehc.forcing.df, native_ehc, output_step=25200, label="ehc-7h"
+        res_ehc,
+        sim_ehc.forcing.df,
+        native_ehc,
+        output_step=25200,
+        label="ehc-7h",
+        storage_heat=StorageHeatMethod.EHC,
     )
     assert_output_group_occurrence(res_ehc, native_ehc, tstep=300, output_step=25200)
     _assert_dailystate_mutation_rejected(
@@ -1816,6 +1861,7 @@ def test_dailystate_occurrence_ehc_legitimate_missing_fields(
         native_ehc,
         output_step=25200,
         label="ehc-7h-overlap-erased",
+        storage_heat=StorageHeatMethod.EHC,
     )
     # Enabled EHC group erasure, full wipe, and column drops must fail.
     _assert_active_group_mutation_rejected(
@@ -1825,6 +1871,7 @@ def test_dailystate_occurrence_ehc_legitimate_missing_fields(
         output_step=25200,
         group="EHC",
         label="ehc-7h-group-overlap-erased",
+        storage_heat=StorageHeatMethod.EHC,
     )
     wiped_ehc = res_ehc.copy()
     wiped_ehc["EHC"] = np.nan
@@ -1835,6 +1882,7 @@ def test_dailystate_occurrence_ehc_legitimate_missing_fields(
         output_step=25200,
         group="EHC",
         label="ehc-7h-group-wiped",
+        storage_heat=StorageHeatMethod.EHC,
         check_without_native=False,
     )
     _assert_active_group_mutation_rejected(
@@ -1844,6 +1892,7 @@ def test_dailystate_occurrence_ehc_legitimate_missing_fields(
         output_step=25200,
         group="EHC",
         label="ehc-7h-group-dropped",
+        storage_heat=StorageHeatMethod.EHC,
         check_without_native=False,
     )
     ehc_first_col = str(res_ehc["EHC"].columns[0])
@@ -1854,7 +1903,25 @@ def test_dailystate_occurrence_ehc_legitimate_missing_fields(
         output_step=25200,
         group="EHC",
         label="ehc-7h-col-dropped",
+        storage_heat=StorageHeatMethod.EHC,
     )
+
+    # Corrupt both sources together: agreement cannot legitimise absent EHC data.
+    diagnostic_columns = [("SUEWS", col) for col in SUEWS_ABSENT_UNDER_OHM]
+    absent_native = native_ehc.copy()
+    absent_resampled = res_ehc.copy()
+    absent_native.loc[:, diagnostic_columns] = np.nan
+    absent_resampled.loc[:, diagnostic_columns] = np.nan
+    with pytest.raises(AssertionError, match="expected finite conductive diagnostics"):
+        _assert_matches_independent_oracle(
+            absent_resampled,
+            sim_ehc.forcing.df,
+            tstep=300,
+            output_step=25200,
+            label="ehc-both-diagnostics-absent",
+            native=absent_native,
+            storage_heat=StorageHeatMethod.EHC,
+        )
 
 
 def test_active_snow_group_occurrence_and_erasure_controls(

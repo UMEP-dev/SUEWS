@@ -4785,3 +4785,206 @@ def test_base_run_with_two_spellings_of_one_test_is_not_used() -> None:
     assert report.lanes["api"].comparison_reason.startswith(
         "base run not used: 1 test(s) measured more than once in the base run"
     )
+
+
+def _duration_guard_steps() -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    workflow = yaml.safe_load(
+        (REPO_ROOT / ".github/workflows/build-publish_to_pypi.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    job = workflow["jobs"]["test_duration_guard"]
+    return job, job["steps"]
+
+
+def test_duration_guard_base_run_step_wiring() -> None:
+    """The base commit's merge-queue metrics are fetched fail-soft and reach --base-run via env (#2828)."""
+    job, steps = _duration_guard_steps()
+    assert job["permissions"]["actions"] == "read"
+
+    base_step = next(s for s in steps if s.get("id") == "base_run")
+    assert base_step["name"] == "Download the base commit's merge-queue metrics"
+    assert base_step["if"] == "steps.bypass.outputs.bypass != 'true'"
+    # Fail-soft: a missing base run must never block the PR.
+    assert base_step["continue-on-error"] is True
+    assert base_step["env"] == {
+        "GH_TOKEN": "${{ github.token }}",
+        "REPO": "${{ github.repository }}",
+        "MERGE_SHA": "${{ github.sha }}",
+        "WORKFLOW_FILE": "build-publish_to_pypi.yml",
+    }
+    assert "${{" not in base_step["run"]
+    assert (REPO_ROOT / ".github/workflows" / base_step["env"]["WORKFLOW_FILE"]).is_file()
+
+    check_step = next(
+        s
+        for s in steps
+        if s.get("name") == "Check runner-normalised test durations against baseline"
+    )
+    download_steps = [
+        s for s in steps if str(s.get("uses", "")).startswith("actions/download-artifact@")
+    ]
+    assert (
+        max(steps.index(dl) for dl in download_steps)
+        < steps.index(base_step)
+        < steps.index(check_step)
+    )
+    assert check_step["env"]["BASE_RUN_FOUND"] == (
+        "${{ steps.base_run.outputs.found || 'false' }}"
+    )
+    assert "args+=(--base-run base-metrics)" in check_step["run"]
+
+
+def _write_gh_base_run_stub(bin_dir: Path) -> None:
+    """Stub `gh` answering the three calls the base-run step makes."""
+    gh_stub = bin_dir / "gh"
+    gh_stub.write_text(
+        "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n"
+        'printf "%s\\n" "$*" >> "${STUB_GH_LOG}"\n'
+        'if [ "$1" = "api" ] && [ "$2" = "repos/${REPO}/commits/${MERGE_SHA}" ]; then\n'
+        '  [ "${STUB_PARENT_FAIL:-0}" = "1" ] && { echo "api down" >&2; exit 17; }\n'
+        '  printf "%s\\n" "${STUB_PARENT_SHA}"; exit 0\n'
+        "fi\n"
+        'if [ "$1" = "api" ] && [[ "$2" == repos/${REPO}/actions/workflows/build-publish_to_pypi.yml/runs\\?event=merge_group\\&head_sha=*\\&status=success\\&per_page=1 ]]; then\n'
+        '  printf "%s\\n" "${STUB_RUN_ID}"; exit 0\n'
+        "fi\n"
+        'if [ "$1" = "run" ] && [ "$2" = "download" ]; then\n'
+        '  [ "${STUB_DOWNLOAD_FAIL:-0}" = "1" ] && { echo "no artifact" >&2; exit 1; }\n'
+        '  dest="${9}"; mkdir -p "${dest}/artefact"\n'
+        '  printf "{}\\n" > "${dest}/artefact/metrics.json"; exit 0\n'
+        "fi\n"
+        'echo "unexpected gh args: $*" >&2\n'
+        "exit 99\n",
+        encoding="utf-8",
+    )
+    gh_stub.chmod(gh_stub.stat().st_mode | stat.S_IXUSR)
+
+
+def test_duration_guard_base_run_step_finds_the_base_commit_run(
+    tmp_path: Path, workflow_bash_and_jq: tuple[str, str]
+) -> None:
+    """The step reports found=true only when the base commit's run left lane metrics."""
+    bash_bin, _ = workflow_bash_and_jq
+    _, steps = _duration_guard_steps()
+    base_step = next(s for s in steps if s.get("id") == "base_run")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _write_gh_base_run_stub(bin_dir)
+    parent = "a" * 40
+
+    def _run(case_id: str, **stub: str) -> tuple[int, str, str, Path]:
+        work = tmp_path / case_id
+        work.mkdir()
+        gh_out = work / "github_output"
+        gh_out.write_text("", encoding="utf-8")
+        log = work / "gh.log"
+        env = os.environ | {
+            "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+            "GH_TOKEN": "stub",
+            "REPO": "UMEP-dev/SUEWS",
+            "MERGE_SHA": "b" * 40,
+            "WORKFLOW_FILE": "build-publish_to_pypi.yml",
+            "GITHUB_OUTPUT": str(gh_out),
+            "STUB_GH_LOG": str(log),
+            "STUB_PARENT_SHA": parent,
+            "STUB_RUN_ID": "48600000001",
+        } | stub
+        proc = subprocess.run(
+            [bash_bin, "-e", "-o", "pipefail", "-c", base_step["run"]],
+            cwd=work,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        calls = log.read_text(encoding="utf-8") if log.exists() else ""
+        return proc.returncode, gh_out.read_text(encoding="utf-8"), calls, work
+
+    rc, out, calls, work = _run("found")
+    assert rc == 0
+    assert out == "found=true\n"
+    assert f"head_sha={parent}&" in calls
+    for lane in ("tooling", "unit", "native", "physics"):
+        assert (
+            f"run download 48600000001 -R UMEP-dev/SUEWS "
+            f"-p ci-metrics-{lane}-cp312-manylinux-x86_64* -D base-metrics/{lane}"
+        ) in calls
+        assert (work / "base-metrics" / lane / "artefact" / "metrics.json").is_file()
+
+    # No successful merge-queue run for the base commit: no download, no found.
+    rc, out, calls, _ = _run("no_run", STUB_RUN_ID="")
+    assert (rc, out) == (0, "")
+    assert "run download" not in calls
+
+    # A parent that is not a full commit SHA is never put into a query.
+    rc, out, calls, _ = _run("bad_parent", STUB_PARENT_SHA="master; echo pwned")
+    assert (rc, out) == (0, "")
+    assert "actions/workflows" not in calls
+
+    # Every lane download fails (artefacts expired): no found.
+    rc, out, _, _ = _run("expired", STUB_DOWNLOAD_FAIL="1")
+    assert (rc, out) == (0, "")
+
+    # An API error fails the step, which continue-on-error absorbs; found stays unset.
+    rc, out, _, _ = _run("api_error", STUB_PARENT_FAIL="1")
+    assert rc != 0 and out == ""
+
+
+@pytest.mark.parametrize(
+    ("found", "script_knows_base_run", "expect_base_run"),
+    [
+        ("true", True, True),
+        ("true", False, False),
+        ("false", True, False),
+    ],
+)
+def test_duration_guard_check_step_passes_base_run_only_when_usable(
+    tmp_path: Path,
+    workflow_bash_and_jq: tuple[str, str],
+    found: str,
+    script_knows_base_run: bool,
+    expect_base_run: bool,
+) -> None:
+    """--base-run is passed only with downloaded metrics and a base script that accepts it."""
+    bash_bin, _ = workflow_bash_and_jq
+    _, steps = _duration_guard_steps()
+    check_step = next(
+        s
+        for s in steps
+        if s.get("name") == "Check runner-normalised test durations against baseline"
+    )
+    lint = tmp_path / "scripts" / "lint"
+    lint.mkdir(parents=True)
+    argv_file = tmp_path / "argv.json"
+    option_line = '#     "--base-run",\n' if script_knows_base_run else ""
+    (lint / "check_test_duration.py").write_text(
+        "import json, sys\n"
+        f"{option_line}"
+        f"json.dump(sys.argv[1:], open({str(argv_file)!r}, 'w', encoding='utf-8'))\n",
+        encoding="utf-8",
+    )
+    (lint / "test_duration_baseline.json").write_text("{}", encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "python").symlink_to(sys.executable)
+    env = os.environ | {
+        "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+        "TESTS_FILES": "[]",
+        "TEST_TIER": "physics-core",
+        "BASE_RUN_FOUND": found,
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
+    }
+    proc = subprocess.run(
+        [bash_bin, "-e", "-o", "pipefail", "-c", check_step["run"]],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    argv = json.loads(argv_file.read_text(encoding="utf-8"))
+    assert ("--base-run" in argv) is expect_base_run
+    if expect_base_run:
+        assert argv[argv.index("--base-run") + 1] == "base-metrics"

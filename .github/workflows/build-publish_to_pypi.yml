@@ -1067,6 +1067,10 @@ jobs:
   # cohort in the calibrated Schema-2 baseline
   # (`scripts/lint/test_duration_baseline.json`), or leaves new/changed tests
   # over the repository's cost-marker thresholds without the matching marker.
+  # Where the successful merge_group run of the PR's base commit still has its
+  # lane metrics, the guard judges each lane against that run instead, so
+  # tests merged since the last baseline refresh are not charged to the PR
+  # (#2828); otherwise it falls back to the committed baseline.
   # It downloads both unsharded and N-sharded lane artefacts into separate
   # subdirectories (aggregating across shards after per-shard scaling), emits
   # annotations and a job summary, and updates the CI summary comment on
@@ -1106,6 +1110,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      # Read the base commit's merge-queue run and its artefacts (#2828).
+      actions: read
       pull-requests: write
       issues: write
     steps:
@@ -1192,10 +1198,54 @@ jobs:
           pattern: ci-metrics-physics-cp312-manylinux-x86_64*
           path: ci-metrics/physics
 
+      # The committed baseline is a snapshot of master, so tests merged after a
+      # refresh would count against every later PR (#2828). Fetch the lane
+      # metrics of the merge-queue run that tested the commit this PR is
+      # merged onto (the first parent of the PR merge commit), so the guard can
+      # judge the PR against that run instead. Fail-soft: with no such run
+      # (artefacts expired, a direct push, an API error), `found` stays unset
+      # and the guard judges against the committed baseline as before.
+      - name: Download the base commit's merge-queue metrics
+        id: base_run
+        if: steps.bypass.outputs.bypass != 'true'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          MERGE_SHA: ${{ github.sha }}
+          WORKFLOW_FILE: build-publish_to_pypi.yml
+        run: |
+          set -euo pipefail
+          base_sha="$(gh api "repos/${REPO}/commits/${MERGE_SHA}" --jq '.parents[0].sha')"
+          if [[ ! "$base_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::notice title=Duration guard::No base commit found for ${MERGE_SHA}; judging against the committed baseline."
+            exit 0
+          fi
+          run_id="$(gh api "repos/${REPO}/actions/workflows/${WORKFLOW_FILE}/runs?event=merge_group&head_sha=${base_sha}&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')"
+          if [[ ! "$run_id" =~ ^[0-9]+$ ]]; then
+            echo "::notice title=Duration guard::No successful merge-queue run for base commit ${base_sha}; judging against the committed baseline."
+            exit 0
+          fi
+          for lane in tooling unit native physics; do
+            gh run download "$run_id" -R "$REPO" \
+              -p "ci-metrics-${lane}-cp312-manylinux-x86_64*" \
+              -D "base-metrics/${lane}" \
+              || echo "No ${lane} metrics in merge-queue run ${run_id}."
+          done
+          if [ -n "$(find base-metrics -name '*.json' -print -quit 2>/dev/null)" ]; then
+            echo "Base commit ${base_sha}: merge-queue run ${run_id}."
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=Duration guard::Merge-queue run ${run_id} has no lane metrics left; judging against the committed baseline."
+          fi
+
       - name: Check runner-normalised test durations against baseline
         if: steps.bypass.outputs.bypass != 'true'
         shell: bash
         env:
+          # Set only when the base commit's merge-queue metrics were downloaded.
+          BASE_RUN_FOUND: ${{ steps.base_run.outputs.found || 'false' }}
           TESTS_FILES: ${{ needs.detect-changes.outputs.tests-content-files || needs.detect-changes.outputs.tests-files || '[]' }}
           # The ready PR tier selects which lanes are compared: under
           # physics-core the physics lane runs only its smoke witness, so the
@@ -1215,6 +1265,11 @@ jobs:
             args+=(--no-changed-test-files)
           else
             for f in "${files[@]}"; do args+=(--test-file "$f"); done
+          fi
+          # The base script may predate --base-run (#2828); then the guard
+          # judges against the committed baseline alone.
+          if [ "$BASE_RUN_FOUND" = "true" ] && grep -q -- '"--base-run"' scripts/lint/check_test_duration.py; then
+            args+=(--base-run base-metrics)
           fi
           python scripts/lint/check_test_duration.py ci-metrics \
             --baseline scripts/lint/test_duration_baseline.json \

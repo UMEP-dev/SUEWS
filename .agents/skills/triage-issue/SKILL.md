@@ -218,9 +218,9 @@ rubric readiness status to a verdict:
   (state the precise missing item; do not ping the reporter).
 - `needs-split` -> `needs-discussion` (propose the decomposition into focused
   child issues using the canonical decomposition table and child bodies drafted
-  from the child template in `.claude/rules/work-sizing.md`, "Canonical decomposition table and child
-  template"; autonomous `triage-issue` never auto-creates
-  issues or parent/child links -- executing a maintainer-approved decomposition
+  from the child template in `.claude/rules/work-sizing.md`, "Canonical
+  decomposition table and child template"; autonomous `triage-issue` never
+  auto-creates issues or parent/child links -- executing a maintainer-approved decomposition
   table is a separate post-approval step per `.claude/rules/work-sizing.md`,
   after which each created leaf enters the pipeline on its own).
 - `misframed` -> `triaged` via a confidence-gated body rewrite (plus a matching

@@ -16,7 +16,7 @@ and bundled.
 Calibrate **issues** and **pull requests** as two separate units: [decision: software maintainer, 2026-12-02]
 
 - **Leaf issue = unit of acceptance:** one actionable concern with a single checkable "Done" reachable by one focused PR, or -- when a split is forced -- at most a 2--3 PR stack or 2 parallel independent PRs (overturn the 2--3 PR stack bound if legitimate single-concern leaves routinely need deeper stacks).
-- **Umbrella issue = tracking parent:** a container with no single-PR "Done" state (for example a multi-subsystem sweep). It closes by its native sub-issues and checklist, never by a single PR, and **never takes direct partial-fix code PRs**. Prefer one umbrella level (umbrella -> leaf sub-issues). [decision: software maintainer, 2026-12-02]
+- **Umbrella issue = tracking parent:** a container with no single-PR "Done" state (for example a multi-subsystem sweep). It closes by its native sub-issues and checklist, never by a single PR, and **never takes direct partial-fix code PRs**. Prefer one umbrella level (umbrella -> leaf sub-issues); the one exception is a child that needs its own split ("Canonical decomposition table and child template" below). [decision: software maintainer, 2026-12-02; amended 2026-12-13]
 
 A good leaf issue:
 
@@ -155,8 +155,8 @@ external `@`-mentions); `triage-issue` uses this exact format. [decision: softwa
 | `Opens PR?` | `yes`, `no`, or `blocked` (`4-needs-science` / `4-needs-discussion`) |
 
 A child is an ordinary issue that someone may pick up without reading the
-parent, so its body follows `.github/ISSUE_TEMPLATE/general.md`, and the
-approved Done cell is its acceptance criterion. Child body template (zero
+parent, so its body follows `.github/ISSUE_TEMPLATE/general.md`, with the
+approved Done cell as its acceptance criterion. Child body template (zero
 `@`-mentions; one line per paragraph, as in `issue-description.md`): [decision: software maintainer, 2026-12-13]
 
 ```markdown
@@ -174,47 +174,47 @@ Done (approved in <link to approval comment>[, amended in <link>, <link>]):
 
 **Related**
 
-- Parent: #<parent> (<wave>)
+- Parent: #<parent> (<wave>), in addition to the native sub-issue link
 - <Depends on #N; blocks #M; related #K, where they exist.>
 ```
 
-- **The approval comment holds every body it approves.** The comment that
-  records the table also carries each child's drafted body (for example one
-  `<details>` block per child), so the `approved in` link points at the text
-  that was approved. When the bodies do not fit in one comment, continuation
-  comments with the same approver name and date carry the rest, and each
-  child's link points at the comment that holds its body. Description and Context add no fact that is not in the
-  parent, its linked decisions or the tree, and no scope or acceptance
-  criterion beyond the Done line. [decision: software maintainer, 2026-12-13]
-- **Two substitutions after approval.** When the children are created, the
-  `approved in` link and the numbers of sibling issues (referred to by their
-  table title until they exist) are filled in; nothing else in the approved
-  body changes. [procedure: Principle 2]
-- **One place for amendments.** Any later change to a child's body (a new Done
-  line, or Description, Context or Related that events have made wrong) is an
-  amendment: a delta table posted on the parent with approver name and date,
-  carrying the revised text. Its approval covers posting that comment and one
-  edit of each child it names, in which the revised text replaces the old and
-  the amendment's link is added to the `amended in` list, the only place the
-  body records amendments. Progress (what has landed, which PR is open) goes in
-  comments, not in the body. [decision: software maintainer, 2026-12-13]
+- **The approval fixes the table, not the prose.** Approving the table fixes
+  each child's title, Done line, wave and labels. Description, Context and
+  Related explain the Done line; they are shown with the table but not frozen
+  by it. [decision: software maintainer, 2026-12-13]
+- **Keep the explanation accurate.** Before and after a child is created, its
+  Description, Context and Related may be edited to stay accurate (sibling
+  issue numbers, a moved file, a superseded decision), provided the edit leaves
+  the Done text and its `approved in` line unchanged, adds no scope or
+  acceptance criterion, and states no fact that is not in the parent, its
+  linked decisions or the tree. Progress (what has landed, which PR is open)
+  goes in comments, not in the body. A child created under the earlier minimal
+  body is brought into this format the same way. [decision: software maintainer, 2026-12-13]
+- **Changes to the table go through a delta table.** A delta table uses the
+  canonical columns and is posted on the parent with approver name and date.
+  A row for a new child is created under the same four actions as the table. A
+  row for an existing child changes what the row changes (title, Done, wave or
+  labels); a changed Done text replaces the old one in the child, and the
+  delta's link is added to the `amended in` list, the only place the body
+  records amendments. [decision: software maintainer, 2026-12-13]
 - **A child that needs its own split becomes an umbrella.** When a child's
   Done line needs more PRs than the leaf split bound allows ("A right-sized
   issue" above), decompose that child under this same procedure before work
   starts, rather than running the split as unnamed waves. This second umbrella
   level is the accepted exception to "prefer one umbrella level". [decision: software maintainer, 2026-12-13]
 
-(origin: the #2618 children, whose minimal bodies gave a contributor no problem statement or context, recorded amendments in two styles, and let #2622 run as unnamed waves, 13 Dec 2026; recognised from drafted child bodies and amendment comments before `gh issue create` or a body-modifying `gh issue edit`, and during `/triage-issue`)
+(origin: the #2618 children, whose minimal bodies gave a contributor no problem statement or context, recorded amendments in two styles, and let #2622 run as unnamed waves; software maintainer decision, 13 Dec 2026; recognised from drafted or edited child bodies before `gh issue create` or a body-modifying `gh issue edit`, and during `/triage-issue`)
 
-Maintainer approval of the table and the child bodies drafted with it
-(recorded by posting the scrubbed table and the bodies with approver name and
-date as a comment on the parent issue) covers exactly four actions: (1) posting that comment on the
-parent, (2) creating each listed sub-issue with its approved body, (3) linking them via GitHub
-native `Sub-issues`, and (4) updating and ticking the parent body checklist
-(`- [ ] #N <task-id>: <title>`) as each leaf closes. Approval **never** covers
-merging, enqueueing, closing issues, or work outside a leaf's approved Done line
-(newly discovered scope enters a delta table). A status diagram (for example a
-mermaid graph with todo/wip/done/blocked classes) on the parent is optional. [decision: software maintainer, 2026-12-02; amended 2026-12-13] [procedure: Principle 2]
+Maintainer approval of the table (recorded by posting the scrubbed table with
+approver name and date as a comment on the parent issue) covers exactly four
+actions: (1) posting that table comment on the parent, (2) creating each listed
+sub-issue from the child template, with the drafted body shown alongside the
+table, (3) linking them via GitHub native `Sub-issues`, and (4) updating and
+ticking the parent body checklist (`- [ ] #N <task-id>: <title>`) as each leaf
+closes. Approval **never** covers merging, enqueueing, closing issues, or work
+outside a leaf's approved Done line (newly discovered scope enters a delta
+table). A status diagram (for example a mermaid graph with todo/wip/done/blocked
+classes) on the parent is optional. [decision: software maintainer, 2026-12-02; amended 2026-12-13] [procedure: Principle 2]
 
 ### Tripwire and legacy-bucket cutoff
 

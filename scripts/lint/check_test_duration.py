@@ -340,6 +340,12 @@ class LaneResult:
     base_reading_ratio: float | None = None
     head_reading_ratio: float | None = None
     base_measured_count: int | None = None
+    # The two-band per-artefact scales, kept when a hardware-kind judgement
+    # replaces ``artefacts`` so that a base-run comparison falling back to
+    # two-band scaling reports the factors it actually used.
+    two_band_artefacts: tuple[ArtefactScale, ...] = field(
+        default=(), repr=False, compare=False
+    )
 
     def comparison_summary(self) -> str:
         """Name the comparison that judged this lane, as ASCII plain text."""
@@ -369,9 +375,10 @@ class LaneResult:
                 if self.two_band_delta_ratio is None
                 else f"; two-band reads {_format_signed_pct(self.two_band_delta_ratio)}"
             )
+            reason = f"; {self.comparison_reason}" if self.comparison_reason else ""
             return (
                 f"hardware kind '{_sanitise_filename(self.hardware_kind or '')}' "
-                f"({self.kind_source_runs} baseline runs{two_band})"
+                f"({self.kind_source_runs} baseline runs{two_band}{reason})"
             )
         if self.comparison == COMPARISON_TWO_BAND:
             reason = f" ({self.comparison_reason})" if self.comparison_reason else ""
@@ -388,6 +395,27 @@ class LaneResult:
         if len(factors) == 1:
             return f"{factors[0]:.2f}x"
         return f"{min(factors):.2f}x..{max(factors):.2f}x ({len(factors)} shards)"
+
+
+def _denominator_name(res: LaneResult) -> str:
+    """Name what a compared lane's total was judged against."""
+    return "base run" if res.comparison == COMPARISON_BASE_RUN else "baseline"
+
+
+def _contributor_scaling_note(res: LaneResult) -> str:
+    """Say how contributor tables were scaled when the lane total used another comparison.
+
+    Contributor tables always use two-band scaling against the committed
+    per-test costs; the note appears when the lane total was judged otherwise.
+    """
+    if res.comparison == COMPARISON_BASE_RUN:
+        return (
+            " (two-band scaling against the committed per-test costs; the lane "
+            "total was compared with the base commit's run)"
+        )
+    if res.comparison == COMPARISON_KIND:
+        return " (two-band scaling; the lane total used its hardware kind)"
+    return ""
 
 
 @dataclass(frozen=True)
@@ -748,11 +776,7 @@ class DurationReport:
         for lane, res in self.lanes.items():
             if not res.regressed:
                 continue
-            scaling = (
-                " (two-band scaling; the lane total used its hardware kind)"
-                if res.comparison == COMPARISON_KIND
-                else ""
-            )
+            scaling = _contributor_scaling_note(res)
             if res.top_changed_tests:
                 lines.extend([
                     "",
@@ -803,7 +827,7 @@ class DurationReport:
             assert res.scaled_total_seconds is not None and res.delta_ratio is not None
             msg = (
                 f"{res.lane} lane normalised call CPU-s is "
-                f"{_format_signed_pct(res.delta_ratio)} vs baseline "
+                f"{_format_signed_pct(res.delta_ratio)} vs {_denominator_name(res)} "
                 f"({res.scaled_total_seconds:.1f} s vs {res.baseline_total_seconds:.1f} s, "
                 f"threshold +{threshold_pct:g}%, runner {res.factor_summary()}, "
                 f"compared with {res.comparison_summary()}; "
@@ -3100,6 +3124,7 @@ def _compare_with_kind(
         kind_source_runs=kind_base.source_run_count,
         comparison_reason=None,
         two_band_delta_ratio=result.delta_ratio,
+        two_band_artefacts=result.artefacts,
     )
 
 
@@ -3200,8 +3225,10 @@ def _compare_with_base_run(
         base_total = base_result.scaled_total_seconds
         head_reading = result.delta_ratio
         base_reading = base_result.delta_ratio
+        artefacts = result.artefacts
     else:
         estimator = COMPARISON_TWO_BAND
+        artefacts = result.two_band_artefacts or result.artefacts
         head_total = _two_band_total(head_scaled)
         base_total = _two_band_total(base_scaled)
         head_reading = (
@@ -3227,9 +3254,13 @@ def _compare_with_base_run(
         scaled_total_seconds=head_total,
         delta_ratio=delta_ratio,
         regressed=regressed,
+        artefacts=artefacts,
         comparison=COMPARISON_BASE_RUN,
         comparison_reason=None,
         hardware_kind=result.hardware_kind if estimator == COMPARISON_KIND else None,
+        kind_source_runs=(
+            result.kind_source_runs if estimator == COMPARISON_KIND else None
+        ),
         base_estimator=estimator,
         base_reading_ratio=base_reading,
         head_reading_ratio=head_reading,
@@ -3728,16 +3759,24 @@ def _emit_cli_output(
             print(command)
 
 
-def _emit_cli_error(prefix: str, exc: BaseException, *, emit_annotations: bool) -> None:
-    """Print a sanitised error line, guarded by ``::stop-commands::`` when emitting annotations."""
+def _emit_cli_line(line: str, *, emit_annotations: bool) -> None:
+    """Print one sanitised line, guarded by ``::stop-commands::`` when emitting annotations."""
     stop_token = (
         f"end-duration-guard-{secrets.token_hex(12)}" if emit_annotations else None
     )
     if stop_token is not None:
         print(f"::stop-commands::{stop_token}")
-    print(f"[X] {prefix}{_sanitise_identifier(str(exc))}")
+    print(line)
     if stop_token is not None:
         print(f"::{stop_token}::")
+
+
+def _emit_cli_error(prefix: str, exc: BaseException, *, emit_annotations: bool) -> None:
+    """Print a sanitised error line, guarded by ``::stop-commands::`` when emitting annotations."""
+    _emit_cli_line(
+        f"[X] {prefix}{_sanitise_identifier(str(exc))}",
+        emit_annotations=emit_annotations,
+    )
 
 
 def _run_write_baseline(args: argparse.Namespace) -> int:
@@ -3834,10 +3873,12 @@ def main(argv: list[str] | None = None) -> int:
             )
         except cost_markers.UnsupportedMetricsSchema as exc:
             # The base run only sharpens the comparison; without it every
-            # lane keeps its committed-baseline judgement.
-            print(
+            # lane keeps its committed-baseline judgement.  The message
+            # carries artefact data, so it goes through the same guarded
+            # output as every other diagnostic.
+            _emit_cli_line(
                 f"[skip] base run not used: {_sanitise_identifier(str(exc))}",
-                file=sys.stderr,
+                emit_annotations=args.annotations,
             )
             base_artefacts = []
 

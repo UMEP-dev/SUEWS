@@ -4025,18 +4025,50 @@ def test_lane_the_base_run_cannot_judge_keeps_the_committed_baseline() -> None:
     assert lane.regressed
     assert lane.comparison_reason.startswith("base run not used: no api artefacts")
 
-    # Too few references in the base run: the base lane cannot be scaled.
+    # The base run measures enough tests (40, the baseline's count) but keeps
+    # only 2 of the 5 references needed to scale it.
+    refs = list(baseline.lanes["api"].reference_tests.items())
     starved = _artefact_from_costs(
         "api-cp312-manylinux-x86_64.json",
         "api",
-        [("test/core/test_ref_00.py::test_r", 2.0, ("api",))],
+        [(nid, cpu, ("api",)) for nid, cpu in refs[:2]]
+        + [
+            (f"test/core/test_novel_{i:02d}.py::test_n", 1.0, ("api",))
+            for i in range(38)
+        ],
+    )
+    assert (
+        guard.check_durations([starved], baseline, changed_test_files=[])
+        .lanes["api"]
+        .reason_code
+        == "insufficient_references"
     )
     short = guard.check_durations(
         [head], baseline, changed_test_files=[], base_artefacts=[starved]
     )
-    assert short.lanes["api"].comparison == guard.COMPARISON_TWO_BAND
-    assert short.lanes["api"].comparison_reason.startswith("base run not used: base run lane")
-    assert short.lanes["api"].base_estimator is None
+    lane = short.lanes["api"]
+    assert lane.comparison == guard.COMPARISON_TWO_BAND
+    assert lane.comparison_reason.startswith(
+        "base run not used: base run lane unavailable "
+        "(too few unchanged reference matches"
+    )
+    assert lane.base_estimator is None
+    assert lane.regressed is plain.lanes["api"].regressed is True
+    assert lane.delta_ratio == pytest.approx(plain.lanes["api"].delta_ratio)
+
+    # A base run measuring too few tests is a separate failure: low coverage.
+    sparse = _artefact_from_costs(
+        "api-cp312-manylinux-x86_64.json",
+        "api",
+        [(nid, cpu, ("api",)) for nid, cpu in refs[:10]],
+    )
+    thin = guard.check_durations(
+        [head], baseline, changed_test_files=[], base_artefacts=[sparse]
+    )
+    assert thin.lanes["api"].comparison_reason.startswith(
+        "base run not used: base run lane unavailable (incomplete lane coverage"
+    )
+    assert thin.lanes["api"].regressed is True
 
     # Without base artefacts the report is unchanged from the committed-baseline one.
     assert plain.lanes["api"].comparison == guard.COMPARISON_TWO_BAND
@@ -4089,3 +4121,182 @@ def test_cli_base_run_judges_schema2_lanes_against_the_base_commit(
     assert payload["lanes"]["unit"]["delta_percent"] == pytest.approx(0.0, abs=0.01)
     assert payload["lanes"]["unit"]["base_reading_percent"] > 10.0
     assert "base commit's run" in out
+
+
+def _without_lane(run: Path, lane: str) -> Path:
+    """Remove one lane's artefacts from a written run."""
+    for path in sorted((run / lane).rglob("*.json")):
+        path.unlink()
+    return run
+
+
+def _base_run_judgement(
+    tmp_path: Path, head_kind: str | None, base_kind: str | None, *, name: str
+) -> tuple[int, dict[str, Any], str, str]:
+    """Judge a ``head_kind`` run against a ``base_kind`` base run under schema 3."""
+    v3 = _write_kind_baseline(tmp_path)
+    head = _write_kind_run(tmp_path / name / "7101", head_kind)
+    base = _write_kind_run(tmp_path / name / "7102", base_kind)
+    rc, payload, markdown = _judge(
+        head, v3, "--no-changed-test-files", "--base-run", str(base)
+    )
+    return rc, payload, markdown, str(base)
+
+
+def test_schema3_base_run_on_the_same_kind_uses_the_kind_on_both_sides(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Head and base on one qualifying kind: both totals are kind-scaled (#2828)."""
+    rc, payload, markdown, _ = _base_run_judgement(
+        tmp_path, _SLOW_KIND, _SLOW_KIND, name="same"
+    )
+    out = capsys.readouterr().out
+    tooling = payload["lanes"]["tooling"]
+    assert rc == 0
+    assert tooling["comparison"] == "base-run"
+    assert tooling["base_estimator"] == "hardware-kind"
+    assert tooling["hardware_kind"] == _SLOW_KIND
+    assert tooling["kind_source_runs"] == 5
+    assert tooling["delta_percent"] == pytest.approx(0.0, abs=0.01)
+    # Each side reads ~0 against its own kind.
+    assert tooling["head_reading_percent"] == pytest.approx(0.0, abs=0.01)
+    assert tooling["base_reading_percent"] == pytest.approx(0.0, abs=0.01)
+    # The reported factors are the kind scales that judged the lane.
+    assert tooling["artefacts"][0]["runner_factor"] == pytest.approx(1.0)
+    assert f"base commit's run (hardware kind '{_SLOW_KIND}'" in markdown
+    assert "base run" in out
+
+
+def test_schema3_base_run_on_different_kinds_uses_two_band_on_both_sides(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Head and base on different kinds: never compare a kind total with a two-band one.
+
+    A slow-kind head reads ~0% against its kind and the fast-kind base ~0%
+    against its own, so a mixed comparison would pass; two-band on both
+    sides keeps the slow runner's family lag visible, as the head's own
+    two-band reading against the committed baseline does.
+    """
+    v2 = _write_kind_baseline(tmp_path / "v2", schema=2)
+    capsys.readouterr()
+    rc, payload, markdown, base = _base_run_judgement(
+        tmp_path, _SLOW_KIND, _FAST_KIND, name="mixed"
+    )
+    tooling = payload["lanes"]["tooling"]
+    assert tooling["comparison"] == "base-run"
+    assert tooling["base_estimator"] == "two-band"
+    assert tooling["hardware_kind"] is None
+    assert tooling["kind_source_runs"] is None
+    head_two_band = tooling["head_reading_percent"] / 100.0
+    base_two_band = tooling["base_reading_percent"] / 100.0
+    assert head_two_band > 0.10
+    # JSON percentages carry two decimals.
+    assert tooling["delta_percent"] == pytest.approx(
+        ((1.0 + head_two_band) / (1.0 + base_two_band) - 1.0) * 100.0, abs=0.02
+    )
+    assert tooling["regressed"] is True and rc == 1
+    # The factors are the two-band ones, as a schema 2 judgement reports them.
+    head = tmp_path / "mixed" / "7101"
+    _, two_band_payload, _ = _judge(head, v2)
+    assert [a["runner_factor"] for a in tooling["artefacts"]] == pytest.approx(
+        [a["runner_factor"] for a in two_band_payload["lanes"]["tooling"]["artefacts"]]
+    )
+    assert "two-band scaling against the committed per-test costs" in markdown
+    capsys.readouterr()
+
+
+@pytest.mark.parametrize(
+    ("head_kind", "base_kind"),
+    [(_SLOW_KIND, None), (None, _SLOW_KIND)],
+    ids=["only-head-qualifies", "only-base-qualifies"],
+)
+def test_schema3_base_run_with_one_side_on_a_kind_uses_two_band_on_both(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    head_kind: str | None,
+    base_kind: str | None,
+) -> None:
+    """Only one side qualifies for a kind: both totals use two-band scaling."""
+    _, payload, _, _ = _base_run_judgement(
+        tmp_path, head_kind, base_kind, name="one"
+    )
+    capsys.readouterr()
+    tooling = payload["lanes"]["tooling"]
+    assert tooling["comparison"] == "base-run"
+    assert tooling["base_estimator"] == "two-band"
+    assert tooling["hardware_kind"] is None and tooling["kind_source_runs"] is None
+    head_two_band = tooling["head_reading_percent"] / 100.0
+    base_two_band = tooling["base_reading_percent"] / 100.0
+    # JSON percentages carry two decimals.
+    assert tooling["delta_percent"] == pytest.approx(
+        ((1.0 + head_two_band) / (1.0 + base_two_band) - 1.0) * 100.0, abs=0.02
+    )
+
+
+def test_schema3_missing_base_lane_keeps_the_kind_judgement_and_says_why(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A qualifying head lane with no base lane keeps its kind judgement, naming the fallback."""
+    v3 = _write_kind_baseline(tmp_path)
+    head = _write_kind_run(tmp_path / "gone" / "7201", _SLOW_KIND)
+    base = _without_lane(
+        _write_kind_run(tmp_path / "gone" / "7202", _SLOW_KIND), "tooling"
+    )
+    capsys.readouterr()
+    rc, payload, markdown = _judge(
+        head, v3, "--no-changed-test-files", "--base-run", str(base)
+    )
+    out = capsys.readouterr().out
+    tooling = payload["lanes"]["tooling"]
+    assert rc == 0
+    assert tooling["comparison"] == "hardware-kind"
+    assert tooling["base_estimator"] is None
+    reason = "base run not used: no tooling artefacts in the base run"
+    assert tooling["comparison_reason"] == reason
+    assert reason in markdown
+    assert reason in out
+    # The other lanes still use the base run.
+    assert payload["lanes"]["native"]["comparison"] == "base-run"
+
+
+def test_unsupported_base_run_schema_is_reported_inside_stop_commands(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An unreadable base-run schema is a guarded notice, not a failure, under --annotations."""
+    baseline_path = tmp_path / "baseline.json"
+    guard.write_baseline(_synthetic_baseline(), baseline_path)
+    head = tmp_path / "head"
+    head.mkdir()
+    _write_artefact(
+        head / "api-cp312-manylinux-x86_64.json",
+        [_record("test/core/test_x.py::test_1", call=2.0)],
+    )
+    bad_base = tmp_path / "base"
+    bad_base.mkdir()
+    name = (
+        "api[click](https__evil.test)~bad.json"
+        if sys.platform == "win32"
+        else "api\n::error title=forged::pwned.json"
+    )
+    (bad_base / name).write_text(
+        json.dumps({"schema_version": 99, "tests": [_record("t.py::t", call=1.0)]}),
+        encoding="utf-8",
+    )
+    guard.main([
+        str(head),
+        "--baseline",
+        str(baseline_path),
+        "--no-changed-test-files",
+        "--base-run",
+        str(bad_base),
+        "--annotations",
+    ])
+    captured = capsys.readouterr()
+    lines = captured.out.splitlines()
+    assert captured.err == ""
+    assert not any(line.lstrip().startswith("::error") for line in lines), lines
+    notice = next(i for i, line in enumerate(lines) if "base run not used" in line)
+    starts = [i for i, line in enumerate(lines) if line.startswith("::stop-commands::")]
+    assert any(start < notice for start in starts), lines
+    token = lines[max(i for i in starts if i < notice)].removeprefix("::stop-commands::")
+    assert f"::{token}::" in lines[notice + 1 :]

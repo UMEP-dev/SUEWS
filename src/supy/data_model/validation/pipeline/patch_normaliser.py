@@ -571,6 +571,8 @@ def _finish_atomic_write(working, tokens, opened, ancestors, patch):
 
 def _creation_boundary(working, tokens, created_ancestors, first_created):
     """Only a contiguous chain of implicitly created parents shares ownership."""
+    if first_created and first_created[1]:
+        return first_created
     boundary = first_created
     depth = len(first_created[0]) - 1 if first_created else len(tokens) - 1
     while depth >= 1:
@@ -579,6 +581,8 @@ def _creation_boundary(working, tokens, created_ancestors, first_created):
         if tracked is None or read_raw_tokens(working, prefix) is not tracked[0]:
             break
         boundary = tracked[1]
+        if boundary[1]:
+            break
         depth -= 1
     return boundary
 

@@ -54,6 +54,7 @@ from .document import (
     ConfigPatch,
     _apply_verified_patches_in_place,
     _assert_no_aliased_containers,
+    _prepare_working_dict,
     site_gridid as _doc_site_gridid,
     thaw_copy,
 )
@@ -1777,10 +1778,10 @@ def apply_science_suggestions(
             yaml_data, start_date, model_year, errors=errors
         )
     if not suggestions:
-        return thaw_copy(yaml_data), []
+        return _prepare_working_dict(yaml_data), []
 
     _assert_no_aliased_containers(yaml_data)
-    copied = thaw_copy(yaml_data)
+    copied = _prepare_working_dict(yaml_data)
     try:
         suggestions = list(
             _current_suggestions(copied, suggestions, start_date, model_year, errors)
@@ -1791,7 +1792,7 @@ def apply_science_suggestions(
         errors.append(
             rule_crash_result("patch application", "apply_science_suggestions", exc)
         )
-        return thaw_copy(yaml_data), []
+        return _prepare_working_dict(yaml_data), []
     patches: List[ConfigPatch] = [
         patch for item in suggestions for patch in item.patches
     ]
@@ -1815,7 +1816,7 @@ def apply_science_suggestions(
         conflicts = detect_patch_conflicts(patches, target=copied)
         if conflicts:
             _record_or_raise_patch_conflicts(conflicts, errors)
-            return thaw_copy(yaml_data), []
+            return _prepare_working_dict(yaml_data), []
         # _current_suggestions already replanned with the current date and year.
         _apply_verified_patches_in_place(copied, patches)
         return copied, applied_adjustments
@@ -1828,7 +1829,7 @@ def apply_science_suggestions(
         errors.append(
             rule_crash_result("patch application", "apply_science_suggestions", exc)
         )
-        return thaw_copy(yaml_data), []
+        return _prepare_working_dict(yaml_data), []
 
 
 def create_science_report(

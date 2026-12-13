@@ -4411,3 +4411,41 @@ def test_r24_replay_and_conflicts_use_the_written_copy(monkeypatch):
     assert len(seen) == 2 and all(state is updated for state in seen)
     assert data["sites"][0]["initial_states"]["paved"]["soilstore"] == 150
     assert updated["sites"][0]["initial_states"]["paved"]["soilstore"] == 100
+
+
+def test_r25_partial_undo_preserves_explicit_null_branch():
+    data = {}
+    patches = normalise_patches(
+        [
+            ConfigPatch("a.sub", "set", None, replace_raw=True),
+            ConfigPatch("a.sub.y", "set", 2),
+        ],
+        data,
+    )
+    apply_patches_in_place(data, patches)
+    assert data == {"a": {"sub": {"y": {"value": 2}}}}
+    apply_patches_in_place(data, invert_patches([patches[1]]))
+    assert data == {"a": {"sub": None}}
+    apply_patches_in_place(data, invert_patches([patches[0]]))
+    assert data == {}
+
+
+def test_r25_selected_science_suggestion_preserves_tuple_input(monkeypatch):
+    monkeypatch.setattr(
+        science_checks, "get_mean_monthly_air_temperature", lambda *_: 20
+    )
+    data = _r15_sites()
+    row = data["sites"][0]
+    row["properties"].update(lat=51, lng=0)
+    row["initial_states"]["paved"].update(temperature=(10,) * 5, tsfc=14)
+    date = "2012-01-01"
+    item = next(
+        s
+        for s in collect_science_suggestions(data, date, 2012)
+        if s.parameter == "initial_states.paved"
+    )
+    updated, applied = apply_science_suggestions(data, [item], date, 2012)
+    assert len(applied) == 1
+    assert updated["sites"][0]["initial_states"]["paved"]["temperature"] == [20] * 5
+    assert updated["sites"][0]["initial_states"]["paved"]["tsfc"] == 20
+    assert data["sites"][0]["initial_states"]["paved"]["temperature"] == (10,) * 5

@@ -1,0 +1,772 @@
+{
+ "alternatives": {
+  "CoolingSetpointProfile": {
+   "const": {}
+  },
+  "HeatingSetpointProfile": {
+   "const": {}
+  },
+  "HourlyProfile": {
+   "const": {}
+  },
+  "TenMinuteProfile": {
+   "const": {}
+  }
+ },
+ "bookkeeping": {
+  "_auto_generate_annotated": {
+   "type": "boolean"
+  },
+  "_yaml_path": {
+   "type": "string"
+  }
+ },
+ "exclusive": {},
+ "ignored_extra_transforms": [],
+ "package": {
+  "exclude_newer": "2026-04-03T22:43:31Z",
+  "name": "supy",
+  "version": "2026.4.3",
+  "wheel": "supy-2026.4.3-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+  "wheel_sha256": "5ea111036ac76dee52dff5672b5b5629ad54082f23f72747c9238cc8fc4ab356"
+ },
+ "properties": {
+  "InitialStateBldgs": {
+   "temperature": {
+    "anyOf": [
+     {
+      "additionalProperties": false,
+      "properties": {
+       "ref": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/Reference"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "value": {
+        "items": {
+         "type": "number"
+        },
+        "maxItems": 5,
+        "minItems": 5,
+        "type": "array"
+       }
+      },
+      "required": [
+       "value"
+      ],
+      "type": "object"
+     },
+     {
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 5,
+      "minItems": 5,
+      "type": "array"
+     }
+    ],
+    "default": [
+     15.0,
+     15.0,
+     15.0,
+     15.0,
+     15.0
+    ],
+    "description": "Initial temperature for each thermal layer",
+    "display_name": "Temperature",
+    "title": "Temperature",
+    "unit": "degC"
+   }
+  },
+  "InitialStateBsoil": {
+   "temperature": {
+    "anyOf": [
+     {
+      "additionalProperties": false,
+      "properties": {
+       "ref": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/Reference"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "value": {
+        "items": {
+         "type": "number"
+        },
+        "maxItems": 5,
+        "minItems": 5,
+        "type": "array"
+       }
+      },
+      "required": [
+       "value"
+      ],
+      "type": "object"
+     },
+     {
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 5,
+      "minItems": 5,
+      "type": "array"
+     }
+    ],
+    "default": [
+     15.0,
+     15.0,
+     15.0,
+     15.0,
+     15.0
+    ],
+    "description": "Initial temperature for each thermal layer",
+    "display_name": "Temperature",
+    "title": "Temperature",
+    "unit": "degC"
+   }
+  },
+  "InitialStateDectr": {
+   "temperature": {
+    "anyOf": [
+     {
+      "additionalProperties": false,
+      "properties": {
+       "ref": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/Reference"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "value": {
+        "items": {
+         "type": "number"
+        },
+        "maxItems": 5,
+        "minItems": 5,
+        "type": "array"
+       }
+      },
+      "required": [
+       "value"
+      ],
+      "type": "object"
+     },
+     {
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 5,
+      "minItems": 5,
+      "type": "array"
+     }
+    ],
+    "default": [
+     15.0,
+     15.0,
+     15.0,
+     15.0,
+     15.0
+    ],
+    "description": "Initial temperature for each thermal layer",
+    "display_name": "Temperature",
+    "title": "Temperature",
+    "unit": "degC"
+   }
+  },
+  "InitialStateEvetr": {
+   "temperature": {
+    "anyOf": [
+     {
+      "additionalProperties": false,
+      "properties": {
+       "ref": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/Reference"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "value": {
+        "items": {
+         "type": "number"
+        },
+        "maxItems": 5,
+        "minItems": 5,
+        "type": "array"
+       }
+      },
+      "required": [
+       "value"
+      ],
+      "type": "object"
+     },
+     {
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 5,
+      "minItems": 5,
+      "type": "array"
+     }
+    ],
+    "default": [
+     15.0,
+     15.0,
+     15.0,
+     15.0,
+     15.0
+    ],
+    "description": "Initial temperature for each thermal layer",
+    "display_name": "Temperature",
+    "title": "Temperature",
+    "unit": "degC"
+   }
+  },
+  "InitialStateGrass": {
+   "temperature": {
+    "anyOf": [
+     {
+      "additionalProperties": false,
+      "properties": {
+       "ref": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/Reference"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "value": {
+        "items": {
+         "type": "number"
+        },
+        "maxItems": 5,
+        "minItems": 5,
+        "type": "array"
+       }
+      },
+      "required": [
+       "value"
+      ],
+      "type": "object"
+     },
+     {
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 5,
+      "minItems": 5,
+      "type": "array"
+     }
+    ],
+    "default": [
+     15.0,
+     15.0,
+     15.0,
+     15.0,
+     15.0
+    ],
+    "description": "Initial temperature for each thermal layer",
+    "display_name": "Temperature",
+    "title": "Temperature",
+    "unit": "degC"
+   }
+  },
+  "InitialStatePaved": {
+   "temperature": {
+    "anyOf": [
+     {
+      "additionalProperties": false,
+      "properties": {
+       "ref": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/Reference"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "value": {
+        "items": {
+         "type": "number"
+        },
+        "maxItems": 5,
+        "minItems": 5,
+        "type": "array"
+       }
+      },
+      "required": [
+       "value"
+      ],
+      "type": "object"
+     },
+     {
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 5,
+      "minItems": 5,
+      "type": "array"
+     }
+    ],
+    "default": [
+     15.0,
+     15.0,
+     15.0,
+     15.0,
+     15.0
+    ],
+    "description": "Initial temperature for each thermal layer",
+    "display_name": "Temperature",
+    "title": "Temperature",
+    "unit": "degC"
+   }
+  },
+  "InitialStateWater": {
+   "temperature": {
+    "anyOf": [
+     {
+      "additionalProperties": false,
+      "properties": {
+       "ref": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/Reference"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "value": {
+        "items": {
+         "type": "number"
+        },
+        "maxItems": 5,
+        "minItems": 5,
+        "type": "array"
+       }
+      },
+      "required": [
+       "value"
+      ],
+      "type": "object"
+     },
+     {
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 5,
+      "minItems": 5,
+      "type": "array"
+     }
+    ],
+    "default": [
+     15.0,
+     15.0,
+     15.0,
+     15.0,
+     15.0
+    ],
+    "description": "Initial temperature for each thermal layer",
+    "display_name": "Temperature",
+    "title": "Temperature",
+    "unit": "degC"
+   }
+  },
+  "InitialStates": {
+   "hdd_id": {
+    "anyOf": [
+     {
+      "$ref": "#/$defs/HDD_ID",
+      "description": "Heating degree days and meteorological tracking parameters (internal use only)",
+      "display_name": "Heating Degree Days ID",
+      "internal_only": true
+     },
+     {
+      "anyOf": [
+       {
+        "maxItems": 11,
+        "type": "array"
+       },
+       {
+        "minItems": 12,
+        "prefixItems": [
+         {
+          "default": 0.0,
+          "description": "Current day's heating degree days accumulation [degC]",
+          "display_name": "Heating Degree Days Accumulation",
+          "internal_only": true,
+          "title": "Hdd Accum",
+          "type": "number",
+          "unit": "degC"
+         },
+         {
+          "default": 0.0,
+          "description": "Current day's cooling degree days accumulation [degC]",
+          "display_name": "Cooling Degree Days Accumulation",
+          "internal_only": true,
+          "title": "Cdd Accum",
+          "type": "number",
+          "unit": "degC"
+         },
+         {
+          "default": 0.0,
+          "description": "Current day's temperature accumulation for daily mean [degC]",
+          "display_name": "Temperature Accumulation",
+          "internal_only": true,
+          "title": "Temp Accum",
+          "type": "number",
+          "unit": "degC"
+         },
+         {
+          "default": 0.0,
+          "description": "5-day running mean temperature accumulation [degC]",
+          "display_name": "5-Day Temperature Accumulation",
+          "internal_only": true,
+          "title": "Temp 5Day Accum",
+          "type": "number",
+          "unit": "degC"
+         },
+         {
+          "default": 0.0,
+          "description": "Current day's precipitation total [mm]",
+          "display_name": "Precipitation Accumulation",
+          "internal_only": true,
+          "title": "Precip Accum",
+          "type": "number",
+          "unit": "mm"
+         },
+         {
+          "default": 0.0,
+          "description": "Days since rain counter (current) [d]",
+          "display_name": "Days Since Rain (Accumulator)",
+          "internal_only": true,
+          "title": "Days Since Rain Accum",
+          "type": "number",
+          "unit": "d"
+         },
+         {
+          "default": 0.0,
+          "description": "Previous day's heating degree days for QF calculations [degC]",
+          "display_name": "Daily Heating Degree Days",
+          "internal_only": true,
+          "title": "Hdd Daily",
+          "type": "number",
+          "unit": "degC"
+         },
+         {
+          "default": 0.0,
+          "description": "Previous day's cooling degree days for QF calculations [degC]",
+          "display_name": "Daily Cooling Degree Days",
+          "internal_only": true,
+          "title": "Cdd Daily",
+          "type": "number",
+          "unit": "degC"
+         },
+         {
+          "default": 0.0,
+          "description": "Previous day's mean temperature for water use calculations [degC]",
+          "display_name": "Daily Mean Temperature",
+          "internal_only": true,
+          "title": "Temp Daily Mean",
+          "type": "number",
+          "unit": "degC"
+         },
+         {
+          "default": 0.0,
+          "description": "Previous 5-day running mean temperature for QF calculations [degC]",
+          "display_name": "5-Day Mean Temperature",
+          "internal_only": true,
+          "title": "Temp 5Day Mean",
+          "type": "number",
+          "unit": "degC"
+         },
+         {
+          "default": 0.0,
+          "description": "Previous day's precipitation total [mm]",
+          "display_name": "Daily Precipitation Total",
+          "internal_only": true,
+          "title": "Precip Daily Total",
+          "type": "number",
+          "unit": "mm"
+         },
+         {
+          "default": 0.0,
+          "description": "Days since rain for irrigation calculations [d]",
+          "display_name": "Days Since Rain",
+          "internal_only": true,
+          "title": "Days Since Rain",
+          "type": "number",
+          "unit": "d"
+         }
+        ],
+        "type": "array"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "SurfaceInitialState": {
+   "temperature": {
+    "anyOf": [
+     {
+      "additionalProperties": false,
+      "properties": {
+       "ref": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/Reference"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "value": {
+        "items": {
+         "type": "number"
+        },
+        "maxItems": 5,
+        "minItems": 5,
+        "type": "array"
+       }
+      },
+      "required": [
+       "value"
+      ],
+      "type": "object"
+     },
+     {
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 5,
+      "minItems": 5,
+      "type": "array"
+     }
+    ],
+    "default": [
+     15.0,
+     15.0,
+     15.0,
+     15.0,
+     15.0
+    ],
+    "description": "Initial temperature for each thermal layer",
+    "display_name": "Temperature",
+    "title": "Temperature",
+    "unit": "degC"
+   }
+  }
+ },
+ "pydantic": "2.12.5",
+ "release": "2026.4.3",
+ "rules": {
+  "enums": {
+   "EmissionsMethod": [
+    "bool",
+    "int",
+    "float"
+   ],
+   "FAIMethod": [
+    "bool",
+    "int",
+    "float"
+   ],
+   "GSModel": [
+    "bool",
+    "int",
+    "float"
+   ],
+   "HeatRoughnessMethod": [
+    "bool",
+    "int",
+    "float"
+   ],
+   "MomentumRoughnessMethod": [
+    "bool",
+    "int",
+    "float"
+   ],
+   "NetRadiationMethod": [
+    "bool",
+    "int",
+    "float"
+   ],
+   "OhmIncQf": [
+    "bool",
+    "int",
+    "float"
+   ],
+   "OutputFormat": [
+    "str"
+   ],
+   "RCMethod": [
+    "bool",
+    "int",
+    "float"
+   ],
+   "RSLLevel": [
+    "bool",
+    "int",
+    "float"
+   ],
+   "RSLMethod": [
+    "bool",
+    "int",
+    "float"
+   ],
+   "SMDMethod": [
+    "bool",
+    "int",
+    "float"
+   ],
+   "SameAlbedoRoof": [
+    "bool",
+    "int",
+    "float"
+   ],
+   "SameAlbedoWall": [
+    "bool",
+    "int",
+    "float"
+   ],
+   "SameEmissivityRoof": [
+    "bool",
+    "int",
+    "float"
+   ],
+   "SameEmissivityWall": [
+    "bool",
+    "int",
+    "float"
+   ],
+   "SetpointMethod": [
+    "bool",
+    "int",
+    "float"
+   ],
+   "SnowUse": [
+    "bool",
+    "int",
+    "float"
+   ],
+   "StabilityMethod": [
+    "bool",
+    "int",
+    "float"
+   ],
+   "StebbsMethod": [
+    "bool",
+    "int",
+    "float"
+   ],
+   "StorageHeatMethod": [
+    "bool",
+    "int",
+    "float"
+   ],
+   "TimezoneOffset": [
+    "bool",
+    "int",
+    "float"
+   ],
+   "WaterUseMethod": [
+    "bool",
+    "int",
+    "float"
+   ]
+  },
+  "folds": {},
+  "inventory": {
+   "CoolingSetpointProfile.convert_keys_to_str": "profile",
+   "HeatingSetpointProfile.convert_keys_to_str": "profile",
+   "HourlyProfile.convert_keys_to_str": "profile",
+   "InitialStateBldgs.validate_temperature": "length",
+   "InitialStateBsoil.validate_temperature": "length",
+   "InitialStateDectr.validate_temperature": "length",
+   "InitialStateEvetr.validate_temperature": "length",
+   "InitialStateGrass.validate_temperature": "length",
+   "InitialStatePaved.validate_temperature": "length",
+   "InitialStateWater.validate_temperature": "length",
+   "SUEWSConfig.convert_legacy_hdd_formats": "hdd",
+   "SiteProperties.validate_timezone": "timezone",
+   "SurfaceInitialState.validate_temperature": "length",
+   "TenMinuteProfile.convert_keys_to_str": "profile"
+  },
+  "nonnull": {
+   "InitialStateBldgs": [
+    "temperature"
+   ],
+   "InitialStateBsoil": [
+    "temperature"
+   ],
+   "InitialStateDectr": [
+    "temperature"
+   ],
+   "InitialStateEvetr": [
+    "temperature"
+   ],
+   "InitialStateGrass": [
+    "temperature"
+   ],
+   "InitialStatePaved": [
+    "temperature"
+   ],
+   "InitialStateWater": [
+    "temperature"
+   ],
+   "SurfaceInitialState": [
+    "temperature"
+   ]
+  },
+  "profiles": {
+   "CoolingSetpointProfile": {
+    "bool": true,
+    "nonfinite": true,
+    "null": true
+   },
+   "HeatingSetpointProfile": {
+    "bool": true,
+    "nonfinite": true,
+    "null": true
+   },
+   "HourlyProfile": {
+    "bool": true,
+    "nonfinite": true,
+    "null": true
+   },
+   "TenMinuteProfile": {
+    "bool": true,
+    "nonfinite": true,
+    "null": true
+   }
+  },
+  "timezone": 0.001,
+  "version": 1
+ },
+ "schema_sha256": "sha256:3ff742df0d3a7c9d7bf5f6e9a44fca9c5de1aaf1d2d015931152ca49de820487"
+}

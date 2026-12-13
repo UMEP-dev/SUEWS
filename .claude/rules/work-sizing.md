@@ -179,20 +179,27 @@ Done (approved in <link to approval comment>[, amended in <link>, <link>]):
 ```
 
 - **The approval fixes the table, not the prose.** Approving the table fixes
-  each child's title, Done line, wave, labels and `Opens PR?` cell. Description,
-  Context and Related explain the Done line; they are shown with the table but
-  not frozen by it. Where the prose and the Done line disagree, the Done line
-  governs and the prose is corrected. [decision: software maintainer, 2026-12-13;
+  each child's title, Done line and wave; its labels and `Opens PR?` value are
+  the ones the child is created with, after which status (`4-*`) and `0-*`
+  labels are kept current under `labels.md`. Description, Context and Related
+  explain the Done line; they are shown with the table but not frozen by it.
+  Where the prose and the Done line disagree, the Done line governs and the
+  prose is corrected; if the Done line is the stale one, a delta table is
+  proposed. `triage-issue`'s confidence-gated rewrite and retitle never change
+  a child's title or Done line. [decision: software maintainer, 2026-12-13;
   overturn if editable prose is found to change what a child accepts]
-- **Keep the explanation accurate.** Before and after a child is created, its
-  Description, Context and Related may be edited to stay accurate (sibling
-  issue numbers, a moved file, a superseded decision), provided the edit leaves
-  the Done text and its approval and amendment links unchanged (only a delta
-  table changes them), adds no scope or acceptance criterion, and states no
-  fact that is not in the parent, its linked decisions or the tree. Progress
-  (what has landed, which PR is open) goes in comments, not in the body. A
-  child created under the earlier minimal body is brought into this format the
-  same way. Such an edit is confidence-gated (`autonomous-workflow.md`, "Gating
+- **Keep the explanation accurate.** Before a child is created, its drafted
+  body changes only to fill placeholders (the approval link, sibling issue
+  numbers). After creation, its Description, Context and Related may be edited
+  to stay accurate (sibling issue numbers, a moved file, a superseded
+  decision), provided the edit leaves the Done text, its approval and amendment
+  links and the wave unchanged (only a delta table changes them), adds no scope
+  or acceptance criterion, and states no fact that is not in the parent, its
+  linked decisions or the tree. Progress (what has landed, which PR is open)
+  goes in comments, not in the body. A child created under the earlier minimal
+  body is brought into this format under the same conditions; its existing
+  approval and amendment links move into the one `approved in` line with their
+  targets unchanged. Such an edit is confidence-gated (`autonomous-workflow.md`, "Gating
   model"): an agent applies it unattended only when every condition in this
   bullet holds, and otherwise escalates. [decision: software maintainer, 2026-12-13]
 - **Changes to the table go through a delta table.** A delta table uses the
@@ -202,7 +209,8 @@ Done (approved in <link to approval comment>[, amended in <link>, <link>]):
   row, and, for each row naming an existing child, only the edits that row
   makes (title, Done text, wave, labels or `Opens PR?`); a changed Done text
   replaces the old one in the child, and the delta's link is added to the
-  `amended in` list, the only place the body records amendments. [decision: software maintainer, 2026-12-13]
+  `amended in` list, the only place the body records amendments. A row may
+  propose withdrawing a child; closing it stays human-gated. [decision: software maintainer, 2026-12-13]
 - **A child that needs its own split becomes an umbrella.** When a child's
   Done line needs more PRs than the leaf split bound allows ("A right-sized
   issue" above), decompose that child under this same procedure before work
@@ -221,9 +229,9 @@ table), (3) linking them via GitHub native `Sub-issues`, and (4) updating and
 ticking the parent body checklist (`- [ ] #N <task-id>: <title>`) as each leaf
 closes. An approved delta table covers the same four actions for its new rows
 and the edits its rows name for existing children ("Changes to the table go
-through a delta table" above). Approval **never** covers merging, enqueueing, closing issues, or work
-outside a leaf's approved Done line (newly discovered scope enters a delta
-table). A status diagram (for example a mermaid graph with todo/wip/done/blocked
+through a delta table" above). Approval **never** covers merging, enqueueing,
+closing issues, or work outside a leaf's approved Done line (newly discovered
+scope enters a delta table). A status diagram (for example a mermaid graph with todo/wip/done/blocked
 classes) on the parent is optional. [decision: software maintainer, 2026-12-02; amended 2026-12-13] [procedure: Principle 2]
 
 ### Tripwire and legacy-bucket cutoff

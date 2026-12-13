@@ -12,8 +12,11 @@ from __future__ import annotations
 from datetime import UTC, datetime
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import stat
+import subprocess
 import sys
 from typing import Any
 
@@ -1964,6 +1967,203 @@ def test_duration_guard_step_passes_the_pr_tier_to_the_script() -> None:
     # The pre-Schema-2 baseline fallback is gone: master carries Schema 2.
     assert "BASELINE_SCHEMA" not in check_step["run"]
     assert "GATE_AXIS_SCHEMA" not in check_step["env"]
+
+
+def test_duration_guard_bypass_label_lookup_and_skip_wiring(
+    tmp_path: Path, workflow_bash_and_jq: tuple[str, str]
+) -> None:
+    """0-ci:duration-guard-ok is read live via gh api and skips the check steps."""
+    bash_bin, _ = workflow_bash_and_jq
+    workflow = yaml.safe_load(
+        (REPO_ROOT / ".github/workflows/build-publish_to_pypi.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    triggers = workflow[True] if True in workflow else workflow["on"]
+    assert triggers["pull_request"]["types"] == [
+        "opened",
+        "synchronize",
+        "reopened",
+        "ready_for_review",
+    ]
+
+    steps = workflow["jobs"]["test_duration_guard"]["steps"]
+    assert steps[0]["with"]["ref"] == "${{ github.event.pull_request.base.sha }}"
+
+    bypass_step = next(s for s in steps if s.get("id") == "bypass")
+    assert steps.index(bypass_step) == 1
+    assert not bypass_step.get("continue-on-error", False)
+    assert "if" not in bypass_step
+    assert bypass_step["env"] == {
+        "GH_TOKEN": "${{ github.token }}",
+        "REPO": "${{ github.repository }}",
+        "PR_NUMBER": "${{ github.event.pull_request.number }}",
+        "BYPASS_LABEL": "0-ci:duration-guard-ok",
+    }
+    assert "${{" not in bypass_step["run"]
+
+    skip_cond = "steps.bypass.outputs.bypass != 'true'"
+    setup_python = next(
+        s for s in steps if str(s.get("uses", "")).startswith("actions/setup-python@")
+    )
+    assert setup_python.get("if") == skip_cond
+
+    download_steps = [
+        s
+        for s in steps
+        if str(s.get("uses", "")).startswith("actions/download-artifact@")
+    ]
+    assert len(download_steps) == 4
+    for dl in download_steps:
+        assert dl.get("if") == skip_cond, dl.get("name")
+
+    check_step = next(
+        s
+        for s in steps
+        if s.get("name") == "Check runner-normalised test durations against baseline"
+    )
+    assert check_step.get("if") == skip_cond
+    assert not check_step.get("continue-on-error", False)
+    assert "${{" not in check_step["run"]
+
+    comment_step = next(
+        s
+        for s in steps
+        if s.get("name") == "Add the duration-guard result to the CI summary comment"
+    )
+    assert comment_step["env"]["DURATION_GUARD_BYPASS"] == (
+        "${{ steps.bypass.outputs.bypass || 'false' }}"
+    )
+    assert "const bypassed = process.env.DURATION_GUARD_BYPASS === 'true';" in (
+        comment_step["with"]["script"]
+    )
+    assert "bypassed," in comment_step["with"]["script"]
+
+    download_indices = [steps.index(dl) for dl in download_steps]
+    assert (
+        1
+        < steps.index(setup_python)
+        < min(download_indices)
+        <= max(download_indices)
+        < steps.index(check_step)
+        < steps.index(comment_step)
+    )
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    gh_stub = bin_dir / "gh"
+    gh_stub.write_text(
+        "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n"
+        'expected_endpoint="repos/${EXPECTED_REPO}/issues/${EXPECTED_PR}/labels?per_page=100"\n'
+        'if [ "$#" -ne 5 ] || [ "$1" != "api" ] || [ "$2" != "--paginate" ] || '
+        '[ "$3" != "$expected_endpoint" ] || [ "$4" != "--jq" ] || '
+        '[ "$5" != "[.[].name]" ]; then\n'
+        '  echo "unexpected gh args: $*" >&2\n'
+        "  exit 99\n"
+        "fi\n"
+        'if [ "${STUB_GH_FAIL:-0}" = "1" ]; then\n'
+        '  echo "simulated API failure" >&2\n'
+        "  exit 17\n"
+        "fi\n"
+        'printf "%s\\n" "${STUB_GH_OUTPUT}"\n',
+        encoding="utf-8",
+    )
+    gh_stub.chmod(gh_stub.stat().st_mode | stat.S_IXUSR)
+
+    base_env = os.environ.copy()
+    base_env["PATH"] = f"{bin_dir}:{base_env.get('PATH', '')}"
+
+    def _run_bypass(
+        *,
+        case_id: str,
+        pr_number: str,
+        gh_output: str = "[]",
+        gh_fail: bool = False,
+    ) -> tuple[subprocess.CompletedProcess[str], str, str]:
+        gh_out = tmp_path / f"github_output_{case_id}"
+        gh_out.write_text("", encoding="utf-8")
+        summary = tmp_path / f"summary_{case_id}.md"
+        summary.write_text("", encoding="utf-8")
+        env = base_env | {
+            "GH_TOKEN": "stub",
+            "REPO": "UMEP-dev/SUEWS",
+            "EXPECTED_REPO": "UMEP-dev/SUEWS",
+            "PR_NUMBER": pr_number,
+            "EXPECTED_PR": pr_number,
+            "BYPASS_LABEL": "0-ci:duration-guard-ok",
+            "GITHUB_OUTPUT": str(gh_out),
+            "GITHUB_STEP_SUMMARY": str(summary),
+            "STUB_GH_OUTPUT": gh_output,
+            "STUB_GH_FAIL": "1" if gh_fail else "0",
+        }
+        proc = subprocess.run(
+            [bash_bin, "-e", "-o", "pipefail", "-c", bypass_step["run"]],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return (
+            proc,
+            gh_out.read_text(encoding="utf-8"),
+            summary.read_text(encoding="utf-8"),
+        )
+
+    # Full label-transition cycle on PR #42: absent -> added -> removed on manual re-runs.
+    proc, out, summary = _run_bypass(
+        case_id="42_initial_absent", pr_number="42", gh_output='["1-maintenance"]'
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert out == "bypass=false\n"
+    assert summary == ""
+
+    proc, out, summary = _run_bypass(
+        case_id="42_after_label_added",
+        pr_number="42",
+        gh_output='["1-maintenance","0-ci:duration-guard-ok"]',
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert out == "bypass=true\n"
+    assert "Skipped: PR #42 carries `0-ci:duration-guard-ok`." in summary
+
+    proc, out, summary = _run_bypass(
+        case_id="42_after_label_removed", pr_number="42", gh_output='["1-maintenance"]'
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert out == "bypass=false\n"
+    assert summary == ""
+
+    # Multi-page paginated match writes bypass=true and step summary skip notice.
+    proc, out, summary = _run_bypass(
+        case_id="43_paginated",
+        pr_number="43",
+        gh_output='["1-maintenance"]\n["0-ci:duration-guard-ok"]',
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert out == "bypass=true\n"
+    assert "Skipped: PR #43 carries `0-ci:duration-guard-ok`." in summary
+
+    # Empty or non-numeric PR_NUMBER fails closed to bypass=false.
+    for idx, bad_pr in enumerate(("", "not-a-number")):
+        proc, out, summary = _run_bypass(
+            case_id=f"bad_pr_{idx}",
+            pr_number=bad_pr,
+            gh_output='["0-ci:duration-guard-ok"]',
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert out == "bypass=false\n"
+        assert summary == ""
+
+    # API failure stops the job with its exact failure status instead of silently bypassing.
+    proc, out, summary = _run_bypass(
+        case_id="45_api_failure", pr_number="45", gh_fail=True
+    )
+    assert proc.returncode == 17, proc.stderr
+    assert "simulated API failure" in proc.stderr
+    assert "unexpected gh args" not in proc.stderr
+    assert out == ""
+    assert summary == ""
 
 
 def _write_multi_axis_run(

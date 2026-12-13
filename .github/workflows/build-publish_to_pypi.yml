@@ -1073,7 +1073,20 @@ jobs:
   # same-repository PRs (with continue-on-error on the comment step; fork PRs
   # receive the job summary and a notice). Neither the job nor the evaluation
   # step carries continue-on-error, and pr-gate depends on it on pull_request
-  # (report_scheduled_run does not).
+  # (report_scheduled_run does not). Collaborators with label permissions may
+  # apply `0-ci:duration-guard-ok` (queried live via the paginated GitHub API
+  # like `0-ci:full-matrix`, `0-ci:schema-audit-ok`, and `0-ci:encoding-audit-ok`)
+  # to skip the duration-guard check for deliberate suite growth or calibration
+  # skew while keeping `cost_markers_pr` blocking. Like `0-ci:full-matrix` and
+  # `0-physics:change`, workflow triggering stays on `[opened, synchronize,
+  # reopened, ready_for_review]` (no `labeled`/`unlabeled` events) so routine PR
+  # label edits do not cancel in-flight wheel/test runs under
+  # `cancel-in-progress: true`: after adding `0-ci:duration-guard-ok`, re-run
+  # failed jobs (or re-run `Test duration guard (Linux cp312)` / push); after
+  # removing `0-ci:duration-guard-ok` from a skipped green run, disarm
+  # auto-merge if armed and explicitly re-run `Test duration guard (Linux cp312)`
+  # or all jobs before merge (since `Re-run failed jobs` skips green jobs and
+  # `merge_group` does not run `test_duration_guard`).
   # Ordering post-ci-summary -> cost_markers_pr -> test_duration_guard (with
   # always()) prevents concurrent updates to the sticky PR comment.
   test_duration_guard:
@@ -1107,13 +1120,45 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
-      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
+      - name: Decide whether to skip (PR has 0-ci:duration-guard-ok label)
+        id: bypass
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BYPASS_LABEL: '0-ci:duration-guard-ok'
+        run: |
+          set -euo pipefail
+          if [[ ! "${PR_NUMBER:-}" =~ ^[0-9]+$ ]]; then
+            echo "No pull_request number for bypass label lookup; running duration guard."
+            echo "bypass=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          labels_json="$(gh api --paginate "repos/${REPO}/issues/${PR_NUMBER}/labels?per_page=100" --jq '[.[].name]')"
+          matched="$(printf '%s\n' "$labels_json" | jq -rs --arg wanted "$BYPASS_LABEL" '[(add // [])[] | select(. == $wanted)] | length')"
+          if [[ "$matched" -gt 0 ]]; then
+            echo "bypass=true" >> "$GITHUB_OUTPUT"
+            echo "PR #${PR_NUMBER} carries label '${BYPASS_LABEL}'; skipping duration guard."
+            {
+              echo "## Test duration guard"
+              echo ""
+              echo "Skipped: PR #${PR_NUMBER} carries \`${BYPASS_LABEL}\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "bypass=false" >> "$GITHUB_OUTPUT"
+            echo "Label '${BYPASS_LABEL}' not present on PR #${PR_NUMBER}; running duration guard."
+          fi
+
+      - if: steps.bypass.outputs.bypass != 'true'
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
         with:
           python-version: '3.12'
 
       # Pattern matches both an unsharded Linux cp312 artefact and any
       # sharded artefacts (`...-shard-K-of-N`) into separate subdirectories.
       - name: Download the Linux cp312 tooling metrics
+        if: steps.bypass.outputs.bypass != 'true'
         continue-on-error: true
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
@@ -1121,6 +1166,7 @@ jobs:
           path: ci-metrics/tooling
 
       - name: Download the Linux cp312 unit metrics
+        if: steps.bypass.outputs.bypass != 'true'
         continue-on-error: true
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
@@ -1128,6 +1174,7 @@ jobs:
           path: ci-metrics/unit
 
       - name: Download the Linux cp312 native metrics
+        if: steps.bypass.outputs.bypass != 'true'
         continue-on-error: true
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
@@ -1138,6 +1185,7 @@ jobs:
       # sharded artefacts (`...-shard-K-of-N`) into separate subdirectories,
       # isolating unsuffixed wheel-job metadata from the pytest shard JSONs.
       - name: Download the Linux cp312 physics metrics
+        if: steps.bypass.outputs.bypass != 'true'
         continue-on-error: true
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
@@ -1145,6 +1193,7 @@ jobs:
           path: ci-metrics/physics
 
       - name: Check runner-normalised test durations against baseline
+        if: steps.bypass.outputs.bypass != 'true'
         shell: bash
         env:
           TESTS_FILES: ${{ needs.detect-changes.outputs.tests-content-files || needs.detect-changes.outputs.tests-files || '[]' }}
@@ -1174,16 +1223,22 @@ jobs:
             --json duration-guard.json \
             --markdown "$GITHUB_STEP_SUMMARY"
 
+      # Loaded from the trusted base.sha checkout above, so the sticky
+      # `skipped via 0-ci:duration-guard-ok` notice renders once the updated
+      # helper is on the target base branch (against an older base branch,
+      # passing `report: null` clears any prior section cleanly).
       - name: Add the duration-guard result to the CI summary comment
         if: (success() || failure()) && github.event.pull_request.head.repo.full_name == github.repository
         continue-on-error: true
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         env:
           TEST_TIER: ${{ needs.determine_matrix.outputs.test_tier }}
+          DURATION_GUARD_BYPASS: ${{ steps.bypass.outputs.bypass || 'false' }}
         with:
           script: |
             const fs = require('fs');
-            if (!fs.existsSync('duration-guard.json')) {
+            const bypassed = process.env.DURATION_GUARD_BYPASS === 'true';
+            if (!bypassed && !fs.existsSync('duration-guard.json')) {
               core.info('No duration-guard report; comment left as it is.');
               return;
             }
@@ -1192,13 +1247,14 @@ jobs:
               core.info('postDurationGuard not yet on base branch; comment left as it is.');
               return;
             }
-            const report = JSON.parse(fs.readFileSync('duration-guard.json', 'utf8'));
+            const report = bypassed ? null : JSON.parse(fs.readFileSync('duration-guard.json', 'utf8'));
             await summaryMod.postDurationGuard({
               github,
               context,
               core,
               report,
               testTier: process.env.TEST_TIER,
+              bypassed,
             });
 
       - name: Explain why a fork PR gets no duration-guard comment

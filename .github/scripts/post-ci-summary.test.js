@@ -486,6 +486,66 @@ test('postDurationGuard updates only the github-actions[bot] summary comment, pa
   assert.equal(pagedHelper.listCalls[0].paginated, true);
 });
 
+test('duration-guard section and postDurationGuard render skip notice and handle label transitions for 0-ci:duration-guard-ok', async () => {
+  const skipped = durationGuardSection(null, {
+    testTier: 'physics-core',
+    bypassed: true,
+  });
+  assert.equal(
+    skipped,
+    '**Test duration guard** (Linux cp312, `physics-core` tier): skipped via `0-ci:duration-guard-ok`.',
+  );
+
+  // Base-branch rollout boundary: omitted/false bypassed with null report yields empty string
+  // and strips a prior blocking block cleanly without throwing.
+  assert.equal(durationGuardSection(null, { testTier: 'physics-core' }), '');
+  const initialBody = withDurationGuardSection(
+    buildBody(envFor({}), ctx),
+    durationGuardSection(DURATION_REGRESSION, { testTier: 'physics-core', bypassed: false }),
+  );
+  assert.match(initialBody, /blocks merge/);
+  const ghRollout = fakeGithub([{ id: 6, user: { type: 'Bot', login: 'github-actions[bot]' }, body: initialBody }]);
+  await postDurationGuard({
+    github: ghRollout,
+    context: fakeContext,
+    core: fakeCore,
+    report: null,
+    testTier: 'physics-core',
+  });
+  assert.equal(ghRollout.calls.length, 1);
+  assert.doesNotMatch(ghRollout.calls[0].body, /blocks merge/);
+  assert.doesNotMatch(ghRollout.calls[0].body, /skipped via/);
+
+  // Label added + re-run: replaces a prior blocking block in place with the skip notice.
+  const ghAdd = fakeGithub([{ id: 7, user: { type: 'Bot', login: 'github-actions[bot]' }, body: initialBody }]);
+  await postDurationGuard({
+    github: ghAdd,
+    context: fakeContext,
+    core: fakeCore,
+    report: null,
+    testTier: 'physics-core',
+    bypassed: true,
+  });
+  assert.equal(ghAdd.calls.length, 1);
+  const skippedBody = ghAdd.calls[0].body;
+  assert.match(skippedBody, /skipped via `0-ci:duration-guard-ok`/);
+  assert.doesNotMatch(skippedBody, /blocks merge/);
+
+  // Label removed + re-run: replaces the skip notice in place with the measured duration report.
+  const ghRemove = fakeGithub([{ id: 7, user: { type: 'Bot', login: 'github-actions[bot]' }, body: skippedBody }]);
+  await postDurationGuard({
+    github: ghRemove,
+    context: fakeContext,
+    core: fakeCore,
+    report: DURATION_REGRESSION,
+    testTier: 'physics-core',
+    bypassed: false,
+  });
+  assert.equal(ghRemove.calls.length, 1);
+  assert.match(ghRemove.calls[0].body, /blocks merge/);
+  assert.doesNotMatch(ghRemove.calls[0].body, /skipped via/);
+});
+
 test('duration-guard section uses trusted reason_code fields and neutralises injected markers in fallback text or node IDs', () => {
   // Structured reason_code never leaks raw PR-controlled filenames into the comment.
   const structured = durationReport({

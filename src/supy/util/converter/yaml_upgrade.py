@@ -4696,6 +4696,21 @@ def _hdd_lists(document: dict):
                 yield index, site, raw, items
 
 
+def _valid_hdd_wrapper(raw: object) -> bool:
+    """Return True when a wrapped hdd_id mapping carries no invalid Reference."""
+    if not (isinstance(raw, dict) and raw.keys() <= {"value", "ref"}):
+        return False
+    if "ref" not in raw or raw["ref"] is None:
+        return True
+    from ...data_model.core.type import Reference  # ruff: ignore[import-outside-top-level]
+
+    try:
+        Reference.model_validate(raw["ref"])
+    except ValueError:
+        return False
+    return True
+
+
 def _source_matches(document: dict, label: str | None) -> list[str]:
     """Retry a failed match with bare HDD lists, leaving frozen forms intact."""
     matches = matching_releases(document, label)
@@ -4703,7 +4718,7 @@ def _source_matches(document: dict, label: str | None) -> list[str]:
         return matches
     probe = None
     for index, _, raw, items in _hdd_lists(document):
-        if isinstance(raw, dict) and raw.keys() <= {"value", "ref"}:
+        if _valid_hdd_wrapper(raw):
             if probe is None:
                 probe = _detached(document)
             probe["sites"][index]["initial_states"]["hdd_id"] = items
@@ -4852,9 +4867,9 @@ def to_current_schema(document, *, from_ver: str | None = None) -> CurrentSchema
         # A ``sites`` value that is not a list is not converted: validation
         # reports it as on any other route (the conversion steps assume a list).
         # A list whose items are not mappings cannot be converted either.
-        sites = document.get("sites")
-        if sites is not None and not isinstance(sites, list):
+        if "sites" in document and not isinstance(document["sites"], list):
             return CurrentSchemaDocument(document)
+        sites = document.get("sites")
         if isinstance(sites, list) and not all(isinstance(s, dict) for s in sites):
             raise YamlUpgradeError(
                 "sites must be a list of mappings before the document can be "

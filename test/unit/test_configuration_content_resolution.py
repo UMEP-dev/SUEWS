@@ -17,6 +17,7 @@ from types import MappingProxyType
 from click import ClickException
 from click.testing import CliRunner
 import numpy as np
+from pydantic import ValidationError
 import pytest
 import yaml
 
@@ -3524,3 +3525,22 @@ def test_r30_nested_buffers():
     assert result["values"][0].pop().decode() == "xyz"
     assert result["values"][0][0].tobytes() == b"abc"
     assert len(nested["values"][0]) == 2
+
+
+def test_r31_invalid_hdd_ref_rejected_by_release_inference():
+    data = release_document("2026.6.5")
+    data["sites"][0]["initial_states"]["hdd_id"] = {
+        "value": [13.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        "ref": 42,
+    }
+    with pytest.raises(YamlUpgradeError, match="no release fits"):
+        SchemaMigrator().auto_detect_version(data)
+
+
+def test_r31_explicit_null_sites_raises_validation_error():
+    with pytest.raises(ValidationError) as exc_info:
+        SUEWSConfig.model_validate({"schema_version": "2026.6.dev8", "sites": None})
+    assert any(
+        err["loc"] == ("sites",) and err["type"] == "list_type"
+        for err in exc_info.value.errors()
+    )

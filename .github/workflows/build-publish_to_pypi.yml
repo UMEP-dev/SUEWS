@@ -1204,7 +1204,10 @@ jobs:
       # merged onto (the first parent of the PR merge commit), so the guard can
       # judge the PR against that run instead. Fail-soft: with no such run
       # (artefacts expired, a direct push, an API error), `found` stays unset
-      # and the guard judges against the committed baseline as before.
+      # and the guard judges against the committed baseline as before. Each
+      # lane is downloaded into a staging directory and kept only when the
+      # download succeeds, so a failed download leaves nothing behind; the
+      # guard then decides per lane whether what arrived can judge it.
       - name: Download the base commit's merge-queue metrics
         id: base_run
         if: steps.bypass.outputs.bypass != 'true'
@@ -1216,28 +1219,47 @@ jobs:
           MERGE_SHA: ${{ github.sha }}
           WORKFLOW_FILE: build-publish_to_pypi.yml
         run: |
-          set -euo pipefail
-          base_sha="$(gh api "repos/${REPO}/commits/${MERGE_SHA}" --jq '.parents[0].sha')"
+          set -uo pipefail
+          fallback() {
+            echo "::notice title=Duration guard::$1; judging against the committed baseline."
+          }
+          if ! base_sha="$(gh api "repos/${REPO}/commits/${MERGE_SHA}" --jq '.parents[0].sha')"; then
+            fallback "Could not look up the parents of ${MERGE_SHA}"
+            exit 0
+          fi
           if [[ ! "$base_sha" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::notice title=Duration guard::No base commit found for ${MERGE_SHA}; judging against the committed baseline."
+            fallback "No base commit found for ${MERGE_SHA}"
             exit 0
           fi
-          run_id="$(gh api "repos/${REPO}/actions/workflows/${WORKFLOW_FILE}/runs?event=merge_group&head_sha=${base_sha}&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')"
+          if ! run_id="$(gh api "repos/${REPO}/actions/workflows/${WORKFLOW_FILE}/runs?event=merge_group&head_sha=${base_sha}&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')"; then
+            fallback "Could not look up the merge-queue run of base commit ${base_sha}"
+            exit 0
+          fi
           if [[ ! "$run_id" =~ ^[0-9]+$ ]]; then
-            echo "::notice title=Duration guard::No successful merge-queue run for base commit ${base_sha}; judging against the committed baseline."
+            fallback "No successful merge-queue run for base commit ${base_sha}"
             exit 0
           fi
+          found=false
           for lane in tooling unit native physics; do
-            gh run download "$run_id" -R "$REPO" \
-              -p "ci-metrics-${lane}-cp312-manylinux-x86_64*" \
-              -D "base-metrics/${lane}" \
-              || echo "No ${lane} metrics in merge-queue run ${run_id}."
+            staging="base-metrics-staging/${lane}"
+            rm -rf "$staging"
+            if gh run download "$run_id" -R "$REPO" \
+                -p "ci-metrics-${lane}-cp312-manylinux-x86_64*" \
+                -D "$staging" \
+              && [ -n "$(find "$staging" -name '*.json' -print -quit 2>/dev/null)" ]; then
+              mkdir -p base-metrics
+              mv "$staging" "base-metrics/${lane}"
+              found=true
+            else
+              echo "No ${lane} metrics taken from merge-queue run ${run_id}; that lane keeps the committed baseline."
+            fi
           done
-          if [ -n "$(find base-metrics -name '*.json' -print -quit 2>/dev/null)" ]; then
+          rm -rf base-metrics-staging
+          if [ "$found" = true ]; then
             echo "Base commit ${base_sha}: merge-queue run ${run_id}."
             echo "found=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice title=Duration guard::Merge-queue run ${run_id} has no lane metrics left; judging against the committed baseline."
+            fallback "Merge-queue run ${run_id} has no lane metrics left"
           fi
 
       - name: Check runner-normalised test durations against baseline
@@ -1267,9 +1289,15 @@ jobs:
             for f in "${files[@]}"; do args+=(--test-file "$f"); done
           fi
           # The base script may predate --base-run (#2828); then the guard
-          # judges against the committed baseline alone.
-          if [ "$BASE_RUN_FOUND" = "true" ] && grep -q -- '"--base-run"' scripts/lint/check_test_duration.py; then
-            args+=(--base-run base-metrics)
+          # judges against the committed baseline alone. Ask the script's own
+          # argument parser rather than searching its source.
+          if [ "$BASE_RUN_FOUND" = "true" ]; then
+            guard_help="$(python scripts/lint/check_test_duration.py --help 2>/dev/null || true)"
+            if grep -qE -- '(^|[[:space:]])--base-run([[:space:]=,]|$)' <<<"$guard_help"; then
+              args+=(--base-run base-metrics)
+            else
+              echo "The base branch's guard script has no --base-run option; judging against the committed baseline."
+            fi
           fi
           python scripts/lint/check_test_duration.py ci-metrics \
             --baseline scripts/lint/test_duration_baseline.json \

@@ -4832,27 +4832,48 @@ def test_duration_guard_base_run_step_wiring() -> None:
     assert check_step["env"]["BASE_RUN_FOUND"] == (
         "${{ steps.base_run.outputs.found || 'false' }}"
     )
-    assert "args+=(--base-run base-metrics)" in check_step["run"]
 
 
-def _write_gh_base_run_stub(bin_dir: Path) -> None:
-    """Stub `gh` answering the three calls the base-run step makes."""
+_STUB_FIRST_PARENT = "a" * 40
+_STUB_SECOND_PARENT = "c" * 40
+
+
+def _write_gh_base_run_stub(bin_dir: Path, jq_bin: str) -> None:
+    """Stub `gh` that serves representative API JSON and applies the step's own ``--jq``.
+
+    The commit has two parents and the runs listing two runs, so a selector
+    that picked the wrong parent or run would query or download the wrong
+    thing.  A failing lane download leaves a partial file behind, as an
+    interrupted extraction would.
+    """
     gh_stub = bin_dir / "gh"
     gh_stub.write_text(
         "#!/usr/bin/env bash\n"
         "set -euo pipefail\n"
         'printf "%s\\n" "$*" >> "${STUB_GH_LOG}"\n'
+        "jq_filter() {\n"
+        '  [ "${3:-}" = "--jq" ] || { echo "expected --jq" >&2; exit 98; }\n'
+        f'  "{jq_bin}" -r "$4"\n'
+        "}\n"
         'if [ "$1" = "api" ] && [ "$2" = "repos/${REPO}/commits/${MERGE_SHA}" ]; then\n'
         '  [ "${STUB_PARENT_FAIL:-0}" = "1" ] && { echo "api down" >&2; exit 17; }\n'
-        '  printf "%s\\n" "${STUB_PARENT_SHA}"; exit 0\n'
+        '  printf \'{"sha": "%s", "parents": [{"sha": "%s"}, {"sha": "%s"}]}\' \\\n'
+        '    "${MERGE_SHA}" "${STUB_PARENT_SHA}" "' + _STUB_SECOND_PARENT + '" | jq_filter "$@"\n'
+        "  exit 0\n"
         "fi\n"
         'if [ "$1" = "api" ] && [[ "$2" == repos/${REPO}/actions/workflows/build-publish_to_pypi.yml/runs\\?event=merge_group\\&head_sha=*\\&status=success\\&per_page=1 ]]; then\n'
-        '  printf "%s\\n" "${STUB_RUN_ID}"; exit 0\n'
+        '  [ "${STUB_RUNS_FAIL:-0}" = "1" ] && { echo "api down" >&2; exit 17; }\n'
+        '  printf \'{"total_count": %s, "workflow_runs": [%s]}\' "${STUB_RUNS_COUNT:-2}" "${STUB_RUNS_JSON}" | jq_filter "$@"\n'
+        "  exit 0\n"
         "fi\n"
         'if [ "$1" = "run" ] && [ "$2" = "download" ]; then\n'
-        '  [ "${STUB_DOWNLOAD_FAIL:-0}" = "1" ] && { echo "no artifact" >&2; exit 1; }\n'
-        '  dest="${9}"; mkdir -p "${dest}/artefact"\n'
-        '  printf "{}\\n" > "${dest}/artefact/metrics.json"; exit 0\n'
+        '  dest="${9}"; lane="${7#ci-metrics-}"; lane="${lane%%-*}"\n'
+        '  mkdir -p "${dest}/ci-metrics-${lane}"\n'
+        '  printf "{}\\n" > "${dest}/ci-metrics-${lane}/${lane}-cp312-manylinux-x86_64.json"\n'
+        '  for failing in ${STUB_DOWNLOAD_FAIL_LANES:-}; do\n'
+        '    [ "$failing" = "$lane" ] && { echo "no artifact" >&2; exit 1; }\n'
+        "  done\n"
+        "  exit 0\n"
         "fi\n"
         'echo "unexpected gh args: $*" >&2\n'
         "exit 99\n",
@@ -4864,16 +4885,19 @@ def _write_gh_base_run_stub(bin_dir: Path) -> None:
 def test_duration_guard_base_run_step_finds_the_base_commit_run(
     tmp_path: Path, workflow_bash_and_jq: tuple[str, str]
 ) -> None:
-    """The step reports found=true only when the base commit's run left lane metrics."""
-    bash_bin, _ = workflow_bash_and_jq
+    """The step takes the first parent's newest successful merge-queue run, lane by lane."""
+    bash_bin, jq_bin = workflow_bash_and_jq
     _, steps = _duration_guard_steps()
     base_step = next(s for s in steps if s.get("id") == "base_run")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    _write_gh_base_run_stub(bin_dir)
-    parent = "a" * 40
+    _write_gh_base_run_stub(bin_dir, jq_bin)
+    runs_json = (
+        '{"id": 48600000001, "head_sha": "' + _STUB_FIRST_PARENT + '"}, '
+        '{"id": 48500000002, "head_sha": "' + _STUB_FIRST_PARENT + '"}'
+    )
 
-    def _run(case_id: str, **stub: str) -> tuple[int, str, str, Path]:
+    def _run(case_id: str, **stub: str) -> tuple[int, str, str, str, Path]:
         work = tmp_path / case_id
         work.mkdir()
         gh_out = work / "github_output"
@@ -4887,8 +4911,8 @@ def test_duration_guard_base_run_step_finds_the_base_commit_run(
             "WORKFLOW_FILE": "build-publish_to_pypi.yml",
             "GITHUB_OUTPUT": str(gh_out),
             "STUB_GH_LOG": str(log),
-            "STUB_PARENT_SHA": parent,
-            "STUB_RUN_ID": "48600000001",
+            "STUB_PARENT_SHA": _STUB_FIRST_PARENT,
+            "STUB_RUNS_JSON": runs_json,
         } | stub
         proc = subprocess.run(
             [bash_bin, "-e", "-o", "pipefail", "-c", base_step["run"]],
@@ -4899,54 +4923,98 @@ def test_duration_guard_base_run_step_finds_the_base_commit_run(
             check=False,
         )
         calls = log.read_text(encoding="utf-8") if log.exists() else ""
-        return proc.returncode, gh_out.read_text(encoding="utf-8"), calls, work
+        return proc.returncode, gh_out.read_text(encoding="utf-8"), calls, proc.stdout, work
 
-    rc, out, calls, work = _run("found")
+    rc, out, calls, _, work = _run("found")
     assert rc == 0
     assert out == "found=true\n"
-    assert f"head_sha={parent}&" in calls
+    # The first parent (the base branch) is queried, never the second (the PR head).
+    assert f"head_sha={_STUB_FIRST_PARENT}&" in calls
+    assert _STUB_SECOND_PARENT not in calls
     for lane in ("tooling", "unit", "native", "physics"):
+        # The newest run listed is downloaded, not an older one.
+        assert f"run download 48600000001 -R UMEP-dev/SUEWS -p ci-metrics-{lane}-" in calls
         assert (
-            f"run download 48600000001 -R UMEP-dev/SUEWS "
-            f"-p ci-metrics-{lane}-cp312-manylinux-x86_64* -D base-metrics/{lane}"
-        ) in calls
-        assert (work / "base-metrics" / lane / "artefact" / "metrics.json").is_file()
+            work / "base-metrics" / lane / f"ci-metrics-{lane}"
+            / f"{lane}-cp312-manylinux-x86_64.json"
+        ).is_file()
+    assert "48500000002" not in calls
+    assert not (work / "base-metrics-staging").exists()
+
+    # Some lanes fail part-way: their partial files are dropped, the rest kept.
+    rc, out, _, stdout, work = _run("partial", STUB_DOWNLOAD_FAIL_LANES="unit physics")
+    assert (rc, out) == (0, "found=true\n")
+    assert sorted(p.name for p in (work / "base-metrics").iterdir()) == ["native", "tooling"]
+    assert "No unit metrics taken" in stdout and "No physics metrics taken" in stdout
+    assert not (work / "base-metrics-staging").exists()
+
+    # Every lane fails (artefacts expired): no found, nothing left behind.
+    rc, out, _, stdout, work = _run(
+        "expired", STUB_DOWNLOAD_FAIL_LANES="tooling unit native physics"
+    )
+    assert (rc, out) == (0, "")
+    assert not (work / "base-metrics").exists()
+    assert "has no lane metrics left; judging against the committed baseline" in stdout
 
     # No successful merge-queue run for the base commit: no download, no found.
-    rc, out, calls, _ = _run("no_run", STUB_RUN_ID="")
+    rc, out, calls, stdout, _ = _run("no_run", STUB_RUNS_JSON="", STUB_RUNS_COUNT="0")
     assert (rc, out) == (0, "")
     assert "run download" not in calls
+    assert "No successful merge-queue run for base commit" in stdout
 
     # A parent that is not a full commit SHA is never put into a query.
-    rc, out, calls, _ = _run("bad_parent", STUB_PARENT_SHA="master; echo pwned")
+    rc, out, calls, _, _ = _run("bad_parent", STUB_PARENT_SHA="master; echo pwned")
     assert (rc, out) == (0, "")
     assert "actions/workflows" not in calls
 
-    # Every lane download fails (artefacts expired): no found.
-    rc, out, _, _ = _run("expired", STUB_DOWNLOAD_FAIL="1")
+    # Either API lookup failing ends the step cleanly with a notice; found stays unset.
+    rc, out, _, stdout, _ = _run("parent_api_error", STUB_PARENT_FAIL="1")
     assert (rc, out) == (0, "")
+    assert "Could not look up the parents of" in stdout
+    rc, out, calls, stdout, _ = _run("runs_api_error", STUB_RUNS_FAIL="1")
+    assert (rc, out) == (0, "")
+    assert "Could not look up the merge-queue run of base commit" in stdout
+    assert "run download" not in calls
 
-    # An API error fails the step, which continue-on-error absorbs; found stays unset.
-    rc, out, _, _ = _run("api_error", STUB_PARENT_FAIL="1")
-    assert rc != 0 and out == ""
+
+_GUARD_STAND_IN = """\
+import argparse, json, sys
+# The real guard once said "--base-run" only in a comment like this one.
+parser = argparse.ArgumentParser()
+parser.add_argument("paths", nargs="*")
+for flag in ("--baseline", "--tier", "--json", "--markdown", "--test-file"):
+    parser.add_argument(flag)
+for flag in ("--no-changed-test-files", "--annotations"):
+    parser.add_argument(flag, action="store_true")
+{option}
+args = parser.parse_args()
+json.dump(sys.argv[1:], open({argv_file!r}, "w", encoding="utf-8"))
+"""
 
 
 @pytest.mark.parametrize(
-    ("found", "script_knows_base_run", "expect_base_run"),
+    ("found", "option", "expect_base_run"),
     [
-        ("true", True, True),
-        ("true", False, False),
-        ("false", True, False),
+        ("true", 'parser.add_argument("--base-run", action="append")', True),
+        ("true", "parser.add_argument('--base-run', action='append')", True),
+        ("true", "", False),
+        ("true", 'parser.add_argument("--base-run-extra")', False),
+        ("false", 'parser.add_argument("--base-run", action="append")', False),
     ],
+    ids=["accepts", "accepts-single-quoted", "comment-only", "other-option", "not-found"],
 )
 def test_duration_guard_check_step_passes_base_run_only_when_usable(
     tmp_path: Path,
     workflow_bash_and_jq: tuple[str, str],
     found: str,
-    script_knows_base_run: bool,
+    option: str,
     expect_base_run: bool,
 ) -> None:
-    """--base-run is passed only with downloaded metrics and a base script that accepts it."""
+    """--base-run is passed only with downloaded metrics and a base script whose parser takes it.
+
+    The stand-in scripts use a real argument parser, so one that does not
+    accept the option would fail the step if it were passed.
+    """
     bash_bin, _ = workflow_bash_and_jq
     _, steps = _duration_guard_steps()
     check_step = next(
@@ -4957,11 +5025,8 @@ def test_duration_guard_check_step_passes_base_run_only_when_usable(
     lint = tmp_path / "scripts" / "lint"
     lint.mkdir(parents=True)
     argv_file = tmp_path / "argv.json"
-    option_line = '#     "--base-run",\n' if script_knows_base_run else ""
     (lint / "check_test_duration.py").write_text(
-        "import json, sys\n"
-        f"{option_line}"
-        f"json.dump(sys.argv[1:], open({str(argv_file)!r}, 'w', encoding='utf-8'))\n",
+        _GUARD_STAND_IN.format(option=option, argv_file=str(argv_file)),
         encoding="utf-8",
     )
     (lint / "test_duration_baseline.json").write_text("{}", encoding="utf-8")

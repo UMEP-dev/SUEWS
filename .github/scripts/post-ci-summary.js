@@ -729,8 +729,16 @@ function durationGuardSection(report, { testTier, bypassed = false } = {}) {
 
   const rawThreshold = finiteNumber(report.max_regression) ?? 0.1;
   const thresholdPct = Math.round(rawThreshold * 100);
+  // A lane judged against the base commit's merge-queue run (#2828) holds
+  // that run's total in baseline_total_seconds, so name what each lane was
+  // compared with whenever it was not the committed baseline.
+  const againstBaseRun = l => l.comparison === 'base-run';
+  const allBaseRun = evaluated.length > 0 && evaluated.every(againstBaseRun);
+  const reference = allBaseRun ? "the base commit's run" : 'baseline';
   const laneParts = evaluated.map(
-    l => `${sanitiseInlineText(l.lane)} ${formatSignedPercent(l.delta_percent)}`
+    l =>
+      `${sanitiseInlineText(l.lane)} ${formatSignedPercent(l.delta_percent)}` +
+      (againstBaseRun(l) && !allBaseRun ? ' vs base run' : '')
   );
 
   const skippedLine = lane =>
@@ -741,7 +749,7 @@ function durationGuardSection(report, { testTier, bypassed = false } = {}) {
       ? ` Not compared: ${skipped.map(skippedLine).join('; ')}.`
       : '';
     return (
-      `**Test duration guard** (Linux cp312, \`${tierLabel}\` tier): within +${thresholdPct}% of baseline ` +
+      `**Test duration guard** (Linux cp312, \`${tierLabel}\` tier): within +${thresholdPct}% of ${reference} ` +
       `(${laneParts.join(', ')}; runner-normalised).${skippedNote}`
     );
   }
@@ -760,7 +768,7 @@ function durationGuardSection(report, { testTier, bypassed = false } = {}) {
     const laneName = sanitiseInlineText(lane.lane);
     const factorSummary = sanitiseInlineText(lane.factor_summary || 'n/a');
     lines.push(
-      `- **${laneName}** lane: ${pct} normalised call CPU-s (${scaled} s vs ${base} s baseline, ` +
+      `- **${laneName}** lane: ${pct} normalised call CPU-s (${scaled} s vs ${base} s ${againstBaseRun(lane) ? 'base run' : 'baseline'}, ` +
         `threshold +${thresholdPct}%; runner ${factorSummary})`
     );
   }
@@ -777,7 +785,9 @@ function durationGuardSection(report, { testTier, bypassed = false } = {}) {
   }
   if ((incomplete.length > 0 || skipped.length > 0) && cleanEvaluated.length > 0) {
     const cleanParts = cleanEvaluated.map(
-      l => `${sanitiseInlineText(l.lane)} ${formatSignedPercent(l.delta_percent)}`
+      l =>
+        `${sanitiseInlineText(l.lane)} ${formatSignedPercent(l.delta_percent)}` +
+        (againstBaseRun(l) ? ' vs base run' : '')
     );
     lines.push(`- Completed lane(s) within +${thresholdPct}%: ${cleanParts.join(', ')}`);
   }

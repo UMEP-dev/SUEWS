@@ -22,7 +22,7 @@ Child sub-issues created under a maintainer-approved decomposition table follow 
 
 NEVER apply pull-request description conventions (`.claude/rules/pr-description.md`: `## Why`, `## What to change`, `## What changed`, `## How to review`, `## Verification`, or a bare `Refs #N` lead line) when drafting or editing newly authored issue prose. [decision: software maintainer, 2026-12-03] (origin: `#2161`, `#2165`, `#2187`, `#2188`, `#2448`, `#2491`, `#2507`; recognised from drafted or edited issue bodies before `gh issue create` or a body-modifying `gh issue edit` and during `/triage-issue`).
 
-An issue frames what needs to be solved, decided, or built using the chosen template's structure (`**Heading**` sections for `bug_report.md`, `docs-issue-report.md`, `feature_request.md`, and `general.md`; the `##` checklist sections for `release-checklist.md`; or the prescribed formats in `.claude/rules/work-sizing.md` and `.agents/skills/triage-issue/references/rewrite-template.md`), whereas a PR explains what changed and how it was verified (`.claude/rules/pr-description.md`). [decision: software maintainer, 2026-12-03]
+An issue frames what needs to be solved, decided, or built using the chosen template's structure (`**Heading**` sections for `bug_report.md`, `docs-issue-report.md`, `feature_request.md`, and `general.md`; the `##` checklist sections for `release-checklist.md`; or the original-report format in `.agents/skills/triage-issue/references/rewrite-template.md`), whereas a PR explains what changed and how it was verified (`.claude/rules/pr-description.md`). [decision: software maintainer, 2026-12-03]
 
 ---
 
@@ -37,7 +37,7 @@ An issue frames what needs to be solved, decided, or built using the chosen temp
 
 ## Where this is checked
 
-- **Before `gh issue create` or a body-modifying `gh issue edit`:** Agents verify alignment of newly authored body text with the chosen template (or the prescribed formats in `.claude/rules/work-sizing.md` and `.agents/skills/triage-issue/references/rewrite-template.md`), absence of the PR-style headings listed in "Keep issues separate from pull requests" above in newly authored prose while leaving any preserved original report untouched, duplicate check, one-line-per-paragraph formatting, public-safe text, and tiered labels; metadata-only edits (such as labels or title updates that leave the body unchanged) are exempt from body-format checks. [procedure: Principle 1, 2, 3]
+- **Before `gh issue create` or a body-modifying `gh issue edit`:** Agents verify alignment of newly authored body text with the chosen template (for decomposition children, the child template in `.claude/rules/work-sizing.md`; for rewrites, `.agents/skills/triage-issue/references/rewrite-template.md`), absence of the PR-style headings listed in "Keep issues separate from pull requests" above in newly authored prose while leaving any preserved original report untouched, duplicate check, one-line-per-paragraph formatting, public-safe text, and tiered labels; metadata-only edits (such as labels or title updates that leave the body unchanged) are exempt from body-format checks. [procedure: Principle 1, 2, 3]
 - **During `/triage-issue`:** Flag PR-framed or untemplated issues for a template-aligned rewrite or maintainer summary, preserving the original report verbatim per `.agents/skills/triage-issue/references/rewrite-template.md`. [procedure: Principle 1, 2]
 
 ---

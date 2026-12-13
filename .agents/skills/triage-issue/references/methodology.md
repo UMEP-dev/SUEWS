@@ -141,10 +141,10 @@ Propose, do not create:
   can be swept in order.
 - Creating the child issues and the parent/child links is human-gated: in
   autonomous mode `triage-issue` always emits `needs-discussion` (`Applied:
-  none`) with the proposed decomposition table in `Next:`, and in interactive
+  none`) with the proposed decomposition table and drafted child bodies in `Next:`, and in interactive
   mode it presents the decomposition table and the drafted child bodies for
-  approval before creating anything. Once a maintainer approves the table,
-  executing it (posting the table comment, creating and linking the listed
+  approval before creating anything. Once a maintainer approves the table and the child bodies,
+  executing it (posting the comment that holds the table and the bodies, creating and linking the listed
   leaves, and updating the parent checklist) runs as a separate post-approval
   step per `.claude/rules/work-sizing.md`, after which each leaf enters the
   pipeline on its own.

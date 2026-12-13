@@ -160,10 +160,10 @@ without reading prose:
   The five-stage pipeline stops here at "umbrella proposed" until a maintainer
   approves the decomposition table (`work-sizing.md`, "Canonical decomposition
   table and child template"); a maintainer creates the umbrella and
-  sub-issues, or approves that table authorising an agent to post the table
-  comment, create and link the listed sub-issues with the bodies shown
-  alongside the table, and tick the parent checklist (each child then re-enters the
-  pipeline as its own leaf issue). [decision: software maintainer, 2026-12-02]
+  sub-issues, or approves that table and the child bodies posted with it,
+  authorising an agent to post that comment, create and link the listed
+  sub-issues with their approved bodies, and tick the parent checklist (each
+  child then re-enters the pipeline as its own leaf issue). [decision: software maintainer, 2026-12-02; amended 2026-12-13]
 - fix-issue -> audit-pr / merge: `[fix-issue] PR-ready report` with `Audit loop:`
   and `Remaining:`. fix-issue terminates at PR-ready; it never merges.
 - audit-pr -> fix-issue / split-pr: `Verdict: clean|needs-attention`,
@@ -251,7 +251,7 @@ The following are ALWAYS human-gated, in every stage and both modes:
 
 - Merging or enqueuing a PR (`queue-pr --enqueue` / any `gh pr merge`).
 - Closing, superseding, or marking an issue duplicate manually or outside merge. Placing a closing keyword (`Fixes #N`) in a PR body or commit message is covered by the human merge gate above rather than being a separate close action (`.claude/rules/pr-description.md`, "Issue links (Fixes vs Refs)"). [decision: software maintainer, 2026-12-02]
-- Creating issues or parent/child links (umbrella decomposition), except where a maintainer has approved a decomposition table (`work-sizing.md`), which covers posting that table comment on the parent, creating and natively linking the listed sub-issues with the bodies shown alongside the table, and ticking the parent checklist -- never merging, enqueueing, closing, or adding work outside a leaf's approved Done line. [decision: software maintainer, 2026-12-02]
+- Creating issues or parent/child links (umbrella decomposition), except where a maintainer has approved a decomposition table and the child bodies posted with it (`work-sizing.md`), which covers posting that comment on the parent, creating and natively linking the listed sub-issues with their approved bodies, and ticking the parent checklist -- never merging, enqueueing, closing, or adding work outside a leaf's approved Done line. [decision: software maintainer, 2026-12-02; amended 2026-12-13]
 - Pushing to a branch the agent did not create this run (including any force-push
   or rewrite), or editing the body/metadata of a PR you do not own.
 - Posting to a reporter or onto a PR you do not own.

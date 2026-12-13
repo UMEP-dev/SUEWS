@@ -10,6 +10,7 @@ import sys
 import click
 import yaml
 
+from ..data_model.core._yaml_io import is_graph_refusal
 from ..util.converter import (
     convert_to_yaml,
     detect_input_type,
@@ -21,6 +22,7 @@ from ..util.converter.yaml_upgrade import (
     YamlUpgradeError,
     _protect_input,
     capture_upgrade_log,
+    is_invalid_yaml_error,
     upgrade_soil_observation,
     upgrade_yaml,
 )
@@ -31,6 +33,7 @@ from .json_envelope import (
     _now_iso,
     silent_supy_logger,
 )
+from .json_output import ErrorCode
 
 # Try to import the current version from the project
 try:
@@ -149,7 +152,7 @@ def convert_table_cmd(  # noqa: PLR0912, PLR0915
     forcing=None, forcing_output=None, manifest=None, source_contract=None,
     source_unit=None, layer_top=None, layer_depth=None,
     legacy_depth_is_thickness=False, drop_legacy=False, dry_run=False,
-    *, json_output: bool = False,
+    json_output: bool = False,
 ) -> None:
     """Convert any supported SUEWS input to a current-schema YAML.
 
@@ -232,11 +235,17 @@ def convert_table_cmd(  # noqa: PLR0912, PLR0915
                 )
         except (YamlUpgradeError, ValueError, TypeError, OSError, yaml.YAMLError) as exc:
             if json_mode:
-                _emit_error(str(exc), command=command, started_at=started_at, data={})
+                _emit_error(
+                    str(exc), command=command, started_at=started_at, data={},
+                    fields=yaml_error_fields(exc),
+                )
             raise click.ClickException(str(exc)) from exc
         if json_mode:
             if report["errors"]:
-                _emit_error("; ".join(report["errors"]), command=command, started_at=started_at, data=report)
+                _emit_error(
+                    "; ".join(report["errors"]), command=command, started_at=started_at,
+                    data=report, fields=_error_fields(report.get("error_code"), report.get("issue_code")),
+                )
             _emit_success(command=command, started_at=started_at, data=report, warnings=report.get("warnings", []))
         click.echo(json.dumps(report, indent=2, ensure_ascii=True))
         ctx.exit(2 if report["errors"] else 0)
@@ -303,6 +312,7 @@ def convert_table_cmd(  # noqa: PLR0912, PLR0915
                         no_validate_profiles,
                     ),
                     warnings=list_warnings,
+                    fields=yaml_error_fields(e),
                 )
             click.secho(f"[ERROR] {e}", fg="red", err=True)
             sys.exit(1)
@@ -321,6 +331,7 @@ def convert_table_cmd(  # noqa: PLR0912, PLR0915
                         no_validate_profiles,
                     ),
                     warnings=list_warnings,
+                    fields=yaml_error_fields(e),
                 )
             click.secho(f"[ERROR] YAML upgrade failed: {e}", fg="red", err=True)
             sys.exit(1)
@@ -541,6 +552,20 @@ def _emit_success(
     sys.exit(EXIT_OK)
 
 
+def _error_fields(code_name, issue_code):
+    if code_name:
+        return {"code": ErrorCode[code_name].value, "code_name": code_name}
+    return {"issue_code": issue_code} if issue_code else {}
+
+
+def yaml_error_fields(exc: BaseException) -> dict[str, object]:
+    """Distinguish malformed YAML from graph and migration refusals."""
+    return _error_fields(
+        "INVALID_YAML" if is_invalid_yaml_error(exc) else None,
+        "INVALID_DOCUMENT" if is_graph_refusal(exc) else None,
+    )
+
+
 def _emit_error(
     message: str,
     *,
@@ -549,10 +574,12 @@ def _emit_error(
     data: dict[str, object],
     warnings: list[str] | None = None,
     exit_code: int = EXIT_USER_ERROR,
+    fields: dict[str, object] | None = None,
 ) -> None:
     """Emit a canonical error envelope and terminate with ``exit_code``."""
+    error = {"message": message, **(fields or {})}
     Envelope.error(
-        errors=[message],
+        errors=[error],
         command=command,
         data=data,
         warnings=warnings or None,

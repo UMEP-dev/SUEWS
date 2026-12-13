@@ -25,6 +25,13 @@ deprecated non-streaming Parquet output ignores ``groups`` and holds every
 group. Every variable in every group is listed in the generated
 :doc:`variables/index`.
 
+With ordinary OHM (storage heat method 1), the ``SUEWS`` group retains all
+seven ``Ts_*_dyohm`` columns, but their values are missing because OHM skips
+the DyOHM temperature calculation. The kernel and text files use ``-999``,
+SuPy DataFrames use ``NaN`` and Parquet files use null. Surface temperatures
+remain available in the columns without the ``_dyohm`` suffix, such as
+``Ts_Paved`` and ``Ts_Bldgs``.
+
 For automated tooling, machine-readable output contract artefacts can be
 inspected or exported locally with ``suews contracts info output`` and
 ``suews contracts export output``, or retrieved from the published static

@@ -37,7 +37,6 @@ from ...data_model.configuration.frozen_schema import (
     candidate_releases,
     matching_releases,
     matching_writer_labels,
-    plain_mapping_data,
     release_file_labels,
 )
 from ...data_model.configuration.migration import (
@@ -46,10 +45,23 @@ from ...data_model.configuration.migration import (
 )
 from ...data_model.configuration.version import SCHEMA_VERSIONS
 from ...data_model.core import field_names as ledger
-from ...data_model.core._yaml_io import YamlUpgradeError, load_yaml_bounded
+from ...data_model.core._entry import (
+    SIGNATURE_KEYS,
+    check_entry_label,
+    scan_entry_clashes,
+    signature_text,
+)
+from ...data_model.core._yaml_io import (
+    _MAX_DEPTH,
+    MAX_REPEATED_ENTRIES,
+    DuplicateKeyError,
+    GraphError,
+    check_renderable_int_values,
+    detached_copy,
+    load_user_yaml,
+)
 from ...data_model.core.field_names import (
     SpellingClashError,
-    find_spelling_clashes,
 )
 from ...data_model.core.physics_families import STEBBS_PUBLIC_KEY_ALIASES, coerce_nested_to_flat
 from ...data_model.core.surface import (
@@ -156,10 +168,6 @@ def _resolve_package_to_schema(version: str) -> str:
     if version in _COLLAPSED_DEV_LABELS:
         return "2026.5"
     return version
-
-
-class _UnknownMigrationVersion(YamlUpgradeError, ValueError):
-    """Invalid endpoint for both the converter and SchemaMigrator APIs."""
 
 
 def _migration_endpoint(version: str, migrator: SchemaMigrator | None = None) -> str:
@@ -591,6 +599,9 @@ def _split_profile_fields(building_archetype: dict) -> bool:
             first_value = _coerce_finite_profile_scalar(seed)
             if first_value is not None:
                 scalar = first_value
+            elif isinstance(seed, int) and not isinstance(seed, bool):
+                # Keep out-of-range integers for the field validator to report.
+                scalar = seed
             elif seed is not None and (not isinstance(seed, str) or seed.strip()):
                 _advise(
                     f"[yaml-upgrade]   {name!r}: first working-day value {seed!r} "
@@ -825,16 +836,7 @@ def _apply_stebbs_physics_fold(cfg: dict) -> None:
     master_alias = master_aliases[0] if master_aliases else None
     existing = physics.get("stebbs")
     leaf_renames = _stebbs_physics_leaf_renames()
-    nested_keys = {
-        "enabled",
-        *ledger.spellings_of("StebbsPhysics", "parameters", include_retired=True),
-        *[old for old, _new in leaf_renames],
-        *[new for _old, new in leaf_renames],
-    }
-    already_nested = isinstance(existing, dict) and (
-        any(k in existing for k in nested_keys)
-        or ledger.is_fold_block_mapping("ModelPhysics", "stebbs", existing)
-    )
+    already_nested = ledger.is_fold_block_mapping("ModelPhysics", "stebbs", existing)
 
     if already_nested:
         flat_conflicts = _stebbs_flat_leaf_siblings(physics)
@@ -1015,6 +1017,13 @@ def _apply_forcing_subobject_restructure(cfg: dict) -> dict:
     return cfg
 
 
+def _take_legacy_output(control, old_output):
+    """After entry clash checks, migrate a block or drop a string selector."""
+    if not isinstance(control[old_output], (str, dict)):
+        raise YamlUpgradeError(f"model.control.{old_output} must be a string or a mapping")
+    return control.pop(old_output)
+
+
 def _apply_output_subobject_restructure(cfg: dict) -> dict:
     """Move ``model.control.output_file`` under ``model.control.output``.
 
@@ -1023,10 +1032,9 @@ def _apply_output_subobject_restructure(cfg: dict) -> dict:
     The dict form is preserved verbatim under ``output``, with the inner
     ``"path"`` field renamed to ``"dir"`` through the ledger (so ``path`` beside
     ``dir`` is refused). The legacy string form (silently ignored since
-    2025.10.15) is dropped with a logged reason. Because ``output_file`` ->
-    ``output`` is guarded in the ledger (``output_file_string_form``), if both
-    ``output_file`` and ``output`` are present, ``output`` wins and the legacy
-    key is dropped with a log line.
+    2025.10.15) is dropped with a logged reason. The entry scan refuses
+    competing non-string values before this step. A string selector beside
+    ``output`` can still reach this step and is discarded.
     """
     output, old_output = ledger.spellings_of("ModelControl", "output")
     model = cfg.get("model")
@@ -1038,7 +1046,7 @@ def _apply_output_subobject_restructure(cfg: dict) -> dict:
     if old_output not in control:
         return cfg
 
-    legacy = control.pop(old_output)
+    legacy = _take_legacy_output(control, old_output)
 
     if output in control:
         _log(
@@ -1267,7 +1275,7 @@ def _normalise_legacy_kdown_direct_fraction(value):
     """Return a comparable key for raw legacy direct-fraction values."""
     try:
         return float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         try:
             hash(value)
         except TypeError:
@@ -1460,7 +1468,6 @@ def _warn_if_legacy_anohm_selected(cfg: dict) -> None:
         is_anohm = (
             isinstance(val, numbers.Real)
             and not isinstance(val, bool)
-            and math.isfinite(val)
             and val == 3
         ) or (isinstance(val, str) and val.strip() == "3")
         if is_anohm:
@@ -1683,17 +1690,44 @@ def _soil_method(value):
 
 
 def _scaled_soil_value(value, scale):
+    try:
+        scaled = float(_soil_raw(value)) * scale
+    except OverflowError as exc:
+        raise YamlUpgradeError("Soil observation exceeds the range for unit conversion.") from exc
     if isinstance(value, dict):
         result = _detached(value)
-        result["value"] = float(_soil_raw(value)) * scale
+        result["value"] = scaled
         return result
-    return float(_soil_raw(value)) * scale
+    return scaled
+
+
+def _soil_migration_physics(document: dict) -> dict:
+    """Validate the containers read by the soil migration before changing them."""
+    model = document.get("model", {})
+    if not isinstance(model, dict):
+        raise YamlUpgradeError("model must be a mapping")
+    physics = model.get("physics", {})
+    if not isinstance(physics, dict):
+        raise YamlUpgradeError("model.physics must be a mapping")
+    sites = document.get("sites", [])
+    if not isinstance(sites, list):
+        raise YamlUpgradeError("sites must be a list for soil migration")
+    for index, site in enumerate(sites):
+        if not isinstance(site, dict):
+            raise YamlUpgradeError(f"sites[{index}] must be a mapping")
+        props = site.get("properties", {})
+        if not isinstance(props, dict):
+            raise YamlUpgradeError(f"sites[{index}].properties must be a mapping")
+        sensor = props.get("soil_observation")
+        if sensor is not None and not isinstance(sensor, dict):
+            raise YamlUpgradeError(f"sites[{index}].properties.soil_observation must be a mapping")
+    return physics
 
 
 def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) -> dict:
     """Apply the soil delta transactionally, retaining original method evidence."""
     result = _detached(cfg)
-    physics = result.get("model", {}).get("physics", {})
+    physics = _soil_migration_physics(result)
     aliases = ledger.spellings_of("ModelPhysics", "soil_moisture")
     present = [key for key in aliases if key in physics]
     if len(present) > 1:
@@ -1734,7 +1768,11 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
         if any(k in old for k in ("layer_depth", "layer_top")):
             raise YamlUpgradeError("Both legacy and canonical soil-moisture inputs were supplied; select one contract before conversion.")
         top, depth = context.layer_bounds[i]
-        if not math.isfinite(top) or not math.isfinite(depth) or abs(top) > 1e-6 or depth <= 0:
+        try:
+            finite_bounds = math.isfinite(top) and math.isfinite(depth)
+        except OverflowError as exc:
+            raise YamlUpgradeError(f"sites[{i}]: soil layer bounds exceed the numeric range.") from exc
+        if not finite_bounds or abs(top) > 1e-6 or depth <= 0:
             raise YamlUpgradeError(
                 "Observed soil moisture represents the whole soil store: pass "
                 f"--layer-top 0 and a finite positive --layer-depth in m (got --layer-top {top:g}, "
@@ -1936,9 +1974,8 @@ def _positive_soil_capacity(surface: dict) -> float | None:
         raw = _unwrap_scalar(surface.get(name))
         if raw is None or isinstance(raw, bool):
             continue
-        try:
-            value = float(raw)
-        except (TypeError, ValueError):
+        value = _as_numeric_float(raw)
+        if value is None:
             return None
         if not math.isnan(value) and value > 0.0:
             return value
@@ -1951,13 +1988,8 @@ def _active_surface_sfr(surface: dict) -> float | None:
     raw_sfr = (
         _unwrap_scalar(surface.get("sfr")) if "sfr" in surface else (1.0 / 7.0)
     )
-    if raw_sfr is None or isinstance(raw_sfr, bool):
-        return None
-    try:
-        sfr_value = float(raw_sfr)
-    except (TypeError, ValueError):
-        return None
-    if not (math.isfinite(sfr_value) and sfr_value > 0.0):
+    sfr_value = _as_numeric_float(raw_sfr)
+    if sfr_value is None or not (math.isfinite(sfr_value) and sfr_value > 0.0):
         return None
     return sfr_value
 
@@ -1982,7 +2014,7 @@ def _as_numeric_float(raw: object) -> float | None:
         return None
     try:
         return float(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -2955,11 +2987,18 @@ def _weekly_profile_is_asymmetric(profile: object) -> bool:
         raw = profile.get(day, 0.0)
         if isinstance(raw, Mapping) and "value" in raw:
             raw = raw["value"]
-        val = _coerce_finite_profile_scalar(raw)
         if isinstance(raw, float) and math.isnan(raw):
             return True
-        # Do not compare a boolean as equal to a numeric zero or one.
-        values.append(val if val is not None else (type(raw), raw))
+        if isinstance(raw, str):
+            # Quoted numbers compare as numbers; other text compares as text.
+            val = _coerce_finite_profile_scalar(raw)
+            values.append(val if val is not None else (str, raw))
+        elif isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            # Do not compare a boolean as equal to a numeric zero or one.
+            values.append((type(raw), raw))
+        else:
+            # Compare numbers exactly, without narrowing large integers.
+            values.append(raw)
     first = values[0]
     return any(val != first for val in values[1:])
 
@@ -3067,7 +3106,7 @@ def _clear_noncanonical_ten_minute_keys_for_dev9_candidate(candidate: dict) -> N
                         else:
                             try:
                                 coerced_val = float(val)
-                            except (TypeError, ValueError):
+                            except (TypeError, ValueError, OverflowError):
                                 all_values_valid = False
                                 break
                         sanitised[str((idx % 144) + 1)] = coerced_val
@@ -3982,6 +4021,10 @@ def _walk_loader_renames(node, cls, tables: dict, path: str) -> None:
             by_key[info.alias] = info
     for key, value in node.items():
         info = by_key.get(key)
+        # OutputControl is a single block. Leave malformed values (including
+        # lists of mappings) intact for validation while migrating siblings.
+        if cls.__name__ == "ModelControl" and key == "output" and not isinstance(value, Mapping):
+            continue
         if info is None or not isinstance(value, (dict, list)):
             continue
         child = f"{path}.{key}" if path else key
@@ -3991,7 +4034,7 @@ def _walk_loader_renames(node, cls, tables: dict, path: str) -> None:
             _walk_loader_renames(value, child_cls, tables, child)
 
 
-_LOADER_STEBBS_REFVALUE_KEYS = frozenset({"value", "ref"})
+_LOADER_STEBBS_REFVALUE_KEYS = frozenset({"value", "ref", "units"})
 
 
 def _loader_stebbs_leaf_renames() -> dict[str, str]:
@@ -4241,7 +4284,7 @@ def _has_legacy_stebbs_switches(physics: dict) -> bool:
     block = physics.get("stebbs")
     if block is None:
         return False
-    if not isinstance(block, Mapping) or (block and set(block) <= {"value", "ref"}):
+    if not ledger.is_fold_block_mapping("ModelPhysics", "stebbs", block):
         return True
     return any(
         old != new and old in block for old, new in _stebbs_physics_leaf_renames()
@@ -4254,6 +4297,8 @@ def _move_loader_control_files(control: dict, path: str) -> None:
         iter(ledger.fold_targets("ModelControl").items())
     )
     if old_forcing in control:
+        if container in control and not isinstance(control[container], dict):
+            raise YamlUpgradeError(f"{path}.{container} must be a mapping beside {old_forcing}")
         legacy = control.pop(old_forcing)
         forcing = control.get(container)
         if isinstance(forcing, dict) and leaf in forcing:
@@ -4269,7 +4314,7 @@ def _move_loader_control_files(control: dict, path: str) -> None:
             _log(f"[yaml-upgrade]   moved {path}.forcing_file -> {path}.forcing.file")
     output, old_output = ledger.spellings_of("ModelControl", "output")
     if old_output in control:
-        legacy = control.pop(old_output)
+        legacy = _take_legacy_output(control, old_output)
         if output in control:
             _advise(
                 f"[yaml-upgrade]   dropped {path}.output_file: {path}.output is "
@@ -4597,6 +4642,26 @@ for (_source, _target), _handler in list(_HANDLERS.items()):
 # ---------------------------------------------------------------------------
 
 
+class YamlUpgradeError(RuntimeError):
+    """Raised when a YAML cannot be upgraded (no handler, missing signature, ...)."""
+
+
+class YamlGraphError(GraphError, YamlUpgradeError):
+    """Graph refusal at a converter boundary."""
+
+
+class _UnknownMigrationVersion(YamlUpgradeError, ValueError):
+    """Invalid endpoint for both the converter and SchemaMigrator APIs."""
+
+
+class _YamlConstructionError(yaml.constructor.ConstructorError, YamlUpgradeError):
+    """Keep the public bounded reader's construction marks for existing callers."""
+
+
+class _YamlSyntaxError(yaml.YAMLError, YamlUpgradeError):
+    """Let preflight defer malformed YAML to the CLI's diagnostic envelope."""
+
+
 class YamlSpellingClashError(SpellingClashError, YamlUpgradeError):
     """Raised when the input YAML spells one field more than one way.
 
@@ -4605,15 +4670,96 @@ class YamlSpellingClashError(SpellingClashError, YamlUpgradeError):
     between two values; the message names every spelling and which is old.
     """
 
+    def __init__(self, location, clashes, *, fold_clashes=()):
+        self.fold_clashes = fold_clashes
+        super().__init__(location, clashes)
+
+    def __str__(self):
+        """Keep the converter specific STEBBS advice alongside the written keys."""
+        message = super().__str__()
+        if self.fold_clashes:
+            message += "; " + _fold_messages(self.fold_clashes)
+        for clash in self.clashes:
+            if clash.owner == "ModelControl" and clash.field == "output":
+                # File loaders and the run command need the full authored path.
+                old = clash.spellings[-1].spelling
+                message += f" Check settings in {clash.location}.{old} before removing it."
+            if clash.owner != "ModelPhysics":
+                continue
+            nested = [s.spelling.startswith("stebbs.") for s in clash.spellings]
+            if all(nested):
+                return f"Multiple nested STEBBS physics switches. {message}"
+            if any(nested):
+                return f"Both nested and flat STEBBS physics switches. {message}"
+        return message
+
+
+def _document_schema(cfg):
+    """Return the lineage the entry scan ranks spellings against.
+
+    The reused ``0.1`` label names releases that all share the first YAML
+    lineage, so the scan can rank against it without content resolution.
+    """
+    signature = _detect_signature(cfg) if isinstance(cfg, Mapping) else None
+    if signature == "0.1":
+        return _PACKAGE_TO_SCHEMA.get(_LABEL_0_1_RELEASES[0], "2025.10")
+    return _resolve_package_to_schema(signature) if signature else ""
+
+
+def _fold_messages(folds):
+    return "; ".join(f"{path}: {error}" for path, error in folds)
+
 
 def _refuse_spelling_clashes(cfg: dict) -> None:
-    """Refuse *cfg*, as written, if it spells a field twice (by ledger identity)."""
-    clashes = find_spelling_clashes(cfg)
+    """Report independent ledger and fold conflicts in one refusal."""
+    found = scan_entry_clashes(cfg, schema=_document_schema(cfg))
+    clashes = tuple(item.ledger_clash for item in found if item.ledger_clash)
+    folds = tuple((item.path, str(item.error)) for item in found if not item.ledger_clash)
     if clashes:
-        raise YamlSpellingClashError(clashes[0].location, clashes)
+        raise YamlSpellingClashError(clashes[0].location, clashes, fold_clashes=folds)
+    if folds:
+        error = YamlUpgradeError(_fold_messages(folds))
+        error.fold_clashes = folds
+        raise error
 
 
-def _load_detached(text: str) -> object:
+_ALIAS_EXPANSION_LIMIT = MAX_REPEATED_ENTRIES
+
+
+def is_invalid_yaml_error(exc: BaseException) -> bool:
+    """Recognise parser errors and the duplicate-key wrapper from load_yaml_bounded."""
+    return isinstance(exc, yaml.YAMLError) or (
+        isinstance(exc, YamlUpgradeError) and isinstance(exc.__cause__, DuplicateKeyError)
+    )
+
+
+def load_yaml_bounded(text: str) -> object:
+    """Check composed aliases and explicit keys before construction."""
+    try:
+        return load_user_yaml(text, limit=_ALIAS_EXPANSION_LIMIT)
+    except DuplicateKeyError as exc:
+        raise YamlUpgradeError(str(exc)) from exc
+    except yaml.constructor.ConstructorError as exc:
+        raise _YamlConstructionError(
+            exc.context, exc.context_mark, exc.problem, exc.problem_mark, exc.note
+        ) from exc
+    except yaml.YAMLError as exc:
+        raise _YamlSyntaxError(str(exc)) from exc
+    except GraphError as exc:
+        raise YamlGraphError(str(exc)) from exc
+    except ValueError as exc:
+        raise YamlUpgradeError(str(exc)) from exc
+
+
+def decode_yaml_bytes(payload: bytes) -> str:
+    """Classify UTF-8 failures at the YAML boundary, separately from forcing data."""
+    try:
+        return payload.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise _YamlSyntaxError(str(exc)) from exc
+
+
+def _load_detached(text: str | bytes) -> object:
     """Read YAML *text* into Python objects in which no two places share a node.
 
     ``yaml.safe_load`` gives every place a YAML alias names the same Python
@@ -4623,15 +4769,74 @@ def _load_detached(text: str) -> object:
     bomb or a recursive alias before anything is built, then copied so each
     alias gets nodes of its own.
     """
+    if isinstance(text, bytes):
+        text = decode_yaml_bytes(text)
     return _detached(load_yaml_bounded(text))
 
 
+_PLAIN_SCALARS = frozenset((str, bytes, int, float, bool, type(None)))
+
+
+def _is_plain_unshared_tree(root: object) -> bool:
+    """Return True only for an unshared dict/list tree with string keys and immutable scalars."""
+    if type(root) is not dict and type(root) is not list:
+        return False
+    seen: set[int] = set()
+    level: list[object] = [root]
+    for _ in range(_MAX_DEPTH):
+        pending: list[object] = []
+        for node in level:
+            identity = id(node)
+            if identity in seen:
+                return False
+            seen.add(identity)
+            if type(node) is dict:
+                for key in node:
+                    if type(key) is not str:
+                        return False
+                values = node.values()
+            else:
+                values = node
+            for child in values:
+                kind = type(child)
+                if kind is dict or kind is list:
+                    pending.append(child)
+                elif kind not in _PLAIN_SCALARS:
+                    return False
+        if not pending:
+            return True
+        level = pending
+    return False
+
+
 def _detached(cfg: object, *, detach: bool = True) -> object:
-    """Normalise mappings and translate graph refusals to converter errors."""
+    """Isolate all occurrences before scanning, even for frozen input.
+
+    With ``detach=False`` an already-plain unshared dict/list tree is checked
+    without copying, while proxies, shared aliases and mutable leaves are
+    normalised through ``detached_copy``.
+    """
     try:
-        return plain_mapping_data(cfg, detach=detach)
+        if detach or not _is_plain_unshared_tree(cfg):
+            document = detached_copy(cfg, limit=_ALIAS_EXPANSION_LIMIT)
+        else:
+            document = cfg
+        check_renderable_int_values(document)
+        check_entry_label(document)
+        return document
+    except GraphError as exc:
+        raise YamlGraphError(str(exc)) from exc
     except ValueError as exc:
         raise YamlUpgradeError(str(exc)) from exc
+
+
+def _scan_view(cfg: object, label: str | None) -> object:
+    """Present *cfg* to the entry scan under *label*, without version metadata."""
+    if label is None or not isinstance(cfg, Mapping):
+        return cfg
+    view = {key: value for key, value in cfg.items() if key not in _LEGACY_VERSION_FIELDS}
+    view["schema_version"] = label
+    return view
 
 
 _LEGACY_VERSION_FIELDS = frozenset({"version", "config_version"})
@@ -4645,6 +4850,13 @@ def _detect_signature(cfg: dict) -> str | None:
     """
     if not isinstance(cfg, dict):
         raise YamlUpgradeError("Configuration must be a mapping")
+    for key in SIGNATURE_KEYS:
+        value = cfg.get(key)
+        if isinstance(value, (str, int, float)) and not isinstance(value, bool):
+            try:
+                signature_text(key, value)
+            except ValueError as exc:
+                raise YamlUpgradeError(str(exc)) from exc
     if not _LEGACY_VERSION_FIELDS.isdisjoint(cfg):
         if "schema_version" in cfg:
             raise YamlUpgradeError("Conflicting version metadata alongside schema_version")
@@ -4786,6 +4998,8 @@ def resolve_document_schema(
         } | candidates
     else:
         _refuse_spelling_clashes(cfg)
+        # A malformed spine cannot fit any release; name the broken container.
+        _check_migration_shape(cfg)
         description = "no label" if label is None else f"label {label!r}"
         outcome = "no release fits" if not matches else f"several releases fit: {', '.join(matches)}"
         reason = f"Cannot resolve configuration with {description}: {outcome}."
@@ -4837,8 +5051,21 @@ def to_current_schema(document, *, from_ver: str | None = None) -> CurrentSchema
     ``YamlUpgradeError``: its fields cannot be assumed to mean what today's
     fields mean.
     """
-    document = _detached(document, detach=False)
+    document = _detached(document)
+    _refuse_spelling_clashes(_scan_view(document, from_ver))
+    return _to_current_schema_unchecked(document, from_ver=from_ver)
+
+
+def _to_current_schema_unchecked(
+    document, *, from_ver: str | None = None
+) -> CurrentSchemaDocument:
+    """Convert the winners of a completed entry scan."""
     if not isinstance(document, dict) or (from_ver is None and document.get("schema_version") is None):
+        return CurrentSchemaDocument(document)
+    raw_label = document.get("schema_version")
+    if from_ver is None and (isinstance(raw_label, bool) or not isinstance(raw_label, (str, int, float))):
+        # Not a version at all: left for the loader to refuse (it is not
+        # converted, and no conversion route is guessed from it).
         return CurrentSchemaDocument(document)
     raw_label = document.get("schema_version")
     label = _detect_signature(document)
@@ -4846,14 +5073,21 @@ def to_current_schema(document, *, from_ver: str | None = None) -> CurrentSchema
         if _is_unquoted_number(raw_label):
             document = {**document, "schema_version": label}
         return CurrentSchemaDocument(document)
-    source = resolve_document_schema(document, from_ver)
+    # A ``sites`` value that is not a list is not converted: validation
+    # reports it as on any other route (the conversion steps assume a list),
+    # so the label's lineage is read without matching the content.
+    sites = document.get("sites")
+    unconverted = from_ver is None and sites is not None and not isinstance(sites, list)
+    source = _document_schema(document) if unconverted else resolve_document_schema(document, from_ver)
     label = label or source
     legacy_override = from_ver is not None and not _LEGACY_VERSION_FIELDS.isdisjoint(document)
     if not legacy_override:
-        if source == CURRENT_SCHEMA_VERSION:
-            return CurrentSchemaDocument(_migrate_resolved_document(_detached(document), source))
+        if source == CURRENT_SCHEMA_VERSION and not unconverted:
+            return CurrentSchemaDocument(
+                _migrate_resolved_document(_detached(document), source, _scan=False)
+            )
         handler = _HANDLERS.get((source, CURRENT_SCHEMA_VERSION))
-        if handler is None:
+        if handler is None and source != CURRENT_SCHEMA_VERSION:
             newer = _schema_sort_key(source) > _schema_sort_key(CURRENT_SCHEMA_VERSION)
             reason = (
                 "it was written by a newer SUEWS; upgrade SUEWS to read it"
@@ -4864,24 +5098,23 @@ def to_current_schema(document, *, from_ver: str | None = None) -> CurrentSchema
                 f"schema_version {label!r} is not one this SUEWS can read ({reason}). "
                 f"The current schema is {CURRENT_SCHEMA_VERSION}."
             )
-        # A ``sites`` value that is not a list is not converted: validation
-        # reports it as on any other route (the conversion steps assume a list).
         # A list whose items are not mappings cannot be converted either.
-        if "sites" in document and not isinstance(document["sites"], list):
+        if sites is not None and not isinstance(sites, list):
+            _check_migration_shape(document)
+            if raw_label is not None and not isinstance(raw_label, str):
+                document = {**document, "schema_version": label}
             return CurrentSchemaDocument(document)
-        sites = document.get("sites")
         if isinstance(sites, list) and not all(isinstance(s, dict) for s in sites):
-            raise YamlUpgradeError(
-                "sites must be a list of mappings before the document can be "
-                f"converted from schema {label}"
-            )
+            _check_migration_shape(document)
     with capture_upgrade_log() as messages:
         if legacy_override:
             # Even identity overrides must strip metadata and reload strictly.
-            converted = _migrate_resolved_document(_detached(document), source)
+            converted = _migrate_resolved_document(_detached(document), source, _scan=False)
         else:
             # Ordinary loads preserve the handler's spelling-conflict advisories.
-            converted = apply_migration_handler(handler, _detached(document))
+            converted = _run_migration(
+                _detached(document), [((source, CURRENT_SCHEMA_VERSION), handler)]
+            )
             converted["schema_version"] = CURRENT_SCHEMA_VERSION
     return CurrentSchemaDocument(
         converted,
@@ -5005,6 +5238,7 @@ def _migrate_resolved_document(
     log: Callable[[str], None] | None = None,
     _migrator: SchemaMigrator | None = None,
     validate_output: bool = True,
+    _scan: bool = True,
 ) -> dict:
     """Apply checked steps to an owned document with a resolved source lineage."""
     from_schema = _migration_endpoint(from_schema, _migrator)
@@ -5022,28 +5256,90 @@ def _migrate_resolved_document(
     consumed_legacy_metadata = not _LEGACY_VERSION_FIELDS.isdisjoint(document)
     for key in _LEGACY_VERSION_FIELDS:
         document.pop(key, None)
-    _refuse_spelling_clashes(document)
-    if callable(migration_context):
-        migration_context = migration_context(document)
+    if _scan:
+        _refuse_spelling_clashes(_scan_view(document, from_schema))
     if steps is None:
         edge = from_schema, to_schema
         if _migrator is not None and edge in _migrator.migration_handlers:
             steps = [(edge, _migrator.migration_handlers[edge])]
         else:
             steps = _resolve_handler_chain(from_schema, to_schema)
-    for (step_from, step_to), handler in steps:
-        if log is not None:
-            name = getattr(handler, "__name__", type(handler).__name__)
-            log(f"{step_from} -> {step_to}: {name}")
-        document = apply_migration_handler(
-            handler, document, migration_context=migration_context
-        )
+    document = _run_migration(document, steps, migration_context=migration_context, log=log)
     if isinstance(document, dict):
         _stamp_migration_target(document, from_schema, to_schema, signature)
         if to_schema == CURRENT_SCHEMA_VERSION:
             _validate_current_target(
                 document, strict=complete or from_schema == "0.0" or consumed_legacy_metadata
             )
+    return document
+
+
+def _check_migration_shape(document):
+    """Check only containers common to the historical migration routes."""
+    errors = []
+
+    def mapping(value, path):
+        if isinstance(value, Mapping):
+            return True
+        errors.append(f"{path} must be a mapping (got {type(value).__name__})")
+        return False
+
+    if not isinstance(document, Mapping):
+        raise YamlUpgradeError("root must be a mapping")
+    model = document.get("model", {})
+    if not isinstance(model, Mapping):
+        errors.append("model must be a mapping")
+    else:
+        for key in ("control", "physics"):
+            if key in model and not isinstance(model[key], Mapping):
+                errors.append(f"model.{key} must be a mapping")
+    sites = document.get("sites", [])
+    if sites is None:
+        errors.append("sites must be a list of mappings")
+    if isinstance(sites, list):
+        for index, site in enumerate(sites):
+            path = f"sites[{index}]"
+            if mapping(site, path):
+                props = site.get("properties", {})
+                if mapping(props, f"{path}.properties"):
+                    # Historical surface handlers silently skip malformed land cover.
+                    mapping(props.get("land_cover", {}), f"{path}.properties.land_cover")
+            else:
+                errors.append(f"sites must be a list of mappings (invalid {path})")
+    if errors:
+        raise YamlUpgradeError("; ".join(errors))
+
+
+def _run_migration(document, steps, *, migration_context=None, log=None):
+    """Check the detached document before a context or handler sees it."""
+    _check_migration_shape(document)
+    # Legacy handlers iterate sites. Preserve malformed non-list values for
+    # public list_type diagnostics without exposing them to those handlers.
+    invalid_sites = None
+    if "sites" in document and not isinstance(document["sites"], list):
+        invalid_sites = document["sites"]
+        document = {**document, "sites": []}
+    if callable(migration_context):
+        try:
+            migration_context = migration_context(document)
+        except (AttributeError, TypeError, KeyError, IndexError, OverflowError) as exc:
+            raise YamlUpgradeError(
+                f"unexpected structure while preparing migration context: {exc}"
+            ) from exc
+    for (step_from, step_to), handler in steps:
+        name = getattr(handler, "__name__", type(handler).__name__)
+        if log is not None:
+            log(f"{step_from} -> {step_to}: {name}")
+        try:
+            document = apply_migration_handler(
+                handler, document, migration_context=migration_context
+            )
+        except (AttributeError, TypeError, KeyError, IndexError, OverflowError) as exc:
+            raise YamlUpgradeError(
+                f"unexpected structure while converting {step_from} -> {step_to} ({name}): {exc}"
+            ) from exc
+    if invalid_sites is not None:
+        document["sites"] = invalid_sites
     return document
 
 
@@ -5095,10 +5391,14 @@ def _validate_current_target(document: dict, *, strict: bool) -> None:
             if not isinstance(block, dict) or name not in block:
                 continue
             for old in ledger.spellings_of(owner, name)[1:]:
-                if old in block and _yaml_values_identical(block[old], block[name]):
+                if old in block and (
+                    (section == "control" and isinstance(block[old], str))
+                    or _yaml_values_identical(block[old], block[name])
+                ):
                     del block[old]
                     _log(f"[yaml-upgrade] dropped duplicate model.{section}.{old}")
-        SUEWSConfig.from_dict(_detached(document))
+        # The caller scanned the source at entry; validate without a second scan.
+        SUEWSConfig._from_dict_impl(_detached(document), _entry_prepared=True)
 
 
 def _dir_is_case_insensitive(directory: Path) -> bool:
@@ -5179,11 +5479,12 @@ def upgrade_yaml(
     output_path = Path(output_path)
     _protect_input(input_path, output_path)
 
-    with input_path.open("r", encoding="utf-8") as f:
-        cfg = _load_detached(f.read())
+    cfg = _load_detached(input_path.read_bytes())
+    if not isinstance(cfg, dict):
+        raise YamlUpgradeError("root must be a mapping")
 
     signature = _detect_signature(cfg)
-    _refuse_spelling_clashes(cfg)
+    _refuse_spelling_clashes(_scan_view(cfg, from_ver))
 
     if from_ver is None:
         source_schema = resolve_document_schema(cfg)
@@ -5223,12 +5524,14 @@ def upgrade_yaml(
             f"{output_path}."
         )
 
+    # The entry scan above already checked this document's spellings.
     cfg = _migrate_resolved_document(
         cfg,
         source_schema,
         target_schema,
         migration_context=migration_context,
         log=lambda step: _log(f"[yaml-upgrade] Applying handler {step}"),
+        _scan=False,
     )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)

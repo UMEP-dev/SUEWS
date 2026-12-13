@@ -1,181 +1,893 @@
-"""Bound YAML input and accelerate generated YAML output."""
+"""Preserve the public PyYAML reader and accelerate generated YAML output."""
 
 from __future__ import annotations
 
+import base64
+from collections.abc import Mapping, Sequence, Set
 from contextlib import contextmanager
-from copy import copy
-from io import StringIO
-from itertools import chain
-from typing import Any, TextIO
+from copy import deepcopy
+from dataclasses import dataclass
+from enum import Enum
+import operator
+import re
+import sys
+from types import MappingProxyType
+from typing import Any
 
+from pydantic import BaseModel
 import yaml
+from yaml import safe_load as safe_load_yaml
 
-from ..configuration.frozen_schema import _ALIAS_EXPANSION_LIMIT, _MAX_CONTAINER_DEPTH
-
-__all__ = ["load_validation_yaml", "safe_dump_yaml", "safe_load_yaml"]
+__all__ = ["DuplicateKeyError", "load_user_yaml", "safe_dump_yaml", "safe_load_yaml"]
 
 _SAFE_YAML_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
 
 
-class YamlUpgradeError(RuntimeError):
-    """Raised when a YAML cannot be upgraded (no handler, missing signature, ...)."""
+MAX_REPEATED_ENTRIES = 1_000_000
+_MAX_DEPTH = 128
+_SCALARS = frozenset((str, bytes, int, float, bool, type(None)))
+_MERGE = "tag:yaml.org,2002:merge"
+_NULL = "tag:yaml.org,2002:null"
+_NULL_VALUES = frozenset(("", "~", "null", "Null", "NULL"))
+_TAG = "tag:yaml.org,2002:"
 
 
-def _tree_size(root: yaml.Node) -> int:
-    # A tree cannot repeat or cycle. Visit one level at a time, counting
-    # scalar keys too, but only containers contribute to nesting.
-    if isinstance(root, yaml.ScalarNode):
-        return 1
-    level = [root]
-    size = 1
-    for _ in range(_MAX_CONTAINER_DEPTH):
-        children = []
-        for node in level:
-            if isinstance(node, yaml.MappingNode):
-                size += 2 * len(node.value)
-                for key, value in node.value:
-                    if type(key) is not yaml.ScalarNode:
-                        children.append(key)
-                    if type(value) is not yaml.ScalarNode:
-                        children.append(value)
+class GraphError(ValueError):
+    """Configuration graph cannot be processed safely."""
+
+
+def _check_integer(value: int, description: str) -> None:
+    # 2**(3*d) < 10**d. Only probe decimal conversion near the limit.
+    bits = int.bit_length(value)
+    if bits < 3 * sys.int_info.str_digits_check_threshold:
+        return
+    limit = sys.get_int_max_str_digits()
+    if not limit or bits < 3 * limit:
+        return
+    try:
+        str(operator.index(value))
+    except ValueError as exc:
+        raise GraphError(f"Configuration {description} cannot be represented as text.") from exc
+
+
+def check_renderable_int_values(document: object) -> None:
+    """Check detached values before diagnostics or migration can format them.
+
+    Only a direct root signature belongs to the version reader. Containers
+    under a signature still need checking, as do nested keys of the same name.
+    """
+    from ._entry import SIGNATURE_KEYS  # ruff: ignore[import-outside-top-level]
+
+    pending = [document]
+    while pending:
+        node = pending.pop()
+        kind = type(node)
+        if isinstance(node, int):
+            _check_integer(node, "integer value")
+        elif kind is dict:
+            if node is document:
+                pending.extend(
+                    value for key, value in node.items()
+                    if not (isinstance(value, int) and key in SIGNATURE_KEYS)
+                )
             else:
-                size += len(node.value)
-                for item in node.value:
-                    if type(item) is not yaml.ScalarNode:
-                        children.append(item)
-        if not children:
-            return size
-        level = children
-    raise YamlUpgradeError(f"YAML nesting is too deep (limit {_MAX_CONTAINER_DEPTH}).")
+                pending.extend(node.values())
+        elif kind in {list, tuple, set, frozenset}:
+            pending.extend(node)
+        elif kind is slice:
+            pending.extend((node.start, node.stop, node.step))
+        elif kind not in _SCALARS and isinstance(node, BaseModel):
+            # Standalone Phase C admits a detached live model. Read its
+            # stored fields without invoking user serialisers or properties.
+            from ..validation.rules.readonly_model import (  # ruff: ignore[import-outside-top-level]
+                _read_instance_dict,
+                _read_pydantic_internal,
+            )
+
+            pending.append(_read_instance_dict(node))
+            pending.append(_read_pydantic_internal(node, "__pydantic_extra__"))
 
 
-def _without_self_merges(node: yaml.MappingNode):
-    """Ignore only the mapping itself among its immediate merge sources."""
+def _check_mapping_key(key) -> None:
+    """Check both field paths and diagnostic labels after admitting the key."""
+    if type(key) is int:
+        _check_integer(key, "mapping key")
+        return
+    if type(key) in _SCALARS:
+        return
+    elif type(key) in {tuple, frozenset}:
+        for item in key:
+            _check_mapping_key(item)
+        return
+    elif type(key) is slice:
+        for item in (key.start, key.stop, key.step):
+            _check_mapping_key(item)
+        return
+    else:
+        _check_key_hooks(key)
+    try:
+        # Compound keys and ledger paths use repr, field paths use str.
+        str(key)
+        if type(key).__str__ is not object.__str__:
+            repr(key)
+    except Exception as exc:
+        raise GraphError("Configuration mapping key cannot be represented as text.") from exc
+
+
+def _check_key_hooks(key) -> None:
+    """Refuse custom renderers that could change or fail on a later call."""
+    from ..validation.pipeline.document import (  # ruff: ignore[import-outside-top-level]
+        _is_copy_on_read_scalar,
+        _is_exact_immutable_scalar,
+    )
+
+    if _is_exact_immutable_scalar(key) or _is_copy_on_read_scalar(key):
+        return
+    kind = type(key)
+    bases = (object, str, bytes, int, float, complex, Enum)
+    if not any(kind.__str__ is base.__str__ for base in bases) or not any(
+        kind.__repr__ is base.__repr__ for base in bases
+    ):
+        raise GraphError("Configuration mapping key has a custom text representation.")
+
+
+def _plain_mapping_key(key) -> bool:
+    """Admit scalar keys inline and leave compound keys to the graph visitor."""
+    if type(key) not in _SCALARS:
+        return False
+    _check_mapping_key(key)
+    return True
+
+
+def is_graph_refusal(exc: BaseException) -> bool:
+    """Treat malformed explicit scalars as YAML errors before graph errors."""
+    return not isinstance(exc, yaml.YAMLError) and isinstance(exc, GraphError)
+
+
+class GraphProxy:
+    """Marker for snapshots whose state lives outside the proxy."""
+
+    __slots__ = ()
+
+
+def _sequence(node):
+    return isinstance(node, memoryview) or (
+        isinstance(node, Sequence) and not isinstance(node, (str, bytes, bytearray))
+    )
+
+
+def _check_range(value: range, limit: int) -> int:
+    """Count in Python integers before materialisation or alias accounting."""
+    step = value.step
+    adjustment = step - 1 if step > 0 else step + 1
+    count = max(0, (value.stop - value.start + adjustment) // step)
+    maximum = max(limit, MAX_REPEATED_ENTRIES)
+    if count > maximum:
+        raise GraphError(f"Configuration sequence exceeds {maximum:,} entries.")
+    return count
+
+
+def _check_collection_length(value) -> None:
+    """Reject overflowing custom lengths before iteration. Charge only captured edges."""
+    if type(value) in {list, tuple, dict, set, frozenset, range}:
+        return
+    if isinstance(value, (Sequence, Mapping, Set)):
+        try:
+            len(value)
+        except OverflowError as exc:
+            raise GraphError("Configuration collection length exceeds the platform limit.") from exc
+
+
+def _check_memoryview(view: memoryview) -> None:
+    """Admit the same buffer layouts in raw documents and model snapshots."""
+    try:
+        if view.ndim == 1 and view.c_contiguous:
+            return
+    except ValueError as exc:
+        raise GraphError("Released memoryview in configuration.") from exc
+    raise GraphError("Expected a one-dimensional, contiguous memoryview.")
+
+
+def _view_items(view):
+    """Return the list representation used by raw mappings."""
+    _check_memoryview(view)
+    try:
+        return view.tolist()
+    except (ValueError, TypeError, NotImplementedError) as exc:
+        raise GraphError("Released or unsupported memoryview in configuration.") from exc
+
+
+def _container(node):
+    return isinstance(
+        node, (Mapping, Set, slice, BaseModel, GraphProxy, yaml.MappingNode, yaml.SequenceNode)
+    ) or _sequence(node)
+
+
+@dataclass(slots=True)
+class _Frame:
+    node: Any
+    size: int = 1
+    height: int = 1
+
+    def self_merge_pairs(self):
+        """Each self-containing pair recurses once into the remaining pairs."""
+        return sum(
+            value is self.node
+            or (isinstance(value, yaml.SequenceNode) and self.node in value.value)
+            for key, value in self.node.value
+            if key.tag == _MERGE
+        )
+
+    def expanded_size(self, sizes, limit):
+        """Count the pairs copied by self-merges, excluding sibling sources."""
+        # A self-merge recursively flattens the remaining merge pairs first.
+        # Multiple references in one sequence copy that same remainder.
+        merges = []
+        explicit = 0
+        for key, value in self.node.value:
+            if key.tag == _MERGE:
+                merges.append(value.value if isinstance(value, yaml.SequenceNode) else [value])
+            else:
+                explicit += sizes[id(key)][0] + sizes[id(value)][0]
+        extra = 0
+        for sources in reversed(merges):
+            extra += sources.count(self.node) * (explicit + extra)
+            if extra > limit:
+                break
+            explicit += sum(sizes[id(item)][0] for item in sources if item is not self.node)
+        return self.size + extra
+
+
+def check_graph(root, limit=MAX_REPEATED_ENTRIES):
+    """Validate without materialising a detached tree."""
+    if isinstance(root, yaml.Node):
+        _admit(root, limit, None)
+    else:
+        _capture(root, limit)
+
+
+class Admission:
+    """Account for expanded size and longest path as each child is copied."""
+
+    def __init__(self, limit=MAX_REPEATED_ENTRIES):
+        self.limit = limit
+        self.repeated = 0
+        self.frames = []
+        self.active = set()
+        self.sizes = {}
+        self._visible = None
+
+    @contextmanager
+    def backing_state(self, visible):
+        """Check hidden edges without charging the mapping for its backing store."""
+        frame = self.frames[-1]
+        emitted_size = frame.size
+        previous = self._visible
+        self._visible = visible
+        try:
+            yield
+        finally:
+            self._visible = previous
+            frame.size = emitted_size
+
+    def enter(self, node):
+        if len(self.frames) >= _MAX_DEPTH:
+            raise GraphError(f"Configuration nesting depth exceeds {_MAX_DEPTH}.")
+        self.active.add(id(node))
+        self.frames.append(_Frame(node))
+
+    def repeat(self, node):
+        if id(node) in self.active:
+            raise GraphError("The YAML holds a recursive alias (a container contains itself).")
+        if id(node) not in self.sizes:
+            return False
+        size, height, _ = self.sizes[id(node)]
+        # Mapping wrappers may expose the same child through both items()
+        # and their backing store. Only the former emits another occurrence.
+        if self._visible is None or id(node) not in self._visible:
+            self.repeated += size
+        self._fold(size, height)
+        return True
+
+    def leave(self, node):
+        frame = self.frames.pop()
+        size, height = frame.size, frame.height
+        if isinstance(node, yaml.MappingNode):
+            size = frame.expanded_size(self.sizes, self.limit)
+            height += frame.self_merge_pairs()
+            self.repeated += size - frame.size
+        # Retain lazy inputs so their identities cannot be recycled.
+        self.sizes[id(node)] = size, height, node
+        self.active.remove(id(node))
+        self._fold(size, height)
+
+    def leaf(self):
+        if self.frames:
+            self.frames[-1].size += 1
+
+    def _fold(self, size, height):
+        if len(self.frames) + height > _MAX_DEPTH:
+            raise GraphError(f"YAML aliases expand to more than {_MAX_DEPTH} levels of nesting depth.")
+        if self.repeated > self.limit:
+            raise GraphError(
+                f"Configuration aliases expand to more than {self.limit:,} repeated entries."
+            )
+        if self.frames:
+            parent = self.frames[-1]
+            parent.height = max(parent.height, height + 1)
+            parent.size += size
+
+
+def _visit_yaml_children(node, visit):
+    if isinstance(node, yaml.SequenceNode):
+        for item in node.value:
+            visit(item)
+        return
     for key, value in node.value:
-        if key.tag == "tag:yaml.org,2002:merge":
+        visit(key)
+        if key.tag == _MERGE:
+            # flatten_mapping removes this edge before recursion.
             if value is node:
                 continue
             if isinstance(value, yaml.SequenceNode) and node in value.value:
-                # The sequence may also be aliased outside this merge. Keep
-                # its original edges there, including any genuine cycles.
-                sources = copy(value)
-                sources.value = [item for item in value.value if item is not node]
-                yield key, sources
+                visit(yaml.SequenceNode(
+                    value.tag, [item for item in value.value if item is not node]
+                ))
                 continue
-        yield key, value
+        visit(value)
 
 
-def _expanded_size(
-    root: yaml.Node, *, drop_self_merges: bool = True, has_anchors: bool = True
-) -> int:
-    """Measure every edge before construction, including keys and unflattened merges."""
-    if not has_anchors:
-        return _tree_size(root)
+def _document_children(node):
+    """Select raw edges before any generic sequence iteration."""
+    if type(node) in {dict, MappingProxyType}:
+        _check_collection_length(node)
+        return node.items()
+    if isinstance(node, Mapping):
+        from ..validation.pipeline.document import _ReadOnlyMaterialisingMapping  # ruff: ignore[import-outside-top-level]
 
-    def frame(node):
-        if isinstance(node, yaml.MappingNode):
-            if drop_self_merges:
-                node.value = list(_without_self_merges(node))
-            children = chain.from_iterable(node.value)
-        elif isinstance(node, yaml.SequenceNode):
-            children = iter(node.value)
-        else:
-            return node, iter(()), 1, 0
-        return node, children, 1, 1
-
-    measured: dict[yaml.Node, tuple[int, int]] = {}
-    active = {root}
-    stack = [frame(root)]
-    repeats = 0
-    while stack:
-        node, children, size, height = stack[-1]
-        child = next(children, None)
-        if child is None:
-            measured[node] = size, height
-            active.remove(node)
-            stack.pop()
-            if not stack:
-                # Prefer the expansion diagnostic when both limits are exceeded.
-                if height > _MAX_CONTAINER_DEPTH:
-                    raise YamlUpgradeError(
-                        f"YAML nesting is too deep (limit {_MAX_CONTAINER_DEPTH})."
-                    )
-                return size
-            child = node
-            node, children, size, height = stack[-1]
-        elif child in active:
-            raise YamlUpgradeError("The YAML holds a recursive alias.")
-        elif child not in measured:
-            active.add(child)
-            stack.append(frame(child))
-            continue
-        else:
-            # Only a second edge to a completed node repeats its subtree.
-            repeats += measured[child][0]
-            if repeats > _ALIAS_EXPANSION_LIMIT:
-                raise YamlUpgradeError(
-                    "The YAML's aliases expand to more than "
-                    f"{_ALIAS_EXPANSION_LIMIT:,} repeated entries."
-                )
-
-        # An alias contributes the full height even if first seen near the root.
-        count, depth = measured[child]
-        stack[-1] = node, children, size + count, max(height, 1 + depth)
+        # Each lookup produces fresh views. Retain the first pairs for replay.
+        if type(node) is _ReadOnlyMaterialisingMapping:
+            _check_collection_length(node)
+            return node.items()
+    elif type(node) is slice:
+        return enumerate((node.start, node.stop, node.step))
+    elif isinstance(node, memoryview):
+        return enumerate(_view_items(node))
+    elif _sequence(node) or isinstance(node, Set):
+        _check_collection_length(node)
+        return enumerate(node)
+    return None
 
 
-def _compose_config(text, name):
-    if name is not None and isinstance(text, str):
-        text = StringIO(text)
-        text.name = name
-    loader = yaml.SafeLoader(text)
-    return loader, loader.get_single_node()
+def _admit(root, limit, captured, replay=None):
+    """Iterate document edges, delegating embedded model state to its copier."""
+    budget = Admission(limit)
+    memo = None
 
-
-@contextmanager
-def _bounded_yaml_nodes(stream, *, drop_self_merges: bool = True):
-    """Check the graph before either style inspection or construction."""
-    text = stream.read() if hasattr(stream, "read") else stream
-    try:
-        loader, root = _compose_config(text, getattr(stream, "name", None))
-    except RecursionError as exc:
-        raise YamlUpgradeError("YAML nesting is too deep or contains a recursive alias.") from exc
-    try:
-        if root is not None:
-            # Composer clears loader.anchors at the document end. An anchor
-            # requires a literal '&', and undefined aliases fail composition.
-            _expanded_size(
-                root, drop_self_merges=drop_self_merges,
-                has_anchors=not isinstance(text, str) or "&" in text,
+    def visit(node):
+        nonlocal memo
+        kind = type(node)
+        if kind in _SCALARS or kind is object:
+            budget.leaf()
+            return
+        if budget.repeat(node):
+            return
+        if captured is None and isinstance(node, yaml.ScalarNode):
+            budget.leaf()
+            budget.sizes[id(node)] = 1, 0, node
+            return
+        elif captured is None and isinstance(node, (yaml.MappingNode, yaml.SequenceNode)):
+            budget.enter(node)
+            _visit_yaml_children(node, visit)
+            budget.leave(node)
+            return
+        if isinstance(node, range):
+            _check_range(node, budget.limit)
+        children = _document_children(node)
+        if children is None:
+            # Objects can hide further edges in slots, dataclass fields,
+            # array elements or proxy state. Use the live-model visitor
+            # with this capture's budget, including aliases back into it.
+            from ..validation.rules.readonly_model import (  # ruff: ignore[import-outside-top-level]
+                _AdmittingMemo,
+                _detach_snapshot_tree,
             )
-        yield loader, root
+
+            if memo is None:
+                memo = _AdmittingMemo(budget, replay)
+            try:
+                clone = _detach_snapshot_tree(node, memo)
+            except TypeError as exc:
+                raise GraphError(str(exc)) from exc
+            # Mapping snapshots live in the memo. Only raw mappings have
+            # a list of captured pairs for materialise() to replay.
+            if captured is not None and not isinstance(node, Mapping):
+                captured[id(node)] = clone
+            return
+        budget.enter(node)
+        mapping = isinstance(node, Mapping)
+        edges = []
+        if captured is not None:
+            captured[id(node)] = edges
+        for key, value in children:
+            if captured is not None:
+                edges.append((key, value))
+            if mapping:
+                if isinstance(key, range):
+                    raise GraphError("Unsupported mapping key of type 'range'")
+                visit(key)
+                _check_mapping_key(key)
+            visit(value)
+        budget.leave(node)
+
+    try:
+        visit(root)
+    except RecursionError as exc:
+        raise GraphError(f"Configuration nesting depth exceeds {_MAX_DEPTH}.") from exc
+    finally:
+        visit = None
+    return memo
+
+
+def _capture(root, limit):
+    # An alias can cross between ordinary document data and model state in
+    # either direction. Reuse what the first visitor recorded.
+    captured = {}
+
+    def replay(node, memo):
+        return _materialise(node, captured, memo, deepcopy, True)
+
+    return captured, _admit(root, limit, captured, replay) or {}
+
+
+class _GeneralGraph(Exception):
+    """An alias or non-builtin needs the full graph visitor."""
+
+
+def _plain_tree(root):
+    """Copy a tree of exact dicts, lists and immutable scalars in one pass.
+
+    No custom accessor is called here. On a shared edge the general visitor
+    therefore still sees the first read of every stateful input.
+    """
+    seen = set()
+
+    def copy_node(node, depth):
+        if type(node) in _SCALARS:
+            return node
+        if type(node) is not dict and type(node) is not list:
+            # Python-mode dumps retain enum members. Standard Enum copying
+            # returns the member itself, even across multiple occurrences.
+            if (
+                isinstance(node, Enum)
+                and type(node).__deepcopy__ is Enum.__deepcopy__
+                and not _container(node)
+            ):
+                return node
+            raise _GeneralGraph
+        if depth >= _MAX_DEPTH or id(node) in seen:
+            raise _GeneralGraph
+        seen.add(id(node))
+        if type(node) is dict:
+            result = {}
+            for key, child in node.items():
+                if type(key) is not str and not _plain_mapping_key(key):
+                    raise _GeneralGraph
+                result[key] = child if type(child) in _SCALARS else copy_node(child, depth + 1)
+            return result
+        return [copy_node(child, depth + 1) for child in node]
+
+    try:
+        return copy_node(root, 0)
+    finally:
+        # Break the recursive closure promptly on repeated exports.
+        copy_node = None
+
+
+def copy_admitted_data(data):
+    """Keep deepcopy semantics for loader bookkeeping after admission."""
+    try:
+        return _plain_tree(data)
+    except _GeneralGraph:
+        return deepcopy(data)
+
+
+def detached_copy(
+    root, *, limit=MAX_REPEATED_ENTRIES, copy_leaf=deepcopy, preserve_tuples=False
+):
+    """Copy only captured edges, independently for every admitted occurrence."""
+    if copy_leaf is deepcopy:
+        try:
+            return _plain_tree(root)
+        except _GeneralGraph:
+            pass
+    captured, snapshots = _capture(root, limit)
+    return _materialise(root, captured, snapshots, copy_leaf, preserve_tuples)
+
+
+def _materialise(root, captured, snapshots, copy_leaf, preserve_tuples):
+    def detach_key(key):
+        if key is None or type(key) in {str, int, float, bool}:
+            return key
+        if type(key) is tuple and id(key) in captured:
+            return tuple(detach_key(item) for _, item in captured[id(key)])
+        if type(key) is slice and id(key) in captured:
+            return slice(*(detach_key(item) for _, item in captured[id(key)]))
+        if isinstance(key, frozenset) and id(key) in captured:
+            return frozenset(detach_key(item) for _, item in captured[id(key)])
+        if isinstance(key, Mapping) or (_sequence(key) and type(key) is not tuple):
+            raise GraphError(f"Unsupported mapping key of type {type(key).__name__!r}")
+        from ..validation.pipeline.document import _copy_mapping_key  # ruff: ignore[import-outside-top-level]
+
+        try:
+            clone = captured.get(id(key), snapshots.get(id(key), key))
+            if clone is not key and type(key).__eq__ is object.__eq__:
+                raise ValueError(f"Unsupported identity-based mapping key of type {type(key).__name__!r}")
+            return _copy_mapping_key(clone)
+        except (TypeError, ValueError) as exc:
+            raise GraphError(str(exc)) from exc
+
+    def emit_mapping(pairs, emit):
+        out = {}
+        for key, value in pairs:
+            detached_k = detach_key(key)
+            if detached_k in out:
+                raise GraphError(f"Duplicate mapping key {detached_k!r}")
+            out[detached_k] = emit(value)
+        return out
+
+    def emit_snapshot(clone):
+        """Emit only the already admitted snapshot, once per document edge."""
+        if type(clone) in _SCALARS:
+            return clone if copy_leaf is deepcopy else copy_leaf(clone)
+        if isinstance(clone, Mapping):
+            return emit_mapping(clone.items(), emit_snapshot)
+        if isinstance(clone, Set):
+            factory = set if isinstance(clone, set) else frozenset
+            return factory(detach_key(item) for item in clone)
+        if type(clone) is slice:
+            return slice(*(emit_snapshot(part) for part in (clone.start, clone.stop, clone.step)))
+        if _sequence(clone):
+            items = [emit_snapshot(item) for item in clone]
+            return tuple(items) if preserve_tuples and isinstance(clone, tuple) else items
+        return copy_leaf(clone)
+
+    def materialise(node):
+        if type(node) in _SCALARS:
+            return node if copy_leaf is deepcopy else copy_leaf(node)
+        if id(node) not in captured and id(node) in snapshots:
+            return emit_snapshot(snapshots[id(node)])
+        if isinstance(node, Mapping):
+            return emit_mapping(captured[id(node)], materialise)
+        if isinstance(node, Set):
+            factory = set if isinstance(node, set) else frozenset
+            return factory(detach_key(item) for _, item in captured[id(node)])
+        if type(node) is slice or _sequence(node):
+            items = [materialise(value) for _, value in captured[id(node)]]
+            if type(node) is slice:
+                result = slice(*items)
+            else:
+                result = tuple(items) if preserve_tuples and isinstance(node, tuple) else items
+            return result
+        return copy_leaf(captured.get(id(node), node))
+
+    try:
+        return materialise(root)
+    finally:
+        materialise = emit_snapshot = detach_key = None
+
+
+def checked_yaml_root(loader, limit=MAX_REPEATED_ENTRIES):
+    """Guard both style capture and construction, including composer recursion."""
+    try:
+        root = loader.get_single_node()
+    except GraphError:
+        raise
+    except ValueError as exc:
+        # The Python scanner calls chr() for an escaped Unicode code point.
+        raise yaml.scanner.ScannerError(
+            "while scanning a quoted scalar", None, str(exc), getattr(loader, "get_mark", lambda: None)()
+        ) from exc
+    except RecursionError as exc:
+        raise GraphError(f"Configuration nesting depth exceeds {_MAX_DEPTH}.") from exc
+    if getattr(loader, "has_aliases", True):
+        check_graph(root, limit)
+    return root
+
+
+class InvalidTagError(yaml.constructor.ConstructorError):
+    """An explicit tag cannot construct its authored node."""
+
+
+def _invalid_tag(node):
+    raise InvalidTagError(
+        None, None, f"Invalid YAML {node.id} for tag {node.tag}.", node.start_mark
+    )
+
+
+def _check_collection_tag(node, tag):
+    expected = yaml.MappingNode if tag in {"map", "set"} else yaml.SequenceNode
+    if not isinstance(node, expected):
+        if isinstance(node, yaml.ScalarNode):
+            raise InvalidScalarError(node.start_mark)
+        _invalid_tag(node)
+    if tag == "set" and any(
+        not isinstance(value, yaml.ScalarNode)
+        or value.tag != _NULL or value.value not in _NULL_VALUES
+        for _, value in node.value
+    ):
+        _invalid_tag(node)
+    if tag in {"omap", "pairs"}:
+        for item in node.value:
+            if (
+                not isinstance(item, yaml.MappingNode)
+                or item.tag != _TAG + "map"
+                or len(item.value) != 1
+                or item.value[0][0].tag == _MERGE
+            ):
+                _invalid_tag(node)
+
+
+def _check_omap_keys(loader, node):
+    seen = set()
+    for item in node.value:
+        name = loader.construct_object(item.value[0][0])
+        if name in seen:
+            _invalid_tag(node)
+        seen.add(name)
+
+
+def _is_value_key(node):
+    """Match the single spelling of the YAML 1.1 default-value key."""
+    return (
+        node.tag == _TAG + "value"
+        and isinstance(node, yaml.ScalarNode)
+        and node.value == "="
+    )
+
+
+def _string_value_key(node):
+    """SafeLoader accepts a single '=' string as a compound mapping key."""
+    if not isinstance(node, yaml.MappingNode) or len(node.value) != 1:
+        return False
+    key, value = node.value[0]
+    return (
+        _is_value_key(key)
+        and value.tag == _TAG + "str"
+        and isinstance(value, yaml.ScalarNode)
+    )
+
+
+def _check_explicit_tag(loader, node, *, mapping_key=False):
+    """Reject lossy SafeLoader coercions while the authored nodes are intact."""
+    tag = node.tag.removeprefix(_TAG)
+    if tag == "value":
+        if not mapping_key or not _is_value_key(node):
+            _invalid_tag(node)
+        return
+    if tag in {"omap", "pairs"}:
+        # Composition already checked the authored shape. Only an ordered
+        # map requires unique constructed keys.
+        if tag == "omap":
+            _check_omap_keys(loader, node)
+        return
+    if tag in {"map", "seq", "set"}:
+        _check_collection_tag(node, tag)
+        return
+    if not isinstance(node, yaml.ScalarNode):
+        if mapping_key and tag == "str" and _string_value_key(node):
+            return
+        _invalid_tag(node)
+    if tag == "timestamp":
+        match = loader.timestamp_regexp.fullmatch(node.value)
+        if match and int(match["tz_minute"] or 0) >= 60:
+            raise InvalidScalarError(node.start_mark)
+    if tag == "null" and node.value not in _NULL_VALUES:
+        raise InvalidScalarError(node.start_mark)
+    if tag in {"bool", "int", "float", "timestamp"}:
+        # Explicit floats can also be written without a decimal point or
+        # an exponent sign, including the form emitted by safe_dump.
+        if tag == "float" and re.fullmatch(
+            r"[-+]?(?:[0-9][0-9_]*(?:\.[0-9_]*)?|\.[0-9][0-9_]*)(?:[eE][-+]?[0-9]+)?",
+            node.value,
+        ):
+            return
+        patterns = loader.yaml_implicit_resolvers.get(node.value[:1], ())
+        if not any(t == node.tag and rx.fullmatch(node.value) for t, rx in patterns):
+            raise InvalidScalarError(node.start_mark)
+
+
+def _check_merge(key, value):
+    """Merge keys bypass construct_object when SafeLoader flattens mappings."""
+    if not isinstance(key, yaml.ScalarNode) or key.value != "<<":
+        _invalid_tag(key)
+    if isinstance(value, yaml.MappingNode) and value.tag == _TAG + "map":
+        return
+    if not (isinstance(value, yaml.SequenceNode) and value.tag == _TAG + "seq"
+            and all(isinstance(item, yaml.MappingNode) and item.tag == _TAG + "map"
+                    for item in value.value)):
+        _invalid_tag(key)
+
+
+class InvalidScalarError(InvalidTagError, GraphError):
+    """An explicit scalar tag has an invalid value."""
+
+    def __init__(self, mark):
+        super().__init__(None, None, "Invalid YAML scalar value for its tag.", mark)
+
+
+class DuplicateKeyError(yaml.constructor.ConstructorError):
+    """Two explicit keys resolve to the same mapping entry."""
+
+    def __init__(self, path, first_mark, duplicate_mark):
+        self.path = path
+        self.first_mark = first_mark
+        self.duplicate_mark = duplicate_mark
+        super().__init__(
+            f"first occurrence of {path}", first_mark,
+            f"duplicate key at {path}", duplicate_mark,
+        )
+
+
+class _UserLoader(yaml.SafeLoader):
+    """Remember the written position of each alias used as a mapping key."""
+
+    def __init__(self, stream):
+        super().__init__(stream)
+        self.alias_marks = {}
+        self.has_aliases = False
+        self.depth = 0
+        self.explicit_nodes = set()
+
+    def checked_root(self, limit=MAX_REPEATED_ENTRIES):
+        """Check the graph and explicit keys before any merge flattening."""
+        root = checked_yaml_root(self, limit)
+        if root is not None:
+            _refuse_duplicate_keys(self, root)
+        return root
+
+    def construct_object(self, node, deep=False):
+        explicit = node in self.explicit_nodes
+        try:
+            return super().construct_object(node, deep=deep or explicit)
+        except (GraphError, InvalidTagError):
+            raise
+        except (yaml.YAMLError, LookupError, AttributeError, TypeError, ValueError, OverflowError) as exc:
+            if not explicit:
+                if isinstance(exc, yaml.YAMLError):
+                    raise
+                raise InvalidTagError(None, None, str(exc), node.start_mark) from exc
+            if isinstance(node, yaml.ScalarNode):
+                raise InvalidScalarError(node.start_mark) from exc
+            raise InvalidTagError(
+                None, None, f"Invalid YAML {node.id} for tag {node.tag}.", node.start_mark
+            ) from exc
+
+    def compose_node(self, parent, index):
+        event = self.peek_event()
+        if isinstance(event, yaml.AliasEvent):
+            self.has_aliases = True
+            if isinstance(parent, yaml.MappingNode) and index is None:
+                self.alias_marks[id(parent), len(parent.value)] = event.start_mark
+            return super().compose_node(parent, index)
+        collection = isinstance(event, (yaml.MappingStartEvent, yaml.SequenceStartEvent))
+        # Without aliases the composed tree has exactly the authored depth.
+        if collection and self.depth >= _MAX_DEPTH:
+            raise GraphError(f"Configuration nesting depth exceeds {_MAX_DEPTH}.")
+        self.depth += collection
+        try:
+            node = super().compose_node(parent, index)
+        finally:
+            self.depth -= collection
+        # The resolved tag alone cannot distinguish a date from !!timestamp.
+        if event.tag is not None and event.tag != "!":
+            self.explicit_nodes.add(node)
+            # An anchored item can be constructed elsewhere before the first
+            # visit to this sequence. Check arity before any merge flattening.
+            if node.tag in {_TAG + "omap", _TAG + "pairs"}:
+                _check_collection_tag(node, node.tag.removeprefix(_TAG))
+        return node
+
+
+def _construct_binary(loader, node):
+    """Allow folded ASCII whitespace without discarding non-alphabet bytes."""
+    cleaned = loader.construct_scalar(node).translate(str.maketrans("", "", " \t\r\n"))
+    decoded = base64.b64decode(cleaned, validate=True)
+    if base64.b64encode(decoded).decode("ascii") != cleaned:
+        raise InvalidScalarError(node.start_mark)
+    return decoded
+
+
+_UserLoader.add_constructor("tag:yaml.org,2002:binary", _construct_binary)
+
+
+def _check_tag_edge(loader, node, mapping_key):
+    """Reject a compound string used as a value even after a valid key use."""
+    explicit = node in loader.explicit_nodes
+    if (
+        explicit and not mapping_key and node.tag == _TAG + "str"
+        and not isinstance(node, yaml.ScalarNode)
+    ):
+        _invalid_tag(node)
+    return explicit
+
+
+def _refuse_duplicate_keys(loader, root):
+    """Check authored pairs before merge expansion obscures their origin."""
+    visited = set()
+
+    def visit(node, path, *, mapping_key=False):
+        explicit = _check_tag_edge(loader, node, mapping_key)
+        if id(node) in visited:
+            return
+        visited.add(id(node))
+        # Compound string keys must report authored duplicates before coercion.
+        defer = explicit and (
+            node.tag in {_TAG + "omap", _TAG + "pairs"}
+            or (mapping_key and node.tag == _TAG + "str")
+        )
+        if explicit and not defer:
+            _check_explicit_tag(loader, node)
+        if isinstance(node, yaml.ScalarNode):
+            # Style extraction can skip bare values. Check their tags here
+            # while the loader can cache the result for document construction.
+            loader.construct_object(node)
+            return
+        elif isinstance(node, yaml.SequenceNode):
+            for index, item in enumerate(node.value):
+                visit(item, f"{path}[{index}]")
+        elif isinstance(node, yaml.MappingNode):
+            seen = {}
+            for index, (key, value) in enumerate(node.value):
+                child = f"{path}.<<" if path else "<<"
+                if key.tag == _MERGE:
+                    _check_merge(key, value)
+                elif not isinstance(key, yaml.ScalarNode):
+                    visit(key, path, mapping_key=True)
+                elif key in loader.explicit_nodes:
+                    _check_explicit_tag(loader, key, mapping_key=True)
+                if key.tag != _MERGE:
+                    # SafeConstructor retags '=' as a string in flatten_mapping.
+                    name = key.value if _is_value_key(key) else loader.construct_object(key)
+                    try:
+                        hash(name)
+                    except TypeError as exc:
+                        raise yaml.constructor.ConstructorError(
+                            "while constructing a mapping", node.start_mark,
+                            "found unhashable key", key.start_mark,
+                        ) from exc
+                    _check_mapping_key(name)
+                    label = key.value if isinstance(key, yaml.ScalarNode) else name
+                    child = f"{path}.{label}" if path else str(label)
+                    mark = loader.alias_marks.get((id(node), index), key.start_mark)
+                    if name in seen:
+                        raise DuplicateKeyError(child, seen[name], mark)
+                    seen[name] = mark
+                visit(value, child)
+        # Collection constructors can flatten merges. Check their authored
+        # children first, then exhaust even deferred SafeLoader constructors.
+        if explicit:
+            if defer:
+                _check_explicit_tag(loader, node, mapping_key=mapping_key)
+            loader.construct_object(node, deep=True)
+
+    visit(root, "")
+
+
+def load_user_yaml(text_or_stream: Any, *, limit=MAX_REPEATED_ENTRIES) -> Any:
+    """Read user configuration with unique explicit keys and normal YAML merges."""
+    loader = _UserLoader(text_or_stream)
+    try:
+        root = loader.checked_root(limit)
+        if root is None:
+            return None
+        doc = loader.construct_document(root)
+        check_renderable_int_values(doc)
+        return doc
+    except RecursionError as exc:
+        raise GraphError(f"Configuration nesting depth exceeds {_MAX_DEPTH}.") from exc
     finally:
         loader.dispose()
-
-
-def load_yaml_bounded(text: str | TextIO, *, drop_self_merges: bool = True) -> object:
-    """Read YAML text or a named stream as ``yaml.safe_load`` does, refusing an alias bomb first.
-
-    The document is composed and its expanded size measured on the node
-    graph before any Python object is built: more than
-    :data:`_ALIAS_EXPANSION_LIMIT` extra entries from aliases or merge keys,
-    excessive depth or a recursive alias raises :class:`YamlUpgradeError`.
-    Malformed YAML raises ``yaml.YAMLError`` as ``yaml.safe_load`` does.
-    Aliases still share one Python object. By default all readers ignore
-    direct self-merges, including self entries in a merge sequence, before
-    measurement and construction. Indirect merge cycles are rejected.
-    """
-    with _bounded_yaml_nodes(text, drop_self_merges=drop_self_merges) as (loader, root):
-        return None if root is None else loader.construct_document(root)
-
-
-def safe_load_yaml(stream: Any) -> Any:
-    """Read safe YAML after checking alias expansion and nesting."""
-    return load_yaml_bounded(stream)
-
-
-def load_validation_yaml(stream: Any) -> Any:
-    """Use the same bounded YAML graph as the configuration loader."""
-    return load_yaml_bounded(stream)
 
 
 def safe_dump_yaml(data: Any, stream: Any = None, **kwargs: Any) -> str | None:

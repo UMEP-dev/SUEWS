@@ -167,6 +167,19 @@ def _load_sample_dict() -> Dict[str, Any]:
     return copy.deepcopy(_sample_dict_template())
 
 
+def _compact_site_sample():
+    """Omit unrelated optional schedules and unwrap site values for location tests."""
+    data = _load_sample_dict()
+    props = data["sites"][0]["properties"]
+    for key in ("stebbs", "building_archetype", "irrigation", "lumps", "spartacus"):
+        props.pop(key, None)
+    land_cover = props["land_cover"]
+    props["land_cover"] = _unwrap_refvalues(land_cover)
+    # The soil alias cases need the original wrapped values on paved surfaces.
+    props["land_cover"]["paved"] = land_cover["paved"]
+    return data
+
+
 def _write_yaml(path: Path, payload: Dict[str, Any]) -> None:
     path.write_text(
         yaml.dump(payload, Dumper=_YAML_DUMPER, sort_keys=False), encoding="utf-8"
@@ -206,7 +219,7 @@ def test_validate_malformed_mapping_emits_location(
     """Malformed containers fail through the real public command envelope."""
     from supy.cmd.suews_cli import cli
 
-    payload = _load_sample_dict()
+    payload = _compact_site_sample()
     container = payload if field == "model" else payload["model"]
     container[field] = value
     path = tmp_path / "malformed.yml"
@@ -259,15 +272,9 @@ def _resolved_sample_dict():
     return copy.deepcopy(_resolved_sample_dict_template())
 
 
-@pytest.mark.parametrize(
-    "pipeline",
-    [
-        "C",
-        # CI measured the ABC case at about 22 CPU-s on the Linux reference runner.
-        pytest.param("ABC", marks=pytest.mark.medium),
-    ],
-)
-def test_site_longitude_source_compatibility(tmp_path, pipeline):
+@pytest.mark.parametrize("pipeline", ["C", "ABC"])
+@pytest.mark.parametrize("spelling", ["canonical", "alias", "duplicate"])
+def test_site_longitude_source_compatibility(tmp_path, pipeline, spelling):
     """Run the public CLI with canonical, alias-only and duplicate input."""
     import jsonschema
     from supy.cmd.suews_cli import cli
@@ -277,35 +284,33 @@ def test_site_longitude_source_compatibility(tmp_path, pipeline):
     # Establish the positive control independently before exercising aliases.
     jsonschema.Draft7Validator(generate_json_schema()).validate(canonical)
     path = tmp_path / "longitude.yml"
-    for spelling in ["canonical", "alias", "duplicate"]:
-        data = copy.deepcopy(canonical)
-        props = data["sites"][0]["properties"]
-        if spelling == "alias":
-            props["lon"] = props.pop("lng")
-        elif spelling == "duplicate":
-            props["lon"] = copy.deepcopy(props["lng"])
-        _write_yaml(path, data)
-        original = path.read_bytes()
-        result = CliRunner().invoke(
-            cli,
-            ["validate", "--pipeline", pipeline, "--dry-run",
-             "--format", "json", str(path)],
-        )
-        assert path.read_bytes() == original
-        envelope = json.loads(result.stdout)
-        assert envelope["data"]["files"][0]["file"] == str(path)
-        if spelling != "canonical":
-            assert result.exit_code == 1, result.output
-            errors = envelope["errors"]
-            assert errors
-            assert all(error["file"] == str(path) for error in errors)
-            assert any(
-                "lon" in f"{error.get('schema_path')} {error['message']}"
-                for error in errors
-            ), errors
-        else:
-            assert result.exit_code == 0, result.output
-            assert envelope["errors"] == []
+    props = canonical["sites"][0]["properties"]
+    if spelling == "alias":
+        props["lon"] = props.pop("lng")
+    elif spelling == "duplicate":
+        props["lon"] = copy.deepcopy(props["lng"])
+    _write_yaml(path, canonical)
+    original = path.read_bytes()
+    result = CliRunner().invoke(
+        cli,
+        ["validate", "--pipeline", pipeline, "--dry-run",
+         "--format", "json", str(path)],
+    )
+    assert path.read_bytes() == original
+    envelope = json.loads(result.stdout)
+    assert envelope["data"]["files"][0]["file"] == str(path)
+    if spelling != "canonical":
+        assert result.exit_code == 1, result.output
+        errors = envelope["errors"]
+        assert errors
+        assert all(error["file"] == str(path) for error in errors)
+        assert any(
+            "lon" in f"{error.get('schema_path')} {error['message']}"
+            for error in errors
+        ), errors
+    else:
+        assert result.exit_code == 0, result.output
+        assert envelope["errors"] == []
 
 
 _LONGITUDE_ENTRIES = (
@@ -355,7 +360,7 @@ def test_site_longitude_normal_pipeline(
     from supy.data_model.validation.pipeline import orchestrator
 
     path = _copy_sample_data(tmp_path)
-    data = _load_sample_dict()
+    data = _compact_site_sample()
     props = data["sites"][0]["properties"]
     props["lng"] = {"value": 0.0}
     if spelling.startswith("alias"):
@@ -591,7 +596,7 @@ def test_supported_soil_aliases_preserve_required_null_rejection(
     from supy.data_model.core.config import SUEWSConfig
 
     path = _copy_sample_data(tmp_path)
-    data = _load_sample_dict()
+    data = _compact_site_sample()
     paved = data["sites"][0]["properties"]["land_cover"]["paved"]
     key = canonical if spelling == "canonical" else alias
     value = paved.pop(canonical)
@@ -2997,25 +3002,38 @@ def test_validate_single_file_reports_a_missing_physics_switch(tmp_path: Path) -
 _RECURSIVE_ALIAS = "a: &a [*a]\n"
 
 
-def test_dry_run_reports_an_engine_that_could_not_finish(tmp_path: Path) -> None:
-    """An engine exception is an incomplete entry, not a traceback.
-
-    With ``-p C --dry-run`` the other files keep their results.
-    """
-    from supy.cmd.validate_config import cli as validate_cli
-    from supy.cmd.validate_config import validate_single_file
+@pytest.mark.parametrize("engine_failure", [False, True])
+def test_dry_run_reports_an_engine_that_could_not_finish(
+    tmp_path: Path, monkeypatch, engine_failure: bool
+) -> None:
+    """Distinguish a refused graph from an engine failure and keep other results."""
+    from supy.cmd import validate_config as validate_command
+    from supy.data_model.validation import engine
 
     bad = tmp_path / "recursive.yml"
     bad.write_text(_RECURSIVE_ALIAS, encoding="utf-8")
+    expected = "A.PIPELINE.INVALID_DOCUMENT"
+    if engine_failure:
+        validate = engine.validate_for_publication
+
+        def fail_one(path, **kwargs):
+            if Path(path) == bad:
+                raise RuntimeError("injected engine failure")
+            return validate(path, **kwargs)
+
+        monkeypatch.setattr(engine, "validate_for_publication", fail_one)
+        expected = "validation_incomplete"
+
     good = tmp_path / "sample.yml"
     _write_yaml(good, _load_sample_dict())
 
     is_valid, errors = _dry_run_errors(bad)
     assert not is_valid
-    assert [err["issue_code"] for err in errors] == ["validation_incomplete"]
+    assert [err["issue_code"] for err in errors] == [expected]
+    assert ("injected engine failure" if engine_failure else "recursive alias") in errors[0]["message"]
 
     result = CliRunner().invoke(
-        validate_cli,
+        validate_command.cli,
         ["-p", "C", "--dry-run", "--format", "json", str(bad), str(good)],
     )
     files = {
@@ -3024,6 +3042,6 @@ def test_dry_run_reports_an_engine_that_could_not_finish(tmp_path: Path) -> None
     assert files["recursive.yml"]["valid"] is False
     assert files["sample.yml"]["valid"] is True
 
-    lib_valid, lib_errors = validate_single_file(bad, {})
+    lib_valid, lib_errors = validate_command.validate_single_file(bad, {})
     assert not lib_valid
-    assert [err.details["issue_code"] for err in lib_errors] == ["validation_incomplete"]
+    assert [err.details["issue_code"] for err in lib_errors] == [expected]

@@ -877,7 +877,7 @@ def plain_mapping_data(value: Any, *, detach: bool = False) -> Any:
             size += parent_size
             depth = max(height, depth + 1)
 
-    # As in _expanded_size, expansion takes precedence over nesting.
+    # Expansion takes precedence over nesting, as for loaded YAML.
     if depth > _MAX_CONTAINER_DEPTH:
         raise ValueError(f"Configuration nesting is too deep (limit {_MAX_CONTAINER_DEPTH}).")
     return _plain_copy(value) if detach else value

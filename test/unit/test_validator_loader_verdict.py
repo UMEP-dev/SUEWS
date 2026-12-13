@@ -32,10 +32,9 @@ import pytest
 import yaml
 
 from supy.cmd.suews_cli import cli
-from supy.data_model.core._yaml_io import safe_dump_yaml  # ruff: ignore[import-private-name]
+from supy.data_model.core._yaml_io import GraphError, safe_dump_yaml  # ruff: ignore[import-private-name]
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.validation import validate_config
-from supy.util.converter.yaml_upgrade import YamlUpgradeError
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -206,7 +205,7 @@ def loader_case(request, tmp_path_factory):
     case = request.param
     path = _write_case(tmp_path_factory.mktemp(case), case)
     if case == "r25_indirect_merge_cycle":
-        with pytest.raises(YamlUpgradeError, match="recursive alias"):
+        with pytest.raises(GraphError, match="recursive alias"):
             SUEWSConfig.from_yaml(str(path))
         return case, path, True
     return case, path, _loader_refuses(path)
@@ -220,9 +219,12 @@ def test_route_gives_the_loader_verdict(loader_case, route: str) -> None:
     # (or a control that stops loading) fails here rather than passing.
     assert refused == (case not in _LOADS)
     if case == "r25_indirect_merge_cycle" and route == "library":
-        # Graph failures stop validation before a report can be built.
-        with pytest.raises(YamlUpgradeError, match="recursive alias"):
-            validate_config(path, forcing="on")
+        # Graph failures become a structured INVALID_DOCUMENT refusal on validate_config.
+        report = validate_config(path, forcing="on")
+        assert report.verdict == "cannot_run"
+        assert [i.code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
+        assert report.errors[0].verdict == "needs_input"
+        assert "recursive alias" in report.errors[0].message
         return
     assert _route_refuses(route, path) == refused
 

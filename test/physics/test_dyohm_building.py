@@ -214,21 +214,17 @@ def test_dyohm_uses_building_material_not_wall(storage_heat_method):
     reason="Rust library backend not available (install src/suews_bridge with physics feature)",
 )
 def test_dyohm_tsurf_diagnostic_scope():
-    """Ts_*_dyohm evolves for pre-existing methods; method 8 skips it.
-
-    Regression for the driver guard in suews_update_tsurf_dyohm: an early
-    RETURN keyed too broadly would freeze the Ts_*_dyohm diagnostic columns
-    for ordinary OHM runs, silently diverging from the vendored reference
-    outputs.
-    """
+    """OHM diagnostics are missing; active DyOHM and method 8 keep their scope."""
     df_state_init, df_forcing_all = load_sample_frames()
     df_forcing = df_forcing_all.loc["2012-06-01 00:05:00":"2012-06-02 00:00:00"]
 
     ohm_run = _run_storage_case(df_state_init, df_forcing, 1, building_fraction=0.3)
+    assert ohm_run[TS_DYOHM_COLUMNS].isna().all().all()
+
+    dyohm_run = _run_storage_case(df_state_init, df_forcing, 6, building_fraction=0.3)
     for col in TS_DYOHM_COLUMNS:
-        assert ohm_run[col].nunique() > 1, (
-            f"{col} is frozen under storage_heat=1; the DyOHM surface-temperature "
-            "diagnostic must keep evolving for pre-existing storage-heat methods"
+        assert np.isfinite(dyohm_run[col]).all() and dyohm_run[col].nunique() > 1, (
+            f"{col} must remain active under storage_heat=6"
         )
 
     dyohm_bldg_run = _run_storage_case(

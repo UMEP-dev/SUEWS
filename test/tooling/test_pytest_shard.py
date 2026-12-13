@@ -38,7 +38,7 @@ def test_shard_of_is_stable_and_spreads_node_ids() -> None:
     assert [shard_of(f"t::{i}", 3) for i in range(6)] == [3, 2, 2, 3, 2, 2]
 
 
-def _collect(tmp_path: Path, *extra: str) -> set[str]:
+def _collect(tmp_path: Path, *extra: str, expect_missing: bool = False) -> list[str]:
     env = os.environ.copy()
     env["PYTHONPATH"] = os.pathsep.join(
         filter(None, (str(PROJECT_ROOT), env.get("PYTHONPATH")))
@@ -63,7 +63,9 @@ def _collect(tmp_path: Path, *extra: str) -> set[str]:
         text=True,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    return {line for line in result.stdout.splitlines() if "::" in line}
+    warned = "was not selected on shard" in result.stdout
+    assert warned == expect_missing, result.stdout
+    return [line for line in result.stdout.splitlines() if "::" in line]
 
 
 def test_shards_partition_the_selected_tests(tmp_path: Path) -> None:
@@ -80,9 +82,25 @@ def test_shards_partition_the_selected_tests(tmp_path: Path) -> None:
     first = _collect(tmp_path, *plugin, "--suews-shard", "1/2", "test_sample.py")
     second = _collect(tmp_path, *plugin, "--suews-shard", "2/2", "test_sample.py")
 
-    assert len(whole) == 40
+    assert len(whole) == len(set(whole)) == 40
     assert first and second
-    assert first.isdisjoint(second)
-    assert first | second == whole
+    assert set(first).isdisjoint(second)
+    assert set(first) | set(second) == set(whole)
+    assert len(first) + len(second) == len(whole)
     # Loaded without the option, the plugin selects everything.
     assert _collect(tmp_path, *plugin, "test_sample.py") == whole
+
+    # The priority hint is identical on both shards. Only its owner moves a case.
+    priority = ("--suews-shard-first", first[-1], "test_sample.py")
+    assert _collect(tmp_path, *plugin, "--suews-shard", "1/2", *priority) == [
+        first[-1],
+        *first[:-1],
+    ]
+    assert _collect(tmp_path, *plugin, "--suews-shard", "2/2", *priority) == second
+
+    # A stale hint warns on its own shard and never drops a test.
+    stale = ("--suews-shard-first", "renamed", "test_sample.py")
+    owner = shard_of("renamed", 2)
+    assert _collect(
+        tmp_path, *plugin, "--suews-shard", f"{owner}/2", *stale, expect_missing=True
+    ) == (first if owner == 1 else second)

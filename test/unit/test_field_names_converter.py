@@ -57,8 +57,8 @@ def test_only_resolved_document_runs_converter_handler_chains():
     """No code outside ``_migrate_resolved_document`` (and internal wrappers) runs handler chains.
 
     Allowed callers inside ``yaml_upgrade.py``:
-    - ``_migrate_resolved_document`` (after source resolution);
-    - ``to_current_schema`` (the strict loader's in-memory pre-dev25 adapter);
+    - ``_migrate_resolved_document`` (route selection after source resolution);
+    - ``_run_migration`` (execution of the resolved handler chain);
     - ``_with_*`` handler composers wrapping ``_HANDLERS`` entries;
     - ``_resolve_handler_chain`` and ``apply_migration_handler`` definitions.
     """
@@ -90,7 +90,8 @@ def test_only_resolved_document_runs_converter_handler_chains():
                     allowed = self.rel_path == "util/converter/yaml_upgrade.py" and (
                         self.stack
                         and (
-                            self.stack[0] in {"_migrate_resolved_document", "to_current_schema"}
+                            (name == "_resolve_handler_chain" and self.stack[0] == "_migrate_resolved_document")
+                            or (name == "apply_migration_handler" and self.stack[0] == "_run_migration")
                             or self.stack[0].startswith("_with_")
                         )
                     )

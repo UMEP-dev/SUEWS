@@ -23,7 +23,7 @@ target :class:`ConfigDocument` or raw mapping without mutating the target:
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import datetime
 from decimal import Decimal
 from enum import Enum
@@ -41,22 +41,31 @@ from typing import Any
 import numpy as np
 
 from .document import (
+    _FROZEN_VIEWS,
     _MISSING,
+    _PATH_SEQUENCES,
     _UNSET,
     _VALID_PATCH_ACTIONS,
     ConfigDocument,
     ConfigPatch,
     MappingKey,
     PathToken,
+    _assert_no_aliased_containers,
     _build_new_entry,
+    _collect_nullifiable_token_entries,
+    _copy_document_value,
     _copy_payload,
-    _ensure_parent_container,
+    _delete_entry,
     _is_list_index_token,
-    _locate_nullify_target,
     _mapping_key_from_token,
     _prepare_working_dict,
+    _prune_created_ancestors,
+    _repack_tuple_ancestors,
     _resolve_patch_write_metadata,
+    _SequenceOverlay,
+    _write_tokens,
     apply_nullify_tree_at_tokens,
+    canonical_wrapper,
     canonicalise_token,
     deep_freeze,
     find_first_created_ancestor,
@@ -69,7 +78,7 @@ from .document import (
     read_raw_tokens,
     thaw_copy,
     unwrap_entry,
-    write_tokens,
+    verify_patch_replay,
 )
 from .style_ledger import StyleLedger, WrapperStyle
 
@@ -405,8 +414,9 @@ def _classify_raw_entry(
     """Extract ``(had_original, unwrapped_old_value, original_style, original_ref)``."""
     if raw_entry is _MISSING:
         return False, None, None, None
+    raw_entry = canonical_wrapper(raw_entry)
     if is_ref_only(raw_entry):
-        ref_val = raw_entry.get("ref")
+        ref_val = canonical_wrapper(raw_entry.get("ref"))
         return (
             True,
             None,
@@ -414,7 +424,7 @@ def _classify_raw_entry(
             deep_freeze(ref_val) if isinstance(ref_val, Mapping) else None,
         )
     if is_ref_wrapper(raw_entry):
-        ref_val = raw_entry.get("ref")
+        ref_val = canonical_wrapper(raw_entry.get("ref"))
         return (
             True,
             _copy_payload(raw_entry["value"]),
@@ -448,93 +458,6 @@ def _resolve_patch_tokens(patch: ConfigPatch) -> tuple[PathToken, ...]:
     if patch.path_tokens is not None:
         return tuple(canonicalise_token(t) for t in patch.path_tokens)
     return tuple(parse_path_tokens(patch.path))
-
-
-def _format_relative_tokens(tokens: tuple[PathToken, ...]) -> str:
-    if not tokens:
-        return ""
-    return format_path_tokens(tokens)
-
-
-def _collect_nullifiable_token_entries(
-    node: Any,
-    *,
-    prefix_tokens: tuple[PathToken, ...] = (),
-    skip_keys: frozenset[str] = frozenset(),
-    skip_at_root_only: bool = True,
-) -> list[tuple[tuple[PathToken, ...], str, Any, Any]]:
-    """Return ``(tokens, display_path, old_unwrapped_value, new_null_value)`` for every nullified leaf."""
-    entries: list[tuple[tuple[PathToken, ...], str, Any, Any]] = []
-
-    def _collect_wrapper(
-        cur: Mapping[str, Any], cur_tokens: tuple[PathToken, ...]
-    ) -> None:
-        inner = cur["value"]
-        inner_tokens = (*cur_tokens, "value")
-        if isinstance(inner, list):
-            if any(isinstance(item, (Mapping, list)) for item in inner):
-                _walk(inner, inner_tokens, False)
-            elif any(item is not None for item in inner):
-                entries.append((
-                    cur_tokens,
-                    _format_relative_tokens(cur_tokens),
-                    _copy_payload(inner),
-                    [None] * len(inner),
-                ))
-        elif isinstance(inner, Mapping):
-            _walk(inner, inner_tokens, False)
-        elif inner is not None:
-            entries.append((
-                cur_tokens,
-                _format_relative_tokens(cur_tokens),
-                _copy_payload(inner),
-                None,
-            ))
-
-    def _walk(cur: Any, cur_tokens: tuple[PathToken, ...], is_root: bool) -> None:
-        if isinstance(cur, Mapping):
-            if is_ref_only(cur):
-                return
-            if is_ref_wrapper(cur):
-                _collect_wrapper(cur, cur_tokens)
-                return
-            for key, val in cur.items():
-                if key == "ref" or (
-                    key in skip_keys and (is_root or not skip_at_root_only)
-                ):
-                    continue
-                child_tokens = (*cur_tokens, make_key_token(key))
-                if isinstance(val, (Mapping, list)):
-                    _walk(val, child_tokens, False)
-                elif val is not None:
-                    entries.append((
-                        child_tokens,
-                        _format_relative_tokens(child_tokens),
-                        _copy_payload(val),
-                        None,
-                    ))
-        elif isinstance(cur, list):
-            for idx, item in enumerate(cur):
-                child_tokens = (*cur_tokens, idx)
-                if isinstance(item, (Mapping, list)):
-                    _walk(item, child_tokens, False)
-                elif item is not None:
-                    entries.append((
-                        child_tokens,
-                        _format_relative_tokens(child_tokens),
-                        _copy_payload(item),
-                        None,
-                    ))
-        elif cur is not None:
-            entries.append((
-                cur_tokens,
-                _format_relative_tokens(cur_tokens),
-                _copy_payload(cur),
-                None,
-            ))
-
-    _walk(node, prefix_tokens, True)
-    return entries
 
 
 def collect_nullifiable_entries(
@@ -602,7 +525,7 @@ def _resolve_existing_tokens(
     for idx, token in enumerate(tokens):
         if _is_list_index_token(token):
             assert isinstance(token, int)
-            if isinstance(current, (list, tuple)) and 0 <= token < len(current):
+            if isinstance(current, _PATH_SEQUENCES) and 0 <= token < len(current):
                 resolved.append(token)
                 current = current[token]
                 continue
@@ -620,19 +543,82 @@ def _resolve_existing_tokens(
     return tuple(resolved)
 
 
+def _tuple_ancestors(working, tokens, opened):
+    """Recognise tuples and the exact lists opened by earlier batch writes.
+
+    Each patch must be invertible in isolation. Replacing a branch with a
+    different list at the same path must not transfer tuple provenance.
+    """
+    paths = []
+    for i in range(1, len(tokens)):
+        if _is_list_index_token(tokens[i]):
+            path = tokens[:i]
+            branch = read_raw_tokens(working, path)
+            if (
+                isinstance(branch, tuple)
+                or (isinstance(branch, list) and opened.get(path) is branch)
+                or (isinstance(branch, _SequenceOverlay) and branch.opened_tuple)
+            ):
+                paths.append(path)
+    return tuple(paths)
+
+
+def _finish_atomic_write(working, tokens, opened, ancestors, patch):
+    _repack_tuple_ancestors(working, tokens, patch.repack_tuples)
+    for path in ancestors:
+        opened[path] = read_raw_tokens(working, path)
+
+
+def _creation_boundary(working, tokens, created_ancestors, first_created):
+    """Only a contiguous chain of implicitly created parents shares ownership."""
+    if first_created and first_created[1]:
+        return first_created
+    boundary = first_created
+    depth = len(first_created[0]) - 1 if first_created else len(tokens) - 1
+    while depth >= 1:
+        prefix = tokens[:depth]
+        tracked = created_ancestors.get(prefix)
+        if tracked is None or read_raw_tokens(working, prefix) is not tracked[0]:
+            break
+        boundary = tracked[1]
+        if boundary[1]:
+            break
+        depth -= 1
+    return boundary
+
+
+def _forget_replaced_branch(created_ancestors, tokens, previous, working):
+    """Drop an overwritten subtree and any parents removed by pruning."""
+    if isinstance(previous, (dict, list, tuple)):
+        for path in tuple(created_ancestors):
+            if path[:len(tokens)] == tokens:
+                del created_ancestors[path]
+    for depth in range(1, len(tokens)):
+        path = tokens[:depth]
+        tracked = created_ancestors.get(path)
+        if tracked is not None and read_raw_tokens(working, path) is not tracked[0]:
+            del created_ancestors[path]
+
+
 def _apply_atomic_set(
     working: dict[str, Any],
+    opened: dict[tuple[PathToken, ...], Any],
+    created_ancestors,
     patch: ConfigPatch,
     tokens: tuple[PathToken, ...],
     canon_path: str,
     style_ledger: StyleLedger | None,
 ) -> tuple[ConfigPatch, Any]:
+    ancestors = _tuple_ancestors(working, tokens, opened)
     raw_before = read_raw_tokens(working, tokens, default=_MISSING)
     had_original, old_val, orig_style, orig_ref = _classify_raw_entry(raw_before)
-    raw_snapshot = _copy_payload(raw_before) if had_original else _UNSET
-    created_ancestor = find_first_created_ancestor(working, tokens)
+    raw_snapshot = (
+        _copy_payload(canonical_wrapper(raw_before)) if had_original else _UNSET
+    )
+    first_created = find_first_created_ancestor(working, tokens)
+    created_ancestor = _creation_boundary(working, tokens, created_ancestors, first_created)
     forward_style, forward_ref, forward_has_ref = _resolve_patch_write_metadata(patch)
-    applied = write_tokens(
+    applied = _write_tokens(
         working,
         tokens,
         patch.new_value,
@@ -645,6 +631,12 @@ def _apply_atomic_set(
     )
     if not applied:
         raise ValueError(f"Failed to apply 'set' patch at path {patch.path!r}")
+    _finish_atomic_write(working, tokens, opened, ancestors, patch)
+    _forget_replaced_branch(created_ancestors, tokens, raw_before, working)
+    if first_created:
+        for depth in range(len(first_created[0]), len(tokens)):
+            prefix = tokens[:depth]
+            created_ancestors[prefix] = read_raw_tokens(working, prefix), created_ancestor
     raw_after = read_raw_tokens(working, tokens, default=_MISSING)
     _, _, written_style, written_ref = _classify_raw_entry(raw_after)
     written_has_ref = (
@@ -670,6 +662,7 @@ def _apply_atomic_set(
         site_index=patch.site_index,
         site_gridid=patch.site_gridid,
         source=patch.source,
+        replay=patch.replay,
         skip_keys=patch.skip_keys,
         default_wrapped=written_style != "bare"
         if written_style is not None
@@ -678,6 +671,8 @@ def _apply_atomic_set(
         original_style=orig_style,
         original_ref=orig_ref,
         path_tokens=tokens,
+        tuple_ancestors=ancestors,
+        repack_tuples=patch.repack_tuples,
         original_raw=raw_snapshot,
         replace_raw=recorded_replace_raw,
         created_ancestor=created_ancestor,
@@ -690,27 +685,21 @@ def _apply_atomic_set(
 
 def _apply_atomic_delete(
     working: dict[str, Any],
+    opened: dict[tuple[PathToken, ...], Any],
+    created_ancestors,
     patch: ConfigPatch,
     tokens: tuple[PathToken, ...],
     canon_path: str,
 ) -> tuple[ConfigPatch, Any]:
-    located = _ensure_parent_container(working, tokens, create_missing=False)
-    if located is None:
-        raise ValueError(
-            f"Failed to apply 'delete' patch at path {patch.path!r}: "
-            "parent container not found"
-        )
-    parent, leaf = located
-    if not isinstance(parent, dict) or _is_list_index_token(leaf):
-        raise ValueError(
-            f"Failed to apply 'delete' patch at path {patch.path!r}: "
-            "target must be a mapping key"
-        )
-    raw_key = _mapping_key_from_token(leaf)
-    raw_before = parent.get(raw_key, _MISSING)
+    ancestors = _tuple_ancestors(working, tokens, opened)
+    raw_before = _delete_entry(working, tokens, patch.path)
+    _prune_created_ancestors(working, tokens, patch.prune_ancestor)
+    if raw_before is _MISSING:
+        ancestors = ()
     had_original, old_val, orig_style, orig_ref = _classify_raw_entry(raw_before)
     raw_snapshot = _copy_payload(raw_before) if had_original else _UNSET
-    parent.pop(raw_key, None)
+    _finish_atomic_write(working, tokens, opened, ancestors, patch)
+    _forget_replaced_branch(created_ancestors, tokens, raw_before, working)
     recorded = ConfigPatch(
         path=canon_path,
         action="delete",
@@ -721,12 +710,16 @@ def _apply_atomic_delete(
         site_index=patch.site_index,
         site_gridid=patch.site_gridid,
         source=patch.source,
+        replay=patch.replay,
         skip_keys=patch.skip_keys,
         default_wrapped=patch.default_wrapped,
         had_original=had_original,
         original_style=orig_style,
         original_ref=orig_ref,
         path_tokens=tokens,
+        tuple_ancestors=ancestors,
+        repack_tuples=patch.repack_tuples,
+        prune_ancestor=patch.prune_ancestor,
         original_raw=raw_snapshot,
     )
     return recorded, _MISSING
@@ -734,6 +727,8 @@ def _apply_atomic_delete(
 
 def _apply_atomic_nullify(
     working: dict[str, Any],
+    opened: dict[tuple[PathToken, ...], Any],
+    created_ancestors,
     patch: ConfigPatch,
     tokens: tuple[PathToken, ...],
     canon_path: str,
@@ -741,10 +736,11 @@ def _apply_atomic_nullify(
     *,
     expand_nullify_tree: bool,
 ) -> list[tuple[ConfigPatch, Any]]:
-    located = _locate_nullify_target(working, tokens)
-    if located is None:
+    # Enumeration must not convert a tuple parent before the first leaf
+    # write has recorded its inverse.
+    raw_before = read_raw_tokens(working, tokens, default=_MISSING)
+    if raw_before is _MISSING:
         raise ValueError(f"Failed to apply 'nullify_tree' patch at path {patch.path!r}")
-    _parent, _leaf, raw_before = located
 
     skip_set = frozenset(patch.skip_keys)
     if expand_nullify_tree:
@@ -758,6 +754,7 @@ def _apply_atomic_nullify(
         for leaf_tokens, leaf_path, _old_val, new_null_val in token_entries:
             cur_leaf = read_raw_tokens(working, leaf_tokens, default=_MISSING)
             _, _, cur_style, cur_ref = _classify_raw_entry(cur_leaf)
+            cur_leaf = canonical_wrapper(cur_leaf)
             cur_has_ref = isinstance(cur_leaf, Mapping) and "ref" in cur_leaf
             leaf_patch = ConfigPatch(
                 path=leaf_path,
@@ -768,6 +765,7 @@ def _apply_atomic_nullify(
                 site_index=patch.site_index,
                 site_gridid=patch.site_gridid,
                 source=patch.source,
+                replay=patch.replay,
                 default_wrapped=patch.default_wrapped,
                 path_tokens=leaf_tokens,
                 write_style=cur_style,
@@ -775,7 +773,9 @@ def _apply_atomic_nullify(
                 write_has_ref=cur_has_ref,
             )
             expanded.append(
-                _apply_atomic_set(working, leaf_patch, leaf_tokens, leaf_path, None)
+                _apply_atomic_set(
+                    working, opened, created_ancestors, leaf_patch, leaf_tokens, leaf_path, None
+                )
             )
         return expanded
 
@@ -802,6 +802,7 @@ def _apply_atomic_nullify(
                 site_index=patch.site_index,
                 site_gridid=patch.site_gridid,
                 source=patch.source,
+                replay=patch.replay,
                 skip_keys=patch.skip_keys,
                 default_wrapped=patch.default_wrapped,
                 had_original=True,
@@ -832,6 +833,8 @@ def _is_noop_set_patch(patch: ConfigPatch, *, raw_after: Any = _UNSET) -> bool:
 
 
 def _is_noop_patch(patch: ConfigPatch, *, raw_after: Any = _UNSET) -> bool:
+    if patch.tuple_ancestors or patch.repack_tuples or patch.prune_ancestor:
+        return False
     if patch.action == "delete":
         return patch.had_original is False
     if patch.action == "set":
@@ -979,38 +982,15 @@ def _merge_same_path(
     first: ConfigPatch, second: ConfigPatch, style_ledger: StyleLedger | None
 ) -> ConfigPatch | object | None:
     """Coalesce two non-interfering patches on the exact same canonical path."""
+    if any(p.tuple_ancestors or p.repack_tuples or p.prune_ancestor for p in (first, second)):
+        return _CANNOT_MERGE
+    if first.replay is not None or second.replay is not None:
+        return _CANNOT_MERGE
     if second.action == "delete":
         return _merge_with_delete(first, second)
     if second.action == "set":
         return _merge_with_set(first, second, style_ledger)
     return _CANNOT_MERGE
-
-
-def _assert_no_aliased_containers(value: Any) -> None:
-    """Reject targets containing shared/aliased or cyclic containers."""
-    seen: set[int] = set()
-
-    def _walk(node: Any) -> None:
-        if node is None or type(node) in {bool, int, float, str, bytes}:
-            return
-        if isinstance(node, (dict, list)) or (isinstance(node, Mapping) and bool(node)):
-            obj_id = id(node)
-            if obj_id in seen:
-                raise ValueError(
-                    "Cannot normalise patches against a target with aliased or cyclic "
-                    "containers; construct a detached copy (e.g. ConfigDocument.from_dict "
-                    "or thaw_copy) first"
-                )
-            seen.add(obj_id)
-            children = node.values() if isinstance(node, Mapping) else node
-            for child in children:
-                _walk(child)
-            return
-        if isinstance(node, (tuple, set, frozenset)):
-            for item in node:
-                _walk(item)
-
-    _walk(value)
 
 
 def _tokens_exact_equal(
@@ -1032,6 +1012,14 @@ def _coalesce_owned_patches(
     style_ledger: StyleLedger | None,
 ) -> list[tuple[int | None, ConfigPatch, Any]]:
     """Coalesce sequential same-path patches without crossing ancestor/descendant barriers."""
+    # Independent site corrections have distinct canonical paths. Avoid
+    # searching every preceding row when no pair can possibly merge.
+    paths = [p.path_tokens for _, p, _ in owned_patches]
+    if (
+        all(path and all(type(t) in {str, int} for t in path) for path in paths)
+        and len(set(paths)) == len(paths)
+    ):
+        return list(owned_patches)
     result: list[tuple[int | None, ConfigPatch, Any]] = []
     result_tokens: list[tuple[PathToken, ...]] = []
 
@@ -1095,7 +1083,65 @@ def normalise_owned_patches(
         style_ledger = None
 
     _assert_no_aliased_containers(base_data)
-    working = _prepare_working_dict(target)
+    verify_patch_replay(
+        base_data, [patch for _, patch in owned_patches], style_ledger=style_ledger
+    )
+    return _record_patches(
+        owned_patches, _prepare_working_dict(target), style_ledger,
+        expand_nullify_tree=expand_nullify_tree, drop_noops=drop_noops, coalesce=coalesce,
+    )
+
+
+def _normalise_group_for_replay(
+    patches: Sequence[ConfigPatch],
+    data: Mapping[str, Any],
+    style_ledger: StyleLedger | None,
+) -> list[ConfigPatch]:
+    """Replay fresh writes on just their paths in the already checked document."""
+    paths = [_resolve_existing_tokens(data, _resolve_patch_tokens(p)) for p in patches]
+
+    def detach(node, tails, frozen=False):
+        frozen = frozen or isinstance(node, _FROZEN_VIEWS)
+        # An ancestor write needs its entire original subtree, including any
+        # descendants addressed by another write in this group.
+        if () in tails or not isinstance(node, (Mapping, *_PATH_SEQUENCES)):
+            return thaw_copy(node) if frozen else _copy_document_value(data, node)
+        children = {}
+        for key, *rest in tails:
+            children.setdefault(_mapping_key_from_token(key), []).append(tuple(rest))
+        if isinstance(node, Mapping):
+            return {
+                k: detach(node[k], rest, frozen) for k, rest in children.items() if k in node
+            }
+        entries = {
+            i: detach(node[i], rest, frozen) for i, rest in children.items()
+            if _is_list_index_token(i) and 0 <= i < len(node)
+        }
+        # Even a no-op scalar set opens a literal tuple. Losing that fact
+        # would change both no-op filtering and same-path coalescing.
+        return _SequenceOverlay(
+            node, entries, opened_tuple=isinstance(node, tuple) and not frozen
+        )
+
+    owned = [(None, replace(p, replay=None)) for p in patches]
+    recorded = _record_patches(owned, detach(data, paths), style_ledger)
+    return [patch for _, patch in recorded]
+
+
+def _record_patches(
+    owned_patches: Sequence[tuple[int | None, ConfigPatch]],
+    working: dict[str, Any],
+    style_ledger: StyleLedger | None,
+    *,
+    expand_nullify_tree: bool = True,
+    drop_noops: bool = True,
+    coalesce: bool = True,
+) -> list[tuple[int | None, ConfigPatch]]:
+    """Apply and record a batch on a private working tree."""
+    opened: dict[tuple[PathToken, ...], Any] = {}
+    created_ancestors: dict[
+        tuple[PathToken, ...], tuple[dict[Any, Any], tuple[tuple[PathToken, ...], bool]]
+    ] = {}
     recorded: list[tuple[int | None, ConfigPatch, Any]] = []
 
     for owner_idx, patch in owned_patches:
@@ -1107,17 +1153,19 @@ def normalise_owned_patches(
         canon_path = format_path_tokens(tokens)
         if patch.action == "set":
             rec_patch, raw_after = _apply_atomic_set(
-                working, patch, tokens, canon_path, style_ledger
+                working, opened, created_ancestors, patch, tokens, canon_path, style_ledger
             )
             recorded.append((owner_idx, rec_patch, raw_after))
         elif patch.action == "delete":
             rec_patch, raw_after = _apply_atomic_delete(
-                working, patch, tokens, canon_path
+                working, opened, created_ancestors, patch, tokens, canon_path
             )
             recorded.append((owner_idx, rec_patch, raw_after))
         elif patch.action == "nullify_tree":
             expanded = _apply_atomic_nullify(
                 working,
+                opened,
+                created_ancestors,
                 patch,
                 tokens,
                 canon_path,
@@ -1194,44 +1242,6 @@ def _restore_payload_for_inverse(patch: ConfigPatch, default_wrapped: bool) -> A
     )
 
 
-def _invert_created_ancestor(patch: ConfigPatch, reason: str) -> ConfigPatch | None:
-    if patch.created_ancestor is None:
-        return None
-    anc_tokens, was_none = patch.created_ancestor
-    anc_path = format_path_tokens(anc_tokens)
-    if was_none:
-        return ConfigPatch(
-            path=anc_path,
-            action="set",
-            new_value=None,
-            old_value={},
-            reason=reason,
-            parameter=patch.parameter,
-            site_index=patch.site_index,
-            site_gridid=patch.site_gridid,
-            source=patch.source,
-            default_wrapped=False,
-            had_original=True,
-            original_style="bare",
-            path_tokens=anc_tokens,
-            replace_raw=True,
-        )
-    return ConfigPatch(
-        path=anc_path,
-        action="delete",
-        new_value=None,
-        old_value={},
-        reason=reason,
-        parameter=patch.parameter,
-        site_index=patch.site_index,
-        site_gridid=patch.site_gridid,
-        source=patch.source,
-        default_wrapped=False,
-        had_original=True,
-        path_tokens=anc_tokens,
-    )
-
-
 def _invert_single_patch(patch: ConfigPatch) -> list[ConfigPatch]:
     if patch.action == "nullify_tree":
         raise ValueError(
@@ -1271,7 +1281,7 @@ def _invert_single_patch(patch: ConfigPatch) -> list[ConfigPatch]:
                     replace_raw=True,
                 )
             ]
-        steps: list[ConfigPatch] = [
+        return [
             ConfigPatch(
                 path=patch.path,
                 action="delete",
@@ -1285,12 +1295,9 @@ def _invert_single_patch(patch: ConfigPatch) -> list[ConfigPatch]:
                 default_wrapped=default_wrapped,
                 had_original=True,
                 path_tokens=patch.path_tokens,
+                prune_ancestor=patch.created_ancestor,
             )
         ]
-        anc_step = _invert_created_ancestor(patch, reason)
-        if anc_step is not None:
-            steps.append(anc_step)
-        return steps
 
     if patch.action == "delete":
         if not patch.had_original:
@@ -1327,11 +1334,15 @@ def invert_patches(patches: Sequence[ConfigPatch]) -> list[ConfigPatch]:
     unexpanded ``nullify_tree`` actions). Applying ``patches`` followed by
     ``invert_patches(patches)`` restores the original document values,
     ``RefValue`` / bare / ref-only representations, explicit ``ref: None``
-    entries, and removes any implicitly created ancestor containers.
+    entries, and removes empty implicitly created ancestor containers.
     """
     inverse: list[ConfigPatch] = []
     for patch in reversed(patches):
-        inverse.extend(_invert_single_patch(patch))
+        steps = _invert_single_patch(patch)
+        if steps and patch.tuple_ancestors:
+            # Repack live contents even when a sibling stopped pruning.
+            steps[-1] = replace(steps[-1], repack_tuples=patch.tuple_ancestors)
+        inverse.extend(steps)
     return inverse
 
 
@@ -1376,6 +1387,7 @@ def _is_preserved_ref_descendant(
         else _MISSING
     )
     for tok in rel_tokens:
+        cur = canonical_wrapper(cur)
         if not _is_list_index_token(tok):
             key = _mapping_key_from_token(tok)
             if type(key) is str and key == "ref":
@@ -1466,10 +1478,6 @@ def _pair_conflict_reason(
                     f"conflicting values {patch_a.new_value!r} vs {patch_b.new_value!r} "
                     "on the same path"
                 )
-            from .document import (  # ruff: ignore[import-outside-top-level]
-                _resolve_patch_write_metadata,
-            )
-
             eff_style_a, eff_ref_a, eff_has_ref_a = _resolve_patch_write_metadata(
                 patch_a
             )

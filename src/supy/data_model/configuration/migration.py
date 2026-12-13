@@ -17,6 +17,7 @@ from packaging.version import InvalidVersion, Version
 import yaml
 
 from .frozen_schema import _is_unquoted_number, plain_mapping_data
+from supy.data_model.core._yaml_io import load_user_yaml
 from .version import CURRENT_SCHEMA_VERSION, SCHEMA_VERSIONS
 
 logger = logging.getLogger(__name__)
@@ -149,12 +150,19 @@ class SchemaMigrator:
             ValueError: If migration path is not available
         """
         from ...util.converter.yaml_upgrade import (  # ruff: ignore[import-outside-top-level]
+            YamlUpgradeError,
             _detached,
             _migrate_resolved_document,
         )
 
         # Preserve the converter's graph errors before copying any proxy.
         config = _detached(config_dict)
+        if not isinstance(config, dict):
+            raise YamlUpgradeError("root must be a mapping")
+        if (from_version is not None and not isinstance(from_version, str)) or not isinstance(
+            to_version, str
+        ):
+            raise YamlUpgradeError("schema_version overrides must be strings")
 
         from_version = self.resolve_source(config, from_version)
         to_version = self.resolve_target(to_version)
@@ -185,7 +193,7 @@ class SchemaMigrator:
         migration_path = self._find_migration_path(from_version, to_version)
         if not migration_path:
             message = f"No migration path available from schema {from_version} to {to_version}"
-            raw_label = config_dict.get("schema_version")
+            raw_label = config.get("schema_version")
             if _is_unquoted_number(raw_label) and str(raw_label) == str(from_version):
                 message += _unquoted_label_hint(raw_label)
             raise ValueError(message)
@@ -444,15 +452,14 @@ def check_migration_needed(
         from_version: Optional source release or schema override
         _parsed_config: Optional pre-parsed YAML document from the same file
             (internal fast path for callers that already loaded ``config_path``
-            via ``load_yaml_bounded``).
+            via ``load_user_yaml``).
 
     Returns:
         True if migration is needed, False otherwise
     """
     if _parsed_config is _UNSET:
         with open(config_path, "r", encoding="utf-8") as f:
-            upgrade = import_module("...util.converter.yaml_upgrade", __package__)
-            config = upgrade.load_yaml_bounded(f)
+            config = load_user_yaml(f)
     else:
         config = _parsed_config
 

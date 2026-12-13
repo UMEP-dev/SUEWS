@@ -36,6 +36,8 @@ from .pipeline.report_schema import (
 
 if TYPE_CHECKING:
     from ...suews_sim import SUEWSSimulation
+    from ..core.config import SUEWSConfig
+    from .rules.readonly_model import ReadOnlyModelProxy
 
 RUN_READY_RULE_IDS: tuple[str, ...] = (
     "forcing_data",
@@ -244,16 +246,19 @@ def _validate_streaming_output_preflight(
     )
 
 
+_RAW_MISSING = object()
+
+
 def _resolve_raw_mapping(raw_data: Any, source_path: Path | None) -> Any:
-    """Return *raw_data* if already a mapping, otherwise load *source_path* YAML."""
-    if isinstance(raw_data, Mapping):
+    """Return *raw_data* when supplied, otherwise load *source_path* YAML."""
+    if raw_data is not _RAW_MISSING:
         return raw_data
     if source_path is None:
         return None
-    from ..core._yaml_io import load_validation_yaml as safe_load_yaml  # noqa: PLC0415
+    from ..core._yaml_io import load_user_yaml  # noqa: PLC0415
 
     try:
-        return safe_load_yaml(source_path.read_text(encoding="utf-8"))
+        return load_user_yaml(source_path.read_text(encoding="utf-8"))
     except Exception:
         return None
 
@@ -293,21 +298,27 @@ def _run_native_checkpoint_preflight(config_obj: Any, ckpt: Any) -> None:
     validate_checkpoint_preflight(config_obj, ckpt)
 
 
-def _resolve_config_model_with_error(raw_data: Any) -> tuple[Any | None, str | None]:
+def _resolve_config_model_with_error(
+    raw_data: Any, *, _entry_prepared: bool = False
+) -> tuple[Any | None, str | None]:
     """Build a ``SUEWSConfig`` from *raw_data*, returning ``(config, error)``."""
     if not isinstance(raw_data, Mapping):
         return None, "configuration mapping is unavailable"
     from ..core.config import SUEWSConfig  # noqa: PLC0415
 
     try:
+        if _entry_prepared:
+            return SUEWSConfig._from_dict_impl(dict(raw_data), _entry_prepared=True), None
         return SUEWSConfig.from_dict(dict(raw_data)), None
     except Exception as exc:
         return None, str(exc)
 
 
-def _resolve_config_model_from_raw(raw_data: Any) -> Any | None:
+def _resolve_config_model_from_raw(
+    raw_data: Any, *, _entry_prepared: bool = False
+) -> Any | None:
     """Build a ``SUEWSConfig`` from *raw_data* when valid; return ``None`` otherwise."""
-    config_obj, _ = _resolve_config_model_with_error(raw_data)
+    config_obj, _ = _resolve_config_model_with_error(raw_data, _entry_prepared=_entry_prepared)
     return config_obj
 
 
@@ -319,6 +330,7 @@ def _check_checkpoint_compatibility(
     tstep: int | None = None,
     source_path: Path | None = None,
     config_obj: Any | None = None,
+    _entry_prepared: bool = False,
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
     """Validate an explicit checkpoint file or ``SUEWSCheckpoint`` against *raw_data*.
 
@@ -356,7 +368,7 @@ def _check_checkpoint_compatibility(
     resolved_config = (
         config_obj
         if config_obj is not None
-        else _resolve_config_model_from_raw(cfg_data)
+        else _resolve_config_model_from_raw(cfg_data, _entry_prepared=_entry_prepared)
     )
     try:
         _validate_unique_site_gridids(resolved_config, cfg_data)
@@ -443,12 +455,12 @@ def _load_effective_config_forcing(
 ) -> tuple[Any, int, Mapping[str, Any]]:
     """Load the effective combined forcing DataFrame for *raw_data* as runtime does."""
     from ...suews_sim import SUEWSSimulation  # noqa: PLC0415
-    from ..core._yaml_io import load_validation_yaml as safe_load_yaml  # noqa: PLC0415
+    from ..core._yaml_io import load_user_yaml  # noqa: PLC0415
     from .pipeline import structure_checks as phase_a  # noqa: PLC0415
 
     cfg_data = raw_data
-    if not isinstance(cfg_data, Mapping):
-        cfg_data = safe_load_yaml(source_path.read_text(encoding="utf-8"))
+    if raw_data is _RAW_MISSING:
+        cfg_data = load_user_yaml(source_path.read_text(encoding="utf-8"))
     if not isinstance(cfg_data, Mapping):
         raise ValueError("Configuration data is unavailable for forcing load.")
     model = cfg_data.get("model")
@@ -481,10 +493,10 @@ def _load_effective_config_forcing(
 
 
 def _resolve_forcing_physics_inputs(
-    cfg_data: Mapping[str, Any],
+    cfg_data: Mapping[str, Any], *, _entry_prepared: bool = False
 ) -> tuple[Any | None, Mapping[str, Any] | None]:
     """Extract ``(physics_obj, physics_dict)`` from *cfg_data* for forcing checks."""
-    config_obj = _resolve_config_model_from_raw(cfg_data)
+    config_obj = _resolve_config_model_from_raw(cfg_data, _entry_prepared=_entry_prepared)
     physics_obj = (
         getattr(getattr(config_obj, "model", None), "physics", None)
         if config_obj is not None
@@ -525,7 +537,7 @@ def _forcing_failure(
 
 
 def _validate_effective_config_forcing_and_period(
-    raw_data: Any, source_path: Path
+    raw_data: Any, source_path: Path, *, _entry_prepared: bool = False
 ) -> tuple[Any | None, int | None, list[Issue], RuleEvaluationRecord]:
     """Validate effective resampled forcing, period coverage, and slice for *raw_data*.
 
@@ -549,7 +561,9 @@ def _validate_effective_config_forcing_and_period(
             phase_a._unwrap_ref(control.get("end_time")),
             tstep=tstep,
         )
-        physics_obj, physics_dict = _resolve_forcing_physics_inputs(cfg_data)
+        physics_obj, physics_dict = _resolve_forcing_physics_inputs(
+            cfg_data, _entry_prepared=_entry_prepared
+        )
         forcing_issues = _validate_forcing_frame_against_physics(
             df_slice, physics_obj=physics_obj, physics_dict=physics_dict
         )
@@ -689,6 +703,7 @@ def _evaluate_config_restart_readiness(
     forcing_index: Any,
     tstep: int | None,
     source_path: Path | None,
+    _entry_prepared: bool = False,
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
     """Evaluate grid-ID uniqueness, checkpoint compatibility, and streaming preflight."""
     restart_issues: list[Issue] = []
@@ -706,6 +721,7 @@ def _evaluate_config_restart_readiness(
             tstep=tstep,
             source_path=source_path,
             config_obj=config_obj,
+            _entry_prepared=_entry_prepared,
         )
         restart_issues.extend(ckpt_issues)
     else:
@@ -744,10 +760,11 @@ def _evaluate_config_restart_readiness(
 
 
 def engine_contract_issues_alongside_errors(
-    raw_data: Any,
+    raw_data: Any = _RAW_MISSING,
     *,
     source_path: Path | None,
     reported_messages: Iterable[str] = (),
+    _entry_prepared: bool = False,
 ) -> list[Issue]:
     """Check the configuration-only engine contract when other checks failed.
 
@@ -766,7 +783,7 @@ def engine_contract_issues_alongside_errors(
     dropped only when none remain.
     """
     cfg_data = _resolve_raw_mapping(raw_data, source_path)
-    config_obj, _ = _resolve_config_model_with_error(cfg_data)
+    config_obj, _ = _resolve_config_model_with_error(cfg_data, _entry_prepared=_entry_prepared)
     if config_obj is None:
         return []
     known = [msg for msg in reported_messages if msg]
@@ -792,18 +809,29 @@ def _finding_reported(finding: str, known: Sequence[str]) -> bool:
     )
 
 
-def _split_findings(line: str) -> list[str]:
+def _split_findings(line: str, known: Sequence[str] = ()) -> list[str]:
     """Split *line* at each ``"; "`` outside brackets.
 
     A check joins the findings for several sites with ``"; "`` and names each
     site in brackets (``sites[0] (North): ...``), so a separator inside a
-    bracketed site name is part of that name, not a boundary.
+    bracketed site name is part of that name, not a boundary. Consume known
+    diagnostics whole because their site names can also be unbracketed.
     """
     parts: list[str] = []
     depth = 0
     start = 0
     i = 0
     while i < len(line):
+        if i == start and known:
+            for message in known:
+                end = i + len(message)
+                if line.startswith(message, i) and (
+                    end == len(line) or line.startswith("; ", end)
+                ):
+                    i = end
+                    break
+            if i == len(line):
+                break
         char = line[i]
         if char in "([{":
             depth += 1
@@ -817,6 +845,120 @@ def _split_findings(line: str) -> list[str]:
         i += 1
     parts.append(line[start:])
     return parts
+
+
+def _same_setpoint_slot(model: Issue, profile: Issue) -> bool:
+    """Match the original site position and day, independently of display IDs."""
+    if model.site_index is None or model.site_index != profile.site_index:
+        return False
+    path = profile.yaml_path or ""
+    location = model.yaml_path or ""
+    if not location.startswith("sites."):
+        return False
+    message = model.message.removeprefix("Value error, ")
+    if profile.code == "STEBBS.PROFILE_KEYS":
+        # Key findings already include the day in their parameter.
+        return location.endswith(f".properties.{path}") and (
+            (model.code == "C.PYDANTIC.DICT_TYPE"
+             and f"{path} must be a mapping keyed by steps" in profile.message)
+            or (model.code == "C.PYDANTIC.VALUE_ERROR"
+                and profile.message.endswith(f"{path}: {message}"))
+        )
+    day = location.rsplit(".", 1)[-1]
+    if day not in {"working_day", "holiday"} or not location.endswith(
+        f".properties.{path}.{day}"
+    ):
+        return False
+    if model.code == "C.PYDANTIC.MISSING":
+        return f"properties.{path}.{day} must be a 10-minute mapping" in profile.message
+    return model.code == "C.PYDANTIC.VALUE_ERROR" and _same_slot_value(
+        profile, day, message
+    )
+
+
+def _same_slot_value(profile: Issue, day: str, message: str) -> bool:
+    # A conversion failure is located on the day. The model names the step
+    # for containers and booleans, but float() names only the rejected string.
+    location = f"properties.{profile.yaml_path}.{day}."
+    _, _, detail = profile.message.partition(location)
+    step, _, value = detail.partition(" ")
+    if not step.isdecimal():
+        return False
+    prefix = "could not convert string to float: "
+    if message.startswith(prefix):
+        return value.startswith(f"({message.removeprefix(prefix)}) ")
+    return message.startswith((
+        f"Ten-minute profile value for step '{step}' must be a number",
+        f"{day}.{step} must be a plain number or null",
+    ))
+
+
+def merge_scheduled_slot_errors(phases: Sequence[PhaseReport]) -> None:
+    """Merge shared STEBBS findings while retaining the model's blocking verdict."""
+    science = next((p for p in phases if p.phase == "B"), None)
+    model = next((p for p in phases if p.phase == "C"), None)
+    if science is None or model is None:
+        return
+    slots = [
+        issue
+        for issue in science.issues
+        if issue.code in {"STEBBS.PROFILE_INCOMPLETE", "STEBBS.PROFILE_KEYS"}
+        and (issue.yaml_path or "").startswith("building_archetype.profile_setpoint_")
+    ]
+    shared = [
+        issue for issue in science.issues
+        if issue.code in {"STEBBS.BLOCKS", "STEBBS.REQUIRED_PARAMETERS"}
+    ]
+    if not slots and not shared:
+        return
+
+    kept = []
+    merged_rules = set()
+    messages = sorted({item.message for item in slots + shared}, key=len, reverse=True)
+    for issue in model.issues:
+        # The model validator joins shared kernel messages at the root.
+        # Preserve any independent findings in the same rejection.
+        if issue.yaml_path:
+            matches = [slot for slot in slots if _same_setpoint_slot(issue, slot)]
+        elif issue.code == "C.PYDANTIC.VALUE_ERROR":
+            body = issue.message.removeprefix("Value error, ")
+            heading = "Critical validation failed:\n"
+            parts = [
+                part
+                for line in body.removeprefix(heading).splitlines()
+                for part in _split_findings(line, messages)
+            ]
+            matches = [item for item in slots + shared if item.message in parts]
+        else:
+            matches = []
+        if not matches:
+            kept.append(issue)
+            continue
+        for slot in matches:
+            merged_rules.add(slot.rule_id)
+            slot.severity = SEVERITY_ERROR
+            slot.verdict = "needs_input"
+        if not issue.yaml_path:
+            reported = {slot.message for slot in matches}
+            remaining = [part for part in parts if part not in reported]
+            if remaining:
+                detail = (
+                    heading + "\n".join(remaining)
+                    if body.startswith(heading) else "; ".join(remaining)
+                )
+                issue.message = "Value error, " + detail
+                kept.append(issue)
+    if not merged_rules:
+        return
+    # The model still refused the input even when all its errors are
+    # displayed under the corresponding science rules. Keep its blocking record intact.
+    for record in model.rule_evaluations:
+        if record["rule_id"] == "pydantic_model":
+            record["issue_count"] -= len(model.issues) - len(kept)
+    model.issues = kept
+    for record in science.rule_evaluations:
+        if record["rule_id"] in merged_rules:
+            record.update(blocks=True, verdict="needs_input")
 
 
 def _drop_reported_findings(message: str, known: Sequence[str]) -> str | None:
@@ -848,12 +990,13 @@ def _drop_reported_findings(message: str, known: Sequence[str]) -> str | None:
 
 
 def evaluate_runtime_readiness_for_config(
-    raw_data: Any,
+    raw_data: Any = _RAW_MISSING,
     *,
     source_path: Path | None,
     forcing: str,
     phases: Sequence[PhaseReport],
     checkpoint: Any = None,
+    _entry_prepared: bool = False,
 ) -> tuple[list[Issue], list[RuleEvaluationRecord]]:
     """Evaluate configuration-only engine invariants and runtime readiness checks.
 
@@ -875,7 +1018,9 @@ def evaluate_runtime_readiness_for_config(
     """
     issues: list[Issue] = []
     cfg_data = _resolve_raw_mapping(raw_data, source_path)
-    config_obj, config_err = _resolve_config_model_with_error(cfg_data)
+    config_obj, config_err = _resolve_config_model_with_error(
+        cfg_data, _entry_prepared=_entry_prepared
+    )
     if not any(phase.has_errors for phase in phases):
         issues.extend(_check_config_engine_contract(config_obj, config_err))
 
@@ -893,6 +1038,7 @@ def evaluate_runtime_readiness_for_config(
                 cfg_data,
                 source_path=source_path,
                 config_obj=config_obj,
+                _entry_prepared=_entry_prepared,
             )
             issues.extend(ckpt_issues)
         return issues, [
@@ -902,7 +1048,9 @@ def evaluate_runtime_readiness_for_config(
         ]
 
     selected_index, tstep, period_issues, period_record = (
-        _validate_effective_config_forcing_and_period(cfg_data, source_path)
+        _validate_effective_config_forcing_and_period(
+            cfg_data, source_path, _entry_prepared=_entry_prepared
+        )
     )
     issues.extend(period_issues)
 
@@ -914,6 +1062,7 @@ def evaluate_runtime_readiness_for_config(
         forcing_index=selected_index,
         tstep=tstep,
         source_path=source_path,
+        _entry_prepared=_entry_prepared,
     )
     issues.extend(restart_issues)
 
@@ -927,11 +1076,16 @@ def evaluate_runtime_readiness_for_config(
 
 
 def _resolve_sim_config(
-    sim: SUEWSSimulation, mode: str
+    sim: SUEWSSimulation | SUEWSConfig | ReadOnlyModelProxy | Mapping[str, Any],
+    mode: str,
 ) -> tuple[Any | None, ValidationReport | None]:
     """Return ``(config_obj, error_report)`` for *sim*."""
     from ...suews_sim import SUEWSSimulation as _SimCls  # noqa: PLC0415
+    from ..core.config import SUEWSConfig  # ruff: ignore[import-outside-top-level]
+    from .rules.readonly_model import ReadOnlyModelProxy  # ruff: ignore[import-outside-top-level]
 
+    if isinstance(sim, (SUEWSConfig, ReadOnlyModelProxy, Mapping)):
+        return sim, None
     config_obj = getattr(sim, "_config", None)
     df_state_init = getattr(sim, "_df_state_init", None)
     if config_obj is None and df_state_init is not None:
@@ -1179,15 +1333,17 @@ def _merge_runtime_phase_records(
 
 
 def assess_simulation_readiness(
-    sim: SUEWSSimulation,
+    sim: SUEWSSimulation | SUEWSConfig | ReadOnlyModelProxy | Mapping[str, Any],
     *,
     start_date: Any = None,
     end_date: Any = None,
     clip_to_forcing: bool = False,
     mode: str = "dev",
 ) -> ValidationReport:
-    """Assess two-level readiness (``config_runnable`` vs ``run_ready``) for a ``SUEWSSimulation``.
+    """Assess two-level readiness (``config_runnable`` vs ``run_ready``) for a simulation or live config.
 
+    A bare config has no simulation forcing or checkpoint to check.
+    A raw mapping receives the configuration checks only.
     Runs the same unified config validation engine as ``supy.validate_config``
     plus live ``validate_for_engine()``, forcing validation, run-period coverage,
     checkpoint/restart continuity, and Rust backend checks.
@@ -1198,8 +1354,10 @@ def assess_simulation_readiness(
     if cfg_error is not None:
         return cfg_error
 
+    admitted = []
     report = ValidationEngine().validate(
         config_obj,
+        _admitted_models=admitted,
         pipeline="ABC",
         mode=mode,
         forcing="off",
@@ -1208,6 +1366,10 @@ def assess_simulation_readiness(
         _internal=True,
         _preserve_resolved_defaults=True,
     )
+    if not admitted:
+        return report
+    [config_obj] = admitted
+
     runtime_issues: list[Issue] = []
     runtime_records: list[RuleEvaluationRecord] = []
 

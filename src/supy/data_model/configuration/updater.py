@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Optional, List
 import argparse
 import re
+from ..core._entry import check_entry_label
+from ..core._yaml_io import load_user_yaml
 from .version import CURRENT_SCHEMA_VERSION, SCHEMA_VERSIONS
 
 
@@ -55,19 +57,19 @@ def update_yaml_schema_version(
     Returns:
         True if file was updated, False otherwise
     """
-    from ...util.converter.yaml_upgrade import load_yaml_bounded  # ruff: ignore[import-outside-top-level]
-
     if not file_path.exists():
         print(f"File not found: {file_path}")
         return False
 
     try:
         with open(file_path, "r", encoding="utf-8") as f:
-            config = load_yaml_bounded(f)
+            config = load_user_yaml(f)
 
         if not isinstance(config, dict):
             print(f"Invalid YAML structure in {file_path}")
             return False
+
+        check_entry_label(config)
 
         # Determine version to set
         version_to_set = schema_version
@@ -115,11 +117,8 @@ def update_yaml_schema_version(
                 if desc:
                     config["description"] = desc
 
-        # Write back to file
-        with open(file_path, "w", encoding="utf-8") as f:
-            yaml.dump(
-                config, f, default_flow_style=False, sort_keys=False, allow_unicode=True
-            )
+        rendered = yaml.dump(config, default_flow_style=False, sort_keys=False, allow_unicode=True)
+        file_path.write_text(rendered, encoding="utf-8")
 
         print(f"Updated {file_path}: schema_version {old_version} -> {version_to_set}")
         return True
@@ -145,8 +144,6 @@ def find_yaml_configs(
     Returns:
         List of YAML file paths
     """
-    from ...util.converter.yaml_upgrade import load_yaml_bounded  # ruff: ignore[import-outside-top-level]
-
     if patterns is None:
         patterns = [
             "**/*.yml",
@@ -173,7 +170,7 @@ def find_yaml_configs(
             # Try to detect if it's a SUEWS config
             try:
                 with open(f, "r", encoding="utf-8") as file:
-                    content = load_yaml_bounded(file)
+                    content = load_user_yaml(file)
                     if isinstance(content, dict) and (
                         "model" in content or "sites" in content
                     ):

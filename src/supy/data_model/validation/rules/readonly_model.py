@@ -21,7 +21,7 @@ or frame introspection).
 from __future__ import annotations
 
 import builtins
-from collections import Counter, OrderedDict, defaultdict, deque
+from collections import Counter, OrderedDict, UserList, defaultdict, deque
 from collections.abc import Mapping, Sequence, Set as AbstractSet
 from dataclasses import (
     dataclass,
@@ -55,6 +55,18 @@ from pydantic import BaseModel
 from pydantic._internal._model_construction import make_hash_func
 from pydantic_core import PydanticUndefinedType, SchemaSerializer
 
+from ...core._yaml_io import (
+    _MAX_DEPTH,
+    _SCALARS,
+    Admission,
+    GraphError,
+    GraphProxy,
+    _check_collection_length,
+    _check_mapping_key,
+    _check_memoryview,
+    _check_range,
+    _view_items,
+)
 from ..pipeline.document import (
     _ENUM_INTERNAL_ATTRS,
     _LAZY_FROZEN_SPECS,
@@ -219,6 +231,8 @@ def _detach_attr_mapping(
     wrap_enums: Mapping[int, Any] | None,
 ) -> dict[Any, Any]:
     """Detach an instance attribute dict, detaching non-exact string keys as well as values."""
+    if isinstance(memo, _AdmittingMemo):
+        return _detach_snapshot_tree(mapping, memo)
     out: dict[Any, Any] = {}
     for k, v in mapping.items():
         if type(k) is str:
@@ -308,14 +322,17 @@ def _clone_base_model(
                 f"Cannot safely detach BaseModel {model_cls.__name__!r}: "
                 f"__pydantic_fields_set__ is {type(fields_set).__name__!r}, not builtin set"
             )
-        cloned_fields_set: set[Any] = set()
-        for item in fields_set:
-            _assert_safe_hashable_key(item)
-            cloned_fields_set.add(
-                _detach_snapshot_tree(
-                    item, memo, reject_enums=reject_enums, wrap_enums=wrap_enums
+        if isinstance(memo, _AdmittingMemo):
+            cloned_fields_set = _detach_snapshot_tree(fields_set, memo)
+        else:
+            cloned_fields_set = set()
+            for item in fields_set:
+                _assert_safe_hashable_key(item)
+                cloned_fields_set.add(
+                    _detach_snapshot_tree(
+                        item, memo, reject_enums=reject_enums, wrap_enums=wrap_enums
+                    )
                 )
-            )
         _write_pydantic_internal(cloned, "__pydantic_fields_set__", cloned_fields_set)
     extra = _read_pydantic_internal(value, "__pydantic_extra__")
     if extra is None:
@@ -484,7 +501,11 @@ def _detach_callable(
 
 def _detach_memoryview(value: memoryview) -> memoryview:
     """Return a detached read-only memoryview preserving C-contiguous format and shape."""
-    if not value.c_contiguous:
+    try:
+        contiguous = value.c_contiguous
+    except ValueError as exc:
+        raise TypeError("Cannot safely detach a released memoryview") from exc
+    if not contiguous:
         raise TypeError(
             "Cannot safely detach non-contiguous memoryview without altering layout"
         )
@@ -521,6 +542,8 @@ def _detach_numpy_or_buffer(
                     item, memo, reject_enums=reject_enums, wrap_enums=wrap_enums
                 )
         else:
+            if isinstance(memo, _AdmittingMemo):
+                memo.admission.frames[-1].size += int(value.size)
             np.copyto(out_arr, value, casting="unsafe")
         return True, out_arr
     if type(value) is np.void:
@@ -538,6 +561,8 @@ def _detach_numpy_or_buffer(
             arr_tmp[()] = value
             result = arr_tmp[()]
     elif type(value) is bytearray:
+        if isinstance(memo, _AdmittingMemo):
+            memo.admission.frames[-1].size += len(value)
         result = bytearray(value)
     elif type(value) is memoryview:
         result = _detach_memoryview(value)
@@ -546,6 +571,24 @@ def _detach_numpy_or_buffer(
     if handled:
         memo[obj_id] = result
     return handled, result
+
+
+def _detach_hashable(value, memo, *, reject_enums, wrap_enums):
+    """Vet hooks before insertion, inspecting only captured state when armed."""
+    if type(value) in _SCALARS:
+        if isinstance(memo, _AdmittingMemo):
+            memo.admission.leaf()
+        return value
+    if isinstance(memo, _AdmittingMemo) and isinstance(value, range):
+        raise GraphError("Unsupported mapping key of type 'range'")
+    if not isinstance(memo, _AdmittingMemo):
+        _assert_safe_hashable_key(value)
+    detached = _detach_snapshot_tree(
+        value, memo, reject_enums=reject_enums, wrap_enums=wrap_enums
+    )
+    if isinstance(memo, _AdmittingMemo):
+        _assert_safe_hashable_key(detached)
+    return detached
 
 
 def _detach_sequence_or_set(
@@ -557,7 +600,12 @@ def _detach_sequence_or_set(
 ) -> tuple[bool, Any]:
     """Detach list, deque, set, tuple, frozenset, and slice containers."""
     obj_id = id(value)
-    if type(value) is list:
+    if type(value) is list or (
+        isinstance(memo, _AdmittingMemo)
+        and memo.replay is not None
+        and isinstance(value, Sequence)
+        and not isinstance(value, (tuple, deque, str, bytes, bytearray, memoryview))
+    ):
         out_list: list[Any] = []
         memo[obj_id] = out_list
         out_list.extend(
@@ -567,6 +615,25 @@ def _detach_sequence_or_set(
             for item in value
         )
         return True, out_list
+    if type(value) is UserList:
+        # Preserve the live field type without invoking UserList.__copy__.
+        clone = object.__new__(UserList)
+        memo[obj_id] = clone
+        clone.__dict__ = _detach_snapshot_tree(
+            vars(value), memo, reject_enums=reject_enums, wrap_enums=wrap_enums
+        )
+        return True, clone
+    if isinstance(memo, _AdmittingMemo) and Sequence in type(value).__mro__:
+        # Admit each exposed item once. A plain Python sequence may also
+        # hold those items in its instance state, alongside hidden edges.
+        visible = set()
+        for child in value:
+            visible.add(id(child))
+            _detach_snapshot_tree(child, memo)
+        with memo.admission.backing_state(visible):
+            return _detach_plain_instance(
+                value, memo, reject_enums=reject_enums, wrap_enums=wrap_enums
+            )
     if type(value) is deque:
         out_deque: deque[Any] = deque(maxlen=value.maxlen)
         memo[obj_id] = out_deque
@@ -581,9 +648,8 @@ def _detach_sequence_or_set(
         out_set: set[Any] = set()
         memo[obj_id] = out_set
         for item in value:
-            _assert_safe_hashable_key(item)
             out_set.add(
-                _detach_snapshot_tree(
+                _detach_hashable(
                     item, memo, reject_enums=reject_enums, wrap_enums=wrap_enums
                 )
             )
@@ -616,9 +682,8 @@ def _detach_sequence_or_set(
     elif type(value) is frozenset:
         detached_fs_items: list[Any] = []
         for item in value:
-            _assert_safe_hashable_key(item)
             detached_fs_items.append(
-                _detach_snapshot_tree(
+                _detach_hashable(
                     item, memo, reject_enums=reject_enums, wrap_enums=wrap_enums
                 )
             )
@@ -701,6 +766,13 @@ def _class_has_unsafe_class_attrs(
             continue
         for attr_name, attr_val in base.__dict__.items():
             if attr_name in _CLASS_META_DUNDERS:
+                continue
+            # The ABC registration cache is class machinery, not user data.
+            if (
+                attr_name == "_abc_impl"
+                and Sequence in cls.__mro__
+                and type(attr_val) is type(Sequence._abc_impl)
+            ):
                 continue
             if isinstance(attr_val, _SAFE_CLASS_DESCRIPTOR_TYPES):
                 continue
@@ -878,9 +950,8 @@ def _detach_mapping_value(
         obj_id = id(value)
         detached_items: dict[Any, Any] = {}
         for k, v in value.items():
-            _assert_safe_hashable_key(k)
             detached_items[
-                _detach_snapshot_tree(
+                _detach_hashable(
                     k, memo, reject_enums=reject_enums, wrap_enums=wrap_enums
                 )
             ] = _detach_snapshot_tree(
@@ -898,7 +969,9 @@ def _detach_mapping_value(
         out_map = OrderedDict()
     elif val_type is Counter:
         out_map = Counter()
-    elif val_type is defaultdict:
+    elif val_type is defaultdict or (
+        isinstance(memo, _AdmittingMemo) and isinstance(value, defaultdict)
+    ):
         factory = value.default_factory
         safe_factory = (
             factory
@@ -908,18 +981,34 @@ def _detach_mapping_value(
             )
         )
         out_map = defaultdict(safe_factory)
+    elif isinstance(memo, _AdmittingMemo) and isinstance(value, Mapping):
+        out_map = {}
     else:
         return False, None
     memo[id(value)] = out_map
+    inspect_state = isinstance(memo, _AdmittingMemo) and val_type not in {
+        dict, MappingProxyType, OrderedDict, Counter, defaultdict
+    }
+    visible = set()
     for k, v in value.items():
-        _assert_safe_hashable_key(k)
-        out_map[
-            _detach_snapshot_tree(
-                k, memo, reject_enums=reject_enums, wrap_enums=wrap_enums
-            )
-        ] = _detach_snapshot_tree(
+        detached_k = _detach_hashable(
+            k, memo, reject_enums=reject_enums, wrap_enums=wrap_enums
+        )
+        if isinstance(memo, _AdmittingMemo):
+            if type(detached_k) is not str:
+                _check_mapping_key(detached_k)
+            if detached_k in out_map:
+                raise GraphError(f"Duplicate mapping key {detached_k!r}")
+        out_map[detached_k] = _detach_snapshot_tree(
             v, memo, reject_enums=reject_enums, wrap_enums=wrap_enums
         )
+        if inspect_state:
+            visible.update((id(k), id(v)))
+    if inspect_state:
+        # Shadowed ChainMap entries and subclass slots can hide back-edges.
+        with memo.admission.backing_state(visible):
+            for child in _iter_instance_state_children(value, frozenset({"__dict__", "__weakref__"})):
+                _detach_snapshot_tree(child, memo)
     return True, out_map
 
 
@@ -1032,7 +1121,161 @@ def _is_already_detached_scalar_or_proxy(value: Any) -> bool:
     )
 
 
+class _AdmittingMemo(dict):
+    """Share one graph budget across every snapshot handler."""
+
+    def __init__(self, admission: Admission, replay=None):
+        super().__init__()
+        self.admission = admission
+        self.replay = replay
+        self.standard_models = {}
+
+
+def _standard_storage(cls, memo):
+    """Vet the Pydantic storage layout once per class in this capture."""
+    if cls not in memo.standard_models:
+        _assert_standard_getattribute(cls)
+        memo.standard_models[cls] = (
+            not _iter_custom_slots(cls, _PYDANTIC_INTERNAL_SLOTS)
+            and all(
+                _find_class_attr(cls, name)[1] is BaseModel.__dict__.get(name)
+                for name in _PYDANTIC_INTERNAL_SLOTS
+                if name != "__weakref__"
+            )
+        )
+    return memo.standard_models[cls]
+
+
+def _admit_model(value, memo):
+    """Copy standard slots directly, retaining the general path for subclasses."""
+    cls = type(value)
+    if not _standard_storage(cls, memo):
+        return _clone_base_model(value, memo, reject_enums=False, wrap_enums=None)
+    attributes = value.__dict__
+    fields = value.__pydantic_fields_set__
+    extra = value.__pydantic_extra__
+    private = value.__pydantic_private__
+    if (
+        type(attributes) is not dict or type(fields) is not set
+        or type(extra) not in {dict, type(None)}
+        or type(private) not in {dict, type(None)}
+    ):
+        return _clone_base_model(value, memo, reject_enums=False, wrap_enums=None)
+    result = object.__new__(cls)
+    memo[id(value)] = result
+    _write_instance_dict(result, _admit_builtin(attributes, memo))
+    _write_pydantic_internal(result, "__pydantic_fields_set__", _admit_builtin(fields, memo))
+    _write_pydantic_internal(result, "__pydantic_extra__", _detach_snapshot_tree(extra, memo))
+    _write_pydantic_internal(result, "__pydantic_private__", _detach_snapshot_tree(private, memo))
+    return result
+
+
+_ADMITTED_CONTAINERS = frozenset({
+    dict,
+    list,
+    set,
+    _ReadOnlyMaterialisingMapping,
+    _ReadOnlyMaterialisingTuple,
+    _ReadOnlyMaterialisingFrozenSet,
+})
+
+
+def _admit_builtin(value, memo):
+    """Capture builtins and the entries exposed by frozen document views."""
+    budget = memo.admission
+    if budget.repeat(value):
+        if id(value) not in memo:
+            memo[id(value)] = memo.replay(value, memo)
+        return memo[id(value)]
+    budget.enter(value)
+    if type(value) is dict or type(value) is _ReadOnlyMaterialisingMapping:
+        result = {}
+        frame = budget.frames[-1]
+        for key, child in value.items():
+            if type(key) in _SCALARS:
+                frame.size += 1
+                safe_key = key
+            else:
+                safe_key = _detach_hashable(key, memo, reject_enums=False, wrap_enums=None)
+            if type(safe_key) is not str:
+                _check_mapping_key(safe_key)
+            if type(child) in _SCALARS:
+                frame.size += 1
+                result[safe_key] = child
+            else:
+                result[safe_key] = _detach_snapshot_tree(child, memo)
+    elif type(value) in {set, _ReadOnlyMaterialisingFrozenSet}:
+        result = {
+            _detach_hashable(key, memo, reject_enums=False, wrap_enums=None)
+            for key in value
+        }
+        if type(value) is _ReadOnlyMaterialisingFrozenSet:
+            result = frozenset(result)
+    elif type(value) is _ReadOnlyMaterialisingTuple:
+        result = tuple(_detach_snapshot_tree(item, memo) for item in value)
+    else:
+        result = [_detach_snapshot_tree(item, memo) for item in value]
+    memo[id(value)] = result
+    budget.leave(value)
+    return result
+
+
 def _detach_snapshot_tree(
+    value: Any,
+    memo: dict[int, Any],
+    *,
+    reject_enums: bool = False,
+    wrap_enums: Mapping[int, ReadOnlyEnumProxy] | None = None,
+) -> Any:
+    if type(value) in _SCALARS or type(value) is object:
+        if isinstance(memo, _AdmittingMemo):
+            memo.admission.leaf()
+        return value
+    if not isinstance(memo, _AdmittingMemo):
+        return _detach_value(value, memo, reject_enums=reject_enums, wrap_enums=wrap_enums)
+
+    budget = memo.admission
+    if type(value) in _ADMITTED_CONTAINERS:
+        return _admit_builtin(value, memo)
+    proxy = isinstance(value, (ReadOnlyModelProxy, ReadOnlyDataclassProxy))
+    if not proxy and not isinstance(value, range) and (
+        isinstance(value, Enum)
+        or _is_copy_on_read_scalar(value)
+        or _is_already_detached_scalar_or_proxy(value)
+    ):
+        budget.leaf()
+        return _detach_value(value, memo)
+    if budget.repeat(value):
+        if id(value) not in memo:
+            memo[id(value)] = memo.replay(value, memo)
+        return memo[id(value)]
+    budget.enter(value)
+    if isinstance(value, memoryview):
+        if memo.replay is None:
+            _check_memoryview(value)
+            result = _detach_memoryview(value)
+        else:
+            result = _view_items(value)
+        budget.frames[-1].size += len(value)
+    elif isinstance(value, range):
+        count = _check_range(value, budget.limit)
+        result = value if memo.replay is None else list(value)
+        budget.frames[-1].size += count
+    elif isinstance(value, BaseModel) and not proxy:
+        result = _admit_model(value, memo)
+    elif proxy:
+        state = _PROXY_STATE if isinstance(value, ReadOnlyModelProxy) else _DATACLASS_STATE
+        _detach_snapshot_tree(state[id(value)][0], memo)
+        result = value
+    else:
+        _check_collection_length(value)
+        result = _detach_value(value, memo)
+    memo[id(value)] = result
+    budget.leave(value)
+    return result
+
+
+def _detach_value(
     value: Any,
     memo: dict[int, Any],
     *,
@@ -1062,7 +1305,11 @@ def _detach_snapshot_tree(
         return _clone_base_model(
             value, memo, reject_enums=reject_enums, wrap_enums=wrap_enums
         )
-    if is_dataclass(value) and not isinstance(value, type):
+    # Dataclass mappings also expose authored pairs. The mapping handler
+    # admits both the pairs and the instance storage in a single traversal.
+    if is_dataclass(value) and not isinstance(value, type) and not (
+        isinstance(memo, _AdmittingMemo) and isinstance(value, Mapping)
+    ):
         return _clone_dataclass(
             value, memo, reject_enums=reject_enums, wrap_enums=wrap_enums
         )
@@ -1074,13 +1321,53 @@ def _detach_snapshot_tree(
 def _safe_snapshot_copy(
     value: Any,
     *,
+    admit: bool = False,
     reject_enums: bool = False,
     wrap_enums: Mapping[int, ReadOnlyEnumProxy] | None = None,
 ) -> Any:
     """Return a detached snapshot copy of *value* isolating bound methods and read-only views."""
+    if admit:
+        try:
+            return _detach_snapshot_tree(value, _AdmittingMemo(Admission()))
+        except RecursionError as exc:
+            raise GraphError(f"Configuration nesting depth exceeds {_MAX_DEPTH}.") from exc
     return _detach_snapshot_tree(
         value, {}, reject_enums=reject_enums, wrap_enums=wrap_enums
     )
+
+
+def snapshot_reference(value: Any) -> Any:
+    """Export native and frozen reference leaves through one detached snapshot."""
+    from ...core.type import Reference, RefValue  # ruff: ignore[import-outside-top-level]
+
+    raw, snapshots = value, None
+    if isinstance(value, ReadOnlyModelProxy):
+        raw, _, snapshots, _ = _PROXY_STATE[id(value)]
+    if isinstance(raw, Reference):
+        return _detach_snapshot_tree(raw.model_dump(exclude_none=True), {})
+    if isinstance(raw, RefValue):
+        result = {"value": _snapshot_reference_leaf(raw.value, snapshots)}
+        if raw.ref is not None:
+            result["ref"] = (
+                snapshot_reference(raw.ref)
+                if isinstance(raw.ref, Reference)
+                else _snapshot_reference_leaf(raw.ref, snapshots)
+            )
+        return result
+    return value
+
+
+def _snapshot_reference_leaf(
+    value: Any, snapshots: Mapping[int, ReadOnlyEnumProxy] | None
+) -> Any:
+    """Detach one reference payload without the tree-isolation clone path.
+
+    ``_safe_snapshot_copy`` is reserved for whole-tree isolation (exit-gate
+    snapshots), so reference export detaches its leaves directly.
+    """
+    if value is None or type(value) in {bool, int, float, str, bytes}:
+        return value
+    return _detach_snapshot_tree(value, {}, wrap_enums=snapshots)
 
 
 def _snapshot_enum_extra_attrs(member: Enum) -> Mapping[str, Any]:
@@ -3464,7 +3751,7 @@ def _freeze_model_fields(model_cls: type[BaseModel]) -> Mapping[str, ReadOnlyFie
     return MappingProxyType(frozen)
 
 
-class ReadOnlyModelProxy:
+class ReadOnlyModelProxy(GraphProxy):
     """Deeply immutable attribute-access proxy over a Pydantic ``BaseModel``.
 
     All attribute writes and deletions raise :class:`TypeError`. Nested
@@ -3502,7 +3789,7 @@ class ReadOnlyModelProxy:
             raise TypeError(
                 f"ReadOnlyModelProxy requires a Pydantic BaseModel, got {type(model).__name__}"
             )
-        snapshot = model if _detached else _safe_snapshot_copy(model)
+        snapshot = model if _detached else _safe_snapshot_copy(model, admit=_is_config(model))
         if _enum_snapshots is None or _field_snapshots is None:
             collected_enums, collected_fields = _collect_proxy_snapshots(snapshot)
             enum_snapshots = (
@@ -3591,6 +3878,8 @@ class ReadOnlyModelProxy:
         adversarial in-process CPython security sandbox.
         """
         target = _PROXY_STATE[id(self)][0]
+        if _is_config(target):
+            target = _safe_snapshot_copy(target, admit=True)
         _assert_exportable_class_attrs(target)
         return _isolate_exported_classes(_safe_snapshot_copy(target, reject_enums=True))
 
@@ -3942,16 +4231,24 @@ def _enum_snapshots_drifted(
     )
 
 
+def _is_config(model: BaseModel) -> bool:
+    """Apply configuration limits without restricting unrelated proxy targets."""
+    from ...core.config import SUEWSConfig  # ruff: ignore[import-outside-top-level]
+
+    return isinstance(model, SUEWSConfig)
+
+
 def _unwrap_model_for_validation(proxy: ReadOnlyModelProxy) -> BaseModel:
     """Return a detached working model copy for the validation engine after isolation and drift checks."""
     target, _cache, enum_snapshots, _fields = _PROXY_STATE[id(proxy)]
+    working = _safe_snapshot_copy(target, admit=_is_config(target))
     _validate_enum_dump_isolation(target, has_user_fallback=False)
     if enum_snapshots and _enum_snapshots_drifted(enum_snapshots):
         raise TypeError(
             "Cannot safely validate frozen model after live Enum singleton "
             "_name_ or _value_ was mutated externally"
         )
-    return _safe_snapshot_copy(target)
+    return working
 
 
 def freeze_model(model: BaseModel | ReadOnlyModelProxy) -> ReadOnlyModelProxy:

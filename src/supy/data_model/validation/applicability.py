@@ -28,32 +28,37 @@ from functools import lru_cache
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 
 from ..core.field_errors import InvalidFieldValue
 from ..core.model import (
     DEPRECATED_STEBBS_SWITCHES,
     REQUIRED_PHYSICS_OPTIONS,
     REQUIRED_STEBBS_SWITCHES,
+    classify_inactive_stebbs_switch,
 )
 from ..core.physics_families import (
     PHYSICS_ENUM_FIELDS,
     PHYSICS_PUBLIC_KEY_ALIASES,
     STEBBS_PUBLIC_KEY_ALIASES,
     coerce_nested_to_flat,
+    find_spelling_clashes,
     flatten_physics_in_config,
 )
 from ..core.physics_orthogonal import (
     SpellingClashError,
     coerce_orthogonal_to_flat,
+    storage_heat_qf_paths,
 )
 from ..core.read_when import IRRIGATION_WEEKDAYS
-from ..core.type import RefValue
+from ..core.type import Reference
 from .core.yaml_helpers import (
-    _is_stebbs_nested_block,
-    _legacy_stebbs_master_value,
     _parse_stebbs_enabled_value,
+    _unwrap_enum_scalar,
     is_ref_only,
+    model_mapping,
+    read_section,
+    read_stebbs_master,
 )
 from .read_conditions import ALWAYS, _sources_of, compile_activation_graph
 from .source_values import NLAYER, REFUSED, _holders, read_source, source_view
@@ -63,53 +68,37 @@ def thaw_for_source_view(value: Any) -> Any:
     """Return a mutable copy with read-only proxies and ``RefValue`` wrappers unpacked.
 
     Converts read-only mappings and tuples into plain dicts and lists,
-    unwraps ``ReadOnlyEnumProxy`` back to its ``Enum`` member, and turns
+    reads the snapshotted value of each ``ReadOnlyEnumProxy``, and turns
     ``RefValue`` instances (whether bare or wrapped in ``ReadOnlyModelProxy``)
     into plain ``{"value": ...}`` mappings without calling ``unwrap_copy()``.
     """
+    if isinstance(value, (dict, list)) and type(value) not in {dict, list}:
+        from .pipeline.document import (  # ruff: ignore[import-outside-top-level]
+            _reject_unsupported_collection_hooks,
+        )
+
+        _reject_unsupported_collection_hooks(value)
     if isinstance(value, Mapping):
         return {k: thaw_for_source_view(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [thaw_for_source_view(item) for item in value]
-    if isinstance(value, RefValue):
-        out: dict[str, Any] = {"value": thaw_for_source_view(value.value)}
-        if value.ref is not None:
-            out["ref"] = (
-                value.ref.model_dump(exclude_none=True)
-                if isinstance(value.ref, BaseModel)
-                else thaw_for_source_view(value.ref)
-            )
-        return out
-    type_name = type(value).__name__
-    if type_name == "ReadOnlyEnumProxy":
-        from .rules.readonly_model import (  # ruff: ignore[import-outside-top-level]
-            _ENUM_STATE,
-            ReadOnlyEnumProxy,
-        )
+    if value is None or type(value) in {bool, int, float, str, bytes}:
+        return value
+    from .rules.readonly_model import (  # ruff: ignore[import-outside-top-level]
+        ReadOnlyEnumProxy,
+        _safe_snapshot_copy,
+        snapshot_reference,
+    )
 
-        if isinstance(value, ReadOnlyEnumProxy):
-            return _ENUM_STATE[id(value)][0]
-    if type_name == "ReadOnlyModelProxy":
-        from .rules.readonly_model import (  # ruff: ignore[import-outside-top-level]
-            _PROXY_STATE,
-            ReadOnlyModelProxy,
-        )
-
-        if isinstance(value, ReadOnlyModelProxy):
-            underlying = _PROXY_STATE[id(value)][0]
-            if isinstance(underlying, RefValue):
-                return thaw_for_source_view(underlying)
-    return value
+    if isinstance(value, ReadOnlyEnumProxy):
+        return value.value
+    reference = snapshot_reference(value)
+    if reference is not value:
+        return thaw_for_source_view(reference)
+    return _safe_snapshot_copy(value)
 
 
 _thaw_copy = thaw_for_source_view
-
-
-def _is_block_mapping(node: Any) -> bool:
-    """Return True for a container mapping that is not a ``{value, ref}`` wrapper."""
-    return isinstance(node, Mapping) and not (
-        "value" in node and set(node) <= {"value", "ref"}
-    )
 
 
 @lru_cache(maxsize=1)
@@ -144,7 +133,7 @@ def _slice_with_trie(node: Any, trie: Any) -> Any:
             sub_trie = trie["*"]
             return [_slice_with_trie(item, sub_trie) for item in node]
         return thaw_for_source_view(node)
-    if _is_block_mapping(node):
+    if model_mapping(node) is not None:
         return {
             key: _slice_with_trie(node[key], sub_trie)
             for key, sub_trie in trie.items()
@@ -166,7 +155,14 @@ def extract_source_slice(data: Any) -> Any:
 
 def _unwrap_entry(entry: Any) -> Any:
     """Unwrap a ``{value: X}`` / ``{value: X, ref: ...}`` mapping to ``X``."""
-    if isinstance(entry, Mapping) and "value" in entry and set(entry) <= {"value", "ref"}:
+    from .rules.typed_view import valid_wrapper_metadata  # ruff: ignore[import-outside-top-level]
+
+    entry = thaw_for_source_view(entry)
+    if (
+        isinstance(entry, Mapping)
+        and "value" in entry
+        and valid_wrapper_metadata(entry)
+    ):
         return entry["value"]
     return entry
 
@@ -201,19 +197,15 @@ _STEBBS_SUBORDINATE_SWITCHES: tuple[str, ...] = (
     *DEPRECATED_STEBBS_SWITCHES,
 )
 
-_REQUIRED_PHYSICS_SWITCH_PATHS: frozenset[str] = frozenset(
-    {
-        *(f"model.physics.{opt}" for opt in REQUIRED_PHYSICS_OPTIONS),
-        *(f"model.physics.stebbs.{opt}" for opt in REQUIRED_STEBBS_SWITCHES),
-    }
-)
+_REQUIRED_PHYSICS_SWITCH_PATHS: frozenset[str] = frozenset({
+    *(f"model.physics.{opt}" for opt in REQUIRED_PHYSICS_OPTIONS),
+    *(f"model.physics.stebbs.{opt}" for opt in REQUIRED_STEBBS_SWITCHES),
+})
 
-_CONDITIONALLY_GATED_SWITCHES: frozenset[str] = frozenset(
-    {
-        "model.physics.ohm_inc_qf",
-        "model.physics.ehc_surface_coupling",
-    }
-)
+_CONDITIONALLY_GATED_SWITCHES: frozenset[str] = frozenset({
+    "model.physics.ohm_inc_qf",
+    "model.physics.ehc_surface_coupling",
+})
 
 _VERTICAL_LAYER_SPARTACUS_PATH = "sites[0].properties.spartacus"
 
@@ -245,17 +237,13 @@ class SwitchInspection:
     switch_errors: Mapping[str, InvalidFieldValue]
     null_switch_errors: Mapping[str, InvalidFieldValue]
     site_count: int
+    always_report: frozenset[str] = frozenset()
 
 
 def capture_written_switch_paths(raw_data: Any) -> dict[str, str]:
     """Record how aliased or folded physics switches were written before normalisation."""
-    if not isinstance(raw_data, Mapping):
-        return {}
-    model = raw_data.get("model")
-    if not isinstance(model, Mapping):
-        return {}
-    physics = model.get("physics")
-    if not isinstance(physics, Mapping):
+    physics = read_section(raw_data, "model", "physics").mapping
+    if physics is None:
         return {}
 
     written: dict[str, str] = {}
@@ -265,17 +253,12 @@ def capture_written_switch_paths(raw_data: Any) -> dict[str, str]:
         elif internal_key in physics:
             written[f"model.physics.{internal_key}"] = f"model.physics.{internal_key}"
 
-    if "ohm_inc_qf" not in physics:
-        storage_heat = physics.get("storage_heat")
-        if isinstance(storage_heat, Mapping):
-            ohm = storage_heat.get("ohm")
-            if isinstance(ohm, Mapping) and "include_qf" in ohm:
-                written["model.physics.ohm_inc_qf"] = (
-                    "model.physics.storage_heat.ohm.include_qf"
-                )
+    current_qf, legacy_qf, flat_qf = storage_heat_qf_paths(physics)
+    if not flat_qf and (current_qf or legacy_qf):
+        written["model.physics.ohm_inc_qf"] = f"model.physics.{(current_qf + legacy_qf)[0]}"
 
-    stebbs = physics.get("stebbs")
-    if isinstance(stebbs, Mapping) and _is_stebbs_nested_block(stebbs):
+    stebbs = read_stebbs_master(physics).block
+    if stebbs is not None:
         for public_key, internal_key in STEBBS_PUBLIC_KEY_ALIASES.items():
             if public_key in stebbs and internal_key not in stebbs:
                 written[f"model.physics.stebbs.{internal_key}"] = (
@@ -311,9 +294,7 @@ def display_switch_path(path: str, written_paths: Mapping[str, str]) -> str:
     return _display_switch_path(canonical_switch_path(path), written_paths)
 
 
-def _display_switch_path(
-    canonical_path: str, written_paths: Mapping[str, str]
-) -> str:
+def _display_switch_path(canonical_path: str, written_paths: Mapping[str, str]) -> str:
     """Return the user-written path for *canonical_path*."""
     if canonical_path in written_paths:
         return written_paths[canonical_path]
@@ -322,6 +303,10 @@ def _display_switch_path(
 
 def _is_explicit_null(entry: Any) -> bool:
     """Return True for explicit ``None``, ``{"value": None}``, or ref-only mappings."""
+    from .rules.typed_view import validate_ref_tree  # ruff: ignore[import-outside-top-level]
+
+    if not validate_ref_tree(entry):
+        return False
     if entry is None:
         return True
     if isinstance(entry, Mapping):
@@ -349,7 +334,7 @@ def _describe_refused_source(
         detail = first["msg"] if first and "msg" in first else str(exc)
         return InvalidFieldValue(written_path, detail)
     return InvalidFieldValue(
-        written_path, f"invalid or unreadable value {raw!r}."
+        written_path, f"invalid or unreadable value {_unwrap_enum_scalar(raw)!r}."
     )
 
 
@@ -360,6 +345,10 @@ def _check_physics_enum_entry(
     written_path: str,
 ) -> InvalidFieldValue | None:
     """Validate one non-null physics switch entry via name/family resolvers and the model."""
+    from .rules.typed_view import selector_tree_valid  # ruff: ignore[import-outside-top-level]
+
+    if not selector_tree_valid(raw_entry):
+        return _describe_refused_source(pattern, raw_entry, written_path)
     candidate = raw_entry
     if leaf in PHYSICS_ENUM_FIELDS:
         try:
@@ -408,20 +397,21 @@ def _prepare_read_doc(
     read_doc = _thaw_copy(working)
     if not isinstance(read_doc, dict):
         return {}, False
-    model = read_doc.get("model")
-    if not isinstance(model, dict):
-        return read_doc, False
-    physics = model.get("physics")
-    if not isinstance(physics, dict):
-        return read_doc, False
-    if "stebbs" in physics and not _is_stebbs_nested_block(physics["stebbs"]):
-        raw_stebbs = physics["stebbs"]
-        legacy_code = _legacy_stebbs_master_value(raw_stebbs)
-        if legacy_code in {0, 1, 2}:
-            physics["stebbs"] = {
-                "enabled": legacy_code != 0,
-            }
+    section = read_section(read_doc, "model", "physics")
+    if section.rejected:
+        read_doc["model"] = {"physics": REFUSED}
+    elif section.mapping is not None:
+        physics = read_doc["model"]["physics"]
+        master = read_stebbs_master(physics)
+        if master.shape == "legacy_scalar":
+            physics["stebbs"] = {"enabled": master.code != 0}
             return read_doc, True
+        if master.shape in {
+            "mixed_malformed_block",
+            "unreadable_nested_enabled",
+            "unreadable_legacy_scalar",
+        }:
+            physics["stebbs"] = REFUSED
     return read_doc, False
 
 
@@ -430,6 +420,7 @@ def _inspect_physics_switches(
     effective_written: Mapping[str, str],
     switch_errors: dict[str, InvalidFieldValue],
     null_switch_errors: dict[str, InvalidFieldValue],
+    always_report: set[str],
 ) -> None:
     """Inspect top-level and nested STEBBS physics switches."""
     for leaf in _TOP_LEVEL_PHYSICS_SWITCHES:
@@ -451,10 +442,14 @@ def _inspect_physics_switches(
         if err is not None:
             switch_errors[canonical] = err
 
-    raw_stebbs = physics.get("stebbs")
-    if isinstance(raw_stebbs, Mapping) and _is_stebbs_nested_block(raw_stebbs):
+    raw_stebbs = read_stebbs_master(physics).block
+    if raw_stebbs is not None:
         _inspect_stebbs_switches(
-            raw_stebbs, effective_written, switch_errors, null_switch_errors
+            raw_stebbs,
+            effective_written,
+            switch_errors,
+            null_switch_errors,
+            always_report,
         )
 
 
@@ -463,12 +458,18 @@ def _inspect_stebbs_switches(
     effective_written: Mapping[str, str],
     switch_errors: dict[str, InvalidFieldValue],
     null_switch_errors: dict[str, InvalidFieldValue],
+    always_report: set[str],
 ) -> None:
     """Inspect switches inside a nested ``model.physics.stebbs`` block."""
-    if "enabled" in raw_stebbs:
-        err = _check_stebbs_enabled_entry(raw_stebbs["enabled"])
-        if err is not None:
-            switch_errors["model.physics.stebbs.enabled"] = err
+    enabled = raw_stebbs.get("enabled", False)
+    err = _check_stebbs_enabled_entry(enabled)
+    if err is not None:
+        switch_errors["model.physics.stebbs.enabled"] = err
+    elif not _parse_stebbs_enabled_value(_unwrap_entry(enabled)):
+        _inspect_inactive_stebbs_switches(
+            raw_stebbs, effective_written, switch_errors, always_report
+        )
+        return
 
     for leaf in _STEBBS_SUBORDINATE_SWITCHES:
         if leaf not in raw_stebbs:
@@ -488,21 +489,50 @@ def _inspect_stebbs_switches(
             switch_errors[canonical] = err
 
 
+def _inspect_inactive_stebbs_switches(
+    raw_stebbs: Mapping[str, Any],
+    effective_written: Mapping[str, str],
+    switch_errors: dict[str, InvalidFieldValue],
+    always_report: set[str],
+) -> None:
+    """Record invalid disabled selectors independently of consuming rules."""
+    for leaf in _STEBBS_SUBORDINATE_SWITCHES:
+        if leaf not in raw_stebbs:
+            continue
+        raw_entry = thaw_for_source_view(raw_stebbs[leaf])
+        try:
+            state, _ = classify_inactive_stebbs_switch(leaf, raw_entry)
+            if isinstance(raw_entry, Mapping) and raw_entry.get("ref") is not None:
+                Reference.model_validate(raw_entry["ref"], extra="forbid")
+        except ValidationError:
+            state = "invalid"
+        if state in {"selector", "placeholder"}:
+            continue
+        canonical = f"model.physics.stebbs.{leaf}"
+        written = _display_switch_path(canonical, effective_written)
+        reason = "cannot be a boolean" if state == "boolean" else "is invalid"
+        switch_errors[canonical] = InvalidFieldValue(
+            written, f"{written} {reason}, got {_unwrap_enum_scalar(raw_entry)!r}."
+        )
+        always_report.add(canonical)
+
+
+def publish_unconditional_switch_errors(
+    inspection: SwitchInspection, invalid_out: dict[str, InvalidFieldValue]
+) -> None:
+    """Publish disabled-selector errors once, keyed by the written path."""
+    for canonical in sorted(inspection.always_report):
+        error = inspection.switch_errors[canonical]
+        invalid_out.setdefault(error.path, error)
+
+
 def _inspect_site_irrigation_switches(
     sites: Sequence[Any],
     switch_errors: dict[str, InvalidFieldValue],
 ) -> None:
     """Inspect per-site ``irrigation.daywat.*`` weekday switches."""
     for site_idx, site in enumerate(sites):
-        if not isinstance(site, Mapping):
-            continue
-        props = site.get("properties")
-        if not isinstance(props, Mapping):
-            continue
-        irrigation = _unwrap_entry(props.get("irrigation"))
-        if not isinstance(irrigation, Mapping):
-            continue
-        daywat = _unwrap_entry(irrigation.get("daywat"))
+        daywat = read_section(site, "properties", "irrigation", "daywat").mapping
         if not isinstance(daywat, Mapping):
             continue
         for day in IRRIGATION_WEEKDAYS:
@@ -515,6 +545,64 @@ def _inspect_site_irrigation_switches(
                 switch_errors[concrete] = _describe_refused_source(
                     pattern, raw_day, concrete
                 )
+
+
+def flatten_valid_selectors(data):
+    """Preserve refused selector trees so folding cannot discard bad outer metadata."""
+    from .rules.typed_view import selector_tree_valid  # ruff: ignore[import-outside-top-level]
+
+    physics = read_section(data, "model", "physics").mapping
+    if not isinstance(physics, dict):
+        return
+
+    def refused(value):
+        return isinstance(value, Mapping) and not selector_tree_valid(value)
+
+    stebbs = physics.get("stebbs")
+    nested = {}
+    if isinstance(stebbs, dict) and "value" not in stebbs:
+        nested = {
+            key: value
+            for key, value in stebbs.items()
+            if (key in STEBBS_PUBLIC_KEY_ALIASES or key in _STEBBS_SUBORDINATE_SWITCHES)
+            and refused(value)
+        }
+    storage = physics.get("storage_heat")
+    ohm = storage.get("ohm") if isinstance(storage, dict) else None
+    include = ohm.get("include_qf") if isinstance(ohm, dict) else None
+    invalid_include = refused(include)
+    invalid = {
+        key: value
+        for key, value in physics.items()
+        if key != "stebbs" and refused(value)
+    }
+    # Check both spellings before masking either one.
+    if (invalid or nested or invalid_include) and (clashes := find_spelling_clashes(data)):
+        raise clashes[0][1]
+    if invalid_include:
+        # The OHM fold requires a scalar predicate to recognise the family.
+        # Mask only that leaf and keep both levels of reference metadata.
+        masked = {**storage, "ohm": {**ohm, "include_qf": False}}
+        if not refused(masked):
+            physics["storage_heat"] = masked
+            invalid.pop("storage_heat", None)
+    for key in invalid:
+        del physics[key]
+    for key in nested:
+        del stebbs[key]
+    try:
+        flatten_physics_in_config(data)
+    finally:
+        for key, value in invalid.items():
+            physics[PHYSICS_PUBLIC_KEY_ALIASES.get(key, key)] = value
+        for key, value in nested.items():
+            stebbs[STEBBS_PUBLIC_KEY_ALIASES.get(key, key)] = value
+        if invalid_include:
+            if "ohm_inc_qf" in physics:
+                physics["ohm_inc_qf"] = include
+            else:
+                # An invalid family shape prevented the fold altogether.
+                physics["storage_heat"] = storage
 
 
 def inspect_switches(
@@ -547,9 +635,9 @@ def inspect_switches(
         effective_written.update(written_paths)
 
     working = extract_source_slice(data)
-    if not pre_normalised:
+    if not pre_normalised and not read_section(working, "model", "physics").rejected:
         with suppress(SpellingClashError, TypeError, ValueError):
-            flatten_physics_in_config(working)
+            flatten_valid_selectors(working)
 
     read_doc, _ = _prepare_read_doc(working)
     src_view = source_view(read_doc)
@@ -557,14 +645,14 @@ def inspect_switches(
     sites = working.get("sites")
     site_count = len(sites) if isinstance(sites, (list, tuple)) else 0
 
+    always_report: set[str] = set()
     switch_errors: dict[str, InvalidFieldValue] = {}
     null_switch_errors: dict[str, InvalidFieldValue] = {}
 
-    model = working.get("model")
-    physics = model.get("physics") if isinstance(model, Mapping) else None
+    physics = read_section(working, "model", "physics").mapping
     if isinstance(physics, Mapping):
         _inspect_physics_switches(
-            physics, effective_written, switch_errors, null_switch_errors
+            physics, effective_written, switch_errors, null_switch_errors, always_report
         )
 
     if isinstance(sites, (list, tuple)):
@@ -574,6 +662,7 @@ def inspect_switches(
         src_view=src_view,
         written_paths=effective_written,
         switch_errors=switch_errors,
+        always_report=frozenset(always_report),
         null_switch_errors=null_switch_errors,
         site_count=site_count,
     )
@@ -635,9 +724,9 @@ def _evaluate_pattern_read_when(
             found = _collect_unknown_condition_sources(
                 cond, 0, inspection, extra_errors
             )
-            # An unreadable container (e.g. legacy scalar stebbs: {value: 9})
-            # is left to the model check rather than creating a synthetic error.
-            return (False, found) if found else (True, [])
+            # Refused ancestry cannot authorise a rule. Only a diagnosed
+            # selector creates a blocked-by notice.
+            return False, found
         return False, []
 
     if inspection.site_count == 0:
@@ -724,6 +813,13 @@ def _switch_is_inactive_for_rule(
 ) -> bool:
     """Return True when *sw_pattern* is inactive and should not block *rule_id*."""
     graph = compile_activation_graph()
+    if (
+        rule_id == "stebbs_blocks_present"
+        and sw_pattern in {"model.physics.storage_heat", "model.physics.ehc_surface_coupling"}
+        and graph.is_read(inspection.src_view, "model.physics.stebbs.capacitance") is True
+    ):
+        # Active STEBBS requires both blocks without reading shared temperatures.
+        return True
     if sw_pattern in _CONDITIONALLY_GATED_SWITCHES:
         return graph.is_read(inspection.src_view, sw_pattern) is False
     if (
@@ -742,14 +838,43 @@ def _resolve_guard_view(
     view: TypedConfigView | Mapping[str, Any],
     raw_mapping: Mapping[str, Any],
 ) -> TypedConfigView:
-    """Return *view* if already a :class:`TypedConfigView`, else freeze only source slices."""
+    """Guards can read fields beyond the activation graph, including output settings."""
     if not isinstance(view, Mapping):
         return view
     from .rules.typed_view import (  # ruff: ignore[import-outside-top-level]
         TypedConfigView as _TypedConfigView,
     )
 
-    return _TypedConfigView.from_mapping(extract_source_slice(raw_mapping))
+    return _TypedConfigView.from_mapping(raw_mapping)
+
+
+def _blocking_switches(meta, inspection, extra_errors):
+    """Collect invalid active switches, retaining errors for independent branches."""
+    blocked: list[str] = []
+    blocked_switches = set()
+    for sw_pattern in meta.switch_paths:
+        if _switch_is_inactive_for_rule(meta.rule_id, sw_pattern, inspection):
+            continue
+        if "*" in sw_pattern:
+            for site_idx in range(inspection.site_count):
+                concrete = _concrete_source_path(sw_pattern, site_idx)
+                if concrete in inspection.switch_errors:
+                    err = inspection.switch_errors[concrete]
+                    blocked.append(err.path)
+                    extra_errors.setdefault(err.path, err)
+        elif sw_pattern in inspection.switch_errors:
+            blocked_switches.add(sw_pattern)
+            err = inspection.switch_errors[sw_pattern]
+            blocked.append(err.path)
+            extra_errors.setdefault(err.path, err)
+
+    if blocked and meta.rule_id == "disabled_scheme_nullification":
+        # The planner checks each branch independently. Report every bad active
+        # switch above, but skip the combined rule only if both branches fail.
+        emissions = "model.physics.emissions"
+        if emissions not in blocked_switches or blocked_switches == {emissions}:
+            blocked.clear()
+    return tuple(dict.fromkeys(blocked))
 
 
 def decide_rule_applicability(
@@ -780,24 +905,14 @@ def decide_rule_applicability(
         return RuleApplicability("does_not_apply")
 
     # 3. Declared switch dependencies.
-    blocked: list[str] = []
-    for sw_pattern in meta.switch_paths:
-        if _switch_is_inactive_for_rule(meta.rule_id, sw_pattern, inspection):
-            continue
-        if "*" in sw_pattern:
-            for site_idx in range(inspection.site_count):
-                concrete = _concrete_source_path(sw_pattern, site_idx)
-                if concrete in inspection.switch_errors:
-                    err = inspection.switch_errors[concrete]
-                    blocked.append(err.path)
-                    extra_errors.setdefault(err.path, err)
-        elif sw_pattern in inspection.switch_errors:
-            err = inspection.switch_errors[sw_pattern]
-            blocked.append(err.path)
-            extra_errors.setdefault(err.path, err)
-
-    if blocked:
-        return RuleApplicability("unknown", blocked_by=tuple(dict.fromkeys(blocked)))
+    blocked = _blocking_switches(meta, inspection, extra_errors)
+    # These guards can establish an independent obligation (another enabled
+    # facet, or a field that must always be finite). Their bodies check
+    # only known active fields and unconditional constraints.
+    if blocked and meta.rule_id not in {
+        "same_surface_property_uniform", "physics_scheme_fields_present"
+    }:
+        return RuleApplicability("unknown", blocked_by=blocked)
 
     # 4. Declared rule-specific guard predicate.
     if meta.when is not None:
@@ -812,7 +927,7 @@ def decide_rule_applicability(
             extra_errors.setdefault(rewritten.path, rewritten)
             return RuleApplicability("unknown", blocked_by=(rewritten.path,))
         if not applies:
-            return RuleApplicability("does_not_apply")
+            return RuleApplicability("unknown" if blocked else "does_not_apply", blocked_by=blocked)
 
     return RuleApplicability("applies")
 
@@ -833,9 +948,7 @@ def decide_catalogue_applicability(
         written_paths=written_paths,
         pre_normalised=pre_normalised,
     )
-    cached_view: TypedConfigView | None = (
-        None if isinstance(view, Mapping) else view
-    )
+    cached_view: TypedConfigView | None = None if isinstance(view, Mapping) else view
     decisions: dict[str, RuleApplicability] = {}
     invalid_fields: dict[str, InvalidFieldValue] = {}
     for rule_id, meta in rules:
@@ -865,7 +978,9 @@ def gating_switches_for_catalogue(
         for path in meta.read_when_paths:
             switches.update(_sources_of(graph.condition(path)))
         if meta.rule_id == "vertical_layer_dimensions":
-            switches.update(_sources_of(graph.condition("sites.*.properties.spartacus")))
+            switches.update(
+                _sources_of(graph.condition("sites.*.properties.spartacus"))
+            )
         switches.update(meta.switch_paths)
     # Remove any non-switch site fraction/capacity if ever present, keeping
     # switches (model.physics.* and sites.*.properties.irrigation.daywat.*).

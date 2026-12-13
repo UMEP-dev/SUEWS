@@ -3,6 +3,7 @@
 import ast
 from collections import deque
 from copy import Error as CopyError, deepcopy
+from dataclasses import dataclass, field
 from functools import cache
 import importlib
 from importlib.resources import files
@@ -580,7 +581,9 @@ def test_explicit_nested_label_loader_refusal(route, tmp_path):
 def test_unlabelled_loader_is_strict_current():
     document = release_document("2026.4.3")
     document.pop("schema_version", None)
-    assert to_current_schema(document).document is document
+    resolved = to_current_schema(document)
+    assert resolved.document == document and resolved.document is not document
+    assert resolved.source_label is None and resolved.advisories == []
     with pytest.raises(ValueError, match="suews-convert"):
         SUEWSConfig.from_dict(document)
     with pytest.raises(ValueError) as error:
@@ -690,7 +693,9 @@ def test_release_readable_physics_routes(field, value, attribute, expected, tmp_
 )
 def test_null_label_loader_matches_absent(route, tmp_path):
     document = {"schema_version": None, "model": {}, "sites": "broken"}
-    assert to_current_schema(document).document is document
+    resolved = to_current_schema(document)
+    assert resolved.document == document and resolved.document is not document
+    assert resolved.source_label is None and resolved.advisories == []
     source = tmp_path / "input.yml"
     source.write_text(safe_dump_yaml(document), encoding="utf-8")
     if route.startswith("validate"):
@@ -1405,7 +1410,7 @@ def test_r8_depth_limit(tmp_path, route, shared):
     if route == SUEWSConfig.from_yaml:
         data = tmp_path / "deep.yml"
         data.write_text(text, encoding="utf-8")
-    with pytest.raises((ValueError, YamlUpgradeError), match="nesting is too deep"):
+    with pytest.raises((ValueError, YamlUpgradeError), match=r"nesting (?:is too deep|depth)"):
         route(data)
 
 
@@ -1476,8 +1481,7 @@ def _r9_anchor_chain(kind):
 @pytest.mark.parametrize(
     "route",
     [
-        pytest.param(_yaml_io.safe_load_yaml, id="safe_load_yaml"),
-        pytest.param(_yaml_io.load_validation_yaml, id="load_validation_yaml"),
+        pytest.param(_yaml_io.load_user_yaml, id="load_user_yaml"),
         yaml_upgrade.load_yaml_bounded, upgrade_yaml, SUEWSConfig.from_yaml,
         read_yaml_file, migrate_config_file, check_migration_needed,
         "validate", "staged", "orchestrator", validate_config_against_schema, StyleLedger.from_yaml_text,
@@ -1496,7 +1500,7 @@ def test_r9_before_yaml_construction(tmp_path, monkeypatch, capsys, kind, route)
     monkeypatch.setattr(yaml.SafeLoader, "construct_document", unexpected_construction)
     if hasattr(yaml, "CSafeLoader"):
         monkeypatch.setattr(yaml.CSafeLoader, "construct_document", unexpected_construction)
-    message = "aliases expand" if kind == "wide merge" else "nesting is too deep"
+    message = "aliases expand" if kind == "wide merge" else "nesting depth"
     output = str(tmp_path / "output.yml")
     report = str(tmp_path / "report.txt")
     phases = {
@@ -1508,6 +1512,13 @@ def test_r9_before_yaml_construction(tmp_path, monkeypatch, capsys, kind, route)
         result = route(*phases[route], silent=True)
         assert result.has_errors
         assert any(message in issue.message for issue in result.issues)
+        return
+    if route == "orchestrator":
+        conversion = orchestrator._convert_staged_input(
+            str(path), orchestrator._PHASE_A_MISSING, first_phase="A"
+        )
+        assert conversion.error is not None
+        assert any(message in issue.message for issue in conversion.error.issues)
         return
     if route is update_yaml_schema_version:
         assert not route(path, auto_current=True)
@@ -1521,13 +1532,11 @@ def test_r9_before_yaml_construction(tmp_path, monkeypatch, capsys, kind, route)
         assert message in result.output
         return
     with pytest.raises((ValueError, YamlUpgradeError, ClickException), match=message):
-        if route == "orchestrator":
-            orchestrator._convert_staged_input(str(path), orchestrator._PHASE_A_MISSING, first_phase="A")
-        elif route is upgrade_yaml:
+        if route is upgrade_yaml:
             route(path, tmp_path / "output.yml")
         elif route in {
             yaml_upgrade.load_yaml_bounded, StyleLedger.from_yaml_text,
-            _yaml_io.safe_load_yaml, _yaml_io.load_validation_yaml,
+            _yaml_io.load_user_yaml,
         }:
             route(text)
         else:
@@ -1543,7 +1552,7 @@ def test_r9_validate_mapping_before_thaw(kind, monkeypatch):
     elif kind == "depth":
         for level in range(1, 1101):
             data[f"k{level}"] = [data[f"k{level - 1}"]]
-        message = "nesting is too deep"
+        message = "nesting depth"
     else:
         data["rows"] = [[0] * 2000] * 1000
         message = "aliases expand"
@@ -1552,8 +1561,10 @@ def test_r9_validate_mapping_before_thaw(kind, monkeypatch):
         pytest.fail("Validation started copying an unbounded graph")
 
     monkeypatch.setattr(engine, "thaw_copy", unexpected_copy)
-    with pytest.raises(ValueError, match=message):
-        supy.validate_config(data)
+    report = supy.validate_config(data)
+    assert report.verdict == "cannot_run"
+    assert [i.code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
+    assert message in report.errors[0].message
 
 
 @pytest.mark.parametrize(
@@ -1567,8 +1578,14 @@ def test_r14_excess_repeats_before_copy(route, monkeypatch):
 
     monkeypatch.setattr(engine, "thaw_copy", unexpected_copy)
     monkeypatch.setattr(frozen_schema, "_plain_copy", unexpected_copy)
-    with pytest.raises((ValueError, YamlUpgradeError), match="aliases expand"):
-        route({"rows": [row, row, row]})
+    if route is validate_config:
+        report = route({"rows": [row, row, row]})
+        assert report.verdict == "cannot_run"
+        assert [i.code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
+        assert "aliases expand" in report.errors[0].message
+    else:
+        with pytest.raises((ValueError, YamlUpgradeError), match="aliases expand"):
+            route({"rows": [row, row, row]})
 
 
 def test_r14_only_repeated_mapping_counts_keys(monkeypatch):
@@ -1582,7 +1599,7 @@ def test_r14_only_repeated_mapping_counts_keys(monkeypatch):
 
 
 def test_r14_yaml_repeat_boundary(monkeypatch):
-    monkeypatch.setattr(_yaml_io, "_ALIAS_EXPANSION_LIMIT", 3)
+    monkeypatch.setattr(yaml_upgrade, "_ALIAS_EXPANSION_LIMIT", 3)
     text = "a: &a {x: 1}\nb: *a\n"
     assert yaml_upgrade.load_yaml_bounded(text) == {"a": {"x": 1}, "b": {"x": 1}}
     with pytest.raises(YamlUpgradeError, match="aliases expand"):
@@ -1622,9 +1639,11 @@ def test_r9_validate_yaml(tmp_path, recursive):
     path = tmp_path / "validation.yml"
     text = "a: &a [*a]" if recursive else _r9_anchor_chain("deep merge")
     path.write_text(text, encoding="utf-8")
-    message = "recursive alias" if recursive else "nesting is too deep"
-    with pytest.raises(YamlUpgradeError, match=message):
-        supy.validate_config(path)
+    message = "recursive alias" if recursive else "nesting depth"
+    report = supy.validate_config(path)
+    assert report.verdict == "cannot_run"
+    assert [i.code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
+    assert message in report.errors[0].message
 
 
 @pytest.mark.parametrize(
@@ -1635,7 +1654,7 @@ def test_r9_deep_tuple_key(route):
     key = ()
     for _ in range(1100):
         key = (key,)
-    with pytest.raises((ValueError, YamlUpgradeError), match="nesting is too deep"):
+    with pytest.raises((ValueError, YamlUpgradeError), match=r"nesting (?:is too deep|depth)"):
         route({key: 1})
 
 
@@ -1728,11 +1747,11 @@ def test_r11_loader_counts_retained_data_once(monkeypatch):
         SUEWSConfig.model_validate({**document, "_yaml_raw": document})
 
 
-@pytest.mark.parametrize("reader", [_yaml_io.safe_load_yaml, _yaml_io.load_validation_yaml])
+@pytest.mark.parametrize("reader", [_yaml_io.load_user_yaml, yaml_upgrade.load_yaml_bounded])
 def test_unanchored_depth_and_undefined_alias(reader):
     # A mapping key contributes to depth even before checking hashability.
     assert reader("[" * 128 + "0" + "]" * 128)
-    with pytest.raises(YamlUpgradeError, match="nesting is too deep"):
+    with pytest.raises(_yaml_io.GraphError, match="nesting depth"):
         reader("? " + "[" * 128 + "0" + "]" * 128 + "\n: value")
     with pytest.raises(yaml.YAMLError, match="undefined alias"):
         reader("missing: *unknown")
@@ -1742,15 +1761,17 @@ def test_r9_yaml_container_boundary():
     # The root and the anchor target each count as a container.
     lines = _r9_anchor_chain("cached").splitlines()
     assert yaml_upgrade.load_yaml_bounded("\n".join(lines[:127]))["k0"] == {"x": 1}
-    with pytest.raises(YamlUpgradeError, match="nesting is too deep"):
+    with pytest.raises(YamlUpgradeError, match="nesting depth"):
         yaml_upgrade.load_yaml_bounded("\n".join(lines[:128]))
 
 
 def test_r9_validation_rejects_indirect_merge_cycle(tmp_path):
     path = tmp_path / "cycle.yml"
     path.write_text("a: &a {<<: {<<: *a}}", encoding="utf-8")
-    with pytest.raises(YamlUpgradeError, match="recursive alias"):
-        supy.validate_config(path)
+    report = supy.validate_config(path)
+    assert report.verdict == "cannot_run"
+    assert [i.code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
+    assert "recursive alias" in report.errors[0].message
 
 
 @pytest.mark.parametrize("route", ["document", "migrator", "cli"])
@@ -2085,12 +2106,16 @@ def test_r20_key_depth_boundary(tmp_path):
     for _ in range(127):
         key = (key,)
     data = {key: 1}
-    for route in (validate_config, matching_releases, to_current_schema, SUEWSConfig.from_dict):
-        with pytest.raises((ValueError, YamlUpgradeError), match="nesting is too deep"):
+    report = validate_config(data)
+    assert report.verdict == "cannot_run"
+    assert [i.code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
+    assert "nesting depth" in report.errors[0].message
+    for route in (matching_releases, to_current_schema, SUEWSConfig.from_dict):
+        with pytest.raises((ValueError, YamlUpgradeError), match=r"nesting (?:is too deep|depth)"):
             route(data)
     path = tmp_path / "deep.yml"
     path.write_text("? " + "[" * 128 + "]" * 128 + "\n: 1\n", encoding="utf-8")
-    with pytest.raises((ValueError, YamlUpgradeError), match="nesting is too deep"):
+    with pytest.raises((ValueError, YamlUpgradeError), match=r"nesting (?:is too deep|depth)"):
         SUEWSConfig.from_yaml(path)
 
 
@@ -2316,7 +2341,7 @@ def test_r21_set_graph_bounds(monkeypatch, kind):
         frozen_schema.plain_mapping_data([shared, shared])
     for _ in range(frozen_schema._MAX_CONTAINER_DEPTH):
         inner = frozenset({inner})
-    with pytest.raises(YamlUpgradeError, match="nesting is too deep"):
+    with pytest.raises(YamlUpgradeError, match="nesting depth"):
         to_current_schema({"_metadata": {"tags": kind({inner})}})
 
 
@@ -2685,7 +2710,7 @@ def test_r24_duplicate_destinations(tmp_path, dry, existing):
         "schema", "migrate", *options, "-o", str(dest.parent), *map(str, paths),
     ])
     assert result.exit_code == 1, result.output
-    assert "destination" in result.output.lower()
+    assert "same migration output" in result.output.lower()
     if existing:
         assert dest.read_bytes() == b"preserve me"
     else:
@@ -2866,7 +2891,7 @@ def test_r27_case_destinations(tmp_path, monkeypatch, insensitive, dry):
     ])
     if insensitive:
         assert result.exit_code == 1, result.output
-        assert "duplicate destination" in result.output.lower()
+        assert "same migration output" in result.output.lower()
     else:
         assert result.exit_code == 0, result.output
     if dry or insensitive:
@@ -2886,7 +2911,7 @@ def test_r27_late_duplicate_precedes_first_write(tmp_path):
         "schema", "migrate", "-o", str(out), *map(str, paths),
     ])
     assert result.exit_code == 1, result.output
-    assert "duplicate destination" in result.output.lower()
+    assert "same migration output" in result.output.lower()
     assert not out.exists()
 
 
@@ -2950,7 +2975,7 @@ def test_r28_case_batch_preflight(tmp_path, state, dry):
         assert result.exit_code == 0, result.output
     else:
         assert result.exit_code == 1, result.output
-        assert "duplicate destination" in result.output.lower()
+        assert "same migration output" in result.output.lower()
     if dry or not sensitive:
         assert out.exists() == (state != "missing")
         assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
@@ -2980,7 +3005,7 @@ def test_r29_unicode_batch_destinations(tmp_path, first, established, dry):
         "schema", "migrate", *options, "-o", str(out), *map(str, paths),
     ])
     assert result.exit_code == 1, result.output
-    assert "duplicate destination" in result.output.lower()
+    assert "same migration output" in result.output.lower()
     assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
 
 
@@ -3012,7 +3037,12 @@ def test_r27_existing_case_variant(tmp_path, monkeypatch):
     assert yaml_upgrade._same_file(tmp_path / "OUT/a.yml", tmp_path / "out/A.yml")
 
 
+@dataclass
 class _MutableLeaf:
+    data: bytearray = field(default_factory=lambda: bytearray(b"a"))
+
+
+class _IdentityLeaf:
     def __init__(self):
         self.data = bytearray(b"a")
 
@@ -3025,7 +3055,7 @@ def test_r27_detach_mutable_values(route):
     values = {
         "buf": buf, "view": memoryview(buf), "queue": deque([bytearray(b"a")], maxlen=2),
         "leaf": _MutableLeaf(), "slice": slice(bytearray(b"a"), None),
-        "tags": frozenset({_MutableLeaf()}), "array": np.array([97]), "objects": objects,
+        "tags": {"alpha"}, "array": np.array([97]), "objects": objects,
     }
 
     def mutate(cfg):
@@ -3034,7 +3064,7 @@ def test_r27_detach_mutable_values(route):
         items["queue"][0][0] = 98
         items["leaf"].data[0] = 98
         items["slice"].start[0] = 98
-        next(iter(items["tags"])).data[0] = 98
+        items["tags"].add("mutated")
         items["array"][0] = 98
         items["objects"][0][0] = 98
         return cfg
@@ -3059,14 +3089,30 @@ def test_r27_detach_mutable_values(route):
             result = to_current_schema(data).document
         mutate(result)
     assert values["buf"] == values["queue"][0] == values["leaf"].data == b"a"
-    assert values["slice"].start == next(iter(values["tags"])).data == b"a"
+    assert values["slice"].start == b"a"
+    assert values["tags"] == {"alpha"}
     assert values["array"][0] == 97
     assert values["objects"][0] == b"a"
     buf[0] = 99
     detached = result["_metadata"]
-    assert detached["view"].tobytes() == b"a"
+    assert detached["view"] == [97]
     assert detached["buf"] == b"b"
-    assert detached["queue"].maxlen == 2
+    assert detached["queue"] == [b"b"]
+
+    # Arbitrary unvetted objects and identity-based keys are refused by detached_copy.
+    rejected = {"schema_version": "1.0", "_metadata": {"bad": _IdentityLeaf()}}
+    if route in {"migrate", "document"}:
+        with pytest.raises(_yaml_io.GraphError, match="Cannot safely detach"):
+            migrator.migrate(rejected, "1.0", "1.1") if route == "migrate" else (
+                yaml_upgrade.migrate_document(rejected, "1.0", "1.1", _migrator=migrator)
+            )
+    else:
+        rejected_doc = to_current_schema(release_document("2026.6.5")).document
+        rejected_doc["_metadata"] = {"tags": frozenset({_IdentityLeaf()})}
+        if route == "unlabelled":
+            rejected_doc.pop("schema_version")
+        with pytest.raises(_yaml_io.GraphError, match="Unsupported identity-based|Cannot safely detach"):
+            SUEWSConfig.from_dict(rejected_doc) if route == "dict" else to_current_schema(rejected_doc)
 
 
 @pytest.mark.parametrize("kind", ["queue", "array"])
@@ -3131,14 +3177,14 @@ def test_r25_merge_commands(tmp_path, merge, route):
 
 def test_r25_merge_sequence_preserves_other_sources():
     text = "m: &m {<<: [*m, {a: 1, b: 2}, {a: 3}], b: 4}"
-    for load in (_yaml_io.load_validation_yaml, _yaml_io.safe_load_yaml):
+    for load in (_yaml_io.load_user_yaml,):
         assert load(text) == {"m": {"a": 1, "b": 4}}
 
 
 @pytest.mark.parametrize("value", ["[*a]", "{x: *a}", "{<<: &b {<<: *a}}"])
 def test_r25_reject_recursive_alias(value):
-    for load in (_yaml_io.load_validation_yaml, _yaml_io.safe_load_yaml):
-        with pytest.raises(YamlUpgradeError, match="recursive alias"):
+    for load in (_yaml_io.load_user_yaml, yaml_upgrade.load_yaml_bounded):
+        with pytest.raises(_yaml_io.GraphError, match="recursive alias"):
             load(f"a: &a {value}")
 
 
@@ -3491,16 +3537,18 @@ def test_r30_setpoint_advisory(tmp_path, json_mode):
 
 
 def test_r30_registered_handler_detaches_view():
-    data = {"schema_version": "2026.6.dev27", "_metadata": {"view": memoryview(b"abc")}}
+    buf = bytearray(b"abc")
+    data = {"schema_version": "2026.6.dev27", "_metadata": {"view": memoryview(buf)}}
     migrated = SchemaMigrator().migrate(data)
     assert migrated["schema_version"] == CURRENT_SCHEMA_VERSION
     view = migrated["_metadata"]["view"]
-    assert isinstance(view, memoryview) and view.tobytes() == b"abc"
-    assert view is not data["_metadata"]["view"]
-    view.release()
+    assert view == [97, 98, 99]
+    buf[0] = 0
+    assert view == [97, 98, 99]
+    view.clear()
     migrated["_metadata"].clear()
     assert data["schema_version"] == "2026.6.dev27"
-    assert data["_metadata"]["view"].tobytes() == b"abc"
+    assert data["_metadata"]["view"].tobytes() == b"\x00bc"
 
 
 def test_r30_june_boolean_schedule_keeps_destination(tmp_path, june_lineage):

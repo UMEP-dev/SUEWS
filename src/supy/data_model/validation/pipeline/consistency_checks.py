@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from copy import deepcopy
 from dataclasses import dataclass, field
 import logging
 import os
@@ -13,25 +12,35 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 import yaml
 
-from ...core._yaml_io import load_validation_yaml as safe_load_yaml
+from ...core._yaml_io import (
+    check_graph,
+    check_renderable_int_values,
+    detached_copy,
+    is_graph_refusal,
+    load_user_yaml,
+)
 from ...core.field_names import folded_leaves
-from ...core.physics_families import read_physics_key
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
+from ...core.physics_families import read_physics_key, read_renamed_key
 from ...core.type import (
     is_ohm_active_for_storage_heat,
-    resolve_stebbs_method_code,
-    resolve_storage_heat_code,
-)
-from ..rules.hard_invariants import check_land_cover_fraction_sum
-from .document import (
-    format_pydantic_loc,
-    is_ref_only,
-    site_gridid_map,
-    unwrap_entry,
 )
 from ..catalogue.rules_core import (
     RuleEvaluationRecord,
     compute_rule_verdict,
+)
+from ..core.yaml_helpers import read_section, stebbs_requires_switches
+from ..rules.hard_invariants import (
+    CRITICAL_PHYSICS_MISSING,
+    check_land_cover_fraction_sum,
+    critical_physics_null_message,
+    find_critical_physics_nulls,
+)
+from ..rules.typed_view import classify_entry, read_selector, selector_tree_valid
+from .document import (
+    format_pydantic_loc,
+    site_gridid_map,
+    unwrap_entry,
 )
 from .report_schema import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING, Issue
 from .report_writer import REPORT_WRITER
@@ -73,6 +82,71 @@ class PhaseCResult:
 _PHYSICS_KEY_MISSING = object()
 
 
+def critical_physics_findings(
+    raw_data: Mapping[str, Any],
+) -> list[tuple[str, str, str]]:
+    """Read required switches once for the catalogue and Phase C adapters."""
+    physics_dict = read_section(raw_data, "model", "physics").or_default()
+    if physics_dict is None:
+        return []
+
+    from ..normalise import normalise_config  # ruff: ignore[import-outside-top-level]
+
+    normalised_cfg = normalise_config({"model": {"physics": physics_dict}}).data
+    physics = normalised_cfg.get("model", {}).get("physics", {})
+    if not isinstance(physics, dict):
+        physics = {}
+    # normalise_config has already folded the current readable physics forms
+    # (as the loader does); older flat STEBBS switches are not folded here,
+    # because the loader refuses them in a current file (gh#2671).
+    stebbs_block = physics.get("stebbs")
+    if not isinstance(stebbs_block, dict):
+        stebbs_block = {}
+
+    sh_code = read_selector(physics_dict, "storage_heat", 1)
+    ohm_active = sh_code is not None and is_ohm_active_for_storage_heat(sh_code)
+    stebbs_active = stebbs_requires_switches(physics_dict)
+
+    entries: dict[str, Any] = {}
+    malformed = set()
+    for param in _CRITICAL_PHYSICS_PARAMS:
+        container = stebbs_block if param in _STEBBS_LEAF_NAMES else physics
+        entry = read_renamed_key(container, param, default=_PHYSICS_KEY_MISSING)
+        if entry is _PHYSICS_KEY_MISSING:
+            continue
+        # The normaliser only folds current names. An older spelling can
+        # still carry a readable family, but must not hide invalid metadata.
+        if param not in container and selector_tree_valid(entry):
+            entry = read_physics_key(container, param, default=entry)
+        field = classify_entry(entry)
+        if field.state == "malformed":
+            malformed.add(param)
+        entries[param] = (
+            None if isinstance(field.value, str) and not field.value else field.value
+        )
+
+    findings = []
+    for param, kind in find_critical_physics_nulls(
+        entries,
+        physics_params=REQUIRED_PHYSICS_OPTIONS,
+        stebbs_params=REQUIRED_STEBBS_SWITCHES,
+        ohm_active=ohm_active,
+        stebbs_active=stebbs_active,
+        missing=_PHYSICS_KEY_MISSING,
+    ):
+        field_path = (
+            f"model.physics.stebbs.{param}"
+            if param in _STEBBS_LEAF_NAMES
+            else f"model.physics.{param}"
+        )
+        findings.append((
+            field_path,
+            param,
+            "malformed" if param in malformed else kind,
+        ))
+    return findings
+
+
 def collect_critical_physics_issues(
     raw_data: Mapping[str, Any],
     *,
@@ -86,104 +160,52 @@ def collect_critical_physics_issues(
     flat STEBBS switches are not folded: the loader refuses them in a current
     file and validate gives the same verdict (gh#2671).
     """
-    if not isinstance(raw_data, Mapping):
-        return []
-    model_raw = raw_data.get("model")
-    if model_raw is not None and not isinstance(model_raw, Mapping):
-        return []
-    physics_raw = model_raw.get("physics") if isinstance(model_raw, Mapping) else None
-    if physics_raw is not None and not isinstance(physics_raw, Mapping):
-        return []
-    physics_dict = deepcopy(dict(physics_raw)) if isinstance(physics_raw, Mapping) else {}
-
-    from ..normalise import normalise_config  # ruff: ignore[import-outside-top-level]
-
-    normalised_cfg = normalise_config({"model": {"physics": physics_dict}}).data
-    physics = normalised_cfg.get("model", {}).get("physics", {})
-    if not isinstance(physics, dict):
-        physics = {}
-    # normalise_config has already folded the current readable physics forms
-    # (as the loader does); older flat STEBBS switches are not folded here,
-    # because the loader refuses them in a current file (gh#2671).
-    folded = physics
-    stebbs_block = folded.get("stebbs")
-    if not isinstance(stebbs_block, dict):
-        stebbs_block = {}
-
-    sh_code = resolve_storage_heat_code(physics)
-    ohm_active = is_ohm_active_for_storage_heat(sh_code)
-    stebbs_code = resolve_stebbs_method_code(folded)
-    stebbs_active = stebbs_code != 0
-
     issues: list[Issue] = []
-    for param in _CRITICAL_PHYSICS_PARAMS:
-        if param == "ohm_inc_qf" and not ohm_active:
-            continue
-        if param in _STEBBS_LEAF_NAMES and not stebbs_active:
-            continue
-        if param in _STEBBS_LEAF_NAMES:
-            container: dict[str, Any] = stebbs_block
-            field_path = f"model.physics.stebbs.{param}"
-        else:
-            container = physics
-            field_path = f"model.physics.{param}"
-
-        if param in container:
-            entry = container[param]
-        else:
-            fallback = read_physics_key(
-                container, param, default=_PHYSICS_KEY_MISSING
-            )
-            if fallback is _PHYSICS_KEY_MISSING:
-                if check_missing:
-                    issues.append(
-                        Issue(
-                            phase="C",
-                            severity=SEVERITY_ERROR,
-                            code=f"C.MISSING_PARAM.{param.upper()}",
-                            message=(
-                                f"{field_path}: required physics parameter is missing "
-                                "from the input YAML; runtime requires an explicit "
-                                "choice rather than the Pydantic default"
-                            ),
-                            yaml_path=field_path,
-                            category="CONFIG_CONSISTENCY",
-                            suggested_value=(
-                                "Set explicitly to an appropriate non-null value - see "
-                                "documentation at https://docs.suews.io/stable"
-                            ),
-                            verdict="needs_input",
-                            rule_id="critical_physics_nulls",
-                        )
-                    )
+    for field_path, param, kind in critical_physics_findings(raw_data):
+        if kind == CRITICAL_PHYSICS_MISSING:
+            if not check_missing:
                 continue
-            entry = fallback
-
-        is_null = (
-            entry is None
-            or (isinstance(entry, Mapping) and "value" in entry and entry["value"] is None)
-            or is_ref_only(entry)
-        )
-        if is_null:
             issues.append(
                 Issue(
                     phase="C",
                     severity=SEVERITY_ERROR,
-                    code=f"C.CRITICAL_PARAM.{param.upper()}",
+                    code=f"C.MISSING_PARAM.{param.upper()}",
                     message=(
-                        f"{param} at level {field_path}: Physics parameter is null "
-                        "and will cause runtime crash"
+                        f"{field_path}: required physics parameter is missing "
+                        "from the input YAML; runtime requires an explicit "
+                        "choice rather than the Pydantic default"
                     ),
                     yaml_path=field_path,
                     category="CONFIG_CONSISTENCY",
                     suggested_value=(
-                        "Set to appropriate non-null value - see documentation at "
-                        "https://docs.suews.io/stable"
+                        "Set explicitly to an appropriate non-null value - see "
+                        "documentation at https://docs.suews.io/stable"
                     ),
                     verdict="needs_input",
                     rule_id="critical_physics_nulls",
                 )
             )
+            continue
+        issues.append(
+            Issue(
+                phase="C",
+                severity=SEVERITY_ERROR,
+                code=f"C.CRITICAL_PARAM.{param.upper()}",
+                message=(
+                    f"{field_path}: required physics parameter is malformed"
+                    if kind == "malformed"
+                    else critical_physics_null_message(param)
+                ),
+                yaml_path=field_path,
+                category="CONFIG_CONSISTENCY",
+                suggested_value=(
+                    "Set to appropriate non-null value - see documentation at "
+                    "https://docs.suews.io/stable"
+                ),
+                verdict="needs_input",
+                rule_id="critical_physics_nulls",
+            )
+        )
     return issues
 
 
@@ -284,7 +306,9 @@ def _collect_model_defaults(
                     _walk(val, raw_child, current_path)
             elif isinstance(val, list) and isinstance(raw_child, list):
                 for idx, (raw_item, model_item) in enumerate(zip(raw_child, val)):
-                    if isinstance(model_item, BaseModel) and isinstance(raw_item, Mapping):
+                    if isinstance(model_item, BaseModel) and isinstance(
+                        raw_item, Mapping
+                    ):
                         if current_path == "sites":
                             item_path = f"sites.{gridid_map.get(idx, idx)}"
                         else:
@@ -375,12 +399,37 @@ def _phase_c_skipped_records() -> list[RuleEvaluationRecord]:
     ]
 
 
+_RAW_MISSING = object()
+
+
+def _phase_c_input(raw_data, input_yaml_file, prepared):
+    """Admit standalone inputs before indexing sites or copying model data."""
+    if raw_data is _RAW_MISSING:
+        with open(input_yaml_file, encoding="utf-8") as fh:
+            return load_user_yaml(fh)
+    if prepared:
+        return raw_data
+    from ..rules.readonly_model import _is_config, _safe_snapshot_copy  # ruff: ignore[import-outside-top-level]
+
+    if isinstance(raw_data, Mapping):
+        result = detached_copy(raw_data)
+    elif _is_config(raw_data):
+        result = _safe_snapshot_copy(raw_data, admit=True)
+    else:
+        check_graph(raw_data)
+        result = raw_data
+    check_renderable_int_values(result)
+    return result
+
+
 def validate_phase_c(
     input_yaml_file: str | None = None,
     *,
-    raw_data: dict[str, Any] | None = None,
+    raw_data: Any = _RAW_MISSING,
     check_missing_critical_physics: bool = False,
     source_label: str | None = None,
+    _entry_prepared: bool = False,
+    _written_switch_paths: Mapping[str, str] | None = None,
 ) -> PhaseCResult:
     """Run a single-pass Phase C Pydantic validation and collect structured issues.
 
@@ -397,7 +446,6 @@ def validate_phase_c(
 
     try:
         from supy.data_model import SUEWSConfig
-        from supy.util.converter.yaml_upgrade import YamlUpgradeError  # ruff: ignore[import-outside-top-level]
         from supy.data_model.core.config import _legacy_yaml_key_suggestion
     except ImportError as exc:
         issues.append(
@@ -420,33 +468,36 @@ def validate_phase_c(
                     status="incomplete",
                     error=f"{type(exc).__name__}: {exc}",
                 ),
-                RuleEvaluationRecord(rule_id="critical_physics_nulls", status="skipped"),
+                RuleEvaluationRecord(
+                    rule_id="critical_physics_nulls", status="skipped"
+                ),
                 RuleEvaluationRecord(rule_id="land_cover_sum_kernel", status="skipped"),
             ],
         )
 
-    if raw_data is None:
-        try:
-            with open(input_yaml_file, encoding="utf-8") as fh:
-                loaded = safe_load_yaml(fh)
-        except (OSError, yaml.YAMLError, ValueError, YamlUpgradeError) as exc:
-            issues.append(
-                Issue(
-                    phase="C",
-                    severity=SEVERITY_ERROR,
-                    code="C.PIPELINE.YAML_PARSE_ERROR",
-                    message=str(exc),
-                    category="PIPELINE",
-                    verdict="needs_input",
-                )
+    try:
+        loaded = _phase_c_input(raw_data, input_yaml_file, _entry_prepared)
+    except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
+        category = "PIPELINE"
+        code = "INVALID_DOCUMENT" if is_graph_refusal(exc) else "YAML_PARSE_ERROR"
+        if isinstance(exc, TypeError):
+            category = "CONFIG_CONSISTENCY"
+            code = "INVALID_MODEL_STATE"
+        issues.append(
+            Issue(
+                phase="C",
+                severity=SEVERITY_ERROR,
+                code=f"C.{category}.{code}",
+                message=str(exc),
+                category=category,
+                verdict="needs_input",
             )
-            return PhaseCResult(
-                issues=issues,
-                exception=exc,
-                rule_evaluations=_phase_c_skipped_records(),
-            )
-    else:
-        loaded = raw_data
+        )
+        return PhaseCResult(
+            issues=issues,
+            exception=exc,
+            rule_evaluations=_phase_c_skipped_records(),
+        )
 
     if not isinstance(loaded, dict):
         issues.append(
@@ -479,7 +530,7 @@ def validate_phase_c(
         model_input = {**loaded, "_source_schema_version": source_label}
     try:
         prepared, had_signature = SUEWSConfig._prepare_raw_input(
-            model_input, yaml_path=input_yaml_file
+            model_input, yaml_path=input_yaml_file, _entry_prepared=_entry_prepared
         )
         config = SUEWSConfig._validate_raw_mapping(prepared)
     except ValidationError as exc:
@@ -488,6 +539,8 @@ def validate_phase_c(
         for err in exc.errors():
             loc_tuple = err.get("loc", ())
             gridid_path = format_pydantic_loc(loc_tuple, gridid_map)
+            if _written_switch_paths:
+                gridid_path = _written_switch_paths.get(gridid_path, gridid_path)
             err_type = err.get("type", "value_error")
             code_slug = str(err_type).upper().replace(".", "_")
             message = err.get("msg", str(err))
@@ -505,6 +558,17 @@ def validate_phase_c(
                     code=f"C.PYDANTIC.{code_slug}",
                     message=message,
                     yaml_path=gridid_path,
+                    # The displayed grid ID can be missing, coerced or repeated.
+                    site_index=(
+                        loc_tuple[1]
+                        if len(loc_tuple) == 6
+                        and loc_tuple[0] == "sites"
+                        and isinstance(loc_tuple[1], int)
+                        and loc_tuple[2:4] == ("properties", "building_archetype")
+                        and str(loc_tuple[4]).startswith("profile_setpoint_")
+                        and loc_tuple[5] in {"working_day", "holiday"}
+                        else None
+                    ),
                     category="CONFIG_CONSISTENCY",
                     verdict="needs_input",
                     rule_id="pydantic_model",
@@ -540,7 +604,9 @@ def validate_phase_c(
                     blocks=True,
                     issue_count=pydantic_err_count,
                 ),
-                RuleEvaluationRecord(rule_id="critical_physics_nulls", status="skipped"),
+                RuleEvaluationRecord(
+                    rule_id="critical_physics_nulls", status="skipped"
+                ),
                 RuleEvaluationRecord(rule_id="land_cover_sum_kernel", status="skipped"),
             ],
         )
@@ -573,7 +639,9 @@ def validate_phase_c(
                     blocks=True,
                     issue_count=1,
                 ),
-                RuleEvaluationRecord(rule_id="critical_physics_nulls", status="skipped"),
+                RuleEvaluationRecord(
+                    rule_id="critical_physics_nulls", status="skipped"
+                ),
                 RuleEvaluationRecord(rule_id="land_cover_sum_kernel", status="skipped"),
             ],
         )
@@ -606,7 +674,9 @@ def validate_phase_c(
                     status="incomplete",
                     error=f"{type(drift_exc).__name__}: {drift_exc}",
                 ),
-                RuleEvaluationRecord(rule_id="critical_physics_nulls", status="skipped"),
+                RuleEvaluationRecord(
+                    rule_id="critical_physics_nulls", status="skipped"
+                ),
                 RuleEvaluationRecord(rule_id="land_cover_sum_kernel", status="skipped"),
             ],
         )
@@ -634,7 +704,9 @@ def validate_phase_c(
                     status="incomplete",
                     error=f"{type(exc).__name__}: {exc}",
                 ),
-                RuleEvaluationRecord(rule_id="critical_physics_nulls", status="skipped"),
+                RuleEvaluationRecord(
+                    rule_id="critical_physics_nulls", status="skipped"
+                ),
                 RuleEvaluationRecord(rule_id="land_cover_sum_kernel", status="skipped"),
             ],
         )
@@ -747,7 +819,7 @@ def convert_pydantic_location_to_gridid_path(
     if gridid_map is None and "sites" in loc_tuple and input_yaml_file:
         try:
             with open(input_yaml_file, encoding="utf-8") as f:
-                yaml_data = safe_load_yaml(f)
+                yaml_data = load_user_yaml(f)
             gridid_map = site_gridid_map(yaml_data)
         except Exception:
             gridid_map = {}
@@ -921,7 +993,7 @@ def generate_phase_c_report(
                         # Try to get GRIDID for first site as fallback
                         try:
                             with open(input_yaml_file, "r", encoding="utf-8") as f:
-                                yaml_data = safe_load_yaml(f)
+                                yaml_data = load_user_yaml(f)
                             if (
                                 "sites" in yaml_data
                                 and isinstance(yaml_data["sites"], list)

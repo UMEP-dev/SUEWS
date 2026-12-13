@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from functools import lru_cache
 import inspect
 import json
 from pathlib import Path
 
 from click.testing import CliRunner
 import pytest
-import yaml
 
 from supy.cmd.validate_config import cli as validate_cli
 from supy.data_model import SUEWSConfig
-from supy.data_model.core._yaml_io import safe_load_yaml  # ruff: ignore[import-private-name]
+from supy.data_model.core._yaml_io import safe_dump_yaml, safe_load_yaml  # ruff: ignore[import-private-name]
 from supy.data_model.validation import (
     CANONICAL_BLOCKING_TABLE,
     STATIC_RULE_CATALOGUE,
@@ -91,11 +91,16 @@ _SAMPLE_CONFIG_PATH = (
 
 
 def _load_sample_dict() -> dict:
+    return deepcopy(_sample_template())
+
+
+@lru_cache(maxsize=1)
+def _sample_template() -> dict:
     return safe_load_yaml(_SAMPLE_CONFIG_PATH.read_text(encoding="utf-8"))
 
 
 def _write_yaml(path: Path, data: dict) -> Path:
-    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    path.write_text(safe_dump_yaml(data, sort_keys=False), encoding="utf-8")
     return path
 
 
@@ -2772,7 +2777,12 @@ def test_apply_science_suggestions_scopes_wwr_contradiction_guard_to_selected_si
         and s.parameter == "building_archetype.reflectivity_wall_external"
     ]
     assert site0_window
-    assert site1_wall_refl
+    assert site1_wall_refl == []
+    stale = deepcopy(two_site)
+    stale["model"]["physics"]["stebbs"]["same_albedo_wall"] = 0
+    site1_wall_refl = [s for s in collect_science_suggestions(stale, None, None)
+                       if s.site_index == 1 and s.parameter == "building_archetype.reflectivity_wall_external"]
+    assert len(site1_wall_refl) == 1
 
     errs_ok: list[ValidationResult] = []
     updated_ok, applied_ok = apply_science_suggestions(

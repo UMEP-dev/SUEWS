@@ -1,16 +1,29 @@
+from collections.abc import Mapping
+import math
+from typing import List
+
+from ...core.model import RCMethod
+from ...core.physics_families import read_renamed_key
+from ...core.profile import TEN_MINUTE_PROFILE_PATHS
+from ...core.type import resolve_stebbs_shared_temp_fields
+from ..core.yaml_helpers import read_section
+from ..rules import hard_invariants as checks
+from ..rules.hard_invariants import check_stebbs_internal_shading
+from ..rules.typed_view import (
+    WAVE1_FIELD_KINDS,
+    Kind,
+    TypedConfigView,
+    classify_entry,
+    method_code,
+    model_mapping,
+    read_field,
+    stebbs_switch as _switch,
+)
 from .rules_core import (
     RulesRegistry,
     ValidationResult,
 )
-from collections.abc import Mapping
-from ..core.yaml_helpers import (
-    get_ref_or_bare,
-    get_value_safe,
-)
-from ..rules.hard_invariants import check_stebbs_internal_shading
-from ..rules.typed_view import TypedConfigView
-from typing import List
-import math
+
 
 def check_archetype_radiation_properties(archetype_data, facet):
     """
@@ -40,16 +53,22 @@ def check_archetype_radiation_properties(archetype_data, facet):
         f"{prop}_{facet}_external"
         for prop in ("reflectivity", "absorptivity", "transmissivity")
     )
-    values = [get_ref_or_bare(archetype_data, key) for key in keys]
+    from ...core.site import ArchetypeProperties  # ruff: ignore[import-outside-top-level]
+
+    entries = [
+        read_field(
+            archetype_data, key, default=ArchetypeProperties.model_fields[key].default
+        )
+        for key in keys
+    ]
+    values = [entry.for_kernel() for entry in entries]
 
     # Skip validation if any radiation property is missing or null
     if any(v is None for v in values):
         return None
 
     parameter = ", ".join(keys)
-    if not all(
-        isinstance(v, (int, float)) and not isinstance(v, bool) for v in values
-    ):
+    if any(entry.state == "malformed" for entry in entries):
         return ValidationResult(
             status="ERROR",
             category="Archetype",
@@ -73,6 +92,7 @@ def check_archetype_radiation_properties(archetype_data, facet):
         result.message = f"Facet reflectivity, absorptivity and transmissivity must sum to 1. Current total = {radiation_properties_total}"
 
     return result
+
 
 @RulesRegistry.add_rule(
     "archetype_properties",
@@ -110,7 +130,9 @@ def check_archetype_properties(context):
 
     if view.physics.stebbs_method in (1, 2):
         for site in view.sites:
-            archetype_props = site.building_archetype
+            archetype_props = _section(site, "building_archetype")
+            if archetype_props is None:
+                continue
             for facet in ("wall", "roof"):
                 result = check_archetype_radiation_properties(
                     archetype_props, facet=facet
@@ -160,16 +182,21 @@ def check_occupants_metabolism(context):
 
     if view.physics.stebbs_method in (1, 2):
         for site in view.sites:
-            building_archetype = site.building_archetype
-            occupants = site.exact_scalar(building_archetype, "occupants")
+            building_archetype = _section(site, "building_archetype")
+            if building_archetype is None:
+                continue
+            occupants = _parameter(site, "building_archetype", _OCCUPANTS)
             metabolism_profile = building_archetype.get("profile_metabolism", {})
-            if occupants == 0.0 and isinstance(metabolism_profile, Mapping):
+            if occupants == 0.0 and model_mapping(metabolism_profile) is not None:
                 problematic_entries = []
                 for daytype in ("working_day", "holiday"):
                     profile = metabolism_profile.get(daytype, {})
-                    if isinstance(profile, Mapping):
+                    if model_mapping(profile) is not None:
                         for hour_str, metab_val in profile.items():
-                            if metab_val not in (0, 0.0, None):
+                            if metab_val is None:
+                                continue
+                            value = checks.finite_float(metab_val)
+                            if value is None or value != 0:
                                 problematic_entries.append(
                                     f"{daytype}.{hour_str}={metab_val}"
                                 )
@@ -227,11 +254,13 @@ def check_daylight_control(context):
 
     if view.physics.stebbs_method in (1, 2):
         for site in view.sites:
-            stebbs = site.stebbs
+            stebbs = _section(site, "stebbs")
+            if stebbs is None:
+                continue
             site_gridid = site.gridid
 
             # get_value_safe accepts the legacy `control_daylight` spelling too.
-            dc_val = site.scalar(stebbs, "daylight_control")
+            dc_val = _parameter(site, "stebbs", "daylight_control")
 
             if dc_val not in (0, 1, 0.0, 1.0, None):
                 results.append(
@@ -247,7 +276,7 @@ def check_daylight_control(context):
                 )
 
             if dc_val in (1, 1.0):
-                lit_val = site.scalar(stebbs, "threshold_lighting_illuminance")
+                lit_val = _parameter(site, "stebbs", "threshold_lighting_illuminance")
                 if lit_val is None:
                     results.append(
                         ValidationResult(
@@ -256,7 +285,7 @@ def check_daylight_control(context):
                             parameter="stebbs.threshold_lighting_illuminance",
                             site_index=site.index,
                             site_gridid=site_gridid,
-                            message="threshold_lighting_illuminance must be provided when daylight_control is 1.",
+                            message=checks.MISSING_ILLUMINANCE,
                             suggested_value="Provide a value for threshold_lighting_illuminance in stebbs.",
                         )
                     )
@@ -306,10 +335,12 @@ def check_internal_shading(context):
         return results
 
     for site in view.sites:
-        stebbs = site.stebbs
-        shading_mode = site.scalar(stebbs, "internal_shading")
+        stebbs = _section(site, "stebbs")
+        if stebbs is None:
+            continue
+        shading_mode = classify_entry(stebbs.get("internal_shading", 0)).for_kernel()
         values = {
-            field_name: site.scalar(stebbs, field_name)
+            field_name: read_field(stebbs, field_name, Kind.FLOAT).for_kernel()
             for field_name in (
                 "reduction_factor_shading",
                 "temperature_threshold_shading",
@@ -319,7 +350,8 @@ def check_internal_shading(context):
         violations = check_stebbs_internal_shading(
             shading_mode,
             values,
-            require_explicit_presence=False,
+            present_fields=set(stebbs),
+            require_explicit_presence=True,
             site_index=site.index,
             site_gridid=site.gridid,
         )
@@ -364,16 +396,26 @@ def check_stebbs_properties(context):
 
     if view.physics.stebbs_method in (1, 2):
         for site in view.sites:
-            stebbs = site.stebbs
+            stebbs = _section(site, "stebbs")
+            if stebbs is None:
+                continue
             site_gridid = site.gridid
-            hwfp_entry = site.scalar(stebbs, "profile_flow_hot_water", {})
-            if not isinstance(hwfp_entry, Mapping):
+            # Only supplied slots are binary flags. The model fills the omitted
+            # profile with uniform weights (1/144).
+            raw = read_renamed_key(stebbs, "profile_flow_hot_water")
+            if not raw:
+                continue
+            hwfp_entry = ten_minute_profile(site, "stebbs", "profile_flow_hot_water")
+            if model_mapping(hwfp_entry) is None:
                 continue
             for daytype in ("working_day", "holiday"):
                 day_profile = hwfp_entry.get(daytype, {})
-                if isinstance(day_profile, Mapping):
-                    for hour_str, v in day_profile.items():
-                        if v not in (0, 1, 0.0, 1.0):
+                if model_mapping(day_profile) is not None:
+                    for hour_str in day_profile:
+                        v = read_field(
+                            day_profile, hour_str, Kind.FLOAT, renames=False
+                        ).for_kernel()
+                        if v not in (0, 1):
                             results.append(
                                 ValidationResult(
                                     status="ERROR",
@@ -384,11 +426,28 @@ def check_stebbs_properties(context):
                                     message=(
                                         f"profile_flow_hot_water for '{daytype}' hour '{hour_str}' must be 0 or 1, got '{v}'."
                                     ),
-                                    suggested_value="Set profile_flow_hot_water to 0 or 1"
+                                    suggested_value="Set profile_flow_hot_water to 0 or 1",
                                 )
                             )
 
     return results
+
+
+def _unusual_setpoints(profile, *, heating):
+    """Leave key and completeness errors to the two profile rules."""
+    outside = []
+    for day in ("working_day", "holiday"):
+        slots, error = checks.check_ten_minute_keys(profile.get(day), day)
+        if error:
+            continue
+        for key in sorted(slots, key=int):
+            value = checks.finite_float(slots[key])
+            if value is None:
+                continue
+            if (heating and value >= 30.0) or (not heating and value <= 15.0):
+                outside.append(f"{day}.{key}={value}")
+    return outside
+
 
 @RulesRegistry.add_rule(
     "setpoint",
@@ -424,19 +483,16 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
     - With ``setpoint`` 0 or 1, ``setpoint_temperature_heating_air`` and
       ``setpoint_temperature_cooling_air`` must be set in each site's
       ``building_archetype``.
-    - With ``setpoint`` 2, every entry of
-      ``profile_setpoint_temperature_heating_air`` and
-      ``profile_setpoint_temperature_cooling_air`` must be set to a finite
-      number for all 144 ten-minute slices of the ``working_day`` and
-      ``holiday`` profiles; finite heating values >= 30.0 degC and cooling
-      values <= 15.0 degC are reported as warnings.
+    - With ``setpoint`` 2, require heating and cooling profile mappings.
+      The profile completeness rule checks their days and slots. Warn
+      for finite heating values >= 30.0 degC and cooling values <= 15.0 degC.
     """
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
     )
     results = []
 
-    setpointmethod = view.physics.stebbs_value("setpoint")
+    setpointmethod = _switch(view, "setpoint")
     stebbsmethod = view.physics.stebbs_method
 
     if stebbsmethod not in (1, 2):
@@ -445,9 +501,15 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
     if setpointmethod == 0 or setpointmethod == 1:
         for site in view.sites:
             site_name = site.name
-            building_archetype = site.building_archetype
-            heating = site.scalar(building_archetype, "setpoint_temperature_heating_air")
-            cooling = site.scalar(building_archetype, "setpoint_temperature_cooling_air")
+            building_archetype = _section(site, "building_archetype")
+            if building_archetype is None:
+                continue
+            heating = _parameter(
+                site, "building_archetype", "setpoint_temperature_heating_air"
+            )
+            cooling = _parameter(
+                site, "building_archetype", "setpoint_temperature_cooling_air"
+            )
             if heating is None:
                 results.append(
                     ValidationResult(
@@ -456,8 +518,8 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                         parameter="setpoint_temperature_heating_air",
                         site_gridid=site_name,
                         site_index=None,
-                        message="setpoint_temperature_heating_air must be set when setpointmethod == 0 or 1.",
-                        suggested_value="Set setpoint_temperature_heating_air to a valid temperature value."
+                        message=checks.missing_setpoint_message("setpoint_temperature_heating_air"),
+                        suggested_value="Set setpoint_temperature_heating_air to a valid temperature value.",
                     )
                 )
             if cooling is None:
@@ -468,29 +530,29 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                         parameter="setpoint_temperature_cooling_air",
                         site_gridid=site_name,
                         site_index=None,
-                        message="setpoint_temperature_cooling_air must be set when setpointmethod == 0 or 1.",
-                        suggested_value="Set setpoint_temperature_cooling_air to a valid temperature value."
+                        message=checks.missing_setpoint_message("setpoint_temperature_cooling_air"),
+                        suggested_value="Set setpoint_temperature_cooling_air to a valid temperature value.",
                     )
                 )
     elif setpointmethod == 2:
         for site in view.sites:
             site_idx = site.index
             site_name = site.name
-            building_archetype = site.building_archetype
+            building_archetype = _section(site, "building_archetype")
+            if building_archetype is None:
+                continue
             # rename-aware: resolves the legacy `profile_temperature_air_*_setpoint`
             # spellings in un-normalised (Phase-B-standalone/BC) input.
-            heating_profile = site.scalar(
-                building_archetype, "profile_setpoint_temperature_heating_air", {}
+            # Omitted and ``{}`` profiles take complete model defaults.
+            heating_profile = ten_minute_profile(
+                site, "building_archetype", "profile_setpoint_temperature_heating_air"
             )
-            cooling_profile = site.scalar(
-                building_archetype, "profile_setpoint_temperature_cooling_air", {}
+            cooling_profile = ten_minute_profile(
+                site, "building_archetype", "profile_setpoint_temperature_cooling_air"
             )
 
             # Check heating profile
-            heating_missing_entries = []
-            heating_invalid_entries = []
-            heating_out_of_range = []
-            if not isinstance(heating_profile, Mapping):
+            if model_mapping(heating_profile) is None:
                 results.append(
                     ValidationResult(
                         status="ERROR",
@@ -498,104 +560,12 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                         parameter="profile_setpoint_temperature_heating_air",
                         site_gridid=site_name,
                         site_index=site_idx,
-                        message="profile_setpoint_temperature_heating_air must be a mapping with daytype keys when setpointmethod == 2.",
+                        message=checks.missing_setpoint_message("profile_setpoint_temperature_heating_air"),
                         suggested_value="Set profile_setpoint_temperature_heating_air to a mapping with working_day and holiday keys, each mapping ten-minute slices to temperature.",
                     )
                 )
             else:
-                for daytype in ("working_day", "holiday"):
-                    profile = heating_profile.get(daytype, {})
-                    if not isinstance(profile, Mapping):
-                        results.append(
-                            ValidationResult(
-                                status="ERROR",
-                                category="MODEL_OPTIONS",
-                                parameter=f"profile_setpoint_temperature_heating_air.{daytype}",
-                                site_gridid=site_name,
-                                site_index=site_idx,
-                                message=f"profile_setpoint_temperature_heating_air.{daytype} must be a mapping of ten-minute slice to value.",
-                                suggested_value="Set each daytype to a mapping of ten-minute slice (as string) to temperature value.",
-                            )
-                        )
-                    else:
-                        # Enforce exactly 144 ten-minute slices per day-type (1-144)
-                        expected_slices = {str(i) for i in range(1, 145)}
-                        actual_slices = set(profile.keys())
-                        missing_slices = expected_slices - actual_slices
-                        extra_slices = actual_slices - expected_slices
-                        for slice_str in sorted(expected_slices, key=int):
-                            temp_val = profile.get(slice_str)
-                            if temp_val is None:
-                                heating_missing_entries.append(f"{daytype}.{slice_str}")
-                            elif isinstance(temp_val, bool):
-                                heating_invalid_entries.append(
-                                    f"{daytype}.{slice_str}={temp_val}"
-                                )
-                            else:
-                                try:
-                                    fval = float(temp_val)
-                                except (TypeError, ValueError):
-                                    heating_invalid_entries.append(
-                                        f"{daytype}.{slice_str}={temp_val}"
-                                    )
-                                else:
-                                    if not math.isfinite(fval):
-                                        heating_invalid_entries.append(
-                                            f"{daytype}.{slice_str}={temp_val}"
-                                        )
-                                    elif fval >= 30.0:
-                                        heating_out_of_range.append(
-                                            f"{daytype}.{slice_str}={temp_val}"
-                                        )
-                        if missing_slices:
-                            results.append(
-                                ValidationResult(
-                                    status="ERROR",
-                                    category="MODEL_OPTIONS",
-                                    parameter=f"profile_setpoint_temperature_heating_air.{daytype}",
-                                    site_gridid=site_name,
-                                    site_index=site_idx,
-                                    message=f"profile_setpoint_temperature_heating_air.{daytype} is missing {len(missing_slices)} entries: {', '.join(sorted(missing_slices))}. Must have all 144 entries.",
-                                    suggested_value="Define all 144 ten-minutes slice entries in the profile.",
-                                )
-                            )
-                        if extra_slices:
-                            results.append(
-                                ValidationResult(
-                                    status="ERROR",
-                                    category="MODEL_OPTIONS",
-                                    parameter=f"profile_setpoint_temperature_heating_air.{daytype}",
-                                    site_gridid=site_name,
-                                    site_index=site_idx,
-                                    message=f"profile_setpoint_temperature_heating_air.{daytype} has {len(extra_slices)} unexpected entries: {', '.join(sorted(extra_slices))}. Only entries 1-144 are valid.",
-                                    suggested_value="Remove any keys not in the range 1-144.",
-                                )
-                            )
-
-                if heating_missing_entries:
-                    results.append(
-                        ValidationResult(
-                            status="ERROR",
-                            category="MODEL_OPTIONS",
-                            parameter="profile_setpoint_temperature_heating_air",
-                            site_gridid=site_name,
-                            site_index=site_idx,
-                            message=f"profile_setpoint_temperature_heating_air has null entries at: {', '.join(heating_missing_entries)}. All entries must be set when setpointmethod == 2.",
-                            suggested_value="Set all entries in profile_setpoint_temperature_heating_air to valid temperature values.",
-                        )
-                    )
-                if heating_invalid_entries:
-                    results.append(
-                        ValidationResult(
-                            status="ERROR",
-                            category="MODEL_OPTIONS",
-                            parameter="profile_setpoint_temperature_heating_air",
-                            site_gridid=site_name,
-                            site_index=site_idx,
-                            message=f"profile_setpoint_temperature_heating_air has non-numeric or non-finite entries at: {', '.join(heating_invalid_entries)}.",
-                            suggested_value="Set all entries in profile_setpoint_temperature_heating_air to finite numeric temperatures.",
-                        )
-                    )
+                heating_out_of_range = _unusual_setpoints(heating_profile, heating=True)
                 if heating_out_of_range:
                     results.append(
                         ValidationResult(
@@ -610,10 +580,7 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                     )
 
             # Check cooling profile
-            cooling_missing_entries = []
-            cooling_invalid_entries = []
-            cooling_out_of_range = []
-            if not isinstance(cooling_profile, Mapping):
+            if model_mapping(cooling_profile) is None:
                 results.append(
                     ValidationResult(
                         status="ERROR",
@@ -621,104 +588,12 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                         parameter="profile_setpoint_temperature_cooling_air",
                         site_gridid=site_name,
                         site_index=site_idx,
-                        message="profile_setpoint_temperature_cooling_air must be a mapping with daytype keys when setpointmethod == 2.",
+                        message=checks.missing_setpoint_message("profile_setpoint_temperature_cooling_air"),
                         suggested_value="Set profile_setpoint_temperature_cooling_air to a mapping with working_day and holiday keys, each mapping ten-minutes slice to temperature.",
                     )
                 )
             else:
-                for daytype in ("working_day", "holiday"):
-                    profile = cooling_profile.get(daytype, {})
-                    if not isinstance(profile, Mapping):
-                        results.append(
-                            ValidationResult(
-                                status="ERROR",
-                                category="MODEL_OPTIONS",
-                                parameter=f"profile_setpoint_temperature_cooling_air.{daytype}",
-                                site_gridid=site_name,
-                                site_index=site_idx,
-                                message=f"profile_setpoint_temperature_cooling_air.{daytype} must be a mapping of ten-minute slice to value.",
-                                suggested_value="Set each daytype to a mapping of ten-minute slice (as string) to temperature value.",
-                            )
-                        )
-                    else:
-                        # Enforce exactly 144 ten-minute slices per day-type (1-144)
-                        expected_slices = {str(i) for i in range(1, 145)}
-                        actual_slices = set(profile.keys())
-                        missing_slices = expected_slices - actual_slices
-                        extra_slices = actual_slices - expected_slices
-                        for slice_str in sorted(expected_slices, key=int):
-                            temp_val = profile.get(slice_str)
-                            if temp_val is None:
-                                cooling_missing_entries.append(f"{daytype}.{slice_str}")
-                            elif isinstance(temp_val, bool):
-                                cooling_invalid_entries.append(
-                                    f"{daytype}.{slice_str}={temp_val}"
-                                )
-                            else:
-                                try:
-                                    fval = float(temp_val)
-                                except (TypeError, ValueError):
-                                    cooling_invalid_entries.append(
-                                        f"{daytype}.{slice_str}={temp_val}"
-                                    )
-                                else:
-                                    if not math.isfinite(fval):
-                                        cooling_invalid_entries.append(
-                                            f"{daytype}.{slice_str}={temp_val}"
-                                        )
-                                    elif fval <= 15.0:
-                                        cooling_out_of_range.append(
-                                            f"{daytype}.{slice_str}={temp_val}"
-                                        )
-                        if missing_slices:
-                            results.append(
-                                ValidationResult(
-                                    status="ERROR",
-                                    category="MODEL_OPTIONS",
-                                    parameter=f"profile_setpoint_temperature_cooling_air.{daytype}",
-                                    site_gridid=site_name,
-                                    site_index=site_idx,
-                                    message=f"profile_setpoint_temperature_cooling_air.{daytype} is missing {len(missing_slices)} entries: {', '.join(sorted(missing_slices))}. Must have all 144 entries.",
-                                    suggested_value="Define all 144 ten-minute slice entries in the profile.",
-                                )
-                            )
-                        if extra_slices:
-                            results.append(
-                                ValidationResult(
-                                    status="ERROR",
-                                    category="MODEL_OPTIONS",
-                                    parameter=f"profile_setpoint_temperature_cooling_air.{daytype}",
-                                    site_gridid=site_name,
-                                    site_index=site_idx,
-                                    message=f"profile_setpoint_temperature_cooling_air.{daytype} has {len(extra_slices)} unexpected entries: {', '.join(sorted(extra_slices))}. Only entries 1-144 are valid.",
-                                    suggested_value="Remove any keys not in the range 1-144.",
-                                )
-                            )
-
-                if cooling_missing_entries:
-                    results.append(
-                        ValidationResult(
-                            status="ERROR",
-                            category="MODEL_OPTIONS",
-                            parameter="profile_setpoint_temperature_cooling_air",
-                            site_gridid=site_name,
-                            site_index=site_idx,
-                            message=f"profile_setpoint_temperature_cooling_air has null entries at: {', '.join(cooling_missing_entries)}. All entries must be set when setpointmethod == 2.",
-                            suggested_value="Set all entries in profile_setpoint_temperature_cooling_air to valid temperature values.",
-                        )
-                    )
-                if cooling_invalid_entries:
-                    results.append(
-                        ValidationResult(
-                            status="ERROR",
-                            category="MODEL_OPTIONS",
-                            parameter="profile_setpoint_temperature_cooling_air",
-                            site_gridid=site_name,
-                            site_index=site_idx,
-                            message=f"profile_setpoint_temperature_cooling_air has non-numeric or non-finite entries at: {', '.join(cooling_invalid_entries)}.",
-                            suggested_value="Set all entries in profile_setpoint_temperature_cooling_air to finite numeric temperatures.",
-                        )
-                    )
+                cooling_out_of_range = _unusual_setpoints(cooling_profile, heating=False)
                 if cooling_out_of_range:
                     results.append(
                         ValidationResult(
@@ -731,4 +606,353 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                             suggested_value="Verify scheduled cooling setpoints <= 15.0 degC or raise them above 15.0 degC if unintentional.",
                         )
                     )
+    return results
+
+
+_STEBBS_MASTER = "model.physics.stebbs.enabled"
+_STEBBS_READS = (
+    "model.physics.stebbs",
+    "sites.*.name",
+    "sites.*.gridiv",
+    "sites.*.properties.stebbs",
+    "sites.*.properties.building_archetype",
+)
+_SURFACES = {
+    f"same_{prop}_{facet}": (f"{facet}s", field, f"{attr}_{facet}_external", prop)
+    for facet in ("wall", "roof")
+    for prop, field, attr in (
+        ("albedo", "alb", "reflectivity"),
+        ("emissivity", "emis", "emissivity"),
+    )
+}
+
+
+def _section(site, name):
+    """Use model defaults only for omitted sections."""
+    return read_section(site.raw, "properties", name).or_default()
+
+
+def _active(view):
+    return view.physics.stebbs_method in {1, 2}
+
+
+def _shared(view):
+    physics = {"storage_heat": view.physics.code("storage_heat")}
+    if physics["storage_heat"] == 5:
+        physics["ehc_surface_coupling"] = view.physics.code("ehc_surface_coupling", 1)
+    return resolve_stebbs_shared_temp_fields(physics)
+
+
+_OCCUPANTS = "occupants"
+
+
+def _parameter(site, section, key):
+    """Read scalar defaults without constructing a site or any profile models."""
+    from ...core.site import ArchetypeProperties, StebbsProperties  # ruff: ignore[import-outside-top-level]
+
+    schema = StebbsProperties if section == "stebbs" else ArchetypeProperties
+    field = schema.model_fields[key]
+    # Factory-backed profiles only need a presence marker in the required check.
+    default = {} if field.default_factory else field.default
+    block = _section(site, section)
+    if block is None:
+        return None
+    if key in WAVE1_FIELD_KINDS:
+        result = read_field(block, key, default=default)
+        if key == "ratio_window_to_wall":
+            return result.or_none()
+        return result.raw if result.state == "placeholder" else result.for_kernel()
+    if field.default_factory:
+        return read_renamed_key(block, key, default=default)
+    if key in {"internal_shading", "destination_waste_heat"}:
+        return classify_entry(
+            read_renamed_key(block, key, default=default)
+        ).for_kernel()
+    kind = Kind.INT if key in {_OCCUPANTS, "daylight_control"} else Kind.FLOAT
+    if key in {
+        "temperature_air_annual_mean",
+        "temperature_air_month_mean_diffmax",
+        "temperature_air_indoor_initial",
+    }:
+        kind = Kind.FLOAT_NO_BOOL
+    entry = read_field(block, key, kind, default=default)
+    return entry.raw if entry.state == "placeholder" else entry.for_kernel()
+
+
+def _findings(site, parameter, code, errors):
+    return [
+        ValidationResult(
+            status="ERROR",
+            category="MODEL_OPTIONS",
+            parameter=parameter,
+            site_index=site.index,
+            site_gridid=site.model_gridiv,
+            message=error,
+            code=code,
+        )
+        for error in errors
+    ]
+
+
+@RulesRegistry.add_rule(
+    "stebbs_blocks_present",
+    category="MODEL_OPTIONS",
+    blocking_class="experimental_feature",
+    reads=(
+        *_STEBBS_READS,
+        "model.physics.storage_heat",
+        "model.physics.ehc_surface_coupling",
+    ),
+    switch_paths=(
+        _STEBBS_MASTER,
+        "model.physics.storage_heat",
+        "model.physics.ehc_surface_coupling",
+    ),
+    when=lambda view: _active(view) or bool(_shared(view)),
+    when_description="STEBBS active or storage heat consumes shared temperatures",
+)
+def check_blocks(context):
+    """Require both active STEBBS blocks or the temperatures consumed by storage heat."""
+    view = context.view
+    active = _active(view)
+    shared = () if active else sorted(_shared(view))
+    results = []
+    for site in view.sites:
+        if read_section(site.raw, "properties").rejected:
+            continue
+        errors = checks.check_stebbs_blocks(
+            site.model_name,
+            enabled=active,
+            shared={key: _parameter(site, "stebbs", key) for key in shared},
+            stebbs_present=_section(site, "stebbs") is not None,
+            archetype_present=_section(site, "building_archetype") is not None,
+        )
+        results.extend(_findings(site, "properties", "STEBBS.BLOCKS", errors))
+    return results
+
+
+_OMITTED = object()
+
+
+def ten_minute_profile(site, section, key):
+    """Read a 10-minute profile as the model constructs it.
+
+    An omitted profile and ``{}`` both take the profile class's two complete
+    default days (``TenMinuteProfile(**{})``); explicit ``null`` and any
+    populated mapping, including a partial one, are returned as written.
+    """
+    from ...core.site import ArchetypeProperties, StebbsProperties  # ruff: ignore[import-outside-top-level]
+
+    block = _section(site, section)
+    if block is None:
+        return None
+    profile = read_renamed_key(block, key, default=_OMITTED)
+    if profile is _OMITTED or (isinstance(profile, Mapping) and not profile):
+        schema = StebbsProperties if section == "stebbs" else ArchetypeProperties
+        return schema.model_fields[key].default_factory.__init_default_values__()
+    return profile
+
+
+def _profiles(site):
+    for section, key in TEN_MINUTE_PROFILE_PATHS:
+        profile = ten_minute_profile(site, section, key)
+        if model_mapping(profile) is not None:
+            yield f"{section}.{key}", profile
+
+
+def _day_key_findings(site, path, raw):
+    _, error = checks.check_ten_minute_keys(raw, f"{site.model_name}: {path}")
+    return _findings(site, path, "STEBBS.PROFILE_KEYS", [error]) if error else []
+
+
+def _scheduled_setpoints(view):
+    """Keep unrelated profile checks active when a selector is unreadable."""
+    try:
+        return _active(view) and _switch(view, "setpoint") == 2
+    except (TypeError, ValueError):  # Includes InvalidFieldValue.
+        return False
+
+
+@RulesRegistry.add_rule(
+    "ten_minute_profile_keys",
+    category="MODEL_OPTIONS",
+    blocking_class="invariant",
+    reads=_STEBBS_READS,
+)
+def check_profile_keys(context):
+    """Require unambiguous 10-minute step keys even in inactive profiles."""
+    results = []
+    scheduled = _scheduled_setpoints(context.view)
+    for site in context.view.sites:
+        for name, profile in _profiles(site):
+            for day in ("working_day", "holiday"):
+                raw = profile.get(day)
+                if raw is None:
+                    continue
+                if (
+                    scheduled
+                    and "profile_setpoint_" in name
+                    and not isinstance(raw, Mapping)
+                ):
+                    continue  # The scheduled profile rule owns malformed days.
+                results.extend(_day_key_findings(site, f"{name}.{day}", raw))
+    return results
+
+
+@RulesRegistry.add_rule(
+    "stebbs_ten_minute_profiles_complete",
+    category="MODEL_OPTIONS",
+    blocking_class="experimental_feature",
+    reads=_STEBBS_READS,
+    read_when_paths=("sites.*.properties.building_archetype",),
+    switch_paths=(_STEBBS_MASTER,),
+    when=_active,
+    when_description="STEBBS active",
+)
+def check_profiles(context):
+    """Require 144 finite values on both days of each consumed profile.
+
+    A supplied non-null profile that is not a mapping (such as ``[]``) is
+    reported here once. An explicit ``null`` profile is left to
+    ``stebbs_required_parameters``, and any non-mapping scheduled setpoint
+    profile to ``setpoint``, so each malformed container gives one finding.
+    """
+    view = context.view
+    scheduled = _scheduled_setpoints(view)
+    results = []
+    for site in view.sites:
+        for section, key in TEN_MINUTE_PROFILE_PATHS:
+            name = f"{section}.{key}"
+            setpoint_profile = "profile_setpoint_" in name
+            if setpoint_profile and not scheduled:
+                continue
+            profile = ten_minute_profile(site, section, key)
+            if profile is None or (setpoint_profile and model_mapping(profile) is None):
+                continue
+            if isinstance(profile, Mapping) and model_mapping(profile) is None:
+                results.extend(
+                    _findings(
+                        site,
+                        name,
+                        "STEBBS.PROFILE_INCOMPLETE",
+                        [
+                            f"{site.model_name}: properties.{name} must be an unwrapped mapping"
+                        ],
+                    )
+                )
+                continue
+            if setpoint_profile:
+                for day in ("working_day", "holiday"):
+                    raw = profile.get(day)
+                    if raw is not None and not isinstance(raw, Mapping):
+                        results.extend(_day_key_findings(site, f"{name}.{day}", raw))
+            errors = checks.check_active_profile(
+                profile, f"{site.model_name}: properties.{name}"
+            )
+            results.extend(_findings(site, name, "STEBBS.PROFILE_INCOMPLETE", errors))
+    return results
+
+
+@RulesRegistry.add_rule(
+    "stebbs_required_parameters",
+    category="MODEL_OPTIONS",
+    blocking_class="experimental_feature",
+    reads=_STEBBS_READS,
+    read_when_paths=("sites.*.properties.building_archetype",),
+    switch_paths=(_STEBBS_MASTER,),
+    when=_active,
+    when_description="STEBBS active",
+)
+def check_required_parameters(context):
+    """Require consumed STEBBS inputs whose presence no other rule checks.
+
+    Missing inputs such as ``depth_ground`` are reported even if the setpoint
+    or capacitance option is invalid. Only checks that need the invalid
+    option are skipped.
+    """
+    view = context.view
+    try:
+        capacitance = RCMethod(_switch(view, "capacitance")).value
+    except (TypeError, ValueError):
+        capacitance = None
+    results = []
+    for site in view.sites:
+        stebbs = arch = None
+        if _section(site, "stebbs") is not None:
+            stebbs = {
+                k: _parameter(site, "stebbs", k) for k in checks.STEBBS_REQUIRED_PARAMS
+            }
+            for key in ("internal_shading", "daylight_control"):
+                stebbs[key] = method_code(stebbs[key], key)
+        if _section(site, "building_archetype") is not None:
+            arch = {
+                k: _parameter(site, "building_archetype", k)
+                for k in checks.ARCHETYPE_INPUTS
+            }
+        errors = checks.check_stebbs_required(
+            stebbs,
+            arch,
+            setpoint=None,
+            capacitance=capacitance,
+            include_covered=False,
+        )
+        results.extend(
+            _findings(site, "properties", "STEBBS.REQUIRED_PARAMETERS", errors)
+        )
+    return results
+
+
+@RulesRegistry.add_rule(
+    "same_surface_property_uniform",
+    category="MODEL_OPTIONS",
+    blocking_class="experimental_feature",
+    reads=(*_STEBBS_READS, "sites.*.properties.vertical_layers"),
+    read_when_paths=("sites.*.properties.building_archetype",),
+    switch_paths=(
+        _STEBBS_MASTER,
+        *(f"model.physics.stebbs.{key}" for key in _SURFACES),
+    ),
+    when=lambda view: (
+        _active(view) and any(_switch(view, key) == 1 for key in _SURFACES)
+    ),
+    when_description="STEBBS active and a same-surface switch enabled",
+)
+def check_uniform_surfaces(context):
+    """Require uniform wall or roof layer values equal to the archetype."""
+    from ...core.surface import (  # ruff: ignore[import-outside-top-level]
+        DEFAULT_FACET_LAYER_COUNT,
+        BuildingLayer,
+    )
+
+    view = context.view
+    results = []
+    for key, (layers, field, attr, prop) in _SURFACES.items():
+        if _switch(view, key) != 1:
+            continue
+        for site in view.sites:
+            if read_section(site.raw, "properties").rejected:
+                continue
+            violations = checks.check_same_surface_property(
+                site.facet_layer_raw_values(
+                    layers,
+                    field,
+                    BuildingLayer.model_fields[field].default,
+                    # An omitted list takes the model's default layers.
+                    omitted_layers=DEFAULT_FACET_LAYER_COUNT,
+                ),
+                _parameter(site, "building_archetype", attr),
+                site_name=site.model_name,
+                layers_attr=layers,
+                layer_field=field,
+                archetype_attr=attr,
+                param_name=key,
+                property_name=prop,
+                archetype_present=_section(site, "building_archetype") is not None,
+                tol=checks.STEBBS_SURFACE_TOL,
+            )
+            for violation in violations:
+                result = ValidationResult.from_violation(violation)
+                result.site_index = site.index
+                result.site_gridid = site.model_gridiv
+                results.append(result)
     return results

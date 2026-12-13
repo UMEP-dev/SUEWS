@@ -15,13 +15,16 @@ an even half, against 1.02 to 1.03 for the node-id split across three
 pull-request runs. The cost is that a module-scoped fixture used by tests
 in both shards is built once in each.
 
-Without the option the plugin does nothing, so loading it is harmless.
+The optional ``--suews-shard-first NODE_ID`` puts a long case first on its
+own shard. If the case disappears, only that shard warns. Without
+``--suews-shard``, the plugin does nothing.
 """
 
 from __future__ import annotations
 
 import hashlib
 import re
+import warnings
 
 import pytest
 
@@ -46,15 +49,23 @@ def shard_of(node_id: str, total: int) -> int:
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
+    """Register the shard selector and the optional first case."""
     parser.addoption(
         "--suews-shard",
         default=None,
         metavar="K/N",
         help="Run only shard K of N, split by SHA-256 of the test node id.",
     )
+    parser.addoption(
+        "--suews-shard-first",
+        default=None,
+        metavar="NODE_ID",
+        help="Run this case first if it belongs to the selected shard.",
+    )
 
 
 def pytest_configure(config: pytest.Config) -> None:
+    """Reject invalid shard indices before collection."""
     value = config.getoption("--suews-shard")
     if value:
         try:
@@ -67,6 +78,7 @@ def pytest_configure(config: pytest.Config) -> None:
 def pytest_collection_modifyitems(
     config: pytest.Config, items: list[pytest.Item]
 ) -> None:
+    """Partition by hash before moving a selected priority case to the front."""
     value = config.getoption("--suews-shard")
     if not value:
         return
@@ -78,3 +90,18 @@ def pytest_collection_modifyitems(
     if drop:
         config.hook.pytest_deselected(items=drop)
         items[:] = keep
+
+    # Move only a selected item. The hash assignment and the relative order
+    # of every other test stay the same on every xdist worker.
+    first = config.getoption("--suews-shard-first")
+    if not first or shard_of(first, total) != index:
+        return
+    for position, item in enumerate(items):
+        if item.nodeid == first:
+            items.insert(0, items.pop(position))
+            return
+    warnings.warn(
+        f"--suews-shard-first {first!r} was not selected on shard {value}",
+        pytest.PytestWarning,
+        stacklevel=1,
+    )

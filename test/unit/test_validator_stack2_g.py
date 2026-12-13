@@ -449,6 +449,12 @@ def test_patch_plan_normalised_and_phase_b_planners_carry_original_values() -> N
                     "land_cover": {
                         "paved": {"sfr": "0.600002"},
                         "bldgs": {"sfr": {"value": 0.4, "ref": {"ID": "b"}}},
+                        # Omitted surfaces default to sfr = 1/7 in the model.
+                        "evetr": {"sfr": 0.0},
+                        "dectr": {"sfr": 0.0},
+                        "grass": {"sfr": 0.0},
+                        "bsoil": {"sfr": 0.0},
+                        "water": {"sfr": 0.0},
                     },
                     "stebbs": {
                         "internal_shading": {"value": 1, "ref": {"ID": "sh"}},
@@ -2639,12 +2645,12 @@ def test_r10_r4_tuple_nullify_proxy_eq_hash_custom_deepcopy_and_payload_enum_sca
     None
 ):
     """Tuple nullification matches direct apply, eq/hash isolate snapshots, custom __deepcopy__ rejected, and nested payload enums detected."""
-    # R3 Major 1: bare and RefValue-wrapped tuples nullify as leaves matching direct nullify_tree_in_place.
+    # R3 Major 1: bare and wrapped tuples retain their shape and invert exactly.
     for raw_tup, expected_null in (
-        ({"a": (1, 2)}, {"a": None}),
+        ({"a": (1, 2)}, {"a": [None, None]}),
         (
             {"a": {"value": (1, 2), "ref": {"ID": "t"}}},
-            {"a": {"value": None, "ref": {"ID": "t"}}},
+            {"a": {"value": [None, None], "ref": {"ID": "t"}}},
         ),
     ):
         for expand in (True, False):
@@ -2657,7 +2663,11 @@ def test_r10_r4_tuple_nullify_proxy_eq_hash_custom_deepcopy_and_payload_enum_sca
             apply_patches_in_place(replayed_t, norm_t)
             assert replayed_t == direct_t == expected_null
             if expand:
-                assert type(norm_t[0].old_value) is tuple
+                if isinstance(raw_tup["a"], tuple):
+                    assert [p.old_value for p in norm_t] == [1, 2]
+                    assert all(p.tuple_ancestors == (("a",),) for p in norm_t)
+                else:
+                    assert type(norm_t[0].old_value) is tuple
                 apply_patches_in_place(replayed_t, invert_patches(norm_t))
                 assert replayed_t == raw_tup
                 restored_val = (
@@ -2801,8 +2811,8 @@ def test_r10_r5_enum_hooks_nested_serializers_tuple_plan_and_engine() -> None:
     # M3: PatchPlan.apply_to_dict and PatchPlan.normalised(base).apply_to_dict agree on tuple & frozen bases.
     tuple_base = {"a": (1, 2)}
     null_plan = PatchPlan(patches=[ConfigPatch("a", "nullify_tree")])
-    assert null_plan.apply_to_dict(tuple_base) == {"a": None}
-    assert null_plan.normalised(tuple_base).apply_to_dict(tuple_base) == {"a": None}
+    assert null_plan.apply_to_dict(tuple_base) == {"a": [None, None]}
+    assert null_plan.normalised(tuple_base).apply_to_dict(tuple_base) == {"a": [None, None]}
     frozen_list_doc = ConfigDocument.from_dict({"a": [1, 2]})
     frozen_view = frozen_list_doc.frozen_data()
     assert null_plan.apply_to_dict(frozen_view) == {"a": [None, None]}
@@ -4010,13 +4020,17 @@ def test_r11_namedtuple_new_str_subclass_meta_nan_keys_tuple_nullify_and_ledger_
     apply_patches_in_place(nan_out, nan_norm)
     assert nan_out["p"] == {n1: 1, n2: 2}  # type: ignore[comparison-overlap]
 
-    # 4. Expanded and direct nullify_tree both reject tuple-parent targets (including empty dicts).
-    for tup_base in ({"a": ({"b": 1},)}, {"a": ({},)}):
+    # 4. Tuple parents become editable on the first write. Empty trees stay untouched.
+    for tup_base, expected in (
+        ({"a": ({"b": 1},)}, {"a": [{"b": None}]}),
+        ({"a": ({},)}, {"a": ({},)}),
+    ):
         p_null = ConfigPatch("a[0]", "nullify_tree")
-        with pytest.raises(ValueError, match="nullify_tree"):
-            apply_patches_in_place(deepcopy(tup_base), [p_null])
-        with pytest.raises(ValueError, match="nullify_tree"):
-            normalise_patches([p_null], tup_base, expand_nullify_tree=True)
+        direct = apply_patches_in_place(deepcopy(tup_base), [p_null])
+        normal = normalise_patches([p_null], tup_base, expand_nullify_tree=True)
+        expanded = apply_patches_in_place(deepcopy(tup_base), normal)
+        assert direct == expanded == expected
+        assert apply_patches_in_place(expanded, invert_patches(normal)) == tup_base
 
     # 5. StyleLedger / PathStyle deeply freeze key_order entries against Fraction private-slot mutation.
     k_frac = Fraction(1, 3)

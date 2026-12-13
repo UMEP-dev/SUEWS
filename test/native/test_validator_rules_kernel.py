@@ -530,7 +530,8 @@ def test_rules_kernel_hardening_nan_gridid_shading_and_typed_view() -> None:
     assert method_code([]) is None
     assert method_code(1.5) is None
     assert method_code("bogus") is None
-    assert PhysicsView({"net_radiation": "1001"}).is_spartacus_enabled is True
+    assert PhysicsView({"net_radiation": "1001"}).is_spartacus_enabled is False
+    assert PhysicsView({"net_radiation": 1001}).is_spartacus_enabled is True
     assert PhysicsView({"net_radiation": "not_spartacus"}).is_spartacus_enabled is False
     assert PhysicsView({"net_radiation": 1001.5}).is_spartacus_enabled is False
 
@@ -543,7 +544,7 @@ def test_rules_kernel_hardening_nan_gridid_shading_and_typed_view() -> None:
                     "gridiv": {"value": 42, "ref": {"desc": "id"}},
                     "properties": {
                         "land_cover": {
-                            "bldgs": {"value": {"sfr": 0.6}, "ref": {"desc": "wrapped"}},
+                            "bldgs": {"sfr": {"value": 0.6, "ref": {"desc": "wrapped"}}},
                             "paved": {"sfr": 0.4},
                         },
                         "vertical_layers": {
@@ -566,7 +567,7 @@ def test_rules_kernel_hardening_nan_gridid_shading_and_typed_view() -> None:
     # Same-surface advisory preserves real site_index and scalar site_gridid.
     ctx_adv = ValidationContext(
         yaml_data={
-            "model": {"physics": {"stebbs": {"enabled": True, "same_albedo_wall": 0}}},
+            "model": {"physics": {"stebbs": {"enabled": True, "same_albedo_wall": 0, "same_albedo_roof": 1}}},
             "sites": [
                 {
                     "name": "Urban",
@@ -1270,6 +1271,11 @@ def test_check_land_cover_fraction_sum_bands(
             assert result.total + result.correction == pytest.approx(1.0, abs=1e-12)
 
 
+_ZERO_OTHER_SURFACES = {
+    name: {"sfr": 0.0} for name in ("evetr", "dectr", "grass", "bsoil", "water")
+}
+
+
 def _land_cover_ctx(
     paved_sfr: float | str, bldgs_sfr: float | str, effective_fixes: str
 ) -> ValidationContext:
@@ -1303,6 +1309,8 @@ def _land_cover_ctx(
                                 "soil_store_capacity": 150.0,
                                 "saturated_hydraulic_conductivity": 0.0005,
                             },
+                            # Omitted surfaces default to sfr = 1/7 in the model.
+                            **_ZERO_OTHER_SURFACES,
                         }
                     },
                 }
@@ -1412,6 +1420,7 @@ def test_land_cover_sum_parity_phase_b_patches_and_phase_c(tmp_path: Path) -> No
             assert "Surface fractions sum to" in table_dry.stdout
 
 
+@pytest.mark.medium
 def test_numeric_string_sfr_parity_between_rule_planner_and_public_apply(
     tmp_path: Path,
 ) -> None:

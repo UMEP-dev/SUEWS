@@ -38,8 +38,11 @@ SAMPLE_RESOURCE = files("supy") / "sample_data" / "sample_config.yml"
 PROBE_KEY = "zz_probe_unknown_key"
 
 
+_SAMPLE_CACHE = yaml.safe_load(SAMPLE_RESOURCE.read_text(encoding="utf-8"))
+
+
 def _sample() -> dict:
-    return yaml.safe_load(SAMPLE_RESOURCE.read_text(encoding="utf-8"))
+    return copy.deepcopy(_SAMPLE_CACHE)
 
 
 def _write(path: Path, data: dict) -> Path:
@@ -571,22 +574,14 @@ def test_r12_model_validate_refuses_current_sample_stamped_2026_5():
         SUEWSConfig.model_validate(data)
 
 
-def test_dev24_forcing_file_beside_forcing_block_is_reported_as_dropped(caplog):
-    """When both spellings are given, the notice says the older one was dropped."""
+def test_dev24_forcing_file_beside_forcing_block_is_rejected():
+    """Entry clashes are rejected before conversion can discard either spelling."""
     data = _sample()
     data["schema_version"] = "2026.6.dev24"
     data["model"]["control"]["forcing_file"] = {"value": "other.txt"}
 
-    with caplog.at_level(logging.WARNING, logger="SuPy"):
-        loaded = SUEWSConfig.from_dict(data)
-
-    notice = next(
-        r.getMessage()
-        for r in caplog.records
-        if "converted in memory" in r.getMessage()
-    )
-    assert "dropped model.control.forcing_file" in notice
-    assert "other.txt" not in str(loaded.model.control.forcing.file)
+    with pytest.raises(ValueError, match=r"forcing\.file.*forcing_file.*same field"):
+        SUEWSConfig.from_dict(data)
 
 
 def test_unknown_key_in_converted_file_is_not_sent_to_convert(tmp_path):

@@ -46,6 +46,7 @@ from supy.data_model.validation.catalogue.stebbs_rules import (
     check_daylight_control,
     check_internal_shading,
     check_occupants_metabolism,
+    check_profiles,
     check_stebbs_properties,
     validate_model_option_setpoint,
 )
@@ -483,10 +484,13 @@ def test_setpoint_scheduled_bounds_warn_while_invalid_values_error() -> None:
             bad_val
         )
         bad_arch["profile_setpoint_temperature_cooling_air"]["holiday"]["144"] = bad_val
-        bad_results = validate_model_option_setpoint(
-            ValidationContext(yaml_data=bad_cfg)
-        )
+        context = ValidationContext(yaml_data=bad_cfg)
+        assert not validate_model_option_setpoint(context)
+        bad_results = check_profiles(context)
         assert len(bad_results) == 2
+        assert {r.parameter for r in bad_results} == {
+            f"building_archetype.{key}" for key in params
+        }
         assert all(r.status == "ERROR" for r in bad_results)
 
 

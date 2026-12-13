@@ -4946,7 +4946,9 @@ def test_duration_guard_base_run_step_finds_the_base_commit_run(
         if not root.exists():
             return {}
         return {
-            lane.name: (lane / f"ci-metrics-{lane.name}" / "run").read_text().strip()
+            lane.name: (lane / f"ci-metrics-{lane.name}" / "run")
+            .read_text(encoding="utf-8")
+            .strip()
             for lane in root.iterdir()
         }
 

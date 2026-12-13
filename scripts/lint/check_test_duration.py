@@ -50,6 +50,16 @@ so there the two-band estimator runs short of unchanged references first and
 the lane cannot be compared at all.  Per-test cost-marker checks always use
 the two-band scaling, and the summary names the comparison each lane used.
 
+The committed baseline lags ``master`` as tests are added, so judging a
+pull request's lane total against it charges the pull request for every test
+merged since the last refresh (#2828).  Given ``--base-run`` (the metrics of
+the merge-queue run of the commit the pull request is tested on), each lane
+the baseline can judge is judged instead by the ratio of its scaled total to
+the base run's, both scaled with the same committed references and the same
+estimator (``_compare_with_base_run``); the baseline then only supplies the
+reference costs.  A lane the base run cannot judge keeps the
+committed-baseline judgement and the report says why.
+
 Two conditions fail the check (exit 1), as does a lane that cannot be
 compared; on pull requests CI wires the job into ``pr-gate``, so either blocks
 the merge (Gate G6, #2538):
@@ -59,7 +69,8 @@ the merge (Gate G6, #2538):
    (reusing ``MEDIUM_CPU_SECONDS``, ``SLOW_CPU_SECONDS``, and ``BAND`` from
    ``scripts/lint/check_cost_markers.py``; see ``.claude/rules/tests/patterns.md``).
 2. Any lane whose cohort-normalised ``call``-phase CPU total exceeds the
-   committed baseline by more than ``--max-regression`` (default 10%).
+   base run's (or, without one, the committed baseline's) by more than
+   ``--max-regression`` (default 10%).
 
 Regenerating the baseline
 -------------------------
@@ -162,6 +173,7 @@ DEFAULT_MIN_KIND_RUNS = 5
 MAX_HARDWARE_KIND_LENGTH = 200
 COMPARISON_KIND = "hardware-kind"
 COMPARISON_TWO_BAND = "two-band"
+COMPARISON_BASE_RUN = "base-run"
 HEAVY_REFERENCE_SECONDS = 5.0
 # Every test at or above this median baseline cost is a reference, on top of
 # the ``max_references_per_lane`` sample, so its band is read from the baseline
@@ -321,9 +333,36 @@ class LaneResult:
     kind_source_runs: int | None = None
     comparison_reason: str | None = None
     two_band_delta_ratio: float | None = None
+    # Set when the lane was judged against the base commit's run (#2828):
+    # the estimator both sides used, and each side's own reading against the
+    # committed baseline with that estimator.
+    base_estimator: str | None = None
+    base_reading_ratio: float | None = None
+    head_reading_ratio: float | None = None
+    base_measured_count: int | None = None
 
     def comparison_summary(self) -> str:
         """Name the comparison that judged this lane, as ASCII plain text."""
+        if self.comparison == COMPARISON_BASE_RUN:
+            readings = ""
+            if (
+                self.base_reading_ratio is not None
+                and self.head_reading_ratio is not None
+            ):
+                readings = (
+                    f"; against the committed baseline the base run reads "
+                    f"{_format_signed_pct(self.base_reading_ratio)} and this run "
+                    f"{_format_signed_pct(self.head_reading_ratio)}"
+                )
+            estimator = (
+                f"hardware kind '{_sanitise_filename(self.hardware_kind or '')}'"
+                if self.base_estimator == COMPARISON_KIND
+                else "two-band scaling"
+            )
+            return (
+                f"base commit's run ({estimator}, "
+                f"{self.base_measured_count} measured tests there{readings})"
+            )
         if self.comparison == COMPARISON_KIND:
             two_band = (
                 ""
@@ -531,6 +570,18 @@ class DurationReport:
                         if res.two_band_delta_ratio is None
                         else round(res.two_band_delta_ratio * 100.0, 2)
                     ),
+                    "base_estimator": res.base_estimator,
+                    "base_reading_percent": (
+                        None
+                        if res.base_reading_ratio is None
+                        else round(res.base_reading_ratio * 100.0, 2)
+                    ),
+                    "head_reading_percent": (
+                        None
+                        if res.head_reading_ratio is None
+                        else round(res.head_reading_ratio * 100.0, 2)
+                    ),
+                    "base_measured_count": res.base_measured_count,
                 }
                 for lane, res in self.lanes.items()
             },
@@ -562,9 +613,12 @@ class DurationReport:
         for lane, res in self.lanes.items():
             if res.scaled_total_seconds is not None and res.delta_ratio is not None:
                 tag = "[X]" if res.regressed else "[OK]"
+                against = (
+                    "base run" if res.comparison == COMPARISON_BASE_RUN else "baseline"
+                )
                 lines.append(
                     f"  {tag} {lane}: {res.scaled_total_seconds:.1f} s normalised vs "
-                    f"{res.baseline_total_seconds:.1f} s baseline "
+                    f"{res.baseline_total_seconds:.1f} s {against} "
                     f"({_format_signed_pct(res.delta_ratio)}; raw {res.raw_total_seconds:.1f} s, "
                     f"runner {res.factor_summary()}, {res.measured_count} measured tests; "
                     f"compared with {res.comparison_summary()})"
@@ -658,6 +712,12 @@ class DurationReport:
                     f"{res.raw_total_seconds:.1f} | n/a | {res.measured_count} | - |"
                 )
 
+        if any(res.comparison == COMPARISON_BASE_RUN for res in self.lanes.values()):
+            lines.extend([
+                "",
+                "Lanes compared with the base commit's run show that run's "
+                "normalised total in the Baseline column (#2828).",
+            ])
         skipped_lanes = [res for res in self.lanes.values() if res.status == "skipped"]
         if self.incomplete_lanes or skipped_lanes:
             lines.append("")
@@ -3074,6 +3134,109 @@ def _resolve_tier_evaluation(
     return baseline.lanes, frozenset()
 
 
+def _two_band_total(scaled: Sequence[ScaledTest]) -> float:
+    """Sum the two-band scaled CPU seconds of a lane's deduplicated tests."""
+    return sum(item.scaled_cpu_seconds for item in scaled)
+
+
+def _compare_with_base_run(
+    result: LaneResult,
+    head_scaled: Sequence[ScaledTest],
+    base_artefacts: list[ArtefactTests],
+    lane_baseline: LaneBaseline,
+    changed_files: set[str],
+    *,
+    max_regression: float,
+    min_reference_matches: int,
+    min_coverage_ratio: float,
+    min_kind_runs: int,
+) -> LaneResult:
+    """Judge a compared lane against the run of the commit the PR is tested on (#2828).
+
+    The committed baseline lags ``master`` as tests are added, so a lane
+    total judged against it charges every later pull request for every test
+    merged since the last refresh.  The merge-queue run of the base commit
+    measured the suite the pull request was merged onto, so the ratio of the
+    two scaled totals is the pull request's own change.  Both sides are scaled
+    with the committed references, excluding the same changed files, and use
+    one estimator: their hardware kind when both qualified for the same kind,
+    otherwise the two-band scaling.  When the base run cannot judge the lane,
+    ``result`` (the committed-baseline judgement) is returned, naming why.
+    """
+
+    def keep(reason: str) -> LaneResult:
+        prior = f"; {result.comparison_reason}" if result.comparison_reason else ""
+        return replace(
+            result, comparison_reason=f"base run not used: {reason}{prior}"
+        )
+
+    if result.delta_ratio is None or result.scaled_total_seconds is None:
+        return result
+    if not base_artefacts:
+        return keep(f"no {result.lane} artefacts in the base run")
+    base_result, base_scaled = _evaluate_lane(
+        result.lane,
+        base_artefacts,
+        lane_baseline,
+        changed_files,
+        max_regression=max_regression,
+        min_reference_matches=min_reference_matches,
+        min_coverage_ratio=min_coverage_ratio,
+        min_kind_runs=min_kind_runs,
+    )
+    if base_result.delta_ratio is None or base_result.scaled_total_seconds is None:
+        reason = _sanitise_identifier(
+            base_result.reason or base_result.status or "unavailable"
+        )
+        return keep(f"base run lane {base_result.status} ({reason})")
+
+    if (
+        result.comparison == COMPARISON_KIND
+        and base_result.comparison == COMPARISON_KIND
+        and result.hardware_kind == base_result.hardware_kind
+    ):
+        estimator = COMPARISON_KIND
+        head_total = result.scaled_total_seconds
+        base_total = base_result.scaled_total_seconds
+        head_reading = result.delta_ratio
+        base_reading = base_result.delta_ratio
+    else:
+        estimator = COMPARISON_TWO_BAND
+        head_total = _two_band_total(head_scaled)
+        base_total = _two_band_total(base_scaled)
+        head_reading = (
+            result.two_band_delta_ratio
+            if result.comparison == COMPARISON_KIND
+            else result.delta_ratio
+        )
+        base_reading = (
+            base_result.two_band_delta_ratio
+            if base_result.comparison == COMPARISON_KIND
+            else base_result.delta_ratio
+        )
+    if not (_is_finite_positive(base_total) and _is_finite_nonneg(head_total)):
+        return keep("base run total is not a finite positive number")
+    delta_ratio = (head_total - base_total) / base_total
+    if not (math.isfinite(delta_ratio) and math.isfinite(delta_ratio * 100.0)):
+        return keep("delta against the base run is not finite")
+    regressed = delta_ratio > max_regression
+    return replace(
+        result,
+        status="regressed" if regressed else "ok",
+        baseline_total_seconds=base_total,
+        scaled_total_seconds=head_total,
+        delta_ratio=delta_ratio,
+        regressed=regressed,
+        comparison=COMPARISON_BASE_RUN,
+        comparison_reason=None,
+        hardware_kind=result.hardware_kind if estimator == COMPARISON_KIND else None,
+        base_estimator=estimator,
+        base_reading_ratio=base_reading,
+        head_reading_ratio=head_reading,
+        base_measured_count=base_result.measured_count,
+    )
+
+
 def _evaluate_skipped_tier_lane(
     lane: str,
     lane_artefacts: list[ArtefactTests],
@@ -3150,6 +3313,7 @@ def check_durations(
     min_coverage_ratio: float = DEFAULT_MIN_COVERAGE_RATIO,
     tier: str | None = None,
     min_kind_runs: int = DEFAULT_MIN_KIND_RUNS,
+    base_artefacts: Iterable[ArtefactTests] | None = None,
 ) -> DurationReport:
     """Evaluate normalised lane totals and cost markers of changed tests.
 
@@ -3189,6 +3353,14 @@ def check_durations(
         Fewest baseline source runs a hardware kind needs before a lane whose
         artefacts all ran on it is compared with it rather than with the
         two-band estimator, by default ``5`` (schema 3 only).
+    base_artefacts : Iterable[ArtefactTests] | None, optional
+        Metrics artefacts of the run of the commit the pull request is tested
+        on (the merge-queue run of its base commit, #2828).  When given, each
+        lane the committed baseline could judge is judged instead by its
+        scaled total relative to the base run's (``_compare_with_base_run``);
+        a lane the base run cannot judge keeps the committed-baseline
+        judgement.  ``None`` (the default) judges every lane against the
+        committed baseline only.
 
     Returns
     -------
@@ -3235,6 +3407,13 @@ def check_durations(
         if artefact.lane in by_lane:
             by_lane[artefact.lane].append(artefact)
 
+    base_by_lane: dict[str, list[ArtefactTests]] | None = None
+    if base_artefacts is not None:
+        base_by_lane = {lane: [] for lane in active_lanes}
+        for artefact in base_artefacts:
+            if artefact.lane in base_by_lane:
+                base_by_lane[artefact.lane].append(artefact)
+
     lane_results: dict[str, LaneResult] = {}
     all_scaled: list[ScaledTest] = []
     for lane, lane_baseline in active_lanes.items():
@@ -3253,6 +3432,18 @@ def check_durations(
             min_coverage_ratio=min_coverage_ratio,
             min_kind_runs=min_kind_runs,
         )
+        if base_by_lane is not None:
+            result = _compare_with_base_run(
+                result,
+                scaled_lane,
+                base_by_lane[lane],
+                lane_baseline,
+                changed_set,
+                max_regression=max_regression,
+                min_reference_matches=min_reference_matches,
+                min_coverage_ratio=min_coverage_ratio,
+                min_kind_runs=min_kind_runs,
+            )
         lane_results[lane] = result
         all_scaled.extend(scaled_lane)
 
@@ -3475,6 +3666,19 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--base-run",
+        dest="base_run",
+        action="append",
+        type=Path,
+        metavar="PATH",
+        help=(
+            "metrics JSON files or directories of the run of the commit the PR "
+            "is tested on (the merge-queue run of its base commit; repeatable); "
+            "each lane is then judged against that run rather than the committed "
+            "baseline, falling back to the baseline for a lane it cannot judge"
+        ),
+    )
+    parser.add_argument(
         "--no-changed-test-files",
         action="store_true",
         help=(
@@ -3618,6 +3822,25 @@ def main(argv: list[str] | None = None) -> int:
         _emit_cli_error("", exc, emit_annotations=args.annotations)
         return 2
 
+    base_artefacts: list[ArtefactTests] | None = None
+    if args.base_run:
+        base_skipped: list[str] = []
+        try:
+            base_artefacts = load_artefacts(
+                args.base_run,
+                phase=baseline.phase,
+                skipped=base_skipped,
+                allowed_lanes=tuple(baseline.lanes),
+            )
+        except cost_markers.UnsupportedMetricsSchema as exc:
+            # The base run only sharpens the comparison; without it every
+            # lane keeps its committed-baseline judgement.
+            print(
+                f"[skip] base run not used: {_sanitise_identifier(str(exc))}",
+                file=sys.stderr,
+            )
+            base_artefacts = []
+
     changed_test_files: list[str] | None
     if args.test_files:
         changed_test_files = list(args.test_files)
@@ -3639,6 +3862,7 @@ def main(argv: list[str] | None = None) -> int:
             min_coverage_ratio=args.min_coverage_ratio,
             tier=args.tier,
             min_kind_runs=args.min_kind_runs,
+            base_artefacts=base_artefacts,
         )
     except ValueError as exc:
         _emit_cli_error("", exc, emit_annotations=args.annotations)

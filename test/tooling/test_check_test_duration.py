@@ -3922,3 +3922,170 @@ def test_min_kind_runs_below_one_is_rejected(
     assert rc == 2
     captured = capsys.readouterr()
     assert "min_kind_runs must be at least 1" in captured.out + captured.err
+
+
+def _api_items(baseline: guard.DurationBaseline, factor: float, extra: dict[str, float]):
+    items = [
+        (nid, cpu * factor, ("api",))
+        for nid, cpu in baseline.lanes["api"].reference_tests.items()
+    ]
+    items.extend((nid, cpu * factor, ("api",)) for nid, cpu in extra.items())
+    return items
+
+
+_MERGED_SINCE_REFRESH = {
+    f"test/core/test_merged_{i:02d}.py::test_m": 1.0 for i in range(20)
+}
+
+
+def test_base_run_cancels_suite_growth_merged_since_the_baseline_refresh() -> None:
+    """Tests merged after the refresh are charged to the base run, not to the PR (#2828).
+
+    The base commit's run already holds 20 s of tests merged since the
+    baseline was written (+25% against the committed 80 s).  A pull request
+    that adds nothing reads +25% against the baseline but 0% against its base,
+    whatever the speed of either runner.
+    """
+    baseline = _api_only_baseline()
+    head = _artefact_from_costs(
+        "api-cp312-manylinux-x86_64.json",
+        "api",
+        _api_items(baseline, 1.3, _MERGED_SINCE_REFRESH),
+    )
+    base = _artefact_from_costs(
+        "api-cp312-manylinux-x86_64.json",
+        "api",
+        _api_items(baseline, 0.8, _MERGED_SINCE_REFRESH),
+    )
+
+    without_base = guard.check_durations([head], baseline, changed_test_files=[])
+    assert without_base.lanes["api"].regressed
+    assert without_base.lanes["api"].delta_ratio == pytest.approx(0.25)
+
+    report = guard.check_durations(
+        [head], baseline, changed_test_files=[], base_artefacts=[base]
+    )
+    lane = report.lanes["api"]
+    assert report.ok
+    assert lane.comparison == guard.COMPARISON_BASE_RUN
+    assert lane.base_estimator == guard.COMPARISON_TWO_BAND
+    assert lane.delta_ratio == pytest.approx(0.0)
+    assert lane.baseline_total_seconds == pytest.approx(100.0)
+    assert lane.base_reading_ratio == pytest.approx(0.25)
+    assert lane.head_reading_ratio == pytest.approx(0.25)
+    assert lane.base_measured_count == 60
+    assert "100.0 s base run" in report.message()
+    payload = report.to_dict()["lanes"]["api"]
+    assert payload["comparison"] == "base-run"
+    assert payload["base_reading_percent"] == pytest.approx(25.0)
+    assert "Baseline column" in report.markdown()
+
+
+def test_base_run_still_charges_the_pull_request_for_its_own_tests() -> None:
+    """Tests the PR itself adds count in full against its base run (#2828)."""
+    baseline = _api_only_baseline()
+    added = {f"test/core/test_added_{i:02d}.py::test_a": 2.0 for i in range(10)}
+    head = _artefact_from_costs(
+        "api-cp312-manylinux-x86_64.json",
+        "api",
+        _api_items(baseline, 1.0, {**_MERGED_SINCE_REFRESH, **added}),
+    )
+    base = _artefact_from_costs(
+        "api-cp312-manylinux-x86_64.json",
+        "api",
+        _api_items(baseline, 1.0, _MERGED_SINCE_REFRESH),
+    )
+
+    report = guard.check_durations(
+        [head], baseline, changed_test_files=[], base_artefacts=[base]
+    )
+    lane = report.lanes["api"]
+    assert lane.comparison == guard.COMPARISON_BASE_RUN
+    assert lane.delta_ratio == pytest.approx(0.20)
+    assert lane.regressed
+    assert not report.ok
+
+
+def test_lane_the_base_run_cannot_judge_keeps_the_committed_baseline() -> None:
+    """A missing or unusable base lane falls back to the baseline and says why."""
+    baseline = _api_only_baseline()
+    head = _artefact_from_costs(
+        "api-cp312-manylinux-x86_64.json",
+        "api",
+        _api_items(baseline, 1.0, _MERGED_SINCE_REFRESH),
+    )
+    plain = guard.check_durations([head], baseline, changed_test_files=[])
+
+    no_base = guard.check_durations(
+        [head], baseline, changed_test_files=[], base_artefacts=[]
+    )
+    lane = no_base.lanes["api"]
+    assert lane.comparison == guard.COMPARISON_TWO_BAND
+    assert lane.delta_ratio == pytest.approx(plain.lanes["api"].delta_ratio)
+    assert lane.regressed
+    assert lane.comparison_reason.startswith("base run not used: no api artefacts")
+
+    # Too few references in the base run: the base lane cannot be scaled.
+    starved = _artefact_from_costs(
+        "api-cp312-manylinux-x86_64.json",
+        "api",
+        [("test/core/test_ref_00.py::test_r", 2.0, ("api",))],
+    )
+    short = guard.check_durations(
+        [head], baseline, changed_test_files=[], base_artefacts=[starved]
+    )
+    assert short.lanes["api"].comparison == guard.COMPARISON_TWO_BAND
+    assert short.lanes["api"].comparison_reason.startswith("base run not used: base run lane")
+    assert short.lanes["api"].base_estimator is None
+
+    # Without base artefacts the report is unchanged from the committed-baseline one.
+    assert plain.lanes["api"].comparison == guard.COMPARISON_TWO_BAND
+    assert plain.lanes["api"].base_estimator is None
+    assert plain.to_dict()["lanes"]["api"]["base_reading_percent"] is None
+
+
+def test_cli_base_run_judges_schema2_lanes_against_the_base_commit(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``--base-run`` turns a stale-baseline failure into a pass for an unchanged PR."""
+    baseline_path = _build_schema2_baseline_file(tmp_path)
+    merged = ("test/data_model/test_merged.py::test_m", 20.0)
+    base_run = tmp_path / "base"
+    _write_multi_axis_run(
+        base_run,
+        factors={"tooling": 1.0, "native": 1.0, "physics": 1.0},
+        unit_shard_factors=(1.0, 1.0),
+        extra_unit=merged,
+    )
+    head_run = tmp_path / "head"
+    _write_multi_axis_run(
+        head_run,
+        factors={"tooling": 0.9, "native": 1.3, "physics": 1.1},
+        unit_shard_factors=(1.25, 0.85),
+        extra_unit=merged,
+    )
+    capsys.readouterr()
+
+    stale = tmp_path / "stale.json"
+    rc = guard.main([
+        str(head_run), "--baseline", str(baseline_path),
+        "--no-changed-test-files", "--json", str(stale),
+    ])
+    assert rc == 1
+    assert json.loads(stale.read_text(encoding="utf-8"))["lanes"]["unit"]["regressed"]
+
+    judged = tmp_path / "judged.json"
+    rc = guard.main([
+        str(head_run), "--baseline", str(baseline_path),
+        "--no-changed-test-files", "--base-run", str(base_run),
+        "--json", str(judged),
+    ])
+    out = capsys.readouterr().out
+    assert rc == 0
+    payload = json.loads(judged.read_text(encoding="utf-8"))
+    assert payload["ok"] is True
+    for lane in ("tooling", "unit", "native", "physics"):
+        assert payload["lanes"][lane]["comparison"] == "base-run"
+    assert payload["lanes"]["unit"]["delta_percent"] == pytest.approx(0.0, abs=0.01)
+    assert payload["lanes"]["unit"]["base_reading_percent"] > 10.0
+    assert "base commit's run" in out

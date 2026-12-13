@@ -350,3 +350,29 @@ def test_r4_malformed_fraction(active, last, expected):
     assert sum("building_frac[1]" in f.message for f in findings) == 1
     if last > 0.4:
         assert any("cannot increase" in f.message for f in findings)
+
+
+@pytest.mark.parametrize("kind", ["veg_frac", "roofs", "walls"])
+def test_r5_spartacus_phase_b_dimensions_and_dedup(active, kind):
+    data = deepcopy(active)
+    if kind == "veg_frac":
+        data["sites"][0]["properties"]["vertical_layers"]["veg_frac"] = [0.1] * 4
+        expected_path = "sites[0].properties.vertical_layers.veg_frac"
+    else:
+        data["sites"][0]["initial_states"][kind] = [{}]
+        expected_path = f"sites[0].initial_states.{kind}"
+    rep_b = validate_config(deepcopy(data), pipeline="B", mode="dev")
+    b_hits = [
+        i
+        for i in rep_b.errors
+        if i.rule_id == DIM and i.yaml_path == expected_path
+    ]
+    assert len(b_hits) == 1
+    rep_abc = validate_config(deepcopy(data), pipeline="ABC", mode="dev")
+    abc_hits = [
+        i
+        for i in rep_abc.errors
+        if i.rule_id == DIM and i.yaml_path == expected_path
+    ]
+    assert len(abc_hits) == 1
+    assert abc_hits[0].code == "A.DIMENSION_MISMATCH"

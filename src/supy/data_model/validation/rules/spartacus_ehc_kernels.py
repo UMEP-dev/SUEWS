@@ -349,7 +349,7 @@ def dimensions(site: LayerSite, *, spartacus: bool) -> list[Finding]:
     for field in ("veg_frac", "veg_scale", "veg_ext"):
         values = site.array(field)
         got = len(_items(values))
-        if values is not None and got < count:
+        if values is not None and (got < count or (not site.strict and got != count)):
             add(
                 field,
                 f"vertical_layers.{field} has {got} values; SPARTACUS (net_radiation > 1000) reads one per layer, so it needs nlayer = {count}",
@@ -372,6 +372,18 @@ def dimensions(site: LayerSite, *, spartacus: bool) -> list[Finding]:
                 kind,
                 f"{kind[:-1].title()} layers count ({len(layers)}) must match nlayer ({count})",
             )
+    if not site.strict and isinstance(site.states, Mapping):
+        for kind in FACETS:
+            if kind in site.states:
+                layers = _value(site.states[kind])
+                if isinstance(layers, (tuple, list)) and len(layers) != count:
+                    findings.append(
+                        Finding(
+                            f"initial_states.{kind}",
+                            f"{site.name}: Initial state {kind} count ({len(layers)}) must match nlayer ({count})",
+                            length_mismatch=True,
+                        )
+                    )
     return findings
 
 

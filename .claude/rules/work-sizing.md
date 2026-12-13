@@ -180,30 +180,32 @@ Done (approved in <link to approval comment>[, amended in <link>, <link>]):
 
 - **The approved cells stay true.** A child's title, Done text and wave always
   equal its latest approved cells: the table, or the latest approved delta
-  table that names the child; its `approved in` and `amended in` links point to
-  the table comment and to every approved delta that changed its Done text.
-  Every route that edits a child keeps this true: creation, a prose
-  correction, bringing a child created under the earlier minimal body into
-  this format (its existing links move into the one `approved in` line with
-  their targets unchanged), a label change, and `triage-issue`'s rewrite or
-  retitle. An edit that would break it is proposed as a delta table instead. A
-  reviewer checks it by comparing the child with the approval comments on the
-  parent. [decision: software maintainer, 2026-12-13; overturn if a child is
-  found whose title, Done text or wave differs from its latest approved cells
+  table that names the child. Its `approved in` link points to the comment of
+  the table or delta table that created it, and its `amended in` links to every
+  later approved delta that changed its Done text. Every route that edits a
+  child keeps this true: creation, a prose correction, bringing a child
+  created under the earlier minimal body into this format (its existing links
+  move into the one `approved in` line with their targets unchanged), and a
+  label change. `triage-issue` never rewrites or retitles a child. An edit that
+  would break the invariant is proposed as a delta table instead. A reviewer
+  checks it by comparing the child with the approval comments on the parent.
+  [decision: software maintainer, 2026-12-13; overturn if a child is found
+  whose title, Done text or wave differs from its latest approved cells
   without a delta table]
-- **The rest of the body is kept accurate.** Description, Context
-  and Related explain the Done line. They are shown with the table but not
-  frozen by it, and an edit that keeps them accurate is confidence-gated
-  (`autonomous-workflow.md`, "Gating model"): an agent applies it unattended
-  only when every condition in this bullet holds, and otherwise escalates. At
-  every stage they add no scope or acceptance
-  criterion and state no fact that is not in the parent, its linked decisions
-  or the tree; where they disagree with the Done line, the Done line governs.
-  Progress (what has landed, which PR is open) goes in comments, not in the
-  body. Labels and `Opens PR?` are the values the child is created with;
-  labels are then kept current under `labels.md`, and `Opens PR?` lives only
-  in the table. [decision: software maintainer, 2026-12-13; overturn if
-  editable prose is found to change what a child accepts]
+- **The rest of the body is kept accurate.** Description, Context and Related
+  explain the Done line; they are shown with the table but not frozen by it.
+  Correcting them, or bringing a child created under the earlier minimal body
+  into this format, is confidence-gated (`autonomous-workflow.md`, "Gating
+  model"): an agent applies it unattended only when the edit keeps the
+  approved cells true, adds no scope or acceptance criterion, and states no
+  fact that is not in the parent, its linked decisions or the tree; otherwise
+  it escalates. Where the prose and the Done line disagree, the Done line
+  governs. Progress (what has landed, which PR is open) goes in comments, not
+  in the body. A child is created with its table's labels, which are then kept
+  current under `labels.md`; the `Opens PR?` cell is a creation-time value in
+  the table, and after creation the labels are authoritative. [decision:
+  software maintainer, 2026-12-13; overturn if editable prose is found to
+  change what a child accepts]
 - **Changes to the table go through a delta table.** A delta table uses the
   canonical columns, is approved by a maintainer before any of it is applied,
   and is recorded like the table, by posting it on the parent with approver

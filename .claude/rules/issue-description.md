@@ -48,4 +48,4 @@ An issue frames what needs to be solved, decided, or built using the chosen temp
 - `.claude/rules/pr-description.md` -- pull request descriptions (for PRs only, not issues). [decision: software maintainer, 2026-12-03]
 - `.claude/rules/labels.md` -- four-tier issue and PR label hierarchy. [fact: git grep -n "four-tier hierarchy" .claude/rules/labels.md]
 - `.claude/rules/work-sizing.md` -- "A right-sized issue" and "Canonical decomposition table and child template". [fact: git grep -n "A right-sized issue\|Canonical decomposition table" .claude/rules/work-sizing.md]
-- `.claude/rules/autonomous-workflow.md` -- human gate on creating issues and public-safe privacy invariant. [fact: git grep -n "Creating issues or parent/child links\|Privacy is a hard invariant" .claude/rules/autonomous-workflow.md]
+- `.claude/rules/autonomous-workflow.md` -- human gate on creating issues and public-safe privacy invariant. [fact: git grep -n "Creating issues, or creating or removing parent/child links\|Privacy is a hard invariant" .claude/rules/autonomous-workflow.md]

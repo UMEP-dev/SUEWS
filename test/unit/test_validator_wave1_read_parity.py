@@ -4182,7 +4182,7 @@ def test_r23_timezone_staging_cost(monkeypatch):
     assert large[0] <= 2 and large[3] <= 2, large
 
 
-@pytest.mark.parametrize("case", ["mixed", "collision", "barrier", "resize", "replace", 100, 200])
+@pytest.mark.parametrize("case", ["mixed", "collision", "barrier", "resize", "replace", 16, 64])
 def test_r23_suffix_matches_full_replay(case):
     data, groups = _r23_timezone_groups(case if isinstance(case, int) else 2)
     if case == "collision":

@@ -1287,8 +1287,14 @@ def is_ref_only(entry: Any) -> bool:
     )
 
 
+_FAST_SCALAR_TYPES = frozenset({type(None), bool, int, float, str, bytes})
+_FAST_CONTAINER_TYPES = frozenset({dict, list, tuple})
+
+
 def canonical_wrapper(entry: Any) -> Any:
     """Represent native reference leaves as editable mappings at the write boundary."""
+    if type(entry) in _FAST_SCALAR_TYPES or type(entry) in _FAST_CONTAINER_TYPES:
+        return entry
     if type(entry).__name__ == "ReadOnlyModelProxy" or isinstance(entry, BaseModel):
         from ..rules.readonly_model import snapshot_reference  # ruff: ignore[import-outside-top-level]
 
@@ -1312,6 +1318,8 @@ def _native_reference_raw(entry: Any) -> Any:
     place; only write-boundary callers export them through
     :func:`canonical_wrapper`.
     """
+    if type(entry) in _FAST_SCALAR_TYPES or type(entry) in _FAST_CONTAINER_TYPES:
+        return None
     if type(entry).__name__ == "ReadOnlyModelProxy":
         from ..rules.readonly_model import _PROXY_STATE  # noqa: PLC0415
 
@@ -1347,6 +1355,17 @@ def unwrap_entry(entry: Any, default: Any = None) -> Any:
     without ``"value"``. Non-``RefValue`` mappings (such as sub-model sections)
     are returned as-is.
     """
+    entry_type = type(entry)
+    if entry_type in _FAST_SCALAR_TYPES:
+        return entry
+    if entry_type is dict:
+        if "value" not in entry:
+            ref_only = len(entry) == 1 and "ref" in entry
+            return default if not entry or ref_only else entry
+        if len(entry) == 1 or (len(entry) == 2 and entry.get("ref", 0) is None):
+            return entry["value"]
+        if len(entry) != 2 or "ref" not in entry:
+            return entry
     raw = _native_reference_raw(entry)
     if raw is not None:
         return _unwrap_native_reference(entry, raw, default)
@@ -1368,6 +1387,14 @@ def read_scalar(container: Any, key: str, default: Any = None) -> Any:
     absent, or the entry is a mapping without a ``"value"`` key (such as ``{}``
     or a ref-only dict).
     """
+    if type(container) is dict and key in container:
+        entry = container[key]
+        if type(entry) in _FAST_SCALAR_TYPES:
+            return entry
+        if type(entry) is dict:
+            if "value" in entry and entry.keys() <= {"value", "ref"}:
+                return unwrap_entry(entry, default)
+            return default
     if not isinstance(container, Mapping) or key not in container:
         return default
     entry = container[key]

@@ -32,7 +32,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 from pydantic import BaseModel
 
-from ...core._yaml_io import safe_load_yaml
+from ...core._yaml_io import load_validation_yaml as safe_load_yaml
 from ...core.field_names import folded_leaves
 from ...core.physics_families import (
     PHYSICS_PUBLIC_KEY_ALIASES,

@@ -8,6 +8,15 @@ import warnings
 from unittest.mock import patch, MagicMock
 import sys
 
+from click.testing import CliRunner
+
+from supy.cmd.suews_cli import cli
+from supy.util.converter.yaml_upgrade import (
+    YamlUpgradeError,
+    to_current_schema,
+    upgrade_yaml,
+)
+
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-MIGRATE", "C-SCHEMA")]
 
 # Add parent directory to path for imports
@@ -68,7 +77,7 @@ class TestSchemaVersioning:
     """Test suite for YAML configuration schema versioning."""
 
     def test_config_with_schema_version(self):
-        """Test that SUEWSConfig accepts schema_version field."""
+        """Accept current labels and refuse unknown labels on construction."""
         config_data = {
             "name": "test_config",
             "schema_version": "1.0",
@@ -77,8 +86,10 @@ class TestSchemaVersioning:
             "sites": [{"name": "test_site", "gridiv": 1}],
         }
 
-        config = SUEWSConfig(**config_data)
-        assert config.schema_version == "1.0"
+        with pytest.raises(ValueError, match="no SUEWS release"):
+            SUEWSConfig(**config_data)
+        config_data["schema_version"] = CURRENT_SCHEMA_VERSION
+        assert SUEWSConfig(**config_data).schema_version == CURRENT_SCHEMA_VERSION
 
     def test_config_without_schema_version_gets_default(self):
         """Test that SUEWSConfig gets default schema version when not specified."""
@@ -205,29 +216,32 @@ class TestSchemaVersioning:
 class TestSchemaMigration:
     """Test schema migration functionality."""
 
+    @pytest.mark.medium
     def test_auto_detect_version(self):
         """Test automatic schema version detection."""
         migrator = SchemaMigrator()
 
-        # Explicit schema_version
+        # A reused label without enough content cannot identify a release.
         config = {"schema_version": "0.1"}
-        assert migrator.auto_detect_version(config) == "0.1"
+        with pytest.raises(YamlUpgradeError, match=r"several releases fit.*-f <release tag>"):
+            migrator.auto_detect_version(config)
 
         # Old dual-version system
         config = {"version": "2025.8.1", "config_version": "v1.0"}
         assert migrator.auto_detect_version(config) == "0.0"
 
-        # No version - defaults to current
+        # No label also requires a unique content fit.
         config = {"name": "test"}
-        assert migrator.auto_detect_version(config) == CURRENT_SCHEMA_VERSION
+        with pytest.raises(YamlUpgradeError, match=r"several releases fit.*-f <release tag>"):
+            migrator.auto_detect_version(config)
 
     def test_migrate_same_version(self):
         """Test migration when versions are the same."""
         migrator = SchemaMigrator()
-        config = {"schema_version": "0.1", "name": "test"}
+        config = {"schema_version": CURRENT_SCHEMA_VERSION, "name": "test"}
 
-        result = migrator.migrate(config, from_version="0.1", to_version="0.1")
-        assert result["schema_version"] == "0.1"
+        result = migrator.migrate(config, from_version=CURRENT_SCHEMA_VERSION)
+        assert result["schema_version"] == CURRENT_SCHEMA_VERSION
         assert result["name"] == "test"
 
     def test_version_parsing(self):
@@ -286,7 +300,7 @@ class TestSchemaMigration:
             ],
         }
         with pytest.raises(ValueError, match="No migration path available"):
-            migrator.migrate(payload, from_version="2025.12", to_version="2026.1")
+            migrator.migrate(payload, from_version="2025.11.20", to_version="2026.1")
 
     def test_calver_migration_applies_structural_renames(self):
         """Migrating 2025.12 -> 2026.4 applies the registered renames rather
@@ -311,7 +325,7 @@ class TestSchemaMigration:
         }
 
         migrated = migrator.migrate(
-            payload, from_version="2025.12", to_version="2026.4"
+            payload, from_version="2025.11.20", to_version="2026.4"
         )
 
         arch = migrated["sites"][0]["properties"]["building_archetype"]
@@ -348,6 +362,7 @@ class TestSchemaMigration:
             t: getattr(h, "_base_handler", None) for t, h in routes["2025.10"].items()
         } == routes["2025.12"]
 
+    @pytest.mark.medium
     def test_a_2025_10_wallx1_propagates_to_walls_and_roof_unlike_2025_12(self):
         """Only 2025.10 shares the Wallx1 weighting between walls and roof (gh#2742)."""
         migrator = SchemaMigrator()
@@ -375,7 +390,7 @@ class TestSchemaMigration:
 
         payload["schema_version"] = "2025.12"
         migrated = migrator.migrate(
-            payload, from_version="2025.12", to_version="2026.4"
+            payload, from_version="2025.11.20", to_version="2026.4"
         )
 
         arch = migrated["sites"][0]["properties"]["building_archetype"]
@@ -413,7 +428,7 @@ class TestSchemaMigration:
             with pytest.raises(ValueError, match="No migration path available"):
                 migrator.migrate(
                     {"schema_version": "2025.12"},
-                    from_version="2025.12",
+                    from_version="2025.11.20",
                     to_version="2026.1",
                 )
         assert not [
@@ -684,7 +699,110 @@ def test_pre_dev9_routes_apply_soil_delta_once(monkeypatch, destination):
     for source in sources:
         calls.clear()
         cfg = {"schema_version": source, "model": {"physics": {"soil_moisture_deficit": 0}}, "sites": []}
-        result = SchemaMigrator().migrate(cfg, to_version=destination)
+        explicit_source = {"2025.12": "2025.11.20", "2026.5": "2026.6.5"}.get(source, source)
+        result = SchemaMigrator().migrate(cfg, from_version=explicit_source, to_version=destination)
         assert len(calls) == 1, source
         assert "soil_moisture" in result["model"]["physics"]
         assert "soil_moisture_deficit" not in result["model"]["physics"]
+
+
+@pytest.mark.parametrize(
+    "legacy",
+    [
+        {"version": "2025.8.1", "config_version": "v1.0"},
+        {"version": "2025.8.1"},
+        {"config_version": "v1.0"},
+    ],
+)
+def test_r5_dual_version_file_takes_0_0_to_0_1_route(legacy):
+    """Files with the pre-0.1 dual-version fields migrate 0.0 -> 0.1."""
+    migrator = SchemaMigrator()
+    released = yaml.safe_load(
+        (RELEASE_CONFIGS / "2025.11.20.yml").read_text(encoding="utf-8")
+    )
+    config = {**released, **legacy}
+    config.pop("schema_version", None)
+    assert migrator.auto_detect_version(config) == "0.0"
+    result = migrator.migrate(config, to_version="0.1")
+    assert result == {**released, "schema_version": "0.1"}
+    assert migrator.auto_detect_version(result) == "2025.12"
+    assert "schema_version" not in config and legacy.items() <= config.items()
+
+
+# --- R6 review regressions -------------------------------------------------
+
+RELEASE_CONFIGS = Path(__file__).resolve().parents[1] / "fixtures" / "release_configs"
+STEBBS_REF = {"desc": "readable master toggle", "ID": "R6"}
+
+
+def _june_with_master(value):
+    document = yaml.safe_load(
+        (RELEASE_CONFIGS / "2026.6.5.yml").read_text(encoding="utf-8")
+    )
+    physics = document["model"]["physics"]
+    physics.pop("stebbs")
+    physics["stebbs"] = value
+    return document
+
+
+@pytest.mark.parametrize(
+    ("name", "enabled"),
+    [("none", False), (" Default ", True), ("PROVIDED", True)],
+)
+@pytest.mark.parametrize("wrapped", [False, True], ids=["bare", "wrapped"])
+def test_r6_readable_stebbs_master_names_convert(tmp_path, name, enabled, wrapped):
+    """June 2026.6.5 read ``none``/``default``/``provided`` as codes 0/1/2."""
+    value = {"value": name, "ref": dict(STEBBS_REF)} if wrapped else name
+    expected = {"value": enabled, "ref": STEBBS_REF} if wrapped else {"value": enabled}
+    document = _june_with_master(value)
+
+    converted = to_current_schema(document).document
+    assert converted["model"]["physics"]["stebbs"]["enabled"] == expected
+
+    source, target = tmp_path / "source.yml", tmp_path / "target.yml"
+    source.write_text(yaml.safe_dump(document), encoding="utf-8")
+    upgrade_yaml(source, target)
+    upgraded = yaml.safe_load(target.read_text(encoding="utf-8"))
+    assert upgraded["schema_version"] == CURRENT_SCHEMA_VERSION
+    assert upgraded["model"]["physics"]["stebbs"]["enabled"] == expected
+
+    loaded = SUEWSConfig.from_dict(document)
+    stebbs = loaded.model.physics.model_dump(mode="json")["stebbs"]
+    flag = stebbs["enabled"]
+    assert (flag["value"] if isinstance(flag, dict) else flag) is enabled
+
+
+def test_r6_unknown_stebbs_master_name_is_still_refused(tmp_path):
+    """Only the three readable names the release resolved are converted."""
+    source = tmp_path / "source.yml"
+    source.write_text(yaml.safe_dump(_june_with_master("sometimes")), encoding="utf-8")
+    with pytest.raises(ValueError, match="expects integer 0, 1, or 2"):
+        upgrade_yaml(source, tmp_path / "target.yml", from_ver="2026.6.5")
+
+
+def test_r6_ambiguity_names_the_convert_command(tmp_path):
+    """Both commands advertise and accept a release tag to resolve ambiguity."""
+    document = yaml.safe_load(
+        (RELEASE_CONFIGS / "2025.10.15.yml").read_text(encoding="utf-8")
+    )
+    document["schema_version"] = "0.1"
+    source = tmp_path / "source.yml"
+    source.write_text(yaml.safe_dump(document), encoding="utf-8")
+    with pytest.raises(YamlUpgradeError) as caught:
+        upgrade_yaml(source, tmp_path / "target.yml")
+    message = str(caught.value)
+    assert "'suews convert -f <release tag>'" in message
+    assert "from_ver=" in message and "from_version=" in message
+
+    runner = CliRunner()
+    assert "--from" in runner.invoke(cli, ["convert", "--help"]).output
+    migrate_help = runner.invoke(cli, ["schema", "migrate", "--help"]).output
+    assert "-f" in migrate_help and "--from" in migrate_help
+
+    result = runner.invoke(cli, ["schema", "migrate", "--dry-run", str(source)])
+    assert result.exit_code == 1
+    assert "'suews convert -f <release tag>'" in result.output
+    assert "--from" in result.output
+    retry = runner.invoke(cli, ["schema", "migrate", "-f", "2025.10.15", "--dry-run", str(source)])
+    assert retry.exit_code == 0, retry.output
+    assert not source.with_suffix(".migrated.yml").exists()

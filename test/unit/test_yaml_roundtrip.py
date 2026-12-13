@@ -268,7 +268,7 @@ class TestFromYamlDriftHints:
     def test_drift_hint_names_detected_schema_version(
         self, sample_config_dict, tmp_path
     ):
-        """An older label is named; convert is not suggested after the load converted it."""
+        """A reused label with incompatible content names the release-selection refusal."""
         # ARRANGE
         drifted = dict(sample_config_dict)
         drifted["schema_version"] = "2025.12"
@@ -280,8 +280,9 @@ class TestFromYamlDriftHints:
             SUEWSConfig.from_yaml(str(path))
 
         message = str(excinfo.value)
-        assert "labelled 2025.12 and was converted in memory" in message
-        assert "suews-convert" not in message
+        assert "label '2025.12': no release fits" in message
+        assert "Candidates:" in message
+        assert "-f <release tag>" in message
 
     def test_unsigned_yaml_hint_requests_from_ver(self, sample_config_dict, tmp_path):
         """Unsigned YAMLs must not be told to run the bare suews-convert command.

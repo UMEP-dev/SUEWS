@@ -26,7 +26,7 @@ from typing import (
 from pydantic import BaseModel
 import yaml
 
-from ..core._yaml_io import safe_load_yaml
+from ..configuration.frozen_schema import plain_mapping_data
 from ..core.field_errors import InvalidFieldValue
 from ..core.field_names import public_aliases
 from ..core.physics_families import (
@@ -837,6 +837,7 @@ def _load_source_in_memory(
         return dumped, None, None
 
     if isinstance(source, Mapping):
+        plain_mapping_data(source, detach=False)
         return thaw_copy(source), None, None
 
     if isinstance(source, (str, Path)):
@@ -885,8 +886,13 @@ def _load_source_in_memory(
             )
         if text_out is not None:
             text_out.append(text)
+        # The converter itself imports validation rules.
+        from ...util.converter.yaml_upgrade import load_yaml_bounded  # ruff: ignore[import-outside-top-level]
+
+        # Graph limits raise YamlUpgradeError, which must reach the dry-run
+        # boundary as incomplete validation, distinct from a YAML syntax error.
         try:
-            loaded = safe_load_yaml(text)
+            loaded = load_yaml_bounded(text, drop_self_merges=True)
         except (yaml.YAMLError, ValueError) as exc:
             return (
                 None,

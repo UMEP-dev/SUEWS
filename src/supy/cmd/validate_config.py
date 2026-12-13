@@ -62,7 +62,7 @@ except Exception:
 
 # Import from supy modules
 try:
-    from ..data_model.core._yaml_io import safe_load_yaml
+    from ..data_model.core._yaml_io import load_validation_yaml as safe_load_yaml
     from ..data_model.core.physics_families import flatten_physics_in_config
     from ..data_model.configuration.version import CURRENT_SCHEMA_VERSION
     from ..data_model.configuration.publisher import generate_json_schema
@@ -71,7 +71,7 @@ except ImportError:
     import sys
 
     sys.path.append(str(Path(__file__).parent.parent.parent))
-    from supy.data_model.core._yaml_io import safe_load_yaml
+    from supy.data_model.core._yaml_io import load_validation_yaml as safe_load_yaml
     from supy.data_model.core.physics_families import flatten_physics_in_config
     from supy.data_model.configuration.version import CURRENT_SCHEMA_VERSION
     from supy.data_model.configuration.publisher import generate_json_schema

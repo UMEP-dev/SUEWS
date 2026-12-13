@@ -692,18 +692,18 @@ def validate_config_against_schema(
     Returns:
         True if valid, False otherwise
     """
-    import yaml
+    from ...util.converter.yaml_upgrade import load_yaml_bounded  # ruff: ignore[import-outside-top-level]
     import jsonschema
 
     # Load configuration
     with open(config_path, "r", encoding="utf-8") as f:
-        config = yaml.safe_load(f)
+        config = load_yaml_bounded(f)
 
     # Load or generate schema
     if schema_path:
         with open(schema_path, "r", encoding="utf-8") as f:
             if schema_path.suffix == ".yaml":
-                schema = yaml.safe_load(f)
+                schema = load_yaml_bounded(f)
             else:
                 schema = json.load(f)
     else:

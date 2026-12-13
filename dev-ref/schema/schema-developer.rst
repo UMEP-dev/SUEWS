@@ -131,12 +131,35 @@ steps and checklist:
 2. Once the wheel is on PyPI, in a follow-up PR run
    ``python scripts/data_model/freeze_configuration_schema.py --release
    <tag>``, which installs the wheel in its own environment, exports the
-   schema twice, writes the leaf and drops the tag from ``pending``; then
-   add the release's pins in
+   schema twice, writes the leaf and drops the tag from ``pending``.
+   Measure the supplement as described below, then add the release's pins in
    ``test/unit/test_frozen_configuration_schema.py`` as the manual says.
 
+For each measurement, install the exact wheel file from the manifest
+into a fresh environment with the recorded Python, Pydantic, pydantic-core
+and dependency cut-off. Include ``jsonschema``. Outside the checkout, set
+``repo`` to its absolute path, ``leaf`` to the frozen release directory,
+``tag`` to the release tag and ``evidence`` to a fresh directory. Run
+the following with the wheel environment's interpreter.
+
+.. code-block:: bash
+
+   python "$repo/scripts/data_model/freeze_configuration_inputs.py" \
+     --schema "$leaf/schema.json" --out "$evidence/$tag.json" \
+     --evidence "$evidence" --audit-singletons
+
+Repeat in a second fresh environment and compare both supplements and
+``saved.yml`` byte for byte. The generator inventories reachable before
+validators and checks the sample and saved configuration through the runtime
+matcher. Review each new validator and record its measured operation or
+explicit exclusion. Copy the supplement to ``artefacts/input_forms/<tag>.json``,
+add its ``sha256:<hex>`` digest under the tag in ``input_forms/index.json``
+and copy ``saved.yml`` to ``test/fixtures/release_configs/saved/<tag>.yml``.
+Run the freezer with ``--append-only origin/master`` as well as ``--check``.
+
 ``python scripts/data_model/freeze_configuration_schema.py --check``
-verifies the tree without installing anything: the digest chain, the
+verifies the tree without installing anything, including the supplement
+vocabulary, field paths and wheel and schema pins. It also checks the digest chain, the
 canonical bytes, the closure of every object schema, the pending rule and
 agreement with ``registry.yaml``. A released leaf never changes; ``--release``
 refuses to rewrite one whose ``schema.json`` or manifest differs, apart
@@ -204,10 +227,10 @@ the map has none. It is keyed by class ``__name__``, not by the ``$defs`` keys o
 release in which two different models share a class name, because the map
 could not tell them apart.
 
-Nothing user-facing reads the frozen schemas yet: ``suews schema
---version``, ``suews schema export`` and ``suews schema validate``, and
-the MCP ``suews://schema/{version}`` resource, still build the schema from
-the current models.
+The loader, converter and migrator use the frozen schemas and measured
+supplements for :ref:`configuration source resolution <configuration_source_resolution>`. Schema display,
+export, validation and the MCP ``suews://schema/{version}`` resource
+continue to generate schemas from the current models.
 
 Audit Gates
 -----------

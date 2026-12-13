@@ -17,6 +17,7 @@ from ...data_model.core.model import OutputControl
 from ...data_model.core.site import DectrProperties
 from .table import convert_table, detect_table_version, list_ver_from
 from .table.table import _find_runcontrol
+from .yaml_upgrade import YamlUpgradeError, _protect_input, _same_file
 
 # Table release that ``load_InitialCond_grid_df`` reads directly
 TABLE_VER_CURRENT = "2025a"
@@ -194,6 +195,15 @@ def _resolve_forcing_search_dir(base: Path, raw_path: str) -> Path:
     return (base / stripped).resolve()
 
 
+def _read_fileinputpath(runcontrol: Path) -> str | None:
+    """Read the literal path, including any spaces inside the quotes."""
+    section = f90nml.read(str(runcontrol)).get("runcontrol")
+    if section is None:
+        return None
+    value = section.get("fileinputpath")
+    return value if isinstance(value, str) else None
+
+
 def _original_fileinputpath_dir(
     input_dir: Path, original_runcontrol: Path | None = None
 ) -> Path | None:
@@ -205,11 +215,8 @@ def _original_fileinputpath_dir(
     )
     if orig_rc is None or not orig_rc.is_file():
         return None
-    orig_section = f90nml.read(str(orig_rc)).get("runcontrol")
-    if orig_section is None:
-        return None
-    orig_fileinputpath = orig_section.get("fileinputpath")
-    if not isinstance(orig_fileinputpath, str) or not orig_fileinputpath.strip():
+    orig_fileinputpath = _read_fileinputpath(orig_rc)
+    if orig_fileinputpath is None:
         return None
     return _resolve_forcing_search_dir(orig_rc.parent.resolve(), orig_fileinputpath)
 
@@ -378,6 +385,45 @@ def _clamp_porosity_to_model_bounds(df_state) -> list[str]:
     return list_messages
 
 
+def _resolve_canonical_runcontrol(input_path: Path) -> Path:
+    """Require the caller and the directory-based table loader to agree."""
+    table_dir = input_path.parent
+    canonical = _find_runcontrol(table_dir)
+    if canonical is None:
+        raise YamlUpgradeError(f"RunControl.nml not found in {table_dir}")
+    candidates = [
+        path for path in table_dir.iterdir()
+        if path.name.lower() == "runcontrol.nml" and path.is_file()
+    ]
+    if any(not _same_file(path, canonical) for path in candidates):
+        raise YamlUpgradeError(f"Conflicting RunControl.nml files in {table_dir}")
+    if not _same_file(input_path, canonical):
+        raise YamlUpgradeError(f"Use the canonical RunControl.nml in {table_dir}")
+    return canonical
+
+
+def _protect_table_inputs(runcontrol: Path, output: Path) -> None:
+    """Protect the tables and forcing files alongside or referenced by RunControl."""
+    if not output.exists():
+        return
+    base = runcontrol.parent
+    try:
+        raw_path = _read_fileinputpath(runcontrol)
+        if raw_path is None:
+            raise YamlUpgradeError(f"Cannot determine FileInputPath in {runcontrol}")
+        # The direct loader preserves spaces, while table conversion strips them.
+        literal = (base / raw_path).resolve()
+        stripped = _resolve_forcing_search_dir(base, raw_path)
+    except (OSError, ValueError, TypeError, AttributeError, StopIteration) as exc:
+        raise YamlUpgradeError(f"Cannot read FileInputPath in {runcontrol}: {exc}") from exc
+    for directory in {base, base / "Input", literal, stripped}:
+        if not directory.is_dir():
+            continue
+        for path in directory.iterdir():
+            if path.suffix.lower() in {".txt", ".nml"}:
+                _protect_input(path, output)
+
+
 def convert_to_yaml(
     input_file: str,
     output_file: str,
@@ -424,6 +470,9 @@ def convert_to_yaml(
     try:
         # Detect input type from file
         input_type = detect_input_type(input_path)
+        if input_type == "nml":
+            input_path = _resolve_canonical_runcontrol(input_path)
+        _protect_input(input_path, output_path)
 
         if input_type == "df_state":
             # df_state conversion path
@@ -457,6 +506,7 @@ def convert_to_yaml(
 
         elif input_type == "nml":
             # Table conversion path - extract directory from nml path
+            _protect_table_inputs(input_path, output_path)
             table_dir = input_path.parent
             click.echo(f"Processing table files from: {table_dir}")
 

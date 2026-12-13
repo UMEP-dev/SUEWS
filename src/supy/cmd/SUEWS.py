@@ -109,7 +109,9 @@ def _format_exception_message(exc: BaseException) -> str:
 
 def _expected_user_error_types() -> tuple[type[BaseException], ...]:
     """Return exception classes representing expected user, config, or kernel errors."""
-    types: list[type[BaseException]] = [OSError, ValueError]
+    from ..util.converter.yaml_upgrade import YamlUpgradeError  # ruff: ignore[import-outside-top-level]
+
+    types: list[type[BaseException]] = [OSError, ValueError, YamlUpgradeError]
     try:
         import yaml  # ruff: ignore[import-outside-top-level]
 
@@ -134,10 +136,10 @@ def _expected_user_error_types() -> tuple[type[BaseException], ...]:
 def _check_non_mapping_yaml(config_path: Path) -> str | None:
     """Return a clear error message if *config_path* parses to a non-mapping YAML root."""
     try:
-        import yaml  # ruff: ignore[import-outside-top-level]
+        from ..util.converter.yaml_upgrade import load_yaml_bounded  # ruff: ignore[import-outside-top-level]
 
         with config_path.open("r", encoding="utf-8") as handle:
-            parsed = yaml.safe_load(handle)
+            parsed = load_yaml_bounded(handle)
     except Exception:
         return None
     if parsed is None:

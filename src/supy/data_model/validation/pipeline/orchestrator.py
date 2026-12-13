@@ -30,7 +30,7 @@ from pathlib import Path
 
 from .report_writer import REPORT_WRITER, sync_text_report_stopping_phase
 from .report_schema import Issue, PhaseReport
-from ...core._yaml_io import safe_load_yaml
+from ...core._yaml_io import load_validation_yaml as safe_load_yaml
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
 from ...core.physics_families import flatten_physics_in_config
 from ...core.profile import (

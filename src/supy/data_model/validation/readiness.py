@@ -250,7 +250,7 @@ def _resolve_raw_mapping(raw_data: Any, source_path: Path | None) -> Any:
         return raw_data
     if source_path is None:
         return None
-    from ..core._yaml_io import safe_load_yaml  # noqa: PLC0415
+    from ..core._yaml_io import load_validation_yaml as safe_load_yaml  # noqa: PLC0415
 
     try:
         return safe_load_yaml(source_path.read_text(encoding="utf-8"))
@@ -443,7 +443,7 @@ def _load_effective_config_forcing(
 ) -> tuple[Any, int, Mapping[str, Any]]:
     """Load the effective combined forcing DataFrame for *raw_data* as runtime does."""
     from ...suews_sim import SUEWSSimulation  # noqa: PLC0415
-    from ..core._yaml_io import safe_load_yaml  # noqa: PLC0415
+    from ..core._yaml_io import load_validation_yaml as safe_load_yaml  # noqa: PLC0415
     from .pipeline import structure_checks as phase_a  # noqa: PLC0415
 
     cfg_data = raw_data

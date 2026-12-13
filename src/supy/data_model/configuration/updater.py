@@ -55,13 +55,15 @@ def update_yaml_schema_version(
     Returns:
         True if file was updated, False otherwise
     """
+    from ...util.converter.yaml_upgrade import load_yaml_bounded  # ruff: ignore[import-outside-top-level]
+
     if not file_path.exists():
         print(f"File not found: {file_path}")
         return False
 
     try:
         with open(file_path, "r", encoding="utf-8") as f:
-            config = yaml.safe_load(f)
+            config = load_yaml_bounded(f)
 
         if not isinstance(config, dict):
             print(f"Invalid YAML structure in {file_path}")
@@ -143,6 +145,8 @@ def find_yaml_configs(
     Returns:
         List of YAML file paths
     """
+    from ...util.converter.yaml_upgrade import load_yaml_bounded  # ruff: ignore[import-outside-top-level]
+
     if patterns is None:
         patterns = [
             "**/*.yml",
@@ -169,12 +173,12 @@ def find_yaml_configs(
             # Try to detect if it's a SUEWS config
             try:
                 with open(f, "r", encoding="utf-8") as file:
-                    content = yaml.safe_load(file)
+                    content = load_yaml_bounded(file)
                     if isinstance(content, dict) and (
                         "model" in content or "sites" in content
                     ):
                         config_files.append(f)
-            except:
+            except Exception:
                 pass  # Skip files that can't be parsed
 
     return config_files

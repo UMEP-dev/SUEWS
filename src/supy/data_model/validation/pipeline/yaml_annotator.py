@@ -5,7 +5,7 @@ This module uses JSON as an intermediate format to ensure
 annotations are placed at exactly the right locations.
 """
 
-import yaml
+from ...core._yaml_io import load_validation_yaml
 import json
 from typing import Dict, List, Any, Optional, Tuple
 from pathlib import Path
@@ -220,7 +220,7 @@ class JsonYamlAnnotator:
             yaml_content = f.read()
 
         # Parse to data structure
-        data = yaml.safe_load(yaml_content)
+        data = load_validation_yaml(yaml_content)
 
         # Convert to JSON for manipulation
         json_data = self._yaml_to_json(data)

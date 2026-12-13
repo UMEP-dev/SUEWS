@@ -272,16 +272,14 @@ def _walk_python_data(node: Any, prefix: str, entries: dict[str, PathStyle]) -> 
 
 def _parse_yaml_entries(raw_text: str) -> dict[str, PathStyle] | None:
     """Parse *raw_text* into per-path styles, returning ``None`` for non-mapping roots."""
-    loader = yaml.SafeLoader(raw_text)
-    try:
-        root_node = loader.get_single_node()
+    from ...core._yaml_io import _bounded_yaml_nodes  # ruff: ignore[import-outside-top-level]
+
+    with _bounded_yaml_nodes(raw_text, drop_self_merges=True) as (loader, root_node):
         if not isinstance(root_node, yaml.MappingNode):
             return None
         entries: dict[str, PathStyle] = {}
         _walk_yaml_node(root_node, "", entries, loader)
         return entries
-    finally:
-        loader.dispose()
 
 
 @_forbid_reinit
@@ -369,7 +367,7 @@ class StyleLedger:
     ) -> StyleLedger:
         """Capture full node-level YAML formatting and wrapper style from *raw_text*.
 
-        Uses :func:`yaml.compose` via ``SafeLoader`` so flow/block layout,
+        Uses the bounded YAML node graph so flow/block layout,
         scalar quoting, key order, leading comments, and 1-based line numbers
         are preserved without adding any external YAML parser dependency.
         """

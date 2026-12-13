@@ -13,7 +13,6 @@ from copy import copy as _copy
 from datetime import datetime
 import json
 import logging
-import math
 from pathlib import Path
 import sys
 from typing import List, Optional, Tuple
@@ -43,6 +42,13 @@ try:
         is_schema_compatible,
     )
     from ..data_model.core.config import SUEWSConfig
+    from ..util.converter.yaml_upgrade import (
+        YamlUpgradeError,
+        _protect_input,
+        _same_file,
+        _yaml_values_identical,
+        load_yaml_bounded,
+    )
 except ImportError:
     # Fallback for direct script execution
     import sys
@@ -53,7 +59,10 @@ except ImportError:
         check_migration_needed,
         get_older_target_warning,
     )
-    from supy.data_model.configuration.publisher import generate_json_schema, save_schema
+    from supy.data_model.configuration.publisher import (
+        generate_json_schema,
+        save_schema,
+    )
     from supy.data_model.configuration.version import (
         CURRENT_SCHEMA_VERSION,
         SCHEMA_VERSIONS,
@@ -61,6 +70,13 @@ except ImportError:
         is_schema_compatible,
     )
     from supy.data_model.core.config import SUEWSConfig
+    from supy.util.converter.yaml_upgrade import (
+        YamlUpgradeError,
+        _protect_input,
+        _same_file,
+        _yaml_values_identical,
+        load_yaml_bounded,
+    )
 
 # Canonical SUEWS CLI JSON envelope (gh#1360 / gh#1368).
 try:
@@ -81,14 +97,14 @@ def read_yaml_file(file_path: Path) -> Tuple[dict, Optional[str]]:
     """
     try:
         with open(file_path, "r", encoding="utf-8") as f:
-            config = yaml.safe_load(f)
+            config = load_yaml_bounded(f)
         if not isinstance(config, dict):
             raise click.ClickException(
                 f"YAML file {file_path} must contain a mapping at top level"
             )
         schema_version = config.get("schema_version")
         return config, schema_version
-    except yaml.YAMLError as e:
+    except (yaml.YAMLError, YamlUpgradeError) as e:
         raise click.ClickException(f"YAML parsing error in {file_path}: {e}")
     except FileNotFoundError:
         raise click.ClickException(f"File not found: {file_path}")
@@ -339,28 +355,6 @@ def version(ctx, files, update, target_version, backup):
         ctx.exit(1)
 
 
-def _yaml_values_identical(left: object, right: object) -> bool:
-    """Return True when two YAML structures match in both values and scalar types."""
-    if type(left) is not type(right):
-        return False
-    if isinstance(left, dict):
-        return len(left) == len(right) and all(
-            type(k_left) is type(k_right)
-            and k_left == k_right
-            and _yaml_values_identical(v_left, v_right)
-            for (k_left, v_left), (k_right, v_right) in zip(
-                left.items(), right.items(), strict=True
-            )
-        )
-    if isinstance(left, list):
-        return len(left) == len(right) and all(
-            _yaml_values_identical(a, b) for a, b in zip(left, right, strict=True)
-        )
-    return (isinstance(left, float) and math.isnan(left) and math.isnan(right)) or (
-        left == right
-    )
-
-
 def _migrate_capturing_older_target_warning(
     migrator: SchemaMigrator,
     config: dict,
@@ -400,8 +394,77 @@ def _migrate_capturing_older_target_warning(
     return migrated, saw_expected_warning
 
 
+def _migration_destination(index: int, inputs: list[Path], outputs: list[Path]) -> Path:
+    """Check the whole batch before writing either side of a collision."""
+    dest = outputs[index]
+    for path in inputs:
+        if _same_file(dest, path):
+            raise ValueError(f"Refusing to overwrite input file {path}")
+    for other, path in enumerate(outputs):
+        if other != index and _same_file(dest, path):
+            raise ValueError(f"Duplicate destination {dest} for multiple inputs")
+    return dest
+
+
+def _migrate_one(
+    migrator: SchemaMigrator,
+    path: Path,
+    dest: Path,
+    *,
+    from_version: str | None,
+    target: str,
+    dry_run: bool,
+) -> tuple[str, str, str | None]:
+    """Return the migration label, status and any historical target warning."""
+    config, _ = read_yaml_file(path)
+    source = migrator.resolve_source(config, from_version)
+    warning = get_older_target_warning(target)
+    # Preserve an authoritative tag when its lineage doubles as a writer label.
+    migrated, warned = _migrate_capturing_older_target_warning(
+        migrator,
+        config,
+        from_version=from_version if from_version is not None else source,
+        to_version=target,
+        expected_warning=warning,
+    )
+    if not warned:
+        warning = None
+    if (
+        source == target
+        and config.get("schema_version") == migrated.get("schema_version")
+        and _yaml_values_identical(config, migrated)
+    ):
+        return "Already at target version", "[yellow]Skipped[/yellow]", warning
+
+    label = f"{target} (normalised)" if source == target else f"{source} -> {target}"
+    _protect_input(path, dest)
+    if dry_run:
+        return label, "[dim]Would migrate[/dim]", warning
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with dest.open("w", encoding="utf-8") as stream:
+        yaml.dump(migrated, stream, default_flow_style=False, sort_keys=False)
+    valid, _ = validate_file_against_schema(dest, schema_version=target, show_details=False)
+    status = "[green]✓ Success[/green]" if valid else "[yellow]⚠ Needs review[/yellow]"
+    return label, status, warning
+
+
+def _show_migration_results(results: list[tuple[str, str, str]]) -> None:
+    table = Table(title="Migration Results")
+    table.add_column("File", style="cyan")
+    table.add_column("Migration", justify="center")
+    table.add_column("Status", justify="center")
+    for row in results:
+        table.add_row(*row)
+    console.print(table)
+
+
 @cli.command()
 @click.argument("files", nargs=-1, type=click.Path(exists=True), required=True)
+@click.option(
+    "-f", "--from", "from_version",
+    help="Source release tag (e.g. 2026.4.3) to override automatic detection.",
+)
 @click.option(
     "--target-version",
     default=None,
@@ -418,7 +481,7 @@ def _migrate_capturing_older_target_warning(
     "--dry-run", "-n", is_flag=True, help="Show what would be done without doing it"
 )
 @click.pass_context
-def migrate(ctx, files, target_version, output_dir, backup, dry_run):
+def migrate(ctx, files, from_version, target_version, output_dir, backup, dry_run):
     """
     Migrate configuration files between schema versions.
 
@@ -432,109 +495,54 @@ def migrate(ctx, files, target_version, output_dir, backup, dry_run):
         suews schema migrate old_config.yml
         suews schema migrate configs/*.yml --output-dir migrated/
     """
-    verbose = ctx.obj.get("verbose", False)
     quiet = ctx.obj.get("quiet", False)
 
-    target = target_version or CURRENT_SCHEMA_VERSION
-    older_target_warning = get_older_target_warning(target)
+    migrator = SchemaMigrator()
+    try:
+        target = migrator.resolve_target(
+            CURRENT_SCHEMA_VERSION if target_version is None else target_version
+        )
+    except YamlUpgradeError as exc:
+        raise click.ClickException(str(exc)) from exc
     surfaced_older_target_warning: str | None = None
     output_path = Path(output_dir) if output_dir else None
 
-    if output_path and not dry_run:
-        output_path.mkdir(parents=True, exist_ok=True)
+    inputs = [Path(name) for name in files]
+    outputs = [
+        output_path / path.name if output_path else path.with_suffix(".migrated.yml")
+        for path in inputs
+    ]
+
+    # A single unchanged input can be skipped even in its own directory.
+    # For a batch, a later collision must prevent every earlier write.
+    if len(inputs) > 1:
+        try:
+            for index in range(len(inputs)):
+                _migration_destination(index, inputs, outputs)
+        except (ValueError, OSError) as exc:
+            raise click.ClickException(str(exc)) from exc
 
     if not quiet:
         mode = "DRY RUN - " if dry_run else ""
         console.print(f"[bold blue]{mode}Migrating to schema v{target}[/bold blue]\n")
 
-    migrator = SchemaMigrator()
     results = []
     failures: list[tuple[str, str]] = []
 
-    for file_path in track(files, description="Migrating...", disable=quiet):
-        path = Path(file_path)
-
+    for index, path in enumerate(track(inputs, description="Migrating...", disable=quiet)):
         try:
-            # Read configuration
-            config, current_version = read_yaml_file(path)
-            current_version = migrator.auto_detect_version(config)
-
-            # Check the current contract even for an already-stamped file.
-            # The migrator preserves the rules of explicitly requested old targets.
-            migrated, saw_older_warning = _migrate_capturing_older_target_warning(
-                migrator,
-                config,
-                from_version=current_version,
-                to_version=target,
-                expected_warning=older_target_warning,
+            label, status, warning = _migrate_one(
+                migrator, path, outputs[index],
+                from_version=from_version, target=target, dry_run=dry_run,
             )
-            if saw_older_warning:
-                surfaced_older_target_warning = older_target_warning
-            same_version = current_version == target
-            if same_version and _yaml_values_identical(config, migrated):
-                results.append((
-                    path.name,
-                    "Already at target version",
-                    "[yellow]Skipped[/yellow]",
-                ))
-                continue
-
-            migration_label = (
-                f"{target} (normalised)"
-                if same_version
-                else f"{current_version} -> {target}"
-            )
-
-            if not dry_run:
-                # Determine output path
-                if output_path:
-                    out_file = output_path / path.name
-                else:
-                    out_file = path.with_suffix(".migrated.yml")
-
-                # Save migrated configuration
-                with open(out_file, "w", encoding="utf-8") as f:
-                    yaml.dump(migrated, f, default_flow_style=False, sort_keys=False)
-
-                # Validate migrated config
-                is_valid, _ = validate_file_against_schema(
-                    out_file, schema_version=target, show_details=False
-                )
-
-                if is_valid:
-                    results.append((
-                        path.name,
-                        migration_label,
-                        "[green]✓ Success[/green]",
-                    ))
-                else:
-                    results.append((
-                        path.name,
-                        migration_label,
-                        "[yellow]⚠ Needs review[/yellow]",
-                    ))
-            else:
-                results.append((
-                    path.name,
-                    migration_label,
-                    "[dim]Would migrate[/dim]",
-                ))
-
+            surfaced_older_target_warning = warning or surfaced_older_target_warning
+            results.append((path.name, label, status))
         except Exception as e:
             failures.append((path.name, str(e)))
             results.append((path.name, "Error", f"[red]✗ {str(e)}[/red]"))
 
-    # Display results
     if not quiet:
-        table = Table(title="Migration Results")
-        table.add_column("File", style="cyan")
-        table.add_column("Migration", justify="center")
-        table.add_column("Status", justify="center")
-
-        for name, migration, status in results:
-            table.add_row(name, migration, status)
-
-        console.print(table)
+        _show_migration_results(results)
 
     if surfaced_older_target_warning and not quiet:
         click.echo(f"Warning: {surfaced_older_target_warning}", err=True)

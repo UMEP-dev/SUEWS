@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 
 import click
+import yaml
 
 from ..util.converter import (
     convert_to_yaml,
@@ -15,7 +16,14 @@ from ..util.converter import (
     detect_table_version,
     list_ver_from,
 )
-from ..util.converter.yaml_upgrade import YamlUpgradeError, upgrade_yaml, upgrade_soil_observation
+from ..util.converter.yaml import _resolve_canonical_runcontrol
+from ..util.converter.yaml_upgrade import (
+    YamlUpgradeError,
+    _protect_input,
+    capture_upgrade_log,
+    upgrade_soil_observation,
+    upgrade_yaml,
+)
 from .json_envelope import (
     EXIT_OK,
     EXIT_USER_ERROR,
@@ -43,9 +51,8 @@ except ImportError:
         "- ``RunControl.nml`` / ``.nml``: legacy SUEWS table set\n"
         "- ``.csv`` / ``.pkl``: df_state snapshot\n"
         "- ``.yml`` / ``.yaml``: older-release YAML (cross-release upgrade)\n\n"
-        "Pass ``-f``/``--from`` to disambiguate the source version when auto-detection "
-        "is ambiguous (table releases for .nml inputs; release tag or schema "
-        "version for .yml inputs)."
+        "For YAML with a missing or reused schema label, conversion requires "
+        "a unique match against released inputs. Use -f <release tag> to override."
     ),
 )
 @click.option(
@@ -55,8 +62,8 @@ except ImportError:
     show_default="auto-detect",
     help=(
         "Source version. For .nml inputs pick a table release (e.g. 2024a); "
-        "for .yml inputs pass a supy release tag (e.g. 2026.1.28) or a "
-        "schema version."
+        "for YAML, supply a schema version or override content-based inference "
+        "with a release tag (e.g. -f 2026.1.28)."
     ),
     required=False,
     default=None,
@@ -110,6 +117,7 @@ except ImportError:
     show_default=True,
     help="Output format. 'json' emits the standard SUEWS envelope on stdout.",
 )
+@click.option("--json", "json_output", is_flag=True, help="Shorthand for --format json.")
 @click.option("--forcing", type=click.Path(exists=True, dir_okay=False), help="Legacy forcing table for coordinated soil conversion.")
 @click.option("--forcing-output", type=click.Path(dir_okay=False), help="New canonical forcing table.")
 @click.option("--manifest", type=click.Path(dir_okay=False), help="New JSON conversion manifest.")
@@ -141,6 +149,7 @@ def convert_table_cmd(  # noqa: PLR0912, PLR0915
     forcing=None, forcing_output=None, manifest=None, source_contract=None,
     source_unit=None, layer_top=None, layer_depth=None,
     legacy_depth_is_thickness=False, drop_legacy=False, dry_run=False,
+    *, json_output: bool = False,
 ) -> None:
     """Convert any supported SUEWS input to a current-schema YAML.
 
@@ -162,7 +171,7 @@ def convert_table_cmd(  # noqa: PLR0912, PLR0915
         suews-convert -i old.yml -o new.yml -f 2026.1.28
     """
     started_at = _now_iso()
-    json_mode = output_format.lower() == "json"
+    json_mode = json_output or output_format.lower() == "json"
     command = _command_string()
     list_warnings: list[str] = []
 
@@ -221,7 +230,7 @@ def convert_table_cmd(  # noqa: PLR0912, PLR0915
                     legacy_depth_is_thickness=legacy_depth_is_thickness,
                     drop_legacy=drop_legacy, dry_run=dry_run,
                 )
-        except (YamlUpgradeError, ValueError, TypeError, OSError) as exc:
+        except (YamlUpgradeError, ValueError, TypeError, OSError, yaml.YAMLError) as exc:
             if json_mode:
                 _emit_error(str(exc), command=command, started_at=started_at, data={})
             raise click.ClickException(str(exc)) from exc
@@ -237,7 +246,12 @@ def convert_table_cmd(  # noqa: PLR0912, PLR0915
     # Detect input type from file
     try:
         input_type = detect_input_type(input_path)
-    except ValueError as e:
+        if input_type == "nml":
+            # Version detection also reads the directory's control file.
+            input_path = _resolve_canonical_runcontrol(input_path)
+        if input_type != "yaml":
+            _protect_input(input_path, output_path)
+    except (ValueError, OSError, YamlUpgradeError) as e:
         if json_mode:
             _emit_error(
                 str(e),
@@ -266,12 +280,14 @@ def convert_table_cmd(  # noqa: PLR0912, PLR0915
             with (
                 silent_supy_logger() if json_mode else nullcontext(),
                 redirect_stdout(StringIO()) if json_mode else nullcontext(),
+                (capture_upgrade_log(warnings_only=True) if json_mode else nullcontext([])) as advisories,
             ):
                 upgrade_yaml(
                     input_path=input_path,
                     output_path=output_path,
                     from_ver=fromVer,
                 )
+            list_warnings.extend(dict.fromkeys(m for m in advisories if m not in list_warnings))
         except YamlUpgradeError as e:
             if json_mode:
                 _emit_error(

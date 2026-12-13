@@ -32,14 +32,29 @@ import pytest
 import yaml
 
 from supy.cmd.suews_cli import cli
+from supy.data_model.core._yaml_io import safe_dump_yaml  # ruff: ignore[import-private-name]
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.validation import validate_config
+from supy.util.converter.yaml_upgrade import YamlUpgradeError
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
 _SAMPLE_DIR = files("supy") / "sample_data"
 _FORCING_NAME = "Kc_2012_data_60.txt"
 _BASE = yaml.safe_load((_SAMPLE_DIR / "sample_config.yml").read_text(encoding="utf-8"))
+_RELEASE = yaml.safe_load(
+    (Path(__file__).parents[1] / "fixtures" / "release_configs" / "2026.6.5.yml").read_text(
+        encoding="utf-8"
+    )
+)
+
+
+def _release_config() -> dict:
+    """Use the actual reused-label release shape with the available forcing year."""
+    cfg = copy.deepcopy(_RELEASE)
+    for key in ("start_time", "end_time"):
+        cfg["model"]["control"][key] = _BASE["model"]["control"][key]
+    return cfg
 
 
 def _paved(cfg: dict) -> dict:
@@ -121,6 +136,15 @@ _CASES: list[tuple[str, Callable[[dict], None], str | None]] = [
 ]
 _LOADS = {"sample_unchanged", "forcing_file_labelled_2026_5"}
 
+# Raw YAML is needed to express merge edges without flattening them on dump.
+_MERGES = {
+    "r25_direct_self_merge": "*model",
+    "r25_sequence_self_merge": "[*model, {}]",
+    "r25_indirect_merge_cycle": "&other {<<: *model}",
+}
+_LOADS.update({"r25_direct_self_merge", "r25_sequence_self_merge"})
+
+
 _ROUTES: dict[str, list[str] | None] = {
     "library": None,
     "command": [],
@@ -131,7 +155,7 @@ _ROUTES: dict[str, list[str] | None] = {
 
 
 def _write(tmp_path: Path, edit: Callable[[dict], None], label: str | None) -> Path:
-    cfg: dict[str, Any] = copy.deepcopy(_BASE)
+    cfg: dict[str, Any] = _release_config() if label == "2026.5" else copy.deepcopy(_BASE)
     edit(cfg)
     if label is None:
         cfg.pop("schema_version", None)
@@ -139,7 +163,7 @@ def _write(tmp_path: Path, edit: Callable[[dict], None], label: str | None) -> P
         cfg["schema_version"] = label
     (tmp_path / _FORCING_NAME).write_bytes((_SAMPLE_DIR / _FORCING_NAME).read_bytes())
     path = tmp_path / "config.yml"
-    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    path.write_text(safe_dump_yaml(cfg, sort_keys=False), encoding="utf-8")
     return path
 
 
@@ -164,23 +188,42 @@ def _route_refuses(route: str, path: Path) -> bool:
     return result.exit_code == 1
 
 
+def _write_case(tmp_path: Path, case: str) -> Path:
+    if case in _MERGES:
+        path = _write(tmp_path, _unchanged, "keep")
+        text = path.read_text(encoding="utf-8")
+        assert "model:\n" in text
+        merged = text.replace("model:\n", f"model: &model\n  <<: {_MERGES[case]}\n", 1)
+        path.write_text(merged, encoding="utf-8")
+        return path
+    edit, label = next((e, lab) for name, e, lab in _CASES if name == case)
+    return _write(tmp_path, edit, label)
+
+
+@pytest.fixture(scope="module", params=[name for name, _, _ in _CASES] + list(_MERGES))
+def loader_case(request, tmp_path_factory):
+    """Write each input and obtain its loader verdict once for all five routes."""
+    case = request.param
+    path = _write_case(tmp_path_factory.mktemp(case), case)
+    if case == "r25_indirect_merge_cycle":
+        with pytest.raises(YamlUpgradeError, match="recursive alias"):
+            SUEWSConfig.from_yaml(str(path))
+        return case, path, True
+    return case, path, _loader_refuses(path)
+
+
 @pytest.mark.parametrize("route", tuple(_ROUTES))
-@pytest.mark.parametrize(
-    ("case", "edit", "label"), _CASES, ids=[name for name, _, _ in _CASES]
-)
-def test_route_gives_the_loader_verdict(
-    tmp_path: Path,
-    case: str,
-    edit: Callable[[dict], None],
-    label: str | None,
-    route: str,
-) -> None:
+def test_route_gives_the_loader_verdict(loader_case, route: str) -> None:
     """The route refuses exactly when the loader refuses."""
-    path = _write(tmp_path, edit, label)
-    refused = _loader_refuses(path)
+    case, path, refused = loader_case
     # Pin the loader side too, so a case that stops exercising a refusal
     # (or a control that stops loading) fails here rather than passing.
     assert refused == (case not in _LOADS)
+    if case == "r25_indirect_merge_cycle" and route == "library":
+        # Graph failures stop validation before a report can be built.
+        with pytest.raises(YamlUpgradeError, match="recursive alias"):
+            validate_config(path, forcing="on")
+        return
     assert _route_refuses(route, path) == refused
 
 
@@ -192,8 +235,7 @@ def test_controls_have_no_errors_on_the_library(tmp_path: Path, case: str) -> No
     source checkout without the built bridge stops at ``config_runnable``),
     so the verdict is pinned to the two that carry no error.
     """
-    edit, label = next((e, lab) for name, e, lab in _CASES if name == case)
-    path = _write(tmp_path, edit, label)
+    path = _write_case(tmp_path, case)
     report = validate_config(path, forcing="on")
     assert report.errors == [], [(i.code, i.message) for i in report.errors]
     assert report.verdict in {"run_ready", "config_runnable"}
@@ -227,13 +269,13 @@ def test_every_older_spelling_gets_the_loader_verdict(
     on the in-memory library route; the hand-picked cases above cover the
     other routes.
     """
-    from test_validator_normalise import _parent, _sample  # noqa: PLC0415
+    from test_validator_normalise import _parent  # noqa: PLC0415
 
-    cfg = _sample()
+    cfg = copy.deepcopy(_BASE)
     parent = _parent(cfg, site)
     parent[older] = parent.pop(current)
     target = tmp_path / "config.yml"
-    target.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    target.write_text(safe_dump_yaml(cfg, sort_keys=False), encoding="utf-8")
     refused = _loader_refuses(target)
     assert (validate_config(cfg).verdict == "cannot_run") == refused
 
@@ -268,6 +310,40 @@ def _report_codes(envelope: dict) -> list[str]:
     return [issue["code"] for phase in report["phases"] for issue in phase["issues"]]
 
 
+def test_r13_hybrid_packaged_sample_is_refused(tmp_path: Path) -> None:
+    """Changing the forcing spelling leaves current-only physics in the sample."""
+    cfg = copy.deepcopy(_BASE)
+    assert "kdown_split_method" in cfg["model"]["physics"]
+    _forcing_file(cfg)
+    cfg["schema_version"] = "2026.5"
+    path = tmp_path / "hybrid.yml"
+    path.write_text(safe_dump_yaml(cfg, sort_keys=False), encoding="utf-8")
+    reason = "no release fits. Candidates: 2026.6.5"
+    for load, source in ((SUEWSConfig.from_yaml, path), (SUEWSConfig.from_dict, cfg)):
+        with pytest.raises(ValueError) as error:
+            load(source)
+        assert reason in str(error.value)
+
+    with pytest.warns(DeprecationWarning):
+        staged = validate_config(path, pipeline="A", write_outputs=True)
+    for report in (validate_config(path), validate_config(cfg), staged):
+        assert report.verdict == "cannot_run"
+        assert any(reason in issue.message for issue in report.errors), report.errors
+
+    for extra in _ROUTES.values():
+        if extra is None:
+            continue
+        exit_code, envelope = _cli_json(path, *extra)
+        assert exit_code == 1
+        assert envelope["data"]["verdict"] == "cannot_run"
+        if "--dry-run" in extra:
+            issues = envelope["errors"]
+        else:
+            phases = envelope["data"]["validation_report"]["phases"]
+            issues = [issue for phase in phases for issue in phase["issues"]]
+        assert any(reason in issue["message"] for issue in issues), issues
+
+
 def test_library_reports_one_notice_for_an_older_label(tmp_path: Path) -> None:
     path = _write(tmp_path, _forcing_file, "2026.5")
     report = validate_config(path)
@@ -277,9 +353,8 @@ def test_library_reports_one_notice_for_an_older_label(tmp_path: Path) -> None:
 
 
 def test_mapping_input_is_converted_and_left_unchanged(tmp_path: Path) -> None:
-    cfg = copy.deepcopy(_BASE)
+    cfg = _release_config()
     _forcing_file(cfg)
-    cfg["schema_version"] = "2026.5"
     before = copy.deepcopy(cfg)
     report = validate_config(cfg)
     assert cfg == before

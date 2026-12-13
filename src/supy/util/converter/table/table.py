@@ -187,7 +187,11 @@ def _requires_grid_layout(version):
 
 def _check_required_files(input_path, required_files):
     """Check if all required files exist."""
-    return all((input_path / f).exists() for f in required_files)
+    return all(
+        _find_runcontrol(input_path) is not None
+        if name.lower() == "runcontrol.nml" else (input_path / name).exists()
+        for name in required_files
+    )
 
 
 def _iter_matching_files(directory: Path, *patterns: str) -> list[Path]:
@@ -612,8 +616,11 @@ def _check_nml_parameters(input_path, check_nml):
     """
     input_path = Path(input_path)
     for nml_file, params in check_nml.items():
-        nml_path = input_path / nml_file
-        if not nml_path.exists():
+        nml_path = (
+            _find_runcontrol(input_path)
+            if nml_file.lower() == "runcontrol.nml" else input_path / nml_file
+        )
+        if nml_path is None or not nml_path.exists():
             return False
 
         try:

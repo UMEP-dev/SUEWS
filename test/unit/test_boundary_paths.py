@@ -310,6 +310,8 @@ def built(monkeypatch):
         return {}
 
     monkeypatch.setattr(yaml.SafeLoader, "construct_document", record)
+    if hasattr(yaml, "CSafeLoader"):
+        monkeypatch.setattr(yaml.CSafeLoader, "construct_document", record)
     return calls
 
 

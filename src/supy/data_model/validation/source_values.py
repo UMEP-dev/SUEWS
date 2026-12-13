@@ -121,13 +121,15 @@ def _read_source_uncached(pattern: str, raw: Any) -> Any:
 
 @lru_cache(maxsize=4096)
 def _read_source_cached(
-    pattern: str, kind: int, _val_type: type[Any], val: Any
+    pattern: str, kind: int, _val_type: type[Any], val: Any,
+    reference: tuple[tuple[str, str], ...] | None = None,
 ) -> Any:
     if kind == 0:
         return _read_source_uncached(pattern, val)
     if kind == 1:
         return _read_source_uncached(pattern, {"value": val})
-    return _read_source_uncached(pattern, {"value": val, "ref": None})
+    ref = None if reference is None else dict(reference)
+    return _read_source_uncached(pattern, {"value": val, "ref": ref})
 
 
 def read_source(pattern: str, raw: Any) -> Any:
@@ -145,15 +147,19 @@ def read_source(pattern: str, raw: Any) -> Any:
             inner = raw["value"]
             if _is_cacheable_scalar(inner):
                 return _read_source_cached(pattern, 1, type(inner), inner)
-        elif (
-            length == 2
-            and "value" in raw
-            and "ref" in raw
-            and raw["ref"] is None
-        ):
-            inner = raw["value"]
+        elif length == 2 and "value" in raw and "ref" in raw:
+            inner, ref = raw["value"], raw["ref"]
             if _is_cacheable_scalar(inner):
-                return _read_source_cached(pattern, 2, type(inner), inner)
+                if ref is None:
+                    return _read_source_cached(pattern, 2, type(inner), inner)
+                # Keep the complete reference in the key: an extra or
+                # ill-typed field can change the model's verdict. Bound
+                # retained text and never cache a mutable mapping.
+                if type(ref) is dict and len(ref) <= 3 and all(
+                    type(k) is str and type(v) is str and len(k) + len(v) <= 512
+                    for k, v in ref.items()
+                ):
+                    return _read_source_cached(pattern, 2, type(inner), inner, tuple(ref.items()))
     return _read_source_uncached(pattern, raw)
 
 

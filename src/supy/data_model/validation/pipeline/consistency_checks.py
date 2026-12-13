@@ -10,10 +10,10 @@ import os
 import re
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 import yaml
 
-from ...core._yaml_io import safe_load_yaml
+from ...core._yaml_io import load_validation_yaml as safe_load_yaml
 from ...core.field_names import folded_leaves
 from ...core.physics_families import read_physics_key
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
@@ -396,8 +396,8 @@ def validate_phase_c(
     issues: list[Issue] = []
 
     try:
-        from pydantic import ValidationError
         from supy.data_model import SUEWSConfig
+        from supy.util.converter.yaml_upgrade import YamlUpgradeError  # ruff: ignore[import-outside-top-level]
         from supy.data_model.core.config import _legacy_yaml_key_suggestion
     except ImportError as exc:
         issues.append(
@@ -429,7 +429,7 @@ def validate_phase_c(
         try:
             with open(input_yaml_file, encoding="utf-8") as fh:
                 loaded = safe_load_yaml(fh)
-        except (OSError, yaml.YAMLError, ValueError) as exc:
+        except (OSError, yaml.YAMLError, ValueError, YamlUpgradeError) as exc:
             issues.append(
                 Issue(
                     phase="C",
@@ -921,7 +921,7 @@ def generate_phase_c_report(
                         # Try to get GRIDID for first site as fallback
                         try:
                             with open(input_yaml_file, "r", encoding="utf-8") as f:
-                                yaml_data = yaml.safe_load(f)
+                                yaml_data = safe_load_yaml(f)
                             if (
                                 "sites" in yaml_data
                                 and isinstance(yaml_data["sites"], list)

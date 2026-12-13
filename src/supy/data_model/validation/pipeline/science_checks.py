@@ -30,7 +30,7 @@ import yaml
 
 # Import from validation package
 from .. import logger_supy
-from ...core._yaml_io import safe_load_yaml
+from ...core._yaml_io import load_validation_yaml as safe_load_yaml
 from ...core.field_errors import InvalidFieldValue
 from ..applicability import (
     canonical_switch_path,

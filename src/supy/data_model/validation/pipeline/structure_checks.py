@@ -20,7 +20,7 @@ from pydantic_core import PydanticUndefined
 import yaml
 
 from .report_writer import REPORT_WRITER
-from ...core._yaml_io import safe_dump_yaml, safe_load_yaml
+from ...core._yaml_io import load_validation_yaml as safe_load_yaml, safe_dump_yaml
 from ...core.model import (
     DEPRECATED_STEBBS_SWITCHES,
     REQUIRED_PHYSICS_OPTIONS,

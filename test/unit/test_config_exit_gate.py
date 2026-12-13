@@ -162,20 +162,16 @@ def test_mapping_put_in_place_of_a_site_is_checked(config, tmp_path):
     assert not (tmp_path / "out.yml").exists()
 
 
-def test_schema_version_is_checked_as_given(config, tmp_path):
-    """The re-validation checks the schema version the configuration holds.
-
-    The message is not compared with the loader's: for a non-string version
-    the loader stops earlier, in its compatibility log line, with a bare
-    ``TypeError`` (reported outside this change). The export skips that log
-    line and refuses through the field's own check instead.
-    """
+def test_schema_version_is_checked_as_given(config, _sample_raw, tmp_path):
+    """Refuse invalid version metadata identically on load and export."""
     changed = config.model_copy(update={"schema_version": []})
-
-    with pytest.raises(
-        ValueError, match=r"schema_version\n\s+Input should be a valid string"
-    ):
+    raw = copy.deepcopy(_sample_raw)
+    raw["schema_version"] = []
+    with pytest.raises(ValueError, match="schema_version must be a string or a numeric YAML label") as at_load:
+        SUEWSConfig.from_dict(raw)
+    with pytest.raises(type(at_load.value)) as at_export:
         changed.to_yaml(str(tmp_path / "out.yml"))
+    assert str(at_export.value) == str(at_load.value)
     assert not (tmp_path / "out.yml").exists()
 
 

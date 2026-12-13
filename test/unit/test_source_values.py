@@ -178,6 +178,15 @@ def test_reader_gives_the_state_the_model_gives(sample, pattern):
     assert counts["other"] <= _MAX_OTHER, other
 
 
+def test_source_reference_is_part_of_the_cached_verdict():
+    raw = {"value": 3, "ref": {"desc": "survey"}}
+    assert read_source(NLAYER, raw) == 3
+    raw["ref"]["unknown"] = "field"
+    assert read_source(NLAYER, raw) is REFUSED
+    del raw["ref"]["unknown"]
+    assert read_source(NLAYER, raw) == 3
+
+
 def test_omitted_source_takes_the_model_default(sample):
     """Omitted sources read as the default the built model holds."""
     mapping = copy.deepcopy(sample)

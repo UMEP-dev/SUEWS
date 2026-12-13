@@ -9,7 +9,7 @@ from typing import (
 from pydantic import BaseModel
 from collections.abc import Mapping
 import pandas as pd
-import yaml
+from ...core._yaml_io import load_validation_yaml
 from datetime import datetime, timedelta
 import pytz
 
@@ -113,7 +113,7 @@ def load_user_yaml_normalised(path: str) -> Any:
         The parsed YAML with hourly and ten-minute profile keys made canonical.
     """
     with open(path, "r", encoding="utf-8") as f:
-        data = yaml.safe_load(f)
+        data = load_validation_yaml(f)
     data, _ = normalise_hourly_profile_keys_in_raw_config(data)
     data, _ = normalise_ten_minute_profile_keys_in_raw_config(data)
     return data
@@ -229,7 +229,7 @@ def _is_stebbs_nested_block(entry):
     return (
         isinstance(entry, Mapping)
         and not _is_stebbs_refvalue_scalar(entry)
-        and any(key in entry for key in _STEBBS_NESTED_KEYS)
+        and (not entry or any(key in entry for key in _STEBBS_NESTED_KEYS))
     )
 
 

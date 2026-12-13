@@ -3492,11 +3492,13 @@ def test_r30_short_june_hdd(tmp_path, wrapped, route, june_lineage):
     assert not dest.exists()
 
 
-def test_r30_complete_june_hdd(tmp_path):
+@pytest.mark.parametrize("wrapper", ["bare", None, {"desc": "test"}])
+def test_r30_complete_june_hdd(tmp_path, wrapper):
     data = release_document("2026.6.5")
-    del data["schema_version"]
     values = [13.5] + [0.0] * 11
-    data["sites"][0]["initial_states"]["hdd_id"] = values
+    data["sites"][0]["initial_states"]["hdd_id"] = values if wrapper == "bare" else {"value": values, "ref": wrapper}
+    assert SUEWSConfig.from_dict(deepcopy(data)).sites[0].initial_states.hdd_id.to_list() == values
+    del data["schema_version"]
     src, dest = tmp_path / "june.yml", tmp_path / "current.yml"
     src.write_text(safe_dump_yaml(data), encoding="utf-8")
     upgrade_yaml(src, dest)
@@ -3592,3 +3594,23 @@ def test_r31_explicit_null_sites_raises_validation_error():
         err["loc"] == ("sites",) and err["type"] == "list_type"
         for err in exc_info.value.errors()
     )
+
+
+def test_r32_implicit_migrate_output_preserves_existing_file(tmp_path):
+    src = tmp_path / "old.yaml"
+    src.write_bytes(_R24_INPUT)
+    existing = src.with_suffix(".migrated.yml")
+    existing.write_bytes(b"keep-me")
+    with pytest.raises(FileExistsError):
+        migrate_config_file(str(src))
+    assert existing.read_bytes() == b"keep-me"
+
+
+def test_r32_schema_migrate_json_unknown_target_envelope(tmp_path):
+    src = tmp_path / "old.yaml"
+    src.write_bytes(_R24_INPUT)
+    result = CliRunner().invoke(cli, ["schema", "migrate", str(src), "--format", "json", "--target-version", "2099.1"])
+    assert result.exit_code == 1
+    payload = json.loads(result.stdout)
+    assert payload["status"] == "error"
+    assert "2099.1" in str(payload["errors"])

@@ -141,10 +141,10 @@ as its own leaf issue. [decision: software maintainer, 2026-12-02] [procedure: P
 
 The parent issue carries the maintainer summary, the overall "Done", and the
 preserved original report and raiser attribution. Before creating sub-issues for
-a `needs-split` issue or umbrella, present one compact, privacy-scrubbed table
-(no private tracker IDs, local paths, private host names, or external
-`@`-mentions) together with the body each child will get, drafted from the
-child template below (`triage-issue` uses this exact format): [decision: software maintainer, 2026-12-02; amended 2026-12-13]
+a `needs-split` issue or umbrella, present one compact table together with the
+body each child will get, drafted from the child template below, both
+privacy-scrubbed (no private tracker IDs, local paths, private host names, or
+external `@`-mentions); `triage-issue` uses this exact format. [decision: software maintainer, 2026-12-02; amended 2026-12-13]
 
 | Column | Content |
 |---|---|
@@ -164,7 +164,7 @@ approved Done cell is its acceptance criterion. Child body template (zero
 <What is wrong or missing and what this issue changes, in a few sentences a contributor can act on without reading the parent.>
 
 **Context**
-<Why it matters, the maintainer decisions it carries (with links), the code or files involved, and what has already landed.>
+<Why it matters, the maintainer decisions it carries (with links), and the code or files involved.>
 
 **Proposed scope / acceptance criteria**
 
@@ -181,20 +181,23 @@ Done (approved in <link to approval comment>[, amended in <link>, <link>]):
 - **The approval comment holds every body it approves.** The comment that
   records the table also carries each child's drafted body (for example one
   `<details>` block per child), so the `approved in` link points at the text
-  that was approved. Description and Context add no fact that is not in the
+  that was approved. When the bodies do not fit in one comment, continuation
+  comments with the same approver name and date carry the rest, and each
+  child's link points at the comment that holds its body. Description and Context add no fact that is not in the
   parent, its linked decisions or the tree, and no scope or acceptance
   criterion beyond the Done line. [decision: software maintainer, 2026-12-13]
 - **Two substitutions after approval.** When the children are created, the
   `approved in` link and the numbers of sibling issues (referred to by their
   table title until they exist) are filled in; nothing else in the approved
   body changes. [procedure: Principle 2]
-- **One place for amendments.** A later Done amendment is posted on the parent
-  with approver name and date like the table. Its approval covers one edit of
-  each child it names: the Done text is replaced and the amendment's link is
-  added to the `amended in` list, which is the only place the body records
-  amendments. If the amendment makes the child's Description or Context wrong,
-  the amendment comment carries the revised text and its approval covers that
-  too. [decision: software maintainer, 2026-12-13]
+- **One place for amendments.** Any later change to a child's body (a new Done
+  line, or Description, Context or Related that events have made wrong) is an
+  amendment: a delta table posted on the parent with approver name and date,
+  carrying the revised text. Its approval covers posting that comment and one
+  edit of each child it names, in which the revised text replaces the old and
+  the amendment's link is added to the `amended in` list, the only place the
+  body records amendments. Progress (what has landed, which PR is open) goes in
+  comments, not in the body. [decision: software maintainer, 2026-12-13]
 - **A child that needs its own split becomes an umbrella.** When a child's
   Done line needs more PRs than the leaf split bound allows ("A right-sized
   issue" above), decompose that child under this same procedure before work
@@ -203,9 +206,9 @@ Done (approved in <link to approval comment>[, amended in <link>, <link>]):
 
 (origin: the #2618 children, whose minimal bodies gave a contributor no problem statement or context, recorded amendments in two styles, and let #2622 run as unnamed waves, 13 Dec 2026; recognised from drafted child bodies and amendment comments before `gh issue create` or a body-modifying `gh issue edit`, and during `/triage-issue`)
 
-Maintainer approval of the table and the child bodies (recorded by posting the
-scrubbed table and the bodies with approver name and date as a comment on the
-parent issue) covers exactly four actions: (1) posting that comment on the
+Maintainer approval of the table and the child bodies drafted with it
+(recorded by posting the scrubbed table and the bodies with approver name and
+date as a comment on the parent issue) covers exactly four actions: (1) posting that comment on the
 parent, (2) creating each listed sub-issue with its approved body, (3) linking them via GitHub
 native `Sub-issues`, and (4) updating and ticking the parent body checklist
 (`- [ ] #N <task-id>: <title>`) as each leaf closes. Approval **never** covers

@@ -1,8 +1,7 @@
 """Inner half of the configuration-schema freezer (gh#2733).
 
-Runs inside the Python environment of the release being frozen. At import
-it needs only the standard library, so the outer script can load it too; at
-run time it imports that release's own ``supy`` and ``pydantic``, and it
+Runs inside the Python environment of the release being frozen. It shares the
+checkout's JSON Schema helpers with the outer script. At run time it imports that release's own ``supy`` and ``pydantic``, and it
 tolerates the module layout of every release since 2025.10.15
 (``supy.data_model.schema`` before the 2026.6 cycle,
 ``supy.data_model.configuration`` after it).
@@ -31,51 +30,25 @@ import importlib
 import json
 import logging
 from pathlib import Path
+import runpy
 import sys
 from typing import Any
 import warnings
 
-ROOT = "#"
-
-# Every JSON Schema keyword whose value holds schemas, in draft-07 and
-# 2020-12 (with 2019-09's contentSchema), and the forms its value may take:
-#   schema       one schema (an object or a boolean);
-#   list         an array of schemas;
-#   map          an object of name -> schema;
-#   schema|list  items: one schema, or draft-07's array of schemas;
-#   dependencies draft-07: name -> a schema, or an array of property names.
-# The walker follows these keywords only, so literal data (default,
-# examples, const, enum) and the exports' own annotations (unit,
-# display_name, ...) are never read as schemas. A keyword of this table
-# whose value takes any other form is refused, not skipped.
-SCHEMA_FORMS: dict[str, str] = {
-    "additionalItems": "schema",
-    "additionalProperties": "schema",
-    "allOf": "list",
-    "anyOf": "list",
-    "contains": "schema",
-    "contentSchema": "schema",
-    "definitions": "map",
-    "$defs": "map",
-    "dependencies": "dependencies",
-    "dependentSchemas": "map",
-    "else": "schema",
-    "if": "schema",
-    "items": "schema|list",
-    "not": "schema",
-    "oneOf": "list",
-    "patternProperties": "map",
-    "prefixItems": "list",
-    "properties": "map",
-    "propertyNames": "schema",
-    "then": "schema",
-    "unevaluatedItems": "schema",
-    "unevaluatedProperties": "schema",
-}
-
-
-class UnhandledSchemaForm(ValueError):
-    """A schema keyword holds a value of a form the walker does not handle."""
+# Load the checkout's pointer walker without importing the current SuPy
+# models into the isolated release interpreter (which runs with -P).
+_helpers = runpy.run_path(str(
+    Path(__file__).resolve().parents[2] / "src/supy/data_model/configuration/frozen_schema.py"
+))
+ROOT = _helpers["ROOT"]
+SCHEMA_FORMS = _helpers["SCHEMA_FORMS"]
+UnhandledSchemaForm = _helpers["UnhandledSchemaForm"]
+_is_schema = _helpers["_is_schema"]
+_children = _helpers["_children"]
+pointer_tokens = _helpers["pointer_tokens"]
+pointer = _helpers["pointer"]
+resolve_pointer = _helpers["resolve_pointer"]
+schema_locations = _helpers["schema_locations"]
 
 
 def canonical_bytes(obj: Any) -> bytes:
@@ -84,63 +57,25 @@ def canonical_bytes(obj: Any) -> bytes:
     return (text + "\n").encode("ascii")
 
 
-def _is_schema(value: Any) -> bool:
-    return isinstance(value, (dict, bool))
-
-
-def _children(node: dict[str, Any], path: str):
-    """Yield ``(subschema, pointer)`` for the schemas directly under ``node``."""
-    for key, form in SCHEMA_FORMS.items():
-        if key not in node:
-            continue
-        value, where = node[key], f"{path}/{key}"
-        if _is_schema(value) and form in {"schema", "schema|list"}:
-            yield value, where
-        elif isinstance(value, list) and form in {"list", "schema|list"}:
-            if not all(_is_schema(item) for item in value):
-                raise UnhandledSchemaForm(
-                    f"{where} holds an array item that is not a schema"
-                )
-            yield from ((item, f"{where}/{i}") for i, item in enumerate(value))
-        elif isinstance(value, dict) and form == "map":
-            for name, sub in value.items():
-                if not _is_schema(sub):
-                    raise UnhandledSchemaForm(f"{where}/{name} is not a schema")
-                yield sub, f"{where}/{name}"
-        elif isinstance(value, dict) and form == "dependencies":
-            for name, sub in value.items():
-                if _is_schema(sub):
-                    yield sub, f"{where}/{name}"
-                elif not (
-                    isinstance(sub, list) and all(isinstance(n, str) for n in sub)
-                ):
-                    raise UnhandledSchemaForm(
-                        f"{where}/{name} is neither a schema nor a list of names"
-                    )
-        else:
-            raise UnhandledSchemaForm(
-                f"{where} has a form the walker does not handle "
-                f"({type(value).__name__}; expected {form})"
-            )
+def definition_name(ref: str) -> str:
+    """Require a direct reference to one definition in the input generator."""
+    tokens = pointer_tokens(ref)
+    if len(tokens) != 2 or tokens[0] != "$defs":
+        raise ValueError(f"expected a direct definition reference, got {ref!r}")
+    return tokens[1]
 
 
 def _walk(node: Any, path: str):
-    """Yield ``(schema, pointer)`` for ``node`` and every schema below it.
-
-    Raises ``UnhandledSchemaForm`` for a keyword of ``SCHEMA_FORMS`` whose
-    value is not of a form listed there.
-    """
-    if not isinstance(node, dict):
-        return
-    yield node, path
-    for child, pointer in list(_children(node, path)):
-        yield from _walk(child, pointer)
+    """Closure edits only object-valued schemas."""
+    for child, child_path in schema_locations(node, path):
+        if isinstance(child, dict):
+            yield child, child_path
 
 
 def _def_name(pointer: str) -> str:
     """The def a pointer lies in (``#`` for the root)."""
-    parts = pointer.split("/")
-    for i in range(len(parts) - 2, 0, -1):
+    parts = pointer_tokens(pointer)
+    for i in range(len(parts) - 2, -1, -1):
         if parts[i] in ("$defs", "definitions"):
             return parts[i + 1]
     return ROOT
@@ -162,20 +97,12 @@ NOT_CLOSABLE_UNDER = (
 )
 
 
-def _local_ref(schema_doc: dict[str, Any], ref: Any, path: str):
-    """Resolve a local JSON Pointer, refusing references we cannot inspect."""
-    if not isinstance(ref, str) or not (ref == "#" or ref.startswith("#/")):
-        raise UnhandledSchemaForm(f"{path}: unsupported $ref {ref!r}")
-    target: Any = schema_doc
+def _local_ref(schema_doc, ref, path, locations):
+    """Keep the closure diagnostic tied to the referring schema."""
     try:
-        for encoded in ref[2:].split("/") if ref != "#" else []:
-            token = encoded.replace("~1", "/").replace("~0", "~")
-            target = target[int(token)] if isinstance(target, list) else target[token]
-    except (KeyError, IndexError, TypeError, ValueError) as exc:
-        raise UnhandledSchemaForm(f"{path}: unresolved $ref {ref!r}") from exc
-    if not _is_schema(target):
-        raise UnhandledSchemaForm(f"{path}: $ref {ref!r} is not a schema")
-    return target
+        return resolve_pointer(schema_doc, ref, locations)
+    except ValueError as exc:
+        raise UnhandledSchemaForm(f"{path}: {exc}") from exc
 
 
 def validate_structure(schema_doc: dict[str, Any]) -> None:
@@ -195,6 +122,7 @@ def validate_structure(schema_doc: dict[str, Any]) -> None:
     parent instance and cannot be closed independently. Property-name lists
     in draft-07 dependencies are not schemas and remain unaffected.
     """
+    locations = {path for _, path in schema_locations(schema_doc)}
     seen: set[tuple[int, str | None]] = set()
 
     def has_properties(node: Any, active: set[int]) -> bool:
@@ -204,7 +132,7 @@ def validate_structure(schema_doc: dict[str, Any]) -> None:
         if "properties" in node and _object_applicable(node):
             return True
         if "$ref" in node and has_properties(
-            _local_ref(schema_doc, node["$ref"], ROOT), active
+            _local_ref(schema_doc, node["$ref"], ROOT, locations), active
         ):
             return True
         return (
@@ -242,7 +170,7 @@ def validate_structure(schema_doc: dict[str, Any]) -> None:
             visit(child, pointer, context)
         target = None
         if "$ref" in node:
-            target = _local_ref(schema_doc, node["$ref"], path)
+            target = _local_ref(schema_doc, node["$ref"], path, locations)
             visit(target, f"{path}/$ref", under)
         conjuncts = [*node.get("allOf", [])]
         if target is not None:

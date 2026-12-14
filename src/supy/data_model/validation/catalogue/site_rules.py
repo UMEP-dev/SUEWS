@@ -746,7 +746,11 @@ def validate_irrigation_engine_inputs_present(
             }
         )
         null_fractions = (
-            _null_fraction_surfaces(props)
+            [
+                name
+                for name in _null_fraction_surfaces(props)
+                if (site.index, name) not in context.blocked_instances
+            ]
             if water_use_code == WATER_USE_MODELLED
             else []
         )
@@ -756,6 +760,12 @@ def validate_irrigation_engine_inputs_present(
             irrigation_values=values,
             null_irrigation_fraction_surfaces=null_fractions,
         ):
+            if (
+                issue.field.startswith("irrigation.")
+                and (site.index, issue.field.removeprefix("irrigation."))
+                in context.blocked_instances
+            ):
+                continue
             results.append(
                 ValidationResult(
                     status="ERROR",
@@ -771,6 +781,7 @@ def validate_irrigation_engine_inputs_present(
         faut = (
             _UNCOERCIBLE
             if irrigation is None
+            or (site.index, "faut") in context.blocked_instances
             else _field_value(irrigation, "irrigation", "faut")
         )
         if faut is not _UNCOERCIBLE:

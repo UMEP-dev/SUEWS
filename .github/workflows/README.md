@@ -150,7 +150,19 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
   `--tier "$TEST_TIER"`. A lane whose artefacts all ran on one CPU model that
   the baseline holds with at least five source runs is compared with baseline
   runs on that hardware kind; every other lane uses the two-band runner
-  estimator, and the job summary names the comparison each lane used (#2675). The baseline is stratified: top-level `lanes` hold the
+  estimator, and the job summary names the comparison each lane used (#2675).
+  The job also downloads the lane metrics of the successful `merge_group` run
+  of the commit the PR is merged onto (the first parent of the PR merge
+  commit; for a lane that run skipped, the nearest earlier first-parent
+  merge-queue run that recorded it: the base commit and up to seven before it) and, once
+  the base branch's script accepts `--base-run`, judges each
+  lane by its scaled total against that run's, so tests merged since the last
+  baseline refresh no longer count against the PR. The walk back stops at a
+  commit with no successful merge-queue run or with one older than 13 days
+  (artefacts expire after 14 and then drop out of the listing that tells a
+  skipped lane from a recorded one), and a lane a run recorded but
+  that fails to download is not taken from an older run; such a lane, or one
+  the base run cannot judge, falls back to the committed baseline (#2828). The baseline is stratified: top-level `lanes` hold the
   PR/merge-queue cohort used for `physics-core`, `standard`, and
   `physics-full`, while `tiers["all"]` holds the scheduled-nightly cohort
   selected only by `--tier all` (no CI job runs that yet; use it offline on

@@ -394,6 +394,71 @@ test('duration-guard section is one line when clean', () => {
   assert.match(zeroLine, /within \+0% of baseline/);
 });
 
+test('duration-guard section names the base run when lanes were judged against it (#2828)', () => {
+  const report = durationReport({});
+  const allBase = {
+    ...report,
+    lanes: Object.fromEntries(
+      Object.entries(report.lanes).map(([k, v]) => [k, { ...v, comparison: 'base-run' }])
+    ),
+  };
+  const line = durationGuardSection(allBase);
+  assert.match(line, /within \+10% of the base commit's run \(api \+0\.0%, physics \+0\.0%; runner-normalised\)/);
+
+  const mixed = {
+    ...report,
+    lanes: { ...report.lanes, api: { ...report.lanes.api, comparison: 'base-run' } },
+  };
+  assert.match(
+    durationGuardSection(mixed),
+    /within \+10% of each lane's reference \(api \+0\.0% vs base run, physics \+0\.0% vs baseline; runner-normalised\)/
+  );
+
+  const regressed = {
+    ...report,
+    ok: false,
+    lanes: {
+      ...report.lanes,
+      api: {
+        ...report.lanes.api,
+        comparison: 'base-run',
+        regressed: true,
+        scaled_total_seconds: 6084.0,
+        delta_ratio: 0.141,
+        delta_percent: 14.1,
+      },
+    },
+  };
+  const section = durationGuardSection(regressed);
+  assert.match(section, /\(6084\.0 s vs 5333\.2 s base run, threshold \+10%/);
+  assert.doesNotMatch(section, /s baseline, threshold/);
+
+  // The blocking form has no headline naming the reference, so its list of
+  // completed lanes labels each one, whichever reference it used.
+  const incomplete = {
+    ...mixed,
+    ok: false,
+    complete: false,
+    status: 'incomplete',
+    lanes: {
+      ...mixed.lanes,
+      native: {
+        lane: 'native',
+        status: 'unavailable',
+        scaled_total_seconds: null,
+        delta_percent: null,
+        regressed: false,
+        reason_code: 'insufficient_references',
+        reason_details: { artefact_count: 1, min_reference_matches: 5 },
+      },
+    },
+  };
+  assert.match(
+    durationGuardSection(incomplete),
+    /- Completed lane\(s\) within \+10%: api \+0\.0% vs base run, physics \+0\.0% vs baseline/
+  );
+});
+
 test('duration-guard section lists lane regressions and under-marked tests and says it blocks merge', () => {
   const section = durationGuardSection(DURATION_REGRESSION);
   assert.match(section, /\(blocks merge; /);

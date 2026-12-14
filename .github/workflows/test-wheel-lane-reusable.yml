@@ -299,4 +299,5 @@ jobs:
           name: ci-metrics-${{ matrix.cell.lane }}-${{ matrix.cell.python_version }}-${{ matrix.buildplat[1] }}-${{ matrix.buildplat[2] }}${{ matrix.cell.shard && format('-shard-{0}', matrix.cell.shard) || '' }}
           path: ci-metrics/*.json
           if-no-files-found: error
+          # build-publish_to_pypi.yml's BASE_RUN_MAX_AGE_DAYS must stay below this.
           retention-days: 14

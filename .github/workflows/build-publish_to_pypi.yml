@@ -1067,6 +1067,10 @@ jobs:
   # cohort in the calibrated Schema-2 baseline
   # (`scripts/lint/test_duration_baseline.json`), or leaves new/changed tests
   # over the repository's cost-marker thresholds without the matching marker.
+  # Where the successful merge_group run of the PR's base commit still has its
+  # lane metrics, the guard judges each lane against that run instead, so
+  # tests merged since the last baseline refresh are not charged to the PR
+  # (#2828); otherwise it falls back to the committed baseline.
   # It downloads both unsharded and N-sharded lane artefacts into separate
   # subdirectories (aggregating across shards after per-shard scaling), emits
   # annotations and a job summary, and updates the CI summary comment on
@@ -1106,6 +1110,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      # Read the base commit's merge-queue run and its artefacts (#2828).
+      actions: read
       pull-requests: write
       issues: write
     steps:
@@ -1192,10 +1198,136 @@ jobs:
           pattern: ci-metrics-physics-cp312-manylinux-x86_64*
           path: ci-metrics/physics
 
+      # The committed baseline is a snapshot of master, so tests merged after a
+      # refresh would count against every later PR (#2828). Fetch the lane
+      # metrics of the merge-queue run that tested the commit this PR is
+      # merged onto (the first parent of the PR merge commit), so the guard can
+      # judge the PR against that run instead. A merge-queue run skips the
+      # lanes a commit cannot affect (a docs- or rules-only commit runs no
+      # tests), and such a commit leaves those lanes' tests as its parent had
+      # them, so for each lane the step walks back along first parents (at
+      # most BASE_RUN_MAX_DEPTH commits) to the nearest successful merge-queue
+      # run that recorded it. Only a skipped lane is evidence that the commit
+      # left that lane alone, so the walk stops at a commit with no successful
+      # merge-queue run (a direct push, a stacked PR's parent branch) and does
+      # not walk past a lane the run recorded but whose download failed.
+      # GitHub stops listing an artefact once it expires (14 days), so a lane
+      # missing from an older run's listing may have expired rather than been
+      # skipped: the walk also stops at a run older than BASE_RUN_MAX_AGE_DAYS,
+      # a day inside the retention, where a listing is still complete. Each
+      # lane is downloaded into a staging directory and kept only when the
+      # download succeeds, so a failed download leaves nothing behind; the
+      # guard then decides per lane whether what arrived can judge it.
+      # Fail-soft: a lane with no such run (artefacts expired, a direct push,
+      # an API error) is judged against the committed baseline as before, and
+      # `found` stays unset when no lane arrived.
+      - name: Download the base commit's merge-queue metrics
+        id: base_run
+        if: steps.bypass.outputs.bypass != 'true'
+        continue-on-error: true
+        # Leave most of the job's ten minutes to the guard itself.
+        timeout-minutes: 3
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          MERGE_SHA: ${{ github.sha }}
+          WORKFLOW_FILE: build-publish_to_pypi.yml
+          BASE_RUN_MAX_DEPTH: '8'
+          # One day inside the 14-day retention-days of the ci-metrics
+          # uploads (test-source-lane-reusable.yml, test-wheel-lane-reusable.yml,
+          # build-wheels-reusable.yml, actions/build-suews); keep it below theirs.
+          BASE_RUN_MAX_AGE_DAYS: '13'
+        run: |
+          set -uo pipefail
+          fallback() {
+            echo "::notice title=Duration guard::$1; judging against the committed baseline."
+          }
+          first_parent() {
+            gh api "repos/${REPO}/commits/$1" --jq '.parents[0].sha'
+          }
+          if ! sha="$(first_parent "$MERGE_SHA")"; then
+            fallback "Could not look up the parents of ${MERGE_SHA}"
+            exit 0
+          fi
+          pending=(tooling unit native physics)
+          found=false
+          depth=0
+          while [ "${#pending[@]}" -gt 0 ] && [ "$depth" -lt "$BASE_RUN_MAX_DEPTH" ]; do
+            if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "Stopped at a commit with no usable parent after ${depth} step(s)."
+              break
+            fi
+            depth=$((depth + 1))
+            if ! run="$(gh api "repos/${REPO}/actions/workflows/${WORKFLOW_FILE}/runs?event=merge_group&head_sha=${sha}&status=success&per_page=1" --jq '.workflow_runs[0] // empty | "\(.id) \(.created_at)"')"; then
+              echo "Could not look up the merge-queue run of ${sha}; stopping the search."
+              break
+            fi
+            read -r run_id run_created <<<"$run"
+            if [[ ! "${run_id:-}" =~ ^[0-9]+$ ]]; then
+              echo "No successful merge-queue run for ${sha}; stopping the search."
+              break
+            fi
+            # Within the retention every artefact the run uploaded is still
+            # listed, so a lane missing from the listing was skipped.
+            if [[ ! "${run_created:-}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] \
+              || ! created="$(date -u -d "$run_created" +%s)" \
+              || [ $(( $(date -u +%s) - created )) -gt $(( BASE_RUN_MAX_AGE_DAYS * 86400 )) ]; then
+              echo "Merge-queue run ${run_id} of ${sha} is older than ${BASE_RUN_MAX_AGE_DAYS} days (or undated), so its artefacts may have expired; stopping the search."
+              break
+            fi
+            # Which lanes did this run record?
+            if ! recorded="$(gh api "repos/${REPO}/actions/runs/${run_id}/artifacts?per_page=100" --jq '.artifacts[].name')"; then
+              echo "Could not list the artefacts of merge-queue run ${run_id}; stopping the search."
+              break
+            fi
+            still=()
+            for lane in "${pending[@]}"; do
+              pattern="ci-metrics-${lane}-cp312-manylinux-x86_64*"
+              listed=false
+              while IFS= read -r name; do
+                # shellcheck disable=SC2053 # $pattern is a glob on purpose
+                if [[ "$name" == $pattern ]]; then listed=true; break; fi
+              done <<<"$recorded"
+              if [ "$listed" != true ]; then
+                still+=("$lane")
+                continue
+              fi
+              staging="base-metrics-staging/${lane}"
+              if gh run download "$run_id" -R "$REPO" -p "$pattern" \
+                  -D "$staging" >/dev/null 2>&1 \
+                && [ -n "$(find "$staging" -name '*.json' -print -quit 2>/dev/null)" ]; then
+                mkdir -p base-metrics
+                mv "$staging" "base-metrics/${lane}"
+                echo "Base ${lane} metrics: commit ${sha}, merge-queue run ${run_id}."
+                found=true
+              else
+                echo "Merge-queue run ${run_id} recorded ${lane} but its metrics could not be downloaded; that lane keeps the committed baseline."
+              fi
+            done
+            pending=("${still[@]}")
+            [ "${#pending[@]}" -eq 0 ] && break
+            if ! sha="$(first_parent "$sha")"; then
+              echo "Could not look up the parent of ${sha}; stopping the search."
+              break
+            fi
+          done
+          rm -rf base-metrics-staging
+          for lane in "${pending[@]}"; do
+            echo "No ${lane} metrics found within ${depth} base commit(s); that lane keeps the committed baseline."
+          done
+          if [ "$found" = true ]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            fallback "No merge-queue lane metrics found within ${depth} base commit(s)"
+          fi
+
       - name: Check runner-normalised test durations against baseline
         if: steps.bypass.outputs.bypass != 'true'
         shell: bash
         env:
+          # Set only when the base commit's merge-queue metrics were downloaded.
+          BASE_RUN_FOUND: ${{ steps.base_run.outputs.found || 'false' }}
           TESTS_FILES: ${{ needs.detect-changes.outputs.tests-content-files || needs.detect-changes.outputs.tests-files || '[]' }}
           # The ready PR tier selects which lanes are compared: under
           # physics-core the physics lane runs only its smoke witness, so the
@@ -1215,6 +1347,24 @@ jobs:
             args+=(--no-changed-test-files)
           else
             for f in "${files[@]}"; do args+=(--test-file "$f"); done
+          fi
+          # The base script may predate --base-run (#2828); then the guard
+          # judges against the committed baseline alone. Ask the script's own
+          # argument parser rather than searching its source: argparse lists
+          # each option at the start of a line, indented by two spaces. A
+          # script that cannot print its help is broken, not old, so the
+          # step fails instead of quietly dropping the base run.
+          if [ "$BASE_RUN_FOUND" = "true" ]; then
+            if ! guard_help="$(python scripts/lint/check_test_duration.py --help 2>&1)"; then
+              echo "::error title=Duration guard::The base branch's guard script failed to print its options."
+              printf '%s\n' "$guard_help"
+              exit 1
+            fi
+            if grep -qE -- '^  (-[A-Za-z]( [A-Z_]+)?, )?--base-run([ =,]|$)' <<<"$guard_help"; then
+              args+=(--base-run base-metrics)
+            else
+              echo "The base branch's guard script has no --base-run option; judging against the committed baseline."
+            fi
           fi
           python scripts/lint/check_test_duration.py ci-metrics \
             --baseline scripts/lint/test_duration_baseline.json \

@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -4784,4 +4785,631 @@ def test_base_run_with_two_spellings_of_one_test_is_not_used() -> None:
     )
     assert report.lanes["api"].comparison_reason.startswith(
         "base run not used: 1 test(s) measured more than once in the base run"
+    )
+
+
+def _duration_guard_steps() -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    workflow = yaml.safe_load(
+        (REPO_ROOT / ".github/workflows/build-publish_to_pypi.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    job = workflow["jobs"]["test_duration_guard"]
+    return job, job["steps"]
+
+
+def test_duration_guard_base_run_step_wiring() -> None:
+    """The base commit's merge-queue metrics are fetched fail-soft and reach --base-run via env (#2828)."""
+    job, steps = _duration_guard_steps()
+    assert job["permissions"]["actions"] == "read"
+
+    base_step = next(s for s in steps if s.get("id") == "base_run")
+    assert base_step["name"] == "Download the base commit's merge-queue metrics"
+    assert base_step["if"] == "steps.bypass.outputs.bypass != 'true'"
+    # Fail-soft: a missing base run must never block the PR.
+    assert base_step["continue-on-error"] is True
+    # ...nor use up the job's time before the guard runs.
+    assert base_step["timeout-minutes"] < job["timeout-minutes"]
+    assert base_step["env"] == {
+        "GH_TOKEN": "${{ github.token }}",
+        "REPO": "${{ github.repository }}",
+        "MERGE_SHA": "${{ github.sha }}",
+        "WORKFLOW_FILE": "build-publish_to_pypi.yml",
+        "BASE_RUN_MAX_DEPTH": "8",
+        "BASE_RUN_MAX_AGE_DAYS": "13",
+    }
+    assert "${{" not in base_step["run"]
+    assert (REPO_ROOT / ".github/workflows" / base_step["env"]["WORKFLOW_FILE"]).is_file()
+
+    check_step = next(
+        s
+        for s in steps
+        if s.get("name") == "Check runner-normalised test durations against baseline"
+    )
+    download_steps = [
+        s for s in steps if str(s.get("uses", "")).startswith("actions/download-artifact@")
+    ]
+    assert (
+        max(steps.index(dl) for dl in download_steps)
+        < steps.index(base_step)
+        < steps.index(check_step)
+    )
+    assert check_step["env"]["BASE_RUN_FOUND"] == (
+        "${{ steps.base_run.outputs.found || 'false' }}"
+    )
+
+
+_STUB_SECOND_PARENT = "f" * 40
+
+
+# The metrics artefacts of merge-queue run 49156133341 (13 Dec 2026), as
+# `gh api repos/UMEP-dev/SUEWS/actions/runs/49156133341/artifacts` lists them.
+_MERGE_QUEUE_METRICS_ARTEFACTS = (
+    "ci-metrics-native-cp312-manylinux-x86_64-shard-1-of-2",
+    "ci-metrics-native-cp312-manylinux-x86_64-shard-2-of-2",
+    "ci-metrics-native-cp312-win-AMD64",
+    "ci-metrics-os_compat-cp312-win-AMD64",
+    "ci-metrics-physics-cp312-manylinux-x86_64",
+    "ci-metrics-physics-cp312-manylinux-x86_64-shard-1-of-3",
+    "ci-metrics-physics-cp312-manylinux-x86_64-shard-2-of-3",
+    "ci-metrics-physics-cp312-manylinux-x86_64-shard-3-of-3",
+    "ci-metrics-physics-cp312-win-AMD64",
+    "ci-metrics-tooling-cp312-manylinux-x86_64",
+    "ci-metrics-unit-cp312-manylinux-x86_64-shard-1-of-2",
+    "ci-metrics-unit-cp312-manylinux-x86_64-shard-2-of-2",
+    "ci-metrics-workflow-49156133341",
+)
+
+
+def _write_gh_base_run_stub(bin_dir: Path, jq_bin: str) -> None:
+    """Stub `gh` that serves representative API JSON and applies the step's own ``--jq``.
+
+    ``STUB_PARENTS`` maps commits to first parents (``child:parent ...``); every
+    commit also lists a second parent, so a selector that picked the wrong
+    one would walk the wrong history.  ``STUB_RUNS`` maps commits to their
+    merge-queue run (``sha:run ...``), listed ahead of an older run that must
+    not be used.  ``STUB_RUN_LANES`` names the lanes each run recorded
+    (``run:lane,lane ...``; a run not named recorded all four); the run's
+    artefact listing names only those lanes, as GitHub's listing does within
+    the retention.  Runs named in ``STUB_OLD_RUNS`` were created 20 days ago,
+    past the retention; the rest now.  A lane a run did not record,
+    or one named in ``STUB_DOWNLOAD_FAIL`` (``run:lane ...``), fails to
+    download after leaving a partial file behind, as an interrupted
+    extraction would; one named in ``STUB_EMPTY_DOWNLOAD`` downloads with no
+    JSON in it.  ``STUB_ARTIFACTS_FAIL=1`` fails the artefact listing.
+    Downloads match the step's ``-p`` pattern against the artefact names of
+    a real merge-queue run, so a pattern that misses the shards or picks up
+    another platform shows.
+    """
+    gh_stub = bin_dir / "gh"
+    gh_stub.write_text(
+        "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n"
+        'printf "%s\\n" "$*" >> "${STUB_GH_LOG}"\n'
+        "lookup() {\n"
+        '  local key="$1" map="$2" pair\n'
+        '  for pair in $map; do [ "${pair%%:*}" = "$key" ] && { printf "%s" "${pair#*:}"; return 0; }; done\n'
+        "  return 1\n"
+        "}\n"
+        "jq_filter() {\n"
+        '  [ "${3:-}" = "--jq" ] || { echo "expected --jq" >&2; exit 98; }\n'
+        f'  "{jq_bin}" -r "$4"\n'
+        "}\n"
+        'if [ "$1" = "api" ] && [[ "$2" == repos/${REPO}/commits/* ]]; then\n'
+        '  sha="${2##*/}"\n'
+        '  [ "${STUB_PARENT_FAIL:-}" = "$sha" ] && { echo "api down" >&2; exit 17; }\n'
+        '  parent="$(lookup "$sha" "${STUB_PARENTS:-}" || true)"\n'
+        '  printf \'{"sha": "%s", "parents": [{"sha": "%s"}, {"sha": "%s"}]}\' \\\n'
+        '    "$sha" "$parent" "' + _STUB_SECOND_PARENT + '" | jq_filter "$@"\n'
+        "  exit 0\n"
+        "fi\n"
+        'if [ "$1" = "api" ] && [[ "$2" == repos/${REPO}/actions/workflows/build-publish_to_pypi.yml/runs\\?event=merge_group\\&head_sha=*\\&status=success\\&per_page=1 ]]; then\n'
+        '  [ "${STUB_RUNS_FAIL:-0}" = "1" ] && { echo "api down" >&2; exit 17; }\n'
+        '  sha="${2#*head_sha=}"; sha="${sha%%&*}"\n'
+        '  if run="$(lookup "$sha" "${STUB_RUNS:-}")"; then\n'
+        '    created="$(date -u +%Y-%m-%dT%H:%M:%SZ)"\n'
+        '    [[ " ${STUB_OLD_RUNS:-} " == *" ${run} "* ]] && created="$(date -u -d "20 days ago" +%Y-%m-%dT%H:%M:%SZ)"\n'
+        '    runs="{\\"id\\": ${run}, \\"created_at\\": \\"${created}\\"}, {\\"id\\": 40000000009, \\"created_at\\": \\"${created}\\"}"\n'
+        "  else\n"
+        '    runs=""\n'
+        "  fi\n"
+        '  printf \'{"workflow_runs": [%s]}\' "$runs" | jq_filter "$@"\n'
+        "  exit 0\n"
+        "fi\n"
+        'if [ "$1" = "api" ] && [[ "$2" == repos/${REPO}/actions/runs/*/artifacts\\?per_page=100 ]]; then\n'
+        '  [ "${STUB_ARTIFACTS_FAIL:-0}" = "1" ] && { echo "api down" >&2; exit 17; }\n'
+        '  run="${2#repos/${REPO}/actions/runs/}"; run="${run%%/*}"\n'
+        '  lanes="$(lookup "$run" "${STUB_RUN_LANES:-}" || echo tooling,unit,native,physics)"\n'
+        '  items=""\n'
+        f'  for name in {" ".join(_MERGE_QUEUE_METRICS_ARTEFACTS)}; do\n'
+        '    lane="${name#ci-metrics-}"; lane="${lane%%-*}"\n'
+        '    [[ ",${lanes}," == *",${lane},"* ]] || continue\n'
+        '    items="${items:+${items}, }{\\"name\\": \\"${name}\\"}"\n'
+        "  done\n"
+        '  printf \'{"artifacts": [%s]}\' "$items" | jq_filter "$@"\n'
+        "  exit 0\n"
+        "fi\n"
+        'if [ "$1" = "run" ] && [ "$2" = "download" ]; then\n'
+        '  run="$3"; pattern="$7"; dest="${9}"; matched=0\n'
+        '  lanes="$(lookup "$run" "${STUB_RUN_LANES:-}" || echo tooling,unit,native,physics)"\n'
+        f'  for name in {" ".join(_MERGE_QUEUE_METRICS_ARTEFACTS)}; do\n'
+        '    [[ "$name" == $pattern ]] || continue\n'
+        '    lane="${name#ci-metrics-}"; lane="${lane%%-*}"\n'
+        '    mkdir -p "${dest}/${name}"\n'
+        '    [[ " ${STUB_EMPTY_DOWNLOAD:-} " == *" ${run}:${lane} "* ]] && { matched=1; continue; }\n'
+        '    printf "{}\\n" > "${dest}/${name}/${name#ci-metrics-}.json"\n'
+        '    [[ ",${lanes}," == *",${lane},"* ]] || { echo "no artifact" >&2; exit 1; }\n'
+        '    [[ " ${STUB_DOWNLOAD_FAIL:-} " == *" ${run}:${lane} "* ]] && { echo "download failed" >&2; exit 1; }\n'
+        '    printf "%s\\n" "${run}" > "${dest}/${name}/run"\n'
+        "    matched=1\n"
+        "  done\n"
+        '  [ "$matched" = 1 ] || { echo "no artifact matches ${pattern}" >&2; exit 1; }\n'
+        "  exit 0\n"
+        "fi\n"
+        'echo "unexpected gh args: $*" >&2\n'
+        "exit 99\n",
+        encoding="utf-8",
+    )
+    gh_stub.chmod(gh_stub.stat().st_mode | stat.S_IXUSR)
+
+
+def test_duration_guard_base_run_step_finds_the_base_commit_run(
+    tmp_path: Path, workflow_bash_and_jq: tuple[str, str]
+) -> None:
+    """Each lane comes from the nearest first-parent merge-queue run that recorded it."""
+    bash_bin, jq_bin = workflow_bash_and_jq
+    # The step reads run dates with GNU `date -d`, as on the Linux runners.
+    gnu_date = subprocess.run(
+        ["date", "-u", "-d", "@0", "+%s"], capture_output=True, text=True, check=False
+    )
+    if gnu_date.returncode != 0 or gnu_date.stdout.strip() != "0":
+        pytest.skip("Requires GNU date (as on the Linux runners)")
+    _, steps = _duration_guard_steps()
+    base_step = next(s for s in steps if s.get("id") == "base_run")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _write_gh_base_run_stub(bin_dir, jq_bin)
+    merge, base, older, oldest = "b" * 40, "a" * 40, "c" * 40, "d" * 40
+    chain = f"{merge}:{base} {base}:{older} {older}:{oldest}"
+
+    def _run(case_id: str, **stub: str) -> tuple[int, str, str, str, Path]:
+        work = tmp_path / case_id
+        work.mkdir()
+        gh_out = work / "github_output"
+        gh_out.write_text("", encoding="utf-8")
+        log = work / "gh.log"
+        env = os.environ | {
+            "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+            "GH_TOKEN": "stub",
+            "REPO": "UMEP-dev/SUEWS",
+            "MERGE_SHA": merge,
+            "WORKFLOW_FILE": "build-publish_to_pypi.yml",
+            "BASE_RUN_MAX_DEPTH": base_step["env"]["BASE_RUN_MAX_DEPTH"],
+            "BASE_RUN_MAX_AGE_DAYS": base_step["env"]["BASE_RUN_MAX_AGE_DAYS"],
+            "GITHUB_OUTPUT": str(gh_out),
+            "STUB_GH_LOG": str(log),
+            "STUB_PARENTS": chain,
+            "STUB_RUNS": f"{base}:48600000001 {older}:48500000002",
+        } | stub
+        proc = subprocess.run(
+            [bash_bin, "-e", "-o", "pipefail", "-c", base_step["run"]],
+            cwd=work,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        calls = log.read_text(encoding="utf-8") if log.exists() else ""
+        return proc.returncode, gh_out.read_text(encoding="utf-8"), calls, proc.stdout, work
+
+    def _lane_runs(work: Path) -> dict[str, str]:
+        root = work / "base-metrics"
+        if not root.exists():
+            return {}
+        runs: dict[str, str] = {}
+        for lane in root.iterdir():
+            found = {
+                (art / "run").read_text(encoding="utf-8").strip()
+                for art in lane.iterdir()
+            }
+            assert len(found) == 1, (lane.name, found)
+            runs[lane.name] = found.pop()
+        return runs
+
+    all_lanes = ("tooling", "unit", "native", "physics")
+
+    # The base commit's run recorded every lane: all four come from it.
+    rc, out, calls, _, work = _run("found")
+    assert (rc, out) == (0, "found=true\n")
+    assert _lane_runs(work) == dict.fromkeys(all_lanes, "48600000001")
+    # Every Linux cp312 artefact of a lane, shards and the unsuffixed physics
+    # bundle included, and none from another platform.
+    downloaded = sorted(
+        art.name for lane in (work / "base-metrics").iterdir() for art in lane.iterdir()
+    )
+    assert downloaded == sorted(
+        name
+        for name in _MERGE_QUEUE_METRICS_ARTEFACTS
+        if "-cp312-manylinux-x86_64" in name
+    )
+    # The first parent is followed, never the second (the PR head).
+    assert _STUB_SECOND_PARENT not in calls
+    # The newest listed run is used, and the search stops once every lane is found.
+    assert "40000000009" not in calls
+    assert f"head_sha={older}" not in calls
+    assert not (work / "base-metrics-staging").exists()
+
+    # The base commit ran no tests (a rules-only change) and its parent ran
+    # only some lanes: each lane comes from the nearest run that recorded it.
+    rc, out, _, stdout, work = _run(
+        "walk_back",
+        STUB_RUNS=f"{base}:48600000001 {older}:48500000002 {oldest}:48400000003",
+        STUB_RUN_LANES="48600000001:none 48500000002:unit,native",
+    )
+    assert (rc, out) == (0, "found=true\n")
+    assert _lane_runs(work) == {
+        "unit": "48500000002",
+        "native": "48500000002",
+        "tooling": "48400000003",
+        "physics": "48400000003",
+    }
+    assert f"Base unit metrics: commit {older}" in stdout
+    assert not (work / "base-metrics-staging").exists()
+
+    # A commit with no merge-queue run (a direct push, a stacked pull
+    # request's parent branch) says nothing about which lanes it changed:
+    # the search stops there rather than borrowing an older run.
+    rc, out, calls, stdout, work = _run(
+        "no_run_on_base", STUB_RUNS=f"{older}:48500000002"
+    )
+    assert (rc, out) == (0, "")
+    assert not (work / "base-metrics").exists()
+    assert f"No successful merge-queue run for {base}; stopping the search." in stdout
+    assert f"head_sha={older}" not in calls
+
+    # GitHub drops expired artefacts from a run's listing, so an older run's
+    # listing cannot tell a skipped lane from an expired one: the search stops
+    # at a run past the retention, keeping what nearer runs supplied.
+    rc, out, calls, stdout, work = _run(
+        "old_run",
+        STUB_RUNS=f"{base}:48600000001 {older}:48500000002 {oldest}:48400000003",
+        STUB_RUN_LANES="48600000001:unit,native 48500000002:none",
+        STUB_OLD_RUNS="48500000002",
+    )
+    assert (rc, out) == (0, "found=true\n")
+    assert _lane_runs(work) == dict.fromkeys(("unit", "native"), "48600000001")
+    assert "Merge-queue run 48500000002 of " in stdout
+    assert "artefacts may have expired; stopping the search" in stdout
+    assert "actions/runs/48500000002/artifacts" not in calls
+    assert f"head_sha={oldest}" not in calls
+    rc, out, _, _, work = _run("old_base_run", STUB_OLD_RUNS="48600000001")
+    assert (rc, out) == (0, "")
+    assert not (work / "base-metrics").exists()
+
+    # A lane the run recorded but that fails to download, or downloads no
+    # JSON, keeps the committed baseline instead of coming from an older run.
+    rc, out, calls, stdout, work = _run(
+        "download_fails",
+        STUB_DOWNLOAD_FAIL="48600000001:unit",
+        STUB_EMPTY_DOWNLOAD="48600000001:tooling",
+    )
+    assert (rc, out) == (0, "found=true\n")
+    assert _lane_runs(work) == dict.fromkeys(("native", "physics"), "48600000001")
+    assert "run 48600000001 recorded unit but its metrics could not be downloaded" in stdout
+    assert "run 48600000001 recorded tooling but its metrics could not be downloaded" in stdout
+    assert f"head_sha={older}" not in calls
+    assert not (work / "base-metrics-staging").exists()
+
+    # The artefact listing failing ends the search cleanly with a notice.
+    rc, out, _, stdout, work = _run("artifacts_api_error", STUB_ARTIFACTS_FAIL="1")
+    assert (rc, out) == (0, "")
+    assert "Could not list the artefacts of merge-queue run 48600000001" in stdout
+    assert not (work / "base-metrics").exists()
+
+    # A lane no run within reach recorded keeps the committed baseline.
+    rc, out, _, stdout, work = _run(
+        "partial", STUB_RUN_LANES="48600000001:unit 48500000002:native"
+    )
+    assert (rc, out) == (0, "found=true\n")
+    assert sorted(_lane_runs(work)) == ["native", "unit"]
+    assert "No tooling metrics found within 3 base commit(s)" in stdout
+    assert "No physics metrics found" in stdout
+
+    # The walk stops at BASE_RUN_MAX_DEPTH commits.
+    rc, out, calls, stdout, _ = _run(
+        "depth", STUB_RUN_LANES="48600000001:none", BASE_RUN_MAX_DEPTH="1"
+    )
+    assert (rc, out) == (0, "")
+    assert f"head_sha={older}" not in calls
+    assert "No merge-queue lane metrics found within 1 base commit(s)" in stdout
+
+    # No run within reach recorded any lane: no found, nothing left behind.
+    rc, out, _, stdout, work = _run(
+        "expired", STUB_RUN_LANES="48600000001:none 48500000002:none"
+    )
+    assert (rc, out) == (0, "")
+    assert not (work / "base-metrics").exists()
+    assert "judging against the committed baseline" in stdout
+
+    # A parent that is not a full commit SHA is never put into a query.
+    rc, out, calls, _, _ = _run("bad_parent", STUB_PARENTS=f"{merge}:master;echo")
+    assert (rc, out) == (0, "")
+    assert "actions/workflows" not in calls
+
+    # Either API lookup failing ends the step cleanly with a notice; found stays unset.
+    rc, out, _, stdout, _ = _run("parent_api_error", STUB_PARENT_FAIL=merge)
+    assert (rc, out) == (0, "")
+    assert "Could not look up the parents of" in stdout
+    rc, out, calls, stdout, _ = _run("runs_api_error", STUB_RUNS_FAIL="1")
+    assert (rc, out) == (0, "")
+    assert "Could not look up the merge-queue run of" in stdout
+    assert "run download" not in calls
+
+
+_GUARD_STAND_IN = """\
+import argparse, json, sys
+# The real guard once said "--base-run" only in a comment like this one.
+parser = argparse.ArgumentParser()
+parser.add_argument("paths", nargs="*")
+for flag in ("--baseline", "--tier", "--json", "--markdown", "--test-file"):
+    parser.add_argument(flag)
+for flag in ("--no-changed-test-files", "--annotations"):
+    parser.add_argument(flag, action="store_true")
+{option}
+args = parser.parse_args()
+json.dump(sys.argv[1:], open({argv_file!r}, "w", encoding="utf-8"))
+"""
+
+
+@pytest.mark.parametrize(
+    ("found", "option", "expect_base_run"),
+    [
+        ("true", 'parser.add_argument("--base-run", action="append")', True),
+        ("true", "parser.add_argument('--base-run', action='append')", True),
+        ("true", "", False),
+        ("true", 'parser.add_argument("--base-run-extra")', False),
+        (
+            "true",
+            'parser.add_argument("--other", help="unlike --base-run, this does nothing")',
+            False,
+        ),
+        ("false", 'parser.add_argument("--base-run", action="append")', False),
+        ("true", 'parser.add_argument("-b", "--base-run", action="append")', True),
+    ],
+    ids=[
+        "accepts",
+        "accepts-single-quoted",
+        "comment-only",
+        "other-option",
+        "description-only",
+        "not-found",
+        "accepts-short-alias",
+    ],
+)
+def test_duration_guard_check_step_passes_base_run_only_when_usable(
+    tmp_path: Path,
+    workflow_bash_and_jq: tuple[str, str],
+    found: str,
+    option: str,
+    expect_base_run: bool,
+) -> None:
+    """--base-run is passed only with downloaded metrics and a base script whose parser takes it.
+
+    The stand-in scripts use a real argument parser, so one that does not
+    accept the option would fail the step if it were passed.
+    """
+    bash_bin, _ = workflow_bash_and_jq
+    _, steps = _duration_guard_steps()
+    check_step = next(
+        s
+        for s in steps
+        if s.get("name") == "Check runner-normalised test durations against baseline"
+    )
+    lint = tmp_path / "scripts" / "lint"
+    lint.mkdir(parents=True)
+    argv_file = tmp_path / "argv.json"
+    (lint / "check_test_duration.py").write_text(
+        _GUARD_STAND_IN.format(option=option, argv_file=str(argv_file)),
+        encoding="utf-8",
+    )
+    (lint / "test_duration_baseline.json").write_text("{}", encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "python").symlink_to(sys.executable)
+    env = os.environ | {
+        "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+        "TESTS_FILES": "[]",
+        "TEST_TIER": "physics-core",
+        "BASE_RUN_FOUND": found,
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
+    }
+    proc = subprocess.run(
+        [bash_bin, "-e", "-o", "pipefail", "-c", check_step["run"]],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    argv = json.loads(argv_file.read_text(encoding="utf-8"))
+    assert ("--base-run" in argv) is expect_base_run
+    if expect_base_run:
+        assert argv[argv.index("--base-run") + 1] == "base-metrics"
+
+
+@pytest.mark.parametrize(
+    ("help_line", "matches"),
+    [
+        ("  --base-run PATH       Lane metrics of the base commit's run.", True),
+        ("  --base-run=PATH", True),
+        ("  -b, --base-run PATH   Python 3.13 layout of a short alias.", True),
+        ("  -b PATH, --base-run PATH", True),
+        ("  --base-run-extra PATH", False),
+        ("  --tier TIER           Compare with --base-run output.", False),
+        ("                        [--base-run PATH]", False),
+    ],
+    ids=["plain", "equals", "alias-3.13", "alias-3.12", "longer", "help-text", "usage"],
+)
+def test_duration_guard_probe_reads_argparse_option_lines(
+    help_line: str, matches: bool, workflow_bash_and_jq: tuple[str, str]
+) -> None:
+    """The probe's pattern matches option lines of every argparse layout CI may use.
+
+    Python 3.12 prints a short alias as ``-b PATH, --base-run PATH`` and 3.13
+    as ``-b, --base-run PATH``; the stand-in scripts only show the layout of
+    the interpreter running the tests, so the pattern is checked directly.
+    """
+    bash_bin, _ = workflow_bash_and_jq
+    _, steps = _duration_guard_steps()
+    run = next(
+        s for s in steps
+        if s.get("name") == "Check runner-normalised test durations against baseline"
+    )["run"]
+    pattern = re.search(r"grep -qE -- '([^']+)' <<<\"\$guard_help\"", run)
+    assert pattern, "probe grep not found in the check step"
+    proc = subprocess.run(
+        [bash_bin, "-c", 'grep -qE -- "$1" <<<"$2"', "probe", pattern.group(1), help_line],
+        check=False,
+    )
+    assert (proc.returncode == 0) is matches
+
+
+def test_duration_guard_check_step_fails_when_the_base_script_cannot_print_help(
+    tmp_path: Path, workflow_bash_and_jq: tuple[str, str]
+) -> None:
+    """A probe that fails is a broken script, not an old one: the step fails."""
+    bash_bin, _ = workflow_bash_and_jq
+    _, steps = _duration_guard_steps()
+    check_step = next(
+        s
+        for s in steps
+        if s.get("name") == "Check runner-normalised test durations against baseline"
+    )
+    lint = tmp_path / "scripts" / "lint"
+    lint.mkdir(parents=True)
+    argv_file = tmp_path / "argv.json"
+    (lint / "check_test_duration.py").write_text(
+        "import sys\n"
+        "if '--help' in sys.argv:\n"
+        "    sys.exit('ImportError: broken')\n"
+        + _GUARD_STAND_IN.format(
+            option='parser.add_argument("--base-run", action="append")',
+            argv_file=str(argv_file),
+        ),
+        encoding="utf-8",
+    )
+    (lint / "test_duration_baseline.json").write_text("{}", encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "python").symlink_to(sys.executable)
+    env = os.environ | {
+        "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+        "TESTS_FILES": "[]",
+        "TEST_TIER": "physics-core",
+        "BASE_RUN_FOUND": "true",
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
+    }
+    proc = subprocess.run(
+        [bash_bin, "-e", "-o", "pipefail", "-c", check_step["run"]],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 1
+    assert "failed to print its options" in proc.stdout
+    assert "ImportError: broken" in proc.stdout
+    assert not argv_file.exists()
+
+
+_SUMMARY_HARNESS = r"""
+const fs = require('fs');
+const { durationGuardSection } = require(process.argv[1]);
+const sections = {};
+for (const [name, file] of Object.entries(JSON.parse(process.argv[2]))) {
+  sections[name] = durationGuardSection(JSON.parse(fs.readFileSync(file, 'utf8')));
+}
+process.stdout.write(JSON.stringify(sections));
+"""
+
+
+def _guard_reports_against_base_runs(tmp_path: Path) -> dict[str, str]:
+    """Write guard --json reports for a head run judged against three base runs.
+
+    ``all``: every lane against the base run; ``mixed``: the base run lacks
+    tooling, which falls back to the baseline; ``regressed``: the head adds
+    a 20 s unit test the base run did not measure.
+    """
+    baseline_path = _build_schema2_baseline_file(tmp_path)
+    merged = ("test/data_model/test_merged.py::test_m", 20.0)
+
+    def run(name: str, extra_unit: tuple[str, float] | None) -> Path:
+        _write_multi_axis_run(
+            tmp_path / name,
+            factors={"tooling": 1.0, "native": 1.0, "physics": 1.0},
+            unit_shard_factors=(1.0, 1.0),
+            extra_unit=extra_unit,
+        )
+        return tmp_path / name
+
+    head = run("head", merged)
+    reports = {}
+    for name, base_dir, expected_rc in (
+        ("all", run("base", merged), 0),
+        ("mixed", _without_lane(run("base-partial", merged), "tooling"), 0),
+        ("regressed", run("base-lean", None), 1),
+    ):
+        out = tmp_path / f"{name}.json"
+        rc = guard.main([
+            str(head), "--baseline", str(baseline_path), "--no-changed-test-files",
+            "--base-run", str(base_dir), "--json", str(out),
+        ])
+        assert rc == expected_rc, name
+        reports[name] = str(out)
+    return reports
+
+
+def test_pr_comment_names_the_base_run_the_guard_judged_against(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The guard's real --json output renders in the PR comment as a base-run comparison (#2828).
+
+    The PR comment (``.github/scripts/post-ci-summary.js``) reads each
+    lane's ``comparison`` field to say what the lane was judged against.
+    Feeding it reports written by the guard itself, rather than hand-built
+    objects, keeps the two sides of that field in step.
+    """
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is not installed; required to render the PR comment")
+    reports = _guard_reports_against_base_runs(tmp_path)
+    capsys.readouterr()
+
+    payload = json.loads(Path(reports["mixed"]).read_text(encoding="utf-8"))
+    assert payload["lanes"]["tooling"]["comparison"] != "base-run"
+    assert payload["lanes"]["unit"]["comparison"] == "base-run"
+
+    rendered = subprocess.run(
+        [
+            node, "-e", _SUMMARY_HARNESS,
+            str(REPO_ROOT / ".github/scripts/post-ci-summary.js"),
+            json.dumps(reports),
+        ],
+        capture_output=True, text=True, check=True, timeout=60,
+    )
+    sections = json.loads(rendered.stdout)
+
+    assert "within +10% of the base commit's run" in sections["all"]
+    assert " vs base" not in sections["all"]
+
+    assert "within +10% of each lane's reference" in sections["mixed"]
+    assert re.search(r"tooling [+-]\d+\.\d+% vs baseline", sections["mixed"])
+    assert re.search(r"unit [+-]\d+\.\d+% vs base run", sections["mixed"])
+
+    assert "blocks merge" in sections["regressed"]
+    assert re.search(
+        r"\*\*unit\*\* lane: \+\d+\.\d+% .* s base run, threshold",
+        sections["regressed"],
     )

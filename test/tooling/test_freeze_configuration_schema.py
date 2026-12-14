@@ -1852,6 +1852,170 @@ def test_append_only_refuses_a_change_to_the_base(repo, edit, problem) -> None:
     assert problems[1].startswith(problem.format(base=base))
 
 
+def _rename_base_lineage(
+    artefacts: Path, *, old_lineage: str = "2026.1", release: str = "2026.1.1", new_lineage: str = "2025.11"
+) -> Path:
+    """Perform a pure 1-to-1 lineage directory rename of old_lineage/release."""
+    old_leaf = artefacts / old_lineage / release
+    new_leaf = artefacts / new_lineage / release
+    new_leaf.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(old_leaf), str(new_leaf))
+    if not any((artefacts / old_lineage).iterdir()):
+        (artefacts / old_lineage).rmdir()
+    manifest_path = new_leaf / "manifest.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    manifest["label"] = new_lineage
+    new_manifest_bytes = freezer.dump_json(manifest)
+    manifest_path.write_bytes(new_manifest_bytes)
+    new_digest = freezer.digest_bytes(new_manifest_bytes)
+
+    def edit_index(index):
+        del index["lineages"][old_lineage]
+        index["lineages"][new_lineage] = {release: new_digest}
+
+    _edit_json(artefacts / "index.json", edit_index)
+    return new_leaf
+
+
+def test_append_only_accepts_pure_lineage_rename(repo, capsys) -> None:
+    root, _ = repo
+    manifest_path = freezer.ARTEFACTS / "2026.1" / "2026.1.1" / "manifest.json"
+    _edit_json(manifest_path, lambda m: m.update(label="2026.1"))
+    real_digest = freezer.digest_bytes(manifest_path.read_bytes())
+    _edit_json(
+        freezer.ARTEFACTS / "index.json",
+        lambda i: i["lineages"]["2026.1"].update({"2026.1.1": real_digest}),
+    )
+    base = _with_input_forms(root)
+    _rename_base_lineage(freezer.ARTEFACTS)
+    assert freezer.append_only_problems(base) == []
+    assert freezer.main(["--append-only", base]) == 0
+    assert "unchanged since" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("damage", "expected"),
+    [
+        ("schema_bytes", "must keep identical bytes"),
+        ("manifest_field", "changes fields other than 'label'"),
+        ("manifest_label", "expected '2025.11'"),
+        ("manifest_noncanonical", "not canonical JSON"),
+        ("index_digest", "does not match"),
+        ("old_left_behind", "still exists alongside renamed"),
+    ],
+)
+def test_append_only_refuses_impure_lineage_rename(repo, damage, expected) -> None:
+    root, _ = repo
+    base = _with_input_forms(root)
+    new_leaf = _rename_base_lineage(freezer.ARTEFACTS)
+    if damage == "schema_bytes":
+        (new_leaf / "schema.json").write_bytes(b"{ }\n")
+    elif damage == "manifest_field":
+        _edit_json(
+            new_leaf / "manifest.json",
+            lambda m: m.update(current_schema_version="changed"),
+        )
+        new_digest = freezer.digest_bytes((new_leaf / "manifest.json").read_bytes())
+        _edit_json(
+            freezer.ARTEFACTS / "index.json",
+            lambda i: i["lineages"]["2025.11"].update({"2026.1.1": new_digest}),
+        )
+    elif damage == "manifest_label":
+        _edit_json(
+            new_leaf / "manifest.json",
+            lambda m: m.update(label="2026.1"),
+        )
+    elif damage == "manifest_noncanonical":
+        manifest = json.loads((new_leaf / "manifest.json").read_bytes())
+        raw = json.dumps(manifest, indent=2).encode("ascii")
+        (new_leaf / "manifest.json").write_bytes(raw)
+        new_digest = freezer.digest_bytes(raw)
+        _edit_json(
+            freezer.ARTEFACTS / "index.json",
+            lambda i: i["lineages"]["2025.11"].update({"2026.1.1": new_digest}),
+        )
+    elif damage == "index_digest":
+        _edit_json(
+            freezer.ARTEFACTS / "index.json",
+            lambda i: i["lineages"]["2025.11"].update({"2026.1.1": "sha256:" + "0" * 64}),
+        )
+    elif damage == "old_left_behind":
+        (freezer.ARTEFACTS / "2026.1" / "2026.1.1").mkdir(parents=True)
+    problems = freezer.append_only_problems(base)
+    assert any(expected in p for p in problems), problems
+
+
+def test_append_only_refuses_merging_lineage_into_existing_lineage(repo) -> None:
+    root, _ = repo
+    artefacts = freezer.ARTEFACTS
+    _write_base_forms()
+    # Add a second existing lineage 2026.2/2026.2.1 before cutting the base commit.
+    _append_supplement()
+    base = _commit(root, "two lineages")
+    # Attempt to move 2026.2/2026.2.1 into existing lineage 2026.1 (merge).
+    old_leaf = artefacts / "2026.2" / "2026.2.1"
+    merged_leaf = artefacts / "2026.1" / "2026.2.1"
+    shutil.move(str(old_leaf), str(merged_leaf))
+    (artefacts / "2026.2").rmdir()
+    manifest_path = merged_leaf / "manifest.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    manifest["label"] = "2026.1"
+    new_manifest_bytes = freezer.dump_json(manifest)
+    manifest_path.write_bytes(new_manifest_bytes)
+    new_digest = freezer.digest_bytes(new_manifest_bytes)
+
+    def edit_index(index):
+        del index["lineages"]["2026.2"]
+        index["lineages"]["2026.1"]["2026.2.1"] = new_digest
+
+    _edit_json(artefacts / "index.json", edit_index)
+    problems = freezer.append_only_problems(base)
+    assert any("no longer lists 2026.2/2026.2.1" in p for p in problems), problems
+
+
+def test_append_only_refuses_splitting_multi_release_lineage(repo) -> None:
+    root, _ = repo
+    artefacts = freezer.ARTEFACTS
+    _write_base_forms()
+    # Place a second release 2026.1.2 inside existing lineage 2026.1 before base commit.
+    leaf2 = artefacts / "2026.1" / "2026.1.2"
+    leaf2.mkdir(parents=True)
+    (leaf2 / "schema.json").write_bytes(APPENDED_BYTES)
+    m2 = dict(BASE_MANIFEST, release="2026.1.2", label="2026.1", files={"schema.json": freezer.digest_bytes(APPENDED_BYTES)})
+    m2_bytes = freezer.dump_json(m2)
+    (leaf2 / "manifest.json").write_bytes(m2_bytes)
+    _edit_json(
+        artefacts / "index.json",
+        lambda i: i["lineages"]["2026.1"].update({"2026.1.2": freezer.digest_bytes(m2_bytes)}),
+    )
+    forms = artefacts / "input_forms"
+    sup2 = freezer.dump_json({**APPENDED_FORMS, "release": "2026.1.2", "schema_sha256": m2["files"]["schema.json"]})
+    (forms / "2026.1.2.json").write_bytes(sup2)
+    _edit_json(forms / "index.json", lambda i: i.update({"2026.1.2": freezer.digest_bytes(sup2)}))
+    base = _commit(root, "multi-release lineage")
+
+    # Attempt to split 2026.1 into two new lineages 2025.10 and 2025.11.
+    for rel, dest_lin in (("2026.1.1", "2025.10"), ("2026.1.2", "2025.11")):
+        src = artefacts / "2026.1" / rel
+        dst = artefacts / dest_lin / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src), str(dst))
+        mp = dst / "manifest.json"
+        m = json.loads(mp.read_bytes())
+        m["label"] = dest_lin
+        mb = freezer.dump_json(m)
+        mp.write_bytes(mb)
+        _edit_json(
+            artefacts / "index.json",
+            lambda i, dl=dest_lin, r=rel, d=freezer.digest_bytes(mb): i["lineages"].setdefault(dl, {}).update({r: d}),
+        )
+    (artefacts / "2026.1").rmdir()
+    _edit_json(artefacts / "index.json", lambda i: i["lineages"].pop("2026.1"))
+    problems = freezer.append_only_problems(base)
+    assert any("no longer lists 2026.1/2026.1.1" in p for p in problems), problems
+    assert any("no longer lists 2026.1/2026.1.2" in p for p in problems), problems
+
+
 def _write_base_forms() -> None:
     forms = freezer.ARTEFACTS / "input_forms"
     forms.mkdir()

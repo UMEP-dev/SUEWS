@@ -1879,6 +1879,13 @@ def _rename_base_lineage(
 
 def test_append_only_accepts_pure_lineage_rename(repo, capsys) -> None:
     root, _ = repo
+    manifest_path = freezer.ARTEFACTS / "2026.1" / "2026.1.1" / "manifest.json"
+    _edit_json(manifest_path, lambda m: m.update(label="2026.1"))
+    real_digest = freezer.digest_bytes(manifest_path.read_bytes())
+    _edit_json(
+        freezer.ARTEFACTS / "index.json",
+        lambda i: i["lineages"]["2026.1"].update({"2026.1.1": real_digest}),
+    )
     base = _with_input_forms(root)
     _rename_base_lineage(freezer.ARTEFACTS)
     assert freezer.append_only_problems(base) == []

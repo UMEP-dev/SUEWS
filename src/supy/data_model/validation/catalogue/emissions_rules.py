@@ -90,24 +90,32 @@ def _fraction(site, name):
     return surface_fraction(surface) if surface is not None else None
 
 
-def _profiles(view, site, *, emissions_only=False):
+def _profiles(view, site, *, emissions_only=False, blocked=()):
     method = resolve_emissions_code(view.physics.raw)
     for owner, fields in PROFILES.items():
+        if (site.index, owner) in blocked:
+            continue
         if emissions_only and not owner.startswith("anthropogenic_emissions."):
             continue
         block = _section(site.properties, owner)
         if block is None:
             continue
         if owner == "snow":
-            active = resolve_snow_use_code(
-                view.physics.read("snow_use", 0)
-            ) != 0 and any(
-                (_fraction(site, name) or 0) > 0 for name in NON_WATER_SURFACE_NAMES
+            try:
+                raw_snow = view.physics.read("snow_use", 0)
+            except (TypeError, ValueError):
+                raw_snow = None
+            snow_code = resolve_snow_use_code(raw_snow)
+            active = snow_code not in {None, 0} and any(
+                (sfr := _fraction(site, name)) is not None and 0 < sfr <= 1.0
+                for name in NON_WATER_SURFACE_NAMES
             )
         elif owner == "irrigation":
-            active = is_modelled_irrigation_active(
-                view.physics.read("water_use", 0), block
-            )
+            try:
+                raw_water = view.physics.read("water_use", 0)
+            except (TypeError, ValueError):
+                raw_water = None
+            active = is_modelled_irrigation_active(raw_water, block)
         else:
             active = is_anthropogenic_emissions_active(method)
         for field in fields:
@@ -166,7 +174,9 @@ def validate_hourly_profile_complete(context):
     return [
         _result(site, path, error, "EMISSIONS.HOURLY_PROFILE")
         for site in context.view.sites
-        for path, days, active in _profiles(context.view, site)
+        for path, days, active in _profiles(
+            context.view, site, blocked=context.blocked_instances
+        )
         for error in _hourly_errors(context.view, site, path, days, active)
     ]
 

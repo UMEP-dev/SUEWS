@@ -15,11 +15,7 @@ route:
   not.
 
 Every error reported must be the diagnostic of an injected fault, so an
-internal validator failure or any other error fails the test. Pairs where
-collecting still loses a fault are listed in ``KNOWN_GAPS`` with the fault
-lost and the reason. The pair test asserts exactly that outcome and then
-reports an expected failure, so a different fault lost, another error, or a
-fix that closes the gap fails here until the entry is updated."""
+internal validator failure or any other error fails the test."""
 
 from __future__ import annotations
 
@@ -129,22 +125,6 @@ FAULTS: dict[str, tuple[Callable[[dict[str, Any]], None], Callable[[Entry], bool
 ROUTES = ("library", "command", "dry_run", "dry_run_apply")
 
 PAIRS = list(itertools.combinations(FAULTS, 2))
-
-# Pairs where collecting every issue still loses a fault: the fault lost, and
-# why. The pair test asserts exactly this outcome, so a different fault lost,
-# an extra fault, or the gap closing all fail until the entry is updated.
-KNOWN_GAPS: dict[tuple[str, str], tuple[str, str]] = {
-    ("unknown_scheme", "missing_drainage"): (
-        "missing_drainage",
-        "#2670: the engine contract is not checked when the model cannot be "
-        "built because a scheme name is invalid",
-    ),
-    ("fraction_sum", "missing_drainage"): (
-        "missing_drainage",
-        "#2670: the engine contract stops at the wrong surface-fraction sum, "
-        "before the drainage check",
-    ),
-}
 
 # The stage at which each route reports each fault, in the order the stages
 # run. Stopping at the first failure reports the faults of the pair's
@@ -348,16 +328,7 @@ def test_each_pair_of_faults(tmp_path, route: str, pair) -> None:
     assert not extra, f"stopping reported what collecting did not: {extra}"
 
     assert not collected.passed
-    found = _found(collected.entries)
-    if pair not in KNOWN_GAPS:
-        assert found == set(pair)
-        return
-    lost, reason = KNOWN_GAPS[pair]
-    assert found != set(pair), (
-        f"the gap is closed: remove {pair} from KNOWN_GAPS ({reason})"
-    )
-    assert found == set(pair) - {lost}, f"the known gap changed ({reason})"
-    pytest.xfail(reason)
+    assert _found(collected.entries) == set(pair)
 
 
 @pytest.mark.parametrize(

@@ -1522,7 +1522,8 @@ STRATIFIED_MATRIX: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
     "observed_and_dyohm": (
         # Conforming DyOHM wrapped-array null rejection (bldgs thermal_layers.dz)
         ("sites[0].properties.land_cover.bldgs.thermal_layers.dz[0]", ("bare_null",)),
-        # Control overrides, OHM fields unread under full DyOHM, array-omit gaps,
+        # Control overrides, OHM fields DyOHM reads until a full day of means
+        # (gh#2810), array-omit gaps,
         # and inactive observed-LAI
         ("model.control.output.freq", ("omit",)),
         ("model.control.forcing.file", ("wrapped_null",)),

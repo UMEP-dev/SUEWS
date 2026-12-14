@@ -1329,9 +1329,14 @@ fn set_ohm_coef_for_season(target: &mut crate::ohm_coef_lc::OhmCoefLc, season: &
 ///   (matching `SoilStoreCap(is) > 0.0D0` in `OHM_coef_surface`) under
 ///   `StorageHeatMethod` in `{1, 3, 6, 7, 8}`.
 /// - Static `ohm_coef` (all 12 season/coefficient entries) is required on all
-///   7 surfaces under `StorageHeatMethod` in `{1, 3, 8}` (`6` and `7` overwrite
-///   `OHM_coef(1..7, :, :)` with DyOHM/zero values before calling `OHM_coef_cal`,
-///   and `0` / `5` never call `OHM`).
+///   7 surfaces under `StorageHeatMethod` in `{1, 3, 6, 7, 8}` (`6` and `7` use
+///   them until their running means cover a full day and only then overwrite
+///   `OHM_coef(1..7, :, :)` with DyOHM/zero values, gh#2810; `0` / `5` never
+///   call `OHM`).
+/// - Under `StorageHeatMethod == 7` (DyOHM with STEBBS) the building row is
+///   never read: `OHM` zeroes `OHM_coef(2, :, :)` and STEBBS supplies the
+///   building storage heat, so neither `ohm_coef` nor
+///   `ohm_threshold_summer_winter` is required on `bldgs` there.
 /// - When inactive, non-numeric scalar placeholders are ignored (leaving
 ///   defaults; #2363), while non-finite IEEE inputs (`NaN`/`Inf`) and
 ///   malformed structural parent mappings (`ohm_coef`, season blocks) still
@@ -1356,10 +1361,13 @@ fn apply_ohm_overrides(
     let wet_dry_thresh_required = ohm_thresh_required
         && matches!(surface_name, "evetr" | "dectr" | "grass" | "bsoil")
         && soil_store_capacity > 0.0;
-    let static_coef_required = matches!(
-        StorageHeatMethod::try_from(storage_heat_method),
-        Ok(StorageHeatMethod::Ohm | StorageHeatMethod::Anohm | StorageHeatMethod::DyohmBuilding)
-    );
+    let static_coef_required = ohm_thresh_required;
+    // STEBBS supplies the building storage heat under method 7 and `OHM`
+    // zeroes the building row, so the building's OHM inputs are unread there.
+    let stebbs_building = surface_name == "bldgs"
+        && storage_heat_method == StorageHeatMethod::Stebbs.as_i32();
+    let ohm_thresh_required = ohm_thresh_required && !stebbs_building;
+    let static_coef_required = static_coef_required && !stebbs_building;
 
     if let Some(v) = require_anohm_field(lc_root, "ch_anohm", "chanohm", at, anohm_required)? {
         ohm.chanohm = v;
@@ -4846,8 +4854,12 @@ fn apply_state_overrides(
     //   per-step diagnostics, and atmospheric properties) are overwritten before use.
     // - AnOHM buffers start at -999 / 0 / false ("no completed day").
     // - `Tmin_id` / `Tmax_id` default to 0 assuming a midnight cold start.
-    // - DyOHM (storage_heat 6-8) dynamic coefficients start at 0 until the first
-    //   midnight, with `t2_prev` and `temp_surf_dyohm` / `tsfc_surf_dyohm` at 0 degC.
+    // - DyOHM (storage_heat 6-8) uses the ordinary OHM coefficients until the first
+    //   midnight after a full day of running means; that first update assumes no
+    //   midnight temperature change (`t2_prev_ready` / `dyn_coef_ready` start false,
+    //   so the 0 degC `t2_prev` default is never read). `temp_surf_dyohm` /
+    //   `tsfc_surf_dyohm` are seeded from the first forcing air temperature in
+    //   `sim.rs` (gh#2810).
     // - STEBBS under NetRadiationMethod < 1000 sees 0 W m-2 BEERS roof/wall radiation
     //   on step 1 before `BEERS_cal_main` runs at the end of the step.
 
@@ -11899,6 +11911,33 @@ mod tests {
     }
 
     #[test]
+    fn ohm_overrides_skip_building_row_under_dyohm_with_stebbs() {
+        // Under StorageHeatMethod = 7 STEBBS supplies the building storage heat
+        // and OHM zeroes the building row, so the building's static ohm_coef
+        // and ohm_threshold_summer_winter are unread; other surfaces still need
+        // them until DyOHM's running means cover a full day (gh#2810).
+        let mut root: Value =
+            serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
+        let site = first_site_mut(&mut root).expect("fixture has site");
+        for surface in ["bldgs", "paved"] {
+            let mut lc = get_path_mut(site, &["properties", "land_cover", surface])
+                .unwrap()
+                .clone();
+            remove_key(&mut lc, "ohm_coef");
+            remove_key(&mut lc, "ohm_threshold_summer_winter");
+            let mut ohm = crate::ohm_prm::OhmPrm::default();
+            let under_stebbs = apply_ohm_overrides(&mut ohm, &lc, "at", surface, 7, 0.0);
+            let under_dyohm = apply_ohm_overrides(&mut ohm, &lc, "at", surface, 6, 0.0);
+            assert!(under_dyohm.is_err(), "{surface} under 6 must need OHM inputs");
+            if surface == "bldgs" {
+                under_stebbs.expect("bldgs under 7 may omit ohm_coef and thresholds");
+            } else {
+                assert!(under_stebbs.is_err(), "{surface} under 7 must need OHM inputs");
+            }
+        }
+    }
+
+    #[test]
     fn ohm_overrides_enforce_option_gated_requirements() {
         // Under StorageHeatMethod = 1 (OHM), active surfaces require static OHM
         // fields; active soil-wetness surfaces also require ohm_threshold_wet_dry,
@@ -12067,10 +12106,10 @@ mod tests {
             );
         }
 
-        // Under StorageHeatMethod = 6 (full DyOHM), OHM overwrites OHM_coef(1..7)
-        // before calling OHM_coef_cal, so ohm_coef and AnOHM fields may be omitted,
-        // while ohm_threshold_summer_winter (all 7 surfaces) and
-        // ohm_threshold_wet_dry (evetr/dectr/grass/bsoil) are still read and required.
+        // Under StorageHeatMethod = 6 (full DyOHM), AnOHM fields may be omitted.
+        // The static ohm_coef is read until the running means cover a full day
+        // (gh#2810), and ohm_threshold_summer_winter (all 7 surfaces) and
+        // ohm_threshold_wet_dry (evetr/dectr/grass/bsoil) are read, so all are required.
         {
             let mut root: Value =
                 serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
@@ -12081,12 +12120,28 @@ mod tests {
                 "paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water",
             ] {
                 let lc = get_path_mut(site, &["properties", "land_cover", surface]).unwrap();
-                for key in ["ch_anohm", "rho_cp_anohm", "k_anohm", "ohm_coef"] {
+                for key in ["ch_anohm", "rho_cp_anohm", "k_anohm"] {
                     remove_key(lc, key);
                 }
             }
             load_run_config_from_value(&mut root.clone())
-                .expect("StorageHeatMethod=6 may omit static ohm_coef and AnOHM fields");
+                .expect("StorageHeatMethod=6 may omit AnOHM fields");
+
+            let mut without_coef = root.clone();
+            remove_key(
+                get_path_mut(
+                    first_site_mut(&mut without_coef).unwrap(),
+                    &["properties", "land_cover", "grass"],
+                )
+                .unwrap(),
+                "ohm_coef",
+            );
+            let err = load_run_config_from_value(&mut without_coef)
+                .expect_err("StorageHeatMethod=6 must require the static ohm_coef");
+            assert!(
+                err.contains("`sites[gridiv=1].properties.land_cover.grass.ohm_coef"),
+                "grass.ohm_coef under DyOHM: {err}"
+            );
 
             remove_key(
                 get_path_mut(

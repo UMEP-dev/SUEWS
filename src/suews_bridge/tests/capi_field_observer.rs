@@ -1533,6 +1533,10 @@ fn build_ohm_state(
         dyn_a2,
         dyn_a3,
         iter_safe: exp.logical(&p("iter_safe"), iter_safe),
+        // Give each logical its own pattern across the four cases so that a
+        // swapped slot cannot pass (iter_safe FFTT, anohm_coeff_ready FTFT).
+        t2_prev_ready: exp.logical(&p("t2_prev_ready"), iter_safe ^ anohm_coeff_ready),
+        dyn_coef_ready: exp.logical(&p("dyn_coef_ready"), !iter_safe),
         anohm_working_day: exp.int(&p("anohm_working_day")),
         // OhmState::from_flat enforces 0 <= sample count <= ANOHM_MAX_SAMPLES (48);
         // keep distinct non-zero in-domain sentinels disjoint from exp.int() (>= 101).

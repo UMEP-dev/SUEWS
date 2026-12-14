@@ -2329,6 +2329,7 @@ mod dailystate_timestep_change_tests {
         run_cfg.state.ohm_state.ws_rav = 2.5;
         run_cfg.state.ohm_state.qn_rav = [50.0; 7];
         run_cfg.state.ohm_state.t2_prev = 10.0;
+        run_cfg.state.ohm_state.t2_prev_ready = true;
 
         let out1 = run_simulation(SimulationInput {
             timer: run_cfg.timer.clone(),
@@ -2395,5 +2396,152 @@ mod dailystate_timestep_change_tests {
             t2_prev_after_midnight.to_bits(),
             "DyOHM t2_prev must not be overwritten at 00:05 after timestep reduction"
         );
+    }
+
+    /// Run the single closing-midnight step (DOY 2 00:00, tstep 3600 s) of a
+    /// fresh DyOHM state after `dt_since_start` seconds (gh#2810).
+    fn run_dyohm_midnight_step(storage_heat_method: i32, dt_since_start: i32) -> SimulationOutput {
+        run_dyohm_midnight_step_with(storage_heat_method, dt_since_start, |_| {})
+    }
+
+    fn run_dyohm_midnight_step_with(
+        storage_heat_method: i32,
+        dt_since_start: i32,
+        seed: impl FnOnce(&mut crate::core::OhmState),
+    ) -> SimulationOutput {
+        let mut run_cfg = load_sample_run_cfg();
+        run_cfg.config.storage_heat_method = storage_heat_method;
+        run_cfg.timer.tstep = 3600;
+        run_cfg.timer.tstep_prev = 3600;
+        run_cfg.timer.dt_since_start = dt_since_start;
+        run_cfg.state.ohm_state.ws_rav = 2.5;
+        run_cfg.state.ohm_state.qn_rav = [50.0; 7];
+        // OHM runs before RSLProfile, so the update reads the half-building-
+        // height temperature diagnosed at the end of the previous step.
+        run_cfg.state.atm_state.t_half_bldg_c = 18.0;
+        // Fresh-run flags: no midnight sample and no dynamic coefficients;
+        // t2_prev keeps its 0 degC type default, which must not be read.
+        assert!(!run_cfg.state.ohm_state.t2_prev_ready);
+        assert!(!run_cfg.state.ohm_state.dyn_coef_ready);
+        assert_eq!(run_cfg.state.ohm_state.t2_prev, 0.0);
+        seed(&mut run_cfg.state.ohm_state);
+        run_simulation(SimulationInput {
+            timer: run_cfg.timer,
+            config: run_cfg.config,
+            site: run_cfg.site,
+            site_scalars: run_cfg.site_scalars,
+            state: run_cfg.state,
+            forcing_block: met_row(2.0, 0.0, 0.0, 20.0, 0.0, 0.0),
+            len_sim: 1,
+            nlayer: run_cfg.nlayer,
+            ndepth: run_cfg.ndepth,
+        })
+        .expect("DyOHM closing-midnight step should succeed")
+    }
+
+    #[test]
+    fn dyohm_cold_start_seeds_surface_temperatures_from_first_air_temperature() {
+        // gh#2810: a fresh run seeds the DyOHM surface temperature profiles from
+        // the first forcing air temperature and starts with both start-up flags
+        // false, so the first day uses ordinary OHM.
+        let yaml_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test/fixtures/bridge/sample_resolved.yml");
+        let yaml_str = std::fs::read_to_string(&yaml_path)
+            .expect("sample_resolved.yml fixture must be readable");
+        let first_tair = 13.5;
+        let forcing = met_row(2.0, 0.0, 5.0, first_tair, 0.0, 0.0);
+        let input = prepare_fresh_input(&yaml_str, forcing, 1).expect("fresh input should prepare");
+        let heat = &input.state.heat_state;
+        assert!(
+            heat.temp_surf_dyohm.iter().all(|&t| t == first_tair),
+            "temp_surf_dyohm must be seeded from the first Tair: {:?}",
+            heat.temp_surf_dyohm
+        );
+        assert!(
+            heat.tsfc_surf_dyohm.iter().all(|&t| t == first_tair),
+            "tsfc_surf_dyohm must be seeded from the first Tair: {:?}",
+            heat.tsfc_surf_dyohm
+        );
+        assert!(!input.state.ohm_state.t2_prev_ready);
+        assert!(!input.state.ohm_state.dyn_coef_ready);
+    }
+
+    #[test]
+    fn dyohm_first_update_after_full_day_assumes_no_midnight_temperature_change() {
+        let out = run_dyohm_midnight_step(6, 24 * 3600);
+        let ohm = &out.state.ohm_state;
+        assert!(ohm.t2_prev_ready, "the midnight temperature must be stored");
+        assert!(
+            ohm.dyn_coef_ready,
+            "a full day of means must compute coefficients"
+        );
+        assert_eq!(
+            ohm.t2_prev, 18.0,
+            "t2_prev must hold this midnight's temperature"
+        );
+        // With dT = 0 K, calculate_a3 reduces to a3 = -a1 * Q* for every surface.
+        for i in 0..crate::core::NSURF {
+            assert!(ohm.dyn_a1[i] != 0.0, "dyn_a1[{i}] must be computed");
+            assert_eq!(
+                ohm.dyn_a3[i].to_bits(),
+                (-ohm.dyn_a1[i] * ohm.qn_rav[i]).to_bits(),
+                "dyn_a3[{i}] must equal -a1 Q* when no previous midnight is stored"
+            );
+        }
+    }
+
+    #[test]
+    fn dyohm_stored_zero_degree_midnight_is_a_valid_sample() {
+        // A stored 0 degC midnight is a real temperature, not a missing value:
+        // with the flag set, a3 must use dT = T_now - 0 rather than dT = 0.
+        let fresh = run_dyohm_midnight_step(6, 24 * 3600);
+        let stored_zero = run_dyohm_midnight_step_with(6, 24 * 3600, |ohm| {
+            ohm.t2_prev = 0.0;
+            ohm.t2_prev_ready = true;
+        });
+        assert_eq!(stored_zero.state.ohm_state.t2_prev, 18.0);
+        assert_eq!(
+            stored_zero.state.ohm_state.dyn_a1[1].to_bits(),
+            fresh.state.ohm_state.dyn_a1[1].to_bits(),
+            "a1 does not depend on the midnight temperature"
+        );
+        assert_ne!(
+            stored_zero.state.ohm_state.dyn_a3[1].to_bits(),
+            fresh.state.ohm_state.dyn_a3[1].to_bits(),
+            "a stored 0 degC midnight must change a3 relative to dT = 0"
+        );
+    }
+
+    #[test]
+    fn dyohm_partial_day_midnight_stores_temperature_without_coefficients() {
+        // Method 7 needs a STEBBS building set-up; its first day is covered by
+        // test_dyohm_stebbs_first_day_stores_heat_on_non_building_surfaces.
+        for method in [6, 8] {
+            let out = run_dyohm_midnight_step(method, 12 * 3600);
+            let ohm = &out.state.ohm_state;
+            assert!(
+                ohm.t2_prev_ready,
+                "method {method}: midnight temperature must be stored"
+            );
+            assert!(
+                !ohm.dyn_coef_ready,
+                "method {method}: half a day of means must not compute coefficients"
+            );
+            assert_eq!(
+                ohm.dyn_a1,
+                [0.0; crate::core::NSURF],
+                "method {method}: dyn_a1 must stay unset"
+            );
+            assert_eq!(
+                ohm.dyn_a2,
+                [0.0; crate::core::NSURF],
+                "method {method}: dyn_a2 must stay unset"
+            );
+            assert_eq!(
+                ohm.dyn_a3,
+                [0.0; crate::core::NSURF],
+                "method {method}: dyn_a3 must stay unset"
+            );
+        }
     }
 }

@@ -168,6 +168,7 @@ from ..validation.required_fields import (
     NON_WATER_SURFACES,
     OHM_COEF_SEASONS,
     OHM_COEF_STORAGE_HEAT_METHODS,
+    ohm_coef_read,
     OHM_COEF_TERMS,
     QF_STATISTICAL_HEAT_DIGITS,
     RSL_VARIABLE_BLDGS_REQUIRED,
@@ -6243,7 +6244,7 @@ class SUEWSConfig(DataModelBase):
             )
             for surf_name in LAND_COVER_SURFACES:
                 surface = getattr(land_cover, surf_name, None)
-                if surface is None:
+                if surface is None or not ohm_coef_read(sh_code, surf_name):
                     continue
                 base = f"sites[{i}]/properties/land_cover/{surf_name}"
                 ohm_coef = getattr(surface, "ohm_coef", None)

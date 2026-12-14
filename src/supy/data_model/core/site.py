@@ -2052,7 +2052,15 @@ class LandCover(DataModelBase):
         default_factory=BldgsProperties,
         description="Properties for building surfaces including roofs and walls",
         json_schema_extra={
-            "read_when_fields": {"ohm_threshold_wet_dry": never()},
+            "read_when_fields": {
+                "ohm_threshold_wet_dry": never(),
+                # Under DyOHM with STEBBS (7) STEBBS supplies the building
+                # storage heat, so OHM never reads the building row.
+                "ohm_coef": read_when(not_in(STORAGE_HEAT, "stebbs")),
+                "ohm_threshold_summer_winter": read_when(
+                    not_in(STORAGE_HEAT, "stebbs")
+                ),
+            },
         },
     )
     evetr: EvetrProperties = Field(

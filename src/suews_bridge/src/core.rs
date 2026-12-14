@@ -6,9 +6,9 @@
 //! - **Canonical surface order**: [`NSURF`] (`7`) and [`SURFACE_NAMES`]
 //!   (`paved`, `bldg`, `evetr`, `dectr`, `grass`, `bsoil`, `water`), shared
 //!   across parameter and state codecs.
-//! - **`OhmState` codec (schema v3)**: marshals Fortran `OHM_STATE`, including
-//!   per-surface dynamic OHM coefficients and ANOHM rolling-window buffers
-//!   (`ANOHM_MAX_SAMPLES = 48`).
+//! - **`OhmState` codec (schema v4)**: marshals Fortran `OHM_STATE`, including
+//!   per-surface dynamic OHM coefficients, the DyOHM start-up flags and
+//!   ANOHM rolling-window buffers (`ANOHM_MAX_SAMPLES = 48`).
 //! - **Solar geometry (`sunposition_calc`, `physics`-gated)**: thin FFI wrapper
 //!   around `module_phys_narp::NARP_cal_SunPosition`.
 
@@ -25,11 +25,11 @@ pub const NSURF: usize = 7;
 /// Maximum number of samples held in each ANOHM rolling-window buffer.
 pub const ANOHM_MAX_SAMPLES: usize = 48;
 /// Flat buffer length of the pre-AnOHM `OHM_STATE` base section.
-pub const OHM_STATE_BASE_LEN: usize = 52;
-/// Current flat buffer length of schema-version-3 `OHM_STATE` payloads.
+pub const OHM_STATE_BASE_LEN: usize = 54;
+/// Current flat buffer length of schema-version-4 `OHM_STATE` payloads.
 pub const OHM_STATE_FLAT_LEN: usize = OHM_STATE_BASE_LEN + 5 + 14 * ANOHM_MAX_SAMPLES + 3 * NSURF;
 /// Current schema version for [`OhmState`], matching `c_api/ohm.f95`.
-pub const OHM_STATE_SCHEMA_VERSION: u32 = 3;
+pub const OHM_STATE_SCHEMA_VERSION: u32 = 4;
 /// Canonical ordered names of the 7 SUEWS land-cover surfaces.
 pub const SURFACE_NAMES: [&str; NSURF] =
     ["paved", "bldg", "evetr", "dectr", "grass", "bsoil", "water"];
@@ -64,6 +64,10 @@ pub struct OhmState {
     pub dyn_a2: [f64; NSURF],
     pub dyn_a3: [f64; NSURF],
     pub iter_safe: bool,
+    // DyOHM start-up flags (gh#2810): `t2_prev` holds a midnight sample taken
+    // in this run; `dyn_a1`..`dyn_a3` have been computed.
+    pub t2_prev_ready: bool,
+    pub dyn_coef_ready: bool,
     pub anohm_working_day: i32,
     pub anohm_working_count: i32,
     pub anohm_working_t_hr: [f64; ANOHM_MAX_SAMPLES],
@@ -107,6 +111,8 @@ impl Default for OhmState {
             dyn_a2: [0.0; NSURF],
             dyn_a3: [0.0; NSURF],
             iter_safe: false,
+            t2_prev_ready: false,
+            dyn_coef_ready: false,
             anohm_working_day: -999,
             anohm_working_count: 0,
             anohm_working_t_hr: [-999.0; ANOHM_MAX_SAMPLES],
@@ -207,6 +213,8 @@ impl OhmState {
         }
 
         state.iter_safe = next() >= 0.5;
+        state.t2_prev_ready = next() >= 0.5;
+        state.dyn_coef_ready = next() >= 0.5;
         debug_assert_eq!(idx, OHM_STATE_BASE_LEN);
 
         state.anohm_working_day = decode_int(flat[idx])?;
@@ -263,6 +271,8 @@ impl OhmState {
         flat.extend_from_slice(&self.dyn_a2);
         flat.extend_from_slice(&self.dyn_a3);
         flat.push(if self.iter_safe { 1.0 } else { 0.0 });
+        flat.push(if self.t2_prev_ready { 1.0 } else { 0.0 });
+        flat.push(if self.dyn_coef_ready { 1.0 } else { 0.0 });
 
         flat.push(self.anohm_working_day as f64);
         flat.push(self.anohm_working_count as f64);
@@ -387,6 +397,8 @@ pub fn ohm_state_field_names() -> Vec<String> {
     push_surface_fields(&mut names, "dyn_a3");
 
     names.push("iter_safe".to_string());
+    names.push("t2_prev_ready".to_string());
+    names.push("dyn_coef_ready".to_string());
     names.push("anohm_working_day".to_string());
     names.push("anohm_working_count".to_string());
     push_indexed_fields(&mut names, "anohm_working_t_hr", ANOHM_MAX_SAMPLES);

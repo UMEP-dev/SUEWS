@@ -405,14 +405,32 @@ LAI_POWER_REQUIRED: RequirementTable = {
 
 # Storage-heat methods whose QS reads the land-cover OHM coefficients and the
 # thresholds that weight their regimes (suews_phys_ohm.f95): grid OHM (1), the
-# AnOHM spin-up fallback (3) and building-only DyOHM (8), which keeps grid OHM
-# for every surface before replacing the building term. Full DyOHM (6) and
-# DyOHM with STEBBS (7) compute QS from their own dynamic coefficients instead.
-# An unresolved method counts as reading them. The engine bridge
+# AnOHM spin-up fallback (3), building-only DyOHM (8), which keeps grid OHM
+# for every surface before replacing the building term, and full DyOHM (6) and
+# DyOHM with STEBBS (7), which use them until their running means cover a full
+# day (gh#2810). An unresolved method counts as reading them. The engine bridge
 # (``apply_ohm_overrides``) requires every season and term on all seven
 # surfaces under these methods, whatever their ``sfr``, because
 # ``OHM_coef_cal`` loops over every surface (gh#2309).
-OHM_COEF_STORAGE_HEAT_METHODS: tuple[int, ...] = (1, 3, 8)
+OHM_COEF_STORAGE_HEAT_METHODS: tuple[int, ...] = (1, 3, 6, 7, 8)
+# Surfaces whose OHM coefficients and summer/winter threshold a method in
+# OHM_COEF_STORAGE_HEAT_METHODS still never reads: under DyOHM with STEBBS (7)
+# STEBBS supplies the building storage heat and OHM zeroes the building row.
+OHM_COEF_UNREAD_SURFACES: dict[int, tuple[str, ...]] = {7: ("bldgs",)}
+
+
+def ohm_coef_read(method: int | None, surface: str) -> bool:
+    """Whether storage heat ``method`` reads ``surface``'s OHM coefficients.
+
+    An unresolved method (``None``) counts as reading them.
+    """
+    if method is None:
+        return True
+    return method in OHM_COEF_STORAGE_HEAT_METHODS and surface not in (
+        OHM_COEF_UNREAD_SURFACES.get(method, ())
+    )
+
+
 OHM_COEF_SEASONS: tuple[str, ...] = (
     "summer_dry",
     "summer_wet",
@@ -652,7 +670,7 @@ _FACETS_RESOLVED = (
 _OHM_LAND_COVER_STORAGE_HEAT = _option(
     "model.physics.storage_heat",
     OHM_COEF_STORAGE_HEAT_METHODS,
-    ("OHM_WITHOUT_QF", "ANOHM", "DyOHM_BUILDING"),
+    ("OHM_WITHOUT_QF", "ANOHM", "DyOHM", "STEBBS", "DyOHM_BUILDING"),
 )
 _OHM_SNOW_STORAGE_HEAT = _option(
     "model.physics.storage_heat",
@@ -677,7 +695,9 @@ _HANDOFF_OMISSION_NOTE = (
 )
 _OHM_COEF_CONDITION = (
     "used on ``land_cover.<surface>.ohm_coef`` (all seven surfaces and all "
-    f"four seasons, regardless of ``sfr``) with {_OHM_LAND_COVER_STORAGE_HEAT} "
+    "four seasons, regardless of ``sfr``; ``bldgs`` is not read under ``7``, "
+    "where STEBBS supplies the building storage heat) with "
+    f"{_OHM_LAND_COVER_STORAGE_HEAT} "
     f"{_HANDOFF_OMISSION_NOTE}, or on ``snow.ohm_coef.winter_wet`` when "
     f"{_SNOW_ENABLED} and {_OHM_SNOW_STORAGE_HEAT} (rejected at load and "
     "engine handoff)"

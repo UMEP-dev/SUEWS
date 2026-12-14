@@ -743,6 +743,7 @@ def test_dry_run_respects_science_fixes_continue_on_error_and_two_site_identity(
     assert all(err.get("issue_code") for err in lat_errs), lat_errs
 
 
+@pytest.mark.medium
 def test_apply_dry_run_validates_transformed_document_without_stale_schema_errors(
     tmp_path: Path,
 ) -> None:

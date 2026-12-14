@@ -1531,6 +1531,7 @@ def test_half_dst_partial_lookup_and_first_of_month_transition(
     assert "unavailable" in dls_errs[0].message.lower()
 
 
+@pytest.mark.medium
 @pytest.mark.parametrize("science_fixes", ["suggest", "apply"])
 def test_multi_period_dst_africa_casablanca_2012_public_api_and_cli(
     sample_config_dict: dict,

@@ -14,8 +14,11 @@ from supy.data_model.validation.catalogue.rules_core import (
     RulesRegistry,
     ValidationContext,
 )
-from supy.data_model.validation.pipeline.report_schema import Issue, PhaseReport
-from supy.data_model.validation.readiness import merge_scheduled_slot_errors
+from supy.data_model.validation.pipeline.report_schema import (
+    Issue,
+    PhaseReport,
+    merge_phase_findings,
+)
 from supy.data_model.validation.rules import hard_invariants as checks
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
@@ -715,7 +718,7 @@ def test_r19_scheduled_duplicate_grid(document):
     assert [(i.phase, i.site_index) for i in hits] == [("B", 0), ("B", 1)]
 
 
-def test_r19_compound_root_and_other_site():
+def test_r19_structured_merge_and_other_site():
     path = "building_archetype.profile_setpoint_temperature_cooling_air"
     day = f"properties.{path}.holiday"
     text = f"KCL: {day} must be a 10-minute mapping when STEBBS is enabled"
@@ -723,15 +726,18 @@ def test_r19_compound_root_and_other_site():
         "B", "WARNING", "STEBBS.PROFILE_INCOMPLETE", text,
         yaml_path=path, site_index=0, site_gridid=7, rule_id=PROFILES,
     )
-    root = Issue("C", "ERROR", "C.PYDANTIC.VALUE_ERROR",
-                 f"Value error, first; {text}; last", yaml_path="")
-    peer = Issue("C", "ERROR", "C.PYDANTIC.MISSING", "Field required",
-                 yaml_path=f"sites.7.{day}", site_index=1)
-    model = PhaseReport("C", [root, peer])
-    merge_scheduled_slot_errors([PhaseReport("B", [science]), model])
+    dup = Issue(
+        "C", "ERROR", "C.PYDANTIC.VALUE_ERROR", text,
+        yaml_path=path, site_index=0, rule_id=PROFILES,
+    )
+    peer = Issue(
+        "C", "ERROR", "C.PYDANTIC.MISSING", "Field required",
+        yaml_path=f"sites.7.{day}", site_index=1, rule_id=PROFILES,
+    )
+    model = PhaseReport("C", [dup, peer])
+    merge_phase_findings([PhaseReport("B", [science]), model])
     assert (science.severity, science.verdict) == ("ERROR", "needs_input")
-    assert model.issues == [root, peer]
-    assert root.message == "Value error, first; last"
+    assert model.issues == [peer]
 
 
 @pytest.mark.parametrize("count", [1, 2])
@@ -750,18 +756,23 @@ def test_r20_scheduled_site_punctuation(document, count):
     assert report.verdict == "cannot_run"
 
 
-def test_r20_compound_root_boundaries():
+def test_r20_structured_merge_preserves_independent_findings():
     path = "building_archetype.profile_setpoint_temperature_heating_air"
     slots = [
         Issue("B", "WARNING", "STEBBS.PROFILE_INCOMPLETE", f"{name}: {path} missing",
               yaml_path=path, site_index=i, rule_id=PROFILES)
         for i, name in enumerate(("North; East", "South; West"))
     ]
-    first, second = (s.message for s in slots)
-    independent = f"prefix {first}; {second} suffix"
-    root = Issue("C", "ERROR", "C.PYDANTIC.VALUE_ERROR",
-                 f"Value error, {first}; {independent}; {second}; last", yaml_path="")
-    model = PhaseReport("C", [root])
-    merge_scheduled_slot_errors([PhaseReport("B", slots), model])
-    assert model.issues == [root] and root.message == f"Value error, {independent}; last"
+    dups = [
+        Issue("C", "ERROR", "C.PYDANTIC.VALUE_ERROR", s.message,
+              yaml_path=path, site_index=s.site_index, rule_id=PROFILES)
+        for s in slots
+    ]
+    independent = Issue(
+        "C", "ERROR", "C.PYDANTIC.VALUE_ERROR", "unrelated failure",
+        yaml_path="model.control.tstep", rule_id="pydantic_model",
+    )
+    model = PhaseReport("C", [*dups, independent])
+    merge_phase_findings([PhaseReport("B", slots), model])
+    assert model.issues == [independent]
     assert all(s.verdict == "needs_input" for s in slots)

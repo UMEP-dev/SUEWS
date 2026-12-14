@@ -313,8 +313,9 @@ def test_rsl_adapter_raises_kernel_text_and_rule_reports_it_once() -> None:
         i.message for i in report.issues if i.rule_id == "rsl_building_frontal_area"
     ]
     assert rule_hits == [kernel_text]
-    # The model refusal (pydantic_model) carries the same text, line for line.
-    assert any(
+    # gh#2681: the model refusal merges into the catalogue finding by (rule_id, path)
+    # instead of re-emitting a duplicate pydantic_model error.
+    assert not any(
         i.rule_id == "pydantic_model" and kernel_text in i.message.splitlines()
         for i in report.issues
     ), report.issues

@@ -1966,13 +1966,26 @@ def check_active_profile(profile: Any, label: str) -> list[str]:
                 f"{label}.{day}.{missing[0]} is missing "
                 f"({len(missing)} of 144 ten-minute slots missing when STEBBS is enabled)"
             )
-            continue
+        first_null: tuple[str, Any] | None = None
+        first_invalid: tuple[str, Any] | None = None
         for key, value in slots.items():
-            if finite_float(value) is None:
-                errors.append(
-                    f"{label}.{day}.{key} ({value!r}) must be a finite number when STEBBS is enabled"
-                )
+            if value is None:
+                if not missing and first_null is None:
+                    first_null = (key, value)
+            elif finite_float(value) is None and first_invalid is None:
+                first_invalid = (key, value)
+            if (missing or first_null is not None) and first_invalid is not None:
                 break
+        if first_null is not None:
+            key, value = first_null
+            errors.append(
+                f"{label}.{day}.{key} ({value!r}) must be a finite number when STEBBS is enabled"
+            )
+        if first_invalid is not None:
+            key, value = first_invalid
+            errors.append(
+                f"{label}.{day}.{key} ({value!r}) must be a finite number when STEBBS is enabled"
+            )
     return errors
 
 
@@ -1987,21 +2000,46 @@ def missing_setpoint_message(key: str) -> str:
 
 
 MISSING_ILLUMINANCE = "stebbs.threshold_lighting_illuminance must be provided when daylight_control is 1."
+_RCMETHOD_RULE_ID = "rcmethod"
+
+
+def _covered_missing_entry(
+    key: str, capacitance: int | None, shading: int | None
+) -> tuple[str, str, str] | None:
+    """Return ``(rule_id, path, message)`` for inputs owned by other catalogue rules."""
+    if "setpoint_temperature_" in key and key.endswith("_air"):
+        return ("setpoint", key, missing_setpoint_message(key))
+    if key in STEBBS_SHADING_REQUIRED_MODES and shading in {1, 2}:
+        return (
+            "internal_shading",
+            f"stebbs.{key}",
+            f"{stebbs_shading_requirements(shading)[key]}.",
+        )
+    if key in _OUTER_FIELDS:
+        return (
+            _RCMETHOD_RULE_ID,
+            f"building_archetype.{key}",
+            f"{key} must be provided and non-null when rcmethod == 2.",
+        )
+    if capacitance == 1 and key.startswith("fraction_heat_capacity_"):
+        return (
+            _RCMETHOD_RULE_ID,
+            f"building_archetype.{key}",
+            f"{key} must be explicitly provided when rcmethod == 1.",
+        )
+    if key == "threshold_lighting_illuminance":
+        return (
+            "daylight_control",
+            "stebbs.threshold_lighting_illuminance",
+            MISSING_ILLUMINANCE,
+        )
+    return None
 
 
 def _covered_missing(key: str, capacitance: int | None, shading: int | None) -> str | None:
     """Messages for missing inputs already owned by other catalogue rules."""
-    if "setpoint_temperature_" in key and key.endswith("_air"):
-        return missing_setpoint_message(key)
-    if key in STEBBS_SHADING_REQUIRED_MODES and shading in {1, 2}:
-        return f"{stebbs_shading_requirements(shading)[key]}."
-    if key in _OUTER_FIELDS:
-        return f"{key} must be provided and non-null when rcmethod == 2."
-    if capacitance == 1 and key.startswith("fraction_heat_capacity_"):
-        return f"{key} must be explicitly provided when rcmethod == 1."
-    if key == "threshold_lighting_illuminance":
-        return MISSING_ILLUMINANCE
-    return None
+    entry = _covered_missing_entry(key, capacitance, shading)
+    return None if entry is None else entry[2]
 
 
 def _unused_air_setpoints(setpoint: int | None) -> set[str]:
@@ -2015,19 +2053,15 @@ def _unused_air_setpoints(setpoint: int | None) -> set[str]:
     return unused
 
 
-def check_stebbs_required(
+def check_stebbs_required_findings(
     stebbs: Mapping[str, Any] | None,
     archetype: Mapping[str, Any] | None,
     *,
     setpoint: int | None = 0,
     capacitance: int | None = None,
     include_covered: bool = True,
-) -> list[str]:
-    """Check presence independently of radiation sums, binary flow and metabolism values.
-
-    Model callers also need the existing setpoint, shading, daylight and
-    capacitance refusals. The catalogue emits those under their own rules.
-    """
+) -> list[tuple[str, str, str]]:
+    """Return ``(rule_id, path, message)`` tuples for missing required STEBBS inputs."""
     wwr = archetype.get("ratio_window_to_wall") if archetype is not None else None
     shading = stebbs.get("internal_shading") if stebbs is not None else None
     excluded = set()
@@ -2073,20 +2107,47 @@ def check_stebbs_required(
         excluded.difference_update(STEBBS_PARAMETERISED_WALL_BULK_REQUIRED)
 
     missing = []
-    errors = []
+    entries: list[tuple[str, str, str]] = []
     for block, fields in ((stebbs, STEBBS_REQUIRED_PARAMS), (archetype, required)):
         if block is None:
             continue
         for key in fields:
             if key in excluded or block.get(key) is not None:
                 continue
-            covered = _covered_missing(key, capacitance, shading)
+            covered = _covered_missing_entry(key, capacitance, shading)
             if covered is None:
                 missing.append(key)
             elif include_covered:
-                errors.append(covered)
+                entries.append(covered)
     if missing:
-        errors.append(
-            f"Missing required STEBBS parameters: {', '.join(missing)} (required when STEBBS is enabled)"
+        entries.append((
+            "stebbs_required_parameters",
+            "properties",
+            f"Missing required STEBBS parameters: {', '.join(missing)} (required when STEBBS is enabled)",
+        ))
+    return entries
+
+
+def check_stebbs_required(
+    stebbs: Mapping[str, Any] | None,
+    archetype: Mapping[str, Any] | None,
+    *,
+    setpoint: int | None = 0,
+    capacitance: int | None = None,
+    include_covered: bool = True,
+) -> list[str]:
+    """Check presence independently of radiation sums, binary flow and metabolism values.
+
+    Model callers also need the existing setpoint, shading, daylight and
+    capacitance refusals. The catalogue emits those under their own rules.
+    """
+    return [
+        message
+        for _, _, message in check_stebbs_required_findings(
+            stebbs,
+            archetype,
+            setpoint=setpoint,
+            capacitance=capacitance,
+            include_covered=include_covered,
         )
-    return errors
+    ]

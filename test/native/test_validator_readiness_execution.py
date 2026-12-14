@@ -165,7 +165,9 @@ def test_building_dyohm_zero_lambda_c_is_not_ready_and_does_not_run(
             deferred = SUEWSSimulation.from_sample_data()
             deferred.update_config(update, auto_load_forcing=False)
             errors = _lambda_c_errors(deferred.check_readiness())
-            assert [e.code for e in errors] == [DYOHM_LAMBDA_C, ENGINE_CONTRACT]
+            # gh#2681: the runtime engine-contract finding merges into the
+            # catalogue finding by (rule_id, path) so the fault is reported once.
+            assert [e.code for e in errors] == [DYOHM_LAMBDA_C]
             with pytest.raises(ValueError, match="lambda_c"):
                 deferred.run()
 
@@ -180,13 +182,14 @@ def test_building_dyohm_zero_lambda_c_is_not_ready_and_does_not_run(
         )
         readiness = sim.check_readiness()
         assert readiness.verdict == "cannot_run"
-        # Both the catalogue and the live engine guard must agree with run().
+        # gh#2681: the live engine guard merges into the catalogue finding by
+        # (rule_id, path) and agrees with run(), reporting the fault once.
         errors = _lambda_c_errors(readiness)
-        assert [e.code for e in errors] == [DYOHM_LAMBDA_C, ENGINE_CONTRACT]
+        assert [e.code for e in errors] == [DYOHM_LAMBDA_C]
         readiness_messages = [e.message for e in errors]
         with pytest.raises(ValueError, match="lambda_c") as run_err:
             sim.run()
-        assert readiness_messages == [str(run_err.value)] * 2
+        assert readiness_messages == [str(run_err.value)]
 
 
 def _ehc(data: dict) -> None:

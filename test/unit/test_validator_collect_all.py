@@ -36,7 +36,12 @@ from supy.data_model.validation.catalogue.rules_core import (
     RuleEvaluationRecord,
     _has_full_config_completion_evidence,
 )
-from supy.data_model.validation.readiness import _drop_reported_findings
+from supy.data_model.validation.pipeline.report_schema import (
+    Issue,
+    PhaseReport,
+    SEVERITY_ERROR,
+    merge_phase_findings,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -140,10 +145,9 @@ def test_default_collects_issues_from_every_check(continue_on_error) -> None:
         }
         for phase in report.phases
     }
-    # Each check reports the field in its own words: the model check is not
-    # merely echoing the scientific check's error.
+    # The invalid field is merged across stages by (rule_id, path) and reported once.
     assert "VALIDATOR.INVALID_FIELD_VALUE" in by_phase["B"]
-    assert "C.PYDANTIC.VALUE_ERROR" in by_phase["C"]
+    assert not by_phase["C"]
 
 
 @pytest.mark.parametrize("pipeline", ["B", "AB"])
@@ -833,37 +837,51 @@ def test_a_checkpoint_does_not_hide_the_engine_contract(tmp_path) -> None:
     assert "storage_drain_params" in contract[0].message
 
 
-def test_reported_findings_are_dropped_line_by_line() -> None:
-    """Only the findings already reported leave an aggregated contract error."""
-    message = "Critical validation failed:\nfirst finding\nsecond finding"
+def test_reported_findings_are_merged_by_rule_id_and_path() -> None:
+    """Routes merge duplicate land-cover fraction-sum findings by ``(rule_id, path)``."""
+    report = validate_config(_config(sfr_off=True), forcing="off")
+    sum_errors = [
+        issue
+        for issue in report.errors
+        if issue.rule_id == "land_cover" and "Surface fractions" in issue.message
+    ]
+    assert len(sum_errors) == 1, sum_errors
 
-    assert (
-        _drop_reported_findings(message, ["first finding"])
-        == "Critical validation failed:\nsecond finding"
+    first_b = Issue(
+        phase="B",
+        severity=SEVERITY_ERROR,
+        code="LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR",
+        message="first finding",
+        yaml_path="paved.sfr",
+        site_index=0,
+        rule_id="land_cover",
     )
-    assert _drop_reported_findings(message, ["first finding", "second finding"]) is None
-    assert _drop_reported_findings(message, ["unrelated"]) == message
-    assert _drop_reported_findings("sites[0]: sum is off", ["sum is off"]) is None
+    dup_c = Issue(
+        phase="C",
+        severity=SEVERITY_ERROR,
+        code="C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
+        message="sites[0] (North; East, gridiv=1): Surface fractions sum to 1.1000",
+        yaml_path="paved.sfr",
+        site_index=0,
+        rule_id="land_cover",
+    )
+    other_c = Issue(
+        phase="C",
+        severity=SEVERITY_ERROR,
+        code="C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
+        message="site B: lambda_c must be positive",
+        yaml_path="sites[1].properties.lambda_c",
+        site_index=1,
+        rule_id="dyohm_storage_inputs",
+    )
+    phases = [
+        PhaseReport(phase="B", issues=[first_b]),
+        PhaseReport(phase="C", issues=[dup_c, other_c]),
+    ]
+    merge_phase_findings(phases)
 
-    # Findings for several sites joined on one line are judged one by one.
-    joined = "site A: lambda_c must be positive; site B: lambda_c must be positive"
-    assert (
-        _drop_reported_findings(joined, ["site A: lambda_c must be positive"])
-        == "site B: lambda_c must be positive"
-    )
-    # A finding already reported inside a longer, multi-line message counts.
-    reported = "Critical validation failed:\nsites[0]: storage_drain_params is missing"
-    assert (
-        _drop_reported_findings(
-            "Critical validation failed:\nsites[0]: storage_drain_params is missing",
-            [reported],
-        )
-        is None
-    )
-    # A separator inside a bracketed site name is part of the name.
-    named = "sites[0] (North; East, gridiv=1): Surface fractions sum to 1.1000"
-    assert _drop_reported_findings(named, ["Surface fractions sum to 1.1000"]) is None
-    assert _drop_reported_findings(named, ["unrelated"]) == named
+    assert phases[0].issues == [first_b]
+    assert phases[1].issues == [other_c]
 
 
 def test_the_engine_contract_does_not_repeat_a_reported_error() -> None:
@@ -960,7 +978,7 @@ def test_command_default_collects_issues_from_every_check(tmp_path) -> None:
         for issue in envelope["errors"]
         if issue["yaml_path"] == INVALID_FIELD
     }
-    assert {"VALIDATOR.INVALID_FIELD_VALUE", "C.PYDANTIC.VALUE_ERROR"} <= field_codes
+    assert field_codes == {"VALIDATOR.INVALID_FIELD_VALUE"}
     assert not any(code.startswith("VALIDATOR.RULE_FAILED") for code in codes)
 
 

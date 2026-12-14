@@ -686,9 +686,34 @@ def _check_config_engine_contract(
                 rule_id=rule_id_on_missing,
             )
         ]
+    recorded: list[Any] = []
+    if hasattr(config_obj, "__dict__"):
+        config_obj.__dict__["_engine_contract_findings"] = recorded
     try:
         config_obj.validate_for_engine()
     except Exception as exc:
+        from ..core.field_errors import StructuredRuleError
+
+        findings = (
+            exc.findings
+            if isinstance(exc, StructuredRuleError)
+            else tuple(recorded)
+        )
+        if findings:
+            return [
+                Issue(
+                    phase="C",
+                    severity=SEVERITY_ERROR,
+                    code="C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
+                    message=finding.message,
+                    yaml_path=finding.path,
+                    site_index=finding.site_index,
+                    category="CONFIG_CONSISTENCY",
+                    verdict="needs_input",
+                    rule_id=finding.rule_id,
+                )
+                for finding in findings
+            ]
         return [
             Issue(
                 phase="C",
@@ -700,6 +725,9 @@ def _check_config_engine_contract(
                 rule_id="pydantic_model",
             )
         ]
+    finally:
+        if hasattr(config_obj, "__dict__"):
+            config_obj.__dict__.pop("_engine_contract_findings", None)
     return []
 
 
@@ -773,6 +801,7 @@ def engine_contract_issues_alongside_errors(
     *,
     source_path: Path | None,
     reported_messages: Iterable[str] = (),
+    reported_keys: Iterable[tuple[str, str]] = (),
     _entry_prepared: bool = False,
     invalid_paths: Iterable[str] = (),
     reported_rule_ids: Iterable[str] = (),
@@ -790,9 +819,8 @@ def engine_contract_issues_alongside_errors(
     and backend readiness are not judged here, since they presuppose a clean
     configuration.
 
-    A finding already reported (*reported_messages*) is dropped; a
-    ``validate_for_engine()`` issue is kept with the findings that remain,
-    and dropped only when none remain. See
+    Findings already reported under the same ``(rule_id, path)`` key
+    (*reported_keys*) are dropped rather than repeated. See
     :func:`engine_contract_alongside_errors_with_records` for the other
     arguments.
     """
@@ -800,6 +828,7 @@ def engine_contract_issues_alongside_errors(
         raw_data,
         source_path=source_path,
         reported_messages=reported_messages,
+        reported_keys=reported_keys,
         invalid_paths=invalid_paths,
         reported_rule_ids=reported_rule_ids,
         skipped_rule_ids=skipped_rule_ids,
@@ -813,6 +842,7 @@ def engine_contract_alongside_errors_with_records(
     *,
     source_path: Path | None,
     reported_messages: Iterable[str] = (),
+    reported_keys: Iterable[tuple[str, str]] = (),
     invalid_paths: Iterable[str] = (),
     reported_rule_ids: Iterable[str] = (),
     skipped_rule_ids: Iterable[str] = (),
@@ -827,7 +857,10 @@ def engine_contract_alongside_errors_with_records(
     source_path : Path or None
         YAML file read when *raw_data* is not a mapping.
     reported_messages : iterable of str
-        Messages of the errors already reported.
+        Deprecated unused compatibility parameter; deduplication uses
+        *reported_keys* (``(rule_id, path)``).
+    reported_keys : iterable of (str, str)
+        ``(rule_id, normalised_path)`` keys of findings already reported.
     invalid_paths : iterable of str
         Fields already found invalid; a check reading one is held back.
     reported_rule_ids, skipped_rule_ids : iterable of str
@@ -846,205 +879,12 @@ def engine_contract_alongside_errors_with_records(
     return evaluate_engine_contract_alongside_errors(
         _resolve_raw_mapping(raw_data, source_path),
         reported_messages=reported_messages,
+        reported_keys=reported_keys,
         invalid_paths=invalid_paths,
         reported_rule_ids=reported_rule_ids,
         skipped_rule_ids=skipped_rule_ids,
         profile=profile,
     )
-
-
-# A finding shorter than this is not matched inside a longer reported
-# message, so a fragment cannot be taken for a whole finding.
-_MIN_FINDING_MATCH = 20
-
-
-def _finding_reported(finding: str, known: Sequence[str]) -> bool:
-    """True when *finding* repeats, or is contained in, a reported message."""
-    text = finding.strip()
-    return any(
-        msg in text or (len(text) >= _MIN_FINDING_MATCH and text in msg)
-        for msg in known
-    )
-
-
-def _split_findings(line: str, known: Sequence[str] = ()) -> list[str]:
-    """Split *line* at each ``"; "`` outside brackets.
-
-    A check joins the findings for several sites with ``"; "`` and names each
-    site in brackets (``sites[0] (North): ...``), so a separator inside a
-    bracketed site name is part of that name, not a boundary. Consume known
-    diagnostics whole because their site names can also be unbracketed.
-    """
-    parts: list[str] = []
-    depth = 0
-    start = 0
-    i = 0
-    while i < len(line):
-        if i == start and known:
-            for message in known:
-                end = i + len(message)
-                if line.startswith(message, i) and (
-                    end == len(line) or line.startswith("; ", end)
-                ):
-                    i = end
-                    break
-            if i == len(line):
-                break
-        char = line[i]
-        if char in "([{":
-            depth += 1
-        elif char in ")]}" and depth:
-            depth -= 1
-        elif depth == 0 and line.startswith("; ", i):
-            parts.append(line[start:i])
-            start = i + 2
-            i += 2
-            continue
-        i += 1
-    parts.append(line[start:])
-    return parts
-
-
-def _same_setpoint_slot(model: Issue, profile: Issue) -> bool:
-    """Match the original site position and day, independently of display IDs."""
-    if model.site_index is None or model.site_index != profile.site_index:
-        return False
-    path = profile.yaml_path or ""
-    location = model.yaml_path or ""
-    if not location.startswith("sites."):
-        return False
-    message = model.message.removeprefix("Value error, ")
-    if profile.code == "STEBBS.PROFILE_KEYS":
-        # Key findings already include the day in their parameter.
-        return location.endswith(f".properties.{path}") and (
-            (model.code == "C.PYDANTIC.DICT_TYPE"
-             and f"{path} must be a mapping keyed by steps" in profile.message)
-            or (model.code == "C.PYDANTIC.VALUE_ERROR"
-                and profile.message.endswith(f"{path}: {message}"))
-        )
-    day = location.rsplit(".", 1)[-1]
-    if day not in {"working_day", "holiday"} or not location.endswith(
-        f".properties.{path}.{day}"
-    ):
-        return False
-    if model.code == "C.PYDANTIC.MISSING":
-        return f"properties.{path}.{day} must be a 10-minute mapping" in profile.message
-    return model.code == "C.PYDANTIC.VALUE_ERROR" and _same_slot_value(
-        profile, day, message
-    )
-
-
-def _same_slot_value(profile: Issue, day: str, message: str) -> bool:
-    # A conversion failure is located on the day. The model names the step
-    # for containers and booleans, but float() names only the rejected string.
-    location = f"properties.{profile.yaml_path}.{day}."
-    _, _, detail = profile.message.partition(location)
-    step, _, value = detail.partition(" ")
-    if not step.isdecimal():
-        return False
-    prefix = "could not convert string to float: "
-    if message.startswith(prefix):
-        return value.startswith(f"({message.removeprefix(prefix)}) ")
-    return message.startswith((
-        f"Ten-minute profile value for step '{step}' must be a number",
-        f"{day}.{step} must be a plain number or null",
-    ))
-
-
-def merge_scheduled_slot_errors(phases: Sequence[PhaseReport]) -> None:
-    """Merge shared STEBBS findings while retaining the model's blocking verdict."""
-    science = next((p for p in phases if p.phase == "B"), None)
-    model = next((p for p in phases if p.phase == "C"), None)
-    if science is None or model is None:
-        return
-    slots = [
-        issue
-        for issue in science.issues
-        if issue.code in {"STEBBS.PROFILE_INCOMPLETE", "STEBBS.PROFILE_KEYS"}
-        and (issue.yaml_path or "").startswith("building_archetype.profile_setpoint_")
-    ]
-    shared = [
-        issue for issue in science.issues
-        if issue.code in {"STEBBS.BLOCKS", "STEBBS.REQUIRED_PARAMETERS"}
-    ]
-    if not slots and not shared:
-        return
-
-    kept = []
-    merged_rules = set()
-    messages = sorted({item.message for item in slots + shared}, key=len, reverse=True)
-    for issue in model.issues:
-        # The model validator joins shared kernel messages at the root.
-        # Preserve any independent findings in the same rejection.
-        if issue.yaml_path:
-            matches = [slot for slot in slots if _same_setpoint_slot(issue, slot)]
-        elif issue.code == "C.PYDANTIC.VALUE_ERROR":
-            body = issue.message.removeprefix("Value error, ")
-            heading = "Critical validation failed:\n"
-            parts = [
-                part
-                for line in body.removeprefix(heading).splitlines()
-                for part in _split_findings(line, messages)
-            ]
-            matches = [item for item in slots + shared if item.message in parts]
-        else:
-            matches = []
-        if not matches:
-            kept.append(issue)
-            continue
-        for slot in matches:
-            merged_rules.add(slot.rule_id)
-            slot.severity = SEVERITY_ERROR
-            slot.verdict = "needs_input"
-        if not issue.yaml_path:
-            reported = {slot.message for slot in matches}
-            remaining = [part for part in parts if part not in reported]
-            if remaining:
-                detail = (
-                    heading + "\n".join(remaining)
-                    if body.startswith(heading) else "; ".join(remaining)
-                )
-                issue.message = "Value error, " + detail
-                kept.append(issue)
-    if not merged_rules:
-        return
-    # The model still refused the input even when all its errors are
-    # displayed under the corresponding science rules. Keep its blocking record intact.
-    for record in model.rule_evaluations:
-        if record["rule_id"] == "pydantic_model":
-            record["issue_count"] -= len(model.issues) - len(kept)
-    model.issues = kept
-    for record in science.rule_evaluations:
-        if record["rule_id"] in merged_rules:
-            record.update(blocks=True, verdict="needs_input")
-
-
-def _drop_reported_findings(message: str, known: Sequence[str]) -> str | None:
-    """Remove findings already reported; ``None`` when nothing new is left.
-
-    Findings are the lines of *message*, each split at ``"; "`` outside
-    brackets (how a check joins findings for several sites; see
-    :func:`_split_findings`). A first line ending in ``:`` followed by
-    further lines is a heading (``Critical validation failed:``) and is kept
-    above the remaining findings.
-    """
-    lines = [line for line in message.splitlines() if line.strip()]
-    heading: list[str] = []
-    if len(lines) > 1 and lines[0].rstrip().endswith(":"):
-        heading, lines = lines[:1], lines[1:]
-    kept_lines: list[str] = []
-    changed = False
-    for line in lines:
-        parts = _split_findings(line)
-        kept = [part for part in parts if not _finding_reported(part, known)]
-        changed = changed or len(kept) != len(parts)
-        if kept:
-            kept_lines.append("; ".join(kept))
-    if not kept_lines:
-        return None
-    if not changed:
-        return message
-    return "\n".join([*heading, *kept_lines])
 
 
 def evaluate_runtime_readiness_for_config(
@@ -1372,21 +1212,32 @@ def _merge_runtime_phase_records(
     phases: list[PhaseReport],
     runtime_issues: list[Issue],
     runtime_records: list[RuleEvaluationRecord],
+    *,
+    gridid_to_index: Mapping[int, int] | None = None,
 ) -> list[PhaseReport]:
     """Attach runtime evaluation records and issues to Phase C."""
+    from .pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
+        filter_duplicate_runtime_issues,
+        merge_phase_findings,
+    )
+
     if any(rec.rule_id == "forcing_data" for rec in runtime_records):
         _drop_phase_a_forcing_record(phases)
 
+    deduped_runtime = filter_duplicate_runtime_issues(
+        phases, runtime_issues, gridid_to_index=gridid_to_index
+    )
     target_phase = next((p for p in phases if p.phase == "C"), None)
     if target_phase is None:
         target_phase = PhaseReport(phase="C")
         phases.append(target_phase)
-    target_phase.issues.extend(runtime_issues)
+    target_phase.issues.extend(deduped_runtime)
     existing = target_phase.extra.get("rule_evaluations", [])
     target_phase.extra["rule_evaluations"] = [
         *(list(existing) if isinstance(existing, list) else []),
         *(rec.to_dict() for rec in runtime_records),
     ]
+    merge_phase_findings(phases, gridid_to_index=gridid_to_index)
     return phases
 
 
@@ -1431,20 +1282,49 @@ def assess_simulation_readiness(
     runtime_issues: list[Issue] = []
     runtime_records: list[RuleEvaluationRecord] = []
 
+    recorded_rt: list[Any] = []
+    if hasattr(config_obj, "__dict__"):
+        config_obj.__dict__["_engine_contract_findings"] = recorded_rt
     try:
         config_obj.validate_for_engine()
     except Exception as exc:
-        runtime_issues.append(
-            Issue(
-                phase="C",
-                severity=SEVERITY_ERROR,
-                code="C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
-                message=str(exc),
-                category="CONFIG_CONSISTENCY",
-                verdict="needs_input",
-                rule_id="pydantic_model",
-            )
+        from ..core.field_errors import StructuredRuleError
+
+        findings = (
+            exc.findings
+            if isinstance(exc, StructuredRuleError)
+            else tuple(recorded_rt)
         )
+        if findings:
+            runtime_issues.extend(
+                Issue(
+                    phase="C",
+                    severity=SEVERITY_ERROR,
+                    code="C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
+                    message=finding.message,
+                    yaml_path=finding.path,
+                    site_index=finding.site_index,
+                    category="CONFIG_CONSISTENCY",
+                    verdict="needs_input",
+                    rule_id=finding.rule_id,
+                )
+                for finding in findings
+            )
+        else:
+            runtime_issues.append(
+                Issue(
+                    phase="C",
+                    severity=SEVERITY_ERROR,
+                    code="C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
+                    message=str(exc),
+                    category="CONFIG_CONSISTENCY",
+                    verdict="needs_input",
+                    rule_id="pydantic_model",
+                )
+            )
+    finally:
+        if hasattr(config_obj, "__dict__"):
+            config_obj.__dict__.pop("_engine_contract_findings", None)
 
     df_forcing = getattr(sim, "_df_forcing", None)
     if df_forcing is None:
@@ -1490,8 +1370,20 @@ def assess_simulation_readiness(
         runtime_issues.extend(issues)
         runtime_records.append(rec)
 
+    gridid_to_index: dict[int, int] = {}
+    for idx, site in enumerate(getattr(config_obj, "sites", ()) or ()):
+        raw_grid = getattr(site, "gridiv", None)
+        try:
+            if raw_grid is not None:
+                gridid_to_index[int(raw_grid)] = idx
+        except (TypeError, ValueError):
+            continue
+
     phases = _merge_runtime_phase_records(
-        list(report.phases), runtime_issues, runtime_records
+        list(report.phases),
+        runtime_issues,
+        runtime_records,
+        gridid_to_index=gridid_to_index or None,
     )
     return ValidationReport(
         phases=phases,

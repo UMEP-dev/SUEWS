@@ -541,12 +541,15 @@ def test_sole_invalid_weekday(mixed):
     irrigation["ie_end"] = 0
     report = validate_config(data, mode="dev")
     errors = report.errors
-    expected = [
-        "C.PYDANTIC.GREATER_THAN_EQUAL" if mixed else "C.PYDANTIC.VALUE_ERROR",
-        "IRRIGATION.DAYWAT_FLAG",
-    ]
-    if mixed:
-        expected.append("IRRIGATION.IE_END.OUT_OF_RANGE")
+    expected = (
+        [
+            "C.PYDANTIC.GREATER_THAN_EQUAL",
+            "IRRIGATION.DAYWAT_FLAG",
+            "IRRIGATION.IE_END.OUT_OF_RANGE",
+        ]
+        if mixed
+        else ["IRRIGATION.DAYWAT_FLAG"]
+    )
     assert sorted(i.code for i in errors) == expected
     assert any("sites[0]" in i.message and "monday=0.5" in i.message for i in errors)
 

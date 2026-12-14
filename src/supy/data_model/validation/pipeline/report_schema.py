@@ -32,6 +32,8 @@ Two sidecar shapes exist (gh#1467):
 from __future__ import annotations
 
 import json
+import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, List, Optional, Union
@@ -470,3 +472,399 @@ class JSONReportWriter:
 
 
 JSON_REPORT_WRITER = JSONReportWriter()
+
+_SEVERITY_RANK: dict[str, int] = {
+    SEVERITY_PASS: 0,
+    SEVERITY_INFO: 1,
+    SEVERITY_APPLIED_FIX: 2,
+    SEVERITY_SUGGESTION: 3,
+    SEVERITY_WARNING: 4,
+    SEVERITY_ERROR: 5,
+}
+_BLOCKING_VERDICTS = frozenset({"needs_input", "incomplete"})
+_SURFACE_PREFIXES = frozenset({
+    "paved",
+    "bldgs",
+    "evetr",
+    "dectr",
+    "grass",
+    "bsoil",
+    "water",
+})
+_BRACKET_INDEX_RE = re.compile(r"\[(\d+)\]")
+
+
+def _normalise_identity_path(
+    yaml_path: str | None,
+    *,
+    site_index: int | None = None,
+    gridid_to_index: Mapping[int, int] | None = None,
+) -> str:
+    """Return a canonical dotted path for ``(rule_id, path)`` deduplication."""
+    raw = (yaml_path or "").strip()
+    fallback = f"sites.{site_index}" if site_index is not None else ""
+    if not raw:
+        return fallback
+    parts = [segment for segment in _BRACKET_INDEX_RE.sub(r".\1", raw).split(".") if segment]
+    if not parts:
+        return fallback
+    if parts[0] == "sites" and len(parts) >= 2:
+        if site_index is not None:
+            parts[1] = str(site_index)
+        elif gridid_to_index and parts[1].isdecimal():
+            mapped = gridid_to_index.get(int(parts[1]))
+            if mapped is not None:
+                parts[1] = str(mapped)
+        return ".".join(parts)
+    if site_index is not None and parts[0] not in {"model", "schema_version", "sites"}:
+        if parts[0] in {"properties", "initial_states"}:
+            prefix = ["sites", str(site_index)]
+        elif parts[0] in _SURFACE_PREFIXES:
+            prefix = ["sites", str(site_index), "properties", "land_cover"]
+        else:
+            prefix = ["sites", str(site_index), "properties"]
+        return ".".join([*prefix, *parts])
+    return ".".join(parts)
+
+
+_IDENTITY_RULE_ALIASES: Mapping[str, str] = {
+    # Phase C's static kernel rule checks the same fraction-sum invariant as
+    # Phase B's ``land_cover`` rule on the same ``paved.sfr`` path (gh#2681).
+    "land_cover_sum_kernel": "land_cover",
+}
+
+
+def finding_identity_key(
+    issue: Issue,
+    *,
+    gridid_to_index: Mapping[int, int] | None = None,
+) -> tuple[str, str]:
+    """Return the ``(rule_id, normalised_path)`` deduplication key for *issue*."""
+    rule_id = (issue.rule_id or "").strip()
+    rule_id = _IDENTITY_RULE_ALIASES.get(rule_id, rule_id)
+    path = _normalise_identity_path(
+        issue.yaml_path,
+        site_index=issue.site_index,
+        gridid_to_index=gridid_to_index,
+    )
+    if rule_id == "stebbs_ten_minute_profiles_complete" and path.endswith((
+        ".working_day",
+        ".holiday",
+    )):
+        path = path.rsplit(".", 1)[0]
+    return (rule_id, path)
+
+
+def _match_written_prefix(
+    candidate: str,
+    norm_entries: Sequence[tuple[str, str]],
+) -> tuple[str, str] | None:
+    """Return ``(authored, suffix)`` for the longest matching prefix of *candidate*."""
+    for norm_canon, authored in norm_entries:
+        if candidate == norm_canon or candidate.startswith(norm_canon + "."):
+            return authored, candidate[len(norm_canon):]
+    return None
+
+
+def _rewrite_one_path(
+    yaml_path: str,
+    written_paths: Mapping[str, str],
+    *,
+    site_index: int | None = None,
+    gridid_to_index: Mapping[int, int] | None = None,
+) -> str:
+    """Map *yaml_path* to the authored public-alias spelling when recorded."""
+    if not yaml_path or not written_paths:
+        return yaml_path
+    direct = written_paths.get(yaml_path)
+    if direct is not None:
+        return direct
+
+    norm_entries = sorted(
+        (
+            (_BRACKET_INDEX_RE.sub(r".\1", canonical), authored)
+            for canonical, authored in written_paths.items()
+        ),
+        key=lambda item: len(item[0]),
+        reverse=True,
+    )
+
+    dotted = _BRACKET_INDEX_RE.sub(r".\1", yaml_path)
+    if site_index is not None and not dotted.startswith((
+        "model.",
+        "schema_version",
+        "sites.",
+    )):
+        rel_prefix = (
+            f"sites.{site_index}."
+            if dotted.startswith(("properties.", "initial_states."))
+            or dotted in {"properties", "initial_states"}
+            else f"sites.{site_index}.properties."
+        )
+        hit = _match_written_prefix(rel_prefix + dotted, norm_entries)
+        if hit is None:
+            return yaml_path
+        authored, suffix = hit
+        rewritten_full = _BRACKET_INDEX_RE.sub(r".\1", authored) + suffix
+        if rewritten_full.startswith(rel_prefix):
+            return rewritten_full[len(rel_prefix):]
+        return authored + suffix
+
+    gridid_token: str | None = None
+    index_bracket: str | None = None
+    candidate = dotted
+    if dotted.startswith("sites."):
+        segs = dotted.split(".")
+        if len(segs) >= 2 and segs[1].isdecimal():
+            raw_id = int(segs[1])
+            mapped = (
+                site_index
+                if site_index is not None
+                else (gridid_to_index.get(raw_id) if gridid_to_index else None)
+            )
+            if mapped is not None and str(mapped) != segs[1]:
+                gridid_token = segs[1]
+                index_bracket = f"sites[{mapped}]"
+                candidate = ".".join(["sites", str(mapped), *segs[2:]])
+
+    hit = _match_written_prefix(candidate, norm_entries)
+    if hit is None:
+        return yaml_path
+    rewritten = hit[0] + hit[1]
+    if gridid_token is not None and index_bracket is not None and rewritten.startswith(
+        index_bracket
+    ):
+        return f"sites[{gridid_token}]" + rewritten[len(index_bracket):]
+    return rewritten
+
+
+def rewrite_written_paths(
+    phases: Sequence[PhaseReport],
+    written_paths: Mapping[str, str],
+    *,
+    gridid_to_index: Mapping[int, int] | None = None,
+) -> None:
+    """Rewrite finding paths in *phases* to the user's authored public aliases."""
+    if not written_paths:
+        return
+    for phase_rep in phases:
+        for issue in phase_rep.issues:
+            if not issue.yaml_path or issue.rule_id == "spelling_clash":
+                continue
+            rewritten = _rewrite_one_path(
+                issue.yaml_path,
+                written_paths,
+                site_index=issue.site_index,
+                gridid_to_index=gridid_to_index,
+            )
+            if rewritten != issue.yaml_path:
+                issue.yaml_path = rewritten
+
+
+def _promote_duplicate_targets(targets: Sequence[Issue], incoming: Issue) -> bool:
+    """Promote severity, verdict, and site metadata on surviving findings."""
+    incoming_rank = _SEVERITY_RANK.get(incoming.severity, 0)
+    incoming_blocks = (
+        incoming.severity == SEVERITY_ERROR
+        or incoming.verdict in _BLOCKING_VERDICTS
+    )
+    for target in targets:
+        if incoming_rank > _SEVERITY_RANK.get(target.severity, 0):
+            target.severity = incoming.severity
+        if incoming_blocks and target.verdict not in _BLOCKING_VERDICTS:
+            target.verdict = incoming.verdict or "needs_input"
+        if target.site_index is None and incoming.site_index is not None:
+            target.site_index = incoming.site_index
+        if target.site_gridid is None and incoming.site_gridid is not None:
+            target.site_gridid = incoming.site_gridid
+    return incoming_blocks
+
+
+def _decrement_phase_evaluations(
+    phase_rep: PhaseReport, dropped_by_rule: Mapping[str, int]
+) -> None:
+    """Update ``rule_evaluations`` counts after dropping duplicate findings."""
+    evals = phase_rep.extra.get("rule_evaluations")
+    if not isinstance(evals, list):
+        return
+    total_dropped = sum(dropped_by_rule.values())
+    for rec in evals:
+        if not isinstance(rec, dict):
+            continue
+        rid = rec.get("rule_id")
+        if rid in dropped_by_rule:
+            rec["issue_count"] = max(
+                0, int(rec.get("issue_count", 0)) - dropped_by_rule[rid]
+            )
+        elif rid == "pydantic_model" and phase_rep.phase == "C":
+            rec["issue_count"] = max(
+                0, int(rec.get("issue_count", 0)) - total_dropped
+            )
+
+
+def _hashable_token(value: Any) -> Any:
+    """Return a hashable key component for *value* without failing on containers."""
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return (type(value).__qualname__, repr(value))
+
+
+def merge_phase_findings(
+    phases: Sequence[PhaseReport],
+    *,
+    gridid_to_index: Mapping[int, int] | None = None,
+) -> None:
+    """Merge duplicate findings across *phases* by ``(rule_id, path)``.
+
+    A fault found by both a catalogue rule and the model check (or two routes)
+    is reported once, retaining the stricter severity and blocking verdict.
+    Within a single phase, distinct messages on a container path are preserved
+    while exact duplicates are dropped.
+    """
+    seen_cross_phase: dict[tuple[str, str], tuple[int, list[Issue]]] = {}
+    promoted_rules: dict[int, set[str]] = {}
+
+    for phase_idx, phase_rep in enumerate(phases):
+        kept: list[Issue] = []
+        seen_in_phase: set[tuple[str, str, int | None, Any, str]] = set()
+        dropped_by_rule: dict[str, int] = {}
+
+        for issue in phase_rep.issues:
+            orig_rule_id = (issue.rule_id or "").strip()
+            key = finding_identity_key(issue, gridid_to_index=gridid_to_index)
+            rule_id = key[0]
+            if not rule_id:
+                kept.append(issue)
+                continue
+
+            raw_path = _normalise_identity_path(
+                issue.yaml_path,
+                site_index=issue.site_index,
+                gridid_to_index=gridid_to_index,
+            )
+            exact_key = (
+                rule_id,
+                raw_path,
+                issue.site_index,
+                _hashable_token(issue.site_gridid),
+                issue.message,
+            )
+            if exact_key in seen_in_phase:
+                dropped_by_rule[orig_rule_id] = (
+                    dropped_by_rule.get(orig_rule_id, 0) + 1
+                )
+                continue
+
+            existing = seen_cross_phase.get(key)
+            if (
+                existing is not None
+                and existing[0] != phase_idx
+                and not (
+                    rule_id == "vertical_layer_dimensions"
+                    and phases[existing[0]].phase == "A"
+                    and phase_rep.phase == "B"
+                    and issue.code != "STRUCTURE.VERTICAL_LAYER_DIMENSIONS"
+                )
+            ):
+                if _promote_duplicate_targets(existing[1], issue):
+                    target_rules = promoted_rules.setdefault(existing[0], set())
+                    target_rules.add(rule_id)
+                    for target in existing[1]:
+                        if target.rule_id:
+                            target_rules.add(target.rule_id.strip())
+                dropped_by_rule[orig_rule_id] = (
+                    dropped_by_rule.get(orig_rule_id, 0) + 1
+                )
+                continue
+
+            seen_in_phase.add(exact_key)
+            kept.append(issue)
+            if existing is None:
+                seen_cross_phase[key] = (phase_idx, [issue])
+            else:
+                existing[1].append(issue)
+
+        if dropped_by_rule:
+            phase_rep.issues = kept
+            _decrement_phase_evaluations(phase_rep, dropped_by_rule)
+
+    for first_phase_idx, rule_ids in promoted_rules.items():
+        evals = phases[first_phase_idx].extra.get("rule_evaluations")
+        if not isinstance(evals, list):
+            continue
+        for rec in evals:
+            if isinstance(rec, dict) and rec.get("rule_id") in rule_ids:
+                rec["blocks"] = True
+                if rec.get("verdict") not in _BLOCKING_VERDICTS:
+                    rec["verdict"] = "needs_input"
+
+
+def filter_duplicate_runtime_issues(
+    phases: Sequence[PhaseReport],
+    runtime_issues: Sequence[Issue],
+    *,
+    gridid_to_index: Mapping[int, int] | None = None,
+) -> list[Issue]:
+    """Drop *runtime_issues* already reported in *phases* by ``(rule_id, path)``.
+
+    Promotes severity and blocking verdict on the surviving finding(s) in
+    *phases*, including their ``rule_evaluations`` entries, while preserving
+    multiple distinct messages emitted together inside *runtime_issues*.
+    """
+    existing_by_key: dict[tuple[str, str], tuple[int, list[Issue]]] = {}
+    for phase_idx, phase_rep in enumerate(phases):
+        for issue in phase_rep.issues:
+            key = finding_identity_key(issue, gridid_to_index=gridid_to_index)
+            if not key[0]:
+                continue
+            entry = existing_by_key.get(key)
+            if entry is None:
+                existing_by_key[key] = (phase_idx, [issue])
+            else:
+                entry[1].append(issue)
+
+    kept: list[Issue] = []
+    seen_runtime: set[tuple[str, str, int | None, Any, str]] = set()
+    promoted_rules: dict[int, set[str]] = {}
+    for issue in runtime_issues:
+        key = finding_identity_key(issue, gridid_to_index=gridid_to_index)
+        rule_id = key[0]
+        if not rule_id:
+            kept.append(issue)
+            continue
+        raw_path = _normalise_identity_path(
+            issue.yaml_path,
+            site_index=issue.site_index,
+            gridid_to_index=gridid_to_index,
+        )
+        exact_key = (
+            rule_id,
+            raw_path,
+            issue.site_index,
+            _hashable_token(issue.site_gridid),
+            issue.message,
+        )
+        if exact_key in seen_runtime:
+            continue
+        existing = existing_by_key.get(key)
+        if existing is not None:
+            if _promote_duplicate_targets(existing[1], issue):
+                target_rules = promoted_rules.setdefault(existing[0], set())
+                target_rules.add(rule_id)
+                for target in existing[1]:
+                    if target.rule_id:
+                        target_rules.add(target.rule_id.strip())
+            continue
+        seen_runtime.add(exact_key)
+        kept.append(issue)
+
+    for first_phase_idx, rule_ids in promoted_rules.items():
+        evals = phases[first_phase_idx].extra.get("rule_evaluations")
+        if not isinstance(evals, list):
+            continue
+        for rec in evals:
+            if isinstance(rec, dict) and rec.get("rule_id") in rule_ids:
+                rec["blocks"] = True
+                if rec.get("verdict") not in _BLOCKING_VERDICTS:
+                    rec["verdict"] = "needs_input"
+    return kept

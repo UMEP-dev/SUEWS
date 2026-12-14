@@ -15,6 +15,7 @@ from pydantic import (
     model_validator,
 )
 
+from .field_errors import ProfileKeyError, ProfileSlotValueError
 from .field_names import unguarded_renames
 from .type import (
     _STEBBS_ACTIVE_CONTEXT,
@@ -113,8 +114,9 @@ def _normalise_profile_step_key(
     key: object, *, max_step: int, profile_label: str, unit: str
 ) -> str:
     """Normalise a 1-based integer or ASCII-digit profile key in ``1..max_step``."""
+    err_cls = ProfileKeyError if max_step == 144 else ValueError
     if isinstance(key, bool):
-        raise ValueError(
+        raise err_cls(
             f"Invalid {profile_label} key {key!r}: booleans are not allowed; "
             f"expected an integer 1..{max_step} or ASCII digit string '1'..'{max_step}'."
         )
@@ -122,25 +124,25 @@ def _normalise_profile_step_key(
         step = key
     elif isinstance(key, str):
         if not key or not all("0" <= ch <= "9" for ch in key):
-            raise ValueError(
+            raise err_cls(
                 f"Invalid {profile_label} key {key!r}: expected ASCII digits '1'..'{max_step}' "
                 "(optional leading zeros allowed; no signs, whitespace, decimals, "
                 "underscores, or non-ASCII digits)."
             )
         stripped = key.lstrip("0")
         if not stripped:
-            raise ValueError(
+            raise err_cls(
                 f"Invalid {profile_label} key {key!r}: {unit} must be between 1 and {max_step}."
             )
         step = int(stripped)
     else:
-        raise ValueError(
+        raise err_cls(
             f"Invalid {profile_label} key {key!r} ({type(key).__name__} is not allowed): "
             f"expected an integer 1..{max_step} or ASCII digit string '1'..'{max_step}'."
         )
 
     if not 1 <= step <= max_step:
-        raise ValueError(
+        raise err_cls(
             f"Invalid {profile_label} key {key!r}: {unit} {step} is outside valid range 1..{max_step}."
         )
     return str(step)
@@ -150,6 +152,7 @@ def _normalise_profile_step_mapping(
     mapping: dict[object, object], *, max_step: int, profile_label: str, unit: str
 ) -> dict[str, object]:
     """Normalise keys of a 1-based profile mapping and reject canonical collisions."""
+    err_cls = ProfileKeyError if max_step == 144 else ValueError
     normalised: dict[str, object] = {}
     seen_raw: dict[str, object] = {}
     for raw_key, value in mapping.items():
@@ -157,7 +160,7 @@ def _normalise_profile_step_mapping(
             raw_key, max_step=max_step, profile_label=profile_label, unit=unit
         )
         if canonical in seen_raw:
-            raise ValueError(
+            raise err_cls(
                 f"Duplicate {profile_label} key {canonical!r} "
                 f"(colliding keys: {seen_raw[canonical]!r} and {raw_key!r})."
             )
@@ -175,14 +178,19 @@ def _profile_slot_float(value: object, *, day_key: str, slot: str, unit: str) ->
     profile or the slot (gh#2309). It is now a ``ValueError`` naming
     ``<day>.<slot>``; Pydantic adds the profile's own location.
     """
+    err_cls = ProfileSlotValueError if unit == "10-minute profile" else ValueError
     try:
         return float(value)
     except TypeError:
-        raise ValueError(
+        raise err_cls(
             f"{day_key}.{slot} must be a plain number or null, got "
             f"{type(value).__name__} {value!r}; {unit} slots do not take the "
             "{value: ...} form."
         ) from None
+    except ValueError as exc:
+        if err_cls is not ValueError:
+            raise err_cls(str(exc)) from None
+        raise
 
 
 def _coerce_hourly_day_values(value: object, day_key: str) -> object:
@@ -1019,7 +1027,7 @@ class TenMinuteProfile(DataModelBase):
             if val is None:
                 out[k] = None
             elif isinstance(val, bool):
-                raise ValueError(
+                raise ProfileSlotValueError(
                     f"Ten-minute profile value for step {k!r} must be a number, "
                     f"not bool ({val!r})."
                 )

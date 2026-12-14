@@ -1024,9 +1024,9 @@ def _run_pipeline_staged(
     _prepared_conversion: _StagedConversion | None = None,
 ) -> ABCPipelineResult:
     """Execute any phase combination within one invocation staging directory."""
+    from .report_schema import merge_phase_findings, rewrite_written_paths
     from ..readiness import (
         evaluate_runtime_readiness_for_config,
-        merge_scheduled_slot_errors,
     )
     from .renderers import render_text_report
     from .report_schema import JSON_REPORT_WRITER, SEVERITY_ERROR, ValidationReport
@@ -1214,7 +1214,7 @@ def _run_pipeline_staged(
             _internal=True,
         )
         reports.append(phase_c_report)
-        merge_scheduled_slot_errors(reports)
+        merge_phase_findings(reports)
 
         if phase_c_report.has_errors:
             if len(reports) > 1 or not publish_rejected_yaml:
@@ -1628,6 +1628,7 @@ def run_phase_a(
                 code="A.PIPELINE.EXCEPTION",
                 message=str(exc),
                 category="PIPELINE",
+                rule_id="pipeline_exception",
             )],
             yaml_in=user_yaml_file,
             yaml_out=uptodate_file,
@@ -1643,6 +1644,7 @@ def run_phase_a(
             code="A.PIPELINE.MISSING_YAML",
             message="Phase A did not produce an updated YAML",
             category="PIPELINE",
+            rule_id="missing_yaml",
         ))
     elif not phase_report.has_errors:
         with open(uptodate_file, "r", encoding="utf-8", errors="replace") as fh:
@@ -1653,6 +1655,7 @@ def run_phase_a(
                     code="A.PIPELINE.MALFORMED_YAML_HEADER",
                     message="Updated YAML output missing expected header",
                     category="PIPELINE",
+                    rule_id="malformed_yaml_header",
                 ))
     if not os.path.exists(report_file) and not phase_report.has_errors:
         phase_report.issues.append(Issue(
@@ -1661,6 +1664,7 @@ def run_phase_a(
             code="A.PIPELINE.MISSING_REPORT",
             message="Phase A did not produce a text report",
             category="PIPELINE",
+            rule_id="missing_report",
         ))
 
     if report_file:
@@ -1753,6 +1757,7 @@ def run_phase_b(
                 severity=SEVERITY_ERROR,
                 code="B.PIPELINE.EXCEPTION",
                 message=str(exc),
+                rule_id="pipeline_exception",
             )],
             yaml_in=uptodate_file,
             yaml_out=science_yaml_file,
@@ -1767,6 +1772,7 @@ def run_phase_b(
             severity=SEVERITY_ERROR,
             code="B.PIPELINE.MISSING_REPORT",
             message="Phase B did not produce the expected text report",
+            rule_id="missing_report",
         ))
     if science_yaml_file and not os.path.exists(science_yaml_file) and not phase_report.has_errors:
         phase_report.issues.append(Issue(
@@ -1774,6 +1780,7 @@ def run_phase_b(
             severity=SEVERITY_ERROR,
             code="B.PIPELINE.MISSING_YAML",
             message="Phase B did not produce the expected YAML output",
+            rule_id="missing_yaml",
         ))
 
     if science_report_file:

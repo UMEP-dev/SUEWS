@@ -517,7 +517,7 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                         category="MODEL_OPTIONS",
                         parameter="setpoint_temperature_heating_air",
                         site_gridid=site_name,
-                        site_index=None,
+                        site_index=site.index,
                         message=checks.missing_setpoint_message("setpoint_temperature_heating_air"),
                         suggested_value="Set setpoint_temperature_heating_air to a valid temperature value.",
                     )
@@ -529,7 +529,7 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                         category="MODEL_OPTIONS",
                         parameter="setpoint_temperature_cooling_air",
                         site_gridid=site_name,
-                        site_index=None,
+                        site_index=site.index,
                         message=checks.missing_setpoint_message("setpoint_temperature_cooling_air"),
                         suggested_value="Set setpoint_temperature_cooling_air to a valid temperature value.",
                     )

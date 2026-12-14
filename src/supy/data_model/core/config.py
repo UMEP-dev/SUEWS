@@ -179,6 +179,7 @@ from ..validation.required_fields import (
     SPARTACUS_OBSERVED_STORAGE_METHOD,
     WATER_USE_MODELLED,
 )
+from .field_errors import RuleFinding, StructuredRuleError
 from ..validation.applicability import inspect_switches
 from ..validation.rules import hard_invariants as stebbs_checks, snow_kernels
 from ..validation.rules import spartacus_ehc_kernels as layer_checks
@@ -244,6 +245,70 @@ from ..validation.rules.site_kernels import (
 
 from datetime import datetime
 import pytz
+
+
+def _site_null_rule_id(issue: Mapping[str, Any]) -> str:
+    """Map an internal site-null issue dict to its owning catalogue rule_id."""
+    explicit = issue.get("rule_id")
+    if isinstance(explicit, str) and explicit.strip():
+        return explicit.strip()
+    param = str(issue.get("param") or "")
+    raw_path = str(issue.get("path") or "")
+    if param == "storage_drain_params":
+        return "drainage_blocks_present"
+    if param == "conductance" or "/conductance" in raw_path or raw_path.endswith("conductance"):
+        return "conductance_parameters_present"
+    if "daywat" in raw_path or "anthropogenic_emissions" in raw_path:
+        return "active_scheme_nulls"
+    if param == "snowpack_limit" or "/snow" in raw_path or raw_path.endswith("snow"):
+        return "snow_engine_inputs_present"
+    if (
+        param == "irrigation_fraction"
+        or "/irrigation" in raw_path
+        or raw_path.endswith("irrigation")
+    ):
+        return "irrigation_engine_inputs_present"
+    if any(
+        token in raw_path
+        for token in ("vertical_layers", "initial_states", "thermal_layers")
+    ):
+        return "ehc_facet_inputs_present"
+    return "land_cover_parameters_present"
+
+
+def _finding_from_issue_dict(rule_id: str, issue: Mapping[str, Any]) -> RuleFinding:
+    """Convert an internal ``{path, param, error_text}`` dict into a :class:`RuleFinding`."""
+    raw_path = str(issue.get("path") or "")
+    param = str(issue.get("param") or "")
+    site_index: int | None = None
+    if raw_path.startswith("sites["):
+        idx_str, _, rest = raw_path.removeprefix("sites[").partition("]")
+        if idx_str.isdecimal():
+            site_index = int(idx_str)
+        rest = rest.lstrip("/.").replace("/", ".")
+        dotted = (
+            f"{rest}.{param}"
+            if (rest and param and not rest.endswith(f".{param}"))
+            else (rest or param)
+        )
+        full_path = (
+            f"sites[{site_index}].{dotted}"
+            if (site_index is not None and dotted)
+            else dotted
+        )
+    else:
+        dotted = raw_path.replace("/", ".")
+        full_path = (
+            f"{dotted}.{param}"
+            if (dotted and param and not dotted.endswith(f".{param}"))
+            else (dotted or param or None)
+        )
+    return RuleFinding(
+        rule_id=rule_id,
+        message=str(issue.get("error_text") or issue.get("message") or ""),
+        path=full_path or None,
+        site_index=site_index,
+    )
 
 # Optional import of logger - use standalone if supy not available
 try:
@@ -1525,6 +1590,15 @@ class SUEWSConfig(DataModelBase):
                         for_execution=for_execution,
                     )
                 )
+        recorded = self.__dict__.get("_engine_contract_findings")
+        if isinstance(recorded, list):
+            for issue in issues:
+                drain_rule_id = (
+                    "drainage_blocks_present"
+                    if issue.get("param") == "storage_drain_params"
+                    else "drainage_coefficients"
+                )
+                recorded.append(_finding_from_issue_dict(drain_rule_id, issue))
         return issues
 
     @staticmethod
@@ -1625,44 +1699,103 @@ class SUEWSConfig(DataModelBase):
             self._validate_site_parameters(site, site_index=i)
 
         ### 3) Run any conditional validations (e.g. STEBBS when stebbs_method==1)
-        cond_issues = self._validate_conditional_parameters()
+        cond_findings = self._collect_conditional_findings()
+        cond_issues = [finding.message for finding in cond_findings]
 
         ### 4) Check for critical null physics parameters (top-level ModelPhysics switches)
         critical_nulls = self._check_critical_null_physics_params()
 
         ### 4b) Check for critical null site-level parameters (gh#1333)
-        critical_site_nulls = self._check_critical_null_site_params()
+        critical_site_issue_dicts = self._iter_critical_null_site_param_issues()
+        critical_site_nulls = [
+            issue["error_text"] for issue in critical_site_issue_dicts
+        ]
 
         # 4c) Check for explicit zero soil_depth on active positive-capacity surfaces
-        zero_soil_depth_issues = self._check_zero_soil_depth_params()
+        zero_soil_depth_dicts = self._iter_zero_soil_depth_issues()
+        zero_soil_depth_issues = [
+            issue["error_text"]
+            for issue in zero_soil_depth_dicts
+            if issue["error_text"]
+        ]
 
         # 4d) Check for non-positive or non-finite lai_max on active vegetated surfaces
-        active_veg_lai_max_issues = self._check_active_veg_lai_max_params()
+        active_veg_lai_max_dicts = self._iter_active_veg_lai_max_issues()
+        active_veg_lai_max_issues = [
+            issue["error_text"]
+            for issue in active_veg_lai_max_dicts
+            if issue["error_text"]
+        ]
 
-        ### 5) If we have either conditional issues or critical nulls, raise validation error
-        all_critical_issues = []
-        if cond_issues:
-            all_critical_issues.extend(cond_issues)
-        if critical_nulls:
-            all_critical_issues.extend(critical_nulls)
-        if critical_site_nulls:
-            all_critical_issues.extend(critical_site_nulls)
-        if zero_soil_depth_issues:
-            all_critical_issues.extend(zero_soil_depth_issues)
-        if active_veg_lai_max_issues:
-            all_critical_issues.extend(active_veg_lai_max_issues)
         # Collect declared drainage defects here, after the existing checks,
         # so one new contract cannot hide other actionable errors or prevent
         # auto-generated annotated YAML on the failure path.
-        all_critical_issues.extend(
-            issue["error_text"] for issue in self._iter_drainage_coefficient_issues()
-        )
+        drainage_issue_dicts = self._iter_drainage_coefficient_issues()
         # Irrigation weekday flags are checked against this configuration's
         # water-use method on every construction, not only on user-shaped
         # input: the rule is about values, not about which keys were given.
-        all_critical_issues.extend(
-            issue["error_text"] for issue in self._iter_daywat_flag_issues()
-        )
+        daywat_issue_dicts = self._iter_daywat_flag_issues()
+
+        ### 5) If we have either conditional issues or critical nulls, raise validation error
+        all_critical_issues: list[str] = []
+        critical_findings: list[RuleFinding] = []
+        for finding in cond_findings:
+            all_critical_issues.append(finding.message)
+            critical_findings.append(finding)
+        for msg in critical_nulls:
+            all_critical_issues.append(msg)
+            param_head = msg.split(" is set to null", 1)[0].strip()
+            path = (
+                f"model.physics.{param_head}"
+                if param_head and " " not in param_head
+                else "model.physics"
+            )
+            critical_findings.append(
+                RuleFinding(rule_id="critical_physics_nulls", message=msg, path=path)
+            )
+        for issue in critical_site_issue_dicts:
+            if not issue["error_text"]:
+                continue
+            all_critical_issues.append(issue["error_text"])
+            critical_findings.append(
+                _finding_from_issue_dict(_site_null_rule_id(issue), issue)
+            )
+        for issue in zero_soil_depth_dicts:
+            if issue["error_text"]:
+                all_critical_issues.append(issue["error_text"])
+                critical_findings.append(
+                    _finding_from_issue_dict("soil_depth_capacity", issue)
+                )
+        for issue in active_veg_lai_max_dicts:
+            if issue["error_text"]:
+                all_critical_issues.append(issue["error_text"])
+                critical_findings.append(
+                    _finding_from_issue_dict("vegetation_lai_max_positive", issue)
+                )
+        for issue in drainage_issue_dicts:
+            all_critical_issues.append(issue["error_text"])
+            drain_rule_id = (
+                "drainage_blocks_present"
+                if issue.get("param") == "storage_drain_params"
+                else "drainage_coefficients"
+            )
+            critical_findings.append(_finding_from_issue_dict(drain_rule_id, issue))
+        for issue in daywat_issue_dicts:
+            all_critical_issues.append(issue["error_text"])
+            idx_str = str(issue.get("path") or "").removeprefix("sites[").partition("]")[0]
+            site_idx = int(idx_str) if idx_str.isdecimal() else None
+            critical_findings.append(
+                RuleFinding(
+                    rule_id="irrigation_weekday_flags",
+                    message=str(issue.get("error_text") or ""),
+                    path=(
+                        f"sites[{site_idx}].properties.irrigation.daywat"
+                        if site_idx is not None
+                        else "irrigation.daywat"
+                    ),
+                    site_index=site_idx,
+                )
+            )
 
         if all_critical_issues:
             # Preserve the annotated-YAML UX on the failure path: if the caller
@@ -1688,7 +1821,10 @@ class SUEWSConfig(DataModelBase):
 
             # Put each critical issue on its own line for readability
             error_message = "\n".join(all_critical_issues)
-            raise ValueError(f"Critical validation failed:\n{error_message}")
+            raise StructuredRuleError(
+                critical_findings,
+                message=f"Critical validation failed:\n{error_message}",
+            )
 
         ### 4) If there were any warnings, show the summary (only for non-conditional issues)
         if (
@@ -2040,24 +2176,38 @@ class SUEWSConfig(DataModelBase):
                 raise ValueError("; ".join(non_finite_errors))
             return self
 
-        errors = []
+        findings: list[RuleFinding] = []
         for i, site in enumerate(self.sites):
             name = getattr(site, "name", f"Site {i}")
             snow = getattr(site.properties, "snow", None)
-            errors.extend(
-                snow_kernels.check_snow_block(
-                    name,
-                    present=snow is not None,
-                    profile=getattr(snow, "snow_profile_24hr", None) is not None,
-                    non_water=site_non_water_active(getattr(site.properties, "land_cover", None)),
+            for msg in snow_kernels.check_snow_block(
+                name,
+                present=snow is not None,
+                profile=getattr(snow, "snow_profile_24hr", None) is not None,
+                non_water=site_non_water_active(getattr(site.properties, "land_cover", None)),
+            ):
+                findings.append(
+                    RuleFinding(
+                        rule_id="snow_block_present",
+                        message=msg,
+                        path="snow",
+                        site_index=i,
+                    )
                 )
-            )
             if snow is not None:
                 values = {
                     field: _unwrap_value(getattr(snow, field, None))
                     for field in SnowParams._SNOW_NON_OPTIONAL_SCALAR_FIELDS
                 }
-                errors.extend(snow_kernels.check_snow_parameters(name, values))
+                for msg in snow_kernels.check_snow_parameters(name, values):
+                    findings.append(
+                        RuleFinding(
+                            rule_id="snow_parameter_order",
+                            message=msg,
+                            path="snow",
+                            site_index=i,
+                        )
+                    )
 
             states = getattr(site, "initial_states", None)
             surfaces = {}
@@ -2068,14 +2218,20 @@ class SUEWSConfig(DataModelBase):
                         field: _unwrap_value(getattr(state, field, None))
                         for field in snow_kernels.STATE_FIELDS
                     }
-            errors.extend(
-                snow_kernels.check_snow_states(
-                    name, _unwrap_value(getattr(states, "snowalb", None)), surfaces
+            for msg in snow_kernels.check_snow_states(
+                name, _unwrap_value(getattr(states, "snowalb", None)), surfaces
+            ):
+                findings.append(
+                    RuleFinding(
+                        rule_id="snow_initial_states_range",
+                        message=msg,
+                        path="initial_states",
+                        site_index=i,
+                    )
                 )
-            )
 
-        if errors:
-            raise ValueError("; ".join(errors))
+        if findings:
+            raise StructuredRuleError(findings, separator="; ")
 
         return self
 
@@ -2300,7 +2456,7 @@ class SUEWSConfig(DataModelBase):
                 raise ValueError("; ".join(non_finite_errors))
             return self
 
-        errors: list[str] = []
+        findings: list[RuleFinding] = []
         setpoint_profiles_active = False
         setpoint_profile_fields = frozenset({
             "profile_setpoint_temperature_heating_air",
@@ -2310,7 +2466,13 @@ class SUEWSConfig(DataModelBase):
         try:
             stebbs_phys = getattr(physics, "stebbs", None) if physics is not None else None
             if stebbs_phys is None:
-                errors.append("model.physics.stebbs is missing when STEBBS is enabled")
+                findings.append(
+                    RuleFinding(
+                        rule_id="stebbs_blocks_present",
+                        message="model.physics.stebbs is missing when STEBBS is enabled",
+                        path="model.physics.stebbs",
+                    )
+                )
             else:
                 phys_payload = {
                     field_name: self._unwrap_ref_for_strict_validation(
@@ -2321,7 +2483,13 @@ class SUEWSConfig(DataModelBase):
                 try:
                     validated_phys = StebbsPhysics.model_validate(phys_payload)
                 except (ValidationError, ValueError) as exc:
-                    errors.append(f"model.physics.stebbs: {exc}")
+                    findings.append(
+                        RuleFinding(
+                            rule_id="stebbs_required_parameters",
+                            message=f"model.physics.stebbs: {exc}",
+                            path="model.physics.stebbs",
+                        )
+                    )
                 else:
                     setpoint_val = _unwrap_value(
                         getattr(validated_phys, "setpoint", None)
@@ -2413,7 +2581,7 @@ class SUEWSConfig(DataModelBase):
                 arch_props = getattr(props, "building_archetype", None)
                 if stebbs_props is None or arch_props is None:
                     # This validator raises before the later required-field pass.
-                    errors.extend(self._validate_stebbs(site, i))
+                    findings.extend(self._stebbs_findings(site, i))
                 if stebbs_props is not None:
                     stebbs_fields_set = getattr(stebbs_props, "model_fields_set", set())
                     stebbs_payload: dict[str, Any] = {}
@@ -2437,7 +2605,14 @@ class SUEWSConfig(DataModelBase):
                     try:
                         validated_stebbs = StebbsProperties.model_validate(stebbs_payload)
                     except (ValidationError, ValueError) as exc:
-                        errors.append(f"{site_name}: properties.stebbs: {exc}")
+                        findings.append(
+                            RuleFinding(
+                                rule_id="stebbs_required_parameters",
+                                message=f"{site_name}: properties.stebbs: {exc}",
+                                path="stebbs",
+                                site_index=i,
+                            )
+                        )
                     else:
                         _sync_validated_fields(
                             stebbs_props,
@@ -2447,12 +2622,18 @@ class SUEWSConfig(DataModelBase):
                             guard=None,
                         )
                         for p_name in StebbsProperties._STEBBS_PROFILE_FIELDS:
-                            errors.extend(
-                                _check_active_ten_minute_profile(
-                                    getattr(stebbs_props, p_name, None),
-                                    f"{site_name}: properties.stebbs.{p_name}",
+                            for msg in _check_active_ten_minute_profile(
+                                getattr(stebbs_props, p_name, None),
+                                f"{site_name}: properties.stebbs.{p_name}",
+                            ):
+                                findings.append(
+                                    RuleFinding(
+                                        rule_id="stebbs_ten_minute_profiles_complete",
+                                        message=msg,
+                                        path=f"stebbs.{p_name}",
+                                        site_index=i,
+                                    )
                                 )
-                            )
 
                 if arch_props is not None:
                     arch_fields_set = getattr(arch_props, "model_fields_set", set())
@@ -2480,8 +2661,13 @@ class SUEWSConfig(DataModelBase):
                     try:
                         validated_arch = ArchetypeProperties.model_validate(arch_payload)
                     except (ValidationError, ValueError) as exc:
-                        errors.append(
-                            f"{site_name}: properties.building_archetype: {exc}"
+                        findings.append(
+                            RuleFinding(
+                                rule_id="stebbs_required_parameters",
+                                message=f"{site_name}: properties.building_archetype: {exc}",
+                                path="building_archetype",
+                                site_index=i,
+                            )
                         )
                     else:
                         _sync_validated_fields(
@@ -2507,21 +2693,34 @@ class SUEWSConfig(DataModelBase):
                                         if isinstance(day_map, Mapping):
                                             for step_k, step_v in day_map.items():
                                                 if is_non_finite_value(step_v):
-                                                    errors.append(
-                                                        f"{site_name}: properties.building_archetype.{p_name}.{day_key}.{step_k} ({step_v!r}) must be finite"
+                                                    findings.append(
+                                                        RuleFinding(
+                                                            rule_id="stebbs_ten_minute_profiles_complete",
+                                                            message=(
+                                                                f"{site_name}: properties.building_archetype.{p_name}.{day_key}.{step_k} ({step_v!r}) must be finite"
+                                                            ),
+                                                            path=f"building_archetype.{p_name}",
+                                                            site_index=i,
+                                                        )
                                                     )
                                 continue
-                            errors.extend(
-                                _check_active_ten_minute_profile(
-                                    prof,
-                                    f"{site_name}: properties.building_archetype.{p_name}",
+                            for msg in _check_active_ten_minute_profile(
+                                prof,
+                                f"{site_name}: properties.building_archetype.{p_name}",
+                            ):
+                                findings.append(
+                                    RuleFinding(
+                                        rule_id="stebbs_ten_minute_profiles_complete",
+                                        message=msg,
+                                        path=f"building_archetype.{p_name}",
+                                        site_index=i,
+                                    )
                                 )
-                            )
         finally:
             _STEBBS_ACTIVE_CONTEXT.reset(tok)
 
-        if errors:
-            raise ValueError("; ".join(errors))
+        if findings:
+            raise StructuredRuleError(findings, separator="; ")
 
         return self
 
@@ -2858,7 +3057,7 @@ class SUEWSConfig(DataModelBase):
         ValueError
             If any albedo parameter is out of bounds or inconsistent.
         """
-        errors = []
+        findings: list[RuleFinding] = []
 
         for i, site in enumerate(self.sites):
             if not site.properties or not site.properties.land_cover:
@@ -2885,12 +3084,20 @@ class SUEWSConfig(DataModelBase):
                     alb_id=alb_id_val,
                     strict_initial_state_bounds=self.strict_initial_state_bounds,
                 )
-                errors.extend(v.message for v in violations)
+                findings.extend(
+                    RuleFinding(
+                        rule_id="vegetation_albedo_range",
+                        message=v.message,
+                        path=v.parameter,
+                        site_index=i,
+                    )
+                    for v in violations
+                )
                 for msg in relaxed:
                     logger_supy.warning(f"Relaxed initial-state bound (legacy): {msg}")
 
-        if errors:
-            raise ValueError("; ".join(errors))
+        if findings:
+            raise StructuredRuleError(findings, separator="; ")
 
         return self
 
@@ -2913,7 +3120,7 @@ class SUEWSConfig(DataModelBase):
         ValueError
             If any porosity parameter is out of bounds or inconsistent.
         """
-        errors = []
+        findings: list[RuleFinding] = []
 
         for i, site in enumerate(self.sites):
             if (
@@ -2924,8 +3131,13 @@ class SUEWSConfig(DataModelBase):
                 continue
 
             dectr_props = site.properties.land_cover.dectr
-            errors.extend(
-                v.message
+            findings.extend(
+                RuleFinding(
+                    rule_id="deciduous_porosity_range",
+                    message=v.message,
+                    path=v.parameter,
+                    site_index=i,
+                )
                 for v in check_deciduous_porosity_range(
                     site_name=getattr(site, "name", f"Site {i}"),
                     pormin=_unwrap_value(dectr_props.porosity_min_deciduous),
@@ -2933,8 +3145,8 @@ class SUEWSConfig(DataModelBase):
                 )
             )
 
-        if errors:
-            raise ValueError("; ".join(errors))
+        if findings:
+            raise StructuredRuleError(findings, separator="; ")
 
         return self
 
@@ -3565,40 +3777,12 @@ class SUEWSConfig(DataModelBase):
         """
         return self._composed_stebbsmethod() in (1, 2)
 
-    def _validate_stebbs(self, site: Site, site_index: int) -> List[str]:
-        """
-        Validate required STEBBS and building archetype parameters when STEBBS is enabled.
-
-        When STEBBS is enabled (composed ``stebbsmethod`` in ``(1, 2)``), this function
-        enforces that both ``site.properties.stebbs`` and ``site.properties.building_archetype``
-        contain all required parameters with non-null values. The required parameter lists
-        are defined by ``STEBBS_REQUIRED_PARAMS`` and ``ARCHETYPE_REQUIRED_PARAMS``, with
-        dynamic filtering based on the Window-to-Wall Ratio (WWR), setpoint method,
-        daylight control, internal shading, and capacitance method.
-
-        Parameters
-        ----------
-        site : Site
-            The site object to validate.
-        site_index : int
-            Index of the site in the configuration.
-
-        Returns
-        -------
-        issues : list of str
-            List of issue messages describing any missing required parameters.
-
-        Notes
-        -----
-        - If WWR is 0.0, window parameters are excluded from the required lists.
-        - If WWR is 1.0, external wall parameters are excluded from the required lists.
-        - All missing parameters are reported, regardless of count.
-        """
+    def _stebbs_findings(self, site: Site, site_index: int) -> list[RuleFinding]:
         props = getattr(site, "properties", None)
         switches = self.model.physics.stebbs
         stebbs = getattr(props, "stebbs", None)
         archetype = getattr(props, "building_archetype", None)
-        errors = stebbs_checks.check_stebbs_blocks(
+        block_errors = stebbs_checks.check_stebbs_blocks(
             getattr(site, "name", f"Site {site_index}"),
             enabled=True, shared={}, stebbs_present=stebbs is not None,
             archetype_present=archetype is not None,
@@ -3615,12 +3799,36 @@ class SUEWSConfig(DataModelBase):
                 result[key] = value
             return result
 
-        return errors + stebbs_checks.check_stebbs_required(
+        req_entries = stebbs_checks.check_stebbs_required_findings(
             values(stebbs, self.STEBBS_REQUIRED_PARAMS),
             values(archetype, stebbs_checks.ARCHETYPE_INPUTS),
             setpoint=_unwrap_value(switches.setpoint),
             capacitance=_unwrap_value(switches.capacitance),
         )
+        return [
+            *(
+                RuleFinding(
+                    rule_id="stebbs_blocks_present",
+                    message=msg,
+                    path="properties",
+                    site_index=site_index,
+                )
+                for msg in block_errors
+            ),
+            *(
+                RuleFinding(
+                    rule_id=rule_id,
+                    message=msg,
+                    path=path,
+                    site_index=site_index,
+                )
+                for rule_id, path, msg in req_entries
+            ),
+        ]
+
+    def _validate_stebbs(self, site: Site, site_index: int) -> List[str]:
+        """Validate required STEBBS and building archetype parameters when STEBBS is enabled."""
+        return [f.message for f in self._stebbs_findings(site, site_index)]
 
     def _needs_rsl_validation(self) -> bool:
         """
@@ -3655,31 +3863,7 @@ class SUEWSConfig(DataModelBase):
             return self._is_physics_explicitly_configured("roughness_sublayer")
         return False
 
-    def _validate_rsl(self, site: Site, site_index: int) -> List[str]:
-        """
-        Validate RSL (Roughness Sublayer) method requirements for a site.
-
-        If `rsl_method == 2`, then for any site where `bldgs.sfr > 0`,
-        `bldgs.faibldg` must be set and non-null.
-
-        Parameters
-        ----------
-        site : Site
-            The site object to validate.
-        site_index : int
-            Index of the site in the configuration.
-
-        Returns
-        -------
-        issues : list of str
-            List of issue messages describing any missing required parameters.
-
-        Notes
-        -----
-        - Only applies if `rsl_method == 2` is explicitly set.
-        - Checks that for each site with buildings (`bldgs.sfr > 0`), the
-          frontal area index (`bldgs.faibldg`) is provided.
-        """
+    def _rsl_findings(self, site: Site, site_index: int) -> list[RuleFinding]:
         props = getattr(site, "properties", None)
         if not props or not hasattr(props, "land_cover") or not props.land_cover:
             return []
@@ -3697,8 +3881,21 @@ class SUEWSConfig(DataModelBase):
                 for field_name in RSL_VARIABLE_BLDGS_REQUIRED
             },
             site_name=getattr(site, "name", f"Site {site_index}"),
+            site_index=site_index,
         )
-        return [v.message for v in violations]
+        return [
+            RuleFinding(
+                rule_id="rsl_building_frontal_area",
+                message=v.message,
+                path=v.parameter,
+                site_index=site_index,
+            )
+            for v in violations
+        ]
+
+    def _validate_rsl(self, site: Site, site_index: int) -> List[str]:
+        """Validate RSL (Roughness Sublayer) method requirements for a site."""
+        return [f.message for f in self._rsl_findings(site, site_index)]
 
     def _needs_storage_validation(self) -> bool:
         """
@@ -3889,42 +4086,7 @@ class SUEWSConfig(DataModelBase):
         physics = getattr(self.model, "physics", None)
         return bool(physics and hasattr(physics, "model_fields_set") and option_name in physics.model_fields_set)
 
-    def _validate_storage(self, site: Site, site_index: int) -> List[str]:
-        """
-        Validate DyOHM storage-heat method requirements for a site.
-
-        This function checks that all required parameters for the DyOHM storage-heat
-        method (storage_heat_method 6, 7, or 8) are present and valid for the given site.
-        It ensures that required building material properties and initial-state
-        arrays are non-empty and contain only finite numeric values. Building material
-        properties and ``lambda_c`` are required only for methods 6 and 8, which
-        calculate building DyOHM coefficients. STEBBS owns the building storage
-        heat and temperatures in method 7, which requires SPARTACUS-Surface net
-        radiation.
-
-        Parameters
-        ----------
-        site : Site
-            The site object to validate.
-        site_index : int
-            Index of the site in the configuration.
-
-        Returns
-        -------
-        issues : list of str
-            List of issue messages describing any missing or invalid parameters.
-
-        Notes
-        -----
-        - For methods 6 and 8, checks ``land_cover.bldgs.thermal_layers`` rather
-          than a SPARTACUS wall.
-        - Ensures that required material-property arrays are non-empty and finite.
-          Methods 6 and 8 require building dz, k, and rho_cp. Method 7 does not
-          use the building material layers.
-        - Requires method 7 to use SPARTACUS-Surface net radiation (1001--1003),
-          which consumes the separate STEBBS roof and wall temperatures.
-        - Checks that lambda_c is set and non-null for methods 6 and 8.
-        """
+    def _storage_findings(self, site: Site, site_index: int) -> list[RuleFinding]:
         site_name = getattr(site, "name", f"Site {site_index}")
         props = getattr(site, "properties", None)
         if not props:
@@ -3943,10 +4105,10 @@ class SUEWSConfig(DataModelBase):
         land_cover = getattr(props, "land_cover", None)
         bldgs = getattr(land_cover, "bldgs", None) if land_cover else None
         thermal_layers = getattr(bldgs, "thermal_layers", None) if bldgs else None
-        violations = check_dyohm_storage_net_radiation(
+        netrad_violations = check_dyohm_storage_net_radiation(
             storage_heat_method, net_radiation_method, site_name=site_name
         )
-        violations += check_dyohm_storage_inputs(
+        input_violations = check_dyohm_storage_inputs(
             storage_heat_method,
             bldgs_present=bldgs is not None,
             thermal_layers={
@@ -3957,8 +4119,32 @@ class SUEWSConfig(DataModelBase):
             else None,
             lambda_c=_attr_value(getattr(props, "lambda_c", None)),
             site_name=site_name,
+            site_index=site_index,
         )
-        return [v.message for v in violations]
+        return [
+            *(
+                RuleFinding(
+                    rule_id="option_dependencies",
+                    message=v.message,
+                    path="storageheatmethod-netradiationmethod",
+                    site_index=None,
+                )
+                for v in netrad_violations
+            ),
+            *(
+                RuleFinding(
+                    rule_id="dyohm_storage_inputs",
+                    message=v.message,
+                    path=v.parameter,
+                    site_index=site_index,
+                )
+                for v in input_violations
+            ),
+        ]
+
+    def _validate_storage(self, site: Site, site_index: int) -> List[str]:
+        """Validate DyOHM storage-heat method requirements for a site."""
+        return [f.message for f in self._storage_findings(site, site_index)]
 
     @staticmethod
     def _unwrap_method_code(field: Any) -> int | None:
@@ -3970,7 +4156,7 @@ class SUEWSConfig(DataModelBase):
         except (TypeError, ValueError):
             return None
 
-    def _validate_same_surface_property(
+    def _same_surface_property_findings(
         self,
         site: Site,
         site_index: int,
@@ -3980,12 +4166,7 @@ class SUEWSConfig(DataModelBase):
         archetype_attr: str,
         param_name: str,
         property_name: str,
-    ) -> List[str]:
-        """Validate that a surface property is uniform across layers and matches the archetype.
-
-        Delegates the actual invariant checks to
-        ``validation.rules.hard_invariants.check_same_surface_property``.
-        """
+    ) -> list[RuleFinding]:
         from ..validation.rules.hard_invariants import check_same_surface_property
 
         site_name = getattr(site, "name", f"Site {site_index}")
@@ -4020,7 +4201,41 @@ class SUEWSConfig(DataModelBase):
             archetype_present=ba is not None,
             tol=SAME_SURFACE_TOL,
         )
-        return [v.message for v in violations]
+        return [
+            RuleFinding(
+                rule_id="same_surface_property_uniform",
+                message=v.message,
+                path=v.parameter,
+                site_index=site_index,
+            )
+            for v in violations
+        ]
+
+    def _validate_same_surface_property(
+        self,
+        site: Site,
+        site_index: int,
+        surface_type: str,
+        layers_attr: str,
+        layer_field: str,
+        archetype_attr: str,
+        param_name: str,
+        property_name: str,
+    ) -> List[str]:
+        """Validate that a surface property is uniform across layers and matches the archetype."""
+        return [
+            f.message
+            for f in self._same_surface_property_findings(
+                site,
+                site_index,
+                surface_type,
+                layers_attr,
+                layer_field,
+                archetype_attr,
+                param_name,
+                property_name,
+            )
+        ]
 
     def _validate_same_albedo_wall(self, site: Site, site_index: int) -> List[str]:
         """
@@ -4124,96 +4339,67 @@ class SUEWSConfig(DataModelBase):
             pass
         return netrad_method in spartacus_methods
 
-    def _validate_spartacus_building_height(self, site: Site, site_index: int) -> List[str]:
-        """
-        Check that building heights do not exceed the SPARTACUS domain top.
-
-        If SPARTACUS is enabled, this function enforces that:
-        - The building height (bldgh) does not exceed the domain top (height[nlayer]).
-        - If stebbs_method == 1, the archetype's archetype_height also does not exceed the domain top.
-
-        Parameters
-        ----------
-        site : Site
-            The site object to validate.
-        site_index : int
-            Index of the site in the configuration.
-
-        Returns
-        -------
-        issues : list of str
-            List of issue messages if validation fails; empty if valid.
-
-        Notes
-        -----
-        - The domain top is defined as the last entry in the vertical_layers.height array (height[nlayer]).
-        - If stebbs_method == 1, both bldgh and archetype_height are checked.
-        - All issues are reported with the site name for clarity.
-        """
+    def _spartacus_building_height_findings(
+        self, site: Site, site_index: int
+    ) -> list[RuleFinding]:
         return [
-            f.message
+            RuleFinding(
+                rule_id="spartacus_geometry",
+                message=f.message,
+                path=f"sites[{site_index}].{f.path}",
+                site_index=site_index,
+            )
             for f in layer_checks.building_height(
                 _layer_site(site, site_index),
                 stebbs=self._composed_stebbsmethod() in {1, 2},
             )
         ]
 
+    def _validate_spartacus_building_height(self, site: Site, site_index: int) -> List[str]:
+        """Check that building heights do not exceed the SPARTACUS domain top."""
+        return [
+            f.message for f in self._spartacus_building_height_findings(site, site_index)
+        ]
+
+    def _spartacus_sfr_findings(
+        self, site: Site, site_index: int
+    ) -> list[RuleFinding]:
+        return [
+            RuleFinding(
+                rule_id="spartacus_geometry",
+                message=f.message,
+                path=f"sites[{site_index}].{f.path}",
+                site_index=site_index,
+            )
+            for f in layer_checks.fractions(_layer_site(site, site_index))
+        ]
+
     def _validate_spartacus_sfr(self, site: Site, site_index: int) -> list:
-        """
-        Validate SPARTACUS surface-fraction bounds for a site.
+        """Validate SPARTACUS surface-fraction bounds for a site."""
+        return [f.message for f in self._spartacus_sfr_findings(site, site_index)]
 
-        SPARTACUS vertical-layer fractions describe radiative geometry, so the
-        layer fractions do not have to equal the corresponding land-cover
-        fractions. Building and vegetation fractions are still checked together
-        so that no layer exceeds full occupancy.
-
-        Returns
-        -------
-        list of str
-            List of issue messages if validation fails; empty if valid.
-        """
-        return [f.message for f in layer_checks.fractions(_layer_site(site, site_index))]
+    def _spartacus_veg_dimensions_findings(
+        self, site: Site, site_index: int
+    ) -> list[RuleFinding]:
+        return [
+            RuleFinding(
+                rule_id="spartacus_geometry",
+                message=f.message,
+                path=f"sites[{site_index}].{f.path}",
+                site_index=site_index,
+            )
+            for f in layer_checks.canopy(_layer_site(site, site_index))
+        ]
 
     def _validate_spartacus_veg_dimensions(self, site: Site, site_index: int) -> list:
-        """
-        Validate that veg_scale and veg_frac are zero above the tree canopy layer.
+        """Validate that veg_scale and veg_frac are zero above the tree canopy layer."""
+        return [
+            f.message for f in self._spartacus_veg_dimensions_findings(site, site_index)
+        ]
 
-        This check ensures that vegetation-related arrays (veg_scale and veg_frac)
-        are zero for all layers above the tallest tree in the site. The procedure is:
-
-        1. Determine the maximum tree height (max_tree) from dectr and evetr heights.
-        2. Find the first vertical layer index (layer_index) such that
-           max_tree <= height[layer_index].
-        3. For all layers from layer_index to nlayer-1 (inclusive), check that
-           veg_scale and veg_frac are zero (within a small tolerance).
-
-        Parameters
-        ----------
-        site : Site
-            The site object to validate.
-        site_index : int
-            Index of the site in the configuration.
-
-        Returns
-        -------
-        issues : list of str
-            List of issue messages if validation fails; empty if valid.
-
-        Notes
-        -----
-        - If no tree heights are provided, or height array is too short, no issues are reported.
-        - Uses np.isclose with atol=1e-6 for floating point comparisons.
-        """
-        return [f.message for f in layer_checks.canopy(_layer_site(site, site_index))]
-
-    def _validate_spartacus_storage_heat_method_dependency(
+    def _spartacus_storage_heat_findings(
         self, site: Site, site_index: int
-    ) -> list[str]:
-        """Validate storage heat method dependencies when SPARTACUS is employed.
-
-        Delegates to ``validation.rules.hard_invariants.check_spartacus_storage_heat``
-        so ``SUEWSConfig`` and Phase B enforce the exact same contract (gh#1834).
-        """
+    ) -> list[RuleFinding]:
         from ..validation.rules.hard_invariants import check_spartacus_storage_heat
 
         site_name = getattr(site, "name", f"Site {site_index}")
@@ -4249,14 +4435,25 @@ class SUEWSConfig(DataModelBase):
             site_name=site_name,
             check_stebbs_for_method_7=True,
         )
-        return [v.message for v in violations]
+        return [
+            RuleFinding(
+                rule_id="option_dependencies",
+                message=v.message,
+                path=v.parameter,
+                site_index=None,
+            )
+            for v in violations
+        ]
 
-    def _validate_stebbs_qf_coupling(self) -> list[str]:
-        """Require coupled STEBBS for STEBBS anthropogenic heat (``emissions == 7``).
+    def _validate_spartacus_storage_heat_method_dependency(
+        self, site: Site, site_index: int
+    ) -> list[str]:
+        """Validate storage heat method dependencies when SPARTACUS is employed."""
+        return [
+            f.message for f in self._spartacus_storage_heat_findings(site, site_index)
+        ]
 
-        Delegates to ``validation.rules.hard_invariants.check_stebbs_qf_coupling``
-        so ``SUEWSConfig`` and Phase B enforce the same contract (gh#2373).
-        """
+    def _stebbs_qf_coupling_findings(self) -> list[RuleFinding]:
         from ..validation.rules.hard_invariants import check_stebbs_qf_coupling
 
         physics = getattr(self.model, "physics", None)
@@ -4266,44 +4463,24 @@ class SUEWSConfig(DataModelBase):
             self._composed_stebbsmethod(),
             resolve_net_radiation_code(physics),
         )
-        return [v.message for v in violations]
+        return [
+            RuleFinding(
+                rule_id="option_dependencies",
+                message=v.message,
+                path=v.parameter,
+                site_index=None,
+            )
+            for v in violations
+        ]
 
-    def _validate_conditional_parameters(self) -> List[str]:
-        """
-        Run conditional, method-specific validations for all sites.
+    def _validate_stebbs_qf_coupling(self) -> list[str]:
+        """Require coupled STEBBS for STEBBS anthropogenic heat (``emissions == 7``)."""
+        return [f.message for f in self._stebbs_qf_coupling_findings()]
 
-        This method performs additional validation checks that depend on the
-        configuration of specific model options, such as STEBBS, RSL, StorageHeat,
-        same_albedo_wall/roof, same_emissivity_wall/roof, and SPARTACUS. These
-        checks are only executed if the corresponding method is enabled in the
-        model configuration.
-
-        Returns
-        -------
-        list of str
-            List of issue messages describing any validation failures found.
-
-        Notes
-        -----
-        - STEBBS: Validates required STEBBS and building archetype parameters when
-          `stebbs_method == 1`.
-        - RSL: Validates that `bldgs.faibldg` is set when `rsl_method == 2`.
-        - StorageHeat: Checks DyOHM storage-heat method requirements when
-          `storage_heat_method == 6, 7, or 8`.
-        - same_albedo_wall/roof: Ensures uniform albedo across wall/roof layers and
-          matches the building archetype if enabled.
-        - same_emissivity_wall/roof: Ensures uniform emissivity across wall/roof
-          layers and matches the building archetype if enabled.
-        - SPARTACUS: Validates building height, surface fraction, and vegetation
-          layer consistency when SPARTACUS is enabled, as well as storage heat method
-          and STEBBS dependencies.
-        - STEBBS anthropogenic heat: ``emissions == 7`` requires STEBBS storage
-          heat, an enabled STEBBS model and SPARTACUS radiation.
-
-        All issues found are accumulated and returned as a list of messages.
-        """
-        all_issues: List[str] = self._validate_stebbs_qf_coupling()
-        if all_issues:
+    def _collect_conditional_findings(self) -> list[RuleFinding]:
+        """Run conditional, method-specific validations and return structured findings."""
+        all_findings: list[RuleFinding] = self._stebbs_qf_coupling_findings()
+        if all_findings:
             self._validation_summary["issue_types"].add("STEBBS anthropogenic heat")
 
         # Determine which checks to run once up front
@@ -4319,115 +4496,135 @@ class SUEWSConfig(DataModelBase):
         # Nothing to do?
         if not (needs_stebbs or needs_rsl or needs_storage or needs_same_albedo_wall
                 or needs_same_albedo_roof or needs_same_emissivity_wall or needs_same_emissivity_roof or needs_spartacus):
-            return all_issues
+            return all_findings
 
         for idx, site in enumerate(self.sites):
             site_name = getattr(site, "name", f"Site {idx}")
 
             # STEBBS
             if needs_stebbs:
-                stebbs_issues = self._validate_stebbs(site, idx)
-                if stebbs_issues:
+                stebbs_findings = self._stebbs_findings(site, idx)
+                if stebbs_findings:
                     self._validation_summary["issue_types"].add("STEBBS parameters")
                     if site_name not in self._validation_summary["sites_with_issues"]:
                         self._validation_summary["sites_with_issues"].append(site_name)
-                    all_issues.extend(stebbs_issues)
+                    all_findings.extend(stebbs_findings)
 
             # RSL
             if needs_rsl:
-                rsl_issues = self._validate_rsl(site, idx)
-                if rsl_issues:
+                rsl_findings = self._rsl_findings(site, idx)
+                if rsl_findings:
                     self._validation_summary["issue_types"].add("RSL faibldg")
                     if site_name not in self._validation_summary["sites_with_issues"]:
                         self._validation_summary["sites_with_issues"].append(site_name)
-                    all_issues.extend(rsl_issues)
+                    all_findings.extend(rsl_findings)
 
             # StorageHeat (DyOHM)
             if needs_storage:
-                storage_issues = self._validate_storage(site, idx)
-                if storage_issues:
+                storage_findings = self._storage_findings(site, idx)
+                if storage_findings:
                     self._validation_summary["issue_types"].add(
                         "StorageHeat parameters"
                     )
                     if site_name not in self._validation_summary["sites_with_issues"]:
                         self._validation_summary["sites_with_issues"].append(site_name)
-                    all_issues.extend(storage_issues)
-            
+                    all_findings.extend(storage_findings)
+
             # same_albedo_wall
             if needs_same_albedo_wall:
-                same_albedo_wall_issues = self._validate_same_albedo_wall(site, idx)
-                if same_albedo_wall_issues:
+                same_albedo_wall_findings = self._same_surface_property_findings(
+                    site, idx, "wall", "walls", "alb", "reflectivity_wall_external",
+                    "same_albedo_wall", "albedo",
+                )
+                if same_albedo_wall_findings:
                     self._validation_summary["issue_types"].add(
                         "same_albedo_wall parameters"
                     )
                     if site_name not in self._validation_summary["sites_with_issues"]:
                         self._validation_summary["sites_with_issues"].append(site_name)
-                    all_issues.extend(same_albedo_wall_issues)
+                    all_findings.extend(same_albedo_wall_findings)
 
             # same_albedo_roof
             if needs_same_albedo_roof:
-                same_albedo_roof_issues = self._validate_same_albedo_roof(site, idx)
-                if same_albedo_roof_issues:
+                same_albedo_roof_findings = self._same_surface_property_findings(
+                    site, idx, "roof", "roofs", "alb", "reflectivity_roof_external",
+                    "same_albedo_roof", "albedo",
+                )
+                if same_albedo_roof_findings:
                     self._validation_summary["issue_types"].add(
                         "same_albedo_roof parameters"
                     )
                     if site_name not in self._validation_summary["sites_with_issues"]:
                         self._validation_summary["sites_with_issues"].append(site_name)
-                    all_issues.extend(same_albedo_roof_issues)
+                    all_findings.extend(same_albedo_roof_findings)
 
             # same_emissivity_wall
             if needs_same_emissivity_wall:
-                same_emissivity_wall_issues = self._validate_same_emissivity_wall(site, idx)
-                if same_emissivity_wall_issues:
+                same_emissivity_wall_findings = self._same_surface_property_findings(
+                    site, idx, "wall", "walls", "emis", "emissivity_wall_external",
+                    "same_emissivity_wall", "emissivity",
+                )
+                if same_emissivity_wall_findings:
                     self._validation_summary["issue_types"].add(
                         "same_emissivity_wall parameters"
                     )
                     if site_name not in self._validation_summary["sites_with_issues"]:
                         self._validation_summary["sites_with_issues"].append(site_name)
-                    all_issues.extend(same_emissivity_wall_issues)
+                    all_findings.extend(same_emissivity_wall_findings)
 
             # same_emissivity_roof
             if needs_same_emissivity_roof:
-                same_emissivity_roof_issues = self._validate_same_emissivity_roof(site, idx)
-                if same_emissivity_roof_issues:
+                same_emissivity_roof_findings = self._same_surface_property_findings(
+                    site, idx, "roof", "roofs", "emis", "emissivity_roof_external",
+                    "same_emissivity_roof", "emissivity",
+                )
+                if same_emissivity_roof_findings:
                     self._validation_summary["issue_types"].add(
                         "same_emissivity_roof parameters"
                     )
                     if site_name not in self._validation_summary["sites_with_issues"]:
                         self._validation_summary["sites_with_issues"].append(site_name)
-                    all_issues.extend(same_emissivity_roof_issues)
+                    all_findings.extend(same_emissivity_roof_findings)
 
             # SPARTACUS building height, sfr, and vegetation consistency checks
             if needs_spartacus:
-                spartacus_issues = self._validate_spartacus_building_height(site, idx)
-                if spartacus_issues:
+                spartacus_findings = self._spartacus_building_height_findings(site, idx)
+                if spartacus_findings:
                     self._validation_summary["issue_types"].add("SPARTACUS building height")
                     if site_name not in self._validation_summary["sites_with_issues"]:
                         self._validation_summary["sites_with_issues"].append(site_name)
-                    all_issues.extend(spartacus_issues)
+                    all_findings.extend(spartacus_findings)
 
-                spartacus_sfr_issues = self._validate_spartacus_sfr(site, idx)
-                if spartacus_sfr_issues:
+                spartacus_sfr_findings = self._spartacus_sfr_findings(site, idx)
+                if spartacus_sfr_findings:
                     self._validation_summary["issue_types"].add("SPARTACUS SFR")
                     if site_name not in self._validation_summary["sites_with_issues"]:
                         self._validation_summary["sites_with_issues"].append(site_name)
-                    all_issues.extend(spartacus_sfr_issues)
+                    all_findings.extend(spartacus_sfr_findings)
 
-                spartacus_veg_issues = self._validate_spartacus_veg_dimensions(site, idx)
-                if spartacus_veg_issues:
+                spartacus_veg_findings = self._spartacus_veg_dimensions_findings(site, idx)
+                if spartacus_veg_findings:
                     self._validation_summary["issue_types"].add("SPARTACUS vegetation layer consistency")
                     if site_name not in self._validation_summary["sites_with_issues"]:
                         self._validation_summary["sites_with_issues"].append(site_name)
-                    all_issues.extend(spartacus_veg_issues)
+                    all_findings.extend(spartacus_veg_findings)
 
-                spartacus_storage_issues = self._validate_spartacus_storage_heat_method_dependency(site, idx)
-                if spartacus_storage_issues:
+                spartacus_storage_findings = self._spartacus_storage_heat_findings(site, idx)
+                if spartacus_storage_findings:
                     self._validation_summary["issue_types"].add("SPARTACUS storage heat method")
                     if site_name not in self._validation_summary["sites_with_issues"]:
                         self._validation_summary["sites_with_issues"].append(site_name)
-                    all_issues.extend(spartacus_storage_issues)
+                    all_findings.extend(spartacus_storage_findings)
 
-        return all_issues
+        return all_findings
+
+    def _validate_conditional_parameters(self) -> List[str]:
+        """Run conditional, method-specific validations for all sites."""
+        findings = self._collect_conditional_findings()
+        recorded = self.__dict__.get("_engine_contract_findings")
+        if isinstance(recorded, list):
+            recorded.extend(findings)
+        return [f.message for f in findings]
 
     def _check_critical_null_physics_params(self) -> List[str]:
         """
@@ -4471,7 +4668,7 @@ class SUEWSConfig(DataModelBase):
 
         # An attribute absent from the loaded model is not reported here: the
         # loader has already supplied or refused it.
-        return [
+        messages = [
             critical_physics_null_message(name)
             for name, kind in find_critical_physics_nulls(
                 entries,
@@ -4485,6 +4682,21 @@ class SUEWSConfig(DataModelBase):
             )
             if kind == CRITICAL_PHYSICS_NULL
         ]
+        recorded = self.__dict__.get("_engine_contract_findings")
+        if isinstance(recorded, list):
+            for msg in messages:
+                param_head = msg.split(" is set to null", 1)[0].strip()
+                path = (
+                    f"model.physics.{param_head}"
+                    if param_head and " " not in param_head
+                    else "model.physics"
+                )
+                recorded.append(
+                    RuleFinding(
+                        rule_id="critical_physics_nulls", message=msg, path=path
+                    )
+                )
+        return messages
 
     def _iter_critical_null_site_param_issues(
         self,
@@ -4686,16 +4898,23 @@ class SUEWSConfig(DataModelBase):
             param: str,
             message: str,
             fix: str,
+            rule_id: str | None = None,
         ) -> None:
-            issues.append(
-                {
-                    "error_text": error_text,
-                    "path": path,
-                    "param": param,
-                    "message": message,
-                    "fix": fix,
-                }
-            )
+            entry = {
+                "error_text": error_text,
+                "path": path,
+                "param": param,
+                "message": message,
+                "fix": fix,
+            }
+            if rule_id is not None:
+                entry["rule_id"] = rule_id
+            issues.append(entry)
+
+        def _with_rule_id(
+            rule_id: str, items: Iterable[dict[str, str]]
+        ) -> list[dict[str, str]]:
+            return [{**item, "rule_id": rule_id} for item in items]
 
         for i, site in enumerate(self.sites):
             site_name = getattr(site, "name", f"site[{i}]")
@@ -4722,15 +4941,18 @@ class SUEWSConfig(DataModelBase):
                     active_veg[surface_name] = sfr_value
 
                     issues.extend(
-                        self._iter_vegetated_scheme_issues(
-                            i,
-                            site_name,
-                            surface_name,
-                            surface,
-                            biogenic_family=biogenic_family,
-                            emissions_method=emissions_method,
-                            require_lai_power=require_calculated_lai,
-                            veg_sfr_total=self._vegetated_sfr_total(land_cover),
+                        _with_rule_id(
+                            "biogenic_co2_inputs_present",
+                            self._iter_vegetated_scheme_issues(
+                                i,
+                                site_name,
+                                surface_name,
+                                surface,
+                                biogenic_family=biogenic_family,
+                                emissions_method=emissions_method,
+                                require_lai_power=require_calculated_lai,
+                                veg_sfr_total=self._vegetated_sfr_total(land_cover),
+                            ),
                         )
                     )
 
@@ -4892,6 +5114,7 @@ class SUEWSConfig(DataModelBase):
                         fix=(
                             "Add a conductance block with the required evapotranspiration parameters"
                         ),
+                        rule_id="conductance_parameters_present",
                     )
                 if conductance is None:
                     _add_issue(
@@ -4907,6 +5130,7 @@ class SUEWSConfig(DataModelBase):
                         fix=(
                             "Add a conductance block with the required evapotranspiration parameters"
                         ),
+                        rule_id="conductance_parameters_present",
                     )
                 else:
                     for field_name, (message, fix) in conductance_required.items():
@@ -4921,6 +5145,7 @@ class SUEWSConfig(DataModelBase):
                                 param=field_name,
                                 message=message,
                                 fix=fix,
+                                rule_id="conductance_parameters_present",
                             )
 
         issues.extend(
@@ -4934,27 +5159,74 @@ class SUEWSConfig(DataModelBase):
                 ),
             ]
         )
-        issues.extend(self._iter_active_defaulted_null_issues())
+        issues.extend(
+            _with_rule_id(
+                "active_scheme_nulls", self._iter_active_defaulted_null_issues()
+            )
+        )
         issues.extend(self._iter_active_snow_irrigation_issues())
-        issues.extend(self._iter_active_thermal_issues())
-        issues.extend(self._iter_active_facet_soil_issues())
-        issues.extend(self._iter_active_day_profile_null_issues())
+        issues.extend(
+            _with_rule_id(
+                "ehc_facet_inputs_present", self._iter_active_thermal_issues()
+            )
+        )
+        issues.extend(
+            _with_rule_id(
+                "ehc_facet_inputs_present", self._iter_active_facet_soil_issues()
+            )
+        )
+        issues.extend(
+            _with_rule_id(
+                "active_scheme_nulls", self._iter_active_day_profile_null_issues()
+            )
+        )
         return issues
 
     def validate_non_null_ref_values(self, _path: str = "") -> None:
         """Check non-optional values and consumed conditional inputs at handoff."""
         self._rebind_irrigation_owner_refs()
         super().validate_non_null_ref_values(_path)
-        null_issues = [
-            *self._iter_active_defaulted_null_issues(),
-            *self._iter_active_snow_irrigation_issues(),
-            *self._iter_active_thermal_issues(),
-            *self._iter_active_facet_soil_issues(),
-            *self._iter_active_day_profile_null_issues(),
-            *self._iter_daywat_flag_issues(),
+        null_findings: list[RuleFinding] = [
+            *(
+                _finding_from_issue_dict("active_scheme_nulls", issue)
+                for issue in self._iter_active_defaulted_null_issues()
+            ),
+            *(
+                _finding_from_issue_dict(_site_null_rule_id(issue), issue)
+                for issue in self._iter_active_snow_irrigation_issues()
+            ),
+            *(
+                _finding_from_issue_dict("ehc_facet_inputs_present", issue)
+                for issue in self._iter_active_thermal_issues()
+            ),
+            *(
+                _finding_from_issue_dict("ehc_facet_inputs_present", issue)
+                for issue in self._iter_active_facet_soil_issues()
+            ),
+            *(
+                _finding_from_issue_dict("active_scheme_nulls", issue)
+                for issue in self._iter_active_day_profile_null_issues()
+            ),
+            *(
+                RuleFinding(
+                    rule_id="irrigation_weekday_flags",
+                    message=str(issue.get("error_text") or ""),
+                    path=(
+                        f"sites[{idx_str}].properties.irrigation.daywat"
+                        if (idx_str := str(issue.get("path") or "").removeprefix("sites[").partition("]")[0]).isdecimal()
+                        else "irrigation.daywat"
+                    ),
+                    site_index=(
+                        int(idx_str)
+                        if (idx_str := str(issue.get("path") or "").removeprefix("sites[").partition("]")[0]).isdecimal()
+                        else None
+                    ),
+                )
+                for issue in self._iter_daywat_flag_issues()
+            ),
         ]
-        if null_issues:
-            raise ValueError("; ".join(issue["error_text"] for issue in null_issues))
+        if null_findings:
+            raise StructuredRuleError(null_findings, separator="; ")
 
     @staticmethod
     def _is_finite_in_range(value: Any, low: float, high: float) -> bool:
@@ -5058,7 +5330,7 @@ class SUEWSConfig(DataModelBase):
         invalid), and emits a site-specific ``UserWarning`` without mutating
         the configuration when ``1e-6 < |sum(sfr) - 1.0| <= 1e-4``.
         """
-        errors: list[str] = []
+        findings: list[RuleFinding] = []
         for idx, site in enumerate(getattr(self, "sites", None) or []):
             props = getattr(site, "properties", None)
             land_cover = getattr(props, "land_cover", None) if props is not None else None
@@ -5068,7 +5340,14 @@ class SUEWSConfig(DataModelBase):
             sum_check = check_land_cover_fraction_sum(fractions)
             if sum_check.band == "error" and sum_check.violation is not None:
                 site_label = self._format_site_label(site, idx)
-                errors.append(f"{site_label}: {sum_check.violation.message}")
+                findings.append(
+                    RuleFinding(
+                        rule_id="land_cover",
+                        message=f"{site_label}: {sum_check.violation.message}",
+                        path=sum_check.violation.parameter,
+                        site_index=idx,
+                    )
+                )
             elif sum_check.band == "auto_fix" and sum_check.violation is not None:
                 site_label = self._format_site_label(site, idx)
                 warnings.warn(
@@ -5076,8 +5355,8 @@ class SUEWSConfig(DataModelBase):
                     UserWarning,
                     stacklevel=2,
                 )
-        if errors:
-            raise ValueError("\n".join(errors))
+        if findings:
+            raise StructuredRuleError(findings, separator="\n")
 
     def validate_for_engine(
         self,
@@ -5238,19 +5517,24 @@ class SUEWSConfig(DataModelBase):
         storage_heat_code = resolve_storage_heat_code(physics)
         if storage_heat_code not in DYOHM_BUILDING_METHODS:
             return
-        errors: list[str] = []
+        findings: list[RuleFinding] = []
         for idx, site in enumerate(getattr(self, "sites", None) or []):
             props = getattr(site, "properties", None)
-            errors.extend(
-                v.message
+            findings.extend(
+                RuleFinding(
+                    rule_id="dyohm_storage_inputs",
+                    message=v.message,
+                    path=v.parameter,
+                    site_index=idx,
+                )
                 for v in check_dyohm_lambda_c_positive(
                     storage_heat_code,
                     _unwrap_value(getattr(props, "lambda_c", None)),
                     site_label=self._format_site_label(site, idx),
                 )
             )
-        if errors:
-            raise ValueError("; ".join(errors))
+        if findings:
+            raise StructuredRuleError(findings, separator="; ")
 
     def validate_for_serialisation(self) -> None:
         """Check live values while retaining support for partial configurations.
@@ -6047,14 +6331,19 @@ class SUEWSConfig(DataModelBase):
         require_land_cover: bool = True,
     ) -> list[str]:
         """Check for critical null site-level parameters that silently yield NaN output."""
-        return [
-            issue["error_text"]
+        issue_dicts = [
+            issue
             for issue in self._iter_critical_null_site_param_issues(
                 include_programmatic=include_programmatic,
                 require_land_cover=require_land_cover,
             )
             if issue["error_text"]
         ]
+        recorded = self.__dict__.get("_engine_contract_findings")
+        if isinstance(recorded, list):
+            for issue in issue_dicts:
+                recorded.append(_finding_from_issue_dict(_site_null_rule_id(issue), issue))
+        return [issue["error_text"] for issue in issue_dicts]
 
     @staticmethod
     def _extract_numeric_scalar(raw: Any) -> float | None:
@@ -6197,9 +6486,16 @@ class SUEWSConfig(DataModelBase):
             If any active non-water surface with positive
             ``soil_store_capacity`` has ``soil_depth == 0``.
         """
-        issues = self._check_zero_soil_depth_params()
-        if issues:
-            raise ValueError("\n".join(issues))
+        issue_dicts = [
+            issue
+            for issue in self._iter_zero_soil_depth_issues()
+            if issue["error_text"]
+        ]
+        if issue_dicts:
+            raise StructuredRuleError(
+                [_finding_from_issue_dict("soil_depth_capacity", issue) for issue in issue_dicts],
+                separator="\n",
+            )
 
     def _validate_senescence_states(self) -> None:
         """Check live vegetation SDD values before serialisation can lose them."""
@@ -6323,9 +6619,19 @@ class SUEWSConfig(DataModelBase):
         ValueError
             If any active vegetated surface has ``lai_max <= 0`` or non-finite.
         """
-        issues = self._check_active_veg_lai_max_params()
-        if issues:
-            raise ValueError("\n".join(issues))
+        issue_dicts = [
+            issue
+            for issue in self._iter_active_veg_lai_max_issues()
+            if issue["error_text"]
+        ]
+        if issue_dicts:
+            raise StructuredRuleError(
+                [
+                    _finding_from_issue_dict("vegetation_lai_max_positive", issue)
+                    for issue in issue_dicts
+                ],
+                separator="\n",
+            )
 
     def _collect_active_irrigation_doy_errors(self) -> list[str]:
         """Validate ``ie_start``/``ie_end`` scalars and pairing on active modelled-irrigation sites."""
@@ -7292,7 +7598,7 @@ class SUEWSConfig(DataModelBase):
 
         for site_index, site in enumerate(self.sites):
             site_name = getattr(site, "name", f"Site {site_index + 1}")
-            errors = []
+            findings: list[RuleFinding] = []
             props = site.properties
             for name, profile, days in self._hourly_profiles(props):
                 if name.startswith("snow."):
@@ -7301,15 +7607,23 @@ class SUEWSConfig(DataModelBase):
                     active = is_modelled_irrigation_active(water_use, props.irrigation)
                 else:
                     active = emissions_active
-                findings, canonical = check_hourly_profile(
+                profile_errors, canonical = check_hourly_profile(
                     site_name, name, days, active=active, em_code=em_code
                 )
-                errors.extend(findings)
+                findings.extend(
+                    RuleFinding(
+                        rule_id="hourly_profile_complete",
+                        message=msg,
+                        path=f"sites[{site_index}].properties.{name}",
+                        site_index=site_index,
+                    )
+                    for msg in profile_errors
+                )
                 for day, values in canonical.items():
                     if list(values) != list(days[day]):
                         setattr(profile, day, values)
-            if errors:
-                raise ValueError("\n".join(errors))
+            if findings:
+                raise StructuredRuleError(findings, separator="\n")
         return self
 
     @staticmethod
@@ -7350,7 +7664,7 @@ class SUEWSConfig(DataModelBase):
         """
         for site_index, site in enumerate(self.sites):
             site_name = getattr(site, "name", f"Site {site_index + 1}")
-            errors: list[str] = []
+            findings: list[RuleFinding] = []
 
             for section, field in TEN_MINUTE_PROFILE_PATHS:
                 block = getattr(site.properties, section, None)
@@ -7372,7 +7686,14 @@ class SUEWSConfig(DataModelBase):
                         day_profile, f"{site_name}: {profile_name}.{day_type}"
                     )
                     if error:
-                        errors.append(error)
+                        findings.append(
+                            RuleFinding(
+                                rule_id="ten_minute_profile_keys",
+                                message=error,
+                                path=f"{profile_name}.{day_type}",
+                                site_index=site_index,
+                            )
+                        )
                         continue
 
                     if (
@@ -7384,8 +7705,8 @@ class SUEWSConfig(DataModelBase):
                         else:
                             setattr(profile, day_type, normalised)
 
-            if errors:
-                raise ValueError("\n".join(errors))
+            if findings:
+                raise StructuredRuleError(findings, separator="\n")
 
         return self
 

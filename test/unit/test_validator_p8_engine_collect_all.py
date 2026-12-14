@@ -512,9 +512,9 @@ def test_r2_deduplicated_records(tmp_path):
     rule = "drainage_blocks_present"
     (record,) = [r for r in report.rule_evaluations if r["rule_id"] == rule]
     assert record["issue_count"] == sum(i.rule_id == rule for i in report.issues)
-    assert not record["blocks"] and record.get("verdict") != "needs_input"
+    assert record["blocks"] and record.get("verdict") == "needs_input"
     (model,) = [r for r in report.rule_evaluations if r["rule_id"] == "pydantic_model"]
-    assert model["blocks"] and model["issue_count"] == sum(
+    assert not model["blocks"] and model["issue_count"] == sum(
         i.rule_id == "pydantic_model" for i in report.issues
     )
 
@@ -678,10 +678,12 @@ def test_r3_missing_live_attribute(field):
 @pytest.mark.parametrize("forcing", ["on", "off"])
 def test_r3_model_record(tmp_path, forcing):
     report = validate_config(_write(tmp_path, (_missing_drainage,)), forcing=forcing)
-    (model,) = [r for r in report.rule_evaluations if r["rule_id"] == "pydantic_model"]
+    (drainage_rec,) = [
+        r for r in report.rule_evaluations if r["rule_id"] == "drainage_blocks_present"
+    ]
     assert any(_DRAINAGE_FINDING in i.message for i in report.errors)
-    assert model["blocks"] and model["issue_count"] == sum(
-        i.rule_id == "pydantic_model" for i in report.issues
+    assert drainage_rec["blocks"] and drainage_rec["issue_count"] == sum(
+        i.rule_id == "drainage_blocks_present" for i in report.issues
     )
 
 

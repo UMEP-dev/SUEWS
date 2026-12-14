@@ -3322,10 +3322,12 @@ def _phase_a_failure_report(
     report_file,
     code: str,
     message: str,
+    rule_id: str | None = None,
 ):
     """Build a single-error ``PhaseReport`` for Phase A I/O failures."""
     from .report_schema import Issue, PhaseReport, SEVERITY_ERROR
 
+    resolved_rule_id = rule_id or code.rsplit(".", 1)[-1].lower()
     return PhaseReport(
         phase="A",
         issues=[Issue(
@@ -3335,6 +3337,7 @@ def _phase_a_failure_report(
             message=message,
             category="PIPELINE",
             verdict="needs_input",
+            rule_id=resolved_rule_id,
         )],
         yaml_in=user_file,
         yaml_out=uptodate_file,

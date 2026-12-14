@@ -449,6 +449,10 @@ def _bridge_exceptions():
             "rcmethod",
         ): "Stable rule identifier for the capacitance rule.",
         (
+            "data_model/validation/rules/hard_invariants.py",
+            "rcmethod",
+        ): "Stable rule identifier for the capacitance rule.",
+        (
             "util/converter/table/table.py",
             "faimethod",
         ): "Historical RunControl.nml header list for pre-YAML table conversion.",

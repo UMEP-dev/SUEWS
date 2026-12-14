@@ -627,6 +627,10 @@ def test_inactive_ohm_relaxes_ohm_inc_qf(
     data = copy.deepcopy(
         compact_spartacus_ehc_dict if inactive_sh == 5 else compact_inactive_ehc_dict
     )
+    if inactive_sh != 5:
+        # Observed storage heat (0) reads stebbs.temperature_air_annual_mean for
+        # Ts_*_dyohm diagnostics, so omit explicit null stebbs block to keep default.
+        data["sites"][0]["properties"].pop("stebbs", None)
     data["model"]["physics"]["storage_heat"] = inactive_sh
     data["model"]["physics"]["ohm_inc_qf"] = relaxed_val
 

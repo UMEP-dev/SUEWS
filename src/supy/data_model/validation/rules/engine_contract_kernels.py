@@ -39,7 +39,7 @@ from ..required_fields import (
     DAY_PROFILE_HEAT_DIGITS,
     DAY_PROFILE_HEAT_EMISSIONS_ON,
     LAND_COVER_SURFACES,
-    OHM_COEF_STORAGE_HEAT_METHODS,
+    ohm_coef_read,
     OHM_WET_DRY_SURFACES,
 )
 from .emissions import biogenic_family
@@ -196,7 +196,7 @@ def _biogenic_issues(
 
 def storage_fields(method, surface):
     """Yield only the null checks the active method can reach on this surface."""
-    if method is None or method in OHM_COEF_STORAGE_HEAT_METHODS:
+    if ohm_coef_read(method, surface):
         yield "ohm_threshold_summer_winter"
         if surface in OHM_WET_DRY_SURFACES:
             yield "ohm_threshold_wet_dry"

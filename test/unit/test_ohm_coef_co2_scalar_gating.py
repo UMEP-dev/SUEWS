@@ -220,6 +220,23 @@ def test_unread_ohm_coef_accepted(anchors, anchor, storage_heat, value):
     SUEWSConfig.from_dict(data).validate_for_engine()
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        _ohm_path("bldgs", "summer_dry", "a1"),
+        f"{LC}.bldgs.ohm_threshold_summer_winter",
+    ],
+    ids=["ohm_coef", "threshold"],
+)
+@pytest.mark.parametrize(
+    "value", [OMIT, None, BARE_NULL], ids=["omit", "wrapped", "bare"]
+)
+def test_stebbs_building_ohm_inputs_accepted(anchors, path, value):
+    """Under 7 STEBBS supplies the building QS, so its OHM row is never read."""
+    data = _edit(anchors, EHC, path, value, {"storage_heat": {"value": 7}})
+    SUEWSConfig.from_dict(data).validate_for_engine()
+
+
 def test_explicit_null_ohm_coef_block_rejected_at_load(anchors):
     data = _edit(anchors, BASELINE, f"{LC}.paved.ohm_coef", BARE_NULL)
     with pytest.raises(ValueError, match=re.escape("land_cover.paved.ohm_coef")):

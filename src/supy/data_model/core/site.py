@@ -4901,13 +4901,12 @@ class SiteProperties(DataModelBase):
     stebbs: StebbsProperties = Field(
         default_factory=StebbsProperties,
         description="Parameters for the STEBBS building energy model",
-        # STEBBS on, or a storage heat method that shares STEBBS air
-        # temperatures (implicit EHC, DyOHM).
+        # STEBBS on, or any storage heat method that reads shared STEBBS
+        # temperatures (every method except ordinary OHM 1 and dyohm_building 8).
         json_schema_extra={
             "read_when": read_when(
                 is_in(STEBBS_ENABLED, True),
-                [is_in(STORAGE_HEAT, "ehc"), not_in(EHC_SURFACE_COUPLING, "explicit")],
-                is_in(STORAGE_HEAT, "dyohm", "stebbs"),
+                not_in(STORAGE_HEAT, "ohm", "dyohm_building"),
             )
         },
     )

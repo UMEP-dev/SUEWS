@@ -34,10 +34,12 @@ import yaml
 
 from supy import SUEWSSimulation
 from supy.data_model.core import SUEWSConfig
+from supy.data_model.core.type import resolve_stebbs_shared_temp_fields
 from supy.data_model.validation import validate_config
 from supy.data_model.validation.pipeline.patches import (
     plan_model_dependent_nullification_patches,
 )
+from supy.data_model.validation.read_conditions import compile_activation_graph
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -586,6 +588,22 @@ def test_stebbs_annual_mean_air_temp_null_gating_by_storage_heat(
         rep_null_block = validate_config(data_null_block, forcing="off")
         assert not rep_null_block.is_valid
 
+        # Non-default temperature_air_annual_mean survives df_state round-trip.
+        data_rt = copy.deepcopy(anchors[BASELINE])
+        data_rt["model"]["physics"]["storage_heat"] = {"value": sh_code}
+        data_rt["model"]["physics"].update(extra_phys)
+        data_rt["sites"][0]["properties"]["stebbs"][
+            "temperature_air_annual_mean"
+        ] = {"value": 12.5}
+        cfg_rt = SUEWSConfig.from_dict(data_rt)
+        cfg_rt.validate_for_engine()
+        rebuilt_rt = SUEWSConfig.from_df_state(cfg_rt.to_df_state())
+        rebuilt_rt.validate_for_engine()
+        rt_val = rebuilt_rt.sites[0].properties.stebbs.temperature_air_annual_mean
+        assert (rt_val.value if hasattr(rt_val, "value") else rt_val) == pytest.approx(
+            12.5
+        )
+
         # Disabled-STEBBS nullification preserves temperature_air_annual_mean.
         data_patch = copy.deepcopy(anchors[BASELINE])
         data_patch["model"]["physics"]["storage_heat"] = {"value": sh_code}
@@ -628,3 +646,76 @@ def test_stebbs_annual_mean_air_temp_null_gating_by_storage_heat(
         assert applied_skip["sites"][0]["properties"]["stebbs"][
             "temperature_air_annual_mean"
         ] == {"value": None}
+
+
+def test_stebbs_annual_mean_activation_graph_matches_shared_temp_resolver():
+    """Activation graph for properties.stebbs.temperature_air_annual_mean matches resolver."""
+    graph = compile_activation_graph()
+    path = "sites[0].properties.stebbs.temperature_air_annual_mean"
+    for sh_code, coupling in [
+        (0, 1),
+        (1, 1),
+        (3, 1),
+        (5, 0),
+        (5, 1),
+        (6, 1),
+        (7, 1),
+        (8, 1),
+    ]:
+        physics = {
+            "stebbs": {"enabled": False},
+            "storage_heat": {"value": sh_code},
+            "ehc_surface_coupling": {"value": coupling},
+        }
+        expected = "temperature_air_annual_mean" in resolve_stebbs_shared_temp_fields(
+            physics
+        )
+        active = graph.is_read({"model": {"physics": physics}}, path)
+        assert active is expected, (sh_code, coupling, active, expected)
+
+
+def test_bioco2_enh_fallback_collect_all_sentinel_vs_malformed_prerequisite(anchors):
+    """Genuine -999 sentinel triggers fallback; malformed coefficient holds it back."""
+    base = copy.deepcopy(anchors[CO2_ANCHOR])
+    base["model"]["physics"]["emissions"] = {"value": 32}
+    base["sites"][0]["properties"]["anthropogenic_emissions"]["co2"][
+        "emission_co2_point_source"
+    ] = {"value": 0.0}
+    lc = base["sites"][0]["properties"]["land_cover"]
+    evetr_sfr = lc["evetr"]["sfr"]["value"]
+    lc["evetr"]["sfr"]["value"] = 0.0
+    lc["paved"]["sfr"]["value"] += evetr_sfr
+    lc["dectr"]["alpha_enh_bioco2"] = None
+
+    # Absent evergreen with valid non-sentinel legacy coefficients: SUEWSConfig
+    # accepts dectr null and active_scheme_nulls reports no null error.
+    SUEWSConfig.from_dict(copy.deepcopy(base)).validate_for_engine()
+    valid_rep = validate_config(copy.deepcopy(base), forcing="off")
+    assert not any(
+        f.rule_id == "active_scheme_nulls" and "alpha_enh_bioco2" in f.message
+        for f in valid_rep.errors
+    ), valid_rep.errors
+
+    # Genuine -999 sentinel on absent evergreen: fallback activates, dectr null rejected.
+    sentinel_doc = copy.deepcopy(base)
+    sentinel_doc["sites"][0]["properties"]["land_cover"]["evetr"]["alpha_bio_co2"] = {
+        "value": -999.0
+    }
+    with pytest.raises(ValueError, match="alpha_enh_bioco2"):
+        SUEWSConfig.from_dict(copy.deepcopy(sentinel_doc))
+    sentinel_rep = validate_config(sentinel_doc, forcing="off")
+    assert any(
+        f.rule_id == "active_scheme_nulls" and "alpha_enh_bioco2" in f.message
+        for f in sentinel_rep.errors
+    ), sentinel_rep.errors
+
+    # Malformed prerequisite on absent evergreen: dependent dectr null check held back.
+    malformed_doc = copy.deepcopy(base)
+    malformed_doc["sites"][0]["properties"]["land_cover"]["evetr"]["alpha_bio_co2"] = {
+        "value": "not_a_number"
+    }
+    malformed_rep = validate_config(malformed_doc, forcing="off")
+    assert not any(
+        f.rule_id == "active_scheme_nulls" and "alpha_enh_bioco2" in f.message
+        for f in malformed_rep.errors
+    ), malformed_rep.errors

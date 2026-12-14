@@ -224,7 +224,7 @@ _HELD_BACK = {
     "invalid_sfr+missing_drainage": (
         (_invalid_paved_sfr, _missing_drainage),
         "sites[0].properties.land_cover.paved.sfr",
-        ("drainage_blocks_present", "active_scheme_nulls"),
+        ("drainage_blocks_present",),
         _DRAINAGE_FINDING,
     ),
     "unknown_scheme+invalid_daywat": (

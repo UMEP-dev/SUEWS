@@ -175,18 +175,35 @@ def _scheme_instances(site, storage, *, water_observed: bool):
                     (index, f"emissions.{surface}.{name}"),
                     ("model.physics.emissions", f"{prefix}.sfr", f"{prefix}.{name}"),
                 )
-            sfr_reads = (
-                ()
-                if (surface == BIOGENIC_CO2_ENH_SURFACE and veg_active)
-                else tuple(
-                    f"{props}.land_cover.{surf}.sfr"
-                    for surf in BIOGENIC_CO2_SURFACES
+            if surface == BIOGENIC_CO2_ENH_SURFACE:
+                extra_reads = (
+                    ()
+                    if veg_active
+                    else tuple(
+                        f"{props}.land_cover.{surf}.sfr"
+                        for surf in BIOGENIC_CO2_SURFACES
+                    )
                 )
-            )
+            else:
+                extra_reads = (
+                    *(
+                        f"{props}.land_cover.{surf}.sfr"
+                        for surf in BIOGENIC_CO2_SURFACES
+                    ),
+                    *(
+                        f"{props}.land_cover.{surf}.{coef}"
+                        for surf in BIOGENIC_CO2_SURFACES
+                        for coef in ("alpha_bio_co2", "beta_bio_co2", "theta_bio_co2")
+                    ),
+                    *(
+                        f"{props}.land_cover.{BIOGENIC_CO2_ENH_SURFACE}.{coef}"
+                        for coef in BIOGENIC_CO2_ENH_FIELDS
+                    ),
+                )
             for name in BIOGENIC_CO2_ENH_FIELDS:
                 yield (
                     (index, f"emissions.{surface}.{name}"),
-                    ("model.physics.emissions", *sfr_reads, f"{prefix}.{name}"),
+                    ("model.physics.emissions", *extra_reads, f"{prefix}.{name}"),
                 )
         fields = tuple(storage_fields(storage, surface))
         if any(field in ANOHM_FIELDS for field in fields):

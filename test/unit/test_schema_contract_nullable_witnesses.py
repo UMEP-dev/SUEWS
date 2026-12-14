@@ -247,19 +247,20 @@ def _unread_at_position(key: str) -> list[Case]:
     ]
 
 
-def _bioco2_fallback_mutator(surf: str) -> Mutator:
-    """Configure an absent-evergreen sentinel so Fortran falls back to *surf*."""
+def _bioco2_fallback_mutator(surf: str, *, sentinel: bool) -> Mutator:
+    """Zero out earlier vegetated surface(s), optionally adding a ``-999`` sentinel."""
 
     def mutate(data: dict[str, Any]) -> None:
         lc = data["sites"][0]["properties"]["land_cover"]
         evetr_sfr = lc["evetr"]["sfr"]["value"]
         lc["evetr"]["sfr"]["value"] = 0.0
         lc["paved"]["sfr"]["value"] += evetr_sfr
-        lc["evetr"]["alpha_bio_co2"] = {"value": -999.0}
         if surf == "grass":
             dectr_sfr = lc["dectr"]["sfr"]["value"]
             lc["dectr"]["sfr"]["value"] = 0.0
             lc["paved"]["sfr"]["value"] += dectr_sfr
+        if sentinel:
+            lc["evetr"]["alpha_bio_co2"] = {"value": -999.0}
 
     return mutate
 
@@ -274,21 +275,25 @@ def _bioco2_enh_vegetated(key: str) -> list[Case]:
         cases.extend([
             Case(
                 key,
-                f"{surf}, general model (32) sentinel fallback",
+                f"{surf}, general model (32) absent evergreen with -999 sentinel",
                 BASE,
                 _chain(
                     _point_source,
                     _physics(emissions={"value": 32}),
-                    _bioco2_fallback_mutator(surf),
+                    _bioco2_fallback_mutator(surf, sentinel=True),
                 ),
                 path,
                 True,
             ),
             Case(
                 key,
-                f"{surf}, general model (32) valid evergreen (unused)",
+                f"{surf}, general model (32) absent evergreen with valid legacy coefficients",
                 BASE,
-                _chain(_point_source, _physics(emissions={"value": 32})),
+                _chain(
+                    _point_source,
+                    _physics(emissions={"value": 32}),
+                    _bioco2_fallback_mutator(surf, sentinel=False),
+                ),
                 path,
                 False,
             ),

@@ -222,13 +222,13 @@
         "wrapped_null": "null_or_empty"
       },
       "category": "inactive_optional",
-      "active_condition": "Read only by the general Bellucco model (emissions 31-36), from the evergreen surface whenever any vegetation is present; inactive under emissions=12.",
+      "active_condition": "Read only by the general Bellucco model (emissions 31-36): the engine bridge always requires the evergreen pair whenever any vegetation is present, and the kernel also reads the first present vegetated fallback surface (dectr or grass) when any vegetated surface is absent and any legacy biogenic coefficient across all three surfaces is missing, non-finite, or -999; inactive under emissions=12.",
       "owner_issue": "#2363",
       "related_issues": [
         "#2309",
         "#2001"
       ],
-      "rationale": "The enhancement coefficients are read only in the 31-36 branch of suews_phys_biogenco2.f95. Native-run witness (two-day January and June windows, every output column compared with the base anchor) at 2d98689f87b: perturbing the field to another finite value left all outputs unchanged, while a consumed control on the same anchor moved them. Under 31-36 an explicit null is rejected on evergreen and on the first present vegetated fallback surface (dectr or grass) when an absent vegetated surface holds a missing or -999 sentinel biogenic coefficient (gh#2309)."
+      "rationale": "The enhancement coefficients are read only in the 31-36 branch of suews_phys_biogenco2.f95. Native-run witness (two-day January and June windows, every output column compared with the base anchor) at 2d98689f87b: perturbing the field to another finite value left all outputs unchanged, while a consumed control on the same anchor moved them. Under 31-36 an explicit null is rejected on evergreen whenever any vegetation is present and on the first present vegetated fallback surface (dectr or grass) whenever the kernel's all_veg_present check fails because a vegetated surface is absent and any legacy biogenic coefficient across the three surfaces is missing, non-finite, or -999 (gh#2309)."
     },
     {
       "id": "co2-traffic-units-inactive-non-statistical",

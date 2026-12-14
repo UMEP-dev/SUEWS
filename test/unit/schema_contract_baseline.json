@@ -66,7 +66,7 @@
     },
     "nullable_bioco2_enh_vegetated": {
       "owner_issue": "#2363",
-      "reason": "Biogenic CO2 enhancement parameters (alpha_enh_bioco2, beta_enh_bioco2) on non-evergreen vegetated surfaces are Optional so inactive emissions methods (outside 31-36) or sites where evergreen supplies valid coefficients may null them; defaulted_null_issues rejects explicit null on the first present fallback surface (dectr or grass) when an absent vegetated surface carries a missing or -999 sentinel biogenic coefficient under emissions 31-36 (suews_phys_biogenco2.f95 iv_first)."
+      "reason": "Biogenic CO2 enhancement parameters (alpha_enh_bioco2, beta_enh_bioco2) on non-evergreen vegetated surfaces are Optional so inactive emissions methods (outside 31-36) or sites where Fortran's all_veg_present gate holds (all three vegetated surfaces present or all legacy biogenic coefficients across all three surfaces valid) may null them; defaulted_null_issues rejects explicit null on the first present fallback surface (dectr or grass) whenever any vegetated surface is absent and any legacy biogenic coefficient is missing, non-finite, or -999 under emissions 31-36 (suews_phys_biogenco2.f95 iv_first)."
     }
   },
   "status_no_default": {

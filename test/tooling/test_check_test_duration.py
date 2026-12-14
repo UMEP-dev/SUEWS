@@ -4816,6 +4816,7 @@ def test_duration_guard_base_run_step_wiring() -> None:
         "MERGE_SHA": "${{ github.sha }}",
         "WORKFLOW_FILE": "build-publish_to_pypi.yml",
         "BASE_RUN_MAX_DEPTH": "8",
+        "BASE_RUN_MAX_AGE_DAYS": "13",
     }
     assert "${{" not in base_step["run"]
     assert (REPO_ROOT / ".github/workflows" / base_step["env"]["WORKFLOW_FILE"]).is_file()
@@ -4869,7 +4870,9 @@ def _write_gh_base_run_stub(bin_dir: Path, jq_bin: str) -> None:
     merge-queue run (``sha:run ...``), listed ahead of an older run that must
     not be used.  ``STUB_RUN_LANES`` names the lanes each run recorded
     (``run:lane,lane ...``; a run not named recorded all four); the run's
-    artefact listing names only those lanes.  A lane a run did not record,
+    artefact listing names only those lanes, as GitHub's listing does within
+    the retention.  Runs named in ``STUB_OLD_RUNS`` were created 20 days ago,
+    past the retention; the rest now.  A lane a run did not record,
     or one named in ``STUB_DOWNLOAD_FAIL`` (``run:lane ...``), fails to
     download after leaving a partial file behind, as an interrupted
     extraction would; one named in ``STUB_EMPTY_DOWNLOAD`` downloads with no
@@ -4904,7 +4907,9 @@ def _write_gh_base_run_stub(bin_dir: Path, jq_bin: str) -> None:
         '  [ "${STUB_RUNS_FAIL:-0}" = "1" ] && { echo "api down" >&2; exit 17; }\n'
         '  sha="${2#*head_sha=}"; sha="${sha%%&*}"\n'
         '  if run="$(lookup "$sha" "${STUB_RUNS:-}")"; then\n'
-        '    runs="{\\"id\\": ${run}}, {\\"id\\": 40000000009}"\n'
+        '    created="$(date -u +%Y-%m-%dT%H:%M:%SZ)"\n'
+        '    [[ " ${STUB_OLD_RUNS:-} " == *" ${run} "* ]] && created="$(date -u -d "20 days ago" +%Y-%m-%dT%H:%M:%SZ)"\n'
+        '    runs="{\\"id\\": ${run}, \\"created_at\\": \\"${created}\\"}, {\\"id\\": 40000000009, \\"created_at\\": \\"${created}\\"}"\n'
         "  else\n"
         '    runs=""\n'
         "  fi\n"
@@ -4974,6 +4979,7 @@ def test_duration_guard_base_run_step_finds_the_base_commit_run(
             "MERGE_SHA": merge,
             "WORKFLOW_FILE": "build-publish_to_pypi.yml",
             "BASE_RUN_MAX_DEPTH": base_step["env"]["BASE_RUN_MAX_DEPTH"],
+            "BASE_RUN_MAX_AGE_DAYS": base_step["env"]["BASE_RUN_MAX_AGE_DAYS"],
             "GITHUB_OUTPUT": str(gh_out),
             "STUB_GH_LOG": str(log),
             "STUB_PARENTS": chain,
@@ -5054,6 +5060,25 @@ def test_duration_guard_base_run_step_finds_the_base_commit_run(
     assert not (work / "base-metrics").exists()
     assert f"No successful merge-queue run for {base}; stopping the search." in stdout
     assert f"head_sha={older}" not in calls
+
+    # GitHub drops expired artefacts from a run's listing, so an older run's
+    # listing cannot tell a skipped lane from an expired one: the search stops
+    # at a run past the retention, keeping what nearer runs supplied.
+    rc, out, calls, stdout, work = _run(
+        "old_run",
+        STUB_RUNS=f"{base}:48600000001 {older}:48500000002 {oldest}:48400000003",
+        STUB_RUN_LANES="48600000001:unit,native 48500000002:none",
+        STUB_OLD_RUNS="48500000002",
+    )
+    assert (rc, out) == (0, "found=true\n")
+    assert _lane_runs(work) == dict.fromkeys(("unit", "native"), "48600000001")
+    assert "Merge-queue run 48500000002 of " in stdout
+    assert "artefacts may have expired; stopping the search" in stdout
+    assert "actions/runs/48500000002/artifacts" not in calls
+    assert f"head_sha={oldest}" not in calls
+    rc, out, _, _, work = _run("old_base_run", STUB_OLD_RUNS="48600000001")
+    assert (rc, out) == (0, "")
+    assert not (work / "base-metrics").exists()
 
     # A lane the run recorded but that fails to download, or downloads no
     # JSON, keeps the committed baseline instead of coming from an older run.

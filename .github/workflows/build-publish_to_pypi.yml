@@ -1210,7 +1210,11 @@ jobs:
       # run that recorded it. Only a skipped lane is evidence that the commit
       # left that lane alone, so the walk stops at a commit with no successful
       # merge-queue run (a direct push, a stacked PR's parent branch) and does
-      # not walk past a lane the run recorded but whose download failed. Each
+      # not walk past a lane the run recorded but whose download failed.
+      # GitHub stops listing an artefact once it expires (14 days), so a lane
+      # missing from an older run's listing may have expired rather than been
+      # skipped: the walk also stops at a run older than BASE_RUN_MAX_AGE_DAYS,
+      # a day inside the retention, where a listing is still complete. Each
       # lane is downloaded into a staging directory and kept only when the
       # download succeeds, so a failed download leaves nothing behind; the
       # guard then decides per lane whether what arrived can judge it.
@@ -1230,6 +1234,7 @@ jobs:
           MERGE_SHA: ${{ github.sha }}
           WORKFLOW_FILE: build-publish_to_pypi.yml
           BASE_RUN_MAX_DEPTH: '8'
+          BASE_RUN_MAX_AGE_DAYS: '13'
         run: |
           set -uo pipefail
           fallback() {
@@ -1251,16 +1256,24 @@ jobs:
               break
             fi
             depth=$((depth + 1))
-            if ! run_id="$(gh api "repos/${REPO}/actions/workflows/${WORKFLOW_FILE}/runs?event=merge_group&head_sha=${sha}&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')"; then
+            if ! run="$(gh api "repos/${REPO}/actions/workflows/${WORKFLOW_FILE}/runs?event=merge_group&head_sha=${sha}&status=success&per_page=1" --jq '.workflow_runs[0] // empty | "\(.id) \(.created_at)"')"; then
               echo "Could not look up the merge-queue run of ${sha}; stopping the search."
               break
             fi
-            if [[ ! "$run_id" =~ ^[0-9]+$ ]]; then
+            read -r run_id run_created <<<"$run"
+            if [[ ! "${run_id:-}" =~ ^[0-9]+$ ]]; then
               echo "No successful merge-queue run for ${sha}; stopping the search."
               break
             fi
-            # Which lanes did this run record? Expired artefacts are still
-            # listed, so an expired lane is not mistaken for a skipped one.
+            # Within the retention every artefact the run uploaded is still
+            # listed, so a lane missing from the listing was skipped.
+            if [[ ! "${run_created:-}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] \
+              || ! created="$(date -u -d "$run_created" +%s)" \
+              || [ $(( $(date -u +%s) - created )) -gt $(( BASE_RUN_MAX_AGE_DAYS * 86400 )) ]; then
+              echo "Merge-queue run ${run_id} of ${sha} is older than ${BASE_RUN_MAX_AGE_DAYS} days (or undated), so its artefacts may have expired; stopping the search."
+              break
+            fi
+            # Which lanes did this run record?
             if ! recorded="$(gh api "repos/${REPO}/actions/runs/${run_id}/artifacts?per_page=100" --jq '.artifacts[].name')"; then
               echo "Could not list the artefacts of merge-queue run ${run_id}; stopping the search."
               break
@@ -1278,7 +1291,6 @@ jobs:
                 continue
               fi
               staging="base-metrics-staging/${lane}"
-              rm -rf "$staging"
               if gh run download "$run_id" -R "$REPO" -p "$pattern" \
                   -D "$staging" >/dev/null 2>&1 \
                 && [ -n "$(find "$staging" -name '*.json' -print -quit 2>/dev/null)" ]; then

@@ -441,12 +441,14 @@ def test_site_longitude_normal_pipeline(
     if rejected:
         authored_key = "lng" if spelling == "canonical-invalid" else "lon"
         if stops_at_b:
-            assert any(issue["code"] == "GEOGRAPHY.LNG"
+            assert any(issue["code"] == "geographic"
+                       and issue.get("legacy_code") == "GEOGRAPHY.LNG"
                        and issue["severity"] == "ERROR"
                        and issue["yaml_path"] == "lng"
                        for issue in phases[-1]["issues"])
             if authored_key == "lon":
-                assert any(issue["code"] == "A.EXTRA_PARAM"
+                assert any(issue["code"] == "schema_completeness"
+                           and issue.get("legacy_code") == "A.EXTRA_PARAM"
                            and issue["yaml_path"] == "sites[0].properties.lon"
                            for issue in phases[0]["issues"])
                 assert "sites[0].properties.lon" in report
@@ -459,8 +461,11 @@ def test_site_longitude_normal_pipeline(
             ]
             assert authored_issues, phases[-1]
             if authored_key == "lon":
-                assert any(issue["code"] == "C.PYDANTIC.EXTRA_FORBIDDEN"
-                           for issue in authored_issues)
+                assert any(
+                    issue["code"] == "pydantic_model"
+                    and issue.get("legacy_code") == "C.PYDANTIC.EXTRA_FORBIDDEN"
+                    for issue in authored_issues
+                )
             assert f"properties.{authored_key}" in report
         # A fallback is evidence, not an accepted alternative configuration.
         with pytest.raises(ValueError):
@@ -625,6 +630,7 @@ def test_supported_soil_aliases_preserve_required_null_rejection(
     updated = tmp_path / f"updated_{path.name}"
     assert all(
         issue["code"] != "C.PIPELINE.EXCEPTION"
+        and issue.get("legacy_code") != "C.PIPELINE.EXCEPTION"
         for phase in sidecar["phases"]
         for issue in phase["issues"]
     )
@@ -926,6 +932,11 @@ def _expected_forcing_on_verdict() -> str:
 # The dry run reports the full run's warnings with no filter of its own
 # (gh#2680): the two surfaces the sample leaves at zero fraction, and the FAI.
 _SAMPLE_GEOMETRY_WARNING_CODES = [
+    "land_cover",
+    "land_cover",
+    "morphology",
+]
+_SAMPLE_GEOMETRY_LEGACY_CODES = [
     "LAND_COVER.LAND_COVER_EVETR",
     "LAND_COVER.LAND_COVER_BSOIL",
     "LAND_COVER.BLDGS_FAIBLDG",
@@ -937,6 +948,9 @@ def _assert_sample_geometry_warning_only(envelope: dict) -> None:
     assert envelope["status"] == "warning"
     assert [w["issue_code"] for w in envelope["warnings"]] == (
         _SAMPLE_GEOMETRY_WARNING_CODES
+    )
+    assert [w.get("legacy_code") for w in envelope["warnings"]] == (
+        _SAMPLE_GEOMETRY_LEGACY_CODES
     )
 
 
@@ -1032,12 +1046,16 @@ def test_public_validate_dry_run_reports_field_reason_without_writes(
         expected_reason = (
             "Input should be a valid integer, unable to parse string as an integer"
         )
-        expected_code = "C.PYDANTIC.INT_PARSING"
+        expected_code = "pydantic_model"
+        expected_legacy = "C.PYDANTIC.INT_PARSING"
     elif case == "unknown-property":
         payload["sites"][0]["properties"]["unknown_extra"] = 42
         expected_path = "sites.1.properties.unknown_extra"
         expected_reason = "Extra inputs are not permitted"
-        expected_code = "C.PYDANTIC.EXTRA_FORBIDDEN"
+        expected_code = "pydantic_model"
+        expected_legacy = "C.PYDANTIC.EXTRA_FORBIDDEN"
+    else:
+        expected_legacy = None
     if case != "valid":
         _write_yaml(path, payload)
     # Existing generated files must also remain unchanged in read-only mode.
@@ -1076,6 +1094,7 @@ def test_public_validate_dry_run_reports_field_reason_without_writes(
                 issue["schema_path"] == expected_path
                 and issue["message"] == expected_reason
                 and issue["issue_code"] == expected_code
+                and issue.get("legacy_code") == expected_legacy
                 and issue["severity"] == "ERROR"
                 for issue in envelope["errors"]
             ), envelope["errors"]
@@ -1130,9 +1149,10 @@ def test_public_validate_normal_sample_preserves_sources(
         # Phase B reports the sample's zero-area evergreen surface as an advisory.
         if "B" in pipeline:
             assert envelope["status"] == "warning"
+            assert all("phase" not in warning for warning in envelope["warnings"])
             assert any(
-                warning["phase"] == "B"
-                and warning["code"] == "LAND_COVER.LAND_COVER_EVETR"
+                warning["code"] == "land_cover"
+                and warning.get("legacy_code") == "LAND_COVER.LAND_COVER_EVETR"
                 for warning in envelope["warnings"]
             )
         else:
@@ -1471,7 +1491,8 @@ def test_validate_flat_stebbs_form_refused_as_loader_refuses(tmp_path: Path) -> 
     assert not is_valid
     # The model check names the key by its path (gh#2680).
     assert any(
-        e.get("issue_code") == "C.PYDANTIC.EXTRA_FORBIDDEN"
+        e.get("issue_code") == "pydantic_model"
+        and e.get("legacy_code") == "C.PYDANTIC.EXTRA_FORBIDDEN"
         and "capacitance" in (e.get("schema_path") or "")
         for e in errors
     ), errors
@@ -1623,12 +1644,23 @@ def test_validate_abc_malformed_input_envelope(tmp_path, content, mode):
     # not a pipeline exception from the structural step.
     assert data["phases_run"] == ["A", "B", "C"]
     phases = data["validation_report"]["phases"]
-    codes = [issue["code"] for phase in phases for issue in phase["issues"]]
-    assert "A.PIPELINE.EXCEPTION" not in codes
+    codes = [
+        (issue["code"], issue.get("legacy_code"))
+        for phase in phases
+        for issue in phase["issues"]
+    ]
+    assert all(
+        code != "A.PIPELINE.EXCEPTION" and legacy != "A.PIPELINE.EXCEPTION"
+        for code, legacy in codes
+    )
     phase = phases[-1]
     assert phase["status"] == "FAILED"
     assert phase["yaml_out"] is None
-    assert any(issue["code"] == "C.PYDANTIC.MODEL_TYPE" for issue in phase["issues"])
+    assert any(
+        issue["code"] == "pydantic_model"
+        and issue.get("legacy_code") == "C.PYDANTIC.MODEL_TYPE"
+        for issue in phase["issues"]
+    )
     text = Path(data["report_file"]).read_text(encoding="utf-8")
     assert all(issue["message"] in text for issue in phase["issues"])
 
@@ -2021,7 +2053,8 @@ def test_validate_sidecar_includes_non_error_info_messages(tmp_path: Path) -> No
 
     all_issues = [i for p in payload["phases"] for i in p["issues"]]
     assert any(
-        i["code"] == "A.MISSING_PARAM"
+        i["code"] == "schema_completeness"
+        and i.get("legacy_code") == "A.MISSING_PARAM"
         and "emission_factor_co2_fuel" in (i.get("yaml_path") or "")
         and i["severity"] != "ERROR"
         for i in all_issues
@@ -2085,8 +2118,15 @@ def test_validate_sidecar_keeps_info_alongside_errors(tmp_path: Path) -> None:
     payload = json.loads((tmp_path / "report_bad.json").read_text(encoding="utf-8"))
     assert payload["overall_status"] == "FAILED"
     all_issues = [i for p in payload["phases"] for i in p["issues"]]
-    assert any(i["code"].startswith("C.PYDANTIC") for i in all_issues), all_issues
-    assert any(i["code"] == "A.MISSING_PARAM" for i in all_issues), all_issues
+    assert any(
+        i["code"] == "pydantic_model"
+        and (i.get("legacy_code") or "").startswith("C.PYDANTIC")
+        for i in all_issues
+    ), all_issues
+    assert any(
+        i["code"] == "schema_completeness" and i.get("legacy_code") == "A.MISSING_PARAM"
+        for i in all_issues
+    ), all_issues
 
 
 def test_emit_pipeline_result_writes_consolidated_sidecar(
@@ -2213,8 +2253,8 @@ def _forcing_issues(tmp_path: Path) -> list:
 @pytest.mark.parametrize(
     ("replacement", "exit_code", "expected"),
     [
-        ("      file: null\n", 0, [("A.FORCING.RUNTIME", "WARNING")]),
-        ("", 1, [("A.FORCING", "ERROR")]),
+        ("      file: null\n", 0, [("forcing_data", "WARNING")]),
+        ("", 1, [("forcing_data", "ERROR")]),
     ],
     ids=["explicit-null", "absent-key"],
 )
@@ -2526,11 +2566,19 @@ def test_abc_all_bare_scalar_multi_site_config_passes(tmp_path: Path) -> None:
 
     envelope = json.loads(result.stdout)
     report = envelope["data"]["validation_report"]
-    codes = [
-        issue["code"] for phase in report["phases"] for issue in phase["issues"]
+    issues = [
+        issue for phase in report["phases"] for issue in phase["issues"]
     ]
-    assert not [code for code in codes if code.startswith("VALIDATOR.RULE_FAILED")]
-    assert "C.PIPELINE.UNKNOWN" not in codes
+    assert not [
+        issue
+        for issue in issues
+        if str(issue.get("legacy_code", issue["code"])).startswith("VALIDATOR.RULE_FAILED")
+    ]
+    assert all(
+        issue["code"] != "C.PIPELINE.UNKNOWN"
+        and issue.get("legacy_code") != "C.PIPELINE.UNKNOWN"
+        for issue in issues
+    )
     assert result.exit_code == 0, result.output
     assert envelope["errors"] == []
     assert envelope["data"]["phases_run"] == ["A", "B", "C"]
@@ -2565,12 +2613,13 @@ def test_abc_reports_a_crashing_phase_b_rule(tmp_path: Path, monkeypatch) -> Non
     assert phase_b["status"] == "FAILED"
     crashed = [
         issue for issue in phase_b["issues"]
-        if issue["code"] == "VALIDATOR.RULE_FAILED.BOOM"
+        if issue["code"] == "boom"
+        and issue.get("legacy_code") == "VALIDATOR.RULE_FAILED.BOOM"
     ]
     assert len(crashed) == 1
     assert "rule exploded" in crashed[0]["message"]
     # The registered rules still ran alongside the faulty one.
-    assert any(issue["code"].startswith("LAND_COVER.") for issue in phase_b["issues"])
+    assert any(issue["code"] == "land_cover" for issue in phase_b["issues"])
 
 
 def test_dry_run_forcing_on_format_json_emits_pure_json_stdout(
@@ -2915,8 +2964,9 @@ def test_validate_single_file_reports_engine_findings(tmp_path: Path) -> None:
         ErrorCode.TYPE_ERROR,
         ErrorCode.INVALID_VALUE,
     }
-    assert "C.PYDANTIC.INT_PARSING" in {err.details["issue_code"] for err in tstep}
-    assert {err.details["phase"] for err in tstep} == {"C"}
+    assert {err.details["issue_code"] for err in tstep} == {"pydantic_model"}
+    assert "C.PYDANTIC.INT_PARSING" in {err.details["legacy_code"] for err in tstep}
+    assert all("phase" not in err.details for err in tstep)
 
 
 def test_validate_single_file_fills_the_callers_warnings(tmp_path: Path) -> None:
@@ -3012,7 +3062,7 @@ def test_dry_run_reports_an_engine_that_could_not_finish(
 
     bad = tmp_path / "recursive.yml"
     bad.write_text(_RECURSIVE_ALIAS, encoding="utf-8")
-    expected = "A.PIPELINE.INVALID_DOCUMENT"
+    expected = "invalid_document"
     if engine_failure:
         validate = engine.validate_for_publication
 

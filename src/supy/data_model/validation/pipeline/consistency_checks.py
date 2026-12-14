@@ -638,6 +638,8 @@ def validate_phase_c(
             inferred_rule_id = "pydantic_model"
             if isinstance(cause, (ProfileKeyError, ProfileSlotValueError)):
                 inferred_rule_id = cause.rule_id
+                if isinstance(cause, ProfileSlotValueError) and cause.slot and gridid_path:
+                    gridid_path = f"{gridid_path}.{cause.slot}"
             elif (
                 len(loc_tuple) == 6
                 and loc_tuple[0] == "sites"

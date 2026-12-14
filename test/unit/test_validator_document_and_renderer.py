@@ -286,7 +286,7 @@ def test_phase_c_runs_single_pydantic_pass_and_emits_schema_version_default(
     assert calls == 1
     assert not phase_report.has_errors
     assert any(
-        issue.code == "C.DEFAULT_APPLIED.SCHEMA_VERSION"
+        issue.raw_code == "C.DEFAULT_APPLIED.SCHEMA_VERSION"
         and issue.severity == SEVERITY_INFO
         for issue in phase_report.issues
     )
@@ -420,7 +420,7 @@ def test_phase_c_extra_forbidden_emits_drift_hint_in_single_pass(
     result = validate_phase_c(str(config_path))
     assert calls == 1
     assert result.has_errors
-    hint_issues = [i for i in result.issues if i.code == "C.SCHEMA_DRIFT_HINT"]
+    hint_issues = [i for i in result.issues if i.raw_code == "C.SCHEMA_DRIFT_HINT"]
     assert len(hint_issues) == 1
     assert hint_issues[0].severity == SEVERITY_INFO
     # The file was converted in memory already, so the hint names the key
@@ -527,7 +527,9 @@ def test_installed_cli_phase_c_drift_hint_outer_boundary(
     c_phase = report_json["phases"][-1]
     assert c_phase["phase"] == "C"
     assert c_phase["status"] == "FAILED"
-    drift_issues = [i for i in c_phase["issues"] if i["code"] == "C.SCHEMA_DRIFT_HINT"]
+    drift_issues = [
+        i for i in c_phase["issues"] if i.get("legacy_code") == "C.SCHEMA_DRIFT_HINT"
+    ]
     assert len(drift_issues) == 1
     assert drift_issues[0]["severity"] == SEVERITY_INFO
     assert expected_snippet in drift_issues[0]["message"]

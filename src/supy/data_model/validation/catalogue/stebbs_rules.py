@@ -846,10 +846,14 @@ def check_profiles(context):
                     raw = profile.get(day)
                     if raw is not None and not isinstance(raw, Mapping):
                         results.extend(_day_key_findings(site, f"{name}.{day}", raw))
-            errors = checks.check_active_profile(
+            profile_findings = checks.check_active_profile_findings(
                 profile, f"{site.model_name}: properties.{name}"
             )
-            results.extend(_findings(site, name, "STEBBS.PROFILE_INCOMPLETE", errors))
+            for subpath, message in profile_findings:
+                target = f"{name}.{subpath}" if subpath else name
+                results.extend(
+                    _findings(site, target, "STEBBS.PROFILE_INCOMPLETE", [message])
+                )
     return results
 
 

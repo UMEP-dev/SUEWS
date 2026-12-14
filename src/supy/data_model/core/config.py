@@ -274,7 +274,7 @@ def _site_null_rule_id(issue: Mapping[str, Any]) -> str:
         for token in ("vertical_layers", "initial_states", "thermal_layers")
     ):
         return "ehc_facet_inputs_present"
-    return "land_cover_parameters_present"
+    return "land_cover"
 
 
 def _finding_from_issue_dict(rule_id: str, issue: Mapping[str, Any]) -> RuleFinding:
@@ -1704,7 +1704,7 @@ class SUEWSConfig(DataModelBase):
         cond_issues = [finding.message for finding in cond_findings]
 
         ### 4) Check for critical null physics parameters (top-level ModelPhysics switches)
-        critical_nulls = self._check_critical_null_physics_params()
+        critical_null_findings = self._iter_critical_null_physics_findings()
 
         ### 4b) Check for critical null site-level parameters (gh#1333)
         critical_site_issue_dicts = self._iter_critical_null_site_param_issues()
@@ -1743,17 +1743,9 @@ class SUEWSConfig(DataModelBase):
         for finding in cond_findings:
             all_critical_issues.append(finding.message)
             critical_findings.append(finding)
-        for msg in critical_nulls:
-            all_critical_issues.append(msg)
-            param_head = msg.split(" is set to null", 1)[0].strip()
-            path = (
-                f"model.physics.{param_head}"
-                if param_head and " " not in param_head
-                else "model.physics"
-            )
-            critical_findings.append(
-                RuleFinding(rule_id="critical_physics_nulls", message=msg, path=path)
-            )
+        for finding in critical_null_findings:
+            all_critical_issues.append(finding.message)
+            critical_findings.append(finding)
         for issue in critical_site_issue_dicts:
             if not issue["error_text"]:
                 continue
@@ -2040,7 +2032,7 @@ class SUEWSConfig(DataModelBase):
         """
         from .type import RefValue  # Import here to avoid circular import
 
-        errors = []
+        findings: list[RuleFinding] = []
 
         physics = getattr(getattr(self, "model", None), "physics", None)
         snow_code = resolve_snow_use_code(getattr(physics, "snow_use", None))
@@ -2061,8 +2053,15 @@ class SUEWSConfig(DataModelBase):
         # `site_required_scheme_fields` shares.
         for i, site in enumerate(self.sites):
             if not site.properties:
-                errors.append(
-                    site_missing_properties_message(i, getattr(site, "name", "unnamed"))
+                findings.append(
+                    RuleFinding(
+                        rule_id="site_required_scheme_fields",
+                        message=site_missing_properties_message(
+                            i, getattr(site, "name", "unnamed")
+                        ),
+                        path=f"sites[{i}].properties",
+                        site_index=i,
+                    )
                 )
                 continue
 
@@ -2083,9 +2082,20 @@ class SUEWSConfig(DataModelBase):
                     states[field] = FIELD_MISSING
                 elif isinstance(value, RefValue) and value.value is None:
                     states[field] = FIELD_NO_VALUE
-            errors.extend(
-                check_site_required_fields(states, site_required_fields, site_name)
-            )
+            missing_fields = [f for f in site_required_fields if f in states]
+            for field, msg in zip(
+                missing_fields,
+                check_site_required_fields(states, site_required_fields, site_name),
+                strict=False,
+            ):
+                findings.append(
+                    RuleFinding(
+                        rule_id="site_required_scheme_fields",
+                        message=msg,
+                        path=f"sites[{i}].properties.{field}",
+                        site_index=i,
+                    )
+                )
 
             # Physical ordering, only where z0m_in/zdm_in are consumed
             # (shared with the catalogue rule `roughness_length_order`).
@@ -2100,10 +2110,17 @@ class SUEWSConfig(DataModelBase):
                     site_name,
                 )
                 if finding is not None:
-                    errors.append(finding)
+                    findings.append(
+                        RuleFinding(
+                            rule_id="roughness_length_order",
+                            message=finding,
+                            path=f"sites[{i}].properties.z0m_in",
+                            site_index=i,
+                        )
+                    )
 
-        if errors:
-            raise ValueError("; ".join(errors))
+        if findings:
+            raise StructuredRuleError(findings, separator="; ")
 
         return self
 
@@ -2570,7 +2587,9 @@ class SUEWSConfig(DataModelBase):
             def _check_active_ten_minute_profile(prof, label):
                 if not isinstance(prof, TenMinuteProfile):
                     return []
-                return stebbs_checks.check_active_profile(_profile_payload(prof), label)
+                return stebbs_checks.check_active_profile_findings(
+                    _profile_payload(prof), label
+                )
 
             for i, site in enumerate(self.sites):
                 site_name = getattr(site, "name", f"Site {i}")
@@ -2623,7 +2642,7 @@ class SUEWSConfig(DataModelBase):
                             guard=None,
                         )
                         for p_name in StebbsProperties._STEBBS_PROFILE_FIELDS:
-                            for msg in _check_active_ten_minute_profile(
+                            for subpath, msg in _check_active_ten_minute_profile(
                                 getattr(stebbs_props, p_name, None),
                                 f"{site_name}: properties.stebbs.{p_name}",
                             ):
@@ -2631,7 +2650,11 @@ class SUEWSConfig(DataModelBase):
                                     RuleFinding(
                                         rule_id="stebbs_ten_minute_profiles_complete",
                                         message=msg,
-                                        path=f"stebbs.{p_name}",
+                                        path=(
+                                            f"stebbs.{p_name}.{subpath}"
+                                            if subpath
+                                            else f"stebbs.{p_name}"
+                                        ),
                                         site_index=i,
                                     )
                                 )
@@ -2705,7 +2728,7 @@ class SUEWSConfig(DataModelBase):
                                                         )
                                                     )
                                 continue
-                            for msg in _check_active_ten_minute_profile(
+                            for subpath, msg in _check_active_ten_minute_profile(
                                 prof,
                                 f"{site_name}: properties.building_archetype.{p_name}",
                             ):
@@ -2713,7 +2736,11 @@ class SUEWSConfig(DataModelBase):
                                     RuleFinding(
                                         rule_id="stebbs_ten_minute_profiles_complete",
                                         message=msg,
-                                        path=f"building_archetype.{p_name}",
+                                        path=(
+                                            f"building_archetype.{p_name}.{subpath}"
+                                            if subpath
+                                            else f"building_archetype.{p_name}"
+                                        ),
                                         site_index=i,
                                     )
                                 )
@@ -2758,7 +2785,7 @@ class SUEWSConfig(DataModelBase):
         roughness_in_active = is_roughness_in_active(mom_code, rsl_code)
         lambda_c_active = is_lambda_c_active(sh_code)
 
-        errors: list[str] = []
+        findings: list[RuleFinding] = []
 
         # 1. ModelPhysics scheme-gated fields (ohm_inc_qf + EHC controls/resistances)
         if isinstance(physics, ModelPhysics):
@@ -2776,7 +2803,14 @@ class SUEWSConfig(DataModelBase):
                     {field_name: _unwrap_value(raw)},
                     {field_name: phys_active_map[field_name]},
                 )
-                errors.extend(v.message for v in refusals)
+                for v in refusals:
+                    findings.append(
+                        RuleFinding(
+                            rule_id="physics_scheme_fields_present",
+                            message=v.message,
+                            path=v.parameter or f"model.physics.{field_name}",
+                        )
+                    )
                 if refusals or not phys_active_map[field_name]:
                     continue
                 t_ohm = _OHM_ACTIVE_CONTEXT.set(True)
@@ -2787,7 +2821,13 @@ class SUEWSConfig(DataModelBase):
                         {field_name: self._unwrap_ref_for_strict_validation(raw)}
                     )
                 except (ValidationError, ValueError) as exc:
-                    errors.append(f"model.physics.{field_name}: {exc}")
+                    findings.append(
+                        RuleFinding(
+                            rule_id="physics_scheme_fields_present",
+                            message=f"model.physics.{field_name}: {exc}",
+                            path=f"model.physics.{field_name}",
+                        )
+                    )
                 else:
                     coerced = getattr(validated_phys, field_name)
                     coerced_inner = (
@@ -2814,12 +2854,17 @@ class SUEWSConfig(DataModelBase):
             site_name = getattr(site, "name", f"Site {i}")
             props = getattr(site, "properties", None)
             inputs = _layer_site(site, i)
-            errors.extend(
-                f.message
-                for f in layer_checks.temperatures(
-                    inputs, ehc=ehc_active, spartacus=spartacus_active
+            for f in layer_checks.temperatures(
+                inputs, ehc=ehc_active, spartacus=spartacus_active
+            ):
+                findings.append(
+                    RuleFinding(
+                        rule_id="ehc_facet_inputs_present",
+                        message=f.message,
+                        path=f"sites[{i}].{f.path}" if f.path else f"sites[{i}].initial_states",
+                        site_index=i,
+                    )
                 )
-            )
             if props is None:
                 continue
 
@@ -2827,7 +2872,15 @@ class SUEWSConfig(DataModelBase):
 
             sp = getattr(props, "spartacus", None)
             refusals = layer_checks.spartacus_inputs(inputs, active=spartacus_active)
-            errors.extend(f.message for f in refusals)
+            for f in refusals:
+                findings.append(
+                    RuleFinding(
+                        rule_id="spartacus_inputs_present",
+                        message=f.message,
+                        path=f"sites[{i}].{f.path}" if f.path else f"sites[{i}].properties.spartacus",
+                        site_index=i,
+                    )
+                )
             # Rebind live wrappers after a successful activation.
             if spartacus_active and isinstance(sp, SPARTACUSParams) and not refusals:
                 sp_payload = {
@@ -2843,7 +2896,14 @@ class SUEWSConfig(DataModelBase):
                 try:
                     validated_sp = SPARTACUSParams.model_validate(sp_payload)
                 except (ValidationError, ValueError) as exc:
-                    errors.append(f"{site_name}: properties.spartacus: {exc}")
+                    findings.append(
+                        RuleFinding(
+                            rule_id="spartacus_inputs_present",
+                            message=f"{site_name}: properties.spartacus: {exc}",
+                            path=f"sites[{i}].properties.spartacus",
+                            site_index=i,
+                        )
+                    )
                 else:
                     guard = sp._make_spartacus_guard()
                     for fname in sp_payload:
@@ -2860,14 +2920,27 @@ class SUEWSConfig(DataModelBase):
                             object.__setattr__(sp, fname, coerced)
                 finally:
                     _SPARTACUS_ACTIVE_CONTEXT.reset(t_sp)
-            errors.extend(
-                f.message
-                for f in layer_checks.layer_inputs(
-                    inputs, active=vl_active, spartacus=spartacus_active
+            for f in layer_checks.layer_inputs(
+                inputs, active=vl_active, spartacus=spartacus_active
+            ):
+                findings.append(
+                    RuleFinding(
+                        rule_id="vertical_layer_dimensions",
+                        message=f.message,
+                        path=f"sites[{i}].{f.path}" if f.path else f"sites[{i}].properties.vertical_layers",
+                        site_index=i,
+                    )
                 )
-            )
             if ehc_active and spartacus_active:
-                errors.extend(f.message for f in layer_checks.facet_materials(inputs))
+                for f in layer_checks.facet_materials(inputs):
+                    findings.append(
+                        RuleFinding(
+                            rule_id="ehc_facet_inputs_present",
+                            message=f.message,
+                            path=f"sites[{i}].{f.path}" if f.path else f"sites[{i}].properties.vertical_layers",
+                            site_index=i,
+                        )
+                    )
 
             # 5. SiteProperties scheme-gated scalars (kernel shared with the
             # catalogue rule `site_scheme_scalars_present`)
@@ -2879,16 +2952,22 @@ class SUEWSConfig(DataModelBase):
                 runoff_to_water_active=site_runoff_to_water_active(lc),
                 rsl_may_run=site_rsl_may_run(rsl_code, lc),
             )
-            errors.extend(
-                check_site_scheme_scalars(
-                    {
-                        fname: _unwrap_value(getattr(props, fname, None))
-                        for fname in scalar_active
-                    },
-                    scalar_active,
-                    site_name,
-                )
-            )
+            scalar_values = {
+                fname: _unwrap_value(getattr(props, fname, None))
+                for fname in scalar_active
+            }
+            for fname, active in scalar_active.items():
+                for msg in check_site_scheme_scalars(
+                    {fname: scalar_values[fname]}, {fname: active}, site_name
+                ):
+                    findings.append(
+                        RuleFinding(
+                            rule_id="site_scheme_scalars_present",
+                            message=msg,
+                            path=f"sites[{i}].properties.{fname}",
+                            site_index=i,
+                        )
+                    )
 
             # 6. IrrigationParams (faut + hourly profiles)
             irr = getattr(props, "irrigation", None)
@@ -2899,28 +2978,56 @@ class SUEWSConfig(DataModelBase):
                     _unwrap_value(irr.faut), active=irr_active, site_name=site_name
                 )
                 if faut_finding is not None:
-                    errors.append(faut_finding)
+                    findings.append(
+                        RuleFinding(
+                            rule_id="irrigation_engine_inputs_present",
+                            message=faut_finding,
+                            path=f"sites[{i}].properties.irrigation.faut",
+                            site_index=i,
+                        )
+                    )
 
             # 7. Anthropogenic heat and CO2 scalars.
             anthro = getattr(props, "anthropogenic_emissions", None)
             if isinstance(anthro, AnthropogenicEmissions):
                 heat = getattr(anthro, "heat", None)
                 co2 = getattr(anthro, "co2", None)
-                errors.extend(emission_errors(
+                for key, msg in emission_errors(
                     site_name,
                     {"popdensnighttime": _unwrap_value(heat.popdensnighttime)}
                     if isinstance(heat, AnthropogenicHeat) else None,
-                    {key: _unwrap_value(getattr(co2, key, None)) for key in FRACTIONS}
+                    {k: _unwrap_value(getattr(co2, k, None)) for k in FRACTIONS}
                     if isinstance(co2, CO2Params) else None,
                     active=emissions_active,
-                ).values())
+                ).items():
+                    findings.append(
+                        RuleFinding(
+                            rule_id="anthropogenic_emission_inputs_present",
+                            message=msg,
+                            path=f"sites[{i}].properties.anthropogenic_emissions.{key}",
+                            site_index=i,
+                        )
+                    )
 
             # Profiles from parts 6-8 must be finite even when inactive.
             for name, _, days in self._hourly_profiles(props):
-                errors.extend(profile_finiteness(days, f"{site_name}: {name}"))
+                prof_rule = (
+                    "anthropogenic_emission_inputs_present"
+                    if name.startswith("anthropogenic_emissions.")
+                    else "hourly_profile_complete"
+                )
+                for msg in profile_finiteness(days, f"{site_name}: {name}"):
+                    findings.append(
+                        RuleFinding(
+                            rule_id=prof_rule,
+                            message=msg,
+                            path=f"sites[{i}].properties.{name}",
+                            site_index=i,
+                        )
+                    )
 
-        if errors:
-            raise ValueError("; ".join(errors))
+        if findings:
+            raise StructuredRuleError(findings, separator="; ")
 
         return self
 
@@ -4627,7 +4734,51 @@ class SUEWSConfig(DataModelBase):
             recorded.extend(findings)
         return [f.message for f in findings]
 
-    def _check_critical_null_physics_params(self) -> List[str]:
+    def _iter_critical_null_physics_findings(self) -> list[RuleFinding]:
+        """Return structured findings for critical null physics switches."""
+        if not hasattr(self, "model") or not self.model or not self.model.physics:
+            return []
+
+        physics = self.model.physics
+        stebbs = getattr(physics, "stebbs", None)
+        missing = object()
+        entries: dict[str, Any] = {}
+        stebbs_names = frozenset(REQUIRED_STEBBS_SWITCHES)
+        for param_name in REQUIRED_PHYSICS_OPTIONS + REQUIRED_STEBBS_SWITCHES:
+            if hasattr(physics, param_name):
+                container = physics
+            elif stebbs is not None and hasattr(stebbs, param_name):
+                container = stebbs
+            else:
+                continue
+            entries[param_name] = _attr_value(getattr(container, param_name))
+
+        # An attribute absent from the loaded model is not reported here: the
+        # loader has already supplied or refused it.
+        return [
+            RuleFinding(
+                rule_id="critical_physics_nulls",
+                message=critical_physics_null_message(name),
+                path=(
+                    f"model.physics.stebbs.{name}"
+                    if name in stebbs_names
+                    else f"model.physics.{name}"
+                ),
+            )
+            for name, kind in find_critical_physics_nulls(
+                entries,
+                physics_params=REQUIRED_PHYSICS_OPTIONS,
+                stebbs_params=REQUIRED_STEBBS_SWITCHES,
+                ohm_active=is_ohm_active_for_storage_heat(
+                    resolve_storage_heat_code(physics)
+                ),
+                stebbs_active=self._composed_stebbsmethod() != 0,
+                missing=missing,
+            )
+            if kind == CRITICAL_PHYSICS_NULL
+        ]
+
+    def _check_critical_null_physics_params(self) -> list[str]:
         """
         Check for critical null physics parameters that would cause runtime crashes.
 
@@ -4648,56 +4799,11 @@ class SUEWSConfig(DataModelBase):
         - Handles both direct values and RefValue wrappers.
         - Returns an empty list if all critical parameters are set.
         """
-        if not hasattr(self, "model") or not self.model or not self.model.physics:
-            return []
-
-        physics = self.model.physics
-        # gh#1456: several critical physics switches now live on the nested
-        # model.physics.stebbs object. Resolve each critical param against the
-        # top-level physics first, then the nested stebbs container.
-        stebbs = getattr(physics, "stebbs", None)
-        missing = object()
-        entries: dict[str, Any] = {}
-        for param_name in REQUIRED_PHYSICS_OPTIONS + REQUIRED_STEBBS_SWITCHES:
-            if hasattr(physics, param_name):
-                container = physics
-            elif stebbs is not None and hasattr(stebbs, param_name):
-                container = stebbs
-            else:
-                continue
-            entries[param_name] = _attr_value(getattr(container, param_name))
-
-        # An attribute absent from the loaded model is not reported here: the
-        # loader has already supplied or refused it.
-        messages = [
-            critical_physics_null_message(name)
-            for name, kind in find_critical_physics_nulls(
-                entries,
-                physics_params=REQUIRED_PHYSICS_OPTIONS,
-                stebbs_params=REQUIRED_STEBBS_SWITCHES,
-                ohm_active=is_ohm_active_for_storage_heat(
-                    resolve_storage_heat_code(physics)
-                ),
-                stebbs_active=self._composed_stebbsmethod() != 0,
-                missing=missing,
-            )
-            if kind == CRITICAL_PHYSICS_NULL
-        ]
+        findings = self._iter_critical_null_physics_findings()
         recorded = self.__dict__.get("_engine_contract_findings")
         if isinstance(recorded, list):
-            for msg in messages:
-                param_head = msg.split(" is set to null", 1)[0].strip()
-                path = (
-                    f"model.physics.{param_head}"
-                    if param_head and " " not in param_head
-                    else "model.physics"
-                )
-                recorded.append(
-                    RuleFinding(
-                        rule_id="critical_physics_nulls", message=msg, path=path
-                    )
-                )
-        return messages
+            recorded.extend(findings)
+        return [finding.message for finding in findings]
 
     def _iter_critical_null_site_param_issues(
         self,

@@ -1381,12 +1381,15 @@ def test_land_cover_sum_parity_phase_b_patches_and_phase_c(tmp_path: Path) -> No
         report = supy.validate_config(case_path, pipeline="C", forcing="off")
         assert report.is_valid is expected_valid
         lc_issues = [
-            i for i in report.issues if i.code.startswith("C.LAND_COVER.")
+            i for i in report.issues if i.raw_code.startswith("C.LAND_COVER.")
         ]
         if expected_code is None:
             assert lc_issues == []
         else:
-            assert any(i.code == expected_code for i in lc_issues), lc_issues
+            assert any(
+                i.code == "land_cover_sum_kernel" and i.raw_code == expected_code
+                for i in lc_issues
+            ), lc_issues
 
         dry_res = runner.invoke(
             suews_cli,

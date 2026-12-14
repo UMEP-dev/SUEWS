@@ -95,13 +95,15 @@ def test_rule_reading_an_invalid_scheme_is_skipped_not_failed() -> None:
 
     # ASSERT
     codes = _codes(report)
-    assert not [c for c in codes if c.startswith("VALIDATOR.RULE_FAILED.")]
+    raw_codes = [issue.raw_code for phase in report.phases for issue in phase.issues]
+    assert not [c for c in raw_codes if c.startswith("VALIDATOR.RULE_FAILED.")]
     blocked = [r for r in _records(report) if r.get("blocked_by")]
     assert blocked, "no rule recorded as skipped over the invalid field"
     for record in blocked:
         assert record["status"] == "skipped"
         assert record["blocked_by"] == [INVALID_FIELD]
-        assert f"VALIDATOR.RULE_SKIPPED.{record['rule_id']}".upper() in codes
+        assert record["rule_id"] in codes
+        assert f"VALIDATOR.RULE_SKIPPED.{record['rule_id']}".upper() in raw_codes
     field_errors = [
         issue
         for phase in report.phases
@@ -120,7 +122,7 @@ def test_skip_notice_names_the_field_and_does_not_block() -> None:
         issue
         for phase in report.phases
         for issue in phase.issues
-        if issue.code.startswith("VALIDATOR.RULE_SKIPPED.")
+        if issue.raw_code.startswith("VALIDATOR.RULE_SKIPPED.")
     ]
     assert notices
     for notice in notices:
@@ -136,7 +138,12 @@ def test_default_collects_issues_from_every_check(continue_on_error) -> None:
 
     assert [p.phase for p in report.phases] == ["A", "B", "C"]
     codes = _codes(report)
-    assert "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR" in codes
+    assert "land_cover" in codes
+    assert any(
+        issue.code == "land_cover"
+        and issue.legacy_code == "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"
+        for issue in report.errors
+    )
     by_phase = {
         phase.phase: {
             issue.code
@@ -146,7 +153,7 @@ def test_default_collects_issues_from_every_check(continue_on_error) -> None:
         for phase in report.phases
     }
     # The invalid field is merged across stages by (rule_id, path) and reported once.
-    assert "VALIDATOR.INVALID_FIELD_VALUE" in by_phase["B"]
+    assert "invalid_field_value" in by_phase["B"]
     assert not by_phase["C"]
 
 
@@ -160,7 +167,7 @@ def test_scientific_check_alone_blocks_on_an_invalid_field(pipeline: str) -> Non
         issue
         for phase in report.phases
         for issue in phase.issues
-        if issue.code == "VALIDATOR.INVALID_FIELD_VALUE"
+        if issue.code == "invalid_field_value"
     ]
     assert len(field_errors) == 1
     assert field_errors[0].severity == "ERROR"
@@ -179,7 +186,7 @@ def test_an_invalid_nested_stebbs_selector_is_named_at_its_own_path() -> None:
         issue.yaml_path
         for phase in report.phases
         for issue in phase.issues
-        if issue.code == "VALIDATOR.INVALID_FIELD_VALUE"
+        if issue.code == "invalid_field_value"
     }
     assert paths == {"model.physics.stebbs.setpoint"}
     blocked = {
@@ -205,7 +212,7 @@ def test_an_invalid_stebbs_capacitance_is_named_as_written() -> None:
         issue.yaml_path
         for phase in report.phases
         for issue in phase.issues
-        if issue.code == "VALIDATOR.INVALID_FIELD_VALUE"
+        if issue.code == "invalid_field_value"
     }
     assert paths == {path}
     blocked = {
@@ -236,8 +243,13 @@ def test_an_invalid_selector_does_not_hide_the_land_cover_findings() -> None:
     report = validate_config(cfg, pipeline="B")
 
     codes = _codes(report)
-    assert "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR" in codes
-    assert "VALIDATOR.INVALID_FIELD_VALUE" in codes
+    assert "land_cover" in codes
+    assert any(
+        issue.code == "land_cover"
+        and issue.legacy_code == "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"
+        for issue in report.errors
+    )
+    assert "invalid_field_value" in codes
 
 
 def _missing_drainage(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -261,12 +273,12 @@ def test_an_unrelated_error_does_not_hide_the_engine_contract(tmp_path) -> None:
 
     report = validate_config(path, forcing="on")
     codes = [issue.code for issue in report.errors]
-    assert "A.FORCING" in codes
-    contract = [i for i in report.errors if i.code == "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT"]
+    assert "forcing_data" in codes
+    contract = [i for i in report.errors if i.code == "drainage_blocks_present"]
     assert contract and "storage_drain_params" in contract[0].message
 
     stopped = validate_config(path, forcing="on", continue_on_error=False)
-    assert [i.code for i in stopped.errors] == ["A.FORCING"]
+    assert [i.code for i in stopped.errors] == ["forcing_data"]
 
 
 # Every place a value can be written twice, as (place to keep, place to
@@ -396,7 +408,7 @@ _REPEATS = {
 
 
 def _clash_issues(report) -> list:
-    return [i for i in report.errors if i.code.endswith(".PIPELINE.SPELLING_CLASH")]
+    return [i for i in report.errors if i.code == "spelling_clash"]
 
 
 def _other_errors(report) -> list[tuple[str, str | None, str]]:
@@ -435,10 +447,10 @@ def _assert_each_clash_once_beside_the_other_faults(report, cases, without) -> N
             assert sorted(listed) == sorted(
                 path.removeprefix("model.physics.") for path in [_OHM, *ohm]
             )
-    assert {i.code for i in clashes} == {"A.PIPELINE.SPELLING_CLASH"}
+    assert {i.code for i in clashes} == {"spelling_clash"}
     for clash in clashes:
         assert [i for i in report.errors if clash.message in i.message] == [clash]
-    assert not _REPEATS & {issue.code for issue in report.errors}
+    assert not _REPEATS & {issue.raw_code for issue in report.errors}
     # Every other check ran and found exactly what it finds without the clash.
     assert _other_errors(report) == _other_errors(without)
     assert [p.phase for p in report.phases] == [p.phase for p in without.phases]
@@ -489,7 +501,7 @@ def test_other_faults_beside_a_clash_are_all_reported(
     )
 
     _assert_each_clash_once_beside_the_other_faults(report, [case], without)
-    assert "A.FORCING" in {i.code for i in report.errors}
+    assert "forcing_data" in {i.code for i in report.errors}
     [clash] = _clash_issues(report)
     assert clash.message == str(_loader_refusal(_clash_config(case)))
     paths = {i.yaml_path for i in report.errors}
@@ -553,10 +565,10 @@ def test_a_spelling_clash_is_reported_once_beside_a_missing_forcing_file_by_the_
     _assert_each_message_once(errors, [message])
     [clash] = [e for e in errors if message in e.get("message", "")]
     assert (clash.get(code_key), clash.get(path_key)) == (
-        "A.PIPELINE.SPELLING_CLASH",
+        "spelling_clash",
         remove,
     )
-    assert not _REPEATS & {e.get(code_key) for e in errors}
+    assert not _REPEATS & {e.get("legacy_code") or e.get(code_key) for e in errors}
 
 
 @_COMMAND_ROUTES
@@ -575,7 +587,7 @@ def test_every_clash_in_one_file_is_named_once_by_the_command(
         assert sorted(
             e.get("yaml_path")
             for e in errors
-            if e.get("code") == "A.PIPELINE.SPELLING_CLASH"
+            if e.get("code") == "spelling_clash"
         ) == _expected_clash_paths(_CLASH_CASES)
 
 
@@ -616,9 +628,9 @@ def test_stopping_at_the_first_failure_stops_after_the_clash(tmp_path) -> None:
 
     assert [p.phase for p in stopped.phases] == ["A"]
     assert [(i.code, i.yaml_path) for i in stopped.errors] == [
-        ("A.PIPELINE.SPELLING_CLASH", case[1])
+        ("spelling_clash", case[1])
     ]
-    assert "GEOGRAPHY.LAT" in [i.code for i in collected.errors]
+    assert "geographic" in [i.code for i in collected.errors]
 
 
 def _restricted_clash_file(tmp_path):
@@ -640,9 +652,9 @@ def test_a_policy_stop_lists_the_clash_beside_the_policy_error(
     report = validate_config(path, continue_on_error=False, write_outputs=write_outputs)
 
     codes = [issue.code for issue in report.errors]
-    assert "MODE.PUBLIC.RESTRICTED_FEATURE" in codes
+    assert "experimental_features" in codes
     assert [(i.code, i.yaml_path) for i in _clash_issues(report)] == [
-        ("A.PIPELINE.SPELLING_CLASH", _CLASH_CASES[0][1])
+        ("spelling_clash", _CLASH_CASES[0][1])
     ]
 
 
@@ -658,9 +670,9 @@ def test_a_staged_selector_stopped_by_policy_reports_entry_clash(
         )
 
     codes = [issue.code for issue in report.errors]
-    assert "MODE.PUBLIC.RESTRICTED_FEATURE" in codes
+    assert "experimental_features" in codes
     assert len(_clash_issues(report)) == 1
-    assert _clash_issues(report)[0].code == "A.PIPELINE.SPELLING_CLASH"
+    assert _clash_issues(report)[0].code == "spelling_clash"
 
 
 def _two_snow_values(tmp_path, kept: Any, removed: Any | None):
@@ -691,7 +703,7 @@ def _command_errors_json(path, *extra: str) -> list[tuple[Any, Any]]:
     return errors
 
 
-_SNOW_CLASH = ("A.PIPELINE.SPELLING_CLASH", "model.physics.snow_use")
+_SNOW_CLASH = ("spelling_clash", "model.physics.snow_use")
 
 
 @pytest.mark.parametrize(
@@ -807,7 +819,7 @@ def test_a_clash_the_entry_does_not_list_is_still_reported(
         i.code
         for i in structure.issues
         if i.severity == "ERROR" and message in i.message
-    ] == ["A.PIPELINE.NORMALISATION_ERROR"]
+    ] == ["normalisation_error"]
 
 
 def test_a_checkpoint_does_not_hide_the_engine_contract(tmp_path) -> None:
@@ -830,9 +842,9 @@ def test_a_checkpoint_does_not_hide_the_engine_contract(tmp_path) -> None:
     report = validate_config(path, forcing="on", checkpoint=checkpoint)
 
     codes = [issue.code for issue in report.errors]
-    assert "A.FORCING" in codes
-    assert "C.RUNTIME.RESTART_INVALID" in codes
-    contract = [i for i in report.errors if i.code == "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT"]
+    assert "forcing_data" in codes
+    assert "restart_readiness" in codes
+    contract = [i for i in report.errors if i.code == "drainage_blocks_present"]
     assert len(contract) == 1
     assert "storage_drain_params" in contract[0].message
 
@@ -889,8 +901,15 @@ def test_the_engine_contract_does_not_repeat_a_reported_error() -> None:
     report = validate_config(_missing_drainage(_config(sfr_off=True)))
 
     codes = [issue.code for issue in report.errors]
-    assert "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR" in codes
-    assert "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT" not in codes
+    assert "land_cover" in codes
+    assert any(
+        issue.code == "land_cover"
+        and issue.legacy_code == "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"
+        for issue in report.errors
+    )
+    assert "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT" not in [
+        issue.raw_code for issue in report.errors
+    ]
 
 
 def test_stop_on_error_keeps_first_failure_behaviour() -> None:
@@ -972,14 +991,22 @@ def test_command_default_collects_issues_from_every_check(tmp_path) -> None:
     assert result.exit_code == 1, result.output
     assert envelope["data"]["phases_run"] == ["A", "B", "C"]
     codes = [issue["code"] for issue in envelope["errors"]]
-    assert "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR" in codes
+    assert "land_cover" in codes
+    assert any(
+        issue["code"] == "land_cover"
+        and issue.get("legacy_code") == "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"
+        for issue in envelope["errors"]
+    )
     field_codes = {
         issue["code"]
         for issue in envelope["errors"]
         if issue["yaml_path"] == INVALID_FIELD
     }
-    assert field_codes == {"VALIDATOR.INVALID_FIELD_VALUE"}
-    assert not any(code.startswith("VALIDATOR.RULE_FAILED") for code in codes)
+    assert field_codes == {"invalid_field_value"}
+    assert not any(
+        (issue.get("legacy_code") or "").startswith("VALIDATOR.RULE_FAILED")
+        for issue in envelope["errors"]
+    )
 
 
 @pytest.mark.parametrize("pipeline", ["B", "AB"])
@@ -993,7 +1020,7 @@ def test_command_scientific_check_alone_fails_on_an_invalid_field(
 
     assert result.exit_code == 1, result.output
     assert any(
-        issue["code"] == "VALIDATOR.INVALID_FIELD_VALUE"
+        issue["code"] == "invalid_field_value"
         and issue["yaml_path"] == INVALID_FIELD
         for issue in envelope["errors"]
     )
@@ -1011,8 +1038,13 @@ def test_command_public_restriction_is_reported_with_the_other_issues(tmp_path) 
     assert result.exit_code == 1, result.output
     assert envelope["data"]["phases_run"] == ["A", "B", "C"]
     codes = [issue["code"] for issue in envelope["errors"]]
-    assert "MODE.PUBLIC.RESTRICTED_FEATURE" in codes
-    assert "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR" in codes
+    assert "experimental_features" in codes
+    assert "land_cover" in codes
+    assert any(
+        issue["code"] == "land_cover"
+        and issue.get("legacy_code") == "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"
+        for issue in envelope["errors"]
+    )
 
     stop_result, stop_envelope = _run_command(tmp_path, cfg, "--stop-on-error")
     assert stop_result.exit_code == 1, stop_result.output
@@ -1052,9 +1084,9 @@ def test_command_reports_the_engine_contract_beside_a_missing_forcing_file(
             for err in json.loads(result.stdout)["errors"]
         }
 
-    assert {"A.FORCING", "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT"} <= _issue_codes(collect)
+    assert {"forcing_data", "drainage_blocks_present"} <= _issue_codes(collect)
     assert "storage_drain_params" in json.dumps(json.loads(collect.stdout)["errors"])
-    assert _issue_codes(stop) == {"A.FORCING"}
+    assert _issue_codes(stop) == {"forcing_data"}
 
 
 def _missing_switch(cfg: dict[str, Any]) -> None:
@@ -1123,12 +1155,13 @@ def test_a_dry_run_stops_at_the_stage_the_library_stops_at(
     )
 
     assert result.exit_code == 1, result.output
+    dry_errors = json.loads(result.stdout)["errors"]
+    assert all("phase" not in err for err in dry_errors)
     dry_run = {
-        (err.get("phase"), err.get("issue_code"))
-        for err in json.loads(result.stdout)["errors"]
+        (err.get("issue_code"), err.get("schema_path")) for err in dry_errors
     }
-    assert dry_run == {(issue.phase, issue.code) for issue in library.errors}
-    assert len({phase for phase, _ in dry_run}) == 1, dry_run
+    assert dry_run == {(issue.code, issue.yaml_path) for issue in library.errors}
+    assert len({issue.phase for issue in library.errors}) == 1
 
 
 def test_dry_run_refuses_an_unreadable_label_at_the_entry(tmp_path) -> None:
@@ -1156,7 +1189,7 @@ def test_dry_run_refuses_an_unreadable_label_at_the_entry(tmp_path) -> None:
 
     assert result.exit_code == 1, result.output
     errors = json.loads(result.stdout)["errors"]
-    assert [err.get("issue_code") for err in errors] == ["A.PIPELINE.SCHEMA_VERSION"]
+    assert [err.get("issue_code") for err in errors] == ["schema_version"]
 
 
 def test_dry_run_reports_a_missing_drainage_block_once(tmp_path) -> None:
@@ -1195,7 +1228,7 @@ def test_r20_ranking_is_total(keep, remove, value):
             cfg["model"]["physics"]["ohmincqf"] = False
         report = validate_config(cfg, continue_on_error=True)
         assert _clash_issues(report)
-        assert not any(i.code.endswith("INVALID_DOCUMENT") for i in report.errors)
+        assert not any(i.code == "invalid_document" for i in report.errors)
 
 
 @pytest.mark.parametrize("shape", [1, {"value": 1}, {"scheme": 1, "ref": {}}, {"ohm": {}}])
@@ -1205,7 +1238,7 @@ def test_r20_valid_displaced_value_unchanged(shape):
     physics["storage_heat"] = shape
     physics["storage_heat_method"] = {"ohm": {"include_qf": True}}
     ranked, issues = engine.read_without_spelling_clashes(cfg, first_phase="A")
-    assert len(issues) == 1 and issues[0].code.endswith("SPELLING_CLASH")
+    assert len(issues) == 1 and issues[0].code == "spelling_clash"
     expected = copy.deepcopy(physics)
     del expected["storage_heat_method"]
     if shape == {"ohm": {}}:

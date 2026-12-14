@@ -93,7 +93,7 @@ FAULTS: dict[str, tuple[Callable[[dict[str, Any]], None], Callable[[Entry], bool
     "missing_forcing": (
         _missing_forcing,
         lambda e: (
-            "FORCING" in e.code
+            "FORCING" in e.code.upper()
             and "Forcing file not found" in e.message
             and "no_such_forcing.txt" in e.message
         ),

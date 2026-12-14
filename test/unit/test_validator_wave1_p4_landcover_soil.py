@@ -580,7 +580,7 @@ def test_r3_endpoint(state, rule, key, default, other, value):
     if state == "null":
         assert key in refusal
         assert len(messages) == 1 and key in messages[0]
-        assert any(i.code == f"VALIDATOR.RULE_SKIPPED.{rule}".upper()
+        assert any(i.raw_code == f"VALIDATOR.RULE_SKIPPED.{rule}".upper()
                    and i.severity == "WARNING" for i in report.issues)
     else:
         assert messages and messages[0] in refusal
@@ -697,9 +697,9 @@ def _model_sum_band(data: dict[str, Any]) -> str:
 def _sum_codes(data: dict[str, Any]) -> list[str]:
     report = _validate(copy.deepcopy(data))
     return [
-        i.code
+        i.raw_code
         for i in report.issues
-        if i.rule_id == "land_cover" and "SURFACE_FRACTIONS" in (i.code or "")
+        if i.rule_id == "land_cover" and "SURFACE_FRACTIONS" in (i.raw_code or "")
     ]
 
 

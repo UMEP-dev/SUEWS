@@ -1531,6 +1531,7 @@ def test_half_dst_partial_lookup_and_first_of_month_transition(
     assert "unavailable" in dls_errs[0].message.lower()
 
 
+@pytest.mark.medium
 @pytest.mark.parametrize("science_fixes", ["suggest", "apply"])
 def test_multi_period_dst_africa_casablanca_2012_public_api_and_cli(
     sample_config_dict: dict,
@@ -1810,7 +1811,7 @@ def test_dst_timezone_lookup_exception_preserves_valid_pair_and_reports_half_pai
             science_fixes=mode_fix,
         )
         assert rep.is_valid, (mode_fix, rep.to_text())
-        assert not any(i.code.startswith("VALIDATOR.RULE_FAILED") for i in rep.issues)
+        assert not any(i.raw_code.startswith("VALIDATOR.RULE_FAILED") for i in rep.issues)
 
     # Half-configured pair returns actionable GEOGRAPHY error, never a rule crash.
     half_cfg = _configure_site_dls(
@@ -1820,7 +1821,7 @@ def test_dst_timezone_lookup_exception_preserves_valid_pair_and_reports_half_pai
         half_cfg, pipeline="ABC", mode="public", forcing="off", science_fixes="apply"
     )
     assert not rep_half.is_valid
-    assert not any(i.code.startswith("VALIDATOR.RULE_FAILED") for i in rep_half.issues)
+    assert not any(i.raw_code.startswith("VALIDATOR.RULE_FAILED") for i in rep_half.issues)
     assert any(
         "startdls,enddls" in (e.yaml_path or "") and "unavailable" in e.message.lower()
         for e in rep_half.errors
@@ -1853,18 +1854,20 @@ def test_reordered_land_cover_keys_give_the_library_small_drift_warnings_in_dry_
         w
         for w in envelope["warnings"]
         if isinstance(w, dict)
-        and str(w.get("issue_code", "")).endswith(
+        and str(w.get("legacy_code", "")).endswith(
             "LAND_COVER.SURFACE_FRACTIONS.SMALL_DRIFT"
         )
     ]
     library = supy.validate_config(cfg_path, forcing="off")
     expected = [
-        w.code
+        (w.code, w.raw_code)
         for w in library.warnings
-        if w.code.endswith("LAND_COVER.SURFACE_FRACTIONS.SMALL_DRIFT")
+        if w.raw_code.endswith("LAND_COVER.SURFACE_FRACTIONS.SMALL_DRIFT")
     ]
     assert expected
-    assert [w["issue_code"] for w in drift_warnings] == expected, envelope["warnings"]
+    assert [
+        (w["issue_code"], w.get("legacy_code")) for w in drift_warnings
+    ] == expected, envelope["warnings"]
 
 
 def test_non_hourly_dst_lord_howe_reports_explicit_diagnostic_without_auto_patch(

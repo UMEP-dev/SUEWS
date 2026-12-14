@@ -485,7 +485,7 @@ def compute_config_verdict(
 
     for issue in issues:
         verdict = getattr(issue, "verdict", None)
-        code = str(getattr(issue, "code", "") or "")
+        code = str(getattr(issue, "raw_code", None) or getattr(issue, "code", "") or "")
         if verdict == "incomplete" or code.startswith("VALIDATOR.RULE_FAILED."):
             return "incomplete"
 

@@ -66,9 +66,11 @@ from .pipeline.renderers import (
     warn_legacy_phase_deprecation,
 )
 from .pipeline.report_schema import (
+    LEGACY_CODE_ALIASES,
     Issue,
     PhaseReport,
     ValidationReport,
+    resolve_legacy_code,
 )
 from .readiness import (
     RUN_READY_RULE_IDS,
@@ -82,6 +84,7 @@ from .readiness import (
 __all__ = [
     "CANONICAL_BLOCKING_TABLE",
     "Issue",
+    "LEGACY_CODE_ALIASES",
     "LEGACY_PHASE_DEPRECATION_MESSAGE",
     "PHASE_FAILURE_ERROR_CODES",
     "PatchConflict",
@@ -114,6 +117,7 @@ __all__ = [
     "logger_supy",
     "render_phase_compat_dict",
     "render_phase_compat_report",
+    "resolve_legacy_code",
     "resolve_rule_execution_order",
     "run_phase_a",
     "run_phase_b",

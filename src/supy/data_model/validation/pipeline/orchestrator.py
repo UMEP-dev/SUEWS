@@ -1326,7 +1326,7 @@ def _run_pipeline_staged(
         and not extra_issues
         and not combined_invalid
         and not any(
-            i.code.startswith("VALIDATOR.RULE_SKIPPED.") for i in reports[0].issues
+            i.raw_code.startswith("VALIDATOR.RULE_SKIPPED.") for i in reports[0].issues
         )
         and Path(report_a_file).is_file()
     ):
@@ -1671,7 +1671,7 @@ def run_phase_a(
         if not Path(uptodate_file).is_file():
             phase_report.yaml_out = None
         if _invalid_fields_out is None and any(
-            issue.code
+            issue.raw_code
             in {
                 "VALIDATOR.INVALID_FIELD_VALUE",
                 "VALIDATOR.RULE_SKIPPED.VERTICAL_LAYER_DIMENSIONS",

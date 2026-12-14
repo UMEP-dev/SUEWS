@@ -182,12 +182,21 @@ def _profile_slot_float(value: object, *, day_key: str, slot: str, unit: str) ->
     try:
         return float(value)
     except TypeError:
+        if err_cls is ProfileSlotValueError:
+            raise ProfileSlotValueError(
+                f"{day_key}.{slot} must be a plain number or null, got "
+                f"{type(value).__name__} {value!r}; {unit} slots do not take the "
+                "{value: ...} form.",
+                slot=slot,
+            ) from None
         raise err_cls(
             f"{day_key}.{slot} must be a plain number or null, got "
             f"{type(value).__name__} {value!r}; {unit} slots do not take the "
             "{value: ...} form."
         ) from None
     except ValueError as exc:
+        if err_cls is ProfileSlotValueError:
+            raise ProfileSlotValueError(str(exc), slot=slot) from None
         if err_cls is not ValueError:
             raise err_cls(str(exc)) from None
         raise
@@ -1029,7 +1038,8 @@ class TenMinuteProfile(DataModelBase):
             elif isinstance(val, bool):
                 raise ProfileSlotValueError(
                     f"Ten-minute profile value for step {k!r} must be a number, "
-                    f"not bool ({val!r})."
+                    f"not bool ({val!r}).",
+                    slot=k,
                 )
             else:
                 out[k] = _profile_slot_float(

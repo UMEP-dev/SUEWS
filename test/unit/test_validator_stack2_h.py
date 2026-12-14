@@ -352,17 +352,27 @@ def test_unified_public_vs_dev_experimental_gate_parity(tmp_path: Path) -> None:
     pub_issues = build_experimental_feature_issues(data, mode="public", phase="A")
     dev_issues = build_experimental_feature_issues(data, mode="dev", phase="A")
     assert pub_issues and all(i.severity == SEVERITY_ERROR for i in pub_issues)
-    assert pub_issues[0].code == "MODE.PUBLIC.RESTRICTED_FEATURE"
+    assert pub_issues[0].code == "experimental_features"
+    assert pub_issues[0].legacy_code == "MODE.PUBLIC.RESTRICTED_FEATURE"
     assert dev_issues and all(i.severity == SEVERITY_WARNING for i in dev_issues)
-    assert dev_issues[0].code == "MODE.DEV.EXPERIMENTAL_FEATURE"
+    assert dev_issues[0].code == "experimental_features"
+    assert dev_issues[0].legacy_code == "MODE.DEV.EXPERIMENTAL_FEATURE"
 
     # Python API parity
     api_pub = validate_config(cfg_path, pipeline="ABC", mode="public", forcing="off")
     api_dev = validate_config(cfg_path, pipeline="ABC", mode="dev", forcing="off")
     assert not api_pub.is_valid
-    assert any(i.code == "MODE.PUBLIC.RESTRICTED_FEATURE" for i in api_pub.errors)
+    assert any(
+        i.code == "experimental_features"
+        and i.legacy_code == "MODE.PUBLIC.RESTRICTED_FEATURE"
+        for i in api_pub.errors
+    )
     assert api_dev.is_valid
-    assert any(i.code == "MODE.DEV.EXPERIMENTAL_FEATURE" for i in api_dev.warnings)
+    assert any(
+        i.code == "experimental_features"
+        and i.legacy_code == "MODE.DEV.EXPERIMENTAL_FEATURE"
+        for i in api_dev.warnings
+    )
 
     # Dry-run parity (-p C and -p ABC), with --forcing defaulting to OFF
     runner = CliRunner()
@@ -401,7 +411,8 @@ def test_unified_public_vs_dev_experimental_gate_parity(tmp_path: Path) -> None:
         env_dev = json.loads(res_dev.stdout)
         assert env_dev["data"]["is_valid"] is True
         assert any(
-            w.get("issue_code") == "MODE.DEV.EXPERIMENTAL_FEATURE"
+            w.get("issue_code") == "experimental_features"
+            and w.get("legacy_code") == "MODE.DEV.EXPERIMENTAL_FEATURE"
             for w in (env_dev.get("warnings") or [])
         ), env_dev
 
@@ -456,7 +467,8 @@ def test_staged_cli_public_blocks_and_dev_warns_for_experimental_features(
     assert res_staged_dev.exit_code == 0, res_staged_dev.output
     env_staged_dev = json.loads(res_staged_dev.stdout)
     assert any(
-        w.get("code") == "MODE.DEV.EXPERIMENTAL_FEATURE"
+        w.get("code") == "experimental_features"
+        and w.get("legacy_code") == "MODE.DEV.EXPERIMENTAL_FEATURE"
         for w in (env_staged_dev.get("warnings") or [])
     ), env_staged_dev
 
@@ -1245,7 +1257,9 @@ def test_live_model_stebbs_shared_temps_enforced_under_ehc_and_dyohm() -> None:
             science_fixes="off",
         )
         assert not any(
-            "INVALID_MODEL_STATE" in i.code or "profile_appliance" in i.message
+            i.code == "invalid_model_state"
+            or "INVALID_MODEL_STATE" in i.raw_code
+            or "profile_appliance" in i.message
             for i in rep_unread.errors
         ), f"storage_heat={sh_code} must skip unread profile_appliance: {rep_unread.errors}"
         if sh_code in (5, 6):
@@ -1311,7 +1325,9 @@ def test_phase_a_skips_inactive_vertical_layers_nlayer_and_dimensions(
     )
     assert rep_mem.is_valid, rep_mem.errors
     assert not any(
-        i.code in {"A.NLAYER_LIMIT", "A.DIMENSION_MISMATCH"} for i in rep_mem.issues
+        i.code == "vertical_layer_dimensions"
+        or i.raw_code in {"A.NLAYER_LIMIT", "A.DIMENSION_MISMATCH"}
+        for i in rep_mem.issues
     )
     vl_rec = next(
         rec
@@ -1347,7 +1363,7 @@ def test_phase_a_skips_inactive_vertical_layers_nlayer_and_dimensions(
         data_active, pipeline="A", mode="public", forcing="off", science_fixes="off"
     )
     assert not rep_active.is_valid
-    assert any(i.code == "A.NLAYER_LIMIT" for i in rep_active.errors)
+    assert any(i.raw_code == "A.NLAYER_LIMIT" for i in rep_active.errors)
 
 
 def test_run_ready_requires_explicit_four_part_readiness_evidence(
@@ -1486,7 +1502,7 @@ def test_static_catalogue_and_planner_evaluation_accounting(
     assert rep_crash.verdict == "incomplete"
     assert "initial_state_temperatures" in rep_crash.incomplete_rules
     assert any(
-        i.code == "VALIDATOR.RULE_FAILED.INITIAL_STATE_TEMPERATURES"
+        i.raw_code == "VALIDATOR.RULE_FAILED.INITIAL_STATE_TEMPERATURES"
         and i.rule_id == "initial_state_temperatures"
         for i in rep_crash.errors
     ), rep_crash.errors
@@ -1589,7 +1605,10 @@ def test_ehc_only_skips_spartacus_veg_and_facet_arrays_in_phase_a() -> None:
         ehc_only, pipeline="A", mode="public", forcing="off", science_fixes="off"
     )
     assert rep_ehc.is_valid, rep_ehc.errors
-    assert not any(i.code == "A.DIMENSION_MISMATCH" for i in rep_ehc.issues)
+    assert not any(
+        i.code == "vertical_layer_dimensions" or i.raw_code == "A.DIMENSION_MISMATCH"
+        for i in rep_ehc.issues
+    )
 
     # 2. EHC-only still enforces geometry arrays (height / building_frac).
     ehc_bad_geom = deepcopy(ehc_only)
@@ -1601,7 +1620,7 @@ def test_ehc_only_skips_spartacus_veg_and_facet_arrays_in_phase_a() -> None:
     )
     assert not rep_geom.is_valid
     assert any(
-        i.code == "A.DIMENSION_MISMATCH" and "height" in (i.yaml_path or "")
+        i.raw_code == "A.DIMENSION_MISMATCH" and "height" in (i.yaml_path or "")
         for i in rep_geom.errors
     )
 
@@ -1613,7 +1632,7 @@ def test_ehc_only_skips_spartacus_veg_and_facet_arrays_in_phase_a() -> None:
     )
     assert not rep_sp.is_valid
     mismatch_paths = {
-        i.yaml_path for i in rep_sp.errors if i.code == "A.DIMENSION_MISMATCH"
+        i.yaml_path for i in rep_sp.errors if i.raw_code == "A.DIMENSION_MISMATCH"
     }
     assert any("veg_frac" in (p or "") for p in mismatch_paths)
     assert any("roofs" in (p or "") for p in mismatch_paths)
@@ -2021,7 +2040,7 @@ def test_deferred_runtime_forcing_records_forcing_data_as_skipped(
         cfg_path, pipeline="A", mode="public", forcing="on", science_fixes="off"
     )
     assert rep_mem.is_valid, rep_mem.errors
-    assert any(i.code == "A.FORCING.RUNTIME" for i in rep_mem.warnings)
+    assert any(i.raw_code == "A.FORCING.RUNTIME" for i in rep_mem.warnings)
     f_rec_mem = next(
         r for r in rep_mem.rule_evaluations if r["rule_id"] == "forcing_data"
     )
@@ -2037,7 +2056,7 @@ def test_deferred_runtime_forcing_records_forcing_data_as_skipped(
         write_outputs=True,
     )
     assert rep_staged.is_valid, rep_staged.errors
-    assert any(i.code == "A.FORCING.RUNTIME" for i in rep_staged.warnings)
+    assert any(i.raw_code == "A.FORCING.RUNTIME" for i in rep_staged.warnings)
     f_rec_staged = next(
         r for r in rep_staged.rule_evaluations if r["rule_id"] == "forcing_data"
     )
@@ -2697,7 +2716,8 @@ def test_rule_with_error_and_advisory_keeps_advisory_out_of_errors(
 
     assert result.exit_code != 0, result.output
     error_codes = [
-        err.get("issue_code") or err.get("code") or "" for err in payload["errors"]
+        str(err.get("legacy_code") or err.get("issue_code") or err.get("code") or "")
+        for err in payload["errors"]
     ]
     assert not any("SCHEMA_DRIFT_HINT" in code for code in error_codes), payload["errors"]
     assert not any("LAND_COVER_BSOIL" in code for code in error_codes), payload["errors"]

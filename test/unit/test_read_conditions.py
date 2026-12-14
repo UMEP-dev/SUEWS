@@ -421,12 +421,11 @@ def _admissible(edits: dict) -> SUEWSConfig:
 
 
 # Expected answers taken from the model source for concrete settings of the
-# sample (flattened physics), one row per claim the declarations make where
-# they differ from the engine predicate: (path, edits, read). The
-# parity test only checks the direction of a difference; these rows pin the
-# answer itself, at settings the model accepts (``_admissible``). The source
-# side is read from the code, not observed by running the kernel; sources are
-# cited in the pull request that added each row.
+# sample (flattened physics): (path, edits, read). Each row pins what the
+# model source actually reads at a configuration the validator accepts
+# (``_admissible``) and verifies that the compiled ``read_when`` graph agrees.
+# The source side is read from the code, not observed by running the kernel;
+# sources are cited in the pull request that added each row.
 _SOURCE_WITNESSES = [
     # STEBBS block: deprecated same_* switches never read; capacitance read with STEBBS on.
     (

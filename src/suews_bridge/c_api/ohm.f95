@@ -33,16 +33,17 @@ integer(c_int), parameter, public :: SUEWS_CAPI_NSURF = nsurf
 ! + 7 (dyn_a2, same order)
 ! + 7 (dyn_a3, same order)
 ! + 1 (iter_safe as 0/1)
+! + 2 (DyOHM t2_prev_ready, dyn_coef_ready as 0/1)
 ! + 2 (AnOHM working day/count)
 ! + 7*48 (AnOHM working forcing arrays)
 ! + 3 (AnOHM coefficient day/count/ready)
 ! + 7*48 (AnOHM coefficient forcing arrays)
 ! + 3*7 (AnOHM surface coefficients)
-integer(c_int), parameter :: SUEWS_CAPI_OHM_STATE_BASE_LEN = 52_c_int
+integer(c_int), parameter :: SUEWS_CAPI_OHM_STATE_BASE_LEN = 54_c_int
 integer(c_int), parameter, public :: SUEWS_CAPI_OHM_STATE_LEN = &
    SUEWS_CAPI_OHM_STATE_BASE_LEN + 5_c_int + &
    14_c_int * int(ANOHM_MAX_SAMPLES, c_int) + 3_c_int * int(nsurf, c_int)
-integer(c_int), parameter, public :: SUEWS_CAPI_OHM_STATE_SCHEMA_VERSION = 3_c_int
+integer(c_int), parameter, public :: SUEWS_CAPI_OHM_STATE_SCHEMA_VERSION = 4_c_int
 
 public :: suews_ohm_state_len
 public :: suews_ohm_state_schema_version
@@ -155,6 +156,8 @@ subroutine ohm_state_pack(state, flat, n_flat, err)
    flat(idx) = state%a3_water; idx = idx + 1
 
    flat(idx) = merge(1.0_c_double, 0.0_c_double, state%iter_safe); idx = idx + 1
+   flat(idx) = merge(1.0_c_double, 0.0_c_double, state%t2_prev_ready); idx = idx + 1
+   flat(idx) = merge(1.0_c_double, 0.0_c_double, state%dyn_coef_ready); idx = idx + 1
 
    flat(idx) = real(state%anohm_working_day, c_double); idx = idx + 1
    flat(idx) = real(state%anohm_working_count, c_double); idx = idx + 1
@@ -284,6 +287,8 @@ subroutine ohm_state_unpack(flat, n_flat, state, err)
    state%a3_water = flat(idx); idx = idx + 1
 
    state%iter_safe = flat(idx)>=0.5_c_double; idx = idx + 1
+   state%t2_prev_ready = flat(idx)>=0.5_c_double; idx = idx + 1
+   state%dyn_coef_ready = flat(idx)>=0.5_c_double; idx = idx + 1
 
    state%anohm_working_day = int(nint(flat(idx))); idx = idx + 1
    state%anohm_working_count = int(nint(flat(idx))); idx = idx + 1

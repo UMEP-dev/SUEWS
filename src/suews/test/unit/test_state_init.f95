@@ -180,6 +180,10 @@ CONTAINS
       CALL check_equal_int(s%anohm_coeff_day, -999, 'anohm_coeff_day')
       CALL check_equal_int(s%anohm_coeff_count, 0, 'anohm_coeff_count')
       CALL check_false(s%anohm_coeff_ready, 'anohm_coeff_ready')
+      ! DyOHM start-up flags: a fresh state has neither a midnight sample nor
+      ! dynamic coefficients (gh#2810).
+      CALL check_false(s%t2_prev_ready, 't2_prev_ready')
+      CALL check_false(s%dyn_coef_ready, 'dyn_coef_ready')
       CALL check_all_equal(s%anohm_working_tHr, -999.0D0, 'anohm_working_tHr')
       CALL check_all_equal(s%anohm_working_sd, -999.0D0, 'anohm_working_sd')
       CALL check_all_equal(s%anohm_working_ta, -999.0D0, 'anohm_working_ta')

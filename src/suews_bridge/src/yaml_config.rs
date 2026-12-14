@@ -4846,8 +4846,12 @@ fn apply_state_overrides(
     //   per-step diagnostics, and atmospheric properties) are overwritten before use.
     // - AnOHM buffers start at -999 / 0 / false ("no completed day").
     // - `Tmin_id` / `Tmax_id` default to 0 assuming a midnight cold start.
-    // - DyOHM (storage_heat 6-8) dynamic coefficients start at 0 until the first
-    //   midnight, with `t2_prev` and `temp_surf_dyohm` / `tsfc_surf_dyohm` at 0 degC.
+    // - DyOHM (storage_heat 6-8) uses the ordinary OHM coefficients until the first
+    //   midnight after a full day of running means; that first update assumes no
+    //   midnight temperature change (`t2_prev_ready` / `dyn_coef_ready` start false,
+    //   so the 0 degC `t2_prev` default is never read). `temp_surf_dyohm` /
+    //   `tsfc_surf_dyohm` are seeded from the first forcing air temperature in
+    //   `sim.rs` (gh#2810).
     // - STEBBS under NetRadiationMethod < 1000 sees 0 W m-2 BEERS roof/wall radiation
     //   on step 1 before `BEERS_cal_main` runs at the end of the step.
 

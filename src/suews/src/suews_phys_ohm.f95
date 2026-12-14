@@ -25,7 +25,7 @@ CONTAINS
                   soilstore_id, SoilStoreCap, state_id, &
                   BldgSurf, WaterSurf, &
                   SnowUse, SnowFrac, &
-                  ws, T_half_bldg_C, T_prev, &
+                  ws, T_half_bldg_C, T_prev, T_prev_ready, dyn_coef_ready, &
                   ws_rav, qn_rav, &
                   dz_surf, cp_surf, k_surf, &
                   lambda_c, &
@@ -115,6 +115,8 @@ CONTAINS
       REAL(KIND(1D0)), INTENT(in) :: ws ! wind speed at half building height [m/s]
       REAL(KIND(1D0)), INTENT(in) :: T_half_bldg_C ! current half building height temperature [°C]
       REAL(KIND(1D0)), INTENT(inout) :: T_prev ! previous midnight air temperature [°C]
+      LOGICAL, INTENT(inout) :: T_prev_ready ! T_prev holds a midnight sample taken in this run
+      LOGICAL, INTENT(inout) :: dyn_coef_ready ! dynamic coefficients have been computed in this run
       REAL(KIND(1D0)), INTENT(inout) :: ws_rav ! running average of wind speed [m/s]
       REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(inout) :: qn_rav ! running average of net all-wave radiation [W m-2]
 
@@ -148,6 +150,8 @@ CONTAINS
       REAL(KIND(1D0)) :: deltaQi0 ! temporarily store
       REAL(KIND(1D0)) :: a1_surf_ohm, a2_surf_ohm, a3_surf_ohm
       REAL(KIND(1D0)) :: qs_ohm_grid, qs_bldg_static, qs_bldg_dyohm
+      REAL(KIND(1D0)) :: T_prev_eff ! previous midnight temperature used in this update [°C]
+      REAL(KIND(1D0)), DIMENSION(nsurf) :: a1_dyn, a2_dyn, a3_dyn ! per-surface coefficients used by DyOHM QS
 
       ! REAL(KIND(1d0)):: qn1_store_grid0(nsh), qn1_av_store_grid0(2*nsh+1) ! temporarily store
 
@@ -189,62 +193,77 @@ CONTAINS
             END DO
          END IF
 
-         ! Daily coefficient update at the first step of each new calendar day
-         ! (00:00 on midnight-aligned grids). The first step of a run has no
-         ! completed previous day to average over, so it is skipped; a run
-         ! resumed from a checkpoint carries dt_since_start on and is therefore
-         ! not a first step (gh#2333).
+         ! Daily update at the first step of each new calendar day (00:00 on
+         ! midnight-aligned grids). The first step of a run is skipped: the
+         ! air temperature has not been diagnosed yet. A run resumed from a
+         ! checkpoint carries dt_since_start and both flags on, so a restart
+         ! continues exactly as an uninterrupted run (gh#2333, gh#2810).
          IF (clock%first_step_of_calendar_day .AND. .NOT. clock%first_step_of_run) THEN
-            IF (dyohm_all_surfaces .OR. dyohm_building_only) THEN
-               ! The building DyOHM coefficients use the building surface,
-               ! not a SPARTACUS wall layer.
-               CALL OHM_yl_cal(dt_since_start, &
-                               ws_rav, T_half_bldg_C, T_prev, qn_rav(BldgSurf), & ! Input
-                               dz_surf(BldgSurf, 1), cp_surf(BldgSurf, 1), &
-                               k_surf(BldgSurf, 1), lambda_c, &
-                               a1_bldg, a2_bldg, a3_bldg & ! Output
-                               )
-            END IF
-            IF (.NOT. dyohm_building_only) THEN
-               ! Fully coupled DyOHM modes update dynamic coefficients for
-               ! non-building surfaces. DyOHM-building leaves them as ordinary OHM.
-               ! For non-building surfaces, assume WS=0 at ground level and lambda_c=1.
-               ws0 = 0.0D0
-               CALL OHM_yl_cal(dt_since_start, &
-                               ws0, T_half_bldg_C, T_prev, qn_rav(1), & ! Input
-                               dz_surf(1, 1), cp_surf(1, 1), k_surf(1, 1), lambda_c1, &
-                               a1_paved, a2_paved, a3_paved & ! Output
-                               )
-               CALL OHM_yl_cal(dt_since_start, &
-                               ws0, T_half_bldg_C, T_prev, qn_rav(3), & ! Input
-                               dz_surf(3, 1), cp_surf(3, 1), k_surf(3, 1), lambda_c1, &
-                               a1_evetr, a2_evetr, a3_evetr & ! Output
-                               )
-               CALL OHM_yl_cal(dt_since_start, &
-                               ws0, T_half_bldg_C, T_prev, qn_rav(4), & ! Input
-                               dz_surf(4, 1), cp_surf(4, 1), k_surf(4, 1), lambda_c1, &
-                               a1_dectr, a2_dectr, a3_dectr & ! Output
-                               )
-               CALL OHM_yl_cal(dt_since_start, &
-                               ws0, T_half_bldg_C, T_prev, qn_rav(5), & ! Input
-                               dz_surf(5, 1), cp_surf(5, 1), k_surf(5, 1), lambda_c1, &
-                               a1_grass, a2_grass, a3_grass & ! Output
-                               )
-               CALL OHM_yl_cal(dt_since_start, &
-                               ws0, T_half_bldg_C, T_prev, qn_rav(6), & ! Input
-                               dz_surf(6, 1), cp_surf(6, 1), k_surf(6, 1), lambda_c1, &
-                               a1_bsoil, a2_bsoil, a3_bsoil & ! Output
-                               )
-               CALL OHM_yl_cal(dt_since_start, &
-                               ws0, T_half_bldg_C, T_prev, qn_rav(7), & ! Input
-                               dz_surf(7, 1), cp_surf(7, 1), k_surf(7, 1), lambda_c1, &
-                               a1_water, a2_water, a3_water & ! Output
-                               )
+            ! The dynamic coefficients need daily means of wind speed and net
+            ! radiation, so they are computed only once the running means
+            ! cover a full day; until then the storage heat flux uses the
+            ! ordinary OHM coefficients (gh#2810).
+            IF (dt_since_start >= sec_per_day) THEN
+               ! Without a midnight sample from the previous day, assume no
+               ! change in midnight temperature (dT = 0 K) for this update
+               ! rather than reading the type default (gh#2810).
+               T_prev_eff = MERGE(T_prev, T_half_bldg_C, T_prev_ready)
+               IF (dyohm_all_surfaces .OR. dyohm_building_only) THEN
+                  ! The building DyOHM coefficients use the building surface,
+                  ! not a SPARTACUS wall layer.
+                  CALL OHM_yl_cal(dt_since_start, &
+                                  ws_rav, T_half_bldg_C, T_prev_eff, qn_rav(BldgSurf), & ! Input
+                                  dz_surf(BldgSurf, 1), cp_surf(BldgSurf, 1), &
+                                  k_surf(BldgSurf, 1), lambda_c, &
+                                  a1_bldg, a2_bldg, a3_bldg & ! Output
+                                  )
+               END IF
+               IF (.NOT. dyohm_building_only) THEN
+                  ! Fully coupled DyOHM modes update dynamic coefficients for
+                  ! non-building surfaces. DyOHM-building leaves them as ordinary OHM.
+                  ! For non-building surfaces, assume WS=0 at ground level and lambda_c=1.
+                  ws0 = 0.0D0
+                  CALL OHM_yl_cal(dt_since_start, &
+                                  ws0, T_half_bldg_C, T_prev_eff, qn_rav(1), & ! Input
+                                  dz_surf(1, 1), cp_surf(1, 1), k_surf(1, 1), lambda_c1, &
+                                  a1_paved, a2_paved, a3_paved & ! Output
+                                  )
+                  CALL OHM_yl_cal(dt_since_start, &
+                                  ws0, T_half_bldg_C, T_prev_eff, qn_rav(3), & ! Input
+                                  dz_surf(3, 1), cp_surf(3, 1), k_surf(3, 1), lambda_c1, &
+                                  a1_evetr, a2_evetr, a3_evetr & ! Output
+                                  )
+                  CALL OHM_yl_cal(dt_since_start, &
+                                  ws0, T_half_bldg_C, T_prev_eff, qn_rav(4), & ! Input
+                                  dz_surf(4, 1), cp_surf(4, 1), k_surf(4, 1), lambda_c1, &
+                                  a1_dectr, a2_dectr, a3_dectr & ! Output
+                                  )
+                  CALL OHM_yl_cal(dt_since_start, &
+                                  ws0, T_half_bldg_C, T_prev_eff, qn_rav(5), & ! Input
+                                  dz_surf(5, 1), cp_surf(5, 1), k_surf(5, 1), lambda_c1, &
+                                  a1_grass, a2_grass, a3_grass & ! Output
+                                  )
+                  CALL OHM_yl_cal(dt_since_start, &
+                                  ws0, T_half_bldg_C, T_prev_eff, qn_rav(6), & ! Input
+                                  dz_surf(6, 1), cp_surf(6, 1), k_surf(6, 1), lambda_c1, &
+                                  a1_bsoil, a2_bsoil, a3_bsoil & ! Output
+                                  )
+                  CALL OHM_yl_cal(dt_since_start, &
+                                  ws0, T_half_bldg_C, T_prev_eff, qn_rav(7), & ! Input
+                                  dz_surf(7, 1), cp_surf(7, 1), k_surf(7, 1), lambda_c1, &
+                                  a1_water, a2_water, a3_water & ! Output
+                                  )
+               END IF
+               dyn_coef_ready = .TRUE.
             END IF
             T_prev = T_half_bldg_C
+            T_prev_ready = .TRUE.
          END IF
 
-         IF (dyohm_all_surfaces .OR. dyohm_with_stebbs) THEN
+         ! Ordinary OHM coefficients stay in OHM_coef until the first dynamic
+         ! update (gh#2810); under STEBBS the building coefficients are always
+         ! zero because STEBBS provides the building storage heat flux.
+         IF ((dyohm_all_surfaces .AND. dyn_coef_ready) .OR. dyohm_with_stebbs) THEN
             IF (dyohm_all_surfaces) THEN ! buildings use DyOHM coefficients
                OHM_coef(2, 1, 1) = a1_bldg
                OHM_coef(2, 2, 1) = a1_bldg
@@ -278,8 +297,7 @@ CONTAINS
             END IF
          END IF
 
-
-         IF (.NOT. dyohm_building_only) THEN
+         IF (.NOT. dyohm_building_only .AND. dyn_coef_ready) THEN
             OHM_coef(1, 1, 1) = a1_paved
             OHM_coef(1, 2, 1) = a1_paved
             OHM_coef(1, 3, 1) = a1_paved
@@ -447,6 +465,10 @@ CONTAINS
                                      qn_surf_prev(BldgSurf), qn1_surf(BldgSurf), &
                                      dqndt_surf_prev(BldgSurf), &
                                      qn_surf_next(BldgSurf), dqndt_surf_next(BldgSurf))
+               END IF
+               ! Before the first dynamic update the building keeps its
+               ! ordinary OHM flux (gh#2810).
+               IF (sfr_surf(BldgSurf) > 0.0D0 .AND. dyn_coef_ready) THEN
                   qs_bldg_static = qs_surf(BldgSurf)
                   CALL OHM_QS_cal(qn1_surf(BldgSurf), dqndt_surf_next(BldgSurf), &
                                   a1_bldg, a2_bldg, a3_bldg, qs_bldg_dyohm)
@@ -459,19 +481,30 @@ CONTAINS
                   CALL OHM_dqndt_cal(tstep, dt_since_start, qn_surf_prev(i_surf), qn1_surf(i_surf), dqndt_surf_prev(i_surf), &
                                      qn_surf_next(i_surf), dqndt_surf_next(i_surf))
                END DO
-               CALL OHM_QS_cal(qn1_surf(1), dqndt_surf_next(1), a1_paved, a2_paved, a3_paved, qs_surf(1))
-               IF (dyohm_all_surfaces) THEN
-                  CALL OHM_QS_cal(qn1_surf(BldgSurf), dqndt_surf_next(BldgSurf), &
-                                  a1_bldg, a2_bldg, a3_bldg, qs_surf(BldgSurf))
+               IF (dyn_coef_ready) THEN
+                  a1_dyn = [a1_paved, a1_bldg, a1_evetr, a1_dectr, a1_grass, a1_bsoil, a1_water]
+                  a2_dyn = [a2_paved, a2_bldg, a2_evetr, a2_dectr, a2_grass, a2_bsoil, a2_water]
+                  a3_dyn = [a3_paved, a3_bldg, a3_evetr, a3_dectr, a3_grass, a3_bsoil, a3_water]
                ELSE
-                  ! The driver replaces this placeholder with STEBBS building QS.
-                  qs_surf(BldgSurf) = 0.0D0
+                  ! Before the first dynamic update each surface uses its
+                  ! ordinary OHM coefficients (gh#2810).
+                  DO i_surf = 1, nsurf
+                     CALL OHM_coef_surface(i_surf, nsurf, &
+                                           Tair_mav_5d, OHM_coef, OHM_threshSW, OHM_threshWD, &
+                                           soilstore_id, SoilStoreCap, state_id, &
+                                           BldgSurf, WaterSurf, &
+                                           a1_dyn(i_surf), a2_dyn(i_surf), a3_dyn(i_surf))
+                  END DO
                END IF
-               CALL OHM_QS_cal(qn1_surf(3), dqndt_surf_next(3), a1_evetr, a2_evetr, a3_evetr, qs_surf(3))
-               CALL OHM_QS_cal(qn1_surf(4), dqndt_surf_next(4), a1_dectr, a2_dectr, a3_dectr, qs_surf(4))
-               CALL OHM_QS_cal(qn1_surf(5), dqndt_surf_next(5), a1_grass, a2_grass, a3_grass, qs_surf(5))
-               CALL OHM_QS_cal(qn1_surf(6), dqndt_surf_next(6), a1_bsoil, a2_bsoil, a3_bsoil, qs_surf(6))
-               CALL OHM_QS_cal(qn1_surf(7), dqndt_surf_next(7), a1_water, a2_water, a3_water, qs_surf(7))
+               DO i_surf = 1, nsurf
+                  IF (i_surf == BldgSurf .AND. .NOT. dyohm_all_surfaces) THEN
+                     ! The driver replaces this placeholder with STEBBS building QS.
+                     qs_surf(BldgSurf) = 0.0D0
+                  ELSE
+                     CALL OHM_QS_cal(qn1_surf(i_surf), dqndt_surf_next(i_surf), &
+                                     a1_dyn(i_surf), a2_dyn(i_surf), a3_dyn(i_surf), qs_surf(i_surf))
+                  END IF
+               END DO
 
                qs = 0
                IF (dyohm_all_surfaces) THEN

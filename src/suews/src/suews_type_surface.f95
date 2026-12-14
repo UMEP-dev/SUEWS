@@ -64,6 +64,10 @@ module module_type_surface
       REAL(KIND(1D0)) :: a1_water = 0.0D0! Dynamic OHM coefficients of water
       REAL(KIND(1D0)) :: a2_water = 0.0D0! Dynamic OHM coefficients of water
       REAL(KIND(1D0)) :: a3_water = 0.0D0! Dynamic OHM coefficients of water
+      ! DyOHM start-up flags (gh#2810): t2_prev holds a midnight sample taken
+      ! in this run; the dynamic coefficients above have been computed.
+      LOGICAL :: t2_prev_ready = .FALSE.
+      LOGICAL :: dyn_coef_ready = .FALSE.
       ! AnOHM (StorageHeatMethod=3) two-calendar-day forcing buffers:
       ! `working_*` accumulates the day in progress; `coeff_*` holds the most
       ! recently completed day that AnOHM diagnoses coefficients from. This

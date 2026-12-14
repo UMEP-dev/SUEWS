@@ -108,6 +108,7 @@ _WITNESS_CASES = [
         lambda s: s["properties"]["conductance"].pop("g_max"),
         ("sites[gridiv=1].properties.conductance.g_max",),
         ("conductance.g_max", "is None"),
+        RuntimeError,
         id="conductance-missing-g_max",
     ),
     pytest.param(
@@ -115,6 +116,7 @@ _WITNESS_CASES = [
         lambda s: s["properties"]["conductance"].__setitem__("g_max", {"value": None}),
         ("sites[gridiv=1].properties.conductance.g_max",),
         ("conductance.g_max",),
+        RuntimeError,
         id="conductance-null-g_max",
     ),
     pytest.param(
@@ -122,6 +124,7 @@ _WITNESS_CASES = [
         lambda s: s["properties"]["conductance"].__setitem__("g_max", "not-a-number"),
         ("sites[gridiv=1].properties.conductance.g_max",),
         ("conductance.g_max",),
+        RuntimeError,
         id="conductance-malformed-g_max",
     ),
     # Irrigation subsystem: missing, null, malformed, incorrectly sized
@@ -132,6 +135,7 @@ _WITNESS_CASES = [
         ("sites[gridiv=1].properties.irrigation.h_maintain",),
         # Rejected when the configuration loads (gh#2309).
         ("irrigation.h_maintain",),
+        RuntimeError,
         id="irrigation-missing-h_maintain",
     ),
     pytest.param(
@@ -142,6 +146,7 @@ _WITNESS_CASES = [
         ("sites[gridiv=1].properties.irrigation.h_maintain",),
         # Rejected when the configuration loads (gh#2309).
         ("irrigation.h_maintain",),
+        RuntimeError,
         id="irrigation-null-h_maintain",
     ),
     pytest.param(
@@ -150,7 +155,9 @@ _WITNESS_CASES = [
             "h_maintain", {"value": float("nan")}
         ),
         ("sites[gridiv=1].properties.irrigation.h_maintain",),
-        ("irrigation.h_maintain",),
+        # Rejected before kernel execution by the run() catalogue (gh#2623).
+        ("sites[0] (KCL): irrigation.h_maintain",),
+        ValueError,
         id="irrigation-malformed-nan-h_maintain",
     ),
     pytest.param(
@@ -163,6 +170,7 @@ _WITNESS_CASES = [
             "missing 1 hour(s): 24",
         ),
         ("wuprofa_24hr.working_day", "missing hours: [24]"),
+        RuntimeError,
         id="irrigation-wrong-size-wuprofa_24hr",
     ),
 ]
@@ -171,7 +179,13 @@ _WITNESS_CASES = [
 @pytest.mark.core
 @pytest.mark.e2e
 @pytest.mark.parametrize(
-    ("activate_irrigation", "mutate_site", "expected_needles", "public_needles"),
+    (
+        "activate_irrigation",
+        "mutate_site",
+        "expected_needles",
+        "public_needles",
+        "expected_sim_exc",
+    ),
     _WITNESS_CASES,
 )
 def test_conductance_and_irrigation_br02_failure_witnesses(
@@ -182,6 +196,7 @@ def test_conductance_and_irrigation_br02_failure_witnesses(
     mutate_site,
     expected_needles: tuple[str, ...],
     public_needles: tuple[str, ...],
+    expected_sim_exc: type[Exception],
 ) -> None:
     """BR-02 witnesses for conductance and irrigation across Python and suews-engine."""
     doc, out_dir = _stage_doc(_conductance_irrigation_base, tmp_path)
@@ -230,7 +245,7 @@ def test_conductance_and_irrigation_br02_failure_witnesses(
     sim = SUEWSSimulation()
     sim.update_config(cfg, auto_load_forcing=False)
     sim.update_forcing(df_forcing)
-    with pytest.raises((ValueError, RuntimeError)) as sim_exc:
+    with pytest.raises(expected_sim_exc) as sim_exc:
         sim.run(
             start_date=df_forcing.index[0],
             end_date=df_forcing.index[-1],

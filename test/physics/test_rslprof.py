@@ -347,27 +347,44 @@ def test_forced_rsl_low_canopy_uses_consistent_zh_floor(canopy_height):
     assert (np.diff(q_can_delta, axis=1) <= 1e-12).all()
 
 
+def _run_unchecked_rsl_state(df_forcing, df_state):
+    """Run ``df_state`` with catalogue admission bypassed to exercise kernel backstops."""
+    from supy import SUEWSSimulation  # ruff: ignore[import-outside-top-level]
+    from supy.data_model.core import exit_gate  # ruff: ignore[import-outside-top-level]
+
+    sim = SUEWSSimulation.from_state(df_state)
+    sim.update_forcing(df_forcing)
+    sim._config = sim._reconstruct_config_from_state(sim._df_state_init)
+    exit_gate.set_admission(sim._config, exit_gate.ADMISSION_UNCHECKED)
+    return sim.run(n_jobs=1)
+
+
 @pytest.mark.core
-@pytest.mark.parametrize("forcing_height", [1.1, 2.0])
-def test_forced_rsl_rejects_forcing_height_not_above_zh_floor(forcing_height):
-    """Forced RSL must fail with code 119 when zMeas <= ZH_MIN (2 m) instead of NaN."""
+def test_forced_rsl_rejects_forcing_height_not_above_zh_floor():
+    """Forced RSL rejects zMeas <= ZH_MIN (2 m) in catalogue validation and kernel code 119."""
     df_state_init, df_forcing = load_sample_frames()
-    df_state = df_state_init.iloc[[0]].copy()
     df_forcing_short = df_forcing.iloc[:2]
 
-    df_state.loc[:, ("rslmethod", "0")] = 1
-    df_state.loc[:, ("bldgh", "0")] = 0.5
-    df_state.loc[:, ("evetreeh", "0")] = 0.5
-    df_state.loc[:, ("dectreeh", "0")] = 0.5
-    df_state.loc[:, ("z", "0")] = forcing_height
-    df_state.loc[:, ("zdm_in", "0")] = 0.3
-    df_state.loc[:, ("z0m_in", "0")] = 0.05
+    for forcing_height in (1.1, 2.0):
+        df_state = df_state_init.iloc[[0]].copy()
+        df_state.loc[:, ("rslmethod", "0")] = 1
+        df_state.loc[:, ("bldgh", "0")] = 0.5
+        df_state.loc[:, ("evetreeh", "0")] = 0.5
+        df_state.loc[:, ("dectreeh", "0")] = 0.5
+        df_state.loc[:, ("z", "0")] = forcing_height
+        df_state.loc[:, ("zdm_in", "0")] = 0.3
+        df_state.loc[:, ("z0m_in", "0")] = 0.05
 
-    with pytest.raises(
-        RuntimeError,
-        match=r"code 119.*RSLProfile: forcing height zMeas must exceed effective RSL canopy height zH_RSL",
-    ):
-        run_simulation(df_forcing_short, df_state)
+        # 1. Public simulation run refuses z <= zH_RSL via the forcing_height catalogue rule.
+        with pytest.raises(ValueError, match=r"effective RSL canopy height zH_RSL"):
+            run_simulation(df_forcing_short, df_state)
+
+        # 2. Bypassing the catalogue still reaches the Fortran kernel's code-119 backstop.
+        with pytest.raises(
+            RuntimeError,
+            match=r"code 119.*RSLProfile: forcing height zMeas must exceed effective RSL canopy height zH_RSL",
+        ):
+            _run_unchecked_rsl_state(df_forcing_short, df_state)
 
 
 @pytest.mark.core
@@ -459,15 +476,8 @@ def test_auto_rsl_rejects_forcing_height_below_canopy_height():
         run_simulation(df_forcing_short, df_state)
 
     # 2. Bypassing the catalogue reaches the Fortran kernel's code-119 backstop.
-    from supy import SUEWSSimulation
-    from supy.data_model.core import exit_gate  # ruff: ignore[import-private-name]
-
-    sim = SUEWSSimulation.from_state(df_state)
-    sim.update_forcing(df_forcing_short)
-    sim._config = sim._reconstruct_config_from_state(sim._df_state_init)
-    exit_gate.set_admission(sim._config, exit_gate.ADMISSION_UNCHECKED)
     with pytest.raises(
         RuntimeError,
         match=r"code 119.*RSLProfile: forcing height zMeas must exceed effective RSL canopy height zH_RSL",
     ):
-        sim.run(n_jobs=1)
+        _run_unchecked_rsl_state(df_forcing_short, df_state)

@@ -1075,7 +1075,37 @@ class SUEWSSimulation:
             validate_simulation_config_catalogue,
         )
 
-        validate_simulation_config_catalogue(self._config)
+        # Resolve effective calendar bounds for catalogue validation so omitted
+        # start_time/end_time use the loaded forcing DataFrame (and explicit
+        # run() date overrides take precedence) rather than a stale on-disk file.
+        def _bound_iso_date(value: Any) -> str | None:
+            if value is None:
+                return None
+            if hasattr(value, "strftime"):
+                return value.strftime("%Y-%m-%d")
+            try:
+                ts = pd.Timestamp(value)
+                return None if pd.isna(ts) else ts.strftime("%Y-%m-%d")
+            except (TypeError, ValueError):
+                return None
+
+        control_cfg = getattr(getattr(self._config, "model", None), "control", None)
+        cfg_start = getattr(control_cfg, "start_time", None)
+        cfg_end = getattr(control_cfg, "end_time", None)
+        eff_start = _bound_iso_date(start_date) if start_date is not None else None
+        eff_end = _bound_iso_date(end_date) if end_date is not None else None
+        forcing_index = getattr(self._df_forcing, "index", None)
+        if forcing_index is not None and len(forcing_index) > 0:
+            if eff_start is None and cfg_start is None:
+                eff_start = _bound_iso_date(forcing_index[0])
+            if eff_end is None and cfg_end is None:
+                eff_end = _bound_iso_date(forcing_index[-1])
+
+        validate_simulation_config_catalogue(
+            self._config,
+            effective_start_time=eff_start,
+            effective_end_time=eff_end,
+        )
 
         # A streamed run saves as it goes: resolve where and what it writes,
         # and reject settings it cannot reproduce, before any work is done.

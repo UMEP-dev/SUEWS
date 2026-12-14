@@ -1354,6 +1354,77 @@ def validate_model_option_same_emissivity(context) -> List[ValidationResult]:
     return results
 
 
+_RSL_ZH_MIN = 2.0  # Minimum effective RSL canopy height [m] (suews_phys_rslprof.f95)
+_POROSITY_EVETR = 0.32  # Evergreen crown porosity [-] (suews_phys_resist.f95)
+_DEFAULT_POROSITY_DECTR = 0.2
+
+
+def _effective_rsl_canopy_height(site, rslmethod_val: int | None) -> float | None:
+    """Return effective RSL canopy height ``zH_RSL`` when the RSL branch is active.
+
+    Mirrors ``suews_phys_resist.f95`` (PAI and porosity-weighted ``Zh``) and
+    ``suews_phys_rslprof.f95`` (``flag_RSL`` and ``zH_RSL = max(Zh, ZH_MIN)``).
+    Returns ``None`` when MOST is selected or RSL activation conditions are not met.
+    """
+    if rslmethod_val not in (1, 2):
+        return None
+
+    sfr_bldg = site.surface_sfr("bldgs") or 0.0
+    sfr_evetr = site.surface_sfr("evetr") or 0.0
+    sfr_dectr = site.surface_sfr("dectr") or 0.0
+
+    bldgs = site.model_surface("bldgs")
+    evetr = site.model_surface("evetr")
+    dectr = site.model_surface("dectr")
+
+    bldgh = _as_float(bldgs.get("bldgh")) if isinstance(bldgs, Mapping) else None
+    evetrh = (
+        _as_float(get_value_safe(evetr, "height_evergreen_tree"))
+        if isinstance(evetr, Mapping)
+        else None
+    )
+    dectrh = (
+        _as_float(get_value_safe(dectr, "height_deciduous_tree"))
+        if isinstance(dectr, Mapping)
+        else None
+    )
+
+    init_dectr = unwrap_entry(site.initial_states.get("dectr"))
+    por_dectr = (
+        _as_float(get_value_safe(init_dectr, "porosity_id"))
+        if isinstance(init_dectr, Mapping)
+        else None
+    )
+    if por_dectr is None and isinstance(dectr, Mapping):
+        por_dectr = _as_float(get_value_safe(dectr, "porosity_min_deciduous"))
+    if por_dectr is None:
+        por_dectr = _DEFAULT_POROSITY_DECTR
+
+    w_bldg = max(sfr_bldg, 0.0)
+    w_evetr = max(sfr_evetr, 0.0) * (1.0 - _POROSITY_EVETR)
+    w_dectr = max(sfr_dectr, 0.0) * (1.0 - por_dectr)
+    pai = min(max(w_bldg + w_evetr + w_dectr, 0.0), 1.0)
+    if pai <= 0.0:
+        return None
+
+    # Require finite heights for every contributing roughness surface.
+    if (
+        (w_bldg > 0.0 and bldgh is None)
+        or (w_evetr > 0.0 and evetrh is None)
+        or (w_dectr > 0.0 and dectrh is None)
+    ):
+        return None
+
+    zh = (
+        (bldgh or 0.0) * w_bldg
+        + (evetrh or 0.0) * w_evetr
+        + (dectrh or 0.0) * w_dectr
+    ) / pai
+    if rslmethod_val == 2 and not (0.1 < pai < 0.68 and zh > _RSL_ZH_MIN):
+        return None
+    return max(zh, _RSL_ZH_MIN)
+
+
 @RulesRegistry.add_rule(
     "forcing_height",
     category="FORCING",
@@ -1365,27 +1436,32 @@ def validate_model_option_same_emissivity(context) -> List[ValidationResult]:
         "sites.*.properties.land_cover",
         "sites.*.properties.building_archetype",
         "sites.*.properties.vertical_layers",
+        "sites.*.initial_states",
     ),
     depends_on=("land_cover",),
     switch_paths=(
         "model.physics.net_radiation",
         "model.physics.stebbs.enabled",
     ),
-    when_description="sites with buildings (bldgs.sfr > 0)",
+    when_description="sites with buildings (bldgs.sfr > 0) or active RSL canopy",
     level="config_runnable",
 )
 def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
-    """Validate the forcing height against the building height.
+    """Validate the forcing height against building and effective RSL canopy height.
 
     For each site with buildings, the forcing height ``z`` must be a finite
     number strictly above the mean building height ``bldgh`` (``z <= 0`` or
-    ``z <= bldgh`` is an error). Recommended bounds lie between a lower and an
-    upper multiple of ``bldgh``: the lower multiple is 2 when the building
-    fraction ``sfr`` is below 0.35 and 1.5 otherwise, and the upper multiple
-    is 5. Values above ``bldgh`` but outside this envelope, as well as the same
-    bounds applied to the maximum building height (the largest of ``bldgh``,
-    the STEBBS ``archetype_height`` and the SPARTACUS top-layer height, where
-    those schemes are active), give warnings.
+    ``z <= bldgh`` is an error). When the roughness sublayer (RSL) branch is
+    active (``roughness_sublayer`` is 1 or auto-selected under 2), ``z`` must
+    also strictly exceed the porosity-weighted effective canopy height
+    ``zH_RSL`` combining buildings and trees (matching kernel error 119).
+    Recommended bounds lie between a lower and an upper multiple of ``bldgh``:
+    the lower multiple is 2 when the building fraction ``sfr`` is below 0.35
+    and 1.5 otherwise, and the upper multiple is 5. Values above the canopy
+    floor but outside this envelope, as well as the same bounds applied to the
+    maximum building height (the largest of ``bldgh``, the STEBBS
+    ``archetype_height`` and the SPARTACUS top-layer height, where those
+    schemes are active), give warnings.
 
     Parameters
     ----------
@@ -1412,6 +1488,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
 
     stebbsmethod_val = view.physics.stebbs_method_int
     netradiationmethod_val = view.physics.code("net_radiation", 0)
+    rslmethod_val = view.physics.code("roughness_sublayer", 2)
 
     for site in view.sites:
         site_idx = site.index
@@ -1438,13 +1515,32 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
             )
             continue
 
+        zh_rsl = _effective_rsl_canopy_height(site, rslmethod_val)
+
         bldgs = site.model_surface("bldgs")
         bldgh = _as_float(bldgs.get("bldgh")) if isinstance(bldgs, Mapping) else None
         sfr = site.surface_sfr("bldgs")
 
         # A site without buildings (bldgs.sfr == 0) has no building height to
-        # scale z against, whatever bldgh holds: skip the check.
+        # scale z against, though an active RSL canopy (from trees) still requires z > zH_RSL.
         if sfr is not None and sfr <= 0.0:
+            if zh_rsl is not None and z <= zh_rsl:
+                results.append(
+                    ValidationResult(
+                        status="ERROR",
+                        category="FORCING",
+                        parameter="properties.z",
+                        site_index=site_idx,
+                        site_gridid=site_gridid,
+                        message=(
+                            f"Site '{site_name}': forcing height z={z} must exceed "
+                            f"effective RSL canopy height zH_RSL={zh_rsl:.2f}."
+                        ),
+                        suggested_value=(
+                            f"Increase z above effective RSL canopy height {zh_rsl:.2f} m."
+                        ),
+                    )
+                )
             continue
 
         stebbs_height = None
@@ -1495,7 +1591,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
         min_z_max = min_factor * h_max
         max_z_max = max_factor * h_max
 
-        # --- Check z against building canopy height (ERROR) and recommended envelope (WARNING) ---
+        # --- Check z against building/RSL canopy height (ERROR) and recommended envelope (WARNING) ---
         if z <= 0.0 or z <= h_mean:
             results.append(
                 ValidationResult(
@@ -1511,6 +1607,23 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
                     suggested_value=(
                         f"Increase z above mean building height {h_mean} "
                         f"(recommended >= {min_z_mean} for sfr={sfr})."
+                    ),
+                )
+            )
+        elif zh_rsl is not None and z <= zh_rsl:
+            results.append(
+                ValidationResult(
+                    status="ERROR",
+                    category="FORCING",
+                    parameter="properties.z",
+                    site_index=site_idx,
+                    site_gridid=site_gridid,
+                    message=(
+                        f"Site '{site_name}': forcing height z={z} must exceed "
+                        f"effective RSL canopy height zH_RSL={zh_rsl:.2f}."
+                    ),
+                    suggested_value=(
+                        f"Increase z above effective RSL canopy height {zh_rsl:.2f} m."
                     ),
                 )
             )

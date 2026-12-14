@@ -1750,10 +1750,44 @@ def _depends_on_external_forcing_dates(config: SUEWSConfig) -> bool:
     return forcing_file not in (None, "", [])
 
 
+def _with_effective_bounds(
+    config: SUEWSConfig,
+    effective_start_time: str | None,
+    effective_end_time: str | None,
+) -> SUEWSConfig:
+    """Return *config* (or a shallow copy) with effective run bounds applied."""
+    if effective_start_time is None and effective_end_time is None:
+        return config
+    model = getattr(config, "model", None)
+    control = getattr(model, "control", None) if model is not None else None
+    if control is None or not hasattr(control, "model_copy"):
+        return config
+    updates: dict[str, Any] = {}
+    if effective_start_time is not None:
+        current_start = _unwrap_ref_or_value(getattr(control, "start_time", None))
+        if current_start != effective_start_time:
+            updates["start_time"] = effective_start_time
+    if effective_end_time is not None:
+        current_end = _unwrap_ref_or_value(getattr(control, "end_time", None))
+        if current_end != effective_end_time:
+            updates["end_time"] = effective_end_time
+    if not updates:
+        return config
+    new_control = control.model_copy(update=updates)
+    new_model = model.model_copy(update={"control": new_control})
+    new_config = config.model_copy(update={"model": new_model})
+    yaml_path = getattr(config, "_yaml_path", None)
+    if yaml_path is not None:
+        object.__setattr__(new_config, "_yaml_path", yaml_path)
+    return new_config
+
+
 def validate_simulation_config_catalogue(
     config: SUEWSConfig,
     *,
     mode: str = "dev",
+    effective_start_time: str | None = None,
+    effective_end_time: str | None = None,
 ) -> None:
     """Validate *config* against the ``config_runnable`` rule catalogue for ``run()``.
 
@@ -1761,6 +1795,12 @@ def validate_simulation_config_catalogue(
     resolved Pydantic defaults preserved to match ``SUEWSSimulation.check_readiness``),
     blocks only on blocking issues, and caches verdicts by configuration content hash
     when validation does not depend on external forcing files for missing run bounds.
+
+    When *effective_start_time* or *effective_end_time* is supplied (for example
+    from ``SUEWSSimulation.run()`` arguments or a runtime forcing DataFrame loaded
+    via ``update_forcing()``), those bounds override omitted or superseded
+    ``model.control.start_time``/``end_time`` values during validation and enter
+    the cache key so stale on-disk forcing files cannot override runtime forcing.
     """
     from ..core import exit_gate  # ruff: ignore[import-outside-top-level]
     from .engine import ValidationEngine  # ruff: ignore[import-outside-top-level]
@@ -1769,10 +1809,13 @@ def validate_simulation_config_catalogue(
         return
 
     mode_norm = str(mode).lower()
-    if _depends_on_external_forcing_dates(config):
+    effective_config = _with_effective_bounds(
+        config, effective_start_time, effective_end_time
+    )
+    if _depends_on_external_forcing_dates(effective_config):
         cache_key = None
     else:
-        cfg_hash = config_validation_hash(config)
+        cfg_hash = config_validation_hash(effective_config)
         cache_key = (cfg_hash, mode_norm) if cfg_hash is not None else None
 
     if cache_key is not None:
@@ -1787,7 +1830,7 @@ def validate_simulation_config_catalogue(
             return
 
     report = ValidationEngine().validate(
-        config,
+        effective_config,
         pipeline="ABC",
         mode=mode_norm,
         forcing="off",

@@ -12,7 +12,7 @@ import pytest
 import yaml
 
 import supy
-from supy import SUEWSSimulation, suews_sim as sim_mod
+from supy import SUEWSSimulation
 from supy._run_rust import KernelWarningLog  # ruff: ignore[import-private-name]
 from supy.data_model import RefValue
 from supy.data_model.core import SUEWSConfig
@@ -22,6 +22,7 @@ from supy.data_model.validation.readiness import (
     config_validation_hash,
     validate_simulation_config_catalogue,
 )
+import supy.suews_sim as sim_mod
 
 pytestmark = [
     pytest.mark.unit,
@@ -279,3 +280,109 @@ def test_run_bypasses_cache_when_missing_bounds_depend_on_forcing_file(
 
     with pytest.raises(ValueError, match=r"366|ie_end|irrigation"):
         validate_simulation_config_catalogue(cfg)
+
+
+def test_run_uses_loaded_forcing_bounds_over_stale_forcing_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Public ``sim.run()`` uses runtime forcing bounds when config dates are omitted."""
+    clear_simulation_validation_cache()
+    stale_2013 = tmp_path / "forcing_2013.txt"
+    header = (
+        "iy id it imin qn qh qe qs qf U RH Tair pres rain kdown "
+        "snow ldown fcld wuh sm lai kdiff kdir wdir\n"
+    )
+    row_tpl = (
+        "{year} 1 {hour} 0 -999 -999 -999 -999 -999 4.0 80.0 10.0 "
+        "100.0 0 0.0 -999 -999 -999 -999 -999 -999 -999 -999 -999\n"
+    )
+    stale_2013.write_text(
+        header
+        + row_tpl.format(year=2013, hour=1)
+        + row_tpl.format(year=2013, hour=2),
+        encoding="utf-8",
+    )
+
+    sim_sample = SUEWSSimulation.from_sample_data()
+    forcing_2012 = sim_sample.forcing.df.iloc[:2].copy()
+    forcing_2013 = forcing_2012.copy()
+    forcing_2013.index += pd.DateOffset(years=1)
+
+    data = _load_sample_dict()
+    data["model"]["control"]["start_time"] = None
+    data["model"]["control"]["end_time"] = None
+    data["model"]["control"]["forcing"]["file"] = {"value": str(stale_2013)}
+    # Active irrigation with ie_end=366 is valid in 2012 (leap year) and invalid in 2013.
+    data["sites"][0]["properties"]["irrigation"]["daywat"]["monday"] = 1.0
+
+    validate_calls: list[int] = []
+    orig_validate = ValidationEngine.validate
+
+    def _counting_validate(self, *args, **kwargs):
+        validate_calls.append(1)
+        return orig_validate(self, *args, **kwargs)
+
+    monkeypatch.setattr(ValidationEngine, "validate", _counting_validate)
+    rust_calls: list[int] = []
+    _stub_run_backend(monkeypatch, rust_calls)
+
+    sim = SUEWSSimulation()
+    sim.update_config(data, auto_load_forcing=False)
+    sim.update_forcing(forcing_2012)
+
+    # Runtime leap-year DataFrame overrides the stale 2013 file on disk and caches.
+    sim.run(_validate_forcing=False)
+    sim.run(_validate_forcing=False)
+    assert len(validate_calls) == 1
+    assert len(rust_calls) == 2
+
+    # Switching runtime forcing to non-leap-year 2013 invalidates cache and refuses.
+    sim.update_forcing(forcing_2013)
+    with pytest.raises(ValueError, match=r"366|ie_end|irrigation"):
+        sim.run(_validate_forcing=False)
+    assert len(validate_calls) == 2
+    assert len(rust_calls) == 2
+
+
+def test_run_refuses_mixed_canopy_rsl_height_above_bldgh(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Tall trees raising effective RSL canopy height above z block active RSL runs."""
+    clear_simulation_validation_cache()
+    cfg = _load_sample_dict()
+    site_props = cfg["sites"][0]["properties"]
+    lc = site_props["land_cover"]
+    # bldgh=10 < z=16, but tall evergreen trees lift zH_RSL > 16 under active RSL.
+    lc["paved"]["sfr"] = {"value": 0.50}
+    lc["bldgs"]["sfr"] = {"value": 0.25}
+    lc["bldgs"]["bldgh"] = {"value": 10.0}
+    lc["evetr"]["sfr"] = {"value": 0.25}
+    lc["evetr"]["height_evergreen_tree"] = {"value": 30.0}
+    lc["dectr"]["sfr"] = {"value": 0.0}
+    lc["grass"]["sfr"] = {"value": 0.0}
+    lc["bsoil"]["sfr"] = {"value": 0.0}
+    lc["water"]["sfr"] = {"value": 0.0}
+    site_props["z"] = {"value": 16.0}
+    cfg["model"]["physics"]["roughness_sublayer"] = {"value": 2}
+    cfg["model"]["physics"]["stability"] = {"value": 3}
+
+    report = supy.validate_config(
+        copy.deepcopy(cfg), mode="dev", forcing="off", science_fixes="off"
+    )
+    assert report.verdict == "cannot_run"
+    assert not report.is_config_runnable
+
+    rust_calls: list[int] = []
+    _stub_run_backend(monkeypatch, rust_calls)
+    sim = _make_stubbed_sim(cfg)
+    with pytest.raises(ValueError, match=r"zH_RSL|forcing_height"):
+        sim.run(_validate_forcing=False)
+    assert rust_calls == []
+
+    # Under MOST (roughness_sublayer=0), z > bldgh is advisory only and runs cleanly.
+    cfg_most = copy.deepcopy(cfg)
+    cfg_most["model"]["physics"]["roughness_sublayer"] = {"value": 0}
+    sim_most = _make_stubbed_sim(cfg_most)
+    sim_most.run(_validate_forcing=False)
+    assert len(rust_calls) == 1

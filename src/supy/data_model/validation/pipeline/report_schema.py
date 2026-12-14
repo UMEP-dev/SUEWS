@@ -148,16 +148,27 @@ class Issue:
         return asdict(self)
 
 
+# Ambiguous legacy codes shared by multiple rules; intentionally excluded from
+# ``LEGACY_CODE_ALIASES`` and returned unchanged by ``resolve_legacy_code`` so
+# callers inspect ``issue.code`` or ``issue.rule_id`` directly.
+_AMBIGUOUS_LEGACY_CODES: frozenset[str] = frozenset({
+    "A.PIPELINE.EXCEPTION",
+    "B.PIPELINE.EXCEPTION",
+    "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
+    "C.PIPELINE.EXCEPTION",
+    "C.PYDANTIC.VALUE_ERROR",
+    "EMISSIONS.NULL_DAY",
+    "IRRIGATION.NULL_DAY",
+    "LAND_COVER.NULL_DEFAULT",
+})
+
 # Compatibility alias lookup from unambiguous legacy A./B./C. and pipeline
 # finding codes to canonical rule IDs (scheduled for removal in gh#2624).
-# Ambiguous legacy codes shared by multiple rules (such as
-# ``C.CONFIG_CONSISTENCY.ENGINE_CONTRACT``, ``LAND_COVER.NULL_DEFAULT``,
-# ``IRRIGATION.NULL_DAY``, ``EMISSIONS.NULL_DAY``, ``C.PIPELINE.EXCEPTION``)
-# are intentionally excluded and returned unchanged by ``resolve_legacy_code``.
 LEGACY_CODE_ALIASES: Mapping[str, str] = {
     "A.MISSING_PARAM": "schema_completeness",
     "A.MISSING_PARAM.CRITICAL": "schema_completeness",
     "A.EXTRA_PARAM": "schema_completeness",
+    "A.LEGACY_SOIL_MIGRATION": "schema_completeness",
     "A.DIMENSION_MISMATCH": "vertical_layer_dimensions",
     "A.NLAYER_LIMIT": "vertical_layer_dimensions",
     "A.FORCING": "forcing_data",
@@ -166,10 +177,13 @@ LEGACY_CODE_ALIASES: Mapping[str, str] = {
     "A.FORCING.RUN_PERIOD": "run_period",
     "A.CONFIG_CONSISTENCY.INVALID_MODEL_STATE": "invalid_model_state",
     "C.CONFIG_CONSISTENCY.INVALID_MODEL_STATE": "invalid_model_state",
+    "C.CONFIG_CONSISTENCY.NO_CONFIG": "pydantic_model",
+    "A.PIPELINE.DIMENSION_VALIDATION_ERROR": "vertical_layer_dimensions",
     "A.PIPELINE.FILE_NOT_FOUND": "file_not_found",
     "A.PIPELINE.MISSING_YAML": "missing_yaml",
     "A.PIPELINE.MALFORMED_YAML_HEADER": "malformed_yaml_header",
     "A.PIPELINE.MISSING_REPORT": "missing_report",
+    "A.PIPELINE.NO_CONFIG": "schema_completeness",
     "A.PIPELINE.YAML_PARSE_ERROR": "yaml_parse_error",
     "A.PIPELINE.YAML_NOT_MAPPING": "yaml_not_mapping",
     "A.PIPELINE.SCHEMA_VERSION": "schema_version",
@@ -191,6 +205,7 @@ LEGACY_CODE_ALIASES: Mapping[str, str] = {
     "B.PIPELINE.NORMALISATION_ERROR": "normalisation_error",
     "B.PIPELINE.READ_ERROR": "read_error",
     "C.PIPELINE.FILE_NOT_FOUND": "file_not_found",
+    "C.PIPELINE.IMPORT_ERROR": "pydantic_model",
     "C.PIPELINE.MISSING_YAML": "missing_yaml",
     "C.PIPELINE.MALFORMED_YAML_HEADER": "malformed_yaml_header",
     "C.PIPELINE.MISSING_REPORT": "missing_report",
@@ -209,15 +224,31 @@ LEGACY_CODE_ALIASES: Mapping[str, str] = {
     "C.RUNTIME.RESTART_GRID_MISMATCH": "restart_readiness",
     "C.SCHEMA_DRIFT_HINT": "pydantic_model",
     "C.VALIDATION_SUMMARY": "validation_summary",
+    "CONDUCTANCE.MISSING_PARAMETERS": "conductance_parameters_present",
+    "EMISSIONS.BIOGENIC": "biogenic_co2_inputs_present",
     "EMISSIONS.CO2_MISSING": "co2_parameters_present",
     "EMISSIONS.HOURLY_PROFILE": "hourly_profile_complete",
+    "EMISSIONS.INPUT": "anthropogenic_emission_inputs_present",
+    "FORCING.PROPERTIES_LAND_COVER_BLDGS": "forcing_height",
+    "FORCING.PROPERTIES_Z": "forcing_height",
+    "GEOGRAPHY.ANTHROPOGENIC_EMISSIONS_STARTDLS,ENDDLS": "geographic",
     "GEOGRAPHY.DLS_SCHEDULE_MISMATCH": "dls_schedule_mismatch",
     "GEOGRAPHY.GEOGRAPHIC_COORDINATES": "geographic",
     "GEOGRAPHY.LAT": "geographic",
     "GEOGRAPHY.LNG": "geographic",
+    "GEOGRAPHY.TIMEZONE": "geographic",
+    "INITIALIZATION.MODEL_CONTROL": "validation_initialization",
+    "INITIAL_STATES.ALB_ID.OUT_OF_RANGE": "vegetation_albedo_range",
+    "INITIAL_STATES.ALB_ID.RELAXED_BOUND": "vegetation_albedo_range",
     "IRRIGATION.DAYWAT_FLAG": "irrigation_weekday_flags",
     "IRRIGATION.ENGINE_INPUT_MISSING": "irrigation_engine_inputs_present",
+    "IRRIGATION.FAUT_INVALID": "irrigation_engine_inputs_present",
+    "IRRIGATION.WINDOW_UNPAIRED": "irrigation",
     "LAND_COVER.BLDGS_FAIBLDG": "morphology",
+    "LAND_COVER.DRAINAGE.STORAGE_DRAIN_PARAMS": "drainage_blocks_present",
+    "LAND_COVER.LAI_MAX.NOT_POSITIVE": "vegetation_lai_max_positive",
+    "LAND_COVER.LAI_RANGE": "land_cover_parameters_present",
+    "LAND_COVER.LAND_COVER": "land_cover",
     "LAND_COVER.LAND_COVER_BLDGS": "land_cover",
     "LAND_COVER.LAND_COVER_BSOIL": "land_cover",
     "LAND_COVER.LAND_COVER_DECTR": "land_cover",
@@ -226,29 +257,72 @@ LEGACY_CODE_ALIASES: Mapping[str, str] = {
     "LAND_COVER.LAND_COVER_PAVED": "land_cover",
     "LAND_COVER.LAND_COVER_VALIDATION": "land_cover",
     "LAND_COVER.LAND_COVER_WATER": "land_cover",
+    "LAND_COVER.MORPHOLOGY.FAI_NOT_POSITIVE": "morphology",
+    "LAND_COVER.MORPHOLOGY.HEIGHT_NOT_POSITIVE": "morphology",
+    "LAND_COVER.SFR.NON_FINITE": "land_cover",
+    "LAND_COVER.SFR.OUT_OF_RANGE": "land_cover",
+    "LAND_COVER.SOIL_DEPTH.ZERO_WITH_CAPACITY": "soil_depth_capacity",
     "LAND_COVER.SURFACE_FRACTIONS.ALL_ZERO": "land_cover",
     "LAND_COVER.SURFACE_FRACTIONS.SMALL_DRIFT": "land_cover",
     "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR": "land_cover",
+    "LAND_COVER.WATER_DISTRIBUTION.INVALID": "water_distribution_routing",
     "C.LAND_COVER.SURFACE_FRACTIONS.ALL_ZERO": "land_cover_sum_kernel",
     "C.LAND_COVER.SURFACE_FRACTIONS.SMALL_DRIFT": "land_cover_sum_kernel",
     "C.LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR": "land_cover_sum_kernel",
     "MODE.DEV.EXPERIMENTAL_FEATURE": "experimental_features",
     "MODE.PUBLIC.RESTRICTED_FEATURE": "experimental_features",
+    "MODEL_OPTIONS.BUILDING_ARCHETYPE_PROFILE_METABOLISM": "occupants_metabolism",
+    "MODEL_OPTIONS.EMISSIONS_STEBBS": "option_dependencies",
+    "MODEL_OPTIONS.NETRADIATIONMETHOD_STORAGEHEATMETHOD_BLDGS": "option_dependencies",
+    "MODEL_OPTIONS.PROFILE_SETPOINT_TEMPERATURE_COOLING_AIR": "setpoint",
+    "MODEL_OPTIONS.PROFILE_SETPOINT_TEMPERATURE_HEATING_AIR": "setpoint",
+    "MODEL_OPTIONS.RCMETHOD_STEBBSMETHOD": "rcmethod",
     "MODEL_OPTIONS.RSLMETHOD-STABILITYMETHOD": "option_dependencies",
+    "MODEL_OPTIONS.RSLMETHOD_STABILITYMETHOD": "option_dependencies",
     "MODEL_OPTIONS.SAME_ALBEDO_ROOF": "same_albedo",
     "MODEL_OPTIONS.SAME_ALBEDO_WALL": "same_albedo",
     "MODEL_OPTIONS.SAME_EMISSIVITY_ROOF": "same_emissivity",
     "MODEL_OPTIONS.SAME_EMISSIVITY_WALL": "same_emissivity",
+    "MODEL_OPTIONS.SETPOINT_TEMPERATURE_COOLING_AIR": "setpoint",
+    "MODEL_OPTIONS.SETPOINT_TEMPERATURE_HEATING_AIR": "setpoint",
+    "MODEL_OPTIONS.SMDMETHOD_SOIL_OBSERVATION": "option_dependencies",
+    "MODEL_OPTIONS.STABILITYMETHOD_RSLMETHOD": "option_dependencies",
+    "MODEL_OPTIONS.STEBBS_DAYLIGHT_CONTROL": "daylight_control",
+    "MODEL_OPTIONS.STEBBS_THRESHOLD_LIGHTING_ILLUMINANCE": "daylight_control",
+    "MODEL_OPTIONS.STORAGEHEATMETHOD_NETRADIATIONMETHOD": "option_dependencies",
     "MODEL_OPTIONS.STORAGEHEATMETHOD-OHMINCQF": "option_dependencies",
+    "MODEL_OPTIONS.STORAGEHEATMETHOD_OHMINCQF": "option_dependencies",
+    "MODEL_OPTIONS.STORAGEHEATMETHOD_STEBBSMETHOD": "option_dependencies",
     "PHYSICS.DYOHM_LAMBDA_C_POSITIVE": "dyohm_storage_inputs",
+    "PHYSICS.DYOHM_STORAGE_INPUTS": "dyohm_storage_inputs",
+    "PHYSICS.DYOHM_STORAGE_NET_RADIATION": "dyohm_storage_inputs",
+    "PHYSICS.EHC_FACET_INPUTS": "ehc_facet_inputs_present",
     "PHYSICS.MODEL_PHYSICS": "physics_params",
+    "PHYSICS.RSL_BUILDING_FRONTAL_AREA": "rsl_building_frontal_area",
+    "PHYSICS.SCHEME_FIELD_NON_FINITE": "physics_scheme_fields_present",
+    "PHYSICS.SCHEME_FIELD_NULL": "physics_scheme_fields_present",
     "PHYSICS.SPARTACUS_GEOMETRY": "spartacus_geometry",
     "PHYSICS.SPARTACUS_INPUTS": "spartacus_inputs_present",
     "PIPELINE.CLEANUP_WARNING": "cleanup_warning",
     "SEASONAL.MODEL_CONTROL_END_TIME": "seasonal_bounds_unavailable",
     "SEASONAL.MODEL_CONTROL_START_TIME": "seasonal_bounds_unavailable",
+    "SITE.PROPERTIES_MISSING": "site_required_scheme_fields",
+    "SITE.REQUIRED_FIELD_MISSING": "site_required_scheme_fields",
+    "SITE.ROUGHNESS_LENGTH_ORDER": "roughness_length_order",
+    "SITE.SCHEME_SCALAR_INVALID": "site_scheme_scalars_present",
+    "SNOW.BLOCK": "snow_block_present",
+    "SNOW.INPUT": "snow_engine_inputs_present",
+    "SNOW.PARAMETERS": "snow_parameter_order",
+    "SNOW.STATES": "snow_initial_states_range",
+    "SOIL_OBSERVATION.INCONSISTENT": "soil_observation_consistency",
+    "SPARTACUS.NON_FACET_STORAGE_HEAT": "option_dependencies",
+    "SPARTACUS.OBSERVED_STORAGE_HEAT": "option_dependencies",
+    "SPARTACUS.STEBBS_STORAGE_DISABLED": "option_dependencies",
+    "STEBBS.BLOCKS": "stebbs_blocks_present",
+    "STEBBS.INTERNAL_SHADING.INVALID_MODE": "internal_shading",
     "STEBBS.PROFILE_INCOMPLETE": "stebbs_ten_minute_profiles_complete",
     "STEBBS.PROFILE_KEYS": "ten_minute_profile_keys",
+    "STEBBS.REDUCTION_FACTOR_SHADING.OUT_OF_RANGE": "internal_shading",
     "STEBBS.REQUIRED_PARAMETERS": "stebbs_required_parameters",
     "STRUCTURE.SITES": "site_structure",
     "STRUCTURE.VERTICAL_LAYER_DIMENSIONS": "vertical_layer_dimensions",
@@ -262,6 +336,11 @@ _DISABLED_SCHEME_LEGACY_SUFFIXES = frozenset({
     "STEBBS",
 })
 
+_DLS_FIX_LEGACY_SUFFIXES = frozenset({
+    "ANTHROPOGENIC_EMISSIONS_STARTDLS",
+    "ANTHROPOGENIC_EMISSIONS_ENDDLS",
+})
+
 
 _LEGACY_PREFIX_ALIASES: tuple[tuple[str, str], ...] = (
     ("C.PYDANTIC.", "pydantic_model"),
@@ -269,17 +348,21 @@ _LEGACY_PREFIX_ALIASES: tuple[tuple[str, str], ...] = (
     ("C.CRITICAL_PARAM.", "critical_physics_nulls"),
     ("C.MISSING_PARAM.", "critical_physics_nulls"),
     ("ARCHETYPE.", "archetype_properties"),
+    ("LAND_COVER.DRAINAGE.", "drainage_coefficients"),
 )
 
 
 def resolve_legacy_code(code: str) -> str:
     """Resolve an unambiguous legacy ``A.``/``B.``/``C.`` finding code to its canonical ``rule_id``.
 
-    Ambiguous multi-rule legacy codes (e.g. ``C.CONFIG_CONSISTENCY.ENGINE_CONTRACT``,
-    ``LAND_COVER.NULL_DEFAULT``, ``IRRIGATION.NULL_DAY``, ``EMISSIONS.NULL_DAY``,
-    ``C.PIPELINE.EXCEPTION``) are returned unchanged; inspect ``issue.code`` or
-    ``issue.rule_id`` directly on emitted findings instead.
+    Ambiguous multi-rule legacy codes (e.g. ``C.PYDANTIC.VALUE_ERROR``,
+    ``C.CONFIG_CONSISTENCY.ENGINE_CONTRACT``, ``LAND_COVER.NULL_DEFAULT``,
+    ``IRRIGATION.NULL_DAY``, ``EMISSIONS.NULL_DAY``, ``C.PIPELINE.EXCEPTION``)
+    are returned unchanged; inspect ``issue.code`` or ``issue.rule_id``
+    directly on emitted findings instead.
     """
+    if code in _AMBIGUOUS_LEGACY_CODES:
+        return code
     resolved = LEGACY_CODE_ALIASES.get(code)
     if resolved is not None:
         return resolved
@@ -298,6 +381,8 @@ def resolve_legacy_code(code: str) -> str:
                 resolved = "setpoint_cleanup"
             elif suffix == "GRASS_ALB_ID":
                 resolved = "seasonal_lai_albedo"
+            elif suffix in _DLS_FIX_LEGACY_SUFFIXES:
+                resolved = "dls_timezone_fix"
             elif suffix in _DISABLED_SCHEME_LEGACY_SUFFIXES or suffix.endswith(
                 "_BIOGENIC_PARAMS"
             ):

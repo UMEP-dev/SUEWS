@@ -142,7 +142,14 @@ def _older_schema_errors(file_path: Path, schema: dict, first_phase: str = "A") 
     except yaml.YAMLError as e:
         errors.append(
             ValidationError(
-                code=ErrorCode.INVALID_YAML, message=str(e), location=str(file_path)
+                code=ErrorCode.INVALID_YAML,
+                message=str(e),
+                location=str(file_path),
+                details={
+                    "issue_code": "yaml_parse_error",
+                    "rule_id": "yaml_parse_error",
+                    "legacy_code": f"{first_phase}.PIPELINE.YAML_PARSE_ERROR",
+                },
             )
         )
     except FileNotFoundError:
@@ -151,6 +158,11 @@ def _older_schema_errors(file_path: Path, schema: dict, first_phase: str = "A") 
                 code=ErrorCode.FILE_NOT_FOUND,
                 message=f"File not found: {file_path}",
                 location=str(file_path),
+                details={
+                    "issue_code": "file_not_found",
+                    "rule_id": "file_not_found",
+                    "legacy_code": f"{first_phase}.PIPELINE.FILE_NOT_FOUND",
+                },
             )
         )
     except Exception as e:
@@ -171,11 +183,15 @@ def _dry_run_older_schema_result(file_path: Path, schema: dict, first_phase: str
     for err in errors:
         details = err.get("details") if isinstance(err.get("details"), dict) else {}
         code = details.get("issue_code") or err.get("code_name") or str(err.get("code") or "")
+        raw_field = err.get("field") or None
+        yaml_path = (
+            None if raw_field in {"phase_a", "phase_b", "phase_c"} else raw_field
+        )
         entry = {
             "severity": "ERROR",
             "code": code,
             "message": err.get("message", ""),
-            "yaml_path": err.get("field") or None,
+            "yaml_path": yaml_path,
         }
         if details.get("rule_id"):
             entry["rule_id"] = details["rule_id"]

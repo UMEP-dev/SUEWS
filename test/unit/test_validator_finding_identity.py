@@ -6,7 +6,6 @@ import ast
 import copy
 from importlib import resources
 from pathlib import Path
-from typing import Any
 
 import pytest
 from validator_parity_corpus import case_names, write_case
@@ -35,6 +34,39 @@ def _sample_dict() -> dict:
     return yaml.safe_load(sample_file.read_text(encoding="utf-8"))
 
 
+_AMBIGUOUS_LEGACY_CODES = frozenset({
+    "A.PIPELINE.EXCEPTION",
+    "B.PIPELINE.EXCEPTION",
+    "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
+    "C.PIPELINE.EXCEPTION",
+    "C.PYDANTIC.VALUE_ERROR",
+    "EMISSIONS.NULL_DAY",
+    "IRRIGATION.NULL_DAY",
+    "LAND_COVER.NULL_DEFAULT",
+})
+
+
+def _assert_legacy_aliases_resolve(report, context: str) -> None:
+    from supy.data_model.validation import (  # ruff: ignore[import-outside-top-level]
+        resolve_legacy_code,
+    )
+
+    for issue in report.issues:
+        if issue.legacy_code is None:
+            continue
+        if issue.legacy_code in _AMBIGUOUS_LEGACY_CODES:
+            assert resolve_legacy_code(issue.legacy_code) == issue.legacy_code, (
+                context,
+                issue.legacy_code,
+            )
+        else:
+            assert resolve_legacy_code(issue.legacy_code) == issue.rule_id, (
+                context,
+                issue.legacy_code,
+                issue.rule_id,
+            )
+
+
 @pytest.mark.parametrize("case", case_names())
 def test_every_corpus_finding_carries_non_empty_rule_id(case: str, tmp_path: Path) -> None:
     """Fail if any finding on any corpus case lacks a non-empty ``rule_id``."""
@@ -46,6 +78,7 @@ def test_every_corpus_finding_carries_non_empty_rule_id(case: str, tmp_path: Pat
         if not (isinstance(issue.rule_id, str) and issue.rule_id.strip())
     ]
     assert not missing, f"{case} (public/suggest) emitted findings without rule_id: {missing}"
+    _assert_legacy_aliases_resolve(report, f"{case}:public/suggest")
 
 
 @pytest.mark.parametrize("case", ("sample", "stebbs_on"))
@@ -62,6 +95,7 @@ def test_dev_and_apply_modes_carry_non_empty_rule_id(
         if not (isinstance(issue.rule_id, str) and issue.rule_id.strip())
     ]
     assert not missing, f"{case} ({mode}/{fixes}) emitted findings without rule_id: {missing}"
+    _assert_legacy_aliases_resolve(report, f"{case}:{mode}/{fixes}")
 
 
 def test_entry_refusal_routes_carry_non_empty_rule_ids(tmp_path: Path) -> None:
@@ -211,20 +245,21 @@ def test_scheduled_setpoint_profile_reports_missing_and_invalid_slot_together() 
         "working_day": day,
         "holiday": {str(step): 20.0 for step in range(1, 145)},
     }
-    # Dev mode retains both slot-scoped findings (missing day warning + promoted invalid-slot error)
+    # Dev mode retains independent day-level missing warning alongside promoted slot-level error
     dev_report = validate_config(doc, mode="dev", forcing="off")
-    dev_profile_issues = [
-        i
-        for i in dev_report.issues
-        if "profile_setpoint_temperature_heating_air" in (i.yaml_path or "")
-        or "profile_setpoint_temperature_heating_air" in i.message
-    ]
-    assert any("144 is missing" in i.message for i in dev_profile_issues), dev_profile_issues
+    assert dev_report.verdict == "cannot_run"
+    dev_missing = [i for i in dev_report.warnings if "144 is missing" in i.message]
+    assert len(dev_missing) == 1, dev_report.issues
+    assert dev_missing[0].severity == "WARNING"
+    assert (dev_missing[0].yaml_path or "").endswith("working_day")
     dev_hot_errors = [i for i in dev_report.errors if "'hot'" in i.message]
     assert len(dev_hot_errors) == 1, dev_hot_errors
+    assert dev_hot_errors[0].severity == "ERROR"
+    assert (dev_hot_errors[0].yaml_path or "").endswith("working_day.1")
 
     # Public mode blocks on both faults as errors
     pub_report = validate_config(doc, mode="public", forcing="off")
+    assert pub_report.verdict == "cannot_run"
     profile_errors = [
         i
         for i in pub_report.errors
@@ -253,20 +288,21 @@ def test_scheduled_setpoint_profile_retains_null_and_invalid_slot_together() -> 
         "working_day": day,
         "holiday": {str(step): 20.0 for step in range(1, 145)},
     }
-    # Dev mode retains both slot-scoped findings (null slot + promoted invalid-slot error)
+    # Dev mode retains independent slot-level null warning alongside promoted invalid-slot error
     dev_report = validate_config(doc, mode="dev", forcing="off")
-    dev_profile_issues = [
-        i
-        for i in dev_report.issues
-        if "profile_setpoint_temperature_heating_air" in (i.yaml_path or "")
-        or "profile_setpoint_temperature_heating_air" in i.message
-    ]
-    assert any("(None)" in i.message for i in dev_profile_issues), dev_profile_issues
+    assert dev_report.verdict == "cannot_run"
+    dev_null = [i for i in dev_report.warnings if "(None)" in i.message]
+    assert len(dev_null) == 1, dev_report.issues
+    assert dev_null[0].severity == "WARNING"
+    assert (dev_null[0].yaml_path or "").endswith("working_day.1")
     dev_hot_errors = [i for i in dev_report.errors if "'hot'" in i.message]
     assert len(dev_hot_errors) == 1, dev_hot_errors
+    assert dev_hot_errors[0].severity == "ERROR"
+    assert (dev_hot_errors[0].yaml_path or "").endswith("working_day.2")
 
     # Public mode blocks on both faults as errors
     pub_report = validate_config(doc, mode="public", forcing="off")
+    assert pub_report.verdict == "cannot_run"
     profile_errors = [
         i
         for i in pub_report.errors
@@ -550,9 +586,6 @@ def test_written_path_preserves_public_alias_in_current_document(
 
 def test_issue_code_equals_rule_id_with_legacy_alias_and_phase_free_findings() -> None:
     """Every finding has ``code == rule_id``, keeps ``legacy_code``, and omits ``phase`` in ``findings``."""
-    from collections import defaultdict  # ruff: ignore[import-outside-top-level]
-    import json  # ruff: ignore[import-outside-top-level]
-
     from supy.data_model.validation import (  # ruff: ignore[import-outside-top-level]
         resolve_legacy_code,
     )
@@ -563,46 +596,20 @@ def test_issue_code_equals_rule_id_with_legacy_alias_and_phase_free_findings() -
     assert resolve_legacy_code("LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR") == "land_cover"
     assert resolve_legacy_code("MODE.DEV.EXPERIMENTAL_FEATURE") == "experimental_features"
     assert resolve_legacy_code("B.PIPELINE.SPELLING_CLASH") == "spelling_clash"
-    # Ambiguous multi-rule legacy code returns unchanged
+    assert resolve_legacy_code("FORCING.PROPERTIES_Z") == "forcing_height"
+    assert resolve_legacy_code("SITE.ROUGHNESS_LENGTH_ORDER") == "roughness_length_order"
     assert (
-        resolve_legacy_code("C.CONFIG_CONSISTENCY.ENGINE_CONTRACT")
-        == "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT"
+        resolve_legacy_code("PHYSICS.RSL_BUILDING_FRONTAL_AREA")
+        == "rsl_building_frontal_area"
     )
-
-    # Every unambiguous emitted (legacy_code -> rule_id) pair in the parity corpus resolves accurately
-    snapshot_path = (
-        Path(__file__).resolve().parents[1]
-        / "fixtures"
-        / "validator_parity"
-        / "snapshot.json"
-    )
-    snap = json.loads(snapshot_path.read_text(encoding="utf-8"))
-    by_legacy: dict[str, set[str]] = defaultdict(set)
-
-    def _collect(obj: Any) -> None:
-        if isinstance(obj, dict):
-            lc = obj.get("legacy_code")
-            rc = obj.get("rule_id") or obj.get("code")
-            if isinstance(lc, str) and isinstance(rc, str):
-                by_legacy[lc].add(rc)
-            for val in obj.values():
-                _collect(val)
-        elif isinstance(obj, list):
-            for val in obj:
-                _collect(val)
-
-    _collect(snap)
-    for legacy_code, targets in sorted(by_legacy.items()):
-        if len(targets) == 1:
-            expected_rule = next(iter(targets))
-            assert resolve_legacy_code(legacy_code) == expected_rule, (
-                legacy_code,
-                expected_rule,
-            )
+    # Ambiguous multi-rule legacy codes return unchanged
+    for ambiguous in _AMBIGUOUS_LEGACY_CODES:
+        assert resolve_legacy_code(ambiguous) == ambiguous
 
     doc = _sample_dict()
     doc["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] = {"value": 0.9}
     report = validate_config(doc, mode="dev", forcing="off")
+    _assert_legacy_aliases_resolve(report, "sfr_drift:dev")
     assert report.errors
     for issue in report.issues:
         assert issue.rule_id
@@ -818,6 +825,18 @@ def test_r1_review_regressions_blocked_ec_and_startup_json(
     assert env_clash["data"]["findings"]
     assert all("phase" not in f for f in env_clash["data"]["findings"])
 
+
+def test_r1_review_regressions_older_schema_dry_run_findings(tmp_path: Path) -> None:
+    """Older-schema dry-run refusals expose canonical phase-free findings with no synthetic phase paths."""
+    import json  # ruff: ignore[import-outside-top-level]
+
+    from click.testing import CliRunner  # ruff: ignore[import-outside-top-level]
+
+    from supy.cmd.validate_config import (  # ruff: ignore[import-outside-top-level]
+        cli as validate_cli,
+    )
+
+    runner = CliRunner()
     older_bad = tmp_path / "older_recursive.yml"
     older_bad.write_text("a: &a [*a]\n", encoding="utf-8")
     res_older = runner.invoke(
@@ -829,7 +848,32 @@ def test_r1_review_regressions_blocked_ec_and_startup_json(
     older_findings = env_older["data"]["files"][0]["findings"]
     assert older_findings
     assert older_findings[0]["code"] == "invalid_document"
+    assert older_findings[0]["rule_id"] == "invalid_document"
+    assert older_findings[0]["yaml_path"] is None
     assert all("phase" not in f for f in older_findings)
+
+    older_malformed = tmp_path / "older_malformed.yml"
+    older_malformed.write_text("model: [unterminated\n", encoding="utf-8")
+    res_older_bad = runner.invoke(
+        validate_cli,
+        [
+            "--dry-run",
+            "--schema-version",
+            "2026.5",
+            "--format",
+            "json",
+            str(older_malformed),
+        ],
+    )
+    assert res_older_bad.exit_code == 1, res_older_bad.output
+    env_older_bad = json.loads(res_older_bad.stdout)
+    malformed_findings = env_older_bad["data"]["files"][0]["findings"]
+    assert malformed_findings
+    assert malformed_findings[0]["code"] == "yaml_parse_error"
+    assert malformed_findings[0]["rule_id"] == "yaml_parse_error"
+    assert malformed_findings[0]["legacy_code"] == "A.PIPELINE.YAML_PARSE_ERROR"
+    assert malformed_findings[0]["yaml_path"] is None
+    assert all("phase" not in f for f in malformed_findings)
 
 
 def test_r1_review_regressions_hourly_profiles_and_scalar_paths() -> None:

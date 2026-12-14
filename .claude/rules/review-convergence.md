@@ -29,9 +29,9 @@ instance of the procedure below.
 
 ## Convergence criterion (stop when ANY holds)
 
-- **Clean round**: a round yields zero confirmed blocking/major findings and
-  introduces no new finding class (only nits, or minors already judged
-  acceptable, remain).
+- **Clean round**: a round yields zero confirmed blocking or in-scope major
+  findings (any minor or nit findings are logged for awareness and do not block
+  convergence).
 - **Diminishing returns**: confirmed findings strictly decrease round over round
   and the remainder are all minors/nits explicitly judged acceptable.
 - **Round cap (hard three-round circuit breaker)**: `[decision: software maintainer, 2026-12-13]` `[procedure: Principle 2, 3]` hard cap of 3 rounds (2 rounds for Light-tier docs/rule PRs). If three rounds still surface confirmed `blocking` or in-scope `major` findings, stop unconditionally and examine the root cause or measurement boundary with the maintainer before starting any further round. No campaign-level "do not stop" or wave prompt overrides this per-PR stop; both the maintainer and every agent enforce it. At the cap, log every remaining finding as accepted, deferred, or escalated -- never silently. (What was known: unbounded review-fix loops burned rounds without converging when a design or measurement boundary was unsettled; overturn if evidence shows genuine high-risk PRs routinely need more than three bounded rounds after clear scoping.)

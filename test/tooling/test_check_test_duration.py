@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -5201,3 +5202,94 @@ def test_duration_guard_check_step_fails_when_the_base_script_cannot_print_help(
     assert "failed to print its options" in proc.stdout
     assert "ImportError: broken" in proc.stdout
     assert not argv_file.exists()
+
+
+_SUMMARY_HARNESS = r"""
+const fs = require('fs');
+const { durationGuardSection } = require(process.argv[1]);
+const sections = {};
+for (const [name, file] of Object.entries(JSON.parse(process.argv[2]))) {
+  sections[name] = durationGuardSection(JSON.parse(fs.readFileSync(file, 'utf8')));
+}
+process.stdout.write(JSON.stringify(sections));
+"""
+
+
+def _guard_reports_against_base_runs(tmp_path: Path) -> dict[str, str]:
+    """Write guard --json reports for a head run judged against three base runs.
+
+    ``all``: every lane against the base run; ``mixed``: the base run lacks
+    tooling, which falls back to the baseline; ``regressed``: the head adds
+    a 20 s unit test the base run did not measure.
+    """
+    baseline_path = _build_schema2_baseline_file(tmp_path)
+    merged = ("test/data_model/test_merged.py::test_m", 20.0)
+
+    def run(name: str, extra_unit: tuple[str, float] | None) -> Path:
+        _write_multi_axis_run(
+            tmp_path / name,
+            factors={"tooling": 1.0, "native": 1.0, "physics": 1.0},
+            unit_shard_factors=(1.0, 1.0),
+            extra_unit=extra_unit,
+        )
+        return tmp_path / name
+
+    head = run("head", merged)
+    reports = {}
+    for name, base_dir, expected_rc in (
+        ("all", run("base", merged), 0),
+        ("mixed", _without_lane(run("base-partial", merged), "tooling"), 0),
+        ("regressed", run("base-lean", None), 1),
+    ):
+        out = tmp_path / f"{name}.json"
+        rc = guard.main([
+            str(head), "--baseline", str(baseline_path), "--no-changed-test-files",
+            "--base-run", str(base_dir), "--json", str(out),
+        ])
+        assert rc == expected_rc, name
+        reports[name] = str(out)
+    return reports
+
+
+def test_pr_comment_names_the_base_run_the_guard_judged_against(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The guard's real --json output renders in the PR comment as a base-run comparison (#2828).
+
+    The PR comment (``.github/scripts/post-ci-summary.js``) reads each
+    lane's ``comparison`` field to say what the lane was judged against.
+    Feeding it reports written by the guard itself, rather than hand-built
+    objects, keeps the two sides of that field in step.
+    """
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is not installed; required to render the PR comment")
+    reports = _guard_reports_against_base_runs(tmp_path)
+    capsys.readouterr()
+
+    payload = json.loads(Path(reports["mixed"]).read_text(encoding="utf-8"))
+    assert payload["lanes"]["tooling"]["comparison"] != "base-run"
+    assert payload["lanes"]["unit"]["comparison"] == "base-run"
+
+    rendered = subprocess.run(
+        [
+            node, "-e", _SUMMARY_HARNESS,
+            str(REPO_ROOT / ".github/scripts/post-ci-summary.js"),
+            json.dumps(reports),
+        ],
+        capture_output=True, text=True, check=True, timeout=60,
+    )
+    sections = json.loads(rendered.stdout)
+
+    assert "within +10% of the base commit's run" in sections["all"]
+    assert " vs base" not in sections["all"]
+
+    assert "within +10% of each lane's reference" in sections["mixed"]
+    assert re.search(r"tooling [+-]\d+\.\d+% vs baseline", sections["mixed"])
+    assert re.search(r"unit [+-]\d+\.\d+% vs base run", sections["mixed"])
+
+    assert "blocks merge" in sections["regressed"]
+    assert re.search(
+        r"\*\*unit\*\* lane: \+\d+\.\d+% .* s base run, threshold",
+        sections["regressed"],
+    )

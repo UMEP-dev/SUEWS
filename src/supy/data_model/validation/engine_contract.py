@@ -45,6 +45,7 @@ from .core.yaml_helpers import read_section
 from .pipeline.document import is_ref_wrapper
 from .pipeline.report_schema import Issue, finding_identity_key
 from .required_fields import (
+    ANOHM_FIELDS,
     BIOGENIC_CO2_ENH_FIELDS,
     BIOGENIC_CO2_ENH_SURFACE,
     BIOGENIC_CO2_NON_NULL_FAMILIES,
@@ -174,23 +175,23 @@ def _scheme_instances(site, storage, *, water_observed: bool):
                     (index, f"emissions.{surface}.{name}"),
                     ("model.physics.emissions", f"{prefix}.sfr", f"{prefix}.{name}"),
                 )
-            if surface == BIOGENIC_CO2_ENH_SURFACE:
-                sfr_reads = (
-                    ()
-                    if veg_active
-                    else tuple(
-                        f"{props}.land_cover.{surf}.sfr"
-                        for surf in BIOGENIC_CO2_SURFACES
-                    )
+            sfr_reads = (
+                ()
+                if (surface == BIOGENIC_CO2_ENH_SURFACE and veg_active)
+                else tuple(
+                    f"{props}.land_cover.{surf}.sfr"
+                    for surf in BIOGENIC_CO2_SURFACES
                 )
-                for name in BIOGENIC_CO2_ENH_FIELDS:
-                    yield (
-                        (index, f"emissions.{surface}.{name}"),
-                        ("model.physics.emissions", *sfr_reads, f"{prefix}.{name}"),
-                    )
+            )
+            for name in BIOGENIC_CO2_ENH_FIELDS:
+                yield (
+                    (index, f"emissions.{surface}.{name}"),
+                    ("model.physics.emissions", *sfr_reads, f"{prefix}.{name}"),
+                )
         fields = tuple(storage_fields(storage, surface))
-        if fields:
-            # Establish activity once, before the method-specific null checks.
+        if any(field in ANOHM_FIELDS for field in fields):
+            # Only AnOHM checks depend on surface activity; OHM thresholds are
+            # read by the bridge regardless of sfr.
             yield (index, f"storage_heat.{surface}"), (f"{prefix}.sfr",)
         for field in fields:
             reads = ("model.physics.storage_heat", f"{prefix}.{field}")

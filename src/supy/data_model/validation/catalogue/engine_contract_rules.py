@@ -25,7 +25,9 @@ from ...core.type import resolve_emissions_code
 from ..core.yaml_helpers import get_ref_or_bare
 from ..pipeline.document import unwrap_entry
 from ..required_fields import (
+    ANOHM_FIELDS,
     BIOGENIC_CO2_ENH_FIELDS,
+    BIOGENIC_CO2_ENH_SURFACE,
     BIOGENIC_CO2_NON_NULL_FAMILIES,
     BIOGENIC_CO2_SURFACES,
     DAY_PROFILE_DAYS,
@@ -41,6 +43,7 @@ from ..rules.engine_contract_kernels import (
     active_fraction,
     day_profile_null_issues,
     defaulted_null_issues,
+    is_valid_bioco2_number,
     storage_fields,
     storage_method,
 )
@@ -218,6 +221,25 @@ def validate_drainage_blocks_present(context) -> list[ValidationResult]:
 # ---------------------------------------------------------------------------
 
 
+def _bioco2_all_valid(props: Mapping[str, Any], surf_name: str) -> bool:
+    if surf_name not in BIOGENIC_CO2_SURFACES:
+        return True
+    for key in ("alpha_bio_co2", "beta_bio_co2", "theta_bio_co2"):
+        if key not in props or _is_null_entry(props, key):
+            return False
+        if not is_valid_bioco2_number(model_number(get_ref_or_bare(props, key))):
+            return False
+    if surf_name == BIOGENIC_CO2_ENH_SURFACE:
+        for key in BIOGENIC_CO2_ENH_FIELDS:
+            if key not in props:
+                continue
+            if _is_null_entry(props, key):
+                return False
+            if not is_valid_bioco2_number(model_number(get_ref_or_bare(props, key))):
+                return False
+    return True
+
+
 def _defaulted_sites(
     view: TypedConfigView, blocked, storage_code
 ) -> Iterable[SiteDefaultedNulls]:
@@ -237,14 +259,17 @@ def _defaulted_sites(
             storage = tuple(
                 field
                 for field in storage_fields(storage_code, surf_name)
-                if (site.index, f"storage_heat.{surf_name}") not in blocked
+                if (
+                    field not in ANOHM_FIELDS
+                    or (site.index, f"storage_heat.{surf_name}") not in blocked
+                )
                 and (site.index, f"storage_heat.{surf_name}.{field}") not in blocked
             )
             props = surface_properties(site, surf_name)
             if props is None:
                 continue
             # Keep vegetated surfaces in the map even if their own null fields are
-            # blocked so ``veg_total`` remains accurate for evergreen checks.
+            # blocked so ``veg_total`` and fallback checks remain accurate.
             if not bio and not storage and surf_name not in BIOGENIC_CO2_SURFACES:
                 continue
             fields = bio + storage
@@ -258,19 +283,12 @@ def _defaulted_sites(
                 null_fields=frozenset(
                     name for name in fields if _is_null_entry(props, name)
                 ),
+                bioco2_all_valid=_bioco2_all_valid(props, surf_name),
             )
-        stebbs_block = _mapping(site.properties.get("stebbs"))
-        stebbs_annual_mean_null = (
-            stebbs_block is not None
-            and (site.index, "storage_heat.stebbs.temperature_air_annual_mean")
-            not in blocked
-            and _is_null_entry(stebbs_block, "temperature_air_annual_mean")
-        )
         yield SiteDefaultedNulls(
             index=site.index,
             name=_site_name(site),
             surfaces=surfaces,
-            stebbs_annual_mean_null=stebbs_annual_mean_null,
         )
 
 
@@ -324,8 +342,6 @@ def _null_category(issue: Mapping[str, str]) -> tuple[str, str]:
     path = issue["path"]
     if "/land_cover/" in path:
         return "LAND_COVER", "LAND_COVER.NULL_DEFAULT"
-    if "/stebbs" in path:
-        return "MODEL_OPTIONS", "STEBBS.NULL_DEFAULT"
     if "/irrigation/" in path:
         return "IRRIGATION", "IRRIGATION.NULL_DAY"
     return "EMISSIONS", "EMISSIONS.NULL_DAY"
@@ -345,7 +361,6 @@ def _null_category(issue: Mapping[str, str]) -> tuple[str, str]:
         *(f"{_ANTHRO}.{section}.{name}" for section, name in DAY_PROFILE_FIELDS),
         f"{_IRRIGATION}.daywat",
         f"{_IRRIGATION}.daywatper",
-        "sites.*.properties.stebbs.temperature_air_annual_mean",
     ),
     switch_paths=_SWITCHES,
     when_description="always",

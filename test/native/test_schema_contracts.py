@@ -1192,6 +1192,7 @@ def _make_snow_ohm_coef_spec(term: str) -> RequiredRuleSpec:
         d = copy.deepcopy(base)
         d["model"]["physics"]["snow"] = "enabled"
         d["model"]["physics"]["storage_heat"] = {"value": 0}
+        d["sites"][0]["properties"].pop("stebbs", None)
         d["sites"][0]["properties"]["snow"]["ohm_coef"]["winter_wet"].pop(term, None)
         return d
 
@@ -1239,6 +1240,7 @@ def _make_land_cover_ohm_coef_spec(term: str) -> RequiredRuleSpec:
     def inactive_missing(base: dict[str, Any]) -> dict[str, Any]:
         d = copy.deepcopy(base)
         d["model"]["physics"]["storage_heat"] = {"value": 0}
+        d["sites"][0]["properties"].pop("stebbs", None)
         d["sites"][0]["properties"]["land_cover"]["paved"]["ohm_coef"][
             "summer_dry"
         ].pop(term, None)

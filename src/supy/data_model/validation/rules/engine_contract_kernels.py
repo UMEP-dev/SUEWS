@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+import math
 from typing import Any
 
 from ...core.type import (
@@ -29,6 +30,7 @@ from ..required_fields import (
     ANOHM_STORAGE_HEAT_METHODS,
     BIOGENIC_CO2_ENH_FAMILIES,
     BIOGENIC_CO2_ENH_FIELDS,
+    BIOGENIC_CO2_ENH_SURFACE,
     BIOGENIC_CO2_NON_NULL_FAMILIES,
     BIOGENIC_CO2_SURFACES,
     DAY_PROFILE_CO2_DIGITS,
@@ -83,12 +85,15 @@ class SurfaceNulls:
     """One land-cover surface: its fraction and the defaulted fields set to null.
 
     ``sfr`` is ``None`` when the surface is not active (absent, or a fraction
-    that is not a positive finite number).
+    that is not a positive finite number). ``bioco2_all_valid`` is True when
+    every biogenic CO2 coefficient checked by Fortran's ``all_veg_present``
+    gate on this surface is a finite number other than the ``-999`` sentinel.
     """
 
     sfr: float | None
     soil_store_capacity: Any = None
     null_fields: frozenset[str] = frozenset()
+    bioco2_all_valid: bool = True
 
 
 @dataclass(frozen=True)
@@ -98,7 +103,6 @@ class SiteDefaultedNulls:
     index: int
     name: str
     surfaces: Mapping[str, SurfaceNulls] = field(default_factory=dict)
-    stebbs_annual_mean_null: bool = False
 
 
 @dataclass(frozen=True)
@@ -119,6 +123,13 @@ class SiteDayProfileNulls:
     )
     daywat: Mapping[str, Any] | None = None
     daywatper: Mapping[str, Any] | None = None
+
+
+def is_valid_bioco2_number(value: Any) -> bool:
+    """Mirror Fortran ``is_valid_bioco2_val``: finite real and not ``-999``."""
+    return is_finite_real_number(value) and not math.isclose(
+        float(value), -999.0, rel_tol=0.0, abs_tol=0.0
+    )
 
 
 def active_fraction(value: Any) -> float | None:
@@ -163,7 +174,34 @@ def _biogenic_issues(
         if name in site.surfaces
     )
     if family in BIOGENIC_CO2_ENH_FAMILIES and veg_total > 0.0:
-        for surf_name in BIOGENIC_CO2_SURFACES:
+        # Fortran ``CO2_biogen`` (methods 31-36) reads ``evetr`` whenever
+        # ``all_veg_present`` holds (all three vegetated surfaces have sfr > 0
+        # or all legacy bio-CO2 coefficients are valid finite non-sentinels),
+        # and the Rust bridge always requires the evergreen pair whenever any
+        # vegetation is present. When ``all_veg_present`` is False, Fortran
+        # falls back to ``iv_first`` (the first present vegetated surface in
+        # evetr, dectr, grass order).
+        enh_surfaces: list[str] = [BIOGENIC_CO2_ENH_SURFACE]
+        all_veg_present = all(
+            (surf := site.surfaces.get(name)) is not None and surf.sfr is not None
+            for name in BIOGENIC_CO2_SURFACES
+        ) or all(
+            (surf := site.surfaces.get(name)) is not None and surf.bioco2_all_valid
+            for name in BIOGENIC_CO2_SURFACES
+        )
+        if not all_veg_present:
+            first_present = next(
+                (
+                    name
+                    for name in BIOGENIC_CO2_SURFACES
+                    if (surf := site.surfaces.get(name)) is not None
+                    and surf.sfr is not None
+                ),
+                None,
+            )
+            if first_present is not None and first_present not in enh_surfaces:
+                enh_surfaces.append(first_present)
+        for surf_name in enh_surfaces:
             surface = site.surfaces.get(surf_name)
             if surface is None:
                 continue
@@ -182,7 +220,7 @@ def _biogenic_issues(
                     "param": field_name,
                     "message": (
                         f"{field_name} is null on {surf_name} under emissions "
-                        f"method {method}, which reads vegetated enhancement "
+                        f"method {method}, which reads enhancement "
                         "coefficients when vegetation is present"
                     ),
                     "fix": (
@@ -242,43 +280,6 @@ def _storage_heat_issues(
     return issues
 
 
-def _stebbs_annual_mean_issues(
-    site: SiteDefaultedNulls, sh_code: int | None
-) -> list[dict[str, str]]:
-    """Refuse explicit null on ``stebbs.temperature_air_annual_mean`` when read.
-
-    The engine bridge seeds ``deep_soil_temperature`` from
-    ``stebbs.temperature_air_annual_mean``, and ``suews_update_tsurf_dyohm``
-    consumes it for the diagnostic ``Ts_*_dyohm`` columns under every storage
-    heat method except 1 (ordinary OHM, skipped since gh#2823) and 8
-    (``dyohm_building``).
-    """
-    if not site.stebbs_annual_mean_null or sh_code in {1, 8}:
-        return []
-    i, site_name = site.index, site.name
-    return [
-        {
-            "error_text": (
-                f"sites[{i}] ({site_name}): "
-                "stebbs.temperature_air_annual_mean needs a number when "
-                f"storage heat method {sh_code} is active (used to seed "
-                "deep_soil_temperature for Ts_*_dyohm diagnostics); null is "
-                "not accepted (omit the field to use its default)"
-            ),
-            "path": f"sites[{i}]/properties/stebbs",
-            "param": "temperature_air_annual_mean",
-            "message": (
-                "temperature_air_annual_mean is null under storage heat "
-                f"method {sh_code}"
-            ),
-            "fix": (
-                "Supply a finite value or omit temperature_air_annual_mean "
-                "to use its default"
-            ),
-        }
-    ]
-
-
 def defaulted_null_issues(
     sites: Iterable[SiteDefaultedNulls],
     *,
@@ -295,18 +296,18 @@ def defaulted_null_issues(
 
     - ``min_res_bioco2`` under every biogenic CO2 family, on active
       vegetated surfaces;
-    - ``alpha_enh_bioco2`` / ``beta_enh_bioco2`` on vegetated surfaces
-      under the general model (31-36) whenever any vegetation is present;
+    - ``alpha_enh_bioco2`` / ``beta_enh_bioco2`` on ``evetr`` under the
+      general model (31-36) whenever any vegetation is present, and on the
+      first present vegetated fallback surface (``dectr`` or ``grass``) when
+      an absent vegetated surface carries a missing or ``-999`` sentinel
+      biogenic coefficient;
     - ``ohm_threshold_summer_winter`` on every surface (except ``bldgs``
       under method 7), and ``ohm_threshold_wet_dry`` on vegetated and
       bare-soil surfaces with a positive soil store capacity, regardless of
       ``sfr``, under the storage-heat methods that read the land-cover OHM
       coefficients (1, 3, 6, 7, 8);
     - ``ch_anohm``, ``k_anohm`` and ``rho_cp_anohm`` under AnOHM (3) on
-      active surfaces;
-    - ``stebbs.temperature_air_annual_mean`` under every storage-heat method
-      except 1 (ordinary OHM) and 8 (``dyohm_building``) when
-      ``properties.stebbs`` is present.
+      active surfaces.
 
     *method* is the emissions method code and *sh_code* the storage-heat
     method code (``None`` when unresolved, which counts as reading).
@@ -316,7 +317,6 @@ def defaulted_null_issues(
     for site in sites:
         issues.extend(_biogenic_issues(site, method, family))
         issues.extend(_storage_heat_issues(site, sh_code))
-        issues.extend(_stebbs_annual_mean_issues(site, sh_code))
     return issues
 
 

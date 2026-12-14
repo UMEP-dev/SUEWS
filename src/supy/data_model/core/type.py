@@ -1008,15 +1008,15 @@ def is_biogenic_co2_active(em_code: int | None) -> bool:
 
 
 def resolve_stebbs_shared_temp_fields(physics: Any) -> frozenset[str]:
-    """Return ``properties.stebbs`` temperature fields actively consumed by EHC/DyOHM.
+    """Return ``properties.stebbs`` temperature fields actively consumed when STEBBS is off.
 
     Even when STEBBS is disabled, Fortran ``ehc_implicit_boundaries``
     (``storage_heat == 5`` with implicit ``ehc_surface_coupling != 0``) consumes
     ``temperature_air_annual_mean``, ``temperature_air_month_mean_diffmax``, and
-    ``temperature_air_indoor_initial``; DyOHM (``storage_heat in (6, 7)``)
-    consumes ``temperature_air_annual_mean`` via ``deep_soil_temperature``
-    (method 8 ``dyohm_building`` returns before the deep-soil update in
-    ``suews_update_tsurf_dyohm``).
+    ``temperature_air_indoor_initial``; ``suews_update_tsurf_dyohm`` consumes
+    ``temperature_air_annual_mean`` via ``deep_soil_temperature`` under every
+    storage-heat method except ordinary OHM (1, skipped since gh#2823) and
+    ``dyohm_building`` (8).
     """
     if physics is None:
         return frozenset()
@@ -1025,10 +1025,10 @@ def resolve_stebbs_shared_temp_fields(physics: Any) -> frozenset[str]:
     if sh_code == 5:
         coupling_code = resolve_ehc_coupling_code(physics)
         if coupling_code == 0:
-            return frozenset()
+            return _DYOHM_STEBBS_TEMP_FIELDS
         return _EHC_IMPLICIT_STEBBS_TEMP_FIELDS
 
-    if sh_code in (6, 7):
+    if sh_code is not None and sh_code not in {1, 8}:
         return _DYOHM_STEBBS_TEMP_FIELDS
 
     return frozenset()

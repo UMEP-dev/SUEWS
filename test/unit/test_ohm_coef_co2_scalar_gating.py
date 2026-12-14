@@ -34,6 +34,10 @@ import yaml
 
 from supy import SUEWSSimulation
 from supy.data_model.core import SUEWSConfig
+from supy.data_model.validation import validate_config
+from supy.data_model.validation.pipeline.patches import (
+    plan_model_dependent_nullification_patches,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -462,7 +466,7 @@ def test_anchors_still_load(anchors):
         SUEWSConfig.from_dict(copy.deepcopy(anchors[name])).validate_for_engine()
 
 
-@pytest.mark.parametrize("method", [4, 14, 35])
+@pytest.mark.parametrize("method", [4, 5, 6, 14, 15, 16, 35, 36])
 @pytest.mark.parametrize("value", [None, BARE_NULL], ids=["wrapped", "bare"])
 def test_type_traffic_rate_rejected_under_detailed_emissions_methods(
     anchors, method, value
@@ -524,25 +528,103 @@ def test_ohm_threshold_null_rejected_even_when_sfr_zero(anchors):
     with pytest.raises(ValueError, match="ohm_threshold_summer_winter"):
         SUEWSConfig.from_dict(data)
 
+    # Zero-sfr wet/dry threshold is rejected when soil_store_capacity > 0 and
+    # accepted when soil_store_capacity <= 0.
+    data_wd = copy.deepcopy(anchors[BASELINE])
+    lc_wd = data_wd["sites"][0]["properties"]["land_cover"]
+    bsoil_sfr_wd = lc_wd["bsoil"]["sfr"]["value"]
+    lc_wd["bsoil"]["sfr"]["value"] = 0.0
+    lc_wd["paved"]["sfr"]["value"] += bsoil_sfr_wd
+    lc_wd["bsoil"]["ohm_threshold_wet_dry"] = None
+    lc_wd["bsoil"]["soil_store_capacity"] = {"value": 100.0}
+    with pytest.raises(ValueError, match="ohm_threshold_wet_dry"):
+        SUEWSConfig.from_dict(data_wd)
+
+    lc_wd["bsoil"]["soil_store_capacity"] = {"value": 0.0}
+    SUEWSConfig.from_dict(data_wd).validate_for_engine()
+
+
+def test_ohm_threshold_null_reported_in_collect_all_when_sfr_invalid(anchors):
+    """Collect-all reports OHM threshold null even when the surface sfr is invalid."""
+    data = copy.deepcopy(anchors[BASELINE])
+    lc = data["sites"][0]["properties"]["land_cover"]
+    lc["bsoil"]["sfr"] = {"value": "bad_sfr"}
+    lc["bsoil"]["ohm_threshold_summer_winter"] = None
+    report = validate_config(data, forcing="off")
+    assert any(
+        "ohm_threshold_summer_winter" in f.message for f in report.errors
+    ), report.errors
+
 
 def test_stebbs_annual_mean_air_temp_null_gating_by_storage_heat(
     anchors,
 ):
-    """stebbs.temperature_air_annual_mean is read for Ts_*_dyohm except under OHM (1) and method 8."""
-    for sh_code, extra_phys in [(3, {}), (5, {"ehc_surface_coupling": {"value": 0}})]:
-        data_read = copy.deepcopy(anchors[BASELINE])
-        data_read["model"]["physics"]["storage_heat"] = {"value": sh_code}
-        data_read["model"]["physics"].update(extra_phys)
-        data_read["sites"][0]["properties"]["stebbs"]["temperature_air_annual_mean"] = (
-            None
-        )
-        with pytest.raises(ValueError, match="temperature_air_annual_mean"):
-            SUEWSConfig.from_dict(data_read)
+    """stebbs.temperature_air_annual_mean is guarded under every method except OHM (1) and 8."""
+    for sh_code, extra_phys in [
+        (0, {}),
+        (3, {}),
+        (5, {"ehc_surface_coupling": {"value": 0}}),
+        (6, {}),
+    ]:
+        for bad_val in (None, {"value": None}, "TBD"):
+            data_read = copy.deepcopy(anchors[BASELINE])
+            data_read["model"]["physics"]["storage_heat"] = {"value": sh_code}
+            data_read["model"]["physics"].update(extra_phys)
+            data_read["sites"][0]["properties"]["stebbs"][
+                "temperature_air_annual_mean"
+            ] = bad_val
+            with pytest.raises(ValueError, match="temperature_air_annual_mean"):
+                SUEWSConfig.from_dict(data_read)
+
+        # Explicit properties.stebbs: null is also refused on consuming methods.
+        data_null_block = copy.deepcopy(anchors[BASELINE])
+        data_null_block["model"]["physics"]["storage_heat"] = {"value": sh_code}
+        data_null_block["model"]["physics"].update(extra_phys)
+        data_null_block["sites"][0]["properties"]["stebbs"] = None
+        with pytest.raises(ValueError, match="stebbs"):
+            SUEWSConfig.from_dict(data_null_block)
+        rep_null_block = validate_config(data_null_block, forcing="off")
+        assert not rep_null_block.is_valid
+
+        # Disabled-STEBBS nullification preserves temperature_air_annual_mean.
+        data_patch = copy.deepcopy(anchors[BASELINE])
+        data_patch["model"]["physics"]["storage_heat"] = {"value": sh_code}
+        data_patch["model"]["physics"].update(extra_phys)
+        data_patch["sites"][0]["properties"]["stebbs"][
+            "temperature_air_annual_mean"
+        ] = {"value": 12.5}
+        applied = plan_model_dependent_nullification_patches(
+            data_patch
+        ).apply_to_dict(data_patch, in_place=False)
+        assert applied["sites"][0]["properties"]["stebbs"][
+            "temperature_air_annual_mean"
+        ] == {"value": 12.5}
 
     for sh_code in (1, 8):
-        data_skip = copy.deepcopy(anchors[BASELINE])
-        data_skip["model"]["physics"]["storage_heat"] = {"value": sh_code}
-        data_skip["sites"][0]["properties"]["stebbs"]["temperature_air_annual_mean"] = (
-            None
-        )
-        SUEWSConfig.from_dict(data_skip).validate_for_engine()
+        for ok_val in (None, {"value": None}, "TBD"):
+            data_skip = copy.deepcopy(anchors[BASELINE])
+            data_skip["model"]["physics"]["storage_heat"] = {"value": sh_code}
+            data_skip["sites"][0]["properties"]["stebbs"][
+                "temperature_air_annual_mean"
+            ] = ok_val
+            SUEWSConfig.from_dict(data_skip).validate_for_engine()
+
+        data_skip_block = copy.deepcopy(anchors[BASELINE])
+        data_skip_block["model"]["physics"]["storage_heat"] = {"value": sh_code}
+        data_skip_block["sites"][0]["properties"]["stebbs"] = None
+        cfg_skip = SUEWSConfig.from_dict(data_skip_block)
+        cfg_skip.validate_for_engine()
+        rebuilt = SUEWSConfig.from_df_state(cfg_skip.to_df_state())
+        rebuilt.validate_for_engine()
+
+        data_patch_skip = copy.deepcopy(anchors[BASELINE])
+        data_patch_skip["model"]["physics"]["storage_heat"] = {"value": sh_code}
+        data_patch_skip["sites"][0]["properties"]["stebbs"][
+            "temperature_air_annual_mean"
+        ] = {"value": 12.5}
+        applied_skip = plan_model_dependent_nullification_patches(
+            data_patch_skip
+        ).apply_to_dict(data_patch_skip, in_place=False)
+        assert applied_skip["sites"][0]["properties"]["stebbs"][
+            "temperature_air_annual_mean"
+        ] == {"value": None}

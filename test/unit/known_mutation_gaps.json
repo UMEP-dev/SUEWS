@@ -228,7 +228,7 @@
         "#2309",
         "#2001"
       ],
-      "rationale": "The enhancement coefficients are read only in the 31-36 branch of suews_phys_biogenco2.f95. Native-run witness (two-day January and June windows, every output column compared with the base anchor) at 2d98689f87b: perturbing the field to another finite value left all outputs unchanged, while a consumed control on the same anchor moved them. Under 31-36 an explicit null on the evergreen surface is rejected (gh#2309)."
+      "rationale": "The enhancement coefficients are read only in the 31-36 branch of suews_phys_biogenco2.f95. Native-run witness (two-day January and June windows, every output column compared with the base anchor) at 2d98689f87b: perturbing the field to another finite value left all outputs unchanged, while a consumed control on the same anchor moved them. Under 31-36 an explicit null is rejected on evergreen and on the first present vegetated fallback surface (dectr or grass) when an absent vegetated surface holds a missing or -999 sentinel biogenic coefficient (gh#2309)."
     },
     {
       "id": "co2-traffic-units-inactive-non-statistical",
@@ -250,7 +250,7 @@
         "#2309",
         "#2001"
       ],
-      "rationale": "TrafficUnits is read only in the 4-6 branch of suews_phys_anthro.f95. Native-run witness (two-day January and June windows, every output column compared with the base anchor) at 2d98689f87b: perturbing the field to another finite value left all outputs unchanged, while a consumed control on the same anchor moved them. Where it is read (heat digit 4-6) it is not yet enforced (gh#2309)."
+      "rationale": "TrafficUnits is read only in the 4-6 branch of suews_phys_anthro.f95. Native-run witness (two-day January and June windows, every output column compared with the base anchor) at 2d98689f87b: perturbing the field to another finite value left all outputs unchanged, while a consumed control on the same anchor moved them. Where it is read (heat digit 4-6) it is rejected when omitted or null (gh#2309)."
     },
     {
       "id": "ohm-thresholds-inactive-ehc",
@@ -443,14 +443,14 @@
         "wrapped_null": "null_or_empty"
       },
       "category": "inactive_optional",
-      "active_condition": "Inactive when emissions=2 (non-CO2 heat method): the driver copies the CO2-only parameters into the kernel only under calc_co2 (emissions >= 11), and the energy emission factor also under a detailed QF method; emission_co2_point_source is rejected on co2_methods.",
+      "active_condition": "Inactive when emissions=2 (non-CO2 heat method): the driver copies the CO2-only parameters into the kernel only under calc_co2 (emissions >= 11), while emission_factor_energy_vehicle and type_traffic_rate are also read under detailed QF methods (units digit 4-6); emission_co2_point_source is rejected on co2_methods.",
       "owner_issue": "#2363",
       "related_issues": [
         "#2083",
         "#2007",
         "#2101"
       ],
-      "rationale": "CO2-only anthropogenic parameters are not read when CO2 emissions are off: AnthropogenicEmissions uses them only inside IF (calc_co2) (the energy emission factor also for a detailed QF method, unused at emissions=2), and the native bridge accepts them omitted or null below emissions 11 (#2363). The metabolic heat pair is read under every emissions method except 0 and is rejected when omitted or null (gh#2309). (native witness of 30 Nov 2026 on PR #2470: the PR #2465 witness procedure re-run on the PR head over the same January and June windows; every listed mutation now runs and matches the base anchor output exactly, with paired NaNs treated as equal; per-entry results recorded on PR #2470)."
+      "rationale": "CO2-only anthropogenic parameters are not read when CO2 emissions are off: AnthropogenicEmissions uses them only inside IF (calc_co2) (with emission_factor_energy_vehicle and type_traffic_rate also read under detailed QF methods 4-6, unused at emissions=2), and the native bridge accepts them omitted or null where inactive (#2363). The metabolic heat pair is read under every emissions method except 0 and is rejected when omitted or null (gh#2309). (native witness of 30 Nov 2026 on PR #2470: the PR #2465 witness procedure re-run on the PR head over the same January and June windows; every listed mutation now runs and matches the base anchor output exactly, with paired NaNs treated as equal; per-entry results recorded on PR #2470)."
     },
     {
       "id": "co2-biogenic-scalars-inactive",

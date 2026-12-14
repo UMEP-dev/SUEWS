@@ -1631,11 +1631,6 @@ def plan_model_dependent_nullification_patches(
         and (storage != 5 or read_selector(physics, "ehc_surface_coupling", 1) is not None)
     ):
         shared_temps = resolve_stebbs_shared_temp_fields(physics)
-        # suews_update_tsurf_dyohm reads deep_soil_temperature (seeded from
-        # temperature_air_annual_mean) under every storage_heat method except
-        # 1 (ordinary OHM) and 8 (dyohm_building), even when STEBBS is off.
-        if storage not in {1, 8}:
-            shared_temps |= frozenset({"temperature_air_annual_mean"})
         _plan_disabled_stebbs_patches(
             plan, _indexed_sites(yaml_data), shared_temp_fields=shared_temps
         )

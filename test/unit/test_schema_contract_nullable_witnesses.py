@@ -247,19 +247,50 @@ def _unread_at_position(key: str) -> list[Case]:
     ]
 
 
+def _bioco2_fallback_mutator(surf: str) -> Mutator:
+    """Configure an absent-evergreen sentinel so Fortran falls back to *surf*."""
+
+    def mutate(data: dict[str, Any]) -> None:
+        lc = data["sites"][0]["properties"]["land_cover"]
+        evetr_sfr = lc["evetr"]["sfr"]["value"]
+        lc["evetr"]["sfr"]["value"] = 0.0
+        lc["paved"]["sfr"]["value"] += evetr_sfr
+        lc["evetr"]["alpha_bio_co2"] = {"value": -999.0}
+        if surf == "grass":
+            dectr_sfr = lc["dectr"]["sfr"]["value"]
+            lc["dectr"]["sfr"]["value"] = 0.0
+            lc["paved"]["sfr"]["value"] += dectr_sfr
+
+    return mutate
+
+
 def _bioco2_enh_vegetated(key: str) -> list[Case]:
     cls, field = key.split(".")
     cases = []
     for surf in LAND_COVER[cls]:
+        if surf == "evetr":
+            continue
         path = _lc(surf, field)
         cases.extend([
             Case(
                 key,
-                f"{surf}, general model (32)",
+                f"{surf}, general model (32) sentinel fallback",
+                BASE,
+                _chain(
+                    _point_source,
+                    _physics(emissions={"value": 32}),
+                    _bioco2_fallback_mutator(surf),
+                ),
+                path,
+                True,
+            ),
+            Case(
+                key,
+                f"{surf}, general model (32) valid evergreen (unused)",
                 BASE,
                 _chain(_point_source, _physics(emissions={"value": 32})),
                 path,
-                True,
+                False,
             ),
             Case(
                 key,
@@ -401,6 +432,14 @@ def _stebbs_cases(key: str, section: str) -> list[Case]:
                 "STEBBS on, OHM",
                 BASE,
                 _stebbs(enabled=True, capacitance=0),
+                path,
+                True,
+            ),
+            Case(
+                key,
+                "STEBBS off, observed (0, reads deep_soil_temperature)",
+                BASE,
+                _chain(_stebbs(enabled=False), _physics(storage_heat={"value": 0})),
                 path,
                 True,
             ),

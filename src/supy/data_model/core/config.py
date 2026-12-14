@@ -138,6 +138,8 @@ from .state import SOILSTORE_DRY_START_MM, validate_sdd_id
 
 from ..validation.core.yaml_helpers import unwrap_value as _unwrap_value
 from ..validation.required_fields import (
+    BIOGENIC_CO2_ENH_FIELDS,
+    BIOGENIC_CO2_ENH_SURFACE,
     BIOGENIC_CO2_REQUIRED,
     BIOGENIC_CO2_SURFACES,
     BUILDING_PRESENT_SFR_TOL,
@@ -6137,6 +6139,7 @@ class SUEWSConfig(DataModelBase):
             SiteDefaultedNulls,
             SurfaceNulls,
             defaulted_null_issues,
+            is_valid_bioco2_number,
         )
 
         physics = getattr(getattr(self, "model", None), "physics", None)
@@ -6146,6 +6149,17 @@ class SUEWSConfig(DataModelBase):
 
         def _is_null(raw: Any) -> bool:
             return raw is None or (isinstance(raw, RefValue) and raw.value is None)
+
+        def _bioco2_all_valid(surface: Any, surf_name: str) -> bool:
+            if surf_name not in BIOGENIC_CO2_SURFACES:
+                return True
+            keys = ("alpha_bio_co2", "beta_bio_co2", "theta_bio_co2")
+            if surf_name == BIOGENIC_CO2_ENH_SURFACE:
+                keys += BIOGENIC_CO2_ENH_FIELDS
+            return all(
+                is_valid_bioco2_number(_unwrap_value(getattr(surface, k, None)))
+                for k in keys
+            )
 
         sites = []
         for i, site in enumerate(self.sites):
@@ -6167,18 +6181,13 @@ class SUEWSConfig(DataModelBase):
                         for name in DEFAULTED_NULL_FIELDS
                         if _is_null(getattr(surface, name, None))
                     ),
+                    bioco2_all_valid=_bioco2_all_valid(surface, surf_name),
                 )
-            stebbs = getattr(getattr(site, "properties", None), "stebbs", None)
-            stebbs_annual_mean_null = (
-                stebbs is not None
-                and _is_null(getattr(stebbs, "temperature_air_annual_mean", None))
-            )
             sites.append(
                 SiteDefaultedNulls(
                     index=i,
                     name=getattr(site, "name", f"site[{i}]"),
                     surfaces=surfaces,
-                    stebbs_annual_mean_null=stebbs_annual_mean_null,
                 )
             )
         return defaulted_null_issues(

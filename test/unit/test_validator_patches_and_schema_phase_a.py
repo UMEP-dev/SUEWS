@@ -257,9 +257,9 @@ def test_schema_driven_phase_a_needs_no_sample_config_and_does_not_pad_optional_
 
     assert not report.has_errors
     missing_paths = {
-        i.yaml_path for i in report.issues if i.code == "A.MISSING_PARAM"
+        i.yaml_path for i in report.issues if i.raw_code == "A.MISSING_PARAM"
     }
-    extra_paths = {i.yaml_path for i in report.issues if i.code == "A.EXTRA_PARAM"}
+    extra_paths = {i.yaml_path for i in report.issues if i.raw_code == "A.EXTRA_PARAM"}
     assert "model.control.start_time" not in missing_paths
     assert "sites[0].properties.conductance.g_max" in missing_paths
     assert "sites[0].properties.bogus_extra_field" in extra_paths
@@ -295,7 +295,8 @@ def test_schema_driven_phase_a_pads_only_critical_missing_physics(
 
     assert report.has_errors
     assert any(
-        i.code == "A.MISSING_PARAM.CRITICAL"
+        i.raw_code == "A.MISSING_PARAM.CRITICAL"
+        and i.code == "schema_completeness"
         and i.yaml_path == "model.physics.net_radiation"
         for i in report.issues
     )
@@ -682,7 +683,9 @@ def test_phase_a_rejects_out_of_range_nlayer_as_error(
     assert env["status"] == "error"
     phase_a_rep = env["data"]["validation_report"]["phases"][0]
     assert phase_a_rep["status"] == "FAILED"
-    nlayer_issues = [i for i in phase_a_rep["issues"] if i["code"] == "A.NLAYER_LIMIT"]
+    nlayer_issues = [
+        i for i in phase_a_rep["issues"] if i.get("legacy_code") == "A.NLAYER_LIMIT"
+    ]
     assert len(nlayer_issues) == 1
     assert nlayer_issues[0]["severity"] == "ERROR"
 

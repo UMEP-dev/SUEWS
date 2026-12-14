@@ -222,7 +222,8 @@ def test_route_gives_the_loader_verdict(loader_case, route: str) -> None:
         # Graph failures become a structured INVALID_DOCUMENT refusal on validate_config.
         report = validate_config(path, forcing="on")
         assert report.verdict == "cannot_run"
-        assert [i.code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
+        assert [i.code for i in report.errors] == ["invalid_document"]
+        assert [i.legacy_code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
         assert report.errors[0].verdict == "needs_input"
         assert "recursive alias" in report.errors[0].message
         return
@@ -290,8 +291,8 @@ def test_the_sweep_covers_most_of_the_rename_table() -> None:
 # The entry conversion itself: one notice, one error, every route.
 # ---------------------------------------------------------------------------
 
-_CONVERTED = ".PIPELINE.SCHEMA_CONVERTED"
-_UNREADABLE = ".PIPELINE.SCHEMA_VERSION"
+_CONVERTED = "schema_converted"
+_UNREADABLE = "schema_version"
 _STAGED = ("A", "B", "C", "AB", "AC", "BC")
 
 
@@ -350,7 +351,7 @@ def test_library_reports_one_notice_for_an_older_label(tmp_path: Path) -> None:
     path = _write(tmp_path, _forcing_file, "2026.5")
     report = validate_config(path)
     codes = [issue.code for issue in report.warnings]
-    assert sum(code.endswith(_CONVERTED) for code in codes) == 1, codes
+    assert codes.count(_CONVERTED) == 1, codes
     assert report.verdict != "cannot_run"
 
 
@@ -360,7 +361,7 @@ def test_mapping_input_is_converted_and_left_unchanged(tmp_path: Path) -> None:
     before = copy.deepcopy(cfg)
     report = validate_config(cfg)
     assert cfg == before
-    assert sum(i.code.endswith(_CONVERTED) for i in report.warnings) == 1
+    assert sum(i.code == _CONVERTED for i in report.warnings) == 1
     assert report.verdict != "cannot_run"
 
 
@@ -371,7 +372,7 @@ def test_command_reports_one_notice_for_an_older_label(
     path = _write(tmp_path, _forcing_file, "2026.5")
     exit_code, envelope = _cli_json(path, *extra)
     codes = _report_codes(envelope)
-    assert sum(code.endswith(_CONVERTED) for code in codes) == 1, codes
+    assert codes.count(_CONVERTED) == 1, codes
     assert exit_code == 0, envelope["errors"]
 
 
@@ -396,7 +397,7 @@ def test_staged_routes_convert_an_older_label_at_the_entry(
     path = _write(tmp_path, _soildepth, "2026.5")
     _exit_code, envelope = _cli_json(path, "-p", pipeline, "--mode", "dev")
     codes = _report_codes(envelope)
-    assert sum(code.endswith(_CONVERTED) for code in codes) == 1, codes
+    assert codes.count(_CONVERTED) == 1, codes
     assert not any("EXTRA_PARAM" in code for code in codes), codes
     updated = yaml.safe_load(
         Path(envelope["data"]["updated_yaml"]).read_text(encoding="utf-8")
@@ -416,15 +417,15 @@ def test_library_staged_route_converts_like_the_in_memory_route(
         in_memory = validate_config(path, pipeline="A")
     for report in (staged, in_memory):
         codes = [issue.code for issue in report.warnings]
-        assert sum(code.endswith(_CONVERTED) for code in codes) == 1, codes
-        assert not any("EXTRA_PARAM" in issue.code for issue in report.issues)
+        assert codes.count(_CONVERTED) == 1, codes
+        assert not any("EXTRA_PARAM" in issue.raw_code for issue in report.issues)
 
 
 def test_unreadable_label_is_one_error_on_the_library(tmp_path: Path) -> None:
     path = _write(tmp_path, _unchanged, "2099.1")
     report = validate_config(path)
     assert report.verdict == "cannot_run"
-    assert [issue.code for issue in report.errors] == ["A.PIPELINE.SCHEMA_VERSION"]
+    assert [issue.code for issue in report.errors] == [_UNREADABLE]
 
 
 @pytest.mark.parametrize("extra", [[], *(["-p", p] for p in _STAGED)])
@@ -435,7 +436,7 @@ def test_unreadable_label_is_one_error_on_the_command(
     exit_code, envelope = _cli_json(path, "--mode", "dev", *extra)
     codes = _report_codes(envelope)
     assert exit_code == 1
-    assert len(codes) == 1 and codes[0].endswith(_UNREADABLE), codes
+    assert codes == [_UNREADABLE], codes
 
 
 def _unknown_site_key(cfg: dict) -> None:
@@ -449,7 +450,7 @@ def test_library_refusal_names_the_label_the_user_wrote(tmp_path: Path) -> None:
     """The model check sees the entry's source label, as the loader does."""
     path = _write(tmp_path, _unknown_site_key, "2026.1")
     report = validate_config(path)
-    hints = [i.message for i in report.issues if i.code == "C.SCHEMA_DRIFT_HINT"]
+    hints = [i.message for i in report.issues if i.raw_code == "C.SCHEMA_DRIFT_HINT"]
     assert len(hints) == 1, hints
     assert _LABEL_HINT in hints[0]
 
@@ -466,7 +467,7 @@ def test_command_refusal_names_the_label_the_user_wrote(
         issue["message"]
         for phase in phases
         for issue in phase["issues"]
-        if issue["code"] == "C.SCHEMA_DRIFT_HINT"
+        if (issue.get("legacy_code") or issue["code"]) == "C.SCHEMA_DRIFT_HINT"
     ]
     assert len(hints) == 1, hints
     assert _LABEL_HINT in hints[0]
@@ -492,5 +493,5 @@ def test_written_route_keeps_the_notice_when_the_mode_gate_stops_it(
     for report in (in_memory, written):
         assert report.verdict == "cannot_run"
         codes = [issue.code for issue in report.issues]
-        assert sum(code.endswith(_CONVERTED) for code in codes) == 1, codes
-        assert any("RESTRICTED" in code for code in codes), codes
+        assert codes.count(_CONVERTED) == 1, codes
+        assert "experimental_features" in codes, codes

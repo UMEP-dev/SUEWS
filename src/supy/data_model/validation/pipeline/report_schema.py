@@ -66,8 +66,10 @@ VALID_PHASES = frozenset({"A", "B", "C"})
 class Issue:
     """One discrete validator finding.
 
-    ``code`` is a stable dotted slug ``<phase>.<category>.<parameter>``
-    that downstream tooling can match on without reading ``message``.
+    ``code`` is the canonical ``rule_id`` when present (gh#2681). The previous
+    ``A.``/``B.``/``C.`` or category-prefixed code is preserved in
+    ``legacy_code`` as a compatibility alias until the next formal release
+    (gh#2624).
     """
 
     phase: str
@@ -82,6 +84,7 @@ class Issue:
     applied_fix: bool = False
     verdict: Optional[str] = None
     rule_id: Optional[str] = None
+    legacy_code: Optional[str] = None
 
     def __post_init__(self) -> None:
         if self.phase not in VALID_PHASES:
@@ -106,9 +109,89 @@ class Issue:
                 raise ValueError(
                     f"Invalid verdict {self.verdict!r}; expected one of {sorted(valid_verdicts)}"
                 )
+        if isinstance(self.rule_id, str) and self.rule_id.strip():
+            rid = self.rule_id.strip()
+            self.rule_id = rid
+            if self.legacy_code is None and self.code and self.code != rid:
+                self.legacy_code = self.code
+            self.code = rid
+
+    @property
+    def raw_code(self) -> str:
+        """Return the legacy sub-code when present, otherwise ``code``."""
+        return self.legacy_code or self.code
+
+    def matches_code(self, code: str) -> bool:
+        """Return True if *code* matches either canonical ``code`` or ``legacy_code``."""
+        return self.code == code or self.legacy_code == code
+
+    def to_finding_dict(self) -> dict:
+        """Return the phase-free unified finding representation (gh#2681)."""
+        entry: dict[str, Any] = {
+            "code": self.code,
+            "rule_id": self.rule_id,
+            "severity": self.severity,
+            "message": self.message,
+            "yaml_path": self.yaml_path,
+            "site_gridid": self.site_gridid,
+            "site_index": self.site_index,
+            "category": self.category,
+            "suggested_value": self.suggested_value,
+            "applied_fix": self.applied_fix,
+            "verdict": self.verdict,
+        }
+        if self.legacy_code is not None:
+            entry["legacy_code"] = self.legacy_code
+        return entry
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+
+# Compatibility alias lookup from legacy A./B./C. and pipeline finding codes
+# to canonical rule IDs (scheduled for removal in gh#2624).
+LEGACY_CODE_ALIASES: Mapping[str, str] = {
+    "A.MISSING_PARAM": "schema_completeness",
+    "A.MISSING_PARAM.CRITICAL": "schema_completeness",
+    "A.EXTRA_PARAM": "schema_completeness",
+    "A.DIMENSION_MISMATCH": "vertical_layer_dimensions",
+    "A.NLAYER_LIMIT": "vertical_layer_dimensions",
+    "A.FORCING": "forcing_data",
+    "A.PIPELINE.FILE_NOT_FOUND": "file_not_found",
+    "A.PIPELINE.MISSING_YAML": "missing_yaml",
+    "A.PIPELINE.MALFORMED_YAML_HEADER": "malformed_yaml_header",
+    "A.PIPELINE.MISSING_REPORT": "missing_report",
+    "A.PIPELINE.YAML_PARSE_ERROR": "yaml_parse_error",
+    "A.PIPELINE.YAML_NOT_MAPPING": "yaml_not_mapping",
+    "A.PIPELINE.SCHEMA_VERSION": "schema_version",
+    "A.PIPELINE.SCHEMA_CONVERTED": "schema_converted",
+    "A.PIPELINE.INVALID_DOCUMENT": "invalid_document",
+    "A.PIPELINE.SPELLING_CLASH": "spelling_clash",
+    "B.PIPELINE.MISSING_YAML": "missing_yaml",
+    "B.PIPELINE.MISSING_REPORT": "missing_report",
+    "B.PIPELINE.SCHEMA_CONVERTED": "schema_converted",
+    "C.PIPELINE.FILE_NOT_FOUND": "file_not_found",
+    "C.PIPELINE.YAML_PARSE_ERROR": "yaml_parse_error",
+    "C.PIPELINE.YAML_NOT_MAPPING": "yaml_not_mapping",
+    "C.PIPELINE.SCHEMA_VERSION": "schema_version",
+    "C.PIPELINE.SCHEMA_CONVERTED": "schema_converted",
+    "C.PIPELINE.INVALID_DOCUMENT": "invalid_document",
+    "C.PIPELINE.SPELLING_CLASH": "spelling_clash",
+    "C.RUNTIME.BACKEND_UNAVAILABLE": "backend_readiness",
+    "C.RUNTIME.RUN_PERIOD": "run_period",
+    "C.RUNTIME.RESTART_READINESS": "restart_readiness",
+    "C.VALIDATION_SUMMARY": "pydantic_model",
+    "MODE.PUBLIC.RESTRICTED_FEATURE": "experimental_features",
+    "PIPELINE.CLEANUP_WARNING": "cleanup_warning",
+    "STRUCTURE.VERTICAL_LAYER_DIMENSIONS": "vertical_layer_dimensions",
+    "STRUCTURE.VERTICAL_LAYER_INPUT": "vertical_layer_dimensions",
+    "VALIDATOR.INVALID_FIELD_VALUE": "invalid_field_value",
+}
+
+
+def resolve_legacy_code(code: str) -> str:
+    """Resolve a legacy ``A.``/``B.``/``C.`` finding code to its canonical ``rule_id``."""
+    return LEGACY_CODE_ALIASES.get(code, code)
 
 
 @dataclass
@@ -139,7 +222,7 @@ class PhaseReport:
                 if rid and rid not in found:
                     found.append(str(rid))
         for issue in self.issues:
-            if issue.verdict == "incomplete" or issue.code.startswith(
+            if issue.verdict == "incomplete" or issue.raw_code.startswith(
                 "VALIDATOR.RULE_FAILED."
             ):
                 rid = issue.rule_id or issue.yaml_path or issue.code
@@ -205,7 +288,7 @@ class PhaseReport:
             if issue.severity != SEVERITY_ERROR
             and (
                 issue.verdict in {"needs_input", "incomplete"}
-                or issue.code.startswith("VALIDATOR.RULE_FAILED.")
+                or issue.raw_code.startswith("VALIDATOR.RULE_FAILED.")
                 or (
                     issue.rule_id is not None
                     and issue.rule_id in rule_level_blocking_ids
@@ -323,7 +406,7 @@ class ValidationReport:
         )
 
         parse_failed = any(
-            i.code.endswith((".YAML_PARSE_ERROR", ".YAML_NOT_MAPPING", ".FILE_NOT_FOUND"))
+            i.raw_code.endswith((".YAML_PARSE_ERROR", ".YAML_NOT_MAPPING", ".FILE_NOT_FOUND"))
             for i in self.issues
             if i.severity == SEVERITY_ERROR
         )
@@ -446,10 +529,16 @@ class ValidationReport:
             ),
         )
 
+    @property
+    def findings(self) -> list[dict[str, Any]]:
+        """Phase-free unified findings list across all executed checks (gh#2681)."""
+        return [issue.to_finding_dict() for issue in self.issues]
+
     def to_dict(self) -> dict:
         return {
             "overall_status": self.overall_status,
             "verdict": self.verdict,
+            "findings": self.findings,
             "phases": [p.to_dict() for p in self.phases],
         }
 
@@ -547,11 +636,6 @@ def finding_identity_key(
         site_index=issue.site_index,
         gridid_to_index=gridid_to_index,
     )
-    if rule_id == "stebbs_ten_minute_profiles_complete" and path.endswith((
-        ".working_day",
-        ".holiday",
-    )):
-        path = path.rsplit(".", 1)[0]
     return (rule_id, path)
 
 
@@ -763,7 +847,7 @@ def merge_phase_findings(
                     rule_id == "vertical_layer_dimensions"
                     and phases[existing[0]].phase == "A"
                     and phase_rep.phase == "B"
-                    and issue.code != "STRUCTURE.VERTICAL_LAYER_DIMENSIONS"
+                    and issue.raw_code != "STRUCTURE.VERTICAL_LAYER_DIMENSIONS"
                 )
             ):
                 if _promote_duplicate_targets(existing[1], issue):

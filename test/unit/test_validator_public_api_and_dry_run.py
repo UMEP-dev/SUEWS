@@ -92,7 +92,7 @@ def test_supy_validate_config_accepts_path_dict_and_model_without_writes(
         assert report.errors == []
         assert [p.phase for p in report.phases] == ["A", "B", "C"]
         payload = report.to_dict()
-        assert set(payload.keys()) == {"overall_status", "verdict", "phases"}
+        assert set(payload.keys()) == {"overall_status", "verdict", "findings", "phases"}
         assert payload["verdict"] == "config_runnable"
         rendered = report.to_text()
         assert "# SUEWS Validation Report" in rendered
@@ -108,7 +108,9 @@ def test_validate_config_catches_phase_b_scientific_error_and_public_mode(
     pub_report = validate_config(stebbs_cfg, mode="public", forcing="off")
     assert not pub_report.is_valid
     assert any(
-        i.code == "MODE.PUBLIC.RESTRICTED_FEATURE" for i in pub_report.errors
+        i.code == "experimental_features"
+        and i.legacy_code == "MODE.PUBLIC.RESTRICTED_FEATURE"
+        for i in pub_report.errors
     )
 
     # 2. Phase B scientific error in dev mode (STEBBS internal_shading=1 without factor).
@@ -258,7 +260,7 @@ def test_public_api_and_cli_dry_run_handle_malformed_and_incomplete_inputs(
         assert rep.has_errors
         assert not rep.is_valid
         assert not any(
-            i.code.startswith("VALIDATOR.RULE_FAILED") for i in rep.issues
+            i.raw_code.startswith("VALIDATOR.RULE_FAILED") for i in rep.issues
         ), rep.issues
 
     # 2. Empty YAML file fails cleanly in Phase A alone (not is_valid=True) and in CLI JSON dry-run.
@@ -266,7 +268,10 @@ def test_public_api_and_cli_dry_run_handle_malformed_and_incomplete_inputs(
     empty_yml.write_text("", encoding="utf-8")
     rep_empty_a = supy.validate_config(empty_yml, pipeline="A", forcing="off")
     assert rep_empty_a.has_errors
-    assert any(i.code == "A.PIPELINE.YAML_NOT_MAPPING" for i in rep_empty_a.errors)
+    assert any(
+        i.code == "yaml_not_mapping" and i.legacy_code == "A.PIPELINE.YAML_NOT_MAPPING"
+        for i in rep_empty_a.errors
+    )
 
     cli_empty = CliRunner().invoke(
         validate_cli,
@@ -281,7 +286,10 @@ def test_public_api_and_cli_dry_run_handle_malformed_and_incomplete_inputs(
     bad_utf8.write_bytes(b"\xff\xfe\x00")
     rep_utf8 = supy.validate_config(bad_utf8, pipeline="ABC", forcing="off")
     assert rep_utf8.has_errors
-    assert any(i.code == "A.PIPELINE.READ_ERROR" for i in rep_utf8.errors)
+    assert any(
+        i.code == "read_error" and i.legacy_code == "A.PIPELINE.READ_ERROR"
+        for i in rep_utf8.errors
+    )
 
     # 4. Invalid snow_use string does not crash public-mode checks across Python API or CLI JSON.
     bad_snow = tmp_path / "bad_snow.yml"
@@ -343,7 +351,11 @@ def test_round2_parity_staged_policy_legacy_phase_b_frozen_tuples_and_norm_error
         write_outputs=True,
     )
     assert staged_rep.has_errors
-    assert any(i.code == "MODE.PUBLIC.RESTRICTED_FEATURE" for i in staged_rep.errors)
+    assert any(
+        i.code == "experimental_features"
+        and i.legacy_code == "MODE.PUBLIC.RESTRICTED_FEATURE"
+        for i in staged_rep.errors
+    )
     pub_txt = (tmp_path / "report_stebbs_public.txt").read_text(encoding="utf-8")
     pub_json = json.loads(
         (tmp_path / "report_stebbs_public.json").read_text(encoding="utf-8")
@@ -352,7 +364,8 @@ def test_round2_parity_staged_policy_legacy_phase_b_frozen_tuples_and_norm_error
     assert "STEBBS" in pub_txt
     assert pub_json["overall_status"] == "FAILED"
     assert any(
-        issue["code"] == "MODE.PUBLIC.RESTRICTED_FEATURE"
+        issue["code"] == "experimental_features"
+        and issue.get("legacy_code") == "MODE.PUBLIC.RESTRICTED_FEATURE"
         for phase in pub_json["phases"]
         for issue in phase["issues"]
     )
@@ -420,7 +433,10 @@ def test_round3_parity_norm_errors_missing_physics_nlayer_and_cli_continue(
         no_physics, pipeline="ABC", mode="public", forcing="off", science_fixes="off"
     )
     assert rep_no_phys.has_errors
-    assert any(i.code == "A.MISSING_PARAM.CRITICAL" for i in rep_no_phys.errors)
+    assert any(
+        i.code == "schema_completeness" and i.legacy_code == "A.MISSING_PARAM.CRITICAL"
+        for i in rep_no_phys.errors
+    )
 
     # 4. Oversized nlayer (e.g. 10**30) under active vertical_layers (EHC) returns structured Phase A limit error, never OverflowError.
     huge_nlayer = _load_sample_dict()
@@ -429,12 +445,18 @@ def test_round3_parity_norm_errors_missing_physics_nlayer_and_cli_continue(
     rep_huge_a = supy.validate_config(
         huge_nlayer, pipeline="A", mode="public", forcing="off", science_fixes="off"
     )
-    assert any(i.code == "A.NLAYER_LIMIT" for i in rep_huge_a.issues)
+    assert any(
+        i.code == "vertical_layer_dimensions" and i.legacy_code == "A.NLAYER_LIMIT"
+        for i in rep_huge_a.issues
+    )
     rep_huge = supy.validate_config(
         huge_nlayer, pipeline="ABC", mode="public", forcing="off", science_fixes="off"
     )
     assert rep_huge.has_errors
-    assert any(i.code == "A.NLAYER_LIMIT" for i in rep_huge.issues)
+    assert any(
+        i.code == "vertical_layer_dimensions" and i.legacy_code == "A.NLAYER_LIMIT"
+        for i in rep_huge.issues
+    )
 
     # 5. CLI --mode public --continue-on-error runs downstream phases alongside policy restriction.
     snow_cfg = _load_sample_dict()
@@ -466,7 +488,7 @@ def test_round3_parity_norm_errors_missing_physics_nlayer_and_cli_continue(
         for p in cont_payload["data"]["validation_report"]["phases"]
         for i in p["issues"]
     ]
-    assert "MODE.PUBLIC.RESTRICTED_FEATURE" in all_codes
+    assert "experimental_features" in all_codes
 
 
 def test_validate_config_handles_null_bounds_with_and_without_forcing(
@@ -527,7 +549,10 @@ def test_in_memory_and_staged_parity_for_non_mapping_bc_continue_and_to_text(
         list_yml, pipeline="BC", forcing="off", science_fixes="off", write_outputs=True
     )
     assert rep_mem_bc.has_errors
-    assert any(i.code == "B.PIPELINE.YAML_NOT_MAPPING" for i in rep_mem_bc.errors)
+    assert any(
+        i.code == "yaml_not_mapping" and i.legacy_code == "B.PIPELINE.YAML_NOT_MAPPING"
+        for i in rep_mem_bc.errors
+    )
     assert rep_stg_bc.has_errors
 
     # 2. Continuing after Phase A dimension error forwards the original unpadded data to Phase C.
@@ -575,7 +600,7 @@ def test_in_memory_and_staged_parity_for_non_mapping_bc_continue_and_to_text(
     assert rep_dev.is_valid
     assert "# Mode: Dev" in rep_dev.to_text()
     assert "# Mode: Public" in rep_dev.to_text(mode="public")
-    assert set(rep_dev.to_dict().keys()) == {"overall_status", "verdict", "phases"}
+    assert set(rep_dev.to_dict().keys()) == {"overall_status", "verdict", "findings", "phases"}
 
 
 @pytest.mark.medium  # CI measured about 21 CPU-s on the Linux reference runner.
@@ -619,16 +644,18 @@ def test_dry_run_respects_science_fixes_continue_on_error_and_two_site_identity(
     assert cont_res.exit_code == 1, cont_res.output
     stop_errors = json.loads(stop_res.stdout)["errors"]
     cont_errors = json.loads(cont_res.stdout)["errors"]
-    stop_phases = {err.get("phase") for err in stop_errors}
-    cont_phases = {err.get("phase") for err in cont_errors}
-    assert "B" not in stop_phases, stop_phases
-    assert "B" in cont_phases, cont_phases
+    assert all("phase" not in err for err in stop_errors)
+    assert all("phase" not in err for err in cont_errors)
+    stop_rules = {err.get("rule_id") for err in stop_errors}
+    cont_rules = {err.get("rule_id") for err in cont_errors}
+    assert "land_cover" not in stop_rules, stop_rules
+    assert "land_cover" in cont_rules, cont_rules
 
     # The model check comes after the structural and scientific checks, so
     # --stop-on-error never reaches it once Phase A has failed. The dry run
-    # reports the engine's model check, phase C (gh#2680).
+    # reports the engine's model check without phase labels (gh#2680, gh#2843).
     def _model_check_errors(errs):
-        return [err for err in errs if err.get("phase") == "C"]
+        return [err for err in errs if err.get("rule_id") == "pydantic_model"]
 
     assert not _model_check_errors(stop_errors), stop_errors
     assert _model_check_errors(cont_errors), cont_errors
@@ -707,7 +734,8 @@ def test_dry_run_respects_science_fixes_continue_on_error_and_two_site_identity(
     lat_errs = [
         err
         for err in two_env["errors"]
-        if err.get("phase") == "B" and "lat" in str(err.get("message", "")).lower()
+        if err.get("rule_id") == "geographic"
+        and "lat" in str(err.get("message", "")).lower()
     ]
     assert len(lat_errs) == 2, two_env["errors"]
     assert {err.get("site_index") for err in lat_errs} == {0, 1}, lat_errs
@@ -874,8 +902,9 @@ def test_dry_run_surfaces_skipped_seasonal_checks_warning(tmp_path: Path) -> Non
     assert env["data"]["is_valid"] is True
     assert any(
         isinstance(w, dict)
-        and w.get("phase") == "B"
-        and w.get("issue_code") == "SEASONAL.MODEL_CONTROL_START_TIME"
+        and "phase" not in w
+        and w.get("issue_code") == "seasonal_bounds_unavailable"
+        and w.get("legacy_code") == "SEASONAL.MODEL_CONTROL_START_TIME"
         for w in env["warnings"]
     ), env["warnings"]
 
@@ -969,7 +998,8 @@ def test_omitted_model_root_rejected_across_pipelines(
         report = supy.validate_config(omitted, pipeline=pipeline, forcing="off")
         assert not report.is_valid, (pipeline, report.to_text())
         assert any(
-            i.code.startswith("C.MISSING_PARAM.") or i.code == "A.MISSING_PARAM.CRITICAL"
+            i.raw_code.startswith("C.MISSING_PARAM.")
+            or i.raw_code == "A.MISSING_PARAM.CRITICAL"
             for i in report.errors
         ), report.errors
 
@@ -983,7 +1013,8 @@ def test_omitted_model_root_rejected_across_pipelines(
     )
     assert not staged_report.is_valid, (pipeline, staged_report.to_text())
     assert any(
-        i.code.startswith("C.MISSING_PARAM.") or i.code == "A.MISSING_PARAM.CRITICAL"
+        i.raw_code.startswith("C.MISSING_PARAM.")
+        or i.raw_code == "A.MISSING_PARAM.CRITICAL"
         for i in staged_report.errors
     ), staged_report.errors
 
@@ -1050,7 +1081,9 @@ def test_invalid_unquoted_yaml_date_returns_structured_error_across_api_and_cli(
             )
             assert not rep.is_valid, (mode, write_outputs)
             assert any(
-                i.code == "A.PIPELINE.YAML_PARSE_ERROR" for i in rep.errors
+                i.code == "yaml_parse_error"
+                and i.legacy_code == "A.PIPELINE.YAML_PARSE_ERROR"
+                for i in rep.errors
             ), rep.errors
 
     # 2. CLI dry-run (-p ABC and -p C) across both JSON and table output formats.
@@ -1138,8 +1171,10 @@ def test_dry_run_preserves_spartacus_land_cover_morphology_warnings(
         cfg_path, pipeline="ABC", mode="public", forcing="off"
     )
     py_codes = {w.code for w in py_report.warnings}
-    assert "LAND_COVER.LAND_COVER_BLDGS_SFR" in py_codes, py_codes
-    assert "LAND_COVER.LAND_COVER_TREE_SFR" in py_codes, py_codes
+    py_legacy = {w.raw_code for w in py_report.warnings}
+    assert "land_cover" in py_codes, py_codes
+    assert "LAND_COVER.LAND_COVER_BLDGS_SFR" in py_legacy, py_legacy
+    assert "LAND_COVER.LAND_COVER_TREE_SFR" in py_legacy, py_legacy
 
     cli_res = CliRunner().invoke(
         validate_cli,
@@ -1150,8 +1185,12 @@ def test_dry_run_preserves_spartacus_land_cover_morphology_warnings(
     warn_codes = {
         w.get("issue_code") for w in envelope["warnings"] if isinstance(w, dict)
     }
-    assert "LAND_COVER.LAND_COVER_BLDGS_SFR" in warn_codes, envelope["warnings"]
-    assert "LAND_COVER.LAND_COVER_TREE_SFR" in warn_codes, envelope["warnings"]
+    warn_legacy = {
+        w.get("legacy_code") for w in envelope["warnings"] if isinstance(w, dict)
+    }
+    assert "land_cover" in warn_codes, envelope["warnings"]
+    assert "LAND_COVER.LAND_COVER_BLDGS_SFR" in warn_legacy, envelope["warnings"]
+    assert "LAND_COVER.LAND_COVER_TREE_SFR" in warn_legacy, envelope["warnings"]
 
 
 def test_symlink_config_resolves_same_forcing_for_in_memory_and_staged(

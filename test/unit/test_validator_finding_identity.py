@@ -200,7 +200,6 @@ def test_scheduled_setpoint_profile_reports_missing_and_invalid_slot_together() 
     doc = _sample_dict()
     doc["model"]["physics"]["stebbs"] = {
         "enabled": {"value": True},
-        "parameters": {"value": "provided"},
         "setpoint": {"value": 2},
     }
     day = {str(step): 20.0 for step in range(1, 144)}  # step 144 omitted
@@ -211,7 +210,7 @@ def test_scheduled_setpoint_profile_reports_missing_and_invalid_slot_together() 
         "working_day": day,
         "holiday": {str(step): 20.0 for step in range(1, 145)},
     }
-    report = validate_config(doc, mode="dev", forcing="off")
+    report = validate_config(doc, mode="public", forcing="off")
     profile_errors = [
         i
         for i in report.errors
@@ -229,7 +228,6 @@ def test_scheduled_setpoint_profile_retains_null_and_invalid_slot_together() -> 
     doc = _sample_dict()
     doc["model"]["physics"]["stebbs"] = {
         "enabled": {"value": True},
-        "parameters": {"value": "provided"},
         "setpoint": {"value": 2},
     }
     day = {str(step): 20.0 for step in range(1, 145)}
@@ -241,7 +239,7 @@ def test_scheduled_setpoint_profile_retains_null_and_invalid_slot_together() -> 
         "working_day": day,
         "holiday": {str(step): 20.0 for step in range(1, 145)},
     }
-    report = validate_config(doc, mode="dev", forcing="off")
+    report = validate_config(doc, mode="public", forcing="off")
     profile_errors = [
         i
         for i in report.errors
@@ -521,3 +519,159 @@ def test_written_path_preserves_public_alias_in_current_document(
         by_identity.setdefault(key, set()).add(phase)
     cross_phase_dups = {k: v for k, v in by_identity.items() if len(v) > 1}
     assert not cross_phase_dups, f"Cross-phase duplicate keys: {cross_phase_dups}"
+
+
+def test_issue_code_equals_rule_id_with_legacy_alias_and_phase_free_findings() -> None:
+    """Every finding has ``code == rule_id``, keeps ``legacy_code``, and omits ``phase`` in ``findings``."""
+    from supy.data_model.validation import resolve_legacy_code  # ruff: ignore[import-outside-top-level]
+
+    assert resolve_legacy_code("A.MISSING_PARAM") == "schema_completeness"
+    assert resolve_legacy_code("A.FORCING") == "forcing_data"
+
+    doc = _sample_dict()
+    doc["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] = {"value": 0.9}
+    report = validate_config(doc, mode="dev", forcing="off")
+    assert report.errors
+    for issue in report.issues:
+        assert issue.rule_id
+        assert issue.code == issue.rule_id
+        if issue.legacy_code is not None:
+            assert issue.matches_code(issue.legacy_code)
+            assert issue.matches_code(issue.code)
+
+    findings = report.findings
+    assert findings == report.to_dict()["findings"]
+    assert len(findings) == len(report.issues)
+    for finding in findings:
+        assert "phase" not in finding
+        assert finding["code"] == finding["rule_id"]
+
+
+def test_library_and_cli_json_emit_identical_phase_free_findings(tmp_path: Path) -> None:
+    """``validate_config`` and ``suews validate --format json`` list identical phase-free findings."""
+    import json  # ruff: ignore[import-outside-top-level]
+    from click.testing import CliRunner  # ruff: ignore[import-outside-top-level]
+    from supy.cmd.validate_config import cli as validate_cli  # ruff: ignore[import-outside-top-level]
+
+    doc = _sample_dict()
+    doc["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] = {"value": 0.9}
+    cfg_path = tmp_path / "sfr_bad.yml"
+    cfg_path.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+
+    lib_report = validate_config(cfg_path, mode="dev", forcing="off")
+    lib_errors, lib_warnings = lib_report.partition_findings()
+
+    runner = CliRunner()
+    res = runner.invoke(
+        validate_cli,
+        ["--format", "json", "--mode", "dev", "--forcing", "off", str(cfg_path)],
+    )
+    assert res.exit_code == 1, res.output
+    payload = json.loads(res.output)
+    assert payload["data"]["findings"] == lib_report.findings
+    assert payload["data"]["validation_report"]["findings"] == lib_report.findings
+    assert all("phase" not in f for f in payload["data"]["findings"])
+    assert all("phase" not in e for e in payload["errors"])
+    assert [
+        (e["code"], e["rule_id"], e["yaml_path"], e["message"])
+        for e in payload["errors"]
+    ] == [
+        (i.code, i.rule_id, i.yaml_path, i.message)
+        for i in lib_errors
+    ]
+
+    dry_res = runner.invoke(
+        validate_cli,
+        ["--dry-run", "--format", "json", "--mode", "dev", "--forcing", "off", str(cfg_path)],
+    )
+    assert dry_res.exit_code == 1, dry_res.output
+    dry_payload = json.loads(dry_res.output)
+    file_entry = dry_payload["data"]["files"][0]
+    assert file_entry["findings"] == lib_report.findings
+    assert all("phase" not in e for e in dry_payload["errors"])
+    assert all("phase" not in w for w in dry_payload.get("warnings") or [])
+    assert len(dry_payload.get("warnings") or []) == len(lib_warnings)
+
+
+def test_scheduled_profile_nan_and_hot_slots_both_survive() -> None:
+    """A day with ``'NaN'`` at step 1 and ``'hot'`` at step 2 retains both distinct faults."""
+    doc = _sample_dict()
+    doc["model"]["physics"]["stebbs"] = {
+        "enabled": {"value": True},
+        "setpoint": {"value": 2},
+    }
+    day = {str(step): 20.0 for step in range(1, 145)}
+    day["1"] = "NaN"
+    day["2"] = "hot"
+    doc["sites"][0]["properties"]["building_archetype"][
+        "profile_setpoint_temperature_heating_air"
+    ] = {
+        "working_day": day,
+        "holiday": {str(step): 20.0 for step in range(1, 145)},
+    }
+    report = validate_config(doc, mode="public", forcing="off")
+    profile_errors = [
+        i
+        for i in report.errors
+        if "profile_setpoint_temperature_heating_air" in (i.yaml_path or "")
+        or "profile_setpoint_temperature_heating_air" in i.message
+    ]
+    nan_hits = [i for i in profile_errors if "'NaN'" in i.message]
+    hot_hits = [i for i in profile_errors if "'hot'" in i.message]
+    assert len(nan_hits) == 1, profile_errors
+    assert len(hot_hits) == 1, profile_errors
+
+
+def test_active_paved_missing_field_and_structured_model_validators() -> None:
+    """Active paved null deduplicates under ``land_cover``; physics/roughness/faut/evals stay consistent."""
+    # 1. Active paved missing hydraulic conductivity -> reported once under land_cover
+    paved_doc = _sample_dict()
+    paved_doc["sites"][0]["properties"]["land_cover"]["paved"][
+        "saturated_hydraulic_conductivity"
+    ] = None
+    paved_report = validate_config(paved_doc, mode="dev", forcing="off")
+    paved_hits = [
+        i
+        for i in paved_report.errors
+        if "saturated_hydraulic_conductivity" in (i.yaml_path or "")
+        or "saturated_hydraulic_conductivity" in i.message
+    ]
+    assert len(paved_hits) == 1, paved_hits
+    assert paved_hits[0].rule_id == "land_cover"
+
+    # 2. Roughness ordering (z0m_in >= zdm_in) -> single finding under roughness_length_order
+    rough_doc = _sample_dict()
+    rough_doc["model"]["physics"]["roughness_momentum"] = {"value": 1}
+    rough_doc["sites"][0]["properties"]["z0m_in"] = {"value": 2.0}
+    rough_doc["sites"][0]["properties"]["zdm_in"] = {"value": 1.0}
+    rough_report = validate_config(rough_doc, mode="dev", forcing="off")
+    rough_hits = [i for i in rough_report.errors if i.rule_id == "roughness_length_order"]
+    assert len(rough_hits) == 1, rough_hits
+
+    # 3. Mutated invalid irrigation faut triggers StructuredRuleError under irrigation_engine_inputs_present
+    from supy.data_model.core.config import SUEWSConfig  # ruff: ignore[import-outside-top-level]
+    from supy.data_model.core.field_errors import StructuredRuleError  # ruff: ignore[import-outside-top-level]
+
+    cfg = SUEWSConfig.from_dict(_sample_dict())
+    cfg.sites[0].properties.irrigation.daywat.monday = 1.0
+    object.__setattr__(cfg.sites[0].properties.irrigation.faut, "value", 1.5)
+    with pytest.raises(StructuredRuleError) as exc_info:
+        cfg.validate_scheme_gated_parameters()
+    assert any(
+        f.rule_id == "irrigation_engine_inputs_present" and "faut" in (f.path or "")
+        for f in exc_info.value.findings
+    ), exc_info.value.findings
+
+    # 4. Retained active_scheme_nulls error in Phase C keeps non-zero blocking evaluation
+    ohm_doc = _sample_dict()
+    ohm_doc["sites"][0]["properties"]["land_cover"]["paved"][
+        "ohm_threshold_summer_winter"
+    ] = None
+    ohm_report = validate_config(ohm_doc, mode="dev", forcing="off")
+    asn_evals = [
+        rec
+        for rec in ohm_report.rule_evaluations
+        if isinstance(rec, dict) and rec.get("rule_id") == "active_scheme_nulls"
+    ]
+    assert asn_evals
+    assert any(rec.get("issue_count", 0) >= 1 and rec.get("blocks") for rec in asn_evals), asn_evals

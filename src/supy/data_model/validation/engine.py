@@ -891,7 +891,7 @@ def _load_source_in_memory(
         if pre_dump_err is not None and (
             not recover_live
             or any(
-                issue.code.endswith(".CONFIG_CONSISTENCY.INVALID_MODEL_STATE")
+                issue.raw_code.endswith(".CONFIG_CONSISTENCY.INVALID_MODEL_STATE")
                 and ": expected " in issue.message
                 for issue in pre_dump_err.issues
             )
@@ -2245,7 +2245,7 @@ def _append_unreported_invalid_switches(
         canonical_switch_path(issue.yaml_path)
         for phase_rep in phases
         for issue in phase_rep.issues
-        if issue.code == "VALIDATOR.INVALID_FIELD_VALUE" and issue.yaml_path
+        if issue.raw_code == "VALIDATOR.INVALID_FIELD_VALUE" and issue.yaml_path
     }
     missing = [
         exc
@@ -2329,7 +2329,7 @@ def _is_run_ready_completed(
         for issue in phase_rep.issues:
             if (
                 phase_a.RUNTIME_FORCING_WARNING in issue.message
-                or "RUNTIME" in issue.code.upper()
+                or "RUNTIME" in issue.raw_code.upper()
             ):
                 return False
     if isinstance(working_data, Mapping) and phase_a.forcing_file_is_runtime(
@@ -3059,14 +3059,14 @@ def _append_engine_contract(
                 issue.yaml_path
                 for issue in reported
                 if issue.yaml_path and (
-                    issue.code == "VALIDATOR.INVALID_FIELD_VALUE"
-                    or (issue.code or "").endswith(".INVALID_MODEL_STATE")
+                    issue.raw_code == "VALIDATOR.INVALID_FIELD_VALUE"
+                    or issue.raw_code.endswith(".INVALID_MODEL_STATE")
                 )
             ],
             skipped_rule_ids=[
                 issue.rule_id
                 for issue in reported
-                if (issue.code or "").startswith("VALIDATOR.RULE_SKIPPED.")
+                if issue.raw_code.startswith("VALIDATOR.RULE_SKIPPED.")
                 and issue.rule_id
             ],
             profile=profile,
@@ -3074,24 +3074,25 @@ def _append_engine_contract(
         phases[-1].issues.extend(ec_issues)
     else:
         ec_records = not_evaluated_engine_contract_records()
-        all_issues = [i for phase in phases for i in phase.issues]
-        reconciled: list[RuleEvaluationRecord] = []
-        for rec in ec_records:
-            hits = [i for i in all_issues if i.rule_id == rec.rule_id]
-            if hits:
-                blocking = any(i.severity == SEVERITY_ERROR for i in hits)
-                reconciled.append(
-                    RuleEvaluationRecord(
-                        rule_id=rec.rule_id,
-                        status="completed",
-                        verdict="needs_input" if blocking else "notice",
-                        blocks=blocking,
-                        issue_count=len(hits),
-                    )
+
+    all_issues = [i for phase in phases for i in phase.issues]
+    reconciled: list[RuleEvaluationRecord] = []
+    for rec in ec_records:
+        hits = [i for i in all_issues if i.rule_id == rec.rule_id]
+        if hits:
+            blocking = any(i.severity == SEVERITY_ERROR for i in hits)
+            reconciled.append(
+                RuleEvaluationRecord(
+                    rule_id=rec.rule_id,
+                    status="completed",
+                    verdict="needs_input" if blocking else "notice",
+                    blocks=blocking,
+                    issue_count=len(hits),
                 )
-            else:
-                reconciled.append(rec)
-        ec_records = reconciled
+            )
+        else:
+            reconciled.append(rec)
+    ec_records = reconciled
     # Readiness and recovery both attribute the handoff error to the model.
     retained = [
         i for phase in phases for i in phase.issues if i.rule_id == "pydantic_model"

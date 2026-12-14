@@ -296,7 +296,7 @@ def test_two_level_readiness_runtime_deferred_checkpoint_blocking_and_partial(
     )
     assert not api_bad_ckpt.is_valid
     assert api_bad_ckpt.verdict == "cannot_run"
-    assert any(i.code == "C.RUNTIME.RESTART_INVALID" for i in api_bad_ckpt.errors)
+    assert any(i.raw_code == "C.RUNTIME.RESTART_INVALID" for i in api_bad_ckpt.errors)
 
     # 3. Blocking config error -> cannot_run across dry-run and API.
     bad_data = _load_sample_dict()
@@ -455,7 +455,7 @@ def test_checkpoint_schema_and_stebbs_incompatibility_rejected_as_object_and_fil
         rep = validate_config(cfg_path, checkpoint=source_ckpt)
         assert not rep.is_valid
         assert rep.verdict == "cannot_run"
-        assert any(i.code == "C.RUNTIME.RESTART_INVALID" for i in rep.errors)
+        assert any(i.raw_code == "C.RUNTIME.RESTART_INVALID" for i in rep.errors)
 
     # 2. Current schema version 4 but incompatible STEBBS state schema version.
     bad_stebbs_state = {
@@ -480,7 +480,7 @@ def test_checkpoint_schema_and_stebbs_incompatibility_rejected_as_object_and_fil
         assert not rep.is_valid
         assert rep.verdict == "cannot_run"
         assert any(
-            i.code == "C.RUNTIME.RESTART_INVALID" and "stebbs_state" in i.message
+            i.raw_code == "C.RUNTIME.RESTART_INVALID" and "stebbs_state" in i.message
             for i in rep.errors
         )
 
@@ -504,7 +504,7 @@ def test_file_based_readiness_rejects_duplicate_gridiv(
     assert not rep_dup.is_valid
     assert rep_dup.verdict == "cannot_run"
     assert any(
-        i.code == "C.RUNTIME.RESTART_INVALID" and "Duplicate gridiv" in i.message
+        i.raw_code == "C.RUNTIME.RESTART_INVALID" and "Duplicate gridiv" in i.message
         for i in rep_dup.errors
     )
 
@@ -517,7 +517,7 @@ def test_file_based_readiness_rejects_duplicate_gridiv(
     assert not rep_omitted.is_valid
     assert rep_omitted.verdict == "cannot_run"
     assert any(
-        i.code == "C.RUNTIME.RESTART_INVALID" and "Duplicate gridiv" in i.message
+        i.raw_code == "C.RUNTIME.RESTART_INVALID" and "Duplicate gridiv" in i.message
         for i in rep_omitted.errors
     )
 
@@ -556,7 +556,7 @@ def test_file_based_readiness_enforces_streaming_output_preflight(
     assert not rep_prov.is_valid
     assert rep_prov.verdict == "cannot_run"
     assert any(
-        i.code == "C.RUNTIME.RESTART_INVALID" and "provisional" in i.message.lower()
+        i.raw_code == "C.RUNTIME.RESTART_INVALID" and "provisional" in i.message.lower()
         for i in rep_prov.errors
     )
     assert res_dry_prov.exit_code == 1
@@ -573,7 +573,7 @@ def test_file_based_readiness_enforces_streaming_output_preflight(
     assert not rep_empty.is_valid
     assert rep_empty.verdict == "cannot_run"
     assert any(
-        i.code == "C.RUNTIME.RESTART_INVALID" and "names no group" in i.message.lower()
+        i.raw_code == "C.RUNTIME.RESTART_INVALID" and "names no group" in i.message.lower()
         for i in rep_empty.errors
     )
 
@@ -703,7 +703,7 @@ def test_file_based_readiness_enforces_validate_for_engine_omitted_drainage_bloc
         assert not rep_api.is_valid
         assert rep_api.verdict == "cannot_run"
         assert any(
-            i.code == "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT"
+            i.raw_code == "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT"
             and "storage_drain_params" in i.message
             for i in rep_api.errors
         )
@@ -743,7 +743,8 @@ def test_file_based_readiness_enforces_validate_for_engine_omitted_drainage_bloc
         env_staged = json.loads(res_staged.stdout)
         assert env_staged["data"]["verdict"] == "cannot_run"
         assert any(
-            err.get("code") == "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT"
+            err.get("code") == "drainage_blocks_present"
+            and err.get("legacy_code") == "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT"
             and "storage_drain_params" in err.get("message", "")
             for err in env_staged["errors"]
         )
@@ -786,7 +787,8 @@ def test_staged_cli_readiness_evaluates_repaired_config_not_raw_input(
     env_bad = json.loads(res_bad.stdout)
     assert env_bad["data"]["verdict"] == "cannot_run"
     assert any(
-        err.get("code") == "C.RUNTIME.RESTART_INVALID"
+        err.get("legacy_code") == "C.RUNTIME.RESTART_INVALID"
+        and err.get("code") == "restart_readiness"
         and "names no group" in err.get("message", "").lower()
         for err in env_bad["errors"]
     )

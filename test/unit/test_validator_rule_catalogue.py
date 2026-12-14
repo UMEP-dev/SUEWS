@@ -172,8 +172,9 @@ def _non_pass_rule_issues(report: ValidationReport, rule_id: str) -> list[Any]:
 
 
 def _matches(issue: Any, severity: str, code: str) -> bool:
+    raw = issue.raw_code
     return issue.severity == severity and (
-        issue.code == code or issue.code.startswith(code + ",")
+        raw == code or raw.startswith(code + ",")
     )
 
 
@@ -508,7 +509,8 @@ def _forcing_missing_reports(
     cfg_path = _copy_short_sample_case(tmp_path / "forcing_missing", data)
     report = supy.validate_config(cfg_path, forcing="on", science_fixes="off")
     forcing_hits = _rule_issues(report, "forcing_data")
-    assert forcing_hits and {i.code for i in forcing_hits} == {"A.FORCING"}
+    assert forcing_hits and {i.code for i in forcing_hits} == {"forcing_data"}
+    assert {i.legacy_code for i in forcing_hits} == {"A.FORCING"}
     return report
 
 
@@ -561,8 +563,8 @@ def _restart_missing_checkpoint_reports(
         checkpoint=tmp_path / "missing_checkpoint.json",
     )
     restart_hits = _rule_issues(report, "restart_readiness")
-    assert [(i.code, i.yaml_path) for i in restart_hits] == [
-        ("C.RUNTIME.RESTART_INVALID", "checkpoint")
+    assert [(i.code, i.legacy_code, i.yaml_path) for i in restart_hits] == [
+        ("restart_readiness", "C.RUNTIME.RESTART_INVALID", "checkpoint")
     ]
     return report
 
@@ -1658,15 +1660,16 @@ def test_critical_physics_nulls_and_sum_kernel_fire_in_consistency_only_runs() -
         rep_clean = supy.validate_config(_load_sample_dict(), mode="dev", pipeline="C")
 
     null_hits = _rule_issues(rep_null, "critical_physics_nulls")
-    assert [(i.severity, i.code, i.yaml_path) for i in null_hits] == [
-        ("ERROR", "C.MISSING_PARAM.NET_RADIATION", "model.physics.net_radiation")
+    assert [(i.severity, i.code, i.legacy_code, i.yaml_path) for i in null_hits] == [
+        ("ERROR", "critical_physics_nulls", "C.MISSING_PARAM.NET_RADIATION", "model.physics.net_radiation")
     ]
     assert _evaluation(rep_null, "critical_physics_nulls")["blocks"] is True
     assert rep_null.verdict == "cannot_run"
 
     sum_hits = _rule_issues(rep_sum, "land_cover_sum_kernel")
     assert sum_hits and all(i.severity == "ERROR" for i in sum_hits)
-    assert {i.code for i in sum_hits} == {"C.LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"}
+    assert {i.code for i in sum_hits} == {"land_cover_sum_kernel"}
+    assert {i.legacy_code for i in sum_hits} == {"C.LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"}
     assert "1.4700" in sum_hits[0].message
     assert _evaluation(rep_sum, "land_cover_sum_kernel")["blocks"] is True
 

@@ -334,11 +334,11 @@ def test_r3_profile_initialisation(document, profile):
         ] == [
             (
                 0,
-                "stebbs.profile_appliance",
+                "stebbs.profile_appliance.working_day",
                 "STEBBS.PROFILE_INCOMPLETE",
                 "working_day.1",
             ),
-            (0, "stebbs.profile_appliance", "STEBBS.PROFILE_INCOMPLETE", "holiday"),
+            (0, "stebbs.profile_appliance.holiday", "STEBBS.PROFILE_INCOMPLETE", "holiday"),
         ]
     else:
         assert PROFILES not in [r.rule_id for r in results] and REQUIRED not in [

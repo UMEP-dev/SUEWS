@@ -101,8 +101,8 @@ def _render_action_needed(issues: list[Issue]) -> list[str]:
     phase_c = [i for i in issues if i.phase == "C"]
 
     if phase_a:
-        phase_a_forcing = [i for i in phase_a if i.code == "A.FORCING"]
-        phase_a_other = [i for i in phase_a if i.code != "A.FORCING"]
+        phase_a_forcing = [i for i in phase_a if i.raw_code == "A.FORCING"]
+        phase_a_other = [i for i in phase_a if i.raw_code != "A.FORCING"]
         if phase_a_forcing:
             lines.append(
                 f"- Found ({len(phase_a_forcing)}) forcing data validation error(s):"
@@ -148,15 +148,15 @@ def _render_review_advised(issues: list[Issue]) -> list[str]:
     """Render all non-blocking ``WARNING`` issues grouped by phase."""
     lines: list[str] = []
     a_missing = [
-        i for i in issues if i.phase == "A" and i.code == "A.MISSING_PARAM"
+        i for i in issues if i.phase == "A" and i.raw_code == "A.MISSING_PARAM"
     ]
     a_extra = [
-        i for i in issues if i.phase == "A" and i.code == "A.EXTRA_PARAM"
+        i for i in issues if i.phase == "A" and i.raw_code == "A.EXTRA_PARAM"
     ]
     a_other = [
         i
         for i in issues
-        if i.phase == "A" and i.code not in {"A.MISSING_PARAM", "A.EXTRA_PARAM"}
+        if i.phase == "A" and i.raw_code not in {"A.MISSING_PARAM", "A.EXTRA_PARAM"}
     ]
     b_warnings = [i for i in issues if i.phase == "B"]
     c_warnings = [i for i in issues if i.phase == "C"]

@@ -1326,7 +1326,7 @@ def _run_pipeline_staged(
         and not extra_issues
         and not combined_invalid
         and not any(
-            i.code.startswith("VALIDATOR.RULE_SKIPPED.") for i in reports[0].issues
+            i.raw_code.startswith("VALIDATOR.RULE_SKIPPED.") for i in reports[0].issues
         )
         and Path(report_a_file).is_file()
     ):

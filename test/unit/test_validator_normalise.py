@@ -143,7 +143,8 @@ def test_validate_refuses_flat_switch_beside_nested_stebbs() -> None:
     report = validate_config(_sample_with_nested_and_flat_setpoint(), mode="dev")
     assert report.verdict == "cannot_run"
     assert any(
-        i.code == "A.PIPELINE.SPELLING_CLASH"
+        i.code == "spelling_clash"
+        and i.legacy_code == "A.PIPELINE.SPELLING_CLASH"
         and "setpoint" in str(i.yaml_path)
         and "stebbs.setpoint" in i.message
         for i in report.errors
@@ -192,6 +193,6 @@ def test_model_check_after_the_scientific_check_sees_the_block_as_given() -> Non
         mode="dev",
         continue_on_error=True,
     )
-    codes = {i.code for i in report.issues if i.phase == "C"}
+    codes = {i.raw_code for i in report.issues if i.phase == "C"}
     assert "C.PYDANTIC.EXTRA_FORBIDDEN" in codes
     assert report.verdict not in {"config_runnable", "run_ready"}

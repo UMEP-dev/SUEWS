@@ -270,7 +270,7 @@ def test_zero_height_or_fai_on_an_active_surface_blocks(
     report, issues = _rule_issues(data)
 
     errors = [i for i in issues if i.severity == "ERROR"]
-    assert [(i.code, i.yaml_path) for i in errors] == [(code, f"{surface}.{field}")]
+    assert [(i.raw_code, i.yaml_path) for i in errors] == [(code, f"{surface}.{field}")]
     assert any(e.rule_id == RULE_ID for e in report.errors)
     # A zero bldgh or faibldg suppresses the building geometry warning; a
     # contradiction on the trees leaves it in place.
@@ -317,7 +317,7 @@ def test_negative_height_on_an_active_surface_blocks(surface: str, field: str) -
 
     _, issues = _rule_issues(data)
 
-    errors = [(i.code, i.yaml_path) for i in issues if i.severity == "ERROR"]
+    errors = [(i.raw_code, i.yaml_path) for i in issues if i.severity == "ERROR"]
     assert errors == [
         ("LAND_COVER.MORPHOLOGY.HEIGHT_NOT_POSITIVE", f"{surface}.{field}")
     ]
@@ -361,7 +361,7 @@ def test_config_object_input_is_checked_and_the_constructor_bypass_holds() -> No
     report = supy.validate_config(config, mode="dev")
 
     errors = [
-        (i.code, i.yaml_path)
+        (i.raw_code, i.yaml_path)
         for i in report.issues
         if i.rule_id == RULE_ID and i.severity == "ERROR"
     ]

@@ -113,8 +113,9 @@ def _older_schema_errors(file_path: Path, schema: dict, first_phase: str = "A") 
                         field=f"phase_{first_phase.lower()}",
                         location=str(file_path),
                         details={
-                            "phase": first_phase,
-                            "issue_code": f"{first_phase}.PIPELINE.INVALID_DOCUMENT",
+                            "issue_code": "invalid_document",
+                            "rule_id": "invalid_document",
+                            "legacy_code": f"{first_phase}.PIPELINE.INVALID_DOCUMENT",
                         },
                     )
                 ]
@@ -177,14 +178,16 @@ def _dry_run_older_schema_result(file_path: Path, schema: dict, first_phase: str
 
 
 def _dry_run_issue_entry(file: str, issue) -> dict:
-    """One engine finding in the dry run's per-file shape."""
+    """One engine finding in the dry run's per-file shape (phase-free, gh#2681)."""
     entry = {
         "file": file,
         "message": issue.message,
-        "schema_path": issue.yaml_path or f"phase_{issue.phase.lower()}",
+        "schema_path": issue.yaml_path,
         "issue_code": issue.code,
-        "phase": issue.phase,
+        "rule_id": issue.rule_id,
     }
+    if issue.legacy_code is not None:
+        entry["legacy_code"] = issue.legacy_code
     if issue.site_index is not None:
         entry["site_index"] = issue.site_index
     if issue.site_gridid is not None:
@@ -312,7 +315,7 @@ def _dry_run_result(
             **_dry_run_issue_entry(str(file), issue),
             "field": issue.yaml_path,
             "severity": issue.severity,
-            **_envelope_code(issue.code),
+            **_envelope_code(issue.raw_code),
         }
         for issue in error_issues
     ]
@@ -330,6 +333,7 @@ def _dry_run_result(
         "file": str(file),
         "valid": valid,
         "verdict": report.verdict,
+        "findings": report.findings,
         "errors": errors,
         "warnings": [
             _dry_run_issue_entry(str(file), issue) for issue in warning_issues
@@ -416,7 +420,7 @@ def validate_single_file(
             location=str(file_path),
             details={
                 key: err[key]
-                for key in ("issue_code", "phase", "site_index", "site_gridid")
+                for key in ("issue_code", "rule_id", "legacy_code", "site_index", "site_gridid")
                 if err.get(key) is not None
             },
         )
@@ -504,16 +508,18 @@ def _emit_validation_envelope(
                     "site_gridid",
                     "site_index",
                     "issue_code",
-                    "phase",
+                    "rule_id",
+                    "legacy_code",
                 ):
                     if err.get(key) is not None:
                         envelope_err[key] = err[key]
                 details = err.get("details")
                 if isinstance(details, dict):
-                    for key in ("site_gridid", "site_index", "issue_code", "phase"):
+                    for key in ("site_gridid", "site_index", "issue_code", "rule_id", "legacy_code"):
                         if details.get(key) is not None and key not in envelope_err:
                             envelope_err[key] = details[key]
-                if envelope_err.get("issue_code", "").endswith(".PIPELINE.SCHEMA_VERSION"):
+                raw_issue_code = envelope_err.get("legacy_code") or envelope_err.get("issue_code", "")
+                if raw_issue_code.endswith(".PIPELINE.SCHEMA_VERSION"):
                     envelope_err["field"] = schema_path
                 list_errors.append(envelope_err)
             else:
@@ -547,6 +553,11 @@ def _emit_validation_envelope(
                 **(
                     {"verdict": record["verdict"]}
                     if record.get("verdict") is not None
+                    else {}
+                ),
+                **(
+                    {"findings": record["findings"]}
+                    if "findings" in record
                     else {}
                 ),
             }
@@ -838,7 +849,7 @@ def _experimental_features_restriction_with_data(
         user_yaml_file, first_phase=first_phase, source_text=source_text
     )
     if error is not None:
-        graph_error = any(issue.code.endswith(".INVALID_DOCUMENT") for issue in error.issues)
+        graph_error = any(issue.raw_code.endswith(".INVALID_DOCUMENT") for issue in error.issues)
         if (graph_error and prepared_entry_out is not None) or not blocking_for_profile(
             "experimental_feature", mode
         ):
@@ -1088,28 +1099,20 @@ def _render_pipeline_result(
     if out_format == "json":
         data = {
             "validation_report": validation_report.to_dict(),
+            "findings": validation_report.findings,
             "verdict": verdict,
             "report_file": str(report_path),
             "updated_yaml": str(yaml_path) if yaml_path else None,
             "phases_run": [p.phase for p in phases],
         }
-        phase_partitions = [(p, *p.partition_findings()) for p in phases]
-        warnings = [
-            {
-                "phase": p.phase,
-                "code": issue.code,
-                "message": issue.message,
-                "severity": issue.severity,
-                "yaml_path": issue.yaml_path,
-            }
-            for p, _phase_errors, phase_warnings in phase_partitions
-            for issue in phase_warnings
-        ]
+        error_issues, warning_issues = validation_report.partition_findings()
+        warnings = [issue.to_finding_dict() for issue in warning_issues]
         if evidence_dir:
             data["evidence_dir"] = str(evidence_dir)
         if cleanup_warning:
             warnings.append({
                 "code": "temporary_cleanup_failed",
+                "rule_id": "temporary_cleanup_failed",
                 "message": f"Outputs published; temporary cleanup failed: {cleanup_warning}",
                 "path": str(evidence_dir) if evidence_dir else None,
             })
@@ -1123,24 +1126,19 @@ def _render_pipeline_result(
         else:
             errors = [
                 {
-                    "phase": p.phase,
-                    "code": issue.code,
-                    "message": issue.message,
-                    "severity": issue.severity,
-                    "yaml_path": issue.yaml_path,
+                    **issue.to_finding_dict(),
                     **(
                         {"field": issue.yaml_path, "schema_path": issue.yaml_path}
-                        if issue.code.endswith(".PIPELINE.SCHEMA_VERSION")
+                        if issue.raw_code.endswith(".PIPELINE.SCHEMA_VERSION")
                         else {}
                     ),
                     **(
                         {"code_name": ErrorCode.INVALID_YAML.name, "issue_code": issue.code}
-                        if issue.code.endswith(".PIPELINE.YAML_PARSE_ERROR")
+                        if issue.raw_code.endswith(".PIPELINE.YAML_PARSE_ERROR")
                         else {}
                     ),
                 }
-                for p, phase_errors, _phase_warnings in phase_partitions
-                for issue in phase_errors
+                for issue in error_issues
             ]
             Envelope.error(
                 errors=errors or [{"message": "Pipeline reported errors"}],
@@ -1154,7 +1152,7 @@ def _render_pipeline_result(
     console.print(_console_text(f"Readiness: {verdict}"))
     for phase in phases:
         for issue in phase.issues:
-            if issue.code.endswith((".INVALID_DOCUMENT", ".SPELLING_CLASH")):
+            if issue.raw_code.endswith((".INVALID_DOCUMENT", ".SPELLING_CLASH")):
                 console.print(_console_text(f"{issue.code}: {issue.message}"), soft_wrap=True)
     if cleanup_warning:
         console.print(_console_text(
@@ -1180,6 +1178,7 @@ def _emit_pipeline_startup_error(
     verdict: str = "cannot_run",
     extra_errors: Optional[list[dict]] = None,
     issue_code: str | None = None,
+    legacy_code: str | None = None,
 ) -> int:
     """Emit an early pipeline error before phase reports exist.
 
@@ -1190,9 +1189,14 @@ def _emit_pipeline_startup_error(
     payload_data.setdefault("verdict", verdict)
     if out_format == "json":
         error = {"message": message, "code": code}
-        if issue_code and issue_code.endswith(".PIPELINE.YAML_PARSE_ERROR"):
+        raw_issue_code = legacy_code or issue_code or ""
+        if issue_code == "yaml_parse_error" or raw_issue_code.endswith(
+            ".PIPELINE.YAML_PARSE_ERROR"
+        ):
             error["code_name"] = ErrorCode.INVALID_YAML.name
-            error["issue_code"] = issue_code
+            error["issue_code"] = issue_code or "yaml_parse_error"
+            if legacy_code:
+                error["legacy_code"] = legacy_code
         Envelope.error(
             errors=[error, *(extra_errors or [])],
             command=command,
@@ -1336,15 +1340,19 @@ def _execute_pipeline(
         prepared = gate_prepared_entry[0] if gate_prepared_entry else None
         if not ok_experimental:
             if read_error:
+                refusal_issue = (
+                    prepared.refusal.issues[0]
+                    if prepared and prepared.refusal and prepared.refusal.issues
+                    else None
+                )
                 return _emit_pipeline_startup_error(
                     read_error,
                     out_format=out_format,
                     command=command_str,
                     started_at=started_at,
                     code="yaml_read_failed",
-                    issue_code=(
-                        prepared.refusal.issues[0].code if prepared and prepared.refusal else None
-                    ),
+                    issue_code=refusal_issue.code if refusal_issue else None,
+                    legacy_code=refusal_issue.legacy_code if refusal_issue else None,
                     data={"file": str(user_yaml_file)},
                 )
             if not continue_on_error:
@@ -1354,6 +1362,7 @@ def _execute_pipeline(
                     {
                         "message": issue.message,
                         "code": issue.code,
+                        "rule_id": issue.rule_id,
                         "yaml_path": issue.yaml_path,
                     }
                     for issue in gate_clash_issues

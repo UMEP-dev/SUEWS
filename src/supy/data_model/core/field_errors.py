@@ -75,3 +75,7 @@ class ProfileSlotValueError(ValueError):
     """Invalid or non-numeric slot value in a 10-minute temporal profile."""
 
     rule_id: str = "stebbs_ten_minute_profiles_complete"
+
+    def __init__(self, message: str, *, slot: str | None = None) -> None:
+        super().__init__(message)
+        self.slot = slot

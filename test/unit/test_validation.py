@@ -1384,7 +1384,11 @@ def test_validate_model_option_setpointmethod_2_missing_profile_entries(registry
     results = profiles(context)
     arch = yaml_data["sites"][0]["properties"]["building_archetype"]
     assert len(results) == 4
-    assert {r.parameter for r in results} == {f"building_archetype.{key}" for key in arch}
+    assert {r.parameter for r in results} == {
+        f"building_archetype.{key}.{day}"
+        for key in arch
+        for day in ("working_day", "holiday")
+    }
     assert all(r.status == "ERROR" and "142 of 144" in r.message for r in results)
 
     # Complete the missing slices to expose each original null independently.

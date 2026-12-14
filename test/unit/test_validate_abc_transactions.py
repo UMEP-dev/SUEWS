@@ -210,7 +210,11 @@ def _success(result, science):
     assert report["overall_status"] == "WARNING"
     assert all(phase["status"] != "FAILED" for phase in report["phases"])
     issues = report["phases"][1]["issues"]
-    assert any(issue["code"] == "LAND_COVER.LAND_COVER_EVETR" for issue in issues)
+    assert any(
+        issue.get("legacy_code") == "LAND_COVER.LAND_COVER_EVETR"
+        and issue["code"] == "land_cover"
+        for issue in issues
+    )
     assert any(issue["severity"] == "SUGGESTION" for issue in issues) == (science == "suggest")
     assert ".suews-validate-" not in result.stdout
     return report
@@ -439,7 +443,9 @@ def test_public_abc_forcing_option_reaches_shared_phase_a(source, route, forcing
         assert result.returncode == 1
         assert envelope["data"]["phases_run"] == ["A"]
         assert any(
-            issue["code"] == "A.FORCING" and "missing-forcing.txt" in issue["message"]
+            issue["code"] == "forcing_data"
+            and issue.get("legacy_code") == "A.FORCING"
+            and "missing-forcing.txt" in issue["message"]
             for issue in envelope["errors"]
         )
     else:

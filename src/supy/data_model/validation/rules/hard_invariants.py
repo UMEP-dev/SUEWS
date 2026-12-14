@@ -1935,26 +1935,35 @@ def check_ten_minute_keys(day: Any, label: str) -> tuple[dict[str, Any], str | N
         return {}, f"{label}: {exc}"
 
 
-def check_active_profile(profile: Any, label: str) -> list[str]:
-    """Check both consumed days after canonicalising keys and numeric strings.
+def check_active_profile_findings(profile: Any, label: str) -> list[tuple[str, str]]:
+    """Return ``(subpath, message)`` pairs for both consumed days of *profile*.
 
-    A non-mapping *profile* (such as ``[]``) gives one error for the container.
+    A non-mapping *profile* (such as ``[]``) gives one finding for the container
+    with empty *subpath*. Missing days and missing-slot counts carry the day
+    name; invalid slot values carry ``<day>.<slot>`` so distinct slot faults on
+    the same day keep distinct identities across phases.
     """
     from ...core.profile import CANONICAL_TEN_MINUTE_KEYS  # ruff: ignore[import-outside-top-level]
 
     if not isinstance(profile, Mapping):
         return [
-            f"{label} ({profile!r}) must be a mapping of working_day and holiday "
-            "10-minute profiles when STEBBS is enabled"
+            (
+                "",
+                f"{label} ({profile!r}) must be a mapping of working_day and holiday "
+                "10-minute profiles when STEBBS is enabled",
+            )
         ]
-    errors = []
+    findings: list[tuple[str, str]] = []
     for day in ("working_day", "holiday"):
         raw = profile.get(day)
         if not isinstance(raw, Mapping):
             if raw is not None:  # The unconditional key rule owns supplied days.
                 continue
-            errors.append(
-                f"{label}.{day} must be a 10-minute mapping when STEBBS is enabled"
+            findings.append(
+                (
+                    day,
+                    f"{label}.{day} must be a 10-minute mapping when STEBBS is enabled",
+                )
             )
             continue
         slots, error = check_ten_minute_keys(raw, f"{label}.{day}")
@@ -1962,31 +1971,45 @@ def check_active_profile(profile: Any, label: str) -> list[str]:
             continue
         missing = [key for key in CANONICAL_TEN_MINUTE_KEYS if key not in slots]
         if missing:
-            errors.append(
-                f"{label}.{day}.{missing[0]} is missing "
-                f"({len(missing)} of 144 ten-minute slots missing when STEBBS is enabled)"
+            findings.append(
+                (
+                    day,
+                    f"{label}.{day}.{missing[0]} is missing "
+                    f"({len(missing)} of 144 ten-minute slots missing when STEBBS is enabled)",
+                )
             )
         first_null: tuple[str, Any] | None = None
-        first_invalid: tuple[str, Any] | None = None
+        invalid_slots: list[tuple[str, Any]] = []
         for key, value in slots.items():
             if value is None:
                 if not missing and first_null is None:
                     first_null = (key, value)
-            elif finite_float(value) is None and first_invalid is None:
-                first_invalid = (key, value)
-            if (missing or first_null is not None) and first_invalid is not None:
-                break
+            elif finite_float(value) is None:
+                invalid_slots.append((key, value))
         if first_null is not None:
             key, value = first_null
-            errors.append(
-                f"{label}.{day}.{key} ({value!r}) must be a finite number when STEBBS is enabled"
+            findings.append(
+                (
+                    f"{day}.{key}",
+                    f"{label}.{day}.{key} ({value!r}) must be a finite number when STEBBS is enabled",
+                )
             )
-        if first_invalid is not None:
-            key, value = first_invalid
-            errors.append(
-                f"{label}.{day}.{key} ({value!r}) must be a finite number when STEBBS is enabled"
+        for key, value in invalid_slots:
+            findings.append(
+                (
+                    f"{day}.{key}",
+                    f"{label}.{day}.{key} ({value!r}) must be a finite number when STEBBS is enabled",
+                )
             )
-    return errors
+    return findings
+
+
+def check_active_profile(profile: Any, label: str) -> list[str]:
+    """Check both consumed days after canonicalising keys and numeric strings.
+
+    A non-mapping *profile* (such as ``[]``) gives one error for the container.
+    """
+    return [message for _, message in check_active_profile_findings(profile, label)]
 
 
 def missing_setpoint_message(key: str) -> str:

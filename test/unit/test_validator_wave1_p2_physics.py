@@ -373,14 +373,15 @@ def test_critical_null_pipeline_and_model_share_kernel() -> None:
     data = _sample()
     _null_stability(data)
     issues = collect_critical_physics_issues(data)
-    assert [(i.code, i.yaml_path) for i in issues] == [
+    assert [(i.raw_code, i.yaml_path) for i in issues] == [
         ("C.CRITICAL_PARAM.STABILITY", "model.physics.stability")
     ]
 
     missing = _sample()
     _physics(missing).pop("stability")
-    codes = [i.code for i in collect_critical_physics_issues(missing)]
-    assert codes == ["C.MISSING_PARAM.STABILITY"]
+    missing_issues = collect_critical_physics_issues(missing)
+    assert [i.code for i in missing_issues] == ["critical_physics_nulls"]
+    assert [i.raw_code for i in missing_issues] == ["C.MISSING_PARAM.STABILITY"]
     assert collect_critical_physics_issues(missing, check_missing=False) == []
 
     assert collect_critical_physics_issues(_sample()) == []
@@ -421,7 +422,7 @@ def test_rule_applies_reports(rule_id: str) -> None:
     assert record["status"] == "completed", record
     assert record["blocks"] is True, record
     assert any(
-        i.rule_id == rule_id and i.code == case["code"] for i in report.errors
+        i.rule_id == rule_id and i.raw_code == case["code"] for i in report.errors
     ), report.issues
 
 
@@ -449,7 +450,7 @@ def test_critical_physics_nulls_reports_and_stays_quiet() -> None:
     with pytest.warns(DeprecationWarning, match="next formal release"):
         report = supy.validate_config(data, mode="dev", pipeline="C")
     assert [
-        (i.code, i.yaml_path)
+        (i.raw_code, i.yaml_path)
         for i in report.issues
         if i.rule_id == "critical_physics_nulls"
     ] == [("C.MISSING_PARAM.STABILITY", "model.physics.stability")]
@@ -483,7 +484,7 @@ def test_document_nonfinite_resistance(method):
         )
 
     report = _validate(mutate)
-    assert any(i.code == "PHYSICS.SCHEME_FIELD_NON_FINITE" for i in report.issues)
+    assert any(i.raw_code == "PHYSICS.SCHEME_FIELD_NON_FINITE" for i in report.issues)
 
 
 def test_document_rsl_default_fraction():
@@ -492,7 +493,7 @@ def test_document_rsl_default_fraction():
         del _props(data)["land_cover"]["bldgs"]["sfr"]
 
     assert any(
-        i.code == "PHYSICS.RSL_BUILDING_FRONTAL_AREA" for i in _validate(mutate).issues
+        i.raw_code == "PHYSICS.RSL_BUILDING_FRONTAL_AREA" for i in _validate(mutate).issues
     )
 
 
@@ -513,7 +514,8 @@ def test_document_critical_null_text():
     (issue,) = collect_critical_physics_issues(data)
     assert issue.message == critical_physics_null_message("stability")
     assert issue.yaml_path == "model.physics.stability"
-    assert issue.code == "C.CRITICAL_PARAM.STABILITY"
+    assert issue.code == "critical_physics_nulls"
+    assert issue.legacy_code == "C.CRITICAL_PARAM.STABILITY"
 
 
 def _r4_default_bldgs(state: str) -> Callable[[dict[str, Any]], None]:

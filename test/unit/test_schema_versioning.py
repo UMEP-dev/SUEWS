@@ -119,8 +119,8 @@ class TestSchemaVersioning:
         # No message for None (assumes current)
         assert get_schema_compatibility_message(None) is None
 
-        # Compatible legacy CalVer (registered migration handler 2025.12 -> 2026.4)
-        msg = get_schema_compatibility_message("2025.12")
+        # Compatible legacy CalVer (registered migration handler 2025.11 -> 2026.4)
+        msg = get_schema_compatibility_message("2025.11")
         assert msg is not None
         assert "compatible" in msg
 
@@ -270,27 +270,27 @@ class TestSchemaMigration:
         """
         migrator = SchemaMigrator()
 
-        assert migrator._find_migration_path("2025.12", "2026.4") == ["2026.4"]
+        assert migrator._find_migration_path("2025.11", "2026.4") == ["2026.4"]
         assert migrator._find_migration_path("2026.1", "2026.4") == ["2026.4"]
 
     def test_intermediate_calver_target_rejected_when_unregistered(self):
         """A CalVer target without a registered handler chain must not
         silently fall through to `_generic_migration` (gh#1304 follow-up).
 
-        Before this guard, `2025.12 -> 2026.1` walked a synthesised
+        Before this guard, `2025.11 -> 2026.1` walked a synthesised
         `[2026.0]` path with no registered handler, the generic fallback
         no-op'd, and the caller got a config stamped with `2026.1` but
-        still carrying 2025.12 field names.
+        still carrying 2025.11 field names.
         """
         migrator = SchemaMigrator()
 
         # Path discovery rejects the synthetic hop.
-        assert migrator._find_migration_path("2025.12", "2026.1") is None
+        assert migrator._find_migration_path("2025.11", "2026.1") is None
         assert migrator._find_migration_path("2026.4", "2027.0") is None
 
         # `migrate()` raises rather than returning a half-migrated dict.
         payload = {
-            "schema_version": "2025.12",
+            "schema_version": "2025.11",
             "sites": [
                 {
                     "properties": {
@@ -303,12 +303,12 @@ class TestSchemaMigration:
             migrator.migrate(payload, from_version="2025.11.20", to_version="2026.1")
 
     def test_calver_migration_applies_structural_renames(self):
-        """Migrating 2025.12 -> 2026.4 applies the registered renames rather
+        """Migrating 2025.11 -> 2026.4 applies the registered renames rather
         than falling through to the generic label-only migration (gh#1304).
         """
         migrator = SchemaMigrator()
         payload = {
-            "schema_version": "2025.12",
+            "schema_version": "2025.11",
             "sites": [
                 {
                     "properties": {
@@ -337,33 +337,33 @@ class TestSchemaMigration:
         assert "DHWVesselEmissivity" not in stebbs
         assert migrated["schema_version"] == "2026.4"
 
-    def test_the_2025_10_label_takes_the_2025_12_routes(self):
-        """A file labelled 2025.10 upgrades by every route 2025.12 has (gh#2733)."""
+    def test_the_2025_10_label_takes_the_2025_11_routes(self):
+        """A file labelled 2025.10 upgrades by every route 2025.11 has (gh#2733)."""
         migrator = SchemaMigrator()
 
         assert migrator._find_migration_path("2025.10", "2026.4") == ["2026.4"]
         assert migrator._find_migration_path(
             "2025.10", CURRENT_SCHEMA_VERSION
-        ) == migrator._find_migration_path("2025.12", CURRENT_SCHEMA_VERSION)
-        assert migrator._find_migration_path("2025.10", "2025.12") is None
+        ) == migrator._find_migration_path("2025.11", CURRENT_SCHEMA_VERSION)
+        assert migrator._find_migration_path("2025.10", "2025.11") is None
 
-    def test_the_2025_10_label_has_every_2025_12_handler(self):
-        """Each upgrade handler registered for 2025.12 serves 2025.10 too (gh#2733)."""
+    def test_the_2025_10_label_has_every_2025_11_handler(self):
+        """Each upgrade handler registered for 2025.11 serves 2025.10 too (gh#2733)."""
         from supy.util.converter import yaml_upgrade as upgrade
 
         routes = {
             source: {t: h for (s, t), h in upgrade._HANDLERS.items() if s == source}
-            for source in ("2025.10", "2025.12")
+            for source in ("2025.10", "2025.11")
         }
 
-        assert routes["2025.12"]
-        assert set(routes["2025.10"]) == set(routes["2025.12"])
+        assert routes["2025.11"]
+        assert set(routes["2025.10"]) == set(routes["2025.11"])
         assert {
             t: getattr(h, "_base_handler", None) for t, h in routes["2025.10"].items()
-        } == routes["2025.12"]
+        } == routes["2025.11"]
 
     @pytest.mark.medium
-    def test_a_2025_10_wallx1_propagates_to_walls_and_roof_unlike_2025_12(self):
+    def test_a_2025_10_wallx1_propagates_to_walls_and_roof_unlike_2025_11(self):
         """Only 2025.10 shares the Wallx1 weighting between walls and roof (gh#2742)."""
         migrator = SchemaMigrator()
         payload = {
@@ -388,7 +388,7 @@ class TestSchemaMigration:
         assert arch["RoofOuterCapFrac"] == {"value": 0.25}
         assert migrated["schema_version"] == "2026.4"
 
-        payload["schema_version"] = "2025.12"
+        payload["schema_version"] = "2025.11"
         migrated = migrator.migrate(
             payload, from_version="2025.11.20", to_version="2026.4"
         )
@@ -427,7 +427,7 @@ class TestSchemaMigration:
             warnings.simplefilter("always", UserWarning)
             with pytest.raises(ValueError, match="No migration path available"):
                 migrator.migrate(
-                    {"schema_version": "2025.12"},
+                    {"schema_version": "2025.11"},
                     from_version="2025.11.20",
                     to_version="2026.1",
                 )
@@ -699,7 +699,7 @@ def test_pre_dev9_routes_apply_soil_delta_once(monkeypatch, destination):
     for source in sources:
         calls.clear()
         cfg = {"schema_version": source, "model": {"physics": {"soil_moisture_deficit": 0}}, "sites": []}
-        explicit_source = {"2025.12": "2025.11.20", "2026.5": "2026.6.5"}.get(source, source)
+        explicit_source = {"2025.11": "2025.11.20", "2026.5": "2026.6.5"}.get(source, source)
         result = SchemaMigrator().migrate(cfg, from_version=explicit_source, to_version=destination)
         assert len(calls) == 1, source
         assert "soil_moisture" in result["model"]["physics"]
@@ -725,7 +725,7 @@ def test_r5_dual_version_file_takes_0_0_to_0_1_route(legacy):
     assert migrator.auto_detect_version(config) == "0.0"
     result = migrator.migrate(config, to_version="0.1")
     assert result == {**released, "schema_version": "0.1"}
-    assert migrator.auto_detect_version(result) == "2025.12"
+    assert migrator.auto_detect_version(result) == "2025.11"
     assert "schema_version" not in config and legacy.items() <= config.items()
 
 

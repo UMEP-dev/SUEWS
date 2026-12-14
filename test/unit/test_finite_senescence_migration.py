@@ -384,7 +384,7 @@ def test_released_input_requires_an_explicit_repair(release, tmp_path):
 @pytest.mark.parametrize("include_internal", [True, False])
 def test_published_senescence_description_begins_at_dev16(include_internal):
     for version in (
-        "2025.12",
+        "2025.11",
         "2026.5",
         "2026.6.dev11",
         "2026.6.dev12",

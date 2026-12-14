@@ -11,7 +11,7 @@ The release schemas are the frozen ones of #2733
 ``supy.data_model.configuration.frozen_schema.schema(release)``, which
 checks each against its recorded digest. Each release stands at the lineage
 label its artefact is filed under (2025.10.15: ``2025.10``; 2025.11.20:
-``2025.12``; 2026.1.28: ``2026.1``; 2026.4.3: ``2026.4``; 2026.6.5:
+``2025.11``; 2026.1.28: ``2026.1``; 2026.4.3: ``2026.4``; 2026.6.5:
 ``2026.5``). The source tree stands at its current label and is exported.
 
 A JSON Schema does not say which model inherits from which, so the

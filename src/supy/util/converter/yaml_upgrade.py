@@ -95,10 +95,10 @@ from .._forcing import SOIL_CONVERT_HINT
 # changes (gh#1304) and how the retrospective audit settled on these
 # labels.
 #
-# * `2025.10` covers the 2025.10.15 shape and `2025.12` the 2025.11.20
+# * `2025.10` covers the 2025.10.15 shape and `2025.11` the 2025.11.20
 #   shape (both pre-#879 STEBBS layout). 2025.11.20 added fields and
 #   removed none, and its other changes (an enum split, tighter bounds,
-#   new defaults) leave the layout alone, so every `2025.12` route also
+#   new defaults) leave the layout alone, so every `2025.11` route also
 #   serves `2025.10` (gh#2733 gave each release its own label). One
 #   meaning differs: a 2025.10 `Wall*` construction property (`Wallx1`,
 #   `WallThickness`, `WallDensity` and the rest) describes walls and
@@ -117,7 +117,7 @@ from .._forcing import SOIL_CONVERT_HINT
 # single source of truth; this fallback must stay equal to the derived map.
 _PACKAGE_TO_SCHEMA_FALLBACK: dict[str, str] = {
     "2025.10.15": "2025.10",
-    "2025.11.20": "2025.12",
+    "2025.11.20": "2025.11",
     "2026.1.28": "2026.1",
     "2026.4.3": "2026.4",
     "2026.6.5": "2026.5",
@@ -660,8 +660,8 @@ def _select_scheduled_setpoint_method(cfg: dict) -> None:
     )
 
 
-def _migrate_2025_12_to_2026_1(cfg: dict) -> dict:
-    """Bring a 2025.12-shaped YAML to the 2026.1 shape (the #879 delta).
+def _migrate_2025_11_to_2026_1(cfg: dict) -> dict:
+    """Bring a 2025.11-shaped YAML to the 2026.1 shape (the #879 delta).
 
     Applies the `building_archetype.Wallx1`/`Roofx1` -> `*OuterCapFrac`
     renames and the STEBBS clean-up that ran on 2025-11-26 (semantic
@@ -677,8 +677,8 @@ def _migrate_2025_12_to_2026_1(cfg: dict) -> dict:
     source field is absent.
     """
     cfg = _strip_internal_only_fields(cfg)
-    _apply_ledger_renames(cfg, "2025.12", "2026.1", _ARCH_AND_STEBBS)
-    _apply_ledger_drops(cfg, "2025.12", "2026.1", _STEBBS | _VEGETATED)
+    _apply_ledger_renames(cfg, "2025.11", "2026.1", _ARCH_AND_STEBBS)
+    _apply_ledger_drops(cfg, "2025.11", "2026.1", _STEBBS | _VEGETATED)
     return cfg
 
 
@@ -1917,15 +1917,15 @@ def _migrate_2026_1_to_2026_4(cfg: dict) -> dict:
     return cfg
 
 
-def _migrate_2025_12_to_2026_4(cfg: dict) -> dict:
+def _migrate_2025_11_to_2026_4(cfg: dict) -> dict:
     """Chain #879 clean-up -> 2026.1 delta, stopping at 2026.4."""
-    cfg = _migrate_2025_12_to_2026_1(cfg)
+    cfg = _migrate_2025_11_to_2026_1(cfg)
     return _migrate_2026_1_to_2026_4(cfg)
 
 
-def _migrate_2025_12_to_current(cfg: dict) -> dict:
+def _migrate_2025_11_to_current(cfg: dict) -> dict:
     """Chain #879 clean-up -> 2026.1 delta -> 2026.5 -> current dev schema."""
-    cfg = _migrate_2025_12_to_2026_4(cfg)
+    cfg = _migrate_2025_11_to_2026_4(cfg)
     return _migrate_2026_4_to_current(cfg)
 
 
@@ -2233,7 +2233,7 @@ _HANDLERS: dict[tuple[str, str], Handler] = {
     # Intermediate stops at 2026.4 (used by callers pinning an older
     # target, e.g. migrate(..., to_version="2026.4")).
     ("2026.1", "2026.4"): _migrate_2026_1_to_2026_4,
-    ("2025.12", "2026.4"): _migrate_2025_12_to_2026_4,
+    ("2025.11", "2026.4"): _migrate_2025_11_to_2026_4,
     # Upgrade each prior released schema straight to the current 2026.5
     # schema. 2026.5 is the collapse of the 2026.5.dev1..dev14 development
     # cycle into a single released label (see SCHEMA_VERSIONS["2026.5"] and
@@ -2258,7 +2258,7 @@ _HANDLERS: dict[tuple[str, str], Handler] = {
     ("2026.5", CURRENT_SCHEMA_VERSION): _migrate_2026_5_to_current,
     ("2026.4", CURRENT_SCHEMA_VERSION): _migrate_2026_4_to_current,
     ("2026.1", CURRENT_SCHEMA_VERSION): _migrate_2026_1_to_current,
-    ("2025.12", CURRENT_SCHEMA_VERSION): _migrate_2025_12_to_current,
+    ("2025.11", CURRENT_SCHEMA_VERSION): _migrate_2025_11_to_current,
 }
 
 
@@ -4598,8 +4598,8 @@ def _propagate_2025_10_wallx1_to_roof(cfg: dict) -> dict:
 
     In release 2025.10.15, ``Wallx1`` populated ``weighting_factor_heatcapacity_wallroof``
     for walls and roof together, and no ``Roofx1`` key existed. Copying it before
-    the 2025.12 -> 2026.1 rename step preserves the historical roof weighting
-    without affecting 2025.12 (2025.11.20) files or overwriting an explicit ``Roofx1``.
+    the 2025.11 -> 2026.1 rename step preserves the historical roof weighting
+    without affecting 2025.11 (2025.11.20) files or overwriting an explicit ``Roofx1``.
     """
     for arch in _walk_site_container(cfg, "building_archetype"):
         if "Wallx1" in arch and arch["Wallx1"] is not None and "Roofx1" not in arch:
@@ -4614,7 +4614,7 @@ def _propagate_2025_10_wallx1_to_roof(cfg: dict) -> dict:
 def _with_2025_10_wallx1_propagation(
     handler: Callable[..., dict],
 ) -> Callable[..., dict]:
-    """Wrap a 2025.12 route so 2025.10 configs propagate Wallx1 to Roofx1 first."""
+    """Wrap a 2025.11 route so 2025.10 configs propagate Wallx1 to Roofx1 first."""
 
     def migrate(cfg: dict, *, migration_context=None) -> dict:
         return apply_migration_handler(
@@ -4625,14 +4625,14 @@ def _with_2025_10_wallx1_propagation(
 
     migrate._base_handler = handler
     return migrate
-# 2025.10 (the 2025.10.15 shape) has the 2025.12 layout less the fields
-# 2025.11.20 added, so it takes every 2025.12 route after propagating its
+# 2025.10 (the 2025.10.15 shape) has the 2025.11 layout less the fields
+# 2025.11.20 added, so it takes every 2025.11 route after propagating its
 # shared Wallx1 weighting to Roofx1 (gh#2742). Keep this the last
-# registration in the module: a route registered for 2025.12 after it would
+# registration in the module: a route registered for 2025.11 after it would
 # not reach 2025.10, and a later block that rewraps the routes to the current
 # schema would give the two labels separate wrappers of the same handler.
 for (_source, _target), _handler in list(_HANDLERS.items()):
-    if _source == "2025.12":
+    if _source == "2025.11":
         _HANDLERS.setdefault(
             ("2025.10", _target), _with_2025_10_wallx1_propagation(_handler)
         )
@@ -4961,7 +4961,13 @@ def resolve_document_schema(
     """
     cfg = _detached(cfg, detach=False)
     signature = _detect_signature(cfg)
-    if from_version is not None and from_version != "0.1":
+    try:
+        writers = release_file_labels(required_releases=_PACKAGE_TO_SCHEMA)
+    except FrozenSchemaError as exc:
+        raise YamlUpgradeError(f"Cannot resolve configuration shape: {exc}") from exc
+    if from_version is not None and (
+        from_version in _PACKAGE_TO_SCHEMA or from_version not in writers
+    ):
         lineage = _migration_endpoint(from_version, _migrator)
         if from_version in _PACKAGE_TO_SCHEMA:
             return lineage
@@ -4972,7 +4978,6 @@ def resolve_document_schema(
     label = from_version if from_version is not None else signature
     explicit_lineage = from_version is not None and from_version in _PACKAGE_TO_SCHEMA.values()
     try:
-        writers = release_file_labels(required_releases=_PACKAGE_TO_SCHEMA)
         if label is not None and label not in writers:
             return _resolve_unique_label(label, cfg, from_version)
         # A returned lineage is plain text. Check the document's own evidence

@@ -5,33 +5,33 @@ SurfaceProperties	2025.10	rename	kkanohm	k_anohm			#1723	table phase_a_parameter
 ThermalLayers	2025.10	rename	cp	rho_cp				table uptodate_yaml:DEPRECATED_PARAMS 2a7788cdc	Thermal-layer heat capacity. Dated from git: the table entry (7a132d9f, 1 Aug 2025) is an ancestor of the 2025.10.15 release, and every release fixture from 2025.10.15 on spells rho_cp, so the rename is recorded at the lineage root. Only the key pre-check (validation/pipeline/phase_a.py) accepts cp today, and it does so at any depth; scoping it to thermal layers is settled in #2690 PR 2 (Ting Sun, 6 Dec 2026).
 ModelPhysics	2025.10	rename	diagmethod	rslmethod				table uptodate_yaml:DEPRECATED_PARAMS 2a7788cdc	Roughness-sublayer selectors. Dated from git: commit aac48daf (26 Jun 2025) renamed them and is an ancestor of the 2025.10.15 release, the lineage root; no release fixture spells diagmethod or localclimatemethod; the key pre-check (validation/pipeline/phase_a.py) and its notes (PHASE_A_DETAILED.md) map them to rslmethod and rsllevel, which every release up to 2026.4.3 uses.
 ModelPhysics	2025.10	rename	localclimatemethod	rsllevel				table uptodate_yaml:DEPRECATED_PARAMS 2a7788cdc	
-ArchetypeProperties	2025.12	add		RoofAbsorbtivity				schema 2025.11.20	
-ArchetypeProperties	2025.12	add		RoofCp				schema 2025.11.20	
-ArchetypeProperties	2025.12	add		RoofDensity				schema 2025.11.20	
-ArchetypeProperties	2025.12	add		RoofEffectiveConductivity				schema 2025.11.20	
-ArchetypeProperties	2025.12	add		RoofExternalEmissivity				schema 2025.11.20	
-ArchetypeProperties	2025.12	add		RoofInternalEmissivity				schema 2025.11.20	
-ArchetypeProperties	2025.12	add		RoofReflectivity				schema 2025.11.20	
-ArchetypeProperties	2025.12	add		RoofThickness				schema 2025.11.20	
-ArchetypeProperties	2025.12	add		RoofTransmissivity				schema 2025.11.20	
-ArchetypeProperties	2025.12	add		RoofextCp				schema 2025.11.20	
-ArchetypeProperties	2025.12	add		RoofextDensity				schema 2025.11.20	
-ArchetypeProperties	2025.12	add		RoofextEffectiveConductivity				schema 2025.11.20	
-ArchetypeProperties	2025.12	add		RoofextThickness				schema 2025.11.20	
-ArchetypeProperties	2025.12	add		Roofx1				schema 2025.11.20	
-ArchetypeProperties	2025.12	add		WallextCp				schema 2025.11.20	
-ArchetypeProperties	2025.12	add		WallextDensity				schema 2025.11.20	
-ArchetypeProperties	2025.12	add		WallextEffectiveConductivity				schema 2025.11.20	
-ArchetypeProperties	2025.12	add		WallextThickness				schema 2025.11.20	
-ModelPhysics	2025.12	add		rcmethod				schema 2025.11.20	
-OutputControl	2025.12	add		path				schema 2025.11.20	
-StebbsProperties	2025.12	add		OutdoorAirAnnualTemperature				schema 2025.11.20	
-StebbsProperties	2025.12	add		OutdoorAirStartTemperature				schema 2025.11.20	
-StebbsProperties	2025.12	add		RoofExternalConvectionCoefficient				schema 2025.11.20	
-StebbsProperties	2025.12	add		RoofIndoorSurfaceTemperature				schema 2025.11.20	
-StebbsProperties	2025.12	add		RoofInternalConvectionCoefficient				schema 2025.11.20	
-StebbsProperties	2025.12	add		RoofOutdoorSurfaceTemperature				schema 2025.11.20	
-ArchetypeProperties	2026.1	rename	Roofx1	RoofOuterCapFrac			#879	schema 2026.1.28	Source: yaml_upgrade._migrate_2025_12_to_2026_1 and SCHEMA_VERSIONS["2026.1"]; release fixtures 2025.11.20 (Wallx1) and 2026.1.28 (WallOuterCapFrac).
+ArchetypeProperties	2025.11	add		RoofAbsorbtivity				schema 2025.11.20	
+ArchetypeProperties	2025.11	add		RoofCp				schema 2025.11.20	
+ArchetypeProperties	2025.11	add		RoofDensity				schema 2025.11.20	
+ArchetypeProperties	2025.11	add		RoofEffectiveConductivity				schema 2025.11.20	
+ArchetypeProperties	2025.11	add		RoofExternalEmissivity				schema 2025.11.20	
+ArchetypeProperties	2025.11	add		RoofInternalEmissivity				schema 2025.11.20	
+ArchetypeProperties	2025.11	add		RoofReflectivity				schema 2025.11.20	
+ArchetypeProperties	2025.11	add		RoofThickness				schema 2025.11.20	
+ArchetypeProperties	2025.11	add		RoofTransmissivity				schema 2025.11.20	
+ArchetypeProperties	2025.11	add		RoofextCp				schema 2025.11.20	
+ArchetypeProperties	2025.11	add		RoofextDensity				schema 2025.11.20	
+ArchetypeProperties	2025.11	add		RoofextEffectiveConductivity				schema 2025.11.20	
+ArchetypeProperties	2025.11	add		RoofextThickness				schema 2025.11.20	
+ArchetypeProperties	2025.11	add		Roofx1				schema 2025.11.20	
+ArchetypeProperties	2025.11	add		WallextCp				schema 2025.11.20	
+ArchetypeProperties	2025.11	add		WallextDensity				schema 2025.11.20	
+ArchetypeProperties	2025.11	add		WallextEffectiveConductivity				schema 2025.11.20	
+ArchetypeProperties	2025.11	add		WallextThickness				schema 2025.11.20	
+ModelPhysics	2025.11	add		rcmethod				schema 2025.11.20	
+OutputControl	2025.11	add		path				schema 2025.11.20	
+StebbsProperties	2025.11	add		OutdoorAirAnnualTemperature				schema 2025.11.20	
+StebbsProperties	2025.11	add		OutdoorAirStartTemperature				schema 2025.11.20	
+StebbsProperties	2025.11	add		RoofExternalConvectionCoefficient				schema 2025.11.20	
+StebbsProperties	2025.11	add		RoofIndoorSurfaceTemperature				schema 2025.11.20	
+StebbsProperties	2025.11	add		RoofInternalConvectionCoefficient				schema 2025.11.20	
+StebbsProperties	2025.11	add		RoofOutdoorSurfaceTemperature				schema 2025.11.20	
+ArchetypeProperties	2026.1	rename	Roofx1	RoofOuterCapFrac			#879	schema 2026.1.28	Source: yaml_upgrade._migrate_2025_11_to_2026_1 and SCHEMA_VERSIONS["2026.1"]; release fixtures 2025.11.20 (Wallx1) and 2026.1.28 (WallOuterCapFrac).
 ArchetypeProperties	2026.1	rename	Wallx1	WallOuterCapFrac			#879	schema 2026.1.28	
 VegetatedSurfaceProperties	2026.1	retire	alb			replaced by alb_min/alb_max and initial-state alb_id		schema 2026.1.28	Vegetated surfaces (evetr, dectr, grass) lost `alb` in the same handler. No issue or pull request is recorded for it.
 StebbsProperties	2026.1	retire	ApplianceUsageFactor			replaced by ApplianceProfile (#1038)	#1038	schema 2026.1.28	

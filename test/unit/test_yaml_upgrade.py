@@ -1260,7 +1260,7 @@ def test_pre_dev9_routes_refuse_active_method_two_transactionally(destination):
             "soil_moisture_deficit": {"value": 2}}}, "sites": []}
         before = deepcopy(cfg)
         # This partial handler witness is not a complete release document.
-        explicit_source = {"2025.12": "2025.11.20", "2026.5": "2026.6.5"}.get(source, source)
+        explicit_source = {"2025.11": "2025.11.20", "2026.5": "2026.6.5"}.get(source, source)
         with pytest.raises(YamlUpgradeError, match=SOIL_MIGRATION_MESSAGE):
             SchemaMigrator().migrate(cfg, from_version=explicit_source, to_version=destination)
         assert cfg == before

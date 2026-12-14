@@ -75,12 +75,14 @@ CURRENT_SCHEMA_VERSIONS = {
 # the software maintainer decided (9 Dec 2026) to record their build commit
 # as inferred from the wheel's build time (evidence wheel-build-time); for
 # 2025.10.15 that also replaced a commit made after the wheel was built.
+# Moved for 2025.11.20 by gh#2825, with no schema.json byte changed, when its
+# lineage label was renamed from "2025.12" to "2025.11".
 RELEASED_DIGESTS = {
     "2025.10": {
         "2025.10.15": "sha256:690a8dfe8933eb43378404cbefd928e692e8cb53e19cdffed76d433799b2f132"
     },
-    "2025.12": {
-        "2025.11.20": "sha256:2a30b87c58e7c10e03a3b044a83a7b0e2c5de00e923cc4e49d7144ababe7f6ff"
+    "2025.11": {
+        "2025.11.20": "sha256:4677e5b70e75b006a97cf08ce0138e41c94692960d1f985bced01e8d274810a4"
     },
     "2026.1": {
         "2026.1.28": "sha256:b2ce76713f8f39400368db28a1b42dcc43be6af082794f269a298c6c66e1d72d"
@@ -241,14 +243,15 @@ def test_schema_reads_by_lineage_label(lineage: str) -> None:
 
 
 def test_schema_returns_the_callers_own_copy() -> None:
-    first = frozen_schema.schema("2025.12")
+    first = frozen_schema.schema("2025.11")
     first.clear()
-    assert frozen_schema.schema("2025.12")["$defs"]
+    assert frozen_schema.schema("2025.11")["$defs"]
 
 
 # 1999.1 is a synthetic label that no release will ever carry, so the test
-# holds whatever the release calendar brings.
-@pytest.mark.parametrize("label", ["0.1", "1999.1", "2025.11", "", "not-a-label"])
+# holds whatever the release calendar brings. "0.1" and "2025.12" are
+# historical ambiguous file labels, not lineage labels.
+@pytest.mark.parametrize("label", ["0.1", "1999.1", "2025.12", "", "not-a-label"])
 def test_schema_refuses_unknown_labels(label: str) -> None:
     with pytest.raises(frozen_schema.FrozenSchemaError, match="no frozen"):
         frozen_schema.schema(label)
@@ -447,11 +450,11 @@ def test_schema_refuses_an_artefact_that_does_not_verify(
 ) -> None:
     copied = tmp_path / "artefacts"
     shutil.copytree(ARTEFACTS, copied)
-    leaf = copied / "2025.12" / "2025.11.20" / target
+    leaf = copied / "2025.11" / "2025.11.20" / target
     leaf.write_bytes(leaf.read_bytes() + b" ")
     monkeypatch.setattr(frozen_schema, "_artefacts_root", lambda: copied)
     with pytest.raises(frozen_schema.FrozenSchemaError, match="digest"):
-        frozen_schema.schema("2025.12")
+        frozen_schema.schema("2025.11")
 
 
 def _bare_schema_errors(document, schema) -> list[tuple[str, str, str]]:

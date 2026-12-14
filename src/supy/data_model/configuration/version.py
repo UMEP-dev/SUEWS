@@ -44,18 +44,21 @@ SCHEMA_VERSIONS: dict[str, str] = {
         "(gh#2733) so that each lineage label names exactly one shape; the "
         "release itself carried CURRENT_SCHEMA_VERSION 0.1."
     ),
-    "2025.12": (
+    "2025.11": (
         "2025.11.20 release shape: the 2025.10 shape with 26 fields added "
         "and none removed, RoughnessMethod split into HeatRoughnessMethod "
         "and MomentumRoughnessMethod, the Wall* construction properties "
         "narrowed to walls with new Roof* fields for the roof, some bounds "
         "tightened and some defaults changed. No field moved or was "
-        "removed, so the 2025.12 migration routes also serve 2025.10, but "
-        "a 2025.10 file can hold values 2025.12 refuses, and those routes "
+        "removed, so the 2025.11 migration routes also serve 2025.10, but "
+        "a 2025.10 file can hold values 2025.11 refuses, and those routes "
         "carry a 2025.10 Wall* value to the walls only, leaving the roof "
         "at its default (gh#2742; the two initial surface temperatures "
-        "are dropped as runtime state). The release itself carried "
-        "CURRENT_SCHEMA_VERSION 0.1."
+        "are dropped as runtime state). Renamed from 2025.12 (gh#2825) so "
+        "that each formal release carries its own unshared YYYY.M lineage "
+        "label without colliding with the historical 2025.12 file label "
+        "written by 2026.1.28 and 2026.4.3; the 2025.11.20 release itself "
+        "carried CURRENT_SCHEMA_VERSION 0.1."
     ),
     "2026.1": (
         "2026.1.28 release shape: #879 STEBBS clean-up landed "

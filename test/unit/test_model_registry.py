@@ -14,14 +14,13 @@ from supy._model_registry import (
 # API-surface tests (read-only registry loader); see .claude/rules/tests/patterns.md.
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-SCHEMA")]
 
-# The approved retrospective release-tag -> schema mapping. It is the
-# mapping yaml_upgrade._PACKAGE_TO_SCHEMA shipped before the registry
-# existed, except that 2025.10.15 now has its own label, 2025.10, where it
-# used to share 2025.12 with 2025.11.20 (gh#2733). The registry must
+# The approved retrospective release-tag -> schema mapping. Each formal
+# release carries its own unshared YYYY.M lineage label: 2025.10.15 got
+# 2025.10 (gh#2733) and 2025.11.20 got 2025.11 (gh#2825). The registry must
 # reproduce it exactly for these keys.
 RETROSPECTIVE_PACKAGE_TO_SCHEMA = {
     "2025.10.15": "2025.10",
-    "2025.11.20": "2025.12",
+    "2025.11.20": "2025.11",
     "2026.1.28": "2026.1",
     "2026.4.3": "2026.4",
     "2026.6.5": "2026.5",

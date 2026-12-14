@@ -293,6 +293,13 @@ def test_live_edit_rejected_by_engine_handoff(anchors):
     with pytest.raises(ValueError, match="tsfc"):
         config.sites[0].initial_states.paved.tsfc = None
 
+    # Defence-in-depth: even bypassing validate_assignment is caught at handoff.
+    object.__setattr__(  # ruff: ignore[unnecessary-dunder-call]
+        config.sites[0].initial_states.paved, "tsfc", None
+    )
+    with pytest.raises(ValueError, match=re.escape("initial_states.paved.tsfc")):
+        config.validate_for_engine()
+
     config_ehc = SUEWSConfig.from_dict(copy.deepcopy(anchors[EHC]))
     with pytest.raises(ValueError, match=re.escape("initial_states.bldgs.tin")):
         config_ehc.sites[0].initial_states.bldgs.tin = None

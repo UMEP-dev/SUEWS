@@ -148,6 +148,7 @@ from ..validation.required_fields import (
     CO2_POINT_SOURCE_METHOD_DIGITS,
     CO2_POINT_SOURCE_METHOD_FAMILIES,
     CO2_POINT_SOURCE_REQUIRED,
+    CO2_TRAFFIC_TYPE_SCALAR,
     CO2_VEHICLE_ENERGY_SCALAR,
     CONDUCTANCE_REQUIRED,
     DECIDUOUS_REQUIRED,
@@ -6167,11 +6168,17 @@ class SUEWSConfig(DataModelBase):
                         if _is_null(getattr(surface, name, None))
                     ),
                 )
+            stebbs = getattr(getattr(site, "properties", None), "stebbs", None)
+            stebbs_annual_mean_null = (
+                stebbs is not None
+                and _is_null(getattr(stebbs, "temperature_air_annual_mean", None))
+            )
             sites.append(
                 SiteDefaultedNulls(
                     index=i,
                     name=getattr(site, "name", f"site[{i}]"),
                     surfaces=surfaces,
+                    stebbs_annual_mean_null=stebbs_annual_mean_null,
                 )
             )
         return defaulted_null_issues(
@@ -6400,6 +6407,11 @@ class SUEWSConfig(DataModelBase):
             *(
                 (CO2_VEHICLE_ENERGY_SCALAR,)
                 if co2_on or method % 10 in QF_STATISTICAL_HEAT_DIGITS
+                else ()
+            ),
+            *(
+                (CO2_TRAFFIC_TYPE_SCALAR,)
+                if method is None or method % 10 in QF_STATISTICAL_HEAT_DIGITS
                 else ()
             ),
             *(CO2_ONLY_SCALARS if co2_on else ()),

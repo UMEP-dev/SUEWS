@@ -29,7 +29,6 @@ from ..required_fields import (
     ANOHM_STORAGE_HEAT_METHODS,
     BIOGENIC_CO2_ENH_FAMILIES,
     BIOGENIC_CO2_ENH_FIELDS,
-    BIOGENIC_CO2_ENH_SURFACE,
     BIOGENIC_CO2_NON_NULL_FAMILIES,
     BIOGENIC_CO2_SURFACES,
     DAY_PROFILE_CO2_DIGITS,
@@ -39,8 +38,8 @@ from ..required_fields import (
     DAY_PROFILE_HEAT_DIGITS,
     DAY_PROFILE_HEAT_EMISSIONS_ON,
     LAND_COVER_SURFACES,
-    ohm_coef_read,
     OHM_WET_DRY_SURFACES,
+    ohm_coef_read,
 )
 from .emissions import biogenic_family
 from .hard_invariants import _IRRIGATION_WEEKDAYS
@@ -99,6 +98,7 @@ class SiteDefaultedNulls:
     index: int
     name: str
     surfaces: Mapping[str, SurfaceNulls] = field(default_factory=dict)
+    stebbs_annual_mean_null: bool = False
 
 
 @dataclass(frozen=True)
@@ -157,40 +157,38 @@ def _biogenic_issues(
                     f"Supply a finite value or omit {field_name} to use its default"
                 ),
             })
-    evergreen = site.surfaces.get(BIOGENIC_CO2_ENH_SURFACE)
     veg_total = sum(
         (site.surfaces[name].sfr or 0.0)
         for name in BIOGENIC_CO2_SURFACES
         if name in site.surfaces
     )
-    if (
-        family in BIOGENIC_CO2_ENH_FAMILIES
-        and evergreen is not None
-        and veg_total > 0.0
-    ):
-        for field_name in BIOGENIC_CO2_ENH_FIELDS:
-            if field_name not in evergreen.null_fields:
+    if family in BIOGENIC_CO2_ENH_FAMILIES and veg_total > 0.0:
+        for surf_name in BIOGENIC_CO2_SURFACES:
+            surface = site.surfaces.get(surf_name)
+            if surface is None:
                 continue
-            issues.append({
-                "error_text": (
-                    f"sites[{i}] ({site_name}): land_cover."
-                    f"{BIOGENIC_CO2_ENH_SURFACE}.{field_name} needs a "
-                    f"number when emissions method {method} is active "
-                    "and vegetation is present; null is not accepted "
-                    "(omit the field to use its default)"
-                ),
-                "path": (
-                    f"sites[{i}]/properties/land_cover/{BIOGENIC_CO2_ENH_SURFACE}"
-                ),
-                "param": field_name,
-                "message": (
-                    f"{field_name} is null under emissions method "
-                    f"{method}, which reads it from the evergreen surface"
-                ),
-                "fix": (
-                    f"Supply a finite value or omit {field_name} to use its default"
-                ),
-            })
+            for field_name in BIOGENIC_CO2_ENH_FIELDS:
+                if field_name not in surface.null_fields:
+                    continue
+                issues.append({
+                    "error_text": (
+                        f"sites[{i}] ({site_name}): land_cover."
+                        f"{surf_name}.{field_name} needs a "
+                        f"number when emissions method {method} is active "
+                        "and vegetation is present; null is not accepted "
+                        "(omit the field to use its default)"
+                    ),
+                    "path": f"sites[{i}]/properties/land_cover/{surf_name}",
+                    "param": field_name,
+                    "message": (
+                        f"{field_name} is null on {surf_name} under emissions "
+                        f"method {method}, which reads vegetated enhancement "
+                        "coefficients when vegetation is present"
+                    ),
+                    "fix": (
+                        f"Supply a finite value or omit {field_name} to use its default"
+                    ),
+                })
     return issues
 
 
@@ -211,9 +209,11 @@ def _storage_heat_issues(
     i, site_name = site.index, site.name
     for surf_name in LAND_COVER_SURFACES:
         surface = site.surfaces.get(surf_name)
-        if surface is None or surface.sfr is None:
+        if surface is None:
             continue
         for field_name in storage_fields(sh_code, surf_name):
+            if field_name in ANOHM_FIELDS and surface.sfr is None:
+                continue
             if field_name == "ohm_threshold_wet_dry":
                 capacity = surface.soil_store_capacity
                 if not is_finite_real_number(capacity) or float(capacity) <= 0:
@@ -232,7 +232,7 @@ def _storage_heat_issues(
                 "path": f"sites[{i}]/properties/land_cover/{surf_name}",
                 "param": field_name,
                 "message": (
-                    f"{field_name} is null on active {surf_name} "
+                    f"{field_name} is null on {surf_name} "
                     f"surface under storage heat method {sh_code}"
                 ),
                 "fix": (
@@ -240,6 +240,43 @@ def _storage_heat_issues(
                 ),
             })
     return issues
+
+
+def _stebbs_annual_mean_issues(
+    site: SiteDefaultedNulls, sh_code: int | None
+) -> list[dict[str, str]]:
+    """Refuse explicit null on ``stebbs.temperature_air_annual_mean`` when read.
+
+    The engine bridge seeds ``deep_soil_temperature`` from
+    ``stebbs.temperature_air_annual_mean``, and ``suews_update_tsurf_dyohm``
+    consumes it for the diagnostic ``Ts_*_dyohm`` columns under every storage
+    heat method except 1 (ordinary OHM, skipped since gh#2823) and 8
+    (``dyohm_building``).
+    """
+    if not site.stebbs_annual_mean_null or sh_code in {1, 8}:
+        return []
+    i, site_name = site.index, site.name
+    return [
+        {
+            "error_text": (
+                f"sites[{i}] ({site_name}): "
+                "stebbs.temperature_air_annual_mean needs a number when "
+                f"storage heat method {sh_code} is active (used to seed "
+                "deep_soil_temperature for Ts_*_dyohm diagnostics); null is "
+                "not accepted (omit the field to use its default)"
+            ),
+            "path": f"sites[{i}]/properties/stebbs",
+            "param": "temperature_air_annual_mean",
+            "message": (
+                "temperature_air_annual_mean is null under storage heat "
+                f"method {sh_code}"
+            ),
+            "fix": (
+                "Supply a finite value or omit temperature_air_annual_mean "
+                "to use its default"
+            ),
+        }
+    ]
 
 
 def defaulted_null_issues(
@@ -252,20 +289,24 @@ def defaulted_null_issues(
 
     These parameters carry documented defaults, so omitting them is fine;
     they remain ``Optional`` only so inactive blocks may be nulled (gh#2363).
-    Where the owning scheme reads them on a surface with ``sfr > 0``, an
-    explicit null would drop the key from the engine YAML instead of keeping
-    the default, leaving the engine bridge to refuse the run (gh#2087,
-    gh#2309):
+    Where the owning scheme reads them, an explicit null would drop the key
+    from the engine YAML instead of keeping the default, leaving the engine
+    bridge to refuse the run or fall back silently (gh#2087, gh#2309):
 
     - ``min_res_bioco2`` under every biogenic CO2 family, on active
       vegetated surfaces;
-    - ``alpha_enh_bioco2`` / ``beta_enh_bioco2`` on the evergreen surface
+    - ``alpha_enh_bioco2`` / ``beta_enh_bioco2`` on vegetated surfaces
       under the general model (31-36) whenever any vegetation is present;
-    - ``ohm_threshold_summer_winter`` on every surface, and
-      ``ohm_threshold_wet_dry`` on vegetated and bare-soil surfaces with a
-      positive soil store capacity, under the storage-heat methods that read
-      the land-cover OHM coefficients (1, 3, 8);
-    - ``ch_anohm``, ``k_anohm`` and ``rho_cp_anohm`` under AnOHM (3).
+    - ``ohm_threshold_summer_winter`` on every surface (except ``bldgs``
+      under method 7), and ``ohm_threshold_wet_dry`` on vegetated and
+      bare-soil surfaces with a positive soil store capacity, regardless of
+      ``sfr``, under the storage-heat methods that read the land-cover OHM
+      coefficients (1, 3, 6, 7, 8);
+    - ``ch_anohm``, ``k_anohm`` and ``rho_cp_anohm`` under AnOHM (3) on
+      active surfaces;
+    - ``stebbs.temperature_air_annual_mean`` under every storage-heat method
+      except 1 (ordinary OHM) and 8 (``dyohm_building``) when
+      ``properties.stebbs`` is present.
 
     *method* is the emissions method code and *sh_code* the storage-heat
     method code (``None`` when unresolved, which counts as reading).
@@ -275,6 +316,7 @@ def defaulted_null_issues(
     for site in sites:
         issues.extend(_biogenic_issues(site, method, family))
         issues.extend(_storage_heat_issues(site, sh_code))
+        issues.extend(_stebbs_annual_mean_issues(site, sh_code))
     return issues
 
 

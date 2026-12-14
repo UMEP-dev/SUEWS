@@ -65,6 +65,7 @@ from supy.data_model.validation.catalogue.other_rules import (
 from supy.data_model.validation.required_fields import (
     BIOGENIC_CO2_REQUIRED,
     CO2_ONLY_SCALARS,
+    CO2_TRAFFIC_TYPE_SCALAR,
     CO2_VEHICLE_ENERGY_SCALAR,
     CONDUCTANCE_REQUIRED,
     DOC_REQUIRED_WHEN,
@@ -1422,6 +1423,11 @@ ACTIVE_FROM_YAML_SPECS: tuple[RequiredRuleSpec, ...] = (
         active_em=4,
         inactive_em=2,
         suffix="[statistical_heat]",
+    ),
+    _make_co2_scalar_spec(
+        CO2_TRAFFIC_TYPE_SCALAR,
+        active_em=4,
+        inactive_em=2,
     ),
     *(
         _make_co2_scalar_spec(field, active_em=2, inactive_em=0)

@@ -16,12 +16,6 @@ mappings:
     classification: "accepted_exception"
   - selector:
       ledger: "S"
-      group: "debt_anthro_co2"
-    contract: "C-VALID"
-    issue: 2309
-    classification: "defect"
-  - selector:
-      ledger: "S"
       group: "cond_stebbs_shading"
     contract: "C-SCHEMA"
     issue: 2083
@@ -76,6 +70,18 @@ mappings:
     classification: "accepted_exception"
   - selector:
       ledger: "S"
+      group: "nullable_bioco2_enh_vegetated"
+    contract: "C-SCHEMA"
+    issue: 2363
+    classification: "accepted_exception"
+  - selector:
+      ledger: "S"
+      group: "nullable_ohm_thresholds_gated"
+    contract: "C-SCHEMA"
+    issue: 2363
+    classification: "accepted_exception"
+  - selector:
+      ledger: "S"
       group: "nullable_initial_temperature_gated"
     contract: "C-SCHEMA"
     issue: 2363
@@ -116,24 +122,6 @@ mappings:
     contract: "C-SCHEMA"
     issue: 2695
     classification: "accepted_exception"
-  - selector:
-      ledger: "S"
-      group: "debt_opt_stebbs_props"
-    contract: "C-VALID"
-    issue: 2309
-    classification: "defect"
-  - selector:
-      ledger: "S"
-      group: "debt_opt_surface_thresholds"
-    contract: "C-VALID"
-    issue: 2309
-    classification: "defect"
-  - selector:
-      ledger: "S"
-      group: "debt_opt_bioco2_enh"
-    contract: "C-VALID"
-    issue: 2309
-    classification: "defect"
   - selector:
       ledger: "S"
       group: "debt_opt_surface_init_temp"

@@ -460,3 +460,89 @@ def test_anchors_still_load(anchors):
     """Every anchor supplies the newly checked values."""
     for name in (BASELINE, CO2_ANCHOR, EHC, DYOHM):
         SUEWSConfig.from_dict(copy.deepcopy(anchors[name])).validate_for_engine()
+
+
+@pytest.mark.parametrize("method", [4, 14, 35])
+@pytest.mark.parametrize("value", [None, BARE_NULL], ids=["wrapped", "bare"])
+def test_type_traffic_rate_rejected_under_detailed_emissions_methods(
+    anchors, method, value
+):
+    """CO2Params.type_traffic_rate is required under detailed emissions (units digit 4-6)."""
+    data = _edit(
+        anchors,
+        CO2_ANCHOR,
+        f"{CO2}.type_traffic_rate",
+        value,
+        {"emissions": {"value": method}},
+    )
+    with pytest.raises(ValueError, match=_co2_label("type_traffic_rate")):
+        SUEWSConfig.from_dict(data)
+
+
+def test_type_traffic_rate_omission_rejected_at_handoff_under_detailed_method(anchors):
+    data = _edit(
+        anchors,
+        CO2_ANCHOR,
+        f"{CO2}.type_traffic_rate",
+        OMIT,
+        {"emissions": {"value": 14}},
+    )
+    cfg = SUEWSConfig.from_dict(data)
+    with pytest.raises(ValueError, match=_co2_label("type_traffic_rate")):
+        cfg.validate_for_engine()
+
+
+@pytest.mark.parametrize("method", [0, 1, 12])
+@pytest.mark.parametrize("value", [OMIT, None, BARE_NULL], ids=["omit", "wrapped", "bare"])
+def test_type_traffic_rate_optional_outside_detailed_emissions_methods(
+    anchors, method, value
+):
+    data = _edit(
+        anchors,
+        CO2_ANCHOR,
+        f"{CO2}.type_traffic_rate",
+        value,
+        {"emissions": {"value": method}},
+    )
+    SUEWSConfig.from_dict(data).validate_for_engine()
+
+
+def test_ohm_threshold_null_rejected_even_when_sfr_zero(anchors):
+    """OHM thresholds are read on all seven surfaces regardless of sfr under OHM/DyOHM."""
+    data = _edit(
+        anchors,
+        BASELINE,
+        f"{LC}.bsoil.ohm_threshold_summer_winter",
+        BARE_NULL,
+        {"storage_heat": {"value": 1}},
+    )
+    # Set bsoil sfr to 0 while keeping surface fractions summing to 1.
+    lc = data["sites"][0]["properties"]["land_cover"]
+    bsoil_sfr = lc["bsoil"]["sfr"]["value"]
+    lc["bsoil"]["sfr"]["value"] = 0.0
+    lc["paved"]["sfr"]["value"] += bsoil_sfr
+    with pytest.raises(ValueError, match="ohm_threshold_summer_winter"):
+        SUEWSConfig.from_dict(data)
+
+
+def test_stebbs_annual_mean_air_temp_null_gating_by_storage_heat(
+    anchors,
+):
+    """stebbs.temperature_air_annual_mean is read for Ts_*_dyohm except under OHM (1) and method 8."""
+    for sh_code, extra_phys in [(3, {}), (5, {"ehc_surface_coupling": {"value": 0}})]:
+        data_read = copy.deepcopy(anchors[BASELINE])
+        data_read["model"]["physics"]["storage_heat"] = {"value": sh_code}
+        data_read["model"]["physics"].update(extra_phys)
+        data_read["sites"][0]["properties"]["stebbs"]["temperature_air_annual_mean"] = (
+            None
+        )
+        with pytest.raises(ValueError, match="temperature_air_annual_mean"):
+            SUEWSConfig.from_dict(data_read)
+
+    for sh_code in (1, 8):
+        data_skip = copy.deepcopy(anchors[BASELINE])
+        data_skip["model"]["physics"]["storage_heat"] = {"value": sh_code}
+        data_skip["sites"][0]["properties"]["stebbs"]["temperature_air_annual_mean"] = (
+            None
+        )
+        SUEWSConfig.from_dict(data_skip).validate_for_engine()

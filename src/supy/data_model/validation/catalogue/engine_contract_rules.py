@@ -26,7 +26,6 @@ from ..core.yaml_helpers import get_ref_or_bare
 from ..pipeline.document import unwrap_entry
 from ..required_fields import (
     BIOGENIC_CO2_ENH_FIELDS,
-    BIOGENIC_CO2_ENH_SURFACE,
     BIOGENIC_CO2_NON_NULL_FAMILIES,
     BIOGENIC_CO2_SURFACES,
     DAY_PROFILE_DAYS,
@@ -227,8 +226,6 @@ def _defaulted_sites(
         for surf_name in LAND_COVER_SURFACES:
             bio_candidates = (
                 (*BIOGENIC_CO2_NON_NULL_FAMILIES, *BIOGENIC_CO2_ENH_FIELDS)
-                if surf_name == BIOGENIC_CO2_ENH_SURFACE
-                else BIOGENIC_CO2_NON_NULL_FAMILIES
                 if surf_name in BIOGENIC_CO2_SURFACES
                 else ()
             )
@@ -262,8 +259,18 @@ def _defaulted_sites(
                     name for name in fields if _is_null_entry(props, name)
                 ),
             )
+        stebbs_block = _mapping(site.properties.get("stebbs"))
+        stebbs_annual_mean_null = (
+            stebbs_block is not None
+            and (site.index, "storage_heat.stebbs.temperature_air_annual_mean")
+            not in blocked
+            and _is_null_entry(stebbs_block, "temperature_air_annual_mean")
+        )
         yield SiteDefaultedNulls(
-            index=site.index, name=_site_name(site), surfaces=surfaces
+            index=site.index,
+            name=_site_name(site),
+            surfaces=surfaces,
+            stebbs_annual_mean_null=stebbs_annual_mean_null,
         )
 
 
@@ -317,6 +324,8 @@ def _null_category(issue: Mapping[str, str]) -> tuple[str, str]:
     path = issue["path"]
     if "/land_cover/" in path:
         return "LAND_COVER", "LAND_COVER.NULL_DEFAULT"
+    if "/stebbs" in path:
+        return "MODEL_OPTIONS", "STEBBS.NULL_DEFAULT"
     if "/irrigation/" in path:
         return "IRRIGATION", "IRRIGATION.NULL_DAY"
     return "EMISSIONS", "EMISSIONS.NULL_DAY"
@@ -336,6 +345,7 @@ def _null_category(issue: Mapping[str, str]) -> tuple[str, str]:
         *(f"{_ANTHRO}.{section}.{name}" for section, name in DAY_PROFILE_FIELDS),
         f"{_IRRIGATION}.daywat",
         f"{_IRRIGATION}.daywatper",
+        "sites.*.properties.stebbs.temperature_air_annual_mean",
     ),
     switch_paths=_SWITCHES,
     when_description="always",

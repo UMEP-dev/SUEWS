@@ -744,44 +744,21 @@
         "sites[0].properties.stebbs.profile_*",
         "sites[0].properties.stebbs.reduction_factor_shading",
         "sites[0].properties.stebbs.temperature_threshold_shading",
-        "sites[0].properties.stebbs.radiation_threshold_shading",
-        "sites[0].properties.stebbs.temperature_air_annual_mean"
+        "sites[0].properties.stebbs.radiation_threshold_shading"
       ],
       "mutations": {
         "bare_null": "dropped",
         "wrapped_null": "null_or_empty"
       },
       "category": "inactive_optional",
-      "active_condition": "Inactive when stebbs.enabled=False; active STEBBS wall/window/ground fields reject explicit nulls on spartacus_ehc_stebbs.",
+      "active_condition": "Inactive when stebbs.enabled=False under ordinary OHM (storage_heat=1); active STEBBS wall/window/ground fields reject explicit nulls on spartacus_ehc_stebbs, and temperature_air_annual_mean rejects explicit nulls under storage_heat not in (1, 8).",
       "owner_issue": "#2363",
       "related_issues": [
         "#2083",
-        "#2087"
+        "#2087",
+        "#2823"
       ],
-      "rationale": "STEBBS and building_archetype RefValue fields remain nullable when STEBBS is disabled."
-    },
-    {
-      "id": "stebbs-annual-mean-air-temperature-null-consumed-stebbs-off",
-      "anchors": [
-        "all_surfaces_baseline",
-        "co2_methods",
-        "snow_cold",
-        "irrigation_and_dls"
-      ],
-      "path_patterns": [
-        "sites[0].properties.stebbs.temperature_air_annual_mean"
-      ],
-      "mutations": {
-        "bare_null": "dropped",
-        "wrapped_null": "null_or_empty"
-      },
-      "category": "active_gap",
-      "active_condition": "Consumed with STEBBS disabled: a finite change moves the Ts_<surface>_dyohm output columns on all four anchors, and an explicit null is dropped and those columns change.",
-      "owner_issue": "#2309",
-      "related_issues": [
-        "#2363"
-      ],
-      "rationale": "Carved out of stebbs-and-archetype-ref-null-inactive after a native witness showed stebbs.temperature_air_annual_mean feeds the Ts_*_dyohm diagnostic even when STEBBS is off; the other STEBBS and archetype fields stay output-neutral there. (native witness of 29 Nov 2026 at base 6d041b54f2a: SUEWSSimulation.run() on the packaged 2012 sample forcing over 10-12 January and 15-17 June (snow_cold runs 10-12 January in both), every output column compared bit for bit, long profiles sampled at slots 1, 2 and last as in the mutation sweep; procedure, script and per-entry results recorded on PR #2465)."
+      "rationale": "STEBBS and building_archetype RefValue fields remain nullable when STEBBS is disabled under ordinary OHM. Since gh#2823 (5bb92e0fef), suews_update_tsurf_dyohm returns immediately under SHM_OHM; native witness at af9853135d confirmed zero output diffs across all four OHM anchors (10-12 Jan and 15-17 Jun; 10-12 Jan for snow_cold) when perturbing temperature_air_annual_mean."
     },
     {
       "id": "stebbs-and-archetype-ref-null-inactive-dyohm",

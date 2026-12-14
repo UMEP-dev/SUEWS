@@ -1083,14 +1083,21 @@ def test_ehc_implicit_and_dyohm_protect_shared_stebbs_temperatures_when_stebbs_o
     assert cfg_ehc_pure.sites[0].properties.stebbs.depth_ground == "TBD"
     assert cfg_ehc_pure.sites[0].properties.building_archetype is None
 
-    # EHC explicit (coupling=0) relaxes all three temperatures when STEBBS is off.
+    # EHC explicit (coupling=0) relaxes diffmax and indoor_initial when STEBBS
+    # is off, while temperature_air_annual_mean stays guarded against explicit
+    # null because suews_update_tsurf_dyohm still reads deep_soil_temperature
+    # under every storage_heat method except 1 (ordinary OHM) and 8 (gh#2309).
     data_ehc_exp = copy.deepcopy(sample_dict)
     _disable_stebbs(data_ehc_exp)
     data_ehc_exp["model"]["physics"]["storage_heat"] = 5
     data_ehc_exp["model"]["physics"]["ehc_surface_coupling"] = 0
     data_ehc_exp["sites"][0]["properties"]["stebbs"][field_name] = bad_value
-    cfg_exp = SUEWSConfig.from_dict(data_ehc_exp)
-    assert getattr(cfg_exp.sites[0].properties.stebbs, field_name) == bad_value
+    if field_name == "temperature_air_annual_mean" and bad_value is None:
+        with pytest.raises((ValidationError, ValueError), match=field_name):
+            SUEWSConfig.from_dict(data_ehc_exp)
+    else:
+        cfg_exp = SUEWSConfig.from_dict(data_ehc_exp)
+        assert getattr(cfg_exp.sites[0].properties.stebbs, field_name) == bad_value
 
     # DyOHM (6) consumes temperature_air_annual_mean even with STEBBS off.
     if field_name == "temperature_air_annual_mean":

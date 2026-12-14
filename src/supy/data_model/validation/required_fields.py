@@ -311,6 +311,7 @@ CO2_ONLY_SCALARS: tuple[str, ...] = (
     "emission_co2_metabolism_min",
 )
 CO2_VEHICLE_ENERGY_SCALAR: str = "emission_factor_energy_vehicle"
+CO2_TRAFFIC_TYPE_SCALAR: str = "type_traffic_rate"
 QF_STATISTICAL_HEAT_DIGITS: tuple[int, ...] = (4, 5, 6)
 HEAT_METABOLISM_SCALARS: tuple[str, ...] = (
     "emission_heat_metabolism_max",
@@ -948,6 +949,11 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
             f"{_CO2_METHODS} or a statistical heat method (units digit "
             "``4``-``6``, i.e. ``4``-``6``, ``14``-``16``, ``24``-``26``, "
             f"``34``-``36`` or ``44``-``46``) {_HANDOFF_OMISSION_NOTE}"
+        ),
+        CO2_TRAFFIC_TYPE_SCALAR: (
+            "a statistical heat method (units digit ``4``-``6``, i.e. "
+            "``4``-``6``, ``14``-``16``, ``24``-``26``, ``34``-``36`` or "
+            f"``44``-``46``) {_HANDOFF_OMISSION_NOTE}"
         ),
         **dict.fromkeys(
             HEAT_METABOLISM_SCALARS,

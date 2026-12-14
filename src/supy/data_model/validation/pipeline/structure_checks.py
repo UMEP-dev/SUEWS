@@ -2628,12 +2628,22 @@ def prepare_structure_document(
     return original_yaml_content, user_data
 
 
-def _apply_repaired_vertical_layers(publication_data: Any, repaired_data: Any) -> Any:
-    """Copy only padded ``vertical_layers`` blocks onto unflattened *publication_data*.
+_DIM_REPAIR_PATH_RE = re.compile(
+    r"^sites\[(\d+)\]\.(properties\.vertical_layers|initial_states)\.([^.\[\]]+)$"
+)
 
-    Keeping *publication_data* separate from the flattened checking dict avoids
-    collapsing readable physics selectors or dropping competing clash spellings
-    when vertical-layer dimension repair forces YAML re-serialisation (gh#2690).
+
+def _apply_dimension_repairs(
+    publication_data: Any,
+    repaired_data: Any,
+    dimension_errors: Sequence[Any],
+) -> Any:
+    """Append only the padded array tails from *repaired_data* onto *publication_data*.
+
+    Transferring only padded tails (rather than replacing whole ``vertical_layers``
+    blocks) keeps authored readable physics spellings, untouched sibling arrays,
+    and nested competing spellings such as ``cp`` / ``rho_cp`` inside existing
+    ``roofs`` or ``walls`` elements intact (gh#2690).
     """
     if not isinstance(publication_data, dict) or not isinstance(repaired_data, dict):
         return repaired_data
@@ -2642,17 +2652,61 @@ def _apply_repaired_vertical_layers(publication_data: Any, repaired_data: Any) -
     rep_sites = repaired_data.get("sites")
     if not isinstance(pub_sites, list) or not isinstance(rep_sites, list):
         return result
-    for pub_site, rep_site in zip(pub_sites, rep_sites, strict=False):
+
+    for entry in dimension_errors:
+        if not isinstance(entry, (tuple, list)) or len(entry) < 4:
+            continue
+        path, _expected, _actual, nulls_added = entry[:4]
+        if not nulls_added or nulls_added <= 0 or not isinstance(path, str):
+            continue
+        match = _DIM_REPAIR_PATH_RE.match(path)
+        if not match:
+            continue
+        site_idx = int(match.group(1))
+        section = match.group(2)
+        field = match.group(3)
+        if site_idx >= len(pub_sites) or site_idx >= len(rep_sites):
+            continue
+        pub_site = pub_sites[site_idx]
+        rep_site = rep_sites[site_idx]
         if not isinstance(pub_site, dict) or not isinstance(rep_site, dict):
             continue
-        pub_props = pub_site.get("properties")
-        rep_props = rep_site.get("properties")
-        if not isinstance(pub_props, dict) or not isinstance(rep_props, dict):
+        if section == "properties.vertical_layers":
+            pub_props = pub_site.get("properties")
+            rep_props = rep_site.get("properties")
+            pub_container = (
+                pub_props.get("vertical_layers")
+                if isinstance(pub_props, dict)
+                else None
+            )
+            rep_container = (
+                rep_props.get("vertical_layers")
+                if isinstance(rep_props, dict)
+                else None
+            )
+        else:
+            pub_container = pub_site.get("initial_states")
+            rep_container = rep_site.get("initial_states")
+        if not isinstance(pub_container, dict) or not isinstance(rep_container, dict):
             continue
-        if "vertical_layers" in rep_props and isinstance(
-            rep_props["vertical_layers"], dict
-        ):
-            pub_props["vertical_layers"] = deepcopy(rep_props["vertical_layers"])
+        if field not in pub_container or field not in rep_container:
+            continue
+
+        pub_val = pub_container[field]
+        rep_val = rep_container[field]
+        pub_list = (
+            pub_val["value"]
+            if isinstance(pub_val, dict) and "value" in pub_val
+            else pub_val
+        )
+        rep_list = (
+            rep_val["value"]
+            if isinstance(rep_val, dict) and "value" in rep_val
+            else rep_val
+        )
+        if isinstance(pub_list, list) and isinstance(rep_list, list):
+            if len(rep_list) > len(pub_list):
+                pub_list.extend(deepcopy(rep_list[len(pub_list) :]))
     return result
 
 
@@ -2694,12 +2748,15 @@ def render_structure_document(
     """
     if not has_findings:
         return create_uptodate_yaml_header() + text
-    if dimension_errors:
-        # Arrays padded with nulls exist only in the data; graft only the
-        # repaired vertical_layers onto pre-flattened publication_data so
-        # authored physics spellings and clash keys survive re-serialisation.
+    if dimension_errors and any(
+        isinstance(e, (tuple, list)) and len(e) >= 4 and e[3] > 0
+        for e in dimension_errors
+    ):
+        # Arrays padded with nulls exist only in the data; append only the
+        # padded tails onto pre-flattened publication_data so authored physics
+        # spellings and nested clash keys survive re-serialisation.
         dump_target = (
-            _apply_repaired_vertical_layers(publication_data, user_data)
+            _apply_dimension_repairs(publication_data, user_data, dimension_errors)
             if publication_data is not None
             else user_data
         )

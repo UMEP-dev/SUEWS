@@ -2651,17 +2651,27 @@ def test_pr2b_dimension_repair_preserves_readable_physics_and_clashes(
 ) -> None:
     """Dimension repair pads vertical_layers without flattening physics or dropping clashes."""
     cfg = _load_sample()
-    expected_net_rad = deepcopy(cfg["model"]["physics"]["net_radiation"])
-    expected_kdown = deepcopy(cfg["model"]["physics"]["kdown_split_method"])
-    expected_storage = deepcopy(cfg["model"]["physics"]["storage_heat"])
-    expected_emissions = deepcopy(cfg["model"]["physics"]["emissions"])
+    expected = {
+        k: deepcopy(cfg["model"]["physics"][k])
+        for k in ("net_radiation", "kdown_split_method", "emissions")
+    }
     # Activate vertical_layers (EHC) and shorten height so Phase A pads with null.
     cfg["model"]["physics"]["storage_heat"] = {"value": 5}
     cfg["sites"][0]["properties"]["vertical_layers"]["height"]["value"] = [0.0, 10.0]
-    # Add a current-schema spelling clash alongside readable physics spellings.
+    # Add a current-schema spelling clash alongside readable physics spellings
+    # AND a nested vertical_layers thermal-layer clash (cp + rho_cp) in roofs[0].
     cfg["model"]["physics"].update(snow=0, snow_use=1)
+    cfg["sites"][0]["properties"]["vertical_layers"]["roofs"][0]["thermal_layers"][
+        "cp"
+    ] = {"value": [1200000.0, 1200000.0, 1200000.0, 1200000.0, 1200000.0]}
 
     path = _clash_path(tmp_path, cfg)
+    path.write_text(
+        path.read_text(encoding="utf-8").replace(
+            "tstep: 300\n", "tstep: 300  # keep-dim-comment\n", 1
+        ),
+        encoding="utf-8",
+    )
     if route == "publication":
         _, document = engine.validate_for_publication(
             path, pipeline="ABC", forcing="off", continue_on_error=True
@@ -2683,6 +2693,7 @@ def test_pr2b_dimension_repair_preserves_readable_physics_and_clashes(
         [updated] = tmp_path.glob("updated*.yml")
         text = updated.read_text(encoding="utf-8")
 
+    assert "# keep-dim-comment" in text
     published = yaml.safe_load(text)
     assert published["sites"][0]["properties"]["vertical_layers"]["height"]["value"] == [
         0.0,
@@ -2690,14 +2701,16 @@ def test_pr2b_dimension_repair_preserves_readable_physics_and_clashes(
         None,
         None,
     ]
+    pub_roof0_tl = published["sites"][0]["properties"]["vertical_layers"]["roofs"][0][
+        "thermal_layers"
+    ]
+    assert {"cp", "rho_cp"} <= pub_roof0_tl.keys()
     pub_physics = published["model"]["physics"]
-    assert pub_physics["net_radiation"] == expected_net_rad
-    assert pub_physics["kdown_split_method"] == expected_kdown
+    for key, expected_val in expected.items():
+        assert pub_physics[key] == expected_val
     assert "sw_dn_direct_frac" not in pub_physics
-    assert pub_physics["emissions"] == expected_emissions
     assert pub_physics["snow"] == 0
     assert pub_physics["snow_use"] == 1
-    assert expected_storage  # referenced to ensure fixture carries readable storage_heat
 
 
 @pytest.mark.parametrize("route", ["publication", "pipeline"])
@@ -2743,7 +2756,7 @@ def test_pr2b_dimension_repair_preserves_migrated_ohmincqf_and_spartacus_storage
 
 
 @pytest.mark.parametrize("route", ["publication", "pipeline"])
-@pytest.mark.parametrize("selector", ["B", "ABC"])
+@pytest.mark.parametrize("selector", ["B", "C", "ABC"])
 def test_pr2b_phase_b_and_abc_preserve_readable_physics_spellings(
     tmp_path: Path, route: str, selector: str
 ) -> None:
@@ -2754,6 +2767,10 @@ def test_pr2b_phase_b_and_abc_preserve_readable_physics_spellings(
     prof = cfg["sites"][0]["properties"]["anthropogenic_emissions"]["heat"]["ahprof_24hr"]["working_day"]
     prof["01"] = prof.pop("1")
     path = _clash_path(tmp_path, cfg)
+    raw_text = path.read_text(encoding="utf-8").replace(
+        "tstep: 300\n", "tstep: 300  # keep-phase-bc-comment\n", 1
+    )
+    path.write_text(raw_text, encoding="utf-8")
 
     if route == "publication":
         report, document = engine.ValidationEngine()._validate_in_memory(
@@ -2776,6 +2793,7 @@ def test_pr2b_phase_b_and_abc_preserve_readable_physics_spellings(
         [updated] = tmp_path.glob("updated*.yml")
         text = updated.read_text(encoding="utf-8")
 
+    assert "# keep-phase-bc-comment" in text
     published = yaml.safe_load(text)
     assert published["model"]["physics"] == expected_physics
     assert "ohm_inc_qf" not in published["model"]["physics"]

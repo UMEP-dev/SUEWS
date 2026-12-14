@@ -1729,12 +1729,14 @@ def _render_science_document(
     *,
     phase_a_performed: bool,
     publication_input: Any = None,
+    source_text: str | None = None,
 ) -> str:
     """Render the updated YAML the scientific check (Phase B) publishes."""
     render_data = _restore_publication_physics(data, publication_input)
-    return phase_b.create_science_yaml_header(phase_a_performed) + yaml.dump(
-        render_data, default_flow_style=False, sort_keys=False
-    )
+    rendered = yaml.dump(render_data, default_flow_style=False, sort_keys=False)
+    if source_text and "#" in source_text:
+        rendered = phase_a._retain_migration_comments(source_text, rendered)
+    return phase_b.create_science_yaml_header(phase_a_performed) + rendered
 
 
 def _render_consistency_document(
@@ -1742,6 +1744,7 @@ def _render_consistency_document(
     data: Any,
     *,
     publication_input: Any = None,
+    source_text: str | None = None,
 ) -> str:
     """Render the updated YAML the consistency check (Phase C) publishes.
 
@@ -1754,7 +1757,9 @@ def _render_consistency_document(
     )
     if hourly or ten_minute:
         render_data = _restore_publication_physics(normalised, publication_input)
-        return render_yaml_with_standard_header(render_data)
+        return render_yaml_with_standard_header(
+            render_data, source_text=source_text
+        )
     return restamp_yaml_header(previous)
 
 
@@ -2676,6 +2681,7 @@ class ValidationEngine:
                         phase_b_out,
                         phase_a_performed="A" in pipeline_norm,
                         publication_input=raw_data,
+                        source_text=entry_text[0] if entry_text else None,
                     )
                     document_phases.append("B")
             has_errors = has_errors or phase_b_report.has_errors
@@ -2690,15 +2696,23 @@ class ValidationEngine:
             )
             phases.append(phase_c_report)
             merge_scheduled_slot_errors(phases)
+            previous_doc = (
+                document
+                if document is not None
+                else (entry_text[0] if entry_text else None)
+            )
             if (
                 want_document
-                and document is not None
+                and previous_doc is not None
                 and not clashes
                 and not has_errors
                 and not phase_c_report.has_errors
             ):
                 document = _render_consistency_document(
-                    document, working_data, publication_input=raw_data
+                    previous_doc,
+                    working_data,
+                    publication_input=raw_data,
+                    source_text=entry_text[0] if entry_text else None,
                 )
                 document_phases.append("C")
 

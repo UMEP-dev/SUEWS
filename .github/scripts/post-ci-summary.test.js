@@ -432,6 +432,31 @@ test('duration-guard section names the base run when lanes were judged against i
   const section = durationGuardSection(regressed);
   assert.match(section, /\(6084\.0 s vs 5333\.2 s base run, threshold \+10%/);
   assert.doesNotMatch(section, /s baseline, threshold/);
+
+  // The blocking form has no headline naming the reference, so its list of
+  // completed lanes labels each one, whichever reference it used.
+  const incomplete = {
+    ...mixed,
+    ok: false,
+    complete: false,
+    status: 'incomplete',
+    lanes: {
+      ...mixed.lanes,
+      native: {
+        lane: 'native',
+        status: 'unavailable',
+        scaled_total_seconds: null,
+        delta_percent: null,
+        regressed: false,
+        reason_code: 'insufficient_references',
+        reason_details: { artefact_count: 1, min_reference_matches: 5 },
+      },
+    },
+  };
+  assert.match(
+    durationGuardSection(incomplete),
+    /- Completed lane\(s\) within \+10%: api \+0\.0% vs base run, physics \+0\.0% vs baseline/
+  );
 });
 
 test('duration-guard section lists lane regressions and under-marked tests and says it blocks merge', () => {

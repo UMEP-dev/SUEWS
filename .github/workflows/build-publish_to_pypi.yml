@@ -1207,12 +1207,16 @@ jobs:
       # tests), and such a commit leaves those lanes' tests as its parent had
       # them, so for each lane the step walks back along first parents (at
       # most BASE_RUN_MAX_DEPTH commits) to the nearest successful merge-queue
-      # run that recorded it. Each lane is downloaded into a staging directory
-      # and kept only when the download succeeds, so a failed download leaves
-      # nothing behind; the guard then decides per lane whether what arrived
-      # can judge it. Fail-soft: a lane with no such run (artefacts expired, a
-      # direct push, an API error) is judged against the committed baseline as
-      # before, and `found` stays unset when no lane arrived.
+      # run that recorded it. Only a skipped lane is evidence that the commit
+      # left that lane alone, so the walk stops at a commit with no successful
+      # merge-queue run (a direct push, a stacked PR's parent branch) and does
+      # not walk past a lane the run recorded but whose download failed. Each
+      # lane is downloaded into a staging directory and kept only when the
+      # download succeeds, so a failed download leaves nothing behind; the
+      # guard then decides per lane whether what arrived can judge it.
+      # Fail-soft: a lane with no such run (artefacts expired, a direct push,
+      # an API error) is judged against the committed baseline as before, and
+      # `found` stays unset when no lane arrived.
       - name: Download the base commit's merge-queue metrics
         id: base_run
         if: steps.bypass.outputs.bypass != 'true'
@@ -1251,27 +1255,42 @@ jobs:
               echo "Could not look up the merge-queue run of ${sha}; stopping the search."
               break
             fi
-            if [[ "$run_id" =~ ^[0-9]+$ ]]; then
-              still=()
-              for lane in "${pending[@]}"; do
-                staging="base-metrics-staging/${lane}"
-                rm -rf "$staging"
-                if gh run download "$run_id" -R "$REPO" \
-                    -p "ci-metrics-${lane}-cp312-manylinux-x86_64*" \
-                    -D "$staging" >/dev/null 2>&1 \
-                  && [ -n "$(find "$staging" -name '*.json' -print -quit 2>/dev/null)" ]; then
-                  mkdir -p base-metrics
-                  mv "$staging" "base-metrics/${lane}"
-                  echo "Base ${lane} metrics: commit ${sha}, merge-queue run ${run_id}."
-                  found=true
-                else
-                  still+=("$lane")
-                fi
-              done
-              pending=("${still[@]}")
-            else
-              echo "No successful merge-queue run for ${sha}."
+            if [[ ! "$run_id" =~ ^[0-9]+$ ]]; then
+              echo "No successful merge-queue run for ${sha}; stopping the search."
+              break
             fi
+            # Which lanes did this run record? Expired artefacts are still
+            # listed, so an expired lane is not mistaken for a skipped one.
+            if ! recorded="$(gh api "repos/${REPO}/actions/runs/${run_id}/artifacts?per_page=100" --jq '.artifacts[].name')"; then
+              echo "Could not list the artefacts of merge-queue run ${run_id}; stopping the search."
+              break
+            fi
+            still=()
+            for lane in "${pending[@]}"; do
+              pattern="ci-metrics-${lane}-cp312-manylinux-x86_64*"
+              listed=false
+              while IFS= read -r name; do
+                # shellcheck disable=SC2053 # $pattern is a glob on purpose
+                if [[ "$name" == $pattern ]]; then listed=true; break; fi
+              done <<<"$recorded"
+              if [ "$listed" != true ]; then
+                still+=("$lane")
+                continue
+              fi
+              staging="base-metrics-staging/${lane}"
+              rm -rf "$staging"
+              if gh run download "$run_id" -R "$REPO" -p "$pattern" \
+                  -D "$staging" >/dev/null 2>&1 \
+                && [ -n "$(find "$staging" -name '*.json' -print -quit 2>/dev/null)" ]; then
+                mkdir -p base-metrics
+                mv "$staging" "base-metrics/${lane}"
+                echo "Base ${lane} metrics: commit ${sha}, merge-queue run ${run_id}."
+                found=true
+              else
+                echo "Merge-queue run ${run_id} recorded ${lane} but its metrics could not be downloaded; that lane keeps the committed baseline."
+              fi
+            done
+            pending=("${still[@]}")
             [ "${#pending[@]}" -eq 0 ] && break
             if ! sha="$(first_parent "$sha")"; then
               echo "Could not look up the parent of ${sha}; stopping the search."
@@ -1326,7 +1345,7 @@ jobs:
               printf '%s\n' "$guard_help"
               exit 1
             fi
-            if grep -qE -- '^  (-[A-Za-z], )?--base-run([ =,]|$)' <<<"$guard_help"; then
+            if grep -qE -- '^  (-[A-Za-z]( [A-Z_]+)?, )?--base-run([ =,]|$)' <<<"$guard_help"; then
               args+=(--base-run base-metrics)
             else
               echo "The base branch's guard script has no --base-run option; judging against the committed baseline."

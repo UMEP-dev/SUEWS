@@ -157,9 +157,10 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
   merge-queue run that recorded it, at most eight commits back) and, once
   the base branch's script accepts `--base-run`, judges each
   lane by its scaled total against that run's, so tests merged since the last
-  baseline refresh no longer count against the PR; a lane that run cannot
-  judge, or a base commit with no such run left, falls back to the committed
-  baseline (#2828). The baseline is stratified: top-level `lanes` hold the
+  baseline refresh no longer count against the PR. The walk back stops at a
+  commit with no successful merge-queue run, and a lane a run recorded but
+  that fails to download is not taken from an older run; such a lane, or one
+  the base run cannot judge, falls back to the committed baseline (#2828). The baseline is stratified: top-level `lanes` hold the
   PR/merge-queue cohort used for `physics-core`, `standard`, and
   `physics-full`, while `tiers["all"]` holds the scheduled-nightly cohort
   selected only by `--tier all` (no CI job runs that yet; use it offline on

@@ -790,7 +790,9 @@ function durationGuardSection(report, { testTier, bypassed = false } = {}) {
     const cleanParts = cleanEvaluated.map(
       l =>
         `${sanitiseInlineText(l.lane)} ${formatSignedPercent(l.delta_percent)}` +
-        (againstBaseRun(l) ? ' vs base run' : '')
+        // No headline names the reference here, so once any lane used the
+        // base run, every completed lane says what it was judged against.
+        (allBaseRun || mixedReferences ? (againstBaseRun(l) ? ' vs base run' : ' vs baseline') : '')
     );
     lines.push(`- Completed lane(s) within +${thresholdPct}%: ${cleanParts.join(', ')}`);
   }

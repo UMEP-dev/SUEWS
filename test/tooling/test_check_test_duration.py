@@ -4868,11 +4868,15 @@ def _write_gh_base_run_stub(bin_dir: Path, jq_bin: str) -> None:
     one would walk the wrong history.  ``STUB_RUNS`` maps commits to their
     merge-queue run (``sha:run ...``), listed ahead of an older run that must
     not be used.  ``STUB_RUN_LANES`` names the lanes each run recorded
-    (``run:lane,lane ...``; a run not named recorded all four).  A lane a run
-    did not record fails to download after leaving a partial file behind, as
-    an interrupted extraction would.  Downloads match the step's ``-p``
-    pattern against the artefact names of a real merge-queue run, so a
-    pattern that misses the shards or picks up another platform shows.
+    (``run:lane,lane ...``; a run not named recorded all four); the run's
+    artefact listing names only those lanes.  A lane a run did not record,
+    or one named in ``STUB_DOWNLOAD_FAIL`` (``run:lane ...``), fails to
+    download after leaving a partial file behind, as an interrupted
+    extraction would; one named in ``STUB_EMPTY_DOWNLOAD`` downloads with no
+    JSON in it.  ``STUB_ARTIFACTS_FAIL=1`` fails the artefact listing.
+    Downloads match the step's ``-p`` pattern against the artefact names of
+    a real merge-queue run, so a pattern that misses the shards or picks up
+    another platform shows.
     """
     gh_stub = bin_dir / "gh"
     gh_stub.write_text(
@@ -4907,6 +4911,19 @@ def _write_gh_base_run_stub(bin_dir: Path, jq_bin: str) -> None:
         '  printf \'{"workflow_runs": [%s]}\' "$runs" | jq_filter "$@"\n'
         "  exit 0\n"
         "fi\n"
+        'if [ "$1" = "api" ] && [[ "$2" == repos/${REPO}/actions/runs/*/artifacts\\?per_page=100 ]]; then\n'
+        '  [ "${STUB_ARTIFACTS_FAIL:-0}" = "1" ] && { echo "api down" >&2; exit 17; }\n'
+        '  run="${2#repos/${REPO}/actions/runs/}"; run="${run%%/*}"\n'
+        '  lanes="$(lookup "$run" "${STUB_RUN_LANES:-}" || echo tooling,unit,native,physics)"\n'
+        '  items=""\n'
+        f'  for name in {" ".join(_MERGE_QUEUE_METRICS_ARTEFACTS)}; do\n'
+        '    lane="${name#ci-metrics-}"; lane="${lane%%-*}"\n'
+        '    [[ ",${lanes}," == *",${lane},"* ]] || continue\n'
+        '    items="${items:+${items}, }{\\"name\\": \\"${name}\\"}"\n'
+        "  done\n"
+        '  printf \'{"artifacts": [%s]}\' "$items" | jq_filter "$@"\n'
+        "  exit 0\n"
+        "fi\n"
         'if [ "$1" = "run" ] && [ "$2" = "download" ]; then\n'
         '  run="$3"; pattern="$7"; dest="${9}"; matched=0\n'
         '  lanes="$(lookup "$run" "${STUB_RUN_LANES:-}" || echo tooling,unit,native,physics)"\n'
@@ -4914,8 +4931,10 @@ def _write_gh_base_run_stub(bin_dir: Path, jq_bin: str) -> None:
         '    [[ "$name" == $pattern ]] || continue\n'
         '    lane="${name#ci-metrics-}"; lane="${lane%%-*}"\n'
         '    mkdir -p "${dest}/${name}"\n'
+        '    [[ " ${STUB_EMPTY_DOWNLOAD:-} " == *" ${run}:${lane} "* ]] && { matched=1; continue; }\n'
         '    printf "{}\\n" > "${dest}/${name}/${name#ci-metrics-}.json"\n'
         '    [[ ",${lanes}," == *",${lane},"* ]] || { echo "no artifact" >&2; exit 1; }\n'
+        '    [[ " ${STUB_DOWNLOAD_FAIL:-} " == *" ${run}:${lane} "* ]] && { echo "download failed" >&2; exit 1; }\n'
         '    printf "%s\\n" "${run}" > "${dest}/${name}/run"\n'
         "    matched=1\n"
         "  done\n"
@@ -5025,6 +5044,37 @@ def test_duration_guard_base_run_step_finds_the_base_commit_run(
     assert f"Base unit metrics: commit {older}" in stdout
     assert not (work / "base-metrics-staging").exists()
 
+    # A commit with no merge-queue run (a direct push, a stacked pull
+    # request's parent branch) says nothing about which lanes it changed:
+    # the search stops there rather than borrowing an older run.
+    rc, out, calls, stdout, work = _run(
+        "no_run_on_base", STUB_RUNS=f"{older}:48500000002"
+    )
+    assert (rc, out) == (0, "")
+    assert not (work / "base-metrics").exists()
+    assert f"No successful merge-queue run for {base}; stopping the search." in stdout
+    assert f"head_sha={older}" not in calls
+
+    # A lane the run recorded but that fails to download, or downloads no
+    # JSON, keeps the committed baseline instead of coming from an older run.
+    rc, out, calls, stdout, work = _run(
+        "download_fails",
+        STUB_DOWNLOAD_FAIL="48600000001:unit",
+        STUB_EMPTY_DOWNLOAD="48600000001:tooling",
+    )
+    assert (rc, out) == (0, "found=true\n")
+    assert _lane_runs(work) == dict.fromkeys(("native", "physics"), "48600000001")
+    assert "run 48600000001 recorded unit but its metrics could not be downloaded" in stdout
+    assert "run 48600000001 recorded tooling but its metrics could not be downloaded" in stdout
+    assert f"head_sha={older}" not in calls
+    assert not (work / "base-metrics-staging").exists()
+
+    # The artefact listing failing ends the search cleanly with a notice.
+    rc, out, _, stdout, work = _run("artifacts_api_error", STUB_ARTIFACTS_FAIL="1")
+    assert (rc, out) == (0, "")
+    assert "Could not list the artefacts of merge-queue run 48600000001" in stdout
+    assert not (work / "base-metrics").exists()
+
     # A lane no run within reach recorded keeps the committed baseline.
     rc, out, _, stdout, work = _run(
         "partial", STUB_RUN_LANES="48600000001:unit 48500000002:native"
@@ -5042,7 +5092,7 @@ def test_duration_guard_base_run_step_finds_the_base_commit_run(
     assert f"head_sha={older}" not in calls
     assert "No merge-queue lane metrics found within 1 base commit(s)" in stdout
 
-    # Every lane fails everywhere (artefacts expired): no found, nothing left behind.
+    # No run within reach recorded any lane: no found, nothing left behind.
     rc, out, _, stdout, work = _run(
         "expired", STUB_RUN_LANES="48600000001:none 48500000002:none"
     )
@@ -5093,6 +5143,7 @@ json.dump(sys.argv[1:], open({argv_file!r}, "w", encoding="utf-8"))
             False,
         ),
         ("false", 'parser.add_argument("--base-run", action="append")', False),
+        ("true", 'parser.add_argument("-b", "--base-run", action="append")', True),
     ],
     ids=[
         "accepts",
@@ -5101,6 +5152,7 @@ json.dump(sys.argv[1:], open({argv_file!r}, "w", encoding="utf-8"))
         "other-option",
         "description-only",
         "not-found",
+        "accepts-short-alias",
     ],
 )
 def test_duration_guard_check_step_passes_base_run_only_when_usable(
@@ -5153,6 +5205,43 @@ def test_duration_guard_check_step_passes_base_run_only_when_usable(
     assert ("--base-run" in argv) is expect_base_run
     if expect_base_run:
         assert argv[argv.index("--base-run") + 1] == "base-metrics"
+
+
+@pytest.mark.parametrize(
+    ("help_line", "matches"),
+    [
+        ("  --base-run PATH       Lane metrics of the base commit's run.", True),
+        ("  --base-run=PATH", True),
+        ("  -b, --base-run PATH   Python 3.13 layout of a short alias.", True),
+        ("  -b PATH, --base-run PATH", True),
+        ("  --base-run-extra PATH", False),
+        ("  --tier TIER           Compare with --base-run output.", False),
+        ("                        [--base-run PATH]", False),
+    ],
+    ids=["plain", "equals", "alias-3.13", "alias-3.12", "longer", "help-text", "usage"],
+)
+def test_duration_guard_probe_reads_argparse_option_lines(
+    help_line: str, matches: bool, workflow_bash_and_jq: tuple[str, str]
+) -> None:
+    """The probe's pattern matches option lines of every argparse layout CI may use.
+
+    Python 3.12 prints a short alias as ``-b PATH, --base-run PATH`` and 3.13
+    as ``-b, --base-run PATH``; the stand-in scripts only show the layout of
+    the interpreter running the tests, so the pattern is checked directly.
+    """
+    bash_bin, _ = workflow_bash_and_jq
+    _, steps = _duration_guard_steps()
+    run = next(
+        s for s in steps
+        if s.get("name") == "Check runner-normalised test durations against baseline"
+    )["run"]
+    pattern = re.search(r"grep -qE -- '([^']+)' <<<\"\$guard_help\"", run)
+    assert pattern, "probe grep not found in the check step"
+    proc = subprocess.run(
+        [bash_bin, "-c", 'grep -qE -- "$1" <<<"$2"', "probe", pattern.group(1), help_line],
+        check=False,
+    )
+    assert (proc.returncode == 0) is matches
 
 
 def test_duration_guard_check_step_fails_when_the_base_script_cannot_print_help(

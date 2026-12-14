@@ -248,7 +248,8 @@ Omit ``--target-version`` so the migrator targets the current installed schema
 (writing ``site.migrated.yml`` beside the original without modifying it; pass
 ``--dry-run`` first to preview changes). Among CalVer schemas, explicit
 ``--target-version`` values are supported only for ``2026.4`` (from
-``2025.12`` or ``2026.1``), ``2026.6.dev8`` and later (from any older schema),
+``"2025.10"``, ``"2025.11"``, ``"2025.12"`` or ``"2026.1"``),
+``2026.6.dev8`` and later (from any older schema),
 and the current schema. Pinning ``--target-version`` to an older schema emits a
 warning and writes a historical schema file that may fail current validation or
 engine load; use it only when you deliberately need an archived schema shape.
@@ -257,6 +258,17 @@ Earlier historical labels such as ``2026.1``, ``2026.5`` and ``2026.6.dev1`` to
 cannot be migrated to an older schema. If you need a configuration for an older
 release without a migration route, use that release's documentation and sample
 configuration.
+
+Write a schema label in quotes, as the sample configurations do
+(``schema_version: "2025.10"``). YAML reads an unquoted release label such as
+``2025.10``, ``2025.11``, ``2025.12`` or ``2026.1`` as a number, so ``2025.10``
+loses its trailing zero and becomes ``2025.1``, which names no schema and stops
+migration; recognised numeric writer labels such as ``0.1``, ``2025.12`` and
+``2026.5`` can still resolve via content-based inference, but quoting avoids
+float truncation and ambiguity. No SUEWS release wrote ``"2025.10"`` or
+``"2025.11"`` into a file (releases 2025.10.15 and 2025.11.20 wrote ``"0.1"``
+when labelled, while 2026.1.28 and 2026.4.3 wrote ``"2025.12"``), so
+``"2025.10"`` and ``"2025.11"`` appear in a file only when added by hand.
 
 .. note::
 
@@ -271,38 +283,127 @@ lives in :ref:`schema_version_history`.
 
 .. _yaml_unsigned_release_configs:
 
-Configurations Without a Schema Version
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Configurations Without a Schema Version (or With a Reused Label)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-``suews schema migrate`` reads the source schema from the file's
-``schema_version`` line. The sample configurations shipped with releases
-2025.10.15, 2025.11.20, 2026.1.28 and 2026.4.3 have no such line, and nor
-do configurations copied or edited from them. ``suews schema migrate``
-treats such a file as already at the installed schema: it exits
-successfully but writes a ``.migrated.yml`` copy that keeps the old field
-names and still has no ``schema_version``, and it refuses
-``--target-version``.
+The sample configurations shipped with releases 2025.10.15, 2025.11.20,
+2026.1.28 and 2026.4.3 have no ``schema_version`` line, and historical
+releases reused labels across more than one schema shape (``"0.1"`` across
+2025.10.15 and 2025.11.20; ``"2025.12"`` across 2026.1.28 and 2026.4.3;
+``"2026.5"`` across 2026.6.5 and earlier development snapshots).
 
-Upgrade a file without ``schema_version`` with ``suews convert``, naming
-the release that produced it with ``--from`` (a release tag such as
-``2026.4.3``, or that release's schema label). The converter applies every
-migration from that release to the installed schema and writes
-``schema_version`` into the output. For a file derived from the 2026.4.3
-sample configuration:
+Converter and migration routes (``suews convert``, ``suews schema migrate``,
+:func:`~supy.util.converter.yaml_upgrade.upgrade_yaml` and
+``SchemaMigrator``) attempt content-based release inference whenever
+``schema_version`` is omitted, ``null``, or one of those reused labels:
+
+- If the file's structure uniquely matches a single historical release, the
+  converter selects that release automatically and upgrades the file to the
+  current schema (writing ``schema_version`` into the output).
+- If zero releases or multiple releases match the file (including nested
+  matches where an older shape is a subset of a newer one), the converter
+  refuses without guessing, lists the candidate releases, and asks you to pass
+  ``-f`` / ``--from <release tag>`` on the CLI (or ``from_ver`` to
+  :func:`~supy.util.converter.yaml_upgrade.upgrade_yaml`, and ``from_version``
+  to ``SchemaMigrator.migrate`` in Python).
+
+To upgrade a file explicitly by naming the release that produced it (for
+example, a file derived from the 2026.4.3 sample configuration):
 
 .. code-block:: bash
 
    suews convert -i your_config.yml -o your_config.migrated.yml --from 2026.4.3
    suews validate --dry-run your_config.migrated.yml
 
-Without ``--from``, ``suews convert`` stops and asks for the source
-version. ``suews validate --dry-run`` checks the configuration without
-writing files and does not read the forcing file; run ``suews validate
-your_config.migrated.yml`` once the forcing it names is in place and covers
-the run period.
+The loader and validator (:meth:`~supy.data_model.core.config.SUEWSConfig.from_yaml`,
+``SUEWSConfig.from_dict``, :func:`~supy.validate_config` and ``suews validate``)
+follow a distinct policy so current-schema files stay strict:
 
-If your file does have a ``schema_version`` line, ``suews schema migrate``
-applies, as shown in the sections below.
+- A file with no ``schema_version`` or explicit ``schema_version: null`` is
+  validated strictly as the current schema rather than inferred.
+- A file carrying an explicit reused label (``"0.1"``, ``"2025.12"`` or
+  ``"2026.5"``, whether quoted or parsed as a YAML number) runs content-based
+  inference before in-memory conversion, refusing cleanly if the label is
+  ambiguous for that file's content.
+
+``suews validate --dry-run`` checks the configuration without writing files and
+does not read the forcing file; run ``suews validate your_config.migrated.yml``
+once the forcing it names is in place and covers the run period.
+
+If your file carries an unambiguous ``schema_version`` line,
+``suews schema migrate`` upgrades it directly, as shown in the sections below.
+
+.. _schema_dev28_stebbs_parameters_retired:
+
+Upgrading to Schema 2026.6.dev28
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``2026.6.dev28`` retires ``model.physics.stebbs.parameters`` (and its public
+alias ``model.physics.stebbs.parameter_source``). The STEBBS kernel executes
+YAML building parameters identically regardless of whether that switch was
+written as ``default`` or ``provided``, so the setting had no physical effect.
+
+- **Automatic migration**: ``suews schema migrate site.yml`` drops
+  ``model.physics.stebbs.parameters`` or ``model.physics.stebbs.parameter_source``
+  automatically and logs the removal. Older-labelled YAML files convert in
+  memory on load, while unlabelled or ``2026.6.dev28`` files reject both
+  retired keys strictly.
+- **Legacy table conversion**: legacy Fortran table inputs with
+  ``stebbsmethod = 1`` or ``2`` both convert to
+  ``model.physics.stebbs.enabled: true`` (and export ``1`` when enabled).
+- **Active STEBBS validation**: all STEBBS validation checks now run whenever
+  ``model.physics.stebbs.enabled`` is ``true``. Physically inconsistent inputs
+  remain blocking ``ERROR`` findings, whereas finite numeric scheduled heating
+  setpoints :math:`\ge 30\,^\circ\mathrm{C}` and cooling setpoints
+  :math:`\le 15\,^\circ\mathrm{C}` emit ``WARNING`` findings without blocking
+  the ``config_runnable`` verdict.
+
+.. code-block:: bash
+
+   suews schema migrate site.yml
+
+.. _schema_dev27_stebbs_same_switches:
+
+Upgrading to Schema 2026.6.dev27
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``2026.6.dev27`` deprecates the four optional, nullable STEBBS optical-uniformity
+switches under ``model.physics.stebbs``: ``same_albedo_wall``,
+``same_albedo_roof``, ``same_emissivity_wall`` and ``same_emissivity_roof``.
+They are scheduled for removal via ``yaml_upgrade`` at the next formal release.
+
+- Omitting these keys or setting them to ``null`` or ``0`` (``disabled`` /
+  ``false``) is accepted without a deprecation ``FutureWarning``.
+- Setting any of them explicitly to ``1`` (``enabled`` / ``true``) emits a
+  ``FutureWarning`` and retains the existing vertical-layer optical-consistency
+  check until removal.
+- The ``2026.6.dev26`` -> ``2026.6.dev27`` step itself preserves all fields
+  unchanged; running ``suews schema migrate site.yml`` without
+  ``--target-version`` walks through ``2026.6.dev27`` and continues to the
+  current installed schema (applying any later schema steps such as
+  ``2026.6.dev28``). Any replacement automatic optical-consistency check
+  belongs in the validator rather than under ``model.physics.stebbs``.
+
+.. code-block:: bash
+
+   suews schema migrate site.yml
+
+.. _schema_dev26_narp_trans_site:
+
+Upgrading to Schema 2026.6.dev26
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``2026.6.dev26`` removes the site property ``narp_trans_site``. SUEWS never
+used it: the model only read it in two NARP longwave options (cloud fraction
+estimated from incoming shortwave radiation) that no ``net_radiation`` setting
+selects. Removing it changes no model output.
+
+``suews schema migrate`` drops ``sites[*].properties.narp_trans_site`` and logs
+each removal; nothing else needs to change:
+
+.. code-block:: bash
+
+   suews schema migrate site.yml
 
 .. _schema_dev25_strict_loader:
 
@@ -1269,8 +1370,8 @@ explicit targets):
    suews schema migrate your_config.yml
 
 The 2026.4.3 sample configuration, and files derived from it, carry no
-``schema_version``; ``suews schema migrate`` does not upgrade them (see
-:ref:`yaml_unsigned_release_configs`). Upgrade them with:
+``schema_version``; content-based inference can detect unambiguous files, or
+you can name the release explicitly (see :ref:`yaml_unsigned_release_configs`):
 
 .. code-block:: bash
 
@@ -1310,28 +1411,28 @@ the following deltas:
 - New daylight-control and lighting/metabolism fields are available
   as optional additions -- they default to sensible values if absent.
 
-For a file that carries ``schema_version: 2025.12`` or ``2026.1``, apply
-these changes and continue through to the current installed schema by
-omitting ``--target-version``:
+For a file that carries ``schema_version: "2025.10"``, ``"2025.11"``,
+``"2025.12"`` or ``"2026.1"``, apply these changes and continue through to the
+current installed schema by omitting ``--target-version``:
 
 .. code-block:: bash
 
    suews schema migrate your_config.yml
 
 The sample configurations shipped with 2025.10.15, 2025.11.20 and 2026.1.28,
-and files derived from them, carry no ``schema_version``; ``suews schema
-migrate`` does not upgrade them (see :ref:`yaml_unsigned_release_configs`).
-Upgrade them by naming the release that produced the file, for example:
+and files derived from them, carry no ``schema_version``; content-based
+inference detects unambiguous files automatically, or you can name the release
+explicitly (see :ref:`yaml_unsigned_release_configs`):
 
 .. code-block:: bash
 
    suews convert -i your_config.yml -o your_config.migrated.yml --from 2026.1.28
 
 To stop at the historical ``2026.4`` schema (for example, to target SUEWS
-2026.4.3 from a file that carries ``schema_version: 2025.12`` or ``2026.1``),
-pass ``--target-version`` explicitly. There is no route to ``2026.4`` for a
-file without ``schema_version``; use the 2026.4.3 documentation and sample
-configuration instead.
+2026.4.3 from a file that carries ``schema_version: "2025.10"``, ``"2025.11"``,
+``"2025.12"`` or ``"2026.1"``), pass ``--target-version`` explicitly. For an
+unlabelled file from an earlier release, add ``--from <release tag>`` (such as
+``--from 2026.1.28``) to that command so the migrator knows the source shape.
 
 .. code-block:: bash
 
@@ -1345,11 +1446,27 @@ targets).
 Upgrading to Schema 2026.1 (SUEWS 2026.1.28)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Landed with the STEBBS clean-up. If you are moving from the
-``2025.12`` shape (2025.10.15 or 2025.11.20):
+Landed with the STEBBS clean-up. The ``"2025.10"`` lineage label identifies the
+2025.10.15 shape and ``"2025.11"`` identifies the 2025.11.20 shape; both are
+distinct from the historical ambiguous ``"2025.12"`` file label written by
+2026.1.28 and 2026.4.3 (and ``"0.1"`` written by 2025.10.15 and 2025.11.20). If
+you are moving from the ``"2025.10"`` or ``"2025.11"`` shape (2025.10.15 or
+2025.11.20):
 
 - Building archetype wall/roof fields: ``Wallx1`` ->
-  ``WallOuterCapFrac`` and ``Roofx1`` -> ``RoofOuterCapFrac``.
+  ``WallOuterCapFrac`` and ``Roofx1`` -> ``RoofOuterCapFrac``. In a
+  2025.10.15 file there are no ``Roof*`` fields: ``Wallx1`` and the other
+  ``Wall*`` construction properties (thickness, conductivity, density,
+  heat capacity, emissivities, transmissivity, absorptivity,
+  reflectivity, convection coefficients and initial surface
+  temperatures) each describe walls and roof together. The ``"2025.10"``
+  upgrade copies ``Wallx1`` to both ``WallOuterCapFrac`` and
+  ``RoofOuterCapFrac`` (when ``Roofx1`` is absent) with an explicit
+  ``[yaml-upgrade]`` log line; the remaining ``Wall*`` properties carry
+  to the wall fields only while roof fields take their defaults, and the
+  two initial surface temperatures are removed with the other
+  runtime-state slots below. Set the remaining roof values yourself after
+  upgrading if you need them to match the walls.
 - Initial temperature fields renamed: ``IndoorAirStartTemperature`` ->
   ``InitialIndoorTemperature``; ``OutdoorAirStartTemperature`` ->
   ``InitialOutdoorTemperature``.
@@ -1361,18 +1478,19 @@ Landed with the STEBBS clean-up. If you are moving from the
   hot water. Existing configs that omit them continue to
   work; the profiles default to previous scalar behaviour.
 
-For a file that carries ``schema_version: 2025.12``, apply these changes
-together with the later schema updates in one pass by running the migrator
-without ``--target-version``:
+For a file that carries ``schema_version: "2025.10"`` or ``"2025.11"`` (or a
+file labelled ``"0.1"`` or ``"2025.12"`` whose content uniquely identifies its
+source release), apply these changes together with the later schema updates in
+one pass by running the migrator without ``--target-version``:
 
 .. code-block:: bash
 
    suews schema migrate your_config.yml
 
 The sample configurations shipped with 2025.10.15 and 2025.11.20, and files
-derived from them, carry no ``schema_version``; ``suews schema migrate``
-does not upgrade them (see :ref:`yaml_unsigned_release_configs`). Upgrade
-them by naming the release that produced the file, for example:
+derived from them, carry no ``schema_version``; content-based inference detects
+unambiguous files automatically, or you can name the release explicitly (see
+:ref:`yaml_unsigned_release_configs`), for example:
 
 .. code-block:: bash
 

@@ -41,14 +41,20 @@ from ..rules.hard_invariants import (
     check_dls_doy_pair,
     check_irrigation_doy_pair,
     check_land_cover_fraction_sum,
+    _IRRIGATION_WEEKDAYS,
     check_output_daylight_timezone,
     check_output_frequency_timestep,
+    daywat_flag_message,
     initial_soilstore_condition,
     is_modelled_irrigation_active,
+    resolve_water_use_code,
 )
+from ..rules.site_kernels import daywat_flags_read, find_invalid_daywat_flags
 from ..rules.typed_view import (
     TypedConfigView,
+    as_float as _as_float,
     classify_entry,
+    model_number,
     is_absent_doy_mapping as _is_absent_doy_mapping,
     model_land_cover_fractions,
     read_field,
@@ -64,6 +70,7 @@ from .rules_core import (
     ValidationContext,
     ValidationResult,
 )
+from pydantic import TypeAdapter, ValidationError
 
 # Alias retained for callers importing SFR_FRACTION_TOL from validation.catalogue.
 SFR_FRACTION_TOL = LAND_COVER_SUM_AUTO_FIX_TOL
@@ -153,6 +160,11 @@ def _inactive_surface_skip_keys(
     em_code = read_selector(physics, "emissions", 2)
     if surface_type in _BIOGENIC_SURFACE_TYPES and not is_biogenic_co2_active(em_code):
         skip.update(_BIOGENIC_CO2_LEAF_FIELDS)
+    if (
+        surface_type in _BIOGENIC_SURFACE_TYPES
+        and read_selector(physics, "laimethod", 1) == 0
+    ):
+        skip.add("lai_power")
 
     return frozenset(skip)
 
@@ -182,6 +194,22 @@ def _surface_owners(physics, surface, props, soil_included):
                 unknown.update(coefficients)
         if soil_included and read_selector(physics, "soil_moisture") == 1:
             owned.update(("soil_depth", "soil_store_capacity", "soil_field_capacity"))
+        snow_use = read_selector(physics, "snow_use", 0)
+        if snow_use == 1:
+            owned.update(_SNOW_SURFACE_FIELDS)
+        elif snow_use is None:
+            unknown.update(_SNOW_SURFACE_FIELDS)
+    if (
+        surface in _BIOGENIC_SURFACE_TYPES
+        and read_selector(physics, "laimethod", 1) is None
+    ):
+        unknown.update((
+            "lai.lai_power",
+            "lai.lai_power.growth_gdd",
+            "lai.lai_power.growth_lai",
+            "lai.lai_power.senescence_lai",
+            "lai.lai_power.senescence_sdd",
+        ))
     if surface == "bldgs":
         if (
             read_selector(physics, "storage_heat") in DYOHM_BUILDING_METHODS
@@ -851,7 +879,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
             continue
         site_gridid = site.gridid
 
-        lat = site.scalar(props, "lat")
+        lat = model_number(site.scalar(props, "lat"), allow_bool=True)
 
         if lat is None:
             results.append(
@@ -890,7 +918,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                 )
             )
 
-        lng = site.scalar(props, "lng")
+        lng = model_number(site.scalar(props, "lng"), allow_bool=True)
 
         if lng is None:
             results.append(
@@ -1060,10 +1088,69 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
     return results
 
 
+_DAYWAT_FLAG = TypeAdapter(float)
+
+
+def _daywat_flag(raw: object) -> object:
+    """Return a weekday flag as the model holds it; ``None`` when unreadable."""
+    if raw is None:
+        return None
+    try:
+        return _DAYWAT_FLAG.validate_python(raw)
+    except ValidationError:
+        return None
+
+
+def _daywat_mapping(site) -> Mapping | None:
+    """Return a site's ``irrigation.daywat`` mapping, or ``None`` if null or unusable."""
+    props = site.raw.get("properties")
+    irrigation = props.get("irrigation", {}) if isinstance(props, Mapping) else None
+    if is_ref_wrapper(irrigation):
+        irrigation = unwrap_entry(irrigation)
+    daywat = irrigation.get("daywat", {}) if isinstance(irrigation, Mapping) else None
+    if is_ref_wrapper(daywat):
+        daywat = unwrap_entry(daywat)
+    return daywat if isinstance(daywat, Mapping) else None
+
+
+def _daywat_flag_results(site) -> list[ValidationResult]:
+    """Refuse ``daywat`` flags other than 0 or 1 for one site (shared kernel)."""
+    daywat = _daywat_mapping(site)
+    if daywat is None:
+        return []
+    bad = {
+        day: refusal
+        for day in _IRRIGATION_WEEKDAYS
+        for refusal in find_invalid_daywat_flags([(day, _daywat_flag(daywat.get(day)))])
+    }
+    if not bad:
+        return []
+    message = daywat_flag_message(list(bad.values()))
+    return [
+        ValidationResult(
+            status="ERROR",
+            category="IRRIGATION",
+            parameter="irrigation.daywat",
+            site_index=site.index,
+            site_gridid=site.model_gridiv,
+            message=f"sites[{site.index}] ({site.model_name}): {message}",
+            suggested_value=(
+                "Set each weekday flag to 0 or 1, and give the fraction of "
+                "properties irrigating in irrigation.daywatper"
+            ),
+            code="IRRIGATION.DAYWAT_FLAG",
+            covered_switches=tuple(
+                f"sites[{site.index}].properties.irrigation.daywat.{day}" for day in bad
+            ),
+            verdict="needs_input",
+        )
+    ]
+
+
 def validate_irrigation_doy(
     ie_start: Optional[Union[int, float]],
     ie_end: Optional[Union[int, float]],
-    lat: float,
+    lat: float | None,
     model_year: int | None,
     site_name: str,
 ) -> List[ValidationResult]:
@@ -1082,11 +1169,40 @@ def validate_irrigation_doy(
 
     if ie_start_int is None or ie_end_int is None:
         return []
+    if lat is None or not -90 <= lat <= 90:
+        return []
 
     findings = check_irrigation_season_advisory(
         ie_start_int, ie_end_int, lat, site_name, model_year=model_year
     )
     return [ValidationResult.from_advisory(f) for f in findings]
+
+
+@RulesRegistry.add_rule(
+    "irrigation_weekday_flags",
+    category="IRRIGATION",
+    blocking_class="invariant",
+    fix="none",
+    reads=(
+        "model.physics.water_use",
+        "sites.*.properties.irrigation.daywat",
+        "sites.*.gridiv",
+        "sites.*.name",
+    ),
+    switch_paths=("model.physics.water_use",),
+    when=lambda view: daywat_flags_read(
+        resolve_water_use_code(view.physics.read("water_use", 0))
+    ),
+    when_description="modelled water use (water_use == 0)",
+    level="config_runnable",
+)
+def validate_irrigation_weekday_flags(context) -> list[ValidationResult]:
+    """Check every supplied weekday flag when water use is modelled.
+
+    The engine reads each flag as an on/off switch. Each must be 0 or 1,
+    even when no other weekday enables irrigation.
+    """
+    return [issue for site in context.view.sites for issue in _daywat_flag_results(site)]
 
 
 @RulesRegistry.add_rule(
@@ -1096,8 +1212,11 @@ def validate_irrigation_doy(
     fix="none",
     reads=(
         "model.physics.water_use",
+        "model.control.start_time",
+        "sites.*.gridiv",
         "sites.*.properties.irrigation",
         "sites.*.properties.lat",
+        "sites.*.name",
     ),
     depends_on=("geographic",),
     read_when_paths=("sites.*.properties.irrigation.ie_start",),
@@ -1171,7 +1290,7 @@ def validate_irrigation_parameters(context) -> List[ValidationResult]:
             if site.raw.get("name") is not None or sites_is_mapping
             else f"site_{site.index}"
         )
-        lat = site.scalar(props, "lat", 0.0)
+        lat = _as_float(site.scalar(props, "lat"), allow_bool=True)
         ie_start = site.scalar(irrigation, "ie_start")
         ie_end = site.scalar(irrigation, "ie_end")
         results.extend(

@@ -111,6 +111,7 @@ _EXPECTED_GATING_SWITCH_DEPENDENTS: dict[str, frozenset[str]] = {
     "model.physics.water_use": frozenset({
         "physics_params",
         "irrigation",
+        "irrigation_weekday_flags",
     }),
     "model.physics.roughness_sublayer": frozenset({
         "physics_params",
@@ -129,6 +130,9 @@ _EXPECTED_GATING_SWITCH_DEPENDENTS: dict[str, frozenset[str]] = {
     "model.physics.snow_use": frozenset({
         "experimental_features",
         "physics_params",
+    }),
+    "model.physics.laimethod": frozenset({
+        "biogenic_co2_inputs_present",
     }),
     "model.physics.stebbs.enabled": _STEBBS_ENABLED_DEPENDENT_RULES,
     "model.physics.stebbs.capacitance": frozenset({
@@ -203,6 +207,9 @@ def _mutate_switch(
     elif switch_pattern == "model.physics.snow_use":
         physics.pop("snow", None)
         physics["snow_use"] = invalid_value
+    elif switch_pattern == "model.physics.laimethod":
+        physics.pop("leaf_area_index", None)
+        physics["laimethod"] = invalid_value
     elif switch_pattern == "model.physics.water_use":
         physics["water_use"] = invalid_value
         cfg["sites"][0]["properties"]["irrigation"]["daywat"]["monday"] = 1.0
@@ -420,10 +427,19 @@ def test_every_gating_switch_invalid_holds_back_dependent_rules(
         assert "MODE.PUBLIC.RESTRICTED_FEATURE" not in codes, codes
     assert not [r for r in report.rule_evaluations if r["status"] == "incomplete"]
 
-    invalid_issues = [i for i in issues if i.code == "VALIDATOR.INVALID_FIELD_VALUE"]
+    invalid_issues = [
+        i for i in issues
+        if i.code in {"VALIDATOR.INVALID_FIELD_VALUE", "IRRIGATION.DAYWAT_FLAG"}
+    ]
     assert len(invalid_issues) == 1, [(i.phase, i.yaml_path) for i in invalid_issues]
-    assert invalid_issues[0].severity == "ERROR"
-    assert invalid_issues[0].yaml_path == written_path
+    issue = invalid_issues[0]
+    assert issue.severity == "ERROR"
+    if ".daywat." in switch_pattern and invalid_value == 999:
+        assert issue.code == "IRRIGATION.DAYWAT_FLAG"
+        assert f"{written_path.split('.')[-1]}=999.0" in issue.message
+    else:
+        assert issue.code == "VALIDATOR.INVALID_FIELD_VALUE"
+        assert issue.yaml_path == written_path
 
     records = _records_by_id(report)
     for rid in expected_dependents:

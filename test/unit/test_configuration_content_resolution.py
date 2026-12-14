@@ -2247,6 +2247,29 @@ def test_r21_historical_2025_12_label_resolves_without_lineage_conflict(release,
     upgrade_yaml(src, dest, from_ver="2025.12")
     assert yaml.safe_load(dest.read_text(encoding="utf-8"))["schema_version"] == CURRENT_SCHEMA_VERSION
 
+    cli_result = CliRunner().invoke(cli, ["schema", "version", str(src)])
+    assert cli_result.exit_code == 0, cli_result.output
+    assert "Compatible" in cli_result.output
+    assert "Incompatible" not in cli_result.output
+
+
+def test_r21_november_2025_refused_with_explicit_2025_12(tmp_path):
+    """Unlabelled 2025.11.20 config must be refused under explicit from_version='2025.12'."""
+    data = release_document("2025.11.20")
+    data.pop("schema_version", None)
+    with pytest.raises(YamlUpgradeError, match="no release fits") as exc_info:
+        resolve_document_schema(data, "2025.12")
+    msg = str(exc_info.value)
+    assert "2026.1.28" in msg and "2026.4.3" in msg
+
+    mislabelled = tmp_path / "nov_mislabelled_2025_12.yml"
+    mislabelled.write_text(
+        safe_dump_yaml({**data, "schema_version": "2025.12"}), encoding="utf-8"
+    )
+    cli_result = CliRunner().invoke(cli, ["schema", "version", str(mislabelled)])
+    assert cli_result.exit_code == 0, cli_result.output
+    assert "Incompatible" in cli_result.output
+
 
 @pytest.mark.parametrize("release, label", [("2025.11.20", "0.1"), ("2026.6.5", "2026.5")])
 def test_r21_explicit_writer_label(release, label):

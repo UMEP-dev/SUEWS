@@ -17,7 +17,7 @@
   },
   {
    "release": "2025.11.20",
-   "lineage_point": "2025.12",
+   "lineage_point": "2025.11",
    "commit": "c4f28cb0a1335506fc960fb58483b8f293774272",
    "label": "0.1",
    "supy": "2025.11.20",
@@ -70,25 +70,25 @@
   {
    "release": "source",
    "lineage_point": "2026.6.dev28",
-   "commit": "bcbbd86ae",
+   "commit": "b90ae9e868d638b8139e0409b6bdb855d51a6c7b",
    "label": "2026.6.dev28",
-   "supy": "2026.12.11.dev2",
+   "supy": "2026.12.14.dev3",
    "pydantic": "2.14.4",
    "pypi_cutoff": null,
    "schema_from": "export",
-   "schema_sha256": "7842ae5e67e6b9273af8b2f3e330bc965fc2365ca2bcc50db4b40a860290750c",
+   "schema_sha256": "48bb6dc927ef2dc243ba2ac43af2b54624f020fa5ba6ec40247bf2b3ea299cdc",
    "models": 56,
    "fields": 763
   }
  ],
  "verdict_counts": {
   "NEEDS GUARD": 7,
-  "NOT DETECTABLE FROM THE SCHEMA": 16,
+  "NOT DETECTABLE FROM THE SCHEMA": 13,
   "NOT FOUND": 27,
-  "SAME": 333,
+  "SAME": 336,
   "SAME (accepted)": 12
  },
- "same_with_a_unit_unrecorded": 11,
+ "same_with_a_unit_unrecorded": 12,
  "accepted": {
   "file": "scripts/data_model/quantity_accepted.json",
   "sha256": "7ea93b90f307cedac0671247623ddf0bb1be3fe8c9fd93d213f50b2995331ba9",
@@ -12228,12 +12228,9 @@
        "default": "0"
       }
      }
-    },
-    "converter_functions": [
-     "_migrate_2026_6_dev8_to_2026_6_dev9"
-    ]
+    }
    },
-   "verdict": "NOT DETECTABLE FROM THE SCHEMA"
+   "verdict": "SAME"
   },
   {
    "line": 158,
@@ -13879,12 +13876,9 @@
        "default": "0"
       }
      }
-    },
-    "converter_functions": [
-     "_migrate_2026_6_dev8_to_2026_6_dev9"
-    ]
+    }
    },
-   "verdict": "NOT DETECTABLE FROM THE SCHEMA"
+   "verdict": "SAME"
   },
   {
    "line": 188,
@@ -22085,13 +22079,9 @@
      "2025.11.20",
      "2026.1.28",
      "2026.4.3"
-    ],
-    "converter_functions": [
-     "_apply_forcing_subobject_restructure",
-     "_move_loader_control_files"
     ]
    },
-   "verdict": "NOT DETECTABLE FROM THE SCHEMA"
+   "verdict": "SAME"
   },
   {
    "line": 375,

@@ -362,7 +362,6 @@ class TestSchemaMigration:
             t: getattr(h, "_base_handler", None) for t, h in routes["2025.10"].items()
         } == routes["2025.11"]
 
-    @pytest.mark.medium
     def test_a_2025_10_wallx1_propagates_to_walls_and_roof_unlike_2025_11(self):
         """Only 2025.10 shares the Wallx1 weighting between walls and roof (gh#2742)."""
         migrator = SchemaMigrator()

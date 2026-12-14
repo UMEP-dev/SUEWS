@@ -2624,8 +2624,90 @@ def prepare_structure_document(
     """
     user_data = _normalise_phase_a_compatibility(raw_user_data)
     if user_data != raw_user_data:
-        return _dump_yaml_text(user_data), user_data
+        return _dump_yaml_text(user_data, source_text=original_yaml_content), user_data
     return original_yaml_content, user_data
+
+
+_DIM_REPAIR_PATH_RE = re.compile(
+    r"^sites\[(\d+)\]\.(properties\.vertical_layers|initial_states)\.([^.\[\]]+)$"
+)
+
+
+def _apply_dimension_repairs(
+    publication_data: Any,
+    repaired_data: Any,
+    dimension_errors: Sequence[Any],
+) -> Any:
+    """Append only the padded array tails from *repaired_data* onto *publication_data*.
+
+    Transferring only padded tails (rather than replacing whole ``vertical_layers``
+    blocks) keeps authored readable physics spellings, untouched sibling arrays,
+    and nested competing spellings such as ``cp`` / ``rho_cp`` inside existing
+    ``roofs`` or ``walls`` elements intact (gh#2690).
+    """
+    if not isinstance(publication_data, dict) or not isinstance(repaired_data, dict):
+        return repaired_data
+    result = deepcopy(publication_data)
+    pub_sites = result.get("sites")
+    rep_sites = repaired_data.get("sites")
+    if not isinstance(pub_sites, list) or not isinstance(rep_sites, list):
+        return result
+
+    for entry in dimension_errors:
+        if not isinstance(entry, (tuple, list)) or len(entry) < 4:
+            continue
+        path, _expected, _actual, nulls_added = entry[:4]
+        if not nulls_added or nulls_added <= 0 or not isinstance(path, str):
+            continue
+        match = _DIM_REPAIR_PATH_RE.match(path)
+        if not match:
+            continue
+        site_idx = int(match.group(1))
+        section = match.group(2)
+        field = match.group(3)
+        if site_idx >= len(pub_sites) or site_idx >= len(rep_sites):
+            continue
+        pub_site = pub_sites[site_idx]
+        rep_site = rep_sites[site_idx]
+        if not isinstance(pub_site, dict) or not isinstance(rep_site, dict):
+            continue
+        if section == "properties.vertical_layers":
+            pub_props = pub_site.get("properties")
+            rep_props = rep_site.get("properties")
+            pub_container = (
+                pub_props.get("vertical_layers")
+                if isinstance(pub_props, dict)
+                else None
+            )
+            rep_container = (
+                rep_props.get("vertical_layers")
+                if isinstance(rep_props, dict)
+                else None
+            )
+        else:
+            pub_container = pub_site.get("initial_states")
+            rep_container = rep_site.get("initial_states")
+        if not isinstance(pub_container, dict) or not isinstance(rep_container, dict):
+            continue
+        if field not in pub_container or field not in rep_container:
+            continue
+
+        pub_val = pub_container[field]
+        rep_val = rep_container[field]
+        pub_list = (
+            pub_val["value"]
+            if isinstance(pub_val, dict) and "value" in pub_val
+            else pub_val
+        )
+        rep_list = (
+            rep_val["value"]
+            if isinstance(rep_val, dict) and "value" in rep_val
+            else rep_val
+        )
+        if isinstance(pub_list, list) and isinstance(rep_list, list):
+            if len(rep_list) > len(pub_list):
+                pub_list.extend(deepcopy(rep_list[len(pub_list) :]))
+    return result
 
 
 def render_structure_document(
@@ -2637,6 +2719,7 @@ def render_structure_document(
     missing_params,
     extra_params,
     mode: str,
+    publication_data: Any = None,
 ) -> str:
     """Render the updated YAML that the structure check publishes.
 
@@ -2645,14 +2728,18 @@ def render_structure_document(
     text : str
         Document text from :func:`prepare_structure_document`.
     user_data : Any
-        The checked data; serialised instead of *text* when vertical-layer
-        arrays were padded with nulls.
+        The checked data; padded vertical-layer arrays are taken from here when
+        ``dimension_errors`` is non-empty.
     has_findings : bool
         Whether the structure check found anything to report.
     dimension_errors, missing_params, extra_params : list
         The structure check's findings.
     mode : str
         Validation mode (``"public"`` or ``"dev"``).
+    publication_data : Any, optional
+        Pre-flattened document preserving authored readable physics spellings
+        and competing clash spellings when ``dimension_errors`` requires
+        re-serialisation (gh#2690).
 
     Returns
     -------
@@ -2661,9 +2748,19 @@ def render_structure_document(
     """
     if not has_findings:
         return create_uptodate_yaml_header() + text
-    if dimension_errors:
-        # Arrays padded with nulls exist only in the data.
-        text = _dump_yaml_text(user_data)
+    if dimension_errors and any(
+        isinstance(e, (tuple, list)) and len(e) >= 4 and e[3] > 0
+        for e in dimension_errors
+    ):
+        # Arrays padded with nulls exist only in the data; append only the
+        # padded tails onto pre-flattened publication_data so authored physics
+        # spellings and nested clash keys survive re-serialisation.
+        dump_target = (
+            _apply_dimension_repairs(publication_data, user_data, dimension_errors)
+            if publication_data is not None
+            else user_data
+        )
+        text = _dump_yaml_text(dump_target, source_text=text)
     return create_uptodate_yaml_with_missing_params(
         text, missing_params, extra_params, mode
     )
@@ -2750,6 +2847,8 @@ def annotate_missing_parameters(
     detect_nlayer: bool = False,
     _preloaded_user_data=_MISSING,
     _preloaded_user_text=_MISSING,
+    _publication_data=_MISSING,
+    _publication_text=_MISSING,
     _invalid_fields_out: dict[str, Any] | None = None,
     _written_switch_paths: Mapping[str, str] | None = None,
 ):
@@ -2797,9 +2896,28 @@ def annotate_missing_parameters(
             if _written_switch_paths is not None
             else capture_written_switch_paths(raw_user_data)
         )
-        original_yaml_content, user_data = prepare_structure_document(
-            original_yaml_content, raw_user_data
-        )
+        if _publication_data is _MISSING and _publication_text is _MISSING:
+            publication_text, user_data = prepare_structure_document(
+                original_yaml_content, raw_user_data
+            )
+            publication_data = deepcopy(user_data)
+        else:
+            pub_text_in = (
+                original_yaml_content
+                if _publication_text is _MISSING
+                else _publication_text
+            )
+            pub_raw_in = (
+                raw_user_data
+                if _publication_data is _MISSING
+                else deepcopy(_publication_data)
+            )
+            publication_text, publication_data = prepare_structure_document(
+                pub_text_in, pub_raw_in
+            )
+            _, user_data = prepare_structure_document(
+                original_yaml_content, raw_user_data
+            )
         # Collapse readable physics names before schema checks.
         flatten_valid_selectors(user_data)
     except FileNotFoundError as e:
@@ -2892,13 +3010,14 @@ def annotate_missing_parameters(
         or migration_errors
     )
     uptodate_content = render_structure_document(
-        original_yaml_content,
+        publication_text,
         user_data,
         has_findings=has_findings,
         dimension_errors=dimension_errors,
         missing_params=missing_params,
         extra_params=extra_params,
         mode=mode,
+        publication_data=publication_data,
     )
     # Generate the report content
     if has_findings:

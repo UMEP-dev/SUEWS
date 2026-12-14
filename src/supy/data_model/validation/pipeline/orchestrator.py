@@ -1115,6 +1115,12 @@ def _run_pipeline_staged(
             forcing=forcing,
             _preloaded_user_data=_preloaded_user_data,
             _preloaded_user_text=converted_text,
+            _publication_data=(
+                conversion.document if has_clash_errors else _PHASE_A_MISSING
+            ),
+            _publication_text=(
+                clash_text if has_clash_errors else _PHASE_A_MISSING
+            ),
             _invalid_fields_out=phase_a_invalid_fields,
             _written_switch_paths=effective_written_paths,
             _internal=True,
@@ -1222,7 +1228,7 @@ def _run_pipeline_staged(
         elif not upstream_policy_error and not has_clash_errors and not upstream_failed:
             source_yaml = c_staged_yaml
 
-    if has_clash_errors:
+    if has_clash_errors and not (phase_a_ran and Path(uptodate_file).is_file()):
         source_yaml = str(clash_pub_path)
 
     if extra_issues:
@@ -1570,6 +1576,8 @@ def run_phase_a(
     *,
     _preloaded_user_data=_PHASE_A_MISSING,
     _preloaded_user_text=_PHASE_A_MISSING,
+    _publication_data=_PHASE_A_MISSING,
+    _publication_text=_PHASE_A_MISSING,
     _invalid_fields_out: dict[str, Any] | None = None,
     _written_switch_paths: Mapping[str, str] | None = None,
     _internal: bool = False,
@@ -1606,6 +1614,8 @@ def run_phase_a(
                 detect_nlayer=True,
                 _preloaded_user_data=_preloaded_user_data,
                 _preloaded_user_text=_preloaded_user_text,
+                _publication_data=_publication_data,
+                _publication_text=_publication_text,
                 _invalid_fields_out=_invalid_fields_out,
                 _written_switch_paths=_written_switch_paths,
             )
@@ -1849,8 +1859,13 @@ def run_phase_c(
                 normalise_ten_minute_profile_keys_in_raw_config(normalised_yaml_data)
             )
             if hourly_keys_normalised or ten_minute_keys_normalised:
+                src_text = None
+                if input_yaml_file and Path(input_yaml_file).is_file():
+                    src_text = Path(input_yaml_file).read_text(
+                        encoding="utf-8", errors="replace"
+                    )
                 write_yaml_with_standard_header(
-                    normalised_yaml_data, pydantic_yaml_file
+                    normalised_yaml_data, pydantic_yaml_file, source_text=src_text
                 )
             else:
                 copy_yaml_with_standard_header(input_yaml_file, pydantic_yaml_file)
@@ -1932,14 +1947,25 @@ _STANDARD_UPDATED_YAML_HEADER = """# ===========================================
 """
 
 
-def render_yaml_with_standard_header(data: object) -> str:
+def render_yaml_with_standard_header(
+    data: object, *, source_text: str | None = None
+) -> str:
     """Serialise normalised YAML data under the standardised processor header."""
-    return _STANDARD_UPDATED_YAML_HEADER + yaml.dump(
+    rendered = yaml.dump(
         data,
         default_flow_style=False,
         sort_keys=False,
         allow_unicode=True,
     )
+    if source_text and "#" in source_text:
+        from .structure_checks import _retain_migration_comments  # ruff: ignore[import-outside-top-level]
+
+        header = _STANDARD_UPDATED_YAML_HEADER
+        clean_source = source_text.removeprefix(header).removeprefix(
+            header.replace("\n", "\r\n")
+        )
+        rendered = _retain_migration_comments(clean_source, rendered)
+    return _STANDARD_UPDATED_YAML_HEADER + rendered
 
 
 def restamp_yaml_header(content: str) -> str:
@@ -1948,10 +1974,12 @@ def restamp_yaml_header(content: str) -> str:
     return header + content.removeprefix(header).removeprefix(header.replace("\n", "\r\n"))
 
 
-def write_yaml_with_standard_header(data: object, dest_file: str) -> None:
+def write_yaml_with_standard_header(
+    data: object, dest_file: str, *, source_text: str | None = None
+) -> None:
     """Serialise normalised YAML data with the standardised processor header."""
     with open(dest_file, "w", encoding="utf-8", newline="\n") as f:
-        f.write(render_yaml_with_standard_header(data))
+        f.write(render_yaml_with_standard_header(data, source_text=source_text))
 
 
 def copy_yaml_with_standard_header(source_file: str, dest_file: str) -> None:

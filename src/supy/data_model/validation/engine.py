@@ -1665,6 +1665,32 @@ def _run_phase_a_in_memory(
     )
 
 
+def _restore_publication_physics(data: Any, publication_input: Any) -> Any:
+    """Restore unflattened ``model.physics`` spellings before YAML publication.
+
+    Phase A/B checking collapses readable physics selectors (such as
+    ``net_radiation.narp.ldown``, ``storage_heat.ohm.include_qf``,
+    ``kdown_split_method.constant.sw_dn_direct_frac``, ``emissions``) for rule
+    evaluation, while Phase B/C adjustments never edit ``model.physics``.
+    Re-attaching the pre-flattened ``model.physics`` section from
+    *publication_input* preserves authored and migrated spellings verbatim
+    without lossy reverse-reconstruction (gh#2690).
+    """
+    if not isinstance(data, Mapping) or not isinstance(publication_input, Mapping):
+        return data
+    pub_model = publication_input.get("model")
+    data_model = data.get("model")
+    if not isinstance(pub_model, Mapping) or not isinstance(data_model, Mapping):
+        return data
+    if "physics" not in pub_model:
+        return data
+    out = dict(data)
+    out_model = dict(data_model)
+    out_model["physics"] = thaw_copy(pub_model["physics"])
+    out["model"] = out_model
+    return out
+
+
 def _render_structure_document(
     source_text: str | None,
     raw_data: Any,
@@ -1681,7 +1707,7 @@ def _render_structure_document(
     if source_text is None or not findings:
         return None
     try:
-        text, _ = phase_a.prepare_structure_document(
+        text, publication_data = phase_a.prepare_structure_document(
             source_text, thaw_copy(raw_data)
         )
     except (yaml.YAMLError, ValueError):
@@ -1694,17 +1720,36 @@ def _render_structure_document(
         missing_params=findings["missing_params"],
         extra_params=findings["extra_params"],
         mode=mode,
+        publication_data=publication_data,
     )
 
 
-def _render_science_document(data: Any, *, phase_a_performed: bool) -> str:
+def _render_science_document(
+    data: Any,
+    *,
+    phase_a_performed: bool,
+    publication_input: Any = None,
+    source_text: str | None = None,
+) -> str:
     """Render the updated YAML the scientific check (Phase B) publishes."""
-    return phase_b.create_science_yaml_header(phase_a_performed) + yaml.dump(
-        data, default_flow_style=False, sort_keys=False
-    )
+    render_data = _restore_publication_physics(data, publication_input)
+    rendered = yaml.dump(render_data, default_flow_style=False, sort_keys=False)
+    header = phase_b.create_science_yaml_header(phase_a_performed)
+    if source_text and "#" in source_text:
+        clean_source = source_text.removeprefix(header).removeprefix(
+            header.replace("\n", "\r\n")
+        )
+        rendered = phase_a._retain_migration_comments(clean_source, rendered)
+    return header + rendered
 
 
-def _render_consistency_document(previous: str, data: Any) -> str:
+def _render_consistency_document(
+    previous: str,
+    data: Any,
+    *,
+    publication_input: Any = None,
+    source_text: str | None = None,
+) -> str:
     """Render the updated YAML the consistency check (Phase C) publishes.
 
     Phase C changes the document only to make profile keys canonical; it
@@ -1715,7 +1760,10 @@ def _render_consistency_document(previous: str, data: Any) -> str:
         normalised
     )
     if hourly or ten_minute:
-        return render_yaml_with_standard_header(normalised)
+        render_data = _restore_publication_physics(normalised, publication_input)
+        return render_yaml_with_standard_header(
+            render_data, source_text=source_text
+        )
     return restamp_yaml_header(previous)
 
 
@@ -2634,7 +2682,10 @@ class ValidationEngine:
                 working_data = phase_b_out
                 if want_document and not has_errors and not clashes:
                     document = _render_science_document(
-                        phase_b_out, phase_a_performed="A" in pipeline_norm
+                        phase_b_out,
+                        phase_a_performed="A" in pipeline_norm,
+                        publication_input=raw_data,
+                        source_text=entry_text[0] if entry_text else None,
                     )
                     document_phases.append("B")
             has_errors = has_errors or phase_b_report.has_errors
@@ -2649,14 +2700,24 @@ class ValidationEngine:
             )
             phases.append(phase_c_report)
             merge_scheduled_slot_errors(phases)
+            previous_doc = (
+                document
+                if document is not None
+                else (entry_text[0] if entry_text else None)
+            )
             if (
                 want_document
-                and document is not None
+                and previous_doc is not None
                 and not clashes
                 and not has_errors
                 and not phase_c_report.has_errors
             ):
-                document = _render_consistency_document(document, working_data)
+                document = _render_consistency_document(
+                    previous_doc,
+                    working_data,
+                    publication_input=raw_data,
+                    source_text=entry_text[0] if entry_text else None,
+                )
                 document_phases.append("C")
 
         if policy_issues:

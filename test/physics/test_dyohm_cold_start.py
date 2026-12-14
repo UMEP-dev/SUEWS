@@ -210,7 +210,6 @@ def _resume_mismatches(ref, split_time, tmp_path) -> int:
     return int(np.count_nonzero(actual.view(np.uint64) != expected.view(np.uint64)))
 
 
-@pytest.mark.medium
 def test_dyohm_checkpoint_resume_matches_uninterrupted_run(
     dyohm_sample_reference, tmp_path
 ):

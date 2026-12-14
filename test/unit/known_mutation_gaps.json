@@ -272,7 +272,7 @@
         "#2309",
         "#2001"
       ],
-      "rationale": "EHC does not call OHM, so the thresholds that weight its regimes have no effect. A native-run witness at 2d98689f87b left all outputs unchanged under storage_heat 5 (two days) with both thresholds perturbed on all seven surfaces, while ohm_threshold_summer_winter moved QS under storage_heat=1. Under 1, 3, 6, 7 and 8 an explicit null is rejected (gh#2309, gh#2810)."
+      "rationale": "EHC does not call OHM, so the thresholds that weight its regimes have no effect. A native-run witness at 2d98689f87b left all outputs unchanged under storage_heat 5 (two days) with both thresholds perturbed on all seven surfaces, while ohm_threshold_summer_winter moved QS under storage_heat=1. Under 1, 3, 6, 7 and 8 an explicit null is rejected (gh#2309, gh#2810), except on bldgs under 7, where STEBBS supplies the building storage heat and the building row is never read."
     },
     {
       "id": "ohm-threshold-wet-dry-inactive-no-soil-store",

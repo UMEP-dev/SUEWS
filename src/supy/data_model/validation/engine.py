@@ -769,16 +769,13 @@ def _dump_suews_config(
     if not preserve_resolved_defaults:
         _strip_unauthored_critical_physics(config, raw_data)
     else:
-        physics_obj = getattr(getattr(config, "model", None), "physics", None)
         raw_physics = (
             raw_data.get("model", {}).get("physics")
             if isinstance(raw_data.get("model"), dict)
             else None
         )
-        if (
-            isinstance(raw_physics, dict)
-            and callable(getattr(physics_obj, "_is_ohm_validation_active", None))
-            and not physics_obj._is_ohm_validation_active()
+        if isinstance(raw_physics, dict) and _live_model_field_unread(
+            config, "model.physics.ohm_inc_qf"
         ):
             raw_qf = raw_physics.get("ohm_inc_qf")
             if raw_qf is None or (

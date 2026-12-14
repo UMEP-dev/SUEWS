@@ -1740,14 +1740,12 @@ def _depends_on_external_forcing_dates(config: SUEWSConfig) -> bool:
     if start_time is not None and end_time is not None:
         return False
     forcing = getattr(control, "forcing", None)
-    forcing_file = (
+    forcing_source = (
         _unwrap_ref_or_value(getattr(forcing, "file", None))
         if forcing is not None
         else None
     )
-    if forcing_file in (None, "", []):
-        forcing_file = _unwrap_ref_or_value(getattr(control, "forcing_file", None))
-    return forcing_file not in (None, "", [])
+    return forcing_source not in (None, "", [])
 
 
 def _with_effective_bounds(

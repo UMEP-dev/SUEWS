@@ -1786,13 +1786,68 @@ def _index_pending(index) -> set[str]:
     )
 
 
+def _index_lineage_sets(index) -> dict[str, set[str]]:
+    lineages = index.get("lineages") if isinstance(index, dict) else None
+    if not isinstance(lineages, dict):
+        return {}
+    return {
+        lineage: set(releases)
+        for lineage, releases in lineages.items()
+        if isinstance(lineage, str) and isinstance(releases, dict)
+    }
+
+
+def _valid_lineage_name(name: object) -> bool:
+    return (
+        isinstance(name, str)
+        and bool(name.strip())
+        and name != "."
+        and not any(bad in name for bad in ("/", "\\", "..", "\0"))
+    )
+
+
+def _lineage_renames(old: dict, new: dict) -> dict[tuple[str, str], str]:
+    """Return ``{(old_lineage, release): new_lineage}`` for pure lineage-directory renames.
+
+    Requires a strict 1-to-1 bijection between removed lineage directories and
+    newly introduced lineage directories whose release sets are identical, with
+    every moved release appearing in no other lineage. Merges into existing
+    lineages, merges of two lineages, splits, and duplicate releases are rejected.
+    """
+    old_sets, new_sets = _index_lineage_sets(old), _index_lineage_sets(new)
+    new_by_release: dict[str, set[str]] = {}
+    for lineage, releases in new_sets.items():
+        for release in releases:
+            new_by_release.setdefault(release, set()).add(lineage)
+    removed = {lin: rels for lin, rels in old_sets.items() if lin not in new_sets and rels}
+    added = {lin: rels for lin, rels in new_sets.items() if lin not in old_sets and rels}
+    matched_new: set[str] = set()
+    renames: dict[tuple[str, str], str] = {}
+    for old_lineage, old_releases in sorted(removed.items()):
+        candidates = [
+            new_lineage
+            for new_lineage, new_releases in added.items()
+            if new_releases == old_releases
+            and _valid_lineage_name(new_lineage)
+            and all(new_by_release.get(r) == {new_lineage} for r in old_releases)
+        ]
+        if len(candidates) != 1 or candidates[0] in matched_new:
+            continue
+        new_lineage = candidates[0]
+        matched_new.add(new_lineage)
+        for release in old_releases:
+            renames[old_lineage, release] = new_lineage
+    return renames
+
+
 def index_append_problems(old_bytes: bytes, base_ref: str) -> list[str]:
     """Compare ``index.json`` with its bytes at the base, by meaning.
 
     Every leaf the base lists must still be listed (its digest is tied to
-    the leaf by ``--check``); a release may leave ``pending`` only when its
-    leaf is added. Added leaves and added pending tags (``--mark-pending``)
-    are allowed.
+    the leaf by ``--check``), or moved via a pure 1-to-1 lineage-directory
+    bijection whose bytes and manifest are verified by ``append_only_problems``.
+    A release may leave ``pending`` only when its leaf is newly added. Added
+    leaves and added pending tags (``--mark-pending``) are allowed.
     """
     old = _read_json(old_bytes)
     if not isinstance(old, dict):
@@ -1801,17 +1856,63 @@ def index_append_problems(old_bytes: bytes, base_ref: str) -> list[str]:
     if not isinstance(new, dict):
         return [f"index.json is missing or not a JSON object (it is one at {base_ref})"]
     old_leaves, new_leaves = _index_leaves(old), _index_leaves(new)
+    renames = _lineage_renames(old, new)
     problems = [
         f"index.json no longer lists {lineage}/{release}, which it lists at {base_ref}"
         for lineage, release in sorted(old_leaves - new_leaves)
+        if (lineage, release) not in renames
     ]
-    added = {release for _, release in new_leaves - old_leaves}
+    old_releases = {release for _, release in old_leaves}
+    added = {release for _, release in new_leaves} - old_releases
     problems += [
         f"index.json drops {tag} from pending, but no leaf for {tag} is added"
         for tag in sorted(_index_pending(old) - _index_pending(new), key=release_key)
         if tag not in added
     ]
     return problems
+
+
+def _renamed_manifest_problems(
+    old_bytes: bytes,
+    new_bytes: bytes,
+    *,
+    old_sub: str,
+    new_sub: str,
+    new_lineage: str,
+    release: str,
+    new_index: dict,
+    base_ref: str,
+) -> list[str]:
+    """Verify a renamed leaf's manifest differs only in its lineage ``label``."""
+    old_manifest = _read_json(old_bytes)
+    new_manifest = _read_json(new_bytes)
+    if not isinstance(old_manifest, dict) or not isinstance(new_manifest, dict):
+        return [
+            f"{new_sub} is not a readable JSON object after rename from {base_ref}:{old_sub}"
+        ]
+    if new_manifest.get("label") != new_lineage:
+        return [
+            f"{new_sub} label is {new_manifest.get('label')!r}, expected {new_lineage!r}"
+        ]
+    if new_bytes != dump_json(new_manifest):
+        return [
+            f"{new_sub} is not canonical JSON after rename from {base_ref}:{old_sub}"
+        ]
+    old_body = {k: v for k, v in old_manifest.items() if k != "label"}
+    new_body = {k: v for k, v in new_manifest.items() if k != "label"}
+    if new_body != old_body:
+        return [
+            f"{new_sub} changes fields other than 'label' relative to {base_ref}:{old_sub}; "
+            "a lineage rename may only update manifest.label"
+        ]
+    recorded = new_index.get("lineages", {}).get(new_lineage, {}).get(release)
+    actual = digest_bytes(new_bytes)
+    if recorded != actual:
+        return [
+            f"index.json digest for renamed {new_lineage}/{release} ({recorded!r}) "
+            f"does not match {new_sub} ({actual})"
+        ]
+    return []
 
 
 def input_forms_append_problems(old_bytes: bytes, base_ref: str) -> list[str]:
@@ -1845,16 +1946,67 @@ def input_forms_append_problems(old_bytes: bytes, base_ref: str) -> list[str]:
     return problems
 
 
+def _renamed_leaf_problems(
+    sub: str,
+    old: bytes,
+    new_lineage: str,
+    new_index: dict,
+    base_ref: str,
+) -> list[str]:
+    """Verify one file from a renamed lineage leaf against its base bytes."""
+    _, release, filename = sub.split("/")
+    new_sub = f"{new_lineage}/{release}/{filename}"
+    target = ARTEFACTS / new_lineage / release / filename
+    if not target.is_file():
+        return [
+            f"{sub} is at {base_ref} (renamed to {new_sub}) but {new_sub} is missing"
+        ]
+    new_bytes = target.read_bytes()
+    if filename == "manifest.json":
+        return _renamed_manifest_problems(
+            old,
+            new_bytes,
+            old_sub=sub,
+            new_sub=new_sub,
+            new_lineage=new_lineage,
+            release=release,
+            new_index=new_index,
+            base_ref=base_ref,
+        )
+    if new_bytes != old:
+        return [
+            f"{new_sub} differs from {base_ref}:{sub}; "
+            "a renamed artefact must keep identical bytes"
+        ]
+    return []
+
+
+def _base_lineage_renames(
+    base_ref: str, rel: str, new_index: object
+) -> dict[tuple[str, str], str]:
+    """Resolve pure 1-to-1 lineage renames between ``base_ref`` and disk."""
+    if not isinstance(new_index, dict):
+        return {}
+    shown_index = _git("show", f"{base_ref}:{rel}/index.json", data=True)
+    if shown_index.returncode != 0:
+        return {}
+    old_index = _read_json(shown_index.stdout)
+    return _lineage_renames(old_index, new_index) if isinstance(old_index, dict) else {}
+
+
 def append_only_problems(base_ref: str) -> list[str]:
     """Return how the artefacts change what ``base_ref`` holds, beyond additions.
 
     Every file under ``ARTEFACTS`` at ``base_ref`` must be on disk with the
     same bytes, except ``index.json`` and ``input_forms/index.json``, which
     are compared by meaning (``index_append_problems`` and
-    ``input_forms_append_problems``). The current tree also needs complete, valid
-    supplements for all frozen leaves. The comparison is with the tip of
-    ``base_ref``: a branch behind a base that has since gained a leaf lacks
-    that leaf and fails until it is rebased onto the base.
+    ``input_forms_append_problems``), and pure 1-to-1 lineage-directory
+    renames where ``schema.json`` (and any other non-manifest files) keep
+    identical bytes and ``manifest.json`` changes only its ``label`` field.
+    The current tree also needs complete, valid supplements for all frozen
+    leaves. The comparison is with the tip of ``base_ref``: a branch behind
+    a base that has since gained a leaf lacks that leaf and fails until it
+    is rebased onto the base.
     """
     if resolve_commit(base_ref) is None:
         return [f"base ref {base_ref} is not a commit in this clone"]
@@ -1863,8 +2015,16 @@ def append_only_problems(base_ref: str) -> list[str]:
     if listing.returncode != 0:
         return [f"git ls-tree {base_ref} -- {rel} failed: {listing.stderr.strip()}"]
     problems = input_forms_problems()
-    names = sorted(n for n in listing.stdout.split("\0") if n)
-    for name in names:
+    new_index = _read_json(INDEX.read_bytes()) if INDEX.is_file() else None
+    renames = _base_lineage_renames(base_ref, rel, new_index)
+    for old_lineage, new_lineage in sorted(
+        {(old_lin, new_lin) for (old_lin, _), new_lin in renames.items()}
+    ):
+        if (ARTEFACTS / old_lineage).exists():
+            problems.append(
+                f"{old_lineage} still exists alongside renamed {new_lineage}"
+            )
+    for name in sorted(n for n in listing.stdout.split("\0") if n):
         sub = name[len(rel) + 1 :]
         shown = _git("show", f"{base_ref}:{name}", data=True)
         if shown.returncode != 0:
@@ -1877,15 +2037,19 @@ def append_only_problems(base_ref: str) -> list[str]:
         if sub == INPUT_FORMS_INDEX:
             problems += input_forms_append_problems(old, base_ref)
             continue
+        parts = sub.split("/")
+        if len(parts) == 3 and (parts[0], parts[1]) in renames:
+            problems += _renamed_leaf_problems(
+                sub, old, renames[parts[0], parts[1]], new_index, base_ref
+            )
+            continue
         path = ARTEFACTS / sub
         if not path.is_file():
             problems.append(f"{sub} is at {base_ref} but is gone")
-            continue
-        if path.read_bytes() == old:
-            continue
-        problems.append(
-            f"{sub} differs from {base_ref}; a released artefact never changes"
-        )
+        elif path.read_bytes() != old:
+            problems.append(
+                f"{sub} differs from {base_ref}; a released artefact never changes"
+            )
     return problems
 
 

@@ -1040,16 +1040,21 @@ A null ``conductance`` block is reported by
 ``forcing_height``
 ~~~~~~~~~~~~~~~~~~
 
-Validate the forcing height against the building height.
+Validate the forcing height against building and effective RSL canopy height.
 
 For each site with buildings, the forcing height ``z`` must be a finite
-number. It must lie between a lower and an upper multiple of the mean
-building height ``bldgh``: the lower multiple is 2 when the building
-fraction ``sfr`` is below 0.35 and 1.5 otherwise, and the upper multiple
-is 5. A value outside this range is an error. The same bounds applied to
-the maximum building height (the largest of ``bldgh``, the STEBBS
+number strictly above the mean building height ``bldgh`` (``z <= 0`` or
+``z <= bldgh`` is an error). When the roughness sublayer (RSL) branch is
+active (``roughness_sublayer`` is 1 or auto-selected under 2), ``z`` must
+also strictly exceed the porosity-weighted effective canopy height
+``zH_RSL`` combining buildings and trees (matching kernel error 119).
+Recommended bounds lie between a lower and an upper multiple of ``bldgh``:
+the lower multiple is 2 when the building fraction ``sfr`` is below 0.35
+and 1.5 otherwise, and the upper multiple is 5. Values above the canopy
+floor but outside this envelope, as well as the same bounds applied to the
+maximum building height (the largest of ``bldgh``, the STEBBS
 ``archetype_height`` and the SPARTACUS top-layer height, where those
-schemes are active) give warnings.
+schemes are active), give warnings.
 
 - Sites without buildings (``bldgs.sfr <= 0``) are skipped, because there
   is no building height to scale ``z`` against.
@@ -1061,9 +1066,9 @@ schemes are active) give warnings.
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
-:Applies when: sites with buildings (bldgs.sfr > 0)
+:Applies when: sites with buildings (bldgs.sfr > 0) or active RSL canopy
 :Readiness level: ``config_runnable``
-:Reads: ``model.physics``, ``sites.*.properties.z``, ``sites.*.properties.land_cover``, ``sites.*.properties.building_archetype``, ``sites.*.properties.vertical_layers``
+:Reads: ``model.physics``, ``sites.*.properties.z``, ``sites.*.properties.land_cover``, ``sites.*.properties.building_archetype``, ``sites.*.properties.vertical_layers``, ``sites.*.initial_states``
 :Runs after: :ref:`land_cover <validation-rule-land-cover>`
 :Implementation: ``supy.data_model.validation.catalogue.physics_rules.validate_forcing_height_vs_buildings``
 

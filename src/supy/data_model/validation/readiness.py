@@ -15,11 +15,21 @@ Provides the single shared readiness definition consumed by ``ValidationEngine``
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date, datetime
+from enum import Enum
+import hashlib
 import json
-from pathlib import Path
+import math
+from pathlib import Path, PurePath
+import struct
+import threading
 from typing import TYPE_CHECKING, Any
+
+import numpy as np
+from pydantic import BaseModel
 
 from .catalogue.rules_core import (
     ConfigVerdict,
@@ -1488,3 +1498,367 @@ def assess_simulation_readiness(
         _render_mode=mode,
         _render_science_fixes="off",
     )
+
+
+_RUN_CATALOGUE_CACHE_MAXSIZE = 256
+_RUN_CATALOGUE_CACHE_LOCK = threading.Lock()
+_RUN_CATALOGUE_CACHE: OrderedDict[tuple[str, str], tuple[str, bool, tuple[str, ...]]] = (
+    OrderedDict()
+)
+
+
+class _UncacheableConfig(Exception):
+    """Raised internally when a live config contains cyclic or unhashable values."""
+
+
+def _hash_bytes(hasher: hashlib._Hash, tag: bytes, payload: bytes) -> None:
+    hasher.update(tag)
+    hasher.update(str(len(payload)).encode("ascii"))
+    hasher.update(b":")
+    hasher.update(payload)
+    hasher.update(b";")
+
+
+def _key_sort_token(key: Any) -> tuple[str, str, str]:
+    token: tuple[str, str, str] | None = None
+    if key is None:
+        token = ("builtins", "NoneType", "")
+    elif isinstance(key, Enum):
+        token = (type(key).__module__, type(key).__qualname__, repr(key.value))
+    elif isinstance(key, bool):
+        token = ("builtins", "bool", "1" if key else "0")
+    elif isinstance(key, int):
+        token = ("builtins", "int", f"{key:032d}" if key >= 0 else f"-{-key:032d}")
+    elif isinstance(key, float):
+        encoded = "nan" if math.isnan(key) else struct.pack("!d", key).hex()
+        token = ("builtins", "float", encoded)
+    elif isinstance(key, str):
+        token = ("builtins", "str", key)
+    elif isinstance(key, bytes):
+        token = ("builtins", "bytes", key.hex())
+    if token is None:
+        raise _UncacheableConfig(f"Unsupported mapping key type: {type(key).__name__}")
+    return token
+
+
+def _hash_primitive_value(hasher: hashlib._Hash, value: Any) -> bool:
+    if isinstance(value, np.generic):
+        value = value.item()
+    handled = True
+    if value is None:
+        hasher.update(b"N;")
+    elif isinstance(value, Enum):
+        cls_tag = f"{type(value).__module__}.{type(value).__qualname__}".encode()
+        _hash_bytes(hasher, b"E", cls_tag)
+        if not _hash_primitive_value(hasher, value.value):
+            raise _UncacheableConfig(
+                f"Unsupported enum value: {type(value.value).__name__}"
+            )
+    elif isinstance(value, bool):
+        hasher.update(b"B1;" if value else b"B0;")
+    elif isinstance(value, int):
+        _hash_bytes(hasher, b"I", str(value).encode("ascii"))
+    elif isinstance(value, float):
+        payload = b"nan" if math.isnan(value) else struct.pack("!d", value)
+        _hash_bytes(hasher, b"F", payload)
+    elif isinstance(value, str):
+        _hash_bytes(hasher, b"S", value.encode())
+    elif isinstance(value, (bytes, bytearray)):
+        _hash_bytes(hasher, b"Y", bytes(value))
+    elif isinstance(value, datetime):
+        _hash_bytes(hasher, b"DT", value.isoformat().encode())
+    elif isinstance(value, date):
+        _hash_bytes(hasher, b"D", value.isoformat().encode())
+    elif isinstance(value, PurePath):
+        _hash_bytes(hasher, b"P", str(value).encode())
+    elif isinstance(value, np.ndarray):
+        meta = f"{value.dtype}:{value.shape}".encode("ascii")
+        _hash_bytes(hasher, b"NA", meta)
+        _hash_bytes(hasher, b"NB", value.tobytes())
+    else:
+        handled = False
+    return handled
+
+
+def _hash_model_value(
+    hasher: hashlib._Hash, model: BaseModel, active: set[int]
+) -> None:
+    obj_id = id(model)
+    if obj_id in active:
+        raise _UncacheableConfig("Cyclic BaseModel graph")
+    active.add(obj_id)
+    try:
+        cls_name = f"{type(model).__module__}.{type(model).__qualname__}".encode()
+        _hash_bytes(hasher, b"M", cls_name)
+        fields_set = sorted(str(name) for name in model.model_fields_set)
+        _hash_bytes(hasher, b"FS", "\x00".join(fields_set).encode())
+
+        # Preserve base_dir resolution used by resolve_simulation_parameters().
+        yaml_path_attr = model.__dict__.get("_yaml_path")
+        if isinstance(yaml_path_attr, (str, Path)) and str(yaml_path_attr).strip():
+            base_dir = str(Path(yaml_path_attr).resolve().parent)
+            _hash_bytes(hasher, b"BD", base_dir.encode())
+
+        raw_dict = model.__dict__
+        for key in sorted(raw_dict):
+            if key.startswith("_"):
+                continue
+            _hash_bytes(hasher, b"K", str(key).encode())
+            _hash_config_value(hasher, raw_dict[key], active)
+
+        extras = model.model_extra
+        if extras:
+            hasher.update(b"EX{")
+            _hash_mapping_value(hasher, extras, active)
+            hasher.update(b"}")
+    finally:
+        active.remove(obj_id)
+
+
+def _hash_mapping_value(
+    hasher: hashlib._Hash, mapping: Mapping[Any, Any], active: set[int]
+) -> None:
+    obj_id = id(mapping)
+    if obj_id in active:
+        raise _UncacheableConfig("Cyclic mapping graph")
+    active.add(obj_id)
+    try:
+        items = sorted(mapping.items(), key=lambda pair: _key_sort_token(pair[0]))
+        _hash_bytes(hasher, b"MAP", str(len(items)).encode("ascii"))
+        for key, val in items:
+            _hash_config_value(hasher, key, active)
+            _hash_config_value(hasher, val, active)
+    finally:
+        active.remove(obj_id)
+
+
+def _hash_config_value(
+    hasher: hashlib._Hash, value: Any, active: set[int]
+) -> None:
+    if _hash_primitive_value(hasher, value):
+        return
+    if isinstance(value, BaseModel):
+        _hash_model_value(hasher, value, active)
+        return
+    if isinstance(value, Mapping):
+        _hash_mapping_value(hasher, value, active)
+        return
+    if isinstance(value, (list, tuple)):
+        obj_id = id(value)
+        if obj_id in active:
+            raise _UncacheableConfig("Cyclic sequence graph")
+        active.add(obj_id)
+        try:
+            tag = b"L" if isinstance(value, list) else b"T"
+            _hash_bytes(hasher, tag, str(len(value)).encode("ascii"))
+            for item in value:
+                _hash_config_value(hasher, item, active)
+        finally:
+            active.remove(obj_id)
+        return
+    if isinstance(value, (set, frozenset)):
+        obj_id = id(value)
+        if obj_id in active:
+            raise _UncacheableConfig("Cyclic set graph")
+        active.add(obj_id)
+        try:
+            sub_digests = []
+            for item in value:
+                sub = hashlib.sha256()
+                _hash_config_value(sub, item, active)
+                sub_digests.append(sub.digest())
+            sub_digests.sort()
+            tag = b"SET" if isinstance(value, set) else b"FSET"
+            _hash_bytes(hasher, tag, str(len(sub_digests)).encode("ascii"))
+            for digest in sub_digests:
+                hasher.update(digest)
+        finally:
+            active.remove(obj_id)
+        return
+    raise _UncacheableConfig(f"Unsupported configuration value: {type(value).__name__}")
+
+
+def config_validation_hash(config: SUEWSConfig) -> str | None:
+    """Return a deterministic SHA-256 hash of a live ``SUEWSConfig`` state.
+
+    Returns ``None`` when the object graph contains cycles or unsupported
+    custom values so callers fall back to uncached validation without risking
+    false cache hits.
+    """
+    hasher = hashlib.sha256()
+    try:
+        _hash_config_value(hasher, config, set())
+    except _UncacheableConfig:
+        return None
+    return hasher.hexdigest()
+
+
+def clear_simulation_validation_cache() -> None:
+    """Clear the cached ``SUEWSSimulation.run()`` catalogue validation results."""
+    with _RUN_CATALOGUE_CACHE_LOCK:
+        _RUN_CATALOGUE_CACHE.clear()
+
+
+def _format_blocking_issue(issue: Issue) -> str:
+    label = issue.rule_id or issue.code
+    if issue.yaml_path:
+        return f"[{label}] {issue.yaml_path}: {issue.message}"
+    return f"[{label}] {issue.message}"
+
+
+def _format_run_refusal(verdict: str, blocking_lines: Sequence[str]) -> str:
+    count = len(blocking_lines)
+    shown = list(blocking_lines[:10])
+    extra = count - len(shown)
+    noun = "issue" if count == 1 else "issues"
+    header = (
+        f"Configuration failed validation (verdict={verdict!r}; "
+        f"{count} blocking {noun}):"
+    )
+    body = "\n".join(f"  - {line}" for line in shown)
+    if extra > 0:
+        body += f"\n  ... and {extra} more blocking issue(s)."
+    return f"{header}\n{body}"
+
+
+def _unwrap_ref_or_value(value: Any) -> Any:
+    if hasattr(value, "value"):
+        return value.value
+    if isinstance(value, Mapping) and "value" in value:
+        return value["value"]
+    return value
+
+
+def _depends_on_external_forcing_dates(config: SUEWSConfig) -> bool:
+    """Return True when Phase B may read external forcing files for missing dates."""
+    model = getattr(config, "model", None)
+    control = getattr(model, "control", None) if model is not None else None
+    if control is None:
+        return False
+    start_time = _unwrap_ref_or_value(getattr(control, "start_time", None))
+    end_time = _unwrap_ref_or_value(getattr(control, "end_time", None))
+    if start_time is not None and end_time is not None:
+        return False
+    forcing = getattr(control, "forcing", None)
+    forcing_source = (
+        _unwrap_ref_or_value(getattr(forcing, "file", None))
+        if forcing is not None
+        else None
+    )
+    return forcing_source not in (None, "", [])
+
+
+def _with_effective_bounds(
+    config: SUEWSConfig,
+    effective_start_time: str | None,
+    effective_end_time: str | None,
+) -> SUEWSConfig:
+    """Return *config* (or a shallow copy) with effective run bounds applied."""
+    if effective_start_time is None and effective_end_time is None:
+        return config
+    model = getattr(config, "model", None)
+    control = getattr(model, "control", None) if model is not None else None
+    if control is None or not hasattr(control, "model_copy"):
+        return config
+    updates: dict[str, Any] = {}
+    if effective_start_time is not None:
+        current_start = _unwrap_ref_or_value(getattr(control, "start_time", None))
+        if current_start != effective_start_time:
+            updates["start_time"] = effective_start_time
+    if effective_end_time is not None:
+        current_end = _unwrap_ref_or_value(getattr(control, "end_time", None))
+        if current_end != effective_end_time:
+            updates["end_time"] = effective_end_time
+    if not updates:
+        return config
+    new_control = control.model_copy(update=updates)
+    new_model = model.model_copy(update={"control": new_control})
+    new_config = config.model_copy(update={"model": new_model})
+    yaml_path = getattr(config, "_yaml_path", None)
+    if yaml_path is not None:
+        object.__setattr__(new_config, "_yaml_path", yaml_path)
+    return new_config
+
+
+def validate_simulation_config_catalogue(
+    config: SUEWSConfig,
+    *,
+    mode: str = "dev",
+    effective_start_time: str | None = None,
+    effective_end_time: str | None = None,
+) -> None:
+    """Validate *config* against the ``config_runnable`` rule catalogue for ``run()``.
+
+    Acts on the same ``config_runnable`` verdict as ``validate_config`` (with
+    resolved Pydantic defaults preserved to match ``SUEWSSimulation.check_readiness``),
+    blocks only on blocking issues, and caches verdicts by configuration content hash
+    when validation does not depend on external forcing files for missing run bounds.
+
+    When *effective_start_time* or *effective_end_time* is supplied (for example
+    from ``SUEWSSimulation.run()`` arguments or a runtime forcing DataFrame loaded
+    via ``update_forcing()``), those bounds override omitted or superseded
+    ``model.control.start_time``/``end_time`` values during validation and enter
+    the cache key so stale on-disk forcing files cannot override runtime forcing.
+    """
+    from ..core import exit_gate  # ruff: ignore[import-outside-top-level]
+    from .engine import ValidationEngine  # ruff: ignore[import-outside-top-level]
+
+    if exit_gate.admission(config) == exit_gate.ADMISSION_UNCHECKED:
+        return
+
+    mode_norm = str(mode).lower()
+    effective_config = _with_effective_bounds(
+        config, effective_start_time, effective_end_time
+    )
+    if _depends_on_external_forcing_dates(effective_config):
+        cache_key = None
+    else:
+        cfg_hash = config_validation_hash(effective_config)
+        cache_key = (cfg_hash, mode_norm) if cfg_hash is not None else None
+
+    if cache_key is not None:
+        with _RUN_CATALOGUE_CACHE_LOCK:
+            cached = _RUN_CATALOGUE_CACHE.get(cache_key)
+            if cached is not None:
+                _RUN_CATALOGUE_CACHE.move_to_end(cache_key)
+        if cached is not None:
+            verdict, is_runnable, blocking_lines = cached
+            if not is_runnable:
+                raise ValueError(_format_run_refusal(verdict, blocking_lines))
+            return
+
+    report = ValidationEngine().validate(
+        effective_config,
+        pipeline="ABC",
+        mode=mode_norm,
+        forcing="off",
+        science_fixes="off",
+        continue_on_error=True,
+        _internal=True,
+        _preserve_resolved_defaults=True,
+    )
+    verdict = report.verdict
+    is_runnable = report.is_config_runnable
+    blocking_lines: tuple[str, ...] = ()
+    if not is_runnable:
+        blocking_errors, _ = report.partition_findings()
+        lines = [_format_blocking_issue(issue) for issue in blocking_errors]
+        if not lines:
+            if report.incomplete_rules:
+                lines = [
+                    "incomplete validation rules: "
+                    + ", ".join(report.incomplete_rules)
+                ]
+            else:
+                lines = [f"validation verdict: {verdict}"]
+        blocking_lines = tuple(lines)
+
+    if cache_key is not None and verdict != "incomplete":
+        with _RUN_CATALOGUE_CACHE_LOCK:
+            _RUN_CATALOGUE_CACHE[cache_key] = (verdict, is_runnable, blocking_lines)
+            _RUN_CATALOGUE_CACHE.move_to_end(cache_key)
+            while len(_RUN_CATALOGUE_CACHE) > _RUN_CATALOGUE_CACHE_MAXSIZE:
+                _RUN_CATALOGUE_CACHE.popitem(last=False)
+
+    if not is_runnable:
+        raise ValueError(_format_run_refusal(verdict, blocking_lines))

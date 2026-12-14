@@ -957,8 +957,11 @@ class SUEWSSimulation:
         RuntimeError
             If configuration or forcing data is missing.
         ValueError
-            If the forcing does not cover the requested period and
-            ``clip_to_forcing`` is False, or if the request and the forcing
+            If the configuration has blocking ``config_runnable`` rule-catalogue
+            issues (checked with the same verdict as ``validate_config`` and
+            cached by configuration content hash), fails engine-contract checks,
+            the forcing does not cover the requested period and
+            ``clip_to_forcing`` is False, the request and the forcing
             do not overlap at all, or prepared forcing cadence differs from
             ``model.control.tstep``. Reload the original forcing with
             ``update_forcing(original_data_or_path)`` after changing the timestep.
@@ -1067,6 +1070,42 @@ class SUEWSSimulation:
             self._config = self._reconstruct_config_from_state(self._df_state_init)
 
         self._config.validate_for_engine()
+
+        from .data_model.validation.readiness import (
+            validate_simulation_config_catalogue,
+        )
+
+        # Resolve effective calendar bounds for catalogue validation so omitted
+        # start_time/end_time use the loaded forcing DataFrame (and explicit
+        # run() date overrides take precedence) rather than a stale on-disk file.
+        def _bound_iso_date(value: Any) -> str | None:
+            if value is None:
+                return None
+            if hasattr(value, "strftime"):
+                return value.strftime("%Y-%m-%d")
+            try:
+                ts = pd.Timestamp(value)
+                return None if pd.isna(ts) else ts.strftime("%Y-%m-%d")
+            except (TypeError, ValueError):
+                return None
+
+        control_cfg = getattr(getattr(self._config, "model", None), "control", None)
+        cfg_start = getattr(control_cfg, "start_time", None)
+        cfg_end = getattr(control_cfg, "end_time", None)
+        eff_start = _bound_iso_date(start_date) if start_date is not None else None
+        eff_end = _bound_iso_date(end_date) if end_date is not None else None
+        forcing_index = getattr(self._df_forcing, "index", None)
+        if forcing_index is not None and len(forcing_index) > 0:
+            if eff_start is None and cfg_start is None:
+                eff_start = _bound_iso_date(forcing_index[0])
+            if eff_end is None and cfg_end is None:
+                eff_end = _bound_iso_date(forcing_index[-1])
+
+        validate_simulation_config_catalogue(
+            self._config,
+            effective_start_time=eff_start,
+            effective_end_time=eff_end,
+        )
 
         # A streamed run saves as it goes: resolve where and what it writes,
         # and reject settings it cannot reproduce, before any work is done.

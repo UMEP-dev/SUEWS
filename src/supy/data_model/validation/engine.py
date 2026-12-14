@@ -768,6 +768,20 @@ def _dump_suews_config(
         forcing_dict["file"] = None
     if not preserve_resolved_defaults:
         _strip_unauthored_critical_physics(config, raw_data)
+    else:
+        raw_physics = (
+            raw_data.get("model", {}).get("physics")
+            if isinstance(raw_data.get("model"), dict)
+            else None
+        )
+        if isinstance(raw_physics, dict) and _live_model_field_unread(
+            config, "model.physics.ohm_inc_qf"
+        ):
+            raw_qf = raw_physics.get("ohm_inc_qf")
+            if raw_qf is None or (
+                isinstance(raw_qf, dict) and raw_qf.get("value") is None
+            ):
+                raw_physics["ohm_inc_qf"] = 0
     for key in ("_yaml_path", "_auto_generate_annotated", "_yaml_raw"):
         raw_data.pop(key, None)
     if raw_data.get("strict_initial_state_bounds") is True:

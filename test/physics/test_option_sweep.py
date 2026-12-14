@@ -162,8 +162,13 @@ OPTION_VALUES_REFUSED = {
     ): "Observed soil moisture requires soil_observation layer bounds",
     ("water_use", 1): "forcing column 'wuh'",
     ("laimethod", 0): "forcing column 'lai'",
-    # W16 has no phi implementation for the sample's RSL path (GH#1784).
-    ("stability", 2): "stability=2 (W16) has no phi implementation for RSL",
+    # OHM without QF (storage_heat=1) requires ohm_inc_qf=0; pairing it with
+    # ohm_inc_qf=1 is refused by option_dependencies (Decision 3, #2623).
+    ("ohm_inc_qf", 1): "You should switch to OhmIncQf=0",
+    # Variable RSL (rslmethod=2, the sample default) requires stability=3
+    # (Campbell & Norman 1998) per option_dependencies (Decision 2, #2623).
+    ("stability", 2): "If rslmethod == 2, stabilitymethod must be 3",
+    ("stability", 4): "If rslmethod == 2, stabilitymethod must be 3",
 }
 
 # Values that run and then violate one of the sweep's invariants.
@@ -222,7 +227,7 @@ REPRESENTATIVE_OPTION_COMBINATIONS: dict[str, dict[str, Enum]] = {
     "dyohm_building_jarvi_businger": {
         "storage_heat": StorageHeatMethod.DyOHM_BUILDING,
         "surface_conductance": GSModel.JARVI,
-        "stability": StabilityMethod.BUSINGER_HOEGSTROM,
+        "roughness_sublayer": RSLMethod.MOST,
         "roughness_length_heat": HeatRoughnessMethod.ADAPTIVE,
     },
     "anohm_lambdap_fai_modelled": {
@@ -233,7 +238,7 @@ REPRESENTATIVE_OPTION_COMBINATIONS: dict[str, dict[str, Enum]] = {
     },
     "narp_zenith_ohm_inc_qf": {
         "net_radiation": NetRadiationMethod.LDOWN_AIR_ZENITH,
-        "ohm_inc_qf": OhmIncQf.INCLUDE,
+        "storage_heat": StorageHeatMethod.DyOHM,
         "kdown_split_method": KdownSplitMethod.PEREZ,
         "emissions": EmissionsMethod.L11,
     },
@@ -404,6 +409,22 @@ COUPLED_OPTION_RUNS: tuple[CoupledOptionCase, ...] = (
         physics_overrides={
             "stability": StabilityMethod.HOEGSTROM,
             "roughness_sublayer": RSLMethod.MOST,
+        },
+    ),
+    CoupledOptionCase(
+        case_id="stability_b71_most",
+        covers=(("stability", StabilityMethod.BUSINGER_HOEGSTROM),),
+        physics_overrides={
+            "stability": StabilityMethod.BUSINGER_HOEGSTROM,
+            "roughness_sublayer": RSLMethod.MOST,
+        },
+    ),
+    CoupledOptionCase(
+        case_id="ohm_inc_qf_dyohm",
+        covers=(("ohm_inc_qf", OhmIncQf.INCLUDE),),
+        physics_overrides={
+            "storage_heat": StorageHeatMethod.DyOHM,
+            "ohm_inc_qf": OhmIncQf.INCLUDE,
         },
     ),
 )

@@ -922,14 +922,14 @@ def test_phase_b_forcing_height_only_spartacus_top(registry):
     assert any(str(expected_min_z_max) in w.suggested_value for w in warnings)
     assert any("max building height" in w.message for w in warnings)
 
-    # --- Check that an ERROR exists for z < min_factor * mean building height ---
+    # --- Check that a WARNING (not ERROR) exists for bldgh < z < min_factor * mean building height ---
     errors = [r for r in results if r.status == "ERROR"]
-    assert errors, "Expected ERROR for z below mean building height threshold"
+    assert not errors, f"Expected no ERROR for z > bldgh, got {errors}"
 
     # mean building height = 3.0, sfr = 0.3 → min_factor = 2 → min_z_mean = 6
     expected_min_z_mean = 2.0 * 3.0
-    assert any(str(expected_min_z_mean) in e.suggested_value for e in errors)
-    assert any("mean building height" in e.message for e in errors)
+    assert any(str(expected_min_z_mean) in w.suggested_value for w in warnings)
+    assert any("mean building height" in w.message for w in warnings)
 
 
 @pytest.mark.parametrize(
@@ -992,7 +992,7 @@ def test_phase_b_forcing_height_above_max(registry):
                 "name": "HighZSite",
                 "gridiv": 1,
                 "properties": {
-                    "z": {"value": 100.0},  # way above
+                    "z": {"value": 100.0},  # way above 5*bldgh -> advisory warning
                     "land_cover": {"bldgs": {"bldgh": {"value": 10.0}, "sfr": {"value": 0.4}}},
                     "building_archetype": {"archetype_height": {"value": 15.0}},
                 },
@@ -1002,10 +1002,16 @@ def test_phase_b_forcing_height_above_max(registry):
     results = registry["forcing_height"](ValidationContext(yaml_data=yaml_data))
     errors = [r for r in results if r.status == "ERROR"]
     warnings = [r for r in results if r.status == "WARNING"]
-    assert errors
+    assert not errors
     assert warnings
-    assert any("above the maximum allowed" in e.message for e in errors)
     assert any("above the maximum allowed" in w.message for w in warnings)
+
+    # Forcing height at or below mean building height remains a blocking ERROR.
+    yaml_low = copy.deepcopy(yaml_data)
+    yaml_low["sites"][0]["properties"]["z"] = {"value": 10.0}
+    low_results = registry["forcing_height"](ValidationContext(yaml_data=yaml_low))
+    low_errors = [r for r in low_results if r.status == "ERROR"]
+    assert any("must be greater than mean building height" in e.message for e in low_errors)
 
 def test_phase_b_forcing_height_sfr_boundary(registry):
     yaml_data = {

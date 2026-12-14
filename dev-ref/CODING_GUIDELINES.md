@@ -382,6 +382,14 @@ class StabilityConfig(BaseModel):
 
 Any structural schema change must follow [`.claude/rules/python/schema-versioning.md`](../.claude/rules/python/schema-versioning.md).
 
+### 8.3 Runtime Configuration Validation (`SUEWSSimulation.run()`)
+
+Before executing the Rust backend, `SUEWSSimulation.run()` runs `SUEWSConfig.validate_for_engine()` and then validates the live `SUEWSConfig` against the `config_runnable` rule catalogue via `validate_simulation_config_catalogue()` in `src/supy/data_model/validation/readiness.py` (in `dev` mode with `forcing="off"`, `science_fixes="off"`, and resolved Pydantic defaults preserved to match `SUEWSSimulation.check_readiness()`):
+
+- Blocking `config_runnable` catalogue issues (`not report.is_config_runnable`) refuse the run with a `ValueError` listing the blocking findings. Non-blocking warnings and advisories do not stop execution.
+- Verdicts are cached by a SHA-256 hash of the live configuration state (a bounded LRU cache in `readiness.py`) whenever validation does not depend on external forcing files for omitted `start_time`/`end_time` bounds, so repeated runs of an unchanged configuration do not re-run the rule catalogue, while any `update_config()` call, in-memory mutation, or file-backed missing-bound case triggers fresh validation.
+- Tests that exercise caching directly can reset the cache with `clear_simulation_validation_cache()`.
+
 ## Automated Formatting and Linting
 
 ### 9.1 Local Formatting and Style Checks

@@ -34,10 +34,21 @@ instance of the procedure below.
   acceptable, remain).
 - **Diminishing returns**: confirmed findings strictly decrease round over round
   and the remainder are all minors/nits explicitly judged acceptable.
-- **Round cap**: a hard cap (default 3-4 rounds). At the cap, stop and log every
-  remaining finding as accepted or deferred -- never silently.
+- **Round cap (hard three-round circuit breaker)**: `[decision: software maintainer, 2026-12-13]` `[procedure: Principle 2, 3]` hard cap of 3 rounds (2 rounds for Light-tier docs/rule PRs). If three rounds still surface confirmed `blocking` or in-scope `major` findings, stop unconditionally and examine the root cause or measurement boundary with the maintainer before starting any further round. No campaign-level "do not stop" or wave prompt overrides this per-PR stop; both the maintainer and every agent enforce it. At the cap, log every remaining finding as accepted, deferred, or escalated -- never silently.
 - **Escalation**: any round surfaces a finding needing human/design/scientific
   judgement -> stop and hand it back.
+
+## Input-contract boundary and result-oriented severity rubric
+
+`[decision: software maintainer, 2026-12-13]` `[procedure: Principle 1, 2]`
+Recognised from reviewer findings during PR triage and automated review-fix loops.
+
+- **Supported public inputs only (`Out-of-contract -> Skip`):** Only defects reachable through supported public entry points (YAML files/bytes, `suews` CLI, MCP tools, documented Python `dict` / `DataFrame` / `SUEWSConfig` APIs, or public engine/FFI boundaries) count as reportable findings. Findings requiring adversarial Python object tampering (monkeypatching instance methods or dunder hooks, mutating private `_` attributes, injecting raw illegal in-memory codepoints bypassing decoders, or passing pathological synthetic arguments directly to internal helpers) are out of contract: skip them at review and drop them at triage without code changes.
+- **Result-oriented severity (supported public inputs only):**
+  - `blocking`: silent wrong scientific or numerical output, user data loss or file corruption, FFI crash or memory UB, security vulnerability, or a required/convention-blocking CI gate failing or passing false-green.
+  - `major` (gates consensus): wrong behaviour or regression on supported public inputs, unhandled exception or crash on realistic malformed user input, validation false-valid or false-invalid, explicit `AGENTS.md` / rule violation (cited verbatim), or missing core regression test.
+  - `minor` (logged for awareness; never blocks consensus or forces a fix round): pass/fail verdict and exit code are already correct, with only suboptimal diagnostic wording or auxiliary metadata, minor non-hot-path inefficiency, or explicitly deferred non-blocking docs.
+- **Fix bar and `master` contract-test protection:** Automatic fix rounds stay localised (`<= 30` changed lines across at most 3 files when mechanical) and never rewrite or weaken an existing `master` contract test to satisfy a review comment; push back with the `master` test as evidence instead.
 
 ## Oscillation guard
 

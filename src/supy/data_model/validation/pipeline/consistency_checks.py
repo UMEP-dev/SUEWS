@@ -257,10 +257,17 @@ def _collect_model_defaults(
                 yaml_path="schema_version",
                 category="DEFAULTS",
                 suggested_value=default_val,
+                rule_id="default_applied",
             )
         )
 
-    def _walk(model_obj: BaseModel, raw_map: Mapping[str, Any], prefix: str) -> None:
+    def _walk(
+        model_obj: BaseModel,
+        raw_map: Mapping[str, Any],
+        prefix: str,
+        *,
+        site_index: int | None = None,
+    ) -> None:
         fields_set = getattr(model_obj, "model_fields_set", set())
         for field_name in type(model_obj).model_fields:
             if field_name.startswith("_") or field_name in _INTERNAL_DEFAULT_SKIP:
@@ -294,8 +301,10 @@ def _collect_model_defaults(
                             "info on this parameter: https://docs.suews.io/stable"
                         ),
                         yaml_path=current_path,
+                        site_index=site_index,
                         category="DEFAULTS",
                         suggested_value=display_val,
+                        rule_id="default_applied",
                     )
                 )
                 continue
@@ -303,7 +312,7 @@ def _collect_model_defaults(
             raw_child = raw_map[field_name]
             if isinstance(val, BaseModel) and not hasattr(val, "value"):
                 if isinstance(raw_child, Mapping):
-                    _walk(val, raw_child, current_path)
+                    _walk(val, raw_child, current_path, site_index=site_index)
             elif isinstance(val, list) and isinstance(raw_child, list):
                 for idx, (raw_item, model_item) in enumerate(zip(raw_child, val)):
                     if isinstance(model_item, BaseModel) and isinstance(
@@ -311,9 +320,16 @@ def _collect_model_defaults(
                     ):
                         if current_path == "sites":
                             item_path = f"sites.{gridid_map.get(idx, idx)}"
+                            child_site_index = idx
                         else:
                             item_path = f"{current_path}[{idx}]"
-                        _walk(model_item, raw_item, item_path)
+                            child_site_index = site_index
+                        _walk(
+                            model_item,
+                            raw_item,
+                            item_path,
+                            site_index=child_site_index,
+                        )
             elif val is not None:
                 raw_inner = unwrap_entry(raw_child)
                 if raw_inner is None:
@@ -334,8 +350,10 @@ def _collect_model_defaults(
                                     "https://docs.suews.io/stable"
                                 ),
                                 yaml_path=current_path,
+                                site_index=site_index,
                                 category="DEFAULTS",
                                 suggested_value=display_val,
+                                rule_id="default_applied",
                             )
                         )
 
@@ -480,9 +498,11 @@ def validate_phase_c(
     except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
         category = "PIPELINE"
         code = "INVALID_DOCUMENT" if is_graph_refusal(exc) else "YAML_PARSE_ERROR"
+        rule_id = "invalid_document" if is_graph_refusal(exc) else "yaml_parse_error"
         if isinstance(exc, TypeError):
             category = "CONFIG_CONSISTENCY"
             code = "INVALID_MODEL_STATE"
+            rule_id = "invalid_model_state"
         issues.append(
             Issue(
                 phase="C",
@@ -491,6 +511,7 @@ def validate_phase_c(
                 message=str(exc),
                 category=category,
                 verdict="needs_input",
+                rule_id=rule_id,
             )
         )
         return PhaseCResult(
@@ -508,6 +529,7 @@ def validate_phase_c(
                 message="YAML root is not a mapping",
                 category="PIPELINE",
                 verdict="needs_input",
+                rule_id="yaml_not_mapping",
             )
         )
         return PhaseCResult(
@@ -534,6 +556,8 @@ def validate_phase_c(
         )
         config = SUEWSConfig._validate_raw_mapping(prepared)
     except ValidationError as exc:
+        from ...core.field_errors import InvalidFieldValue, StructuredRuleError
+
         has_extra_forbidden = False
         pydantic_err_count = 0
         for err in exc.errors():
@@ -544,12 +568,85 @@ def validate_phase_c(
             err_type = err.get("type", "value_error")
             code_slug = str(err_type).upper().replace(".", "_")
             message = err.get("msg", str(err))
+            cause = err.get("ctx", {}).get("error") if isinstance(err.get("ctx"), dict) else None
+
+            if isinstance(cause, StructuredRuleError):
+                for finding in cause.findings:
+                    finding_path = finding.path or gridid_path
+                    if finding_path and _written_switch_paths:
+                        finding_path = _written_switch_paths.get(
+                            finding_path, finding_path
+                        )
+                    site_idx = finding.site_index
+                    site_gid = (
+                        gridid_map.get(site_idx) if site_idx is not None else None
+                    )
+                    pydantic_err_count += 1
+                    issues.append(
+                        Issue(
+                            phase="C",
+                            severity=SEVERITY_ERROR,
+                            code=f"C.PYDANTIC.{code_slug}",
+                            message=finding.message,
+                            yaml_path=finding_path,
+                            site_gridid=site_gid,
+                            site_index=site_idx,
+                            category="CONFIG_CONSISTENCY",
+                            verdict="needs_input",
+                            rule_id=finding.rule_id,
+                        )
+                    )
+                continue
+
+            if isinstance(cause, InvalidFieldValue):
+                finding_path = cause.path or gridid_path
+                if finding_path and _written_switch_paths:
+                    finding_path = _written_switch_paths.get(finding_path, finding_path)
+                pydantic_err_count += 1
+                issues.append(
+                    Issue(
+                        phase="C",
+                        severity=SEVERITY_ERROR,
+                        code=f"C.PYDANTIC.{code_slug}",
+                        message=message,
+                        yaml_path=finding_path,
+                        category="CONFIG_CONSISTENCY",
+                        verdict="needs_input",
+                        rule_id=cause.rule_id,
+                    )
+                )
+                continue
+
             if err_type == "extra_forbidden":
                 has_extra_forbidden = True
                 if loc_tuple:
                     suggestion = _legacy_yaml_key_suggestion(loc_tuple[-1])
                     if suggestion is not None:
                         message += f"; legacy field was renamed to '{suggestion}'"
+            inferred_site_index = (
+                loc_tuple[1]
+                if len(loc_tuple) >= 2
+                and loc_tuple[0] == "sites"
+                and isinstance(loc_tuple[1], int)
+                else None
+            )
+            from ...core.field_errors import (  # ruff: ignore[import-outside-top-level]
+                ProfileKeyError,
+                ProfileSlotValueError,
+            )
+
+            inferred_rule_id = "pydantic_model"
+            if isinstance(cause, (ProfileKeyError, ProfileSlotValueError)):
+                inferred_rule_id = cause.rule_id
+            elif (
+                len(loc_tuple) == 6
+                and loc_tuple[0] == "sites"
+                and isinstance(loc_tuple[1], int)
+                and loc_tuple[2:4] == ("properties", "building_archetype")
+                and str(loc_tuple[4]).startswith("profile_setpoint_")
+                and loc_tuple[5] in {"working_day", "holiday"}
+            ):
+                inferred_rule_id = "stebbs_ten_minute_profiles_complete"
             pydantic_err_count += 1
             issues.append(
                 Issue(
@@ -559,19 +656,15 @@ def validate_phase_c(
                     message=message,
                     yaml_path=gridid_path,
                     # The displayed grid ID can be missing, coerced or repeated.
-                    site_index=(
-                        loc_tuple[1]
-                        if len(loc_tuple) == 6
-                        and loc_tuple[0] == "sites"
-                        and isinstance(loc_tuple[1], int)
-                        and loc_tuple[2:4] == ("properties", "building_archetype")
-                        and str(loc_tuple[4]).startswith("profile_setpoint_")
-                        and loc_tuple[5] in {"working_day", "holiday"}
+                    site_index=inferred_site_index,
+                    site_gridid=(
+                        gridid_map.get(inferred_site_index)
+                        if inferred_site_index is not None
                         else None
                     ),
                     category="CONFIG_CONSISTENCY",
                     verdict="needs_input",
-                    rule_id="pydantic_model",
+                    rule_id=inferred_rule_id,
                 )
             )
         if has_extra_forbidden and prepared is not None:
@@ -765,6 +858,7 @@ def validate_phase_c(
                         code="C.VALIDATION_SUMMARY",
                         message=str(msg),
                         category="CONFIG_CONSISTENCY",
+                        rule_id="validation_summary",
                     )
                 )
 
@@ -1042,144 +1136,41 @@ def generate_phase_c_report(
 
             complete_error_msg = " ".join(full_error_parts)
 
-            # Check if this is our combined critical validation error
-            if "Critical validation failed: " in error_msg:
-                # Split the combined error message into individual issues
-                # Extract the part after "Critical validation failed: "
-                split_parts = error_msg.split("Critical validation failed: ", 1)
-                combined_message = split_parts[1] if len(split_parts) > 1 else error_msg
-                individual_issues = [
-                    issue.strip() for issue in combined_message.split(";")
-                ]
+            cause = (
+                error.get("ctx", {}).get("error")
+                if isinstance(error.get("ctx"), dict)
+                else None
+            )
+            from ...core.field_errors import StructuredRuleError
 
-                for issue in individual_issues:
-                    if issue:  # Skip empty issues
-                        # Determine the field name and path based on the issue content
-                        if "is set to null and will cause runtime crash" in issue:
-                            param_name = issue.split(" is set to null")[0]
-                            issue_field_name = param_name
-                            issue_path = f"model.physics.{param_name}"
-                        elif " -> " in issue or " \u2192 " in issue:
-                            # StorageHeat parameter format: "site: storageheatmethod=6 -> properties.lambda_c must be set"
-                            # Handle both ASCII (->) and Unicode (→) for backward compatibility
-                            separator = " -> " if " -> " in issue else " \u2192 "
-                            parts = issue.split(separator, 1)
-                            if len(parts) == 2:
-                                site_part = parts[0].strip()
-                                param_part = parts[1].strip()
-                                # Extract site name (before the colon)
-                                site_name = (
-                                    site_part.split(":")[0].strip()
-                                    if ":" in site_part
-                                    else "Unknown"
-                                )
-                                issue_field_name = param_part.split(" must be")[
-                                    0
-                                ].strip()
-                                issue_path = (
-                                    f"sites[{site_name}].properties.{issue_field_name}"
-                                )
-                            else:
-                                issue_field_name = "StorageHeat parameter"
-                                issue_path = "configuration"
-                        elif "must be set" in issue and ":" in issue:
-                            # RSL parameter format: "site: for rslmethod=2 and bldgs.sfr=0.38, bldgs.faibldg must be set"
-                            parts = issue.split(":", 1)
-                            if len(parts) == 2:
-                                site_name = parts[0].strip()
-                                param_desc = parts[1].strip()
-                                if "faibldg" in param_desc:
-                                    issue_field_name = "bldgs.faibldg"
-                                    issue_path = f"sites[{site_name}].properties.land_cover.bldgs.faibldg"
-                                else:
-                                    issue_field_name = "RSL parameter"
-                                    issue_path = f"sites[{site_name}]"
-                            else:
-                                issue_field_name = "RSL parameter"
-                                issue_path = "configuration"
-                        else:
-                            # Generic issue
-                            issue_field_name = "validation issue"
-                            issue_path = "configuration"
-
-                        action_needed_items.append({
-                            "field": issue_field_name,
-                            "path": issue_path,
-                            "error": issue,
-                        })
+            if isinstance(cause, StructuredRuleError):
+                for finding in cause.findings:
+                    action_needed_items.append({
+                        "field": finding.rule_id,
+                        "path": finding.path or "configuration",
+                        "error": finding.message,
+                    })
             else:
-                # Original single error handling
                 action_needed_items.append({
                     "field": field_name,
                     "path": field_path,
                     "error": complete_error_msg,
                 })
     else:
-        error_str = str(validation_error)
+        from ...core.field_errors import StructuredRuleError
 
-        # Check if this is our combined critical validation error
-        if error_str.startswith("Critical validation failed: "):
-            # Split the combined error message into individual issues
-            combined_message = error_str.replace("Critical validation failed: ", "")
-            individual_issues = [issue.strip() for issue in combined_message.split(";")]
-
-            for issue in individual_issues:
-                if issue:  # Skip empty issues
-                    # Determine the field name and path based on the issue content
-                    if "is set to null and will cause runtime crash" in issue:
-                        param_name = issue.split(" is set to null")[0]
-                        field_name = param_name
-                        path = f"model.physics.{param_name}"
-                    elif " -> " in issue or " \u2192 " in issue:
-                        # StorageHeat parameter format: "site: storageheatmethod=6 -> properties.lambda_c must be set"
-                        # Handle both ASCII (->) and Unicode (→) for backward compatibility
-                        separator = " -> " if " -> " in issue else " \u2192 "
-                        parts = issue.split(separator, 1)
-                        if len(parts) == 2:
-                            site_part = parts[0].strip()
-                            param_part = parts[1].strip()
-                            # Extract site name (before the colon)
-                            site_name = (
-                                site_part.split(":")[0].strip()
-                                if ":" in site_part
-                                else "Unknown"
-                            )
-                            field_name = param_part.split(" must be")[0].strip()
-                            path = f"sites[{site_name}].properties.{field_name}"
-                        else:
-                            field_name = "StorageHeat parameter"
-                            path = "configuration"
-                    elif "must be set" in issue and ":" in issue:
-                        # RSL parameter format: "site: for rslmethod=2 and bldgs.sfr=0.38, bldgs.faibldg must be set"
-                        parts = issue.split(":", 1)
-                        if len(parts) == 2:
-                            site_name = parts[0].strip()
-                            param_desc = parts[1].strip()
-                            if "faibldg" in param_desc:
-                                field_name = "bldgs.faibldg"
-                                path = f"sites[{site_name}].properties.land_cover.bldgs.faibldg"
-                            else:
-                                field_name = "RSL parameter"
-                                path = f"sites[{site_name}]"
-                        else:
-                            field_name = "RSL parameter"
-                            path = "configuration"
-                    else:
-                        # Generic issue
-                        field_name = "validation issue"
-                        path = "configuration"
-
-                    action_needed_items.append({
-                        "field": field_name,
-                        "path": path,
-                        "error": issue,
-                    })
+        if isinstance(validation_error, StructuredRuleError):
+            for finding in validation_error.findings:
+                action_needed_items.append({
+                    "field": finding.rule_id,
+                    "path": finding.path or "configuration",
+                    "error": finding.message,
+                })
         else:
-            # Original single error handling
             action_needed_items.append({
                 "field": "general",
                 "path": "configuration",
-                "error": error_str,
+                "error": str(validation_error),
             })
 
     if action_needed_items:

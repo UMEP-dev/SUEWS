@@ -49,6 +49,7 @@ from ..core.profile import (
 from .applicability import (
     _check_physics_enum_entry,
     canonical_switch_path,
+    capture_written_paths,
     capture_written_switch_paths,
     decide_rule_applicability,
     thaw_for_source_view,
@@ -81,7 +82,6 @@ from .pipeline.renderers import warn_legacy_phase_deprecation
 from .readiness import (
     engine_contract_alongside_errors_with_records,
     evaluate_runtime_readiness_for_config,
-    merge_scheduled_slot_errors,
 )
 from .catalogue import (
     _DEFAULT_RUN_VALIDATION,
@@ -105,6 +105,9 @@ from .pipeline.report_schema import (
     Issue,
     PhaseReport,
     ValidationReport,
+    finding_identity_key,
+    merge_phase_findings,
+    rewrite_written_paths,
 )
 from .rules.readonly_model import (
     ReadOnlyModelProxy,
@@ -639,6 +642,7 @@ def _validate_suews_config_before_dump(
                         message=msg,
                         yaml_path=msg.partition(":")[0],
                         category="CONFIG_CONSISTENCY",
+                        rule_id="invalid_model_state",
                     )
                     for msg in shape_errors
                 ],
@@ -687,25 +691,47 @@ def _validate_suews_config_before_dump(
 
     issues: list[Issue] = []
     has_profile_error = False
+    _suffix_rule_ids = {
+        "PROFILE_KEY_ERROR": "profile_key_error",
+        "SENESCENCE_STATE_ERROR": "senescence_state_error",
+        "NON_NULL_VALUE_ERROR": "non_null_value_error",
+    }
     for code_suffix, validator in validators:
         if code_suffix == "PROFILE_KEY_ERROR" and has_profile_error:
             continue
         try:
             validator()
         except (ValueError, TypeError, AttributeError) as exc:
+            from ..core.field_errors import StructuredRuleError  # noqa: PLC0415
+
             if code_suffix == "PROFILE_KEY_ERROR":
                 has_profile_error = True
-            lines = [line.strip() for line in str(exc).splitlines() if line.strip()]
-            if not lines:
-                lines = [f"{type(exc).__name__}: invalid configuration state"]
-            for stripped in lines:
+            if isinstance(exc, StructuredRuleError):
+                for finding in exc.findings:
+                    issues.append(
+                        Issue(
+                            phase=first_phase,
+                            severity=SEVERITY_ERROR,
+                            code=f"{first_phase}.CONFIG_CONSISTENCY.{code_suffix}",
+                            message=finding.message,
+                            yaml_path=finding.path,
+                            site_index=finding.site_index,
+                            category="CONFIG_CONSISTENCY",
+                            rule_id=finding.rule_id,
+                        )
+                    )
+            else:
+                msg = str(exc).strip() or f"{type(exc).__name__}: invalid configuration state"
                 issues.append(
                     Issue(
                         phase=first_phase,
                         severity=SEVERITY_ERROR,
                         code=f"{first_phase}.CONFIG_CONSISTENCY.{code_suffix}",
-                        message=stripped,
+                        message=msg,
                         category="CONFIG_CONSISTENCY",
+                        rule_id=_suffix_rule_ids.get(
+                            code_suffix, code_suffix.lower()
+                        ),
                     )
                 )
 
@@ -842,6 +868,7 @@ def _load_source_in_memory(
                                 else f"Could not snapshot configuration safely: {exc}"
                             ),
                             category="CONFIG_CONSISTENCY",
+                            rule_id="invalid_model_state",
                         )
                     ],
                     yaml_in=None,
@@ -896,6 +923,7 @@ def _load_source_in_memory(
                             code=f"{first_phase}.CONFIG_CONSISTENCY.INVALID_MODEL_STATE",
                             message=f"Could not serialise SUEWSConfig: {exc}",
                             category="CONFIG_CONSISTENCY",
+                            rule_id="invalid_model_state",
                         ),
                     ],
                     yaml_in=None,
@@ -927,6 +955,7 @@ def _load_source_in_memory(
                             code=f"{first_phase}.PIPELINE.FILE_NOT_FOUND",
                             message=f"File not found: {exc}",
                             category="PIPELINE",
+                            rule_id="file_not_found",
                         )
                     ],
                     yaml_in=str(path),
@@ -945,6 +974,7 @@ def _load_source_in_memory(
                             code=f"{first_phase}.PIPELINE.READ_ERROR",
                             message=str(exc),
                             category="PIPELINE",
+                            rule_id="read_error",
                         )
                     ],
                     yaml_in=str(path),
@@ -970,6 +1000,7 @@ def _load_source_in_memory(
                             message=f"Invalid YAML: {exc}",
                             yaml_path=getattr(exc, "path", None),
                             category="PIPELINE",
+                            rule_id="yaml_parse_error",
                         )
                     ],
                     yaml_in=str(path),
@@ -995,6 +1026,7 @@ def _schema_refusal(first_phase: str, exc: ValueError, yaml_in: str | None) -> P
                 yaml_path=getattr(exc, "key", "schema_version"),
                 category="PIPELINE",
                 verdict="needs_input",
+                rule_id="schema_version",
             )
         ],
         yaml_in=yaml_in,
@@ -1049,6 +1081,7 @@ def _convert_source_to_current(
                 yaml_path="schema_version",
                 category="PIPELINE",
                 verdict="notice",
+                rule_id="schema_converted",
             )
         ],
         None,
@@ -1067,6 +1100,7 @@ class PreparedEntry:
     clashes: tuple[EntryClash, ...] = ()
     refusal: PhaseReport | None = None
     written_switch_paths: Mapping[str, str] = field(default_factory=dict)
+    written_paths: Mapping[str, str] = field(default_factory=dict)
     invalid: tuple[InvalidFieldValue, ...] = ()
 
     def entry_issues(self, first_phase: str) -> list[Issue]:
@@ -1091,6 +1125,7 @@ def _graph_refusal(first_phase, exc: GraphError, entry: PreparedEntry | None = N
         message=str(exc),
         category="PIPELINE",
         verdict="needs_input",
+        rule_id="invalid_document",
     )]
     if entry is not None:
         issues.extend(entry.entry_issues(first_phase))
@@ -1134,10 +1169,17 @@ def _prepare_validation_entry(
         first_phase=first_phase,
         live_error=live_error,
     )
+    written_switch = {**capture_written_switch_paths(ranked.document), **ranked.written}
+    written_all = (
+        {**capture_written_paths(ranked.document), **written_switch}
+        if label is None
+        else dict(written_switch)
+    )
     entry = PreparedEntry(
         captured=raw_data, ranked=ranked.document, document=document, source_label=label,
         notice=tuple(notices), clashes=clashes, refusal=error, invalid=ranked.invalid,
-        written_switch_paths={**capture_written_switch_paths(ranked.document), **ranked.written},
+        written_switch_paths=written_switch,
+        written_paths=written_all,
     )
     if error is not None:
         error.issues.extend(entry.entry_issues(first_phase))
@@ -1289,6 +1331,7 @@ def _spelling_clash_issues(
             yaml_path=clash.path,
             category="PIPELINE",
             verdict="needs_input",
+            rule_id="spelling_clash",
         )
         for clash in clashes
     ]
@@ -1421,6 +1464,7 @@ def _run_phase_a_in_memory(
                             f"{type(raw_data).__name__})"
                         ),
                         category="STRUCTURE",
+                        rule_id="yaml_not_mapping",
                     )
                 ],
                 yaml_in=str(source_path) if source_path is not None else None,
@@ -1462,6 +1506,7 @@ def _run_phase_a_in_memory(
                         yaml_path="model.physics",
                         category="STRUCTURE",
                         verdict="needs_input",
+                        rule_id="normalisation_error",
                     ),
                     *forcing_issues,
                 ],
@@ -1825,6 +1870,7 @@ def _run_phase_b_in_memory(
                             f"{type(working_data).__name__})"
                         ),
                         category="STRUCTURE",
+                        rule_id="yaml_not_mapping",
                     )
                 ],
                 yaml_in=str(source_path) if source_path is not None else None,
@@ -1876,19 +1922,34 @@ def _run_phase_b_in_memory(
             )
         validation_results = bound_notes + rule_results
     except (ValueError, KeyError, FileNotFoundError, TypeError) as exc:
-        error_message = str(exc)
-        parts = error_message.split("; ") if ";" in error_message else [error_message]
-        validation_results = [
-            ValidationResult(
-                parameter="model.control",
-                site_index=None,
-                status="ERROR",
-                message=f"Phase B initialization failed: {part.strip()}",
-                severity="ERROR",
-                category="INITIALIZATION",
-            )
-            for part in parts
-        ]
+        from ..core.field_errors import StructuredRuleError  # noqa: PLC0415
+
+        if isinstance(exc, StructuredRuleError):
+            validation_results = [
+                ValidationResult(
+                    parameter=finding.path or "model.control",
+                    path=finding.path or "model.control",
+                    site_index=finding.site_index,
+                    status="ERROR",
+                    message=f"Phase B initialization failed: {finding.message}",
+                    severity="ERROR",
+                    category="INITIALIZATION",
+                    rule_id=finding.rule_id,
+                )
+                for finding in exc.findings
+            ]
+        else:
+            validation_results = [
+                ValidationResult(
+                    parameter="model.control",
+                    site_index=None,
+                    status="ERROR",
+                    message=f"Phase B initialization failed: {exc}",
+                    severity="ERROR",
+                    category="INITIALIZATION",
+                    rule_id="validation_initialization",
+                )
+            ]
         issues = [r.to_issue() for r in validation_results]
         return (
             working_data,
@@ -2436,6 +2497,7 @@ class ValidationEngine:
                 code="PIPELINE.CLEANUP_WARNING",
                 message=f"{staged.cleanup_warning}{evidence_note}",
                 category="PIPELINE",
+                rule_id="cleanup_warning",
             )
             if staged_phases:
                 staged_phases[-1].issues.append(cleanup_issue)
@@ -2594,6 +2656,7 @@ class ValidationEngine:
         # policy stop.
         clash_issues = entry.entry_issues(first_phase)
         written_switch_paths = entry.written_switch_paths
+        written_paths = entry.written_paths or written_switch_paths
         feature_issues, policy_record, policy_invalid_fields = (
             _evaluate_experimental_features_policy(
                 checked_data,
@@ -2713,7 +2776,9 @@ class ValidationEngine:
                 written_switch_paths=written_switch_paths,
             )
             phases.append(phase_c_report)
-            merge_scheduled_slot_errors(phases)
+            merge_phase_findings(
+                phases, gridid_to_index=_site_gridid_to_index(checked_data)
+            )
             previous_doc = (
                 document
                 if document is not None
@@ -2783,6 +2848,12 @@ class ValidationEngine:
                 run_alongside=bool(checks_failed and continue_on_error),
                 profile=mode_norm,
             )
+
+        gridid_to_index = _site_gridid_to_index(checked_data)
+        rewrite_written_paths(
+            phases, written_paths, gridid_to_index=gridid_to_index
+        )
+        merge_phase_findings(phases, gridid_to_index=gridid_to_index)
 
         return (
             ValidationReport(
@@ -2937,6 +3008,24 @@ def validate_config(
     )
 
 
+def _site_gridid_to_index(data: Any) -> dict[int, int]:
+    """Invert ``site_gridid_map(data)`` when grid IDs are unique integers."""
+    if not isinstance(data, Mapping):
+        return {}
+    idx_to_grid = phase_c.site_gridid_map(data)
+    counts: dict[int, int] = {}
+    for gridid in idx_to_grid.values():
+        if isinstance(gridid, int) and not isinstance(gridid, bool):
+            counts[gridid] = counts.get(gridid, 0) + 1
+    return {
+        gridid: idx
+        for idx, gridid in idx_to_grid.items()
+        if isinstance(gridid, int)
+        and not isinstance(gridid, bool)
+        and counts.get(gridid) == 1
+    }
+
+
 def _append_engine_contract(
     phases: list[Any],
     working_data: Any,
@@ -2957,12 +3046,15 @@ def _append_engine_contract(
     """
     if run_alongside:
         reported = [issue for phase in phases for issue in phase.issues]
+        gridid_to_index = _site_gridid_to_index(working_data)
         ec_issues, ec_records = engine_contract_alongside_errors_with_records(
             working_data,
             source_path=source_path,
-            reported_messages=[
-                issue.message for issue in reported if issue.severity == SEVERITY_ERROR
-            ],
+            reported_keys={
+                finding_identity_key(issue, gridid_to_index=gridid_to_index)
+                for issue in reported
+                if issue.severity == SEVERITY_ERROR and issue.rule_id
+            },
             invalid_paths=[
                 issue.yaml_path
                 for issue in reported
@@ -2982,6 +3074,24 @@ def _append_engine_contract(
         phases[-1].issues.extend(ec_issues)
     else:
         ec_records = not_evaluated_engine_contract_records()
+        all_issues = [i for phase in phases for i in phase.issues]
+        reconciled: list[RuleEvaluationRecord] = []
+        for rec in ec_records:
+            hits = [i for i in all_issues if i.rule_id == rec.rule_id]
+            if hits:
+                blocking = any(i.severity == SEVERITY_ERROR for i in hits)
+                reconciled.append(
+                    RuleEvaluationRecord(
+                        rule_id=rec.rule_id,
+                        status="completed",
+                        verdict="needs_input" if blocking else "notice",
+                        blocks=blocking,
+                        issue_count=len(hits),
+                    )
+                )
+            else:
+                reconciled.append(rec)
+        ec_records = reconciled
     # Readiness and recovery both attribute the handoff error to the model.
     retained = [
         i for phase in phases for i in phase.issues if i.rule_id == "pydantic_model"

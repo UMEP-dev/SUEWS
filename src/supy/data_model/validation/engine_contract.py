@@ -43,7 +43,7 @@ from .catalogue.rules_core import (
 )
 from .core.yaml_helpers import read_section
 from .pipeline.document import is_ref_wrapper
-from .pipeline.report_schema import Issue
+from .pipeline.report_schema import Issue, finding_identity_key
 from .required_fields import (
     BIOGENIC_CO2_ENH_FIELDS,
     BIOGENIC_CO2_ENH_SURFACE,
@@ -906,6 +906,7 @@ def evaluate_engine_contract_alongside_errors(
     cfg_data: Any,
     *,
     reported_messages: Iterable[str] = (),
+    reported_keys: Iterable[tuple[str, str]] = (),
     invalid_paths: Iterable[str] = (),
     reported_rule_ids: Iterable[str] = (),
     skipped_rule_ids: Iterable[str] = (),
@@ -918,8 +919,11 @@ def evaluate_engine_contract_alongside_errors(
     cfg_data : Mapping
         The configuration document as validated.
     reported_messages : iterable of str
-        Messages of the errors already reported; a finding repeating one is
-        dropped.
+        Deprecated unused parameter kept for signature compatibility;
+        deduplication uses *reported_keys* (``(rule_id, normalised_path)``).
+    reported_keys : iterable of (str, str)
+        ``(rule_id, normalised_path)`` keys of findings already reported;
+        matching findings are not repeated.
     invalid_paths : iterable of str
         Fields already found invalid, in addition to those the model check
         finds here.
@@ -939,15 +943,14 @@ def evaluate_engine_contract_alongside_errors(
     """
     from .readiness import (  # ruff: ignore[import-outside-top-level]
         _check_config_engine_contract,
-        _drop_reported_findings,
-        _finding_reported,
     )
 
+    _ = reported_messages
     if not isinstance(cfg_data, Mapping):
         return [], []
     config_obj, model_invalid = _build_model(cfg_data)
     held = tuple(dict.fromkeys([*model_invalid, *invalid_paths]))
-    known = [msg for msg in reported_messages if msg]
+    seen_keys: set[tuple[str, str]] = set(reported_keys)
     reported_rule_ids = set(reported_rule_ids)
     skipped_rule_ids = set(skipped_rule_ids)
 
@@ -963,13 +966,16 @@ def evaluate_engine_contract_alongside_errors(
     issues: list[Issue] = []
     if config_obj is not None:
         # When the model builds, ``validate_for_engine`` is the reference: its
-        # finding is reported under the engine-contract code, and the rules
-        # below add only what its stop-at-first pass did not reach.
+        # findings are kept when not already reported under the same
+        # ``(rule_id, path)`` key, and the rules below add only what its
+        # stop-at-first pass did not reach.
         for issue in _check_config_engine_contract(config_obj, None):
-            message = _drop_reported_findings(issue.message, known)
-            if message is not None:
-                issues.append(dataclasses.replace(issue, message=message))
-                known.append(message)
+            key = finding_identity_key(issue)
+            if key[0] and key in seen_keys:
+                continue
+            issues.append(issue)
+            if key[0]:
+                seen_keys.add(key)
     for result in results:
         if result.rule_id not in rule_ids or result.code == _INVALID_FIELD_CODE:
             # Structure errors and refused switches are the main pass's to report.
@@ -977,13 +983,16 @@ def evaluate_engine_contract_alongside_errors(
         is_skip = (result.code or "").startswith("VALIDATOR.RULE_SKIPPED.")
         if is_skip and result.rule_id in skipped_rule_ids:
             continue
+        issue = _as_issue(result)
+        key = finding_identity_key(issue)
         if not is_skip and (
             result.rule_id in reported_rule_ids
-            or _finding_reported(result.message, known)
+            or (key[0] and key in seen_keys)
         ):
             continue
-        issues.append(_as_issue(result))
-        known.append(result.message)
+        issues.append(issue)
+        if not is_skip and key[0]:
+            seen_keys.add(key)
 
     # Records describe the findings retained under that rule's own ID.
     return issues, _reconciled_records(records, issues, rule_ids)

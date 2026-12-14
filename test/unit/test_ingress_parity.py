@@ -2829,10 +2829,20 @@ def test_r25_fold_diagnostics(physics, leaf, winner, staged, tmp_path):
     )
     authored = f"model.physics.{winner}"
     canonical = f"model.physics.stebbs.{leaf}"
-    assert any(i.code.startswith("C.PYDANTIC.") and i.yaml_path == authored for i in report.errors)
-    assert any(
-        i.phase == "B" and i.code == "VALIDATOR.INVALID_FIELD_VALUE" and i.yaml_path == authored
+    assert [
+        (i.code, i.rule_id)
         for i in report.errors
+        if i.yaml_path == authored
+    ] == [("VALIDATOR.INVALID_FIELD_VALUE", "invalid_field_value")]
+    phase_c_only = validate_config(
+        source if staged else data,
+        pipeline="C",
+        mode="dev",
+        continue_on_error=True,
+    )
+    assert any(
+        i.code.startswith("C.PYDANTIC.") and i.yaml_path == authored
+        for i in phase_c_only.errors
     )
     blocked = {path for rec in report.rule_evaluations for path in rec.get("blocked_by", [])}
     assert authored in blocked and canonical not in blocked
@@ -3317,9 +3327,9 @@ def test_r27_nested_ohm_winner(parent, leaf):
     flat = "model.physics.ohm_inc_qf"
     nested = f"model.physics.{parent}.{leaf}"
     assert [i.code for i in errors if i.yaml_path == flat] == ["A.PIPELINE.SPELLING_CLASH"]
-    assert {i.code for i in errors if i.yaml_path == nested} == {
-        "VALIDATOR.INVALID_FIELD_VALUE", "C.PYDANTIC.VALUE_ERROR",
-    }
+    assert [i.code for i in errors if i.yaml_path == nested] == [
+        "VALIDATOR.INVALID_FIELD_VALUE",
+    ]
 
 
 def test_r27_invalid_unicode_escape(tmp_path):

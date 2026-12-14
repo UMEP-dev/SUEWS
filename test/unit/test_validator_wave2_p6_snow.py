@@ -195,16 +195,9 @@ def test_live_model_and_kernel_parity():
     assert checks.check_snow_states(site.name, -0.1, {}) == [results[STATES][0].message]
     with pytest.raises(ValueError) as exc:
         cfg.validate_snow_parameters()
-    assert str(exc.value).split("; ") == [
-        results[key][0].message for key in (BLOCK, ORDER, STATES)
+    assert [(f.rule_id, f.message) for f in exc.value.findings] == [
+        (key, results[key][0].message) for key in (BLOCK, ORDER, STATES)
     ]
-    assert (
-        readiness._drop_reported_findings(
-            str(exc.value),
-            [item.message for group in results.values() for item in group],
-        )
-        is None
-    )
     assert results[INPUTS][0].message in [
         issue["error_text"] for issue in cfg._iter_active_snow_irrigation_issues()
     ]
@@ -276,9 +269,11 @@ def test_snowpack_limit_null_owned_by_snow_rule(document, mode):
         if i.rule_id == "land_cover" and "snowpack_limit" in i.message
     ]
     assert not land_cover_dups
+    # gh#2681: the model refusal merges into the snow catalogue finding by
+    # (rule_id, path) and promotes it to an error in both dev and public modes.
     snow_issues = [
         i
-        for i in (report.warnings if mode == "dev" else report.errors)
+        for i in report.errors
         if i.rule_id == INPUTS and "snowpack_limit" in i.message
     ]
-    assert snow_issues
+    assert len(snow_issues) == 1

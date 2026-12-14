@@ -306,7 +306,7 @@ class ScienceSuggestion:
             suggested_value=self.suggested_value,
             applied_fix=False,
             verdict=self.verdict,
-            rule_id=self.rule_id,
+            rule_id=self.rule_id or "science_suggestion",
         )
 
 
@@ -344,7 +344,7 @@ def _adjustment_to_issue(adj: "ScientificAdjustment"):
         suggested_value=adj.new_value,
         applied_fix=True,
         verdict=rule_verdict,
-        rule_id=adj.rule_id,
+        rule_id=adj.rule_id or "scientific_adjustment",
     )
 
 
@@ -626,7 +626,22 @@ def resolve_simulation_parameters(
     )
     if errors:
         if not collect_all:
-            raise ValueError("; ".join(errors))
+            from ...core.field_errors import (  # ruff: ignore[import-outside-top-level]
+                RuleFinding,
+                StructuredRuleError,
+            )
+
+            raise StructuredRuleError(
+                [
+                    RuleFinding(
+                        rule_id="simulation_bounds",
+                        message=message,
+                        path=path,
+                    )
+                    for path, message in zip(invalid_bounds, errors, strict=True)
+                ],
+                separator="; ",
+            )
         return model_year, start_date, end_date, [
             ValidationResult(
                 parameter=path,
@@ -636,6 +651,7 @@ def resolve_simulation_parameters(
                 message=f"Phase B initialization failed: {message}",
                 severity="ERROR",
                 category="INITIALIZATION",
+                rule_id="simulation_bounds",
             )
             for path, message in zip(invalid_bounds, errors, strict=True)
         ]
@@ -666,6 +682,7 @@ def resolve_simulation_parameters(
                     "Set model.control.start_time, or name a readable forcing "
                     "file, to enable these checks."
                 ),
+                rule_id="seasonal_bounds_unavailable",
             )
         )
     return model_year, start_date, end_date, notes
@@ -2380,33 +2397,31 @@ def run_science_check(
         validation_results = bound_notes + rule_results
 
     except (ValueError, FileNotFoundError, KeyError) as e:
-        # Handle initialization failures and create error report
-        error_message = str(e)
+        from ...core.field_errors import StructuredRuleError
 
-        # Create individual validation results for each error if multiple errors are present
-        validation_results = []
-        if ";" in error_message:
-            # Multiple errors - split them and create separate ValidationResult objects
-            individual_errors = error_message.split("; ")
-            for error in individual_errors:
-                validation_results.append(
-                    ValidationResult(
-                        status="ERROR",
-                        category="INITIALIZATION",
-                        parameter="model.control",
-                        message=f"Phase B initialization failed: {error.strip()}",
-                        suggested_value=None,
-                    )
+        if isinstance(e, StructuredRuleError):
+            validation_results = [
+                ValidationResult(
+                    status="ERROR",
+                    category="INITIALIZATION",
+                    parameter=finding.path or "model.control",
+                    path=finding.path or "model.control",
+                    site_index=finding.site_index,
+                    message=f"Phase B initialization failed: {finding.message}",
+                    suggested_value=None,
+                    rule_id=finding.rule_id,
                 )
+                for finding in e.findings
+            ]
         else:
-            # Single error
             validation_results = [
                 ValidationResult(
                     status="ERROR",
                     category="INITIALIZATION",
                     parameter="model.control",
-                    message=f"Phase B initialization failed: {error_message}",
+                    message=f"Phase B initialization failed: {e}",
                     suggested_value=None,
+                    rule_id="validation_initialization",
                 )
             ]
 

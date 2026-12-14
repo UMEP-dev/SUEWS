@@ -176,6 +176,7 @@ __all__ = [
     "RuleApplicability",
     "SwitchInspection",
     "canonical_switch_path",
+    "capture_written_paths",
     "capture_written_switch_paths",
     "decide_catalogue_applicability",
     "decide_rule_applicability",
@@ -238,6 +239,32 @@ class SwitchInspection:
     null_switch_errors: Mapping[str, InvalidFieldValue]
     site_count: int
     always_report: frozenset[str] = frozenset()
+
+
+def capture_written_paths(raw_data: Any) -> dict[str, str]:
+    """Record how public aliases and folded physics switches were written at entry.
+
+    Walks every model node in *raw_data* through the field-name ledger so any
+    public alias authored in a current-schema document maps from its canonical
+    dotted path to the path as the user wrote it (gh#2681).
+    """
+    from ..core import field_names as ledger  # ruff: ignore[import-outside-top-level]
+
+    written = capture_written_switch_paths(raw_data)
+    if not isinstance(raw_data, Mapping):
+        return written
+    for owner, where, node in ledger.nodes(raw_data):
+        if not isinstance(node, Mapping):
+            continue
+        aliases = ledger.public_aliases(owner)
+        if not aliases:
+            continue
+        for public_key, internal_key in aliases.items():
+            if public_key in node and internal_key not in node:
+                canonical = f"{where}.{internal_key}" if where else internal_key
+                authored = f"{where}.{public_key}" if where else public_key
+                written.setdefault(canonical, authored)
+    return written
 
 
 def capture_written_switch_paths(raw_data: Any) -> dict[str, str]:

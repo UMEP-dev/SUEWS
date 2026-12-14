@@ -1,6 +1,45 @@
-"""Errors raised when a configuration field's own value is invalid."""
+"""Errors raised when a configuration field or model rule check fails."""
 
 from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True, slots=True)
+class RuleFinding:
+    """One discrete validator finding carried by :class:`StructuredRuleError`."""
+
+    rule_id: str
+    message: str
+    path: str | None = None
+    site_index: int | None = None
+
+
+class StructuredRuleError(ValueError):
+    """A ``ValueError`` carrying discrete :class:`RuleFinding` entries.
+
+    Direct callers of ``SUEWSConfig`` still catch ``ValueError`` and see the
+    rendered message text; validation routes unpack ``findings`` directly
+    instead of splitting exception text into findings.
+    """
+
+    def __init__(
+        self,
+        findings: Sequence[RuleFinding],
+        message: str | None = None,
+        *,
+        separator: str = "; ",
+    ) -> None:
+        self.findings: tuple[RuleFinding, ...] = tuple(findings)
+        if not self.findings:
+            raise ValueError("StructuredRuleError requires at least one finding")
+        rendered = (
+            message
+            if message is not None
+            else separator.join(item.message for item in self.findings)
+        )
+        super().__init__(rendered)
 
 
 class InvalidFieldValue(ValueError):
@@ -19,6 +58,20 @@ class InvalidFieldValue(ValueError):
         ``model.physics.net_radiation``.
     """
 
+    rule_id: str = "invalid_field_value"
+
     def __init__(self, path: str, message: str) -> None:
         super().__init__(message)
         self.path = path
+
+
+class ProfileKeyError(ValueError):
+    """Invalid or colliding step key in a temporal profile mapping."""
+
+    rule_id: str = "ten_minute_profile_keys"
+
+
+class ProfileSlotValueError(ValueError):
+    """Invalid or non-numeric slot value in a 10-minute temporal profile."""
+
+    rule_id: str = "stebbs_ten_minute_profiles_complete"

@@ -2026,6 +2026,7 @@ def invalid_field_result(exc: InvalidFieldValue) -> ValidationResult:
         severity="ERROR",
         path=exc.path,
         verdict="needs_input",
+        rule_id=exc.rule_id,
     )
 
 

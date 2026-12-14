@@ -1352,9 +1352,11 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     ),
     # --- Consistency and model checks ---------------------------------------
     "pydantic_model": RuleCaseSpec(
-        reports=_run_in_memory(_alb_min_above_alb_max),
+        reports=_run_in_memory(
+            lambda data: data["sites"][0]["properties"].__setitem__("lat", "not_a_float")
+        ),
         severity="ERROR",
-        code="C.PYDANTIC.VALUE_ERROR",
+        code="C.PYDANTIC.FLOAT_PARSING",
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
     ),
@@ -1367,7 +1369,10 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         applies_quiet=_QUIET_DEFAULT,
     ),
     "land_cover_sum_kernel": RuleCaseSpec(
-        reports=_run_in_memory(_bump_paved_sfr(0.2)),
+        # gh#2681: in pipeline="ABC", Phase C's land_cover_sum_kernel merges
+        # into Phase B's land_cover finding by (rule_id, path); exercise the
+        # Phase C kernel rule directly via pipeline="C".
+        reports=_run_in_memory(_bump_paved_sfr(0.2), kwargs={"pipeline": "C"}),
         severity="ERROR",
         code="C.LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR",
         verdict="cannot_run",

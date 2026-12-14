@@ -323,3 +323,62 @@ def test_missing_or_malformed_inputs_exit_2(tmp_path: Path, capsys) -> None:
     bad_ledger.write_text("owner\tbad_col\nModelPhysics\tx\n", encoding="utf-8")
     assert check_rust_yaml_aliases.main(_cli_args(ledger=bad_ledger)) == 2
     assert "missing required columns" in capsys.readouterr().err
+
+
+def test_pre_rust_bridge_2025_11_excluded_while_post_2026_4_audited(
+    tmp_path: Path, capsys
+) -> None:
+    """Ledger rows at 2025.11 are pre-Rust-bridge; post-2026.4 rows remain audited."""
+    ledger = tmp_path / "field_names.tsv"
+    ledger.write_text(
+        "owner\tat\tkind\told\tnew\tguard\treason\tref\tsource\tnote\n"
+        "ArchetypeProperties\t2025.11\trename\tLegacyNovField\tNovField\t\t\t"
+        "#2825\tschema 2025.11.20\t\n"
+        "ModelPhysics\t2026.5\trename\tnetradiationmethod\tnet_radiation_method\t\t\t"
+        "#1256\ttable\t\n",
+        encoding="utf-8",
+    )
+    rust_reg = tmp_path / "field_renames.rs"
+    rust_reg.write_text(
+        "pub const FIELD_RENAMES: &[(&str, &str)] = &[\n"
+        '    ("net_radiation_method", "netradiationmethod"),\n'
+        "];\n"
+        "pub const FIELD_COMPAT_ALIASES: &[(&str, &str)] = &[\n"
+        "];\n"
+        "pub const PHYSICS_FAMILIES_RS: &[(&str, &[(&str, FamilyCodes)])] = &[\n"
+        '    ("net_radiation", &[("obs", &[0])]),\n'
+        "];\n",
+        encoding="utf-8",
+    )
+    py_families = tmp_path / "physics_families.py"
+    py_families.write_text(
+        "PHYSICS_FAMILIES: dict[str, dict[str, frozenset[int]]] = {\n"
+        '    "net_radiation": {\n'
+        '        "obs": frozenset({0}),\n'
+        "    },\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    args = _cli_args(
+        ledger=ledger,
+        rust_registry=rust_reg,
+        python_families=py_families,
+        rust_root=tmp_path,
+    )
+
+    assert check_rust_yaml_aliases.main(args) == 0, capsys.readouterr().err
+    out = capsys.readouterr().out
+    assert "1 roots / 1 effective (new, old) alias pairs match" in out
+
+    # Dropping the post-2026.4 Rust entry still fails the audit.
+    rust_reg.write_text(
+        "pub const FIELD_RENAMES: &[(&str, &str)] = &[];\n"
+        "pub const FIELD_COMPAT_ALIASES: &[(&str, &str)] = &[];\n"
+        "pub const PHYSICS_FAMILIES_RS: &[(&str, &[(&str, FamilyCodes)])] = &[\n"
+        '    ("net_radiation", &[("obs", &[0])]),\n'
+        "];\n",
+        encoding="utf-8",
+    )
+    rc_missing = check_rust_yaml_aliases.main(args)
+    assert rc_missing == 1
+    assert "net_radiation_method" in capsys.readouterr().err

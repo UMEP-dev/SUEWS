@@ -79,6 +79,7 @@ _REQUIRED_LEDGER_COLUMNS = frozenset({"owner", "at", "kind", "old", "new", "sour
 # Rust parser in `yaml_config.rs` natively indexes by.
 _PRE_RUST_BRIDGE_VERSIONS: frozenset[str] = frozenset({
     "2025.10",
+    "2025.11",
     "2025.12",
     "2026.1",
     "2026.4",

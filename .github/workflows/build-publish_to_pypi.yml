@@ -137,7 +137,7 @@ on:
         type: string
         default: ''
       pr_api_lane:
-        description: 'Enable Schema 2 pull-request sharding and Core-test guard on a manual dispatch (2-way sharded source unit and Linux native lanes, split Linux standard/physics-full shards, and Linux core_guard); pair with test_tier physics-core or physics-full and matrix_config minimal (or pr/custom) to measure the PR layout on a branch'
+        description: 'Enable Schema 2 pull-request sharding and Core-test guard on a manual dispatch (source unit lane in 4 shards unless the tier is smoke, core or cfg, Linux native lane in 2 shards, split Linux standard/physics-full shards, and Linux core_guard); pair with test_tier physics-core or physics-full and matrix_config minimal (or pr/custom) to measure the PR layout on a branch'
         type: boolean
         default: false
       cost_markers:
@@ -588,7 +588,12 @@ jobs:
       python_json: ${{ needs.determine_matrix.outputs.source_python || needs.determine_matrix.outputs.python }}
       test_tier: ${{ needs.determine_matrix.outputs.test_tier }}
       shard_python: 'all'
-      shard_count: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && inputs.pr_api_lane == true)) && 2 || 1 }}
+      # Four shards on pull requests, the merge queue and the pr_api_lane
+      # dispatch (one job for smoke, core and cfg tiers). The hash split
+      # already gives each shard about the same work; the lane ends when the
+      # shard on the slowest runner does, so only less work per shard
+      # shortens it. The measurements behind the count are in #2832.
+      shard_count: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && inputs.pr_api_lane == true)) && 4 || 1 }}
 
   # One reusable-workflow call per platform, so each platform's wheel-backed
   # lanes (native, os_compat, abi3_smoke; chained inside build-wheels-reusable.yml)

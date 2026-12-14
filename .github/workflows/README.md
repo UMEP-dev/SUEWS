@@ -39,7 +39,7 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
 **Test tier routing (Schema 2, `GATE_AXIS_SCHEMA=2`):**
 - **Source-checkout lanes (`tooling`, `unit`)** start at `t=0` via
   `test-source-lane-reusable.yml` on Linux with `SUEWS_SOURCE_LANE_ONLY=1`
-  without waiting for a wheel or MCP build (`unit` runs in 2 shards on PRs and
+  without waiting for a wheel or MCP build (`unit` runs in 4 shards on PRs and
   in the merge queue). Each source-lane job runs its selection in two passes:
   everything but `serial` modules on four xdist workers, then the `serial`
   modules without workers. Each pass writes its metrics under `$RUNNER_TEMP`;
@@ -123,9 +123,9 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
   path-handling changes. It is read live when the run starts, so add it and
   then re-run the workflow (or push). The `pr_api_lane` dispatch input
   (backward-compatible input key) enables the Schema 2 pull-request sharding
-  layout (`unit` and Linux `native` 2-way sharded, split Linux full-physics
-  shards) and `Core-test guard (Linux)` on a manual dispatch so the PR layout
-  can be measured on a branch.
+  layout (`unit` 4-way and Linux `native` 2-way sharded, split Linux
+  full-physics shards) and `Core-test guard (Linux)` on a manual dispatch so
+  the PR layout can be measured on a branch.
 - The nightly `Tolerance spread` group (`tolerance-spread-reusable.yml`, also on
   dispatch with the `tolerance_spread` input) installs the built wheel on the
   two CPython bookends per platform and records the zero-tolerance spread of

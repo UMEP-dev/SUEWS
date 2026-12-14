@@ -308,7 +308,10 @@ def test_pull_request_test_layout_shards_linux_and_windows_and_drops_macos_api()
     assert "matrix.buildplat[1] == 'manylinux'" in chain_with["split_tests"]
     assert ready in chain_with["split_tests"]
     assert "github.event_name == 'merge_group'" in chain_with["split_tests"]
-    assert "physics-full' && 3 || 2" in chain_with["physics_shards"]
+    # Four physics shards on physics-full runs, two otherwise (#2846).
+    assert chain_with["physics_shards"] == (
+        "${{ needs.determine_matrix.outputs.test_tier == 'physics-full' && 4 || 2 }}"
+    )
     assert "matrix.buildplat[1] == 'manylinux'" in chain_with["native_shards"]
     unit_with = caller["jobs"]["unit"]["with"]
     pr_dispatch = "(github.event_name == 'workflow_dispatch' && inputs.pr_api_lane == true)"

@@ -82,7 +82,7 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
 - **Linux full-physics tests run in parallel on PRs and in the merge queue.**
   When `test_tier` is `standard` or `physics-full`, the Linux wheel uploads
   untested (`CIBW_TEST_SKIP`), then its physics tests fan out at once:
-  - `physics | cp312 | manylinux x86_64 shard K-of-2` (`K-of-3` for
+  - `physics | cp312 | manylinux x86_64 shard K-of-2` (`K-of-4` for
     `physics-full`) runs the physics tier in the same manylinux2014 image the
     wheel is built in, with `SUEWS_REFERENCE_LANE=1`; `fortran probes | cp312 |
     manylinux x86_64` builds the Fortran probe libraries once in parallel with

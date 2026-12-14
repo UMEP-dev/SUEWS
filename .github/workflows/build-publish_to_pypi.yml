@@ -650,7 +650,10 @@ jobs:
         ${{ matrix.buildplat[1] == 'manylinux' &&
         (needs.determine_matrix.outputs.test_tier == 'standard' || needs.determine_matrix.outputs.test_tier == 'physics-full') &&
         (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && inputs.pr_api_lane == true)) }}
-      physics_shards: ${{ needs.determine_matrix.outputs.test_tier == 'physics-full' && 3 || 2 }}
+      # Four shards for physics-full: the shards end at different times because
+      # of the runner each lands on, not the hash split, so only less work per
+      # shard shortens the lane. The measurements behind the count are in #2846.
+      physics_shards: ${{ needs.determine_matrix.outputs.test_tier == 'physics-full' && 4 || 2 }}
       # Escape hatch (#1786 measured the worker counts): a dispatch input for
       # one run, or the SUEWS_API_SERIAL_PLATFORMS repository variable for
       # every event, serialises the named platforms without a workflow edit.

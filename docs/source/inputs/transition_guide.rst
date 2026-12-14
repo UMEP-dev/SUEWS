@@ -262,12 +262,13 @@ configuration.
 Write a schema label in quotes, as the sample configurations do
 (``schema_version: "2025.10"``). YAML reads an unquoted release label such as
 ``2025.10``, ``2025.11``, ``2025.12`` or ``2026.1`` as a number, so ``2025.10``
-becomes 2025.1, which names no schema, and the file is not upgraded;
-``suews schema migrate`` stops on any label it receives as a number. No SUEWS
-release wrote ``"2025.10"`` or ``"2025.11"`` into a file (releases 2025.10.15
-and 2025.11.20 wrote ``"0.1"`` when labelled, while 2026.1.28 and 2026.4.3
-wrote ``"2025.12"``), so ``"2025.10"`` and ``"2025.11"`` appear in a file only
-when added by hand.
+loses its trailing zero and becomes ``2025.1``, which names no schema and stops
+migration; recognised numeric writer labels such as ``0.1``, ``2025.12`` and
+``2026.5`` can still resolve via content-based inference, but quoting avoids
+float truncation and ambiguity. No SUEWS release wrote ``"2025.10"`` or
+``"2025.11"`` into a file (releases 2025.10.15 and 2025.11.20 wrote ``"0.1"``
+when labelled, while 2026.1.28 and 2026.4.3 wrote ``"2025.12"``), so
+``"2025.10"`` and ``"2025.11"`` appear in a file only when added by hand.
 
 .. note::
 
@@ -302,7 +303,9 @@ Converter and migration routes (``suews convert``, ``suews schema migrate``,
 - If zero releases or multiple releases match the file (including nested
   matches where an older shape is a subset of a newer one), the converter
   refuses without guessing, lists the candidate releases, and asks you to pass
-  ``-f`` / ``--from <release tag>`` (or explicit ``from_version`` in Python).
+  ``-f`` / ``--from <release tag>`` on the CLI (or ``from_ver`` to
+  :func:`~supy.util.converter.yaml_upgrade.upgrade_yaml`, and ``from_version``
+  to ``SchemaMigrator.migrate`` in Python).
 
 To upgrade a file explicitly by naming the release that produced it (for
 example, a file derived from the 2026.4.3 sample configuration):
@@ -374,10 +377,12 @@ They are scheduled for removal via ``yaml_upgrade`` at the next formal release.
 - Setting any of them explicitly to ``1`` (``enabled`` / ``true``) emits a
   ``FutureWarning`` and retains the existing vertical-layer optical-consistency
   check until removal.
-- Existing ``2026.6.dev26`` configurations migrate to ``2026.6.dev27`` unchanged
-  via ``suews schema migrate site.yml``. Any replacement automatic
-  optical-consistency check belongs in the validator rather than under
-  ``model.physics.stebbs``.
+- The ``2026.6.dev26`` -> ``2026.6.dev27`` step itself preserves all fields
+  unchanged; running ``suews schema migrate site.yml`` without
+  ``--target-version`` walks through ``2026.6.dev27`` and continues to the
+  current installed schema (applying any later schema steps such as
+  ``2026.6.dev28``). Any replacement automatic optical-consistency check
+  belongs in the validator rather than under ``model.physics.stebbs``.
 
 .. code-block:: bash
 
@@ -1425,9 +1430,9 @@ explicitly (see :ref:`yaml_unsigned_release_configs`):
 
 To stop at the historical ``2026.4`` schema (for example, to target SUEWS
 2026.4.3 from a file that carries ``schema_version: "2025.10"``, ``"2025.11"``,
-``"2025.12"`` or ``"2026.1"``), pass ``--target-version`` explicitly. There is
-no route to ``2026.4`` for a file without ``schema_version``; use the 2026.4.3
-documentation and sample configuration instead.
+``"2025.12"`` or ``"2026.1"``), pass ``--target-version`` explicitly. For an
+unlabelled file from an earlier release, add ``--from <release tag>`` (such as
+``--from 2026.1.28``) to that command so the migrator knows the source shape.
 
 .. code-block:: bash
 

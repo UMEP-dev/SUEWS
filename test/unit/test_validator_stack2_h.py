@@ -2716,7 +2716,8 @@ def test_rule_with_error_and_advisory_keeps_advisory_out_of_errors(
 
     assert result.exit_code != 0, result.output
     error_codes = [
-        err.get("issue_code") or err.get("code") or "" for err in payload["errors"]
+        str(err.get("legacy_code") or err.get("issue_code") or err.get("code") or "")
+        for err in payload["errors"]
     ]
     assert not any("SCHEMA_DRIFT_HINT" in code for code in error_codes), payload["errors"]
     assert not any("LAND_COVER_BSOIL" in code for code in error_codes), payload["errors"]

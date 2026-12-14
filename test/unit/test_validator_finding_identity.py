@@ -39,6 +39,8 @@ _AMBIGUOUS_LEGACY_CODES = frozenset({
     "B.PIPELINE.EXCEPTION",
     "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
     "C.PIPELINE.EXCEPTION",
+    "C.PYDANTIC.DICT_TYPE",
+    "C.PYDANTIC.MISSING",
     "C.PYDANTIC.VALUE_ERROR",
     "EMISSIONS.NULL_DAY",
     "IRRIGATION.NULL_DAY",
@@ -825,6 +827,38 @@ def test_r1_review_regressions_blocked_ec_and_startup_json(
     ), env_clash["errors"]
     assert env_clash["data"]["findings"]
     assert all("phase" not in f for f in env_clash["data"]["findings"])
+    clash_codes = [f["code"] for f in env_clash["data"]["findings"]]
+    assert clash_codes.index("spelling_clash") < clash_codes.index("experimental_features")
+
+
+def test_r1_review_regressions_invalid_utf8_cli_findings(tmp_path: Path) -> None:
+    """Invalid UTF-8 YAML files emit canonical phase-free read_error findings in both CLI routes."""
+    import json  # ruff: ignore[import-outside-top-level]
+
+    from click.testing import CliRunner  # ruff: ignore[import-outside-top-level]
+
+    from supy.cmd.validate_config import (  # ruff: ignore[import-outside-top-level]
+        cli as validate_cli,
+    )
+
+    runner = CliRunner()
+    bad_utf8 = tmp_path / "invalid_utf8.yml"
+    bad_utf8.write_bytes(b"\xff\xfe\x00invalid")
+    res_utf8_full = runner.invoke(
+        validate_cli, ["--format", "json", str(bad_utf8)]
+    )
+    assert res_utf8_full.exit_code == 1, res_utf8_full.output
+    env_utf8_full = json.loads(res_utf8_full.stdout)
+    assert env_utf8_full["data"]["findings"][0]["code"] == "read_error"
+    assert "phase" not in env_utf8_full["data"]["findings"][0]
+
+    res_utf8_dry = runner.invoke(
+        validate_cli, ["--dry-run", "--format", "json", str(bad_utf8)]
+    )
+    assert res_utf8_dry.exit_code == 1, res_utf8_dry.output
+    env_utf8_dry = json.loads(res_utf8_dry.stdout)
+    assert env_utf8_dry["data"]["files"][0]["findings"][0]["code"] == "read_error"
+    assert "phase" not in env_utf8_dry["data"]["files"][0]["findings"][0]
 
 
 def test_r1_review_regressions_older_schema_dry_run_findings(tmp_path: Path) -> None:

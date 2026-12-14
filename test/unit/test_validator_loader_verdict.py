@@ -398,7 +398,15 @@ def test_staged_routes_convert_an_older_label_at_the_entry(
     _exit_code, envelope = _cli_json(path, "-p", pipeline, "--mode", "dev")
     codes = _report_codes(envelope)
     assert codes.count(_CONVERTED) == 1, codes
-    assert not any("EXTRA_PARAM" in code for code in codes), codes
+    all_issues = [
+        issue
+        for phase in envelope["data"]["validation_report"]["phases"]
+        for issue in phase["issues"]
+    ]
+    assert not any(
+        "EXTRA_PARAM" in str(issue.get("legacy_code", issue["code"]))
+        for issue in all_issues
+    ), all_issues
     updated = yaml.safe_load(
         Path(envelope["data"]["updated_yaml"]).read_text(encoding="utf-8")
     )

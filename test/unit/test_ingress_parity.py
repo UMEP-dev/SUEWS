@@ -1723,8 +1723,11 @@ def test_r16_valid_tag(value, expected, tmp_path):
     assert cfg_mod.load_user_yaml(text) == {"name": expected}
     path = tmp_path / "in.yml"
     path.write_text(text, encoding="utf-8")
-    assert not any(issue.code.endswith(("INVALID_DOCUMENT", "YAML_PARSE_ERROR"))
-                   for issue in validate_config(path).errors)
+    assert not any(
+        issue.code in {"invalid_document", "yaml_parse_error"}
+        or issue.raw_code.endswith(("INVALID_DOCUMENT", "YAML_PARSE_ERROR"))
+        for issue in validate_config(path).errors
+    )
 
 
 @pytest.mark.parametrize("route", ["api", "cli"])
@@ -1824,7 +1827,10 @@ def test_r19_frozen_round_trip(route, nested):
         assert errors and [(i.code, i.yaml_path) for i in errors] == [
             (i.code, i.yaml_path) for i in validate_config(data).errors
         ]
-        assert all(not i.code.endswith("INVALID_DOCUMENT") for i in errors)
+        assert all(
+            i.code != "invalid_document" and not i.raw_code.endswith("INVALID_DOCUMENT")
+            for i in errors
+        )
         return
     if route == "copy":
         result = detached_copy(frozen)
@@ -1979,7 +1985,10 @@ def test_r20_displaced_value_is_not_terminal(label, survivor, key, value):
 def test_r20_malformed_survivor_is_not_terminal():
     data = _displaced_config({"scheme": 1, "junk": 2}, "include_qf", True)
     errors = validate_config(data, continue_on_error=True).errors
-    assert not any(i.code.endswith("INVALID_DOCUMENT") for i in errors)
+    assert not any(
+        i.code == "invalid_document" or i.raw_code.endswith("INVALID_DOCUMENT")
+        for i in errors
+    )
     del data["model"]["physics"]["storage_heat_method"]
     control = validate_config(data, continue_on_error=True).errors
     for path in ("model.control.tstep", "model.physics.storage_heat"):
@@ -1992,7 +2001,10 @@ def test_r20_non_mapping_spine(model):
     if isinstance(model, dict):
         model["control"] = {"output": {}, "output_file": "old"}
     report = validate_config({"model": model}, continue_on_error=True)
-    assert report.errors and not any(i.code.endswith("INVALID_DOCUMENT") for i in report.errors)
+    assert report.errors and not any(
+        i.code == "invalid_document" or i.raw_code.endswith("INVALID_DOCUMENT")
+        for i in report.errors
+    )
 
 
 def test_r20_entry_issue_parity_across_routes(tmp_path):

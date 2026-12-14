@@ -1644,8 +1644,15 @@ def test_validate_abc_malformed_input_envelope(tmp_path, content, mode):
     # not a pipeline exception from the structural step.
     assert data["phases_run"] == ["A", "B", "C"]
     phases = data["validation_report"]["phases"]
-    codes = [issue["code"] for phase in phases for issue in phase["issues"]]
-    assert "A.PIPELINE.EXCEPTION" not in codes
+    codes = [
+        (issue["code"], issue.get("legacy_code"))
+        for phase in phases
+        for issue in phase["issues"]
+    ]
+    assert all(
+        code != "A.PIPELINE.EXCEPTION" and legacy != "A.PIPELINE.EXCEPTION"
+        for code, legacy in codes
+    )
     phase = phases[-1]
     assert phase["status"] == "FAILED"
     assert phase["yaml_out"] is None
@@ -2559,11 +2566,19 @@ def test_abc_all_bare_scalar_multi_site_config_passes(tmp_path: Path) -> None:
 
     envelope = json.loads(result.stdout)
     report = envelope["data"]["validation_report"]
-    codes = [
-        issue["code"] for phase in report["phases"] for issue in phase["issues"]
+    issues = [
+        issue for phase in report["phases"] for issue in phase["issues"]
     ]
-    assert not [code for code in codes if code.startswith("VALIDATOR.RULE_FAILED")]
-    assert "C.PIPELINE.UNKNOWN" not in codes
+    assert not [
+        issue
+        for issue in issues
+        if str(issue.get("legacy_code", issue["code"])).startswith("VALIDATOR.RULE_FAILED")
+    ]
+    assert all(
+        issue["code"] != "C.PIPELINE.UNKNOWN"
+        and issue.get("legacy_code") != "C.PIPELINE.UNKNOWN"
+        for issue in issues
+    )
     assert result.exit_code == 0, result.output
     assert envelope["errors"] == []
     assert envelope["data"]["phases_run"] == ["A", "B", "C"]

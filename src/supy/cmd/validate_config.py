@@ -296,20 +296,39 @@ def _dry_run_result(
     except Exception as exc:
         if isinstance(exc, FileNotFoundError):
             code = ErrorCode.FILE_NOT_FOUND
+            finding_rule = "file_not_found"
+            legacy_suffix = "FILE_NOT_FOUND"
         elif isinstance(exc, UnicodeDecodeError):
             code = ErrorCode.INVALID_YAML
+            finding_rule = "read_error"
+            legacy_suffix = "READ_ERROR"
         else:
             code = ErrorCode.FILE_READ_ERROR
+            finding_rule = "read_error"
+            legacy_suffix = "READ_ERROR"
+        first_phase = pipeline[0] if pipeline else "A"
         return {
             "file": str(file),
             "valid": False,
             "verdict": "cannot_run",
+            "findings": [
+                {
+                    "code": finding_rule,
+                    "rule_id": finding_rule,
+                    "severity": "ERROR",
+                    "message": str(exc),
+                    "yaml_path": None,
+                    "legacy_code": f"{first_phase}.PIPELINE.{legacy_suffix}",
+                }
+            ],
             "errors": [
                 {
                     "message": str(exc),
                     "field": str(file),
                     "schema_path": None,
                     "issue_code": "invalid_input_file",
+                    "rule_id": finding_rule,
+                    "legacy_code": f"{first_phase}.PIPELINE.{legacy_suffix}",
                     "code": code.value,
                     "code_name": code.name,
                     "severity": "ERROR",
@@ -1335,12 +1354,27 @@ def _execute_pipeline(
     try:
         user_yaml_file = _processor_validate_input_file(file, text_out=entry_text)
     except Exception as e:
+        finding_rule = "file_not_found" if isinstance(e, FileNotFoundError) else "read_error"
+        legacy_suffix = "FILE_NOT_FOUND" if isinstance(e, FileNotFoundError) else "READ_ERROR"
+        first_phase = pipeline[0] if pipeline else "A"
         return _emit_pipeline_startup_error(
             str(e),
             out_format=out_format,
             command=command_str,
             started_at=started_at,
             code="invalid_input_file",
+            rule_id=finding_rule,
+            legacy_code=f"{first_phase}.PIPELINE.{legacy_suffix}",
+            findings=[
+                {
+                    "code": finding_rule,
+                    "rule_id": finding_rule,
+                    "severity": "ERROR",
+                    "message": str(e),
+                    "yaml_path": None,
+                    "legacy_code": f"{first_phase}.PIPELINE.{legacy_suffix}",
+                }
+            ],
             data={"file": str(file)},
         )
     source_text = entry_text[0] if entry_text else None
@@ -1425,9 +1459,16 @@ def _execute_pipeline(
                         mode=mode,
                         phase=pipeline[0],
                     )
+                    notice_findings = [
+                        issue.to_finding_dict()
+                        for issue in (
+                            prepared.notice if prepared and prepared.notice else ()
+                        )
+                    ]
                     startup_findings = [
-                        *(issue.to_finding_dict() for issue in startup_policy_issues),
+                        *notice_findings,
                         *clash_errors,
+                        *(issue.to_finding_dict() for issue in startup_policy_issues),
                     ]
                     return _emit_pipeline_startup_error(
                         "Configuration contains experimental features restricted in public mode.",

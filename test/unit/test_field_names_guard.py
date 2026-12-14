@@ -1417,7 +1417,9 @@ def test_old_schema_clashes_survive_conversion(
         else:
             assert model["physics"]["emissions"] == 0
             assert "emissions_method" not in model["physics"]
-    assert not any("SCHEMA_VERSION" in i.code for i in issues)
+    assert not any(
+        i.code == "schema_version" or "SCHEMA_VERSION" in i.raw_code for i in issues
+    )
 
 
 @pytest.mark.parametrize(

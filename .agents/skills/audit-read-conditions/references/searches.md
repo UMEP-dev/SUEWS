@@ -3,7 +3,7 @@
 Each entry names a place to look and the search that finds it. None says what
 the code there does: read it at your own revision and record what you find
 with `path::symbol:line`. Run the searches from the repository root; each
-returned at least one hit at `634f9dd`. If one returns nothing at your
+returned at least one hit at `af9853135d`. If one returns nothing at your
 revision, say so in the report and search for the replacement.
 
 Origin: the places that a code-reading adjudication of nine field families
@@ -13,8 +13,9 @@ review found some of those statements wrong or incomplete, so they were cut.
 
 ## Spellings
 
-- Rename tables, Python and Rust:
-  `src/supy/data_model/core/field_renames.py`,
+- Field-name ledger and rename tables, Python and Rust:
+  `src/supy/data_model/core/field_names.tsv`,
+  `src/supy/data_model/core/field_names.py`,
   `src/suews_bridge/src/field_renames.rs`. A rename table maps names; it is
   not itself a consumer, so grep the renamed spelling too.
 - Legacy fused names the bridge parses, for example:
@@ -53,7 +54,9 @@ review found some of those statements wrong or incomplete, so they were cut.
 - Value tests that choose a branch (sentinels, validity):
   `grep -in "is_valid_bioco2_val\|all_veg_present\|iv_first" src/suews/src/suews_phys_biogenco2.f95`,
   `grep -n "\-999" src/suews/src/suews_phys_ehc.f95`. A branch chosen by a
-  value is the premise of a declared over-inclusion, not a switch.
+  value is a candidate premise for a declared over-inclusion only after
+  verifying that no enclosing switch or site-data gate already settles the
+  read.
 - Arrays assigned before use: `grep -in "OHM_coef" src/suews/src/suews_phys_ohm.f95`.
 - Zero-fraction handling: `grep -in "subroutine ReDistributeWater" src/suews/src/suews_phys_waterdist.f95`,
   and the `sfr` weighting at each other use.
@@ -67,9 +70,9 @@ review found some of those statements wrong or incomplete, so they were cut.
   `grep -n "def _grid_config_jsons\|def config_to_engine_yaml" src/supy/_run_rust.py`.
 - Validator transforms that change input before the model sees it (out of
   scope unless traced):
-  `grep -n "def adjust_model_dependent_nullification" src/supy/data_model/validation/pipeline/phase_b.py`.
+  `grep -n "def adjust_model_dependent_nullification" src/supy/data_model/validation/pipeline/science_checks.py`.
 
 ## The test's tables and helpers
 
-`grep -n "^_SOURCE_WITNESSES\|^_DECLARED_OVER_INCLUSIONS\|^_SOURCE_DIFFERENCES\|^def _admissible\|^def _balanced\|^_STEBBS_STORAGE" test/unit/test_read_conditions.py`.
+`grep -n "^_SOURCE_WITNESSES\|^_DECLARED_OVER_INCLUSIONS\|^def _admissible\|^def _balanced\|^_STEBBS_STORAGE" test/unit/test_read_conditions.py`.
 The comment above each table states what a row means; it is the source.

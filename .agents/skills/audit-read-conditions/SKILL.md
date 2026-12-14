@@ -42,9 +42,7 @@ made. This version hands those checks to the test.
   full coverage.
 
 Not for: validating a user's YAML (`suews`), deciding a schema version bump
-(`schema-migration-checker`), judging whether the physics is right, or
-comparing the validator's own predicates with the declarations (the parity
-tests do that; run them rather than reasoning about a predicate).
+(`schema-migration-checker`), or judging whether the physics is right.
 
 ## Scope you state up front
 
@@ -57,7 +55,8 @@ tests do that; run them rather than reasoning about a predicate).
 ## Setup
 
 No kernel build is needed. With `pydantic`, `numpy`, `pandas`, `pyyaml`,
-`pytz` and `f90nml` installed and `PYTHONPATH=src`, the row tests run alone:
+`pytz`, `f90nml` and `click` installed and `PYTHONPATH=src`, the row tests run
+alone:
 
 ```bash
 PYTHONPATH=src python -m pytest test/unit/test_read_conditions.py -q \
@@ -123,10 +122,6 @@ the time of writing):
   premise, why): the declaration says read, and the source does not read the
   field there only because of a value the vocabulary cannot name. The premise
   is the source line that decides. The row must pass.
-- **Engine difference** (`_SOURCE_DIFFERENCES`): where a declaration that
-  follows the source differs from the engine's predicate. Read the parity
-  test's docstring for which direction the table can hold; a difference in
-  the other direction is reported as one the test cannot record yet.
 
 Classify by the definition:
 
@@ -144,17 +139,16 @@ Report every disagreement, each with its row and run result.
 
 For each defect, propose the corrected declaration, apply it in the scratch
 copy, and rerun: the witness rows that failed must now pass, and every other
-row must still pass. Write it so the stored condition is the one the code
-tests:
+row must still pass (except where narrowing a declaration removes a previous
+over-inclusion, in which case that row moves from `_DECLARED_OVER_INCLUSIONS`
+to `_SOURCE_WITNESSES`, as the table comment directs). Write it so the stored
+condition is the one the code tests:
 
 - A condition that differs by surface goes on that position
   (`read_when_fields` on the holding field, or the field of the subclass),
   not on the shared class.
 - Sums list their paths in the order the code adds them.
 - Thresholds the code compares in single precision use the `f32` helper.
-- If the change alters the engine parity answer, say so and propose the
-  difference entry with its source lines. The parity test needs the whole
-  module and takes much longer than the row tests; state whether it was run.
 
 ## Evidence
 

@@ -692,11 +692,21 @@ def _reject_dfstate_irrigation_memory(
 
 class InitialStatePaved(SurfaceInitialState):
     model_config = ConfigDict(title="Paved Surface Initial State")
+    tsfc: FlexibleRefValue(float) = Field(
+        description="Initial exterior surface temperature",
+        json_schema_extra={"unit": "degC", "display_name": "Surface Temperature"},
+        default=15.0,
+    )
     _surface_type: Literal[SurfaceType.PAVED] = SurfaceType.PAVED
 
 
 class InitialStateBldgs(SurfaceInitialState):
     model_config = ConfigDict(title="Buildings Surface Initial State")
+    tsfc: FlexibleRefValue(float) = Field(
+        description="Initial exterior surface temperature",
+        json_schema_extra={"unit": "degC", "display_name": "Surface Temperature"},
+        default=15.0,
+    )
     _surface_type: Literal[SurfaceType.BLDGS] = SurfaceType.BLDGS
 
 
@@ -706,6 +716,12 @@ class InitialStateVeg(SurfaceInitialState):
     model_config = ConfigDict(
         title="Vegetation Initial State",
         json_schema_extra={"not": {"required": ["wu"]}},
+    )
+
+    tsfc: FlexibleRefValue(float) = Field(
+        description="Initial exterior surface temperature",
+        json_schema_extra={"unit": "degC", "display_name": "Surface Temperature"},
+        default=15.0,
     )
 
     alb_id: Optional[FlexibleRefValue(float)] = Field(
@@ -1086,11 +1102,21 @@ class InitialStateGrass(InitialStateVeg):
 
 class InitialStateBsoil(SurfaceInitialState):
     model_config = ConfigDict(title="Bare Soil Surface Initial State")
+    tsfc: FlexibleRefValue(float) = Field(
+        description="Initial exterior surface temperature",
+        json_schema_extra={"unit": "degC", "display_name": "Surface Temperature"},
+        default=15.0,
+    )
     _surface_type: Literal[SurfaceType.BSOIL] = SurfaceType.BSOIL
 
 
 class InitialStateWater(SurfaceInitialState):
     model_config = ConfigDict(title="Water Surface Initial State")
+    tsfc: FlexibleRefValue(float) = Field(
+        description="Initial exterior surface temperature",
+        json_schema_extra={"unit": "degC", "display_name": "Surface Temperature"},
+        default=15.0,
+    )
     _surface_type: Literal[SurfaceType.WATER] = SurfaceType.WATER
 
     # Override soilstore for water surfaces to allow 0 (water doesn't have soil)

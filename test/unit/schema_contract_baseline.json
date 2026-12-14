@@ -19,14 +19,6 @@
     "nullable_optional_submodels": {
       "reason": "Optional nested sub-model or temporal profile that may be None when its governing physics option is inactive."
     },
-    "debt_opt_surface_init_temp": {
-      "owner_issue": "#2309",
-      "reason": "Land-cover initial surface temperature typed Optional[FlexibleRefValue] with a non-None default; SUEWSConfig._iter_active_thermal_issues rejects an explicit null under every method, so null is never legitimate and the Optional typing is the remaining debt (the bridge requires it only under EHC, SPARTACUS or net radiation >= 10)."
-    },
-    "debt_opt_plain_scalars": {
-      "owner_issue": "#2309",
-      "reason": "Conductance.ref carries a placeholder non-None default Reference(ref='Test ref', DOI='test doi', ID='test id') instead of None like every other model's ref field; removing it requires a src/ change and fixture refresh."
-    },
     "nullable_irrigation_fraction_gated": {
       "reason": "Defaulted irrigation fraction read on every land cover when water use is modelled (water_use=0), matching the engine bridge's irrfrac gate; SUEWSConfig._iter_active_snow_irrigation_issues rejects an explicit null there, and null is accepted under observed water use, which does not read it (gh#2309; witness: test/unit/test_snow_irrigation_param_gating.py and test_schema_contract_nullable_witnesses.py)."
     },
@@ -84,8 +76,8 @@
     "summary_counts": {
       "documented_conditional": 3,
       "legitimately_optional_nullable": 220,
-      "unclassified_debt": 8,
-      "total": 231
+      "unclassified_debt": 0,
+      "total": 223
     },
     "documented_conditional": {
       "StebbsProperties.radiation_threshold_shading": "cond_stebbs_shading",
@@ -314,22 +306,13 @@
       "WaterProperties.ohm_threshold_wet_dry": "nullable_unread_at_position",
       "WaterProperties.snowpack_limit": "nullable_unread_at_position"
     },
-    "unclassified_debt": {
-      "InitialStateBldgs.tsfc": "debt_opt_surface_init_temp",
-      "InitialStateBsoil.tsfc": "debt_opt_surface_init_temp",
-      "InitialStateDectr.tsfc": "debt_opt_surface_init_temp",
-      "InitialStateEvetr.tsfc": "debt_opt_surface_init_temp",
-      "InitialStateGrass.tsfc": "debt_opt_surface_init_temp",
-      "InitialStatePaved.tsfc": "debt_opt_surface_init_temp",
-      "InitialStateVeg.tsfc": "debt_opt_surface_init_temp",
-      "InitialStateWater.tsfc": "debt_opt_surface_init_temp"
-    }
+    "unclassified_debt": {}
   },
   "optional_plain_with_default": {
     "summary_counts": {
       "legitimately_optional_nullable": 32,
-      "unclassified_debt": 1,
-      "total": 33
+      "unclassified_debt": 0,
+      "total": 32
     },
     "legitimately_optional_nullable": {
       "ArchetypeProperties.archetype_name": "nullable_stebbs_archetype_name_gated",
@@ -365,8 +348,6 @@
       "WeeklyProfile.tuesday": "nullable_weekly_profile_gated",
       "WeeklyProfile.wednesday": "nullable_weekly_profile_gated"
     },
-    "unclassified_debt": {
-      "Conductance.ref": "debt_opt_plain_scalars"
-    }
+    "unclassified_debt": {}
   }
 }

@@ -4958,6 +4958,12 @@ def test_duration_guard_base_run_step_finds_the_base_commit_run(
 ) -> None:
     """Each lane comes from the nearest first-parent merge-queue run that recorded it."""
     bash_bin, jq_bin = workflow_bash_and_jq
+    # The step reads run dates with GNU `date -d`, as on the Linux runners.
+    gnu_date = subprocess.run(
+        ["date", "-u", "-d", "@0", "+%s"], capture_output=True, text=True, check=False
+    )
+    if gnu_date.returncode != 0 or gnu_date.stdout.strip() != "0":
+        pytest.skip("Requires GNU date (as on the Linux runners)")
     _, steps = _duration_guard_steps()
     base_step = next(s for s in steps if s.get("id") == "base_run")
     bin_dir = tmp_path / "bin"

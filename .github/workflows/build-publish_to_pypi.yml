@@ -1234,6 +1234,9 @@ jobs:
           MERGE_SHA: ${{ github.sha }}
           WORKFLOW_FILE: build-publish_to_pypi.yml
           BASE_RUN_MAX_DEPTH: '8'
+          # One day inside the 14-day retention-days of the ci-metrics
+          # uploads (test-source-lane-reusable.yml, test-wheel-lane-reusable.yml,
+          # build-wheels-reusable.yml, actions/build-suews); keep it below theirs.
           BASE_RUN_MAX_AGE_DAYS: '13'
         run: |
           set -uo pipefail

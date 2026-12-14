@@ -1115,6 +1115,12 @@ def _run_pipeline_staged(
             forcing=forcing,
             _preloaded_user_data=_preloaded_user_data,
             _preloaded_user_text=converted_text,
+            _publication_data=(
+                conversion.document if has_clash_errors else _PHASE_A_MISSING
+            ),
+            _publication_text=(
+                clash_text if has_clash_errors else _PHASE_A_MISSING
+            ),
             _invalid_fields_out=phase_a_invalid_fields,
             _written_switch_paths=effective_written_paths,
             _internal=True,
@@ -1222,7 +1228,7 @@ def _run_pipeline_staged(
         elif not upstream_policy_error and not has_clash_errors and not upstream_failed:
             source_yaml = c_staged_yaml
 
-    if has_clash_errors:
+    if has_clash_errors and not (phase_a_ran and Path(uptodate_file).is_file()):
         source_yaml = str(clash_pub_path)
 
     if extra_issues:
@@ -1570,6 +1576,8 @@ def run_phase_a(
     *,
     _preloaded_user_data=_PHASE_A_MISSING,
     _preloaded_user_text=_PHASE_A_MISSING,
+    _publication_data=_PHASE_A_MISSING,
+    _publication_text=_PHASE_A_MISSING,
     _invalid_fields_out: dict[str, Any] | None = None,
     _written_switch_paths: Mapping[str, str] | None = None,
     _internal: bool = False,
@@ -1606,6 +1614,8 @@ def run_phase_a(
                 detect_nlayer=True,
                 _preloaded_user_data=_preloaded_user_data,
                 _preloaded_user_text=_preloaded_user_text,
+                _publication_data=_publication_data,
+                _publication_text=_publication_text,
                 _invalid_fields_out=_invalid_fields_out,
                 _written_switch_paths=_written_switch_paths,
             )

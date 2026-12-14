@@ -2643,3 +2643,140 @@ def test_r16_malformed_legacy_control(label, control):
     with pytest.raises(yu.YamlUpgradeError, match=r"model\.control\.(output_file|forcing)"):
         yu.to_current_schema(cfg)
     assert cfg == before
+
+
+@pytest.mark.parametrize("route", ["publication", "pipeline", "cli"])
+def test_pr2b_dimension_repair_preserves_readable_physics_and_clashes(
+    tmp_path: Path, route: str
+) -> None:
+    """Dimension repair pads vertical_layers without flattening physics or dropping clashes."""
+    cfg = _load_sample()
+    expected_net_rad = deepcopy(cfg["model"]["physics"]["net_radiation"])
+    expected_kdown = deepcopy(cfg["model"]["physics"]["kdown_split_method"])
+    expected_storage = deepcopy(cfg["model"]["physics"]["storage_heat"])
+    expected_emissions = deepcopy(cfg["model"]["physics"]["emissions"])
+    # Activate vertical_layers (EHC) and shorten height so Phase A pads with null.
+    cfg["model"]["physics"]["storage_heat"] = {"value": 5}
+    cfg["sites"][0]["properties"]["vertical_layers"]["height"]["value"] = [0.0, 10.0]
+    # Add a current-schema spelling clash alongside readable physics spellings.
+    cfg["model"]["physics"].update(snow=0, snow_use=1)
+
+    path = _clash_path(tmp_path, cfg)
+    if route == "publication":
+        _, document = engine.validate_for_publication(
+            path, pipeline="ABC", forcing="off", continue_on_error=True
+        )
+        assert document is not None
+        text = document.text
+    elif route == "pipeline":
+        orchestrator.run_pipeline(
+            str(path), pipeline="A", forcing="off", continue_on_error=True
+        )
+        [updated] = tmp_path.glob("updated*.yml")
+        text = updated.read_text(encoding="utf-8")
+    else:
+        res = CliRunner().invoke(
+            validate_cli,
+            ["-p", "A", "--forcing", "off", "--continue-on-error", "--format", "json", str(path)],
+        )
+        assert res.exit_code == 1, res.output
+        [updated] = tmp_path.glob("updated*.yml")
+        text = updated.read_text(encoding="utf-8")
+
+    published = yaml.safe_load(text)
+    assert published["sites"][0]["properties"]["vertical_layers"]["height"]["value"] == [
+        0.0,
+        10.0,
+        None,
+        None,
+    ]
+    pub_physics = published["model"]["physics"]
+    assert pub_physics["net_radiation"] == expected_net_rad
+    assert pub_physics["kdown_split_method"] == expected_kdown
+    assert "sw_dn_direct_frac" not in pub_physics
+    assert pub_physics["emissions"] == expected_emissions
+    assert pub_physics["snow"] == 0
+    assert pub_physics["snow_use"] == 1
+    assert expected_storage  # referenced to ensure fixture carries readable storage_heat
+
+
+@pytest.mark.parametrize("route", ["publication", "pipeline"])
+def test_pr2b_dimension_repair_preserves_migrated_ohmincqf_and_spartacus_storage(
+    tmp_path: Path, route: str
+) -> None:
+    """Post-migration dimension repair retains migrated ohm_inc_qf and readable selectors."""
+    cfg = _load_sample()
+    cfg["schema_version"] = "2026.6.dev24"
+    expected_kdown = deepcopy(cfg["model"]["physics"]["kdown_split_method"])
+    # Activate SPARTACUS so vertical_layers checks run with OHM storage_heat + migrated ohmincqf.
+    cfg["model"]["physics"]["net_radiation"] = {"value": 1003}
+    cfg["model"]["physics"]["storage_heat"] = {"value": 1}
+    cfg["model"]["physics"]["ohmincqf"] = {"value": 0}
+    cfg["sites"][0]["properties"]["vertical_layers"]["height"]["value"] = [0.0, 10.0]
+
+    path = _clash_path(tmp_path, cfg)
+    if route == "publication":
+        _, document = engine.validate_for_publication(
+            path, pipeline="ABC", forcing="off", continue_on_error=True
+        )
+        assert document is not None
+        text = document.text
+    else:
+        orchestrator.run_pipeline(
+            str(path), pipeline="A", forcing="off", continue_on_error=True
+        )
+        [updated] = tmp_path.glob("updated*.yml")
+        text = updated.read_text(encoding="utf-8")
+
+    published = yaml.safe_load(text)
+    assert published["schema_version"] == CURRENT_SCHEMA_VERSION
+    assert published["sites"][0]["properties"]["vertical_layers"]["height"]["value"] == [
+        0.0,
+        10.0,
+        None,
+        None,
+    ]
+    pub_physics = published["model"]["physics"]
+    assert pub_physics["kdown_split_method"] == expected_kdown
+    assert pub_physics["ohm_inc_qf"] == {"value": 0}
+    assert "ohmincqf" not in pub_physics
+
+
+@pytest.mark.parametrize("route", ["publication", "pipeline"])
+@pytest.mark.parametrize("selector", ["B", "ABC"])
+def test_pr2b_phase_b_and_abc_preserve_readable_physics_spellings(
+    tmp_path: Path, route: str, selector: str
+) -> None:
+    """Phase B and full ABC publication preserve readable physics selectors verbatim."""
+    cfg = _load_sample()
+    expected_physics = deepcopy(cfg["model"]["physics"])
+    # Trigger a Phase C hourly profile key normalisation alongside Phase B/ABC.
+    prof = cfg["sites"][0]["properties"]["anthropogenic_emissions"]["heat"]["ahprof_24hr"]["working_day"]
+    prof["01"] = prof.pop("1")
+    path = _clash_path(tmp_path, cfg)
+
+    if route == "publication":
+        report, document = engine.ValidationEngine()._validate_in_memory(
+            path,
+            pipeline_norm=selector,
+            mode_norm="public",
+            forcing_norm="off",
+            fixes_norm="suggest",
+            continue_on_error=False,
+            want_document=True,
+        )
+        assert report.is_valid, report.errors
+        assert document is not None
+        text = document.text
+    else:
+        report = orchestrator.run_pipeline(
+            str(path), pipeline=selector, forcing="off"
+        )
+        assert not report.has_errors, report.phases
+        [updated] = tmp_path.glob("updated*.yml")
+        text = updated.read_text(encoding="utf-8")
+
+    published = yaml.safe_load(text)
+    assert published["model"]["physics"] == expected_physics
+    assert "ohm_inc_qf" not in published["model"]["physics"]
+    assert "sw_dn_direct_frac" not in published["model"]["physics"]

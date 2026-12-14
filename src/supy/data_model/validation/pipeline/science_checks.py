@@ -461,8 +461,10 @@ def get_site_gridid(site_data: dict) -> int:
     return _doc_site_gridid(site_data)
 
 
-def _load_phase_b_input(uptodate_yaml_file: str) -> dict:
-    """Load and normalise only the YAML file Phase B checks."""
+def _load_phase_b_input_with_raw_physics(
+    uptodate_yaml_file: str,
+) -> tuple[dict, Any]:
+    """Load and normalise Phase B input while capturing pre-flattened ``model.physics``."""
     if not os.path.exists(uptodate_yaml_file):
         raise FileNotFoundError(f"Required file not found: {uptodate_yaml_file}")
 
@@ -470,10 +472,23 @@ def _load_phase_b_input(uptodate_yaml_file: str) -> dict:
         from ..normalise import normalise_config  # ruff: ignore[import-outside-top-level]
 
         with open(uptodate_yaml_file, encoding="utf-8") as f:
-            uptodate_data = normalise_config(load_user_yaml(f)).data
+            raw_loaded = load_user_yaml(f)
+        raw_model = raw_loaded.get("model") if isinstance(raw_loaded, Mapping) else None
+        raw_physics = (
+            deepcopy(raw_model["physics"])
+            if isinstance(raw_model, Mapping) and "physics" in raw_model
+            else None
+        )
+        uptodate_data = normalise_config(raw_loaded).data
     except yaml.YAMLError as e:
         raise ValueError(f"Invalid YAML format: {e}") from e
 
+    return uptodate_data, raw_physics
+
+
+def _load_phase_b_input(uptodate_yaml_file: str) -> dict:
+    """Load and normalise only the YAML file Phase B checks."""
+    uptodate_data, _ = _load_phase_b_input_with_raw_physics(uptodate_yaml_file)
     return uptodate_data
 
 
@@ -2313,6 +2328,7 @@ def run_science_check(
     science_fixes = _normalise_science_fixes(science_fixes)
     eval_records: List[RuleEvaluationRecord] = []
     effective_written_paths: Mapping[str, str] | None = written_switch_paths
+    raw_physics: Any = None
     try:
         if effective_written_paths is None:
             raw_source_path = (
@@ -2326,7 +2342,9 @@ def run_science_check(
                         effective_written_paths = capture_written_switch_paths(
                             load_user_yaml(fh)
                         )
-        uptodate_data = _load_phase_b_input(uptodate_yaml_file)
+        uptodate_data, raw_physics = _load_phase_b_input_with_raw_physics(
+            uptodate_yaml_file
+        )
 
         model_year, start_date, end_date, bound_notes = resolve_simulation_parameters(
             uptodate_data,
@@ -2565,6 +2583,16 @@ def run_science_check(
 
     if science_yaml_file and not phase_b_blocked:
         header = create_science_yaml_header(phase_a_performed)
+        published_data = science_checked_data
+        if (
+            raw_physics is not None
+            and isinstance(science_checked_data, dict)
+            and isinstance(science_checked_data.get("model"), dict)
+        ):
+            published_data = dict(science_checked_data)
+            published_model = dict(science_checked_data["model"])
+            published_model["physics"] = deepcopy(raw_physics)
+            published_data["model"] = published_model
         out_dir = os.path.dirname(os.path.abspath(science_yaml_file)) or "."
         fd, tmp_path = tempfile.mkstemp(
             prefix=".suews_phase_b_", suffix=".yml", dir=out_dir
@@ -2573,7 +2601,7 @@ def run_science_check(
             with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
                 f.write(header)
                 yaml.dump(
-                    science_checked_data, f, default_flow_style=False, sort_keys=False
+                    published_data, f, default_flow_style=False, sort_keys=False
                 )
             os.replace(tmp_path, science_yaml_file)
         except Exception:

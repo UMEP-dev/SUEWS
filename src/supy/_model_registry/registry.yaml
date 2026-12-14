@@ -37,7 +37,7 @@ versions:
     version_history_anchor: "https://suews.io/releases/#2026.1.28"
   - tag: "2025.11.20"
     released: "2025-11-20"
-    schema_version: "2025.12"
+    schema_version: "2025.11"
     physics_era: "modern-fortran"
     install_method: "pip"
     reproducibility: "benchmarked"

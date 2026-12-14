@@ -4,7 +4,7 @@ In release 2025.10.15, ``building_archetype.Wallx1`` populated
 ``weighting_factor_heatcapacity_wallroof`` for walls and roof together and no
 ``Roofx1`` field existed. Upgrading via the ``2025.10`` lineage preserves that
 value on both ``fraction_heat_capacity_wall_external`` and
-``fraction_heat_capacity_roof_external``, without altering ``2025.12``
+``fraction_heat_capacity_roof_external``, without altering ``2025.11``
 (2025.11.20) upgrades or overwriting an explicit ``Roofx1``.
 """
 
@@ -167,11 +167,11 @@ def test_2025_10_explicit_roofx1_is_not_overwritten():
     assert arch["fraction_heat_capacity_roof_external"]["value"] == pytest.approx(0.7)
 
 
-def test_2025_12_upgrade_does_not_copy_wallx1_to_roof():
-    """2025.11.20 (2025.12 schema) already separated Wallx1 and Roofx1."""
+def test_2025_11_upgrade_does_not_copy_wallx1_to_roof():
+    """2025.11.20 (2025.11 schema) already separated Wallx1 and Roofx1."""
     # ARRANGE
     raw = yaml.safe_load(_FIXTURE_2025_11.read_text(encoding="utf-8"))
-    raw["schema_version"] = "2025.12"
+    raw["schema_version"] = "2025.11"
     assert _archetype(raw)["Wallx1"]["value"] == pytest.approx(0.2)
     assert "Roofx1" not in _archetype(raw)
 
@@ -180,6 +180,6 @@ def test_2025_12_upgrade_does_not_copy_wallx1_to_roof():
     arch = _archetype(converted.document)
 
     # ASSERT
-    assert converted.source_label == "2025.12"
+    assert converted.source_label == "2025.11"
     assert arch["fraction_heat_capacity_wall_external"]["value"] == pytest.approx(0.2)
     assert "fraction_heat_capacity_roof_external" not in arch

@@ -815,7 +815,7 @@ def _release_pairs():
 
 def test_release_pairs_cover_the_released_schemas():
     released = {schema_for(b) for _, b in _release_pairs()}
-    assert released == {"2025.12", "2026.1", "2026.4", "2026.5"}
+    assert released == {"2025.11", "2026.1", "2026.4", "2026.5"}
 
 
 @pytest.mark.parametrize(("older", "newer"), _release_pairs())
@@ -923,7 +923,7 @@ def test_step_keeps_each_hop_of_a_chain():
     """A document holding two spellings of one field meets each hop in turn."""
     hops = [
         (e.old, e.new)
-        for e in fn.step("2025.12", CURRENT_SCHEMA_VERSION, "ArchetypeProperties")
+        for e in fn.step("2025.11", CURRENT_SCHEMA_VERSION, "ArchetypeProperties")
         if e.old in {"Wallx1", "WallOuterCapFrac"}
     ]
     assert hops == [
@@ -1003,8 +1003,8 @@ def test_every_field_has_an_explicit_origin():
     """
     arch = "ArchetypeProperties"
     later = ("WallOuterCapFrac", "wall_outer_heat_capacity_fraction")
-    assert fn.rank(arch, "Wallx1", "2025.12") == (fn.SHAPE_FLAT, fn.ROLE_CURRENT)
-    assert [fn.rank(arch, s, "2025.12")[1] for s in later] == [fn.ROLE_UNKNOWN] * 2
+    assert fn.rank(arch, "Wallx1", "2025.11") == (fn.SHAPE_FLAT, fn.ROLE_CURRENT)
+    assert [fn.rank(arch, s, "2025.11")[1] for s in later] == [fn.ROLE_UNKNOWN] * 2
     assert fn.rank(arch, "Wallx1", "2026.1") == (fn.SHAPE_FLAT, fn.ROLE_LEGACY)
     assert fn.rank(arch, "WallOuterCapFrac", "2026.1")[1] == fn.ROLE_CURRENT
     assert fn.rank("SurfaceProperties", "soildepth", "2026.4")[1] == fn.ROLE_CURRENT
@@ -1014,7 +1014,7 @@ def test_every_field_has_an_explicit_origin():
     assert fn.rank(mp, "leaf_area_index", "2026.4")[1] == fn.ROLE_UNKNOWN
     assert fn.rank(mp, "leaf_area_index", "2026.5")[1] == fn.ROLE_PUBLIC
     assert fn.rank(mp, "internal_shading", "2026.6.dev3")[1] == fn.ROLE_UNKNOWN
-    assert fn.rank(arch, "no_such_field", "2025.12")[1] == fn.ROLE_UNKNOWN
+    assert fn.rank(arch, "no_such_field", "2025.11")[1] == fn.ROLE_UNKNOWN
 
 
 def test_fixture_walk_rejects_a_kept_spelling_and_a_missing_fold_leaf():

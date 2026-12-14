@@ -110,7 +110,7 @@ def test_only_resolved_document_runs_converter_handler_chains():
 
 
 def test_pre_root_table_renames_are_dated_at_lineage_root():
-    """The six pre-YAML renames are dated at ``2025.10`` so 2025.10 -> 2025.12 skips them."""
+    """The six pre-YAML renames are dated at ``2025.10`` so 2025.10 -> 2025.11 skips them."""
     pre_root = {
         ("SurfaceProperties", "chanohm"),
         ("SurfaceProperties", "cpanohm"),
@@ -121,8 +121,8 @@ def test_pre_root_table_renames_are_dated_at_lineage_root():
     }
     found = {(e.owner, e.old): e.at for e in fn.EVENTS if (e.owner, e.old) in pre_root}
     assert found == dict.fromkeys(pre_root, "2025.10")
-    assert fn.renames_between("SurfaceProperties", "2025.10", "2025.12") == ()
-    assert fn.renames_between("ModelPhysics", "2025.10", "2025.12") == ()
+    assert fn.renames_between("SurfaceProperties", "2025.10", "2025.11") == ()
+    assert fn.renames_between("ModelPhysics", "2025.10", "2025.11") == ()
 
 
 def test_rename_key_preserves_order_and_refuses_clash():

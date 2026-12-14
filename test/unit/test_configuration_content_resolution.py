@@ -330,7 +330,7 @@ def test_r12_saved_release_resolution(release, expected, tmp_path):
     else:
         assert SUEWSConfig.from_yaml(source).schema_version == CURRENT_SCHEMA_VERSION
         assert result.exit_code == 0, result.output
-        assert "Source schema: 2025.12" in result.output
+        assert "Source schema: 2025.11" in result.output
         check_written(target, 1.0)
 
     explicit = tmp_path / "explicit.yml"
@@ -430,7 +430,7 @@ def test_release_accepts_legacy_stebbs_master_value_forms(master):
     [
         (None, "2026.4.3", "2026.4"),
         # Complement the loader table so each lineage sees both label types.
-        (0.1, "2025.11.20", "2025.12"),
+        (0.1, "2025.11.20", "2025.11"),
         ("2025.12", "2026.4.3", "2026.4"),
         (2026.5, "2026.6.5", "2026.5"),
     ],
@@ -1023,8 +1023,7 @@ def test_june_rejects_extra_version_metadata(key):
         SchemaMigrator().auto_detect_version(document)
 
 
-# ``0.1`` with ``rcmethod`` fits November 2025 alone; that release's lineage
-# label ``2025.12`` would admit two writers if it were resolved again.
+# ``0.1`` with ``rcmethod`` fits November 2025 alone; its lineage label is ``2025.11``.
 NOVEMBER_BY_CONTENT = {"schema_version": "0.1", "model": {"physics": {"rcmethod": 0}}}
 
 
@@ -1038,7 +1037,7 @@ def test_r5_schema_migrate_resolves_identified_source_once(tmp_path):
     result = CliRunner().invoke(cli, ["schema", "migrate", "--dry-run", str(source)])
     assert result.exit_code == 0, result.output
     assert "Would migrate" in result.output
-    assert "2025.12 ->" in result.output
+    assert "2025.11 ->" in result.output
     assert "Error" not in result.output
 
 
@@ -1046,7 +1045,7 @@ def test_r5_detected_version_is_not_resolved_again():
     migrator = SchemaMigrator()
     document = deepcopy(NOVEMBER_BY_CONTENT)
     detected = migrator.auto_detect_version(document)
-    assert detected == "2025.12"
+    assert detected == "2025.11"
     migrated = migrator.migrate(document, from_version=detected)
     assert migrated["schema_version"] == CURRENT_SCHEMA_VERSION
 
@@ -1780,7 +1779,7 @@ def test_r19_historical_writer_round_trip(route, tmp_path):
     data["sites"] = [{"properties": {"stebbs": {"ApplianceRating": 1}}}]
     migrator = SchemaMigrator()
     lineage = migrator.auto_detect_version(data)
-    assert lineage == "2025.12"
+    assert lineage == "2025.11"
     assert matching_releases(data) == ["2025.11.20"]
 
     if route == "cli":
@@ -1807,10 +1806,18 @@ def test_r19_historical_writer_round_trip(route, tmp_path):
     assert migrator.auto_detect_version(reread) == lineage
 
 
-def test_r19_refuse_historical_target_that_changes_release():
+def test_r19_historical_target_safety_check():
     data = {"sites": [{"properties": {"stebbs": {"ApplianceRating": 1}}}]}
-    with pytest.raises(YamlUpgradeError, match=r"2025\.12"):
-        SchemaMigrator().migrate(data, from_version="2025.11.20", to_version="2025.12")
+    # 2025.11 no longer collides with 2025.12, so a 2025.11.20 -> 2025.11
+    # identity target stamps unambiguous 2025.11 and re-reads cleanly.
+    with pytest.warns(UserWarning, match="older than"):
+        nov = SchemaMigrator().migrate(data, from_version="2025.11.20", to_version="2025.11")
+    assert nov["schema_version"] == "2025.11"
+    assert resolve_document_schema(nov) == "2025.11"
+    # Targeting a historical writer label whose release does not fit the
+    # output is still refused.
+    with pytest.raises(YamlUpgradeError, match=r"2026\.5"):
+        SchemaMigrator().migrate(data, from_version="2026.6.5", to_version="2026.5")
 
 
 @pytest.mark.parametrize(("label", "expected"), [
@@ -1914,7 +1921,7 @@ def test_r20_duplicate_release_rejected_before_lookup(monkeypatch, route):
     release = "2025.11.20"
     raw = release_document(release)
     index = json.loads(frozen_schema._read("index.json"))
-    index["lineages"]["other"] = dict(index["lineages"]["2025.12"])
+    index["lineages"]["other"] = dict(index["lineages"]["2025.11"])
     _replace_release_index(monkeypatch, index)
     lookups = {
         "schema": lambda: frozen_schema.schema(release),
@@ -1925,7 +1932,7 @@ def test_r20_duplicate_release_rejected_before_lookup(monkeypatch, route):
     migrations = {
         "resolve": lambda: resolve_document_schema(raw),
         "detect": lambda: SchemaMigrator().auto_detect_version(raw),
-        "migrate": lambda: yaml_upgrade.migrate_document(raw, "2025.12", "2025.12"),
+        "migrate": lambda: yaml_upgrade.migrate_document(raw, "2025.11", "2025.11"),
     }
     error = frozen_schema.FrozenSchemaError if route in lookups else YamlUpgradeError
     with pytest.raises(error, match=r"duplicate release 2025\.11\.20"):
@@ -1957,7 +1964,7 @@ def test_r20_invalid_release_index(monkeypatch, field, value):
 
 
 _HISTORICAL_RELEASES = {
-    "2025.10.15": "2025.10", "2025.11.20": "2025.12", "2026.1.28": "2026.1",
+    "2025.10.15": "2025.10", "2025.11.20": "2025.11", "2026.1.28": "2026.1",
     "2026.4.3": "2026.4", "2026.6.5": "2026.5",
 }
 
@@ -2010,7 +2017,7 @@ def test_r20_historical_migration_matrix(release, source, target, tmp_path):
         data["schema_version"] = source
     assert resolve_document_schema(data) == source
     supported = source == target or (
-        target == "2026.4" and source in {"2025.10", "2025.12", "2026.1"}
+        target == "2026.4" and source in {"2025.10", "2025.11", "2026.1"}
     )
     outputs = [
         _historical_round_trip(data, source, target, route, tmp_path, supported=supported)
@@ -2025,8 +2032,8 @@ def test_r20_historical_migration_matrix(release, source, target, tmp_path):
 def test_r20_unlabelled_november_historical_identity(route, tmp_path):
     raw = release_document("2025.11.20")
     assert "schema_version" not in raw
-    assert SchemaMigrator().auto_detect_version(raw) == "2025.12"
-    reread = _historical_round_trip(raw, "2025.12", "2025.12", route, tmp_path)
+    assert SchemaMigrator().auto_detect_version(raw) == "2025.11"
+    reread = _historical_round_trip(raw, "2025.11", "2025.11", route, tmp_path)
     assert reread == {**raw, "schema_version": "0.1"}
     assert matching_releases(reread) == ["2025.11.20"]
 
@@ -2037,9 +2044,9 @@ def test_r20_explicit_november_identity(label):
     if label is not None:
         raw["schema_version"] = label
     with pytest.warns(UserWarning, match="older than"):
-        result = SchemaMigrator().migrate(raw, from_version="2025.11.20", to_version="2025.12")
+        result = SchemaMigrator().migrate(raw, from_version="2025.11.20", to_version="2025.11")
     assert result["schema_version"] == "0.1"
-    assert resolve_document_schema(yaml.safe_load(safe_dump_yaml(result))) == "2025.12"
+    assert resolve_document_schema(yaml.safe_load(safe_dump_yaml(result))) == "2025.11"
 
 
 def test_r20_explicit_november_with_january_fit():
@@ -2048,8 +2055,8 @@ def test_r20_explicit_november_with_january_fit():
     assert matching_releases(raw) == ["2025.11.20", "2026.1.28"]
     assert resolve_document_schema({**raw, "schema_version": "2025.12"}) == "2026.1"
     with pytest.warns(UserWarning, match="older than"):
-        result = SchemaMigrator().migrate(raw, from_version="2025.11.20", to_version="2025.12")
-    assert resolve_document_schema(yaml.safe_load(safe_dump_yaml(result))) == "2025.12"
+        result = SchemaMigrator().migrate(raw, from_version="2025.11.20", to_version="2025.11")
+    assert resolve_document_schema(yaml.safe_load(safe_dump_yaml(result))) == "2025.11"
 
 
 @pytest.mark.parametrize("route", ["yaml", "dict", "current", "validate", "match"])
@@ -2185,10 +2192,10 @@ def test_r21_detected_lineage_round_trip(label):
     migrator = SchemaMigrator()
     detected = migrator.auto_detect_version(data)
     assert type(detected) is str
-    assert detected == "2025.12"
+    assert detected == "2025.11"
     for source in (detected, str(detected), json.loads(json.dumps(detected))):
         with pytest.warns(UserWarning, match="older than"):
-            migrated = migrator.migrate(data, from_version=source, to_version="2025.12")
+            migrated = migrator.migrate(data, from_version=source, to_version="2025.11")
         assert migrated == {**data, "schema_version": "0.1"}
         assert resolve_document_schema(migrated) == detected
 
@@ -2196,7 +2203,7 @@ def test_r21_detected_lineage_round_trip(label):
 def test_r21_schema_cli_retains_tagged_november_source(tmp_path):
     data = {**NOVEMBER_BY_CONTENT, "schema_version": "2025.11.20"}
     data["sites"] = [{"properties": {"stebbs": {"ApplianceRating": 1}}}]
-    result = _historical_round_trip(data, "2025.12", "2025.12", "cli", tmp_path)
+    result = _historical_round_trip(data, "2025.11", "2025.11", "cli", tmp_path)
     assert result == {**data, "schema_version": "0.1"}
 
 
@@ -2205,41 +2212,63 @@ def test_r21_november_lineage_survives_january_writer_match():
     data["sites"] = [{"properties": {"stebbs": {"ApplianceRating": 1}}}]
     migrator = SchemaMigrator()
     detected = migrator.auto_detect_version(data)
-    assert detected == "2025.12"
+    assert detected == "2025.11"
     for source in (detected, str(detected), json.loads(json.dumps(detected))):
-        assert resolve_document_schema(data, source) == "2025.12"
+        assert resolve_document_schema(data, source) == "2025.11"
         with pytest.warns(UserWarning, match="older than"):
-            assert migrator.migrate(data, from_version=source, to_version="2025.12") == data
+            assert migrator.migrate(data, from_version=source, to_version="2025.11") == data
     del data["schema_version"]
     with pytest.raises(YamlUpgradeError, match="several releases fit"):
         migrator.auto_detect_version(data)
-    with pytest.raises(YamlUpgradeError, match="authoritative release tag"):
-        migrator.migrate(data, from_version=detected)
-    for tag, lineage in [("2026.1.28", "2026.1"), ("2025.11.20", "2025.12")]:
+    # 2025.11 is an unambiguous lineage key (no longer collides with the 2025.12
+    # writer label), so an explicit from_version="2025.11" migrates directly.
+    migrated = migrator.migrate(data, from_version=detected)
+    assert migrated["schema_version"] == CURRENT_SCHEMA_VERSION
+    for tag, lineage in [("2026.1.28", "2026.1"), ("2025.11.20", "2025.11")]:
         with pytest.warns(UserWarning, match="older than"):
             result = migrator.migrate(data, from_version=tag, to_version=lineage)
         assert resolve_document_schema(result) == lineage
 
 
 @pytest.mark.parametrize("release", ["2026.1.28", "2026.4.3"])
-def test_r21_conflicting_lineage_requires_release_tag(release, tmp_path):
+def test_r21_historical_2025_12_label_resolves_without_lineage_conflict(release, tmp_path):
+    """2025.12 is purely a historical writer label (2026.1.28 / 2026.4.3), never a lineage."""
     data = {**release_document(release), "schema_version": "2025.12"}
     lineage = _HISTORICAL_RELEASES[release]
     assert resolve_document_schema(data) == resolve_document_schema(data, release) == lineage
+    assert resolve_document_schema(data, "2025.12") == lineage
     src, dest = tmp_path / "input.yml", tmp_path / "output.yml"
     src.write_text(safe_dump_yaml(data), encoding="utf-8")
-    for call in (
-        lambda: yaml_upgrade.migrate_document(data, "2025.12"),
-        lambda: SchemaMigrator().migrate(data, from_version="2025.12"),
-        lambda: to_current_schema(data, from_ver="2025.12"),
-        lambda: upgrade_yaml(src, dest, from_ver="2025.12"),
-    ):
-        with pytest.raises(YamlUpgradeError, match="authoritative release tag") as error:
-            call()
-        for hint in ("2025.11.20", "2026.1.28", "2026.4.3", lineage,
-                     "2025.12", "-f <release tag>", "from_version=", "from_ver="):
-            assert hint in str(error.value)
-    assert not dest.exists()
+    assert yaml_upgrade.migrate_document(data, "2025.12")["schema_version"] == CURRENT_SCHEMA_VERSION
+    assert SchemaMigrator().migrate(data, from_version="2025.12")["schema_version"] == CURRENT_SCHEMA_VERSION
+    converted = to_current_schema(data, from_ver="2025.12")
+    assert converted.source_label == "2025.12"
+    assert converted.document["schema_version"] == CURRENT_SCHEMA_VERSION
+    upgrade_yaml(src, dest, from_ver="2025.12")
+    assert yaml.safe_load(dest.read_text(encoding="utf-8"))["schema_version"] == CURRENT_SCHEMA_VERSION
+
+    cli_result = CliRunner().invoke(cli, ["schema", "version", str(src)])
+    assert cli_result.exit_code == 0, cli_result.output
+    assert "Compatible" in cli_result.output
+    assert "Incompatible" not in cli_result.output
+
+
+def test_r21_november_2025_refused_with_explicit_2025_12(tmp_path):
+    """Unlabelled 2025.11.20 config must be refused under explicit from_version='2025.12'."""
+    data = release_document("2025.11.20")
+    data.pop("schema_version", None)
+    with pytest.raises(YamlUpgradeError, match="no release fits") as exc_info:
+        resolve_document_schema(data, "2025.12")
+    msg = str(exc_info.value)
+    assert "2026.1.28" in msg and "2026.4.3" in msg
+
+    mislabelled = tmp_path / "nov_mislabelled_2025_12.yml"
+    mislabelled.write_text(
+        safe_dump_yaml({**data, "schema_version": "2025.12"}), encoding="utf-8"
+    )
+    cli_result = CliRunner().invoke(cli, ["schema", "version", str(mislabelled)])
+    assert cli_result.exit_code == 0, cli_result.output
+    assert "Incompatible" in cli_result.output
 
 
 @pytest.mark.parametrize("release, label", [("2025.11.20", "0.1"), ("2026.6.5", "2026.5")])
@@ -2276,10 +2305,10 @@ def test_r21_ambiguous_october_writer_falls_back_to_lineage():
 
 
 @pytest.mark.parametrize("path, key", [
-    (("index.json",), "2025.12"),
+    (("index.json",), "2025.11"),
     (("index.json",), "2025.11.20"),
     (("input_forms", "index.json"), "2025.11.20"),
-    (("2025.12", "2025.11.20", "manifest.json"), "schema.json"),
+    (("2025.11", "2025.11.20", "manifest.json"), "schema.json"),
     (("input_forms", "2025.11.20.json"), "release"),
 ])
 def test_r21_duplicate_json_members(monkeypatch, path, key):
@@ -2771,10 +2800,12 @@ def test_r24_custom_endpoints_are_instance_local():
 
 
 @pytest.mark.parametrize("release", ["2026.1.28", "2026.4.3"])
-def test_r25_conflict_before_identity_or_steps(release):
+def test_r25_historical_2025_12_identity_target_round_trips(release):
+    """Historical writer label 2025.12 resolves to the matching release lineage on identity target."""
     data = {**release_document(release), "schema_version": "2025.12"}
-    with pytest.raises(YamlUpgradeError, match="authoritative release tag"):
-        yaml_upgrade.migrate_document(data, "2025.12", "2025.12", steps=[])
+    lineage = _HISTORICAL_RELEASES[release]
+    result = yaml_upgrade.migrate_document(data, "2025.12", lineage, steps=[])
+    assert resolve_document_schema(result) == lineage
 
 
 @pytest.mark.parametrize("release", _HISTORICAL_RELEASES)
@@ -3266,7 +3297,7 @@ def test_r25_explicit_legacy_source():
     result = yaml_upgrade.migrate_document(data, "0.0", "0.1", _migrator=SchemaMigrator())
     assert result["schema_version"] == "0.1"
     assert "version" not in result and "config_version" not in result
-    assert resolve_document_schema(result) == "2025.12"
+    assert resolve_document_schema(result) == "2025.11"
     assert data == original
 
 
@@ -3413,7 +3444,7 @@ def test_r26_unambiguous_legacy_round_trip():
     assert data == original
     assert "version" not in result and "config_version" not in result
     assert result["schema_version"] == "0.1"
-    assert migrator.auto_detect_version(result) == resolve_document_schema(result) == "2025.12"
+    assert migrator.auto_detect_version(result) == resolve_document_schema(result) == "2025.11"
 
 
 @pytest.mark.parametrize("damage", ["empty", "main", "forms", "both"])

@@ -49,6 +49,7 @@ try:
         _protect_input,
         _same_file,
         _yaml_values_identical,
+        resolve_document_schema,
     )
 except ImportError:
     # Fallback for direct script execution
@@ -77,6 +78,7 @@ except ImportError:
         _protect_input,
         _same_file,
         _yaml_values_identical,
+        resolve_document_schema,
     )
 
 # Canonical SUEWS CLI JSON envelope (gh#1360 / gh#1368).
@@ -271,6 +273,22 @@ def cli(ctx, verbose, quiet, schema_version, out_format):
     ctx.exit(0)
 
 
+def _is_document_schema_compatible(config: dict, current_version: str) -> bool:
+    """Return whether *config*'s declared schema version is compatible with current.
+
+    Historical writer labels shared across releases (such as ``"0.1"`` or
+    ``"2025.12"``) are not direct migration-registry keys; resolve them against
+    document content before checking registry compatibility.
+    """
+    if is_schema_compatible(current_version):
+        return True
+    try:
+        resolved = resolve_document_schema(config, current_version)
+    except YamlUpgradeError:
+        return False
+    return is_schema_compatible(resolved)
+
+
 @cli.command()
 @click.argument("files", nargs=-1, type=click.Path(exists=True), required=True)
 @click.option("--update", "-u", is_flag=True, help="Update schema version in files")
@@ -324,7 +342,7 @@ def version(ctx, files, update, target_version, backup):
             # Check compatibility
             if current_version == "not specified":
                 status = "[yellow]⚠ Missing[/yellow]"
-            elif is_schema_compatible(current_version):
+            elif _is_document_schema_compatible(config, current_version):
                 status = "[green]✓ Compatible[/green]"
             else:
                 status = "[red]✗ Incompatible[/red]"

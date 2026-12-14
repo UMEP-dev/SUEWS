@@ -36,8 +36,8 @@ differ. These schemas are the exports alone. ``input_schema`` extends a
 copy with separately measured input forms; ``matching_releases`` tests a
 document against those shapes for content-based resolution. A file's own
 ``schema_version`` is not a safe key either: releases 2026.1.28 and
-2026.4.3 themselves carried ``CURRENT_SCHEMA_VERSION`` ``"2025.12"``, but
-``schema("2025.12")`` is the 2025.11.20 shape.
+2026.4.3 both carried ``CURRENT_SCHEMA_VERSION`` ``"2025.12"``, which is a
+historical ambiguous file label rather than a lineage label.
 
 Release matching combines the closed frozen schema, measured model and
 field validators in before mode and the bookkeeping keys written on save.
@@ -237,17 +237,17 @@ def _resolve(
 def schema(label: str) -> dict[str, Any]:
     """Return the frozen schema of one release, as the caller's own copy.
 
-    ``label`` is a lineage label (``"2025.12"``) or a release tag
+    ``label`` is a lineage label (``"2025.11"``) or a release tag
     (``"2025.11.20"``). A lineage label that holds several releases with
     different schemas is refused; name the release instead. Raises
     ``FrozenSchemaError`` for a release that is tagged but not frozen yet
     (pending), for any other label, including a release's
     ``CURRENT_SCHEMA_VERSION`` when it is not a lineage label (such as
-    ``"0.1"``), and when the artefact does not verify against its digests.
+    ``"0.1"`` or ``"2025.12"``), and when the artefact does not verify against its digests.
 
     Do not pass a YAML file's own ``schema_version`` as ``label``: releases
     2026.1.28 and 2026.4.3 carried ``CURRENT_SCHEMA_VERSION`` ``"2025.12"``,
-    yet ``schema("2025.12")`` is the 2025.11.20 shape.
+    and 2025.10.15 and 2025.11.20 both carried ``"0.1"``.
     """
     if not isinstance(label, str):
         raise FrozenSchemaError("frozen schema label must be a string")

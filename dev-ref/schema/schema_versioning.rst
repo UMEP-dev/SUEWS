@@ -64,7 +64,7 @@ Schema labels use **CalVer** (``YYYY.M``, with ``.devN`` labels during
 development), aligned with the SUEWS release in which that shape first
 ships. The next label is chosen from the current month, not incremented
 as a floating-point number. Released labels so far run ``2025.10``,
-``2025.12``, ``2026.1``, ``2026.4``, ``2026.5``; between releases a ``.devN`` suffix
+``2025.11``, ``2026.1``, ``2026.4``, ``2026.5``; between releases a ``.devN`` suffix
 counts the structural changes of the cycle (``2026.6.dev1``,
 ``2026.6.dev2``, ...), and the release PR collapses them into one plain
 label. The :ref:`version history <schema_version_history>` below lists
@@ -581,7 +581,7 @@ the schema that shipped with it in the model-version registry,
    occupants and hot water (#1038). ``DeepSoilTemperature`` and DHW
    volume bounds still present.
 
-**Schema 2025.12** (shipped with 2025.11.20)
+**Schema 2025.11** (shipped with 2025.11.20)
    The 2025.10 shape with 26 fields added and none removed. 2025.11.20
    also split ``RoughnessMethod`` into ``HeatRoughnessMethod`` and
    ``MomentumRoughnessMethod``, narrowed the ``Wall*`` construction
@@ -589,13 +589,17 @@ the schema that shipped with it in the model-version registry,
    only and added a ``Roof*`` field for each, tightened some bounds
    (for example ``popdensnighttime`` must be non-negative from
    2025.11.20, where 2025.10.15 set no lower bound) and changed some
-   defaults, so a 2025.10 file can hold values 2025.12 refuses. No
-   field moved or was removed, so every 2025.12 migration route also
+   defaults, so a 2025.10 file can hold values 2025.11 refuses. No
+   field moved or was removed, so every 2025.11 migration route also
    serves 2025.10; the 2025.10 routes copy ``Wallx1`` to both wall and
    roof (``Roofx1`` -> ``RoofOuterCapFrac``, gh#2742) to preserve the
    shared heat-capacity weighting, while the remaining 2025.10 ``Wall*``
    construction properties carry to the walls only and the two initial
    surface temperatures are dropped as runtime state on the way to 2026.1.
+   The label was renamed from ``2025.12`` (gh#2825) so that every formal
+   release carries an unshared ``YYYY.M`` lineage label and ``2025.12``
+   remains solely the historical ambiguous file label written by 2026.1.28
+   and 2026.4.3.
 
 **Schema 2025.10** (shipped with 2025.10.15)
    Initial formal YAML schema. Pre-#879 STEBBS layout, in which the
@@ -607,7 +611,7 @@ the schema that shipped with it in the model-version registry,
    ``WallInternalConvectionCoefficient``,
    ``WallExternalConvectionCoefficient``,
    ``WallIndoorSurfaceTemperature`` and
-   ``WallOutdoorSurfaceTemperature`` (2025.12 narrowed them to walls
+   ``WallOutdoorSurfaceTemperature`` (2025.11 narrowed them to walls
    and added the ``Roof*`` fields). Also ``DHWVesselEmissivity``,
    standalone appliance/occupant fields, explicit initial-state and
    runtime-state slots. The label was added retrospectively (gh#2733)

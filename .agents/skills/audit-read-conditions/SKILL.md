@@ -55,8 +55,8 @@ Not for: validating a user's YAML (`suews`), deciding a schema version bump
 ## Setup
 
 No kernel build is needed. With `pydantic`, `numpy`, `pandas`, `pyyaml`,
-`pytz`, `f90nml` and `click` installed and `PYTHONPATH=src`, the row tests run
-alone:
+`pytz`, `f90nml`, `click`, `chardet`, `packaging`, `rich` and `jsonschema`
+installed and `PYTHONPATH=src`, the row tests run alone:
 
 ```bash
 PYTHONPATH=src python -m pytest test/unit/test_read_conditions.py -q \

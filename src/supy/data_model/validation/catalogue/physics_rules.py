@@ -1378,13 +1378,14 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
     """Validate the forcing height against the building height.
 
     For each site with buildings, the forcing height ``z`` must be a finite
-    number. It must lie between a lower and an upper multiple of the mean
-    building height ``bldgh``: the lower multiple is 2 when the building
+    number strictly above the mean building height ``bldgh`` (``z <= 0`` or
+    ``z <= bldgh`` is an error). Recommended bounds lie between a lower and an
+    upper multiple of ``bldgh``: the lower multiple is 2 when the building
     fraction ``sfr`` is below 0.35 and 1.5 otherwise, and the upper multiple
-    is 5. A value outside this range is an error. The same bounds applied to
-    the maximum building height (the largest of ``bldgh``, the STEBBS
-    ``archetype_height`` and the SPARTACUS top-layer height, where those
-    schemes are active) give warnings.
+    is 5. Values above ``bldgh`` but outside this envelope, as well as the same
+    bounds applied to the maximum building height (the largest of ``bldgh``,
+    the STEBBS ``archetype_height`` and the SPARTACUS top-layer height, where
+    those schemes are active), give warnings.
 
     Parameters
     ----------
@@ -1494,11 +1495,29 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
         min_z_max = min_factor * h_max
         max_z_max = max_factor * h_max
 
-        # --- Check z against allowed range for mean height (ERROR) ---
-        if z < min_z_mean:
+        # --- Check z against building canopy height (ERROR) and recommended envelope (WARNING) ---
+        if z <= 0.0 or z <= h_mean:
             results.append(
                 ValidationResult(
                     status="ERROR",
+                    category="FORCING",
+                    parameter="properties.z",
+                    site_index=site_idx,
+                    site_gridid=site_gridid,
+                    message=(
+                        f"Site '{site_name}': forcing height z={z} must be greater than "
+                        f"mean building height (bldgh={h_mean})."
+                    ),
+                    suggested_value=(
+                        f"Increase z above mean building height {h_mean} "
+                        f"(recommended >= {min_z_mean} for sfr={sfr})."
+                    ),
+                )
+            )
+        elif z < min_z_mean:
+            results.append(
+                ValidationResult(
+                    status="WARNING",
                     category="FORCING",
                     parameter="properties.z",
                     site_index=site_idx,
@@ -1512,7 +1531,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
         elif z > max_z_mean:
             results.append(
                 ValidationResult(
-                    status="ERROR",
+                    status="WARNING",
                     category="FORCING",
                     parameter="properties.z",
                     site_index=site_idx,

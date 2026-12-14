@@ -23,6 +23,8 @@ from supy import SUEWSSimulation
 from supy.cmd.validate_config import cli as validate_cli
 from supy.data_model import RefValue
 from supy.data_model.core import SUEWSConfig
+from supy.data_model.validation.engine import ValidationEngine
+from supy.data_model.validation.readiness import clear_simulation_validation_cache
 
 pytestmark = [
     pytest.mark.native,
@@ -227,3 +229,51 @@ def test_zero_lambda_c_stays_valid_when_building_dyohm_is_off() -> None:
         assert report.verdict == "config_runnable", (label, report.errors)
         assert not _lambda_c_errors(report), label
         SUEWSConfig.from_dict(data).validate_for_engine()
+
+
+def test_run_enforces_catalogue_and_caches_by_hash_end_to_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """End-to-end ``SUEWSSimulation.run()`` enforces blocking catalogue rules and caches by hash (#2623)."""
+    clear_simulation_validation_cache()
+
+    # 1. Blocking catalogue issue that SUEWSConfig + validate_for_engine allow is refused by run().
+    bad = _load_sample_dict()
+    bad["sites"][0]["properties"]["z"] = {"value": 5.0}
+    sim_bad = SUEWSSimulation.from_sample_data()
+    forcing_short = sim_bad.forcing.df.iloc[:6].copy()
+    sim_bad.update_config(bad, auto_load_forcing=False)
+    sim_bad.update_forcing(forcing_short)
+    assert supy.validate_config(sim_bad.config, mode="dev").verdict == "cannot_run"
+    with pytest.raises(ValueError, match=r"forcing_height|forcing height"):
+        sim_bad.run(
+            start_date=forcing_short.index[0],
+            end_date=forcing_short.index[-1],
+            n_jobs=1,
+        )
+
+    # 2. Valid short run executes the catalogue once and hits the hash cache on repeat.
+    clear_simulation_validation_cache()
+    validate_calls: list[int] = []
+    orig_validate = ValidationEngine.validate
+
+    def _counting_validate(self, *args, **kwargs):
+        validate_calls.append(1)
+        return orig_validate(self, *args, **kwargs)
+
+    monkeypatch.setattr(ValidationEngine, "validate", _counting_validate)
+
+    sim_ok = SUEWSSimulation.from_sample_data()
+    sim_ok.update_forcing(forcing_short)
+    sim_ok.run(
+        start_date=forcing_short.index[0],
+        end_date=forcing_short.index[-1],
+        n_jobs=1,
+    )
+    sim_ok.reset()
+    sim_ok.run(
+        start_date=forcing_short.index[0],
+        end_date=forcing_short.index[-1],
+        n_jobs=1,
+    )
+    assert len(validate_calls) == 1

@@ -285,6 +285,24 @@ def scan_surface(surface_props, surface_type, *, physics=None, soil_included=Tru
                 continue
             if key in skip or key in ("sfr", "ref"):
                 continue
+            if (
+                prefix == ""
+                and classify_entry(value).state == "null"
+                and (
+                    key == "soil_density"
+                    or (
+                        surface_type == "water"
+                        and key
+                        in {
+                            "soil_depth",
+                            "soil_store_capacity",
+                            "saturated_hydraulic_conductivity",
+                            "soil_field_capacity",
+                        }
+                    )
+                )
+            ):
+                continue
             path = f"{prefix}.{key}" if prefix else key
             if optional and (
                 path == "thermal_layers.dz"

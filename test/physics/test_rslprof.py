@@ -63,6 +63,7 @@ class TestWindProfiles:
 
         for bldgh in [2.0, 10.0, 50.0]:
             df_state_init.loc[:, "bldgh"] = bldgh
+            df_state_init.loc[:, "z"] = max(40.0, bldgh + 10.0)
             df_state_init.loc[:, "rslmethod"] = 0  # MOST diagnostic
 
             df_output, _ = run_simulation(df_forcing_short, df_state_init)
@@ -114,6 +115,7 @@ class TestWindProfiles:
 
         df_state.loc[:, ("rslmethod", "0")] = 1
         df_state.loc[:, ("bldgh", "0")] = 40.0
+        df_state.loc[:, ("z", "0")] = 50.0
 
         df_output, _ = run_simulation(df_forcing.iloc[:2], df_state)
         values = _required_output(
@@ -452,8 +454,20 @@ def test_auto_rsl_rejects_forcing_height_below_canopy_height():
     df_state.loc[:, ("rslmethod", "0")] = 2
     df_state.loc[:, ("z", "0")] = 18.0
 
+    # 1. Public simulation run refuses z <= bldgh via the forcing_height catalogue rule.
+    with pytest.raises(ValueError, match=r"must be greater than mean building height"):
+        run_simulation(df_forcing_short, df_state)
+
+    # 2. Bypassing the catalogue reaches the Fortran kernel's code-119 backstop.
+    from supy import SUEWSSimulation
+    from supy.data_model.core import exit_gate  # ruff: ignore[import-private-name]
+
+    sim = SUEWSSimulation.from_state(df_state)
+    sim.update_forcing(df_forcing_short)
+    sim._config = sim._reconstruct_config_from_state(sim._df_state_init)
+    exit_gate.set_admission(sim._config, exit_gate.ADMISSION_UNCHECKED)
     with pytest.raises(
         RuntimeError,
         match=r"code 119.*RSLProfile: forcing height zMeas must exceed effective RSL canopy height zH_RSL",
     ):
-        run_simulation(df_forcing_short, df_state)
+        sim.run(n_jobs=1)

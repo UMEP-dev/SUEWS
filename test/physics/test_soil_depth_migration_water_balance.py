@@ -218,7 +218,7 @@ def test_migrated_zero_capacity_surface_closes_wet_day_water_balance(
     dectr["soil_store_capacity"] = {"value": 0.0}
     dectr.pop("soil_depth", None)
     legacy_zero_cap["sites"][0]["initial_states"]["dectr"]["soilstore"] = {
-        "value": 10.0
+        "value": 0.0
     }
 
     source = tmp_path / "zero_cap.yml"

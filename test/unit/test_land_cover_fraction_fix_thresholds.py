@@ -142,22 +142,22 @@ def test_land_cover_fix_preserves_verdict_across_rsl_0p68_threshold(
 
 
 @pytest.mark.parametrize(
-    ("bldgs_sfr", "paved_sfr", "grass_sfr", "expected_verdict"),
+    ("bldgs_sfr", "paved_sfr", "grass_sfr", "expect_forcing_warning"),
     [
         # 0.35004 - 0.00008 would drop bldgs.sfr below 0.35, raising the lower
-        # forcing-height multiple from 1.5*22=33 to 2.0*22=44 (> z=40).
-        (0.35004, 0.34004, 0.31, "config_runnable"),
+        # forcing-height warning multiple from 1.5*22=33 to 2.0*22=44 (> z=40).
+        (0.35004, 0.34004, 0.31, False),
         # Reverse crossing: 0.34996 + 0.00008 would push bldgs.sfr above 0.35.
-        (0.34996, 0.33996, 0.31, "cannot_run"),
+        (0.34996, 0.33996, 0.31, True),
     ],
-    ids=["above_0p35_runnable", "below_0p35_cannot_run"],
+    ids=["above_0p35_clean", "below_0p35_warning"],
 )
 def test_land_cover_fix_preserves_verdict_across_forcing_height_0p35_threshold(
     tmp_path: Path,
     bldgs_sfr: float,
     paved_sfr: float,
     grass_sfr: float,
-    expected_verdict: str,
+    expect_forcing_warning: bool,
 ) -> None:
     cfg = _load_sample_raw()
     _set_sfrs(cfg, {"bldgs": bldgs_sfr, "paved": paved_sfr, "grass": grass_sfr})
@@ -172,29 +172,40 @@ def test_land_cover_fix_preserves_verdict_across_forcing_height_0p35_threshold(
         cfg_path,
         science_fixes="apply",
         forcing="off",
-        write_outputs=(expected_verdict == "config_runnable"),
+        write_outputs=True,
     )
 
-    assert suggest_report.verdict == expected_verdict, suggest_report.to_text()
+    assert suggest_report.verdict == "config_runnable", suggest_report.to_text()
     assert apply_report.verdict == suggest_report.verdict, apply_report.to_text()
 
-    if expected_verdict == "config_runnable":
-        assert any(
-            i.yaml_path == "paved.sfr" and i.severity == "SUGGESTION"
-            for i in suggest_report.issues
-        ), suggest_report.issues
-        assert any(
-            i.yaml_path == "paved.sfr" and i.severity == "APPLIED_FIX"
-            for i in apply_report.issues
-        ), apply_report.issues
-        updated = yaml.safe_load(
-            _updated_yaml_path(cfg_path).read_text(encoding="utf-8")
+    def _has_forcing_warning(report) -> bool:
+        return any(
+            i.rule_id == "forcing_height" and i.severity == "WARNING"
+            for i in report.issues
         )
-        lc = updated["sites"][0]["properties"]["land_cover"]
-        assert lc["bldgs"]["sfr"]["value"] == pytest.approx(bldgs_sfr)
+
+    assert _has_forcing_warning(suggest_report) is expect_forcing_warning
+    assert _has_forcing_warning(apply_report) is expect_forcing_warning
+
+    assert any(
+        i.yaml_path == "paved.sfr" and i.severity == "SUGGESTION"
+        for i in suggest_report.issues
+    ), suggest_report.issues
+    assert any(
+        i.yaml_path == "paved.sfr" and i.severity == "APPLIED_FIX"
+        for i in apply_report.issues
+    ), apply_report.issues
+    updated = yaml.safe_load(
+        _updated_yaml_path(cfg_path).read_text(encoding="utf-8")
+    )
+    lc = updated["sites"][0]["properties"]["land_cover"]
+    assert lc["bldgs"]["sfr"]["value"] == pytest.approx(bldgs_sfr)
+    if not expect_forcing_warning:
         assert lc["bldgs"]["sfr"]["value"] >= 0.35
-        total = sum(lc[s]["sfr"]["value"] for s in _SURFACES)
-        assert math.isclose(total, 1.0, abs_tol=1e-9)
+    else:
+        assert lc["bldgs"]["sfr"]["value"] < 0.35
+    total = sum(lc[s]["sfr"]["value"] for s in _SURFACES)
+    assert math.isclose(total, 1.0, abs_tol=1e-9)
 
 
 def test_land_cover_fix_still_targets_bldgs_away_from_thresholds() -> None:

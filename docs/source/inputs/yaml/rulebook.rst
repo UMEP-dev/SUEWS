@@ -1043,13 +1043,14 @@ A null ``conductance`` block is reported by
 Validate the forcing height against the building height.
 
 For each site with buildings, the forcing height ``z`` must be a finite
-number. It must lie between a lower and an upper multiple of the mean
-building height ``bldgh``: the lower multiple is 2 when the building
+number strictly above the mean building height ``bldgh`` (``z <= 0`` or
+``z <= bldgh`` is an error). Recommended bounds lie between a lower and an
+upper multiple of ``bldgh``: the lower multiple is 2 when the building
 fraction ``sfr`` is below 0.35 and 1.5 otherwise, and the upper multiple
-is 5. A value outside this range is an error. The same bounds applied to
-the maximum building height (the largest of ``bldgh``, the STEBBS
-``archetype_height`` and the SPARTACUS top-layer height, where those
-schemes are active) give warnings.
+is 5. Values above ``bldgh`` but outside this envelope, as well as the same
+bounds applied to the maximum building height (the largest of ``bldgh``,
+the STEBBS ``archetype_height`` and the SPARTACUS top-layer height, where
+those schemes are active), give warnings.
 
 - Sites without buildings (``bldgs.sfr <= 0``) are skipped, because there
   is no building height to scale ``z`` against.

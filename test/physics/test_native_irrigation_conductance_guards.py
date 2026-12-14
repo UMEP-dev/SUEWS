@@ -150,7 +150,7 @@ _WITNESS_CASES = [
             "h_maintain", {"value": float("nan")}
         ),
         ("sites[gridiv=1].properties.irrigation.h_maintain",),
-        ("sites[gridiv=1].properties.irrigation.h_maintain",),
+        ("irrigation.h_maintain",),
         id="irrigation-malformed-nan-h_maintain",
     ),
     pytest.param(
@@ -230,7 +230,7 @@ def test_conductance_and_irrigation_br02_failure_witnesses(
     sim = SUEWSSimulation()
     sim.update_config(cfg, auto_load_forcing=False)
     sim.update_forcing(df_forcing)
-    with pytest.raises(RuntimeError) as sim_exc:
+    with pytest.raises((ValueError, RuntimeError)) as sim_exc:
         sim.run(
             start_date=df_forcing.index[0],
             end_date=df_forcing.index[-1],

@@ -3,8 +3,9 @@
 gh#2309: the land-cover OHM coefficients ``a1``-``a3`` and the eight
 anthropogenic CO2 scalars default to None, so an omitted or null value fell
 out of the engine YAML; the configuration loaded and only the engine bridge
-refused the run. Where the selected method reads them (storage heat 1, 3 and 8
-for the coefficients, on all seven surfaces; for the scalars, the heat
+refused the run. Where the selected method reads them (storage heat 1, 3, 6, 7
+and 8 for the coefficients, on all seven surfaces; DyOHM 6 and 7 read them
+until a full day of running means, gh#2810; for the scalars, the heat
 metabolism bounds under every emissions method except 0, the vehicle energy
 factor under the CO2 and statistical heat methods, and the other five under
 the CO2 methods), an explicit null is now refused when the configuration loads and an omission at
@@ -162,16 +163,53 @@ def test_omitted_ohm_coef_block_rejected_at_engine_handoff(anchors):
             )
 
 
+DYOHM_CASES = [(DYOHM, 6), (EHC, 7)]
+DYOHM_IDS = ["dyohm", "dyohm-stebbs"]
+
+
+@pytest.mark.parametrize(("anchor", "storage_heat"), DYOHM_CASES, ids=DYOHM_IDS)
+@pytest.mark.parametrize("null", [None, BARE_NULL], ids=["wrapped", "bare"])
+def test_dyohm_rejects_null_ohm_coef_at_load(anchors, anchor, storage_heat, null):
+    """DyOHM uses the coefficients until a full day of means (gh#2810)."""
+    data = _edit(
+        anchors,
+        anchor,
+        _ohm_path("paved", "summer_dry", "a1"),
+        null,
+        {"storage_heat": {"value": storage_heat}},
+    )
+    with pytest.raises(ValueError, match=_ohm_label("paved", "summer_dry", "a1")):
+        SUEWSConfig.from_dict(data)
+
+
+@pytest.mark.parametrize(("anchor", "storage_heat"), DYOHM_CASES, ids=DYOHM_IDS)
+def test_dyohm_omitted_ohm_coef_rejected_at_engine_handoff(
+    anchors, anchor, storage_heat
+):
+    """An omitted coefficient would leave DyOHM with zero storage on day 1."""
+    config = SUEWSConfig.from_dict(
+        _edit(
+            anchors,
+            anchor,
+            _ohm_path("paved", "summer_dry", "a1"),
+            OMIT,
+            {"storage_heat": {"value": storage_heat}},
+        )
+    )
+    with pytest.raises(ValueError, match=_ohm_label("paved", "summer_dry", "a1")):
+        config.validate_for_engine()
+
+
 @pytest.mark.parametrize(
     ("anchor", "storage_heat"),
-    [(BASELINE, 0), (EHC, 5), (DYOHM, 6), (EHC, 7)],
-    ids=["observed", "ehc", "dyohm", "dyohm-stebbs"],
+    [(BASELINE, 0), (EHC, 5)],
+    ids=["observed", "ehc"],
 )
 @pytest.mark.parametrize(
     "value", [OMIT, None, BARE_NULL], ids=["omit", "wrapped", "bare"]
 )
 def test_unread_ohm_coef_accepted(anchors, anchor, storage_heat, value):
-    """Storage heat 0, 5, 6 and 7 do not read the land-cover coefficients."""
+    """Storage heat 0 and 5 do not read the land-cover coefficients."""
     data = _edit(
         anchors,
         anchor,

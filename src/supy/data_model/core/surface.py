@@ -313,10 +313,9 @@ def normalise_vertical_layer_optical_keys_in_raw_config(
 
 
 # Storage heat methods that run OHM: OHM, AnOHM (its spin-up), DyOHM, STEBBS
-# and DyOHM-building. The static OHM coefficients are read by OHM, AnOHM and
-# DyOHM-building; DyOHM and STEBBS compute their own.
+# and DyOHM-building. All of them read the static OHM coefficients: DyOHM and
+# STEBBS until their running means cover a full day (gh#2810).
 OHM_STORAGE_HEAT = ("ohm", "anohm", "dyohm", "stebbs", "dyohm_building")
-STATIC_OHM_STORAGE_HEAT = ("ohm", "anohm", "dyohm_building")
 
 
 def _water_distribution_fields(surface: str) -> dict:
@@ -757,7 +756,7 @@ class SurfaceProperties(DataModelBase):
     ohm_coef: Optional[OHM_Coefficient_season_wetness] = Field(
         default_factory=OHM_Coefficient_season_wetness,
         json_schema_extra={
-            "read_when": read_when(is_in(STORAGE_HEAT, *STATIC_OHM_STORAGE_HEAT)),
+            "read_when": read_when(is_in(STORAGE_HEAT, *OHM_STORAGE_HEAT)),
         },
     )
     soil_depth: Optional[FlexibleRefValue(float)] = Field(

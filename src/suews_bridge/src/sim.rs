@@ -2440,6 +2440,33 @@ mod dailystate_timestep_change_tests {
     }
 
     #[test]
+    fn dyohm_cold_start_seeds_surface_temperatures_from_first_air_temperature() {
+        // gh#2810: a fresh run seeds the DyOHM surface temperature profiles from
+        // the first forcing air temperature and starts with both start-up flags
+        // false, so the first day uses ordinary OHM.
+        let yaml_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test/fixtures/bridge/sample_resolved.yml");
+        let yaml_str = std::fs::read_to_string(&yaml_path)
+            .expect("sample_resolved.yml fixture must be readable");
+        let first_tair = 13.5;
+        let forcing = met_row(2.0, 0.0, 5.0, first_tair, 0.0, 0.0);
+        let input = prepare_fresh_input(&yaml_str, forcing, 1).expect("fresh input should prepare");
+        let heat = &input.state.heat_state;
+        assert!(
+            heat.temp_surf_dyohm.iter().all(|&t| t == first_tair),
+            "temp_surf_dyohm must be seeded from the first Tair: {:?}",
+            heat.temp_surf_dyohm
+        );
+        assert!(
+            heat.tsfc_surf_dyohm.iter().all(|&t| t == first_tair),
+            "tsfc_surf_dyohm must be seeded from the first Tair: {:?}",
+            heat.tsfc_surf_dyohm
+        );
+        assert!(!input.state.ohm_state.t2_prev_ready);
+        assert!(!input.state.ohm_state.dyn_coef_ready);
+    }
+
+    #[test]
     fn dyohm_first_update_after_full_day_assumes_no_midnight_temperature_change() {
         let out = run_dyohm_midnight_step(6, 24 * 3600);
         let ohm = &out.state.ohm_state;
@@ -2487,7 +2514,8 @@ mod dailystate_timestep_change_tests {
 
     #[test]
     fn dyohm_partial_day_midnight_stores_temperature_without_coefficients() {
-        // Method 7 needs a STEBBS building set-up; the Python tests cover it.
+        // Method 7 needs a STEBBS building set-up; its first day is covered by
+        // test_dyohm_stebbs_first_day_stores_heat_on_non_building_surfaces.
         for method in [6, 8] {
             let out = run_dyohm_midnight_step(method, 12 * 3600);
             let ohm = &out.state.ohm_state;

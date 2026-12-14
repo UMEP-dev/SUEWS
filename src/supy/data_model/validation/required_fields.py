@@ -405,14 +405,14 @@ LAI_POWER_REQUIRED: RequirementTable = {
 
 # Storage-heat methods whose QS reads the land-cover OHM coefficients and the
 # thresholds that weight their regimes (suews_phys_ohm.f95): grid OHM (1), the
-# AnOHM spin-up fallback (3) and building-only DyOHM (8), which keeps grid OHM
-# for every surface before replacing the building term. Full DyOHM (6) and
-# DyOHM with STEBBS (7) compute QS from their own dynamic coefficients instead.
-# An unresolved method counts as reading them. The engine bridge
+# AnOHM spin-up fallback (3), building-only DyOHM (8), which keeps grid OHM
+# for every surface before replacing the building term, and full DyOHM (6) and
+# DyOHM with STEBBS (7), which use them until their running means cover a full
+# day (gh#2810). An unresolved method counts as reading them. The engine bridge
 # (``apply_ohm_overrides``) requires every season and term on all seven
 # surfaces under these methods, whatever their ``sfr``, because
 # ``OHM_coef_cal`` loops over every surface (gh#2309).
-OHM_COEF_STORAGE_HEAT_METHODS: tuple[int, ...] = (1, 3, 8)
+OHM_COEF_STORAGE_HEAT_METHODS: tuple[int, ...] = (1, 3, 6, 7, 8)
 OHM_COEF_SEASONS: tuple[str, ...] = (
     "summer_dry",
     "summer_wet",

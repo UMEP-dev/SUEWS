@@ -10,6 +10,7 @@ uninterrupted one.
 from __future__ import annotations
 
 import copy
+from pathlib import Path
 import warnings
 
 from conftest import load_sample_frames, run_simulation
@@ -125,6 +126,36 @@ def test_dyohm_first_day_storage_is_not_zero():
         rtol=0.0,
         atol=1.0e-6,
         err_msg="per-surface QS does not close against grid QS under method 6",
+    )
+
+
+STEBBS_CONFIG_PATH = (
+    Path(__file__).resolve().parents[1]
+    / "fixtures"
+    / "data_test"
+    / "stebbs_test"
+    / "sample_config.yml"
+)
+
+
+def test_dyohm_stebbs_first_day_stores_heat_on_non_building_surfaces():
+    """Method 7 stores heat on non-building surfaces from the first step."""
+    sim = SUEWSSimulation(STEBBS_CONFIG_PATH)
+    sim.update_config(
+        {"model": {"physics": {"storage_heat": {"value": 7}}}},
+        auto_load_forcing=False,
+    )
+    forcing = sim.forcing.df.iloc[:288].copy()
+    # The fixture uses -999 for dry periods; the supported API requires zero.
+    forcing["rain"] = forcing["rain"].clip(lower=0)
+    sim.update_forcing(forcing)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        out = sim.run(start_date=forcing.index[0], end_date=forcing.index[-1])
+    qs_surf = out.df["SUEWS"][["QS_Paved", "QS_Grass"]].to_numpy()
+    assert np.isfinite(qs_surf).all()
+    assert float(np.max(np.abs(qs_surf))) > 10.0, (
+        "method 7 non-building QS stayed near zero before the first dynamic update"
     )
 
 

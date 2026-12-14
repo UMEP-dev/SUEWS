@@ -545,10 +545,11 @@ _SOURCE_WITNESSES = [
         {"model.physics.storage_heat": 1},
         True,
     ),
+    # DyOHM reads the static coefficients until a full day of means (gh#2810).
     (
         "sites[0].properties.land_cover.grass.ohm_coef",
         {"model.physics.storage_heat": 6},
-        False,
+        True,
     ),
     # Snow and observed soil moisture.
     (

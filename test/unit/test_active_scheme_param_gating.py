@@ -132,6 +132,13 @@ REJECT_NULL_ONLY = [
         "land_cover.grass.ohm_threshold_wet_dry needs a number",
     ),
     (
+        # Full DyOHM uses ordinary OHM until a full day of means (gh#2810).
+        "ohm-threshold-full-dyohm",
+        {SH: {"value": 6}},
+        f"{LC}.grass.ohm_threshold_summer_winter",
+        "land_cover.grass.ohm_threshold_summer_winter needs a number",
+    ),
+    (
         "anohm-ch",
         {SH: {"value": 3}},
         f"{LC}.paved.ch_anohm",
@@ -158,11 +165,6 @@ ACCEPT_INACTIVE = [
         f"{LC}.grass.lai.lai_power.growth_gdd",
     ),
     ("ohm-threshold-wd-paved", {SH: {"value": 1}}, f"{LC}.paved.ohm_threshold_wet_dry"),
-    (
-        "ohm-threshold-full-dyohm",
-        {SH: {"value": 6}},
-        f"{LC}.grass.ohm_threshold_summer_winter",
-    ),
     ("anohm-under-ohm", {SH: {"value": 1}}, f"{LC}.paved.ch_anohm"),
 ]
 

@@ -150,7 +150,7 @@ CONTAINS
       REAL(KIND(1D0)) :: deltaQi0 ! temporarily store
       REAL(KIND(1D0)) :: a1_surf_ohm, a2_surf_ohm, a3_surf_ohm
       REAL(KIND(1D0)) :: qs_ohm_grid, qs_bldg_static, qs_bldg_dyohm
-      REAL(KIND(1D0)) :: T_prev_eff ! previous midnight temperature used in this update [°C]
+      REAL(KIND(1D0)) :: T_prev_eff ! previous midnight temperature used in this update [degC]
       REAL(KIND(1D0)), DIMENSION(nsurf) :: a1_dyn, a2_dyn, a3_dyn ! per-surface coefficients used by DyOHM QS
 
       ! REAL(KIND(1d0)):: qn1_store_grid0(nsh), qn1_av_store_grid0(2*nsh+1) ! temporarily store

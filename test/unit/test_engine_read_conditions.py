@@ -151,7 +151,7 @@ def test_never_read_stebbs_same_switch_skipped_while_active_switch_checked() -> 
         cfg_param, mode="dev", forcing="off", science_fixes="off"
     )
     shape_errors = [
-        i.message for i in rep_param.errors if "INVALID_MODEL_STATE" in i.code
+        i.message for i in rep_param.errors if i.code == "invalid_model_state"
     ]
     assert not shape_errors, shape_errors
 
@@ -163,10 +163,11 @@ def test_never_read_stebbs_same_switch_skipped_while_active_switch_checked() -> 
     rep_cap = validate_config(cfg_cap, mode="dev", forcing="off", science_fixes="off")
     assert not rep_cap.is_valid
     assert any(
-        "INVALID_MODEL_STATE" in i.code
+        i.code == "invalid_model_state"
+        and "INVALID_MODEL_STATE" in i.raw_code
         and "model.physics.stebbs.capacitance: value cannot be null" in i.message
         for i in rep_cap.errors
-    ), [(i.code, i.message) for i in rep_cap.errors]
+    ), [(i.code, i.raw_code, i.message) for i in rep_cap.errors]
 
 
 def test_facet_initial_states_skipped_without_spartacus_and_checked_with_spartacus() -> None:
@@ -181,7 +182,7 @@ def test_facet_initial_states_skipped_without_spartacus_and_checked_with_spartac
     )
     rep_ehc = validate_config(cfg_ehc, mode="dev", forcing="off", science_fixes="off")
     ehc_shape_errors = [
-        i.message for i in rep_ehc.errors if "INVALID_MODEL_STATE" in i.code
+        i.message for i in rep_ehc.errors if i.code == "invalid_model_state"
     ]
     assert not ehc_shape_errors, ehc_shape_errors
 
@@ -197,10 +198,11 @@ def test_facet_initial_states_skipped_without_spartacus_and_checked_with_spartac
     rep_sp = validate_config(cfg_sp, mode="dev", forcing="off", science_fixes="off")
     assert not rep_sp.is_valid
     assert any(
-        "INVALID_MODEL_STATE" in i.code
+        i.code == "invalid_model_state"
+        and "INVALID_MODEL_STATE" in i.raw_code
         and "sites[0].initial_states.roofs: expected list, got str" in i.message
         for i in rep_sp.errors
-    ), [(i.code, i.message) for i in rep_sp.errors]
+    ), [(i.code, i.raw_code, i.message) for i in rep_sp.errors]
 
 
 def test_land_cover_thermal_layers_block_skipped_on_paved_and_checked_on_bldgs_under_dyohm_building() -> (
@@ -219,7 +221,7 @@ def test_land_cover_thermal_layers_block_skipped_on_paved_and_checked_on_bldgs_u
         cfg_paved, mode="dev", forcing="off", science_fixes="off"
     )
     paved_shape_errors = [
-        i.message for i in rep_paved.errors if "INVALID_MODEL_STATE" in i.code
+        i.message for i in rep_paved.errors if i.code == "invalid_model_state"
     ]
     assert not paved_shape_errors, paved_shape_errors
 
@@ -233,11 +235,12 @@ def test_land_cover_thermal_layers_block_skipped_on_paved_and_checked_on_bldgs_u
     )
     assert not rep_bldgs.is_valid
     assert any(
-        "INVALID_MODEL_STATE" in i.code
+        i.code == "invalid_model_state"
+        and "INVALID_MODEL_STATE" in i.raw_code
         and "sites[0].properties.land_cover.bldgs.thermal_layers: value cannot be null"
         in i.message
         for i in rep_bldgs.errors
-    ), [(i.code, i.message) for i in rep_bldgs.errors]
+    ), [(i.code, i.raw_code, i.message) for i in rep_bldgs.errors]
 
 
 def test_unreadable_live_switch_fails_closed_and_keeps_dependent_shape_check() -> None:

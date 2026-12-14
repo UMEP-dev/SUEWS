@@ -326,12 +326,22 @@ def test_stebbs_enabled_maybe_in_dev_mode_verdict_and_single_error() -> None:
 
     assert report.verdict == "cannot_run"
     issues = _all_issues(report)
-    codes = [issue.code for issue in issues]
-    assert not [c for c in codes if c.startswith("VALIDATOR.RULE_FAILED.")]
-    assert "MODE.DEV.EXPERIMENTAL_FEATURE" not in codes
+    raw_codes = [issue.raw_code for issue in issues]
+    assert not [c for c in raw_codes if c.startswith("VALIDATOR.RULE_FAILED.")]
+    assert "MODE.DEV.EXPERIMENTAL_FEATURE" not in raw_codes
+    assert not any(
+        i.code == "experimental_features"
+        and not i.raw_code.startswith("VALIDATOR.RULE_SKIPPED.")
+        for i in issues
+    )
     assert not [r for r in report.rule_evaluations if r["status"] == "incomplete"]
 
-    invalid_issues = [i for i in issues if i.code == "VALIDATOR.INVALID_FIELD_VALUE"]
+    invalid_issues = [
+        i
+        for i in issues
+        if i.code == "invalid_field_value"
+        and i.raw_code == "VALIDATOR.INVALID_FIELD_VALUE"
+    ]
     assert len(invalid_issues) == 1
     assert invalid_issues[0].severity == "ERROR"
     assert invalid_issues[0].yaml_path == "model.physics.stebbs.enabled"
@@ -344,7 +354,10 @@ def test_stebbs_enabled_maybe_in_dev_mode_verdict_and_single_error() -> None:
             rid,
             records[rid],
         )
-        assert f"VALIDATOR.RULE_SKIPPED.{rid}".upper() in codes
+        assert any(
+            i.code == rid and i.raw_code == f"VALIDATOR.RULE_SKIPPED.{rid}".upper()
+            for i in issues
+        )
 
 
 @pytest.mark.parametrize("pipeline", ["A", "B", "AB", "ABC"])
@@ -363,8 +376,13 @@ def test_invalid_switch_reported_once_across_pipelines(
 
     assert report.verdict == "cannot_run"
     issues = _all_issues(report)
-    assert not [i for i in issues if i.code.startswith("VALIDATOR.RULE_FAILED.")]
-    invalid_issues = [i for i in issues if i.code == "VALIDATOR.INVALID_FIELD_VALUE"]
+    assert not [i for i in issues if i.raw_code.startswith("VALIDATOR.RULE_FAILED.")]
+    invalid_issues = [
+        i
+        for i in issues
+        if i.code == "invalid_field_value"
+        and i.raw_code == "VALIDATOR.INVALID_FIELD_VALUE"
+    ]
     assert len(invalid_issues) == 1, [(i.phase, i.yaml_path) for i in invalid_issues]
     assert invalid_issues[0].severity == "ERROR"
     assert invalid_issues[0].yaml_path == written_path
@@ -420,25 +438,28 @@ def test_every_gating_switch_invalid_holds_back_dependent_rules(
 
     assert report.verdict == "cannot_run"
     issues = _all_issues(report)
-    codes = [issue.code for issue in issues]
-    assert not [c for c in codes if c.startswith("VALIDATOR.RULE_FAILED.")], codes
+    raw_codes = [issue.raw_code for issue in issues]
+    assert not [c for c in raw_codes if c.startswith("VALIDATOR.RULE_FAILED.")], raw_codes
     if "experimental_features" in expected_dependents:
-        assert "MODE.DEV.EXPERIMENTAL_FEATURE" not in codes, codes
-        assert "MODE.PUBLIC.RESTRICTED_FEATURE" not in codes, codes
+        assert "MODE.DEV.EXPERIMENTAL_FEATURE" not in raw_codes, raw_codes
+        assert "MODE.PUBLIC.RESTRICTED_FEATURE" not in raw_codes, raw_codes
     assert not [r for r in report.rule_evaluations if r["status"] == "incomplete"]
 
     invalid_issues = [
-        i for i in issues
-        if i.code in {"VALIDATOR.INVALID_FIELD_VALUE", "IRRIGATION.DAYWAT_FLAG"}
+        i
+        for i in issues
+        if i.raw_code in {"VALIDATOR.INVALID_FIELD_VALUE", "IRRIGATION.DAYWAT_FLAG"}
     ]
     assert len(invalid_issues) == 1, [(i.phase, i.yaml_path) for i in invalid_issues]
     issue = invalid_issues[0]
     assert issue.severity == "ERROR"
     if ".daywat." in switch_pattern and invalid_value == 999:
-        assert issue.code == "IRRIGATION.DAYWAT_FLAG"
+        assert issue.code == "irrigation_weekday_flags"
+        assert issue.raw_code == "IRRIGATION.DAYWAT_FLAG"
         assert f"{written_path.split('.')[-1]}=999.0" in issue.message
     else:
-        assert issue.code == "VALIDATOR.INVALID_FIELD_VALUE"
+        assert issue.code == "invalid_field_value"
+        assert issue.raw_code == "VALIDATOR.INVALID_FIELD_VALUE"
         assert issue.yaml_path == written_path
 
     records = _records_by_id(report)
@@ -450,7 +471,10 @@ def test_every_gating_switch_invalid_holds_back_dependent_rules(
             rid,
             records[rid],
         )
-        assert f"VALIDATOR.RULE_SKIPPED.{rid}".upper() in codes
+        assert any(
+            i.code == rid and i.raw_code == f"VALIDATOR.RULE_SKIPPED.{rid}".upper()
+            for i in issues
+        )
 
 
 def test_every_gating_switch_out_of_range_integer_blocks_in_catalogue() -> None:
@@ -643,8 +667,13 @@ def test_staged_file_outputs_preserve_single_invalid_switch_error(
 
     assert report.verdict == "cannot_run"
     issues = _all_issues(report)
-    assert not [i for i in issues if i.code.startswith("VALIDATOR.RULE_FAILED.")]
-    invalid_issues = [i for i in issues if i.code == "VALIDATOR.INVALID_FIELD_VALUE"]
+    assert not [i for i in issues if i.raw_code.startswith("VALIDATOR.RULE_FAILED.")]
+    invalid_issues = [
+        i
+        for i in issues
+        if i.code == "invalid_field_value"
+        and i.raw_code == "VALIDATOR.INVALID_FIELD_VALUE"
+    ]
     assert len(invalid_issues) == 1, [(i.phase, i.yaml_path) for i in invalid_issues]
     assert invalid_issues[0].severity == "ERROR"
     assert invalid_issues[0].yaml_path == written_path
@@ -672,8 +701,15 @@ def test_staged_file_outputs_preserve_single_invalid_switch_error(
         for phase in payload["phases"]
         for issue in phase["issues"]
     ]
-    assert not [i for i in disk_issues if i["code"].startswith("VALIDATOR.RULE_FAILED.")]
-    disk_invalid = [i for i in disk_issues if i["code"] == "VALIDATOR.INVALID_FIELD_VALUE"]
+    assert not [
+        i for i in disk_issues if str(i.get("legacy_code", "")).startswith("VALIDATOR.RULE_FAILED.")
+    ]
+    disk_invalid = [
+        i
+        for i in disk_issues
+        if i["code"] == "invalid_field_value"
+        and i.get("legacy_code") == "VALIDATOR.INVALID_FIELD_VALUE"
+    ]
     assert len(disk_invalid) == 1, disk_invalid
     assert disk_invalid[0]["severity"] == "ERROR"
     assert disk_invalid[0]["yaml_path"] == written_path
@@ -730,8 +766,13 @@ def test_enum_and_ref_value_switch_spellings_pass_applicability(
             [(i.code, i.yaml_path, i.message) for i in report.errors],
         )
         issues = _all_issues(report)
-        assert not [i for i in issues if i.code.startswith("VALIDATOR.RULE_FAILED.")]
-        assert not [i for i in issues if i.code == "VALIDATOR.INVALID_FIELD_VALUE"]
+        assert not [i for i in issues if i.raw_code.startswith("VALIDATOR.RULE_FAILED.")]
+        assert not [
+            i
+            for i in issues
+            if i.code == "invalid_field_value"
+            or i.raw_code == "VALIDATOR.INVALID_FIELD_VALUE"
+        ]
 
     cfg = _fresh_sample()
     stebbs = cfg["model"]["physics"]["stebbs"]
@@ -770,8 +811,13 @@ def test_invalid_ref_value_switch_reported_once_and_blocks_dependents(
     report = validate_config(cfg, mode="dev", science_fixes="suggest")
     assert report.verdict == "cannot_run"
     issues = _all_issues(report)
-    assert not [i for i in issues if i.code.startswith("VALIDATOR.RULE_FAILED.")]
-    invalid = [i for i in issues if i.code == "VALIDATOR.INVALID_FIELD_VALUE"]
+    assert not [i for i in issues if i.raw_code.startswith("VALIDATOR.RULE_FAILED.")]
+    invalid = [
+        i
+        for i in issues
+        if i.code == "invalid_field_value"
+        and i.raw_code == "VALIDATOR.INVALID_FIELD_VALUE"
+    ]
     assert len(invalid) == 1, invalid
     assert invalid[0].yaml_path == "model.physics.stebbs.capacitance"
     records = _records_by_id(report)
@@ -827,13 +873,18 @@ def test_invalid_snow_selector_never_emits_experimental_feature_notices(
 
     assert report.verdict == "cannot_run"
     issues = _all_issues(report)
-    codes = [issue.code for issue in issues]
-    assert "MODE.PUBLIC.RESTRICTED_FEATURE" not in codes, codes
-    assert "MODE.DEV.EXPERIMENTAL_FEATURE" not in codes, codes
-    assert not [c for c in codes if c.startswith("VALIDATOR.RULE_FAILED.")], codes
+    raw_codes = [issue.raw_code for issue in issues]
+    assert "MODE.PUBLIC.RESTRICTED_FEATURE" not in raw_codes, raw_codes
+    assert "MODE.DEV.EXPERIMENTAL_FEATURE" not in raw_codes, raw_codes
+    assert not [c for c in raw_codes if c.startswith("VALIDATOR.RULE_FAILED.")], raw_codes
     assert not [r for r in report.rule_evaluations if r["status"] == "incomplete"]
 
-    invalid_issues = [i for i in issues if i.code == "VALIDATOR.INVALID_FIELD_VALUE"]
+    invalid_issues = [
+        i
+        for i in issues
+        if i.code == "invalid_field_value"
+        and i.raw_code == "VALIDATOR.INVALID_FIELD_VALUE"
+    ]
     assert len(invalid_issues) == 1, [(i.phase, i.yaml_path) for i in invalid_issues]
     assert invalid_issues[0].severity == "ERROR"
     assert invalid_issues[0].yaml_path == written_path
@@ -891,10 +942,12 @@ def test_invalid_snow_selector_direct_helpers_and_cli_stop_on_error(
     assert result.exit_code == 1, result.output
     envelope = json.loads(result.output)
     error_codes = [err.get("code") for err in envelope.get("errors", [])]
+    error_legacy_codes = [err.get("legacy_code") for err in envelope.get("errors", [])]
     assert "experimental_features_restricted" not in error_codes, envelope
-    assert "MODE.PUBLIC.RESTRICTED_FEATURE" not in error_codes, envelope
+    assert "MODE.PUBLIC.RESTRICTED_FEATURE" not in error_legacy_codes, envelope
     assert any(
-        err.get("code") == "VALIDATOR.INVALID_FIELD_VALUE"
+        err.get("code") == "invalid_field_value"
+        and err.get("legacy_code") == "VALIDATOR.INVALID_FIELD_VALUE"
         and err.get("yaml_path") == "model.physics.snow"
         for err in envelope.get("errors", [])
     ), envelope
@@ -988,7 +1041,10 @@ def test_deprecated_stebbs_same_switches_allow_null_and_block_on_malformed() -> 
             [(i.code, i.yaml_path, i.message) for i in report.errors],
         )
         assert not [
-            i for i in _all_issues(report) if i.code == "VALIDATOR.INVALID_FIELD_VALUE"
+            i
+            for i in _all_issues(report)
+            if i.code == "invalid_field_value"
+            or i.raw_code == "VALIDATOR.INVALID_FIELD_VALUE"
         ]
 
     for bad_val in ("maybe", 999):
@@ -999,7 +1055,12 @@ def test_deprecated_stebbs_same_switches_allow_null_and_block_on_malformed() -> 
         report = validate_config(cfg, mode="dev")
         assert report.verdict == "cannot_run", bad_val
         issues = _all_issues(report)
-        invalid = [i for i in issues if i.code == "VALIDATOR.INVALID_FIELD_VALUE"]
+        invalid = [
+            i
+            for i in issues
+            if i.code == "invalid_field_value"
+            and i.raw_code == "VALIDATOR.INVALID_FIELD_VALUE"
+        ]
         assert len(invalid) == 1, (bad_val, invalid)
         assert invalid[0].yaml_path == "model.physics.stebbs.same_albedo_wall"
         records = _records_by_id(report)
@@ -1028,8 +1089,12 @@ def test_r8_disabled_selector_publication(pipeline, mode, leaf, raw, invalid):
     physics.update(storage_heat=0, ohm_inc_qf=None, ehc_surface_coupling=None)
     kwargs = {"pipeline": pipeline, "_internal": True} if pipeline else {}
     report = validate_config(cfg, mode=mode, **kwargs)
-    errors = [i.yaml_path for i in _all_issues(report)
-              if i.code == "VALIDATOR.INVALID_FIELD_VALUE"]
+    errors = [
+        i.yaml_path
+        for i in _all_issues(report)
+        if i.code == "invalid_field_value"
+        and i.raw_code == "VALIDATOR.INVALID_FIELD_VALUE"
+    ]
     if leaf.startswith("same_") and raw in (True, {"value": True}):
         invalid = False
     assert errors == ([f"model.physics.stebbs.{leaf}"] if invalid else [])

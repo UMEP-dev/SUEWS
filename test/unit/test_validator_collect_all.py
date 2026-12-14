@@ -139,6 +139,11 @@ def test_default_collects_issues_from_every_check(continue_on_error) -> None:
     assert [p.phase for p in report.phases] == ["A", "B", "C"]
     codes = _codes(report)
     assert "land_cover" in codes
+    assert any(
+        issue.code == "land_cover"
+        and issue.legacy_code == "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"
+        for issue in report.errors
+    )
     by_phase = {
         phase.phase: {
             issue.code
@@ -239,6 +244,11 @@ def test_an_invalid_selector_does_not_hide_the_land_cover_findings() -> None:
 
     codes = _codes(report)
     assert "land_cover" in codes
+    assert any(
+        issue.code == "land_cover"
+        and issue.legacy_code == "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"
+        for issue in report.errors
+    )
     assert "invalid_field_value" in codes
 
 
@@ -892,6 +902,11 @@ def test_the_engine_contract_does_not_repeat_a_reported_error() -> None:
 
     codes = [issue.code for issue in report.errors]
     assert "land_cover" in codes
+    assert any(
+        issue.code == "land_cover"
+        and issue.legacy_code == "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"
+        for issue in report.errors
+    )
     assert "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT" not in [
         issue.raw_code for issue in report.errors
     ]
@@ -977,6 +992,11 @@ def test_command_default_collects_issues_from_every_check(tmp_path) -> None:
     assert envelope["data"]["phases_run"] == ["A", "B", "C"]
     codes = [issue["code"] for issue in envelope["errors"]]
     assert "land_cover" in codes
+    assert any(
+        issue["code"] == "land_cover"
+        and issue.get("legacy_code") == "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"
+        for issue in envelope["errors"]
+    )
     field_codes = {
         issue["code"]
         for issue in envelope["errors"]
@@ -1020,6 +1040,11 @@ def test_command_public_restriction_is_reported_with_the_other_issues(tmp_path) 
     codes = [issue["code"] for issue in envelope["errors"]]
     assert "experimental_features" in codes
     assert "land_cover" in codes
+    assert any(
+        issue["code"] == "land_cover"
+        and issue.get("legacy_code") == "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"
+        for issue in envelope["errors"]
+    )
 
     stop_result, stop_envelope = _run_command(tmp_path, cfg, "--stop-on-error")
     assert stop_result.exit_code == 1, stop_result.output

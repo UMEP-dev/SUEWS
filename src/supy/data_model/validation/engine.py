@@ -3079,19 +3079,44 @@ def _append_engine_contract(
     reconciled: list[RuleEvaluationRecord] = []
     for rec in ec_records:
         hits = [i for i in all_issues if i.rule_id == rec.rule_id]
-        if hits:
-            blocking = any(i.severity == SEVERITY_ERROR for i in hits)
+        if not hits:
+            reconciled.append(rec)
+            continue
+        if rec.status == "incomplete":
             reconciled.append(
-                RuleEvaluationRecord(
-                    rule_id=rec.rule_id,
-                    status="completed",
-                    verdict="needs_input" if blocking else "notice",
-                    blocks=blocking,
+                replace(
+                    rec,
+                    blocks=rec.blocks
+                    or any(i.severity == SEVERITY_ERROR for i in hits),
                     issue_count=len(hits),
                 )
             )
-        else:
-            reconciled.append(rec)
+            continue
+        substantive = [
+            i
+            for i in hits
+            if not i.raw_code.startswith("VALIDATOR.RULE_SKIPPED.")
+        ]
+        if rec.status == "skipped" and not substantive:
+            reconciled.append(
+                replace(
+                    rec,
+                    blocks=rec.blocks
+                    or any(i.severity == SEVERITY_ERROR for i in hits),
+                    issue_count=len(hits),
+                )
+            )
+            continue
+        blocking = any(i.severity == SEVERITY_ERROR for i in hits)
+        reconciled.append(
+            RuleEvaluationRecord(
+                rule_id=rec.rule_id,
+                status="completed",
+                verdict="needs_input" if blocking else "notice",
+                blocks=blocking,
+                issue_count=len(hits),
+            )
+        )
     ec_records = reconciled
     # Readiness and recovery both attribute the handoff error to the model.
     retained = [

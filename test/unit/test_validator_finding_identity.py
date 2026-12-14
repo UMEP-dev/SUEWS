@@ -6,6 +6,7 @@ import ast
 import copy
 from importlib import resources
 from pathlib import Path
+from typing import Any
 
 import pytest
 from validator_parity_corpus import case_names, write_case
@@ -210,10 +211,23 @@ def test_scheduled_setpoint_profile_reports_missing_and_invalid_slot_together() 
         "working_day": day,
         "holiday": {str(step): 20.0 for step in range(1, 145)},
     }
-    report = validate_config(doc, mode="public", forcing="off")
+    # Dev mode retains both slot-scoped findings (missing day warning + promoted invalid-slot error)
+    dev_report = validate_config(doc, mode="dev", forcing="off")
+    dev_profile_issues = [
+        i
+        for i in dev_report.issues
+        if "profile_setpoint_temperature_heating_air" in (i.yaml_path or "")
+        or "profile_setpoint_temperature_heating_air" in i.message
+    ]
+    assert any("144 is missing" in i.message for i in dev_profile_issues), dev_profile_issues
+    dev_hot_errors = [i for i in dev_report.errors if "'hot'" in i.message]
+    assert len(dev_hot_errors) == 1, dev_hot_errors
+
+    # Public mode blocks on both faults as errors
+    pub_report = validate_config(doc, mode="public", forcing="off")
     profile_errors = [
         i
-        for i in report.errors
+        for i in pub_report.errors
         if "profile_setpoint_temperature_heating_air" in (i.yaml_path or "")
         or "profile_setpoint_temperature_heating_air" in i.message
     ]
@@ -239,10 +253,23 @@ def test_scheduled_setpoint_profile_retains_null_and_invalid_slot_together() -> 
         "working_day": day,
         "holiday": {str(step): 20.0 for step in range(1, 145)},
     }
-    report = validate_config(doc, mode="public", forcing="off")
+    # Dev mode retains both slot-scoped findings (null slot + promoted invalid-slot error)
+    dev_report = validate_config(doc, mode="dev", forcing="off")
+    dev_profile_issues = [
+        i
+        for i in dev_report.issues
+        if "profile_setpoint_temperature_heating_air" in (i.yaml_path or "")
+        or "profile_setpoint_temperature_heating_air" in i.message
+    ]
+    assert any("(None)" in i.message for i in dev_profile_issues), dev_profile_issues
+    dev_hot_errors = [i for i in dev_report.errors if "'hot'" in i.message]
+    assert len(dev_hot_errors) == 1, dev_hot_errors
+
+    # Public mode blocks on both faults as errors
+    pub_report = validate_config(doc, mode="public", forcing="off")
     profile_errors = [
         i
-        for i in report.errors
+        for i in pub_report.errors
         if "profile_setpoint_temperature_heating_air" in (i.yaml_path or "")
         or "profile_setpoint_temperature_heating_air" in i.message
     ]
@@ -523,10 +550,55 @@ def test_written_path_preserves_public_alias_in_current_document(
 
 def test_issue_code_equals_rule_id_with_legacy_alias_and_phase_free_findings() -> None:
     """Every finding has ``code == rule_id``, keeps ``legacy_code``, and omits ``phase`` in ``findings``."""
-    from supy.data_model.validation import resolve_legacy_code  # ruff: ignore[import-outside-top-level]
+    from collections import defaultdict  # ruff: ignore[import-outside-top-level]
+    import json  # ruff: ignore[import-outside-top-level]
+
+    from supy.data_model.validation import (  # ruff: ignore[import-outside-top-level]
+        resolve_legacy_code,
+    )
 
     assert resolve_legacy_code("A.MISSING_PARAM") == "schema_completeness"
     assert resolve_legacy_code("A.FORCING") == "forcing_data"
+    assert resolve_legacy_code("C.VALIDATION_SUMMARY") == "validation_summary"
+    assert resolve_legacy_code("LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR") == "land_cover"
+    assert resolve_legacy_code("MODE.DEV.EXPERIMENTAL_FEATURE") == "experimental_features"
+    assert resolve_legacy_code("B.PIPELINE.SPELLING_CLASH") == "spelling_clash"
+    # Ambiguous multi-rule legacy code returns unchanged
+    assert (
+        resolve_legacy_code("C.CONFIG_CONSISTENCY.ENGINE_CONTRACT")
+        == "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT"
+    )
+
+    # Every unambiguous emitted (legacy_code -> rule_id) pair in the parity corpus resolves accurately
+    snapshot_path = (
+        Path(__file__).resolve().parents[1]
+        / "fixtures"
+        / "validator_parity"
+        / "snapshot.json"
+    )
+    snap = json.loads(snapshot_path.read_text(encoding="utf-8"))
+    by_legacy: dict[str, set[str]] = defaultdict(set)
+
+    def _collect(obj: Any) -> None:
+        if isinstance(obj, dict):
+            lc = obj.get("legacy_code")
+            rc = obj.get("rule_id") or obj.get("code")
+            if isinstance(lc, str) and isinstance(rc, str):
+                by_legacy[lc].add(rc)
+            for val in obj.values():
+                _collect(val)
+        elif isinstance(obj, list):
+            for val in obj:
+                _collect(val)
+
+    _collect(snap)
+    for legacy_code, targets in sorted(by_legacy.items()):
+        if len(targets) == 1:
+            expected_rule = next(iter(targets))
+            assert resolve_legacy_code(legacy_code) == expected_rule, (
+                legacy_code,
+                expected_rule,
+            )
 
     doc = _sample_dict()
     doc["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] = {"value": 0.9}
@@ -550,8 +622,12 @@ def test_issue_code_equals_rule_id_with_legacy_alias_and_phase_free_findings() -
 def test_library_and_cli_json_emit_identical_phase_free_findings(tmp_path: Path) -> None:
     """``validate_config`` and ``suews validate --format json`` list identical phase-free findings."""
     import json  # ruff: ignore[import-outside-top-level]
+
     from click.testing import CliRunner  # ruff: ignore[import-outside-top-level]
-    from supy.cmd.validate_config import cli as validate_cli  # ruff: ignore[import-outside-top-level]
+
+    from supy.cmd.validate_config import (  # ruff: ignore[import-outside-top-level]
+        cli as validate_cli,
+    )
 
     doc = _sample_dict()
     doc["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] = {"value": 0.9}
@@ -654,7 +730,9 @@ def test_active_paved_missing_field_and_structured_model_validators() -> None:
 
     cfg = SUEWSConfig.from_dict(_sample_dict())
     cfg.sites[0].properties.irrigation.daywat.monday = 1.0
-    object.__setattr__(cfg.sites[0].properties.irrigation.faut, "value", 1.5)
+    object.__setattr__(  # ruff: ignore[unnecessary-dunder-call]
+        cfg.sites[0].properties.irrigation.faut, "value", 1.5
+    )
     with pytest.raises(StructuredRuleError) as exc_info:
         cfg.validate_scheme_gated_parameters()
     assert any(
@@ -675,3 +753,115 @@ def test_active_paved_missing_field_and_structured_model_validators() -> None:
     ]
     assert asn_evals
     assert any(rec.get("issue_count", 0) >= 1 and rec.get("blocks") for rec in asn_evals), asn_evals
+
+
+def test_r1_review_regressions_blocked_ec_and_startup_json(
+    tmp_path: Path,
+) -> None:
+    """Blocked engine-contract records keep skipped status and startup/older CLI JSON expose phase-free findings."""
+    import json  # ruff: ignore[import-outside-top-level]
+
+    from click.testing import CliRunner  # ruff: ignore[import-outside-top-level]
+
+    from supy.cmd.validate_config import (  # ruff: ignore[import-outside-top-level]
+        cli as validate_cli,
+    )
+
+    # 1. Fully blocked engine-contract rule keeps status='skipped' and blocked_by after reconciliation
+    blocked_doc = _sample_dict()
+    blocked_doc["sites"][0]["properties"]["land_cover"] = []
+    blocked_report = validate_config(blocked_doc, mode="dev", forcing="off")
+    drainage_evals = [
+        rec
+        for rec in blocked_report.rule_evaluations
+        if isinstance(rec, dict) and rec.get("rule_id") == "drainage_blocks_present"
+    ]
+    assert drainage_evals, blocked_report.rule_evaluations
+    assert any(
+        rec.get("status") == "skipped"
+        and "sites[0].properties.land_cover" in (rec.get("blocked_by") or [])
+        for rec in drainage_evals
+    ), drainage_evals
+
+    # 2. Startup malformed YAML (public), policy stop with clash, and older-schema dry-run expose phase-free findings
+    runner = CliRunner()
+    bad_yaml = tmp_path / "broken.yml"
+    bad_yaml.write_text("model: [unterminated\n", encoding="utf-8")
+    res_pub = runner.invoke(
+        validate_cli, ["--mode", "public", "--format", "json", str(bad_yaml)]
+    )
+    assert res_pub.exit_code == 1, res_pub.output
+    env_pub = json.loads(res_pub.stdout)
+    assert env_pub["errors"][0]["code"] == "yaml_read_failed"
+    assert env_pub["errors"][0]["rule_id"] == "yaml_parse_error"
+    assert env_pub["data"]["findings"]
+    assert all("phase" not in f for f in env_pub["data"]["findings"])
+
+    clash_doc = _sample_dict()
+    clash_doc["model"]["physics"]["stebbs"]["enabled"] = {"value": True}
+    clash_doc["model"]["physics"]["snow_use"] = 0
+    clash_path = tmp_path / "policy_clash.yml"
+    clash_path.write_text(yaml.safe_dump(clash_doc, sort_keys=False), encoding="utf-8")
+    res_clash = runner.invoke(
+        validate_cli,
+        ["--mode", "public", "--stop-on-error", "--format", "json", str(clash_path)],
+    )
+    assert res_clash.exit_code == 1, res_clash.output
+    env_clash = json.loads(res_clash.stdout)
+    assert env_clash["errors"][0]["code"] == "experimental_features_restricted"
+    assert env_clash["errors"][0]["rule_id"] == "experimental_features"
+    assert any(
+        e.get("code") == "spelling_clash"
+        and e.get("legacy_code") == "A.PIPELINE.SPELLING_CLASH"
+        for e in env_clash["errors"]
+    ), env_clash["errors"]
+    assert env_clash["data"]["findings"]
+    assert all("phase" not in f for f in env_clash["data"]["findings"])
+
+    older_bad = tmp_path / "older_recursive.yml"
+    older_bad.write_text("a: &a [*a]\n", encoding="utf-8")
+    res_older = runner.invoke(
+        validate_cli,
+        ["--dry-run", "--schema-version", "2026.5", "--format", "json", str(older_bad)],
+    )
+    assert res_older.exit_code == 1, res_older.output
+    env_older = json.loads(res_older.stdout)
+    older_findings = env_older["data"]["files"][0]["findings"]
+    assert older_findings
+    assert older_findings[0]["code"] == "invalid_document"
+    assert all("phase" not in f for f in older_findings)
+
+
+def test_r1_review_regressions_hourly_profiles_and_scalar_paths() -> None:
+    """Non-finite snow/irrigation hourly profiles and scalar checks route to exact catalogue rules and paths."""
+    from supy.data_model.core.config import SUEWSConfig  # ruff: ignore[import-outside-top-level]
+    from supy.data_model.core.field_errors import StructuredRuleError  # ruff: ignore[import-outside-top-level]
+
+    # 1. Non-finite snow and irrigation hourly profiles receive hourly_profile_complete identity
+    cfg = SUEWSConfig.from_dict(_sample_dict())
+    cfg.sites[0].properties.snow.snow_profile_24hr.working_day["1"] = float("nan")
+    cfg.sites[0].properties.irrigation.wuprofa_24hr.working_day["1"] = float("inf")
+    with pytest.raises(StructuredRuleError) as prof_exc:
+        cfg.validate_scheme_gated_parameters()
+    snow_hits = [
+        f for f in prof_exc.value.findings if "snow.snow_profile_24hr" in (f.path or "")
+    ]
+    irr_hits = [
+        f for f in prof_exc.value.findings if "irrigation.wuprofa_24hr" in (f.path or "")
+    ]
+    assert snow_hits and all(f.rule_id == "hourly_profile_complete" for f in snow_hits), snow_hits
+    assert irr_hits and all(f.rule_id == "hourly_profile_complete" for f in irr_hits), irr_hits
+
+    # 2. Site name matching another scalar name does not misattribute site_scheme_scalars_present path
+    scalar_cfg = SUEWSConfig.from_dict(_sample_dict())
+    scalar_cfg.model.physics.storage_heat = 6
+    scalar_cfg.sites[0].name = "z0m_in"
+    object.__setattr__(  # ruff: ignore[unnecessary-dunder-call]
+        scalar_cfg.sites[0].properties, "lambda_c", None
+    )
+    with pytest.raises(StructuredRuleError) as scalar_exc:
+        scalar_cfg.validate_scheme_gated_parameters()
+    lc_hits = [
+        f for f in scalar_exc.value.findings if f.rule_id == "site_scheme_scalars_present"
+    ]
+    assert lc_hits and all(f.path == "sites[0].properties.lambda_c" for f in lc_hits), lc_hits

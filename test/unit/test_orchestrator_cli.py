@@ -247,7 +247,9 @@ def test_module_abc_c_rejection_keeps_diagnosis_and_last_b_yaml(
     assert [p["phase"] for p in sidecar["phases"]] == ["A", "B", "C"]
     assert [p["phase"] for p in sidecar["phases"] if p["status"] == "FAILED"] == ["C"]
     assert any(
-        i["code"].startswith("C.PYDANTIC") and "bogus_extra_param" in i["yaml_path"]
+        i["code"] == "pydantic_model"
+        and str(i.get("legacy_code", "")).startswith("C.PYDANTIC")
+        and "bogus_extra_param" in i["yaml_path"]
         for i in sidecar["phases"][2]["issues"]
     )
 

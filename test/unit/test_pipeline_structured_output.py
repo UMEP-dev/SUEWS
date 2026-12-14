@@ -54,8 +54,9 @@ def test_phase_a_emits_json_sidecar(tmp_path, sample_yaml_path):
         assert issue["phase"] == "A"
         assert "severity" in issue
         assert "code" in issue
-        # Phase A codes always start with "A."
-        assert issue["code"].startswith("A.")
+        # Phase A issues carry a canonical code and an "A." legacy code
+        assert issue["code"]
+        assert str(issue.get("legacy_code", issue["code"])).startswith("A.")
     text = report_file.read_text(encoding="utf-8")
     if payload["status"] == "FAILED":
         assert "# Validation stopped at: Completeness Check" in text
@@ -160,8 +161,13 @@ def test_phase_c_emits_structured_pydantic_errors_for_bad_config(tmp_path):
         pydantic_report.read_text(encoding="utf-8")
     )
     # At least one issue should be a structured Pydantic error.
-    pydantic_codes = [i["code"] for i in payload["issues"] if i["code"].startswith("C.PYDANTIC.")]
-    assert pydantic_codes, "Expected at least one C.PYDANTIC.* issue"
+    pydantic_codes = [
+        (i["code"], i.get("legacy_code"))
+        for i in payload["issues"]
+        if i["code"] == "pydantic_model"
+        and str(i.get("legacy_code", "")).startswith("C.PYDANTIC.")
+    ]
+    assert pydantic_codes, "Expected at least one pydantic_model / C.PYDANTIC.* issue"
 
 
 def test_phase_c_reports_unknown_key_path_and_legacy_suggestion(
@@ -188,7 +194,8 @@ def test_phase_c_reports_unknown_key_path_and_legacy_suggestion(
     strict_issues = [
         issue
         for issue in report.issues
-        if issue.code == "C.PYDANTIC.EXTRA_FORBIDDEN"
+        if issue.code == "pydantic_model"
+        and issue.raw_code == "C.PYDANTIC.EXTRA_FORBIDDEN"
     ]
     assert len(strict_issues) == 1
     assert strict_issues[0].yaml_path == "model.physics.WaterUseMethod"

@@ -1671,7 +1671,7 @@ def run_phase_a(
         if not Path(uptodate_file).is_file():
             phase_report.yaml_out = None
         if _invalid_fields_out is None and any(
-            issue.code
+            issue.raw_code
             in {
                 "VALIDATOR.INVALID_FIELD_VALUE",
                 "VALIDATOR.RULE_SKIPPED.VERTICAL_LAYER_DIMENSIONS",

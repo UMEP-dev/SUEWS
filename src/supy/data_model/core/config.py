@@ -2955,24 +2955,18 @@ class SUEWSConfig(DataModelBase):
                 fname: _unwrap_value(getattr(props, fname, None))
                 for fname in scalar_active
             }
-            for msg in check_site_scheme_scalars(
-                scalar_values, scalar_active, site_name
-            ):
-                matched_field = next(
-                    (fname for fname in scalar_active if fname in msg), None
-                )
-                findings.append(
-                    RuleFinding(
-                        rule_id="site_scheme_scalars_present",
-                        message=msg,
-                        path=(
-                            f"sites[{i}].properties.{matched_field}"
-                            if matched_field
-                            else f"sites[{i}].properties"
-                        ),
-                        site_index=i,
+            for fname, active in scalar_active.items():
+                for msg in check_site_scheme_scalars(
+                    {fname: scalar_values[fname]}, {fname: active}, site_name
+                ):
+                    findings.append(
+                        RuleFinding(
+                            rule_id="site_scheme_scalars_present",
+                            message=msg,
+                            path=f"sites[{i}].properties.{fname}",
+                            site_index=i,
+                        )
                     )
-                )
 
             # 6. IrrigationParams (faut + hourly profiles)
             irr = getattr(props, "irrigation", None)
@@ -3017,9 +3011,9 @@ class SUEWSConfig(DataModelBase):
             # Profiles from parts 6-8 must be finite even when inactive.
             for name, _, days in self._hourly_profiles(props):
                 prof_rule = (
-                    "irrigation_engine_inputs_present"
-                    if name.startswith("irrigation.")
-                    else "anthropogenic_emission_inputs_present"
+                    "anthropogenic_emission_inputs_present"
+                    if name.startswith("anthropogenic_emissions.")
+                    else "hourly_profile_complete"
                 )
                 for msg in profile_finiteness(days, f"{site_name}: {name}"):
                     findings.append(
@@ -4783,7 +4777,7 @@ class SUEWSConfig(DataModelBase):
             if kind == CRITICAL_PHYSICS_NULL
         ]
 
-    def _check_critical_null_physics_params(self) -> List[str]:
+    def _check_critical_null_physics_params(self) -> list[str]:
         """
         Check for critical null physics parameters that would cause runtime crashes.
 

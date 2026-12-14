@@ -630,6 +630,7 @@ def test_supported_soil_aliases_preserve_required_null_rejection(
     updated = tmp_path / f"updated_{path.name}"
     assert all(
         issue["code"] != "C.PIPELINE.EXCEPTION"
+        and issue.get("legacy_code") != "C.PIPELINE.EXCEPTION"
         for phase in sidecar["phases"]
         for issue in phase["issues"]
     )

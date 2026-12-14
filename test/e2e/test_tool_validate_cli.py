@@ -68,6 +68,11 @@ def test_real_cli_validate_config_valid_struct_science_and_public_mode(
     # advisories as they are (gh#2680). The config still validates.
     assert valid_env["status"] == "warning", valid_env
     assert [w.get("issue_code") for w in valid_env["warnings"]] == [
+        "land_cover",
+        "land_cover",
+        "morphology",
+    ], valid_env["warnings"]
+    assert [w.get("legacy_code") for w in valid_env["warnings"]] == [
         "LAND_COVER.LAND_COVER_EVETR",
         "LAND_COVER.LAND_COVER_BSOIL",
         "LAND_COVER.BLDGS_FAIBLDG",
@@ -156,8 +161,10 @@ def test_real_cli_validate_config_valid_struct_science_and_public_mode(
     assert warn_env["data"]["is_valid"] is True
     assert any(
         isinstance(w, dict)
-        and w.get("phase") == "B"
-        and w.get("issue_code") == "SEASONAL.MODEL_CONTROL_START_TIME"
+        and "phase" not in w
+        and w.get("issue_code") == "seasonal_bounds_unavailable"
+        and w.get("rule_id") == "seasonal_bounds_unavailable"
+        and w.get("legacy_code") == "SEASONAL.MODEL_CONTROL_START_TIME"
         for w in warn_env["warnings"]
     ), warn_env["warnings"]
 

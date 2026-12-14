@@ -35,11 +35,18 @@ def _simulation(sample_config_loaded, original_hourly, tstep):
 
 def _assert_readiness_conflict(report, initial, target):
     assert report.verdict == "cannot_run"
-    (issue,) = [i for i in report.errors if i.code == "A.FORCING.TIMESTEP"]
+    (issue,) = [
+        i
+        for i in report.errors
+        if i.code == "forcing_data" and i.raw_code == "A.FORCING.TIMESTEP"
+    ]
     assert issue.yaml_path == "model.control.tstep"
     assert issue.rule_id == "forcing_data"
     assert issue.verdict == "needs_input"
-    assert not any(i.code == "A.FORCING.RUN_PERIOD" for i in report.errors)
+    assert not any(
+        i.code == "run_period" or i.raw_code == "A.FORCING.RUN_PERIOD"
+        for i in report.errors
+    )
     records = report.rule_evaluations
     (forcing,) = [r for r in records if r["rule_id"] == "forcing_data"]
     assert forcing["blocks"] and forcing["issue_count"] == 1
@@ -216,7 +223,8 @@ def test_readiness_reports_same_cadence_error(sample_config_loaded, original_hou
     uncovered = sim.check_readiness(start_date="2011-12-31", end_date="2012-01-01")
     assert uncovered.verdict == "cannot_run"
     (issue,) = uncovered.errors
-    assert issue.code == "A.FORCING.RUN_PERIOD"
+    assert issue.code == "run_period"
+    assert issue.raw_code == "A.FORCING.RUN_PERIOD"
     assert issue.yaml_path == "model.control.start_time"
     assert issue.rule_id == "run_period"
 

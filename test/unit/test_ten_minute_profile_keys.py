@@ -652,7 +652,8 @@ def test_standalone_model_check_refuses_legacy_ten_minute_profile_aliases(
     )
     assert report_c.has_errors
     assert any(
-        issue.code == "C.PYDANTIC.EXTRA_FORBIDDEN"
+        issue.code == "pydantic_model"
+        and issue.raw_code == "C.PYDANTIC.EXTRA_FORBIDDEN"
         and alias in f"{issue.message} {issue.yaml_path}"
         for issue in report_c.issues
     ), report_c.issues

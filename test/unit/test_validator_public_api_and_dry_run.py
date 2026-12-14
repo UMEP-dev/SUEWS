@@ -1444,10 +1444,14 @@ def test_validate_config_preserves_explicit_optional_nulls_and_loaded_yaml_base_
     assert path_rep.is_valid, path_rep.to_text()
     assert obj_rep.is_valid, obj_rep.to_text()
     assert not any(
-        w.code == "SEASONAL.MODEL_CONTROL_START_TIME" for w in path_rep.warnings
+        w.code == "seasonal_bounds_unavailable"
+        or w.raw_code == "SEASONAL.MODEL_CONTROL_START_TIME"
+        for w in path_rep.warnings
     )
     assert not any(
-        w.code == "SEASONAL.MODEL_CONTROL_START_TIME" for w in obj_rep.warnings
+        w.code == "seasonal_bounds_unavailable"
+        or w.raw_code == "SEASONAL.MODEL_CONTROL_START_TIME"
+        for w in obj_rep.warnings
     )
 
 

@@ -222,7 +222,10 @@ def test_existing_setpoint_rule_owns_missing_scalar(document):
 def test_r3_inactive_switch_placeholders(document, mode, master, placeholders):
     document["model"]["physics"]["stebbs"] = master | placeholders
     report = supy.validate_config(document, mode=mode)
-    assert not any(i.code == "VALIDATOR.INVALID_FIELD_VALUE" for i in report.issues)
+    assert not any(
+        i.code == "invalid_field_value" or i.raw_code == "VALIDATOR.INVALID_FIELD_VALUE"
+        for i in report.issues
+    )
     assert not any(
         i.rule_id == "option_dependencies" and "TBD" in i.message for i in report.issues
     )

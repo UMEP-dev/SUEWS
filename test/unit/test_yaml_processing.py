@@ -776,7 +776,8 @@ sites:
             )
             self.assertIsInstance(result, PhaseReport)
             self.assertTrue(result.has_errors)
-            self.assertEqual(result.issues[0].code, "A.PIPELINE.FILE_NOT_FOUND")
+            self.assertEqual(result.issues[0].code, "file_not_found")
+            self.assertEqual(result.issues[0].raw_code, "A.PIPELINE.FILE_NOT_FOUND")
 
             # Test with invalid YAML -> A.PIPELINE.YAML_PARSE_ERROR
             invalid_yaml = os.path.join(temp_dir, "invalid.yml")
@@ -788,7 +789,8 @@ sites:
             )
             self.assertIsInstance(result, PhaseReport)
             self.assertTrue(result.has_errors)
-            self.assertEqual(result.issues[0].code, "A.PIPELINE.YAML_PARSE_ERROR")
+            self.assertEqual(result.issues[0].code, "yaml_parse_error")
+            self.assertEqual(result.issues[0].raw_code, "A.PIPELINE.YAML_PARSE_ERROR")
 
 class TestEndToEndWorkflow(unittest.TestCase):
     """Comprehensive end-to-end workflow testing."""

@@ -167,10 +167,26 @@ def _older_schema_errors(file_path: Path, schema: dict, first_phase: str = "A") 
 def _dry_run_older_schema_result(file_path: Path, schema: dict, first_phase: str) -> dict:
     """:func:`_older_schema_errors` in the dry run's per-file shape."""
     errors = [err.to_dict() for err in _older_schema_errors(file_path, schema, first_phase)]
+    findings = []
+    for err in errors:
+        details = err.get("details") if isinstance(err.get("details"), dict) else {}
+        code = details.get("issue_code") or err.get("code_name") or str(err.get("code") or "")
+        entry = {
+            "severity": "ERROR",
+            "code": code,
+            "message": err.get("message", ""),
+            "yaml_path": err.get("field") or None,
+        }
+        if details.get("rule_id"):
+            entry["rule_id"] = details["rule_id"]
+        if details.get("legacy_code"):
+            entry["legacy_code"] = details["legacy_code"]
+        findings.append(entry)
     return {
         "file": str(file_path),
         "valid": not errors,
         "verdict": "cannot_run" if errors else "partial",
+        "findings": findings,
         "errors": errors,
         "warnings": [],
         "error_count": len(errors),
@@ -1179,6 +1195,8 @@ def _emit_pipeline_startup_error(
     extra_errors: Optional[list[dict]] = None,
     issue_code: str | None = None,
     legacy_code: str | None = None,
+    rule_id: str | None = None,
+    findings: list[dict] | None = None,
 ) -> int:
     """Emit an early pipeline error before phase reports exist.
 
@@ -1187,8 +1205,12 @@ def _emit_pipeline_startup_error(
     """
     payload_data = dict(data) if data else {}
     payload_data.setdefault("verdict", verdict)
+    if findings is not None:
+        payload_data["findings"] = findings
     if out_format == "json":
         error = {"message": message, "code": code}
+        if rule_id:
+            error["rule_id"] = rule_id
         raw_issue_code = legacy_code or issue_code or ""
         if issue_code == "yaml_parse_error" or raw_issue_code.endswith(
             ".PIPELINE.YAML_PARSE_ERROR"
@@ -1353,27 +1375,42 @@ def _execute_pipeline(
                     code="yaml_read_failed",
                     issue_code=refusal_issue.code if refusal_issue else None,
                     legacy_code=refusal_issue.legacy_code if refusal_issue else None,
+                    rule_id=refusal_issue.rule_id if refusal_issue else None,
+                    findings=(
+                        [refusal_issue.to_finding_dict()]
+                        if refusal_issue is not None
+                        else []
+                    ),
                     data={"file": str(user_yaml_file)},
                 )
             if not continue_on_error:
                 # The run stops here, so each value written in two places is
                 # listed beside the policy error, as the library lists it.
                 clash_errors = [
-                    {
-                        "message": issue.message,
-                        "code": issue.code,
-                        "rule_id": issue.rule_id,
-                        "yaml_path": issue.yaml_path,
-                    }
-                    for issue in gate_clash_issues
+                    issue.to_finding_dict() for issue in gate_clash_issues
                 ]
                 if out_format == "json":
+                    from ..data_model.validation.engine import (  # ruff: ignore[import-outside-top-level]
+                        build_experimental_feature_issues,
+                    )
+
+                    startup_policy_issues = build_experimental_feature_issues(
+                        prepared.document if prepared else preloaded_user_data,
+                        mode=mode,
+                        phase=pipeline[0],
+                    )
+                    startup_findings = [
+                        *(issue.to_finding_dict() for issue in startup_policy_issues),
+                        *clash_errors,
+                    ]
                     return _emit_pipeline_startup_error(
                         "Configuration contains experimental features restricted in public mode.",
                         out_format=out_format,
                         command=command_str,
                         started_at=started_at,
                         code="experimental_features_restricted",
+                        rule_id="experimental_features",
+                        findings=startup_findings,
                         data={
                             "file": str(user_yaml_file),
                             "mode": mode,

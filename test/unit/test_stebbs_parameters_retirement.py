@@ -489,7 +489,8 @@ def test_setpoint_scheduled_bounds_warn_while_invalid_values_error() -> None:
         bad_results = check_profiles(context)
         assert len(bad_results) == 2
         assert {r.parameter for r in bad_results} == {
-            f"building_archetype.{key}" for key in params
+            "building_archetype.profile_setpoint_temperature_heating_air.working_day.1",
+            "building_archetype.profile_setpoint_temperature_cooling_air.holiday.144",
         }
         assert all(r.status == "ERROR" for r in bad_results)
 

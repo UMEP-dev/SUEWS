@@ -545,7 +545,8 @@ def test_explicit_label_loader_routes(label, release, tmp_path):
         notices = [
             issue
             for issue in result.warnings
-            if issue.code.endswith(".SCHEMA_CONVERTED")
+            if issue.code == "schema_converted"
+            and issue.raw_code.endswith(".SCHEMA_CONVERTED")
         ]
         assert len(notices) == 1
         assert notices[0].message.splitlines()[0] == expected_notice
@@ -761,7 +762,9 @@ def test_null_label_current_success_and_legacy_refusal(tmp_path):
                 "config_runnable" if document is current else "cannot_run"
             )
             assert not any(
-                issue.code.endswith(".SCHEMA_CONVERTED") for issue in report.warnings
+                issue.code == "schema_converted"
+                or issue.raw_code.endswith(".SCHEMA_CONVERTED")
+                for issue in report.warnings
             )
 
 
@@ -874,8 +877,10 @@ def test_qf_wrapper_reference_inference_and_preservation(shape, key, tmp_path):
         report = validate_config(value)
         assert report.verdict == "config_runnable"
         notices = [
-            issue.message for issue in report.warnings
-            if issue.code.endswith(".SCHEMA_CONVERTED")
+            issue.message
+            for issue in report.warnings
+            if issue.code == "schema_converted"
+            and issue.raw_code.endswith(".SCHEMA_CONVERTED")
         ]
         assert len(notices) == 1
         assert notices[0].splitlines().count(expected_advisory) == 1
@@ -1562,7 +1567,8 @@ def test_r9_validate_mapping_before_thaw(kind, monkeypatch):
     monkeypatch.setattr(engine, "thaw_copy", unexpected_copy)
     report = supy.validate_config(data)
     assert report.verdict == "cannot_run"
-    assert [i.code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
+    assert [i.code for i in report.errors] == ["invalid_document"]
+    assert [i.raw_code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
     assert message in report.errors[0].message
 
 
@@ -1580,7 +1586,8 @@ def test_r14_excess_repeats_before_copy(route, monkeypatch):
     if route is validate_config:
         report = route({"rows": [row, row, row]})
         assert report.verdict == "cannot_run"
-        assert [i.code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
+        assert [i.code for i in report.errors] == ["invalid_document"]
+        assert [i.raw_code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
         assert "aliases expand" in report.errors[0].message
     else:
         with pytest.raises((ValueError, YamlUpgradeError), match="aliases expand"):
@@ -1641,7 +1648,8 @@ def test_r9_validate_yaml(tmp_path, recursive):
     message = "recursive alias" if recursive else "nesting depth"
     report = supy.validate_config(path)
     assert report.verdict == "cannot_run"
-    assert [i.code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
+    assert [i.code for i in report.errors] == ["invalid_document"]
+    assert [i.raw_code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
     assert message in report.errors[0].message
 
 
@@ -1769,7 +1777,8 @@ def test_r9_validation_rejects_indirect_merge_cycle(tmp_path):
     path.write_text("a: &a {<<: {<<: *a}}", encoding="utf-8")
     report = supy.validate_config(path)
     assert report.verdict == "cannot_run"
-    assert [i.code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
+    assert [i.code for i in report.errors] == ["invalid_document"]
+    assert [i.raw_code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
     assert "recursive alias" in report.errors[0].message
 
 
@@ -2115,7 +2124,8 @@ def test_r20_key_depth_boundary(tmp_path):
     data = {key: 1}
     report = validate_config(data)
     assert report.verdict == "cannot_run"
-    assert [i.code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
+    assert [i.code for i in report.errors] == ["invalid_document"]
+    assert [i.raw_code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
     assert "nesting depth" in report.errors[0].message
     for route in (matching_releases, to_current_schema, SUEWSConfig.from_dict):
         with pytest.raises((ValueError, YamlUpgradeError), match=r"nesting (?:is too deep|depth)"):

@@ -1257,7 +1257,9 @@ def test_live_model_stebbs_shared_temps_enforced_under_ehc_and_dyohm() -> None:
             science_fixes="off",
         )
         assert not any(
-            "INVALID_MODEL_STATE" in i.code or "profile_appliance" in i.message
+            i.code == "invalid_model_state"
+            or "INVALID_MODEL_STATE" in i.raw_code
+            or "profile_appliance" in i.message
             for i in rep_unread.errors
         ), f"storage_heat={sh_code} must skip unread profile_appliance: {rep_unread.errors}"
         if sh_code in (5, 6):
@@ -1323,7 +1325,9 @@ def test_phase_a_skips_inactive_vertical_layers_nlayer_and_dimensions(
     )
     assert rep_mem.is_valid, rep_mem.errors
     assert not any(
-        i.code in {"A.NLAYER_LIMIT", "A.DIMENSION_MISMATCH"} for i in rep_mem.issues
+        i.code == "vertical_layer_dimensions"
+        or i.raw_code in {"A.NLAYER_LIMIT", "A.DIMENSION_MISMATCH"}
+        for i in rep_mem.issues
     )
     vl_rec = next(
         rec
@@ -1601,7 +1605,10 @@ def test_ehc_only_skips_spartacus_veg_and_facet_arrays_in_phase_a() -> None:
         ehc_only, pipeline="A", mode="public", forcing="off", science_fixes="off"
     )
     assert rep_ehc.is_valid, rep_ehc.errors
-    assert not any(i.code == "A.DIMENSION_MISMATCH" for i in rep_ehc.issues)
+    assert not any(
+        i.code == "vertical_layer_dimensions" or i.raw_code == "A.DIMENSION_MISMATCH"
+        for i in rep_ehc.issues
+    )
 
     # 2. EHC-only still enforces geometry arrays (height / building_frac).
     ehc_bad_geom = deepcopy(ehc_only)

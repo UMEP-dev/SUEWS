@@ -43,6 +43,7 @@ _AMBIGUOUS_LEGACY_CODES = frozenset({
     "EMISSIONS.NULL_DAY",
     "IRRIGATION.NULL_DAY",
     "LAND_COVER.NULL_DEFAULT",
+    "STEBBS.PROFILE_KEYS",
 })
 
 
@@ -874,6 +875,37 @@ def test_r1_review_regressions_older_schema_dry_run_findings(tmp_path: Path) -> 
     assert malformed_findings[0]["legacy_code"] == "A.PIPELINE.YAML_PARSE_ERROR"
     assert malformed_findings[0]["yaml_path"] is None
     assert all("phase" not in f for f in malformed_findings)
+
+    older_struct = tmp_path / "older_struct.yml"
+    older_struct.write_text("sites: {}\n", encoding="utf-8")
+    res_older_struct = runner.invoke(
+        validate_cli,
+        [
+            "--dry-run",
+            "--schema-version",
+            "2026.5",
+            "--format",
+            "json",
+            str(older_struct),
+        ],
+    )
+    assert res_older_struct.exit_code == 1, res_older_struct.output
+    env_older_struct = json.loads(res_older_struct.stdout)
+    struct_findings = env_older_struct["data"]["files"][0]["findings"]
+    assert struct_findings
+    assert any(
+        f["code"] == "older_schema_validation"
+        and f["rule_id"] == "older_schema_validation"
+        and f["legacy_code"] == "TYPE_ERROR"
+        and "phase" not in f
+        for f in struct_findings
+    ), struct_findings
+    assert any(
+        e.get("issue_code") == "older_schema_validation"
+        and e.get("rule_id") == "older_schema_validation"
+        and e.get("legacy_code") == "TYPE_ERROR"
+        for e in env_older_struct["errors"]
+    ), env_older_struct["errors"]
 
 
 def test_r1_review_regressions_hourly_profiles_and_scalar_paths() -> None:

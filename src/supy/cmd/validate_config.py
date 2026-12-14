@@ -137,6 +137,11 @@ def _older_schema_errors(file_path: Path, schema: dict, first_phase: str = "A") 
                     message=error.message,
                     field=path,
                     location=str(file_path),
+                    details={
+                        "issue_code": "older_schema_validation",
+                        "rule_id": "older_schema_validation",
+                        "legacy_code": code.name,
+                    },
                 )
             )
     except yaml.YAMLError as e:
@@ -171,6 +176,11 @@ def _older_schema_errors(file_path: Path, schema: dict, first_phase: str = "A") 
                 code=ErrorCode.VALIDATION_FAILED,
                 message=str(e),
                 location=str(file_path),
+                details={
+                    "issue_code": "older_schema_validation",
+                    "rule_id": "older_schema_validation",
+                    "legacy_code": ErrorCode.VALIDATION_FAILED.name,
+                },
             )
         )
     return errors

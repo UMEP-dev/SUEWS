@@ -1161,6 +1161,7 @@ def test_a_dry_run_stops_at_the_stage_the_library_stops_at(
         (err.get("issue_code"), err.get("schema_path")) for err in dry_errors
     }
     assert dry_run == {(issue.code, issue.yaml_path) for issue in library.errors}
+    assert len({issue.phase for issue in library.errors}) == 1
 
 
 def test_dry_run_refuses_an_unreadable_label_at_the_entry(tmp_path) -> None:

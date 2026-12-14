@@ -160,10 +160,15 @@ _AMBIGUOUS_LEGACY_CODES: frozenset[str] = frozenset({
     "EMISSIONS.NULL_DAY",
     "IRRIGATION.NULL_DAY",
     "LAND_COVER.NULL_DEFAULT",
+    "STEBBS.PROFILE_KEYS",
 })
 
-# Compatibility alias lookup from unambiguous legacy A./B./C. and pipeline
-# finding codes to canonical rule IDs (scheduled for removal in gh#2624).
+# Scoped compatibility alias lookup from documented high-frequency unambiguous
+# legacy A./B./C. and pipeline finding codes to canonical rule IDs (scheduled
+# for removal in gh#2624). This mapping is intentionally a scoped migration
+# helper rather than an exhaustive injective table over every historical
+# diagnostic string; inspect ``issue.code`` or ``issue.rule_id`` directly on
+# emitted findings.
 LEGACY_CODE_ALIASES: Mapping[str, str] = {
     "A.MISSING_PARAM": "schema_completeness",
     "A.MISSING_PARAM.CRITICAL": "schema_completeness",
@@ -243,6 +248,8 @@ LEGACY_CODE_ALIASES: Mapping[str, str] = {
     "IRRIGATION.DAYWAT_FLAG": "irrigation_weekday_flags",
     "IRRIGATION.ENGINE_INPUT_MISSING": "irrigation_engine_inputs_present",
     "IRRIGATION.FAUT_INVALID": "irrigation_engine_inputs_present",
+    "IRRIGATION.IE_END.OUT_OF_RANGE": "irrigation",
+    "IRRIGATION.IE_START.OUT_OF_RANGE": "irrigation",
     "IRRIGATION.WINDOW_UNPAIRED": "irrigation",
     "LAND_COVER.BLDGS_FAIBLDG": "morphology",
     "LAND_COVER.DRAINAGE.STORAGE_DRAIN_PARAMS": "drainage_blocks_present",
@@ -255,6 +262,7 @@ LEGACY_CODE_ALIASES: Mapping[str, str] = {
     "LAND_COVER.LAND_COVER_EVETR": "land_cover",
     "LAND_COVER.LAND_COVER_GRASS": "land_cover",
     "LAND_COVER.LAND_COVER_PAVED": "land_cover",
+    "LAND_COVER.LAND_COVER_TREE_SFR": "land_cover",
     "LAND_COVER.LAND_COVER_VALIDATION": "land_cover",
     "LAND_COVER.LAND_COVER_WATER": "land_cover",
     "LAND_COVER.MORPHOLOGY.FAI_NOT_POSITIVE": "morphology",
@@ -321,7 +329,6 @@ LEGACY_CODE_ALIASES: Mapping[str, str] = {
     "STEBBS.BLOCKS": "stebbs_blocks_present",
     "STEBBS.INTERNAL_SHADING.INVALID_MODE": "internal_shading",
     "STEBBS.PROFILE_INCOMPLETE": "stebbs_ten_minute_profiles_complete",
-    "STEBBS.PROFILE_KEYS": "ten_minute_profile_keys",
     "STEBBS.REDUCTION_FACTOR_SHADING.OUT_OF_RANGE": "internal_shading",
     "STEBBS.REQUIRED_PARAMETERS": "stebbs_required_parameters",
     "STRUCTURE.SITES": "site_structure",
@@ -353,13 +360,16 @@ _LEGACY_PREFIX_ALIASES: tuple[tuple[str, str], ...] = (
 
 
 def resolve_legacy_code(code: str) -> str:
-    """Resolve an unambiguous legacy ``A.``/``B.``/``C.`` finding code to its canonical ``rule_id``.
+    """Resolve a documented legacy ``A.``/``B.``/``C.`` finding code to its canonical ``rule_id``.
 
-    Ambiguous multi-rule legacy codes (e.g. ``C.PYDANTIC.VALUE_ERROR``,
-    ``C.CONFIG_CONSISTENCY.ENGINE_CONTRACT``, ``LAND_COVER.NULL_DEFAULT``,
-    ``IRRIGATION.NULL_DAY``, ``EMISSIONS.NULL_DAY``, ``C.PIPELINE.EXCEPTION``)
-    are returned unchanged; inspect ``issue.code`` or ``issue.rule_id``
-    directly on emitted findings instead.
+    This is a scoped migration helper (scheduled for removal in gh#2624), not an
+    exhaustive injective mapping across every historical diagnostic code.
+    Ambiguous multi-rule legacy codes (such as ``C.PYDANTIC.VALUE_ERROR``,
+    ``C.CONFIG_CONSISTENCY.ENGINE_CONTRACT``, ``STEBBS.PROFILE_KEYS``,
+    ``LAND_COVER.NULL_DEFAULT``, ``IRRIGATION.NULL_DAY``, ``EMISSIONS.NULL_DAY``,
+    and ``A.``/``B.``/``C.PIPELINE.EXCEPTION``) and unmapped codes are returned
+    unchanged; inspect ``issue.code`` or ``issue.rule_id`` directly on emitted
+    findings instead.
     """
     if code in _AMBIGUOUS_LEGACY_CODES:
         return code

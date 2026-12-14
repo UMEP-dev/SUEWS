@@ -237,3 +237,45 @@ def test_incomplete_verdict_is_not_cached_and_refuses_run(
     with pytest.raises(ValueError, match="dummy_rule"):
         validate_simulation_config_catalogue(cfg)
     assert len(calls) == 2
+
+
+def test_run_bypasses_cache_when_missing_bounds_depend_on_forcing_file(
+    tmp_path: Path,
+) -> None:
+    """Replacing a forcing file at the same path re-evaluates year-dependent rules."""
+    clear_simulation_validation_cache()
+    forcing_path = tmp_path / "forcing.txt"
+    header = (
+        "iy id it imin qn qh qe qs qf U RH Tair pres rain kdown "
+        "snow ldown fcld wuh sm lai kdiff kdir wdir\n"
+    )
+    row_tpl = (
+        "{year} 1 {hour} 0 -999 -999 -999 -999 -999 4.0 80.0 10.0 "
+        "100.0 0 0.0 -999 -999 -999 -999 -999 -999 -999 -999 -999\n"
+    )
+    forcing_path.write_text(
+        header
+        + row_tpl.format(year=2012, hour=1)
+        + row_tpl.format(year=2012, hour=2),
+        encoding="utf-8",
+    )
+
+    data = _load_sample_dict()
+    data["model"]["control"]["start_time"] = None
+    data["model"]["control"]["end_time"] = None
+    data["model"]["control"]["forcing"]["file"] = {"value": str(forcing_path)}
+    # Enable irrigation so ie_end=366 is validated: valid in leap year 2012, invalid in 2013.
+    data["sites"][0]["properties"]["irrigation"]["daywat"]["monday"] = 1.0
+    cfg = SUEWSConfig.from_dict(data)
+
+    validate_simulation_config_catalogue(cfg)
+
+    forcing_path.write_text(
+        header
+        + row_tpl.format(year=2013, hour=1)
+        + row_tpl.format(year=2013, hour=2),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match=r"366|ie_end|irrigation"):
+        validate_simulation_config_catalogue(cfg)

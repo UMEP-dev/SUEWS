@@ -1721,6 +1721,35 @@ def _format_run_refusal(verdict: str, blocking_lines: Sequence[str]) -> str:
     return f"{header}\n{body}"
 
 
+def _unwrap_ref_or_value(value: Any) -> Any:
+    if hasattr(value, "value"):
+        return value.value
+    if isinstance(value, Mapping) and "value" in value:
+        return value["value"]
+    return value
+
+
+def _depends_on_external_forcing_dates(config: SUEWSConfig) -> bool:
+    """Return True when Phase B may read external forcing files for missing dates."""
+    model = getattr(config, "model", None)
+    control = getattr(model, "control", None) if model is not None else None
+    if control is None:
+        return False
+    start_time = _unwrap_ref_or_value(getattr(control, "start_time", None))
+    end_time = _unwrap_ref_or_value(getattr(control, "end_time", None))
+    if start_time is not None and end_time is not None:
+        return False
+    forcing = getattr(control, "forcing", None)
+    forcing_file = (
+        _unwrap_ref_or_value(getattr(forcing, "file", None))
+        if forcing is not None
+        else None
+    )
+    if forcing_file in (None, "", []):
+        forcing_file = _unwrap_ref_or_value(getattr(control, "forcing_file", None))
+    return forcing_file not in (None, "", [])
+
+
 def validate_simulation_config_catalogue(
     config: SUEWSConfig,
     *,
@@ -1730,7 +1759,8 @@ def validate_simulation_config_catalogue(
 
     Acts on the same ``config_runnable`` verdict as ``validate_config`` (with
     resolved Pydantic defaults preserved to match ``SUEWSSimulation.check_readiness``),
-    blocks only on blocking issues, and caches verdicts by configuration content hash.
+    blocks only on blocking issues, and caches verdicts by configuration content hash
+    when validation does not depend on external forcing files for missing run bounds.
     """
     from ..core import exit_gate  # ruff: ignore[import-outside-top-level]
     from .engine import ValidationEngine  # ruff: ignore[import-outside-top-level]
@@ -1739,8 +1769,11 @@ def validate_simulation_config_catalogue(
         return
 
     mode_norm = str(mode).lower()
-    cfg_hash = config_validation_hash(config)
-    cache_key = (cfg_hash, mode_norm) if cfg_hash is not None else None
+    if _depends_on_external_forcing_dates(config):
+        cache_key = None
+    else:
+        cfg_hash = config_validation_hash(config)
+        cache_key = (cfg_hash, mode_norm) if cfg_hash is not None else None
 
     if cache_key is not None:
         with _RUN_CATALOGUE_CACHE_LOCK:

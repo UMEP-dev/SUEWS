@@ -3183,7 +3183,12 @@ def _two_band_total(scaled: Sequence[ScaledTest]) -> float:
     return sum(item.scaled_cpu_seconds for item in scaled)
 
 
-def _base_lane_rejection(lane: str, base_artefacts: Sequence[ArtefactTests]) -> str | None:
+def _base_lane_rejection(
+    lane: str,
+    base_artefacts: Sequence[ArtefactTests],
+    head_artefacts: Sequence[ArtefactTests] = (),
+    changed_files: set[str] | frozenset[str] = frozenset(),
+) -> str | None:
     """Say why a base lane's artefacts cannot be one run's measurement of the lane."""
     if not base_artefacts:
         return f"no {lane} artefacts in the base run"
@@ -3197,16 +3202,60 @@ def _base_lane_rejection(lane: str, base_artefacts: Sequence[ArtefactTests]) -> 
             f"{len(unsharded)} unsharded {lane} artefacts in the base run "
             "(expected one per run)"
         )
-    measured_ids = Counter(
+    measured_ids = [
         test.node_id for art in base_artefacts for test in art.tests if test.measured
-    )
-    repeated = sum(1 for count in measured_ids.values() if count > 1)
+    ]
+    # Spellings such as ``./test/x.py::t`` and ``test/x.py::t`` are one test.
+    counts = Counter(cost_markers._norm_node_key(node_id) for node_id in measured_ids)
+    repeated = sum(1 for count in counts.values() if count > 1)
     if repeated:
         # Repeated records would count twice towards the reference minimum
         # and the runner factor, so one cheap reference copied five times
         # could shrink the factor and inflate the base total.
         return f"{repeated} test(s) measured more than once in the base run"
+    outside = _base_only_tests_outside_changes(
+        measured_ids, head_artefacts, changed_files
+    )
+    if outside:
+        return (
+            f"{outside} test(s) measured only in the base run, outside the pull "
+            "request's changed test files (the two runs did not select the same tests)"
+        )
     return None
+
+
+def _base_only_tests_outside_changes(
+    base_measured_ids: Iterable[str],
+    head_artefacts: Sequence[ArtefactTests],
+    changed_files: set[str] | frozenset[str],
+) -> int:
+    """Count base-run tests the pull request cannot account for (#2828).
+
+    The base run is picked by the workflow, not checked for provenance here;
+    what the guard can check is that both runs selected the same tests.  A
+    test measured in the base run but not in the head run makes the base total
+    larger and so hides a regression.  The pull request accounts for it only
+    when it changed the test's file, or when the head run measured no test in
+    that file at all, which is what deleting or moving the file looks like:
+    the changed-file list passed to the guard leaves out deletions and pure
+    renames.  Any other base-only test means the runs differ in commit, tier
+    or node-id spelling, so the lane falls back to the committed baseline.
+    Tests measured only in the head run are not counted: they can only make
+    the pull request look more expensive.
+    """
+    head_ids = {
+        test.node_id for art in head_artefacts for test in art.tests if test.measured
+    }
+    head_files = {cost_markers.node_file(node_id) for node_id in head_ids}
+    count = 0
+    for node_id in base_measured_ids:
+        if node_id in head_ids:
+            continue
+        node_file = cost_markers.node_file(node_id)
+        if node_file in changed_files or node_file not in head_files:
+            continue
+        count += 1
+    return count
 
 
 def _compare_with_base_run(
@@ -3221,6 +3270,7 @@ def _compare_with_base_run(
     min_coverage_ratio: float,
     min_kind_runs: int,
     unusable: str | None = None,
+    head_artefacts: Sequence[ArtefactTests] = (),
 ) -> LaneResult:
     """Judge a compared lane against the run of the commit the PR is tested on (#2828).
 
@@ -3236,7 +3286,10 @@ def _compare_with_base_run(
     ``unusable`` (the whole base run was rejected), no base artefacts for the
     lane, more than one unsharded base artefact for it (two runs mixed, so
     neither total is the base commit's), a test measured more than once in
-    the base lane, or a base lane that cannot be judged.
+    the base lane, base-only tests the pull request's changes do not account
+    for (``_base_only_tests_outside_changes``), or a base lane that cannot be
+    judged.  Which run is the base run is the workflow's choice; this
+    function checks only that the two runs measured the same selection.
     """
 
     def keep(reason: str) -> LaneResult:
@@ -3249,7 +3302,9 @@ def _compare_with_base_run(
         return result
     if unusable is not None:
         return keep(_sanitise_identifier(unusable))
-    rejection = _base_lane_rejection(result.lane, base_artefacts)
+    rejection = _base_lane_rejection(
+        result.lane, base_artefacts, head_artefacts, changed_files
+    )
     if rejection is not None:
         return keep(rejection)
     base_result, base_scaled = _evaluate_lane(
@@ -3538,6 +3593,7 @@ def check_durations(
                 min_coverage_ratio=min_coverage_ratio,
                 min_kind_runs=min_kind_runs,
                 unusable=base_run_unusable,
+                head_artefacts=by_lane[lane],
             )
         lane_results[lane] = result
         all_scaled.extend(scaled_lane)

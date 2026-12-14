@@ -4657,3 +4657,131 @@ def test_kinds_whose_display_forms_collide_are_still_different_kinds(
     tooling = payload["lanes"]["tooling"]
     assert tooling["comparison"] == "base-run"
     assert tooling["base_estimator"] == "two-band"
+
+
+def _selection_case(
+    base_extra: dict[str, float], head_extra: dict[str, float] | None = None
+):
+    """Head and base runs of one suite, the base also measuring ``base_extra``."""
+    baseline = _api_only_baseline()
+    head = _artefact_from_costs(
+        "api-cp312-manylinux-x86_64.json",
+        "api",
+        _api_items(baseline, 1.0, {**_MERGED_SINCE_REFRESH, **(head_extra or {})}),
+    )
+    base = _artefact_from_costs(
+        "api-cp312-manylinux-x86_64.json",
+        "api",
+        _api_items(baseline, 1.0, {**_MERGED_SINCE_REFRESH, **base_extra}),
+    )
+    return baseline, head, base
+
+
+_ADDED_BY_PR = {f"test/core/test_added_{i:02d}.py::test_a": 2.0 for i in range(10)}
+
+
+def test_base_run_with_tests_the_pr_did_not_touch_is_not_used() -> None:
+    """A base-only test in a file the PR left alone rejects the base run (#2828).
+
+    The base run measured 30 s more than the head in a file both runs
+    measured and the PR did not change, so the runs did not select the same
+    tests.  Judged against that base, the PR's 20 s of added tests would read
+    as a saving; the lane falls back to the committed baseline and fails.
+    """
+    baseline, head, base = _selection_case(
+        {"test/core/test_merged_00.py::test_extra": 30.0}, _ADDED_BY_PR
+    )
+    report = guard.check_durations(
+        [head], baseline, changed_test_files=[], base_artefacts=[base]
+    )
+    lane = report.lanes["api"]
+    assert lane.comparison != guard.COMPARISON_BASE_RUN
+    assert lane.comparison_reason.startswith(
+        "base run not used: 1 test(s) measured only in the base run, outside "
+        "the pull request's changed test files"
+    )
+    assert lane.regressed
+    assert not report.ok
+
+
+def test_base_run_keeps_tests_the_pr_removed_from_a_changed_file() -> None:
+    """A test the PR removed from a file it changed is the PR's own saving (#2828)."""
+    baseline, head, base = _selection_case(
+        {"test/core/test_merged_00.py::test_extra": 30.0}
+    )
+    report = guard.check_durations(
+        [head],
+        baseline,
+        changed_test_files=["test/core/test_merged_00.py"],
+        base_artefacts=[base],
+    )
+    lane = report.lanes["api"]
+    assert lane.comparison == guard.COMPARISON_BASE_RUN
+    assert lane.delta_ratio < 0
+    assert report.ok
+
+
+def test_base_run_keeps_tests_from_a_file_the_pr_deleted() -> None:
+    """A file the head run measured nothing from reads as deleted or moved (#2828).
+
+    The changed-file list given to the guard leaves out deletions and pure
+    renames, so a deleted file's tests are base-only from a file outside it.
+    """
+    baseline, head, base = _selection_case({"test/core/test_gone.py::test_g": 30.0})
+    report = guard.check_durations(
+        [head], baseline, changed_test_files=[], base_artefacts=[base]
+    )
+    lane = report.lanes["api"]
+    assert lane.comparison == guard.COMPARISON_BASE_RUN
+    assert lane.delta_ratio < 0
+
+
+def test_base_run_with_another_node_id_spelling_is_not_used() -> None:
+    """``./`` and backslash spellings of a head test are not the same selection (#2828)."""
+    for alias in (
+        "./test/core/test_merged_00.py::test_m",
+        "test\\core\\test_merged_00.py::test_m",
+    ):
+        baseline, head, base = _selection_case({}, _ADDED_BY_PR)
+        base = replace(
+            base,
+            tests=(
+                *(
+                    replace(test, node_id=alias)
+                    if test.node_id == "test/core/test_merged_00.py::test_m"
+                    else test
+                    for test in base.tests
+                ),
+                cost_markers.TestCost(
+                    node_id="test/core/test_merged_01.py::test_more",
+                    markers=("api",),
+                    cpu_seconds=30.0,
+                    wall_seconds=30.0,
+                    source=base.source,
+                    outcome="passed",
+                ),
+            ),
+        )
+        report = guard.check_durations(
+            [head], baseline, changed_test_files=[], base_artefacts=[base]
+        )
+        lane = report.lanes["api"]
+        assert lane.comparison != guard.COMPARISON_BASE_RUN, alias
+        assert "measured only in the base run" in lane.comparison_reason, alias
+        assert not report.ok, alias
+
+
+def test_base_run_with_two_spellings_of_one_test_is_not_used() -> None:
+    """``./x::t`` beside ``x::t`` is one test measured twice (#2828)."""
+    baseline, head, base = _selection_case({}, _ADDED_BY_PR)
+    alias = replace(
+        next(t for t in base.tests if t.node_id == "test/core/test_merged_00.py::test_m"),
+        node_id="./test/core/test_merged_00.py::test_m",
+    )
+    base = replace(base, tests=(*base.tests, alias))
+    report = guard.check_durations(
+        [head], baseline, changed_test_files=[], base_artefacts=[base]
+    )
+    assert report.lanes["api"].comparison_reason.startswith(
+        "base run not used: 1 test(s) measured more than once in the base run"
+    )

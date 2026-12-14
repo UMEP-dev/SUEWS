@@ -1734,9 +1734,13 @@ def _render_science_document(
     """Render the updated YAML the scientific check (Phase B) publishes."""
     render_data = _restore_publication_physics(data, publication_input)
     rendered = yaml.dump(render_data, default_flow_style=False, sort_keys=False)
+    header = phase_b.create_science_yaml_header(phase_a_performed)
     if source_text and "#" in source_text:
-        rendered = phase_a._retain_migration_comments(source_text, rendered)
-    return phase_b.create_science_yaml_header(phase_a_performed) + rendered
+        clean_source = source_text.removeprefix(header).removeprefix(
+            header.replace("\n", "\r\n")
+        )
+        rendered = phase_a._retain_migration_comments(clean_source, rendered)
+    return header + rendered
 
 
 def _render_consistency_document(

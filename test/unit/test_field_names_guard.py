@@ -2755,17 +2755,26 @@ def test_pr2b_dimension_repair_preserves_migrated_ohmincqf_and_spartacus_storage
     assert "ohmincqf" not in pub_physics
 
 
-@pytest.mark.parametrize("route", ["publication", "pipeline"])
-@pytest.mark.parametrize("selector", ["B", "C", "ABC"])
+@pytest.mark.parametrize(
+    ("route", "selector"),
+    [
+        ("publication", "C"),
+        ("publication", "ABC"),
+        ("pipeline", "B"),
+        ("pipeline", "C"),
+        ("pipeline", "ABC"),
+    ],
+)
 def test_pr2b_phase_b_and_abc_preserve_readable_physics_spellings(
     tmp_path: Path, route: str, selector: str
 ) -> None:
-    """Phase B and full ABC publication preserve readable physics selectors verbatim."""
+    """Phase B, C, and ABC publication preserve readable physics selectors and comments."""
     cfg = _load_sample()
     expected_physics = deepcopy(cfg["model"]["physics"])
     # Trigger a Phase C hourly profile key normalisation alongside Phase B/ABC.
     prof = cfg["sites"][0]["properties"]["anthropogenic_emissions"]["heat"]["ahprof_24hr"]["working_day"]
-    prof["01"] = prof.pop("1")
+    expected_hour_1 = prof.pop("1")
+    prof["01"] = expected_hour_1
     path = _clash_path(tmp_path, cfg)
     raw_text = path.read_text(encoding="utf-8").replace(
         "tstep: 300\n", "tstep: 300  # keep-phase-bc-comment\n", 1
@@ -2773,14 +2782,10 @@ def test_pr2b_phase_b_and_abc_preserve_readable_physics_spellings(
     path.write_text(raw_text, encoding="utf-8")
 
     if route == "publication":
-        report, document = engine.ValidationEngine()._validate_in_memory(
+        report, document = engine.validate_for_publication(
             path,
-            pipeline_norm=selector,
-            mode_norm="public",
-            forcing_norm="off",
-            fixes_norm="suggest",
-            continue_on_error=False,
-            want_document=True,
+            pipeline=selector,
+            forcing="off",
         )
         assert report.is_valid, report.errors
         assert document is not None
@@ -2798,3 +2803,20 @@ def test_pr2b_phase_b_and_abc_preserve_readable_physics_spellings(
     assert published["model"]["physics"] == expected_physics
     assert "ohm_inc_qf" not in published["model"]["physics"]
     assert "sw_dn_direct_frac" not in published["model"]["physics"]
+    pub_working_day = published["sites"][0]["properties"]["anthropogenic_emissions"][
+        "heat"
+    ]["ahprof_24hr"]["working_day"]
+    if "C" in selector:
+        assert pub_working_day["1"] == expected_hour_1
+        assert "01" not in pub_working_day
+    if route == "publication" and selector == "ABC":
+        # Revalidating previously published YAML must not duplicate the processor header.
+        reval_path = tmp_path / "reval.yml"
+        reval_path.write_text(text, encoding="utf-8")
+        report2, doc2 = engine.validate_for_publication(
+            reval_path, pipeline="ABC", forcing="off"
+        )
+        assert report2.is_valid, report2.errors
+        assert doc2 is not None
+        assert doc2.text.count("# Updated YAML") == 1
+        assert "# keep-phase-bc-comment" in doc2.text

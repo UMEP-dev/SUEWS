@@ -3186,8 +3186,8 @@ def _two_band_total(scaled: Sequence[ScaledTest]) -> float:
 def _base_lane_rejection(
     lane: str,
     base_artefacts: Sequence[ArtefactTests],
-    head_artefacts: Sequence[ArtefactTests] = (),
-    changed_files: set[str] | frozenset[str] = frozenset(),
+    head_artefacts: Sequence[ArtefactTests],
+    changed_files: set[str] | frozenset[str],
 ) -> str | None:
     """Say why a base lane's artefacts cannot be one run's measurement of the lane."""
     if not base_artefacts:
@@ -3242,6 +3242,11 @@ def _base_only_tests_outside_changes(
     or node-id spelling, so the lane falls back to the committed baseline.
     Tests measured only in the head run are not counted: they can only make
     the pull request look more expensive.
+
+    The check sees selection differences only inside files both runs
+    measured.  A base run of another commit whose extra tests sit in files
+    the head never measured passes it, so which run is the base run stays
+    the workflow's responsibility.
     """
     head_ids = {
         test.node_id for art in head_artefacts for test in art.tests if test.measured
@@ -3269,8 +3274,8 @@ def _compare_with_base_run(
     min_reference_matches: int,
     min_coverage_ratio: float,
     min_kind_runs: int,
+    head_artefacts: Sequence[ArtefactTests],
     unusable: str | None = None,
-    head_artefacts: Sequence[ArtefactTests] = (),
 ) -> LaneResult:
     """Judge a compared lane against the run of the commit the PR is tested on (#2828).
 
@@ -3698,17 +3703,21 @@ def _base_artefacts_repeating_head(
 
     The same object, or a copy with the same generation time and the same
     test records, is the head run measured once, not the base commit's run:
-    comparing it with the head would read 0% and clear a regression.
+    comparing it with the head would read 0% and clear a regression.  Each
+    record carries the name of the file it was loaded from, so the records
+    are compared without it and a copy under another name still matches.
     """
+
+    def records(art: ArtefactTests) -> tuple[Any, ...]:
+        return (art.generated_at, tuple(replace(test, source="") for test in art.tests))
+
     head_ids = {id(art) for art in head}
-    head_records = {
-        (art.generated_at, art.tests) for art in head if art.generated_at is not None
-    }
+    head_records = {records(art) for art in head if art.generated_at is not None}
     return sum(
         1
         for art in base
         if id(art) in head_ids
-        or (art.generated_at is not None and (art.generated_at, art.tests) in head_records)
+        or (art.generated_at is not None and records(art) in head_records)
     )
 
 

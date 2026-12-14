@@ -4331,20 +4331,23 @@ def test_unsupported_base_run_schema_keeps_every_judgement_inside_stop_commands(
     assert f"::{token}::" in lines[notice + 1 :]
 
 
-@pytest.mark.parametrize("layout", ["same", "parent", "hardlink", "copy"])
+@pytest.mark.parametrize(
+    "layout", ["same", "parent", "hardlink", "copy", "renamed-hardlink", "renamed-copy"]
+)
 def test_base_run_sharing_files_with_the_head_is_not_used(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], layout: str
 ) -> None:
     """A base run that reaches the head's own files would hide a regression.
 
     Passing the head directory itself, a parent holding both runs, hard
-    links to the head's files or a copy of them as the base run must leave
-    the regressed head failing against the committed baseline.
+    links to the head's files or a copy of them, under the same or another
+    file name, as the base run must leave the regressed head failing against
+    the committed baseline.
     """
     baseline_path, head = _schema2_head(tmp_path, regressed=True)
     if layout == "same":
         base = head
-    elif layout in {"hardlink", "copy"}:
+    elif layout != "parent":
         # Real artefacts record when they were written; a copy keeps that.
         for path in sorted(head.rglob("*.json")):
             doc = json.loads(path.read_text(encoding="utf-8"))
@@ -4354,8 +4357,10 @@ def test_base_run_sharing_files_with_the_head_is_not_used(
         base = tmp_path / layout
         for path in sorted(head.rglob("*.json")):
             target = base / path.relative_to(head)
+            if layout.startswith("renamed-"):
+                target = target.with_name(f"copy-{target.name}")
             target.parent.mkdir(parents=True, exist_ok=True)
-            if layout == "hardlink":
+            if layout.endswith("hardlink"):
                 os.link(path, target)
             else:
                 target.write_bytes(path.read_bytes())
@@ -4381,7 +4386,7 @@ def test_base_run_sharing_files_with_the_head_is_not_used(
     assert unit["comparison"] != "base-run"
     reason = (
         "repeat a head run artefact"
-        if layout in {"hardlink", "copy"}
+        if layout not in {"same", "parent"}
         else "given as both head and base run input"
     )
     assert reason in unit["comparison_reason"]

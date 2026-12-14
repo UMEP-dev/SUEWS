@@ -4742,7 +4742,12 @@ def test_base_run_keeps_tests_from_a_file_the_pr_deleted() -> None:
 
 
 def test_base_run_with_another_node_id_spelling_is_not_used() -> None:
-    """``./`` and backslash spellings of a head test are not the same selection (#2828)."""
+    """``./`` and backslash spellings of a head test are not the same selection (#2828).
+
+    The aliased base record is the only difference and costs 30 s more than
+    the head's, so a check that matched spellings loosely would use the base
+    run and let the PR's 20 s of added tests pass.
+    """
     for alias in (
         "./test/core/test_merged_00.py::test_m",
         "test\\core\\test_merged_00.py::test_m",
@@ -4750,21 +4755,11 @@ def test_base_run_with_another_node_id_spelling_is_not_used() -> None:
         baseline, head, base = _selection_case({}, _ADDED_BY_PR)
         base = replace(
             base,
-            tests=(
-                *(
-                    replace(test, node_id=alias)
-                    if test.node_id == "test/core/test_merged_00.py::test_m"
-                    else test
-                    for test in base.tests
-                ),
-                cost_markers.TestCost(
-                    node_id="test/core/test_merged_01.py::test_more",
-                    markers=("api",),
-                    cpu_seconds=30.0,
-                    wall_seconds=30.0,
-                    source=base.source,
-                    outcome="passed",
-                ),
+            tests=tuple(
+                replace(test, node_id=alias, cpu_seconds=31.0, wall_seconds=31.0)
+                if test.node_id == "test/core/test_merged_00.py::test_m"
+                else test
+                for test in base.tests
             ),
         )
         report = guard.check_durations(

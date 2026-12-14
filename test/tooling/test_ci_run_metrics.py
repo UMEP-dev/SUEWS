@@ -313,6 +313,14 @@ def test_pull_request_test_layout_shards_linux_and_windows_and_drops_macos_api()
     unit_with = caller["jobs"]["unit"]["with"]
     pr_dispatch = "(github.event_name == 'workflow_dispatch' && inputs.pr_api_lane == true)"
     assert pr_dispatch in unit_with["shard_count"]
+    # Four unit shards on pull requests, the merge queue and the pr_api_lane
+    # dispatch; every other event runs one unsharded job (#2845).
+    assert unit_with["shard_count"] == (
+        "${{ (github.event_name == 'pull_request' || "
+        "github.event_name == 'merge_group' || "
+        f"{pr_dispatch}) && 4 || 1 }}}}"
+    )
+    assert unit_with["shard_python"] == "all"
     assert pr_dispatch in chain_with["native_shards"]
     assert pr_dispatch in chain_with["split_tests"]
     dispatch_inputs = caller[True]["workflow_dispatch"]["inputs"]

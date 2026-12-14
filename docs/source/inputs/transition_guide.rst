@@ -352,7 +352,11 @@ written as ``default`` or ``provided``, so the setting had no physical effect.
   ``stebbsmethod = 1`` or ``2`` both convert to
   ``model.physics.stebbs.enabled: true`` (and export ``1`` when enabled).
 - **Active STEBBS validation**: all STEBBS validation checks now run whenever
-  ``model.physics.stebbs.enabled`` is ``true``. Physically inconsistent inputs
+  ``model.physics.stebbs.enabled`` is ``true``. Because STEBBS is currently a
+  development-mode feature, validate STEBBS-enabled configurations with
+  ``suews validate --mode dev`` (or ``validate_config(..., mode="dev")`` in
+  Python); default ``public`` mode rejects ``stebbs.enabled: true`` as a
+  restricted feature. Under ``--mode dev``, physically inconsistent inputs
   remain blocking ``ERROR`` findings, whereas finite numeric scheduled heating
   setpoints :math:`\ge 30\,^\circ\mathrm{C}` and cooling setpoints
   :math:`\le 15\,^\circ\mathrm{C}` emit ``WARNING`` findings without blocking

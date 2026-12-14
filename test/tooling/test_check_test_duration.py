@@ -9,6 +9,7 @@ matching marker and (b) normalised lane totals more than 10% above baseline.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 import hashlib
 import json
@@ -3922,3 +3923,865 @@ def test_min_kind_runs_below_one_is_rejected(
     assert rc == 2
     captured = capsys.readouterr()
     assert "min_kind_runs must be at least 1" in captured.out + captured.err
+
+
+def _api_items(baseline: guard.DurationBaseline, factor: float, extra: dict[str, float]):
+    items = [
+        (nid, cpu * factor, ("api",))
+        for nid, cpu in baseline.lanes["api"].reference_tests.items()
+    ]
+    items.extend((nid, cpu * factor, ("api",)) for nid, cpu in extra.items())
+    return items
+
+
+_MERGED_SINCE_REFRESH = {
+    f"test/core/test_merged_{i:02d}.py::test_m": 1.0 for i in range(20)
+}
+
+
+def test_base_run_cancels_suite_growth_merged_since_the_baseline_refresh() -> None:
+    """Tests merged after the refresh are charged to the base run, not to the PR (#2828).
+
+    The base commit's run already holds 20 s of tests merged since the
+    baseline was written (+25% against the committed 80 s).  A pull request
+    that adds nothing reads +25% against the baseline but 0% against its base,
+    whatever the speed of either runner.
+    """
+    baseline = _api_only_baseline()
+    head = _artefact_from_costs(
+        "api-cp312-manylinux-x86_64.json",
+        "api",
+        _api_items(baseline, 1.3, _MERGED_SINCE_REFRESH),
+    )
+    base = _artefact_from_costs(
+        "api-cp312-manylinux-x86_64.json",
+        "api",
+        _api_items(baseline, 0.8, _MERGED_SINCE_REFRESH),
+    )
+
+    without_base = guard.check_durations([head], baseline, changed_test_files=[])
+    assert without_base.lanes["api"].regressed
+    assert without_base.lanes["api"].delta_ratio == pytest.approx(0.25)
+
+    report = guard.check_durations(
+        [head], baseline, changed_test_files=[], base_artefacts=[base]
+    )
+    lane = report.lanes["api"]
+    assert report.ok
+    assert lane.comparison == guard.COMPARISON_BASE_RUN
+    assert lane.base_estimator == guard.COMPARISON_TWO_BAND
+    assert lane.delta_ratio == pytest.approx(0.0)
+    assert lane.baseline_total_seconds == pytest.approx(100.0)
+    assert lane.base_reading_ratio == pytest.approx(0.25)
+    assert lane.head_reading_ratio == pytest.approx(0.25)
+    assert lane.base_measured_count == 60
+    assert "100.0 s base run" in report.message()
+    payload = report.to_dict()["lanes"]["api"]
+    assert payload["comparison"] == "base-run"
+    assert payload["base_reading_percent"] == pytest.approx(25.0)
+    assert "Baseline column" in report.markdown()
+
+
+def test_base_run_still_charges_the_pull_request_for_its_own_tests() -> None:
+    """Tests the PR itself adds count in full against its base run (#2828)."""
+    baseline = _api_only_baseline()
+    added = {f"test/core/test_added_{i:02d}.py::test_a": 2.0 for i in range(10)}
+    head = _artefact_from_costs(
+        "api-cp312-manylinux-x86_64.json",
+        "api",
+        _api_items(baseline, 1.0, {**_MERGED_SINCE_REFRESH, **added}),
+    )
+    base = _artefact_from_costs(
+        "api-cp312-manylinux-x86_64.json",
+        "api",
+        _api_items(baseline, 1.0, _MERGED_SINCE_REFRESH),
+    )
+
+    report = guard.check_durations(
+        [head], baseline, changed_test_files=[], base_artefacts=[base]
+    )
+    lane = report.lanes["api"]
+    assert lane.comparison == guard.COMPARISON_BASE_RUN
+    assert lane.delta_ratio == pytest.approx(0.20)
+    assert lane.regressed
+    assert not report.ok
+
+
+def test_lane_the_base_run_cannot_judge_keeps_the_committed_baseline() -> None:
+    """A missing or unusable base lane falls back to the baseline and says why."""
+    baseline = _api_only_baseline()
+    head = _artefact_from_costs(
+        "api-cp312-manylinux-x86_64.json",
+        "api",
+        _api_items(baseline, 1.0, _MERGED_SINCE_REFRESH),
+    )
+    plain = guard.check_durations([head], baseline, changed_test_files=[])
+
+    no_base = guard.check_durations(
+        [head], baseline, changed_test_files=[], base_artefacts=[]
+    )
+    lane = no_base.lanes["api"]
+    assert lane.comparison == guard.COMPARISON_TWO_BAND
+    assert lane.delta_ratio == pytest.approx(plain.lanes["api"].delta_ratio)
+    assert lane.regressed
+    assert lane.comparison_reason.startswith("base run not used: no api artefacts")
+
+    # The base run measures enough tests (40, the baseline's count) but keeps
+    # only 2 of the 5 references needed to scale it.
+    refs = list(baseline.lanes["api"].reference_tests.items())
+    starved = _artefact_from_costs(
+        "api-cp312-manylinux-x86_64.json",
+        "api",
+        [(nid, cpu, ("api",)) for nid, cpu in refs[:2]]
+        + [
+            (f"test/core/test_novel_{i:02d}.py::test_n", 1.0, ("api",))
+            for i in range(38)
+        ],
+    )
+    assert (
+        guard.check_durations([starved], baseline, changed_test_files=[])
+        .lanes["api"]
+        .reason_code
+        == "insufficient_references"
+    )
+    short = guard.check_durations(
+        [head], baseline, changed_test_files=[], base_artefacts=[starved]
+    )
+    lane = short.lanes["api"]
+    assert lane.comparison == guard.COMPARISON_TWO_BAND
+    assert lane.comparison_reason.startswith(
+        "base run not used: base run lane unavailable "
+        "(too few unchanged reference matches"
+    )
+    assert lane.base_estimator is None
+    assert lane.regressed is plain.lanes["api"].regressed is True
+    assert lane.delta_ratio == pytest.approx(plain.lanes["api"].delta_ratio)
+
+    # A base run measuring too few tests is a separate failure: low coverage.
+    sparse = _artefact_from_costs(
+        "api-cp312-manylinux-x86_64.json",
+        "api",
+        [(nid, cpu, ("api",)) for nid, cpu in refs[:10]],
+    )
+    thin = guard.check_durations(
+        [head], baseline, changed_test_files=[], base_artefacts=[sparse]
+    )
+    assert thin.lanes["api"].comparison_reason.startswith(
+        "base run not used: base run lane unavailable (incomplete lane coverage"
+    )
+    assert thin.lanes["api"].regressed is True
+
+    # Without base artefacts the report is unchanged from the committed-baseline one.
+    assert plain.lanes["api"].comparison == guard.COMPARISON_TWO_BAND
+    assert plain.lanes["api"].base_estimator is None
+    assert plain.to_dict()["lanes"]["api"]["base_reading_percent"] is None
+
+
+def test_cli_base_run_judges_schema2_lanes_against_the_base_commit(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``--base-run`` turns a stale-baseline failure into a pass for an unchanged PR."""
+    baseline_path = _build_schema2_baseline_file(tmp_path)
+    merged = ("test/data_model/test_merged.py::test_m", 20.0)
+    base_run = tmp_path / "base"
+    _write_multi_axis_run(
+        base_run,
+        factors={"tooling": 1.0, "native": 1.0, "physics": 1.0},
+        unit_shard_factors=(1.0, 1.0),
+        extra_unit=merged,
+    )
+    head_run = tmp_path / "head"
+    _write_multi_axis_run(
+        head_run,
+        factors={"tooling": 0.9, "native": 1.3, "physics": 1.1},
+        unit_shard_factors=(1.25, 0.85),
+        extra_unit=merged,
+    )
+    capsys.readouterr()
+
+    stale = tmp_path / "stale.json"
+    rc = guard.main([
+        str(head_run), "--baseline", str(baseline_path),
+        "--no-changed-test-files", "--json", str(stale),
+    ])
+    assert rc == 1
+    assert json.loads(stale.read_text(encoding="utf-8"))["lanes"]["unit"]["regressed"]
+
+    judged = tmp_path / "judged.json"
+    rc = guard.main([
+        str(head_run), "--baseline", str(baseline_path),
+        "--no-changed-test-files", "--base-run", str(base_run),
+        "--json", str(judged),
+    ])
+    out = capsys.readouterr().out
+    assert rc == 0
+    payload = json.loads(judged.read_text(encoding="utf-8"))
+    assert payload["ok"] is True
+    for lane in ("tooling", "unit", "native", "physics"):
+        assert payload["lanes"][lane]["comparison"] == "base-run"
+    assert payload["lanes"]["unit"]["delta_percent"] == pytest.approx(0.0, abs=0.01)
+    assert payload["lanes"]["unit"]["base_reading_percent"] > 10.0
+    assert "base commit's run" in out
+
+
+def _without_lane(run: Path, lane: str) -> Path:
+    """Remove one lane's artefacts from a written run."""
+    for path in sorted((run / lane).rglob("*.json")):
+        path.unlink()
+    return run
+
+
+def _base_run_judgement(
+    tmp_path: Path, head_kind: str | None, base_kind: str | None, *, name: str
+) -> tuple[int, dict[str, Any], str, str]:
+    """Judge a ``head_kind`` run against a ``base_kind`` base run under schema 3."""
+    v3 = _write_kind_baseline(tmp_path)
+    head = _write_kind_run(tmp_path / name / "7101", head_kind)
+    base = _write_kind_run(tmp_path / name / "7102", base_kind)
+    rc, payload, markdown = _judge(
+        head, v3, "--no-changed-test-files", "--base-run", str(base)
+    )
+    return rc, payload, markdown, str(base)
+
+
+def test_schema3_base_run_on_the_same_kind_uses_the_kind_on_both_sides(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Head and base on one qualifying kind: both totals are kind-scaled (#2828)."""
+    rc, payload, markdown, _ = _base_run_judgement(
+        tmp_path, _SLOW_KIND, _SLOW_KIND, name="same"
+    )
+    out = capsys.readouterr().out
+    tooling = payload["lanes"]["tooling"]
+    assert rc == 0
+    assert tooling["comparison"] == "base-run"
+    assert tooling["base_estimator"] == "hardware-kind"
+    assert tooling["hardware_kind"] == _SLOW_KIND
+    assert tooling["kind_source_runs"] == 5
+    assert tooling["delta_percent"] == pytest.approx(0.0, abs=0.01)
+    # Each side reads ~0 against its own kind.
+    assert tooling["head_reading_percent"] == pytest.approx(0.0, abs=0.01)
+    assert tooling["base_reading_percent"] == pytest.approx(0.0, abs=0.01)
+    # The reported factors are the kind scales that judged the lane.
+    assert tooling["artefacts"][0]["runner_factor"] == pytest.approx(1.0)
+    assert f"base commit's run (hardware kind '{_SLOW_KIND}'" in markdown
+    assert "base run" in out
+
+
+def test_schema3_base_run_on_different_kinds_uses_two_band_on_both_sides(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Head and base on different kinds: never compare a kind total with a two-band one.
+
+    A slow-kind head reads ~0% against its kind and the fast-kind base ~0%
+    against its own, so a mixed comparison would pass; two-band on both
+    sides keeps the slow runner's family lag visible, as the head's own
+    two-band reading against the committed baseline does.
+    """
+    v2 = _write_kind_baseline(tmp_path / "v2", schema=2)
+    capsys.readouterr()
+    rc, payload, markdown, _ = _base_run_judgement(
+        tmp_path, _SLOW_KIND, _FAST_KIND, name="mixed"
+    )
+    tooling = payload["lanes"]["tooling"]
+    assert tooling["comparison"] == "base-run"
+    assert tooling["base_estimator"] == "two-band"
+    assert tooling["hardware_kind"] is None
+    assert tooling["kind_source_runs"] is None
+    head_two_band = tooling["head_reading_percent"] / 100.0
+    base_two_band = tooling["base_reading_percent"] / 100.0
+    assert head_two_band > 0.10
+    # JSON percentages carry two decimals.
+    assert tooling["delta_percent"] == pytest.approx(
+        ((1.0 + head_two_band) / (1.0 + base_two_band) - 1.0) * 100.0, abs=0.02
+    )
+    assert tooling["regressed"] is True and rc == 1
+    # The factors are the two-band ones, as a schema 2 judgement reports them.
+    head = tmp_path / "mixed" / "7101"
+    _, two_band_payload, _ = _judge(head, v2)
+    assert [a["runner_factor"] for a in tooling["artefacts"]] == pytest.approx(
+        [a["runner_factor"] for a in two_band_payload["lanes"]["tooling"]["artefacts"]]
+    )
+    assert "two-band scaling against the committed per-test costs" in markdown
+    capsys.readouterr()
+
+
+@pytest.mark.parametrize(
+    ("head_kind", "base_kind"),
+    [(_SLOW_KIND, None), (None, _SLOW_KIND)],
+    ids=["only-head-qualifies", "only-base-qualifies"],
+)
+def test_schema3_base_run_with_one_side_on_a_kind_uses_two_band_on_both(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    head_kind: str | None,
+    base_kind: str | None,
+) -> None:
+    """Only one side qualifies for a kind: both totals use two-band scaling."""
+    _, payload, _, _ = _base_run_judgement(
+        tmp_path, head_kind, base_kind, name="one"
+    )
+    capsys.readouterr()
+    tooling = payload["lanes"]["tooling"]
+    assert tooling["comparison"] == "base-run"
+    assert tooling["base_estimator"] == "two-band"
+    assert tooling["hardware_kind"] is None and tooling["kind_source_runs"] is None
+    head_two_band = tooling["head_reading_percent"] / 100.0
+    base_two_band = tooling["base_reading_percent"] / 100.0
+    # JSON percentages carry two decimals.
+    assert tooling["delta_percent"] == pytest.approx(
+        ((1.0 + head_two_band) / (1.0 + base_two_band) - 1.0) * 100.0, abs=0.02
+    )
+
+
+def test_schema3_missing_base_lane_keeps_the_kind_judgement_and_says_why(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A qualifying head lane with no base lane keeps its kind judgement, naming the fallback."""
+    v3 = _write_kind_baseline(tmp_path)
+    head = _write_kind_run(tmp_path / "gone" / "7201", _SLOW_KIND)
+    base = _without_lane(
+        _write_kind_run(tmp_path / "gone" / "7202", _SLOW_KIND), "tooling"
+    )
+    capsys.readouterr()
+    rc, payload, markdown = _judge(
+        head, v3, "--no-changed-test-files", "--base-run", str(base)
+    )
+    out = capsys.readouterr().out
+    tooling = payload["lanes"]["tooling"]
+    assert rc == 0
+    assert tooling["comparison"] == "hardware-kind"
+    assert tooling["base_estimator"] is None
+    reason = "base run not used: no tooling artefacts in the base run"
+    assert tooling["comparison_reason"] == reason
+    assert reason in markdown
+    assert reason in out
+    # The other lanes still use the base run.
+    assert payload["lanes"]["native"]["comparison"] == "base-run"
+
+
+def _schema2_head(tmp_path: Path, *, regressed: bool) -> tuple[Path, Path]:
+    """Write a schema 2 baseline and a complete head run that passes or regresses."""
+    baseline_path = _build_schema2_baseline_file(tmp_path)
+    head = tmp_path / "head"
+    _write_multi_axis_run(
+        head,
+        factors={"tooling": 1.0, "native": 1.0, "physics": 1.0},
+        unit_shard_factors=(1.0, 1.0),
+        extra_unit=(
+            ("test/data_model/test_merged.py::test_m", 20.0) if regressed else None
+        ),
+    )
+    return baseline_path, head
+
+
+@pytest.mark.parametrize("regressed", [False, True], ids=["passing", "regressed"])
+def test_unsupported_base_run_schema_keeps_every_judgement_inside_stop_commands(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], regressed: bool
+) -> None:
+    """An unreadable base-run schema leaves every lane on the committed baseline.
+
+    The exit code is the committed-baseline one (0 for a passing head, 1 for
+    a regressed head), every lane names why the base run was not used, and
+    the notice, which carries artefact data, stays inside stop-commands.
+    """
+    baseline_path, head = _schema2_head(tmp_path, regressed=regressed)
+    plain = tmp_path / "plain.json"
+    capsys.readouterr()
+    plain_rc = guard.main([
+        str(head), "--baseline", str(baseline_path), "--no-changed-test-files",
+        "--json", str(plain),
+    ])
+    assert plain_rc == (1 if regressed else 0)
+    bad_base = tmp_path / "base"
+    bad_base.mkdir()
+    name = (
+        "unit[click](https__evil.test)~bad.json"
+        if sys.platform == "win32"
+        else "unit\n::error title=forged::pwned.json"
+    )
+    (bad_base / name).write_text(
+        json.dumps({"schema_version": 99, "tests": [_record("t.py::t", call=1.0)]}),
+        encoding="utf-8",
+    )
+    judged = tmp_path / "judged.json"
+    capsys.readouterr()
+    rc = guard.main([
+        str(head), "--baseline", str(baseline_path), "--no-changed-test-files",
+        "--base-run", str(bad_base), "--annotations", "--json", str(judged),
+    ])
+    captured = capsys.readouterr()
+    assert rc == plain_rc
+    payload = json.loads(judged.read_text(encoding="utf-8"))
+    before = json.loads(plain.read_text(encoding="utf-8"))
+    for lane, entry in payload["lanes"].items():
+        assert entry["comparison"] != "base-run"
+        assert entry["regressed"] == before["lanes"][lane]["regressed"]
+        assert entry["delta_percent"] == before["lanes"][lane]["delta_percent"]
+        assert entry["comparison_reason"].startswith(
+            "base run not used: unsupported base run metrics"
+        )
+    lines = captured.out.splitlines()
+    assert captured.err == ""
+    assert not any(line.lstrip().startswith("::error") for line in lines), lines
+    notice = next(i for i, line in enumerate(lines) if "base run not used" in line)
+    starts = [i for i, line in enumerate(lines) if line.startswith("::stop-commands::")]
+    assert any(start < notice for start in starts), lines
+    token = lines[max(i for i in starts if i < notice)].removeprefix("::stop-commands::")
+    assert f"::{token}::" in lines[notice + 1 :]
+
+
+@pytest.mark.parametrize(
+    "layout", ["same", "parent", "hardlink", "copy", "renamed-hardlink", "renamed-copy"]
+)
+def test_base_run_sharing_files_with_the_head_is_not_used(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], layout: str
+) -> None:
+    """A base run that reaches the head's own files would hide a regression.
+
+    Passing the head directory itself, a parent holding both runs, hard
+    links to the head's files or a copy of them, under the same or another
+    file name, as the base run must leave the regressed head failing against
+    the committed baseline.
+    """
+    baseline_path, head = _schema2_head(tmp_path, regressed=True)
+    if layout == "same":
+        base = head
+    elif layout != "parent":
+        # Real artefacts record when they were written; a copy keeps that.
+        for path in sorted(head.rglob("*.json")):
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(doc, dict) and "tests" in doc:
+                doc["generated_at"] = "2026-12-13T21:00:00Z"
+                path.write_text(json.dumps(doc), encoding="utf-8")
+        base = tmp_path / layout
+        for path in sorted(head.rglob("*.json")):
+            target = base / path.relative_to(head)
+            if layout.startswith("renamed-"):
+                target = target.with_name(f"copy-{target.name}")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if layout.endswith("hardlink"):
+                os.link(path, target)
+            else:
+                target.write_bytes(path.read_bytes())
+    else:
+        base = tmp_path / "both"
+        base.mkdir()
+        head = head.rename(base / "head")
+        _write_multi_axis_run(
+            base / "base",
+            factors={"tooling": 1.0, "native": 1.0, "physics": 1.0},
+            unit_shard_factors=(1.0, 1.0),
+        )
+    judged = tmp_path / "judged.json"
+    capsys.readouterr()
+    rc = guard.main([
+        str(head), "--baseline", str(baseline_path), "--no-changed-test-files",
+        "--base-run", str(base), "--json", str(judged),
+    ])
+    out = capsys.readouterr().out
+    assert rc == 1
+    unit = json.loads(judged.read_text(encoding="utf-8"))["lanes"]["unit"]
+    assert unit["regressed"] is True
+    assert unit["comparison"] != "base-run"
+    reason = (
+        "repeat a head run artefact"
+        if layout not in {"same", "parent"}
+        else "given as both head and base run input"
+    )
+    assert reason in unit["comparison_reason"]
+    assert "base run not used" in out
+
+
+def test_base_run_with_two_unsharded_artefacts_for_a_lane_is_not_used(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Two runs mixed in the base directory: the lane keeps its committed judgement.
+
+    Deduplication keeps the larger measurement per test, so a mixed base
+    could inflate the denominator; one unsharded artefact per lane is the
+    only base a run produces.
+    """
+    baseline_path, head = _schema2_head(tmp_path, regressed=True)
+    base = tmp_path / "base"
+    for run, factor in (("one", 1.01), ("two", 1.02)):
+        _write_multi_axis_run(
+            base / run,
+            factors={"tooling": factor, "native": factor, "physics": factor},
+            unit_shard_factors=(factor, factor),
+        )
+    judged = tmp_path / "judged.json"
+    capsys.readouterr()
+    guard.main([
+        str(head), "--baseline", str(baseline_path), "--no-changed-test-files",
+        "--base-run", str(base), "--json", str(judged),
+    ])
+    capsys.readouterr()
+    native = json.loads(judged.read_text(encoding="utf-8"))["lanes"]["native"]
+    assert native["comparison"] != "base-run"
+    assert native["comparison_reason"].startswith(
+        "base run not used: 2 unsharded native artefacts in the base run"
+    )
+
+
+def test_base_run_skipped_files_are_listed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Unreadable base-run files are named in the output, apart from head skips."""
+    baseline_path, head = _schema2_head(tmp_path, regressed=False)
+    base = tmp_path / "base"
+    _write_multi_axis_run(
+        base,
+        factors={"tooling": 1.01, "native": 1.01, "physics": 1.01},
+        unit_shard_factors=(1.01, 1.01),
+    )
+    (base / "native" / "native-broken.json").write_text("{not json", encoding="utf-8")
+    capsys.readouterr()
+    rc = guard.main([
+        str(head), "--baseline", str(baseline_path), "--no-changed-test-files",
+        "--base-run", str(base),
+    ])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "[skip] base run " in out and "native-broken.json" in out
+
+
+def test_write_baseline_refuses_a_base_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """--base-run with --write-baseline is an error, not silently ignored."""
+    _, head = _schema2_head(tmp_path, regressed=False)
+    out_path = tmp_path / "written.json"
+    capsys.readouterr()
+    rc = guard.main([
+        "--write-baseline", "--baseline", str(out_path), str(head),
+        "--base-run", str(head),
+    ])
+    captured = capsys.readouterr()
+    assert rc == 2
+    assert not out_path.exists()
+    assert "--base-run is used only when checking" in captured.out + captured.err
+
+
+def test_base_run_with_a_repeated_test_record_is_not_used() -> None:
+    """A test measured twice in the base lane rejects that lane (#2828).
+
+    Repeated records would count twice towards the reference minimum and the
+    runner factor, so copies of one cheap reference could shrink the factor
+    and inflate the base total.  The regressed head keeps failing against
+    the committed baseline.
+    """
+    baseline = _api_only_baseline()
+    added = {f"test/core/test_added_{i:02d}.py::test_a": 2.0 for i in range(10)}
+    head = _artefact_from_costs(
+        "api-cp312-manylinux-x86_64.json",
+        "api",
+        _api_items(baseline, 1.0, {**_MERGED_SINCE_REFRESH, **added}),
+    )
+    base_items = _api_items(baseline, 1.0, _MERGED_SINCE_REFRESH)
+    base_items.append(("test/core/test_ref_00.py::test_r", 0.5, ("api",)))
+    base = _artefact_from_costs("api-cp312-manylinux-x86_64.json", "api", base_items)
+
+    report = guard.check_durations(
+        [head], baseline, changed_test_files=[], base_artefacts=[base]
+    )
+    lane = report.lanes["api"]
+    assert lane.comparison != guard.COMPARISON_BASE_RUN
+    assert lane.comparison_reason.startswith(
+        "base run not used: 1 test(s) measured more than once in the base run"
+    )
+    assert lane.regressed
+    assert not report.ok
+
+
+def test_api_base_run_that_repeats_head_artefacts_is_not_used() -> None:
+    """The head's own artefacts, or copies stamped with the same time, are not a base run."""
+    baseline = _api_only_baseline()
+    added = {f"test/core/test_added_{i:02d}.py::test_a": 2.0 for i in range(10)}
+    head = _artefact_from_costs(
+        "api-cp312-manylinux-x86_64.json",
+        "api",
+        _api_items(baseline, 1.0, {**_MERGED_SINCE_REFRESH, **added}),
+    )
+    stamped = replace(head, generated_at=datetime(2026, 12, 13, 21, 0, tzinfo=UTC))
+    copied = replace(stamped, source="api-cp312-manylinux-x86_64-copy.json")
+    for head_run, base_run in (([head], [head]), ([stamped], [copied])):
+        report = guard.check_durations(
+            head_run, baseline, changed_test_files=[], base_artefacts=base_run
+        )
+        lane = report.lanes["api"]
+        assert lane.comparison != guard.COMPARISON_BASE_RUN
+        assert report.base_run_unusable == (
+            "1 base run artefact(s) repeat a head run artefact"
+        )
+        assert lane.regressed
+        assert not report.ok
+
+
+@pytest.mark.parametrize("head_shape", ["incomplete", "physics-core"])
+def test_unusable_base_run_is_recorded_for_the_whole_report(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], head_shape: str
+) -> None:
+    """Lanes that are incomplete or skipped by tier still show why no base run was used.
+
+    The reason is kept at report level, and its untrusted text reaches the
+    job summary only inside a code span.
+    """
+    baseline_path, head = _schema2_head(tmp_path, regressed=False)
+    extra: list[str] = []
+    if head_shape == "incomplete":
+        _without_lane(head, "native")
+    else:
+        extra = ["--tier", "physics-core"]
+    bad_base = tmp_path / "base"
+    bad_base.mkdir()
+    (bad_base / "unit-cp312-manylinux-x86_64.json").write_text(
+        json.dumps({
+            "schema_version": "[click](https://evil.test) <b>x</b>",
+            "tests": [_record("t.py::t", call=1.0)],
+        }),
+        encoding="utf-8",
+    )
+    judged = tmp_path / "judged.json"
+    summary = tmp_path / "summary.md"
+    capsys.readouterr()
+    guard.main([
+        str(head), "--baseline", str(baseline_path), "--no-changed-test-files",
+        "--base-run", str(bad_base), "--json", str(judged),
+        "--markdown", str(summary), *extra,
+    ])
+    capsys.readouterr()
+    payload = json.loads(judged.read_text(encoding="utf-8"))
+    assert payload["base_run_unusable"].startswith("unsupported base run metrics")
+    statuses = {entry["status"] for entry in payload["lanes"].values()}
+    assert statuses & {"missing", "skipped"}
+    note = next(
+        line
+        for line in summary.read_text(encoding="utf-8").splitlines()
+        if line.startswith("Base run not used: ")
+    )
+    code = note.removeprefix("Base run not used: ")
+    assert code.startswith("`")
+    span, rest = code[1:].split("`", 1)
+    assert "click" in span
+    assert "click" not in rest and "<" not in rest
+
+
+def test_base_run_comparison_excludes_changed_references_on_both_sides() -> None:
+    """References in changed files set neither runner factor (#2828).
+
+    The pull request makes the tests in 25 of the 40 reference files three
+    times slower; the base run measured those files at half its runner's
+    speed-up.  Counted in the factors, either side's changed references
+    would move its median and change the reading.
+    """
+    baseline = _api_only_baseline()
+    changed = [f"test/core/test_ref_{i:02d}.py" for i in range(25)]
+    refs = baseline.lanes["api"].reference_tests
+
+    def items(factor: float, changed_factor: float) -> list[tuple[str, float, tuple[str, ...]]]:
+        out = [
+            (
+                nid,
+                cpu * (changed_factor if nid.split("::")[0] in changed else factor),
+                ("api",),
+            )
+            for nid, cpu in refs.items()
+        ]
+        out.extend((nid, cpu * factor, ("api",)) for nid, cpu in _MERGED_SINCE_REFRESH.items())
+        return out
+
+    head = _artefact_from_costs("api-cp312-manylinux-x86_64.json", "api", items(1.0, 3.0))
+    base = _artefact_from_costs("api-cp312-manylinux-x86_64.json", "api", items(2.0, 1.0))
+    report = guard.check_durations(
+        [head], baseline, changed_test_files=changed, base_artefacts=[base]
+    )
+    lane = report.lanes["api"]
+    assert lane.comparison == guard.COMPARISON_BASE_RUN
+    # Head at factor 1: 15 x 2 + 25 x 6 + 20 x 1 = 200 s.  Base at factor 2:
+    # 15 x 2 + 25 x 1 + 20 x 1 = 75 s.
+    assert lane.scaled_total_seconds == pytest.approx(200.0)
+    assert lane.baseline_total_seconds == pytest.approx(75.0)
+    assert lane.delta_ratio == pytest.approx(200.0 / 75.0 - 1.0)
+    assert lane.regressed
+
+
+def test_passing_base_run_comparison_keeps_an_under_marked_changed_test_failing() -> None:
+    """A pull request that drops a slow marker still fails when its lane total holds (#2828)."""
+    baseline = _api_only_baseline()
+    slow = {"test/core/test_slow_one.py::test_s": 40.0}
+    head = _artefact_from_costs(
+        "api-cp312-manylinux-x86_64.json",
+        "api",
+        _api_items(baseline, 1.0, {**_MERGED_SINCE_REFRESH, **slow}),
+    )
+    base_items = _api_items(baseline, 1.0, _MERGED_SINCE_REFRESH)
+    base_items.extend((nid, cpu, ("api", "slow")) for nid, cpu in slow.items())
+    base = _artefact_from_costs("api-cp312-manylinux-x86_64.json", "api", base_items)
+
+    report = guard.check_durations(
+        [head],
+        baseline,
+        changed_test_files=["test/core/test_slow_one.py"],
+        base_artefacts=[base],
+    )
+    lane = report.lanes["api"]
+    assert lane.comparison == guard.COMPARISON_BASE_RUN
+    assert lane.delta_ratio == pytest.approx(0.0)
+    assert not lane.regressed
+    assert [w.node_id for w in report.marker_warnings] == list(slow)
+    assert not report.ok
+
+
+def test_kinds_whose_display_forms_collide_are_still_different_kinds(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Head and base on two kinds that display alike: two-band on both sides.
+
+    ``hardware_kind`` is sanitised for display, which maps both keys here to
+    one string; the base-run comparison must match on the validated key.
+    """
+    kinds = ("Example Fast CPU \u00e9", "Example Fast CPU \u00e8")
+    runs = [
+        _write_kind_run(tmp_path / "runs" / f"{5000 + 100 * k + i}", kind)
+        for k, kind in enumerate(kinds)
+        for i in range(5)
+    ]
+    v3 = tmp_path / "baseline_v3.json"
+    assert guard.main([
+        "--write-baseline", "--baseline-schema", "3", "--baseline", str(v3),
+        *(str(run) for run in runs),
+    ]) == 0
+    stored = json.loads(v3.read_text(encoding="utf-8"))["lanes"]["tooling"]
+    assert set(stored["hardware_kinds"]) == set(kinds)
+    head = _write_kind_run(tmp_path / "pair" / "7301", kinds[0])
+    base = _write_kind_run(tmp_path / "pair" / "7302", kinds[1])
+    capsys.readouterr()
+    _, payload, _ = _judge(head, v3, "--no-changed-test-files", "--base-run", str(base))
+    capsys.readouterr()
+    tooling = payload["lanes"]["tooling"]
+    assert tooling["comparison"] == "base-run"
+    assert tooling["base_estimator"] == "two-band"
+
+
+def _selection_case(
+    base_extra: dict[str, float], head_extra: dict[str, float] | None = None
+):
+    """Head and base runs of one suite, the base also measuring ``base_extra``."""
+    baseline = _api_only_baseline()
+    head = _artefact_from_costs(
+        "api-cp312-manylinux-x86_64.json",
+        "api",
+        _api_items(baseline, 1.0, {**_MERGED_SINCE_REFRESH, **(head_extra or {})}),
+    )
+    base = _artefact_from_costs(
+        "api-cp312-manylinux-x86_64.json",
+        "api",
+        _api_items(baseline, 1.0, {**_MERGED_SINCE_REFRESH, **base_extra}),
+    )
+    return baseline, head, base
+
+
+_ADDED_BY_PR = {f"test/core/test_added_{i:02d}.py::test_a": 2.0 for i in range(10)}
+
+
+def test_base_run_with_tests_the_pr_did_not_touch_is_not_used() -> None:
+    """A base-only test in a file the PR left alone rejects the base run (#2828).
+
+    The base run measured 30 s more than the head in a file both runs
+    measured and the PR did not change, so the runs did not select the same
+    tests.  Judged against that base, the PR's 20 s of added tests would read
+    as a saving; the lane falls back to the committed baseline and fails.
+    """
+    baseline, head, base = _selection_case(
+        {"test/core/test_merged_00.py::test_extra": 30.0}, _ADDED_BY_PR
+    )
+    report = guard.check_durations(
+        [head], baseline, changed_test_files=[], base_artefacts=[base]
+    )
+    lane = report.lanes["api"]
+    assert lane.comparison != guard.COMPARISON_BASE_RUN
+    assert lane.comparison_reason.startswith(
+        "base run not used: 1 test(s) measured only in the base run, outside "
+        "the pull request's changed test files"
+    )
+    assert lane.regressed
+    assert not report.ok
+
+
+def test_base_run_keeps_tests_the_pr_removed_from_a_changed_file() -> None:
+    """A test the PR removed from a file it changed is the PR's own saving (#2828)."""
+    baseline, head, base = _selection_case(
+        {"test/core/test_merged_00.py::test_extra": 30.0}
+    )
+    report = guard.check_durations(
+        [head],
+        baseline,
+        changed_test_files=["test/core/test_merged_00.py"],
+        base_artefacts=[base],
+    )
+    lane = report.lanes["api"]
+    assert lane.comparison == guard.COMPARISON_BASE_RUN
+    assert lane.delta_ratio < 0
+    assert report.ok
+
+
+def test_base_run_keeps_tests_from_a_file_the_pr_deleted() -> None:
+    """A file the head run measured nothing from reads as deleted or moved (#2828).
+
+    The changed-file list given to the guard leaves out deletions and pure
+    renames, so a deleted file's tests are base-only from a file outside it.
+    """
+    baseline, head, base = _selection_case({"test/core/test_gone.py::test_g": 30.0})
+    report = guard.check_durations(
+        [head], baseline, changed_test_files=[], base_artefacts=[base]
+    )
+    lane = report.lanes["api"]
+    assert lane.comparison == guard.COMPARISON_BASE_RUN
+    assert lane.delta_ratio < 0
+
+
+def test_base_run_with_another_node_id_spelling_is_not_used() -> None:
+    """``./`` and backslash spellings of a head test are not the same selection (#2828).
+
+    The aliased base record is the only difference and costs 30 s more than
+    the head's, so a check that matched spellings loosely would use the base
+    run and let the PR's 20 s of added tests pass.
+    """
+    for alias in (
+        "./test/core/test_merged_00.py::test_m",
+        "test\\core\\test_merged_00.py::test_m",
+    ):
+        baseline, head, base = _selection_case({}, _ADDED_BY_PR)
+        base = replace(
+            base,
+            tests=tuple(
+                replace(test, node_id=alias, cpu_seconds=31.0, wall_seconds=31.0)
+                if test.node_id == "test/core/test_merged_00.py::test_m"
+                else test
+                for test in base.tests
+            ),
+        )
+        report = guard.check_durations(
+            [head], baseline, changed_test_files=[], base_artefacts=[base]
+        )
+        lane = report.lanes["api"]
+        assert lane.comparison != guard.COMPARISON_BASE_RUN, alias
+        assert "measured only in the base run" in lane.comparison_reason, alias
+        assert not report.ok, alias
+
+
+def test_base_run_with_two_spellings_of_one_test_is_not_used() -> None:
+    """``./x::t`` beside ``x::t`` is one test measured twice (#2828)."""
+    baseline, head, base = _selection_case({}, _ADDED_BY_PR)
+    alias = replace(
+        next(t for t in base.tests if t.node_id == "test/core/test_merged_00.py::test_m"),
+        node_id="./test/core/test_merged_00.py::test_m",
+    )
+    base = replace(base, tests=(*base.tests, alias))
+    report = guard.check_durations(
+        [head], baseline, changed_test_files=[], base_artefacts=[base]
+    )
+    assert report.lanes["api"].comparison_reason.startswith(
+        "base run not used: 1 test(s) measured more than once in the base run"
+    )

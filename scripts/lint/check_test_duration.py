@@ -50,6 +50,16 @@ so there the two-band estimator runs short of unchanged references first and
 the lane cannot be compared at all.  Per-test cost-marker checks always use
 the two-band scaling, and the summary names the comparison each lane used.
 
+The committed baseline lags ``master`` as tests are added, so judging a
+pull request's lane total against it charges the pull request for every test
+merged since the last refresh (#2828).  Given ``--base-run`` (the metrics of
+the merge-queue run of the commit the pull request is tested on), each lane
+the baseline can judge is judged instead by the ratio of its scaled total to
+the base run's, both scaled with the same committed references and the same
+estimator (``_compare_with_base_run``); the baseline then only supplies the
+reference costs.  A lane the base run cannot judge keeps the
+committed-baseline judgement and the report says why.
+
 Two conditions fail the check (exit 1), as does a lane that cannot be
 compared; on pull requests CI wires the job into ``pr-gate``, so either blocks
 the merge (Gate G6, #2538):
@@ -59,7 +69,8 @@ the merge (Gate G6, #2538):
    (reusing ``MEDIUM_CPU_SECONDS``, ``SLOW_CPU_SECONDS``, and ``BAND`` from
    ``scripts/lint/check_cost_markers.py``; see ``.claude/rules/tests/patterns.md``).
 2. Any lane whose cohort-normalised ``call``-phase CPU total exceeds the
-   committed baseline by more than ``--max-regression`` (default 10%).
+   base run's (or, without one, the committed baseline's) by more than
+   ``--max-regression`` (default 10%).
 
 Regenerating the baseline
 -------------------------
@@ -100,6 +111,7 @@ Usage::
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -162,6 +174,7 @@ DEFAULT_MIN_KIND_RUNS = 5
 MAX_HARDWARE_KIND_LENGTH = 200
 COMPARISON_KIND = "hardware-kind"
 COMPARISON_TWO_BAND = "two-band"
+COMPARISON_BASE_RUN = "base-run"
 HEAVY_REFERENCE_SECONDS = 5.0
 # Every test at or above this median baseline cost is a reference, on top of
 # the ``max_references_per_lane`` sample, so its band is read from the baseline
@@ -321,18 +334,56 @@ class LaneResult:
     kind_source_runs: int | None = None
     comparison_reason: str | None = None
     two_band_delta_ratio: float | None = None
+    # Set when the lane was judged against the base commit's run (#2828):
+    # the estimator both sides used, and each side's own reading against the
+    # committed baseline with that estimator.
+    base_estimator: str | None = None
+    base_reading_ratio: float | None = None
+    head_reading_ratio: float | None = None
+    base_measured_count: int | None = None
+    # The two-band per-artefact scales, kept when a hardware-kind judgement
+    # replaces ``artefacts`` so that a base-run comparison falling back to
+    # two-band scaling reports the factors it actually used.
+    two_band_artefacts: tuple[ArtefactScale, ...] = field(
+        default=(), repr=False, compare=False
+    )
+    # The validated baseline key of the hardware kind, unsanitised: the
+    # identity a base-run comparison matches on.  ``hardware_kind`` holds the
+    # sanitised display form, which can map two distinct keys to one string.
+    hardware_kind_key: str | None = field(default=None, repr=False, compare=False)
 
     def comparison_summary(self) -> str:
         """Name the comparison that judged this lane, as ASCII plain text."""
+        if self.comparison == COMPARISON_BASE_RUN:
+            readings = ""
+            if (
+                self.base_reading_ratio is not None
+                and self.head_reading_ratio is not None
+            ):
+                readings = (
+                    f"; against the committed baseline the base run reads "
+                    f"{_format_signed_pct(self.base_reading_ratio)} and this run "
+                    f"{_format_signed_pct(self.head_reading_ratio)}"
+                )
+            estimator = (
+                f"hardware kind '{_sanitise_filename(self.hardware_kind or '')}'"
+                if self.base_estimator == COMPARISON_KIND
+                else "two-band scaling"
+            )
+            return (
+                f"base commit's run ({estimator}, "
+                f"{self.base_measured_count} measured tests there{readings})"
+            )
         if self.comparison == COMPARISON_KIND:
             two_band = (
                 ""
                 if self.two_band_delta_ratio is None
                 else f"; two-band reads {_format_signed_pct(self.two_band_delta_ratio)}"
             )
+            reason = f"; {self.comparison_reason}" if self.comparison_reason else ""
             return (
                 f"hardware kind '{_sanitise_filename(self.hardware_kind or '')}' "
-                f"({self.kind_source_runs} baseline runs{two_band})"
+                f"({self.kind_source_runs} baseline runs{two_band}{reason})"
             )
         if self.comparison == COMPARISON_TWO_BAND:
             reason = f" ({self.comparison_reason})" if self.comparison_reason else ""
@@ -349,6 +400,27 @@ class LaneResult:
         if len(factors) == 1:
             return f"{factors[0]:.2f}x"
         return f"{min(factors):.2f}x..{max(factors):.2f}x ({len(factors)} shards)"
+
+
+def _denominator_name(res: LaneResult) -> str:
+    """Name what a compared lane's total was judged against."""
+    return "base run" if res.comparison == COMPARISON_BASE_RUN else "baseline"
+
+
+def _contributor_scaling_note(res: LaneResult) -> str:
+    """Say how contributor tables were scaled when the lane total used another comparison.
+
+    Contributor tables always use two-band scaling against the committed
+    per-test costs; the note appears when the lane total was judged otherwise.
+    """
+    if res.comparison == COMPARISON_BASE_RUN:
+        return (
+            " (two-band scaling against the committed per-test costs; the lane "
+            "total was compared with the base commit's run)"
+        )
+    if res.comparison == COMPARISON_KIND:
+        return " (two-band scaling; the lane total used its hardware kind)"
+    return ""
 
 
 @dataclass(frozen=True)
@@ -393,6 +465,7 @@ class DurationReport:
     restricted_to: tuple[str, ...] | None
     sources: list[str]
     tier: str | None = None
+    base_run_unusable: str | None = None
 
     @property
     def regressed_lanes(self) -> list[LaneResult]:
@@ -445,6 +518,7 @@ class DurationReport:
                 None if self.restricted_to is None else list(self.restricted_to)
             ),
             "sources": list(self.sources),
+            "base_run_unusable": self.base_run_unusable,
             "lanes": {
                 lane: {
                     "lane": res.lane,
@@ -531,6 +605,18 @@ class DurationReport:
                         if res.two_band_delta_ratio is None
                         else round(res.two_band_delta_ratio * 100.0, 2)
                     ),
+                    "base_estimator": res.base_estimator,
+                    "base_reading_percent": (
+                        None
+                        if res.base_reading_ratio is None
+                        else round(res.base_reading_ratio * 100.0, 2)
+                    ),
+                    "head_reading_percent": (
+                        None
+                        if res.head_reading_ratio is None
+                        else round(res.head_reading_ratio * 100.0, 2)
+                    ),
+                    "base_measured_count": res.base_measured_count,
                 }
                 for lane, res in self.lanes.items()
             },
@@ -562,9 +648,10 @@ class DurationReport:
         for lane, res in self.lanes.items():
             if res.scaled_total_seconds is not None and res.delta_ratio is not None:
                 tag = "[X]" if res.regressed else "[OK]"
+                against = _denominator_name(res)
                 lines.append(
                     f"  {tag} {lane}: {res.scaled_total_seconds:.1f} s normalised vs "
-                    f"{res.baseline_total_seconds:.1f} s baseline "
+                    f"{res.baseline_total_seconds:.1f} s {against} "
                     f"({_format_signed_pct(res.delta_ratio)}; raw {res.raw_total_seconds:.1f} s, "
                     f"runner {res.factor_summary()}, {res.measured_count} measured tests; "
                     f"compared with {res.comparison_summary()})"
@@ -624,6 +711,24 @@ class DurationReport:
             "changed test detected."
         )
 
+    def _base_run_notes(self) -> list[str]:
+        """Return the summary lines that explain the base-run comparison (#2828)."""
+        notes: list[str] = []
+        if self.base_run_unusable is not None:
+            notes.extend([
+                "",
+                "Base run not used: "
+                f"`{_sanitise_markdown_code(self.base_run_unusable)}`; every lane "
+                "keeps its committed-baseline judgement (#2828).",
+            ])
+        if any(res.comparison == COMPARISON_BASE_RUN for res in self.lanes.values()):
+            notes.extend([
+                "",
+                "Lanes compared with the base commit's run show that run's "
+                "normalised total in the Baseline column (#2828).",
+            ])
+        return notes
+
     def markdown(self) -> str:
         """Render a GitHub Actions step summary in ASCII Markdown."""
         threshold_pct = self.max_regression * 100.0
@@ -649,7 +754,7 @@ class DurationReport:
                     f"{res.baseline_total_seconds:.1f} | {_format_signed_pct(res.delta_ratio)} | "
                     f"{res.raw_total_seconds:.1f} | {res.factor_summary()} | "
                     f"{res.measured_count} | "
-                    f"{_sanitise_markdown_code(res.comparison_summary())} |"
+                    f"`{_sanitise_markdown_code(res.comparison_summary())}` |"
                 )
             else:
                 lines.append(
@@ -658,6 +763,7 @@ class DurationReport:
                     f"{res.raw_total_seconds:.1f} | n/a | {res.measured_count} | - |"
                 )
 
+        lines.extend(self._base_run_notes())
         skipped_lanes = [res for res in self.lanes.values() if res.status == "skipped"]
         if self.incomplete_lanes or skipped_lanes:
             lines.append("")
@@ -688,11 +794,7 @@ class DurationReport:
         for lane, res in self.lanes.items():
             if not res.regressed:
                 continue
-            scaling = (
-                " (two-band scaling; the lane total used its hardware kind)"
-                if res.comparison == COMPARISON_KIND
-                else ""
-            )
+            scaling = _contributor_scaling_note(res)
             if res.top_changed_tests:
                 lines.extend([
                     "",
@@ -743,7 +845,7 @@ class DurationReport:
             assert res.scaled_total_seconds is not None and res.delta_ratio is not None
             msg = (
                 f"{res.lane} lane normalised call CPU-s is "
-                f"{_format_signed_pct(res.delta_ratio)} vs baseline "
+                f"{_format_signed_pct(res.delta_ratio)} vs {_denominator_name(res)} "
                 f"({res.scaled_total_seconds:.1f} s vs {res.baseline_total_seconds:.1f} s, "
                 f"threshold +{threshold_pct:g}%, runner {res.factor_summary()}, "
                 f"compared with {res.comparison_summary()}; "
@@ -3037,9 +3139,11 @@ def _compare_with_kind(
         artefacts=scales,
         comparison=COMPARISON_KIND,
         hardware_kind=_sanitise_identifier(kind),
+        hardware_kind_key=kind,
         kind_source_runs=kind_base.source_run_count,
         comparison_reason=None,
         two_band_delta_ratio=result.delta_ratio,
+        two_band_artefacts=result.artefacts,
     )
 
 
@@ -3072,6 +3176,213 @@ def _resolve_tier_evaluation(
             raise ValueError("baseline does not define a stratified 'all' tier cohort")
         return tier_base.lanes, frozenset()
     return baseline.lanes, frozenset()
+
+
+def _two_band_total(scaled: Sequence[ScaledTest]) -> float:
+    """Sum the two-band scaled CPU seconds of a lane's deduplicated tests."""
+    return sum(item.scaled_cpu_seconds for item in scaled)
+
+
+def _base_lane_rejection(
+    lane: str,
+    base_artefacts: Sequence[ArtefactTests],
+    head_artefacts: Sequence[ArtefactTests],
+    changed_files: set[str] | frozenset[str],
+) -> str | None:
+    """Say why a base lane's artefacts cannot be one run's measurement of the lane."""
+    if not base_artefacts:
+        return f"no {lane} artefacts in the base run"
+    unsharded = [
+        art
+        for art in base_artefacts
+        if (art.shard or parse_shard_from_name(art.source)) is None
+    ]
+    if len(unsharded) > 1:
+        return (
+            f"{len(unsharded)} unsharded {lane} artefacts in the base run "
+            "(expected one per run)"
+        )
+    measured_ids = [
+        test.node_id for art in base_artefacts for test in art.tests if test.measured
+    ]
+    # Spellings such as ``./test/x.py::t`` and ``test/x.py::t`` are one test.
+    counts = Counter(cost_markers._norm_node_key(node_id) for node_id in measured_ids)
+    repeated = sum(1 for count in counts.values() if count > 1)
+    if repeated:
+        # Repeated records would count twice towards the reference minimum
+        # and the runner factor, so one cheap reference copied five times
+        # could shrink the factor and inflate the base total.
+        return f"{repeated} test(s) measured more than once in the base run"
+    outside = _base_only_tests_outside_changes(
+        measured_ids, head_artefacts, changed_files
+    )
+    if outside:
+        return (
+            f"{outside} test(s) measured only in the base run, outside the pull "
+            "request's changed test files (the two runs did not select the same tests)"
+        )
+    return None
+
+
+def _base_only_tests_outside_changes(
+    base_measured_ids: Iterable[str],
+    head_artefacts: Sequence[ArtefactTests],
+    changed_files: set[str] | frozenset[str],
+) -> int:
+    """Count base-run tests the pull request cannot account for (#2828).
+
+    The base run is picked by the workflow, not checked for provenance here;
+    what the guard can check is that both runs selected the same tests.  A
+    test measured in the base run but not in the head run makes the base total
+    larger and so hides a regression.  The pull request accounts for it only
+    when it changed the test's file, or when the head run measured no test in
+    that file at all, which is what deleting or moving the file looks like:
+    the changed-file list passed to the guard leaves out deletions and pure
+    renames.  Any other base-only test means the runs differ in commit, tier
+    or node-id spelling, so the lane falls back to the committed baseline.
+    Tests measured only in the head run are not counted: they can only make
+    the pull request look more expensive.
+
+    The check sees selection differences only inside files both runs
+    measured.  A base run of another commit whose extra tests sit in files
+    the head never measured passes it, so which run is the base run stays
+    the workflow's responsibility.
+    """
+    head_ids = {
+        test.node_id for art in head_artefacts for test in art.tests if test.measured
+    }
+    head_files = {cost_markers.node_file(node_id) for node_id in head_ids}
+    count = 0
+    for node_id in base_measured_ids:
+        if node_id in head_ids:
+            continue
+        node_file = cost_markers.node_file(node_id)
+        if node_file in changed_files or node_file not in head_files:
+            continue
+        count += 1
+    return count
+
+
+def _compare_with_base_run(
+    result: LaneResult,
+    head_scaled: Sequence[ScaledTest],
+    base_artefacts: list[ArtefactTests],
+    lane_baseline: LaneBaseline,
+    changed_files: set[str],
+    *,
+    max_regression: float,
+    min_reference_matches: int,
+    min_coverage_ratio: float,
+    min_kind_runs: int,
+    head_artefacts: Sequence[ArtefactTests],
+    unusable: str | None = None,
+) -> LaneResult:
+    """Judge a compared lane against the run of the commit the PR is tested on (#2828).
+
+    The committed baseline lags ``master`` as tests are added, so a lane
+    total judged against it charges every later pull request for every test
+    merged since the last refresh.  The merge-queue run of the base commit
+    measured the suite the pull request was merged onto, so the ratio of the
+    two scaled totals is the pull request's own change.  Both sides are scaled
+    with the committed references, excluding the same changed files, and use
+    one estimator: their hardware kind when both qualified for the same kind,
+    otherwise the two-band scaling.  When the base run cannot judge the lane,
+    ``result`` (the committed-baseline judgement) is returned, naming why:
+    ``unusable`` (the whole base run was rejected), no base artefacts for the
+    lane, more than one unsharded base artefact for it (two runs mixed, so
+    neither total is the base commit's), a test measured more than once in
+    the base lane, base-only tests the pull request's changes do not account
+    for (``_base_only_tests_outside_changes``), or a base lane that cannot be
+    judged.  Which run is the base run is the workflow's choice; this
+    function checks only that the two runs measured the same selection.
+    """
+
+    def keep(reason: str) -> LaneResult:
+        prior = f"; {result.comparison_reason}" if result.comparison_reason else ""
+        return replace(
+            result, comparison_reason=f"base run not used: {reason}{prior}"
+        )
+
+    if result.delta_ratio is None or result.scaled_total_seconds is None:
+        return result
+    if unusable is not None:
+        return keep(_sanitise_identifier(unusable))
+    rejection = _base_lane_rejection(
+        result.lane, base_artefacts, head_artefacts, changed_files
+    )
+    if rejection is not None:
+        return keep(rejection)
+    base_result, base_scaled = _evaluate_lane(
+        result.lane,
+        base_artefacts,
+        lane_baseline,
+        changed_files,
+        max_regression=max_regression,
+        min_reference_matches=min_reference_matches,
+        min_coverage_ratio=min_coverage_ratio,
+        min_kind_runs=min_kind_runs,
+    )
+    if base_result.delta_ratio is None or base_result.scaled_total_seconds is None:
+        reason = _sanitise_identifier(
+            base_result.reason or base_result.status or "unavailable"
+        )
+        return keep(f"base run lane {base_result.status} ({reason})")
+
+    if (
+        result.comparison == COMPARISON_KIND
+        and base_result.comparison == COMPARISON_KIND
+        and result.hardware_kind_key is not None
+        and result.hardware_kind_key == base_result.hardware_kind_key
+    ):
+        estimator = COMPARISON_KIND
+        head_total = result.scaled_total_seconds
+        base_total = base_result.scaled_total_seconds
+        head_reading = result.delta_ratio
+        base_reading = base_result.delta_ratio
+        artefacts = result.artefacts
+    else:
+        estimator = COMPARISON_TWO_BAND
+        artefacts = result.two_band_artefacts or result.artefacts
+        head_total = _two_band_total(head_scaled)
+        base_total = _two_band_total(base_scaled)
+        head_reading = (
+            result.two_band_delta_ratio
+            if result.comparison == COMPARISON_KIND
+            else result.delta_ratio
+        )
+        base_reading = (
+            base_result.two_band_delta_ratio
+            if base_result.comparison == COMPARISON_KIND
+            else base_result.delta_ratio
+        )
+    if not (_is_finite_positive(base_total) and _is_finite_nonneg(head_total)):
+        return keep("base run total is not a finite positive number")
+    delta_ratio = (head_total - base_total) / base_total
+    if not (math.isfinite(delta_ratio) and math.isfinite(delta_ratio * 100.0)):
+        return keep("delta against the base run is not finite")
+    regressed = delta_ratio > max_regression
+    return replace(
+        result,
+        status="regressed" if regressed else "ok",
+        baseline_total_seconds=base_total,
+        scaled_total_seconds=head_total,
+        delta_ratio=delta_ratio,
+        regressed=regressed,
+        artefacts=artefacts,
+        comparison=COMPARISON_BASE_RUN,
+        comparison_reason=None,
+        hardware_kind=result.hardware_kind if estimator == COMPARISON_KIND else None,
+        hardware_kind_key=(
+            result.hardware_kind_key if estimator == COMPARISON_KIND else None
+        ),
+        kind_source_runs=(
+            result.kind_source_runs if estimator == COMPARISON_KIND else None
+        ),
+        base_estimator=estimator,
+        base_reading_ratio=base_reading,
+        head_reading_ratio=head_reading,
+        base_measured_count=base_result.measured_count,
+    )
 
 
 def _evaluate_skipped_tier_lane(
@@ -3150,6 +3461,8 @@ def check_durations(
     min_coverage_ratio: float = DEFAULT_MIN_COVERAGE_RATIO,
     tier: str | None = None,
     min_kind_runs: int = DEFAULT_MIN_KIND_RUNS,
+    base_artefacts: Iterable[ArtefactTests] | None = None,
+    base_run_unusable: str | None = None,
 ) -> DurationReport:
     """Evaluate normalised lane totals and cost markers of changed tests.
 
@@ -3189,6 +3502,22 @@ def check_durations(
         Fewest baseline source runs a hardware kind needs before a lane whose
         artefacts all ran on it is compared with it rather than with the
         two-band estimator, by default ``5`` (schema 3 only).
+    base_artefacts : Iterable[ArtefactTests] | None, optional
+        Metrics artefacts of the run of the commit the pull request is tested
+        on (the merge-queue run of its base commit, #2828).  When given, each
+        lane the committed baseline could judge is judged instead by its
+        scaled total relative to the base run's (``_compare_with_base_run``);
+        a lane the base run cannot judge keeps the committed-baseline
+        judgement.  ``None`` (the default) judges every lane against the
+        committed baseline only.
+    base_run_unusable : str | None, optional
+        Why a base run that was asked for cannot be used at all (for example
+        an unsupported schema or input that overlaps the head run).  Every
+        lane keeps its committed-baseline judgement, each judged lane names
+        this reason, and the report records it as ``base_run_unusable``;
+        ``base_artefacts`` is ignored.  Base artefacts that repeat head
+        artefacts (the same objects, or copies with the same generation time
+        and records) are rejected the same way.
 
     Returns
     -------
@@ -3235,6 +3564,10 @@ def check_durations(
         if artefact.lane in by_lane:
             by_lane[artefact.lane].append(artefact)
 
+    base_by_lane, base_run_unusable = _group_base_artefacts(
+        active_lanes, artefact_list, base_artefacts, base_run_unusable
+    )
+
     lane_results: dict[str, LaneResult] = {}
     all_scaled: list[ScaledTest] = []
     for lane, lane_baseline in active_lanes.items():
@@ -3253,6 +3586,20 @@ def check_durations(
             min_coverage_ratio=min_coverage_ratio,
             min_kind_runs=min_kind_runs,
         )
+        if base_by_lane is not None:
+            result = _compare_with_base_run(
+                result,
+                scaled_lane,
+                base_by_lane[lane],
+                lane_baseline,
+                changed_set,
+                max_regression=max_regression,
+                min_reference_matches=min_reference_matches,
+                min_coverage_ratio=min_coverage_ratio,
+                min_kind_runs=min_kind_runs,
+                unusable=base_run_unusable,
+                head_artefacts=by_lane[lane],
+            )
         lane_results[lane] = result
         all_scaled.extend(scaled_lane)
 
@@ -3314,6 +3661,63 @@ def check_durations(
             artefact.source for artefact in artefact_list if artefact.lane in by_lane
         ],
         tier=tier,
+        base_run_unusable=(
+            None
+            if base_run_unusable is None
+            else _sanitise_identifier(base_run_unusable)
+        ),
+    )
+
+
+def _group_base_artefacts(
+    active_lanes: Mapping[str, LaneBaseline],
+    head: Sequence[ArtefactTests],
+    base_artefacts: Iterable[ArtefactTests] | None,
+    base_run_unusable: str | None,
+) -> tuple[dict[str, list[ArtefactTests]] | None, str | None]:
+    """Group a base run's artefacts by active lane, or say why it cannot be used.
+
+    Returns ``(None, None)`` when no base run was asked for.  A rejected base
+    run gives every lane an empty list, so each judged lane names the reason.
+    """
+    if base_artefacts is None and base_run_unusable is None:
+        return None, None
+    base_list = [] if base_run_unusable is not None else list(base_artefacts or ())
+    repeated_head = _base_artefacts_repeating_head(head, base_list)
+    if repeated_head:
+        base_run_unusable = (
+            f"{repeated_head} base run artefact(s) repeat a head run artefact"
+        )
+        base_list = []
+    by_lane: dict[str, list[ArtefactTests]] = {lane: [] for lane in active_lanes}
+    for artefact in base_list:
+        if artefact.lane in by_lane:
+            by_lane[artefact.lane].append(artefact)
+    return by_lane, base_run_unusable
+
+
+def _base_artefacts_repeating_head(
+    head: Sequence[ArtefactTests], base: Sequence[ArtefactTests]
+) -> int:
+    """Count base artefacts that are a head artefact passed again.
+
+    The same object, or a copy with the same generation time and the same
+    test records, is the head run measured once, not the base commit's run:
+    comparing it with the head would read 0% and clear a regression.  Each
+    record carries the name of the file it was loaded from, so the records
+    are compared without it and a copy under another name still matches.
+    """
+
+    def records(art: ArtefactTests) -> tuple[Any, ...]:
+        return (art.generated_at, tuple(replace(test, source="") for test in art.tests))
+
+    head_ids = {id(art) for art in head}
+    head_records = {records(art) for art in head if art.generated_at is not None}
+    return sum(
+        1
+        for art in base
+        if id(art) in head_ids
+        or (art.generated_at is not None and records(art) in head_records)
     )
 
 
@@ -3475,6 +3879,19 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--base-run",
+        dest="base_run",
+        action="append",
+        type=Path,
+        metavar="PATH",
+        help=(
+            "metrics JSON files or directories of the run of the commit the PR "
+            "is tested on (the merge-queue run of its base commit; repeatable); "
+            "each lane is then judged against that run rather than the committed "
+            "baseline, falling back to the baseline for a lane it cannot judge"
+        ),
+    )
+    parser.add_argument(
         "--no-changed-test-files",
         action="store_true",
         help=(
@@ -3506,6 +3923,8 @@ def _emit_cli_output(
     skipped: Sequence[str],
     *,
     emit_annotations: bool,
+    base_skipped: Sequence[str] = (),
+    base_run_unusable: str | None = None,
 ) -> None:
     """Print sanitised plain-text output, guarded by ``::stop-commands::`` when emitting annotations."""
     stop_token = (
@@ -3517,6 +3936,13 @@ def _emit_cli_output(
         print(
             f"[skip] {_sanitise_identifier(path_str)}: not a lane pytest metrics artefact"
         )
+    for path_str in base_skipped:
+        print(
+            f"[skip] base run {_sanitise_identifier(path_str)}: not a lane pytest "
+            "metrics artefact (unreadable, malformed, metadata or another lane)"
+        )
+    if base_run_unusable is not None:
+        print(f"[skip] base run not used: {_sanitise_identifier(base_run_unusable)}")
     print(report.message())
     if stop_token is not None:
         print(f"::{stop_token}::")
@@ -3524,20 +3950,57 @@ def _emit_cli_output(
             print(command)
 
 
-def _emit_cli_error(prefix: str, exc: BaseException, *, emit_annotations: bool) -> None:
-    """Print a sanitised error line, guarded by ``::stop-commands::`` when emitting annotations."""
+def _overlapping_inputs(
+    head_paths: Iterable[Path], base_paths: Iterable[Path]
+) -> list[str]:
+    """Return the sanitised names of metrics files reached from both inputs.
+
+    A base run that shares files with the head run would compare a run with
+    itself (or inflate the base with head measurements) and hide a
+    regression, so such a base run is not used.  Copies and hard links of
+    head artefacts under another path are caught after loading, by
+    ``check_durations`` (same generation time and test records); comparing
+    file bytes here would also match metadata files such as the test
+    inventory, which two runs of one suite can write identically.
+    """
+
+    def resolved(paths: Iterable[Path]) -> set[Path]:
+        existing = [path for path in paths if path.exists()]
+        return {path.resolve() for path in cost_markers.iter_artefact_paths(existing)}
+
+    shared = resolved(head_paths) & resolved(base_paths)
+    return sorted(_sanitise_filename(path.name) for path in shared)
+
+
+def _emit_cli_line(line: str, *, emit_annotations: bool) -> None:
+    """Print one sanitised line, guarded by ``::stop-commands::`` when emitting annotations."""
     stop_token = (
         f"end-duration-guard-{secrets.token_hex(12)}" if emit_annotations else None
     )
     if stop_token is not None:
         print(f"::stop-commands::{stop_token}")
-    print(f"[X] {prefix}{_sanitise_identifier(str(exc))}")
+    print(line)
     if stop_token is not None:
         print(f"::{stop_token}::")
 
 
+def _emit_cli_error(prefix: str, exc: BaseException, *, emit_annotations: bool) -> None:
+    """Print a sanitised error line, guarded by ``::stop-commands::`` when emitting annotations."""
+    _emit_cli_line(
+        f"[X] {prefix}{_sanitise_identifier(str(exc))}",
+        emit_annotations=emit_annotations,
+    )
+
+
 def _run_write_baseline(args: argparse.Namespace) -> int:
     """Handle ``--write-baseline`` mode and return the CLI exit code."""
+    if args.base_run:
+        _emit_cli_error(
+            "",
+            ValueError("--base-run is used only when checking, not with --write-baseline"),
+            emit_annotations=args.annotations,
+        )
+        return 2
     if args.tier is not None:
         _emit_cli_error(
             "",
@@ -3618,6 +4081,31 @@ def main(argv: list[str] | None = None) -> int:
         _emit_cli_error("", exc, emit_annotations=args.annotations)
         return 2
 
+    base_artefacts: list[ArtefactTests] | None = None
+    base_skipped: list[str] = []
+    base_run_unusable: str | None = None
+    if args.base_run:
+        # The base run only sharpens the comparison: when it cannot be used,
+        # every lane keeps its committed-baseline judgement and the report
+        # says why.  Messages carry artefact data, so they reach the log only
+        # through the guarded output.
+        overlap = _overlapping_inputs(args.paths, args.base_run)
+        if overlap:
+            base_run_unusable = (
+                f"{len(overlap)} metrics file(s) were given as both head and "
+                f"base run input (first: {overlap[0]})"
+            )
+        else:
+            try:
+                base_artefacts = load_artefacts(
+                    args.base_run,
+                    phase=baseline.phase,
+                    skipped=base_skipped,
+                    allowed_lanes=tuple(baseline.lanes),
+                )
+            except cost_markers.UnsupportedMetricsSchema as exc:
+                base_run_unusable = f"unsupported base run metrics: {exc}"
+
     changed_test_files: list[str] | None
     if args.test_files:
         changed_test_files = list(args.test_files)
@@ -3639,11 +4127,19 @@ def main(argv: list[str] | None = None) -> int:
             min_coverage_ratio=args.min_coverage_ratio,
             tier=args.tier,
             min_kind_runs=args.min_kind_runs,
+            base_artefacts=base_artefacts,
+            base_run_unusable=base_run_unusable,
         )
     except ValueError as exc:
         _emit_cli_error("", exc, emit_annotations=args.annotations)
         return 2
-    _emit_cli_output(report, skipped, emit_annotations=args.annotations)
+    _emit_cli_output(
+        report,
+        skipped,
+        emit_annotations=args.annotations,
+        base_skipped=base_skipped,
+        base_run_unusable=base_run_unusable,
+    )
     if args.markdown:
         args.markdown.parent.mkdir(parents=True, exist_ok=True)
         with args.markdown.open("a", encoding="utf-8") as handle:

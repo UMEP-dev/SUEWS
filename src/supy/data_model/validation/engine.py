@@ -849,6 +849,11 @@ def _load_source_in_memory(
         )
         if pre_dump_err is not None and (
             not recover_live
+            or any(
+                issue.code.endswith(".CONFIG_CONSISTENCY.INVALID_MODEL_STATE")
+                and ": expected " in issue.message
+                for issue in pre_dump_err.issues
+            )
             or not isinstance(getattr(validated_copy, "sites", None), list)
             or not isinstance(getattr(validated_copy, "model", None), (BaseModel, Mapping))
         ):

@@ -373,7 +373,7 @@ switches under ``model.physics.stebbs``: ``same_albedo_wall``,
 They are scheduled for removal via ``yaml_upgrade`` at the next formal release.
 
 - Omitting these keys or setting them to ``null`` or ``0`` (``disabled`` /
-  ``false``) is accepted without warning.
+  ``false``) is accepted without a deprecation ``FutureWarning``.
 - Setting any of them explicitly to ``1`` (``enabled`` / ``true``) emits a
   ``FutureWarning`` and retains the existing vertical-layer optical-consistency
   check until removal.

@@ -812,11 +812,34 @@ def _check_tag_edge(loader, node, mapping_key):
     return explicit
 
 
+def _is_sexagesimal_overflow(node: object, exc: yaml.constructor.ConstructorError) -> bool:
+    """Detect PyYAML >=6.0.5 sexagesimal place-limit overflow on ``!!int`` scalars."""
+    cause = exc.__cause__ if isinstance(exc, InvalidScalarError) else exc
+    return (
+        isinstance(node, yaml.ScalarNode)
+        and node.tag == _TAG + "int"
+        and isinstance(cause, yaml.constructor.ConstructorError)
+        and cause.context == "while constructing a sexagesimal int"
+    )
+
+
+def _construct_checked(loader, node, description: str):
+    """Construct *node*, mapping PyYAML sexagesimal overflow to ``GraphError``."""
+    try:
+        return loader.construct_object(node)
+    except yaml.constructor.ConstructorError as exc:
+        if _is_sexagesimal_overflow(node, exc):
+            raise GraphError(
+                f"Configuration {description} cannot be represented as text."
+            ) from exc
+        raise
+
+
 def _refuse_duplicate_keys(loader, root):
     """Check authored pairs before merge expansion obscures their origin."""
     visited = set()
 
-    def visit(node, path, *, mapping_key=False):
+    def visit(node, path, *, mapping_key=False, in_key=False):
         explicit = _check_tag_edge(loader, node, mapping_key)
         if id(node) in visited:
             return
@@ -831,11 +854,13 @@ def _refuse_duplicate_keys(loader, root):
         if isinstance(node, yaml.ScalarNode):
             # Style extraction can skip bare values. Check their tags here
             # while the loader can cache the result for document construction.
-            loader.construct_object(node)
+            _construct_checked(
+                loader, node, "mapping key" if in_key else "integer value"
+            )
             return
         elif isinstance(node, yaml.SequenceNode):
             for index, item in enumerate(node.value):
-                visit(item, f"{path}[{index}]")
+                visit(item, f"{path}[{index}]", in_key=in_key)
         elif isinstance(node, yaml.MappingNode):
             seen = {}
             for index, (key, value) in enumerate(node.value):
@@ -843,12 +868,16 @@ def _refuse_duplicate_keys(loader, root):
                 if key.tag == _MERGE:
                     _check_merge(key, value)
                 elif not isinstance(key, yaml.ScalarNode):
-                    visit(key, path, mapping_key=True)
+                    visit(key, path, mapping_key=True, in_key=True)
                 elif key in loader.explicit_nodes:
                     _check_explicit_tag(loader, key, mapping_key=True)
                 if key.tag != _MERGE:
                     # SafeConstructor retags '=' as a string in flatten_mapping.
-                    name = key.value if _is_value_key(key) else loader.construct_object(key)
+                    name = (
+                        key.value
+                        if _is_value_key(key)
+                        else _construct_checked(loader, key, "mapping key")
+                    )
                     try:
                         hash(name)
                     except TypeError as exc:
@@ -863,7 +892,7 @@ def _refuse_duplicate_keys(loader, root):
                     if name in seen:
                         raise DuplicateKeyError(child, seen[name], mark)
                     seen[name] = mark
-                visit(value, child)
+                visit(value, child, in_key=in_key)
         # Collection constructors can flatten merges. Check their authored
         # children first, then exhaust even deferred SafeLoader constructors.
         if explicit:

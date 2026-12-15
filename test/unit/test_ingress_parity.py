@@ -3217,6 +3217,19 @@ def test_r27_yaml_integer_value(kind):
         _yaml_io.load_user_yaml(f"x: {_large_yaml_integer(kind)}\n")
 
 
+@pytest.mark.parametrize("as_key", [False, True])
+def test_r27_explicit_int_sexagesimal_overflow(as_key):
+    raw = _large_yaml_integer("sexagesimal")
+    if as_key:
+        text = f"? !!int {raw}\n: 1\n"
+        pattern = "mapping key"
+    else:
+        text = f"x: !!int {raw}\n"
+        pattern = "integer value"
+    with pytest.raises(_yaml_io.GraphError, match=pattern):
+        _yaml_io.load_user_yaml(text)
+
+
 @pytest.mark.parametrize("key", ["x", "schema_version", "version", "config_version"])
 @pytest.mark.parametrize("route", ["updater", "--backup", "--no-backup", "migrate"])
 def test_r27_integer_write_refusal(tmp_path, key, route):

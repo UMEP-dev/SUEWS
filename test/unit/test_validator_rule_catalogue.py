@@ -1110,7 +1110,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         applies_quiet=_QUIET_DEFAULT,
     ),
     "dls_timezone_fix": RuleCaseSpec(
-        reports=_run_in_memory(_pop("timezone", _props)),
+        reports=_run_in_memory(_set(("timezone",), {"value": 5}, _props)),
         severity="SUGGESTION",
         code="SCIENCE.TIMEZONE",
         verdict="config_runnable",

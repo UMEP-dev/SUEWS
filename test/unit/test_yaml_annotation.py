@@ -196,6 +196,13 @@ sites:
       lat: {value: 51.5}
       lng: {value: -0.1}
       alt: {value: 10.0}
+      timezone: {value: 0}
+      surfacearea: {value: 100.0}
+      z: {value: 40.0}
+      z0m_in: {value: 1.0}
+      zdm_in: {value: 5.0}
+      pipecapacity: {value: 100.0}
+      runofftowater: {value: 0.1}
 """
 
     with tempfile.NamedTemporaryFile(encoding="utf-8", mode="w", suffix=".yml", delete=False) as f:

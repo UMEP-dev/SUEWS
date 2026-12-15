@@ -123,6 +123,19 @@ class TestSUEWSConfig(unittest.TestCase):
             df_state_init, df_state_reconst, check_dtype=False, check_like=True
         )
 
+    _SITE_SCALARS = {
+        "lat": 51.5,
+        "lng": -0.1,
+        "alt": 40.0,
+        "timezone": 0,
+        "surfacearea": 100.0,
+        "z": 40.0,
+        "z0m_in": 1.0,
+        "zdm_in": 5.0,
+        "pipecapacity": 100.0,
+        "runofftowater": 0.1,
+    }
+
     @pytest.mark.cfg
     def test_setpoint_profiles_survive_trimmed_df_state_roundtrip(self):
         """Test scheduled STEBBS setpoint fields persist through trimmed df_state roundtrip."""
@@ -131,6 +144,7 @@ class TestSUEWSConfig(unittest.TestCase):
             sites=[
                 {
                     "properties": {
+                        **self._SITE_SCALARS,
                         "building_archetype": {
                             "profile_setpoint_temperature_heating_air": {
                                 "working_day": {str(i): 18.0 for i in range(1, 145)},
@@ -169,7 +183,7 @@ class TestSUEWSConfig(unittest.TestCase):
         )
 
     def test_setpoint_profile_defaults_use_off_values(self):
-        config = SUEWSConfig(sites=[{}])
+        config = SUEWSConfig(sites=[{"properties": dict(self._SITE_SCALARS)}])
         archetype = config.sites[0].properties.building_archetype
 
         self.assertEqual(
@@ -190,9 +204,10 @@ class TestSUEWSConfig(unittest.TestCase):
             sites=[
                 {
                     "properties": {
+                        **self._SITE_SCALARS,
                         "building_archetype": {
                             "area_internal_mass": {"value": 100.0},
-                        }
+                        },
                     }
                 }
             ]
@@ -220,7 +235,7 @@ class TestSUEWSConfig(unittest.TestCase):
         """
         # These should now succeed at SUEWSConfig level - validation moved to Phase B
         config1 = SUEWSConfig(
-            sites=[{}],
+            sites=[{"properties": dict(self._SITE_SCALARS)}],
             model={
                 "physics": {
                     "storage_heat": {"value": 1},
@@ -232,7 +247,10 @@ class TestSUEWSConfig(unittest.TestCase):
         )
         self.assertIsInstance(config1, SUEWSConfig)
 
-        config2 = SUEWSConfig(sites=[{}], model={"physics": {"snow_use": {"value": 1}}})
+        config2 = SUEWSConfig(
+            sites=[{"properties": dict(self._SITE_SCALARS)}],
+            model={"physics": {"snow_use": {"value": 1}}},
+        )
         self.assertIsInstance(config2, SUEWSConfig)
 
         # Note: These physics compatibility checks now happen in Phase B validation
@@ -275,9 +293,9 @@ class TestSUEWSConfig(unittest.TestCase):
             name="Multi-site test",
             description="Test configuration with multiple sites",
             sites=[
-                Site(gridiv=0),
-                Site(gridiv=1),
-                Site(gridiv=2),
+                Site(gridiv=0, properties=SiteProperties(**self._SITE_SCALARS)),
+                Site(gridiv=1, properties=SiteProperties(**self._SITE_SCALARS)),
+                Site(gridiv=2, properties=SiteProperties(**self._SITE_SCALARS)),
             ],
         )
 
@@ -428,7 +446,18 @@ class TestGrididErrorTransformation(unittest.TestCase):
         sites = [
             {
                 "gridiv": gid,
-                "properties": {"lat": None if i == 0 else 51.5, "lng": 0.0},
+                "properties": {
+                    "lat": None if i == 0 else 51.5,
+                    "lng": 0.0,
+                    "alt": 40.0,
+                    "timezone": 0,
+                    "surfacearea": 100.0,
+                    "z": 40.0,
+                    "z0m_in": 1.0,
+                    "zdm_in": 5.0,
+                    "pipecapacity": 100.0,
+                    "runofftowater": 0.1,
+                },
             }
             for i, gid in enumerate(gridid_values)
         ]
@@ -723,6 +752,14 @@ sites:
     properties:
       lat: {value: 51.5}
       lng: {value: -0.1}
+      alt: {value: 40.0}
+      timezone: {value: 0}
+      surfacearea: {value: 100.0}
+      z: {value: 40.0}
+      z0m_in: {value: 1.0}
+      zdm_in: {value: 5.0}
+      pipecapacity: {value: 100.0}
+      runofftowater: {value: 0.1}
 model:
   control:
     # Direct values
@@ -754,6 +791,14 @@ sites:
     properties:
       lat: {value: 51.5}
       lng: {value: -0.1}
+      alt: {value: 40.0}
+      timezone: {value: 0}
+      surfacearea: {value: 100.0}
+      z: {value: 40.0}
+      z0m_in: {value: 1.0}
+      zdm_in: {value: 5.0}
+      pipecapacity: {value: 100.0}
+      runofftowater: {value: 0.1}
 model:
   control:
     # RefValue syntax
@@ -797,6 +842,14 @@ sites:
     properties:
       lat: {value: 51.5}  # RefValue syntax
       lng: {value: -0.1}  # RefValue syntax
+      alt: {value: 40.0}
+      timezone: {value: 0}
+      surfacearea: {value: 100.0}
+      z: {value: 40.0}
+      z0m_in: {value: 1.0}
+      zdm_in: {value: 5.0}
+      pipecapacity: {value: 100.0}
+      runofftowater: {value: 0.1}
 model:
   control:
     tstep: 900          # Direct value

@@ -952,8 +952,12 @@ Every site needs ``alt``, ``surfacearea``, ``z``, ``lumps``,
 ``pipecapacity`` when a non-water surface
 is present and ``runofftowater`` when such surfaces drain to open water.
 
-- An omitted field or block takes its model default and is not reported;
-  ``{}`` is a block built from its defaults.
+- Omitted site blocks (``lumps``, ``conductance``, ``irrigation``,
+  ``anthropogenic_emissions``, ``land_cover``) take their model defaults
+  and are not reported; ``{}`` is a block built from its defaults.
+- Site scalars without defaults (``alt``, ``surfacearea``, ``z``, and
+  when active ``z0m_in``, ``zdm_in``, ``pipecapacity``, ``runofftowater``)
+  are reported when omitted or null.
 - ``lat``, ``lng`` and ``timezone`` are reported by ``geographic``.
 
 :Category: ``SITE``
@@ -974,8 +978,9 @@ is present and ``runofftowater`` when such surfaces drain to open water.
 
 Refuse a roughness length ``z0m_in`` not below the displacement ``zdm_in``.
 
-An omitted value takes its model default (``z0m_in`` 1.0 m, ``zdm_in``
-5.0 m); values that are not finite numbers are left to their fields.
+Missing or null ``z0m_in`` / ``zdm_in`` values are reported by
+``site_required_scheme_fields``; values that are not finite numbers are
+left to their fields.
 
 :Category: ``SITE``
 :Blocking class: ``invariant``
@@ -1489,11 +1494,12 @@ drainage to open water) and ``n_buildings`` and ``h_std`` (where the
 roughness sublayer can run) must be finite numbers within range where they
 are read, and must not be NaN or infinite anywhere.
 
-- An omitted scalar takes its model default.
+- ``lambda_c``, ``n_buildings`` and ``h_std`` take their model defaults
+  when omitted.
 - For storage heat methods 6 and 8, ``dyohm_storage_inputs`` checks
   ``lambda_c`` and requires a strictly positive value.
-- A null ``z0m_in``, ``zdm_in``, ``pipecapacity`` or ``runofftowater`` is
-  reported by ``site_required_scheme_fields``.
+- Missing or null ``z0m_in``, ``zdm_in``, ``pipecapacity`` or
+  ``runofftowater`` values are reported by ``site_required_scheme_fields``.
 
 :Category: ``SITE``
 :Blocking class: ``invariant``

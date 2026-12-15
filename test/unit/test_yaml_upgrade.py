@@ -1176,8 +1176,27 @@ class TestSoilSchemaMigration:
     @pytest.mark.parametrize("method", [0, "modelled", {"value": 0}, {"value": "modelled"}])
     def test_modelled_unattended_idempotent(self, method, capsys):
         from supy.data_model.configuration.migration import SchemaMigrator
-        cfg = {"schema_version": "2026.6.dev5", "model": {"physics": {"soil_moisture_deficit": method}},
-               "sites": [{"properties": {"soil_observation": {"depth": 200, "smcap": 0.4}}}]}
+        cfg = {
+            "schema_version": "2026.6.dev5",
+            "model": {"physics": {"soil_moisture_deficit": method}},
+            "sites": [
+                {
+                    "properties": {
+                        "lat": 51.5,
+                        "lng": -0.1,
+                        "alt": 40.0,
+                        "timezone": 0,
+                        "surfacearea": 100.0,
+                        "z": 40.0,
+                        "z0m_in": 1.0,
+                        "zdm_in": 5.0,
+                        "pipecapacity": 100.0,
+                        "runofftowater": 0.1,
+                        "soil_observation": {"depth": 200, "smcap": 0.4},
+                    }
+                }
+            ],
+        }
         migrator = SchemaMigrator()
         result = migrator.migrate(cfg)
         assert result["schema_version"] == CURRENT_SCHEMA_VERSION

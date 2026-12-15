@@ -333,6 +333,34 @@ once the forcing it names is in place and covers the run period.
 If your file carries an unambiguous ``schema_version`` line,
 ``suews schema migrate`` upgrades it directly, as shown in the sections below.
 
+.. _schema_dev29_site_scalars_no_london_defaults:
+
+Upgrading to Schema 2026.6.dev29
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``2026.6.dev29`` removes hardcoded London placeholder defaults from
+``SiteProperties`` site-level scalars (``lat``, ``lng``, ``alt``, ``timezone``,
+``surfacearea``, ``z``, and the scheme-gated scalars ``z0m_in``, ``zdm_in``,
+``pipecapacity`` and ``runofftowater``).
+
+- **Explicit site inputs required**: omitting ``lat``, ``lng``, ``alt``,
+  ``timezone``, ``surfacearea`` or ``z`` (or omitting ``z0m_in`` / ``zdm_in``
+  when roughness inputs are active, ``pipecapacity`` when a non-water surface
+  is present, or ``runofftowater`` when non-water surfaces drain to open water)
+  now fails validation with the exact site field path instead of silently
+  substituting London values.
+- **Inactive scheme-gated scalars remain optional**: omitting ``z0m_in`` and
+  ``zdm_in`` under inactive roughness methods, ``pipecapacity`` on water-only
+  sites, or ``runofftowater`` when no open water is present remains accepted.
+- **Migration behaviour**: ``suews schema migrate site.yml`` advances the
+  schema label from ``2026.6.dev28`` to ``2026.6.dev29`` without fabricating
+  missing coordinates or site properties; complete configurations from shipped
+  releases already declare these fields and upgrade without manual edits.
+
+.. code-block:: bash
+
+   suews schema migrate site.yml
+
 .. _schema_dev28_stebbs_parameters_retired:
 
 Upgrading to Schema 2026.6.dev28

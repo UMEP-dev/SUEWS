@@ -10,6 +10,7 @@ from functools import cache
 from importlib.resources import files
 from typing import Any
 
+from pydantic import ValidationError
 import pytest
 import yaml
 
@@ -520,7 +521,24 @@ def test_conductance_rule_leaves_null_block_to_required_rule():
 )
 @pytest.mark.parametrize("ref", [None, {"desc": "site defaults"}])
 def test_reference_only_block(field, ref):
-    data = {"sites": [{"properties": {}}]}
+    data = {
+        "sites": [
+            {
+                "properties": {
+                    "lat": 51.5,
+                    "lng": -0.1,
+                    "alt": 40.0,
+                    "timezone": 0,
+                    "surfacearea": 100.0,
+                    "z": 40.0,
+                    "z0m_in": 1.0,
+                    "zdm_in": 5.0,
+                    "pipecapacity": 100.0,
+                    "runofftowater": 0.1,
+                }
+            }
+        ]
+    }
     _props(data)[field] = {"ref": ref}
     SUEWSConfig.model_validate(copy.deepcopy(data))
     assert not _messages("site_required_scheme_fields", data)
@@ -646,13 +664,14 @@ def test_r4_weekday_type_error(value, code):
 
 @pytest.mark.parametrize("field", ["lat", "lng"])
 def test_r3_dls_coordinate_default(field):
+    """Omitting lat or lng no longer falls back to London coordinates (gh#2856)."""
     data = _sample()
     props = _props(data)
     props["anthropogenic_emissions"].update(startdls=50, enddls=300)
     del props[field]
-    cfg = SUEWSConfig.model_validate(copy.deepcopy(data))
-    info = cfg._validation_summary["info_messages"]
-    assert info and _messages("dls_schedule_mismatch", data) == info
+    with pytest.raises(ValidationError, match=f"Required field '{field}' is missing"):
+        SUEWSConfig.model_validate(copy.deepcopy(data))
+    assert not _messages("dls_schedule_mismatch", data)
     props[field] = None
     assert not _messages("dls_schedule_mismatch", data)
 

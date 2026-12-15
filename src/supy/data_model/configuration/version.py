@@ -23,7 +23,7 @@ import warnings
 # between releases bumps the dev counter instead of consuming a new
 # CalVer label. The 2026.5 cycle (dev1..dev14) was collapsed to the
 # plain `2026.5` label in the 2026.6.5 release PR.
-CURRENT_SCHEMA_VERSION = "2026.6.dev28"
+CURRENT_SCHEMA_VERSION = "2026.6.dev29"
 
 # Schema version history and descriptions.
 #
@@ -417,6 +417,16 @@ SCHEMA_VERSIONS: dict[str, str] = {
         "of blocking. The (2026.6.dev27 -> 2026.6.dev28) migration drops "
         "parameters and parameter_source from model.physics.stebbs with an "
         "explicit log; model output is unchanged."
+    ),
+    "2026.6.dev29": (
+        "Remove hardcoded London/site defaults from SiteProperties scalars "
+        "(lat, lng, alt, timezone, surfacearea, z, z0m_in, zdm_in, "
+        "pipecapacity, runofftowater) (#2856). Omitting a required site "
+        "scalar (or an active scheme-gated scalar) now fails validation "
+        "explicitly instead of silently substituting London placeholder "
+        "values; inactive z0m_in/zdm_in/pipecapacity/runofftowater remain "
+        "omissible. The (2026.6.dev28 -> 2026.6.dev29) migration preserves "
+        "authored fields unchanged without fabricating site coordinates."
     ),
 }
 

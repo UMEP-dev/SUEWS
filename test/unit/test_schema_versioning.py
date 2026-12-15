@@ -76,6 +76,19 @@ from supy.data_model.configuration.migration import get_older_target_warning
 class TestSchemaVersioning:
     """Test suite for YAML configuration schema versioning."""
 
+    _MINIMAL_SITE_PROPS = {
+        "lat": 51.5,
+        "lng": -0.1,
+        "alt": 40.0,
+        "timezone": 0,
+        "surfacearea": 100.0,
+        "z": 40.0,
+        "z0m_in": 1.0,
+        "zdm_in": 5.0,
+        "pipecapacity": 100.0,
+        "runofftowater": 0.1,
+    }
+
     def test_config_with_schema_version(self):
         """Accept current labels and refuse unknown labels on construction."""
         config_data = {
@@ -83,7 +96,13 @@ class TestSchemaVersioning:
             "schema_version": "1.0",
             "description": "Test configuration",
             "model": {},
-            "sites": [{"name": "test_site", "gridiv": 1}],
+            "sites": [
+                {
+                    "name": "test_site",
+                    "gridiv": 1,
+                    "properties": dict(self._MINIMAL_SITE_PROPS),
+                }
+            ],
         }
 
         with pytest.raises(ValueError, match="no SUEWS release"):
@@ -97,7 +116,13 @@ class TestSchemaVersioning:
             "name": "test_config",
             "description": "Test configuration",
             "model": {},
-            "sites": [{"name": "test_site", "gridiv": 1}],
+            "sites": [
+                {
+                    "name": "test_site",
+                    "gridiv": 1,
+                    "properties": dict(self._MINIMAL_SITE_PROPS),
+                }
+            ],
         }
 
         config = SUEWSConfig(**config_data)

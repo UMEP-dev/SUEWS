@@ -159,6 +159,10 @@ def generate_json_schema(
     if version in SCHEMA_VERSIONS and Version(version) < Version("2026.6.dev28"):
         _restore_historical_stebbs_parameters(schema["$defs"])
 
+    # SiteProperties site scalars dropped silent London defaults in dev29 (gh#2856).
+    if version in SCHEMA_VERSIONS and Version(version) < Version("2026.6.dev29"):
+        _restore_historical_site_scalar_defaults(schema["$defs"])
+
     # Add examples
     schema["examples"] = [_get_minimal_example(version)]
 
@@ -192,6 +196,35 @@ def _restore_historical_narp_trans_site(definitions: Dict[str, Any]) -> None:
         if name == "runofftowater":
             restored["narp_trans_site"] = narp_field
     site_def["properties"] = restored
+
+
+def _restore_historical_site_scalar_defaults(definitions: Dict[str, Any]) -> None:
+    """Restore pre-dev29 non-nullable ``SiteProperties`` scalar defaults (gh#2856)."""
+    site_def = definitions.get("SiteProperties")
+    if not isinstance(site_def, dict):
+        return
+    props = site_def.get("properties", {})
+    historical_defaults = {
+        "lat": 51.5,
+        "lng": -0.13,
+        "alt": 40.0,
+        "timezone": 0.0,
+        "surfacearea": 10000.0,
+        "z": 10.0,
+        "z0m_in": 1.0,
+        "zdm_in": 5.0,
+        "pipecapacity": 100.0,
+        "runofftowater": 0.0,
+    }
+    for name, default_value in historical_defaults.items():
+        field = props.get(name)
+        if not isinstance(field, dict):
+            continue
+        if isinstance(field.get("anyOf"), list):
+            field["anyOf"] = [
+                branch for branch in field["anyOf"] if branch != {"type": "null"}
+            ]
+        field["default"] = default_value
 
 
 def _restore_historical_stebbs_same_switches(definitions: Dict[str, Any]) -> None:

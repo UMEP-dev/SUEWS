@@ -970,6 +970,27 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
         "startdls": _dls_condition("enddls"),
         "enddls": _dls_condition("startdls"),
     },
+    "SiteProperties": {
+        **dict.fromkeys(
+            ("lat", "lng", "alt", "timezone", "surfacearea", "z"),
+            "every site in ``sites[*]`` (no default site values; gh#2856)",
+        ),
+        "z0m_in": (
+            "``model.physics.roughness_length_momentum`` is ``1`` (fixed) or "
+            "``model.physics.roughness_sublayer`` is not ``1`` (non-RST; "
+            "gh#2856)"
+        ),
+        "zdm_in": (
+            "``model.physics.roughness_length_momentum`` is ``1`` (fixed) or "
+            "``model.physics.roughness_sublayer`` is not ``1`` (non-RST; "
+            "gh#2856)"
+        ),
+        "pipecapacity": f"{_NON_WATER_PRESENT} (gh#2856)",
+        "runofftowater": (
+            f"{_NON_WATER_PRESENT} and open water is present "
+            "(``land_cover.water.sfr > 1e-7``; gh#2856)"
+        ),
+    },
 }
 
 

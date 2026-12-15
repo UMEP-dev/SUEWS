@@ -203,11 +203,28 @@ def test_live_model_and_kernel_parity():
     ]
 
 
+_SITE_SCALARS = {
+    "lat": 51.5,
+    "lng": -0.1,
+    "alt": 40.0,
+    "timezone": 0,
+    "surfacearea": 100.0,
+    "z": 40.0,
+    "z0m_in": 1.0,
+    "zdm_in": 5.0,
+    "pipecapacity": 100.0,
+    "runofftowater": 0.1,
+}
+
+
 @pytest.mark.parametrize("mode", ["public", "dev"])
 def test_missing_scheme_blocks_have_one_catalogue_owner(document, mode):
     document["model"]["physics"]["net_radiation"] = 1003
     document["sites"][0]["properties"].update(
-        snow=None, spartacus=None, vertical_layers=None
+        **_SITE_SCALARS,
+        snow=None,
+        spartacus=None,
+        vertical_layers=None,
     )
     layers = ("spartacus_inputs_present", "vertical_layer_dimensions")
     order = ("site_required_scheme_fields", BLOCK, *layers)
@@ -247,7 +264,7 @@ def test_snow_boolean_contract():
         "model": {"physics": {"snow_use": 1}},
         "sites": [
             {
-                "properties": {"snow": {"snow_albedo_min": False}},
+                "properties": {**_SITE_SCALARS, "snow": {"snow_albedo_min": False}},
                 "initial_states": {"snowalb": True, "grass": {"snowpack": False}},
             }
         ],

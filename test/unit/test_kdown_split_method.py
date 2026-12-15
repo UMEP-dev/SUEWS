@@ -106,6 +106,20 @@ def test_shortwave_split_roundtrips_via_mapping_and_yaml(
         assert restored.model["physics"]["kdown_split_method"] == selector
 
 
+_SITE_SCALARS = {
+    "lat": 51.5,
+    "lng": -0.1,
+    "alt": 40.0,
+    "timezone": 0,
+    "surfacearea": 100.0,
+    "z": 40.0,
+    "z0m_in": 1.0,
+    "zdm_in": 5.0,
+    "pipecapacity": 100.0,
+    "runofftowater": 0.1,
+}
+
+
 def _load_moved(data):
     """Load a 2026.6.dev24-labelled mapping through the converter's public entry.
 
@@ -115,6 +129,10 @@ def _load_moved(data):
     from supy.util.converter.yaml_upgrade import to_current_schema
 
     labelled = dict(deepcopy(data), schema_version="2026.6.dev24")
+    for site in labelled.get("sites", []):
+        props = site.setdefault("properties", {})
+        for key, value in _SITE_SCALARS.items():
+            props.setdefault(key, value)
     return SUEWSConfig.model_validate(to_current_schema(labelled).document)
 
 
@@ -197,7 +215,13 @@ def _site_fraction_config(label=None):
             }
         },
         "sites": [
-            {"gridiv": 1, "properties": {"spartacus": {"sw_dn_direct_frac": 0.2}}}
+            {
+                "gridiv": 1,
+                "properties": {
+                    **_SITE_SCALARS,
+                    "spartacus": {"sw_dn_direct_frac": 0.2},
+                },
+            }
         ],
     }
     if label is not None:
@@ -274,7 +298,7 @@ def test_model_owned_kdown_direct_fraction_reaches_df_state():
             "sites": [
                 {
                     "gridiv": 1,
-                    "properties": {"spartacus": {}},
+                    "properties": {**_SITE_SCALARS, "spartacus": {}},
                 }
             ],
         }

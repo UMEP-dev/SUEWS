@@ -323,7 +323,7 @@ class RequiredRuleSpec:
     active_method: str
     error_pattern: str
     build_active_missing: Callable[[dict[str, Any]], dict[str, Any]]
-    build_inactive_missing: Callable[[dict[str, Any]], dict[str, Any]]
+    build_inactive_missing: Callable[[dict[str, Any]], dict[str, Any]] | None
     build_active_valid: Callable[[dict[str, Any]], dict[str, Any]]
     build_alt_inactive_missing: Callable[[dict[str, Any]], dict[str, Any]] | None = None
     build_active_explicit_null: Callable[[dict[str, Any]], dict[str, Any]] | None = None
@@ -1435,6 +1435,91 @@ ACTIVE_FROM_YAML_SPECS: tuple[RequiredRuleSpec, ...] = (
         _make_co2_scalar_spec(field, active_em=2, inactive_em=0)
         for field in HEAT_METABOLISM_SCALARS
     ),
+    *(
+        RequiredRuleSpec(
+            case_id=f"SiteProperties.{field}",
+            model_name="SiteProperties",
+            field_name=field,
+            active_method="every site (unconditional)",
+            error_pattern=rf"Required field '{re.escape(field)}' is missing",
+            build_active_missing=(
+                lambda base, _f=field: (
+                    (d := copy.deepcopy(base)),
+                    d["sites"][0]["properties"].pop(_f, None),
+                )[0]
+            ),
+            build_inactive_missing=None,
+            build_active_valid=lambda base: copy.deepcopy(base),
+        )
+        for field in ("lat", "lng", "alt", "timezone", "surfacearea", "z")
+    ),
+    *(
+        RequiredRuleSpec(
+            case_id=f"SiteProperties.{field}",
+            model_name="SiteProperties",
+            field_name=field,
+            active_method="roughness_length_momentum=1 or roughness_sublayer!=1",
+            error_pattern=rf"Required field '{re.escape(field)}' is missing",
+            build_active_missing=(
+                lambda base, _f=field: (
+                    (d := copy.deepcopy(base)),
+                    d["model"]["physics"].update({
+                        "roughness_length_momentum": {"value": 1},
+                        "roughness_sublayer": {"value": 2},
+                    }),
+                    d["sites"][0]["properties"].pop(_f, None),
+                )[0]
+            ),
+            build_inactive_missing=(
+                lambda base, _f=field: (
+                    (d := copy.deepcopy(base)),
+                    d["model"]["physics"].update({
+                        "roughness_length_momentum": {"value": 2},
+                        "roughness_sublayer": {"value": 1},
+                    }),
+                    d["sites"][0]["properties"].pop(_f, None),
+                )[0]
+            ),
+            build_active_valid=lambda base: copy.deepcopy(base),
+        )
+        for field in ("z0m_in", "zdm_in")
+    ),
+    RequiredRuleSpec(
+        case_id="SiteProperties.pipecapacity",
+        model_name="SiteProperties",
+        field_name="pipecapacity",
+        active_method="any non-water surface sfr > 0",
+        error_pattern=r"Required field 'pipecapacity' is missing",
+        build_active_missing=lambda base: (
+            (d := copy.deepcopy(base)),
+            _set_surface_fractions(d, paved=1.0),
+            d["sites"][0]["properties"].pop("pipecapacity", None),
+        )[0],
+        build_inactive_missing=lambda base: (
+            (d := copy.deepcopy(base)),
+            _set_surface_fractions(d, water=1.0),
+            d["sites"][0]["properties"].pop("pipecapacity", None),
+        )[0],
+        build_active_valid=lambda base: copy.deepcopy(base),
+    ),
+    RequiredRuleSpec(
+        case_id="SiteProperties.runofftowater",
+        model_name="SiteProperties",
+        field_name="runofftowater",
+        active_method="non-water sfr > 0 and water sfr > 0",
+        error_pattern=r"Required field 'runofftowater' is missing",
+        build_active_missing=lambda base: (
+            (d := copy.deepcopy(base)),
+            _set_surface_fractions(d, paved=0.8, water=0.2),
+            d["sites"][0]["properties"].pop("runofftowater", None),
+        )[0],
+        build_inactive_missing=lambda base: (
+            (d := copy.deepcopy(base)),
+            _set_surface_fractions(d, paved=1.0),
+            d["sites"][0]["properties"].pop("runofftowater", None),
+        )[0],
+        build_active_valid=lambda base: copy.deepcopy(base),
+    ),
 )
 
 
@@ -1511,14 +1596,15 @@ def test_doc_required_when_end_to_end_from_yaml(
     )
 
     # ACT / ASSERT 2: inactive condition + missing value -> succeeds cleanly
-    cfg_inactive = _load_from_yaml(
-        spec.build_inactive_missing(base),
-        tmp_path,
-        "inactive_missing.yml",
-    )
-    assert isinstance(cfg_inactive, SUEWSConfig)
-    if spec.handoff_only_omission:
-        cfg_inactive.validate_for_engine()
+    if spec.build_inactive_missing is not None:
+        cfg_inactive = _load_from_yaml(
+            spec.build_inactive_missing(base),
+            tmp_path,
+            "inactive_missing.yml",
+        )
+        assert isinstance(cfg_inactive, SUEWSConfig)
+        if spec.handoff_only_omission:
+            cfg_inactive.validate_for_engine()
 
     if spec.build_alt_inactive_missing is not None:
         cfg_alt_inactive = _load_from_yaml(

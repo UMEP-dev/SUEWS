@@ -2219,7 +2219,23 @@ def test_r21_schema_cli_retains_tagged_november_source(tmp_path):
 
 def test_r21_november_lineage_survives_january_writer_match():
     data = deepcopy(NOVEMBER_BY_CONTENT)
-    data["sites"] = [{"properties": {"stebbs": {"ApplianceRating": 1}}}]
+    data["sites"] = [
+        {
+            "properties": {
+                "lat": 51.5,
+                "lng": -0.1,
+                "alt": 40.0,
+                "timezone": 0,
+                "surfacearea": 100.0,
+                "z": 40.0,
+                "z0m_in": 1.0,
+                "zdm_in": 5.0,
+                "pipecapacity": 100.0,
+                "runofftowater": 0.1,
+                "stebbs": {"ApplianceRating": 1},
+            }
+        }
+    ]
     migrator = SchemaMigrator()
     detected = migrator.auto_detect_version(data)
     assert detected == "2025.11"

@@ -22,11 +22,14 @@ def test_timezone_enum_support():
                 "properties": {
                     "lat": 28.6139,  # Delhi latitude
                     "lng": 77.2090,  # Delhi longitude
+                    "alt": 216.0,
                     "timezone": {"value": 5.5},  # India Standard Time (GMT+5:30)
                     "surfacearea": 1000000,
                     "z": 10,
                     "z0m_in": 0.1,
                     "zdm_in": 2,
+                    "pipecapacity": 100.0,
+                    "runofftowater": 0.1,
                 },
             }
         ],
@@ -91,11 +94,14 @@ def test_timezone_boundary_values(tz_value):
                 "properties": {
                     "lat": 0,
                     "lng": 0,
+                    "alt": 10.0,
                     "timezone": {"value": tz_value},
                     "surfacearea": 1000000,
                     "z": 10,
                     "z0m_in": 0.1,
                     "zdm_in": 2,
+                    "pipecapacity": 100.0,
+                    "runofftowater": 0.1,
                 },
             }
         ],
@@ -150,11 +156,14 @@ def test_timezone_validation_errors(tz_value):
                 "properties": {
                     "lat": 0,
                     "lng": 0,
+                    "alt": 10.0,
                     "timezone": {"value": tz_value},
                     "surfacearea": 1000000,
                     "z": 10,
                     "z0m_in": 0.1,
                     "zdm_in": 2,
+                    "pipecapacity": 100.0,
+                    "runofftowater": 0.1,
                 },
             }
         ],

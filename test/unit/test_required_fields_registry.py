@@ -33,6 +33,7 @@ from supy.data_model.core.site import (
     GrassProperties,
     LAIParams,
     LAIPowerCoefficients,
+    SiteProperties,
     SnowParams,
     StebbsProperties,
     VegetatedSurfaceProperties,
@@ -103,6 +104,7 @@ MODELS = {
     "AnthropogenicEmissions": AnthropogenicEmissions,
     "CO2Params": CO2Params,
     "OHMCoefficients": OHMCoefficients,
+    "SiteProperties": SiteProperties,
     "SnowParams": SnowParams,
     "StorageDrainParams": StorageDrainParams,
     "ThermalLayers": ThermalLayers,
@@ -1037,7 +1039,23 @@ def test_required_when_returns_condition_or_empty() -> None:
 def _load_config(path_yaml: Path, clock: str, **dls: float) -> SUEWSConfig:
     """Load a configuration through the public YAML path."""
     config = {
-        "sites": [{"properties": {"anthropogenic_emissions": dls}}],
+        "sites": [
+            {
+                "properties": {
+                    "lat": 51.5,
+                    "lng": -0.1,
+                    "alt": 40.0,
+                    "timezone": 0,
+                    "surfacearea": 100.0,
+                    "z": 40.0,
+                    "z0m_in": 1.0,
+                    "zdm_in": 5.0,
+                    "pipecapacity": 100.0,
+                    "runofftowater": 0.1,
+                    "anthropogenic_emissions": dls,
+                }
+            }
+        ],
         "model": {"control": {"output": {"timestamp_reference": clock}}},
     }
     path_yaml.write_text(_dump_yaml(config), encoding="utf-8")

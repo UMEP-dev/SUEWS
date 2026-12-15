@@ -2030,6 +2030,17 @@ def invalid_field_result(exc: InvalidFieldValue) -> ValidationResult:
     )
 
 
+def start_failure_message(rule_id: str | None, detail: object) -> str:
+    """Return the message for a check that could not start (gh#2872).
+
+    Unreadable simulation bounds get their own wording, so the same input
+    reads the same whichever route reported it; names no validation stage.
+    """
+    if rule_id == "simulation_bounds":
+        return f"Could not read the simulation period: {detail}"
+    return f"The scientific checks could not start: {detail}"
+
+
 def rule_crash_result(label: str, rule_id: str, exc: BaseException) -> ValidationResult:
     """Build the blocking ``incomplete`` ERROR result reported when a rule crashes."""
     return ValidationResult(

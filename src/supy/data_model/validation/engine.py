@@ -94,6 +94,7 @@ from .catalogue.rules_core import MAIN_PASS_LEVELS
 from .catalogue.rules_core import (
     invalid_field_result,
     rule_blocked_result,
+    start_failure_message,
 )
 from .pipeline.report_schema import (
     SEVERITY_ERROR,
@@ -1917,7 +1918,7 @@ def _run_phase_b_in_memory(
                     path=finding.path or "model.control",
                     site_index=finding.site_index,
                     status="ERROR",
-                    message=f"The scientific checks could not start: {finding.message}",
+                    message=start_failure_message(finding.rule_id, finding.message),
                     severity="ERROR",
                     category="INITIALIZATION",
                     rule_id=finding.rule_id,
@@ -1930,7 +1931,7 @@ def _run_phase_b_in_memory(
                     parameter="model.control",
                     site_index=None,
                     status="ERROR",
-                    message=f"The scientific checks could not start: {exc}",
+                    message=start_failure_message(None, exc),
                     severity="ERROR",
                     category="INITIALIZATION",
                     rule_id="validation_initialization",
@@ -2836,8 +2837,8 @@ def validate_config(
         reports a blocking error, so one run lists everything to correct.
         A check that depends on a field found invalid is recorded as skipped
         (``blocked_by`` on its rule evaluation) rather than failing. Pass
-        ``False`` to stop once a stage (structural, scientific or model
-        check) has reported a blocking error; the rest of that stage still
+        ``False`` to stop once a group of checks (structural, scientific or
+        model) has reported a blocking error; the rest of that group still
         runs.
     write_outputs : bool, default False
         When ``True``, run the staged disk publisher (requires a file path).

@@ -236,3 +236,19 @@ def test_rule_crash_message_names_no_validation_stage():
     assert "geographic check" in message
     for name in RETIRED_STAGE_NAMES:
         assert name not in message
+
+
+def test_start_failure_message_reads_the_same_on_every_route():
+    """Unreadable bounds get one wording whichever route reports them (gh#2872)."""
+    from supy.data_model.validation.catalogue.rules_core import start_failure_message
+
+    assert start_failure_message("simulation_bounds", "bad") == (
+        "Could not read the simulation period: bad"
+    )
+    assert start_failure_message(None, "bad") == (
+        "The scientific checks could not start: bad"
+    )
+    for rule_id in ("simulation_bounds", None):
+        message = start_failure_message(rule_id, "bad")
+        for name in RETIRED_STAGE_NAMES:
+            assert name not in message

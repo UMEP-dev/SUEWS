@@ -2258,7 +2258,6 @@ def test_validate_accepts_null_bounds_from_forcing(tmp_path: Path) -> None:
     assert report["overall_status"] != "FAILED", messages
     assert not any("could not start" in m for m in messages), messages
     assert not any("Could not read the simulation period" in m for m in messages), messages
-    assert not any("Phase B initialization failed" in m for m in messages), messages
     assert not any("season-dependent checks" in m for m in messages), messages
 
 

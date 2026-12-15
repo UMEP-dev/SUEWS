@@ -109,6 +109,7 @@ from ..catalogue.rules_core import (
     invalid_field_result,
     rule_blocked_result,
     rule_crash_result,
+    start_failure_message,
 )
 from .report_schema import PhaseReport
 from .report_writer import REPORT_WRITER
@@ -648,7 +649,7 @@ def resolve_simulation_parameters(
                 path=path,
                 site_index=None,
                 status="ERROR",
-                message=f"Could not read the simulation period: {message}",
+                message=start_failure_message("simulation_bounds", message),
                 severity="ERROR",
                 category="INITIALIZATION",
                 rule_id="simulation_bounds",
@@ -2406,7 +2407,7 @@ def run_science_check(
                     parameter=finding.path or "model.control",
                     path=finding.path or "model.control",
                     site_index=finding.site_index,
-                    message=f"The scientific checks could not start: {finding.message}",
+                    message=start_failure_message(finding.rule_id, finding.message),
                     suggested_value=None,
                     rule_id=finding.rule_id,
                 )
@@ -2418,7 +2419,7 @@ def run_science_check(
                     status="ERROR",
                     category="INITIALIZATION",
                     parameter="model.control",
-                    message=f"The scientific checks could not start: {e}",
+                    message=start_failure_message(None, e),
                     suggested_value=None,
                     rule_id="validation_initialization",
                 )

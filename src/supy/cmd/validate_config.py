@@ -669,9 +669,9 @@ def _emit_validation_envelope(
     default=True,
     show_default=True,
     help=(
-        "Collect every issue in one run (default), or stop once a stage "
-        "(structural, scientific or model check) has reported a blocking "
-        "error; the rest of that stage still runs"
+        "Collect every issue in one run (default), or stop once a group of "
+        "checks (structural, scientific or model) has reported a blocking "
+        "error; the rest of that group still runs"
     ),
 )
 @click.pass_context

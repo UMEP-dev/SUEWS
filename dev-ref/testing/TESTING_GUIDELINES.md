@@ -100,7 +100,7 @@ Lane marker expressions live in `scripts/suews/ci_tiers.py --schema 2` (see `.cl
 | `cfg` | `physics and (smoke or cfg) and not slow` | `<axis> and (smoke or cfg) and not slow and not qgis` | Manual dispatch (`cfg`) |
 | `physics-core` | `smoke` physics + `test/physics/test_sample_output_exact.py` (~50 s) | `<axis> and (core or not slow) and not qgis` | Default ready/draft wheel PRs outside the 4 full-physics triggers |
 | `standard` | `physics and (core or not slow)` | `<axis> and (core or not slow) and not qgis` | Manual dispatch (`standard`) |
-| `physics-full` | Full `-m physics` (including `slow`, 3 Linux shards) | `<axis> and (core or not slow) and not qgis` | PRs touching `fortran`/`rust`/`build`, PRs with `0-physics:change`/`0-numerics:change`, and merge queue |
+| `physics-full` | Full `-m physics` (including `slow`, 4 Linux shards) | `<axis> and (core or not slow) and not qgis` | PRs touching `fortran`/`rust`/`build`, PRs with `0-physics:change`/`0-numerics:change`, and merge queue |
 | `all` | Full `-m physics` (no cost filter) | `<axis>` (no cost or `qgis` filter; `abi3_smoke` unchanged) | Nightly schedule, tag releases, default manual dispatch |
 
 ## 5. Session-Scoped Sample Fixtures

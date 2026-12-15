@@ -327,6 +327,7 @@ class TestSchemaMigration:
         with pytest.raises(ValueError, match="No migration path available"):
             migrator.migrate(payload, from_version="2025.11.20", to_version="2026.1")
 
+    @pytest.mark.medium
     def test_calver_migration_applies_structural_renames(self):
         """Migrating 2025.11 -> 2026.4 applies the registered renames rather
         than falling through to the generic label-only migration (gh#1304).

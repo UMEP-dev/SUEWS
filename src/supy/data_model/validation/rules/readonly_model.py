@@ -3732,6 +3732,7 @@ def _field_declaration_sources(model_cls: type[BaseModel]) -> tuple[Any, ...]:
             info,
             info.annotation,
             info.default,
+            info.default_factory,
             info.alias,
             info.title,
             info.description,
@@ -3757,7 +3758,9 @@ def _same_objects(left: Any, right: Any) -> bool:
 #: declarations of each model class it reaches, which is most of the cost of
 #: building it, while the declarations change only when a class is redefined
 #: or rebuilt. A stored snapshot is reused only while every object it was
-#: built from is still the one the class declares.
+#: built from is still the one the class declares; a declaration object
+#: changed in place (a default, a metadata item or ``json_schema_extra``) is
+#: not seen.
 _FROZEN_FIELDS_CACHE: weakref.WeakKeyDictionary[
     type[BaseModel], tuple[tuple[Any, ...], Mapping[str, ReadOnlyFieldInfo]]
 ] = weakref.WeakKeyDictionary()

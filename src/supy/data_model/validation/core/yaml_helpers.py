@@ -675,7 +675,9 @@ def _scan_dst_year_offsets(
 #: 366 days and is repeated for every site at every configuration load, rule
 #: and export, while its result depends only on the timezone and the year.
 #: The key is the timezone object itself, not its name, so a substituted
-#: timezone object is scanned afresh. A scan that raises is not cached.
+#: timezone object is scanned afresh; ``pytz`` returns one shared object per
+#: name, so changing that object's behaviour in place is not seen. A scan
+#: that raises is not cached.
 _scan_dst_year_offsets_cached = functools.lru_cache(maxsize=256)(
     _scan_dst_year_offsets
 )

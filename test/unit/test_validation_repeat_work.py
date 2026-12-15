@@ -11,12 +11,15 @@ result equals a fresh one and is not reused once its inputs change.
 from __future__ import annotations
 
 from datetime import datetime
+from importlib.resources import files
 
 from pydantic import BaseModel, Field
 from pydantic.fields import FieldInfo
 import pytest
 import pytz
 
+from supy.data_model.core import profile
+from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.profile import (
     normalise_hourly_profile_mapping,
     normalise_ten_minute_profile_mapping,
@@ -109,6 +112,31 @@ def test_field_declaration_snapshot_is_kept_until_a_declaration_changes():
     assert (first["value"].default, first["value"].description) == (1, "first")
 
 
+def test_field_declaration_snapshot_sees_a_new_default_factory():
+    """A field whose default factory is redeclared is frozen afresh."""
+
+    class _Probe(BaseModel):
+        items: list[int] = Field(default_factory=list)
+
+    first = readonly_model._freeze_model_fields(_Probe)
+    assert first["items"].is_required is False
+    _Probe.__pydantic_fields__["items"].default_factory = None
+    second = readonly_model._freeze_model_fields(_Probe)
+    assert second is not first
+    assert second["items"].is_required is True
+
+
+def test_kept_declarations_of_the_configuration_classes_equal_fresh_ones():
+    """After a proxy over the sample configuration, every kept snapshot equals a fresh one."""
+    config = SUEWSConfig.from_yaml(str(files("supy") / "sample_data" / "sample_config.yml"))
+    readonly_model.ReadOnlyModelProxy(config)
+    readonly_model.ReadOnlyModelProxy(config)
+    kept = list(readonly_model._FROZEN_FIELDS_CACHE.items())
+    assert any(model_cls is SUEWSConfig for model_cls, _ in kept)
+    for model_cls, (_sources, frozen) in kept:
+        assert frozen == readonly_model._build_frozen_model_fields(model_cls), model_cls
+
+
 @pytest.mark.parametrize(
     ("normalise", "mapping", "expected_keys"),
     [
@@ -123,7 +151,24 @@ def test_profile_mapping_keys_are_ordered_the_same_with_or_without_canonical_key
     """Canonical keys skip the per-key checks but come back in the same numeric order."""
     result = normalise(mapping)
     assert list(result) == expected_keys
-    assert all(result[key] == mapping.get(key, result[key]) for key in result)
+    assert sorted(result.values()) == sorted(mapping.values())
+
+
+@pytest.mark.parametrize(
+    ("normalise", "mapping"),
+    [
+        (normalise_hourly_profile_mapping, {str(h): h / 10 for h in (24, 3, 1, 12)}),
+        (normalise_ten_minute_profile_mapping, {str(s): s for s in (144, 7, 70, 1)}),
+        (normalise_hourly_profile_mapping, {}),
+    ],
+)
+def test_profile_mapping_fast_path_equals_the_full_path(normalise, mapping, monkeypatch):
+    """With the canonical-key fast path switched off, the result is the same."""
+    fast = normalise(mapping)
+    monkeypatch.setattr(profile, "_canonical_step_keys", lambda _max_step: frozenset())
+    full = normalise(mapping)
+    assert fast == full
+    assert list(fast) == list(full)
 
 
 @pytest.mark.parametrize(

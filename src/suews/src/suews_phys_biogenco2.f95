@@ -2,6 +2,9 @@
 MODULE module_phys_biogenco2
    USE, INTRINSIC :: ieee_arithmetic, ONLY: ieee_is_finite
    USE module_ctrl_const_physconst, ONLY: JtoumolPAR, KdntoPAR
+   USE module_ctrl_const_options, ONLY: BIOCO2_BELLUCCO_GENERAL, BIOCO2_BELLUCCO_LOCAL, &
+                                        BIOCO2_CONDUCTANCE, BIOCO2_RECTANGULAR, &
+                                        emissions_uses_bioco2
    USE module_ctrl_error, ONLY: ErrorHint
    IMPLICIT NONE
 
@@ -114,7 +117,7 @@ CONTAINS
 
       ! In the general model an empty canopy has no photosynthesis or
       ! vegetation respiration. Its relative area and LAI are undefined.
-      IF (EmissionsMethod >= 31 .AND. EmissionsMethod <= 36 .AND. VegFracSum == 0.0D0) THEN
+      IF (emissions_uses_bioco2(EmissionsMethod, BIOCO2_BELLUCCO_GENERAL) .AND. VegFracSum == 0.0D0) THEN
          Fc_photo = 0.0D0
          Fc_respi = 0.0D0
          Fc_biogen = 0.0D0
@@ -129,14 +132,14 @@ CONTAINS
       DO iv = ivConif, ivGrass
          ! An absent type contributes zero even when its maximum LAI is zero.
          IF (sfr_surf(iv + 2) == 0.0D0) CYCLE
-         IF (EmissionsMethod >= 41 .AND. EmissionsMethod <= 46) THEN
+         IF (emissions_uses_bioco2(EmissionsMethod, BIOCO2_CONDUCTANCE)) THEN
             active_veg_fr(iv) = (sfr_surf(iv + 2)*(1 - SnowFrac(iv + 2)))*LAI_id(iv)
          ELSE
             active_veg_fr(iv) = (sfr_surf(iv + 2)*(1 - SnowFrac(iv + 2)))*(LAI_id(iv)/LAIMax(iv))
          END IF
       END DO
 
-      IF (EmissionsMethod >= 11 .AND. EmissionsMethod <= 16) THEN ! Rectangular hyperbola
+      IF (emissions_uses_bioco2(EmissionsMethod, BIOCO2_RECTANGULAR)) THEN ! Rectangular hyperbola
          ! Calculate carbon uptake due to photosynthesis -------------
          Fc_photo = 0
          DO iv = ivConif, ivGrass
@@ -146,7 +149,7 @@ CONTAINS
             Fc_photo = Fc_photo + Fc_photo_surf(iv)*active_veg_fr(iv) !umol m-2 s-1
          END DO
 
-      ELSEIF (EmissionsMethod >= 21 .AND. EmissionsMethod <= 26) THEN !Local model, Bellucco et al. (2017)
+      ELSEIF (emissions_uses_bioco2(EmissionsMethod, BIOCO2_BELLUCCO_LOCAL)) THEN !Local model, Bellucco et al. (2017)
          ! Calculate carbon uptake due to photosynthesis -------------
          Bellucco2017_Pho = 0
          DO iv = ivConif, ivGrass
@@ -161,7 +164,7 @@ CONTAINS
          END DO
          Fc_photo = Bellucco2017_Pho
 
-      ELSEIF (EmissionsMethod >= 31 .AND. EmissionsMethod <= 36) THEN !General model, Bellucco et al. (2017)
+      ELSEIF (emissions_uses_bioco2(EmissionsMethod, BIOCO2_BELLUCCO_GENERAL)) THEN !General model, Bellucco et al. (2017)
          ! Not currently recommended as includes also some anthropogenic impacts. Should maybe be separate from other biogen choices?
          ! Alpha and beta calculated as a function of vegetation cover fraction.
          ! Preserve the exact legacy 3-surface formula whenever all three
@@ -298,7 +301,7 @@ CONTAINS
                     Bellucco2017_Pho*active_veg_fr(DecidSurf - 2) + &
                     Bellucco2017_Pho*active_veg_fr(GrassSurf - 2)
 
-      ELSEIF (EmissionsMethod >= 41 .AND. EmissionsMethod <= 46) THEN ! Conductance parameters
+      ELSEIF (emissions_uses_bioco2(EmissionsMethod, BIOCO2_CONDUCTANCE)) THEN ! Conductance parameters
          !Dependance to incoming shortwave radiation, specific humidity deficit, air temperature and soil moisture deficit
          Fc_photo = 0
          DO iv = ivConif, ivGrass

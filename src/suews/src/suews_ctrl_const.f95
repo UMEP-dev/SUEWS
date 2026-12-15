@@ -173,4 +173,85 @@ MODULE module_ctrl_const_options
    INTEGER, PARAMETER, PUBLIC :: SETPOINT_CONSTANT = 0
    INTEGER, PARAMETER, PUBLIC :: SETPOINT_DEPENDENT = 1
    INTEGER, PARAMETER, PUBLIC :: SETPOINT_SCHEDULED = 2
+
+   ! EmissionsMethod. Two codes stand alone; every other valid code is packed
+   ! as EMISSIONS_PACK_BASE * biogenic + heat, where the units digit (heat,
+   ! QF_HEAT_*) picks the anthropogenic heat basis and whether anthropogenic
+   ! CO2 is detailed (4 to 6) or QF-linked (1 to 3), and the tens digit
+   ! (biogenic, BIOCO2_*) picks the biogenic CO2 scheme. Read packed codes
+   ! through the functions below, never by digit arithmetic at the call site.
+   INTEGER, PARAMETER, PUBLIC :: EMISSIONS_OBSERVED = 0
+   INTEGER, PARAMETER, PUBLIC :: EMISSIONS_STEBBS = 7
+   INTEGER, PARAMETER, PUBLIC :: EMISSIONS_PACK_BASE = 10
+
+   INTEGER, PARAMETER, PUBLIC :: QF_HEAT_L11 = 1
+   INTEGER, PARAMETER, PUBLIC :: QF_HEAT_J11 = 2
+   INTEGER, PARAMETER, PUBLIC :: QF_HEAT_L11_UPDATED = 3
+   INTEGER, PARAMETER, PUBLIC :: QF_HEAT_L11_DETAILED = 4
+   INTEGER, PARAMETER, PUBLIC :: QF_HEAT_J11_DETAILED = 5
+   INTEGER, PARAMETER, PUBLIC :: QF_HEAT_L11_UPDATED_DETAILED = 6
+
+   INTEGER, PARAMETER, PUBLIC :: BIOCO2_NONE = 0
+   INTEGER, PARAMETER, PUBLIC :: BIOCO2_RECTANGULAR = 1
+   INTEGER, PARAMETER, PUBLIC :: BIOCO2_BELLUCCO_LOCAL = 2
+   INTEGER, PARAMETER, PUBLIC :: BIOCO2_BELLUCCO_GENERAL = 3
+   INTEGER, PARAMETER, PUBLIC :: BIOCO2_CONDUCTANCE = 4
+
+   ! Returned by emissions_qf_basis when the units digit names no heat basis.
+   INTEGER, PARAMETER :: NO_QF_BASIS = -1
+
+   PUBLIC :: emissions_heat, emissions_is_packed, emissions_qf_basis, &
+             emissions_qf_detailed, emissions_has_co2, emissions_uses_bioco2
+
+CONTAINS
+
+   ! Units digit of an EmissionsMethod code (heat basis and CO2 detail).
+   PURE ELEMENTAL INTEGER FUNCTION emissions_heat(code)
+      INTEGER, INTENT(IN) :: code
+      emissions_heat = MOD(code, EMISSIONS_PACK_BASE)
+   END FUNCTION emissions_heat
+
+   ! True for the thirty modelled codes 1 to 6, 11 to 16, ..., 41 to 46.
+   PURE ELEMENTAL LOGICAL FUNCTION emissions_is_packed(code)
+      INTEGER, INTENT(IN) :: code
+      INTEGER :: biogenic ! biogenic CO2 digit of the code [-]
+      biogenic = code/EMISSIONS_PACK_BASE
+      emissions_is_packed = emissions_heat(code)>=QF_HEAT_L11 &
+                            .AND. emissions_heat(code)<=QF_HEAT_L11_UPDATED_DETAILED &
+                            .AND. biogenic>=BIOCO2_NONE .AND. biogenic<=BIOCO2_CONDUCTANCE
+   END FUNCTION emissions_is_packed
+
+   ! Heat basis named by the units digit, as QF_HEAT_L11, QF_HEAT_J11 or
+   ! QF_HEAT_L11_UPDATED (the detailed digits share their basis), or
+   ! NO_QF_BASIS when the digit is outside 1 to 6.
+   PURE ELEMENTAL INTEGER FUNCTION emissions_qf_basis(code)
+      INTEGER, INTENT(IN) :: code
+      IF (emissions_heat(code)>=QF_HEAT_L11 &
+          .AND. emissions_heat(code)<=QF_HEAT_L11_UPDATED_DETAILED) THEN
+         emissions_qf_basis = MOD(emissions_heat(code) - QF_HEAT_L11, QF_HEAT_L11_UPDATED) + QF_HEAT_L11
+      ELSE
+         emissions_qf_basis = NO_QF_BASIS
+      END IF
+   END FUNCTION emissions_qf_basis
+
+   ! True when the units digit asks for detailed anthropogenic CO2 (4 to 6).
+   PURE ELEMENTAL LOGICAL FUNCTION emissions_qf_detailed(code)
+      INTEGER, INTENT(IN) :: code
+      emissions_qf_detailed = emissions_heat(code)>=QF_HEAT_L11_DETAILED &
+                              .AND. emissions_heat(code)<=QF_HEAT_L11_UPDATED_DETAILED
+   END FUNCTION emissions_qf_detailed
+
+   ! True for every code above the plain QF range, i.e. 11 and over.
+   PURE ELEMENTAL LOGICAL FUNCTION emissions_has_co2(code)
+      INTEGER, INTENT(IN) :: code
+      emissions_has_co2 = code>EMISSIONS_PACK_BASE
+   END FUNCTION emissions_has_co2
+
+   ! True when a packed code selects the biogenic CO2 scheme `scheme`.
+   PURE ELEMENTAL LOGICAL FUNCTION emissions_uses_bioco2(code, scheme)
+      INTEGER, INTENT(IN) :: code
+      INTEGER, INTENT(IN) :: scheme
+      emissions_uses_bioco2 = emissions_is_packed(code) .AND. code/EMISSIONS_PACK_BASE==scheme
+   END FUNCTION emissions_uses_bioco2
+
 END MODULE module_ctrl_const_options

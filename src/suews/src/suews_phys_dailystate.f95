@@ -71,6 +71,8 @@ CONTAINS
       ! hydroState) !inout
 
       ! USE module_phys_snow, ONLY: SnowUpdate
+      USE module_ctrl_const_options, ONLY: EMISSIONS_OBSERVED, QF_HEAT_J11, QF_HEAT_L11, &
+                                           QF_HEAT_L11_UPDATED, emissions_qf_basis
       USE module_ctrl_type, ONLY: SUEWS_SITE, SUEWS_CLOCK, SUEWS_FORCING, anthroEMIS_PRM, &
                                   PHENOLOGY_STATE, anthroEmis_STATE, SUEWS_CONFIG, &
                                   IRRIGATION_PRM, LC_PAVED_PRM, LC_BLDG_PRM, &
@@ -88,7 +90,7 @@ CONTAINS
       TYPE(SUEWS_STATE), INTENT(INOUT) :: modState
 
       INTEGER :: LAICalcYes ! 1 = calculate LAI internally (GDD), 0 = use forcing%LAI_obs [-]
-      INTEGER :: emissions_sub ! EmissionsMethod modulo 10 sub-method [-]
+      INTEGER :: qf_basis ! anthropogenic heat basis of EmissionsMethod [-]
       LOGICAL :: calc_hdd ! whether heating base temperatures / HDD are active [-]
       LOGICAL :: calc_cdd ! whether cooling base temperatures / CDD are active [-]
 
@@ -247,14 +249,13 @@ CONTAINS
 
                ! Gate heating/cooling base-temperature reads on the active
                ! anthropogenic emissions sub-method (#2363):
-               ! - EmissionsMethod == 0 (observed QF): neither HDD nor CDD base temps used
-               ! - sub-methods 1, 4 (L11 instantaneous): heating only (no cooling term)
-               ! - sub-methods 2, 3, 5, 6 (J11 and L11 daily): both heating and cooling
-               emissions_sub = MOD(config%EmissionsMethod, 10)
-               calc_hdd = (config%EmissionsMethod > 0) .AND. (emissions_sub >= 1 .AND. emissions_sub <= 6)
-               calc_cdd = (config%EmissionsMethod > 0) .AND. &
-                          (emissions_sub == 2 .OR. emissions_sub == 3 .OR. &
-                           emissions_sub == 5 .OR. emissions_sub == 6)
+               ! - EMISSIONS_OBSERVED: neither HDD nor CDD base temps used
+               ! - QF_HEAT_L11 basis (instantaneous): heating only (no cooling term)
+               ! - QF_HEAT_J11 and QF_HEAT_L11_UPDATED bases (daily): both heating and cooling
+               qf_basis = emissions_qf_basis(config%EmissionsMethod)
+               calc_hdd = (config%EmissionsMethod > EMISSIONS_OBSERVED) .AND. (qf_basis >= QF_HEAT_L11)
+               calc_cdd = (config%EmissionsMethod > EMISSIONS_OBSERVED) .AND. &
+                          (qf_basis == QF_HEAT_J11 .OR. qf_basis == QF_HEAT_L11_UPDATED)
                BaseT_Heating = 0.0D0
                BaseT_Cooling = 0.0D0
                IF (calc_hdd) THEN

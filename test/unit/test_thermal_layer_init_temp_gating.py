@@ -26,6 +26,18 @@ import pytest
 import yaml
 
 from supy.data_model.core import SUEWSConfig
+from supy.data_model.core.site import Conductance
+from supy.data_model.core.state import (
+    InitialStateBldgs,
+    InitialStateBsoil,
+    InitialStateDectr,
+    InitialStateEvetr,
+    InitialStateGrass,
+    InitialStatePaved,
+    InitialStateVeg,
+    InitialStateWater,
+    SurfaceInitialState,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -145,7 +157,8 @@ ACCEPT_UNREAD_ENTRY = [
 ]
 
 # (case id, anchor, path, label) -- an explicit null is refused, omission keeps
-# the default.
+# the default. Land-cover tsfc is non-Optional at the model schema level;
+# tin and facet tsfc remain Optional and are gated by _iter_active_thermal_issues.
 REJECT_NULL_INIT = [
     ("ohm-paved-tsfc", BASELINE, f"{INIT}.paved.tsfc", "initial_states.paved.tsfc"),
     ("dyohm-water-tsfc", DYOHM, f"{INIT}.water.tsfc", "initial_states.water.tsfc"),
@@ -226,7 +239,12 @@ def test_ehc_rejects_omitted_array(anchors):
     ids=[case[0] for case in REJECT_NULL_INIT],
 )
 def test_read_initial_temperature_rejects_null(anchors, anchor, path, label):
-    with pytest.raises(ValueError, match=re.escape(f"{label} needs a number when")):
+    pattern = (
+        re.escape(label)
+        if label.endswith(".tsfc") and "[" not in label
+        else re.escape(f"{label} needs a number when")
+    )
+    with pytest.raises(ValueError, match=pattern):
         SUEWSConfig.from_dict(_edit_scalar(anchors, anchor, path, None))
 
     config = SUEWSConfig.from_dict(_edit_scalar(anchors, anchor, path, OMIT))
@@ -255,7 +273,7 @@ def test_unread_initial_temperature_accepts_null(anchors, anchor, path):
         ),
         (
             lambda a: _edit_scalar(a, BASELINE, f"{INIT}.paved.tsfc", None),
-            re.escape("initial_states.paved.tsfc needs a number"),
+            re.escape("initial_states.paved.tsfc"),
         ),
     ],
     ids=["layer-array", "initial-tsfc"],
@@ -272,9 +290,40 @@ def test_from_yaml_rejects(anchors, tmp_path, data_builder, fragment):
 def test_live_edit_rejected_by_engine_handoff(anchors):
     """Nulling a read initial temperature after construction cannot reach the engine."""
     config = SUEWSConfig.from_dict(copy.deepcopy(anchors[BASELINE]))
-    with pytest.raises(ValueError, match=re.escape("initial_states.paved.tsfc")):
+    with pytest.raises(ValueError, match="tsfc"):
         config.sites[0].initial_states.paved.tsfc = None
+
+    # Defence-in-depth: even bypassing validate_assignment is caught at handoff.
+    object.__setattr__(  # ruff: ignore[unnecessary-dunder-call]
+        config.sites[0].initial_states.paved, "tsfc", None
+    )
+    with pytest.raises(ValueError, match=re.escape("initial_states.paved.tsfc")):
         config.validate_for_engine()
+
+    config_ehc = SUEWSConfig.from_dict(copy.deepcopy(anchors[EHC]))
+    with pytest.raises(ValueError, match=re.escape("initial_states.bldgs.tin")):
+        config_ehc.sites[0].initial_states.bldgs.tin = None
+        config_ehc.validate_for_engine()
+
+
+def test_conductance_ref_defaults_to_none_and_land_cover_tsfc_is_non_optional():
+    """Conductance.ref defaults to None and land-cover InitialState*.tsfc rejects null."""
+    assert Conductance().ref is None
+    assert SurfaceInitialState(tsfc=None).tsfc is None
+    for state_cls in (
+        InitialStatePaved,
+        InitialStateBldgs,
+        InitialStateVeg,
+        InitialStateEvetr,
+        InitialStateDectr,
+        InitialStateGrass,
+        InitialStateBsoil,
+        InitialStateWater,
+    ):
+        assert state_cls().tsfc == pytest.approx(15.0)
+        for bad in (None, {"value": None}):
+            with pytest.raises(ValueError):
+                state_cls(tsfc=bad)
 
 
 def test_anchors_still_load(anchors):

@@ -393,9 +393,7 @@ class Conductance(DataModelBase):
         },
     )
 
-    # ``Reference`` has no ``ref`` field; the ``ref="Test ref"`` this default
-    # once passed was dropped, so the default keeps the two fields it had.
-    ref: Optional[Reference] = Reference(DOI="test doi", ID="test id")
+    ref: Optional[Reference] = None
 
     def _to_df_state_cols(self, grid_id: int) -> dict:
         scalar_params = {

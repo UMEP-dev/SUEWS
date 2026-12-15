@@ -36,8 +36,9 @@
       },
       "category": "active_gap",
       "active_condition": "validate_site_required_fields requires these scalars for every site, except z0m_in and zdm_in (only while roughness_in is active), pipecapacity (only with an active non-water surface) and runofftowater (only when runoff to water applies).",
-      "owner_issue": "#2309",
+      "owner_issue": "#2856",
       "related_issues": [
+        "#2309",
         "#1991",
         "#2101"
       ],

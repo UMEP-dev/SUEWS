@@ -28,7 +28,7 @@ from supy.data_model.validation.core import yaml_helpers
 from supy.data_model.validation.core.yaml_helpers import DLSCheck
 from supy.data_model.validation.rules import readonly_model
 
-pytestmark = [pytest.mark.unit]
+pytestmark = [pytest.mark.unit, pytest.mark.contract("C-VALID")]
 
 
 class _CountingTZ:

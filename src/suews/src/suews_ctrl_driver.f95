@@ -335,6 +335,18 @@ CONTAINS
                modState%hydroState%state_wall, modState%hydroState%soil_store_wall, &
                modState%hydroState%state_surf, modState%hydroState%soil_store_surf)
 
+            ! The local air temperatures (T2_C, T_half_bldg_C) are diagnosed by
+            ! RSLProfile at the end of each step, but DailyState, anthropogenic
+            ! heat and surface conductance read them earlier in the step. On the
+            ! first step of a fresh run nothing has diagnosed them yet, so seed
+            ! both from the forcing air temperature, here and only here, before
+            ! the timestep-start snapshot (gh#2809). A run continued from a
+            ! checkpoint keeps its stored values, including a valid 0 degC.
+            IF (clock%first_step_of_run) THEN
+               modState%atmState%T2_C = forcing%Temp_C
+               modState%atmState%T_half_bldg_C = forcing%Temp_C
+            END IF
+
             ! save initial values of model states
             modState_tstepstart = modState
 

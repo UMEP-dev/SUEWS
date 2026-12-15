@@ -417,10 +417,10 @@ CONTAINS
                END IF
 
                ! --------------------------------------------------------------------------------
-               ! On a cold start there is no previous RSL diagnosis for DailyState.
-               IF (first_tstep_run_Q) THEN
-                  Tair = Temp_C
-               ELSE IF (config%RSLLevel == 1) THEN
+               ! The local temperatures come from the previous step's RSL
+               ! diagnosis; on a fresh run the driver seeds them from the
+               ! forcing air temperature (gh#1932, gh#2809).
+               IF (config%RSLLevel == 1) THEN
                   Tair = atmState%t2_C
                ELSE IF (config%RSLLevel == 2) THEN
                   Tair = atmState%T_half_bldg_C

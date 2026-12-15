@@ -476,3 +476,32 @@ def test_rsl_activation_uses_single_precision_kernel_thresholds(
     with pytest.raises(ValueError, match=r"zH_RSL|forcing_height"):
         _make_stubbed_sim(cfg).run(_validate_forcing=False)
     assert rust_calls == []
+
+
+def test_rsl_omitted_porosity_id_uses_state_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Omitted ``porosity_id`` takes the state default in raw YAML and ``run()`` alike (#2836).
+
+    With the default 0.2: PAI 0.6, ``zH_RSL = 23.33 m``, so ``z = 21 m`` fails.
+    The old fallback to ``porosity_min_deciduous`` (0.6 here) gave 20 m and passed.
+    """
+    clear_simulation_validation_cache()
+    cfg = _load_sample_dict()
+    lc = _rsl_land_cover(cfg, paved=0.3, bldgs=0.2, dectr=0.5)
+    lc["bldgs"]["bldgh"] = {"value": 10.0}
+    lc["dectr"]["height_deciduous_tree"] = {"value": 30.0}
+    lc["dectr"]["porosity_min_deciduous"] = {"value": 0.6}
+    lc["dectr"]["porosity_max_deciduous"] = {"value": 0.9}
+    cfg["sites"][0]["initial_states"]["dectr"].pop("porosity_id")
+    cfg["sites"][0]["properties"]["z"] = {"value": 21.0}
+    cfg["model"]["physics"]["roughness_sublayer"] = {"value": 2}
+
+    errors = _forcing_height_errors(cfg)
+    assert any("zH_RSL=23.33" in msg for msg in errors), errors
+
+    rust_calls: list[int] = []
+    _stub_run_backend(monkeypatch, rust_calls)
+    with pytest.raises(ValueError, match=r"zH_RSL=23.33"):
+        _make_stubbed_sim(cfg).run(_validate_forcing=False)
+    assert rust_calls == []

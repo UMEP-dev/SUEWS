@@ -10,6 +10,7 @@ from ...core.model import (
     REQUIRED_STEBBS_SWITCHES,
     ModelPhysics,
 )
+from ...core.state import InitialStateDectr
 from ...core.type import (
     POROSITY_EVETR,
     RSL_PAI_LOWER,
@@ -1358,7 +1359,6 @@ def validate_model_option_same_emissivity(context) -> List[ValidationResult]:
 
 
 _RSL_ZH_MIN = 2.0  # Minimum effective RSL canopy height [m] (suews_phys_rslprof.f95)
-_DEFAULT_POROSITY_DECTR = 0.2
 
 
 def _effective_rsl_canopy_height(site, rslmethod_val: int | None) -> float | None:
@@ -1391,16 +1391,17 @@ def _effective_rsl_canopy_height(site, rslmethod_val: int | None) -> float | Non
         else None
     )
 
+    # The kernel reads the deciduous porosity from the initial state, so an
+    # omitted ``porosity_id`` takes the state schema default, as a constructed
+    # model does.
     init_dectr = unwrap_entry(site.initial_states.get("dectr"))
     por_dectr = (
         _as_float(get_value_safe(init_dectr, "porosity_id"))
         if isinstance(init_dectr, Mapping)
         else None
     )
-    if por_dectr is None and isinstance(dectr, Mapping):
-        por_dectr = _as_float(get_value_safe(dectr, "porosity_min_deciduous"))
     if por_dectr is None:
-        por_dectr = _DEFAULT_POROSITY_DECTR
+        por_dectr = InitialStateDectr.model_fields["porosity_id"].default
 
     w_bldg = max(sfr_bldg, 0.0)
     w_evetr = max(sfr_evetr, 0.0) * (1.0 - POROSITY_EVETR)

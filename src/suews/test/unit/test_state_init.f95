@@ -166,7 +166,7 @@ CONTAINS
       TYPE(OHM_STATE) :: s
       CALL start_case('OHM_STATE default initialisation')
       CALL check_all_equal([s%qn_av, s%dqndt, s%qn_s_av, s%dqnsdt, s%a1, s%a2, s%a3, &
-                            s%t2_prev, s%ws_rav, &
+                            s%t2_prev, s%t_hbh_prev, s%ws_rav, &
                             s%a1_bldg, s%a2_bldg, s%a3_bldg, s%a1_paved, s%a2_paved, s%a3_paved, &
                             s%a1_evetr, s%a2_evetr, s%a3_evetr, s%a1_dectr, s%a2_dectr, s%a3_dectr, &
                             s%a1_grass, s%a2_grass, s%a3_grass, s%a1_bsoil, s%a2_bsoil, s%a3_bsoil, &

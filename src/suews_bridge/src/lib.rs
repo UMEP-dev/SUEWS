@@ -576,6 +576,16 @@ mod python_bindings {
         }
 
         #[getter]
+        fn t_hbh_prev(&self) -> f64 {
+            self.state.t_hbh_prev
+        }
+
+        #[setter]
+        fn set_t_hbh_prev(&mut self, value: f64) {
+            self.state.t_hbh_prev = value;
+        }
+
+        #[getter]
         fn ws_rav(&self) -> f64 {
             self.state.ws_rav
         }

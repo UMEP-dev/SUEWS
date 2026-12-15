@@ -2761,7 +2761,8 @@ CONTAINS
                            soilstore_id, SoilStoreCap, state_id, &
                            BldgSurf, WaterSurf, &
                            SnowUse, SnowFrac, &
-                           atmState%U_hbh, atmState%T_half_bldg_C, t2_prev, &
+                           atmState%U_hbh, atmState%T_half_bldg_C, atmState%T2_C, &
+                           ohmState%t_hbh_prev, t2_prev, &
                            ohmState%t2_prev_ready, ohmState%dyn_coef_ready, &
                            ws_rav, qn_rav, &
                            dz_surf, cp_surf, k_surf, &

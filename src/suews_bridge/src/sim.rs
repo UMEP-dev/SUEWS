@@ -2329,6 +2329,7 @@ mod dailystate_timestep_change_tests {
         run_cfg.state.ohm_state.ws_rav = 2.5;
         run_cfg.state.ohm_state.qn_rav = [50.0; 7];
         run_cfg.state.ohm_state.t2_prev = 10.0;
+        run_cfg.state.ohm_state.t_hbh_prev = 10.0;
         run_cfg.state.ohm_state.t2_prev_ready = true;
 
         let out1 = run_simulation(SimulationInput {
@@ -2348,6 +2349,11 @@ mod dailystate_timestep_change_tests {
         let a2_after_midnight = out1.state.ohm_state.dyn_a2[1];
         let a3_after_midnight = out1.state.ohm_state.dyn_a3[1];
         let t2_prev_after_midnight = out1.state.ohm_state.t2_prev;
+        let t_hbh_prev_after_midnight = out1.state.ohm_state.t_hbh_prev;
+        assert!(
+            (t_hbh_prev_after_midnight - 10.0).abs() > 1e-6,
+            "DyOHM must update t_hbh_prev at midnight (00:00), got {t_hbh_prev_after_midnight}"
+        );
         assert!(
             (t2_prev_after_midnight - 10.0).abs() > 1e-6,
             "DyOHM must update T_prev at midnight (00:00), got {t2_prev_after_midnight}"
@@ -2396,6 +2402,11 @@ mod dailystate_timestep_change_tests {
             t2_prev_after_midnight.to_bits(),
             "DyOHM t2_prev must not be overwritten at 00:05 after timestep reduction"
         );
+        assert_eq!(
+            out2.state.ohm_state.t_hbh_prev.to_bits(),
+            t_hbh_prev_after_midnight.to_bits(),
+            "DyOHM t_hbh_prev must not be overwritten at 00:05 after timestep reduction"
+        );
     }
 
     /// Run the single closing-midnight step (DOY 2 00:00, tstep 3600 s) of a
@@ -2416,14 +2427,18 @@ mod dailystate_timestep_change_tests {
         run_cfg.timer.dt_since_start = dt_since_start;
         run_cfg.state.ohm_state.ws_rav = 2.5;
         run_cfg.state.ohm_state.qn_rav = [50.0; 7];
-        // OHM runs before RSLProfile, so the update reads the half-building-
-        // height temperature diagnosed at the end of the previous step.
+        // OHM runs before RSLProfile, so the update reads the air temperatures
+        // diagnosed at the end of the previous step: half building height for
+        // buildings, 2 m for the other surfaces (gh#2847).
         run_cfg.state.atm_state.t_half_bldg_c = 18.0;
+        run_cfg.state.atm_state.t2_c = 15.0;
         // Fresh-run flags: no midnight sample and no dynamic coefficients;
-        // t2_prev keeps its 0 degC type default, which must not be read.
+        // t2_prev and t_hbh_prev keep their 0 degC type default, which must
+        // not be read.
         assert!(!run_cfg.state.ohm_state.t2_prev_ready);
         assert!(!run_cfg.state.ohm_state.dyn_coef_ready);
         assert_eq!(run_cfg.state.ohm_state.t2_prev, 0.0);
+        assert_eq!(run_cfg.state.ohm_state.t_hbh_prev, 0.0);
         seed(&mut run_cfg.state.ohm_state);
         run_simulation(SimulationInput {
             timer: run_cfg.timer,
@@ -2476,8 +2491,12 @@ mod dailystate_timestep_change_tests {
             "a full day of means must compute coefficients"
         );
         assert_eq!(
-            ohm.t2_prev, 18.0,
-            "t2_prev must hold this midnight's temperature"
+            ohm.t2_prev, 15.0,
+            "t2_prev must hold this midnight's 2 m temperature"
+        );
+        assert_eq!(
+            ohm.t_hbh_prev, 18.0,
+            "t_hbh_prev must hold this midnight's half-building-height temperature"
         );
         // With dT = 0 K, calculate_a3 reduces to a3 = -a1 * Q* for every surface.
         for i in 0..crate::core::NSURF {
@@ -2497,9 +2516,11 @@ mod dailystate_timestep_change_tests {
         let fresh = run_dyohm_midnight_step(6, 24 * 3600);
         let stored_zero = run_dyohm_midnight_step_with(6, 24 * 3600, |ohm| {
             ohm.t2_prev = 0.0;
+            ohm.t_hbh_prev = 0.0;
             ohm.t2_prev_ready = true;
         });
-        assert_eq!(stored_zero.state.ohm_state.t2_prev, 18.0);
+        assert_eq!(stored_zero.state.ohm_state.t2_prev, 15.0);
+        assert_eq!(stored_zero.state.ohm_state.t_hbh_prev, 18.0);
         assert_eq!(
             stored_zero.state.ohm_state.dyn_a1[1].to_bits(),
             fresh.state.ohm_state.dyn_a1[1].to_bits(),
@@ -2509,6 +2530,68 @@ mod dailystate_timestep_change_tests {
             stored_zero.state.ohm_state.dyn_a3[1].to_bits(),
             fresh.state.ohm_state.dyn_a3[1].to_bits(),
             "a stored 0 degC midnight must change a3 relative to dT = 0"
+        );
+    }
+
+    /// Run the DyOHM midnight update with stored midnight temperatures and
+    /// return the dynamic a3 of every surface (gh#2847).
+    fn dyohm_a3_with_previous_midnight(method: i32, t2_prev: f64, t_hbh_prev: f64) -> [f64; 7] {
+        run_dyohm_midnight_step_with(method, 24 * 3600, |ohm| {
+            ohm.t2_prev = t2_prev;
+            ohm.t_hbh_prev = t_hbh_prev;
+            ohm.t2_prev_ready = true;
+        })
+        .state
+        .ohm_state
+        .dyn_a3
+    }
+
+    #[test]
+    fn dyohm_a3_uses_2m_temperature_for_non_building_surfaces() {
+        // gh#2847: the building a3 follows the change in half-building-height
+        // temperature and the other surfaces follow the change in 2 m
+        // temperature, so each stored midnight value moves only its own a3.
+        const BLDG: usize = 1;
+        let base = dyohm_a3_with_previous_midnight(6, 12.0, 14.0);
+        let t2_moved = dyohm_a3_with_previous_midnight(6, 13.0, 14.0);
+        let hbh_moved = dyohm_a3_with_previous_midnight(6, 12.0, 15.0);
+        for i in 0..crate::core::NSURF {
+            if i == BLDG {
+                assert_eq!(
+                    t2_moved[i].to_bits(),
+                    base[i].to_bits(),
+                    "building a3 must not read the 2 m midnight temperature"
+                );
+                assert_ne!(
+                    hbh_moved[i].to_bits(),
+                    base[i].to_bits(),
+                    "building a3 must read the half-building-height midnight temperature"
+                );
+            } else {
+                assert_ne!(
+                    t2_moved[i].to_bits(),
+                    base[i].to_bits(),
+                    "a3[{i}] must read the 2 m midnight temperature"
+                );
+                assert_eq!(
+                    hbh_moved[i].to_bits(),
+                    base[i].to_bits(),
+                    "a3[{i}] must not read the half-building-height midnight temperature"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn dyohm_building_only_ignores_2m_midnight_temperature() {
+        // Method 8 applies DyOHM to buildings only, so the 2 m midnight
+        // temperature must not change any dynamic coefficient.
+        let base = dyohm_a3_with_previous_midnight(8, 12.0, 14.0);
+        let t2_moved = dyohm_a3_with_previous_midnight(8, 13.0, 14.0);
+        assert_eq!(
+            base.map(f64::to_bits),
+            t2_moved.map(f64::to_bits),
+            "method 8 must not read the 2 m midnight temperature"
         );
     }
 

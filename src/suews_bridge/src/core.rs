@@ -6,7 +6,7 @@
 //! - **Canonical surface order**: [`NSURF`] (`7`) and [`SURFACE_NAMES`]
 //!   (`paved`, `bldg`, `evetr`, `dectr`, `grass`, `bsoil`, `water`), shared
 //!   across parameter and state codecs.
-//! - **`OhmState` codec (schema v4)**: marshals Fortran `OHM_STATE`, including
+//! - **`OhmState` codec (schema v5)**: marshals Fortran `OHM_STATE`, including
 //!   per-surface dynamic OHM coefficients, the DyOHM start-up flags and
 //!   ANOHM rolling-window buffers (`ANOHM_MAX_SAMPLES = 48`).
 //! - **Solar geometry (`sunposition_calc`, `physics`-gated)**: thin FFI wrapper
@@ -25,11 +25,11 @@ pub const NSURF: usize = 7;
 /// Maximum number of samples held in each ANOHM rolling-window buffer.
 pub const ANOHM_MAX_SAMPLES: usize = 48;
 /// Flat buffer length of the pre-AnOHM `OHM_STATE` base section.
-pub const OHM_STATE_BASE_LEN: usize = 54;
-/// Current flat buffer length of schema-version-4 `OHM_STATE` payloads.
+pub const OHM_STATE_BASE_LEN: usize = 55;
+/// Current flat buffer length of schema-version-5 `OHM_STATE` payloads.
 pub const OHM_STATE_FLAT_LEN: usize = OHM_STATE_BASE_LEN + 5 + 14 * ANOHM_MAX_SAMPLES + 3 * NSURF;
 /// Current schema version for [`OhmState`], matching `c_api/ohm.f95`.
-pub const OHM_STATE_SCHEMA_VERSION: u32 = 4;
+pub const OHM_STATE_SCHEMA_VERSION: u32 = 5;
 /// Canonical ordered names of the 7 SUEWS land-cover surfaces.
 pub const SURFACE_NAMES: [&str; NSURF] =
     ["paved", "bldg", "evetr", "dectr", "grass", "bsoil", "water"];
@@ -56,7 +56,10 @@ pub struct OhmState {
     pub a1: f64,
     pub a2: f64,
     pub a3: f64,
+    // Previous midnight air temperatures for the DyOHM a3 update (gh#2847):
+    // 2 m for non-building surfaces, half building height for buildings.
     pub t2_prev: f64,
+    pub t_hbh_prev: f64,
     pub ws_rav: f64,
     pub qn_rav: [f64; NSURF],
     // Surface order: paved, bldg, evetr, dectr, grass, bsoil, water.
@@ -64,7 +67,7 @@ pub struct OhmState {
     pub dyn_a2: [f64; NSURF],
     pub dyn_a3: [f64; NSURF],
     pub iter_safe: bool,
-    // DyOHM start-up flags (gh#2810): `t2_prev` holds a midnight sample taken
+    // DyOHM start-up flags (gh#2810): `t2_prev` and `t_hbh_prev` hold a midnight sample taken
     // in this run; `dyn_a1`..`dyn_a3` have been computed.
     pub t2_prev_ready: bool,
     pub dyn_coef_ready: bool,
@@ -105,6 +108,7 @@ impl Default for OhmState {
             a2: 0.0,
             a3: 0.0,
             t2_prev: 0.0,
+            t_hbh_prev: 0.0,
             ws_rav: 0.0,
             qn_rav: [0.0; NSURF],
             dyn_a1: [0.0; NSURF],
@@ -197,6 +201,7 @@ impl OhmState {
         state.a2 = next();
         state.a3 = next();
         state.t2_prev = next();
+        state.t_hbh_prev = next();
         state.ws_rav = next();
 
         for slot in &mut state.qn_rav {
@@ -264,6 +269,7 @@ impl OhmState {
         flat.push(self.a2);
         flat.push(self.a3);
         flat.push(self.t2_prev);
+        flat.push(self.t_hbh_prev);
         flat.push(self.ws_rav);
 
         flat.extend_from_slice(&self.qn_rav);
@@ -389,6 +395,7 @@ pub fn ohm_state_field_names() -> Vec<String> {
     names.push("a2".to_string());
     names.push("a3".to_string());
     names.push("t2_prev".to_string());
+    names.push("t_hbh_prev".to_string());
     names.push("ws_rav".to_string());
 
     push_surface_fields(&mut names, "qn_rav");
@@ -646,7 +653,11 @@ mod tests {
 
     #[test]
     fn values_payload_rejects_legacy_versions() {
-        for (schema_version, len) in [(1_u32, 53_usize), (2_u32, OHM_STATE_FLAT_LEN + 1)] {
+        for (schema_version, len) in [
+            (1_u32, 53_usize),
+            (2_u32, OHM_STATE_FLAT_LEN + 1),
+            (4_u32, OHM_STATE_FLAT_LEN - 1),
+        ] {
             let payload = OhmStateValuesPayload {
                 schema_version,
                 values: vec![0.0_f64; len],

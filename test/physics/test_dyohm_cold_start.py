@@ -161,14 +161,19 @@ def test_dyohm_stebbs_first_day_stores_heat_on_non_building_surfaces():
 
 @pytest.fixture(scope="module")
 def dyohm_sample_reference(sample_yaml_path):
-    """Uninterrupted two-day method-6 run of the sample configuration."""
+    """Uninterrupted three-day method-6 run of the sample configuration.
+
+    The third day's update is the first to read the stored midnight
+    temperatures (2 m and half building height, gh#2847), so a restart
+    before it must carry both.
+    """
     base_sim = SUEWSSimulation(sample_yaml_path)
     base_sim.update_config(
         {"model": {"physics": {"storage_heat": {"value": 6}}}},
         auto_load_forcing=False,
     )
     config = copy.deepcopy(base_sim.config)
-    forcing = base_sim.forcing.df.loc["2012-06-01 00:05":"2012-06-02 23:55"].copy()
+    forcing = base_sim.forcing.df.loc["2012-06-01 00:05":"2012-06-03 23:55"].copy()
     sim = SUEWSSimulation(copy.deepcopy(config))
     sim.update_forcing(forcing)
     out = sim.run(start_date=forcing.index[0], end_date=forcing.index[-1])
@@ -176,12 +181,14 @@ def dyohm_sample_reference(sample_yaml_path):
 
 
 # Restart points around the first dynamic update: before the first midnight,
-# the last step before it, the update step itself, and half a day after it.
+# the last step before it, the update step itself, and half a day after it;
+# then the second update, the first to read the stored midnight temperatures.
 SPLIT_TIMES = (
     "2012-06-01 12:15",
     "2012-06-01 23:55",
     "2012-06-02 00:00",
     "2012-06-02 12:00",
+    "2012-06-03 00:00",
 )
 
 

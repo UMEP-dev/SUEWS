@@ -40,7 +40,8 @@ module module_type_surface
       REAL(KIND(1D0)) :: a1 = 0.0D0 !AnOHM coefficients of grid [-]
       REAL(KIND(1D0)) :: a2 = 0.0D0 ! AnOHM coefficients of grid [h]
       REAL(KIND(1D0)) :: a3 = 0.0D0 !AnOHM coefficients of grid [W m-2]
-      REAL(KIND(1D0)) :: t2_prev = 0.0D0 ! previous day midnight air temperature [degC]
+      REAL(KIND(1D0)) :: t2_prev = 0.0D0 ! previous day midnight 2 m air temperature [degC]
+      REAL(KIND(1D0)) :: t_hbh_prev = 0.0D0 ! previous day midnight half building height air temperature [degC]
       REAL(KIND(1D0)) :: ws_rav = 0.0D0 ! running average of wind speed [m s-1]
       REAL(KIND(1D0)), DIMENSION(nsurf):: qn_rav = 0.0D0 ! running average of net radiation [W m-2]
       REAL(KIND(1D0)) :: a1_bldg = 0.0D0 ! Dynamic OHM coefficients of buildings
@@ -64,8 +65,8 @@ module module_type_surface
       REAL(KIND(1D0)) :: a1_water = 0.0D0! Dynamic OHM coefficients of water
       REAL(KIND(1D0)) :: a2_water = 0.0D0! Dynamic OHM coefficients of water
       REAL(KIND(1D0)) :: a3_water = 0.0D0! Dynamic OHM coefficients of water
-      ! DyOHM start-up flags (gh#2810): t2_prev holds a midnight sample taken
-      ! in this run; the dynamic coefficients above have been computed.
+      ! DyOHM start-up flags (gh#2810): t2_prev and t_hbh_prev hold a midnight
+      ! sample taken in this run; the dynamic coefficients above have been computed.
       LOGICAL :: t2_prev_ready = .FALSE.
       LOGICAL :: dyn_coef_ready = .FALSE.
       ! AnOHM (StorageHeatMethod=3) two-calendar-day forcing buffers:

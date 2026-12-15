@@ -297,16 +297,31 @@ def test_field_below_reading_threshold_accepts_null(sample_dict, physics, path, 
     assert isinstance(config, SUEWSConfig)
 
 
+def _case_by_id(cases, case_id):
+    for item in cases:
+        if item[0] == case_id:
+            return item[1:]
+    raise KeyError(case_id)
+
+
 @pytest.mark.parametrize(
     ("physics", "path", "fragment"),
     [
         REJECT_OMIT_OR_NULL[0][1:],
         REJECT_OMIT_OR_NULL[5][1:],
-        REJECT_NULL_ONLY[0][1:],
-        REJECT_NULL_ONLY[1][1:],
-        REJECT_NULL_ONLY[3][1:],
+        _case_by_id(REJECT_NULL_ONLY, "bio-enh-general"),
+        _case_by_id(REJECT_NULL_ONLY, "ohm-threshold-sw"),
+        _case_by_id(REJECT_NULL_ONLY, "anohm-ch"),
+        _case_by_id(REJECT_NULL_ONLY, "anohm-ch-zero-sfr"),
     ],
-    ids=["biogenic", "lai-power", "biogenic-enh", "ohm-threshold", "anohm"],
+    ids=[
+        "biogenic",
+        "lai-power",
+        "biogenic-enh",
+        "ohm-threshold",
+        "anohm",
+        "anohm-zero-sfr",
+    ],
 )
 def test_from_yaml_rejects_and_engine_handoff_catches_programmatic(
     sample_dict, tmp_path, physics, path, fragment

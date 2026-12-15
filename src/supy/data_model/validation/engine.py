@@ -30,6 +30,7 @@ from ..core._yaml_io import (
     GraphError, check_renderable_int_values, detached_copy, is_graph_refusal, load_user_yaml,
 )
 from ..core import field_names as ledger
+from ..core import shared_build
 from ..core.field_errors import InvalidFieldValue
 from ..core._entry import EntryClash, check_entry_label, scan_entry_clashes as find_spelling_clashes
 from ..core.field_names import spellings_of
@@ -2449,6 +2450,8 @@ class ValidationEngine:
         )
         return report
 
+    # One check builds each distinct document into a model once (gh#2867).
+    @shared_build.one_build_per_document()
     def _validate_in_memory(
         self,
         source: str | Path | Mapping[str, Any] | SUEWSConfig | ReadOnlyModelProxy,

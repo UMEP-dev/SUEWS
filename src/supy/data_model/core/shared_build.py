@@ -1,0 +1,88 @@
+"""Build a configuration once per document within one validation check.
+
+One check of a configuration asks the loader for a ``SUEWSConfig`` at
+several points: engine-contract planning needs to know which paths the model
+refuses, the consistency check turns model errors into findings, and runtime
+readiness runs ``validate_for_engine`` on the model. When the document has
+not changed between those points (no science fix was applied, no spelling
+clash was set aside), they hand the loader the same input, and the loader
+builds the same model each time (gh#2867).
+
+Inside :func:`one_build_per_document`, ``SUEWSConfig._validate_raw_mapping``
+remembers each model it builds, keyed by the content of its whole input
+(the bookkeeping keys included), and answers a later request with the same
+input from memory. Only successful builds are remembered: a refused document
+is built again by each caller, so every error is raised and reported exactly
+as before. Outside the scope nothing is remembered.
+
+The model is shared by the callers that asked for it, so they must treat it
+as read-only. The validation engine's callers read it, except runtime
+readiness, which runs last and only records its own findings on it.
+"""
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any
+
+from . import exit_gate
+
+_BUILDS: ContextVar[dict[str, tuple[Any, dict[str, Any]]] | None] = ContextVar(
+    "supy_shared_builds", default=None
+)
+
+# The loader replaces these entries of its input with the validated
+# sub-models; a remembered build replays the same replacement.
+_REPLACED_KEYS = ("model", "sites")
+
+
+@contextmanager
+def one_build_per_document() -> Iterator[None]:
+    """Share loader builds of identical input until the scope ends.
+
+    A nested scope uses the outer one, so one check keeps one memory.
+    """
+    if _BUILDS.get() is not None:
+        yield
+        return
+    token = _BUILDS.set({})
+    try:
+        yield
+    finally:
+        _BUILDS.reset(token)
+
+
+def recall(config_data: dict) -> tuple[str | None, Any]:
+    """Return ``(key, model)`` for *config_data*; ``model`` is ``None`` if not built.
+
+    The key is ``None`` outside the scope, during an exit-gate re-validation,
+    or when the input holds values that cannot be spelled by content
+    (:func:`exit_gate.fingerprint`); such input is always built afresh.
+    """
+    builds = _BUILDS.get()
+    if builds is None or exit_gate.REVALIDATING.get():
+        return None, None
+    key = exit_gate.fingerprint(config_data)
+    if key is None:
+        return None, None
+    entry = builds.get(key)
+    if entry is None:
+        return key, None
+    model, replaced = entry
+    for name, value in replaced.items():
+        config_data[name] = list(value) if isinstance(value, list) else value
+    return key, model
+
+
+def remember(key: str | None, config_data: dict, model: Any) -> None:
+    """Remember *model*, built from the input spelled *key*."""
+    builds = _BUILDS.get()
+    if key is None or builds is None:
+        return
+    replaced = {
+        name: list(value) if isinstance(value, list) else value
+        for name in _REPLACED_KEYS
+        if name in config_data
+        for value in (config_data[name],)
+    }
+    builds[key] = (model, replaced)

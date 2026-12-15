@@ -8,37 +8,25 @@ The orchestrator module (`orchestrator.py`) coordinates the three-phase validati
 
 ### Core Components
 
-- **Phase Execution**: Manages individual phase execution (A, B, C)
-- **Workflow Coordination**: Handles combined workflows (AB, AC, BC, ABC)
-- **File Management**: Controls intermediate and final file generation
-- **Report Consolidation**: Merges reports from multiple phases
+- **Unified Execution**: Runs structural, scientific, and consistency checks in sequence
+- **File Management**: Controls staged and final file generation
+- **Report Consolidation**: Merges findings across all internal stages into a single report
 - **Error Recovery**: Ensures partial results are preserved on failure
 
 ### Key Functions
 
 ```python
-def run_yaml_processor(
-    user_file: str,
-    standard_file: str = None,
-    phase: str = "ABC",
-    mode: str = "public"
-) -> Dict[str, Any]:
-    """Main orchestration function for YAML processing pipeline."""
+def run_pipeline(
+    user_yaml_file: str,
+    mode: str = "public",
+    forcing: str = "on",
+    science_fixes: str = "suggest",
+    continue_on_error: bool = True,
+) -> ValidationReport:
+    """Main orchestration function for the unified YAML validation pipeline."""
 ```
 
 ## Workflow Execution
-
-### Phase Combinations
-
-The orchestrator supports seven distinct workflows:
-
-1. **A**: Configuration structure checks only
-2. **B**: Physics validation checks only
-3. **C**: Configuration consistency checks only
-4. **AB**: Configuration structure checks + Physics validation checks
-5. **AC**: Configuration structure checks + Configuration consistency checks
-6. **BC**: Physics validation checks + Configuration consistency checks
-7. **ABC**: Complete three-phase validation
 
 ### Execution Flow
 
@@ -121,12 +109,10 @@ The consolidated report uses a harmonised format regardless of pipeline:
 
 ```python
 try:
-    phase_c_success = run_phase_c(...)
-    if not phase_c_success:
-        # Phase C failed - consolidate Phase B messages into Phase C error report
-        phase_b_messages = extract_no_action_messages_from_report(phase_b_report)
-        append_messages_to_report(phase_c_report, phase_b_messages)
-        create_final_user_files(user_yaml, phase_b_yaml, phase_c_report)
+    phase_c_report = _run_phase_c(...)
+    if phase_c_report.has_errors:
+        # Preserve the last valid staged YAML alongside the consolidated report
+        create_final_user_files(user_yaml, last_valid_yaml, consolidated_report)
 except Exception as e:
     # Unexpected error - preserve diagnostic information
     log_error(e)
@@ -153,58 +139,32 @@ except Exception as e:
 
 ## Integration Points
 
-### Phase A Integration
+The orchestrator invokes internal stage helpers (`_run_phase_a`, `_run_phase_b`,
+`_run_phase_c`) inside one staging directory:
 
-```python
-def run_phase_a(user_file, standard_file, output_file, report_file, mode, forcing="on"):
-    """Execute Phase A: Configuration structure checks and validation.
-
-    Args:
-        forcing: Enable/disable forcing data validation ("on" or "off")
-    """
-    from phase_a import annotate_missing_parameters
-    return annotate_missing_parameters(..., forcing=forcing)
-```
-
-### Phase B Integration
-
-```python
-def run_phase_b(input_file, output_file, report_file, mode):
-    """Execute Phase B: Physics validation checks."""
-    from phase_b import run_science_check
-    return run_science_check(...)
-```
-
-### Phase C Integration
-
-```python
-def run_phase_c(input_file, output_file, report_file, mode):
-    """Execute Phase C: Configuration consistency checks and validation."""
-    from phase_c import run_pydantic_validation
-    return run_pydantic_validation(...)
-```
+- **Structural stage** (`structure_checks.annotate_missing_parameters`): schema completeness, renames, and optional forcing check.
+- **Scientific stage** (`science_checks.run_science_check`): rule catalogue and scientific adjustment planning/application.
+- **Consistency stage** (`consistency_checks.run_pydantic_validation`): Pydantic model validation and consistency checks.
 
 ## Command Line Interface
 
 ### Basic Usage
 
 ```bash
-# Run complete validation
-python orchestrator.py config.yml
+# Run unified validation (public mode)
+suews validate config.yml
 
-# Run specific phase
-python orchestrator.py config.yml --phase B
+# Run in developer mode
+suews validate config.yml --mode dev
 
-# Use developer mode
-python orchestrator.py config.yml --mode dev
+# Direct module invocation
+python -m supy.data_model.validation.pipeline.orchestrator config.yml --mode public
 ```
 
 ### Options
 
-- `--phase`: Select workflow (A, B, C, AB, AC, BC, ABC)
 - `--mode`: Select mode (public, dev)
-- `--forcing`: Enable/disable forcing data validation (on, off) - default: on
-- `--standard`: Override standard config file path
+- `--science-fixes`: Handle scientific transformations (suggest, apply, off) - default: suggest
 
 ### Experimental Features Validation
 
@@ -276,14 +236,13 @@ gc.collect()
 ### Test Patterns
 
 ```python
-def test_workflow_abc():
-    """Test complete ABC workflow."""
-    result = run_yaml_processor(
+def test_unified_workflow():
+    """Test complete unified workflow."""
+    report = run_pipeline(
         "test_config.yml",
-        phase="ABC",
-        mode="public"
+        mode="public",
     )
-    assert result["success"]
+    assert report.is_valid
     assert os.path.exists("updated_test_config.yml")
 ```
 
@@ -291,10 +250,9 @@ def test_workflow_abc():
 
 ### For Users
 
-1. Start with ABC workflow for comprehensive validation
-2. Use specific phases for targeted validation
+1. Run `suews validate config.yml` for comprehensive validation
+2. Use `--dry-run` for read-only CI checks without writing files
 3. Review ACTION NEEDED items first
-4. Keep intermediate files for debugging
 
 ### For Developers
 

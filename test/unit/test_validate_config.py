@@ -590,9 +590,13 @@ def test_supported_soil_aliases_preserve_required_null_rejection(
     sidecar = json.loads(report_path.with_suffix(".json").read_text(encoding="utf-8"))
     assert envelope["data"]["validation_report"] == sidecar
     updated = tmp_path / f"updated_{path.name}"
-    assert all(
-        issue["code"] != "C.PIPELINE.EXCEPTION"
+    assert not any(
+        issue.get("verdict") == "incomplete"
         for issue in sidecar["findings"]
+    )
+    assert not any(
+        rec.get("status") == "incomplete"
+        for rec in sidecar.get("rule_evaluations", ())
     )
     loader_outcome = (
         pytest.raises(ValueError, match=alias) if output_key == alias else required_value
@@ -1569,7 +1573,13 @@ def test_validate_abc_malformed_input_envelope(tmp_path, content, mode):
     # not a pipeline exception from the structural step.
     assert "phases_run" not in data
     findings = report["findings"]
-    assert all(issue["code"] != "A.PIPELINE.EXCEPTION" for issue in findings)
+    assert not any(
+        issue.get("verdict") == "incomplete" for issue in findings
+    )
+    assert not any(
+        rec.get("status") == "incomplete"
+        for rec in report.get("rule_evaluations", ())
+    )
     assert report["overall_status"] == "FAILED"
     assert any(issue["code"] == "pydantic_model" for issue in findings)
     text = Path(data["report_file"]).read_text(encoding="utf-8")
@@ -2467,10 +2477,6 @@ def test_abc_all_bare_scalar_multi_site_config_passes(tmp_path: Path) -> None:
         for rec in report.get("rule_evaluations", ())
         if rec.get("status") == "incomplete"
     ]
-    assert all(
-        issue["code"] != "C.PIPELINE.UNKNOWN"
-        for issue in issues
-    )
     assert result.exit_code == 0, result.output
     assert envelope["errors"] == []
     assert "phases_run" not in envelope["data"]

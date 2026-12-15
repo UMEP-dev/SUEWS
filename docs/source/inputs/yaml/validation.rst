@@ -247,9 +247,8 @@ For scripting and CI/CD:
   suggestions
 - ``1`` - blocking validation errors were found, or validation could not
   start on the input (for example unreadable YAML, experimental features in
-  public mode with ``--stop-on-error`` or, for a run that writes files, a
-  file without a ``.yml`` or
-  ``.yaml`` extension; ``--dry-run`` reads the file whatever its extension)
+  public mode with ``--stop-on-error``, or a file without a ``.yml`` or
+  ``.yaml`` extension)
 - ``2`` - command usage errors, such as a path that does not exist, an
   unknown option, or more than one file without ``--dry-run``
 

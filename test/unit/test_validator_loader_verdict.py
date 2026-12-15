@@ -395,7 +395,11 @@ def test_command_written_route_converts_an_older_label_at_the_entry(
     assert codes.count(_CONVERTED) == 1, codes
     all_issues = envelope["data"]["validation_report"]["findings"]
     assert not any(
-        issue["code"] == "unknown_field" and "soildepth" in issue.get("message", "")
+        issue["code"] in {"schema_completeness", "pydantic_model"}
+        and (
+            "soildepth" in (issue.get("yaml_path") or "")
+            or "soildepth" in issue.get("message", "")
+        )
         for issue in all_issues
     ), all_issues
     updated = yaml.safe_load(
@@ -416,7 +420,11 @@ def test_library_written_route_converts_like_the_in_memory_route(
         codes = [issue.code for issue in report.warnings]
         assert codes.count(_CONVERTED) == 1, codes
         assert not any(
-            issue.code == "unknown_field" and "soildepth" in issue.message
+            issue.code in {"schema_completeness", "pydantic_model"}
+            and (
+                "soildepth" in (issue.yaml_path or "")
+                or "soildepth" in issue.message
+            )
             for issue in report.issues
         )
 

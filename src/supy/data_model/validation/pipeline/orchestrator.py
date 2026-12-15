@@ -1907,8 +1907,9 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  python suews_yaml_processor.py user.yml                # Run full validation (default, public mode)
-  python suews_yaml_processor.py user.yml --mode dev     # Run full validation in dev mode
+  suews validate user.yml                # Run full validation (default, public mode)
+  suews validate user.yml --mode dev     # Run full validation in dev mode
+  python -m supy.data_model.validation.pipeline.orchestrator user.yml --mode public
 
 Modes:
   public: Standard validation mode with user-friendly messaging (default)

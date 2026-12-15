@@ -428,3 +428,51 @@ def test_run_validates_calendar_of_clipped_forcing_period(
     else:
         sim.run(clip_to_forcing=True, _validate_forcing=False)
         assert rust_calls == [1]
+
+
+def _forcing_height_errors(cfg: dict[str, Any]) -> list[str]:
+    """Return the forcing_height error messages ``validate_config`` reports."""
+    report = supy.validate_config(
+        copy.deepcopy(cfg), mode="dev", forcing="off", science_fixes="off"
+    )
+    return [
+        f["message"]
+        for f in report.findings
+        if f["rule_id"] == "forcing_height" and f["severity"] == "ERROR"
+    ]
+
+
+def _rsl_land_cover(cfg: dict[str, Any], **sfr: float) -> dict[str, Any]:
+    """Set every surface fraction of site 0, zero for those not named."""
+    lc = cfg["sites"][0]["properties"]["land_cover"]
+    for surf in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"):
+        lc[surf]["sfr"] = {"value": sfr.get(surf, 0.0)}
+    cfg["model"]["physics"]["stability"] = {"value": 3}
+    return lc
+
+
+def test_rsl_activation_uses_single_precision_kernel_thresholds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PAI just under float32(0.68) activates RSL, as in the kernel (#2836).
+
+    With ``bldgs.sfr=0.544`` and ``evetr.sfr=0.2`` the kernel's PAI is
+    0.6800000014 (evergreen porosity float32(0.32)), below float32(0.68), so
+    RSL runs with ``zH_RSL = 16 m`` and ``z = 15 m`` fails with error 119.
+    """
+    clear_simulation_validation_cache()
+    cfg = _load_sample_dict()
+    lc = _rsl_land_cover(cfg, paved=0.256, bldgs=0.544, evetr=0.2)
+    lc["bldgs"]["bldgh"] = {"value": 10.0}
+    lc["evetr"]["height_evergreen_tree"] = {"value": 40.0}
+    cfg["sites"][0]["properties"]["z"] = {"value": 15.0}
+    cfg["model"]["physics"]["roughness_sublayer"] = {"value": 2}
+
+    errors = _forcing_height_errors(cfg)
+    assert any("zH_RSL=16.00" in msg for msg in errors), errors
+
+    rust_calls: list[int] = []
+    _stub_run_backend(monkeypatch, rust_calls)
+    with pytest.raises(ValueError, match=r"zH_RSL|forcing_height"):
+        _make_stubbed_sim(cfg).run(_validate_forcing=False)
+    assert rust_calls == []

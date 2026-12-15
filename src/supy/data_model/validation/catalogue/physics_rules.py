@@ -11,6 +11,9 @@ from ...core.model import (
     ModelPhysics,
 )
 from ...core.type import (
+    POROSITY_EVETR,
+    RSL_PAI_LOWER,
+    RSL_PAI_UPPER,
     is_non_finite_value,
     is_ohm_active_for_storage_heat,
 )
@@ -1355,7 +1358,6 @@ def validate_model_option_same_emissivity(context) -> List[ValidationResult]:
 
 
 _RSL_ZH_MIN = 2.0  # Minimum effective RSL canopy height [m] (suews_phys_rslprof.f95)
-_POROSITY_EVETR = 0.32  # Evergreen crown porosity [-] (suews_phys_resist.f95)
 _DEFAULT_POROSITY_DECTR = 0.2
 
 
@@ -1401,7 +1403,7 @@ def _effective_rsl_canopy_height(site, rslmethod_val: int | None) -> float | Non
         por_dectr = _DEFAULT_POROSITY_DECTR
 
     w_bldg = max(sfr_bldg, 0.0)
-    w_evetr = max(sfr_evetr, 0.0) * (1.0 - _POROSITY_EVETR)
+    w_evetr = max(sfr_evetr, 0.0) * (1.0 - POROSITY_EVETR)
     w_dectr = max(sfr_dectr, 0.0) * (1.0 - por_dectr)
     pai = min(max(w_bldg + w_evetr + w_dectr, 0.0), 1.0)
     if pai <= 0.0:
@@ -1420,7 +1422,9 @@ def _effective_rsl_canopy_height(site, rslmethod_val: int | None) -> float | Non
         + (evetrh or 0.0) * w_evetr
         + (dectrh or 0.0) * w_dectr
     ) / pai
-    if rslmethod_val == 2 and not (0.1 < pai < 0.68 and zh > _RSL_ZH_MIN):
+    if rslmethod_val == 2 and not (
+        RSL_PAI_LOWER < pai < RSL_PAI_UPPER and zh > _RSL_ZH_MIN
+    ):
         return None
     return max(zh, _RSL_ZH_MIN)
 

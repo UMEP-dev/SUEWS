@@ -388,50 +388,88 @@ def test_run_refuses_mixed_canopy_rsl_height_above_bldgh(
     assert len(rust_calls) == 1
 
 
-@pytest.mark.parametrize(
-    ("request_offset", "forcing_offset", "refuses"),
-    [
-        # Requested from leap-year 2012, clipped to 2013 forcing: ie_end=366 is invalid.
-        (pd.DateOffset(years=0), pd.DateOffset(years=1), True),
-        # Requested from non-leap 2011, clipped to 2012 forcing: ie_end=366 is valid.
-        (pd.DateOffset(years=-1), pd.DateOffset(years=0), False),
-    ],
-)
-def test_run_validates_calendar_of_clipped_forcing_period(
-    monkeypatch: pytest.MonkeyPatch,
-    request_offset: pd.DateOffset,
-    forcing_offset: pd.DateOffset,
-    refuses: bool,
-) -> None:
-    """``run(clip_to_forcing=True)`` judges calendar rules on the simulated year (#2836)."""
+def _clipped_calendar_sim(
+    monkeypatch: pytest.MonkeyPatch, request_year: int, forcing_year: int
+) -> tuple[SUEWSSimulation, list[int]]:
+    """Return a stubbed simulation whose request is clipped to one year of forcing.
+
+    The request starts on 31 December of *request_year*, before the forcing's
+    first row in *forcing_year*, so clipping keeps only the forcing's year.
+    Irrigation is active with ``ie_end=366``, valid only in a leap year.
+    """
     clear_simulation_validation_cache()
     forcing = SUEWSSimulation.from_sample_data().forcing.df.iloc[:2].copy()
-    forcing.index += forcing_offset
-    # The request starts on the last day of the year before the forcing's own
-    # first row, so clipping keeps only the forcing's year.
-    request_start = pd.Timestamp("2011-12-31") + request_offset + pd.DateOffset(years=1)
+    forcing.index += pd.DateOffset(years=forcing_year - 2012)
     data = _load_sample_dict()
     data["model"]["control"]["forcing"]["file"] = None
-    data["model"]["control"]["start_time"] = str(request_start)
+    data["model"]["control"]["start_time"] = f"{request_year}-12-31"
     data["model"]["control"]["end_time"] = str(forcing.index[-1])
-    # Active irrigation with ie_end=366 is valid only in a leap year.
     data["sites"][0]["properties"]["irrigation"]["daywat"]["monday"] = 1.0
-
     rust_calls: list[int] = []
     _stub_run_backend(monkeypatch, rust_calls)
     sim = SUEWSSimulation(data)
     sim.update_forcing(forcing)
-    # check_readiness() with the same clipping reaches the same verdict.
-    readiness = sim.check_readiness(clip_to_forcing=True)
-    assert readiness.is_config_runnable is not refuses
-    if refuses:
-        with pytest.raises(ValueError, match=r"366|ie_end|irrigation"):
-            sim.run(clip_to_forcing=True, _validate_forcing=False)
-        assert rust_calls == []
-    else:
-        sim.run(clip_to_forcing=True, _validate_forcing=False)
-        assert rust_calls == [1]
+    return sim, rust_calls
 
+
+def test_run_judges_clipped_run_on_non_leap_forcing_year(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A request from leap-year 2012 clipped to 2013 forcing is judged on 2013 (#2836)."""
+    sim, rust_calls = _clipped_calendar_sim(monkeypatch, 2012, 2013)
+    # check_readiness() with the same clipping reaches the same verdict.
+    assert not sim.check_readiness(clip_to_forcing=True).is_config_runnable
+    with pytest.raises(ValueError, match=r"366|ie_end|irrigation"):
+        sim.run(clip_to_forcing=True, _validate_forcing=False)
+    assert rust_calls == []
+
+
+def test_run_judges_clipped_run_on_leap_forcing_year(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A request from non-leap 2011 clipped to 2012 forcing is judged on 2012 (#2836)."""
+    sim, rust_calls = _clipped_calendar_sim(monkeypatch, 2011, 2012)
+    assert sim.check_readiness(clip_to_forcing=True).is_config_runnable
+    sim.run(clip_to_forcing=True, _validate_forcing=False)
+    assert rust_calls == [1]
+
+
+def test_check_readiness_judges_explicit_run_dates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``check_readiness(start_date=..., end_date=...)`` judges those dates, as ``run()`` does (#2836)."""
+    sim, _ = _clipped_calendar_sim(monkeypatch, 2010, 2012)
+    sim.update_config(
+        {"model": {"control": {"start_time": "2011-01-01", "end_time": "2011-12-31"}}}
+    )
+    forcing = sim.forcing.df
+    assert not sim.check_readiness().is_config_runnable
+    report = sim.check_readiness(
+        start_date=str(forcing.index[0]), end_date=str(forcing.index[-1])
+    )
+    assert report.is_config_runnable
+
+
+def test_check_readiness_keeps_omitted_dates_for_run_period_check() -> None:
+    """Forcing-derived bounds reach the catalogue only, not the run-period check (#2836).
+
+    With ``start_time`` / ``end_time`` omitted, the catalogue is judged on the
+    loaded forcing's dates; the run-period check must still see the omitted
+    bounds, or the date-only end (the last row's day) would ask for a day of
+    forcing that is not loaded.
+    """
+    clear_simulation_validation_cache()
+    forcing = SUEWSSimulation.from_sample_data().forcing.df.iloc[: 3 * 288].copy()
+    data = _load_sample_dict()
+    data["model"]["control"]["forcing"]["file"] = None
+    data["model"]["control"]["start_time"] = None
+    data["model"]["control"]["end_time"] = None
+    sim = SUEWSSimulation(data)
+    sim.update_forcing(forcing)
+    report = sim.check_readiness()
+    assert report.verdict == "run_ready", [
+        (f["rule_id"], f["message"]) for f in report.findings if f["severity"] == "ERROR"
+    ]
 
 def _forcing_height_errors(cfg: dict[str, Any]) -> list[str]:
     """Return the forcing_height error messages ``validate_config`` reports."""
@@ -485,6 +523,20 @@ def test_rsl_activation_uses_single_precision_kernel_thresholds(
     cfg_low["model"]["physics"]["roughness_sublayer"] = {"value": 2}
     errors_low = _forcing_height_errors(cfg_low)
     assert any("zH_RSL=30.00" in msg for msg in errors_low), errors_low
+
+    # PAI 0.100000001 lies between 0.1 and float32(0.1): the kernel keeps MOST,
+    # so the 25 m canopy of buildings (10 m) and bare deciduous trees (40 m,
+    # porosity 0) does not bind z = 21 m.
+    cfg_off = _load_sample_dict()
+    lc_off = _rsl_land_cover(
+        cfg_off, paved=0.899999999, bldgs=0.05, dectr=0.050000001
+    )
+    lc_off["bldgs"]["bldgh"] = {"value": 10.0}
+    lc_off["dectr"]["height_deciduous_tree"] = {"value": 40.0}
+    cfg_off["sites"][0]["initial_states"]["dectr"]["porosity_id"] = {"value": 0.0}
+    cfg_off["sites"][0]["properties"]["z"] = {"value": 21.0}
+    cfg_off["model"]["physics"]["roughness_sublayer"] = {"value": 2}
+    assert _forcing_height_errors(cfg_off) == []
 
     rust_calls: list[int] = []
     _stub_run_backend(monkeypatch, rust_calls)

@@ -1681,17 +1681,33 @@ def effective_run_bounds(
 ) -> tuple[str | None, str | None]:
     """Return the calendar bounds the rule catalogue judges a run on.
 
-    Shared by ``SUEWSSimulation.run()`` and ``check_readiness()`` so both judge
-    the same period. Explicit *start_date* / *end_date* override the
-    configuration; an omitted ``model.control.start_time`` / ``end_time``
-    falls back to the first / last row of the loaded forcing; and a run
-    clipped to the forcing (``clip_to_forcing=True``) is judged on the forcing
-    period it simulates, since calendar rules (daylight saving, day-of-year
-    bounds in a leap or non-leap year) depend on that year. A bound that
-    stays with the configuration is returned as ``None``. A request the
-    forcing cannot serve is left to the run-period check to report.
+    Shared by ``SUEWSSimulation.run()`` and ``check_readiness()`` so both
+    judge the same period, since calendar rules (daylight saving, day-of-year
+    bounds in a leap or non-leap year) depend on its year.
+
+    Parameters
+    ----------
+    config : SUEWSConfig
+        Configuration whose ``model.control.start_time`` / ``end_time`` apply
+        where no explicit date is given.
+    df_forcing : pandas.DataFrame or None
+        Forcing loaded for the run, if any.
+    start_date, end_date : optional
+        Explicit run bounds, as passed to ``run()``; they override the
+        configuration.
+    clip_to_forcing : bool, default False
+        Whether the run is clipped to the forcing; a clipped run is judged on
+        the forcing rows it simulates.
+
+    Returns
+    -------
+    tuple of (str or None, str or None)
+        Start and end as ``YYYY-MM-DD``. ``None`` leaves that bound to the
+        configuration. An omitted configuration bound falls back to the first
+        or last forcing row. A request the forcing cannot serve is left to the
+        run-period check to report.
     """
-    from ...suews_sim import _select_run_forcing  # ruff: ignore[import-outside-top-level]
+    from ..._run_period import clipped_period  # ruff: ignore[import-outside-top-level]
 
     control = getattr(getattr(config, "model", None), "control", None)
     cfg_start = _unwrap_ref_or_value(getattr(control, "start_time", None))
@@ -1707,19 +1723,18 @@ def effective_run_bounds(
         eff_end = _bound_iso_date(index[-1])
     if clip_to_forcing:
         try:
-            tstep = _unwrap_ref_or_value(control.tstep)
-            _, period = _select_run_forcing(
+            tstep = int(_unwrap_ref_or_value(control.tstep))
+            clipped = clipped_period(
                 df_forcing,
                 cfg_start if start_date is None else start_date,
                 cfg_end if end_date is None else end_date,
-                clip_to_forcing=True,
-                tstep=int(tstep),
+                tstep,
             )
         except (AttributeError, TypeError, ValueError):
-            period = None
-        if period and period.get("clipped"):
-            eff_start = _bound_iso_date(period["actual_start"]) or eff_start
-            eff_end = _bound_iso_date(period["actual_end"]) or eff_end
+            clipped = None
+        if clipped is not None:
+            eff_start = _bound_iso_date(clipped[0]) or eff_start
+            eff_end = _bound_iso_date(clipped[1]) or eff_end
     return eff_start, eff_end
 
 

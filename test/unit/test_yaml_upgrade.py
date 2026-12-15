@@ -2524,6 +2524,21 @@ def test_dev28_to_dev29_migration_preserves_complete_and_rejects_omitted_coordin
     upgrade_yaml(src_ok, dst_ok)
     upgraded = yaml.safe_load(dst_ok.read_text(encoding="utf-8"))
     assert upgraded["schema_version"] == CURRENT_SCHEMA_VERSION
+    before_props = complete["sites"][0]["properties"]
+    after_props = upgraded["sites"][0]["properties"]
+    for scalar in (
+        "lat",
+        "lng",
+        "alt",
+        "timezone",
+        "surfacearea",
+        "z",
+        "z0m_in",
+        "zdm_in",
+        "pipecapacity",
+        "runofftowater",
+    ):
+        assert after_props[scalar] == before_props[scalar]
     assert SUEWSConfig.from_yaml(str(dst_ok)).schema_version == CURRENT_SCHEMA_VERSION
 
     missing_lng = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))

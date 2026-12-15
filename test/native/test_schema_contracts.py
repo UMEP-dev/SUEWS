@@ -1480,7 +1480,15 @@ ACTIVE_FROM_YAML_SPECS: tuple[RequiredRuleSpec, ...] = (
                     d["sites"][0]["properties"].pop(_f, None),
                 )[0]
             ),
-            build_active_valid=lambda base: copy.deepcopy(base),
+            build_active_valid=(
+                lambda base, _m=mom, _r=rsl: (
+                    (d := copy.deepcopy(base)),
+                    d["model"]["physics"].update({
+                        "roughness_length_momentum": {"value": _m},
+                        "roughness_sublayer": {"value": _r},
+                    }),
+                )[0]
+            ),
         )
         for field in ("z0m_in", "zdm_in")
         for branch, mom, rsl, active_label in (

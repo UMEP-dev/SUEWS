@@ -898,9 +898,10 @@ Warn about missing CO2 fuel factors and fossil fuel fractions.
 Validate site coordinates and related location parameters.
 
 For each site, latitude ``lat``, longitude ``lng`` and fixed UTC offset
-``timezone`` must be present, numeric and within range; ``dls_timezone_fix``
-still proposes the coordinate-derived UTC offset when ``timezone`` is
-missing or differs. The daylight-saving days
+``timezone`` must be present, numeric and within range; missing or null
+``timezone`` is a blocking error, while ``dls_timezone_fix`` proposes the
+coordinate-derived UTC offset when an explicit ``timezone`` differs from
+the site's location. The daylight-saving days
 ``startdls`` and ``enddls`` under ``anthropogenic_emissions`` are
 checked as a pair when given; a half-specified pair, or a location
 whose daylight-saving schedule has more than one period in the year,

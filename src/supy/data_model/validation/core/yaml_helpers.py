@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import functools
 from enum import Enum
 from typing import (
     Any,
@@ -619,6 +620,80 @@ def resolve_dst_schedule(dls_obj: Any) -> DSTSchedule:
     )
 
 
+def _scan_dst_year_offsets(
+    tz: Any, year: int
+) -> tuple[tuple[int, ...], tuple[int, ...], tuple[float, ...], tuple[timedelta, ...]]:
+    """Scan every day of *year* in *tz* for UTC-offset changes.
+
+    Return ``(starts, ends, transition_steps, distinct_offsets)``: the day of
+    year of each forward and backward transition, the size of each
+    transition in hours, and the distinct offsets seen, sorted.
+
+    Every day is compared with the day before, starting from Dec 31 of the
+    preceding year, so 1st-of-month transitions such as April 1 in
+    Australia/Sydney 2012, mid-year Ramadan windows such as
+    Africa/Casablanca 2019, and multi-period years such as Africa/Casablanca
+    2012 are all captured consistently. Any daily localisation failure
+    raises, so callers never act on partial or shifted transition
+    observations.
+    """
+    starts: list[int] = []
+    ends: list[int] = []
+    transition_steps: list[float] = []
+    daily_offsets: list[timedelta] = []
+    prev_offset = tz.localize(datetime(year - 1, 12, 31, 12), is_dst=None).utcoffset()
+    if prev_offset is None:
+        raise ValueError("Preceding year-end UTC offset is None")
+
+    curr_date = datetime(year, 1, 1, 12)
+    year_end = datetime(year, 12, 31, 12)
+    while curr_date <= year_end:
+        curr_offset = tz.localize(curr_date, is_dst=None).utcoffset()
+        if curr_offset is None:
+            raise ValueError(f"UTC offset is None on {curr_date.date()}")
+        daily_offsets.append(curr_offset)
+        if curr_offset != prev_offset:
+            doy = curr_date.timetuple().tm_yday
+            transition_steps.append(
+                abs((curr_offset - prev_offset).total_seconds()) / SEC_PER_HOUR
+            )
+            if curr_offset > prev_offset:
+                starts.append(doy)
+            elif curr_offset < prev_offset:
+                ends.append(doy)
+        prev_offset = curr_offset
+        curr_date += timedelta(days=1)
+    return (
+        tuple(starts),
+        tuple(ends),
+        tuple(transition_steps),
+        tuple(sorted(set(daily_offsets))),
+    )
+
+
+#: Year scans by ``(timezone object, year)``. The scan localises all 365 or
+#: 366 days and is repeated for every site at every configuration load, rule
+#: and export, while its result depends only on the timezone and the year.
+#: The key is the timezone object itself, not its name, so a substituted
+#: timezone object is scanned afresh; ``pytz`` returns one shared object per
+#: name, so changing that object's behaviour in place is not seen. A scan
+#: that raises is not cached.
+_scan_dst_year_offsets_cached = functools.lru_cache(maxsize=256)(
+    _scan_dst_year_offsets
+)
+
+
+def _dst_year_offsets(
+    tz: Any, year: int
+) -> tuple[tuple[int, ...], tuple[int, ...], tuple[float, ...], tuple[timedelta, ...]]:
+    """Return the year scan of :func:`_scan_dst_year_offsets`, cached when *tz* is hashable."""
+    try:
+        hash(tz)
+    except TypeError:
+        return _scan_dst_year_offsets(tz, year)
+    return _scan_dst_year_offsets_cached(tz, year)
+
+
 class DLSCheck(BaseModel):
     lat: float
     lng: float
@@ -674,42 +749,12 @@ class DLSCheck(BaseModel):
                 scan_complete=False,
             )
 
-        # Scan every day of the target year (comparing against Dec 31 of the
-        # preceding year so 1st-of-month transitions such as April 1 in
-        # Australia/Sydney 2012, mid-year Ramadan windows such as
-        # Africa/Casablanca 2019, and multi-period years such as
-        # Africa/Casablanca 2012 are all captured consistently). Any daily
-        # localisation failure marks the scan incomplete so callers never act
-        # on partial or shifted transition observations.
-        starts: list[int] = []
-        ends: list[int] = []
-        transition_steps: list[float] = []
-        daily_offsets: list[timedelta] = []
+        # A daily localisation failure marks the scan incomplete
+        # (``_scan_dst_year_offsets``).
         try:
-            prev_offset = tz.localize(
-                datetime(self.year - 1, 12, 31, 12), is_dst=None
-            ).utcoffset()
-            if prev_offset is None:
-                raise ValueError("Preceding year-end UTC offset is None")
-
-            curr_date = datetime(self.year, 1, 1, 12)
-            year_end = datetime(self.year, 12, 31, 12)
-            while curr_date <= year_end:
-                curr_offset = tz.localize(curr_date, is_dst=None).utcoffset()
-                if curr_offset is None:
-                    raise ValueError(f"UTC offset is None on {curr_date.date()}")
-                daily_offsets.append(curr_offset)
-                if curr_offset != prev_offset:
-                    doy = curr_date.timetuple().tm_yday
-                    transition_steps.append(
-                        abs((curr_offset - prev_offset).total_seconds()) / SEC_PER_HOUR
-                    )
-                    if curr_offset > prev_offset:
-                        starts.append(doy)
-                    elif curr_offset < prev_offset:
-                        ends.append(doy)
-                prev_offset = curr_offset
-                curr_date += timedelta(days=1)
+            starts, ends, transition_steps, distinct_offsets = _dst_year_offsets(
+                tz, self.year
+            )
         except Exception as e:
             logger_supy.debug(f"[DLS] Failed to scan DST transitions: {e}")
             return DSTSchedule(
@@ -728,7 +773,6 @@ class DLSCheck(BaseModel):
         # Record transition magnitudes separately (including any Jan 1 boundary
         # shift such as Asia/Kathmandu 1986 +15 min) so non-hourly shifts can
         # never bypass the +1 h DST safety check.
-        distinct_offsets = sorted(set(daily_offsets))
         std_offset = distinct_offsets[0]
         utc_offset_hours: int | float = std_offset.total_seconds() / SEC_PER_HOUR
         if utc_offset_hours.is_integer():
@@ -750,8 +794,8 @@ class DLSCheck(BaseModel):
         return DSTSchedule(
             timezone=tz_name,
             utc_offset_hours=utc_offset_hours,
-            starts=tuple(starts),
-            ends=tuple(ends),
+            starts=starts,
+            ends=ends,
             scan_complete=True,
             offset_step_hours=offset_step_hours,
             distinct_offset_count=len(distinct_offsets),

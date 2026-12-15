@@ -110,10 +110,22 @@ TEN_MINUTE_PROFILE_FIELD_NAMES: frozenset[str] = frozenset(
 )
 
 
+def _canonical_step_keys(max_step: int) -> frozenset[str]:
+    """Return the canonical keys of a 24-hour or 10-minute profile (empty otherwise)."""
+    if max_step == 24:
+        return _CANONICAL_HOUR_KEY_SET
+    if max_step == 144:
+        return _CANONICAL_TEN_MINUTE_KEY_SET
+    return frozenset()
+
+
 def _normalise_profile_step_key(
     key: object, *, max_step: int, profile_label: str, unit: str
 ) -> str:
     """Normalise a 1-based integer or ASCII-digit profile key in ``1..max_step``."""
+    # Already canonical: the checks below would return the key unchanged.
+    if type(key) is str and key in _canonical_step_keys(max_step):
+        return key
     err_cls = ProfileKeyError if max_step == 144 else ValueError
     if isinstance(key, bool):
         raise err_cls(
@@ -152,10 +164,15 @@ def _normalise_profile_step_mapping(
     mapping: dict[object, object], *, max_step: int, profile_label: str, unit: str
 ) -> dict[str, object]:
     """Normalise keys of a 1-based profile mapping and reject canonical collisions."""
+    items = list(mapping.items())
+    canonical_keys = _canonical_step_keys(max_step)
+    if all(type(raw_key) is str and raw_key in canonical_keys for raw_key, _ in items):
+        # Distinct canonical keys cannot collide; only the order can change.
+        return dict(sorted(items, key=lambda item: int(item[0])))
     err_cls = ProfileKeyError if max_step == 144 else ValueError
     normalised: dict[str, object] = {}
     seen_raw: dict[str, object] = {}
-    for raw_key, value in mapping.items():
+    for raw_key, value in items:
         canonical = _normalise_profile_step_key(
             raw_key, max_step=max_step, profile_label=profile_label, unit=unit
         )

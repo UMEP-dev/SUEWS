@@ -2,6 +2,7 @@
 
 import importlib.resources
 import json
+import re
 
 from pydantic import ValidationError
 import pytest
@@ -157,7 +158,7 @@ def test_only_tsurf_is_removed_from_3_1_1():
     """4.0.0 removes SUEWS/Tsurf and shifts subsequent SUEWS ordinals by one; nothing else changes (gh#2448)."""
     artefacts = importlib.resources.files("supy.data_model.output").joinpath("artefacts")
     v311 = json.loads(artefacts.joinpath("3.1.1/catalogue.json").read_text(encoding="utf-8"))
-    current = get_output_contract_catalogue().model_dump(mode="json")
+    current = json.loads(artefacts.joinpath("4.0.0/catalogue.json").read_text(encoding="utf-8"))
 
     v311_tsurf = next(
         v for v in v311["variables"] if (v["group"], v["name"]) == ("SUEWS", "Tsurf")
@@ -177,6 +178,38 @@ def test_only_tsurf_is_removed_from_3_1_1():
     assert {k: v for k, v in current.items() if k != "variables"} == {
         k: v for k, v in v311.items() if k != "variables"
     }
+
+
+def test_only_stebbs_footprint_basis_descriptions_change_from_4_0_0():
+    """4.0.1 states the footprint basis on every STEBBS _FA description; nothing else changes (gh#2817)."""
+    artefacts = importlib.resources.files("supy.data_model.output").joinpath("artefacts")
+    v400 = json.loads(artefacts.joinpath("4.0.0/catalogue.json").read_text(encoding="utf-8"))
+    current = json.loads(artefacts.joinpath("4.0.1/catalogue.json").read_text(encoding="utf-8"))
+    assert [(v["group"], v["name"]) for v in current["variables"]] == [
+        (v["group"], v["name"]) for v in v400["variables"]
+    ]
+    restored = json.loads(json.dumps(current))
+    changed = 0
+    for before, after, variable in zip(v400["variables"], current["variables"], restored["variables"]):
+        is_stebbs_fa = before["group"] == "STEBBS" and before["name"].endswith("_FA")
+        if is_stebbs_fa:
+            assert "per building footprint area" in after["description"]
+        if before == after:
+            continue
+        assert is_stebbs_fa
+        assert "footprint" not in before["description"]
+        assert {k for k in before if before[k] != after[k]} == {"description"}
+        # Only the basis is added: dropping its words gives back the 4.0.0 words.
+        words = re.findall(r"[\w()-]+", after["description"])
+        basis = ["per", "building", "footprint", "area"]
+        start = next(i for i in range(len(words)) if words[i:i + len(basis)] == basis)
+        del words[start:start + len(basis)]
+        assert words == re.findall(r"[\w()-]+", before["description"])
+        variable["description"] = before["description"]
+        changed += 1
+    assert changed
+    # Nothing outside the variables (group scopes, representation) changes either.
+    assert restored == v400
 
 
 @pytest.mark.parametrize("name", ["Tg", "Tw"])

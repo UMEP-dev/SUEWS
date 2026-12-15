@@ -27,7 +27,7 @@ Current status
 The current versions are ``CURRENT_FORCING_VERSION`` in
 ``src/supy/data_model/forcing/version.py`` and ``CURRENT_OUTPUT_VERSION`` in
 ``src/supy/data_model/output/version.py``; ``suews contracts info`` prints both
-with their digests. At the time of writing forcing is ``2.1.0`` and output is ``4.0.0``. The paragraph
+with their digests. At the time of writing forcing is ``2.1.0`` and output is ``4.0.1``. The paragraph
 below summarises each release; the version histories themselves
 (``FORCING_VERSIONS`` and ``OUTPUT_VERSIONS`` in the same files) are the
 authoritative list. The output history has no ``1.1.4`` or ``1.1.5`` entry.
@@ -66,6 +66,7 @@ Output ``3.0.0`` marks ``Tsurf`` as deprecated and moves it from the default to 
 Output ``3.1.0`` appends nine DailyState columns with explicit names for the modelled daily irrigation water use (``WU_EveTr_total``, ``WU_EveTr_auto``, ``WU_EveTr_manual`` and the same for ``DecTr`` and ``Grass``), carrying the same values, units and aggregation as ``WU_EveTr1-3``, ``WU_DecTr1-3`` and ``WU_Grass1-3``, and marks those numbered columns as deprecated in their descriptions; every existing column, ordinal, unit, level and value is unchanged.
 Output ``3.1.1`` states in the description of the STEBBS ``QEC_bldg_FA`` column that it holds the energy consumption plus the sensible part of occupant metabolism, with latent metabolism not included, as the kernel computes it; every name, unit, group, ordinal, level and value is unchanged.
 Output ``4.0.0`` removes the ``Tsurf`` column from the ``SUEWS`` output group (breaking change; use ``Ts``), shifting subsequent ``SUEWS`` column ordinals by one while leaving every remaining column name, unit, level and value unchanged.
+Output ``4.0.1`` states in the description of each of the 57 STEBBS ``_FA`` columns that it is a flux per building footprint area (the archetype ``footprint_area``), as the kernel computes it; every name, unit, group, ordinal, level and value is unchanged.
 Native in-memory amounts remain available, with their actual units exposed by the output accessor.
 :ref:`units_migration_guide` describes what these forcing and output versions change for users.
 Each forcing release is stored as an immutable canonical

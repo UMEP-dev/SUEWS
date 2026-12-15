@@ -7,7 +7,7 @@
 ! The warning must fire exactly when some node gives its own previous
 ! temperature a negative weight: 2*alpha*dt > dz_tot*dz_down at node 2 and
 ! 2*alpha*dt > dz_up*dz_down at deeper interior nodes. The cases check that
-! threshold on the driver's grid and on a grid where a deeper node binds, that
+! threshold on the driver's grid and on grids where a deeper node binds, that
 ! below it a perturbation cannot grow, that far above it one does, and that the
 ! warning never changes the returned profile.
 PROGRAM test_dyohm
@@ -71,8 +71,13 @@ CONTAINS
       z = (/0.0D0, 0.5D0, 0.6D0, 0.65D0, 3.0D0/)
       k = K_BLDG
       c = C_BLDG
-      CALL check_equal_int(n_warnings(z, k, c, 2499), 0, '2499 s')
-      CALL check_equal_int(n_warnings(z, k, c, 2501), 1, '2501 s')
+      CALL check_equal_int(n_warnings(z, k, c, 2499), 0, '2499 s, node 3 binds')
+      CALL check_equal_int(n_warnings(z, k, c, 2501), 1, '2501 s, node 3 binds')
+      ! The last interior node binds here: 0.05*0.05 = 0.0025 m2 at node 4,
+      ! against 0.6*0.1 at node 2 and 0.1*0.05 at node 3, so the limit is 1250 s
+      z = (/0.0D0, 0.5D0, 0.6D0, 0.65D0, 0.7D0/)
+      CALL check_equal_int(n_warnings(z, k, c, 1249), 0, '1249 s, node nz-1 binds')
+      CALL check_equal_int(n_warnings(z, k, c, 1251), 1, '1251 s, node nz-1 binds')
    END SUBROUTINE test_tightest_interior_node_binds
 
    SUBROUTINE march(dt, n_step, max_dev, n_warn)
@@ -139,7 +144,8 @@ CONTAINS
       with_log = cal_tsfc_dyohm(temp_in, qs, k, c, z, NZ, t_bottom, dt, log)
       without_log = cal_tsfc_dyohm(temp_in, qs, k, c, z, NZ, t_bottom, dt)
       CALL check_equal_int(log%n_total, 1, 'warning raised')
-      CALL check_true(ALL(with_log == without_log), 'profile identical with and without a log')
+      ! ABS(...) <= 0 rather than ==, as in check_all_equal_1d, to keep -Wcompare-reals quiet
+      CALL check_true(ALL(ABS(with_log - without_log) <= 0.0D0), 'profile identical with and without a log')
    END SUBROUTINE test_warning_leaves_profile_unchanged
 
 END PROGRAM test_dyohm

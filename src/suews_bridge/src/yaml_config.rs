@@ -3386,7 +3386,9 @@ fn apply_conductance_overrides(
 ///   so all other `heat.*` and `co2.*` fields are inactive. Method 7 supplies
 ///   anthropogenic heat flux calculated by STEBBS (`SUEWS_cal_Qs`), and
 ///   `SUEWS_cal_AnthropogenicEmission` returns before reading any of them.
-/// - For legacy modelled emissions (`sub = EmissionsMethod % 10` in `1..=6`):
+/// - For legacy modelled emissions (heat digit `sub = emissions_heat(EmissionsMethod)`
+///   in `1..=6`, read in code through `emissions_qf_basis` and
+///   `emissions_qf_detailed`):
 ///   - `popdensdaytime`, `popdensnighttime`, and `qf0_beu` are required across
 ///     all modelled methods (`1..=6`, `11..=46`).
 ///   - Heat basis: `qf_a`/`qf_b`/`qf_c` are required for J11 (`sub` in

@@ -214,7 +214,7 @@ CONTAINS
    ! True for the thirty modelled codes 1 to 6, 11 to 16, ..., 41 to 46.
    PURE ELEMENTAL LOGICAL FUNCTION emissions_is_packed(code)
       INTEGER, INTENT(IN) :: code
-      INTEGER :: biogenic
+      INTEGER :: biogenic ! biogenic CO2 digit of the code [-]
       biogenic = code/EMISSIONS_PACK_BASE
       emissions_is_packed = emissions_heat(code)>=QF_HEAT_L11 &
                             .AND. emissions_heat(code)<=QF_HEAT_L11_UPDATED_DETAILED &

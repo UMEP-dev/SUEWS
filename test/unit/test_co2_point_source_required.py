@@ -118,10 +118,10 @@ def test_dev6_upgrade_writes_the_point_source_the_model_used(
 
 @pytest.mark.parametrize("properties", [None, {}, {"anthropogenic_emissions": {}}])
 def test_dev6_upgrade_supplies_missing_parent_blocks(tmp_path, properties):
-    """Sparse outgoing sites still load when the method needs a point source."""
+    """Sparse outgoing sites get missing CO2 parent blocks from the dev6 upgrade."""
     site = {"name": "sparse"}
     if properties is not None:
-        site["properties"] = properties
+        site["properties"] = dict(properties)
     data = {
         "schema_version": "2026.6.dev6",
         "model": {"physics": {"emissions": BIOGENIC_J11}},
@@ -131,7 +131,26 @@ def test_dev6_upgrade_supplies_missing_parent_blocks(tmp_path, properties):
     output = tmp_path / "upgraded.yml"
     source.write_text(yaml.safe_dump(data), encoding="utf-8")
 
-    upgrade_yaml(input_path=source, output_path=output)
+    # Exercise the raw dev6 -> current upgrade directly (site scalars remain
+    # explicit user inputs under gh#2856 rather than silent London defaults).
+    from supy.util.converter.yaml_upgrade import to_current_schema
+
+    upgraded = to_current_schema(data).document
+    site_props = upgraded["sites"][0]["properties"]
+    assert site_props["anthropogenic_emissions"]["co2"][FIELD] == {"value": 0.0}
+    site_props.update({
+        "lat": 51.5,
+        "lng": -0.1,
+        "alt": 40.0,
+        "timezone": 0,
+        "surfacearea": 100.0,
+        "z": 40.0,
+        "z0m_in": 1.0,
+        "zdm_in": 5.0,
+        "pipecapacity": 100.0,
+        "runofftowater": 0.1,
+    })
+    output.write_text(yaml.safe_dump(upgraded), encoding="utf-8")
 
     config = SUEWSConfig.from_yaml(str(output))
     co2 = config.sites[0].properties.anthropogenic_emissions.co2

@@ -123,11 +123,27 @@ def test_converter_drops_legacy_output_file_string_and_prefers_output():
     assert mc.output.dir == "./new"
 
 
+_MINIMAL_SITE = {
+    "properties": {
+        "lat": 51.5,
+        "lng": -0.1,
+        "alt": 40.0,
+        "timezone": 0,
+        "surfacearea": 100.0,
+        "z": 40.0,
+        "z0m_in": 1.0,
+        "zdm_in": 5.0,
+        "pipecapacity": 100.0,
+        "runofftowater": 0.1,
+    }
+}
+
+
 def test_frequency_validation():
     """Test output frequency validation against timestep."""
     # Valid: freq is multiple of tstep.
     config = SUEWSConfig(
-        sites=[{}], model={"control": {"tstep": 300, "output": {"freq": 3600}}}
+        sites=[_MINIMAL_SITE], model={"control": {"tstep": 300, "output": {"freq": 3600}}}
     )
     assert config.model.control.tstep == 300
     assert config.model.control.output.freq == 3600
@@ -135,7 +151,7 @@ def test_frequency_validation():
     # Invalid: freq not multiple of tstep.
     with pytest.raises(ValueError, match="must be a multiple of timestep"):
         SUEWSConfig(
-            sites=[{}],
+            sites=[_MINIMAL_SITE],
             model={
                 "control": {
                     "tstep": 300,
@@ -163,6 +179,7 @@ model:
     from supy.data_model.core import SUEWSConfig
 
     config_dict = yaml.safe_load(yaml_content)
+    config_dict["sites"] = [_MINIMAL_SITE]
     config = SUEWSConfig(**config_dict)
 
     assert isinstance(config.model.control.output, OutputControl)
@@ -190,6 +207,7 @@ model:
     from supy.data_model.core import SUEWSConfig
 
     config_dict = yaml.safe_load(yaml_content)
+    config_dict["sites"] = [_MINIMAL_SITE]
     config = SUEWSConfig(**config_dict)
 
     assert isinstance(config.model.control.output, OutputControl)

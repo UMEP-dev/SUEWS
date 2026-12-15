@@ -3,8 +3,11 @@
 Each rule reads the current-schema document and calls the kernel in
 ``validation.rules.site_kernels`` that the matching ``SUEWSConfig`` validator
 also calls, so both report the same finding with the same text (gh#2622).
-Omitted fields take the model defaults; an explicit ``null`` stays null and an
-explicit empty mapping ``{}`` is a block built from its defaults.
+Omitted blocks take their model defaults; an explicit ``null`` stays null,
+site scalars without a default (``lat``, ``lng``, ``alt``, ``timezone``,
+``surfacearea``, ``z``, ``z0m_in``, ``zdm_in``, ``pipecapacity``,
+``runofftowater``) stay null when omitted, and an explicit empty mapping
+``{}`` is a block built from its defaults.
 """
 
 from collections.abc import Mapping
@@ -305,8 +308,12 @@ def validate_site_required_scheme_fields(
 
     Notes
     -----
-    - An omitted field or block takes its model default and is not reported;
-      ``{}`` is a block built from its defaults.
+    - Omitted site blocks (``lumps``, ``conductance``, ``irrigation``,
+      ``anthropogenic_emissions``, ``land_cover``) take their model defaults
+      and are not reported; ``{}`` is a block built from its defaults.
+    - Site scalars without defaults (``alt``, ``surfacearea``, ``z``, and
+      when active ``z0m_in``, ``zdm_in``, ``pipecapacity``, ``runofftowater``)
+      are reported when omitted or null.
     - ``lat``, ``lng`` and ``timezone`` are reported by ``geographic``.
     """
     view = _view(context)
@@ -388,8 +395,9 @@ def validate_roughness_length_order(
 
     Notes
     -----
-    An omitted value takes its model default (``z0m_in`` 1.0 m, ``zdm_in``
-    5.0 m); values that are not finite numbers are left to their fields.
+    Missing or null ``z0m_in`` / ``zdm_in`` values are reported by
+    ``site_required_scheme_fields``; values that are not finite numbers are
+    left to their fields.
     """
     view = _view(context)
     if not _roughness_inputs_read(view):
@@ -468,11 +476,12 @@ def validate_site_scheme_scalars_present(
 
     Notes
     -----
-    - An omitted scalar takes its model default.
+    - ``lambda_c``, ``n_buildings`` and ``h_std`` take their model defaults
+      when omitted.
     - For storage heat methods 6 and 8, ``dyohm_storage_inputs`` checks
       ``lambda_c`` and requires a strictly positive value.
-    - A null ``z0m_in``, ``zdm_in``, ``pipecapacity`` or ``runofftowater`` is
-      reported by ``site_required_scheme_fields``.
+    - Missing or null ``z0m_in``, ``zdm_in``, ``pipecapacity`` or
+      ``runofftowater`` values are reported by ``site_required_scheme_fields``.
     """
     view = _view(context)
     activity = _scheme_activity(view)

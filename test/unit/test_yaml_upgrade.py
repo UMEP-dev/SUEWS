@@ -1176,8 +1176,27 @@ class TestSoilSchemaMigration:
     @pytest.mark.parametrize("method", [0, "modelled", {"value": 0}, {"value": "modelled"}])
     def test_modelled_unattended_idempotent(self, method, capsys):
         from supy.data_model.configuration.migration import SchemaMigrator
-        cfg = {"schema_version": "2026.6.dev5", "model": {"physics": {"soil_moisture_deficit": method}},
-               "sites": [{"properties": {"soil_observation": {"depth": 200, "smcap": 0.4}}}]}
+        cfg = {
+            "schema_version": "2026.6.dev5",
+            "model": {"physics": {"soil_moisture_deficit": method}},
+            "sites": [
+                {
+                    "properties": {
+                        "lat": 51.5,
+                        "lng": -0.1,
+                        "alt": 40.0,
+                        "timezone": 0,
+                        "surfacearea": 100.0,
+                        "z": 40.0,
+                        "z0m_in": 1.0,
+                        "zdm_in": 5.0,
+                        "pipecapacity": 100.0,
+                        "runofftowater": 0.1,
+                        "soil_observation": {"depth": 200, "smcap": 0.4},
+                    }
+                }
+            ],
+        }
         migrator = SchemaMigrator()
         result = migrator.migrate(cfg)
         assert result["schema_version"] == CURRENT_SCHEMA_VERSION
@@ -2491,3 +2510,43 @@ def test_legacy_metadata_consumed_before_strict_reload(sample_yaml_path, tmp_pat
     assert SchemaMigrator().migrate(document) == result
     assert SUEWSConfig.from_dict(result).schema_version == CURRENT_SCHEMA_VERSION
     assert SUEWSConfig.from_yaml(str(target)).schema_version == CURRENT_SCHEMA_VERSION
+
+
+def test_dev28_to_dev29_migration_preserves_complete_and_rejects_omitted_coordinate(
+    sample_yaml_path, tmp_path
+):
+    """dev28 -> dev29 migration advances complete configs and rejects omitted coordinates."""
+    complete = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    complete["schema_version"] = "2026.6.dev28"
+    src_ok, dst_ok = tmp_path / "dev28_ok.yml", tmp_path / "dev29_ok.yml"
+    src_ok.write_text(yaml.safe_dump(complete, sort_keys=False), encoding="utf-8")
+
+    upgrade_yaml(src_ok, dst_ok)
+    upgraded = yaml.safe_load(dst_ok.read_text(encoding="utf-8"))
+    assert upgraded["schema_version"] == CURRENT_SCHEMA_VERSION
+    before_props = complete["sites"][0]["properties"]
+    after_props = upgraded["sites"][0]["properties"]
+    for scalar in (
+        "lat",
+        "lng",
+        "alt",
+        "timezone",
+        "surfacearea",
+        "z",
+        "z0m_in",
+        "zdm_in",
+        "pipecapacity",
+        "runofftowater",
+    ):
+        assert after_props[scalar] == before_props[scalar]
+    assert SUEWSConfig.from_yaml(str(dst_ok)).schema_version == CURRENT_SCHEMA_VERSION
+
+    missing_lng = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    missing_lng["schema_version"] = "2026.6.dev28"
+    missing_lng["sites"][0]["properties"].pop("lng")
+    src_bad, dst_bad = tmp_path / "dev28_bad.yml", tmp_path / "dev29_bad.yml"
+    src_bad.write_text(yaml.safe_dump(missing_lng, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=r"Required field 'lng' is missing"):
+        upgrade_yaml(src_bad, dst_bad)
+    assert not dst_bad.exists()

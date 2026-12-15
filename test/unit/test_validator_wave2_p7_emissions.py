@@ -20,6 +20,19 @@ BIO = "biogenic_co2_inputs_present"
 ANTHRO = "anthropogenic_emissions"
 AH = f"{ANTHRO}.heat.ahprof_24hr"
 TRAFFIC = f"{ANTHRO}.co2.profile_traffic_24hr"
+_SITE_SCALARS = {
+    "lat": 51.5,
+    "lng": -0.1,
+    "alt": 40.0,
+    "timezone": 0,
+    "surfacearea": 100.0,
+    "z": 40.0,
+    "z0m_in": 1.0,
+    "zdm_in": 5.0,
+    "pipecapacity": 100.0,
+    "runofftowater": 0.1,
+}
+_MINIMAL_SITE = {"properties": _SITE_SCALARS}
 
 
 def _context(props, **physics):
@@ -86,7 +99,7 @@ def test_hourly_applies_reports_and_quiet(path):
 
 def test_hourly_omitted_and_live_normalisation():
     assert not _findings(HOURLY, _context({}))
-    cfg = SUEWSConfig(sites=[{}])
+    cfg = SUEWSConfig(sites=[_MINIMAL_SITE])
     profile = cfg.sites[0].properties.anthropogenic_emissions.heat.ahprof_24hr
     profile.working_day["01"] = profile.working_day.pop("1")
     cfg.validate_hourly_profile_hours()
@@ -172,7 +185,7 @@ def test_heat_applies_reports(value):
 
 
 def test_scalar_model_and_summary_parity():
-    cfg = SUEWSConfig(sites=[{}])
+    cfg = SUEWSConfig(sites=[_MINIMAL_SITE])
     anthro = cfg.sites[0].properties.anthropogenic_emissions
     anthro.heat.popdensnighttime = -1.0
     raw = {"popdensnighttime": -1.0}
@@ -238,7 +251,7 @@ def test_respiration_thresholds(sfr, total_other, read):
 
 
 def test_lai_independent_of_emissions_and_model_parity():
-    cfg = SUEWSConfig(sites=[{}])
+    cfg = SUEWSConfig(sites=[_MINIMAL_SITE])
     grass = cfg.sites[0].properties.land_cover.grass
     issues = cfg._iter_vegetated_scheme_issues(
         0,
@@ -306,7 +319,7 @@ def test_inactive_snow_over_water_and_default_non_water_surface():
 )
 def test_emission_boolean_contract(path):
     props = _props(path, True)
-    SUEWSConfig.model_validate({"sites": [{"properties": props}]})
+    SUEWSConfig.model_validate({"sites": [{"properties": {**_SITE_SCALARS, **props}}]})
     assert not _findings(HEAT, _context(props))
 
 

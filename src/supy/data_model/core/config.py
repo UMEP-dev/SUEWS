@@ -8094,12 +8094,14 @@ class SUEWSConfig(DataModelBase):
         for idx, site in enumerate(sites):
             if isinstance(site, dict):
                 gridiv = site.get("gridiv")
-                if isinstance(gridiv, dict) and "value" in gridiv:
-                    site_gridid_map[idx] = gridiv["value"]
-                elif gridiv is not None:
-                    site_gridid_map[idx] = gridiv
-                else:
-                    site_gridid_map[idx] = idx  # Fallback to index
+            else:
+                gridiv = getattr(site, "gridiv", None)
+            if isinstance(gridiv, dict) and "value" in gridiv:
+                site_gridid_map[idx] = gridiv["value"]
+            elif hasattr(gridiv, "value") and not isinstance(gridiv, (int, float, str)):
+                site_gridid_map[idx] = gridiv.value
+            elif gridiv is not None:
+                site_gridid_map[idx] = gridiv
             else:
                 site_gridid_map[idx] = idx  # Fallback to index
 
@@ -8115,7 +8117,21 @@ class SUEWSConfig(DataModelBase):
         ]
 
         for err in modified_errors:
-            loc_str = cls._format_validation_loc(err["loc"], site_gridid_map)
+            ctx_err = (err.get("ctx") or {}).get("error")
+            if (
+                not err.get("loc")
+                and isinstance(ctx_err, StructuredRuleError)
+                and ctx_err.findings
+                and all(f.path for f in ctx_err.findings)
+            ):
+                loc_str = ", ".join(
+                    dict.fromkeys(
+                        cls._format_finding_path(f.path, site_gridid_map)
+                        for f in ctx_err.findings
+                    )
+                )
+            else:
+                loc_str = cls._format_validation_loc(err["loc"], site_gridid_map)
             error_lines.append(loc_str)
             message = err["msg"]
             if err.get("type") == "extra_forbidden" and err.get("loc"):
@@ -8149,6 +8165,19 @@ class SUEWSConfig(DataModelBase):
 
         error_msg = "\n".join(error_lines)
         raise ValueError(f"SUEWS Configuration Validation Error:\n{error_msg}")
+
+    @staticmethod
+    def _format_finding_path(path: str, site_gridid_map: dict) -> str:
+        """Format a structured finding path with explicit site GRIDID labels."""
+        if path.startswith("sites["):
+            close = path.find("]")
+            if close > 6:
+                idx_str = path[6:close]
+                if idx_str.isdigit():
+                    site_idx = int(idx_str)
+                    if site_idx in site_gridid_map:
+                        return f"sites[gridiv={site_gridid_map[site_idx]}]{path[close + 1 :]}"
+        return path
 
     @staticmethod
     def _format_validation_loc(loc: tuple, site_gridid_map: dict) -> str:

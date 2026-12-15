@@ -4795,47 +4795,47 @@ class SiteProperties(DataModelBase):
     )
     _json_schema_closed: ClassVar[bool] = True
 
-    lat: FlexibleRefValue(float) = Field(
+    lat: Optional[FlexibleRefValue(float)] = Field(
         ge=-90,
         le=90,
         description="Latitude of the site in degrees",
         json_schema_extra={"unit": "degree", "display_name": "Latitude"},
-        default=51.5,
+        default=None,
     )
-    lng: FlexibleRefValue(float) = Field(
+    lng: Optional[FlexibleRefValue(float)] = Field(
         ge=-180,
         le=180,
         description="Longitude of the site in degrees",
         json_schema_extra={"unit": "degree", "display_name": "Longitude"},
-        default=-0.13,
+        default=None,
     )
-    alt: FlexibleRefValue(float) = Field(
+    alt: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
         description="Altitude of the site above sea level",
         json_schema_extra={"unit": "m", "display_name": "Altitude"},
-        default=40.0,
+        default=None,
     )
-    timezone: FlexibleRefValue(Union[TimezoneOffset, float]) = Field(
+    timezone: Optional[FlexibleRefValue(Union[TimezoneOffset, float])] = Field(
         description="Fixed time zone offset from UTC in hours (e.g. 0 for UK/GMT, 1 for France/CET). This is a standard-time offset that does not change with daylight saving. Forcing data timestamps must use this same fixed offset year-round.",
         json_schema_extra={"unit": "h", "display_name": "Time zone (UTC offset)"},
-        default=TimezoneOffset.UTC,
+        default=None,
     )
-    surfacearea: FlexibleRefValue(float) = Field(
+    surfacearea: Optional[FlexibleRefValue(float)] = Field(
         gt=0,
         description="Total surface area of the site",
         json_schema_extra={"unit": "m2", "display_name": "Surface area"},
-        default=10000.0,  # 1 hectare in m²
+        default=None,
     )
-    z: FlexibleRefValue(float) = Field(
+    z: Optional[FlexibleRefValue(float)] = Field(
         gt=0,
         description="Height at which forcing data are specified, should be within the inertial sublayer above the blending height where values are spatially representative of the urban neighbourhood",
         json_schema_extra={
             "unit": "m",
             "display_name": "Forcing height",
         },
-        default=10.0,
+        default=None,
     )
-    z0m_in: FlexibleRefValue(float) = Field(
+    z0m_in: Optional[FlexibleRefValue(float)] = Field(
         gt=0,
         description="Momentum roughness length",
         json_schema_extra={
@@ -4843,9 +4843,9 @@ class SiteProperties(DataModelBase):
             "display_name": "Z0M In - Momentum roughness length",
             "read_when": _roughness_in_read_when(),
         },
-        default=1.0,
+        default=None,
     )
-    zdm_in: FlexibleRefValue(float) = Field(
+    zdm_in: Optional[FlexibleRefValue(float)] = Field(
         gt=0,
         description="Zero-plane displacement height",
         json_schema_extra={
@@ -4853,9 +4853,9 @@ class SiteProperties(DataModelBase):
             "display_name": "Zdm In - Zero-plane displacement height",
             "read_when": _roughness_in_read_when(),
         },
-        default=5.0,
+        default=None,
     )
-    pipecapacity: FlexibleRefValue(float) = Field(
+    pipecapacity: Optional[FlexibleRefValue(float)] = Field(
         gt=0,
         description="Maximum capacity of drainage pipes",
         json_schema_extra={
@@ -4866,9 +4866,9 @@ class SiteProperties(DataModelBase):
                 *(gt(land_cover_sfr(s), 0.0) for s in NON_WATER_SURFACES)
             ),
         },
-        default=100.0,
+        default=None,
     )
-    runofftowater: FlexibleRefValue(float) = Field(
+    runofftowater: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
         le=1,
         description="Fraction of excess water going to water bodies",
@@ -4883,7 +4883,7 @@ class SiteProperties(DataModelBase):
                 )
             ),
         },
-        default=0.0,
+        default=None,
     )
     lumps: LUMPSParams = Field(
         default_factory=LUMPSParams,

@@ -964,9 +964,23 @@ def rejection_matches_mutation(
     """
     ve = _find_validation_error(exc)
     if ve is not None:
+        from supy.data_model.core.field_errors import StructuredRuleError
+
         errors = ve.errors(include_url=False)
         norm_locs = [_normalize_loc_tuple(err["loc"]) for err in errors]
         if _locs_match_steps(norm_locs, steps):
+            return True
+        structured_locs = [
+            _normalize_dotted_path(finding.path, allow_single_site_gridiv=False)
+            for err in errors
+            if not err["loc"]
+            and isinstance(
+                (ctx_err := (err.get("ctx") or {}).get("error")), StructuredRuleError
+            )
+            for finding in ctx_err.findings
+            if finding.path
+        ]
+        if structured_locs and _locs_match_steps(structured_locs, steps):
             return True
         if isinstance(steps[-1], int) and any(
             len(loc) == len(steps)
@@ -1655,6 +1669,18 @@ def test_expected_emitted_defaults_match_pydantic_schema() -> None:
     # ARRANGE: instantiate fresh default SUEWSConfig / Site (including default SoilObservationConfig)
     expected_defaults = load_expected_defaults()
     default_site = Site()
+    # Required site scalars have no silent defaults (gh#2856); supply explicit
+    # values so SUEWSConfig validates while checking all remaining defaults.
+    default_site.properties.lat = 51.5
+    default_site.properties.lng = -0.1
+    default_site.properties.alt = 40.0
+    default_site.properties.timezone = 0
+    default_site.properties.surfacearea = 100.0
+    default_site.properties.z = 40.0
+    default_site.properties.z0m_in = 1.0
+    default_site.properties.zdm_in = 5.0
+    default_site.properties.pipecapacity = 100.0
+    default_site.properties.runofftowater = 0.1
     default_site.properties.soil_observation = SoilObservationConfig(layer_depth=0.5)
     # An all-default StorageDrainParams is a placeholder that suppresses factory
     # defaults on dump; populate one field so drain_eq/store_min defaults emit.
@@ -1924,63 +1950,33 @@ def test_nonfinite_yaml_nan_control_on_sdd_id(tmp_path: Path) -> None:
 
 
 def test_site_scalar_omission_and_null_controls(tmp_path: Path) -> None:
-    """Pin all 11 site-scalar omission fallbacks (#1991/#2002/#2101) and null rejections."""
+    """Verify all 10 site scalars reject omit and explicit null with attribution (gh#2856)."""
     # ARRANGE
     base_data = build_anchor_dict("all_surfaces_baseline")
     entries = load_ledger()["entries"]
     yaml_path = tmp_path / "site_scalar.yml"
 
-    # ACT / ASSERT 1: isolated `properties.lng` omission currently falls back to -0.13
-    lng_res = evaluate_mutation(
-        "all_surfaces_baseline",
-        base_data,
-        "sites[0].properties.lng",
-        "omit",
-        yaml_path,
-        via_yaml=True,
-    )
-    assert lng_res.outcome == "silent_site_default"
-    assert float(lng_res.emitted_value) == pytest.approx(
-        SITE_SCALAR_EXPECTED_PYTHON_DEFAULTS["lng"]
-    )
-
-    # ACT / ASSERT 2: omitting the remaining 10 site scalars in one real `from_yaml()`
-    # load verifies every SiteProperties fallback value and pins all 11 in the ledger.
-    remaining_data = copy.deepcopy(base_data)
-    remaining_props = remaining_data["sites"][0]["properties"]
+    # ACT / ASSERT 1: every active site scalar rejects omission cleanly (no London fallback).
+    omit_results = []
     for name in SITE_SCALAR_EXPECTED_PYTHON_DEFAULTS:
-        if name != "lng":
-            remaining_props.pop(name)
-    remaining_engine = _load_engine_dict(remaining_data, tmp_path / "site_batch.yml")
-    emitted_props = remaining_engine["sites"][0]["properties"]
-
-    omit_results = [lng_res]
-    for name, expected_default in SITE_SCALAR_EXPECTED_PYTHON_DEFAULTS.items():
-        if name == "lng":
-            continue
-        actual_val = _unwrap(emitted_props[name])
-        assert float(actual_val) == pytest.approx(expected_default), (
-            f"sites[0].properties.{name}: expected fallback {expected_default}, "
-            f"got {actual_val}"
+        res = evaluate_mutation(
+            "all_surfaces_baseline",
+            base_data,
+            f"sites[0].properties.{name}",
+            "omit",
+            yaml_path,
+            via_yaml=True,
         )
-        omit_results.append(
-            MutationResult(
-                anchor="all_surfaces_baseline",
-                path=f"sites[0].properties.{name}",
-                mutation="omit",
-                outcome="silent_site_default",
-                detail=f"hardcoded site default {actual_val!r}",
-                emitted_value=actual_val,
-            )
+        assert res.outcome == "rejected", (
+            f"sites[0].properties.{name} (omit): expected attributed ValueError, "
+            f"got {res.outcome} ({res.detail})"
         )
+        omit_results.append(res)
 
     omit_report = check_results_against_ledger(omit_results, entries)
     assert omit_report.ok, omit_report.format_failure()
-    assert omit_report.hits_by_entry.get("site-scalars-omit-silent-default") == len(
-        SITE_SCALAR_EXPECTED_PYTHON_DEFAULTS
-    )
 
-    # ACT / ASSERT 3: explicit null forms on `lng` are rejected with attribution.
+    # ACT / ASSERT 2: explicit null forms on `lng` are rejected with attribution.
     for mutation in ("wrapped_null", "bare_null"):
         res = evaluate_mutation(
             "all_surfaces_baseline",
@@ -2021,7 +2017,7 @@ def test_mutation_kill_detects_live_unlisted_gap(tmp_path: Path) -> None:
     assert "model.control.output.freq" in freq_msg
     assert "omit" in freq_msg
 
-    # ACT / ASSERT: removing `site-scalars-omit-silent-default` fails on live `lng` omit
+    # ACT / ASSERT: `lng` omit is now rejected directly without any ledger entry (gh#2856)
     lng_result = evaluate_mutation(
         "all_surfaces_baseline",
         base_data,
@@ -2029,14 +2025,8 @@ def test_mutation_kill_detects_live_unlisted_gap(tmp_path: Path) -> None:
         "omit",
         yaml_path,
     )
-    lng_report = check_results_against_ledger(
-        [lng_result],
-        [e for e in entries if e["id"] != "site-scalars-omit-silent-default"],
-    )
-    assert not lng_report.ok
-    lng_msg = lng_report.format_failure()
-    assert "sites[0].properties.lng" in lng_msg
-    assert "silent_site_default" in lng_msg
+    assert lng_result.outcome == "rejected", lng_result
+    assert check_results_against_ledger([lng_result], entries).ok
 
 
 def test_oracle_and_attribution_negative_controls(
@@ -2192,7 +2182,7 @@ def test_engine_dict_export_matches_config_to_engine_yaml(tmp_path: Path) -> Non
     # ARRANGE / ACT / ASSERT 2: exact parity on mutated derived/open controls
     data = build_anchor_dict("all_surfaces_baseline")
     data["model"]["control"]["output"].pop("dir", None)
-    data["sites"][0]["properties"].pop("lng", None)
+    data["sites"][0]["properties"]["lumps"].pop("raincover", None)
     data["sites"][0]["initial_states"]["evetr"].pop("sdd_id", None)
     data["sites"][0]["initial_states"]["grass"]["alb_id"] = {"value": None}
     data["sites"][0]["properties"]["land_cover"]["paved"]["storage_drain_params"][
@@ -2922,15 +2912,15 @@ def test_ledger_ratchet_kills_unlisted_nulls_mismatches_and_stale_entries() -> N
     #    the ledger check fails naming the stale entry ID.
     fixed = MutationResult(
         anchor="all_surfaces_baseline",
-        path="sites[0].properties.lng",
+        path="model.control.output.freq",
         mutation="omit",
         outcome="rejected",
-        detail="ValueError: lng is required",
+        detail="ValueError: output.freq is required",
     )
     fixed_report = check_results_against_ledger([fixed], entries)
     assert not fixed_report.ok
     assert fixed_report.fixed_or_stale_matches
-    assert "site-scalars-omit-silent-default" in fixed_report.format_failure()
+    assert "control-optional-run-window-and-freq" in fixed_report.format_failure()
 
     # 3. Outcome mismatch: if a tracked `dropped` gap worsens into `null_or_empty`,
     #    the ledger rejects the change rather than masking it.

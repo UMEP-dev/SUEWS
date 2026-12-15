@@ -21,10 +21,6 @@ _SURFACES = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
 _VEG_SURFACES = ("evetr", "dectr", "grass")
 
 _DEFAULTED_SITE_SCALARS = (
-    "z0m_in",
-    "zdm_in",
-    "pipecapacity",
-    "runofftowater",
     "n_buildings",
     "h_std",
     "lambda_c",
@@ -202,14 +198,14 @@ _WITNESS_CASES = [
         ("properties", "pipecapacity"),
         None,
         "sites[gridiv=1].properties.pipecapacity",
-        None,
+        ("pipecapacity", "missing"),
         id="site-scalar-missing-pipecapacity",
     ),
     pytest.param(
         ("properties", "pipecapacity"),
         {"value": None},
         "sites[gridiv=1].properties.pipecapacity",
-        ("pipecapacity", "null"),
+        ("pipecapacity", "has no value"),
         id="site-scalar-null-pipecapacity",
     ),
     pytest.param(

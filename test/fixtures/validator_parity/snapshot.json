@@ -381,7 +381,7 @@
    "written": {
     "report_bad_enum_and_sfr.json": "f6dafd7b02",
     "report_bad_enum_and_sfr.txt": "06a35c6db1",
-    "updated_bad_enum_and_sfr.yml": "ec34ea0c2c"
+    "updated_bad_enum_and_sfr.yml": "cbfb63a9c0"
    }
   },
   "cli_apply": {
@@ -682,7 +682,7 @@
    "written": {
     "report_bad_enum_and_sfr.json": "f6dafd7b02",
     "report_bad_enum_and_sfr.txt": "06a35c6db1",
-    "updated_bad_enum_and_sfr.yml": "ec34ea0c2c"
+    "updated_bad_enum_and_sfr.yml": "cbfb63a9c0"
    }
   },
   "cli_collect": {
@@ -983,7 +983,7 @@
    "written": {
     "report_bad_enum_and_sfr.json": "f6dafd7b02",
     "report_bad_enum_and_sfr.txt": "06a35c6db1",
-    "updated_bad_enum_and_sfr.yml": "ec34ea0c2c"
+    "updated_bad_enum_and_sfr.yml": "cbfb63a9c0"
    }
   },
   "cli_stop": {
@@ -1282,7 +1282,7 @@
    "written": {
     "report_bad_enum_and_sfr.json": "2bddd2eb08",
     "report_bad_enum_and_sfr.txt": "62ff7b9f03",
-    "updated_bad_enum_and_sfr.yml": "ec34ea0c2c"
+    "updated_bad_enum_and_sfr.yml": "cbfb63a9c0"
    }
   },
   "engine": {
@@ -2496,7 +2496,7 @@
    "written": {
     "report_legacy_and_current.json": "4c9b242d86",
     "report_legacy_and_current.txt": "645c8e94c5",
-    "updated_legacy_and_current.yml": "28e85f6ba2"
+    "updated_legacy_and_current.yml": "40e051ade0"
    }
   },
   "cli_apply": {
@@ -3047,7 +3047,7 @@
    "written": {
     "report_legacy_and_current.json": "5c5168bc77",
     "report_legacy_and_current.txt": "f22bcce7e8",
-    "updated_legacy_and_current.yml": "28e85f6ba2"
+    "updated_legacy_and_current.yml": "40e051ade0"
    }
   },
   "engine": {
@@ -3821,7 +3821,7 @@
       "category": "CONFIG_CONSISTENCY",
       "code": "pydantic_model",
       "legacy_code": "C.SCHEMA_DRIFT_HINT",
-      "message": "The YAML already declares the current schema version (2026.6.dev28), so this is not schema drift: the field(s) named above are not accepted at that location. Remove or move them; see the configuration reference at https://docs.suews.io/stable/inputs/yaml/index.html",
+      "message": "The YAML already declares the current schema version (2026.6.dev29), so this is not schema drift: the field(s) named above are not accepted at that location. Remove or move them; see the configuration reference at https://docs.suews.io/stable/inputs/yaml/index.html",
       "rule_id": "pydantic_model",
       "severity": "INFO",
       "site_gridid": null,
@@ -3840,7 +3840,7 @@
     "updated_yaml": "<tmp>/updated_legacy_spellings.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "c4ce7d406e",
+   "envelope_digest": "d783c81b0d",
    "envelope_keys": [
     "data",
     "data.findings",
@@ -3916,7 +3916,7 @@
     "C|ERROR|pydantic_model|sites.1.properties.land_cover.paved.soildepth|0|1|pydantic_model|needs_input|||730c485a21",
     "C|ERROR|pydantic_model|sites.1.properties.snow.snowalbmax|0|1|pydantic_model|needs_input|||b0db954ebf",
     "C|ERROR|pydantic_model|sites.1.properties.stebbs.GroundDepth|0|1|pydantic_model|needs_input|||a92a4be1fa",
-    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||50527aa6f8"
+    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||adb1aefa41"
    ],
    "phases_run": [
     "A",
@@ -3929,9 +3929,9 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_legacy_spellings.json": "0b134aecb5",
-    "report_legacy_spellings.txt": "58d9c1c863",
-    "updated_legacy_spellings.yml": "baf286877e"
+    "report_legacy_spellings.json": "595d77188e",
+    "report_legacy_spellings.txt": "cb29243422",
+    "updated_legacy_spellings.yml": "f1ee15d294"
    }
   },
   "cli_apply": {
@@ -4292,7 +4292,7 @@
       "category": "CONFIG_CONSISTENCY",
       "code": "pydantic_model",
       "legacy_code": "C.SCHEMA_DRIFT_HINT",
-      "message": "The YAML already declares the current schema version (2026.6.dev28), so this is not schema drift: the field(s) named above are not accepted at that location. Remove or move them; see the configuration reference at https://docs.suews.io/stable/inputs/yaml/index.html",
+      "message": "The YAML already declares the current schema version (2026.6.dev29), so this is not schema drift: the field(s) named above are not accepted at that location. Remove or move them; see the configuration reference at https://docs.suews.io/stable/inputs/yaml/index.html",
       "rule_id": "pydantic_model",
       "severity": "INFO",
       "site_gridid": null,
@@ -4311,7 +4311,7 @@
     "updated_yaml": "<tmp>/updated_legacy_spellings.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "3429c49a23",
+   "envelope_digest": "fd77b6cecd",
    "envelope_keys": [
     "data",
     "data.findings",
@@ -4369,7 +4369,7 @@
     "C|ERROR|pydantic_model|sites.1.properties.land_cover.paved.soildepth|0|1|pydantic_model|needs_input|||730c485a21",
     "C|ERROR|pydantic_model|sites.1.properties.snow.snowalbmax|0|1|pydantic_model|needs_input|||b0db954ebf",
     "C|ERROR|pydantic_model|sites.1.properties.stebbs.GroundDepth|0|1|pydantic_model|needs_input|||a92a4be1fa",
-    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||50527aa6f8"
+    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||adb1aefa41"
    ],
    "phases_run": [
     "A",
@@ -4382,9 +4382,9 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_legacy_spellings.json": "ddc462d29f",
-    "report_legacy_spellings.txt": "d5b42910f4",
-    "updated_legacy_spellings.yml": "baf286877e"
+    "report_legacy_spellings.json": "21338158ee",
+    "report_legacy_spellings.txt": "4845be2991",
+    "updated_legacy_spellings.yml": "f1ee15d294"
    }
   },
   "engine": {
@@ -4428,14 +4428,14 @@
     "C|ERROR|pydantic_model|sites.1.properties.land_cover.paved.soildepth|0|1|pydantic_model|needs_input|||730c485a21",
     "C|ERROR|pydantic_model|sites.1.properties.snow.snowalbmax|0|1|pydantic_model|needs_input|||b0db954ebf",
     "C|ERROR|pydantic_model|sites.1.properties.stebbs.GroundDepth|0|1|pydantic_model|needs_input|||a92a4be1fa",
-    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||50527aa6f8"
+    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||adb1aefa41"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "0df8331ddc",
+   "report_digest": "4ff7e8eab1",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -4462,14 +4462,14 @@
     "C|ERROR|pydantic_model|sites.1.properties.land_cover.paved.soildepth|0|1|pydantic_model|needs_input|||730c485a21",
     "C|ERROR|pydantic_model|sites.1.properties.snow.snowalbmax|0|1|pydantic_model|needs_input|||b0db954ebf",
     "C|ERROR|pydantic_model|sites.1.properties.stebbs.GroundDepth|0|1|pydantic_model|needs_input|||a92a4be1fa",
-    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||50527aa6f8"
+    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||adb1aefa41"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "be40e9453c",
+   "report_digest": "9dce0277d3",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -4514,14 +4514,14 @@
     "C|ERROR|pydantic_model|sites.1.properties.land_cover.paved.soildepth|0|1|pydantic_model|needs_input|||730c485a21",
     "C|ERROR|pydantic_model|sites.1.properties.snow.snowalbmax|0|1|pydantic_model|needs_input|||b0db954ebf",
     "C|ERROR|pydantic_model|sites.1.properties.stebbs.GroundDepth|0|1|pydantic_model|needs_input|||a92a4be1fa",
-    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||50527aa6f8"
+    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||adb1aefa41"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "0df8331ddc",
+   "report_digest": "4ff7e8eab1",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -4555,14 +4555,14 @@
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "C|ERROR|pydantic_model|model.physics.stebbs.parameters|||pydantic_model|needs_input|||05f14da627",
-    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||50527aa6f8"
+    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||adb1aefa41"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "b747aec878",
+   "report_digest": "afc05d4bc4",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -4597,14 +4597,14 @@
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "C|ERROR|pydantic_model|model.physics.stebbs.parameters|||pydantic_model|needs_input|||05f14da627",
-    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||50527aa6f8"
+    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||adb1aefa41"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "e25fe2c00e",
+   "report_digest": "bdacda984f",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -4636,14 +4636,14 @@
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "C|ERROR|pydantic_model|model.physics.stebbs.parameters|||pydantic_model|needs_input|||05f14da627",
-    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||50527aa6f8"
+    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||adb1aefa41"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "b747aec878",
+   "report_digest": "afc05d4bc4",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -5097,7 +5097,9 @@
   "engine": {
    "input_unchanged": true,
    "issues": [
+    "A|WARNING|schema_completeness|sites[1].properties.pipecapacity|||schema_completeness|notice|||45e72b16ce",
     "B|ERROR|land_cover|paved.sfr|1|2|land_cover|needs_input||0d831a3fb4|880a2646fe",
+    "B|ERROR|site_required_scheme_fields|pipecapacity|1|2|site_required_scheme_fields|needs_input|||b6104b1f1a",
     "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.enddls|0|1|dls_schedule_mismatch|notice|||10e9306066",
     "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.enddls|1|2|dls_schedule_mismatch|notice|||5d3de59233",
     "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.startdls|0|1|dls_schedule_mismatch|notice|||ca0d9a87ad",
@@ -5114,14 +5116,16 @@
     "B",
     "C"
    ],
-   "report_digest": "933e64e317",
+   "report_digest": "9d35c090db",
    "verdict": "cannot_run",
    "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
    "issues": [
+    "A|WARNING|schema_completeness|sites[1].properties.pipecapacity|||schema_completeness|notice|||45e72b16ce",
     "B|ERROR|land_cover|paved.sfr|1|2|land_cover|needs_input||0d831a3fb4|880a2646fe",
+    "B|ERROR|site_required_scheme_fields|pipecapacity|1|2|site_required_scheme_fields|needs_input|||b6104b1f1a",
     "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.enddls|0|1|dls_schedule_mismatch|notice|||10e9306066",
     "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.enddls|1|2|dls_schedule_mismatch|notice|||5d3de59233",
     "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.startdls|0|1|dls_schedule_mismatch|notice|||ca0d9a87ad",
@@ -5138,14 +5142,16 @@
     "B",
     "C"
    ],
-   "report_digest": "933e64e317",
+   "report_digest": "9d35c090db",
    "verdict": "cannot_run",
    "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
    "issues": [
+    "A|WARNING|schema_completeness|sites[1].properties.pipecapacity|||schema_completeness|notice|||45e72b16ce",
     "B|ERROR|land_cover|paved.sfr|1|2|land_cover|needs_input||0d831a3fb4|880a2646fe",
+    "B|ERROR|site_required_scheme_fields|pipecapacity|1|2|site_required_scheme_fields|needs_input|||b6104b1f1a",
     "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.enddls|0|1|dls_schedule_mismatch|notice|||10e9306066",
     "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.enddls|1|2|dls_schedule_mismatch|notice|||5d3de59233",
     "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.startdls|0|1|dls_schedule_mismatch|notice|||ca0d9a87ad",
@@ -5162,7 +5168,7 @@
     "B",
     "C"
    ],
-   "report_digest": "933e64e317",
+   "report_digest": "9d35c090db",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -5822,7 +5828,7 @@
     "B|WARNING|land_cover|land_cover.bsoil|0|1|land_cover|notice||74fe100e45|50a7f94e33",
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||82e4f10a4d|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
-    "C|ERROR|pydantic_model||||pydantic_model|needs_input|||2148ce34a6",
+    "C|ERROR|pydantic_model||||pydantic_model|needs_input|||f34e72df59",
     "C|WARNING|drainage_blocks_present|drainage_blocks_present|||drainage_blocks_present|notice|||9ad402aeaf"
    ],
    "phases_run": [
@@ -5830,7 +5836,7 @@
     "B",
     "C"
    ],
-   "report_digest": "388ce203bc",
+   "report_digest": "9b5a8003f9",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -6253,7 +6259,7 @@
     "B|WARNING|land_cover|land_cover.bsoil|0|1|land_cover|notice||74fe100e45|50a7f94e33",
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||82e4f10a4d|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
-    "C|ERROR|pydantic_model||||pydantic_model|needs_input|||2148ce34a6",
+    "C|ERROR|pydantic_model||||pydantic_model|needs_input|||f34e72df59",
     "C|WARNING|drainage_blocks_present|drainage_blocks_present|||drainage_blocks_present|notice|||9ad402aeaf"
    ],
    "phases_run": [
@@ -6261,7 +6267,7 @@
     "B",
     "C"
    ],
-   "report_digest": "388ce203bc",
+   "report_digest": "9b5a8003f9",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -6684,7 +6690,7 @@
     "B|WARNING|land_cover|land_cover.bsoil|0|1|land_cover|notice||74fe100e45|50a7f94e33",
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||82e4f10a4d|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
-    "C|ERROR|pydantic_model||||pydantic_model|needs_input|||2148ce34a6",
+    "C|ERROR|pydantic_model||||pydantic_model|needs_input|||f34e72df59",
     "C|WARNING|drainage_blocks_present|drainage_blocks_present|||drainage_blocks_present|notice|||9ad402aeaf"
    ],
    "phases_run": [
@@ -6692,7 +6698,7 @@
     "B",
     "C"
    ],
-   "report_digest": "388ce203bc",
+   "report_digest": "9b5a8003f9",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -7118,7 +7124,7 @@
     "B|WARNING|land_cover|land_cover.bsoil|0|1|land_cover|notice||74fe100e45|50a7f94e33",
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||82e4f10a4d|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
-    "C|ERROR|pydantic_model||||pydantic_model|needs_input|||2148ce34a6",
+    "C|ERROR|pydantic_model||||pydantic_model|needs_input|||f34e72df59",
     "C|WARNING|drainage_blocks_present|drainage_blocks_present|||drainage_blocks_present|notice|||9ad402aeaf"
    ],
    "phases_run": [
@@ -7126,7 +7132,7 @@
     "B",
     "C"
    ],
-   "report_digest": "eaeef6a45d",
+   "report_digest": "80c4f52e10",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -7550,7 +7556,7 @@
     "B|WARNING|land_cover|land_cover.bsoil|0|1|land_cover|notice||74fe100e45|50a7f94e33",
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||82e4f10a4d|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
-    "C|ERROR|pydantic_model||||pydantic_model|needs_input|||2148ce34a6",
+    "C|ERROR|pydantic_model||||pydantic_model|needs_input|||f34e72df59",
     "C|WARNING|drainage_blocks_present|drainage_blocks_present|||drainage_blocks_present|notice|||9ad402aeaf"
    ],
    "phases_run": [
@@ -7558,7 +7564,7 @@
     "B",
     "C"
    ],
-   "report_digest": "eaeef6a45d",
+   "report_digest": "80c4f52e10",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -7982,7 +7988,7 @@
     "B|WARNING|land_cover|land_cover.bsoil|0|1|land_cover|notice||74fe100e45|50a7f94e33",
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||82e4f10a4d|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
-    "C|ERROR|pydantic_model||||pydantic_model|needs_input|||2148ce34a6",
+    "C|ERROR|pydantic_model||||pydantic_model|needs_input|||f34e72df59",
     "C|WARNING|drainage_blocks_present|drainage_blocks_present|||drainage_blocks_present|notice|||9ad402aeaf"
    ],
    "phases_run": [
@@ -7990,7 +7996,7 @@
     "B",
     "C"
    ],
-   "report_digest": "eaeef6a45d",
+   "report_digest": "80c4f52e10",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -8419,7 +8425,7 @@
     "B|WARNING|land_cover|land_cover.bsoil|0|1|land_cover|notice||74fe100e45|50a7f94e33",
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||304b95485a|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
-    "C|ERROR|pydantic_model||||pydantic_model|needs_input|||1181d44a8a",
+    "C|ERROR|pydantic_model||||pydantic_model|needs_input|||6e5e9b2f62",
     "C|WARNING|drainage_blocks_present|drainage_blocks_present|||drainage_blocks_present|notice|||9ad402aeaf"
    ],
    "phases_run": [
@@ -8427,7 +8433,7 @@
     "B",
     "C"
    ],
-   "report_digest": "8d8efd293f",
+   "report_digest": "2b56c65fb4",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -8854,7 +8860,7 @@
     "B|WARNING|land_cover|land_cover.bsoil|0|1|land_cover|notice||74fe100e45|50a7f94e33",
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||304b95485a|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
-    "C|ERROR|pydantic_model||||pydantic_model|needs_input|||1181d44a8a",
+    "C|ERROR|pydantic_model||||pydantic_model|needs_input|||6e5e9b2f62",
     "C|WARNING|drainage_blocks_present|drainage_blocks_present|||drainage_blocks_present|notice|||9ad402aeaf"
    ],
    "phases_run": [
@@ -8862,7 +8868,7 @@
     "B",
     "C"
    ],
-   "report_digest": "8d8efd293f",
+   "report_digest": "2b56c65fb4",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -9289,7 +9295,7 @@
     "B|WARNING|land_cover|land_cover.bsoil|0|1|land_cover|notice||74fe100e45|50a7f94e33",
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||304b95485a|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
-    "C|ERROR|pydantic_model||||pydantic_model|needs_input|||1181d44a8a",
+    "C|ERROR|pydantic_model||||pydantic_model|needs_input|||6e5e9b2f62",
     "C|WARNING|drainage_blocks_present|drainage_blocks_present|||drainage_blocks_present|notice|||9ad402aeaf"
    ],
    "phases_run": [
@@ -9297,7 +9303,7 @@
     "B",
     "C"
    ],
-   "report_digest": "8d8efd293f",
+   "report_digest": "2b56c65fb4",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -9731,7 +9737,7 @@
     "B|WARNING|land_cover|land_cover.bsoil|0|1|land_cover|notice||74fe100e45|50a7f94e33",
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||304b95485a|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
-    "C|ERROR|pydantic_model||||pydantic_model|needs_input|||1181d44a8a",
+    "C|ERROR|pydantic_model||||pydantic_model|needs_input|||6e5e9b2f62",
     "C|WARNING|drainage_blocks_present|drainage_blocks_present|||drainage_blocks_present|notice|||9ad402aeaf"
    ],
    "phases_run": [
@@ -9739,7 +9745,7 @@
     "B",
     "C"
    ],
-   "report_digest": "456086f1ae",
+   "report_digest": "296748aa1e",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -10171,7 +10177,7 @@
     "B|WARNING|land_cover|land_cover.bsoil|0|1|land_cover|notice||74fe100e45|50a7f94e33",
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||304b95485a|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
-    "C|ERROR|pydantic_model||||pydantic_model|needs_input|||1181d44a8a",
+    "C|ERROR|pydantic_model||||pydantic_model|needs_input|||6e5e9b2f62",
     "C|WARNING|drainage_blocks_present|drainage_blocks_present|||drainage_blocks_present|notice|||9ad402aeaf"
    ],
    "phases_run": [
@@ -10179,7 +10185,7 @@
     "B",
     "C"
    ],
-   "report_digest": "456086f1ae",
+   "report_digest": "296748aa1e",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -10611,7 +10617,7 @@
     "B|WARNING|land_cover|land_cover.bsoil|0|1|land_cover|notice||74fe100e45|50a7f94e33",
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||304b95485a|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
-    "C|ERROR|pydantic_model||||pydantic_model|needs_input|||1181d44a8a",
+    "C|ERROR|pydantic_model||||pydantic_model|needs_input|||6e5e9b2f62",
     "C|WARNING|drainage_blocks_present|drainage_blocks_present|||drainage_blocks_present|notice|||9ad402aeaf"
    ],
    "phases_run": [
@@ -10619,7 +10625,7 @@
     "B",
     "C"
    ],
-   "report_digest": "456086f1ae",
+   "report_digest": "296748aa1e",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -10633,7 +10639,7 @@
       "category": "PIPELINE",
       "code": "schema_converted",
       "legacy_code": "A.PIPELINE.SCHEMA_CONVERTED",
-      "message": "<tmp>/release_2026.6.5.yml is labelled schema 2026.5; converted in memory to 2026.6.dev28. Run `suews convert` to save the converted file.\n  [yaml-upgrade] copied sites[*].properties.spartacus.sw_dn_direct_frac -> model.physics.sw_dn_direct_frac (#1570)\n  [yaml-upgrade]   soil_moisture_deficit -> soil_moisture; original method 0\n  [yaml-upgrade] dropped sites[0].initial_states.qn_surfs: legacy zero placeholder; radiation memory is formed internally during cold start\n  [yaml-upgrade] dropped sites[0].initial_states.dqndt_surf: legacy zero placeholder; radiation memory is formed internally during cold start\n  [yaml-upgrade] dropped sites[0].initial_states.evetr.wu: legacy zero placeholder; irrigation memory is formed internally during cold start\n  [yaml-upgrade] dropped sites[0].initial_states.dectr.wu: legacy zero placeholder; irrigation memory is formed internally during cold start\n  [yaml-upgrade] dropped sites[0].initial_states.grass.wu: legacy zero placeholder; irrigation memory is formed internally during cold start\n  [yaml-upgrade] normalised sites[0].properties.irrigation.ie_start: 1.0 -> 1 (integer day of year)\n  [yaml-upgrade] normalised sites[0].properties.irrigation.ie_end: 366.0 -> 366 (integer day of year)\n  [yaml-upgrade] normalised sites[0].properties.anthropogenic_emissions.startdls: 86.0 -> 86 (integer day of year)\n  [yaml-upgrade] normalised sites[0].properties.anthropogenic_emissions.enddls: 303.0 -> 303 (integer day of year)\n  [yaml-upgrade] sites[0] (KCL, gridiv=1) properties.vertical_layers.roofs[0]: dropped 'wall_specular_frac' (deprecated cross-facet key ignored on roofs; owned by sites[*].properties.vertical_layers.walls[*] (WallLayer))\n  [yaml-upgrade] sites[0] (KCL, gridiv=1) properties.vertical_layers.roofs[1]: dropped 'wall_specular_frac' (deprecated cross-facet key ignored on roofs; owned by sites[*].properties.vertical_layers.walls[*] (WallLayer))\n  [yaml-upgrade] sites[0] (KCL, gridiv=1) properties.vertical_layers.roofs[2]: dropped 'wall_specular_frac' (deprecated cross-facet key ignored on roofs; owned by sites[*].properties.vertical_layers.walls[*] (WallLayer))\n  [yaml-upgrade] sites[0] (KCL, gridiv=1) properties.vertical_layers.walls[0]: dropped 'roof_albedo_dir_mult_fact' (deprecated cross-facet key ignored on walls; owned by sites[*].properties.vertical_layers.roofs[*] (RoofLayer))\n  [yaml-upgrade] sites[0] (KCL, gridiv=1) properties.vertical_layers.walls[1]: dropped 'roof_albedo_dir_mult_fact' (deprecated cross-facet key ignored on walls; owned by sites[*].properties.vertical_layers.roofs[*] (RoofLayer))\n  [yaml-upgrade] sites[0] (KCL, gridiv=1) properties.vertical_layers.walls[2]: dropped 'roof_albedo_dir_mult_fact' (deprecated cross-facet key ignored on walls; owned by sites[*].properties.vertical_layers.roofs[*] (RoofLayer))\n  [yaml-upgrade] sites[0] (KCL, gridiv=1): schema 2026.6.dev23 computes modelled LAI from daily GDD/SDD increments within fixed growth/senescence seasons (DOY 15 / 196, swapped in the southern hemisphere). Values were left unchanged; existing lai_power coefficients (and any non-zero initial sdd_id) need retuning for the daily-increment formulation, and legacy gdd_full/sdd_full/lai_type fields are now ignored (use gdd_base/sdd_base for onset thresholds).\n  [yaml-upgrade] sites[0] (KCL, gridiv=1): replaced off-scale shipped London QF profile (661) in anthropogenic_emissions.heat.popprof_24hr.working_day with canonical [1.0, 2.0] legacy profile 801 (1.0 = night, 2.0 = day); review if your site uses a custom diurnal population/activity schedule.\n  [yaml-upgrade] sites[0] (KCL, gridiv=1): replaced off-scale shipped London QF profile (662) in anthropogenic_emissions.heat.popprof_24hr.holiday with canonical [1.0, 2.0] legacy profile 802 (1.0 = night, 2.0 = day); review if your site uses a custom diurnal population/activity schedule.\n  [yaml-upgrade] sites[0] (KCL, gridiv=1): replaced off-scale shipped London QF profile (661) in anthropogenic_emissions.co2.profile_human_activity_24hr.working_day with canonical [1.0, 2.0] legacy profile 55663 (1.0 = night, 2.0 = day); review if your site uses a custom diurnal population/activity schedule.\n  [yaml-upgrade] sites[0] (KCL, gridiv=1): replaced off-scale shipped London QF profile (661) in anthropogenic_emissions.co2.profile_human_activity_24hr.holiday with canonical [1.0, 2.0] legacy profile 55664 (1.0 = night, 2.0 = day); review if your site uses a custom diurnal population/activity schedule.\n  [yaml-upgrade] removed sites[0].properties.spartacus.sw_dn_direct_frac: the value is set once, under model.physics\n  [yaml-upgrade]   dropped 'narp_trans_site' (sites[0]: never read by the model: the kernel only used it for NARP longwave options 4/5, which no net_radiation setting selects; removed in schema 2026.6.dev26 (gh#2651))\n  [yaml-upgrade]   dropped 'parameter_source' (model.physics.stebbs: never read by the model: the kernel runs YAML building parameters identically for default and provided; retired in schema 2026.6.dev28 (gh#2694))",
+      "message": "<tmp>/release_2026.6.5.yml is labelled schema 2026.5; converted in memory to 2026.6.dev29. Run `suews convert` to save the converted file.\n  [yaml-upgrade] copied sites[*].properties.spartacus.sw_dn_direct_frac -> model.physics.sw_dn_direct_frac (#1570)\n  [yaml-upgrade]   soil_moisture_deficit -> soil_moisture; original method 0\n  [yaml-upgrade] dropped sites[0].initial_states.qn_surfs: legacy zero placeholder; radiation memory is formed internally during cold start\n  [yaml-upgrade] dropped sites[0].initial_states.dqndt_surf: legacy zero placeholder; radiation memory is formed internally during cold start\n  [yaml-upgrade] dropped sites[0].initial_states.evetr.wu: legacy zero placeholder; irrigation memory is formed internally during cold start\n  [yaml-upgrade] dropped sites[0].initial_states.dectr.wu: legacy zero placeholder; irrigation memory is formed internally during cold start\n  [yaml-upgrade] dropped sites[0].initial_states.grass.wu: legacy zero placeholder; irrigation memory is formed internally during cold start\n  [yaml-upgrade] normalised sites[0].properties.irrigation.ie_start: 1.0 -> 1 (integer day of year)\n  [yaml-upgrade] normalised sites[0].properties.irrigation.ie_end: 366.0 -> 366 (integer day of year)\n  [yaml-upgrade] normalised sites[0].properties.anthropogenic_emissions.startdls: 86.0 -> 86 (integer day of year)\n  [yaml-upgrade] normalised sites[0].properties.anthropogenic_emissions.enddls: 303.0 -> 303 (integer day of year)\n  [yaml-upgrade] sites[0] (KCL, gridiv=1) properties.vertical_layers.roofs[0]: dropped 'wall_specular_frac' (deprecated cross-facet key ignored on roofs; owned by sites[*].properties.vertical_layers.walls[*] (WallLayer))\n  [yaml-upgrade] sites[0] (KCL, gridiv=1) properties.vertical_layers.roofs[1]: dropped 'wall_specular_frac' (deprecated cross-facet key ignored on roofs; owned by sites[*].properties.vertical_layers.walls[*] (WallLayer))\n  [yaml-upgrade] sites[0] (KCL, gridiv=1) properties.vertical_layers.roofs[2]: dropped 'wall_specular_frac' (deprecated cross-facet key ignored on roofs; owned by sites[*].properties.vertical_layers.walls[*] (WallLayer))\n  [yaml-upgrade] sites[0] (KCL, gridiv=1) properties.vertical_layers.walls[0]: dropped 'roof_albedo_dir_mult_fact' (deprecated cross-facet key ignored on walls; owned by sites[*].properties.vertical_layers.roofs[*] (RoofLayer))\n  [yaml-upgrade] sites[0] (KCL, gridiv=1) properties.vertical_layers.walls[1]: dropped 'roof_albedo_dir_mult_fact' (deprecated cross-facet key ignored on walls; owned by sites[*].properties.vertical_layers.roofs[*] (RoofLayer))\n  [yaml-upgrade] sites[0] (KCL, gridiv=1) properties.vertical_layers.walls[2]: dropped 'roof_albedo_dir_mult_fact' (deprecated cross-facet key ignored on walls; owned by sites[*].properties.vertical_layers.roofs[*] (RoofLayer))\n  [yaml-upgrade] sites[0] (KCL, gridiv=1): schema 2026.6.dev23 computes modelled LAI from daily GDD/SDD increments within fixed growth/senescence seasons (DOY 15 / 196, swapped in the southern hemisphere). Values were left unchanged; existing lai_power coefficients (and any non-zero initial sdd_id) need retuning for the daily-increment formulation, and legacy gdd_full/sdd_full/lai_type fields are now ignored (use gdd_base/sdd_base for onset thresholds).\n  [yaml-upgrade] sites[0] (KCL, gridiv=1): replaced off-scale shipped London QF profile (661) in anthropogenic_emissions.heat.popprof_24hr.working_day with canonical [1.0, 2.0] legacy profile 801 (1.0 = night, 2.0 = day); review if your site uses a custom diurnal population/activity schedule.\n  [yaml-upgrade] sites[0] (KCL, gridiv=1): replaced off-scale shipped London QF profile (662) in anthropogenic_emissions.heat.popprof_24hr.holiday with canonical [1.0, 2.0] legacy profile 802 (1.0 = night, 2.0 = day); review if your site uses a custom diurnal population/activity schedule.\n  [yaml-upgrade] sites[0] (KCL, gridiv=1): replaced off-scale shipped London QF profile (661) in anthropogenic_emissions.co2.profile_human_activity_24hr.working_day with canonical [1.0, 2.0] legacy profile 55663 (1.0 = night, 2.0 = day); review if your site uses a custom diurnal population/activity schedule.\n  [yaml-upgrade] sites[0] (KCL, gridiv=1): replaced off-scale shipped London QF profile (661) in anthropogenic_emissions.co2.profile_human_activity_24hr.holiday with canonical [1.0, 2.0] legacy profile 55664 (1.0 = night, 2.0 = day); review if your site uses a custom diurnal population/activity schedule.\n  [yaml-upgrade] removed sites[0].properties.spartacus.sw_dn_direct_frac: the value is set once, under model.physics\n  [yaml-upgrade]   dropped 'narp_trans_site' (sites[0]: never read by the model: the kernel only used it for NARP longwave options 4/5, which no net_radiation setting selects; removed in schema 2026.6.dev26 (gh#2651))\n  [yaml-upgrade]   dropped 'parameter_source' (model.physics.stebbs: never read by the model: the kernel runs YAML building parameters identically for default and provided; retired in schema 2026.6.dev28 (gh#2694))",
       "rule_id": "schema_converted",
       "severity": "WARNING",
       "site_gridid": null,
@@ -11674,7 +11680,7 @@
     "updated_yaml": "<tmp>/updated_release_2026.6.5.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "6627e722cb",
+   "envelope_digest": "f2a901f5e2",
    "envelope_keys": [
     "data",
     "data.findings",
@@ -11706,7 +11712,7 @@
    "input_unchanged": true,
    "issues": [
     "A|ERROR|forcing_data||||forcing_data|needs_input|||aa1a21da6e",
-    "A|WARNING|schema_converted|schema_version|||schema_converted|notice|||aabb621777",
+    "A|WARNING|schema_converted|schema_version|||schema_converted|notice|||49cd97fe90",
     "B|SUGGESTION|disabled_scheme_nullification|anthropogenic_emissions.co2|0|1|disabled_scheme_nullification|suggest||8c10303656|f58da0e5cb",
     "B|SUGGESTION|disabled_scheme_nullification|building_archetype|0|1|disabled_scheme_nullification|suggest||8c10303656|2477d56266",
     "B|SUGGESTION|disabled_scheme_nullification|land_cover.dectr.biogenic_params|0|1|disabled_scheme_nullification|suggest||8c10303656|1a6a0f939c",
@@ -11786,9 +11792,9 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_release_2026.6.5.json": "60a4552626",
-    "report_release_2026.6.5.txt": "d817d92bb4",
-    "updated_release_2026.6.5.yml": "1252505578"
+    "report_release_2026.6.5.json": "068a80360a",
+    "report_release_2026.6.5.txt": "d9b7c82424",
+    "updated_release_2026.6.5.yml": "a07a9fc7a3"
    }
   },
   "cli_apply": {
@@ -11799,7 +11805,7 @@
       "category": "PIPELINE",
       "code": "schema_converted",
       "legacy_code": "A.PIPELINE.SCHEMA_CONVERTED",
-      "message": "<tmp>/release_2026.6.5.yml is labelled schema 2026.5; converted in memory to 2026.6.dev28. Run `suews convert` to save the converted file.\n  [yaml-upgrade] copied sites[*].properties.spartacus.sw_dn_direct_frac -> model.physics.sw_dn_direct_frac (#1570)\n  [yaml-upgrade]   soil_moisture_deficit -> soil_moisture; original method 0\n  [yaml-upgrade] dropped sites[0].initial_states.qn_surfs: legacy zero placeholder; radiation memory is formed internally during cold start\n  [yaml-upgrade] dropped sites[0].initial_states.dqndt_surf: legacy zero placeholder; radiation memory is formed internally during cold start\n  [yaml-upgrade] dropped sites[0].initial_states.evetr.wu: legacy zero placeholder; irrigation memory is formed internally during cold start\n  [yaml-upgrade] dropped sites[0].initial_states.dectr.wu: legacy zero placeholder; irrigation memory is formed internally during cold start\n  [yaml-upgrade] dropped sites[0].initial_states.grass.wu: legacy zero placeholder; irrigation memory is formed internally during cold start\n  [yaml-upgrade] normalised sites[0].properties.irrigation.ie_start: 1.0 -> 1 (integer day of year)\n  [yaml-upgrade] normalised sites[0].properties.irrigation.ie_end: 366.0 -> 366 (integer day of year)\n  [yaml-upgrade] normalised sites[0].properties.anthropogenic_emissions.startdls: 86.0 -> 86 (integer day of year)\n  [yaml-upgrade] normalised sites[0].properties.anthropogenic_emissions.enddls: 303.0 -> 303 (integer day of year)\n  [yaml-upgrade] sites[0] (KCL, gridiv=1) properties.vertical_layers.roofs[0]: dropped 'wall_specular_frac' (deprecated cross-facet key ignored on roofs; owned by sites[*].properties.vertical_layers.walls[*] (WallLayer))\n  [yaml-upgrade] sites[0] (KCL, gridiv=1) properties.vertical_layers.roofs[1]: dropped 'wall_specular_frac' (deprecated cross-facet key ignored on roofs; owned by sites[*].properties.vertical_layers.walls[*] (WallLayer))\n  [yaml-upgrade] sites[0] (KCL, gridiv=1) properties.vertical_layers.roofs[2]: dropped 'wall_specular_frac' (deprecated cross-facet key ignored on roofs; owned by sites[*].properties.vertical_layers.walls[*] (WallLayer))\n  [yaml-upgrade] sites[0] (KCL, gridiv=1) properties.vertical_layers.walls[0]: dropped 'roof_albedo_dir_mult_fact' (deprecated cross-facet key ignored on walls; owned by sites[*].properties.vertical_layers.roofs[*] (RoofLayer))\n  [yaml-upgrade] sites[0] (KCL, gridiv=1) properties.vertical_layers.walls[1]: dropped 'roof_albedo_dir_mult_fact' (deprecated cross-facet key ignored on walls; owned by sites[*].properties.vertical_layers.roofs[*] (RoofLayer))\n  [yaml-upgrade] sites[0] (KCL, gridiv=1) properties.vertical_layers.walls[2]: dropped 'roof_albedo_dir_mult_fact' (deprecated cross-facet key ignored on walls; owned by sites[*].properties.vertical_layers.roofs[*] (RoofLayer))\n  [yaml-upgrade] sites[0] (KCL, gridiv=1): schema 2026.6.dev23 computes modelled LAI from daily GDD/SDD increments within fixed growth/senescence seasons (DOY 15 / 196, swapped in the southern hemisphere). Values were left unchanged; existing lai_power coefficients (and any non-zero initial sdd_id) need retuning for the daily-increment formulation, and legacy gdd_full/sdd_full/lai_type fields are now ignored (use gdd_base/sdd_base for onset thresholds).\n  [yaml-upgrade] sites[0] (KCL, gridiv=1): replaced off-scale shipped London QF profile (661) in anthropogenic_emissions.heat.popprof_24hr.working_day with canonical [1.0, 2.0] legacy profile 801 (1.0 = night, 2.0 = day); review if your site uses a custom diurnal population/activity schedule.\n  [yaml-upgrade] sites[0] (KCL, gridiv=1): replaced off-scale shipped London QF profile (662) in anthropogenic_emissions.heat.popprof_24hr.holiday with canonical [1.0, 2.0] legacy profile 802 (1.0 = night, 2.0 = day); review if your site uses a custom diurnal population/activity schedule.\n  [yaml-upgrade] sites[0] (KCL, gridiv=1): replaced off-scale shipped London QF profile (661) in anthropogenic_emissions.co2.profile_human_activity_24hr.working_day with canonical [1.0, 2.0] legacy profile 55663 (1.0 = night, 2.0 = day); review if your site uses a custom diurnal population/activity schedule.\n  [yaml-upgrade] sites[0] (KCL, gridiv=1): replaced off-scale shipped London QF profile (661) in anthropogenic_emissions.co2.profile_human_activity_24hr.holiday with canonical [1.0, 2.0] legacy profile 55664 (1.0 = night, 2.0 = day); review if your site uses a custom diurnal population/activity schedule.\n  [yaml-upgrade] removed sites[0].properties.spartacus.sw_dn_direct_frac: the value is set once, under model.physics\n  [yaml-upgrade]   dropped 'narp_trans_site' (sites[0]: never read by the model: the kernel only used it for NARP longwave options 4/5, which no net_radiation setting selects; removed in schema 2026.6.dev26 (gh#2651))\n  [yaml-upgrade]   dropped 'parameter_source' (model.physics.stebbs: never read by the model: the kernel runs YAML building parameters identically for default and provided; retired in schema 2026.6.dev28 (gh#2694))",
+      "message": "<tmp>/release_2026.6.5.yml is labelled schema 2026.5; converted in memory to 2026.6.dev29. Run `suews convert` to save the converted file.\n  [yaml-upgrade] copied sites[*].properties.spartacus.sw_dn_direct_frac -> model.physics.sw_dn_direct_frac (#1570)\n  [yaml-upgrade]   soil_moisture_deficit -> soil_moisture; original method 0\n  [yaml-upgrade] dropped sites[0].initial_states.qn_surfs: legacy zero placeholder; radiation memory is formed internally during cold start\n  [yaml-upgrade] dropped sites[0].initial_states.dqndt_surf: legacy zero placeholder; radiation memory is formed internally during cold start\n  [yaml-upgrade] dropped sites[0].initial_states.evetr.wu: legacy zero placeholder; irrigation memory is formed internally during cold start\n  [yaml-upgrade] dropped sites[0].initial_states.dectr.wu: legacy zero placeholder; irrigation memory is formed internally during cold start\n  [yaml-upgrade] dropped sites[0].initial_states.grass.wu: legacy zero placeholder; irrigation memory is formed internally during cold start\n  [yaml-upgrade] normalised sites[0].properties.irrigation.ie_start: 1.0 -> 1 (integer day of year)\n  [yaml-upgrade] normalised sites[0].properties.irrigation.ie_end: 366.0 -> 366 (integer day of year)\n  [yaml-upgrade] normalised sites[0].properties.anthropogenic_emissions.startdls: 86.0 -> 86 (integer day of year)\n  [yaml-upgrade] normalised sites[0].properties.anthropogenic_emissions.enddls: 303.0 -> 303 (integer day of year)\n  [yaml-upgrade] sites[0] (KCL, gridiv=1) properties.vertical_layers.roofs[0]: dropped 'wall_specular_frac' (deprecated cross-facet key ignored on roofs; owned by sites[*].properties.vertical_layers.walls[*] (WallLayer))\n  [yaml-upgrade] sites[0] (KCL, gridiv=1) properties.vertical_layers.roofs[1]: dropped 'wall_specular_frac' (deprecated cross-facet key ignored on roofs; owned by sites[*].properties.vertical_layers.walls[*] (WallLayer))\n  [yaml-upgrade] sites[0] (KCL, gridiv=1) properties.vertical_layers.roofs[2]: dropped 'wall_specular_frac' (deprecated cross-facet key ignored on roofs; owned by sites[*].properties.vertical_layers.walls[*] (WallLayer))\n  [yaml-upgrade] sites[0] (KCL, gridiv=1) properties.vertical_layers.walls[0]: dropped 'roof_albedo_dir_mult_fact' (deprecated cross-facet key ignored on walls; owned by sites[*].properties.vertical_layers.roofs[*] (RoofLayer))\n  [yaml-upgrade] sites[0] (KCL, gridiv=1) properties.vertical_layers.walls[1]: dropped 'roof_albedo_dir_mult_fact' (deprecated cross-facet key ignored on walls; owned by sites[*].properties.vertical_layers.roofs[*] (RoofLayer))\n  [yaml-upgrade] sites[0] (KCL, gridiv=1) properties.vertical_layers.walls[2]: dropped 'roof_albedo_dir_mult_fact' (deprecated cross-facet key ignored on walls; owned by sites[*].properties.vertical_layers.roofs[*] (RoofLayer))\n  [yaml-upgrade] sites[0] (KCL, gridiv=1): schema 2026.6.dev23 computes modelled LAI from daily GDD/SDD increments within fixed growth/senescence seasons (DOY 15 / 196, swapped in the southern hemisphere). Values were left unchanged; existing lai_power coefficients (and any non-zero initial sdd_id) need retuning for the daily-increment formulation, and legacy gdd_full/sdd_full/lai_type fields are now ignored (use gdd_base/sdd_base for onset thresholds).\n  [yaml-upgrade] sites[0] (KCL, gridiv=1): replaced off-scale shipped London QF profile (661) in anthropogenic_emissions.heat.popprof_24hr.working_day with canonical [1.0, 2.0] legacy profile 801 (1.0 = night, 2.0 = day); review if your site uses a custom diurnal population/activity schedule.\n  [yaml-upgrade] sites[0] (KCL, gridiv=1): replaced off-scale shipped London QF profile (662) in anthropogenic_emissions.heat.popprof_24hr.holiday with canonical [1.0, 2.0] legacy profile 802 (1.0 = night, 2.0 = day); review if your site uses a custom diurnal population/activity schedule.\n  [yaml-upgrade] sites[0] (KCL, gridiv=1): replaced off-scale shipped London QF profile (661) in anthropogenic_emissions.co2.profile_human_activity_24hr.working_day with canonical [1.0, 2.0] legacy profile 55663 (1.0 = night, 2.0 = day); review if your site uses a custom diurnal population/activity schedule.\n  [yaml-upgrade] sites[0] (KCL, gridiv=1): replaced off-scale shipped London QF profile (661) in anthropogenic_emissions.co2.profile_human_activity_24hr.holiday with canonical [1.0, 2.0] legacy profile 55664 (1.0 = night, 2.0 = day); review if your site uses a custom diurnal population/activity schedule.\n  [yaml-upgrade] removed sites[0].properties.spartacus.sw_dn_direct_frac: the value is set once, under model.physics\n  [yaml-upgrade]   dropped 'narp_trans_site' (sites[0]: never read by the model: the kernel only used it for NARP longwave options 4/5, which no net_radiation setting selects; removed in schema 2026.6.dev26 (gh#2651))\n  [yaml-upgrade]   dropped 'parameter_source' (model.physics.stebbs: never read by the model: the kernel runs YAML building parameters identically for default and provided; retired in schema 2026.6.dev28 (gh#2694))",
       "rule_id": "schema_converted",
       "severity": "WARNING",
       "site_gridid": null,
@@ -12588,7 +12594,7 @@
     "updated_yaml": "<tmp>/updated_release_2026.6.5.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "5777dbf4b4",
+   "envelope_digest": "e5bd411347",
    "envelope_keys": [
     "data",
     "data.findings",
@@ -12620,7 +12626,7 @@
    "input_unchanged": true,
    "issues": [
     "A|ERROR|forcing_data||||forcing_data|needs_input|||aa1a21da6e",
-    "A|WARNING|schema_converted|schema_version|||schema_converted|notice|||aabb621777",
+    "A|WARNING|schema_converted|schema_version|||schema_converted|notice|||49cd97fe90",
     "B|WARNING|land_cover|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||8704be5ef8|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
@@ -12682,15 +12688,15 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_release_2026.6.5.json": "d9e8104772",
-    "report_release_2026.6.5.txt": "9e1855cbcf",
-    "updated_release_2026.6.5.yml": "1252505578"
+    "report_release_2026.6.5.json": "ac42a6dcd7",
+    "report_release_2026.6.5.txt": "23dadea208",
+    "updated_release_2026.6.5.yml": "a07a9fc7a3"
    }
   },
   "engine": {
    "input_unchanged": true,
    "issues": [
-    "A|WARNING|schema_converted|schema_version|||schema_converted|notice|||aabb621777",
+    "A|WARNING|schema_converted|schema_version|||schema_converted|notice|||49cd97fe90",
     "B|SUGGESTION|disabled_scheme_nullification|anthropogenic_emissions.co2|0|1|disabled_scheme_nullification|suggest||8c10303656|f58da0e5cb",
     "B|SUGGESTION|disabled_scheme_nullification|building_archetype|0|1|disabled_scheme_nullification|suggest||8c10303656|2477d56266",
     "B|SUGGESTION|disabled_scheme_nullification|land_cover.dectr.biogenic_params|0|1|disabled_scheme_nullification|suggest||8c10303656|1a6a0f939c",
@@ -12764,14 +12770,14 @@
     "B",
     "C"
    ],
-   "report_digest": "4bc5db5a60",
+   "report_digest": "b29b3335c3",
    "verdict": "config_runnable",
    "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
    "issues": [
-    "A|WARNING|schema_converted|schema_version|||schema_converted|notice|||aabb621777",
+    "A|WARNING|schema_converted|schema_version|||schema_converted|notice|||49cd97fe90",
     "B|APPLIED_FIX|disabled_scheme_nullification|anthropogenic_emissions.co2|0|1|disabled_scheme_nullification|suggest|fixed|8c10303656|2553c30850",
     "B|APPLIED_FIX|disabled_scheme_nullification|building_archetype|0|1|disabled_scheme_nullification|suggest|fixed|8c10303656|c981aee0c9",
     "B|APPLIED_FIX|disabled_scheme_nullification|land_cover.dectr.biogenic_params|0|1|disabled_scheme_nullification|suggest|fixed|8c10303656|39ba667cbf",
@@ -12848,14 +12854,14 @@
     "B",
     "C"
    ],
-   "report_digest": "92a17f3d54",
+   "report_digest": "5fa9e2f2f1",
    "verdict": "config_runnable",
    "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
    "issues": [
-    "A|WARNING|schema_converted|schema_version|||schema_converted|notice|||aabb621777",
+    "A|WARNING|schema_converted|schema_version|||schema_converted|notice|||49cd97fe90",
     "B|SUGGESTION|disabled_scheme_nullification|anthropogenic_emissions.co2|0|1|disabled_scheme_nullification|suggest||8c10303656|f58da0e5cb",
     "B|SUGGESTION|disabled_scheme_nullification|building_archetype|0|1|disabled_scheme_nullification|suggest||8c10303656|2477d56266",
     "B|SUGGESTION|disabled_scheme_nullification|land_cover.dectr.biogenic_params|0|1|disabled_scheme_nullification|suggest||8c10303656|1a6a0f939c",
@@ -12929,7 +12935,7 @@
     "B",
     "C"
    ],
-   "report_digest": "4bc5db5a60",
+   "report_digest": "b29b3335c3",
    "verdict": "config_runnable",
    "written": {}
   }
@@ -14044,7 +14050,7 @@
    "written": {
     "report_sample.json": "94761c649e",
     "report_sample.txt": "35b778ee38",
-    "updated_sample.yml": "5a6ff56e39"
+    "updated_sample.yml": "ce342340bb"
    }
   },
   "cli_apply": {
@@ -14900,7 +14906,7 @@
    "written": {
     "report_sample.json": "efe0677443",
     "report_sample.txt": "7ccae7eae6",
-    "updated_sample.yml": "df29265b39"
+    "updated_sample.yml": "b52f0ea82e"
    }
   },
   "cli_dev": {
@@ -15708,7 +15714,7 @@
    "written": {
     "report_sample.json": "94761c649e",
     "report_sample.txt": "fe62cb6621",
-    "updated_sample.yml": "5a6ff56e39"
+    "updated_sample.yml": "ce342340bb"
    }
   },
   "cli_forcing_off": {
@@ -16516,7 +16522,7 @@
    "written": {
     "report_sample.json": "f92d5000e4",
     "report_sample.txt": "7e96cdf869",
-    "updated_sample.yml": "5a6ff56e39"
+    "updated_sample.yml": "ce342340bb"
    }
   },
   "engine": {
@@ -17753,7 +17759,7 @@
    "written": {
     "report_stebbs_on.json": "e08a28342f",
     "report_stebbs_on.txt": "67cbb3781c",
-    "updated_stebbs_on.yml": "f66811c9bc"
+    "updated_stebbs_on.yml": "356d178046"
    }
   },
   "cli_apply": {
@@ -18392,7 +18398,7 @@
    "written": {
     "report_stebbs_on.json": "42fa010fac",
     "report_stebbs_on.txt": "b9b1af6bc0",
-    "updated_stebbs_on.yml": "f66811c9bc"
+    "updated_stebbs_on.yml": "356d178046"
    }
   },
   "engine": {
@@ -18587,6 +18593,20 @@
       "applied_fix": false,
       "category": "STRUCTURE",
       "code": "schema_completeness",
+      "legacy_code": "A.MISSING_PARAM",
+      "message": "Missing parameter: sites[0].properties.lat",
+      "rule_id": "schema_completeness",
+      "severity": "WARNING",
+      "site_gridid": null,
+      "site_index": null,
+      "suggested_value": null,
+      "verdict": "notice",
+      "yaml_path": "sites[0].properties.lat"
+     },
+     {
+      "applied_fix": false,
+      "category": "STRUCTURE",
+      "code": "schema_completeness",
       "legacy_code": "A.EXTRA_PARAM",
       "message": "Parameter not in standard schema: sites[0].properties.latt",
       "rule_id": "schema_completeness",
@@ -18697,34 +18717,6 @@
      },
      {
       "applied_fix": false,
-      "category": "GEOGRAPHY",
-      "code": "dls_schedule_mismatch",
-      "legacy_code": "GEOGRAPHY.DLS_SCHEDULE_MISMATCH",
-      "message": "startdls for site KCL: DLS values differ from calculated values based on your location (lat=51.50, lng=-0.12). Check your value (86) against the calculated one (85). You might need to change your startdls.",
-      "rule_id": "dls_schedule_mismatch",
-      "severity": "INFO",
-      "site_gridid": 1,
-      "site_index": 0,
-      "suggested_value": null,
-      "verdict": "notice",
-      "yaml_path": "anthropogenic_emissions.startdls"
-     },
-     {
-      "applied_fix": false,
-      "category": "GEOGRAPHY",
-      "code": "dls_schedule_mismatch",
-      "legacy_code": "GEOGRAPHY.DLS_SCHEDULE_MISMATCH",
-      "message": "enddls for site KCL: DLS values differ from calculated values based on your location (lat=51.50, lng=-0.12). Check your value (303) against the calculated one (302). You might need to change your enddls.",
-      "rule_id": "dls_schedule_mismatch",
-      "severity": "INFO",
-      "site_gridid": 1,
-      "site_index": 0,
-      "suggested_value": null,
-      "verdict": "notice",
-      "yaml_path": "anthropogenic_emissions.enddls"
-     },
-     {
-      "applied_fix": false,
       "category": "LAND_COVER",
       "code": "morphology",
       "legacy_code": "LAND_COVER.BLDGS_FAIBLDG",
@@ -18756,7 +18748,7 @@
       "category": "CONFIG_CONSISTENCY",
       "code": "pydantic_model",
       "legacy_code": "C.SCHEMA_DRIFT_HINT",
-      "message": "The YAML already declares the current schema version (2026.6.dev28), so this is not schema drift: the field(s) named above are not accepted at that location. Remove or move them; see the configuration reference at https://docs.suews.io/stable/inputs/yaml/index.html",
+      "message": "The YAML already declares the current schema version (2026.6.dev29), so this is not schema drift: the field(s) named above are not accepted at that location. Remove or move them; see the configuration reference at https://docs.suews.io/stable/inputs/yaml/index.html",
       "rule_id": "pydantic_model",
       "severity": "INFO",
       "site_gridid": null,
@@ -18775,7 +18767,7 @@
     "updated_yaml": "<tmp>/updated_typo_and_sfr.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "d6c782e290",
+   "envelope_digest": "09e9fa324f",
    "envelope_keys": [
     "data",
     "data.findings",
@@ -18809,15 +18801,14 @@
    "input_unchanged": true,
    "issues": [
     "A|WARNING|schema_completeness|sites[0].properties.latt|||schema_completeness|notice|||3f12363b87",
+    "A|WARNING|schema_completeness|sites[0].properties.lat|||schema_completeness|notice|||08d34cee7b",
     "B|ERROR|geographic|lat|0|1|geographic|needs_input||4dcdd41765|8c2bca80a7",
     "B|ERROR|land_cover|paved.sfr|0|1|land_cover|needs_input||0d831a3fb4|dabc51f985",
-    "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.enddls|0|1|dls_schedule_mismatch|notice|||7bb0623078",
-    "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.startdls|0|1|dls_schedule_mismatch|notice|||a9688922b3",
     "B|WARNING|land_cover|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "C|ERROR|pydantic_model|sites.1.properties.latt|0|1|pydantic_model|needs_input|||05f14da627",
-    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||50527aa6f8"
+    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||adb1aefa41"
    ],
    "phases_run": [
     "A",
@@ -18830,9 +18821,9 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_typo_and_sfr.json": "3a17357ea4",
-    "report_typo_and_sfr.txt": "3399d358dd",
-    "updated_typo_and_sfr.yml": "b20ba6397d"
+    "report_typo_and_sfr.json": "b1098a839e",
+    "report_typo_and_sfr.txt": "efae524230",
+    "updated_typo_and_sfr.yml": "797c9c3b84"
    }
   },
   "cli_apply": {
@@ -18842,6 +18833,20 @@
       "applied_fix": false,
       "category": "STRUCTURE",
       "code": "schema_completeness",
+      "legacy_code": "A.MISSING_PARAM",
+      "message": "Missing parameter: sites[0].properties.lat",
+      "rule_id": "schema_completeness",
+      "severity": "WARNING",
+      "site_gridid": null,
+      "site_index": null,
+      "suggested_value": null,
+      "verdict": "notice",
+      "yaml_path": "sites[0].properties.lat"
+     },
+     {
+      "applied_fix": false,
+      "category": "STRUCTURE",
+      "code": "schema_completeness",
       "legacy_code": "A.EXTRA_PARAM",
       "message": "Parameter not in standard schema: sites[0].properties.latt",
       "rule_id": "schema_completeness",
@@ -18952,34 +18957,6 @@
      },
      {
       "applied_fix": false,
-      "category": "GEOGRAPHY",
-      "code": "dls_schedule_mismatch",
-      "legacy_code": "GEOGRAPHY.DLS_SCHEDULE_MISMATCH",
-      "message": "startdls for site KCL: DLS values differ from calculated values based on your location (lat=51.50, lng=-0.12). Check your value (86) against the calculated one (85). You might need to change your startdls.",
-      "rule_id": "dls_schedule_mismatch",
-      "severity": "INFO",
-      "site_gridid": 1,
-      "site_index": 0,
-      "suggested_value": null,
-      "verdict": "notice",
-      "yaml_path": "anthropogenic_emissions.startdls"
-     },
-     {
-      "applied_fix": false,
-      "category": "GEOGRAPHY",
-      "code": "dls_schedule_mismatch",
-      "legacy_code": "GEOGRAPHY.DLS_SCHEDULE_MISMATCH",
-      "message": "enddls for site KCL: DLS values differ from calculated values based on your location (lat=51.50, lng=-0.12). Check your value (303) against the calculated one (302). You might need to change your enddls.",
-      "rule_id": "dls_schedule_mismatch",
-      "severity": "INFO",
-      "site_gridid": 1,
-      "site_index": 0,
-      "suggested_value": null,
-      "verdict": "notice",
-      "yaml_path": "anthropogenic_emissions.enddls"
-     },
-     {
-      "applied_fix": false,
       "category": "LAND_COVER",
       "code": "morphology",
       "legacy_code": "LAND_COVER.BLDGS_FAIBLDG",
@@ -19011,7 +18988,7 @@
       "category": "CONFIG_CONSISTENCY",
       "code": "pydantic_model",
       "legacy_code": "C.SCHEMA_DRIFT_HINT",
-      "message": "The YAML already declares the current schema version (2026.6.dev28), so this is not schema drift: the field(s) named above are not accepted at that location. Remove or move them; see the configuration reference at https://docs.suews.io/stable/inputs/yaml/index.html",
+      "message": "The YAML already declares the current schema version (2026.6.dev29), so this is not schema drift: the field(s) named above are not accepted at that location. Remove or move them; see the configuration reference at https://docs.suews.io/stable/inputs/yaml/index.html",
       "rule_id": "pydantic_model",
       "severity": "INFO",
       "site_gridid": null,
@@ -19030,7 +19007,7 @@
     "updated_yaml": "<tmp>/updated_typo_and_sfr.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "d6c782e290",
+   "envelope_digest": "09e9fa324f",
    "envelope_keys": [
     "data",
     "data.findings",
@@ -19064,15 +19041,14 @@
    "input_unchanged": true,
    "issues": [
     "A|WARNING|schema_completeness|sites[0].properties.latt|||schema_completeness|notice|||3f12363b87",
+    "A|WARNING|schema_completeness|sites[0].properties.lat|||schema_completeness|notice|||08d34cee7b",
     "B|ERROR|geographic|lat|0|1|geographic|needs_input||4dcdd41765|8c2bca80a7",
     "B|ERROR|land_cover|paved.sfr|0|1|land_cover|needs_input||0d831a3fb4|dabc51f985",
-    "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.enddls|0|1|dls_schedule_mismatch|notice|||7bb0623078",
-    "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.startdls|0|1|dls_schedule_mismatch|notice|||a9688922b3",
     "B|WARNING|land_cover|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "C|ERROR|pydantic_model|sites.1.properties.latt|0|1|pydantic_model|needs_input|||05f14da627",
-    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||50527aa6f8"
+    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||adb1aefa41"
    ],
    "phases_run": [
     "A",
@@ -19085,9 +19061,9 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_typo_and_sfr.json": "3a17357ea4",
-    "report_typo_and_sfr.txt": "3399d358dd",
-    "updated_typo_and_sfr.yml": "b20ba6397d"
+    "report_typo_and_sfr.json": "b1098a839e",
+    "report_typo_and_sfr.txt": "efae524230",
+    "updated_typo_and_sfr.yml": "797c9c3b84"
    }
   },
   "cli_collect": {
@@ -19097,257 +19073,16 @@
       "applied_fix": false,
       "category": "STRUCTURE",
       "code": "schema_completeness",
-      "legacy_code": "A.EXTRA_PARAM",
-      "message": "Parameter not in standard schema: sites[0].properties.latt",
+      "legacy_code": "A.MISSING_PARAM",
+      "message": "Missing parameter: sites[0].properties.lat",
       "rule_id": "schema_completeness",
       "severity": "WARNING",
       "site_gridid": null,
       "site_index": null,
       "suggested_value": null,
       "verdict": "notice",
-      "yaml_path": "sites[0].properties.latt"
+      "yaml_path": "sites[0].properties.lat"
      },
-     {
-      "applied_fix": false,
-      "category": "PHYSICS",
-      "code": "physics_params",
-      "legacy_code": "PHYSICS.MODEL_PHYSICS",
-      "message": "All required physics parameters present and non-empty",
-      "rule_id": "physics_params",
-      "severity": "PASS",
-      "site_gridid": null,
-      "site_index": null,
-      "suggested_value": null,
-      "verdict": null,
-      "yaml_path": "model.physics"
-     },
-     {
-      "applied_fix": false,
-      "category": "MODEL_OPTIONS",
-      "code": "option_dependencies",
-      "legacy_code": "MODEL_OPTIONS.RSLMETHOD-STABILITYMETHOD",
-      "message": "rslmethod-stabilitymethod constraints satisfied",
-      "rule_id": "option_dependencies",
-      "severity": "PASS",
-      "site_gridid": null,
-      "site_index": null,
-      "suggested_value": null,
-      "verdict": null,
-      "yaml_path": "rslmethod-stabilitymethod"
-     },
-     {
-      "applied_fix": false,
-      "category": "MODEL_OPTIONS",
-      "code": "option_dependencies",
-      "legacy_code": "MODEL_OPTIONS.STORAGEHEATMETHOD-OHMINCQF",
-      "message": "StorageHeatMethod-OhmIncQf compatibility validated",
-      "rule_id": "option_dependencies",
-      "severity": "PASS",
-      "site_gridid": null,
-      "site_index": null,
-      "suggested_value": null,
-      "verdict": null,
-      "yaml_path": "storageheatmethod-ohmincqf"
-     },
-     {
-      "applied_fix": false,
-      "category": "LAND_COVER",
-      "code": "land_cover",
-      "legacy_code": "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR",
-      "message": "Surface fractions sum to 1.1000, should equal 1.0 (auto-normalisation range: 1.0 +/- 1.0e-04, current: paved=0.5300, bldgs=0.3800, evetr=0.0000, dectr=0.0200, grass=0.0300, bsoil=0.0000, water=0.1400)",
-      "rule_id": "land_cover",
-      "severity": "ERROR",
-      "site_gridid": 1,
-      "site_index": 0,
-      "suggested_value": "Adjust paved.sfr or other surface fractions so they sum to 1.0 (within 1.0e-04)",
-      "verdict": "needs_input",
-      "yaml_path": "paved.sfr"
-     },
-     {
-      "applied_fix": false,
-      "category": "LAND_COVER",
-      "code": "land_cover",
-      "legacy_code": "LAND_COVER.LAND_COVER_EVETR",
-      "message": "Parameters under sites.properties.land_cover.evetr are not checked because 'evetr' surface fraction is 0.",
-      "rule_id": "land_cover",
-      "severity": "WARNING",
-      "site_gridid": 1,
-      "site_index": 0,
-      "suggested_value": "Either set evetr surface fraction > 0 to activate validation, or remove unused parameters: emis, ch_anohm, rho_cp_anohm, k_anohm, ohm_threshold_summer_winter, ohm_threshold_wet_dry, ohm_coef.summer_dry.a1, ohm_coef.summer_dry.a2, ohm_coef.summer_dry.a3, ohm_coef.summer_wet.a1, ohm_coef.summer_wet.a2, ohm_coef.summer_wet.a3, ohm_coef.winter_dry.a1, ohm_coef.winter_dry.a2, ohm_coef.winter_dry.a3, ohm_coef.winter_wet.a1, ohm_coef.winter_wet.a2, ohm_coef.winter_wet.a3, soil_depth, soil_store_capacity, state_limit, wet_threshold, saturated_hydraulic_conductivity, waterdist.to_paved, waterdist.to_bldgs, waterdist.to_dectr, waterdist.to_grass, waterdist.to_bsoil, waterdist.to_water, waterdist.to_soilstore, storage_drain_params.store_min, storage_drain_params.store_max, storage_drain_params.store_cap, storage_drain_params.drain_eq, storage_drain_params.drain_coef_1, storage_drain_params.drain_coef_2, snowpack_limit, thermal_layers.dz, thermal_layers.k, thermal_layers.rho_cp, irrigation_fraction, alb_min, alb_max, beta_bio_co2, beta_enh_bioco2, alpha_bio_co2, alpha_enh_bioco2, resp_a, resp_b, theta_bio_co2, max_conductance, min_res_bioco2, lai.base_temperature, lai.gdd_full, lai.base_temperature_senescence, lai.sdd_full, lai.lai_min, lai.lai_max, lai.lai_power.growth_lai, lai.lai_power.growth_gdd, lai.lai_power.senescence_lai, lai.lai_power.senescence_sdd, lai.lai_type, lai.gdd_base, lai.sdd_base, ie_a, ie_m, fai_evergreen_tree, height_evergreen_tree",
-      "verdict": "notice",
-      "yaml_path": "land_cover.evetr"
-     },
-     {
-      "applied_fix": false,
-      "category": "LAND_COVER",
-      "code": "land_cover",
-      "legacy_code": "LAND_COVER.LAND_COVER_BSOIL",
-      "message": "Parameters under sites.properties.land_cover.bsoil are not checked because 'bsoil' surface fraction is 0.",
-      "rule_id": "land_cover",
-      "severity": "WARNING",
-      "site_gridid": 1,
-      "site_index": 0,
-      "suggested_value": "Either set bsoil surface fraction > 0 to activate validation, or remove unused parameters: emis, ch_anohm, rho_cp_anohm, k_anohm, ohm_threshold_summer_winter, ohm_threshold_wet_dry, ohm_coef.summer_dry.a1, ohm_coef.summer_dry.a2, ohm_coef.summer_dry.a3, ohm_coef.summer_wet.a1, ohm_coef.summer_wet.a2, ohm_coef.summer_wet.a3, ohm_coef.winter_dry.a1, ohm_coef.winter_dry.a2, ohm_coef.winter_dry.a3, ohm_coef.winter_wet.a1, ohm_coef.winter_wet.a2, ohm_coef.winter_wet.a3, soil_depth, soil_store_capacity, state_limit, wet_threshold, saturated_hydraulic_conductivity, waterdist.to_paved, waterdist.to_bldgs, waterdist.to_dectr, waterdist.to_evetr, waterdist.to_grass, waterdist.to_water, waterdist.to_soilstore, storage_drain_params.store_min, storage_drain_params.store_max, storage_drain_params.store_cap, storage_drain_params.drain_eq, storage_drain_params.drain_coef_1, storage_drain_params.drain_coef_2, snowpack_limit, thermal_layers.dz, thermal_layers.k, thermal_layers.rho_cp, irrigation_fraction, alb",
-      "verdict": "notice",
-      "yaml_path": "land_cover.bsoil"
-     },
-     {
-      "applied_fix": false,
-      "category": "GEOGRAPHY",
-      "code": "geographic",
-      "legacy_code": "GEOGRAPHY.LAT",
-      "message": "Latitude is missing or null",
-      "rule_id": "geographic",
-      "severity": "ERROR",
-      "site_gridid": 1,
-      "site_index": 0,
-      "suggested_value": "Set latitude value between -90 and 90 degrees",
-      "verdict": "needs_input",
-      "yaml_path": "lat"
-     },
-     {
-      "applied_fix": false,
-      "category": "GEOGRAPHY",
-      "code": "dls_schedule_mismatch",
-      "legacy_code": "GEOGRAPHY.DLS_SCHEDULE_MISMATCH",
-      "message": "startdls for site KCL: DLS values differ from calculated values based on your location (lat=51.50, lng=-0.12). Check your value (86) against the calculated one (85). You might need to change your startdls.",
-      "rule_id": "dls_schedule_mismatch",
-      "severity": "INFO",
-      "site_gridid": 1,
-      "site_index": 0,
-      "suggested_value": null,
-      "verdict": "notice",
-      "yaml_path": "anthropogenic_emissions.startdls"
-     },
-     {
-      "applied_fix": false,
-      "category": "GEOGRAPHY",
-      "code": "dls_schedule_mismatch",
-      "legacy_code": "GEOGRAPHY.DLS_SCHEDULE_MISMATCH",
-      "message": "enddls for site KCL: DLS values differ from calculated values based on your location (lat=51.50, lng=-0.12). Check your value (303) against the calculated one (302). You might need to change your enddls.",
-      "rule_id": "dls_schedule_mismatch",
-      "severity": "INFO",
-      "site_gridid": 1,
-      "site_index": 0,
-      "suggested_value": null,
-      "verdict": "notice",
-      "yaml_path": "anthropogenic_emissions.enddls"
-     },
-     {
-      "applied_fix": false,
-      "category": "LAND_COVER",
-      "code": "morphology",
-      "legacy_code": "LAND_COVER.BLDGS_FAIBLDG",
-      "message": "Site 'KCL': faibldg = 0.11 lies outside the range 0.125 to 0.281 estimated for equal square building footprints (150 square buildings of mean height 22 m covering bldgs.sfr = 0.38 of surfacearea = 785000 m2 give FAI = bldgh * sqrt(n_buildings * bldgs.sfr / surfacearea) = 0.187; the range allows a factor 1.5 either way). Footprint shape, orientation and size variation can explain some disagreement. SUEWS uses faibldg as given.",
-      "rule_id": "morphology",
-      "severity": "WARNING",
-      "site_gridid": 1,
-      "site_index": 0,
-      "suggested_value": "Check faibldg against the square-footprint estimate 0.187, and check bldgh, bldgs.sfr, surfacearea and n_buildings. No value has been changed.",
-      "verdict": "notice",
-      "yaml_path": "bldgs.faibldg"
-     },
-     {
-      "applied_fix": false,
-      "category": "CONFIG_CONSISTENCY",
-      "code": "pydantic_model",
-      "legacy_code": "C.PYDANTIC.EXTRA_FORBIDDEN",
-      "message": "Extra inputs are not permitted",
-      "rule_id": "pydantic_model",
-      "severity": "ERROR",
-      "site_gridid": 1,
-      "site_index": 0,
-      "suggested_value": null,
-      "verdict": "needs_input",
-      "yaml_path": "sites.1.properties.latt"
-     },
-     {
-      "applied_fix": false,
-      "category": "CONFIG_CONSISTENCY",
-      "code": "pydantic_model",
-      "legacy_code": "C.SCHEMA_DRIFT_HINT",
-      "message": "The YAML already declares the current schema version (2026.6.dev28), so this is not schema drift: the field(s) named above are not accepted at that location. Remove or move them; see the configuration reference at https://docs.suews.io/stable/inputs/yaml/index.html",
-      "rule_id": "pydantic_model",
-      "severity": "INFO",
-      "site_gridid": null,
-      "site_index": null,
-      "suggested_value": null,
-      "verdict": "notice",
-      "yaml_path": "schema_version"
-     }
-    ],
-    "phases_run": [
-     "A",
-     "B",
-     "C"
-    ],
-    "report_file": "<tmp>/report_typo_and_sfr.txt",
-    "updated_yaml": "<tmp>/updated_typo_and_sfr.yml",
-    "verdict": "cannot_run"
-   },
-   "envelope_digest": "d6c782e290",
-   "envelope_keys": [
-    "data",
-    "data.findings",
-    "data.phases_run",
-    "data.report_file",
-    "data.updated_yaml",
-    "data.validation_report",
-    "data.validation_report.findings",
-    "data.validation_report.overall_status",
-    "data.validation_report.phases",
-    "data.validation_report.verdict",
-    "data.verdict",
-    "errors",
-    "meta",
-    "meta.command",
-    "meta.ended_at",
-    "meta.git_commit",
-    "meta.schema_version",
-    "meta.started_at",
-    "meta.suews_version",
-    "meta.supy_version",
-    "status",
-    "warnings"
-   ],
-   "errors": [
-    "|ERROR|geographic|lat|8c2bca80a7",
-    "|ERROR|land_cover|paved.sfr|dabc51f985",
-    "|ERROR|pydantic_model|sites.1.properties.latt|05f14da627"
-   ],
-   "exit_code": 1,
-   "input_unchanged": true,
-   "issues": [
-    "A|WARNING|schema_completeness|sites[0].properties.latt|||schema_completeness|notice|||3f12363b87",
-    "B|ERROR|geographic|lat|0|1|geographic|needs_input||4dcdd41765|8c2bca80a7",
-    "B|ERROR|land_cover|paved.sfr|0|1|land_cover|needs_input||0d831a3fb4|dabc51f985",
-    "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.enddls|0|1|dls_schedule_mismatch|notice|||7bb0623078",
-    "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.startdls|0|1|dls_schedule_mismatch|notice|||a9688922b3",
-    "B|WARNING|land_cover|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
-    "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
-    "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
-    "C|ERROR|pydantic_model|sites.1.properties.latt|0|1|pydantic_model|needs_input|||05f14da627",
-    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||50527aa6f8"
-   ],
-   "phases_run": [
-    "A",
-    "B",
-    "C"
-   ],
-   "report_at": "data.validation_report",
-   "status": "error",
-   "stderr_empty": true,
-   "verdict": "cannot_run",
-   "warnings": [],
-   "written": {
-    "report_typo_and_sfr.json": "3a17357ea4",
-    "report_typo_and_sfr.txt": "3399d358dd",
-    "updated_typo_and_sfr.yml": "b20ba6397d"
-   }
-  },
-  "cli_stop": {
-   "data": {
-    "findings": [
      {
       "applied_fix": false,
       "category": "STRUCTURE",
@@ -19462,31 +19197,243 @@
      },
      {
       "applied_fix": false,
-      "category": "GEOGRAPHY",
-      "code": "dls_schedule_mismatch",
-      "legacy_code": "GEOGRAPHY.DLS_SCHEDULE_MISMATCH",
-      "message": "startdls for site KCL: DLS values differ from calculated values based on your location (lat=51.50, lng=-0.12). Check your value (86) against the calculated one (85). You might need to change your startdls.",
-      "rule_id": "dls_schedule_mismatch",
-      "severity": "INFO",
+      "category": "LAND_COVER",
+      "code": "morphology",
+      "legacy_code": "LAND_COVER.BLDGS_FAIBLDG",
+      "message": "Site 'KCL': faibldg = 0.11 lies outside the range 0.125 to 0.281 estimated for equal square building footprints (150 square buildings of mean height 22 m covering bldgs.sfr = 0.38 of surfacearea = 785000 m2 give FAI = bldgh * sqrt(n_buildings * bldgs.sfr / surfacearea) = 0.187; the range allows a factor 1.5 either way). Footprint shape, orientation and size variation can explain some disagreement. SUEWS uses faibldg as given.",
+      "rule_id": "morphology",
+      "severity": "WARNING",
+      "site_gridid": 1,
+      "site_index": 0,
+      "suggested_value": "Check faibldg against the square-footprint estimate 0.187, and check bldgh, bldgs.sfr, surfacearea and n_buildings. No value has been changed.",
+      "verdict": "notice",
+      "yaml_path": "bldgs.faibldg"
+     },
+     {
+      "applied_fix": false,
+      "category": "CONFIG_CONSISTENCY",
+      "code": "pydantic_model",
+      "legacy_code": "C.PYDANTIC.EXTRA_FORBIDDEN",
+      "message": "Extra inputs are not permitted",
+      "rule_id": "pydantic_model",
+      "severity": "ERROR",
       "site_gridid": 1,
       "site_index": 0,
       "suggested_value": null,
+      "verdict": "needs_input",
+      "yaml_path": "sites.1.properties.latt"
+     },
+     {
+      "applied_fix": false,
+      "category": "CONFIG_CONSISTENCY",
+      "code": "pydantic_model",
+      "legacy_code": "C.SCHEMA_DRIFT_HINT",
+      "message": "The YAML already declares the current schema version (2026.6.dev29), so this is not schema drift: the field(s) named above are not accepted at that location. Remove or move them; see the configuration reference at https://docs.suews.io/stable/inputs/yaml/index.html",
+      "rule_id": "pydantic_model",
+      "severity": "INFO",
+      "site_gridid": null,
+      "site_index": null,
+      "suggested_value": null,
       "verdict": "notice",
-      "yaml_path": "anthropogenic_emissions.startdls"
+      "yaml_path": "schema_version"
+     }
+    ],
+    "phases_run": [
+     "A",
+     "B",
+     "C"
+    ],
+    "report_file": "<tmp>/report_typo_and_sfr.txt",
+    "updated_yaml": "<tmp>/updated_typo_and_sfr.yml",
+    "verdict": "cannot_run"
+   },
+   "envelope_digest": "09e9fa324f",
+   "envelope_keys": [
+    "data",
+    "data.findings",
+    "data.phases_run",
+    "data.report_file",
+    "data.updated_yaml",
+    "data.validation_report",
+    "data.validation_report.findings",
+    "data.validation_report.overall_status",
+    "data.validation_report.phases",
+    "data.validation_report.verdict",
+    "data.verdict",
+    "errors",
+    "meta",
+    "meta.command",
+    "meta.ended_at",
+    "meta.git_commit",
+    "meta.schema_version",
+    "meta.started_at",
+    "meta.suews_version",
+    "meta.supy_version",
+    "status",
+    "warnings"
+   ],
+   "errors": [
+    "|ERROR|geographic|lat|8c2bca80a7",
+    "|ERROR|land_cover|paved.sfr|dabc51f985",
+    "|ERROR|pydantic_model|sites.1.properties.latt|05f14da627"
+   ],
+   "exit_code": 1,
+   "input_unchanged": true,
+   "issues": [
+    "A|WARNING|schema_completeness|sites[0].properties.latt|||schema_completeness|notice|||3f12363b87",
+    "A|WARNING|schema_completeness|sites[0].properties.lat|||schema_completeness|notice|||08d34cee7b",
+    "B|ERROR|geographic|lat|0|1|geographic|needs_input||4dcdd41765|8c2bca80a7",
+    "B|ERROR|land_cover|paved.sfr|0|1|land_cover|needs_input||0d831a3fb4|dabc51f985",
+    "B|WARNING|land_cover|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
+    "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
+    "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
+    "C|ERROR|pydantic_model|sites.1.properties.latt|0|1|pydantic_model|needs_input|||05f14da627",
+    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||adb1aefa41"
+   ],
+   "phases_run": [
+    "A",
+    "B",
+    "C"
+   ],
+   "report_at": "data.validation_report",
+   "status": "error",
+   "stderr_empty": true,
+   "verdict": "cannot_run",
+   "warnings": [],
+   "written": {
+    "report_typo_and_sfr.json": "b1098a839e",
+    "report_typo_and_sfr.txt": "efae524230",
+    "updated_typo_and_sfr.yml": "797c9c3b84"
+   }
+  },
+  "cli_stop": {
+   "data": {
+    "findings": [
+     {
+      "applied_fix": false,
+      "category": "STRUCTURE",
+      "code": "schema_completeness",
+      "legacy_code": "A.MISSING_PARAM",
+      "message": "Missing parameter: sites[0].properties.lat",
+      "rule_id": "schema_completeness",
+      "severity": "WARNING",
+      "site_gridid": null,
+      "site_index": null,
+      "suggested_value": null,
+      "verdict": "notice",
+      "yaml_path": "sites[0].properties.lat"
+     },
+     {
+      "applied_fix": false,
+      "category": "STRUCTURE",
+      "code": "schema_completeness",
+      "legacy_code": "A.EXTRA_PARAM",
+      "message": "Parameter not in standard schema: sites[0].properties.latt",
+      "rule_id": "schema_completeness",
+      "severity": "WARNING",
+      "site_gridid": null,
+      "site_index": null,
+      "suggested_value": null,
+      "verdict": "notice",
+      "yaml_path": "sites[0].properties.latt"
+     },
+     {
+      "applied_fix": false,
+      "category": "PHYSICS",
+      "code": "physics_params",
+      "legacy_code": "PHYSICS.MODEL_PHYSICS",
+      "message": "All required physics parameters present and non-empty",
+      "rule_id": "physics_params",
+      "severity": "PASS",
+      "site_gridid": null,
+      "site_index": null,
+      "suggested_value": null,
+      "verdict": null,
+      "yaml_path": "model.physics"
+     },
+     {
+      "applied_fix": false,
+      "category": "MODEL_OPTIONS",
+      "code": "option_dependencies",
+      "legacy_code": "MODEL_OPTIONS.RSLMETHOD-STABILITYMETHOD",
+      "message": "rslmethod-stabilitymethod constraints satisfied",
+      "rule_id": "option_dependencies",
+      "severity": "PASS",
+      "site_gridid": null,
+      "site_index": null,
+      "suggested_value": null,
+      "verdict": null,
+      "yaml_path": "rslmethod-stabilitymethod"
+     },
+     {
+      "applied_fix": false,
+      "category": "MODEL_OPTIONS",
+      "code": "option_dependencies",
+      "legacy_code": "MODEL_OPTIONS.STORAGEHEATMETHOD-OHMINCQF",
+      "message": "StorageHeatMethod-OhmIncQf compatibility validated",
+      "rule_id": "option_dependencies",
+      "severity": "PASS",
+      "site_gridid": null,
+      "site_index": null,
+      "suggested_value": null,
+      "verdict": null,
+      "yaml_path": "storageheatmethod-ohmincqf"
+     },
+     {
+      "applied_fix": false,
+      "category": "LAND_COVER",
+      "code": "land_cover",
+      "legacy_code": "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR",
+      "message": "Surface fractions sum to 1.1000, should equal 1.0 (auto-normalisation range: 1.0 +/- 1.0e-04, current: paved=0.5300, bldgs=0.3800, evetr=0.0000, dectr=0.0200, grass=0.0300, bsoil=0.0000, water=0.1400)",
+      "rule_id": "land_cover",
+      "severity": "ERROR",
+      "site_gridid": 1,
+      "site_index": 0,
+      "suggested_value": "Adjust paved.sfr or other surface fractions so they sum to 1.0 (within 1.0e-04)",
+      "verdict": "needs_input",
+      "yaml_path": "paved.sfr"
+     },
+     {
+      "applied_fix": false,
+      "category": "LAND_COVER",
+      "code": "land_cover",
+      "legacy_code": "LAND_COVER.LAND_COVER_EVETR",
+      "message": "Parameters under sites.properties.land_cover.evetr are not checked because 'evetr' surface fraction is 0.",
+      "rule_id": "land_cover",
+      "severity": "WARNING",
+      "site_gridid": 1,
+      "site_index": 0,
+      "suggested_value": "Either set evetr surface fraction > 0 to activate validation, or remove unused parameters: emis, ch_anohm, rho_cp_anohm, k_anohm, ohm_threshold_summer_winter, ohm_threshold_wet_dry, ohm_coef.summer_dry.a1, ohm_coef.summer_dry.a2, ohm_coef.summer_dry.a3, ohm_coef.summer_wet.a1, ohm_coef.summer_wet.a2, ohm_coef.summer_wet.a3, ohm_coef.winter_dry.a1, ohm_coef.winter_dry.a2, ohm_coef.winter_dry.a3, ohm_coef.winter_wet.a1, ohm_coef.winter_wet.a2, ohm_coef.winter_wet.a3, soil_depth, soil_store_capacity, state_limit, wet_threshold, saturated_hydraulic_conductivity, waterdist.to_paved, waterdist.to_bldgs, waterdist.to_dectr, waterdist.to_grass, waterdist.to_bsoil, waterdist.to_water, waterdist.to_soilstore, storage_drain_params.store_min, storage_drain_params.store_max, storage_drain_params.store_cap, storage_drain_params.drain_eq, storage_drain_params.drain_coef_1, storage_drain_params.drain_coef_2, snowpack_limit, thermal_layers.dz, thermal_layers.k, thermal_layers.rho_cp, irrigation_fraction, alb_min, alb_max, beta_bio_co2, beta_enh_bioco2, alpha_bio_co2, alpha_enh_bioco2, resp_a, resp_b, theta_bio_co2, max_conductance, min_res_bioco2, lai.base_temperature, lai.gdd_full, lai.base_temperature_senescence, lai.sdd_full, lai.lai_min, lai.lai_max, lai.lai_power.growth_lai, lai.lai_power.growth_gdd, lai.lai_power.senescence_lai, lai.lai_power.senescence_sdd, lai.lai_type, lai.gdd_base, lai.sdd_base, ie_a, ie_m, fai_evergreen_tree, height_evergreen_tree",
+      "verdict": "notice",
+      "yaml_path": "land_cover.evetr"
+     },
+     {
+      "applied_fix": false,
+      "category": "LAND_COVER",
+      "code": "land_cover",
+      "legacy_code": "LAND_COVER.LAND_COVER_BSOIL",
+      "message": "Parameters under sites.properties.land_cover.bsoil are not checked because 'bsoil' surface fraction is 0.",
+      "rule_id": "land_cover",
+      "severity": "WARNING",
+      "site_gridid": 1,
+      "site_index": 0,
+      "suggested_value": "Either set bsoil surface fraction > 0 to activate validation, or remove unused parameters: emis, ch_anohm, rho_cp_anohm, k_anohm, ohm_threshold_summer_winter, ohm_threshold_wet_dry, ohm_coef.summer_dry.a1, ohm_coef.summer_dry.a2, ohm_coef.summer_dry.a3, ohm_coef.summer_wet.a1, ohm_coef.summer_wet.a2, ohm_coef.summer_wet.a3, ohm_coef.winter_dry.a1, ohm_coef.winter_dry.a2, ohm_coef.winter_dry.a3, ohm_coef.winter_wet.a1, ohm_coef.winter_wet.a2, ohm_coef.winter_wet.a3, soil_depth, soil_store_capacity, state_limit, wet_threshold, saturated_hydraulic_conductivity, waterdist.to_paved, waterdist.to_bldgs, waterdist.to_dectr, waterdist.to_evetr, waterdist.to_grass, waterdist.to_water, waterdist.to_soilstore, storage_drain_params.store_min, storage_drain_params.store_max, storage_drain_params.store_cap, storage_drain_params.drain_eq, storage_drain_params.drain_coef_1, storage_drain_params.drain_coef_2, snowpack_limit, thermal_layers.dz, thermal_layers.k, thermal_layers.rho_cp, irrigation_fraction, alb",
+      "verdict": "notice",
+      "yaml_path": "land_cover.bsoil"
      },
      {
       "applied_fix": false,
       "category": "GEOGRAPHY",
-      "code": "dls_schedule_mismatch",
-      "legacy_code": "GEOGRAPHY.DLS_SCHEDULE_MISMATCH",
-      "message": "enddls for site KCL: DLS values differ from calculated values based on your location (lat=51.50, lng=-0.12). Check your value (303) against the calculated one (302). You might need to change your enddls.",
-      "rule_id": "dls_schedule_mismatch",
-      "severity": "INFO",
+      "code": "geographic",
+      "legacy_code": "GEOGRAPHY.LAT",
+      "message": "Latitude is missing or null",
+      "rule_id": "geographic",
+      "severity": "ERROR",
       "site_gridid": 1,
       "site_index": 0,
-      "suggested_value": null,
-      "verdict": "notice",
-      "yaml_path": "anthropogenic_emissions.enddls"
+      "suggested_value": "Set latitude value between -90 and 90 degrees",
+      "verdict": "needs_input",
+      "yaml_path": "lat"
      },
      {
       "applied_fix": false,
@@ -19511,7 +19458,7 @@
     "updated_yaml": "<tmp>/updated_typo_and_sfr.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "05585b5c7b",
+   "envelope_digest": "6019eaf152",
    "envelope_keys": [
     "data",
     "data.findings",
@@ -19544,10 +19491,9 @@
    "input_unchanged": true,
    "issues": [
     "A|WARNING|schema_completeness|sites[0].properties.latt|||schema_completeness|notice|||3f12363b87",
+    "A|WARNING|schema_completeness|sites[0].properties.lat|||schema_completeness|notice|||08d34cee7b",
     "B|ERROR|geographic|lat|0|1|geographic|needs_input||4dcdd41765|8c2bca80a7",
     "B|ERROR|land_cover|paved.sfr|0|1|land_cover|needs_input||0d831a3fb4|dabc51f985",
-    "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.enddls|0|1|dls_schedule_mismatch|notice|||7bb0623078",
-    "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.startdls|0|1|dls_schedule_mismatch|notice|||a9688922b3",
     "B|WARNING|land_cover|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3"
@@ -19562,31 +19508,30 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_typo_and_sfr.json": "6366d1aa28",
-    "report_typo_and_sfr.txt": "934cbefbac",
-    "updated_typo_and_sfr.yml": "b20ba6397d"
+    "report_typo_and_sfr.json": "a63a1deea0",
+    "report_typo_and_sfr.txt": "142a48e308",
+    "updated_typo_and_sfr.yml": "797c9c3b84"
    }
   },
   "engine": {
    "input_unchanged": true,
    "issues": [
     "A|WARNING|schema_completeness|sites[0].properties.latt|||schema_completeness|notice|||3f12363b87",
+    "A|WARNING|schema_completeness|sites[0].properties.lat|||schema_completeness|notice|||08d34cee7b",
     "B|ERROR|geographic|lat|0|1|geographic|needs_input||4dcdd41765|8c2bca80a7",
     "B|ERROR|land_cover|paved.sfr|0|1|land_cover|needs_input||0d831a3fb4|dabc51f985",
-    "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.enddls|0|1|dls_schedule_mismatch|notice|||7bb0623078",
-    "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.startdls|0|1|dls_schedule_mismatch|notice|||a9688922b3",
     "B|WARNING|land_cover|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "C|ERROR|pydantic_model|sites.1.properties.latt|0|1|pydantic_model|needs_input|||05f14da627",
-    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||50527aa6f8"
+    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||adb1aefa41"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "71010a4c4d",
+   "report_digest": "659ed8e6e9",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -19594,22 +19539,21 @@
    "input_unchanged": true,
    "issues": [
     "A|WARNING|schema_completeness|sites[0].properties.latt|||schema_completeness|notice|||3f12363b87",
+    "A|WARNING|schema_completeness|sites[0].properties.lat|||schema_completeness|notice|||08d34cee7b",
     "B|ERROR|geographic|lat|0|1|geographic|needs_input||4dcdd41765|8c2bca80a7",
     "B|ERROR|land_cover|paved.sfr|0|1|land_cover|needs_input||0d831a3fb4|dabc51f985",
-    "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.enddls|0|1|dls_schedule_mismatch|notice|||7bb0623078",
-    "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.startdls|0|1|dls_schedule_mismatch|notice|||a9688922b3",
     "B|WARNING|land_cover|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "C|ERROR|pydantic_model|sites.1.properties.latt|0|1|pydantic_model|needs_input|||05f14da627",
-    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||50527aa6f8"
+    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||adb1aefa41"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "71010a4c4d",
+   "report_digest": "659ed8e6e9",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -19617,22 +19561,21 @@
    "input_unchanged": true,
    "issues": [
     "A|WARNING|schema_completeness|sites[0].properties.latt|||schema_completeness|notice|||3f12363b87",
+    "A|WARNING|schema_completeness|sites[0].properties.lat|||schema_completeness|notice|||08d34cee7b",
     "B|ERROR|geographic|lat|0|1|geographic|needs_input||4dcdd41765|8c2bca80a7",
     "B|ERROR|land_cover|paved.sfr|0|1|land_cover|needs_input||0d831a3fb4|dabc51f985",
-    "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.enddls|0|1|dls_schedule_mismatch|notice|||7bb0623078",
-    "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.startdls|0|1|dls_schedule_mismatch|notice|||a9688922b3",
     "B|WARNING|land_cover|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "C|ERROR|pydantic_model|sites.1.properties.latt|0|1|pydantic_model|needs_input|||05f14da627",
-    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||50527aa6f8"
+    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||adb1aefa41"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "71010a4c4d",
+   "report_digest": "659ed8e6e9",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -19642,21 +19585,20 @@
    "input_unchanged": true,
    "issues": [
     "A|WARNING|schema_completeness|sites[0].properties.latt|||schema_completeness|notice|||3f12363b87",
+    "A|WARNING|schema_completeness|sites[0].properties.lat|||schema_completeness|notice|||08d34cee7b",
     "B|ERROR|geographic|lat|0|1|geographic|needs_input||4dcdd41765|8c2bca80a7",
-    "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.enddls|0|1|dls_schedule_mismatch|notice|||7bb0623078",
-    "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.startdls|0|1|dls_schedule_mismatch|notice|||a9688922b3",
     "B|WARNING|land_cover|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "C|ERROR|pydantic_model|sites.1.properties.latt|0|1|pydantic_model|needs_input|||05f14da627",
-    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||50527aa6f8"
+    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||adb1aefa41"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "f0c06f5b9d",
+   "report_digest": "0440952b17",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -19664,21 +19606,20 @@
    "input_unchanged": true,
    "issues": [
     "A|WARNING|schema_completeness|sites[0].properties.latt|||schema_completeness|notice|||3f12363b87",
+    "A|WARNING|schema_completeness|sites[0].properties.lat|||schema_completeness|notice|||08d34cee7b",
     "B|ERROR|geographic|lat|0|1|geographic|needs_input||4dcdd41765|8c2bca80a7",
-    "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.enddls|0|1|dls_schedule_mismatch|notice|||7bb0623078",
-    "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.startdls|0|1|dls_schedule_mismatch|notice|||a9688922b3",
     "B|WARNING|land_cover|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "C|ERROR|pydantic_model|sites.1.properties.latt|0|1|pydantic_model|needs_input|||05f14da627",
-    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||50527aa6f8"
+    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||adb1aefa41"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "f0c06f5b9d",
+   "report_digest": "0440952b17",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -19686,21 +19627,20 @@
    "input_unchanged": true,
    "issues": [
     "A|WARNING|schema_completeness|sites[0].properties.latt|||schema_completeness|notice|||3f12363b87",
+    "A|WARNING|schema_completeness|sites[0].properties.lat|||schema_completeness|notice|||08d34cee7b",
     "B|ERROR|geographic|lat|0|1|geographic|needs_input||4dcdd41765|8c2bca80a7",
-    "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.enddls|0|1|dls_schedule_mismatch|notice|||7bb0623078",
-    "B|INFO|dls_schedule_mismatch|anthropogenic_emissions.startdls|0|1|dls_schedule_mismatch|notice|||a9688922b3",
     "B|WARNING|land_cover|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "C|ERROR|pydantic_model|sites.1.properties.latt|0|1|pydantic_model|needs_input|||05f14da627",
-    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||50527aa6f8"
+    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||adb1aefa41"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "f0c06f5b9d",
+   "report_digest": "0440952b17",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -20134,7 +20074,7 @@
       "category": "CONFIG_CONSISTENCY",
       "code": "pydantic_model",
       "legacy_code": "C.SCHEMA_DRIFT_HINT",
-      "message": "The YAML already declares the current schema version (2026.6.dev28), so this is not schema drift: the field(s) named above are not accepted at that location. Remove or move them; see the configuration reference at https://docs.suews.io/stable/inputs/yaml/index.html",
+      "message": "The YAML already declares the current schema version (2026.6.dev29), so this is not schema drift: the field(s) named above are not accepted at that location. Remove or move them; see the configuration reference at https://docs.suews.io/stable/inputs/yaml/index.html",
       "rule_id": "pydantic_model",
       "severity": "INFO",
       "site_gridid": null,
@@ -20153,7 +20093,7 @@
     "updated_yaml": "<tmp>/updated_unknown_model_key.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "ee0bf3b0c4",
+   "envelope_digest": "71a1ddfd32",
    "envelope_keys": [
     "data",
     "data.findings",
@@ -20209,7 +20149,7 @@
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "C|ERROR|pydantic_model|model.contrl|||pydantic_model|needs_input|||05f14da627",
-    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||50527aa6f8"
+    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||adb1aefa41"
    ],
    "phases_run": [
     "A",
@@ -20222,9 +20162,9 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_unknown_model_key.json": "8f50c91334",
-    "report_unknown_model_key.txt": "4f3f7d5ee7",
-    "updated_unknown_model_key.yml": "7982b09f57"
+    "report_unknown_model_key.json": "3073e9fde7",
+    "report_unknown_model_key.txt": "a673e18bed",
+    "updated_unknown_model_key.yml": "44761f1756"
    }
   },
   "cli_apply": {
@@ -20697,7 +20637,7 @@
       "category": "CONFIG_CONSISTENCY",
       "code": "pydantic_model",
       "legacy_code": "C.SCHEMA_DRIFT_HINT",
-      "message": "The YAML already declares the current schema version (2026.6.dev28), so this is not schema drift: the field(s) named above are not accepted at that location. Remove or move them; see the configuration reference at https://docs.suews.io/stable/inputs/yaml/index.html",
+      "message": "The YAML already declares the current schema version (2026.6.dev29), so this is not schema drift: the field(s) named above are not accepted at that location. Remove or move them; see the configuration reference at https://docs.suews.io/stable/inputs/yaml/index.html",
       "rule_id": "pydantic_model",
       "severity": "INFO",
       "site_gridid": null,
@@ -20716,7 +20656,7 @@
     "updated_yaml": "<tmp>/updated_unknown_model_key.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "faf9ceeba8",
+   "envelope_digest": "48fdcf395c",
    "envelope_keys": [
     "data",
     "data.findings",
@@ -20775,7 +20715,7 @@
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "C|ERROR|pydantic_model|model.contrl|||pydantic_model|needs_input|||05f14da627",
-    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||50527aa6f8"
+    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||adb1aefa41"
    ],
    "phases_run": [
     "A",
@@ -20788,9 +20728,9 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_unknown_model_key.json": "b8bd497aae",
-    "report_unknown_model_key.txt": "425bb98da3",
-    "updated_unknown_model_key.yml": "e42593eda7"
+    "report_unknown_model_key.json": "d0be8a90bf",
+    "report_unknown_model_key.txt": "1ca89a229f",
+    "updated_unknown_model_key.yml": "da0cc61864"
    }
   },
   "cli_dev": {
@@ -21221,7 +21161,7 @@
       "category": "CONFIG_CONSISTENCY",
       "code": "pydantic_model",
       "legacy_code": "C.SCHEMA_DRIFT_HINT",
-      "message": "The YAML already declares the current schema version (2026.6.dev28), so this is not schema drift: the field(s) named above are not accepted at that location. Remove or move them; see the configuration reference at https://docs.suews.io/stable/inputs/yaml/index.html",
+      "message": "The YAML already declares the current schema version (2026.6.dev29), so this is not schema drift: the field(s) named above are not accepted at that location. Remove or move them; see the configuration reference at https://docs.suews.io/stable/inputs/yaml/index.html",
       "rule_id": "pydantic_model",
       "severity": "INFO",
       "site_gridid": null,
@@ -21240,7 +21180,7 @@
     "updated_yaml": "<tmp>/updated_unknown_model_key.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "ee0bf3b0c4",
+   "envelope_digest": "71a1ddfd32",
    "envelope_keys": [
     "data",
     "data.findings",
@@ -21296,7 +21236,7 @@
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "C|ERROR|pydantic_model|model.contrl|||pydantic_model|needs_input|||05f14da627",
-    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||50527aa6f8"
+    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||adb1aefa41"
    ],
    "phases_run": [
     "A",
@@ -21309,9 +21249,9 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_unknown_model_key.json": "8f50c91334",
-    "report_unknown_model_key.txt": "0922716509",
-    "updated_unknown_model_key.yml": "7982b09f57"
+    "report_unknown_model_key.json": "3073e9fde7",
+    "report_unknown_model_key.txt": "3cc71bbfb2",
+    "updated_unknown_model_key.yml": "44761f1756"
    }
   },
   "engine": {
@@ -21342,14 +21282,14 @@
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "C|ERROR|pydantic_model|model.contrl|||pydantic_model|needs_input|||05f14da627",
-    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||50527aa6f8"
+    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||adb1aefa41"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "e3a3faddf8",
+   "report_digest": "25103c4be0",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -21384,14 +21324,14 @@
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "C|ERROR|pydantic_model|model.contrl|||pydantic_model|needs_input|||05f14da627",
-    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||50527aa6f8"
+    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||adb1aefa41"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "640a544d30",
+   "report_digest": "708c0e9c22",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -21423,14 +21363,14 @@
     "B|WARNING|land_cover|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "B|WARNING|morphology|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "C|ERROR|pydantic_model|model.contrl|||pydantic_model|needs_input|||05f14da627",
-    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||50527aa6f8"
+    "C|INFO|pydantic_model|schema_version|||pydantic_model|notice|||adb1aefa41"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "e3a3faddf8",
+   "report_digest": "25103c4be0",
    "verdict": "cannot_run",
    "written": {}
   }

@@ -525,7 +525,18 @@ class TestConfigFromDict:
                 {
                     "name": "s1",
                     "gridiv": 1,
-                    "properties": {"lat": 51.5, "lng": 0.1},
+                    "properties": {
+                        "lat": 51.5,
+                        "lng": 0.1,
+                        "alt": 40.0,
+                        "timezone": 0,
+                        "surfacearea": 100.0,
+                        "z": 49.0,
+                        "z0m_in": 1.9,
+                        "zdm_in": 14.2,
+                        "pipecapacity": 100.0,
+                        "runofftowater": 0.1,
+                    },
                 }
             ],
         }
@@ -602,7 +613,18 @@ class TestConfigFromDict:
                 {
                     "name": "s1",
                     "gridiv": 1,
-                    "properties": {"lat": 51.5, "lng": 0.1},
+                    "properties": {
+                        "lat": 51.5,
+                        "lng": 0.1,
+                        "alt": 40.0,
+                        "timezone": 0,
+                        "surfacearea": 100.0,
+                        "z": 49.0,
+                        "z0m_in": 1.9,
+                        "zdm_in": 14.2,
+                        "pipecapacity": 100.0,
+                        "runofftowater": 0.1,
+                    },
                 }
             ],
         }

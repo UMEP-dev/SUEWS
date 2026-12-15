@@ -89,6 +89,14 @@ sites:
     properties:
       lat: {{value: 51.5}}
       lng: {{value: -0.1}}
+      alt: {{value: 40.0}}
+      timezone: {{value: 0}}
+      surfacearea: {{value: 100.0}}
+      z: {{value: 40.0}}
+      z0m_in: {{value: 1.0}}
+      zdm_in: {{value: 5.0}}
+      pipecapacity: {{value: 100.0}}
+      runofftowater: {{value: 0.1}}
 """
 
 
@@ -120,6 +128,14 @@ sites:
     properties:
       lat: {value: 51.5}
       lng: {value: -0.1}
+      alt: {value: 40.0}
+      timezone: {value: 0}
+      surfacearea: {value: 100.0}
+      z: {value: 40.0}
+      z0m_in: {value: 1.0}
+      zdm_in: {value: 5.0}
+      pipecapacity: {value: 100.0}
+      runofftowater: {value: 0.1}
 """
     with temp_config_setup(config, "subdir") as (config_path, _):
         sim = SUEWSSimulation(str(config_path))

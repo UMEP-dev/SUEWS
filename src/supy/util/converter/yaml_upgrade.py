@@ -4582,15 +4582,20 @@ def _with_stebbs_parameters_drop_delta(handler):
 for (_source, _target), _handler in list(_HANDLERS.items()):
     if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
         _HANDLERS[_source, "2026.6.dev27"] = _handler
+        _HANDLERS[_source, "2026.6.dev28"] = _with_stebbs_parameters_drop_delta(_handler)
         _HANDLERS[_source, _target] = _with_stebbs_parameters_drop_delta(_handler)
 _prev_same_version = _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
 _HANDLERS["2026.6.dev27", "2026.6.dev27"] = _prev_same_version
+_HANDLERS["2026.6.dev27", "2026.6.dev28"] = _with_stebbs_parameters_drop_delta(
+    _prev_same_version
+)
 _HANDLERS["2026.6.dev27", CURRENT_SCHEMA_VERSION] = _with_stebbs_parameters_drop_delta(
     _prev_same_version
 )
-_HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = (
-    _with_stebbs_parameters_drop_delta(_prev_same_version)
-)
+_dev28_same = _with_stebbs_parameters_drop_delta(_prev_same_version)
+_HANDLERS["2026.6.dev28", "2026.6.dev28"] = _dev28_same
+_HANDLERS["2026.6.dev28", CURRENT_SCHEMA_VERSION] = _dev28_same
+_HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = _dev28_same
 
 
 def _propagate_2025_10_wallx1_to_roof(cfg: dict) -> dict:

@@ -484,13 +484,25 @@ def test_public_sparse_configuration_can_be_updated_but_not_run(
     """The default public API remains usable without a physical drainage setup."""
     from supy._run_rust import _grid_config_jsons
 
+    site_scalars = {
+        "lat": 51.5,
+        "lng": 0.1,
+        "alt": 40.0,
+        "timezone": 0,
+        "surfacearea": 100.0,
+        "z": 49.0,
+        "z0m_in": 1.9,
+        "zdm_in": 14.2,
+        "pipecapacity": 100.0,
+        "runofftowater": 0.1,
+    }
     payload = {
         "name": "partial configuration",
         "sites": [
             {
                 "name": "survey",
                 "gridiv": 7,
-                "properties": {"lat": 51.5, "lng": 0.1},
+                "properties": dict(site_scalars),
             }
         ],
     }
@@ -509,8 +521,8 @@ def test_public_sparse_configuration_can_be_updated_but_not_run(
         source.write_text(_yaml_dump(payload), encoding="utf-8")
         sim = SUEWSSimulation(source)
     else:
-        # Includes the true default component factories, without fixture values.
-        cfg = SUEWSConfig(sites=[{}])
+        # Includes the true default component factories, without drainage fixture values.
+        cfg = SUEWSConfig(sites=[{"properties": dict(site_scalars)}])
         state = cfg.to_df_state()
         assert state["storedrainprm"].isna().all().all()
         restored = SUEWSConfig.from_df_state(state)

@@ -848,9 +848,11 @@ def _half_configured_dls_result(
 def validate_geographic_parameters(context) -> List[ValidationResult]:
     """Validate site coordinates and related location parameters.
 
-    For each site, latitude ``lat`` and longitude ``lng`` must be present,
-    numeric and within range. A missing ``timezone`` is a warning, because
-    it can be derived from the coordinates. The daylight-saving days
+    For each site, latitude ``lat``, longitude ``lng`` and fixed UTC offset
+    ``timezone`` must be present, numeric and within range; missing or null
+    ``timezone`` is a blocking error, while ``dls_timezone_fix`` proposes the
+    coordinate-derived UTC offset when an explicit ``timezone`` differs from
+    the site's location. The daylight-saving days
     ``startdls`` and ``enddls`` under ``anthropogenic_emissions`` are
     checked as a pair when given; a half-specified pair, or a location
     whose daylight-saving schedule has more than one period in the year,
@@ -981,13 +983,16 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
         if timezone is None:
             results.append(
                 ValidationResult(
-                    status="WARNING",
+                    status="ERROR",
                     category="GEOGRAPHY",
                     parameter="timezone",
                     site_index=site_idx,
                     site_gridid=site_gridid,
-                    message="Timezone parameter is missing - will be calculated automatically from latitude and longitude (see updated parameters)",
-                    suggested_value="Timezone will be set based on your coordinates. You can also manually set the timezone value if you prefer a specific UTC offset",
+                    message="Timezone is missing or null",
+                    suggested_value=(
+                        "Set the fixed standard-time UTC offset in hours "
+                        "(for example, 0 for UTC or 1 for CET)"
+                    ),
                 )
             )
 
@@ -1650,7 +1655,7 @@ def validate_output_daylight(context: ValidationContext) -> list[ValidationResul
         clocks.append(
             OutputSiteClock(
                 site.model_name,
-                read_field(props, "timezone", default=0).or_none(),
+                read_field(props, "timezone").or_none(),
                 read_scalar(anthro, "startdls"),
                 read_scalar(anthro, "enddls"),
             )

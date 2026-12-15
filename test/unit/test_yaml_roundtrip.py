@@ -93,15 +93,17 @@ class TestSiteLongitudeInput:
         if key == "lon":
             with pytest.raises(ValueError, match=r"sites\[gridiv=1\]\.properties\.lon"):
                 self._load(sample_config_dict, tmp_path, entry)
+        elif key is None:
+            with pytest.raises(ValueError, match=r"sites\[gridiv=1\]\.properties\.lng"):
+                self._load(sample_config_dict, tmp_path, entry)
         else:
             config = self._load(sample_config_dict, tmp_path, entry)
-            expected = -0.13 if key is None else value
             longitude = config.sites[0].properties.lng
-            assert getattr(longitude, "value", longitude) == pytest.approx(expected)
+            assert getattr(longitude, "value", longitude) == pytest.approx(value)
             resolved = _load_yaml(config_to_engine_yaml(config))["sites"][0]["properties"]
             assert "lon" not in resolved
             longitude = resolved["lng"]
-            assert (longitude["value"] if isinstance(longitude, dict) else longitude) == pytest.approx(expected)
+            assert (longitude["value"] if isinstance(longitude, dict) else longitude) == pytest.approx(value)
         assert sample_config_dict == original
 
     @pytest.mark.parametrize("entry", ["dict", "yaml"])

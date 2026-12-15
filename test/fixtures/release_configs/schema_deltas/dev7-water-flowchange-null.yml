@@ -3,6 +3,14 @@ schema_version: 2026.6.dev7
 sites:
   - name: water-flowchange
     properties:
+      lat: {value: 51.5}
+      lng: {value: -0.13}
+      alt: {value: 40.0}
+      timezone: {value: 0.0}
+      surfacearea: {value: 10000.0}
+      z: {value: 10.0}
+      z0m_in: {value: 1.0}
+      zdm_in: {value: 5.0}
       land_cover:
         paved:
           sfr: {value: 0.0}

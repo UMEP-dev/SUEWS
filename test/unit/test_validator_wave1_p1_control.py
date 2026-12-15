@@ -29,6 +29,19 @@ from supy.data_model.validation.rules.hard_invariants import (
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
 RADIATION = "net_radiation_observed_ldown_sample_forcing"
+_SITE_SCALARS = {
+    "lat": 51.5,
+    "lng": -0.1,
+    "alt": 40.0,
+    "timezone": 0,
+    "surfacearea": 100.0,
+    "z": 40.0,
+    "z0m_in": 1.0,
+    "zdm_in": 5.0,
+    "pipecapacity": 100.0,
+    "runofftowater": 0.1,
+}
+_MINIMAL_SITE = {"properties": _SITE_SCALARS}
 
 
 def _findings(rule, control, *, sites=None, radiation=3):
@@ -129,7 +142,7 @@ def test_frequency_applies_reports(freq, match):
 def test_frequency_applies_quiet(freq):
     control = {"output": {"freq": freq}}
     check_output_frequency_timestep(freq, 300)
-    SUEWSConfig(sites=[{}], model={"control": control})
+    SUEWSConfig(sites=[_MINIMAL_SITE], model={"control": control})
     assert not _findings("output_frequency_timestep", control)
 
 
@@ -167,6 +180,7 @@ def test_daylight_applies_quiet():
         {
             "name": "East",
             "properties": {
+                **_SITE_SCALARS,
                 "timezone": 1,
                 "anthropogenic_emissions": {"startdls": {"value": 86}, "enddls": 303},
             },
@@ -191,7 +205,7 @@ def test_radiation_applies_reports(filename):
     assert message and "observed Ldown" in message
     with pytest.warns(UserWarning, match="observed Ldown") as caught:
         SUEWSConfig(
-            sites=[{}],
+            sites=[_MINIMAL_SITE],
             model={"control": control, "physics": {"net_radiation": radiation}},
         )
     assert message in [str(w.message) for w in caught]
@@ -205,7 +219,8 @@ def test_radiation_applies_quiet():
     with warnings.catch_warnings():
         warnings.filterwarnings("error", message=".*observed Ldown.*")
         SUEWSConfig(
-            sites=[{}], model={"control": control, "physics": {"net_radiation": 1}}
+            sites=[_MINIMAL_SITE],
+            model={"control": control, "physics": {"net_radiation": 1}},
         )
     assert not _findings(RADIATION, control, radiation={"value": 1})
 

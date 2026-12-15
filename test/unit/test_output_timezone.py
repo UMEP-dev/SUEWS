@@ -41,8 +41,24 @@ def _timestamps(df_output):
     return list(df_output.index.get_level_values("datetime"))
 
 
+_MINIMAL_SITE = {
+    "properties": {
+        "lat": 51.5,
+        "lng": -0.1,
+        "alt": 40.0,
+        "timezone": 0,
+        "surfacearea": 100.0,
+        "z": 40.0,
+        "z0m_in": 1.0,
+        "zdm_in": 5.0,
+        "pipecapacity": 100.0,
+        "runofftowater": 0.1,
+    }
+}
+
+
 def test_output_timestamp_reference_defaults_to_follow():
-    config = SUEWSConfig(sites=[{}])
+    config = SUEWSConfig(sites=[_MINIMAL_SITE])
 
     assert (
         config.model.control.output.timestamp_reference
@@ -61,7 +77,7 @@ def test_output_timestamp_reference_values_are_stable():
 
 def test_yaml_output_timestamp_reference_loads():
     config = SUEWSConfig(
-        sites=[{}],
+        sites=[_MINIMAL_SITE],
         model={
             "control": {
                 "forcing": {"timestamp_reference": "utc"},
@@ -79,7 +95,7 @@ def test_yaml_output_timestamp_reference_loads():
 def test_daylight_requires_dls_window():
     with pytest.raises(ValueError, match="timestamp_reference='daylight' requires"):
         SUEWSConfig(
-            sites=[{}],
+            sites=[_MINIMAL_SITE],
             model={"control": {"output": {"timestamp_reference": "daylight"}}},
         )
 
@@ -87,7 +103,7 @@ def test_daylight_requires_dls_window():
 def test_local_standard_time_zero_offset_warns():
     with pytest.warns(UserWarning, match="zero UTC offset"):
         SUEWSConfig(
-            sites=[{}],
+            sites=[_MINIMAL_SITE],
             model={
                 "control": {"output": {"timestamp_reference": "local_standard_time"}}
             },
@@ -509,7 +525,7 @@ def test_output_object_passes_forcing_reference_to_save_backend(
     tmp_path: Path, monkeypatch
 ):
     config = SUEWSConfig(
-        sites=[{}],
+        sites=[_MINIMAL_SITE],
         model={
             "control": {
                 "forcing": {"timestamp_reference": "utc"},

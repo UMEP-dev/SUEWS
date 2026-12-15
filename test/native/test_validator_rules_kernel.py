@@ -214,6 +214,18 @@ def test_irrigation_window_pairing_enforced_when_active_and_skipped_when_inactiv
     irr_only = IrrigationParams(ie_start=ie_start, ie_end=ie_end)
     assert irr_only is not None
 
+    site_scalars = {
+        "lat": 51.5,
+        "lng": -0.1,
+        "alt": 40.0,
+        "timezone": 0,
+        "surfacearea": 100.0,
+        "z": 49.0,
+        "z0m_in": 1.9,
+        "zdm_in": 14.2,
+        "pipecapacity": 100.0,
+        "runofftowater": 0.1,
+    }
     active_daywat = WeeklyProfile(monday=1.0)
     with pytest.raises(
         ValidationError, match="Both ie_start and ie_end must be specified together"
@@ -223,9 +235,10 @@ def test_irrigation_window_pairing_enforced_when_active_and_skipped_when_inactiv
             sites=[
                 Site(
                     properties=SiteProperties(
+                        **site_scalars,
                         irrigation=IrrigationParams(
                             ie_start=ie_start, ie_end=ie_end, daywat=active_daywat
-                        )
+                        ),
                     )
                 )
             ],
@@ -237,9 +250,10 @@ def test_irrigation_window_pairing_enforced_when_active_and_skipped_when_inactiv
         sites=[
             Site(
                 properties=SiteProperties(
+                    **site_scalars,
                     irrigation=IrrigationParams(
                         ie_start=ie_start, ie_end=ie_end, daywat=active_daywat
-                    )
+                    ),
                 )
             )
         ],
@@ -252,7 +266,8 @@ def test_irrigation_window_pairing_enforced_when_active_and_skipped_when_inactiv
         sites=[
             Site(
                 properties=SiteProperties(
-                    irrigation=IrrigationParams(ie_start=ie_start, ie_end=ie_end)
+                    **site_scalars,
+                    irrigation=IrrigationParams(ie_start=ie_start, ie_end=ie_end),
                 )
             )
         ],
@@ -321,7 +336,19 @@ def test_irrigation_window_pairing_enforced_when_active_and_skipped_when_inactiv
 
 def test_validate_doy_parameters_catches_post_load_unpaired_irrigation() -> None:
     """Post-construction mutation leaving only one irrigation DOY fails iff modelled irrigation is active."""
-    cfg_active = SUEWSConfig(sites=[Site()])
+    site_scalars = {
+        "lat": 51.5,
+        "lng": -0.1,
+        "alt": 40.0,
+        "timezone": 0,
+        "surfacearea": 100.0,
+        "z": 49.0,
+        "z0m_in": 1.9,
+        "zdm_in": 14.2,
+        "pipecapacity": 100.0,
+        "runofftowater": 0.1,
+    }
+    cfg_active = SUEWSConfig(sites=[Site(properties=SiteProperties(**site_scalars))])
     cfg_active.sites[0].properties.irrigation.daywat.monday = 1.0
     cfg_active.sites[0].properties.irrigation.ie_start = 120
     with pytest.raises(
@@ -329,7 +356,7 @@ def test_validate_doy_parameters_catches_post_load_unpaired_irrigation() -> None
     ):
         cfg_active.validate_doy_parameters()
 
-    cfg_inactive = SUEWSConfig(sites=[Site()])
+    cfg_inactive = SUEWSConfig(sites=[Site(properties=SiteProperties(**site_scalars))])
     cfg_inactive.sites[0].properties.irrigation.ie_start = 120
     cfg_inactive.validate_doy_parameters()
 

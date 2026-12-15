@@ -301,6 +301,20 @@ def test_validate_lai_ranges_none_values():
     assert has_issues is False
 
 
+_SITE_SCALARS = {
+    "lat": 51.5,
+    "lng": -0.1,
+    "alt": 40.0,
+    "timezone": 0,
+    "surfacearea": 100.0,
+    "z": 40.0,
+    "z0m_in": 1.0,
+    "zdm_in": 5.0,
+    "pipecapacity": 100.0,
+    "runofftowater": 0.1,
+}
+
+
 def test_auto_albedo_trees_follow_lai_relation():
     """Test tree albedo follows the direct LAI-albedo relationship.
 
@@ -324,7 +338,7 @@ def test_auto_albedo_trees_follow_lai_relation():
         lai=LAIParams(lai_min=2.0, lai_max=4.0),
     )
     land_cover = LandCover(evetr=evetr_props, dectr=dectr_props)
-    site_props = SiteProperties(land_cover=land_cover)
+    site_props = SiteProperties(land_cover=land_cover, **_SITE_SCALARS)
 
     evetr_state = InitialStateEvetr(alb_id=None, lai_id=1.0)
     dectr_state = InitialStateDectr(alb_id=None, lai_id=4.0)
@@ -355,7 +369,7 @@ def test_auto_albedo_grass_reversed_relation():
         lai=LAIParams(lai_min=0.5, lai_max=2.5),
     )
     land_cover = LandCover(grass=grass_props)
-    site_props = SiteProperties(land_cover=land_cover)
+    site_props = SiteProperties(land_cover=land_cover, **_SITE_SCALARS)
 
     grass_state_low = InitialStateGrass(alb_id=None, lai_id=0.5)
     grass_state_high = InitialStateGrass(alb_id=None, lai_id=2.5)
@@ -382,7 +396,7 @@ def test_auto_albedo_preserves_user_value():
         alb_max=0.3,
         lai=LAIParams(lai_min=1.0, lai_max=3.0),
     )
-    site_props = SiteProperties(land_cover=LandCover(evetr=evetr_props))
+    site_props = SiteProperties(land_cover=LandCover(evetr=evetr_props), **_SITE_SCALARS)
     evetr_state = InitialStateEvetr(alb_id=0.28, lai_id=2.0)
     site = Site(
         properties=site_props,
@@ -401,7 +415,7 @@ def test_validate_albedo_id_within_range():
         alb_max=0.2,
         lai=LAIParams(lai_min=1.0, lai_max=3.0),
     )
-    site_props = SiteProperties(land_cover=LandCover(evetr=evetr_props))
+    site_props = SiteProperties(land_cover=LandCover(evetr=evetr_props), **_SITE_SCALARS)
     evetr_state = InitialStateEvetr(alb_id=0.5, lai_id=2.0)
     site = Site(
         properties=site_props,
@@ -427,7 +441,9 @@ def test_relax_initial_albedo_bounds_allows_legacy_out_of_range():
         lai=LAIParams(lai_min=1.0, lai_max=3.0),
     )
     site = Site(
-        properties=SiteProperties(land_cover=LandCover(evetr=evetr_props)),
+        properties=SiteProperties(
+            land_cover=LandCover(evetr=evetr_props), **_SITE_SCALARS
+        ),
         initial_states=InitialStates(
             evetr=InitialStateEvetr(alb_id=0.10, lai_id=2.0)
         ),
@@ -466,7 +482,7 @@ def test_auto_albedo_midrange_interpolation():
         lai=LAIParams(lai_min=0.5, lai_max=2.5),
     )
     land_cover = LandCover(evetr=evetr_props, grass=grass_props)
-    site_props = SiteProperties(land_cover=land_cover)
+    site_props = SiteProperties(land_cover=land_cover, **_SITE_SCALARS)
 
     evetr_state = InitialStateEvetr(alb_id=None, lai_id=2.0)
     grass_state = InitialStateGrass(alb_id=None, lai_id=1.5)
@@ -491,7 +507,7 @@ def test_auto_albedo_clamps_lai_outside_range():
         lai=LAIParams(lai_min=2.0, lai_max=4.0),
     )
     land_cover = LandCover(evetr=evetr_props)
-    site_props = SiteProperties(land_cover=land_cover)
+    site_props = SiteProperties(land_cover=land_cover, **_SITE_SCALARS)
 
     # LAI below laimin -> clamped to ratio=0 -> alb_min
     evetr_below = InitialStateEvetr(alb_id=None, lai_id=0.5)
@@ -531,7 +547,7 @@ def test_auto_albedo_zero_lai_range():
         lai=LAIParams(lai_min=1.5, lai_max=1.5),
     )
     land_cover = LandCover(evetr=evetr_props, grass=grass_props)
-    site_props = SiteProperties(land_cover=land_cover)
+    site_props = SiteProperties(land_cover=land_cover, **_SITE_SCALARS)
     evetr_state = InitialStateEvetr(alb_id=None, lai_id=2.0)
     grass_state = InitialStateGrass(alb_id=None, lai_id=1.5)
     initial_states = InitialStates(evetr=evetr_state, grass=grass_state)
@@ -551,7 +567,7 @@ def test_auto_albedo_with_refvalue_inputs():
         lai=LAIParams(lai_min=1.0, lai_max=3.0),
     )
     land_cover = LandCover(evetr=evetr_props)
-    site_props = SiteProperties(land_cover=land_cover)
+    site_props = SiteProperties(land_cover=land_cover, **_SITE_SCALARS)
 
     evetr_state = InitialStateEvetr(alb_id=None, lai_id=RefValue(value=2.0))
     site = Site(
@@ -4734,8 +4750,13 @@ sites:
       lat: {value: 51.5}
       lng: {value: -0.1}
       alt: {value: 50.0}
+      timezone: {value: 0}
       surfacearea: {value: 100000.0}
       z: {value: 100.0}
+      z0m_in: {value: 1.0}
+      zdm_in: {value: 5.0}
+      pipecapacity: {value: 100.0}
+      runofftowater: {value: 0.1}
       land_cover:
         paved:
           sfr: {value: 0.5}
@@ -4811,8 +4832,13 @@ sites:
       lat: {value: 51.5}
       lng: {value: -0.1}
       alt: {value: 50.0}
+      timezone: {value: 0}
       surfacearea: {value: 100000.0}
       z: {value: 100.0}
+      z0m_in: {value: 1.0}
+      zdm_in: {value: 5.0}
+      pipecapacity: {value: 100.0}
+      runofftowater: {value: 0.1}
       land_cover:
         paved:
           sfr: {value: 0.5}
@@ -4899,8 +4925,13 @@ sites:
       lat: {value: 51.5}
       lng: {value: -0.1}
       alt: {value: 50.0}
+      timezone: {value: 0}
       surfacearea: {value: 100000.0}
       z: {value: 100.0}
+      z0m_in: {value: 1.0}
+      zdm_in: {value: 5.0}
+      pipecapacity: {value: 100.0}
+      runofftowater: {value: 0.1}
       conductance:
         g_max: {value: 3.5}
         g_k: {value: 200.0}

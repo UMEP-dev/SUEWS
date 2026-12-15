@@ -76,6 +76,19 @@ from supy.data_model.configuration.migration import get_older_target_warning
 class TestSchemaVersioning:
     """Test suite for YAML configuration schema versioning."""
 
+    _MINIMAL_SITE_PROPS = {
+        "lat": 51.5,
+        "lng": -0.1,
+        "alt": 40.0,
+        "timezone": 0,
+        "surfacearea": 100.0,
+        "z": 40.0,
+        "z0m_in": 1.0,
+        "zdm_in": 5.0,
+        "pipecapacity": 100.0,
+        "runofftowater": 0.1,
+    }
+
     def test_config_with_schema_version(self):
         """Accept current labels and refuse unknown labels on construction."""
         config_data = {
@@ -83,7 +96,13 @@ class TestSchemaVersioning:
             "schema_version": "1.0",
             "description": "Test configuration",
             "model": {},
-            "sites": [{"name": "test_site", "gridiv": 1}],
+            "sites": [
+                {
+                    "name": "test_site",
+                    "gridiv": 1,
+                    "properties": dict(self._MINIMAL_SITE_PROPS),
+                }
+            ],
         }
 
         with pytest.raises(ValueError, match="no SUEWS release"):
@@ -97,7 +116,13 @@ class TestSchemaVersioning:
             "name": "test_config",
             "description": "Test configuration",
             "model": {},
-            "sites": [{"name": "test_site", "gridiv": 1}],
+            "sites": [
+                {
+                    "name": "test_site",
+                    "gridiv": 1,
+                    "properties": dict(self._MINIMAL_SITE_PROPS),
+                }
+            ],
         }
 
         config = SUEWSConfig(**config_data)
@@ -302,6 +327,7 @@ class TestSchemaMigration:
         with pytest.raises(ValueError, match="No migration path available"):
             migrator.migrate(payload, from_version="2025.11.20", to_version="2026.1")
 
+    @pytest.mark.medium
     def test_calver_migration_applies_structural_renames(self):
         """Migrating 2025.11 -> 2026.4 applies the registered renames rather
         than falling through to the generic label-only migration (gh#1304).
@@ -805,3 +831,45 @@ def test_r6_ambiguity_names_the_convert_command(tmp_path):
     retry = runner.invoke(cli, ["schema", "migrate", "-f", "2025.10.15", "--dry-run", str(source)])
     assert retry.exit_code == 0, retry.output
     assert not source.with_suffix(".migrated.yml").exists()
+
+
+def test_dev29_minimal_example_validates_with_suews_config():
+    """The current JSON Schema minimal example must load through SUEWSConfig (gh#2856)."""
+    from supy.data_model.configuration.publisher import generate_json_schema
+
+    schema = generate_json_schema(CURRENT_SCHEMA_VERSION)
+    example = schema["examples"][0]
+    config = SUEWSConfig.from_dict(example)
+    assert config.schema_version == CURRENT_SCHEMA_VERSION
+
+
+def test_historical_dev28_schema_restores_site_scalar_defaults():
+    """Published 2026.6.dev28 JSON Schema restores pre-dev29 defaults and non-null types."""
+    from supy.data_model.configuration.publisher import generate_json_schema
+
+    dev28_props = generate_json_schema("2026.6.dev28")["$defs"]["SiteProperties"][
+        "properties"
+    ]
+    dev29_props = generate_json_schema("2026.6.dev29")["$defs"]["SiteProperties"][
+        "properties"
+    ]
+    expected_dev28_defaults = {
+        "lat": 51.5,
+        "lng": -0.13,
+        "alt": 40.0,
+        "timezone": 0.0,
+        "surfacearea": 10000.0,
+        "z": 10.0,
+        "z0m_in": 1.0,
+        "zdm_in": 5.0,
+        "pipecapacity": 100.0,
+        "runofftowater": 0.0,
+    }
+    for name, expected_default in expected_dev28_defaults.items():
+        field28 = dev28_props[name]
+        assert field28["default"] == expected_default
+        assert {"type": "null"} not in field28.get("anyOf", [])
+
+        field29 = dev29_props[name]
+        assert field29["default"] is None
+        assert {"type": "null"} in field29.get("anyOf", [])

@@ -2662,6 +2662,8 @@ class TestPhaseCPydanticValidation(TestProcessorFixtures):
                         "z": {"value": 10.0},
                         "z0m_in": {"value": 0.1},
                         "zdm_in": {"value": 1.0},
+                        "pipecapacity": {"value": 100.0},
+                        "runofftowater": {"value": 0.1},
                         "land_cover": {
                             "paved": {"sfr": {"value": 0.5}},
                             "bldgs": {"sfr": {"value": 0.5}},
@@ -2749,6 +2751,8 @@ class TestPhaseCPydanticValidation(TestProcessorFixtures):
                         "z": {"value": 10.0},
                         "z0m_in": {"value": 0.1},
                         "zdm_in": {"value": 1.0},
+                        "pipecapacity": {"value": 100.0},
+                        "runofftowater": {"value": 0.1},
                         "land_cover": {
                             "bldgs": {
                                 "sfr": {"value": 0.6}

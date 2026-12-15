@@ -247,6 +247,131 @@ def _unread_at_position(key: str) -> list[Case]:
     ]
 
 
+def _bioco2_fallback_mutator(surf: str, *, sentinel: bool) -> Mutator:
+    """Zero out earlier vegetated surface(s), optionally adding a ``-999`` sentinel."""
+
+    def mutate(data: dict[str, Any]) -> None:
+        lc = data["sites"][0]["properties"]["land_cover"]
+        evetr_sfr = lc["evetr"]["sfr"]["value"]
+        lc["evetr"]["sfr"]["value"] = 0.0
+        lc["paved"]["sfr"]["value"] += evetr_sfr
+        if surf == "grass":
+            dectr_sfr = lc["dectr"]["sfr"]["value"]
+            lc["dectr"]["sfr"]["value"] = 0.0
+            lc["paved"]["sfr"]["value"] += dectr_sfr
+        if sentinel:
+            lc["evetr"]["alpha_bio_co2"] = {"value": -999.0}
+
+    return mutate
+
+
+def _bioco2_enh_vegetated(key: str) -> list[Case]:
+    cls, field = key.split(".")
+    cases = []
+    for surf in LAND_COVER[cls]:
+        if surf == "evetr":
+            continue
+        path = _lc(surf, field)
+        cases.extend([
+            Case(
+                key,
+                f"{surf}, general model (32) absent evergreen with -999 sentinel",
+                BASE,
+                _chain(
+                    _point_source,
+                    _physics(emissions={"value": 32}),
+                    _bioco2_fallback_mutator(surf, sentinel=True),
+                ),
+                path,
+                True,
+            ),
+            Case(
+                key,
+                f"{surf}, general model (32) absent evergreen with valid legacy coefficients",
+                BASE,
+                _chain(
+                    _point_source,
+                    _physics(emissions={"value": 32}),
+                    _bioco2_fallback_mutator(surf, sentinel=False),
+                ),
+                path,
+                False,
+            ),
+            Case(
+                key,
+                f"{surf}, rectangular hyperbola (12)",
+                BASE,
+                _chain(_point_source, _physics(emissions={"value": 12})),
+                path,
+                False,
+            ),
+        ])
+    return cases
+
+
+def _ohm_thresholds_gated(key: str) -> list[Case]:
+    cls, field = key.split(".")
+    wet_dry_surfaces = {"evetr", "dectr", "grass", "bsoil"}
+    cases = []
+    for surf in LAND_COVER[cls]:
+        if field == "ohm_threshold_wet_dry" and surf not in wet_dry_surfaces:
+            continue
+        path = _lc(surf, field)
+        # Rejected under OHM (1) and DyOHM (6); accepted under observed (0) and EHC (5).
+        cases.append(
+            Case(
+                key,
+                f"{surf}, OHM (1)",
+                BASE,
+                _physics(storage_heat={"value": 1}),
+                path,
+                True,
+            )
+        )
+        cases.append(
+            Case(
+                key,
+                f"{surf}, DyOHM (6)",
+                BASE,
+                _physics(storage_heat={"value": 6}),
+                path,
+                True,
+            )
+        )
+        cases.append(
+            Case(
+                key,
+                f"{surf}, observed (0)",
+                BASE,
+                _physics(storage_heat={"value": 0}),
+                path,
+                False,
+            )
+        )
+        cases.append(
+            Case(
+                key,
+                f"{surf}, EHC (5)",
+                EHC_SPARTACUS,
+                _physics(storage_heat={"value": 5}),
+                path,
+                False,
+            )
+        )
+        if surf == "bldgs" and field == "ohm_threshold_summer_winter":
+            cases.append(
+                Case(
+                    key,
+                    "bldgs, STEBBS storage heat (7)",
+                    EHC_SPARTACUS,
+                    _physics(storage_heat={"value": 7}),
+                    path,
+                    False,
+                )
+            )
+    return cases
+
+
 def _bioco2_enh_evergreen(key: str) -> list[Case]:
     _, field = key.split(".")
     path = _lc("evetr", field)
@@ -305,6 +430,78 @@ def _stebbs_cases(key: str, section: str) -> list[Case]:
     _, field = key.split(".")
     path = ("sites", 0, "properties", section, field)
     capacitance = CAPACITANCE_ONLY.get(field, 0)
+    if field == "temperature_air_annual_mean":
+        cases = [
+            Case(
+                key,
+                "STEBBS on, OHM",
+                BASE,
+                _stebbs(enabled=True, capacitance=0),
+                path,
+                True,
+            ),
+            Case(
+                key,
+                "STEBBS off, observed (0, reads deep_soil_temperature)",
+                BASE,
+                _chain(_stebbs(enabled=False), _physics(storage_heat={"value": 0})),
+                path,
+                True,
+            ),
+            Case(
+                key,
+                "STEBBS off, AnOHM (3, reads deep_soil_temperature)",
+                BASE,
+                _chain(_stebbs(enabled=False), _physics(storage_heat={"value": 3})),
+                path,
+                True,
+            ),
+            Case(
+                key,
+                "STEBBS off, EHC explicit (5, coupling=0)",
+                BASE,
+                _chain(
+                    _stebbs(enabled=False),
+                    _physics(
+                        storage_heat={"value": 5},
+                        ehc_surface_coupling={"value": 0},
+                    ),
+                ),
+                path,
+                True,
+            ),
+            Case(
+                key,
+                "STEBBS off, EHC implicit (5, coupling=1)",
+                BASE,
+                _chain(
+                    _stebbs(enabled=False),
+                    _physics(
+                        storage_heat={"value": 5},
+                        ehc_surface_coupling={"value": 1},
+                    ),
+                ),
+                path,
+                True,
+            ),
+            Case(
+                key,
+                "STEBBS off, ordinary OHM (1, skips Ts_*_dyohm)",
+                BASE,
+                _stebbs(enabled=False),
+                path,
+                False,
+            ),
+            Case(
+                key,
+                "STEBBS off, DyOHM-building (8)",
+                BASE,
+                _chain(_stebbs(enabled=False), _physics(storage_heat={"value": 8})),
+                path,
+                False,
+            ),
+        ]
+        return cases
     cases = [
         Case(
             key,
@@ -707,6 +904,16 @@ WITNESS_GROUPS: dict[str, tuple[str, Callable[[str], list[Case]], bool]] = {
     "nullable_bioco2_enh_evergreen": (
         "optional_ref_with_default",
         _bioco2_enh_evergreen,
+        True,
+    ),
+    "nullable_bioco2_enh_vegetated": (
+        "optional_ref_with_default",
+        _bioco2_enh_vegetated,
+        True,
+    ),
+    "nullable_ohm_thresholds_gated": (
+        "optional_ref_with_default",
+        _ohm_thresholds_gated,
         True,
     ),
     "nullable_initial_temperature_gated": (

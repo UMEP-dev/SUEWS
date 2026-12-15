@@ -25,6 +25,7 @@ from ...core.type import resolve_emissions_code
 from ..core.yaml_helpers import get_ref_or_bare
 from ..pipeline.document import unwrap_entry
 from ..required_fields import (
+    ANOHM_FIELDS,
     BIOGENIC_CO2_ENH_FIELDS,
     BIOGENIC_CO2_ENH_SURFACE,
     BIOGENIC_CO2_NON_NULL_FAMILIES,
@@ -42,6 +43,7 @@ from ..rules.engine_contract_kernels import (
     active_fraction,
     day_profile_null_issues,
     defaulted_null_issues,
+    is_valid_bioco2_number,
     storage_fields,
     storage_method,
 )
@@ -219,6 +221,25 @@ def validate_drainage_blocks_present(context) -> list[ValidationResult]:
 # ---------------------------------------------------------------------------
 
 
+def _bioco2_all_valid(props: Mapping[str, Any], surf_name: str) -> bool:
+    if surf_name not in BIOGENIC_CO2_SURFACES:
+        return True
+    for key in ("alpha_bio_co2", "beta_bio_co2", "theta_bio_co2"):
+        if key not in props or _is_null_entry(props, key):
+            return False
+        if not is_valid_bioco2_number(model_number(get_ref_or_bare(props, key))):
+            return False
+    if surf_name == BIOGENIC_CO2_ENH_SURFACE:
+        for key in BIOGENIC_CO2_ENH_FIELDS:
+            if key not in props:
+                continue
+            if _is_null_entry(props, key):
+                return False
+            if not is_valid_bioco2_number(model_number(get_ref_or_bare(props, key))):
+                return False
+    return True
+
+
 def _defaulted_sites(
     view: TypedConfigView, blocked, storage_code
 ) -> Iterable[SiteDefaultedNulls]:
@@ -227,8 +248,6 @@ def _defaulted_sites(
         for surf_name in LAND_COVER_SURFACES:
             bio_candidates = (
                 (*BIOGENIC_CO2_NON_NULL_FAMILIES, *BIOGENIC_CO2_ENH_FIELDS)
-                if surf_name == BIOGENIC_CO2_ENH_SURFACE
-                else BIOGENIC_CO2_NON_NULL_FAMILIES
                 if surf_name in BIOGENIC_CO2_SURFACES
                 else ()
             )
@@ -240,14 +259,17 @@ def _defaulted_sites(
             storage = tuple(
                 field
                 for field in storage_fields(storage_code, surf_name)
-                if (site.index, f"storage_heat.{surf_name}") not in blocked
+                if (
+                    field not in ANOHM_FIELDS
+                    or (site.index, f"storage_heat.{surf_name}") not in blocked
+                )
                 and (site.index, f"storage_heat.{surf_name}.{field}") not in blocked
             )
             props = surface_properties(site, surf_name)
             if props is None:
                 continue
             # Keep vegetated surfaces in the map even if their own null fields are
-            # blocked so ``veg_total`` remains accurate for evergreen checks.
+            # blocked so ``veg_total`` and fallback checks remain accurate.
             if not bio and not storage and surf_name not in BIOGENIC_CO2_SURFACES:
                 continue
             fields = bio + storage
@@ -261,9 +283,12 @@ def _defaulted_sites(
                 null_fields=frozenset(
                     name for name in fields if _is_null_entry(props, name)
                 ),
+                bioco2_all_valid=_bioco2_all_valid(props, surf_name),
             )
         yield SiteDefaultedNulls(
-            index=site.index, name=_site_name(site), surfaces=surfaces
+            index=site.index,
+            name=_site_name(site),
+            surfaces=surfaces,
         )
 
 

@@ -55,6 +55,7 @@ from supy.data_model.validation.required_fields import (
     BUILDING_REQUIRED_PROVIDED_FAI,
     CO2_ONLY_SCALARS,
     CO2_POINT_SOURCE_REQUIRED,
+    CO2_TRAFFIC_TYPE_SCALAR,
     CO2_VEHICLE_ENERGY_SCALAR,
     CONDUCTANCE_REQUIRED,
     DECIDUOUS_REQUIRED,
@@ -131,6 +132,7 @@ RULE_FIELDS_BY_MODEL = {
     ),
     "CO2Params": (
         *CO2_ONLY_SCALARS,
+        CO2_TRAFFIC_TYPE_SCALAR,
         CO2_VEHICLE_ENERGY_SCALAR,
         *HEAT_METABOLISM_SCALARS,
     ),
@@ -1024,11 +1026,11 @@ def test_required_when_returns_condition_or_empty() -> None:
     assert required_when("BldgsProperties", "bldgh").startswith(
         "buildings are present"
     )
-    # store_cap (derived) and store_max (unread fallback) are not in DOC_REQUIRED_WHEN,
-    # and type_traffic_rate is not yet enforced in Python SUEWSConfig.
+    # store_cap (derived) and store_max (unread fallback) are not in DOC_REQUIRED_WHEN;
+    # type_traffic_rate is enforced under detailed emissions (units digit 4-6).
     assert not required_when("StorageDrainParams", "store_cap")
     assert not required_when("StorageDrainParams", "store_max")
-    assert not required_when("CO2Params", "type_traffic_rate")
+    assert "units digit ``4``-``6``" in required_when("CO2Params", "type_traffic_rate")
     assert not required_when("LAIParams", "not_a_field")
 
 

@@ -138,6 +138,8 @@ from .state import SOILSTORE_DRY_START_MM, validate_sdd_id
 
 from ..validation.core.yaml_helpers import unwrap_value as _unwrap_value
 from ..validation.required_fields import (
+    BIOGENIC_CO2_ENH_FIELDS,
+    BIOGENIC_CO2_ENH_SURFACE,
     BIOGENIC_CO2_REQUIRED,
     BIOGENIC_CO2_SURFACES,
     BUILDING_PRESENT_SFR_TOL,
@@ -148,6 +150,7 @@ from ..validation.required_fields import (
     CO2_POINT_SOURCE_METHOD_DIGITS,
     CO2_POINT_SOURCE_METHOD_FAMILIES,
     CO2_POINT_SOURCE_REQUIRED,
+    CO2_TRAFFIC_TYPE_SCALAR,
     CO2_VEHICLE_ENERGY_SCALAR,
     CONDUCTANCE_REQUIRED,
     DECIDUOUS_REQUIRED,
@@ -6136,6 +6139,7 @@ class SUEWSConfig(DataModelBase):
             SiteDefaultedNulls,
             SurfaceNulls,
             defaulted_null_issues,
+            is_valid_bioco2_number,
         )
 
         physics = getattr(getattr(self, "model", None), "physics", None)
@@ -6145,6 +6149,17 @@ class SUEWSConfig(DataModelBase):
 
         def _is_null(raw: Any) -> bool:
             return raw is None or (isinstance(raw, RefValue) and raw.value is None)
+
+        def _bioco2_all_valid(surface: Any, surf_name: str) -> bool:
+            if surf_name not in BIOGENIC_CO2_SURFACES:
+                return True
+            keys = ("alpha_bio_co2", "beta_bio_co2", "theta_bio_co2")
+            if surf_name == BIOGENIC_CO2_ENH_SURFACE:
+                keys += BIOGENIC_CO2_ENH_FIELDS
+            return all(
+                is_valid_bioco2_number(_unwrap_value(getattr(surface, k, None)))
+                for k in keys
+            )
 
         sites = []
         for i, site in enumerate(self.sites):
@@ -6166,6 +6181,7 @@ class SUEWSConfig(DataModelBase):
                         for name in DEFAULTED_NULL_FIELDS
                         if _is_null(getattr(surface, name, None))
                     ),
+                    bioco2_all_valid=_bioco2_all_valid(surface, surf_name),
                 )
             sites.append(
                 SiteDefaultedNulls(
@@ -6400,6 +6416,11 @@ class SUEWSConfig(DataModelBase):
             *(
                 (CO2_VEHICLE_ENERGY_SCALAR,)
                 if co2_on or method % 10 in QF_STATISTICAL_HEAT_DIGITS
+                else ()
+            ),
+            *(
+                (CO2_TRAFFIC_TYPE_SCALAR,)
+                if method is None or method % 10 in QF_STATISTICAL_HEAT_DIGITS
                 else ()
             ),
             *(CO2_ONLY_SCALARS if co2_on else ()),

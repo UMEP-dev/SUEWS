@@ -637,7 +637,7 @@ def _active(view):
 
 
 def _shared(view):
-    physics = {"storage_heat": view.physics.code("storage_heat")}
+    physics = {"storage_heat": view.physics.code("storage_heat", 1)}
     if physics["storage_heat"] == 5:
         physics["ehc_surface_coupling"] = view.physics.code("ehc_surface_coupling", 1)
     return resolve_stebbs_shared_temp_fields(physics)

@@ -4,10 +4,6 @@
   "validator_warning_swallows": {},
   "doc_required_when_pending_from_yaml": {},
   "groups": {
-    "debt_anthro_co2": {
-      "owner_issue": "#2309",
-      "reason": "CO2Params.type_traffic_rate is checked only by the engine bridge under detailed emissions methods (units digit 4-6) and is not yet enforced in Python SUEWSConfig (the eight enforced anthropogenic CO2 scalars graduated to DOC_REQUIRED_WHEN under #2309)."
-    },
     "cond_stebbs_shading": {
       "reason": "Listed in DOC_REQUIRED_WHEN (STEBBS_SHADING_REQUIRED_MODES); explicit value required in active shading modes via model_fields_set."
     },
@@ -22,14 +18,6 @@
     },
     "nullable_optional_submodels": {
       "reason": "Optional nested sub-model or temporal profile that may be None when its governing physics option is inactive."
-    },
-    "debt_opt_surface_thresholds": {
-      "owner_issue": "#2309",
-      "reason": "Land-cover OHM threshold whose SUEWSConfig null guard (_iter_active_defaulted_null_issues: sfr > 0 under storage heat 1, 3 or 8) is narrower than the engine bridge, which reads ohm_threshold_summer_winter on all seven surfaces and ohm_threshold_wet_dry on evetr, dectr, grass and bsoil with soil_store_capacity > 0, regardless of sfr, under storage heat 1, 3, 6, 7 or 8; an explicit null therefore loads and fails only at run time."
-    },
-    "debt_opt_bioco2_enh": {
-      "owner_issue": "#2309",
-      "reason": "Biogenic CO2 enhancement parameter on a vegetated surface other than evergreen: neither SUEWSConfig nor the bridge checks it, but the kernel reads the first present vegetated surface's value when the evergreen coefficient is a -999 or non-finite sentinel (#2363), so explicit null is not shown to be unread."
     },
     "debt_opt_surface_init_temp": {
       "owner_issue": "#2309",
@@ -55,14 +43,10 @@
       "reason": "STEBBS building-archetype parameter consumed only when STEBBS is enabled (capacitance-dependent outer-layer and heat-capacity-fraction fields only under capacitance 1 or 2, which gen_building alone reads). The active-STEBBS strict revalidation in SUEWSConfig rejects an explicit null where consumed, and null is accepted while STEBBS is off (gh#2363, gh#2309; witness: test_scheme_gated_stebbs.py and test_schema_contract_nullable_witnesses.py)."
     },
     "nullable_stebbs_props_gated": {
-      "reason": "StebbsProperties parameter consumed only when STEBBS is enabled, except temperature_air_indoor_initial and temperature_air_month_mean_diffmax, which EHC's implicit boundaries also read with STEBBS off and which stay guarded under EHC. The active-STEBBS strict revalidation in SUEWSConfig rejects an explicit null where consumed, and null is accepted otherwise (gh#2363, gh#2309; witness: test_scheme_gated_stebbs.py and test_schema_contract_nullable_witnesses.py)."
+      "reason": "StebbsProperties parameter consumed only when STEBBS is enabled, except temperature_air_indoor_initial and temperature_air_month_mean_diffmax (read by EHC implicit boundaries with STEBBS off) and temperature_air_annual_mean (read by EHC implicit boundaries and by suews_update_tsurf_dyohm under every storage-heat method except ordinary OHM 1 and dyohm_building 8). SUEWSConfig rejects an explicit null where consumed, and null is accepted otherwise (gh#2363, gh#2309; witness: test_scheme_gated_stebbs.py and test_schema_contract_nullable_witnesses.py)."
     },
     "nullable_unread_at_position": {
       "reason": "Field the kernel never reads at this position, so null is accepted under every scheme: snow ohm_threshold_* (the engine bridge's apply_snow_ohm_overrides never requires them; snow storage heat reads only the winter_wet coefficients), ohm_threshold_wet_dry on paved, buildings and water (OHM_coef_surface reads it only on soil-wetness surfaces), and the water surface's snowpack_limit (neither the snow scheme nor the bridge reads it) (gh#2309; witness: test_schema_contract_nullable_witnesses.py)."
-    },
-    "debt_opt_stebbs_props": {
-      "owner_issue": "#2309",
-      "reason": "STEBBS temperature read with STEBBS off where SUEWSConfig does not guard it: the engine bridge seeds deep_soil_temperature from temperature_air_annual_mean, and suews_update_tsurf_dyohm reads it for the diagnostic surface temperatures under every storage heat method except 8, but an explicit null is rejected only under active STEBBS, EHC or DyOHM, so under OHM it silently keeps the engine's initial value."
     },
     "nullable_day_profile_gated": {
       "reason": "Anthropogenic DayProfile scalar (working_day, holiday) read under the emissions methods that consume each profile (apply_anthro_emis_overrides in the engine bridge: baset_cooling/baset_heating under every method; qf0_beu/popdensdaytime except 0 and 7; heat-basis fields by units digit; emission_factor_co2_vehicle under CO2 methods >= 11; traffic_rate under detailed units digits 4-6). SUEWSConfig._iter_active_day_profile_null_issues rejects an explicit null where read, and null is accepted elsewhere (gh#2309, gh#2490; witness: test_profile_slot_null_gating.py and test_schema_contract_nullable_witnesses.py)."
@@ -75,26 +59,32 @@
     },
     "nullable_deprecated_stebbs_same_switches": {
       "reason": "Deprecated optional STEBBS same_* validation-only switches (read_when: never(), unread by the kernel and engine bridge, scheduled for removal via yaml_upgrade at the next formal release); explicit null is accepted whether STEBBS is enabled or disabled (gh#2695; witness: test_schema_contract_nullable_witnesses.py and test_conditional_validation_public.py)."
+    },
+    "nullable_ohm_thresholds_gated": {
+      "owner_issue": "#2363",
+      "reason": "Land-cover OHM summer/winter and wet/dry thresholds are Optional so unused storage-heat schemes (0, 5, and bldgs under 7) may null them; defaulted_null_issues rejects explicit null wherever the engine bridge reads them (methods 1, 3, 6, 7, 8 regardless of sfr; wet/dry on vegetated and bsoil surfaces with soil_store_capacity > 0)."
+    },
+    "nullable_bioco2_enh_vegetated": {
+      "owner_issue": "#2363",
+      "reason": "Biogenic CO2 enhancement parameters (alpha_enh_bioco2, beta_enh_bioco2) on non-evergreen vegetated surfaces are Optional so inactive emissions methods (outside 31-36) or sites where Fortran's all_veg_present gate holds (all three vegetated surfaces present or all legacy biogenic coefficients across all three surfaces valid) may null them; defaulted_null_issues rejects explicit null on the first present fallback surface (dectr or grass) whenever any vegetated surface is absent and any legacy biogenic coefficient is missing, non-finite, or -999 under emissions 31-36 (suews_phys_biogenco2.f95 iv_first)."
     }
   },
   "status_no_default": {
     "summary_counts": {
       "derived_runtime": 0,
       "legitimately_optional_nullable": 0,
-      "unclassified_debt": 1,
-      "total": 1
+      "unclassified_debt": 0,
+      "total": 0
     },
     "derived_runtime": {},
     "legitimately_optional_nullable": {},
-    "unclassified_debt": {
-      "CO2Params.type_traffic_rate": "debt_anthro_co2"
-    }
+    "unclassified_debt": {}
   },
   "optional_ref_with_default": {
     "summary_counts": {
       "documented_conditional": 3,
-      "legitimately_optional_nullable": 196,
-      "unclassified_debt": 32,
+      "legitimately_optional_nullable": 220,
+      "unclassified_debt": 8,
       "total": 231
     },
     "documented_conditional": {
@@ -161,21 +151,34 @@
       "ArchetypeProperties.transmissivity_window_external": "nullable_stebbs_archetype_gated",
       "ArchetypeProperties.volume_hot_water_tank": "nullable_stebbs_archetype_gated",
       "BldgsProperties.irrigation_fraction": "nullable_irrigation_fraction_gated",
+      "BldgsProperties.ohm_threshold_summer_winter": "nullable_ohm_thresholds_gated",
       "BldgsProperties.ohm_threshold_wet_dry": "nullable_unread_at_position",
       "BldgsProperties.snowpack_limit": "nullable_snowpack_limit_gated",
       "BsoilProperties.irrigation_fraction": "nullable_irrigation_fraction_gated",
+      "BsoilProperties.ohm_threshold_summer_winter": "nullable_ohm_thresholds_gated",
+      "BsoilProperties.ohm_threshold_wet_dry": "nullable_ohm_thresholds_gated",
       "BsoilProperties.snowpack_limit": "nullable_snowpack_limit_gated",
+      "DectrProperties.alpha_enh_bioco2": "nullable_bioco2_enh_vegetated",
+      "DectrProperties.beta_enh_bioco2": "nullable_bioco2_enh_vegetated",
       "DectrProperties.irrigation_fraction": "nullable_irrigation_fraction_gated",
       "DectrProperties.min_res_bioco2": "nullable_min_res_bioco2",
+      "DectrProperties.ohm_threshold_summer_winter": "nullable_ohm_thresholds_gated",
+      "DectrProperties.ohm_threshold_wet_dry": "nullable_ohm_thresholds_gated",
       "DectrProperties.snowpack_limit": "nullable_snowpack_limit_gated",
       "EvetrProperties.alpha_enh_bioco2": "nullable_bioco2_enh_evergreen",
       "EvetrProperties.beta_enh_bioco2": "nullable_bioco2_enh_evergreen",
       "EvetrProperties.irrigation_fraction": "nullable_irrigation_fraction_gated",
       "EvetrProperties.min_res_bioco2": "nullable_min_res_bioco2",
+      "EvetrProperties.ohm_threshold_summer_winter": "nullable_ohm_thresholds_gated",
+      "EvetrProperties.ohm_threshold_wet_dry": "nullable_ohm_thresholds_gated",
       "EvetrProperties.snowpack_limit": "nullable_snowpack_limit_gated",
       "ForcingControl.file": "nullable_forcing_file",
+      "GrassProperties.alpha_enh_bioco2": "nullable_bioco2_enh_vegetated",
+      "GrassProperties.beta_enh_bioco2": "nullable_bioco2_enh_vegetated",
       "GrassProperties.irrigation_fraction": "nullable_irrigation_fraction_gated",
       "GrassProperties.min_res_bioco2": "nullable_min_res_bioco2",
+      "GrassProperties.ohm_threshold_summer_winter": "nullable_ohm_thresholds_gated",
+      "GrassProperties.ohm_threshold_wet_dry": "nullable_ohm_thresholds_gated",
       "GrassProperties.snowpack_limit": "nullable_snowpack_limit_gated",
       "InitialStateBldgs.icefrac": "nullable_facet_snow_state",
       "InitialStateBldgs.snowdens": "nullable_facet_snow_state",
@@ -226,8 +229,11 @@
       "InitialStateWater.snowwater": "nullable_facet_snow_state",
       "InitialStateWater.tin": "nullable_initial_temperature_gated",
       "NonVegetatedSurfaceProperties.irrigation_fraction": "nullable_irrigation_fraction_gated",
+      "NonVegetatedSurfaceProperties.ohm_threshold_summer_winter": "nullable_ohm_thresholds_gated",
+      "NonVegetatedSurfaceProperties.ohm_threshold_wet_dry": "nullable_ohm_thresholds_gated",
       "NonVegetatedSurfaceProperties.snowpack_limit": "nullable_snowpack_limit_gated",
       "PavedProperties.irrigation_fraction": "nullable_irrigation_fraction_gated",
+      "PavedProperties.ohm_threshold_summer_winter": "nullable_ohm_thresholds_gated",
       "PavedProperties.ohm_threshold_wet_dry": "nullable_unread_at_position",
       "PavedProperties.snowpack_limit": "nullable_snowpack_limit_gated",
       "SnowParams.ohm_threshold_summer_winter": "nullable_unread_at_position",
@@ -274,6 +280,7 @@
       "StebbsProperties.specific_heat_capacity_hot_water_vessel_wall": "nullable_stebbs_props_gated",
       "StebbsProperties.surface_area_hot_water": "nullable_stebbs_props_gated",
       "StebbsProperties.surface_area_hot_water_tank": "nullable_stebbs_props_gated",
+      "StebbsProperties.temperature_air_annual_mean": "nullable_stebbs_props_gated",
       "StebbsProperties.temperature_air_indoor_initial": "nullable_stebbs_props_gated",
       "StebbsProperties.temperature_air_month_mean_diffmax": "nullable_stebbs_props_gated",
       "StebbsProperties.temperature_air_outdoor_initial": "nullable_stebbs_props_gated",
@@ -292,28 +299,22 @@
       "SurfaceInitialState.tin": "nullable_initial_temperature_gated",
       "SurfaceInitialState.tsfc": "nullable_initial_temperature_gated",
       "SurfaceProperties.irrigation_fraction": "nullable_irrigation_fraction_gated",
+      "SurfaceProperties.ohm_threshold_summer_winter": "nullable_ohm_thresholds_gated",
+      "SurfaceProperties.ohm_threshold_wet_dry": "nullable_ohm_thresholds_gated",
       "SurfaceProperties.snowpack_limit": "nullable_snowpack_limit_gated",
+      "VegetatedSurfaceProperties.alpha_enh_bioco2": "nullable_bioco2_enh_vegetated",
+      "VegetatedSurfaceProperties.beta_enh_bioco2": "nullable_bioco2_enh_vegetated",
       "VegetatedSurfaceProperties.irrigation_fraction": "nullable_irrigation_fraction_gated",
       "VegetatedSurfaceProperties.min_res_bioco2": "nullable_min_res_bioco2",
+      "VegetatedSurfaceProperties.ohm_threshold_summer_winter": "nullable_ohm_thresholds_gated",
+      "VegetatedSurfaceProperties.ohm_threshold_wet_dry": "nullable_ohm_thresholds_gated",
       "VegetatedSurfaceProperties.snowpack_limit": "nullable_snowpack_limit_gated",
       "WaterProperties.irrigation_fraction": "nullable_irrigation_fraction_gated",
+      "WaterProperties.ohm_threshold_summer_winter": "nullable_ohm_thresholds_gated",
       "WaterProperties.ohm_threshold_wet_dry": "nullable_unread_at_position",
       "WaterProperties.snowpack_limit": "nullable_unread_at_position"
     },
     "unclassified_debt": {
-      "BldgsProperties.ohm_threshold_summer_winter": "debt_opt_surface_thresholds",
-      "BsoilProperties.ohm_threshold_summer_winter": "debt_opt_surface_thresholds",
-      "BsoilProperties.ohm_threshold_wet_dry": "debt_opt_surface_thresholds",
-      "DectrProperties.alpha_enh_bioco2": "debt_opt_bioco2_enh",
-      "DectrProperties.beta_enh_bioco2": "debt_opt_bioco2_enh",
-      "DectrProperties.ohm_threshold_summer_winter": "debt_opt_surface_thresholds",
-      "DectrProperties.ohm_threshold_wet_dry": "debt_opt_surface_thresholds",
-      "EvetrProperties.ohm_threshold_summer_winter": "debt_opt_surface_thresholds",
-      "EvetrProperties.ohm_threshold_wet_dry": "debt_opt_surface_thresholds",
-      "GrassProperties.alpha_enh_bioco2": "debt_opt_bioco2_enh",
-      "GrassProperties.beta_enh_bioco2": "debt_opt_bioco2_enh",
-      "GrassProperties.ohm_threshold_summer_winter": "debt_opt_surface_thresholds",
-      "GrassProperties.ohm_threshold_wet_dry": "debt_opt_surface_thresholds",
       "InitialStateBldgs.tsfc": "debt_opt_surface_init_temp",
       "InitialStateBsoil.tsfc": "debt_opt_surface_init_temp",
       "InitialStateDectr.tsfc": "debt_opt_surface_init_temp",
@@ -321,18 +322,7 @@
       "InitialStateGrass.tsfc": "debt_opt_surface_init_temp",
       "InitialStatePaved.tsfc": "debt_opt_surface_init_temp",
       "InitialStateVeg.tsfc": "debt_opt_surface_init_temp",
-      "InitialStateWater.tsfc": "debt_opt_surface_init_temp",
-      "NonVegetatedSurfaceProperties.ohm_threshold_summer_winter": "debt_opt_surface_thresholds",
-      "NonVegetatedSurfaceProperties.ohm_threshold_wet_dry": "debt_opt_surface_thresholds",
-      "PavedProperties.ohm_threshold_summer_winter": "debt_opt_surface_thresholds",
-      "StebbsProperties.temperature_air_annual_mean": "debt_opt_stebbs_props",
-      "SurfaceProperties.ohm_threshold_summer_winter": "debt_opt_surface_thresholds",
-      "SurfaceProperties.ohm_threshold_wet_dry": "debt_opt_surface_thresholds",
-      "VegetatedSurfaceProperties.alpha_enh_bioco2": "debt_opt_bioco2_enh",
-      "VegetatedSurfaceProperties.beta_enh_bioco2": "debt_opt_bioco2_enh",
-      "VegetatedSurfaceProperties.ohm_threshold_summer_winter": "debt_opt_surface_thresholds",
-      "VegetatedSurfaceProperties.ohm_threshold_wet_dry": "debt_opt_surface_thresholds",
-      "WaterProperties.ohm_threshold_summer_winter": "debt_opt_surface_thresholds"
+      "InitialStateWater.tsfc": "debt_opt_surface_init_temp"
     }
   },
   "optional_plain_with_default": {

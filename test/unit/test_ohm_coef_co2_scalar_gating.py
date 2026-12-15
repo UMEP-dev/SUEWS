@@ -34,6 +34,12 @@ import yaml
 
 from supy import SUEWSSimulation
 from supy.data_model.core import SUEWSConfig
+from supy.data_model.core.type import resolve_stebbs_shared_temp_fields
+from supy.data_model.validation import validate_config
+from supy.data_model.validation.pipeline.patches import (
+    plan_model_dependent_nullification_patches,
+)
+from supy.data_model.validation.read_conditions import compile_activation_graph
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -460,3 +466,256 @@ def test_anchors_still_load(anchors):
     """Every anchor supplies the newly checked values."""
     for name in (BASELINE, CO2_ANCHOR, EHC, DYOHM):
         SUEWSConfig.from_dict(copy.deepcopy(anchors[name])).validate_for_engine()
+
+
+@pytest.mark.parametrize("method", [4, 5, 6, 14, 15, 16, 35, 36])
+@pytest.mark.parametrize("value", [None, BARE_NULL], ids=["wrapped", "bare"])
+def test_type_traffic_rate_rejected_under_detailed_emissions_methods(
+    anchors, method, value
+):
+    """CO2Params.type_traffic_rate is required under detailed emissions (units digit 4-6)."""
+    data = _edit(
+        anchors,
+        CO2_ANCHOR,
+        f"{CO2}.type_traffic_rate",
+        value,
+        {"emissions": {"value": method}},
+    )
+    with pytest.raises(ValueError, match=_co2_label("type_traffic_rate")):
+        SUEWSConfig.from_dict(data)
+
+
+def test_type_traffic_rate_omission_rejected_at_handoff_under_detailed_method(anchors):
+    data = _edit(
+        anchors,
+        CO2_ANCHOR,
+        f"{CO2}.type_traffic_rate",
+        OMIT,
+        {"emissions": {"value": 14}},
+    )
+    cfg = SUEWSConfig.from_dict(data)
+    with pytest.raises(ValueError, match=_co2_label("type_traffic_rate")):
+        cfg.validate_for_engine()
+
+
+@pytest.mark.parametrize("method", [0, 1, 12])
+@pytest.mark.parametrize("value", [OMIT, None, BARE_NULL], ids=["omit", "wrapped", "bare"])
+def test_type_traffic_rate_optional_outside_detailed_emissions_methods(
+    anchors, method, value
+):
+    data = _edit(
+        anchors,
+        CO2_ANCHOR,
+        f"{CO2}.type_traffic_rate",
+        value,
+        {"emissions": {"value": method}},
+    )
+    SUEWSConfig.from_dict(data).validate_for_engine()
+
+
+def test_ohm_threshold_null_rejected_even_when_sfr_zero(anchors):
+    """OHM thresholds are read on all seven surfaces regardless of sfr under OHM/DyOHM."""
+    data = _edit(
+        anchors,
+        BASELINE,
+        f"{LC}.bsoil.ohm_threshold_summer_winter",
+        BARE_NULL,
+        {"storage_heat": {"value": 1}},
+    )
+    # Set bsoil sfr to 0 while keeping surface fractions summing to 1.
+    lc = data["sites"][0]["properties"]["land_cover"]
+    bsoil_sfr = lc["bsoil"]["sfr"]["value"]
+    lc["bsoil"]["sfr"]["value"] = 0.0
+    lc["paved"]["sfr"]["value"] += bsoil_sfr
+    with pytest.raises(ValueError, match="ohm_threshold_summer_winter"):
+        SUEWSConfig.from_dict(data)
+
+    # Zero-sfr wet/dry threshold is rejected when soil_store_capacity > 0 and
+    # accepted when soil_store_capacity <= 0.
+    data_wd = copy.deepcopy(anchors[BASELINE])
+    lc_wd = data_wd["sites"][0]["properties"]["land_cover"]
+    bsoil_sfr_wd = lc_wd["bsoil"]["sfr"]["value"]
+    lc_wd["bsoil"]["sfr"]["value"] = 0.0
+    lc_wd["paved"]["sfr"]["value"] += bsoil_sfr_wd
+    lc_wd["bsoil"]["ohm_threshold_wet_dry"] = None
+    lc_wd["bsoil"]["soil_store_capacity"] = {"value": 100.0}
+    with pytest.raises(ValueError, match="ohm_threshold_wet_dry"):
+        SUEWSConfig.from_dict(data_wd)
+
+    lc_wd["bsoil"]["soil_store_capacity"] = {"value": 0.0}
+    SUEWSConfig.from_dict(data_wd).validate_for_engine()
+
+
+def test_ohm_threshold_null_reported_in_collect_all_when_sfr_invalid(anchors):
+    """Collect-all reports OHM threshold null even when the surface sfr is invalid."""
+    data = copy.deepcopy(anchors[BASELINE])
+    lc = data["sites"][0]["properties"]["land_cover"]
+    lc["bsoil"]["sfr"] = {"value": "bad_sfr"}
+    lc["bsoil"]["ohm_threshold_summer_winter"] = None
+    report = validate_config(data, forcing="off")
+    assert any(
+        "ohm_threshold_summer_winter" in f.message for f in report.errors
+    ), report.errors
+
+
+def test_stebbs_annual_mean_air_temp_null_gating_by_storage_heat(
+    anchors,
+):
+    """stebbs.temperature_air_annual_mean is guarded under every method except OHM (1) and 8."""
+    for sh_code, extra_phys in [
+        (0, {}),
+        (3, {}),
+        (5, {"ehc_surface_coupling": {"value": 0}}),
+        (6, {}),
+    ]:
+        for bad_val in (None, {"value": None}, "TBD"):
+            data_read = copy.deepcopy(anchors[BASELINE])
+            data_read["model"]["physics"]["storage_heat"] = {"value": sh_code}
+            data_read["model"]["physics"].update(extra_phys)
+            data_read["sites"][0]["properties"]["stebbs"][
+                "temperature_air_annual_mean"
+            ] = bad_val
+            with pytest.raises(ValueError, match="temperature_air_annual_mean"):
+                SUEWSConfig.from_dict(data_read)
+
+        # Explicit properties.stebbs: null is also refused on consuming methods.
+        data_null_block = copy.deepcopy(anchors[BASELINE])
+        data_null_block["model"]["physics"]["storage_heat"] = {"value": sh_code}
+        data_null_block["model"]["physics"].update(extra_phys)
+        data_null_block["sites"][0]["properties"]["stebbs"] = None
+        with pytest.raises(ValueError, match="stebbs"):
+            SUEWSConfig.from_dict(data_null_block)
+        rep_null_block = validate_config(data_null_block, forcing="off")
+        assert not rep_null_block.is_valid
+
+        # Non-default temperature_air_annual_mean survives df_state round-trip.
+        data_rt = copy.deepcopy(anchors[BASELINE])
+        data_rt["model"]["physics"]["storage_heat"] = {"value": sh_code}
+        data_rt["model"]["physics"].update(extra_phys)
+        data_rt["sites"][0]["properties"]["stebbs"][
+            "temperature_air_annual_mean"
+        ] = {"value": 12.5}
+        cfg_rt = SUEWSConfig.from_dict(data_rt)
+        cfg_rt.validate_for_engine()
+        rebuilt_rt = SUEWSConfig.from_df_state(cfg_rt.to_df_state())
+        rebuilt_rt.validate_for_engine()
+        rt_val = rebuilt_rt.sites[0].properties.stebbs.temperature_air_annual_mean
+        assert (rt_val.value if hasattr(rt_val, "value") else rt_val) == pytest.approx(
+            12.5
+        )
+
+        # Disabled-STEBBS nullification preserves temperature_air_annual_mean.
+        data_patch = copy.deepcopy(anchors[BASELINE])
+        data_patch["model"]["physics"]["storage_heat"] = {"value": sh_code}
+        data_patch["model"]["physics"].update(extra_phys)
+        data_patch["sites"][0]["properties"]["stebbs"][
+            "temperature_air_annual_mean"
+        ] = {"value": 12.5}
+        applied = plan_model_dependent_nullification_patches(
+            data_patch
+        ).apply_to_dict(data_patch, in_place=False)
+        assert applied["sites"][0]["properties"]["stebbs"][
+            "temperature_air_annual_mean"
+        ] == {"value": 12.5}
+
+    for sh_code in (1, 8):
+        for ok_val in (None, {"value": None}, "TBD"):
+            data_skip = copy.deepcopy(anchors[BASELINE])
+            data_skip["model"]["physics"]["storage_heat"] = {"value": sh_code}
+            data_skip["sites"][0]["properties"]["stebbs"][
+                "temperature_air_annual_mean"
+            ] = ok_val
+            SUEWSConfig.from_dict(data_skip).validate_for_engine()
+
+        data_skip_block = copy.deepcopy(anchors[BASELINE])
+        data_skip_block["model"]["physics"]["storage_heat"] = {"value": sh_code}
+        data_skip_block["sites"][0]["properties"]["stebbs"] = None
+        cfg_skip = SUEWSConfig.from_dict(data_skip_block)
+        cfg_skip.validate_for_engine()
+        rebuilt = SUEWSConfig.from_df_state(cfg_skip.to_df_state())
+        rebuilt.validate_for_engine()
+
+        data_patch_skip = copy.deepcopy(anchors[BASELINE])
+        data_patch_skip["model"]["physics"]["storage_heat"] = {"value": sh_code}
+        data_patch_skip["sites"][0]["properties"]["stebbs"][
+            "temperature_air_annual_mean"
+        ] = {"value": 12.5}
+        applied_skip = plan_model_dependent_nullification_patches(
+            data_patch_skip
+        ).apply_to_dict(data_patch_skip, in_place=False)
+        assert applied_skip["sites"][0]["properties"]["stebbs"][
+            "temperature_air_annual_mean"
+        ] == {"value": None}
+
+
+def test_stebbs_annual_mean_activation_graph_matches_shared_temp_resolver():
+    """Activation graph for properties.stebbs.temperature_air_annual_mean matches resolver."""
+    graph = compile_activation_graph()
+    path = "sites[0].properties.stebbs.temperature_air_annual_mean"
+    for sh_code, coupling in [
+        (0, 1),
+        (1, 1),
+        (3, 1),
+        (5, 0),
+        (5, 1),
+        (6, 1),
+        (7, 1),
+        (8, 1),
+    ]:
+        physics = {
+            "stebbs": {"enabled": False},
+            "storage_heat": {"value": sh_code},
+            "ehc_surface_coupling": {"value": coupling},
+        }
+        expected = "temperature_air_annual_mean" in resolve_stebbs_shared_temp_fields(
+            physics
+        )
+        active = graph.is_read({"model": {"physics": physics}}, path)
+        assert active is expected, (sh_code, coupling, active, expected)
+
+
+def test_bioco2_enh_fallback_collect_all_sentinel_vs_malformed_prerequisite(anchors):
+    """Genuine -999 sentinel triggers fallback; malformed coefficient holds it back."""
+    base = copy.deepcopy(anchors[CO2_ANCHOR])
+    base["model"]["physics"]["emissions"] = {"value": 32}
+    base["sites"][0]["properties"]["anthropogenic_emissions"]["co2"][
+        "emission_co2_point_source"
+    ] = {"value": 0.0}
+    lc = base["sites"][0]["properties"]["land_cover"]
+    evetr_sfr = lc["evetr"]["sfr"]["value"]
+    lc["evetr"]["sfr"]["value"] = 0.0
+    lc["paved"]["sfr"]["value"] += evetr_sfr
+    lc["dectr"]["alpha_enh_bioco2"] = None
+
+    # Absent evergreen with valid non-sentinel legacy coefficients: SUEWSConfig
+    # accepts dectr null and active_scheme_nulls reports no null error.
+    SUEWSConfig.from_dict(copy.deepcopy(base)).validate_for_engine()
+    valid_rep = validate_config(copy.deepcopy(base), forcing="off")
+    assert not any(
+        f.rule_id == "active_scheme_nulls" and "alpha_enh_bioco2" in f.message
+        for f in valid_rep.errors
+    ), valid_rep.errors
+
+    # Genuine -999 sentinel on absent evergreen: fallback activates, dectr null rejected.
+    sentinel_doc = copy.deepcopy(base)
+    sentinel_doc["sites"][0]["properties"]["land_cover"]["evetr"]["alpha_bio_co2"] = {
+        "value": -999.0
+    }
+    with pytest.raises(ValueError, match="alpha_enh_bioco2"):
+        SUEWSConfig.from_dict(copy.deepcopy(sentinel_doc))
+    sentinel_rep = validate_config(sentinel_doc, forcing="off")
+    assert any(
+        f.rule_id == "active_scheme_nulls" and "alpha_enh_bioco2" in f.message
+        for f in sentinel_rep.errors
+    ), sentinel_rep.errors
+
+    # Malformed prerequisite on absent evergreen: dependent dectr null check held back.
+    malformed_doc = copy.deepcopy(base)
+    malformed_doc["sites"][0]["properties"]["land_cover"]["evetr"]["alpha_bio_co2"] = {
+        "value": "not_a_number"
+    }
+    malformed_rep = validate_config(malformed_doc, forcing="off")
+    assert not any(
+        f.rule_id == "active_scheme_nulls" and "alpha_enh_bioco2" in f.message
+        for f in malformed_rep.errors
+    ), malformed_rep.errors

@@ -311,6 +311,7 @@ CO2_ONLY_SCALARS: tuple[str, ...] = (
     "emission_co2_metabolism_min",
 )
 CO2_VEHICLE_ENERGY_SCALAR: str = "emission_factor_energy_vehicle"
+CO2_TRAFFIC_TYPE_SCALAR: str = "type_traffic_rate"
 QF_STATISTICAL_HEAT_DIGITS: tuple[int, ...] = (4, 5, 6)
 HEAT_METABOLISM_SCALARS: tuple[str, ...] = (
     "emission_heat_metabolism_max",
@@ -368,12 +369,16 @@ BIOGENIC_CO2_REQUIRED_FAMILIES: dict[str, tuple[int, ...]] = {
 }
 # Defaulted biogenic parameters that must not be set to null where read.
 # The minimum respiration is checked on every active vegetated surface under
-# every family (gh#2087). The general model (3x) reads the enhancement
-# coefficients from the evergreen surface whenever any vegetation is present,
-# whatever the evergreen fraction, as the bridge requires; only when an absent
-# vegetated surface carries a -999 or non-finite sentinel coefficient does the
-# kernel read the first present vegetated surface instead (#2363), which is
-# not checked here. Omitting them keeps the default.
+# every family (gh#2087). Under the general model (3x), the engine bridge
+# unconditionally requires the evergreen enhancement pair whenever any
+# vegetation is present, and the kernel reads evergreen whenever all three
+# vegetated surfaces are present or every legacy biogenic coefficient across
+# all three surfaces (alpha/beta/theta_bio_co2 on all three, plus evergreen
+# alpha/beta_enh_bioco2) is a valid finite non-sentinel. When a vegetated
+# surface is absent and any of those coefficients is missing, non-finite, or
+# -999, Fortran falls back to the first present vegetated surface (iv_first),
+# and defaulted_null_issues rejects explicit null on that fallback surface as
+# well (gh#2309, gh#2363). Omitting them keeps the default.
 BIOGENIC_CO2_NON_NULL_FAMILIES: dict[str, tuple[int, ...]] = {
     "min_res_bioco2": (1, 2, 3, 4),
 }
@@ -948,6 +953,11 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
             f"{_CO2_METHODS} or a statistical heat method (units digit "
             "``4``-``6``, i.e. ``4``-``6``, ``14``-``16``, ``24``-``26``, "
             f"``34``-``36`` or ``44``-``46``) {_HANDOFF_OMISSION_NOTE}"
+        ),
+        CO2_TRAFFIC_TYPE_SCALAR: (
+            "a statistical heat method (units digit ``4``-``6``, i.e. "
+            "``4``-``6``, ``14``-``16``, ``24``-``26``, ``34``-``36`` or "
+            f"``44``-``46``) {_HANDOFF_OMISSION_NOTE}"
         ),
         **dict.fromkeys(
             HEAT_METABOLISM_SCALARS,

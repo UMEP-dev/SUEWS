@@ -1493,7 +1493,7 @@ STRATIFIED_MATRIX: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             ("bare_null",),
         ),
         ("model.control.output.groups[0]", ("omit",)),
-        # STEBBS annual-mean air temperature consumed with STEBBS off (#2309)
+        # STEBBS annual-mean air temperature inactive under ordinary OHM with STEBBS off (#2823)
         ("sites[0].properties.stebbs.temperature_air_annual_mean", ("wrapped_null",)),
         (
             "sites[0].properties.anthropogenic_emissions.co2.emission_co2_point_source",

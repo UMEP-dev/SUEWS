@@ -222,13 +222,13 @@
         "wrapped_null": "null_or_empty"
       },
       "category": "inactive_optional",
-      "active_condition": "Read only by the general Bellucco model (emissions 31-36), from the evergreen surface whenever any vegetation is present; inactive under emissions=12.",
+      "active_condition": "Read only by the general Bellucco model (emissions 31-36): the engine bridge always requires the evergreen pair whenever any vegetation is present, and the kernel also reads the first present vegetated fallback surface (dectr or grass) when any vegetated surface is absent and any legacy biogenic coefficient across all three surfaces is missing, non-finite, or -999; inactive under emissions=12.",
       "owner_issue": "#2363",
       "related_issues": [
         "#2309",
         "#2001"
       ],
-      "rationale": "The enhancement coefficients are read only in the 31-36 branch of suews_phys_biogenco2.f95. Native-run witness (two-day January and June windows, every output column compared with the base anchor) at 2d98689f87b: perturbing the field to another finite value left all outputs unchanged, while a consumed control on the same anchor moved them. Under 31-36 an explicit null on the evergreen surface is rejected (gh#2309)."
+      "rationale": "The enhancement coefficients are read only in the 31-36 branch of suews_phys_biogenco2.f95. Native-run witness (two-day January and June windows, every output column compared with the base anchor) at 2d98689f87b: perturbing the field to another finite value left all outputs unchanged, while a consumed control on the same anchor moved them. Under 31-36 an explicit null is rejected on evergreen whenever any vegetation is present and on the first present vegetated fallback surface (dectr or grass) whenever the kernel's all_veg_present check fails because a vegetated surface is absent and any legacy biogenic coefficient across the three surfaces is missing, non-finite, or -999 (gh#2309)."
     },
     {
       "id": "co2-traffic-units-inactive-non-statistical",
@@ -250,7 +250,7 @@
         "#2309",
         "#2001"
       ],
-      "rationale": "TrafficUnits is read only in the 4-6 branch of suews_phys_anthro.f95. Native-run witness (two-day January and June windows, every output column compared with the base anchor) at 2d98689f87b: perturbing the field to another finite value left all outputs unchanged, while a consumed control on the same anchor moved them. Where it is read (heat digit 4-6) it is not yet enforced (gh#2309)."
+      "rationale": "TrafficUnits is read only in the 4-6 branch of suews_phys_anthro.f95. Native-run witness (two-day January and June windows, every output column compared with the base anchor) at 2d98689f87b: perturbing the field to another finite value left all outputs unchanged, while a consumed control on the same anchor moved them. Where it is read (heat digit 4-6) it is rejected when omitted or null (gh#2309)."
     },
     {
       "id": "ohm-thresholds-inactive-ehc",
@@ -443,14 +443,14 @@
         "wrapped_null": "null_or_empty"
       },
       "category": "inactive_optional",
-      "active_condition": "Inactive when emissions=2 (non-CO2 heat method): the driver copies the CO2-only parameters into the kernel only under calc_co2 (emissions >= 11), and the energy emission factor also under a detailed QF method; emission_co2_point_source is rejected on co2_methods.",
+      "active_condition": "Inactive when emissions=2 (non-CO2 heat method): the driver copies the CO2-only parameters into the kernel only under calc_co2 (emissions >= 11), while emission_factor_energy_vehicle and type_traffic_rate are also read under detailed QF methods (units digit 4-6); emission_co2_point_source is rejected on co2_methods.",
       "owner_issue": "#2363",
       "related_issues": [
         "#2083",
         "#2007",
         "#2101"
       ],
-      "rationale": "CO2-only anthropogenic parameters are not read when CO2 emissions are off: AnthropogenicEmissions uses them only inside IF (calc_co2) (the energy emission factor also for a detailed QF method, unused at emissions=2), and the native bridge accepts them omitted or null below emissions 11 (#2363). The metabolic heat pair is read under every emissions method except 0 and is rejected when omitted or null (gh#2309). (native witness of 30 Nov 2026 on PR #2470: the PR #2465 witness procedure re-run on the PR head over the same January and June windows; every listed mutation now runs and matches the base anchor output exactly, with paired NaNs treated as equal; per-entry results recorded on PR #2470)."
+      "rationale": "CO2-only anthropogenic parameters are not read when CO2 emissions are off: AnthropogenicEmissions uses them only inside IF (calc_co2) (with emission_factor_energy_vehicle and type_traffic_rate also read under detailed QF methods 4-6, unused at emissions=2), and the native bridge accepts them omitted or null where inactive (#2363). The metabolic heat pair is read under every emissions method except 0 and is rejected when omitted or null (gh#2309). (native witness of 30 Nov 2026 on PR #2470: the PR #2465 witness procedure re-run on the PR head over the same January and June windows; every listed mutation now runs and matches the base anchor output exactly, with paired NaNs treated as equal; per-entry results recorded on PR #2470)."
     },
     {
       "id": "co2-biogenic-scalars-inactive",
@@ -744,44 +744,21 @@
         "sites[0].properties.stebbs.profile_*",
         "sites[0].properties.stebbs.reduction_factor_shading",
         "sites[0].properties.stebbs.temperature_threshold_shading",
-        "sites[0].properties.stebbs.radiation_threshold_shading",
-        "sites[0].properties.stebbs.temperature_air_annual_mean"
+        "sites[0].properties.stebbs.radiation_threshold_shading"
       ],
       "mutations": {
         "bare_null": "dropped",
         "wrapped_null": "null_or_empty"
       },
       "category": "inactive_optional",
-      "active_condition": "Inactive when stebbs.enabled=False; active STEBBS wall/window/ground fields reject explicit nulls on spartacus_ehc_stebbs.",
+      "active_condition": "Inactive when stebbs.enabled=False under ordinary OHM (storage_heat=1); active STEBBS wall/window/ground fields reject explicit nulls on spartacus_ehc_stebbs, and temperature_air_annual_mean rejects explicit nulls under storage_heat not in (1, 8).",
       "owner_issue": "#2363",
       "related_issues": [
         "#2083",
-        "#2087"
+        "#2087",
+        "#2823"
       ],
-      "rationale": "STEBBS and building_archetype RefValue fields remain nullable when STEBBS is disabled."
-    },
-    {
-      "id": "stebbs-annual-mean-air-temperature-null-consumed-stebbs-off",
-      "anchors": [
-        "all_surfaces_baseline",
-        "co2_methods",
-        "snow_cold",
-        "irrigation_and_dls"
-      ],
-      "path_patterns": [
-        "sites[0].properties.stebbs.temperature_air_annual_mean"
-      ],
-      "mutations": {
-        "bare_null": "dropped",
-        "wrapped_null": "null_or_empty"
-      },
-      "category": "active_gap",
-      "active_condition": "Consumed with STEBBS disabled: a finite change moves the Ts_<surface>_dyohm output columns on all four anchors, and an explicit null is dropped and those columns change.",
-      "owner_issue": "#2309",
-      "related_issues": [
-        "#2363"
-      ],
-      "rationale": "Carved out of stebbs-and-archetype-ref-null-inactive after a native witness showed stebbs.temperature_air_annual_mean feeds the Ts_*_dyohm diagnostic even when STEBBS is off; the other STEBBS and archetype fields stay output-neutral there. (native witness of 29 Nov 2026 at base 6d041b54f2a: SUEWSSimulation.run() on the packaged 2012 sample forcing over 10-12 January and 15-17 June (snow_cold runs 10-12 January in both), every output column compared bit for bit, long profiles sampled at slots 1, 2 and last as in the mutation sweep; procedure, script and per-entry results recorded on PR #2465)."
+      "rationale": "STEBBS and building_archetype RefValue fields remain nullable when STEBBS is disabled under ordinary OHM. Since gh#2823 (5bb92e0fef), suews_update_tsurf_dyohm returns immediately under SHM_OHM; native witness at af9853135d confirmed zero output diffs across all four OHM anchors (10-12 Jan and 15-17 Jun; 10-12 Jan for snow_cold) when perturbing temperature_air_annual_mean."
     },
     {
       "id": "stebbs-and-archetype-ref-null-inactive-dyohm",

@@ -659,24 +659,14 @@ else:
 ### Command Line Usage
 
 ```bash
-# Public mode (default) - standard scientific validation
-python src/supy/data_model/suews_yaml_processor.py user_config.yml --phase B --mode public
+# Public mode (default) - runs the unified validator including scientific checks
+suews validate user_config.yml --mode public
 
-# Developer mode - identical validation with different report header
-python src/supy/data_model/suews_yaml_processor.py user_config.yml --phase B --mode dev
-```
+# Developer mode - allows experimental features
+suews validate user_config.yml --mode dev
 
-### Integration Examples
-
-```bash
-# Phase B after Phase A (AB workflow)
-python src/supy/data_model/suews_yaml_processor.py user_config.yml --phase AB
-
-# Phase B before Phase C (BC workflow)
-python src/supy/data_model/suews_yaml_processor.py user_config.yml --phase BC
-
-# Complete pipeline including Phase B (ABC workflow)
-python src/supy/data_model/suews_yaml_processor.py user_config.yml --phase ABC
+# Apply suggested scientific transformations
+suews validate user_config.yml --science-fixes apply
 ```
 
 ## Related Documentation

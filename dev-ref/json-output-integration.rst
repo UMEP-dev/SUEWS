@@ -37,11 +37,10 @@ Basic Usage
     suews validate --format json config.yml
 
     # Read-only check of several files at once, piped to jq
-    suews validate -p C --dry-run --format json *.yml | jq '.data'
+    suews validate --dry-run --format json *.yml | jq '.data'
 
-A dry run without ``-p`` checks exactly one file. Checking several files in one call needs ``-p C --dry-run``;
-passing ``-p`` prints a ``DEPRECATED:`` notice to stderr (stdout stays valid JSON), because the phase selector is
-planned for removal in the next formal release.
+``--dry-run`` accepts one or more ``.yml``/``.yaml`` files without writing any
+files to disk. Writing mode (without ``--dry-run``) takes a single file.
 
 Output Structure
 ----------------
@@ -74,12 +73,12 @@ The top-level structure shared by all commands (the values are illustrative):
 ``meta.git_commit`` is ``null`` when the commit cannot be determined.
 For a dry run, ``meta.command`` is built from the process arguments, so it may show the full path of the ``suews``
 entry-point script rather than the bare command name. For the full pipeline it is a summary
-(``suews validate -p <pipeline> <file> --format json``) that omits other options.
+(``suews validate <file> --format json``) that omits other options.
 
 File Validation Results
 ~~~~~~~~~~~~~~~~~~~~~~~
 
-For a dry run (``suews validate --dry-run --format json FILE`` or ``suews validate -p C --dry-run --format json FILES``),
+For a dry run (``suews validate --dry-run --format json FILES...``),
 ``data`` holds one entry per file and a readiness verdict:
 
 .. code-block:: json
@@ -94,11 +93,9 @@ For a dry run (``suews validate --dry-run --format json FILE`` or ``suews valida
     }
 
 ``data.schema_version`` echoes ``--schema-version`` and is ``null`` when that option is not given.
-``verdict`` is the readiness verdict of the unified validator (for example ``config_runnable``, ``partial`` or
-``cannot_run``). The single-file dry run (no ``-p``) runs the full read-only checks but leaves out forcing checks
-unless ``--forcing on`` is passed, so it does not report ``run_ready`` without it. The multi-file ``-p C`` dry run
-checks the schema and model contract only, never checks forcing (``--forcing`` is ignored there) and reports
-``partial`` for a file that passes; run the single-file form on each file when the full checks are needed.
+``verdict`` is the aggregate readiness verdict of the unified validator (for example ``config_runnable``, ``partial`` or
+``cannot_run``). A dry run runs the full read-only checks but leaves out forcing checks unless ``--forcing on`` is
+passed, so it does not report ``run_ready`` without it.
 
 Each error in the top-level ``errors`` list names the file it belongs to. For example, a configuration whose
 building fraction is positive but whose ``bldgh`` is missing gives (``message`` shortened here):
@@ -116,8 +113,8 @@ building fraction is positive but whose ``bldgh`` is missing gives (``message`` 
     }
 
 ``hint`` repeats ``message``. ``code``, ``code_name``, ``severity``, ``site_gridid``, ``site_index``, ``issue_code``
-and ``phase`` are present only when the validator supplied them. Warning objects use the same fields; for the same
-file, a warning carries ``"issue_code": "A.MISSING_PARAM"`` and
+and ``rule_id`` are present only when the validator supplied them. Warning objects use the same fields; for example, a
+missing-parameter warning carries ``"issue_code": "schema_completeness"`` and
 ``"schema_path": "sites[0].properties.land_cover.bldgs.bldgh"``.
 
 Error Codes
@@ -132,7 +129,7 @@ Pipeline Results
 ----------------
 
 When the full validation pipeline runs (``suews validate --format json config.yml``), ``data``
-carries the phase-by-phase report, the readiness verdict and the paths the pipeline wrote:
+carries the consolidated report, the readiness verdict and the paths the pipeline wrote:
 
 .. code-block:: text
 
@@ -140,19 +137,19 @@ carries the phase-by-phase report, the readiness verdict and the paths the pipel
       "validation_report": {...},
       "verdict": "run_ready",
       "report_file": "/path/to/report_config.txt",
-      "updated_yaml": "/path/to/updated_config.yml",
-      "phases_run": ["A", "B", "C"]
+      "updated_yaml": "/path/to/updated_config.yml"
     }
 
 ``report_file`` and ``updated_yaml`` are absolute paths in the directory of the input file. The pipeline also writes
 ``report_config.json`` beside ``report_config.txt``. ``updated_yaml`` is ``null`` when no
-updated YAML was produced, and ``data`` gains ``evidence_dir`` when the pipeline kept per-phase evidence.
-Pipeline errors and warnings appear in the top-level ``errors`` and ``warnings`` lists with ``phase``, ``code``,
+updated YAML was produced, and ``data`` gains ``evidence_dir`` when the pipeline kept diagnostic evidence on a write
+failure.
+Pipeline errors and warnings appear in the top-level ``errors`` and ``warnings`` lists with ``code``, ``rule_id``,
 ``message``, ``severity`` and ``yaml_path`` fields. If the pipeline cannot start (for example the YAML cannot be read),
 the envelope is an error whose ``errors`` hold only ``message`` and a string ``code``, and whose ``data`` holds a
 ``verdict`` (``cannot_run`` or ``incomplete``), usually the ``file`` and any context for that failure, but no
-``validation_report``, report paths or ``phases_run``. Here ``code`` is a string identifier such as
-``A.EXTRA_PARAM`` or ``LAND_COVER.LAND_COVER_EVETR``, not an integer from the table above.
+``validation_report`` or report paths. Here ``code`` is a canonical rule identifier such as
+``schema_completeness`` or ``land_cover``, not an integer from the table above.
 
 CI/CD Integration
 -----------------
@@ -167,7 +164,7 @@ Process JSON output in GitHub Actions:
     - name: Validate configurations
       id: validate
       run: |
-        suews validate -p C --dry-run --format json test/*.yml > results.json || true
+        suews validate --dry-run --format json test/*.yml > results.json || true
 
         # Parse results with Python
         python -c "
@@ -196,7 +193,7 @@ Use in Jenkins pipeline:
         steps {
             script {
                 def result = sh(
-                    script: 'suews validate -p C --dry-run --format json *.yml || true',
+                    script: 'suews validate --dry-run --format json *.yml || true',
                     returnStdout: true
                 )
                 def json = readJSON text: result
@@ -220,14 +217,14 @@ Extract specific information with jq:
 .. code-block:: bash
 
     # Overall result
-    suews validate -p C --dry-run --format json *.yml | jq '.data.is_valid'
+    suews validate --dry-run --format json *.yml | jq '.data.is_valid'
 
     # List invalid files
-    suews validate -p C --dry-run --format json *.yml | \
+    suews validate --dry-run --format json *.yml | \
       jq '.data.files[] | select(.valid == false) | .file'
 
     # Count errors by type (returns {} when there are no errors)
-    suews validate -p C --dry-run --format json *.yml | \
+    suews validate --dry-run --format json *.yml | \
       jq '[.errors[] | (.code_name // "UNCODED")] | group_by(.) | map({(.[0]): length}) | add // {}'
 
 Using Python
@@ -270,8 +267,8 @@ Exit Codes
 
 - ``0``: success -- every file is valid, or the pipeline reported no errors
 - ``1``: failure -- validation errors were found, or the pipeline could not run; an envelope is still written
-- ``2``: usage error -- for example a file that does not exist, several files without ``-p C --dry-run``, or
-  ``--dry-run`` with a pipeline other than ``C`` or ``ABC``; no envelope is written to stdout
+- ``2``: usage error -- for example a file that does not exist, an unknown option, or several files without
+  ``--dry-run``; no envelope is written to stdout
 
 Best Practices
 --------------

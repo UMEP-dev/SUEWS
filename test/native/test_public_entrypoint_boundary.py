@@ -67,12 +67,12 @@ def test_public_phase_a_preserves_five_route_engine_values(
     )
     result = runner.invoke(
         suews_cli,
-        ["validate", "--pipeline", "A", "--forcing", "off", "--format", "json", str(source)],
+        ["validate", "--forcing", "off", "--format", "json", str(source)],
     )
     assert result.exit_code == 0, result.output
     envelope = json.loads(result.stdout)
     assert envelope["status"] in {"success", "warning"}, envelope
-    assert envelope["data"]["phases_run"] == ["A"]
+    assert "phases_run" not in envelope["data"]
     published = Path(envelope["data"]["updated_yaml"]).resolve()
     assert published != source
     assert published.is_relative_to(source.parent)
@@ -234,52 +234,49 @@ def test_public_phase_c_and_dry_run_reject_land_cover_sum_drift(
     # Raw model load still succeeds so callers can inspect or repair.
     assert SUEWSConfig.from_yaml(str(bad_path)) is not None
 
-    # Public Python API Phase C rejects it with structured error.
-    c_report = supy.validate_config(bad_path, pipeline="C", forcing="off")
+    # Public Python API rejects it with structured error.
+    c_report = supy.validate_config(bad_path, forcing="off")
     assert not c_report.is_valid
     assert any(
-        i.code == "land_cover_sum_kernel"
-        and i.raw_code == "C.LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"
+        i.code in {"land_cover", "land_cover_sum_kernel"}
+        and "Surface fractions sum to" in i.message
         for i in c_report.errors
     ), c_report.errors
 
-    # Public CLI Phase C dry-run and ABC dry-run both reject with zero writes,
-    # each reporting the sum error as often as the library does for the same
-    # pipeline: the dry run has no merge of its own (gh#2680). The scientific
-    # and model checks each report it on ABC, in the library too.
+    # Public CLI dry-run rejects with zero writes, reporting the sum error as
+    # often as the library does: the dry run has no merge of its own (gh#2680).
     runner = CliRunner()
     before_files = set(tmp_path.rglob("*"))
-    for pipe in ("C", "ABC"):
-        library = supy.validate_config(bad_path, pipeline=pipe, forcing="off")
-        expected = sum(
-            "Surface fractions sum to" in issue.message for issue in library.errors
-        )
-        assert expected >= 1
-        res = runner.invoke(
-            suews_cli,
-            ["validate", "-p", pipe, "--dry-run", "--format", "json", str(bad_path)],
-        )
-        assert res.exit_code == 1, res.output
-        assert set(tmp_path.rglob("*")) == before_files
-        env = json.loads(res.stdout)
-        assert env["status"] == "error"
-        assert env["data"]["is_valid"] is False
-        sfr_errs = [
-            err for err in env["errors"] if "Surface fractions sum to" in err["message"]
-        ]
-        assert len(sfr_errs) == expected, (pipe, env["errors"])
+    expected = sum(
+        "Surface fractions sum to" in issue.message for issue in c_report.errors
+    )
+    assert expected >= 1
+    res = runner.invoke(
+        suews_cli,
+        ["validate", "--dry-run", "--format", "json", str(bad_path)],
+    )
+    assert res.exit_code == 1, res.output
+    assert set(tmp_path.rglob("*")) == before_files
+    env = json.loads(res.stdout)
+    assert env["status"] == "error"
+    assert env["data"]["is_valid"] is False
+    sfr_errs = [
+        err for err in env["errors"] if "Surface fractions sum to" in err["message"]
+    ]
+    assert len(sfr_errs) == expected, env["errors"]
 
-    # Public CLI staged Phase C rejects with structured report and non-zero exit.
+    # Public CLI staged validation rejects with structured report and non-zero exit.
     staged_res = runner.invoke(
         suews_cli,
-        ["validate", "-p", "C", "--forcing", "off", "--format", "json", str(bad_path)],
+        ["validate", "--forcing", "off", "--format", "json", str(bad_path)],
     )
     assert staged_res.exit_code == 1, staged_res.output
     staged_env = json.loads(staged_res.stdout)
     assert staged_env["status"] == "error"
-    staged_issues = staged_env["data"]["validation_report"]["phases"][0]["issues"]
+    assert "phases" not in staged_env["data"]["validation_report"]
+    staged_issues = staged_env["data"]["validation_report"]["findings"]
     assert any(
-        issue["code"] == "land_cover_sum_kernel"
-        and issue.get("legacy_code") == "C.LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"
+        issue["code"] in {"land_cover", "land_cover_sum_kernel"}
+        and "Surface fractions sum to" in issue["message"]
         for issue in staged_issues
     ), staged_issues

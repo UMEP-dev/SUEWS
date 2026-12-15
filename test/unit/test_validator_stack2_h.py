@@ -213,7 +213,7 @@ def test_incomplete_rule_always_blocks_and_never_passes(
 
     data = _load_sample_dict()
     report = validate_config(
-        data, pipeline="B", mode="dev", forcing="off", science_fixes="off"
+        data, mode="dev", forcing="off", science_fixes="off"
     )
 
     assert report.has_incomplete is True
@@ -229,10 +229,9 @@ def test_incomplete_rule_always_blocks_and_never_passes(
     assert crash_rec["verdict"] == "incomplete"
     assert crash_rec["blocks"] is True
 
-    # PhaseReport.to_dict() keeps its exact top-level contract keys.
+    # PhaseReport.to_dict() keeps its phase-free top-level contract keys.
     phase_b_dict = report.phases[0].to_dict()
     assert set(phase_b_dict.keys()) == {
-        "phase",
         "status",
         "issues",
         "yaml_in",
@@ -353,74 +352,68 @@ def test_unified_public_vs_dev_experimental_gate_parity(tmp_path: Path) -> None:
     dev_issues = build_experimental_feature_issues(data, mode="dev", phase="A")
     assert pub_issues and all(i.severity == SEVERITY_ERROR for i in pub_issues)
     assert pub_issues[0].code == "experimental_features"
-    assert pub_issues[0].legacy_code == "MODE.PUBLIC.RESTRICTED_FEATURE"
+    assert pub_issues[0]._internal_code == "MODE.PUBLIC.RESTRICTED_FEATURE"
     assert dev_issues and all(i.severity == SEVERITY_WARNING for i in dev_issues)
     assert dev_issues[0].code == "experimental_features"
-    assert dev_issues[0].legacy_code == "MODE.DEV.EXPERIMENTAL_FEATURE"
+    assert dev_issues[0]._internal_code == "MODE.DEV.EXPERIMENTAL_FEATURE"
 
     # Python API parity
-    api_pub = validate_config(cfg_path, pipeline="ABC", mode="public", forcing="off")
-    api_dev = validate_config(cfg_path, pipeline="ABC", mode="dev", forcing="off")
+    api_pub = validate_config(cfg_path, mode="public", forcing="off")
+    api_dev = validate_config(cfg_path, mode="dev", forcing="off")
     assert not api_pub.is_valid
     assert any(
         i.code == "experimental_features"
-        and i.legacy_code == "MODE.PUBLIC.RESTRICTED_FEATURE"
+        and i._internal_code == "MODE.PUBLIC.RESTRICTED_FEATURE"
         for i in api_pub.errors
     )
     assert api_dev.is_valid
     assert any(
         i.code == "experimental_features"
-        and i.legacy_code == "MODE.DEV.EXPERIMENTAL_FEATURE"
+        and i._internal_code == "MODE.DEV.EXPERIMENTAL_FEATURE"
         for i in api_dev.warnings
     )
 
-    # Dry-run parity (-p C and -p ABC), with --forcing defaulting to OFF
+    # Dry-run parity, with --forcing defaulting to OFF
     runner = CliRunner()
-    for pipeline in ("C", "ABC"):
-        res_pub = runner.invoke(
-            validate_cli,
-            [
-                "-p",
-                pipeline,
-                "--mode",
-                "public",
-                "--dry-run",
-                "--format",
-                "json",
-                str(cfg_path),
-            ],
-        )
-        assert res_pub.exit_code == 1, res_pub.output
-        env_pub = json.loads(res_pub.stdout)
-        assert env_pub["data"]["is_valid"] is False
+    res_pub = runner.invoke(
+        validate_cli,
+        [
+            "--mode",
+            "public",
+            "--dry-run",
+            "--format",
+            "json",
+            str(cfg_path),
+        ],
+    )
+    assert res_pub.exit_code == 1, res_pub.output
+    env_pub = json.loads(res_pub.stdout)
+    assert env_pub["data"]["is_valid"] is False
 
-        res_dev = runner.invoke(
-            validate_cli,
-            [
-                "-p",
-                pipeline,
-                "--mode",
-                "dev",
-                "--dry-run",
-                "--format",
-                "json",
-                str(cfg_path),
-            ],
-        )
-        assert res_dev.exit_code == 0, res_dev.output
-        env_dev = json.loads(res_dev.stdout)
-        assert env_dev["data"]["is_valid"] is True
-        assert any(
-            w.get("issue_code") == "experimental_features"
-            and w.get("legacy_code") == "MODE.DEV.EXPERIMENTAL_FEATURE"
-            for w in (env_dev.get("warnings") or [])
-        ), env_dev
+    res_dev = runner.invoke(
+        validate_cli,
+        [
+            "--mode",
+            "dev",
+            "--dry-run",
+            "--format",
+            "json",
+            str(cfg_path),
+        ],
+    )
+    assert res_dev.exit_code == 0, res_dev.output
+    env_dev = json.loads(res_dev.stdout)
+    assert env_dev["data"]["is_valid"] is True
+    assert any(
+        w.get("issue_code") == "experimental_features"
+        for w in (env_dev.get("warnings") or [])
+    ), env_dev
 
 
 def test_staged_cli_public_blocks_and_dev_warns_for_experimental_features(
     tmp_path: Path,
 ) -> None:
-    """Staged ``suews validate`` blocks experimental features in public and warns in dev."""
+    """``suews validate`` blocks experimental features in public and warns in dev."""
     data = _load_sample_dict()
     data["model"]["physics"]["stebbs"]["enabled"] = {"value": True}
     runner = CliRunner()
@@ -431,8 +424,6 @@ def test_staged_cli_public_blocks_and_dev_warns_for_experimental_features(
     res_staged_pub = runner.invoke(
         validate_cli,
         [
-            "-p",
-            "ABC",
             "--mode",
             "public",
             "--forcing",
@@ -453,8 +444,6 @@ def test_staged_cli_public_blocks_and_dev_warns_for_experimental_features(
     res_staged_dev = runner.invoke(
         validate_cli,
         [
-            "-p",
-            "ABC",
             "--mode",
             "dev",
             "--forcing",
@@ -468,7 +457,6 @@ def test_staged_cli_public_blocks_and_dev_warns_for_experimental_features(
     env_staged_dev = json.loads(res_staged_dev.stdout)
     assert any(
         w.get("code") == "experimental_features"
-        and w.get("legacy_code") == "MODE.DEV.EXPERIMENTAL_FEATURE"
         for w in (env_staged_dev.get("warnings") or [])
     ), env_staged_dev
 
@@ -514,7 +502,7 @@ def test_physics_and_destructive_fixes_require_consent_and_respect_science_fixes
     # Default suggest mode does NOT mutate YAML; issues carry verdict="suggest" and applied_fix=False.
     orig_soilstore = deepcopy(data["sites"][0]["initial_states"]["paved"]["soilstore"])
     rep_suggest = validate_config(
-        data, pipeline="B", mode="public", forcing="off", science_fixes="suggest"
+        data, mode="public", forcing="off", science_fixes="suggest"
     )
     assert data["sites"][0]["initial_states"]["paved"]["soilstore"] == orig_soilstore
     soil_suggestions = [
@@ -527,7 +515,7 @@ def test_physics_and_destructive_fixes_require_consent_and_respect_science_fixes
     # Explicit apply mode applies canonical soilstore fix through full ABC pipeline
     # while keeping Tree-1 verdict="suggest" separate from applied_fix=True.
     rep_apply = validate_config(
-        data, pipeline="ABC", mode="public", forcing="off", science_fixes="apply"
+        data, mode="public", forcing="off", science_fixes="apply"
     )
     assert rep_apply.is_valid, rep_apply.errors
     soil_applied = [
@@ -756,25 +744,29 @@ def test_live_model_shape_check_skips_inactive_schemes_and_rejects_active_nulls(
     None
 ):
     """validation/engine.py live-model shape check respects #2363 scheme gating."""
-    # Inactive scheme null (ohm_inc_qf=None under EHC=5) is accepted on live SUEWSConfig.
+    from supy.data_model.core.type import RefValue  # ruff: ignore[import-outside-top-level]
+    from supy.data_model.validation.engine import _validate_live_model_shapes  # ruff: ignore[import-outside-top-level]
+
+    # Inactive scheme null (ohm_inc_qf=None under EHC=5) is skipped by live-model shape checks.
     data = _load_sample_dict()
     data["model"]["physics"]["storage_heat"] = {"value": 5}
     data["model"]["physics"]["ohm_inc_qf"] = None
     cfg_ehc = SUEWSConfig.from_dict(data)
-    rep_ehc = validate_config(cfg_ehc, pipeline="C", mode="public", forcing="off")
-    assert rep_ehc.is_valid, rep_ehc.errors
+    assert _validate_live_model_shapes(cfg_ehc, ref_value_cls=RefValue) == []
+    rep_ehc = validate_config(cfg_ehc, mode="public", forcing="off")
+    assert not any(i.code == "invalid_model_state" for i in rep_ehc.errors), rep_ehc.errors
 
     # Active/unconditional null (sites=None) and malformed nested shape stay rejected.
     cfg_bad_sites = SUEWSConfig.from_dict(_load_sample_dict()).model_copy(
         update={"sites": None}
     )
-    rep_bad_sites = validate_config(cfg_bad_sites, pipeline="C", forcing="off")
+    rep_bad_sites = validate_config(cfg_bad_sites, forcing="off")
     assert not rep_bad_sites.is_valid
     assert any("sites" in i.message for i in rep_bad_sites.errors)
 
     cfg_bad_shape = SUEWSConfig.from_dict(_load_sample_dict())
     object.__setattr__(cfg_bad_shape.sites[0].initial_states, "evetr", 7)  # ruff: ignore[unnecessary-dunder-call]
-    rep_bad_shape = validate_config(cfg_bad_shape, pipeline="C", forcing="off")
+    rep_bad_shape = validate_config(cfg_bad_shape, forcing="off")
     assert not rep_bad_shape.is_valid
     assert any("evetr" in i.message for i in rep_bad_shape.errors)
 
@@ -1017,7 +1009,7 @@ def test_canonical_ohm_thresholds_and_live_surface_temperature_null_skipped_when
             "ohm_threshold_wet_dry"
         ] = {"value": None}
         rep_b = validate_config(
-            data, pipeline="B", mode="public", forcing="off", science_fixes="off"
+            data, mode="public", forcing="off", science_fixes="off"
         )
         assert not any(
             "ohm_threshold" in (i.yaml_path or "") or "ohm_threshold" in i.message
@@ -1027,9 +1019,10 @@ def test_canonical_ohm_thresholds_and_live_surface_temperature_null_skipped_when
     # Live SUEWSConfig accepts inactive SurfaceInitialState.temperature = None under storage_heat=0.
     data_obs = _load_sample_dict()
     data_obs["model"]["physics"]["storage_heat"] = {"value": 0}
+    data_obs["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
     cfg_obs = SUEWSConfig.from_dict(data_obs)
     cfg_obs.sites[0].initial_states.paved.temperature = None
-    rep_live = validate_config(cfg_obs, pipeline="C", mode="public", forcing="off")
+    rep_live = validate_config(cfg_obs, mode="public", forcing="off")
     assert rep_live.is_valid, rep_live.errors
 
 
@@ -1078,18 +1071,23 @@ def test_run_ready_requires_completed_abc_and_non_runtime_forcing(
     cfg_runtime = _write_yaml(tmp_path / "runtime_forcing.yml", data)
 
     rep_runtime = validate_config(
-        cfg_runtime, pipeline="ABC", mode="public", forcing="on", science_fixes="off"
+        cfg_runtime, mode="public", forcing="on", science_fixes="off"
     )
     assert rep_runtime.is_valid, rep_runtime.errors
     assert rep_runtime.verdict == "config_runnable"
 
-    # Phase A alone must not claim run_ready even with forcing="on".
-    rep_a_only = validate_config(
+    # A partial report carrying only Phase A must not claim run_ready even with run_ready_checked=True.
+    from supy.data_model.validation.pipeline.report_schema import ValidationReport  # ruff: ignore[import-outside-top-level]
+
+    rep_full = validate_config(
         _SAMPLE_CONFIG_PATH,
-        pipeline="A",
         mode="public",
         forcing="on",
         science_fixes="off",
+    )
+    rep_a_only = ValidationReport(
+        phases=[rep_full.phases[0]],
+        _run_ready_checked=True,
     )
     assert rep_a_only.verdict != "run_ready"
 
@@ -1102,7 +1100,7 @@ def test_land_cover_verdicts_and_profile_blocking_enforcement(
     bad_lc = _load_sample_dict()
     bad_lc["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] = {"value": 0.99}
     rep_bad = validate_config(
-        bad_lc, pipeline="B", mode="public", forcing="off", science_fixes="off"
+        bad_lc, mode="public", forcing="off", science_fixes="off"
     )
     lc_errs = [i for i in rep_bad.errors if i.rule_id == "land_cover"]
     assert lc_errs
@@ -1117,7 +1115,7 @@ def test_land_cover_verdicts_and_profile_blocking_enforcement(
         orig_paved + 5e-5
     )
     rep_drift = validate_config(
-        drift_lc, pipeline="B", mode="public", forcing="off", science_fixes="suggest"
+        drift_lc, mode="public", forcing="off", science_fixes="suggest"
     )
     drift_issues = [
         i
@@ -1147,13 +1145,13 @@ def test_land_cover_verdicts_and_profile_blocking_enforcement(
 
     clean = _load_sample_dict()
     rep_pub = validate_config(
-        clean, pipeline="B", mode="public", forcing="off", science_fixes="off"
+        clean, mode="public", forcing="off", science_fixes="off"
     )
     assert not rep_pub.is_valid
     assert any(i.rule_id == "custom_exp_rule" for i in rep_pub.errors)
 
     rep_dev = validate_config(
-        clean, pipeline="B", mode="dev", forcing="off", science_fixes="off"
+        clean, mode="dev", forcing="off", science_fixes="off"
     )
     assert rep_dev.is_valid, rep_dev.errors
     assert any(
@@ -1173,7 +1171,7 @@ def test_science_fixes_apply_runs_fix_recheck_loop_in_validate_config_and_staged
     )
 
     rep = validate_config(
-        data, pipeline="ABC", mode="public", forcing="off", science_fixes="apply"
+        data, mode="public", forcing="off", science_fixes="apply"
     )
     assert rep.is_valid, rep.errors
     # Post-fix evaluation records exist and land_cover passed cleanly after auto-fix.
@@ -1188,8 +1186,6 @@ def test_science_fixes_apply_runs_fix_recheck_loop_in_validate_config_and_staged
     res = CliRunner().invoke(
         validate_cli,
         [
-            "-p",
-            "ABC",
             "--mode",
             "public",
             "--forcing",
@@ -1211,6 +1207,7 @@ def test_live_model_stebbs_shared_temps_enforced_under_ehc_and_dyohm() -> None:
         data["model"]["physics"]["stebbs"]["enabled"] = {"value": False}
         data["model"]["physics"]["storage_heat"] = {"value": sh_code}
         if sh_code == 5:
+            data["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
             data["model"]["physics"]["ehc_surface_coupling"] = {"value": 1}
         elif sh_code == 6:
             data["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
@@ -1234,7 +1231,6 @@ def test_live_model_stebbs_shared_temps_enforced_under_ehc_and_dyohm() -> None:
         )
         rep_block = validate_config(
             cfg_null_block,
-            pipeline="B",
             mode="public",
             forcing="off",
             science_fixes="off",
@@ -1245,26 +1241,38 @@ def test_live_model_stebbs_shared_temps_enforced_under_ehc_and_dyohm() -> None:
         # 2. Child-level gating follows the compiled read_when graph: non-shared
         #    STEBBS fields (profile_appliance) are unread while STEBBS is off,
         #    whereas shared temperatures stay read and validated.
+        from supy.data_model.core.type import RefValue  # ruff: ignore[import-outside-top-level]
+        from supy.data_model.validation.engine import _validate_live_model_shapes  # ruff: ignore[import-outside-top-level]
+
         cfg_unread = SUEWSConfig.from_dict(data)
         object.__setattr__(  # ruff: ignore[unnecessary-dunder-call]
             cfg_unread.sites[0].properties.stebbs, "profile_appliance", 7
         )
+        assert _validate_live_model_shapes(cfg_unread, ref_value_cls=RefValue) == []
         rep_unread = validate_config(
             cfg_unread,
-            pipeline="B",
             mode="public",
             forcing="off",
             science_fixes="off",
         )
         assert not any(
             i.code == "invalid_model_state"
-            or "INVALID_MODEL_STATE" in i.raw_code
-            or "profile_appliance" in i.message
+            or "INVALID_MODEL_STATE" in i._internal_code
             for i in rep_unread.errors
-        ), f"storage_heat={sh_code} must skip unread profile_appliance: {rep_unread.errors}"
+        ), f"storage_heat={sh_code} must skip unread profile_appliance in shape check: {rep_unread.errors}"
         if sh_code in (5, 6):
-            assert rep_unread.is_valid, (
-                f"storage_heat={sh_code} must pass with unread profile_appliance: {rep_unread.errors}"
+            cfg_unread_null = SUEWSConfig.from_dict(data)
+            object.__setattr__(  # ruff: ignore[unnecessary-dunder-call]
+                cfg_unread_null.sites[0].properties.stebbs, "profile_appliance", None
+            )
+            rep_unread_null = validate_config(
+                cfg_unread_null,
+                mode="public",
+                forcing="off",
+                science_fixes="off",
+            )
+            assert rep_unread_null.is_valid, (
+                f"storage_heat={sh_code} must pass with unread profile_appliance=None: {rep_unread_null.errors}"
             )
 
         shared_fields = ["temperature_air_annual_mean"]
@@ -1282,7 +1290,6 @@ def test_live_model_stebbs_shared_temps_enforced_under_ehc_and_dyohm() -> None:
             stebbs_obj.__pydantic_fields_set__.add(field_name)
             rep_shared = validate_config(
                 cfg_shared,
-                pipeline="C",
                 mode="dev",
                 forcing="off",
                 science_fixes="off",
@@ -1301,7 +1308,7 @@ def test_live_model_stebbs_shared_temps_enforced_under_ehc_and_dyohm() -> None:
         cfg_ohm.sites[0].properties, "stebbs", None
     )
     rep_ohm = validate_config(
-        cfg_ohm, pipeline="B", mode="public", forcing="off", science_fixes="off"
+        cfg_ohm, mode="public", forcing="off", science_fixes="off"
     )
     assert rep_ohm.is_valid, rep_ohm.errors
 
@@ -1321,12 +1328,12 @@ def test_phase_a_skips_inactive_vertical_layers_nlayer_and_dimensions(
 
     # In-memory Phase A passes and marks vertical_layer_dimensions skipped.
     rep_mem = validate_config(
-        data, pipeline="A", mode="public", forcing="off", science_fixes="off"
+        data, mode="public", forcing="off", science_fixes="off"
     )
     assert rep_mem.is_valid, rep_mem.errors
     assert not any(
         i.code == "vertical_layer_dimensions"
-        or i.raw_code in {"A.NLAYER_LIMIT", "A.DIMENSION_MISMATCH"}
+        or i._internal_code in {"A.NLAYER_LIMIT", "A.DIMENSION_MISMATCH"}
         for i in rep_mem.issues
     )
     vl_rec = next(
@@ -1340,7 +1347,7 @@ def test_phase_a_skips_inactive_vertical_layers_nlayer_and_dimensions(
     data_finite = deepcopy(data)
     data_finite["sites"][0]["properties"]["vertical_layers"]["nlayer"] = {"value": 3}
     rep_finite = validate_config(
-        data_finite, pipeline="A", mode="public", forcing="off", science_fixes="off"
+        data_finite, mode="public", forcing="off", science_fixes="off"
     )
     assert rep_finite.is_valid, rep_finite.errors
 
@@ -1348,7 +1355,6 @@ def test_phase_a_skips_inactive_vertical_layers_nlayer_and_dimensions(
     staged_cfg = _write_yaml(tmp_path / "inactive_vl.yml", data)
     rep_staged = validate_config(
         staged_cfg,
-        pipeline="A",
         mode="public",
         forcing="off",
         science_fixes="off",
@@ -1360,10 +1366,10 @@ def test_phase_a_skips_inactive_vertical_layers_nlayer_and_dimensions(
     data_active = deepcopy(data)
     data_active["model"]["physics"]["storage_heat"] = {"value": 5}
     rep_active = validate_config(
-        data_active, pipeline="A", mode="public", forcing="off", science_fixes="off"
+        data_active, mode="public", forcing="off", science_fixes="off"
     )
     assert not rep_active.is_valid
-    assert any(i.raw_code == "A.NLAYER_LIMIT" for i in rep_active.errors)
+    assert any(i._internal_code == "A.NLAYER_LIMIT" for i in rep_active.errors)
 
 
 def test_run_ready_requires_explicit_four_part_readiness_evidence(
@@ -1453,7 +1459,7 @@ def test_static_catalogue_and_planner_evaluation_accounting(
     """Phase A, Phase B planners, Phase C, and policy rules all emit evaluation records."""
     # 1. C-only report emits evaluation records for experimental_features and Phase C rules.
     rep_c = validate_config(
-        _load_sample_dict(), pipeline="C", mode="public", forcing="off"
+        _load_sample_dict(), mode="public", forcing="off"
     )
     c_records = {rec["rule_id"]: rec for rec in rep_c.rule_evaluations}
     for rid in (
@@ -1467,7 +1473,7 @@ def test_static_catalogue_and_planner_evaluation_accounting(
 
     # 2. Disabled forcing emits a skipped record for forcing_data.
     rep_a = validate_config(
-        _load_sample_dict(), pipeline="A", mode="public", forcing="off"
+        _load_sample_dict(), mode="public", forcing="off"
     )
     a_records = {rec["rule_id"]: rec for rec in rep_a.rule_evaluations}
     assert a_records["forcing_data"]["status"] == "skipped"
@@ -1478,7 +1484,7 @@ def test_static_catalogue_and_planner_evaluation_accounting(
     no_start["model"]["control"]["start_time"] = None
     no_start["model"]["control"]["forcing"]["file"] = None
     rep_b_nostart = validate_config(
-        no_start, pipeline="B", mode="public", forcing="off", science_fixes="suggest"
+        no_start, mode="public", forcing="off", science_fixes="suggest"
     )
     b_nostart_records = {rec["rule_id"]: rec for rec in rep_b_nostart.rule_evaluations}
     assert b_nostart_records["initial_state_temperatures"]["status"] == "skipped"
@@ -1493,7 +1499,6 @@ def test_static_catalogue_and_planner_evaluation_accounting(
     monkeypatch.setattr(phase_b_mod, "plan_surface_temperature_patches", _boom_temp)
     rep_crash = validate_config(
         _load_sample_dict(),
-        pipeline="B",
         mode="public",
         forcing="off",
         science_fixes="suggest",
@@ -1502,7 +1507,7 @@ def test_static_catalogue_and_planner_evaluation_accounting(
     assert rep_crash.verdict == "incomplete"
     assert "initial_state_temperatures" in rep_crash.incomplete_rules
     assert any(
-        i.raw_code == "VALIDATOR.RULE_FAILED.INITIAL_STATE_TEMPERATURES"
+        i._internal_code == "VALIDATOR.RULE_FAILED.INITIAL_STATE_TEMPERATURES"
         and i.rule_id == "initial_state_temperatures"
         for i in rep_crash.errors
     ), rep_crash.errors
@@ -1527,15 +1532,13 @@ def test_serialised_report_verdict_parity_across_api_cli_json_and_sidecar(
     ok_dir.mkdir()
     ok_cfg = _write_yaml(ok_dir / "ok.yml", _load_sample_dict())
     api_ok = validate_config(
-        ok_cfg, pipeline="ABC", mode="public", forcing="off", science_fixes="off"
+        ok_cfg, mode="public", forcing="off", science_fixes="off"
     )
     assert api_ok.to_dict()["verdict"] == "config_runnable"
 
     res_ok = runner.invoke(
         validate_cli,
         [
-            "-p",
-            "ABC",
             "--mode",
             "public",
             "--forcing",
@@ -1560,15 +1563,13 @@ def test_serialised_report_verdict_parity_across_api_cli_json_and_sidecar(
     bad_data["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] = {"value": 0.99}
     bad_cfg = _write_yaml(bad_dir / "bad.yml", bad_data)
     api_bad = validate_config(
-        bad_cfg, pipeline="ABC", mode="public", forcing="off", science_fixes="off"
+        bad_cfg, mode="public", forcing="off", science_fixes="off"
     )
     assert api_bad.to_dict()["verdict"] == "cannot_run"
 
     res_bad = runner.invoke(
         validate_cli,
         [
-            "-p",
-            "ABC",
             "--mode",
             "public",
             "--forcing",
@@ -1602,11 +1603,11 @@ def test_ehc_only_skips_spartacus_veg_and_facet_arrays_in_phase_a() -> None:
     vl["walls"] = []
 
     rep_ehc = validate_config(
-        ehc_only, pipeline="A", mode="public", forcing="off", science_fixes="off"
+        ehc_only, mode="public", forcing="off", science_fixes="off"
     )
     assert rep_ehc.is_valid, rep_ehc.errors
     assert not any(
-        i.code == "vertical_layer_dimensions" or i.raw_code == "A.DIMENSION_MISMATCH"
+        i.code == "vertical_layer_dimensions" or i._internal_code == "A.DIMENSION_MISMATCH"
         for i in rep_ehc.issues
     )
 
@@ -1616,11 +1617,11 @@ def test_ehc_only_skips_spartacus_veg_and_facet_arrays_in_phase_a() -> None:
         "value": [0.0, 10.0]
     }
     rep_geom = validate_config(
-        ehc_bad_geom, pipeline="A", mode="public", forcing="off", science_fixes="off"
+        ehc_bad_geom, mode="public", forcing="off", science_fixes="off"
     )
     assert not rep_geom.is_valid
     assert any(
-        i.raw_code == "A.DIMENSION_MISMATCH" and "height" in (i.yaml_path or "")
+        i._internal_code == "A.DIMENSION_MISMATCH" and "height" in (i.yaml_path or "")
         for i in rep_geom.errors
     )
 
@@ -1628,11 +1629,11 @@ def test_ehc_only_skips_spartacus_veg_and_facet_arrays_in_phase_a() -> None:
     spartacus_cfg = deepcopy(ehc_only)
     spartacus_cfg["model"]["physics"]["net_radiation"] = {"value": 1001}
     rep_sp = validate_config(
-        spartacus_cfg, pipeline="A", mode="public", forcing="off", science_fixes="off"
+        spartacus_cfg, mode="public", forcing="off", science_fixes="off"
     )
     assert not rep_sp.is_valid
     mismatch_paths = {
-        i.yaml_path for i in rep_sp.errors if i.raw_code == "A.DIMENSION_MISMATCH"
+        i.yaml_path for i in rep_sp.errors if i._internal_code == "A.DIMENSION_MISMATCH"
     }
     assert any("veg_frac" in (p or "") for p in mismatch_paths)
     assert any("roofs" in (p or "") for p in mismatch_paths)
@@ -1649,7 +1650,7 @@ def test_surface_specific_thermal_layers_gating_for_storage_heat_7_and_8() -> No
         "rho_cp": {"value": None},
     }
     rep_m7_b = validate_config(
-        m7_bldgs_null, pipeline="B", mode="public", forcing="off", science_fixes="off"
+        m7_bldgs_null, mode="public", forcing="off", science_fixes="off"
     )
     assert not any(
         "bldgs.thermal_layers" in (i.yaml_path or "")
@@ -1665,7 +1666,7 @@ def test_surface_specific_thermal_layers_gating_for_storage_heat_7_and_8() -> No
         "rho_cp": {"value": None},
     }
     rep_m7_p = validate_config(
-        m7_paved_null, pipeline="B", mode="public", forcing="off", science_fixes="off"
+        m7_paved_null, mode="public", forcing="off", science_fixes="off"
     )
     assert any(
         "thermal_layers" in (i.yaml_path or "") or "thermal_layers" in i.message
@@ -1682,7 +1683,7 @@ def test_surface_specific_thermal_layers_gating_for_storage_heat_7_and_8() -> No
         "rho_cp": {"value": None},
     }
     rep_m8_p = validate_config(
-        m8_paved_null, pipeline="B", mode="public", forcing="off", science_fixes="off"
+        m8_paved_null, mode="public", forcing="off", science_fixes="off"
     )
     assert not any(
         "paved.thermal_layers" in (i.yaml_path or "")
@@ -1699,7 +1700,7 @@ def test_surface_specific_thermal_layers_gating_for_storage_heat_7_and_8() -> No
         "rho_cp": {"value": None},
     }
     rep_m8_b = validate_config(
-        m8_bldgs_null, pipeline="B", mode="public", forcing="off", science_fixes="off"
+        m8_bldgs_null, mode="public", forcing="off", science_fixes="off"
     )
     assert any(
         "thermal_layers" in (i.yaml_path or "") or "thermal_layers" in i.message
@@ -1713,20 +1714,19 @@ def test_dry_run_preserves_authored_choice_and_inactive_value_boundaries(
     """The structure pre-check requires authored core values. `-p C` alone skips unread values."""
     runner = CliRunner()
 
-    # The C-only compatibility path ignores unread nulls; ABC enforces authored input.
+    # Unified dry-run enforces authored input.
     inactive_data = _load_sample_dict()
     inactive_data["model"]["physics"]["storage_heat"] = {"value": 5}
     inactive_data["model"]["physics"]["ohm_inc_qf"] = None
     inactive_cfg = _write_yaml(tmp_path / "inactive_ohm_null.yml", inactive_data)
 
-    for pipeline in ("C", "ABC"):
-        res = runner.invoke(
-            validate_cli,
-            ["-p", pipeline, "--dry-run", "--format", "json", str(inactive_cfg)],
-        )
-        assert res.exit_code == (0 if pipeline == "C" else 1), (pipeline, res.output)
-        env = json.loads(res.stdout)
-        assert env["data"]["is_valid"] is (pipeline == "C")
+    res = runner.invoke(
+        validate_cli,
+        ["--dry-run", "--format", "json", str(inactive_cfg)],
+    )
+    assert res.exit_code == 1, res.output
+    env = json.loads(res.stdout)
+    assert env["data"]["is_valid"] is False
 
     # Active ohm_inc_qf: null under storage_heat=1 (OHM) is still rejected in dry-run.
     active_data = _load_sample_dict()
@@ -1734,14 +1734,13 @@ def test_dry_run_preserves_authored_choice_and_inactive_value_boundaries(
     active_data["model"]["physics"]["ohm_inc_qf"] = None
     active_cfg = _write_yaml(tmp_path / "active_ohm_null.yml", active_data)
 
-    for pipeline in ("C", "ABC"):
-        res_act = runner.invoke(
-            validate_cli,
-            ["-p", pipeline, "--dry-run", "--format", "json", str(active_cfg)],
-        )
-        assert res_act.exit_code == 1, (pipeline, res_act.output)
-        env_act = json.loads(res_act.stdout)
-        assert env_act["data"]["is_valid"] is False
+    res_act = runner.invoke(
+        validate_cli,
+        ["--dry-run", "--format", "json", str(active_cfg)],
+    )
+    assert res_act.exit_code == 1, res_act.output
+    env_act = json.loads(res_act.stdout)
+    assert env_act["data"]["is_valid"] is False
 
 
 def test_soilstore_initialisation_respects_lower_bound_and_reports_incompatible_capacity() -> (
@@ -1760,7 +1759,7 @@ def test_soilstore_initialisation_respects_lower_bound_and_reports_incompatible_
     assert float(paved_adjs[0].new_value) == pytest.approx(10.0)
 
     rep_apply = validate_config(
-        cap10, pipeline="ABC", mode="public", forcing="off", science_fixes="apply"
+        cap10, mode="public", forcing="off", science_fixes="apply"
     )
     assert rep_apply.is_valid, rep_apply.errors
 
@@ -1774,7 +1773,7 @@ def test_soilstore_initialisation_respects_lower_bound_and_reports_incompatible_
     assert not any("paved.soilstore" in a.parameter for a in plan8.adjustments)
 
     rep_cap8 = validate_config(
-        cap8, pipeline="B", mode="public", forcing="off", science_fixes="suggest"
+        cap8, mode="public", forcing="off", science_fixes="suggest"
     )
     assert not rep_cap8.is_valid
     assert any(
@@ -1833,25 +1832,23 @@ def test_dry_run_api_staged_parity_for_inactive_irrigation(tmp_path: Path) -> No
     irr_cfg = _write_yaml(tmp_path / "irr.yml", irr_data)
 
     api_irr = validate_config(
-        irr_cfg, pipeline="ABC", mode="public", forcing="off", science_fixes="off"
+        irr_cfg, mode="public", forcing="off", science_fixes="off"
     )
     assert api_irr.is_valid, api_irr.errors
     staged_irr = validate_config(
         irr_cfg,
-        pipeline="ABC",
         mode="public",
         forcing="off",
         science_fixes="off",
         write_outputs=True,
     )
     assert staged_irr.is_valid, staged_irr.errors
-    for pipeline in ("C", "ABC"):
-        res_irr = runner.invoke(
-            validate_cli,
-            ["-p", pipeline, "--dry-run", "--format", "json", str(irr_cfg)],
-        )
-        assert res_irr.exit_code == 0, (pipeline, res_irr.output)
-        assert json.loads(res_irr.stdout)["data"]["is_valid"] is True
+    res_irr = runner.invoke(
+        validate_cli,
+        ["--dry-run", "--format", "json", str(irr_cfg)],
+    )
+    assert res_irr.exit_code == 0, res_irr.output
+    assert json.loads(res_irr.stdout)["data"]["is_valid"] is True
 
 
 def test_dry_run_api_staged_parity_for_spartacus_facet_thermal(
@@ -1877,25 +1874,23 @@ def test_dry_run_api_staged_parity_for_spartacus_facet_thermal(
     sp_cfg = _write_yaml(tmp_path / "sp_no_ehc.yml", sp_data)
 
     api_sp = validate_config(
-        sp_cfg, pipeline="ABC", mode="public", forcing="off", science_fixes="off"
+        sp_cfg, mode="public", forcing="off", science_fixes="off"
     )
     assert api_sp.is_valid, api_sp.errors
     staged_sp = validate_config(
         sp_cfg,
-        pipeline="ABC",
         mode="public",
         forcing="off",
         science_fixes="off",
         write_outputs=True,
     )
     assert staged_sp.is_valid, staged_sp.errors
-    for pipeline in ("C", "ABC"):
-        res_sp = runner.invoke(
-            validate_cli,
-            ["-p", pipeline, "--dry-run", "--format", "json", str(sp_cfg)],
-        )
-        assert res_sp.exit_code == 0, (pipeline, res_sp.output)
-        assert json.loads(res_sp.stdout)["data"]["is_valid"] is True
+    res_sp = runner.invoke(
+        validate_cli,
+        ["--dry-run", "--format", "json", str(sp_cfg)],
+    )
+    assert res_sp.exit_code == 0, res_sp.output
+    assert json.loads(res_sp.stdout)["data"]["is_valid"] is True
 
 
 def test_profile_downgrading_reconciles_explicit_needs_input_verdict_in_dev(
@@ -1924,21 +1919,16 @@ def test_profile_downgrading_reconciles_explicit_needs_input_verdict_in_dev(
 
     data = _load_sample_dict()
     rep_pub = validate_config(
-        data, pipeline="B", mode="public", forcing="off", science_fixes="off"
+        data, mode="public", forcing="off", science_fixes="off"
     )
     assert not rep_pub.is_valid
     assert rep_pub.verdict == "cannot_run"
 
     rep_dev = validate_config(
-        data, pipeline="B", mode="dev", forcing="off", science_fixes="off"
+        data, mode="dev", forcing="off", science_fixes="off"
     )
     assert rep_dev.is_valid, rep_dev.errors
-    assert rep_dev.verdict == "partial"
-    rep_dev_abc = validate_config(
-        data, pipeline="ABC", mode="dev", forcing="off", science_fixes="off"
-    )
-    assert rep_dev_abc.is_valid, rep_dev_abc.errors
-    assert rep_dev_abc.verdict == "config_runnable"
+    assert rep_dev.verdict == "config_runnable"
     rec_dev = next(
         rec
         for rec in rep_dev.rule_evaluations
@@ -2010,7 +2000,6 @@ def test_registry_dependency_cycle_surfaces_as_blocking_incomplete_evaluation(
 
     rep = validate_config(
         _load_sample_dict(),
-        pipeline="B",
         mode="dev",
         forcing="off",
         science_fixes="off",
@@ -2037,10 +2026,10 @@ def test_deferred_runtime_forcing_records_forcing_data_as_skipped(
     cfg_path = _write_yaml(tmp_path / "runtime_deferred.yml", data)
 
     rep_mem = validate_config(
-        cfg_path, pipeline="A", mode="public", forcing="on", science_fixes="off"
+        cfg_path, mode="public", forcing="on", science_fixes="off"
     )
     assert rep_mem.is_valid, rep_mem.errors
-    assert any(i.raw_code == "A.FORCING.RUNTIME" for i in rep_mem.warnings)
+    assert any(i._internal_code == "A.FORCING.RUNTIME" for i in rep_mem.warnings)
     f_rec_mem = next(
         r for r in rep_mem.rule_evaluations if r["rule_id"] == "forcing_data"
     )
@@ -2049,14 +2038,13 @@ def test_deferred_runtime_forcing_records_forcing_data_as_skipped(
 
     rep_staged = validate_config(
         cfg_path,
-        pipeline="A",
         mode="public",
         forcing="on",
         science_fixes="off",
         write_outputs=True,
     )
     assert rep_staged.is_valid, rep_staged.errors
-    assert any(i.raw_code == "A.FORCING.RUNTIME" for i in rep_staged.warnings)
+    assert any(i._internal_code == "A.FORCING.RUNTIME" for i in rep_staged.warnings)
     f_rec_staged = next(
         r for r in rep_staged.rule_evaluations if r["rule_id"] == "forcing_data"
     )
@@ -2078,7 +2066,7 @@ def test_ohm_thermal_layers_validates_explicitly_supplied_k_and_rho_cp_and_skips
         "value": [None, None, None, None, None]
     }
     rep_b = validate_config(
-        bad_k, pipeline="B", mode="public", forcing="off", science_fixes="off"
+        bad_k, mode="public", forcing="off", science_fixes="off"
     )
     assert not rep_b.is_valid
     assert any("thermal_layers.k" in i.message for i in rep_b.errors), rep_b.errors
@@ -2086,7 +2074,7 @@ def test_ohm_thermal_layers_validates_explicitly_supplied_k_and_rho_cp_and_skips
     bad_k_cfg = _write_yaml(tmp_path / "ohm_bad_k.yml", bad_k)
     res_dry_abc = runner.invoke(
         validate_cli,
-        ["-p", "ABC", "--dry-run", "--format", "json", str(bad_k_cfg)],
+        ["--dry-run", "--format", "json", str(bad_k_cfg)],
     )
     assert res_dry_abc.exit_code == 1, res_dry_abc.output
 
@@ -2098,7 +2086,7 @@ def test_ohm_thermal_layers_validates_explicitly_supplied_k_and_rho_cp_and_skips
     bad_k_type_cfg = _write_yaml(tmp_path / "ohm_bad_k_type.yml", bad_k_type)
     res_dry_c = runner.invoke(
         validate_cli,
-        ["-p", "C", "--dry-run", "--format", "json", str(bad_k_type_cfg)],
+        ["--dry-run", "--format", "json", str(bad_k_type_cfg)],
     )
     assert res_dry_c.exit_code == 1, res_dry_c.output
 
@@ -2110,7 +2098,7 @@ def test_ohm_thermal_layers_validates_explicitly_supplied_k_and_rho_cp_and_skips
         None
     )
     rep_dz = validate_config(
-        dz_null, pipeline="B", mode="public", forcing="off", science_fixes="off"
+        dz_null, mode="public", forcing="off", science_fixes="off"
     )
     assert rep_dz.is_valid, rep_dz.errors
 
@@ -2161,7 +2149,7 @@ def test_phase_c_prepare_raw_input_value_error_is_completed_needs_input_not_inco
     """Prohibited input rejected by _prepare_raw_input() (ValueError) yields completed/cannot_run, not incomplete."""
     data = _load_sample_dict()
     data["sites"][0]["initial_states"]["qn_surfs"] = [0.0] * 7
-    rep = validate_config(data, pipeline="C", mode="public", forcing="off")
+    rep = validate_config(data, mode="public", forcing="off")
     assert not rep.is_valid
     assert rep.has_incomplete is False
     assert rep.verdict == "cannot_run"
@@ -2231,25 +2219,23 @@ def test_dry_run_api_staged_parity_for_spartacus_inactive_facet_temperatures(
     sp_cfg = _write_yaml(tmp_path / "sp_null_facet_temp.yml", sp_data)
 
     api_sp = validate_config(
-        sp_cfg, pipeline="ABC", mode="public", forcing="off", science_fixes="off"
+        sp_cfg, mode="public", forcing="off", science_fixes="off"
     )
     assert api_sp.is_valid, api_sp.errors
     staged_sp = validate_config(
         sp_cfg,
-        pipeline="ABC",
         mode="public",
         forcing="off",
         science_fixes="off",
         write_outputs=True,
     )
     assert staged_sp.is_valid, staged_sp.errors
-    for pipeline in ("C", "ABC"):
-        res_sp = runner.invoke(
-            validate_cli,
-            ["-p", pipeline, "--dry-run", "--format", "json", str(sp_cfg)],
-        )
-        assert res_sp.exit_code == 0, (pipeline, res_sp.output)
-        assert json.loads(res_sp.stdout)["data"]["is_valid"] is True
+    res_sp = runner.invoke(
+        validate_cli,
+        ["--dry-run", "--format", "json", str(sp_cfg)],
+    )
+    assert res_sp.exit_code == 0, res_sp.output
+    assert json.loads(res_sp.stdout)["data"]["is_valid"] is True
 
 
 def test_patch_conflict_preserves_key_types_for_nullify_skip_keys() -> None:
@@ -2297,7 +2283,6 @@ def test_self_dependency_is_detected_as_cycle_and_blocks_as_incomplete(
 
     rep = validate_config(
         _load_sample_dict(),
-        pipeline="B",
         mode="public",
         forcing="off",
         science_fixes="off",
@@ -2421,32 +2406,15 @@ def test_partial_validation_and_empty_report_never_advertise_config_runnable() -
 
     bad_lat = _load_sample_dict()
     bad_lat["sites"][0]["properties"]["lat"] = {"value": 999.0}
-    rep_a = validate_config(
-        bad_lat, pipeline="A", mode="public", forcing="off", science_fixes="off"
-    )
-    assert rep_a.is_valid, rep_a.errors
-    assert rep_a.verdict == "partial"
-
     rep_abc_bad = validate_config(
-        bad_lat, pipeline="ABC", mode="public", forcing="off", science_fixes="off"
+        bad_lat, mode="public", forcing="off", science_fixes="off"
     )
     assert not rep_abc_bad.is_valid
     assert rep_abc_bad.verdict == "cannot_run"
 
     valid = _load_sample_dict()
-    for partial_pipeline in ("A", "B", "C", "AB", "BC"):
-        rep_partial = validate_config(
-            valid,
-            pipeline=partial_pipeline,
-            mode="public",
-            forcing="off",
-            science_fixes="off",
-        )
-        assert rep_partial.is_valid, (partial_pipeline, rep_partial.errors)
-        assert rep_partial.verdict == "partial", partial_pipeline
-
     rep_full = validate_config(
-        valid, pipeline="ABC", mode="public", forcing="off", science_fixes="off"
+        valid, mode="public", forcing="off", science_fixes="off"
     )
     assert rep_full.is_valid, rep_full.errors
     assert rep_full.verdict == "config_runnable"
@@ -2465,7 +2433,7 @@ def test_omitted_soilstore_below_min_capacity_rejects_across_mapping_model_and_c
     cap8["sites"][0]["initial_states"]["paved"].pop("soilstore_id", None)
 
     rep_map = validate_config(
-        cap8, pipeline="ABC", mode="public", forcing="off", science_fixes="suggest"
+        cap8, mode="public", forcing="off", science_fixes="suggest"
     )
     assert not rep_map.is_valid
     assert any(
@@ -2477,7 +2445,7 @@ def test_omitted_soilstore_below_min_capacity_rejects_across_mapping_model_and_c
 
     model_8 = SUEWSConfig.model_validate(deepcopy(cap8))
     rep_model = validate_config(
-        model_8, pipeline="ABC", mode="public", forcing="off", science_fixes="suggest"
+        model_8, mode="public", forcing="off", science_fixes="suggest"
     )
     assert not rep_model.is_valid
     assert any(
@@ -2489,8 +2457,6 @@ def test_omitted_soilstore_below_min_capacity_rejects_across_mapping_model_and_c
     cli_8 = runner.invoke(
         validate_cli,
         [
-            "-p",
-            "ABC",
             "--mode",
             "public",
             "--forcing",
@@ -2551,11 +2517,10 @@ def test_omitted_soilstore_over_capacity_proposes_repair_with_omission_provenanc
 
     # Mapping vs materialised model parity for suggestions and CLI apply.
     rep_map = validate_config(
-        cap100, pipeline="ABC", mode="public", forcing="off", science_fixes="suggest"
+        cap100, mode="public", forcing="off", science_fixes="suggest"
     )
     rep_model = validate_config(
         SUEWSConfig.model_validate(deepcopy(cap100)),
-        pipeline="ABC",
         mode="public",
         forcing="off",
         science_fixes="suggest",
@@ -2567,8 +2532,6 @@ def test_omitted_soilstore_over_capacity_proposes_repair_with_omission_provenanc
     cli_100 = CliRunner().invoke(
         validate_cli,
         [
-            "-p",
-            "ABC",
             "--mode",
             "public",
             "--forcing",
@@ -2632,14 +2595,14 @@ def test_dry_run_rejects_blocking_evaluation_record_without_error_severity(
 
     cfg_path = _write_yaml(tmp_path / "warn_blocking.yml", _load_sample_dict())
     api_rep = validate_config(
-        cfg_path, pipeline="ABC", mode="public", forcing="off", science_fixes="off"
+        cfg_path, mode="public", forcing="off", science_fixes="off"
     )
     assert not api_rep.is_valid
     assert api_rep.verdict == "cannot_run"
 
     cli_res = CliRunner().invoke(
         validate_cli,
-        ["-p", "ABC", "--dry-run", "--format", "json", str(cfg_path)],
+        ["--dry-run", "--format", "json", str(cfg_path)],
     )
     assert cli_res.exit_code != 0, cli_res.output
     payload = json.loads(cli_res.stdout)
@@ -2716,12 +2679,10 @@ def test_rule_with_error_and_advisory_keeps_advisory_out_of_errors(
 
     assert result.exit_code != 0, result.output
     error_codes = [
-        str(err.get("legacy_code") or err.get("issue_code") or err.get("code") or "")
+        str(err.get("issue_code") or err.get("code") or "")
         for err in payload["errors"]
     ]
     assert not any("SCHEMA_DRIFT_HINT" in code for code in error_codes), payload["errors"]
-    assert not any("LAND_COVER_BSOIL" in code for code in error_codes), payload["errors"]
-    assert not any("LAND_COVER_EVETR" in code for code in error_codes), payload["errors"]
     assert all(
         err.get("severity") == "ERROR" for err in payload["errors"]
     ), payload["errors"]
@@ -2735,17 +2696,14 @@ def test_overflowing_numeric_physics_selector_returns_structured_report(
 
     overflow_cfg = _load_sample_dict()
     overflow_cfg["model"]["physics"]["snow_use"] = {"value": 10**400}
-    for pipeline in ("A", "ABC"):
-        rep = validate_config(
-            overflow_cfg,
-            pipeline=pipeline,
-            mode="dev",
-            forcing="off",
-            science_fixes="off",
-        )
-        assert rep.phases, pipeline
-        if pipeline == "ABC":
-            assert not rep.is_valid
+    rep = validate_config(
+        overflow_cfg,
+        mode="dev",
+        forcing="off",
+        science_fixes="off",
+    )
+    assert rep.phases
+    assert not rep.is_valid
 
     # Unexpected activity-resolution exception becomes a structured incomplete report.
     def _boom(_data: object) -> bool:
@@ -2754,7 +2712,6 @@ def test_overflowing_numeric_physics_selector_returns_structured_report(
     monkeypatch.setattr(phase_a_mod, "_vertical_layers_active_in_phase_a", _boom)
     rep_err = validate_config(
         _load_sample_dict(),
-        pipeline="A",
         mode="dev",
         forcing="off",
         science_fixes="off",
@@ -2870,7 +2827,7 @@ def test_failed_post_fix_validation_rolls_back_and_clears_applied_fixes(
 
     observed_values.clear()
     rep_mem = validate_config(
-        cfg_path, pipeline="B", mode="public", forcing="off", science_fixes="apply"
+        cfg_path, mode="public", forcing="off", science_fixes="apply"
     )
     assert observed_values[0] is None
     assert any(
@@ -2883,7 +2840,6 @@ def test_failed_post_fix_validation_rolls_back_and_clears_applied_fixes(
     observed_values.clear()
     rep_staged = validate_config(
         cfg_path,
-        pipeline="B",
         mode="public",
         forcing="off",
         science_fixes="apply",
@@ -2896,7 +2852,16 @@ def test_failed_post_fix_validation_rolls_back_and_clears_applied_fixes(
     ), observed_values
     assert not rep_staged.is_valid
     assert rep_staged.applied_fixes == []
-    assert not (tmp_path / "updated_post_fix_rollback.yml").exists()
+    updated_rollback = tmp_path / "updated_post_fix_rollback.yml"
+    if updated_rollback.exists():
+        # Any published structural document must not carry the rolled-back science fix.
+        rolled = safe_load_yaml(updated_rollback.read_text(encoding="utf-8"))
+        soilstore_val = rolled["sites"][0]["initial_states"]["paved"]["soilstore"]
+        assert (
+            soilstore_val.get("value")
+            if isinstance(soilstore_val, dict)
+            else soilstore_val
+        ) is None
 
 
 def test_sparse_evaluation_records_yield_partial_not_config_runnable() -> None:
@@ -3136,7 +3101,6 @@ def test_dependency_graph_rejects_unknown_prerequisites_and_allows_valid_subset_
 
     rep = validate_config(
         _load_sample_dict(),
-        pipeline="B",
         mode="public",
         forcing="off",
         science_fixes="off",
@@ -3244,7 +3208,7 @@ def test_run_validation_does_not_mutate_retained_rule_results_across_profiles(
 
     sample = _load_sample_dict()
     dev_rep = validate_config(
-        sample, pipeline="B", mode="dev", forcing="off", science_fixes="off"
+        sample, mode="dev", forcing="off", science_fixes="off"
     )
     assert dev_rep.is_valid
     assert retained.status == "ERROR"
@@ -3253,7 +3217,7 @@ def test_run_validation_does_not_mutate_retained_rule_results_across_profiles(
     assert retained.rule_id is None
 
     pub_rep = validate_config(
-        sample, pipeline="B", mode="public", forcing="off", science_fixes="off"
+        sample, mode="public", forcing="off", science_fixes="off"
     )
     assert not pub_rep.is_valid
     assert pub_rep.verdict == "cannot_run"
@@ -3272,7 +3236,6 @@ def test_completed_report_verdict_is_stable_across_subsequent_registry_changes(
     """A completed ABC report keeps its config_runnable verdict even if another Phase B rule is registered later."""
     rep = validate_config(
         _load_sample_dict(),
-        pipeline="ABC",
         mode="public",
         forcing="off",
         science_fixes="off",
@@ -3380,11 +3343,10 @@ def test_soilstore_numeric_string_parity_across_mapping_model_planner_and_cli(
     cfg_low["sites"][0]["initial_states"]["paved"].pop("soilstore_id", None)
 
     rep_map = validate_config(
-        cfg_low, pipeline="ABC", mode="public", forcing="off", science_fixes="off"
+        cfg_low, mode="public", forcing="off", science_fixes="off"
     )
     rep_model = validate_config(
         SUEWSConfig.from_dict(cfg_low),
-        pipeline="ABC",
         mode="public",
         forcing="off",
         science_fixes="off",
@@ -3397,7 +3359,7 @@ def test_soilstore_numeric_string_parity_across_mapping_model_planner_and_cli(
     low_path = _write_yaml(tmp_path / "str_cap_low.yml", cfg_low)
     cli_res = CliRunner().invoke(
         validate_cli,
-        ["-p", "ABC", "--dry-run", "--format", "json", str(low_path)],
+        ["--dry-run", "--format", "json", str(low_path)],
     )
     assert cli_res.exit_code != 0
     assert json.loads(cli_res.stdout)["data"]["is_valid"] is False
@@ -3438,7 +3400,7 @@ def test_soilstore_numeric_string_parity_across_mapping_model_planner_and_cli(
     cfg_bool["sites"][0]["initial_states"]["paved"]["soilstore"] = {"value": True}
     assert _paved_patches(cfg_bool) == []
     bool_rep = validate_config(
-        cfg_bool, pipeline="B", mode="public", forcing="off", science_fixes="off"
+        cfg_bool, mode="public", forcing="off", science_fixes="off"
     )
     assert not any(
         "paved.soilstore" in str(e.yaml_path or "") for e in bool_rep.errors

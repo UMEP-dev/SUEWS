@@ -20,10 +20,9 @@ from supy.data_model.core.profile import (
     normalise_hourly_profile_key,
     normalise_hourly_profile_mapping,
 )
-from supy.data_model.validation.pipeline.orchestrator import (
-    run_phase_a,
-    run_phase_b,
-    run_phase_c,
+from supy.data_model.validation import validate_config
+from supy.data_model.validation.pipeline.structure_checks import (
+    annotate_missing_parameters,
 )
 
 pytestmark = [
@@ -413,83 +412,58 @@ def _prepare_zero_padded_sample_dir(tmp_path: Path) -> Path:
 
 
 def test_validation_pipeline_phases_normalise_zero_padded_keys(tmp_path: Path) -> None:
-    """Validation phases A, B, and C export canonical '1'..'24' with no false alerts."""
+    """Validation exports canonical '1'..'24' keys with no false alerts."""
     cfg_path = _prepare_zero_padded_sample_dir(tmp_path)
     out_a_yaml = tmp_path / "out_a.yml"
     out_a_report = tmp_path / "report_a.txt"
-    out_b_yaml = tmp_path / "out_b.yml"
-    out_b_report = tmp_path / "report_b.txt"
 
-    with as_file(files("supy") / "sample_data" / "sample_config.yml") as std_path:
-        report_a = run_phase_a(
-            str(cfg_path),
-            str(std_path),
-            str(out_a_yaml),
-            str(out_a_report),
-            mode="public",
-            silent=True,
-            forcing="off",
-        )
-        assert not report_a.has_errors, report_a.issues
-        data_a = yaml.safe_load(out_a_yaml.read_text(encoding="utf-8"))
-        assert (
-            tuple(
-                data_a["sites"][0]["properties"]["anthropogenic_emissions"]["heat"][
-                    "ahprof_24hr"
-                ]["working_day"].keys()
-            )
-            == CANONICAL_HOUR_KEYS
-        )
-        assert (
-            tuple(
-                data_a["sites"][0]["properties"]["snow"]["snow_profile_24hr"][
-                    "holiday"
-                ].keys()
-            )
-            == CANONICAL_HOUR_KEYS
-        )
-
-        report_b = run_phase_b(
-            str(cfg_path),
-            str(cfg_path),
-            str(std_path),
-            str(out_b_yaml),
-            str(out_b_report),
-            str(out_a_report),
-            phase_a_performed=False,
-            mode="public",
-            silent=True,
-            science_fixes="off",
-        )
-        assert not report_b.has_errors, report_b.issues
-        data_b = yaml.safe_load(out_b_yaml.read_text(encoding="utf-8"))
-        assert (
-            tuple(
-                data_b["sites"][0]["properties"]["anthropogenic_emissions"]["heat"][
-                    "ahprof_24hr"
-                ]["working_day"].keys()
-            )
-            == CANONICAL_HOUR_KEYS
-        )
-
-    out_c_yaml = tmp_path / "out_c.yml"
-    out_c_report = tmp_path / "report_c.txt"
-    report_c = run_phase_c(
-        str(cfg_path), str(out_c_yaml), str(out_c_report), mode="public", silent=True
+    report_a = annotate_missing_parameters(
+        user_file=str(cfg_path),
+        uptodate_file=str(out_a_yaml),
+        report_file=str(out_a_report),
+        forcing="off",
     )
-    assert not report_c.has_errors, report_c.issues
-    data_c = yaml.safe_load(out_c_yaml.read_text(encoding="utf-8"))
+    assert not report_a.has_errors, report_a.issues
+    data_a = yaml.safe_load(out_a_yaml.read_text(encoding="utf-8"))
     assert (
         tuple(
-            data_c["sites"][0]["properties"]["anthropogenic_emissions"]["heat"][
+            data_a["sites"][0]["properties"]["anthropogenic_emissions"]["heat"][
                 "ahprof_24hr"
             ]["working_day"].keys()
         )
         == CANONICAL_HOUR_KEYS
     )
     assert (
+        tuple(
+            data_a["sites"][0]["properties"]["snow"]["snow_profile_24hr"][
+                "holiday"
+            ].keys()
+        )
+        == CANONICAL_HOUR_KEYS
+    )
+
+    report = validate_config(
+        str(cfg_path),
+        mode="public",
+        forcing="off",
+        science_fixes="off",
+        write_outputs=True,
+    )
+    assert not report.has_errors, report.issues
+    updated_path = Path(report.phases[-1].yaml_out)
+    data_out = yaml.safe_load(updated_path.read_text(encoding="utf-8"))
+    assert (
+        tuple(
+            data_out["sites"][0]["properties"]["anthropogenic_emissions"]["heat"][
+                "ahprof_24hr"
+            ]["working_day"].keys()
+        )
+        == CANONICAL_HOUR_KEYS
+    )
+    report_path = Path(report.phases[-1].text_report_path)
+    assert (
         "found missing in user YAML at level sites.1.properties.anthropogenic_emissions.heat.ahprof_24hr"
-        not in out_c_report.read_text(encoding="utf-8")
+        not in report_path.read_text(encoding="utf-8")
     )
 
 
@@ -516,7 +490,7 @@ def test_cli_validate_rejects_malformed_and_colliding_hour_keys(
     bad_cfg.write_text(yaml.safe_dump(bad_raw, sort_keys=False), encoding="utf-8")
     result = CliRunner().invoke(
         validate_cli,
-        [str(bad_cfg), "--pipeline", "C", "--dry-run", "--format", "json"],
+        [str(bad_cfg), "--dry-run", "--format", "json"],
     )
     assert result.exit_code != 0, f"CLI must fail on {label} hour keys"
 
@@ -524,7 +498,7 @@ def test_cli_validate_rejects_malformed_and_colliding_hour_keys(
 def test_phase_a_to_c_rejects_missing_hour_without_null_padding(
     tmp_path: Path,
 ) -> None:
-    """Phase A must not pad a missing 24-hour slot with null across Phase A -> C."""
+    """Structure check must not pad a missing 24-hour slot with null before model validation."""
     raw = _load_sample_dict()
     raw["sites"][0]["properties"]["anthropogenic_emissions"]["heat"]["ahprof_24hr"][
         "working_day"
@@ -533,37 +507,27 @@ def test_phase_a_to_c_rejects_missing_hour_without_null_padding(
     in_yaml.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
 
     out_a_yaml = tmp_path / "updatedA_missing_hour.yml"
-    with as_file(files("supy") / "sample_data" / "sample_config.yml") as std_path:
-        run_phase_a(
-            str(in_yaml),
-            str(std_path),
-            str(out_a_yaml),
-            str(tmp_path / "reportA_missing_hour.txt"),
-            mode="public",
-            silent=True,
-            forcing="off",
-        )
+    annotate_missing_parameters(
+        user_file=str(in_yaml),
+        uptodate_file=str(out_a_yaml),
+        report_file=str(tmp_path / "reportA_missing_hour.txt"),
+        forcing="off",
+    )
     data_a = yaml.safe_load(out_a_yaml.read_text(encoding="utf-8"))
     ahprof_wd = data_a["sites"][0]["properties"]["anthropogenic_emissions"]["heat"][
         "ahprof_24hr"
     ]["working_day"]
     assert "24" not in ahprof_wd
 
-    report_c = run_phase_c(
-        str(out_a_yaml),
-        str(tmp_path / "updatedC_missing_hour.yml"),
-        str(tmp_path / "reportC_missing_hour.txt"),
-        mode="public",
-        silent=True,
-    )
-    assert report_c.has_errors
-    assert any("missing hours: [24]" in issue.message for issue in report_c.issues)
+    report = validate_config(str(out_a_yaml), mode="public", forcing="off")
+    assert report.has_errors
+    assert any("missing hours: [24]" in issue.message for issue in report.issues)
 
 
 def test_phase_a_to_c_rejects_missing_day_type_without_null_padding(
     tmp_path: Path,
 ) -> None:
-    """Phase A must not pad a missing day-type block with 24 null slots across A -> C."""
+    """Structure check must not pad a missing day-type block with 24 null slots."""
     raw = _load_sample_dict()
     raw["sites"][0]["properties"]["anthropogenic_emissions"]["heat"]["ahprof_24hr"].pop(
         "holiday"
@@ -572,27 +536,17 @@ def test_phase_a_to_c_rejects_missing_day_type_without_null_padding(
     in_yaml.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
 
     out_a_yaml = tmp_path / "updatedA_missing_day.yml"
-    with as_file(files("supy") / "sample_data" / "sample_config.yml") as std_path:
-        run_phase_a(
-            str(in_yaml),
-            str(std_path),
-            str(out_a_yaml),
-            str(tmp_path / "reportA_missing_day.txt"),
-            mode="public",
-            silent=True,
-            forcing="off",
-        )
+    annotate_missing_parameters(
+        user_file=str(in_yaml),
+        uptodate_file=str(out_a_yaml),
+        report_file=str(tmp_path / "reportA_missing_day.txt"),
+        forcing="off",
+    )
     data_a = yaml.safe_load(out_a_yaml.read_text(encoding="utf-8"))
     ahprof = data_a["sites"][0]["properties"]["anthropogenic_emissions"]["heat"][
         "ahprof_24hr"
     ]
     assert "holiday" not in ahprof
 
-    report_c = run_phase_c(
-        str(out_a_yaml),
-        str(tmp_path / "updatedC_missing_day.yml"),
-        str(tmp_path / "reportC_missing_day.txt"),
-        mode="public",
-        silent=True,
-    )
-    assert report_c.has_errors
+    report = validate_config(str(out_a_yaml), mode="public", forcing="off")
+    assert report.has_errors

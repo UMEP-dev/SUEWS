@@ -60,7 +60,6 @@ EXTRA_OPENS: dict[str, tuple[str, ...]] = {
     "command_dev": (),
     "dry_run": (),
     "dry_run_apply": (),
-    "dry_run_model_check": (),
     "single_file_library": (),
 }
 
@@ -161,8 +160,6 @@ def _run(route: str, path: Path) -> tuple[str, list[str]]:
         args.append("--dry-run")
     elif route == "dry_run_apply":
         args += ["--dry-run", "--science-fixes", "apply"]
-    elif route == "dry_run_model_check":
-        args += ["-p", "C", "--dry-run"]
     result = CliRunner().invoke(cli, args)
     if result.exception is not None and not isinstance(result.exception, SystemExit):
         raise result.exception
@@ -176,7 +173,6 @@ _EXPECTED_END: dict[str, Callable[[], tuple[str, list[str]]]] = {
     "command_dev": lambda: ("exit 0", []),
     "dry_run": lambda: ("exit 0", []),
     "dry_run_apply": lambda: ("exit 0", []),
-    "dry_run_model_check": lambda: ("exit 0", []),
     "single_file_library": lambda: ("valid True", []),
 }
 

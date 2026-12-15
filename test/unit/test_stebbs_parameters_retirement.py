@@ -244,8 +244,6 @@ def test_validate_dry_run_converts_older_file_with_retired_key(
         cli,
         [
             "validate",
-            "--pipeline",
-            "C",
             "--dry-run",
             "--format",
             "json",
@@ -256,8 +254,6 @@ def test_validate_dry_run_converts_older_file_with_retired_key(
         cli,
         [
             "validate",
-            "--pipeline",
-            "C",
             "--dry-run",
             "--format",
             "json",

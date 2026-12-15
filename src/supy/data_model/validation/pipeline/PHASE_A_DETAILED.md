@@ -726,11 +726,11 @@ else:
 ### Command Line Usage
 
 ```bash
-# Public mode (default) - preserves extra parameters but reports as ACTION NEEDED
-python src/supy/data_model/suews_yaml_processor.py user_config.yml --phase A --mode public
+# Public mode (default) - runs the unified validator including structural checks
+suews validate user_config.yml --mode public
 
-# Developer mode - preserves extra parameters
-python src/supy/data_model/suews_yaml_processor.py user_config.yml --phase A --mode dev
+# Developer mode - preserves extra parameters and allows experimental features
+suews validate user_config.yml --mode dev
 ```
 
 ## Related Documentation

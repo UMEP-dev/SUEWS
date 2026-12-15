@@ -83,7 +83,6 @@ _TEXT = (
     "style_text",
     "document_text",
     "path",
-    "path_c",
     "path_write",
     "direct_path",
     "from_yaml",
@@ -99,7 +98,6 @@ _MAPPING = (
     "document",
     "constructor",
     "mapping",
-    "mapping_c",
     "direct",
     "from_dict",
     "convert",
@@ -264,8 +262,6 @@ def _call(route, data, path, target, text):
     source = path if route.startswith("path") else data
     if route == "path_write":
         return validate_config(path, write_outputs=True).issues
-    if route.endswith("_c"):
-        return validate_config(source, pipeline="C").issues
     return validate_config(source).issues
 
 
@@ -273,7 +269,7 @@ def _one_error(issues, phase, reason):
     assert [(i.code, i.yaml_path) for i in issues] == [
         ("invalid_document", None)
     ]
-    assert issues[0].legacy_code == f"{phase}.PIPELINE.INVALID_DOCUMENT"
+    assert issues[0]._internal_code == f"{phase}.PIPELINE.INVALID_DOCUMENT"
     assert issues[0].phase == phase and issues[0].severity == "ERROR"
     assert reason in issues[0].message
     assert "snow_use" not in issues[0].message
@@ -557,12 +553,7 @@ def _expected_issue(case, route):
     if case == "independent":
         if direct:
             return "default_applied", "name"
-        code = (
-            "schema_completeness"
-            if not route.endswith("_c")
-            else "critical_physics_nulls"
-        )
-        return code, "model.physics.net_radiation"
+        return "schema_completeness", "model.physics.net_radiation"
     if direct:
         return "pydantic_model", None
     if case == "clash":
@@ -852,17 +843,16 @@ def test_malformed_sites(route, label, sites, tmp_path):
         assert [(i.code, i.yaml_path, i.message) for i in issues] == [
             (i.code, i.yaml_path, i.message) for i in other
         ]
-        assert all(i.raw_code != "C.PYDANTIC.STRING_TYPE" for i in issues)
+        assert all(i._internal_code != "C.PYDANTIC.STRING_TYPE" for i in issues)
         expected = [("pydantic_model", "sites")]
         if route in {"mapping", "path"} and not isinstance(data["sites"], dict):
             expected.insert(0, ("site_structure", "sites"))
         assert [(i.code, i.yaml_path) for i in issues if i.yaml_path == "sites"] == expected
-        assert not any(i.raw_code.endswith("EXCEPTION") for i in issues)
+        assert not any(i._internal_code.endswith("EXCEPTION") for i in issues)
     assert data == yaml.safe_load(text)
 
 
-@pytest.mark.parametrize("pipeline", ["ABC", "C"])
-def test_older_schema_graph(pipeline, tmp_path):
+def test_older_schema_graph(tmp_path):
     path = tmp_path / "in.yml"
     path.write_text("a: &a [*a]", encoding="utf-8")
     result = CliRunner().invoke(
@@ -871,8 +861,6 @@ def test_older_schema_graph(pipeline, tmp_path):
             "--dry-run",
             "--schema-version",
             "2026.5",
-            "-p",
-            pipeline,
             "--format",
             "json",
             str(path),
@@ -883,7 +871,7 @@ def test_older_schema_graph(pipeline, tmp_path):
     assert [(i["issue_code"], i["schema_path"], i["code_name"]) for i in errors] == [
         (
             "invalid_document",
-            f"phase_{pipeline[0].lower()}",
+            str(path),
             "VALIDATION_FAILED",
         )
     ]
@@ -974,18 +962,20 @@ def test_staged_malformed_sites(route, clash, tmp_path):
         text += "model: {control: {output_file: {path: old}, output: {dir: new}}}\n"
     path.write_text(text, encoding="utf-8")
     if route == "api":
-        report = validate_config(path, pipeline="C", write_outputs=True)
+        report = validate_config(path, write_outputs=True)
         codes = [i.code for i in report.errors]
-        raw_codes = [i.raw_code for i in report.errors]
+        assert any(i._internal_code == "C.PYDANTIC.LIST_TYPE" for i in report.errors)
+        assert all(i._internal_code != "C.PYDANTIC.STRING_TYPE" for i in report.errors)
     else:
-        result = CliRunner().invoke(cli, ["-p", "C", "--format", "json", str(path)])
+        result = CliRunner().invoke(cli, ["--format", "json", str(path)])
         assert result.exit_code == 1
         errs = json.loads(result.stdout)["errors"]
         codes = [i["code"] for i in errs]
-        raw_codes = [i.get("legacy_code") or i["code"] for i in errs]
+        assert any(
+            i["code"] == "pydantic_model" and i.get("yaml_path") == "sites"
+            for i in errs
+        )
     assert codes.count("spelling_clash") == int(clash)
-    assert "C.PYDANTIC.LIST_TYPE" in raw_codes
-    assert "C.PYDANTIC.STRING_TYPE" not in raw_codes
     assert path.read_text(encoding="utf-8") == text
     [published] = tmp_path.glob("updated*.yml")
     assert published.read_text(encoding="utf-8").endswith(text)
@@ -1101,12 +1091,11 @@ def test_identity_member():
     _one_error(validate_config({"extra": {_Box(1)}}).issues, "A", "key")
 
 
-@pytest.mark.parametrize("pipeline", ["ABC", "C"])
-def test_older_table(pipeline, tmp_path):
+def test_older_table(tmp_path):
     path = tmp_path / "in.yml"
     path.write_text("a: &a [*a]", encoding="utf-8")
     result = CliRunner().invoke(
-        cli, ["--dry-run", "--schema-version", "2026.5", "-p", pipeline,
+        cli, ["--dry-run", "--schema-version", "2026.5",
               "--format", "table", str(path)], terminal_width=140,
     )
     assert result.exit_code == 1
@@ -1255,8 +1244,8 @@ def test_readiness_refuses_live_label(monkeypatch):
 def test_literal_sequence_key():
     block = {"building_name": "old", "archetype_name": "new"}
     data = {"sites": {"[]": {"properties": {"building_archetype": block}}}}
-    report = validate_config(data, pipeline="C")
-    assert any(issue.raw_code == "C.PYDANTIC.LIST_TYPE" for issue in report.errors)
+    report = validate_config(data)
+    assert any(issue._internal_code == "C.PYDANTIC.LIST_TYPE" for issue in report.errors)
     assert not any(issue.code == "spelling_clash" for issue in report.errors)
 
 
@@ -1750,7 +1739,7 @@ def test_r16_valid_tag(value, expected, tmp_path):
     path.write_text(text, encoding="utf-8")
     assert not any(
         issue.code in {"invalid_document", "yaml_parse_error"}
-        or issue.raw_code.endswith(("INVALID_DOCUMENT", "YAML_PARSE_ERROR"))
+        or issue._internal_code.endswith(("INVALID_DOCUMENT", "YAML_PARSE_ERROR"))
         for issue in validate_config(path).errors
     )
 
@@ -1768,17 +1757,19 @@ def test_r16_rejected_comments(route, clash, label, tmp_path):
         text += "model: {control: {output_file: [], output: {dir: new}}}\n"
     path.write_text(text, encoding="utf-8")
     if route == "api":
-        errs = validate_config(path, pipeline="C", write_outputs=True).errors
+        errs = validate_config(path, write_outputs=True).errors
         codes = [i.code for i in errs]
-        raw_codes = [i.raw_code for i in errs]
+        assert any(i._internal_code == "C.PYDANTIC.LIST_TYPE" for i in errs)
     else:
-        result = CliRunner().invoke(cli, ["-p", "C", "--format", "json", str(path)])
+        result = CliRunner().invoke(cli, ["--format", "json", str(path)])
         assert result.exit_code == 1
         errs = json.loads(result.stdout)["errors"]
         codes = [i["code"] for i in errs]
-        raw_codes = [i.get("legacy_code") or i["code"] for i in errs]
+        assert any(
+            i["code"] == "pydantic_model" and i.get("yaml_path") == "sites"
+            for i in errs
+        )
     assert codes.count("spelling_clash") == int(clash)
-    assert "C.PYDANTIC.LIST_TYPE" in raw_codes
     [published] = tmp_path.glob("updated*.yml")
     assert published.read_text(encoding="utf-8").endswith(text)
     assert path.read_text(encoding="utf-8") == text
@@ -1801,17 +1792,20 @@ def test_r16_migrated_comments(route, clash, tmp_path):
         text += "    output_file: []\n    output: {dir: new}\n"
     path.write_text(text, encoding="utf-8")
     if route == "api":
-        errs = validate_config(path, pipeline="C", write_outputs=True).errors
+        errs = validate_config(path, write_outputs=True).errors
         codes = [i.code for i in errs]
-        raw_codes = [i.raw_code for i in errs]
+        assert any(i._internal_code == "C.PYDANTIC.INT_PARSING" for i in errs)
     else:
-        result = CliRunner().invoke(cli, ["-p", "C", "--format", "json", str(path)])
+        result = CliRunner().invoke(cli, ["--format", "json", str(path)])
         assert result.exit_code == 1
         errs = json.loads(result.stdout)["errors"]
         codes = [i["code"] for i in errs]
-        raw_codes = [i.get("legacy_code") or i["code"] for i in errs]
+        assert any(
+            i["code"] == "pydantic_model"
+            and "tstep" in (i.get("yaml_path") or "")
+            for i in errs
+        )
     assert codes.count("spelling_clash") == int(clash)
-    assert "C.PYDANTIC.INT_PARSING" in raw_codes
     [published] = tmp_path.glob("updated*.yml")
     rendered = published.read_text(encoding="utf-8")
     assert heading in rendered and "tstep: bad # note" in rendered
@@ -1853,7 +1847,7 @@ def test_r19_frozen_round_trip(route, nested):
             (i.code, i.yaml_path) for i in validate_config(data).errors
         ]
         assert all(
-            i.code != "invalid_document" and not i.raw_code.endswith("INVALID_DOCUMENT")
+            i.code != "invalid_document" and not i._internal_code.endswith("INVALID_DOCUMENT")
             for i in errors
         )
         return
@@ -1952,7 +1946,7 @@ def test_r19_output_competitor(route, label, reverse, tmp_path):
     if route == "mapping":
         errors = validate_config(data, continue_on_error=True).errors
         issues = {(issue.yaml_path, issue.code) for issue in errors}
-        raw_issues = {(issue.yaml_path, issue.raw_code) for issue in errors}
+        raw_issues = {(issue.yaml_path, issue._internal_code) for issue in errors}
     else:
         path = tmp_path / "in.yml"
         path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
@@ -1960,17 +1954,18 @@ def test_r19_output_competitor(route, label, reverse, tmp_path):
         assert result.exit_code == 1
         errs = json.loads(result.stdout)["errors"]
         issues = {(i["yaml_path"], i["code"]) for i in errs}
-        raw_issues = {(i["yaml_path"], i.get("legacy_code") or i["code"]) for i in errs}
+        raw_issues = None
     assert {
         ("model.control.output_file", "spelling_clash"),
         ("model.control.output", "pydantic_model"),
         ("model.control.tstep.int", "pydantic_model"),
     } <= issues
-    assert {
-        ("model.control.output_file", "A.PIPELINE.SPELLING_CLASH"),
-        ("model.control.output", "C.PYDANTIC.MODEL_TYPE"),
-        ("model.control.tstep.int", "C.PYDANTIC.INT_PARSING"),
-    } <= raw_issues
+    if raw_issues is not None:
+        assert {
+            ("model.control.output_file", "A.PIPELINE.SPELLING_CLASH"),
+            ("model.control.output", "C.PYDANTIC.MODEL_TYPE"),
+            ("model.control.tstep.int", "C.PYDANTIC.INT_PARSING"),
+        } <= raw_issues
 
 
 def _displaced_config(survivor, key, value, label=None):
@@ -2011,7 +2006,7 @@ def test_r20_malformed_survivor_is_not_terminal():
     data = _displaced_config({"scheme": 1, "junk": 2}, "include_qf", True)
     errors = validate_config(data, continue_on_error=True).errors
     assert not any(
-        i.code == "invalid_document" or i.raw_code.endswith("INVALID_DOCUMENT")
+        i.code == "invalid_document" or i._internal_code.endswith("INVALID_DOCUMENT")
         for i in errors
     )
     del data["model"]["physics"]["storage_heat_method"]
@@ -2027,7 +2022,7 @@ def test_r20_non_mapping_spine(model):
         model["control"] = {"output": {}, "output_file": "old"}
     report = validate_config({"model": model}, continue_on_error=True)
     assert report.errors and not any(
-        i.code == "invalid_document" or i.raw_code.endswith("INVALID_DOCUMENT")
+        i.code == "invalid_document" or i._internal_code.endswith("INVALID_DOCUMENT")
         for i in report.errors
     )
 
@@ -2042,9 +2037,8 @@ def test_r20_entry_issue_parity_across_routes(tmp_path):
     assert ("invalid_field_value", "model.physics.storage_heat_method.ohm.include_qf") in expected
     for source in (data, path):
         assert expected <= {(i.code, i.yaml_path) for i in validate_config(source).errors}
-    with pytest.warns(DeprecationWarning):
-        staged = validate_config(path, pipeline="A", write_outputs=True)
-    assert expected <= {(i.code, i.yaml_path) for i in staged.errors}
+    written = validate_config(path, write_outputs=True)
+    assert expected <= {(i.code, i.yaml_path) for i in written.errors}
     result = CliRunner().invoke(cli, ["--format", "json", "--continue-on-error", str(path)])
     assert result.exit_code == 1 and "pipeline_execution_failed" not in result.stdout
     assert expected <= {(i["code"], i["yaml_path"]) for i in json.loads(result.stdout)["errors"]}
@@ -2329,7 +2323,7 @@ def test_r20_three_way_fold(value, target):
     data = {"model": {"physics": physics, "control": {"tstep": "bad"}}}
     errors = validate_config(data, continue_on_error=True).errors
     assert any(i.code == "spelling_clash" for i in errors)
-    assert not any(i.code == "invalid_document" or i.raw_code.endswith("EXCEPTION") for i in errors)
+    assert not any(i.code == "invalid_document" or i._internal_code.endswith("EXCEPTION") for i in errors)
     assert _field_errors(errors, "model.control.tstep")
 
 
@@ -2450,7 +2444,7 @@ def test_r22_live_sequence_shape(check, proxy, nested, factory):
     source = readonly_model.freeze_model(cfg) if proxy else cfg
     [issue] = check(source).errors
     assert issue.code == "invalid_model_state"
-    assert issue.legacy_code == "A.CONFIG_CONSISTENCY.INVALID_MODEL_STATE"
+    assert issue._internal_code == "A.CONFIG_CONSISTENCY.INVALID_MODEL_STATE"
     assert issue.message == f"{path}: expected list, got {factory.__name__}"
     if factory is _Sequence:
         assert value.reads == 1
@@ -2770,8 +2764,8 @@ def test_r25_unhashable_yaml_key():
         _yaml_io.load_user_yaml("? [1, 2]\n: 1\n")
 
 
-def _validation_error(path, pipeline, mode, dry_run):
-    args = ["--format", "json", "--forcing", "off", "--mode", mode, "-p", pipeline]
+def _validation_error(path, mode, dry_run):
+    args = ["--format", "json", "--forcing", "off", "--mode", mode]
     if dry_run:
         args.append("--dry-run")
     result = CliRunner().invoke(cli, [*args, str(path)])
@@ -2780,10 +2774,9 @@ def _validation_error(path, pipeline, mode, dry_run):
     return error
 
 
-@pytest.mark.parametrize("pipeline", ["ABC", "A", "B", "C"])
 @pytest.mark.parametrize("nested", [False, True])
 @pytest.mark.parametrize("kind", ["hex", "octal", "binary", "sexagesimal", "value"])
-def test_r25_yaml_admission(tmp_path, kind, nested, pipeline):
+def test_r25_yaml_admission(tmp_path, kind, nested):
     path = tmp_path / "input.yml"
     if kind == "value":
         prefix = "model:\n  physics:\n    snow" if nested else "x"
@@ -2793,20 +2786,18 @@ def test_r25_yaml_admission(tmp_path, kind, nested, pipeline):
     path.write_text(text, encoding="utf-8")
     expected = "invalid_document"
     for mode in ("public", "dev"):
-        [issue] = validate_config(path, pipeline=pipeline, mode=mode).errors
+        [issue] = validate_config(path, mode=mode).errors
         assert issue.code == expected
-        # Only ABC and C accept --dry-run. A and B stop at option parsing.
-        for dry_run in ((False, True) if pipeline in {"ABC", "C"} else (False,)):
-            error = _validation_error(path, pipeline, mode, dry_run)
+        for dry_run in (False, True):
+            error = _validation_error(path, mode, dry_run)
             assert error["issue_code" if dry_run else "code"] == expected
 
 
-@pytest.mark.parametrize("pipeline", ["ABC", "A", "B", "C"])
 @pytest.mark.parametrize("mode", ["public", "dev"])
-def test_r25_parse_identity(tmp_path, pipeline, mode):
+def test_r25_parse_identity(tmp_path, mode):
     path = tmp_path / "broken.yml"
     path.write_text("a: [", encoding="utf-8")
-    error = _validation_error(path, pipeline, mode, False)
+    error = _validation_error(path, mode, False)
     expected = "yaml_parse_error"
     assert error["code_name"] == "INVALID_YAML"
     assert error["issue_code"] == expected
@@ -2891,16 +2882,6 @@ def test_r25_fold_diagnostics(physics, leaf, winner, staged, tmp_path):
         for i in report.errors
         if i.yaml_path == authored
     ] == [("invalid_field_value", "invalid_field_value")]
-    phase_c_only = validate_config(
-        source if staged else data,
-        pipeline="C",
-        mode="dev",
-        continue_on_error=True,
-    )
-    assert any(
-        i.raw_code.startswith("C.PYDANTIC.") and i.yaml_path == authored
-        for i in phase_c_only.errors
-    )
     blocked = {path for rec in report.rule_evaluations for path in rec.get("blocked_by", [])}
     assert authored in blocked and canonical not in blocked
     assert not any(i.phase in {"B", "C"} and i.yaml_path == canonical for i in report.errors)
@@ -2968,9 +2949,8 @@ def test_r25_unchanged_single_input(tmp_path, dry_run):
     assert row["status"] == "skipped"
 
 
-@pytest.mark.parametrize("pipeline", ["ABC", "A", "B", "C"])
 @pytest.mark.parametrize("target", ["x", "gridiv", "lat", "my_extra", "enabled", "include_qf"])
-def test_r25_integer_value(pipeline, target):
+def test_r25_integer_value(target):
     data = yaml.safe_load((files("supy") / "sample_data" / "sample_config.yml").read_bytes())
     site = data["sites"][0]
     physics = data["model"]["physics"]
@@ -2987,7 +2967,7 @@ def test_r25_integer_value(pipeline, target):
         physics["storage_heat"]["ohm"]["include_qf"] = huge
     else:
         physics[target] = huge
-    [issue] = validate_config(data, mode="dev", pipeline=pipeline).errors
+    [issue] = validate_config(data, mode="dev").errors
     assert issue.code == "invalid_document"
     if target == "x":
         _assert_integer_export_refused(huge, [])
@@ -3077,14 +3057,13 @@ def test_r25_totality(load, data):
         assert str(exc).startswith(("SUEWS Configuration Validation Error", "configuration:"))
 
 
-@pytest.mark.parametrize("pipeline", ["ABC", "C"])
-def test_r26_historic_weekday_clash(pipeline):
-    errors = validate_config(_historic_weekday_clash(), pipeline=pipeline).errors
+def test_r26_historic_weekday_clash():
+    errors = validate_config(_historic_weekday_clash()).errors
     [clash] = [i for i in errors if i.code == "spelling_clash"]
     assert clash.yaml_path == "model.physics.snow_use"
     assert "'snow'" in clash.message and "'snow_use'" in clash.message
     assert any(
-        i.raw_code == "C.PYDANTIC.FLOAT_TYPE"
+        i._internal_code == "C.PYDANTIC.FLOAT_TYPE"
         and i.yaml_path == "sites.0.properties.irrigation.daywat.monday"
         for i in errors
     )
@@ -3152,7 +3131,7 @@ def test_r26_retired_parameter_comment(tmp_path):
         "      capacitance: {value: 1}\n",
         encoding="utf-8",
     )
-    validate_config(path, pipeline="C", write_outputs=True)
+    validate_config(path, write_outputs=True)
     [updated] = tmp_path.glob("updated*.yml")
     rendered = updated.read_text(encoding="utf-8")
     stebbs = yaml.safe_load(rendered)["model"]["physics"]["stebbs"]
@@ -3205,7 +3184,7 @@ def test_r26_integer_value_export(shared):
 def test_r26_parse_identity(tmp_path, mode):
     path = tmp_path / "invalid.yml"
     path.write_text("broken: [", encoding="utf-8")
-    error = _validation_error(path, "ABC", mode, False)
+    error = _validation_error(path, mode, False)
     assert error["issue_code"] == "yaml_parse_error"
     assert error["code_name"] == "INVALID_YAML"
     assert error["code"] == ("yaml_read_failed" if mode == "public" else error["issue_code"])
@@ -3303,7 +3282,7 @@ def test_r27_phase_c_integer(tmp_path, file_input):
     else:
         source = {"x": 10**5000}
         result = validate_phase_c(raw_data=source)
-    [issue] = validate_config(source, pipeline="C").errors
+    [issue] = validate_config(source).errors
     assert [i.code for i in result.issues] == [issue.code] == ["invalid_document"]
     assert [(r.rule_id, r.status) for r in result.rule_evaluations] == [
         ("pydantic_model", "skipped"),
@@ -3322,7 +3301,7 @@ def test_r27_live_phase_c_integer():
 
 def test_r27_integer_label():
     data = _yaml_io.load_user_yaml("schema_version: 0x" + "f" * 4000)
-    [issue] = validate_config(data, pipeline="C").errors
+    [issue] = validate_config(data).errors
     assert issue.code == "schema_version"
     [standalone] = validate_phase_c(raw_data={"schema_version": 10**5000}).issues
     assert "schema_version cannot be represented as text" in standalone.message
@@ -3411,5 +3390,5 @@ def test_r27_invalid_unicode_escape(tmp_path):
     for mode in ("public", "dev"):
         [issue] = validate_config(source, mode=mode).errors
         assert issue.code == "yaml_parse_error"
-        error = _validation_error(source, "ABC", mode, False)
+        error = _validation_error(source, mode, False)
         assert error["issue_code"] == issue.code and error["code_name"] == "INVALID_YAML"

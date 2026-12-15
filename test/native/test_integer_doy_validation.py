@@ -710,7 +710,7 @@ def test_suews_validate_cli_rejects_invalid_doy(
     path = _write_config_with_doy(sample_config_dict, tmp_path, section, field, bad_val)
     result = CliRunner().invoke(
         validate_cli,
-        ["--pipeline", "ABC", "--dry-run", "--format", "json", str(path)],
+        ["--dry-run", "--format", "json", str(path)],
     )
 
     assert result.exit_code != 0, result.output
@@ -751,7 +751,7 @@ def test_suews_validate_phase_b_cli_rejects_invalid_doy(
 
     result = CliRunner().invoke(
         validate_cli,
-        ["--pipeline", "B", "--format", "json", str(path)],
+        ["--format", "json", str(path)],
     )
     assert result.exit_code != 0, result.output
     envelope = json.loads(result.stdout)
@@ -780,15 +780,14 @@ def test_suews_validate_phase_b_cli_accepts_disabled_dls_mapping(
     irrigation["ie_end"] = copy.deepcopy(disabled_mapping)
     path = _write_yaml(tmp_path / "phase_b_disabled_dls.yml", cfg)
 
-    for pipeline in ("B", "ABC"):
-        result = CliRunner().invoke(
-            validate_cli,
-            ["--pipeline", pipeline, "--format", "json", str(path)],
-        )
-        assert result.exit_code == 0, f"pipeline={pipeline}: {result.output}"
-        envelope = json.loads(result.stdout)
-        assert envelope["status"] != "error", envelope
-        assert envelope["data"]["phases_run"] == list(pipeline), envelope
+    result = CliRunner().invoke(
+        validate_cli,
+        ["--format", "json", str(path)],
+    )
+    assert result.exit_code == 0, result.output
+    envelope = json.loads(result.stdout)
+    assert envelope["status"] != "error", envelope
+    assert "phases_run" not in envelope["data"], envelope
 
     loaded = SUEWSConfig.from_yaml(str(path))
     props = loaded.sites[0].properties
@@ -858,54 +857,48 @@ def test_suews_validate_science_fixes_apply_preserves_explicitly_disabled_dls(
     )
     path = _write_yaml(tmp_path / "science_fixes_disabled_dls.yml", cfg)
 
-    for pipeline in ("B", "ABC"):
-        result = CliRunner().invoke(
-            validate_cli,
-            [
-                "--pipeline",
-                pipeline,
-                "--science-fixes",
-                "apply",
-                "--format",
-                "json",
-                str(path),
-            ],
-        )
-        assert result.exit_code == 0, f"pipeline={pipeline}: {result.output}"
-        envelope = json.loads(result.stdout)
-        assert envelope["status"] != "error", envelope
-        assert envelope["data"]["phases_run"] == list(pipeline), envelope
-        # Disabled DLS pairs must not emit a misleading auto-calculation warning.
-        assert "will be calculated automatically" not in json.dumps(envelope), envelope
+    result = CliRunner().invoke(
+        validate_cli,
+        [
+            "--science-fixes",
+            "apply",
+            "--format",
+            "json",
+            str(path),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    envelope = json.loads(result.stdout)
+    assert envelope["status"] != "error", envelope
+    assert "phases_run" not in envelope["data"], envelope
+    # Disabled DLS pairs must not emit a misleading auto-calculation warning.
+    assert "will be calculated automatically" not in json.dumps(envelope), envelope
 
-        updated_path = Path(envelope["data"]["updated_yaml"])
-        assert updated_path.is_file(), envelope
-        emitted = _load_yaml(updated_path.read_text(encoding="utf-8"))
-        emitted_anthro = emitted["sites"][0]["properties"]["anthropogenic_emissions"]
-        for key, expected in (("startdls", start_entry), ("enddls", end_entry)):
-            if expected is _OMIT_DOY:
-                if pipeline == "B":
-                    assert key not in emitted_anthro
-                else:
-                    assert emitted_anthro.get(key) in (None, {"value": None})
-            else:
-                assert emitted_anthro[key] == expected
+    updated_path = Path(envelope["data"]["updated_yaml"])
+    assert updated_path.is_file(), envelope
+    emitted = _load_yaml(updated_path.read_text(encoding="utf-8"))
+    emitted_anthro = emitted["sites"][0]["properties"]["anthropogenic_emissions"]
+    for key, expected in (("startdls", start_entry), ("enddls", end_entry)):
+        if expected is _OMIT_DOY:
+            assert emitted_anthro.get(key) in (None, {"value": None})
+        else:
+            assert emitted_anthro[key] == expected
 
-        loaded = SUEWSConfig.from_yaml(str(updated_path))
-        loaded_anthro = loaded.sites[0].properties.anthropogenic_emissions
-        for attr, expected in (("startdls", start_entry), ("enddls", end_entry)):
-            current = getattr(loaded_anthro, attr)
-            if isinstance(expected, dict) and "ref" in expected:
-                assert isinstance(current, RefValue)
-                assert current.value is None
-                assert current.ref is not None
-                assert current.ref.desc == "disabled"
-            elif expected is _OMIT_DOY and pipeline == "ABC":
-                assert (
-                    current.value if isinstance(current, RefValue) else current
-                ) is None
-            else:
-                assert current is None
+    loaded = SUEWSConfig.from_yaml(str(updated_path))
+    loaded_anthro = loaded.sites[0].properties.anthropogenic_emissions
+    for attr, expected in (("startdls", start_entry), ("enddls", end_entry)):
+        current = getattr(loaded_anthro, attr)
+        if isinstance(expected, dict) and "ref" in expected:
+            assert isinstance(current, RefValue)
+            assert current.value is None
+            assert current.ref is not None
+            assert current.ref.desc == "disabled"
+        elif expected is _OMIT_DOY:
+            assert (
+                current.value if isinstance(current, RefValue) else current
+            ) is None
+        else:
+            assert current is None
 
 
 def test_cli_nonleap_2023_rejects_dls_366_under_science_fixes_apply(
@@ -923,7 +916,7 @@ def test_cli_nonleap_2023_rejects_dls_366_under_science_fixes_apply(
 
     res_2023 = CliRunner().invoke(
         validate_cli,
-        ["--pipeline", "ABC", "--science-fixes", "apply", "--format", "json", str(path_2023)],
+        ["--science-fixes", "apply", "--format", "json", str(path_2023)],
     )
     assert res_2023.exit_code != 0, res_2023.output
     assert "365" in res_2023.output and "startdls" in res_2023.output
@@ -1299,7 +1292,6 @@ def test_half_specified_dst_policy_and_site_dst_matrix(
 
     report = supy.validate_config(
         cfg,
-        pipeline="ABC",
         mode="public",
         forcing="off",
         science_fixes=science_fixes,
@@ -1318,8 +1310,6 @@ def test_half_specified_dst_policy_and_site_dst_matrix(
         cli_res = CliRunner().invoke(
             validate_cli,
             [
-                "-p",
-                "ABC",
                 "--forcing",
                 "off",
                 "--science-fixes",
@@ -1361,7 +1351,6 @@ def test_half_specified_dst_apply_without_year_still_errors(
 
     report = supy.validate_config(
         cfg,
-        pipeline="ABC",
         mode="public",
         forcing="off",
         science_fixes="apply",
@@ -1443,7 +1432,6 @@ def test_half_dst_unavailable_timezone_lookup_does_not_claim_no_dst(
 
     report = supy.validate_config(
         cfg,
-        pipeline="B",
         mode="public",
         forcing="off",
         science_fixes="suggest",
@@ -1484,7 +1472,7 @@ def test_half_dst_partial_lookup_and_first_of_month_transition(
         disable_forcing=False,
     )
     syd_apply = supy.validate_config(
-        syd_cfg, pipeline="ABC", mode="public", forcing="off", science_fixes="apply"
+        syd_cfg, mode="public", forcing="off", science_fixes="apply"
     )
     assert syd_apply.is_valid, syd_apply.to_text()
     assert any(
@@ -1508,7 +1496,7 @@ def test_half_dst_partial_lookup_and_first_of_month_transition(
         sample_config_dict, startdls=281, enddls=None, disable_forcing=False
     )
     partial_ok = supy.validate_config(
-        only_start, pipeline="ABC", mode="public", forcing="off", science_fixes="apply"
+        only_start, mode="public", forcing="off", science_fixes="apply"
     )
     assert partial_ok.is_valid, partial_ok.to_text()
     assert any(
@@ -1520,7 +1508,7 @@ def test_half_dst_partial_lookup_and_first_of_month_transition(
         sample_config_dict, startdls=None, enddls=92, disable_forcing=False
     )
     partial_missing = supy.validate_config(
-        only_end, pipeline="B", mode="public", forcing="off", science_fixes="apply"
+        only_end, mode="public", forcing="off", science_fixes="apply"
     )
     assert not partial_missing.is_valid
     dls_errs = [
@@ -1570,7 +1558,6 @@ def test_multi_period_dst_africa_casablanca_2012_public_api_and_cli(
         half_cfg = _casablanca_cfg(start_val, end_val)
         rep_half = supy.validate_config(
             half_cfg,
-            pipeline="ABC",
             mode="public",
             forcing="off",
             science_fixes=science_fixes,
@@ -1595,8 +1582,6 @@ def test_multi_period_dst_africa_casablanca_2012_public_api_and_cli(
     cli_half_dry = CliRunner().invoke(
         validate_cli,
         [
-            "-p",
-            "ABC",
             "--dry-run",
             "--forcing",
             "off",
@@ -1618,8 +1603,6 @@ def test_multi_period_dst_africa_casablanca_2012_public_api_and_cli(
     cli_half_staged = CliRunner().invoke(
         validate_cli,
         [
-            "-p",
-            "ABC",
             "--forcing",
             "off",
             "--science-fixes",
@@ -1642,7 +1625,6 @@ def test_multi_period_dst_africa_casablanca_2012_public_api_and_cli(
     paired_cfg = _casablanca_cfg(120, 274)
     rep_paired = supy.validate_config(
         paired_cfg,
-        pipeline="ABC",
         mode="public",
         forcing="off",
         science_fixes=science_fixes,
@@ -1665,8 +1647,6 @@ def test_multi_period_dst_africa_casablanca_2012_public_api_and_cli(
     cli_paired_dry = CliRunner().invoke(
         validate_cli,
         [
-            "-p",
-            "ABC",
             "--dry-run",
             "--forcing",
             "off",
@@ -1689,8 +1669,6 @@ def test_multi_period_dst_africa_casablanca_2012_public_api_and_cli(
     cli_paired_staged = CliRunner().invoke(
         validate_cli,
         [
-            "-p",
-            "ABC",
             "--forcing",
             "off",
             "--science-fixes",
@@ -1740,7 +1718,7 @@ def test_dst_base_offset_and_transitions_derived_together_for_casablanca_2019(
     )
 
     rep = supy.validate_config(
-        cfg, pipeline="ABC", mode="public", forcing="off", science_fixes="apply"
+        cfg, mode="public", forcing="off", science_fixes="apply"
     )
     assert rep.is_valid, rep.to_text()
     applied = {fix.yaml_path: str(fix.suggested_value) for fix in rep.applied_fixes}
@@ -1776,7 +1754,7 @@ def test_dst_failed_daily_localisation_marks_scan_incomplete_and_blocks_auto_pat
         sample_config_dict, startdls=85, enddls=None, disable_forcing=False
     )
     rep = supy.validate_config(
-        cfg, pipeline="ABC", mode="public", forcing="off", science_fixes="apply"
+        cfg, mode="public", forcing="off", science_fixes="apply"
     )
     assert not rep.is_valid
     assert not any(
@@ -1805,23 +1783,22 @@ def test_dst_timezone_lookup_exception_preserves_valid_pair_and_reports_half_pai
     for mode_fix in ("off", "suggest", "apply"):
         rep = supy.validate_config(
             paired_cfg,
-            pipeline="ABC",
             mode="public",
             forcing="off",
             science_fixes=mode_fix,
         )
         assert rep.is_valid, (mode_fix, rep.to_text())
-        assert not any(i.raw_code.startswith("VALIDATOR.RULE_FAILED") for i in rep.issues)
+        assert not any(i._internal_code.startswith("VALIDATOR.RULE_FAILED") for i in rep.issues)
 
     # Half-configured pair returns actionable GEOGRAPHY error, never a rule crash.
     half_cfg = _configure_site_dls(
         sample_config_dict, startdls=85, enddls=None, disable_forcing=False
     )
     rep_half = supy.validate_config(
-        half_cfg, pipeline="ABC", mode="public", forcing="off", science_fixes="apply"
+        half_cfg, mode="public", forcing="off", science_fixes="apply"
     )
     assert not rep_half.is_valid
-    assert not any(i.raw_code.startswith("VALIDATOR.RULE_FAILED") for i in rep_half.issues)
+    assert not any(i._internal_code.startswith("VALIDATOR.RULE_FAILED") for i in rep_half.issues)
     assert any(
         "startdls,enddls" in (e.yaml_path or "") and "unavailable" in e.message.lower()
         for e in rep_half.errors
@@ -1846,7 +1823,7 @@ def test_reordered_land_cover_keys_give_the_library_small_drift_warnings_in_dry_
 
     res = CliRunner().invoke(
         validate_cli,
-        ["-p", "ABC", "--dry-run", "--forcing", "off", "--format", "json", str(cfg_path)],
+        ["--dry-run", "--forcing", "off", "--format", "json", str(cfg_path)],
     )
     assert res.exit_code == 0, res.output
     envelope = json.loads(res.stdout)
@@ -1854,19 +1831,18 @@ def test_reordered_land_cover_keys_give_the_library_small_drift_warnings_in_dry_
         w
         for w in envelope["warnings"]
         if isinstance(w, dict)
-        and str(w.get("legacy_code", "")).endswith(
-            "LAND_COVER.SURFACE_FRACTIONS.SMALL_DRIFT"
-        )
+        and w.get("issue_code") == "land_cover"
+        and "surface fractions sum to" in w.get("message", "").lower()
     ]
     library = supy.validate_config(cfg_path, forcing="off")
     expected = [
-        (w.code, w.raw_code)
+        (w.code, w.message)
         for w in library.warnings
-        if w.raw_code.endswith("LAND_COVER.SURFACE_FRACTIONS.SMALL_DRIFT")
+        if w._internal_code.endswith("LAND_COVER.SURFACE_FRACTIONS.SMALL_DRIFT")
     ]
     assert expected
     assert [
-        (w["issue_code"], w.get("legacy_code")) for w in drift_warnings
+        (w["issue_code"], w["message"]) for w in drift_warnings
     ] == expected, envelope["warnings"]
 
 
@@ -1898,7 +1874,7 @@ def test_non_hourly_dst_lord_howe_reports_explicit_diagnostic_without_auto_patch
 
     # Half-configured stays blocking with explicit non-hourly message (not unavailable).
     rep_half = supy.validate_config(
-        _lh_cfg(281, None), pipeline="ABC", mode="public", forcing="off", science_fixes="apply"
+        _lh_cfg(281, None), mode="public", forcing="off", science_fixes="apply"
     )
     assert not rep_half.is_valid
     assert any(
@@ -1909,7 +1885,7 @@ def test_non_hourly_dst_lord_howe_reports_explicit_diagnostic_without_auto_patch
 
     # Already-paired stays valid with explicit non-hourly warning and zero DST patches.
     rep_paired = supy.validate_config(
-        _lh_cfg(281, 92), pipeline="ABC", mode="public", forcing="off", science_fixes="apply"
+        _lh_cfg(281, 92), mode="public", forcing="off", science_fixes="apply"
     )
     assert rep_paired.is_valid, rep_paired.to_text()
     assert any(
@@ -1920,17 +1896,6 @@ def test_non_hourly_dst_lord_howe_reports_explicit_diagnostic_without_auto_patch
         "startdls" in (f.yaml_path or "") or "enddls" in (f.yaml_path or "")
         for f in rep_paired.applied_fixes
     )
-
-    # Phase C-only public validation and direct SUEWSConfig.from_dict() also surface
-    # the explicit non-hourly DST diagnostic rather than silently omitting it.
-    rep_c_only = supy.validate_config(
-        _lh_cfg(281, 92), pipeline="C", mode="public", forcing="off"
-    )
-    assert rep_c_only.is_valid, rep_c_only.to_text()
-    assert any(
-        "non-hourly daylight saving shift" in i.message.lower()
-        for i in rep_c_only.issues
-    ), rep_c_only.issues
 
     lh_model = SUEWSConfig.from_dict(_lh_cfg(281, 92))
     info_msgs = lh_model._validation_summary.get("info_messages", [])
@@ -1959,7 +1924,7 @@ def test_non_hourly_dst_lord_howe_reports_explicit_diagnostic_without_auto_patch
         enddls=295,
     )
     ktm_rep = supy.validate_config(
-        ktm_cfg, pipeline="ABC", mode="public", forcing="off", science_fixes="apply"
+        ktm_cfg, mode="public", forcing="off", science_fixes="apply"
     )
     assert not ktm_rep.is_valid
     assert any(

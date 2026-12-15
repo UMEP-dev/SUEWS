@@ -695,7 +695,7 @@ def test_readonly_model_proxy_blocks_mutations_and_isolates_from_caller() -> Non
         ValidationContext(yaml_data=sample_dict, typed_model="invalid")  # type: ignore[arg-type]
 
     # Public supy.validate_config accepts a ReadOnlyModelProxy directly.
-    report = supy.validate_config(ro, pipeline="ABC", forcing="off")
+    report = supy.validate_config(ro, forcing="off")
     assert report.is_valid
 
 
@@ -980,8 +980,8 @@ def test_vertical_layers_nlayer_and_proxy_source_dir_validation(
         return orig_phase_b(*args, **kwargs)
 
     monkeypatch.setattr(engine_mod, "_run_phase_b_in_memory", _spy_phase_b)
-    rep_cfg = supy.validate_config(cfg, pipeline="B", forcing="off")
-    rep_ro = supy.validate_config(ro_cfg, pipeline="B", forcing="off")
+    rep_cfg = supy.validate_config(cfg, forcing="off")
+    rep_ro = supy.validate_config(ro_cfg, forcing="off")
     assert captured_base_dirs == [cfg_dir.resolve(), cfg_dir.resolve()]
     assert [i.code for i in rep_ro.issues] == [i.code for i in rep_cfg.issues]
     assert rep_ro.is_valid == rep_cfg.is_valid
@@ -2826,7 +2826,7 @@ def test_r10_r5_enum_hooks_nested_serializers_tuple_plan_and_engine() -> None:
     # M4: Un-snapshotable private attribute on SUEWSConfig does not escape validate_config.
     cfg = SUEWSConfig()
     object.__setattr__(cfg, "_callback", lambda: None)
-    report = validate_config(cfg, pipeline="B", forcing="off")
+    report = validate_config(cfg, forcing="off")
     assert report is not None
 
 
@@ -2972,7 +2972,7 @@ def test_r10_r6_nested_dataclass_computed_field_and_engine_proxy_guard() -> None
     ro_mut_cfg = freeze_model(_MutConfig())
     with pytest.raises(TypeError, match="Enum singletons"):
         ro_mut_cfg.model_dump()
-    report = validate_config(ro_mut_cfg, pipeline="B", forcing="off")
+    report = validate_config(ro_mut_cfg, forcing="off")
     assert report.has_errors
     assert _DcEnum.ITEM.label == "orig"
 
@@ -3159,7 +3159,7 @@ def test_r10_r7_model_dump_override_type_descriptors_bound_methods_and_engine_dr
     orig_val = NetRadiationMethod.LDOWN_AIR._value_
     NetRadiationMethod.LDOWN_AIR._value_ = 9999
     try:
-        report = validate_config(ro_cfg, pipeline="C", forcing="off")
+        report = validate_config(ro_cfg, forcing="off")
         assert report.has_errors
     finally:
         NetRadiationMethod.LDOWN_AIR._value_ = orig_val
@@ -4083,7 +4083,7 @@ def test_r12_namedtuple_iter_phase_b_fallback_re_pattern_and_enum_getters() -> N
 
     cfg = _SideEffectConfig()
     object.__setattr__(cfg, "_callback", lambda: None)
-    assert validate_config(cfg, pipeline="B", forcing="off") is not None
+    assert validate_config(cfg, forcing="off") is not None
     assert cfg._audit == []
 
     # 3. re.Pattern carrying a mutable str subclass is rejected while plain patterns pass.
@@ -4688,7 +4688,7 @@ def test_r17_proxy_validation_copy_hooks_plain_class_defaults_and_literal_dict_d
 
     sub_cfg = _DeepcopySpyConfig()
     ro_sub = freeze_model(sub_cfg)
-    report = validate_config(ro_sub, pipeline="C", forcing="off")
+    report = validate_config(ro_sub, forcing="off")
     assert report is not None
     assert deepcopy_events == []
 
@@ -4777,7 +4777,7 @@ def test_r18_substituted_serializer_dict_storage_classvar_unwrap_and_scalar_sub_
         )
     )
     assert (
-        validate_config(freeze_model(_SubSerConfig()), pipeline="C", forcing="off")
+        validate_config(freeze_model(_SubSerConfig()), forcing="off")
         is not None
     )
     assert ser_events == []
@@ -4892,7 +4892,7 @@ def test_r19_setter_bypass_frozen_pdc_metadata_unwrap_and_fn_builtins() -> None:
         mode="json"
     ) == {"item": {"val": 11}}
     assert (
-        validate_config(freeze_model(spy_cfg), pipeline="C", forcing="off") is not None
+        validate_config(freeze_model(spy_cfg), forcing="off") is not None
     )
     assert setter_events == []
 

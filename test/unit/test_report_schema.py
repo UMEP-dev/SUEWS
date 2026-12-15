@@ -36,6 +36,8 @@ def test_issue_round_trips_through_dict():
     assert payload["severity"] == "ERROR"
     assert payload["code"] == "B.PHYSICS.LAIMAX"
     assert payload["yaml_path"].endswith("laimax")
+    assert "phase" not in payload
+    assert "legacy_code" not in payload
     # Round-trip through JSON to confirm it is fully serialisable.
     assert json.loads(json.dumps(payload)) == payload
 
@@ -73,7 +75,7 @@ def test_phase_report_to_dict_is_json_safe():
         json_report_path="/tmp/report.json",
     )
     payload = report.to_dict()
-    assert payload["phase"] == "B"
+    assert "phase" not in payload
     assert payload["status"] == "WARNING"
     assert len(payload["issues"]) == 1
     assert json.loads(json.dumps(payload)) == payload

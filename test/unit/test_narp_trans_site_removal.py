@@ -189,7 +189,7 @@ def test_schema_migrate_cli_writes_current_file_without_narp_trans_site(
 def _validate_dry_run_json(path: Path) -> tuple[int, dict]:
     result = CliRunner().invoke(
         cli,
-        ["validate", "--pipeline", "C", "--dry-run", "--format", "json", str(path)],
+        ["validate", "--dry-run", "--format", "json", str(path)],
     )
     return result.exit_code, json.loads(result.stdout)
 

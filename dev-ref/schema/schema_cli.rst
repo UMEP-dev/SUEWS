@@ -66,13 +66,13 @@ Examples
 .. code-block:: bash
 
    # Validate all configs in a CI pipeline (read-only)
-   suews validate -p C --dry-run configs/*.yml
+   suews validate --dry-run configs/*.yml
 
    # Output validation results as JSON for processing
-   suews validate -p C --dry-run --format json configs/*.yml > validation.json
+   suews validate --dry-run --format json configs/*.yml > validation.json
 
-Checking several files in one call needs ``-p C --dry-run``, which prints a ``DEPRECATED:`` notice to stderr; for
-one file, ``suews validate --dry-run config.yml`` is enough.
+``--dry-run`` accepts one or more files in a single call without writing files
+to disk.
 
 **Example 3: Migration workflow**
 
@@ -88,7 +88,7 @@ one file, ``suews validate --dry-run config.yml`` is enough.
    suews schema migrate old_configs/*.yml --output-dir updated_configs/
 
    # Validate migrated files
-   suews validate -p C --dry-run updated_configs/*.yml
+   suews validate --dry-run updated_configs/*.yml
 
 **Example 4: Schema documentation**
 
@@ -138,7 +138,7 @@ Using in CI/CD
 
    - name: Validate SUEWS configs
      run: |
-       suews validate -p C --dry-run configs/*.yml
+       suews validate --dry-run configs/*.yml
 
    - name: Report schema versions
      run: |

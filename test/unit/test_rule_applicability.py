@@ -326,12 +326,12 @@ def test_stebbs_enabled_maybe_in_dev_mode_verdict_and_single_error() -> None:
 
     assert report.verdict == "cannot_run"
     issues = _all_issues(report)
-    raw_codes = [issue.raw_code for issue in issues]
+    raw_codes = [issue._internal_code for issue in issues]
     assert not [c for c in raw_codes if c.startswith("VALIDATOR.RULE_FAILED.")]
     assert "MODE.DEV.EXPERIMENTAL_FEATURE" not in raw_codes
     assert not any(
         i.code == "experimental_features"
-        and not i.raw_code.startswith("VALIDATOR.RULE_SKIPPED.")
+        and not i._internal_code.startswith("VALIDATOR.RULE_SKIPPED.")
         for i in issues
     )
     assert not [r for r in report.rule_evaluations if r["status"] == "incomplete"]
@@ -340,7 +340,7 @@ def test_stebbs_enabled_maybe_in_dev_mode_verdict_and_single_error() -> None:
         i
         for i in issues
         if i.code == "invalid_field_value"
-        and i.raw_code == "VALIDATOR.INVALID_FIELD_VALUE"
+        and i._internal_code == "VALIDATOR.INVALID_FIELD_VALUE"
     ]
     assert len(invalid_issues) == 1
     assert invalid_issues[0].severity == "ERROR"
@@ -355,33 +355,30 @@ def test_stebbs_enabled_maybe_in_dev_mode_verdict_and_single_error() -> None:
             records[rid],
         )
         assert any(
-            i.code == rid and i.raw_code == f"VALIDATOR.RULE_SKIPPED.{rid}".upper()
+            i.code == rid and i._internal_code == f"VALIDATOR.RULE_SKIPPED.{rid}".upper()
             for i in issues
         )
 
 
-@pytest.mark.parametrize("pipeline", ["A", "B", "AB", "ABC"])
 @pytest.mark.parametrize(
     "switch_pattern",
     ["model.physics.stebbs.enabled", "model.physics.net_radiation"],
 )
-def test_invalid_switch_reported_once_across_pipelines(
-    pipeline: str, switch_pattern: str
-) -> None:
-    """Every pipeline slice reports an invalid switch once as a blocking error."""
+def test_invalid_switch_reported_once(switch_pattern: str) -> None:
+    """Unified validation reports an invalid switch once as a blocking error."""
     cfg = _fresh_sample()
     written_path = _mutate_switch(cfg, switch_pattern, "maybe")
 
-    report = validate_config(cfg, mode="dev", pipeline=pipeline, _internal=True)
+    report = validate_config(cfg, mode="dev")
 
     assert report.verdict == "cannot_run"
     issues = _all_issues(report)
-    assert not [i for i in issues if i.raw_code.startswith("VALIDATOR.RULE_FAILED.")]
+    assert not [i for i in issues if i._internal_code.startswith("VALIDATOR.RULE_FAILED.")]
     invalid_issues = [
         i
         for i in issues
         if i.code == "invalid_field_value"
-        and i.raw_code == "VALIDATOR.INVALID_FIELD_VALUE"
+        and i._internal_code == "VALIDATOR.INVALID_FIELD_VALUE"
     ]
     assert len(invalid_issues) == 1, [(i.phase, i.yaml_path) for i in invalid_issues]
     assert invalid_issues[0].severity == "ERROR"
@@ -438,7 +435,7 @@ def test_every_gating_switch_invalid_holds_back_dependent_rules(
 
     assert report.verdict == "cannot_run"
     issues = _all_issues(report)
-    raw_codes = [issue.raw_code for issue in issues]
+    raw_codes = [issue._internal_code for issue in issues]
     assert not [c for c in raw_codes if c.startswith("VALIDATOR.RULE_FAILED.")], raw_codes
     if "experimental_features" in expected_dependents:
         assert "MODE.DEV.EXPERIMENTAL_FEATURE" not in raw_codes, raw_codes
@@ -448,18 +445,18 @@ def test_every_gating_switch_invalid_holds_back_dependent_rules(
     invalid_issues = [
         i
         for i in issues
-        if i.raw_code in {"VALIDATOR.INVALID_FIELD_VALUE", "IRRIGATION.DAYWAT_FLAG"}
+        if i._internal_code in {"VALIDATOR.INVALID_FIELD_VALUE", "IRRIGATION.DAYWAT_FLAG"}
     ]
     assert len(invalid_issues) == 1, [(i.phase, i.yaml_path) for i in invalid_issues]
     issue = invalid_issues[0]
     assert issue.severity == "ERROR"
     if ".daywat." in switch_pattern and invalid_value == 999:
         assert issue.code == "irrigation_weekday_flags"
-        assert issue.raw_code == "IRRIGATION.DAYWAT_FLAG"
+        assert issue._internal_code == "IRRIGATION.DAYWAT_FLAG"
         assert f"{written_path.split('.')[-1]}=999.0" in issue.message
     else:
         assert issue.code == "invalid_field_value"
-        assert issue.raw_code == "VALIDATOR.INVALID_FIELD_VALUE"
+        assert issue._internal_code == "VALIDATOR.INVALID_FIELD_VALUE"
         assert issue.yaml_path == written_path
 
     records = _records_by_id(report)
@@ -472,7 +469,7 @@ def test_every_gating_switch_invalid_holds_back_dependent_rules(
             records[rid],
         )
         assert any(
-            i.code == rid and i.raw_code == f"VALIDATOR.RULE_SKIPPED.{rid}".upper()
+            i.code == rid and i._internal_code == f"VALIDATOR.RULE_SKIPPED.{rid}".upper()
             for i in issues
         )
 
@@ -589,13 +586,9 @@ def test_direct_planner_entry_points_hold_back_on_malformed_switch() -> None:
 
 
 @pytest.mark.parametrize(
-    ("pipeline", "switch_pattern", "invalid_value", "expected_blocked"),
+    ("switch_pattern", "invalid_value", "expected_blocked"),
     [
-        ("A", "model.physics.net_radiation", 999, frozenset({"vertical_layer_dimensions"})),
-        ("A", "model.physics.stebbs.enabled", "maybe", frozenset({"experimental_features"})),
-        ("A", "model.physics.snow", "maybe", frozenset({"experimental_features"})),
         (
-            "AB",
             "model.physics.net_radiation",
             999,
             frozenset({
@@ -606,51 +599,29 @@ def test_direct_planner_entry_points_hold_back_on_malformed_switch() -> None:
             }),
         ),
         (
-            "AB",
             "model.physics.snow",
             "maybe",
             frozenset({"experimental_features", "physics_params"}),
         ),
         (
-            "AB",
             "model.physics.stebbs.capacitance",
             "maybe",
             _EXPECTED_GATING_SWITCH_DEPENDENTS["model.physics.stebbs.capacitance"],
         ),
         (
-            "B",
-            "model.physics.stebbs.capacitance",
-            "maybe",
-            _EXPECTED_GATING_SWITCH_DEPENDENTS["model.physics.stebbs.capacitance"],
-        ),
-        (
-            "ABC",
-            "model.physics.snow",
-            "maybe",
-            frozenset({"experimental_features", "physics_params"}),
-        ),
-        (
-            "ABC",
-            "model.physics.stebbs.capacitance",
-            "maybe",
-            _EXPECTED_GATING_SWITCH_DEPENDENTS["model.physics.stebbs.capacitance"],
-        ),
-        (
-            "ABC",
             "model.physics.stebbs.enabled",
             "maybe",
             _STEBBS_ENABLED_DEPENDENT_RULES,
         ),
     ],
 )
-def test_staged_file_outputs_preserve_single_invalid_switch_error(
+def test_written_file_outputs_preserve_single_invalid_switch_error(
     tmp_path: Path,
-    pipeline: str,
     switch_pattern: str,
     invalid_value: Any,
     expected_blocked: frozenset[str],
 ) -> None:
-    """File-backed staged runs preserve written switch spellings and emit one error in report and disk files."""
+    """File-backed runs preserve written switch spellings and emit one error in report and disk files."""
     cfg = _fresh_sample()
     written_path = _mutate_switch(cfg, switch_pattern, invalid_value)
     cfg_path = tmp_path / "case.yml"
@@ -658,21 +629,19 @@ def test_staged_file_outputs_preserve_single_invalid_switch_error(
 
     report = validate_config(
         cfg_path,
-        pipeline=pipeline,
         mode="dev",
         forcing="off",
         write_outputs=True,
-        _internal=True,
     )
 
     assert report.verdict == "cannot_run"
     issues = _all_issues(report)
-    assert not [i for i in issues if i.raw_code.startswith("VALIDATOR.RULE_FAILED.")]
+    assert not [i for i in issues if i._internal_code.startswith("VALIDATOR.RULE_FAILED.")]
     invalid_issues = [
         i
         for i in issues
         if i.code == "invalid_field_value"
-        and i.raw_code == "VALIDATOR.INVALID_FIELD_VALUE"
+        and i._internal_code == "VALIDATOR.INVALID_FIELD_VALUE"
     ]
     assert len(invalid_issues) == 1, [(i.phase, i.yaml_path) for i in invalid_issues]
     assert invalid_issues[0].severity == "ERROR"
@@ -680,10 +649,9 @@ def test_staged_file_outputs_preserve_single_invalid_switch_error(
 
     records = _records_by_id(report)
     for rid in expected_blocked:
-        assert rid in records, (pipeline, switch_pattern, rid)
-        assert records[rid]["status"] == "skipped", (pipeline, switch_pattern, rid, records[rid])
+        assert rid in records, (switch_pattern, rid)
+        assert records[rid]["status"] == "skipped", (switch_pattern, rid, records[rid])
         assert records[rid].get("blocked_by") == [written_path], (
-            pipeline,
             switch_pattern,
             rid,
             records[rid],
@@ -696,19 +664,17 @@ def test_staged_file_outputs_preserve_single_invalid_switch_error(
 
     payload = json.loads(json_report.read_text(encoding="utf-8"))
     assert payload["verdict"] == "cannot_run"
-    disk_issues = [
-        issue
-        for phase in payload["phases"]
-        for issue in phase["issues"]
-    ]
+    disk_issues = payload["findings"]
+    assert not [i for i in disk_issues if i.get("verdict") == "incomplete"]
     assert not [
-        i for i in disk_issues if str(i.get("legacy_code", "")).startswith("VALIDATOR.RULE_FAILED.")
+        rec
+        for rec in payload.get("rule_evaluations", ())
+        if rec.get("status") == "incomplete"
     ]
     disk_invalid = [
         i
         for i in disk_issues
         if i["code"] == "invalid_field_value"
-        and i.get("legacy_code") == "VALIDATOR.INVALID_FIELD_VALUE"
     ]
     assert len(disk_invalid) == 1, disk_invalid
     assert disk_invalid[0]["severity"] == "ERROR"
@@ -716,19 +682,16 @@ def test_staged_file_outputs_preserve_single_invalid_switch_error(
 
     disk_records = {
         rec["rule_id"]: rec
-        for phase in payload["phases"]
-        for rec in phase.get("extra", {}).get("rule_evaluations", ())
+        for rec in payload.get("rule_evaluations", ())
     }
     for rid in expected_blocked:
-        assert rid in disk_records, (pipeline, switch_pattern, rid)
+        assert rid in disk_records, (switch_pattern, rid)
         assert disk_records[rid]["status"] == "skipped", (
-            pipeline,
             switch_pattern,
             rid,
             disk_records[rid],
         )
         assert disk_records[rid].get("blocked_by") == [written_path], (
-            pipeline,
             switch_pattern,
             rid,
             disk_records[rid],
@@ -766,12 +729,12 @@ def test_enum_and_ref_value_switch_spellings_pass_applicability(
             [(i.code, i.yaml_path, i.message) for i in report.errors],
         )
         issues = _all_issues(report)
-        assert not [i for i in issues if i.raw_code.startswith("VALIDATOR.RULE_FAILED.")]
+        assert not [i for i in issues if i._internal_code.startswith("VALIDATOR.RULE_FAILED.")]
         assert not [
             i
             for i in issues
             if i.code == "invalid_field_value"
-            or i.raw_code == "VALIDATOR.INVALID_FIELD_VALUE"
+            or i._internal_code == "VALIDATOR.INVALID_FIELD_VALUE"
         ]
 
     cfg = _fresh_sample()
@@ -811,12 +774,12 @@ def test_invalid_ref_value_switch_reported_once_and_blocks_dependents(
     report = validate_config(cfg, mode="dev", science_fixes="suggest")
     assert report.verdict == "cannot_run"
     issues = _all_issues(report)
-    assert not [i for i in issues if i.raw_code.startswith("VALIDATOR.RULE_FAILED.")]
+    assert not [i for i in issues if i._internal_code.startswith("VALIDATOR.RULE_FAILED.")]
     invalid = [
         i
         for i in issues
         if i.code == "invalid_field_value"
-        and i.raw_code == "VALIDATOR.INVALID_FIELD_VALUE"
+        and i._internal_code == "VALIDATOR.INVALID_FIELD_VALUE"
     ]
     assert len(invalid) == 1, invalid
     assert invalid[0].yaml_path == "model.physics.stebbs.capacitance"
@@ -873,7 +836,7 @@ def test_invalid_snow_selector_never_emits_experimental_feature_notices(
 
     assert report.verdict == "cannot_run"
     issues = _all_issues(report)
-    raw_codes = [issue.raw_code for issue in issues]
+    raw_codes = [issue._internal_code for issue in issues]
     assert "MODE.PUBLIC.RESTRICTED_FEATURE" not in raw_codes, raw_codes
     assert "MODE.DEV.EXPERIMENTAL_FEATURE" not in raw_codes, raw_codes
     assert not [c for c in raw_codes if c.startswith("VALIDATOR.RULE_FAILED.")], raw_codes
@@ -883,7 +846,7 @@ def test_invalid_snow_selector_never_emits_experimental_feature_notices(
         i
         for i in issues
         if i.code == "invalid_field_value"
-        and i.raw_code == "VALIDATOR.INVALID_FIELD_VALUE"
+        and i._internal_code == "VALIDATOR.INVALID_FIELD_VALUE"
     ]
     assert len(invalid_issues) == 1, [(i.phase, i.yaml_path) for i in invalid_issues]
     assert invalid_issues[0].severity == "ERROR"
@@ -942,12 +905,10 @@ def test_invalid_snow_selector_direct_helpers_and_cli_stop_on_error(
     assert result.exit_code == 1, result.output
     envelope = json.loads(result.output)
     error_codes = [err.get("code") for err in envelope.get("errors", [])]
-    error_legacy_codes = [err.get("legacy_code") for err in envelope.get("errors", [])]
     assert "experimental_features_restricted" not in error_codes, envelope
-    assert "MODE.PUBLIC.RESTRICTED_FEATURE" not in error_legacy_codes, envelope
+    assert "experimental_features" not in error_codes, envelope
     assert any(
         err.get("code") == "invalid_field_value"
-        and err.get("legacy_code") == "VALIDATOR.INVALID_FIELD_VALUE"
         and err.get("yaml_path") == "model.physics.snow"
         for err in envelope.get("errors", [])
     ), envelope
@@ -1044,7 +1005,7 @@ def test_deprecated_stebbs_same_switches_allow_null_and_block_on_malformed() -> 
             i
             for i in _all_issues(report)
             if i.code == "invalid_field_value"
-            or i.raw_code == "VALIDATOR.INVALID_FIELD_VALUE"
+            or i._internal_code == "VALIDATOR.INVALID_FIELD_VALUE"
         ]
 
     for bad_val in ("maybe", 999):
@@ -1059,7 +1020,7 @@ def test_deprecated_stebbs_same_switches_allow_null_and_block_on_malformed() -> 
             i
             for i in issues
             if i.code == "invalid_field_value"
-            and i.raw_code == "VALIDATOR.INVALID_FIELD_VALUE"
+            and i._internal_code == "VALIDATOR.INVALID_FIELD_VALUE"
         ]
         assert len(invalid) == 1, (bad_val, invalid)
         assert invalid[0].yaml_path == "model.physics.stebbs.same_albedo_wall"
@@ -1072,7 +1033,6 @@ def test_deprecated_stebbs_same_switches_allow_null_and_block_on_malformed() -> 
             ], (bad_val, rid, records[rid])
 
 
-@pytest.mark.parametrize("pipeline", ["B", None])
 @pytest.mark.parametrize("mode", ["public", "dev"])
 @pytest.mark.parametrize("leaf", ["capacitance", "setpoint", "same_albedo_wall", "same_albedo_roof", "same_emissivity_wall", "same_emissivity_roof"])
 @pytest.mark.parametrize("raw,invalid", [
@@ -1081,19 +1041,18 @@ def test_deprecated_stebbs_same_switches_allow_null_and_block_on_malformed() -> 
     ({"value": 1, "ref": 5}, True), (None, False), (1, False),
     ("constant", False), (3.25, False),
 ])
-def test_r8_disabled_selector_publication(pipeline, mode, leaf, raw, invalid):
-    # Only selector publication is under test. Keep every mode and phase
+def test_r8_disabled_selector_publication(mode, leaf, raw, invalid):
+    # Only selector publication is under test. Keep every mode
     # combination without repeatedly constructing unrelated site profiles.
     cfg = {"model": {"physics": {"stebbs": {"enabled": False, leaf: raw}}}}
     physics = cfg["model"]["physics"]
     physics.update(storage_heat=0, ohm_inc_qf=None, ehc_surface_coupling=None)
-    kwargs = {"pipeline": pipeline, "_internal": True} if pipeline else {}
-    report = validate_config(cfg, mode=mode, **kwargs)
+    report = validate_config(cfg, mode=mode)
     errors = [
         i.yaml_path
         for i in _all_issues(report)
         if i.code == "invalid_field_value"
-        and i.raw_code == "VALIDATOR.INVALID_FIELD_VALUE"
+        and i._internal_code == "VALIDATOR.INVALID_FIELD_VALUE"
     ]
     if leaf.startswith("same_") and raw in (True, {"value": True}):
         invalid = False

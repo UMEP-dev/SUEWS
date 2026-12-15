@@ -746,24 +746,14 @@ model_config = ConfigDict(
 ### Command Line Usage
 
 ```bash
-# Public mode (default) - standard Pydantic validation
-python src/supy/data_model/suews_yaml_processor.py user_config.yml --phase C --mode public
+# Public mode (default) - runs the unified validator including consistency checks
+suews validate user_config.yml --mode public
 
-# Developer mode - identical validation with different report header
-python src/supy/data_model/suews_yaml_processor.py user_config.yml --phase C --mode dev
-```
+# Developer mode - allows experimental features
+suews validate user_config.yml --mode dev
 
-### Integration Examples
-
-```bash
-# Phase C after Phase A (AC workflow)
-python src/supy/data_model/suews_yaml_processor.py user_config.yml --phase AC
-
-# Phase C after Phase B (BC workflow)
-python src/supy/data_model/suews_yaml_processor.py user_config.yml --phase BC
-
-# Complete pipeline including Phase C (ABC workflow)
-python src/supy/data_model/suews_yaml_processor.py user_config.yml --phase ABC
+# Read-only validation without writing output files
+suews validate --dry-run user_config.yml
 ```
 
 ## Related Documentation

@@ -37,15 +37,6 @@
    * - ``2004``
      - ``INVALID_YAML``
      - YAML syntax error
-   * - ``3001``
-     - ``PHASE_A_FAILED``
-     - Legacy Phase A failure (deprecated with the phase selector)
-   * - ``3002``
-     - ``PHASE_B_FAILED``
-     - Legacy Phase B failure (deprecated with the phase selector)
-   * - ``3003``
-     - ``PHASE_C_FAILED``
-     - Legacy Phase C failure (deprecated with the phase selector)
    * - ``3004``
      - ``PROCESSING_ERROR``
      - Processing error

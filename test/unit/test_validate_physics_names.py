@@ -36,8 +36,6 @@ def test_validate_unknown_physics_name_lists_readable_names(tmp_path: Path) -> N
     result = runner.invoke(
         validate_cli,
         [
-            "--pipeline",
-            "ABC",
             "--dry-run",
             "--format",
             "json",

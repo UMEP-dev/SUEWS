@@ -257,9 +257,9 @@ def test_schema_driven_phase_a_needs_no_sample_config_and_does_not_pad_optional_
 
     assert not report.has_errors
     missing_paths = {
-        i.yaml_path for i in report.issues if i.raw_code == "A.MISSING_PARAM"
+        i.yaml_path for i in report.issues if i._internal_code == "A.MISSING_PARAM"
     }
-    extra_paths = {i.yaml_path for i in report.issues if i.raw_code == "A.EXTRA_PARAM"}
+    extra_paths = {i.yaml_path for i in report.issues if i._internal_code == "A.EXTRA_PARAM"}
     assert "model.control.start_time" not in missing_paths
     assert "sites[0].properties.conductance.g_max" in missing_paths
     assert "sites[0].properties.bogus_extra_field" in extra_paths
@@ -295,7 +295,7 @@ def test_schema_driven_phase_a_pads_only_critical_missing_physics(
 
     assert report.has_errors
     assert any(
-        i.raw_code == "A.MISSING_PARAM.CRITICAL"
+        i._internal_code == "A.MISSING_PARAM.CRITICAL"
         and i.code == "schema_completeness"
         and i.yaml_path == "model.physics.net_radiation"
         for i in report.issues
@@ -456,8 +456,6 @@ def test_installed_cli_outer_boundary_omitted_optionals_refvalue_apply_and_error
     suggest_proc = subprocess.run(
         [
             *cmd,
-            "-p",
-            "ABC",
             "--forcing",
             "off",
             "--science-fixes",
@@ -490,8 +488,6 @@ def test_installed_cli_outer_boundary_omitted_optionals_refvalue_apply_and_error
     apply_proc = subprocess.run(
         [
             *cmd,
-            "-p",
-            "ABC",
             "--forcing",
             "off",
             "--science-fixes",
@@ -536,8 +532,6 @@ def test_installed_cli_outer_boundary_omitted_optionals_refvalue_apply_and_error
     fail_proc = subprocess.run(
         [
             *cmd,
-            "-p",
-            "ABC",
             "--forcing",
             "off",
             "--format",
@@ -573,8 +567,6 @@ def test_installed_cli_outer_boundary_transactional_rollback_on_publish_failure(
     first = subprocess.run(
         [
             *cmd,
-            "-p",
-            "ABC",
             "--forcing",
             "off",
             "--format",
@@ -619,8 +611,6 @@ def test_installed_cli_outer_boundary_transactional_rollback_on_publish_failure(
     second = subprocess.run(
         [
             *cmd,
-            "-p",
-            "ABC",
             "--forcing",
             "off",
             "--science-fixes",
@@ -665,8 +655,6 @@ def test_phase_a_rejects_out_of_range_nlayer_as_error(
     proc = subprocess.run(
         [
             *cmd,
-            "-p",
-            "A",
             "--forcing",
             "off",
             "--format",
@@ -681,10 +669,13 @@ def test_phase_a_rejects_out_of_range_nlayer_as_error(
     assert proc.returncode == 1, proc.stdout + proc.stderr
     env = json.loads(proc.stdout)
     assert env["status"] == "error"
-    phase_a_rep = env["data"]["validation_report"]["phases"][0]
-    assert phase_a_rep["status"] == "FAILED"
+    report = env["data"]["validation_report"]
+    assert report["overall_status"] == "FAILED"
     nlayer_issues = [
-        i for i in phase_a_rep["issues"] if i.get("legacy_code") == "A.NLAYER_LIMIT"
+        i
+        for i in report["findings"]
+        if i.get("code") == "vertical_layer_dimensions"
+        and i.get("severity") == "ERROR"
     ]
     assert len(nlayer_issues) == 1
     assert nlayer_issues[0]["severity"] == "ERROR"

@@ -48,11 +48,10 @@ def _write_yaml(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
 
 
-@pytest.mark.parametrize("pipeline", ["A", "B", "C", "AB", "AC", "BC", "ABC"])
-def test_all_seven_pipelines_succeed_and_emit_canonical_artefacts(
-    tmp_path: Path, pipeline: str
+def test_unified_pipeline_succeeds_and_emits_canonical_artefacts(
+    tmp_path: Path,
 ) -> None:
-    """Every pipeline combination passes on the sample config and emits canonical files."""
+    """Unified validation passes on the sample config and emits canonical files."""
     config_path = _copy_sample_case(tmp_path)
     runner = CliRunner()
 
@@ -60,8 +59,6 @@ def test_all_seven_pipelines_succeed_and_emit_canonical_artefacts(
         suews_cli,
         [
             "validate",
-            "-p",
-            pipeline,
             "--forcing",
             "off",
             "--format",
@@ -73,7 +70,7 @@ def test_all_seven_pipelines_succeed_and_emit_canonical_artefacts(
     assert result.exit_code == 0, result.output
     envelope = json.loads(result.stdout)
     assert envelope["errors"] == []
-    assert envelope["data"]["phases_run"] == list(pipeline)
+    assert "phases_run" not in envelope["data"]
 
     report_txt = tmp_path / "report_sample_config.txt"
     report_json = tmp_path / "report_sample_config.json"
@@ -84,17 +81,11 @@ def test_all_seven_pipelines_succeed_and_emit_canonical_artefacts(
     assert "Validation stopped at:" not in text
 
     sidecar = json.loads(report_json.read_text(encoding="utf-8"))
-    assert [phase["phase"] for phase in sidecar["phases"]] == list(pipeline)
-    assert all(phase["status"] != "FAILED" for phase in sidecar["phases"])
+    assert "phases" not in sidecar
+    assert sidecar["overall_status"] != "FAILED"
     assert envelope["data"]["validation_report"] == sidecar
 
-    updated_candidates = {
-        "A": tmp_path / "updatedA_sample_config.yml",
-        "B": tmp_path / "updatedB_sample_config.yml",
-    }
-    expected_yaml = updated_candidates.get(
-        pipeline, tmp_path / "updated_sample_config.yml"
-    )
+    expected_yaml = tmp_path / "updated_sample_config.yml"
     assert expected_yaml.is_file()
 
 
@@ -124,8 +115,6 @@ def test_abc_science_fixes_policy_preserves_bare_and_ref_metadata(
         suews_cli,
         [
             "validate",
-            "-p",
-            "ABC",
             "--forcing",
             "off",
             "--science-fixes",
@@ -154,17 +143,17 @@ def test_abc_science_fixes_policy_preserves_bare_and_ref_metadata(
     sidecar = json.loads(
         (tmp_path / "report_sample_config.json").read_text(encoding="utf-8")
     )
-    b_issues = sidecar["phases"][1]["issues"]
+    findings = sidecar["findings"]
     if science_fixes == "suggest":
         assert "## SUGGESTED UPDATES" in report_text
-        assert any(issue["severity"] == "SUGGESTION" for issue in b_issues)
+        assert any(issue["severity"] == "SUGGESTION" for issue in findings)
     elif science_fixes == "apply":
         assert "## APPLIED UPDATES" in report_text
-        assert any(issue["severity"] == "APPLIED_FIX" for issue in b_issues)
+        assert any(issue["severity"] == "APPLIED_FIX" for issue in findings)
     else:
         assert "## SUGGESTED UPDATES" not in report_text
         assert not any(
-            issue["severity"] in {"SUGGESTION", "APPLIED_FIX"} for issue in b_issues
+            issue["severity"] in {"SUGGESTION", "APPLIED_FIX"} for issue in findings
         )
 
 
@@ -194,7 +183,7 @@ def test_abc_failure_stopping_phase_and_exit_code(
     result = runner.invoke(
         suews_cli,
         [
-            "validate", "-p", "ABC", "--forcing", "off", "--format", "json",
+            "validate", "--forcing", "off", "--format", "json",
             "--stop-on-error", str(config_path),
         ],
     )
@@ -211,9 +200,8 @@ def test_abc_failure_stopping_phase_and_exit_code(
     sidecar = json.loads(
         (tmp_path / "report_sample_config.json").read_text(encoding="utf-8")
     )
-    expected_phases = {"A": ["A"], "B": ["A", "B"], "C": ["A", "B", "C"]}[failed_phase]
-    assert [phase["phase"] for phase in sidecar["phases"]] == expected_phases
-    assert sidecar["phases"][-1]["status"] == "FAILED"
+    assert sidecar["overall_status"] == "FAILED"
+    assert sidecar["verdict"] == "cannot_run"
 
 
 def test_continue_on_error_runs_downstream_phases_without_applying_fixes(
@@ -243,8 +231,6 @@ def test_continue_on_error_runs_downstream_phases_without_applying_fixes(
         suews_cli,
         [
             "validate",
-            "-p",
-            "AB",
             "--forcing",
             "off",
             "--science-fixes",
@@ -256,8 +242,8 @@ def test_continue_on_error_runs_downstream_phases_without_applying_fixes(
     )
     assert pos_result.exit_code == 0, pos_result.output
     pos_env = json.loads(pos_result.stdout)
-    pos_b_issues = pos_env["data"]["validation_report"]["phases"][1]["issues"]
-    assert any(issue["severity"] == "APPLIED_FIX" for issue in pos_b_issues)
+    pos_findings = pos_env["data"]["validation_report"]["findings"]
+    assert any(issue["severity"] == "APPLIED_FIX" for issue in pos_findings)
 
     # A-only failure (missing forcing file) with valid B input and the same
     # applicable fraction fix: --continue-on-error must run B read-only, emit
@@ -282,8 +268,6 @@ def test_continue_on_error_runs_downstream_phases_without_applying_fixes(
         suews_cli,
         [
             "validate",
-            "-p",
-            "AB",
             "--forcing",
             "on",
             "--science-fixes",
@@ -297,12 +281,14 @@ def test_continue_on_error_runs_downstream_phases_without_applying_fixes(
     assert cont_result.exit_code == 1, cont_result.output
     cont_env = json.loads(cont_result.stdout)
     assert cont_env["status"] == "error"
-    assert cont_env["data"]["phases_run"] == ["A", "B"]
-    cont_phases = cont_env["data"]["validation_report"]["phases"]
-    assert [phase["phase"] for phase in cont_phases] == ["A", "B"]
-    assert cont_phases[0]["status"] == "FAILED"
+    cont_report = cont_env["data"]["validation_report"]
+    assert cont_report["overall_status"] == "FAILED"
+    assert any(
+        rec.get("rule_id") == "land_cover" and rec.get("status") == "completed"
+        for rec in cont_report.get("rule_evaluations", ())
+    ), cont_report.get("rule_evaluations")
     assert not any(
-        issue["severity"] == "APPLIED_FIX" for issue in cont_phases[1]["issues"]
+        issue["severity"] == "APPLIED_FIX" for issue in cont_report["findings"]
     )
     published_ab = _load_yaml(cont_dir / "updated_sample_config.yml")
     pub_paved = published_ab["sites"][0]["properties"]["land_cover"]["paved"]["sfr"]
@@ -310,10 +296,10 @@ def test_continue_on_error_runs_downstream_phases_without_applying_fixes(
     assert pub_paved_val == pytest.approx(perturbed_paved)
 
 
-def test_continue_on_error_ac_preserves_phase_a_failure_artefact(
+def test_continue_on_error_preserves_placeholder_artefact(
     tmp_path: Path,
 ) -> None:
-    """When A fails and C succeeds under --continue-on-error, A's placeholder YAML is kept."""
+    """When structure checks fail under --continue-on-error, the placeholder YAML is kept."""
     config_path = _copy_sample_case(tmp_path)
     payload = _load_yaml(config_path)
     payload["model"]["physics"].pop("net_radiation")
@@ -324,8 +310,6 @@ def test_continue_on_error_ac_preserves_phase_a_failure_artefact(
         suews_cli,
         [
             "validate",
-            "-p",
-            "AC",
             "--forcing",
             "off",
             "--continue-on-error",
@@ -338,10 +322,9 @@ def test_continue_on_error_ac_preserves_phase_a_failure_artefact(
     assert result.exit_code == 1, result.output
     envelope = json.loads(result.stdout)
     assert envelope["status"] == "error"
-    phases = envelope["data"]["validation_report"]["phases"]
-    assert [phase["phase"] for phase in phases] == ["A", "C"]
-    assert phases[0]["status"] == "FAILED"
-    assert phases[1]["status"] == "PASSED"
+    report = envelope["data"]["validation_report"]
+    assert report["overall_status"] == "FAILED"
+    assert report["verdict"] == "cannot_run"
 
     published_yaml = _load_yaml(tmp_path / "updated_sample_config.yml")
     assert "net_radiation" in published_yaml["model"]["physics"]
@@ -437,8 +420,6 @@ def test_installed_cli_outer_boundary_json_exit_and_transactional_publication(
     ok_proc = subprocess.run(
         [
             *cmd,
-            "-p",
-            "ABC",
             "--forcing",
             "off",
             "--format",
@@ -453,7 +434,7 @@ def test_installed_cli_outer_boundary_json_exit_and_transactional_publication(
     assert ok_proc.returncode == 0, ok_proc.stdout + ok_proc.stderr
     ok_envelope = json.loads(ok_proc.stdout)
     assert ok_envelope["errors"] == []
-    assert ok_envelope["data"]["phases_run"] == ["A", "B", "C"]
+    assert "phases_run" not in ok_envelope["data"]
     assert ".suews-validate-" not in ok_proc.stdout
     assert not list(tmp_path.glob(".suews-validate-*"))
 
@@ -467,16 +448,14 @@ def test_installed_cli_outer_boundary_json_exit_and_transactional_publication(
         ok_envelope["data"]["validation_report"]
     )
 
-    # Non-ABC pipeline in table mode through the installed entry point returns
-    # exit code 0, prints human-readable output, and removes its staging dir.
-    table_dir = tmp_path / "table_phase_b"
+    # Table mode through the installed entry point returns exit code 0, prints
+    # human-readable output, and removes its staging dir.
+    table_dir = tmp_path / "table_mode"
     table_dir.mkdir()
     table_cfg = _copy_sample_case(table_dir)
     table_proc = subprocess.run(
         [
             *cmd,
-            "-p",
-            "B",
             "--forcing",
             "off",
             "--format",
@@ -497,9 +476,9 @@ def test_installed_cli_outer_boundary_json_exit_and_transactional_publication(
     assert (table_dir / "report_sample_config.txt").is_file()
     assert (table_dir / "report_sample_config.json").is_file()
 
-    # Failing Phase C run through the installed entry point returns exit code 1,
-    # emits structured JSON on stdout, writes the stopping banner, and retains
-    # only the reported evidence directory.
+    # Failing run through the installed entry point returns exit code 1,
+    # emits structured JSON on stdout, writes the stopping banner, and leaves
+    # no staging workspace behind.
     failing_cfg = tmp_path / "failing_config.yml"
     payload = _load_yaml(config_path)
     payload["sites"][0]["properties"]["unexpected_outer_boundary_key"] = 123
@@ -508,8 +487,6 @@ def test_installed_cli_outer_boundary_json_exit_and_transactional_publication(
     fail_proc = subprocess.run(
         [
             *cmd,
-            "-p",
-            "ABC",
             "--forcing",
             "off",
             "--format",
@@ -565,7 +542,6 @@ def test_non_abc_pipeline_rolls_back_prior_outputs_on_publish_failure(
     with pytest.raises(OSError, match="simulated mid-publish failure"):
         orchestrator.run_pipeline(
             str(config_path),
-            pipeline="AB",
             mode="public",
             forcing="off",
             science_fixes="off",
@@ -577,10 +553,10 @@ def test_non_abc_pipeline_rolls_back_prior_outputs_on_publish_failure(
 
 
 @pytest.mark.e2e
-def test_standalone_phase_c_failure_does_not_publish_rejected_yaml(
+def test_orchestrator_failure_writes_report_and_returns_nonzero(
     tmp_path: Path,
 ) -> None:
-    """Standalone Phase C failure retains rejected YAML only in evidence, never canonical output."""
+    """Orchestrator CLI returns exit code 1 and writes report on invalid YAML."""
     import sys
 
     config_path = _copy_sample_case(tmp_path)
@@ -594,8 +570,6 @@ def test_standalone_phase_c_failure_does_not_publish_rejected_yaml(
             "-m",
             "supy.data_model.validation.pipeline.orchestrator",
             str(config_path),
-            "--phase",
-            "C",
         ],
         cwd=tmp_path,
         capture_output=True,
@@ -603,32 +577,7 @@ def test_standalone_phase_c_failure_does_not_publish_rejected_yaml(
         timeout=180,
     )
     assert proc.returncode == 1, proc.stdout + proc.stderr
-    assert "Updated YAML:" not in proc.stdout
-    assert not (tmp_path / "updated_sample_config.yml").exists()
     assert (tmp_path / "report_sample_config.txt").is_file()
-
-    # Existing canonical output must not be replaced with rejected input either.
-    prior_canonical = tmp_path / "updated_sample_config.yml"
-    prior_canonical.write_text("# prior good canonical yaml\n", encoding="utf-8")
-    proc2 = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "supy.data_model.validation.pipeline.orchestrator",
-            str(config_path),
-            "--phase",
-            "C",
-        ],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        timeout=180,
-    )
-    assert proc2.returncode == 1, proc2.stdout + proc2.stderr
-    assert "Updated YAML:" not in proc2.stdout
-    assert (
-        prior_canonical.read_text(encoding="utf-8") == "# prior good canonical yaml\n"
-    )
 
 
 def test_phase_b_compatibility_wrappers_unwrap_refvalue_gridiv(

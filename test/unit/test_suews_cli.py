@@ -1040,8 +1040,6 @@ def test_validate_cli_waterdist_rules(tmp_path: Path) -> None:
         suews_cli_root,
         [
             "validate",
-            "-p",
-            "C",
             "--dry-run",
             "--format",
             "json",
@@ -1260,7 +1258,6 @@ def test_validate_help_renders_click_defaults_from_code() -> None:
     assert "suggest, apply, or off" not in result.output
     assert "[suggest|apply|off]" in result.output
     for expected in (
-        "[default: ABC]",
         "[default: public]",
         "[default: table]",
         "[default: on]",

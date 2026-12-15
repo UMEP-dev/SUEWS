@@ -30,9 +30,6 @@ class ErrorCode(Enum):
     INVALID_YAML = 2004
 
     # Processing errors (3000-3999)
-    PHASE_A_FAILED = 3001
-    PHASE_B_FAILED = 3002
-    PHASE_C_FAILED = 3003
     PROCESSING_ERROR = 3004
 
     # Schema errors (4000-4999)
@@ -185,91 +182,6 @@ class JSONOutput:
                 "success_rate": valid_files / total_files if total_files > 0 else 0.0,
             },
             "results": files,
-        }
-
-    def phase_result(
-        self,
-        phase: str,
-        success: bool,
-        input_file: str,
-        output_file: Optional[str] = None,
-        report_file: Optional[str] = None,
-        errors: Optional[List[Union[str, ValidationError]]] = None,
-        warnings: Optional[List[str]] = None,
-        suggestions: Optional[List[Any]] = None,
-        applied_fixes: Optional[List[Any]] = None,
-        info: Optional[List[Any]] = None,
-        *,
-        _internal: bool = False,
-    ) -> Dict[str, Any]:
-        """Format phase processing results for JSON output.
-
-        .. deprecated::
-            Phase-shaped JSON outputs are deprecated and will be removed in the
-            next formal release. Use ``ValidationReport.to_dict()`` and its
-            ``verdict`` field instead.
-
-        Args:
-            phase: Phase identifier (A, B, C, AB, AC, BC, ABC)
-            success: Whether the phase succeeded
-            input_file: Input file path
-            output_file: Output file path if generated
-            report_file: Report file path if generated
-            errors: List of errors if any
-            warnings: List of warnings if any
-
-        Returns:
-            Structured JSON-serializable dictionary
-        """
-        if not _internal:
-            from ..data_model.validation.pipeline.renderers import (  # noqa: PLC0415
-                warn_legacy_phase_deprecation,
-            )
-
-            warn_legacy_phase_deprecation("JSONOutput.phase_result()", stacklevel=2)
-        structured_errors = [
-            self._normalise_issue(error, "ERROR") for error in (errors or [])
-        ]
-        structured_warnings = [
-            self._normalise_issue(warning, "WARNING") for warning in (warnings or [])
-        ]
-        structured_suggestions = [
-            self._normalise_issue(suggestion, "SUGGESTION")
-            for suggestion in (suggestions or [])
-        ]
-        structured_applied = [
-            self._normalise_issue(applied, "APPLIED_FIX")
-            for applied in (applied_fixes or [])
-        ]
-        structured_info = [
-            self._normalise_issue(info_item, "INFO") for info_item in (info or [])
-        ]
-
-        return {
-            "status": "success" if success else "failure",
-            "command": f"{self.command}_phase_{phase}",
-            "timestamp": self.start_time.isoformat() + "Z",
-            "duration": (
-                datetime.now(timezone.utc).replace(tzinfo=None) - self.start_time
-            ).total_seconds(),
-            "metadata": {"suews_version": self.version, "phase": phase},
-            "summary": {
-                "success": success,
-                "error_count": len(structured_errors),
-                "warning_count": len(structured_warnings),
-                "suggestion_count": len(structured_suggestions),
-                "applied_fix_count": len(structured_applied),
-            },
-            "files": {
-                "input": input_file,
-                "output": output_file,
-                "report": report_file,
-            },
-            "errors": structured_errors if structured_errors else [],
-            "warnings": structured_warnings if structured_warnings else [],
-            "suggestions": structured_suggestions if structured_suggestions else [],
-            "applied_fixes": structured_applied if structured_applied else [],
-            "info": structured_info if structured_info else [],
         }
 
     def schema_operation_result(

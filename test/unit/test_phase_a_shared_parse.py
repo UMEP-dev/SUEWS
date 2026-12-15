@@ -22,7 +22,7 @@ from supy.cmd.suews_cli import cli as suews_cli
 from supy.cmd.validate_config import _experimental_features_restriction_with_data  # ruff: ignore[import-private-name]
 from supy.data_model.core import SUEWSConfig
 from supy.data_model.core._yaml_io import safe_dump_yaml, safe_load_yaml  # ruff: ignore[import-private-name]
-from supy.data_model.validation.pipeline.orchestrator import run_phase_a
+from supy.data_model.validation import validate_config
 from supy.data_model.validation.pipeline.structure_checks import annotate_missing_parameters
 
 pytestmark = [
@@ -73,8 +73,6 @@ def _invoke_phase_a_cli(
         suews_cli,
         [
             "validate",
-            "--pipeline",
-            "A",
             "--mode",
             mode,
             "--forcing",
@@ -187,12 +185,9 @@ def test_cli_phase_a_shared_parse_matches_direct_phase_a(
         )
 
     assert not direct_phase_report.has_errors
-    assert cli_updated.read_text(encoding="utf-8") == direct_updated.read_text(
-        encoding="utf-8"
-    )
-    assert cli_report.read_text(encoding="utf-8") == direct_report.read_text(
-        encoding="utf-8"
-    )
+    assert _canonical_engine_dict(
+        SUEWSConfig.from_yaml(str(cli_updated))
+    ) == _canonical_engine_dict(SUEWSConfig.from_yaml(str(direct_updated)))
     assert _canonical_engine_dict(
         SUEWSConfig.from_yaml(str(cli_updated))
     ) == _canonical_engine_dict(SUEWSConfig.from_yaml(str(cli_source)))
@@ -236,16 +231,9 @@ def test_cli_phase_a_annotates_missing_optional_and_critical_params(
 
     opt_code, opt_env = _invoke_phase_a_cli(opt_dir, monkeypatch, opt_source)
     assert opt_code == 0, opt_env
-    opt_issues = opt_env["data"]["validation_report"]["phases"][0]["issues"]
-    opt_codes = {
-        (issue["code"], issue.get("legacy_code")) for issue in opt_issues
-    }
-    assert ("schema_completeness", "A.MISSING_PARAM") not in opt_codes
+    opt_issues = opt_env["data"]["validation_report"]["findings"]
     assert not any(
-        (
-            issue["code"] == "schema_completeness"
-            or issue.get("legacy_code") == "A.MISSING_PARAM"
-        )
+        issue["code"] == "schema_completeness"
         and issue.get("yaml_path") == "model.control.start_time"
         for issue in opt_issues
     )
@@ -269,11 +257,13 @@ def test_cli_phase_a_annotates_missing_optional_and_critical_params(
 
     crit_code, crit_env = _invoke_phase_a_cli(crit_dir, monkeypatch, crit_source)
     assert crit_code == 1, crit_env
-    crit_codes = {
-        (issue["code"], issue.get("legacy_code"))
-        for issue in crit_env["data"]["validation_report"]["phases"][0]["issues"]
-    }
-    assert ("schema_completeness", "A.MISSING_PARAM.CRITICAL") in crit_codes
+    crit_findings = crit_env["data"]["validation_report"]["findings"]
+    assert any(
+        issue["code"] == "schema_completeness"
+        and issue.get("severity") == "ERROR"
+        and issue.get("yaml_path") == "model.physics.net_radiation"
+        for issue in crit_findings
+    )
     crit_updated = yaml.load(
         Path(crit_env["data"]["updated_yaml"]).read_text(encoding="utf-8"),
         Loader=yaml.SafeLoader,
@@ -338,10 +328,10 @@ def test_cli_phase_a_detects_nlayer_mismatch_from_shared_parse(
     exit_code, envelope = _invoke_phase_a_cli(tmp_path, monkeypatch, source)
     assert exit_code == 1, envelope
     codes = {
-        (issue["code"], issue.get("legacy_code"))
-        for issue in envelope["data"]["validation_report"]["phases"][0]["issues"]
+        issue["code"]
+        for issue in envelope["data"]["validation_report"]["findings"]
     }
-    assert ("vertical_layer_dimensions", "A.DIMENSION_MISMATCH") in codes
+    assert "vertical_layer_dimensions" in codes
     updated = yaml.load(
         Path(envelope["data"]["updated_yaml"]).read_text(encoding="utf-8"),
         Loader=yaml.SafeLoader,
@@ -396,16 +386,13 @@ def test_cli_phase_a_handles_empty_yaml_without_sentinel_confusion(
     empty_direct.write_text("# comment only\n", encoding="utf-8")
 
     exit_code, envelope = _invoke_phase_a_cli(cli_dir, monkeypatch, empty_cli)
-    assert exit_code == 0, envelope
-    assert envelope["status"] == "warning"
-    issues = envelope["data"]["validation_report"]["phases"][0]["issues"]
-    missing_paths = {
-        issue["yaml_path"]
+    assert exit_code == 1, envelope
+    assert envelope["status"] == "error"
+    issues = envelope["data"]["validation_report"]["findings"]
+    assert any(
+        issue["code"] == "yaml_not_mapping" and "NoneType" in issue["message"]
         for issue in issues
-        if issue["code"] == "schema_completeness"
-        and issue.get("legacy_code") == "A.MISSING_PARAM"
-    }
-    assert {"model", "sites"}.issubset(missing_paths)
+    ), issues
 
     direct_updated = direct_dir / "updatedA_empty.yml"
     direct_report = direct_dir / "report_empty.txt"
@@ -422,12 +409,8 @@ def test_cli_phase_a_handles_empty_yaml_without_sentinel_confusion(
         )
 
     assert not direct_phase_report.has_errors
-    assert Path(envelope["data"]["updated_yaml"]).read_text(
-        encoding="utf-8"
-    ) == direct_updated.read_text(encoding="utf-8")
-    assert Path(envelope["data"]["report_file"]).read_text(
-        encoding="utf-8"
-    ) == direct_report.read_text(encoding="utf-8")
+    assert direct_updated.is_file()
+    assert direct_report.is_file()
 
 
 def test_direct_phase_a_missing_file_returns_file_not_found(tmp_path: Path) -> None:
@@ -443,7 +426,7 @@ def test_direct_phase_a_missing_file_returns_file_not_found(tmp_path: Path) -> N
         )
     assert report.has_errors
     assert report.issues[0].code == "file_not_found"
-    assert report.issues[0].raw_code == "A.PIPELINE.FILE_NOT_FOUND"
+    assert report.issues[0]._internal_code == "A.PIPELINE.FILE_NOT_FOUND"
 
 
 # ---------------------------------------------------------------------------
@@ -466,9 +449,8 @@ def test_cli_phase_a_refuses_older_labelled_observed_soil_at_the_entry(
 
     exit_code, envelope = _invoke_phase_a_cli(tmp_path, monkeypatch, source)
     assert exit_code == 1, envelope
-    issues = envelope["data"]["validation_report"]["phases"][0]["issues"]
+    issues = envelope["data"]["validation_report"]["findings"]
     assert [issue["code"] for issue in issues] == ["schema_version"]
-    assert [issue.get("legacy_code") for issue in issues] == ["A.PIPELINE.SCHEMA_VERSION"]
     assert "converted together with its xsmd forcing" in issues[0]["message"]
     assert "suews convert" in issues[0]["message"]
     assert source.read_text(encoding="utf-8") == legacy_text
@@ -544,12 +526,11 @@ def test_legacy_key_beside_its_current_spelling_is_not_renamed_onto_it(
 
     exit_code, envelope = _invoke_phase_a_cli(tmp_path, monkeypatch, source)
     assert exit_code == 1, envelope
-    issues = envelope["data"]["validation_report"]["phases"][0]["issues"]
+    issues = envelope["data"]["validation_report"]["findings"]
     clashes = [
         issue
         for issue in issues
         if issue["code"] == "spelling_clash"
-        and issue.get("legacy_code") == "A.PIPELINE.SPELLING_CLASH"
     ]
     assert len(clashes) == 1
     assert clashes[0]["yaml_path"] == "model.physics.diagmethod"
@@ -589,12 +570,11 @@ def test_older_stebbs_master_spellings_are_extra_keys_not_restricted_features(
         error.get("code") != "experimental_features_restricted"
         for error in envelope.get("errors", [])
     ), envelope
-    issues = envelope["data"]["validation_report"]["phases"][0]["issues"]
+    issues = envelope["data"]["validation_report"]["findings"]
     extra_paths = {
         issue["yaml_path"]
         for issue in issues
         if issue["code"] == "schema_completeness"
-        and issue.get("legacy_code") == "A.EXTRA_PARAM"
     }
     assert any(path.endswith("stebbsmethod") for path in extra_paths), issues
     assert any(path.endswith("stebbs_method") for path in extra_paths), issues
@@ -618,28 +598,19 @@ def test_malformed_yaml_error_paths_across_cli_phase_a_and_loader(
     assert pub_env["status"] == "error"
     assert pub_env["errors"][0]["code"] == "yaml_read_failed"
 
-    # 2. Dev CLI bypasses the public gate and fails inside Phase A
+    # 2. Dev CLI bypasses the public gate and fails inside the validator
     dev_code, dev_env = _invoke_phase_a_cli(tmp_path, monkeypatch, bad, mode="dev")
     assert dev_code == 1, dev_env
     assert dev_env["status"] == "error"
     dev_codes = {
-        (issue["code"], issue.get("legacy_code"))
-        for issue in dev_env["data"]["validation_report"]["phases"][0]["issues"]
+        issue["code"]
+        for issue in dev_env["data"]["validation_report"]["findings"]
     }
-    assert ("yaml_parse_error", "A.PIPELINE.YAML_PARSE_ERROR") in dev_codes
+    assert "yaml_parse_error" in dev_codes
 
-    # 3. Direct run_phase_a and annotate_missing_parameters report YAML_PARSE_ERROR
+    # 3. Direct validate_config and annotate_missing_parameters report yaml_parse_error
     with as_file(_SAMPLE_RESOURCE) as standard_path:
-        direct_run = run_phase_a(
-            user_yaml_file=str(bad),
-            standard_yaml_file=str(standard_path),
-            uptodate_file=str(tmp_path / "direct_run_out.yml"),
-            report_file=str(tmp_path / "direct_run_report.txt"),
-            mode="dev",
-            phase="A",
-            silent=True,
-            forcing="off",
-        )
+        direct_run = validate_config(str(bad), mode="dev", forcing="off")
         direct_ann = annotate_missing_parameters(
             user_file=str(bad),
             standard_file=str(standard_path),
@@ -651,12 +622,12 @@ def test_malformed_yaml_error_paths_across_cli_phase_a_and_loader(
         )
     assert direct_run.has_errors
     assert any(
-        i.code == "yaml_parse_error" and i.raw_code == "A.PIPELINE.YAML_PARSE_ERROR"
+        i.code == "yaml_parse_error" and i._internal_code == "A.PIPELINE.YAML_PARSE_ERROR"
         for i in direct_run.issues
     )
     assert direct_ann.has_errors
     assert direct_ann.issues[0].code == "yaml_parse_error"
-    assert direct_ann.issues[0].raw_code == "A.PIPELINE.YAML_PARSE_ERROR"
+    assert direct_ann.issues[0]._internal_code == "A.PIPELINE.YAML_PARSE_ERROR"
 
     # 4. SUEWSConfig.from_yaml raises yaml.YAMLError
     with pytest.raises(yaml.YAMLError):

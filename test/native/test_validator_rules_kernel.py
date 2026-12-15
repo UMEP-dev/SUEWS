@@ -427,8 +427,6 @@ def test_scheme_gated_irrigation_predicate_and_cli_engine_boundaries(
         [
             str(suews_exe),
             "validate",
-            "-p",
-            "BC",
             "--forcing",
             "off",
             "--format",
@@ -448,8 +446,6 @@ def test_scheme_gated_irrigation_predicate_and_cli_engine_boundaries(
         [
             str(suews_exe),
             "validate",
-            "-p",
-            "BC",
             "--forcing",
             "off",
             "--format",
@@ -1189,8 +1185,6 @@ def test_phase_b_cli_reports_malformed_sites_instead_of_silently_skipping(
             [
                 str(suews_exe),
                 "validate",
-                "-p",
-                "B",
                 "--science-fixes",
                 "off",
                 "--forcing",
@@ -1395,32 +1389,35 @@ def test_land_cover_sum_parity_phase_b_patches_and_phase_c(tmp_path: Path) -> No
         )
     )
     runner = CliRunner()
-    for delta, expected_valid, expected_code in (
+    for delta, expected_valid, expected_severity in (
         (0.0, True, None),
-        (5e-5, True, "C.LAND_COVER.SURFACE_FRACTIONS.SMALL_DRIFT"),
-        (2e-4, False, "C.LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"),
+        (5e-5, True, "WARNING"),
+        (2e-4, False, "ERROR"),
     ):
         case_data = copy.deepcopy(sample_raw)
         case_data["sites"][0]["properties"]["land_cover"]["bldgs"]["sfr"]["value"] += delta
         case_path = tmp_path / f"phase_c_{delta}.yml"
         case_path.write_text(yaml.safe_dump(case_data, sort_keys=False), encoding="utf-8")
 
-        report = supy.validate_config(case_path, pipeline="C", forcing="off")
+        report = supy.validate_config(case_path, forcing="off")
         assert report.is_valid is expected_valid
         lc_issues = [
-            i for i in report.issues if i.raw_code.startswith("C.LAND_COVER.")
+            i
+            for i in report.issues
+            if i.code in {"land_cover", "land_cover_sum_kernel"}
+            and "Surface fractions sum to" in i.message
         ]
-        if expected_code is None:
+        if expected_severity is None:
             assert lc_issues == []
         else:
             assert any(
-                i.code == "land_cover_sum_kernel" and i.raw_code == expected_code
+                i.severity == expected_severity
                 for i in lc_issues
             ), lc_issues
 
         dry_res = runner.invoke(
             suews_cli,
-            ["validate", "-p", "C", "--dry-run", "--format", "json", str(case_path)],
+            ["validate", "--dry-run", "--format", "json", str(case_path)],
         )
         assert dry_res.exit_code == (0 if expected_valid else 1), dry_res.output
         payload = json.loads(dry_res.stdout)
@@ -1431,23 +1428,16 @@ def test_land_cover_sum_parity_phase_b_patches_and_phase_c(tmp_path: Path) -> No
                 "Surface fractions sum to" in str(w.get("message", w))
                 for w in payload["warnings"]
             ), payload["warnings"]
-            abc_dry = runner.invoke(
-                suews_cli,
-                ["validate", "-p", "ABC", "--dry-run", "--format", "json", str(case_path)],
-            )
-            assert abc_dry.exit_code == 0, abc_dry.output
-            abc_payload = json.loads(abc_dry.stdout)
-            assert abc_payload["status"] == "warning"
-            assert any(
-                "Surface fractions sum to" in str(w.get("message", w))
-                for w in abc_payload["warnings"]
-            ), abc_payload["warnings"]
             table_dry = runner.invoke(
                 suews_cli,
-                ["validate", "-p", "C", "--dry-run", "--format", "table", str(case_path)],
+                ["validate", "--dry-run", "--format", "table", str(case_path)],
+                terminal_width=200,
             )
             assert table_dry.exit_code == 0, table_dry.output
-            assert "Surface fractions sum to" in table_dry.stdout
+            normalised_table = " ".join(
+                table_dry.stdout.replace("|", " ").split()
+            )
+            assert "Surface fractions sum to" in normalised_table
 
 
 @pytest.mark.medium
@@ -1516,32 +1506,29 @@ def test_numeric_string_sfr_parity_between_rule_planner_and_public_apply(
     assert not any("alb_id" in p.path for p in str_plan.patches)
 
     rep_b = supy.validate_config(
-        cfg_path, pipeline="B", forcing="off", science_fixes="apply"
+        cfg_path, forcing="off", science_fixes="apply"
     )
     assert rep_b.is_valid, rep_b.to_text()
     assert any(i.yaml_path == "paved.sfr" for i in rep_b.applied_fixes)
 
     runner = CliRunner()
-    for pipe in ("C", "ABC"):
-        dry_str = runner.invoke(
-            suews_cli,
-            ["validate", "-p", pipe, "--dry-run", "--format", "json", str(cfg_path)],
-        )
-        assert dry_str.exit_code == 0, (pipe, dry_str.output)
-        dry_env = json.loads(dry_str.stdout)
-        assert dry_env["data"]["is_valid"] is True
-        assert dry_env["status"] == "warning"
-        assert any(
-            "Surface fractions sum to" in str(w.get("message", w))
-            for w in dry_env["warnings"]
-        ), dry_env["warnings"]
+    dry_str = runner.invoke(
+        suews_cli,
+        ["validate", "--dry-run", "--format", "json", str(cfg_path)],
+    )
+    assert dry_str.exit_code == 0, dry_str.output
+    dry_env = json.loads(dry_str.stdout)
+    assert dry_env["data"]["is_valid"] is True
+    assert dry_env["status"] == "warning"
+    assert any(
+        "Surface fractions sum to" in str(w.get("message", w))
+        for w in dry_env["warnings"]
+    ), dry_env["warnings"]
 
     cli_res = runner.invoke(
         suews_cli,
         [
             "validate",
-            "-p",
-            "ABC",
             "--forcing",
             "off",
             "--science-fixes",
@@ -1595,16 +1582,14 @@ def test_boolean_sfr_rejected_across_model_assignment_phase_b_phase_c_and_dry_ru
         with pytest.raises(ValueError, match="sfr must be numeric; boolean"):
             SUEWSConfig.from_yaml(str(case_path))
 
-        for pipe in ("B", "C", "ABC"):
-            rep = supy.validate_config(case_path, pipeline=pipe, forcing="off")
-            assert not rep.is_valid, (label, pipe, rep.to_text())
+        rep = supy.validate_config(case_path, forcing="off")
+        assert not rep.is_valid, (label, rep.to_text())
 
-        for pipe in ("C", "ABC"):
-            dry = runner.invoke(
-                suews_cli,
-                ["validate", "-p", pipe, "--dry-run", "--format", "json", str(case_path)],
-            )
-            assert dry.exit_code == 1, (label, pipe, dry.output)
+        dry = runner.invoke(
+            suews_cli,
+            ["validate", "--dry-run", "--format", "json", str(case_path)],
+        )
+        assert dry.exit_code == 1, (label, dry.output)
 
     # Post-construction assignment paths reject Python and NumPy booleans too.
     import numpy as np
@@ -1636,8 +1621,7 @@ def test_boolean_sfr_rejected_across_model_assignment_phase_b_phase_c_and_dry_ru
 
     np_cfg = copy.deepcopy(sample_raw)
     np_cfg["sites"][0]["properties"]["land_cover"]["water"]["sfr"] = np.bool_(False)
-    for pipe in ("B", "C", "ABC"):
-        rep = supy.validate_config(
-            np_cfg, pipeline=pipe, forcing="off", science_fixes="off"
-        )
-        assert not rep.is_valid, (pipe, rep.to_text())
+    rep = supy.validate_config(
+        np_cfg, forcing="off", science_fixes="off"
+    )
+    assert not rep.is_valid, rep.to_text()

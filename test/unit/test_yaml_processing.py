@@ -777,9 +777,8 @@ sites:
             self.assertIsInstance(result, PhaseReport)
             self.assertTrue(result.has_errors)
             self.assertEqual(result.issues[0].code, "file_not_found")
-            self.assertEqual(result.issues[0].raw_code, "A.PIPELINE.FILE_NOT_FOUND")
 
-            # Test with invalid YAML -> A.PIPELINE.YAML_PARSE_ERROR
+            # Test with invalid YAML -> yaml_parse_error
             invalid_yaml = os.path.join(temp_dir, "invalid.yml")
             with open(invalid_yaml, "w", encoding="utf-8") as f:
                 f.write("invalid: yaml: content: [unclosed")
@@ -790,7 +789,6 @@ sites:
             self.assertIsInstance(result, PhaseReport)
             self.assertTrue(result.has_errors)
             self.assertEqual(result.issues[0].code, "yaml_parse_error")
-            self.assertEqual(result.issues[0].raw_code, "A.PIPELINE.YAML_PARSE_ERROR")
 
 class TestEndToEndWorkflow(unittest.TestCase):
     """Comprehensive end-to-end workflow testing."""
@@ -2848,12 +2846,12 @@ class TestSuewsYamlProcessorOrchestrator(TestProcessorFixtures):
     """Test suite for orchestrator functionality."""
 
     def test_individual_phase_execution(self, temp_yaml_files):
-        """Phase A orchestration returns a report and writes both artefacts."""
+        """Internal structure-check stage returns a report and writes both artefacts."""
         output_dir = Path(temp_yaml_files["temp_dir"])
         updated_yaml = output_dir / "phase_a_updated.yml"
         report_file = output_dir / "phase_a_report.txt"
 
-        phase_report = suews_yaml_processor.run_phase_a(
+        phase_report = suews_yaml_processor._run_phase_a(
             user_yaml_file=temp_yaml_files["user_file"],
             standard_yaml_file=temp_yaml_files["standard_file"],
             uptodate_file=str(updated_yaml),

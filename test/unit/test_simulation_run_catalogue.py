@@ -386,3 +386,45 @@ def test_run_refuses_mixed_canopy_rsl_height_above_bldgh(
     sim_most = _make_stubbed_sim(cfg_most)
     sim_most.run(_validate_forcing=False)
     assert len(rust_calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("request_offset", "forcing_offset", "refuses"),
+    [
+        # Requested from leap-year 2012, clipped to 2013 forcing: ie_end=366 is invalid.
+        (pd.DateOffset(years=0), pd.DateOffset(years=1), True),
+        # Requested from non-leap 2011, clipped to 2012 forcing: ie_end=366 is valid.
+        (pd.DateOffset(years=-1), pd.DateOffset(years=0), False),
+    ],
+)
+def test_run_validates_calendar_of_clipped_forcing_period(
+    monkeypatch: pytest.MonkeyPatch,
+    request_offset: pd.DateOffset,
+    forcing_offset: pd.DateOffset,
+    refuses: bool,
+) -> None:
+    """``run(clip_to_forcing=True)`` judges calendar rules on the simulated year (#2836)."""
+    clear_simulation_validation_cache()
+    forcing = SUEWSSimulation.from_sample_data().forcing.df.iloc[:2].copy()
+    forcing.index += forcing_offset
+    # The request starts on the last day of the year before the forcing's own
+    # first row, so clipping keeps only the forcing's year.
+    request_start = pd.Timestamp("2011-12-31") + request_offset + pd.DateOffset(years=1)
+    data = _load_sample_dict()
+    data["model"]["control"]["forcing"]["file"] = None
+    data["model"]["control"]["start_time"] = str(request_start)
+    data["model"]["control"]["end_time"] = str(forcing.index[-1])
+    # Active irrigation with ie_end=366 is valid only in a leap year.
+    data["sites"][0]["properties"]["irrigation"]["daywat"]["monday"] = 1.0
+
+    rust_calls: list[int] = []
+    _stub_run_backend(monkeypatch, rust_calls)
+    sim = SUEWSSimulation(data)
+    sim.update_forcing(forcing)
+    if refuses:
+        with pytest.raises(ValueError, match=r"366|ie_end|irrigation"):
+            sim.run(clip_to_forcing=True, _validate_forcing=False)
+        assert rust_calls == []
+    else:
+        sim.run(clip_to_forcing=True, _validate_forcing=False)
+        assert rust_calls == [1]

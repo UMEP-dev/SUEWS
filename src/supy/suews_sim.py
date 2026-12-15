@@ -1101,12 +1101,6 @@ class SUEWSSimulation:
             if eff_end is None and cfg_end is None:
                 eff_end = _bound_iso_date(forcing_index[-1])
 
-        validate_simulation_config_catalogue(
-            self._config,
-            effective_start_time=eff_start,
-            effective_end_time=eff_end,
-        )
-
         # A streamed run saves as it goes: resolve where and what it writes,
         # and reject settings it cannot reproduce, before any work is done.
         # The YAML validators check the same, but not a config changed by
@@ -1149,6 +1143,18 @@ class SUEWSSimulation:
             clip_to_forcing=clip_to_forcing,
             tstep=tstep_cfg,
         )
+        # A run clipped to the forcing simulates only the forcing's own dates,
+        # so the calendar rules (daylight saving, day-of-year bounds in a leap
+        # or non-leap year) must judge that period, not the request.
+        if self._run_period and self._run_period.get("clipped"):
+            eff_start = _bound_iso_date(self._run_period["actual_start"]) or eff_start
+            eff_end = _bound_iso_date(self._run_period["actual_end"]) or eff_end
+        validate_simulation_config_catalogue(
+            self._config,
+            effective_start_time=eff_start,
+            effective_end_time=eff_end,
+        )
+
         run_metadata = self._start_run_metadata(
             start_date, end_date, df_forcing_slice, n_jobs, chunk_day
         )

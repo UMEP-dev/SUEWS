@@ -164,7 +164,7 @@ Current owned subsystems:
   the STEBBS owner.
 - **DyOHM** (`suews_phys_dyohm.f95`, and the shared flux assembly in
   `suews_phys_ohm.f95` where it changes DyOHM behaviour) -> the DyOHM owner.
-  [decision: Ting Sun, 2026-12-15]
+  [decision: software maintainer, 2026-12-15]
 
 Who holds each role is recorded in `MAINTAINERS.md` and nowhere else.
 

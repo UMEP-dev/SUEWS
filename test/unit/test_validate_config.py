@@ -2511,7 +2511,12 @@ def test_abc_reports_a_crashing_phase_b_rule(tmp_path: Path, monkeypatch) -> Non
         if issue["code"] == "boom" and issue["severity"] == "ERROR"
     ]
     assert len(crashed) == 1
+    assert crashed[0]["verdict"] == "incomplete"
     assert "rule exploded" in crashed[0]["message"]
+    assert any(
+        rec.get("rule_id") == "boom" and rec.get("status") == "incomplete"
+        for rec in report.get("rule_evaluations", ())
+    )
     # The registered rules still ran alongside the faulty one.
     assert any(issue["code"] == "land_cover" for issue in findings)
 

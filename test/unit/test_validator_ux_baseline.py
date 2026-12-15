@@ -283,6 +283,10 @@ def test_continue_on_error_runs_downstream_phases_without_applying_fixes(
     assert cont_env["status"] == "error"
     cont_report = cont_env["data"]["validation_report"]
     assert cont_report["overall_status"] == "FAILED"
+    assert any(
+        rec.get("rule_id") == "land_cover" and rec.get("status") == "completed"
+        for rec in cont_report.get("rule_evaluations", ())
+    ), cont_report.get("rule_evaluations")
     assert not any(
         issue["severity"] == "APPLIED_FIX" for issue in cont_report["findings"]
     )

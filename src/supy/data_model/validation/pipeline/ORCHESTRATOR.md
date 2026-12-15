@@ -18,11 +18,12 @@ The orchestrator module (`orchestrator.py`) coordinates the three-phase validati
 ```python
 def run_pipeline(
     user_yaml_file: str,
+    *,
     mode: str = "public",
     forcing: str = "on",
     science_fixes: str = "suggest",
-    continue_on_error: bool = True,
-) -> ValidationReport:
+    continue_on_error: bool = False,
+) -> ABCPipelineResult:
     """Main orchestration function for the unified YAML validation pipeline."""
 ```
 
@@ -238,11 +239,11 @@ gc.collect()
 ```python
 def test_unified_workflow():
     """Test complete unified workflow."""
-    report = run_pipeline(
+    result = run_pipeline(
         "test_config.yml",
         mode="public",
     )
-    assert report.is_valid
+    assert not result.has_errors
     assert os.path.exists("updated_test_config.yml")
 ```
 

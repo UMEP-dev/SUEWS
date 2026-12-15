@@ -301,6 +301,11 @@ CONTAINS
             st_iter1%snowState%ice_frac = 0.0D0
             st_iter1%snowState%snow_pack = 0.0D0
          END IF
+         ! Mirrors the driver's fresh-run seed of the local air temperatures (gh#2809).
+         IF (timer_internal%first_step_of_run) THEN
+            st_iter1%atmState%T2_C = forcing_iter1%Temp_C
+            st_iter1%atmState%T_half_bldg_C = forcing_iter1%Temp_C
+         END IF
          st_iter1%snowState%qm = 0.0D0
          st_iter1%snowState%snow_fraction = MERGE( &
             forcing_iter1%snow_fraction, st_iter1%snowState%snow_fraction, config%NetRadiationMethod == 0)

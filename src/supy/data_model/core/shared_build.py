@@ -2,11 +2,14 @@
 
 One check of a configuration asks the loader for a ``SUEWSConfig`` at
 several points: engine-contract planning needs to know which paths the model
-refuses, the consistency check turns model errors into findings, and runtime
-readiness runs ``validate_for_engine`` on the model. When the document has
-not changed between those points (no science fix was applied, no spelling
-clash was set aside), they hand the loader the same input, and the loader
-builds the same model each time (gh#2867).
+refuses, the consistency check turns model errors into findings, runtime
+readiness runs ``validate_for_engine`` on the model, and, when earlier checks
+failed, the engine contract is evaluated alongside those errors. When the
+document has not changed between those points (no science fix was applied,
+no spelling clash was set aside), they hand the loader the same input, and
+the loader builds the same model each time (gh#2867). A check that reads a
+YAML file gives the consistency check its own input (it carries the file
+path), so that request is built separately.
 
 Inside :func:`one_build_per_document`, ``SUEWSConfig._validate_raw_mapping``
 remembers each model it builds, keyed by the content of its whole input
@@ -16,8 +19,12 @@ is built again by each caller, so every error is raised and reported exactly
 as before. Outside the scope nothing is remembered.
 
 The model is shared by the callers that asked for it, so they must treat it
-as read-only. The validation engine's callers read it, except runtime
-readiness, which runs last and only records its own findings on it.
+as read-only: no stage may change its fields. The only write is the list of
+engine-contract findings that ``readiness._check_config_engine_contract``
+records on it, which each caller sets afresh before reading. Because the
+model is unchanged since the loader built it, that function exempts it from
+the exit gate's rebuild (``exit_gate.just_built``); a stage that changed the
+model would break both assumptions.
 """
 
 from collections.abc import Iterator

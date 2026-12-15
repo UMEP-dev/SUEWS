@@ -2450,7 +2450,8 @@ class ValidationEngine:
         )
         return report
 
-    # One check builds each distinct document into a model once (gh#2867).
+    # One check builds each distinct document into a model once (gh#2867);
+    # stages must not change a model the loader hands them (see shared_build).
     @shared_build.one_build_per_document()
     def _validate_in_memory(
         self,

@@ -71,19 +71,10 @@ def test_run_check_builds_the_unchanged_document_once(_sample_config, monkeypatc
     """Planning, consistency and readiness share one build; the gate adds none."""
     builds = _count_builds(monkeypatch)
     snapshots = _count_snapshot_validations(monkeypatch)
-    requests: list = []
-    original = SUEWSConfig._validate_raw_mapping.__func__
-
-    def requesting(cls, config_data):
-        requests.append(config_data)
-        return original(cls, config_data)
-
-    monkeypatch.setattr(SUEWSConfig, "_validate_raw_mapping", classmethod(requesting))
     readiness.clear_simulation_validation_cache()
 
     readiness.validate_simulation_config_catalogue(_sample_config)
 
-    assert len(requests) == 3
     assert len(builds) == 1
     assert snapshots == []
 
@@ -112,6 +103,22 @@ def test_same_input_in_one_scope_returns_the_same_model(_sample_raw, monkeypatch
     # sub-models; a remembered build does the same to the caller's input.
     assert later["model"] is first.model
     assert later["sites"] == list(first.sites)
+
+
+def test_gate_revalidation_inside_a_scope_builds_afresh(_sample_raw, monkeypatch):
+    """The exit gate's own re-validation never takes a remembered model."""
+    builds = _count_builds(monkeypatch)
+
+    with shared_build.one_build_per_document():
+        first = SUEWSConfig._validate_raw_mapping(_prepared(_sample_raw))
+        token = exit_gate.REVALIDATING.set(True)
+        try:
+            second = SUEWSConfig._validate_raw_mapping(_prepared(_sample_raw))
+        finally:
+            exit_gate.REVALIDATING.reset(token)
+
+    assert len(builds) == 2
+    assert second is not first
 
 
 def test_different_input_in_one_scope_is_built_again(_sample_raw, monkeypatch):

@@ -44,7 +44,8 @@ SPLIT_START = "2012-07-10 11:05"
 SPLIT_AT = "2012-07-10 12:00"
 STORED_TEMPERATURES = (0.0, 5.0, 10.0)
 # Positions of t2_c and t_half_bldg_c in the checkpoint's atm_state values
-# (src/suews_bridge/src/atm.rs); the fixture checks them against the output.
+# (src/suews_bridge/src/atm.rs); the fixture checks both against the output
+# (T_half_bldg_C is the RSL profile's tenth level, T_10).
 ATM_T2_INDEX = 19
 ATM_T_HALF_BLDG_INDEX = 20
 
@@ -126,6 +127,7 @@ def basic_rsl_checkpoint(tmp_path_factory):
         "values"
     ]
     assert atm_values[ATM_T2_INDEX] == first.df.SUEWS.T2.iloc[-1]
+    assert atm_values[ATM_T_HALF_BLDG_INDEX] == first.df.RSL.T_10.iloc[-1]
     return {
         "stored_t2": atm_values[ATM_T2_INDEX],
         "sim": sim,

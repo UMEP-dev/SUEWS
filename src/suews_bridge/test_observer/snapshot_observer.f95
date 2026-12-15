@@ -993,6 +993,12 @@ CONTAINS
          END IF
       END IF
 
+      ! Mirrors the driver's fresh-run seed of the local air temperatures (gh#2809).
+      IF (tmr%first_step_of_run) THEN
+         oracle_state%atmState%T2_C = frc%Temp_C
+         oracle_state%atmState%T_half_bldg_C = frc%Temp_C
+      END IF
+
       st_tstepstart = oracle_state
 
       oracle_state%snowState%swe = 0.0D0

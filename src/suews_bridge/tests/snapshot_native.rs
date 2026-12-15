@@ -1170,7 +1170,11 @@ fn activating_ehc_and_biogenic_co2_case_discriminates_lumps_ehc_and_stage14() {
     run.state.heat_state.iter_safe = true;
     prepare_wet_partially_dry_state(&mut run);
 
-    let rows = sample_met_rows_ascending();
+    let mut rows = sample_met_rows_ascending();
+    // Row 0 needs enough available energy for LUMPS to be clearly active. The
+    // shared 260 W m-2 cleared the bar only while step-1 SAHP QF read a 0 degC
+    // local temperature; with the fresh-run seed (gh#2809) QF reads 20 degC.
+    rows[0].kdown = 360.0;
     let wu_rows = sample_wu_rows();
     let obs = run_stage_observer(&run, &rows, &wu_rows);
     assert_all_stage_dims(&obs, run.nlayer, run.ndepth);

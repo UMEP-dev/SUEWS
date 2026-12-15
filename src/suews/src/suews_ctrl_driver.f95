@@ -341,7 +341,9 @@ CONTAINS
             ! first step of a fresh run nothing has diagnosed them yet, so seed
             ! both from the forcing air temperature, here and only here, before
             ! the timestep-start snapshot (gh#2809). A run continued from a
-            ! checkpoint keeps its stored values, including a valid 0 degC.
+            ! checkpoint keeps its stored values, including a valid 0 degC. The
+            ! bridge seeds the DyOHM profile from the same forcing value
+            ! (prepare_fresh_input in src/suews_bridge/src/sim.rs).
             IF (clock%first_step_of_run) THEN
                modState%atmState%T2_C = forcing%Temp_C
                modState%atmState%T_half_bldg_C = forcing%Temp_C

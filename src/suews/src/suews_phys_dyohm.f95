@@ -328,7 +328,16 @@ FUNCTION cal_tsfc_dyohm(Temp_in, Qs, K, C, z, nz, T_bottom, dt, errorState) RESU
     !
     ! Notes:
     !   Thermal diffusivity alpha = K/C [m2 s-1]
-    !   Stability criterion: alpha*dt/dz_min^2 <= 0.5 [-]
+    !   Stability criterion: no node gives its own previous temperature a
+    !   negative weight in the explicit update. Node i (3 <= i <= nz-1)
+    !   gives T_i the weight 1 - 2*alpha*dt/(dz_up*dz_down). Node 2 is
+    !   adjacent to the flux node: node 1 is not integrated but set at the
+    !   end of every step to T_2 + Qs*dz_surface/K, so from the second step
+    !   on the upper gradient in the update of node 2 is the previous
+    !   step's prescribed flux and T_2 has the weight
+    !   1 - 2*alpha*dt/(dz_tot*dz_down). The warning is raised when any
+    !   weight is negative. With no negative weight the update cannot
+    !   amplify a perturbation; the criterion is sufficient, not necessary.
     !--------------------------------------------------------------------
     IMPLICIT NONE
     INTEGER, INTENT(IN) :: nz, dt
@@ -336,7 +345,8 @@ FUNCTION cal_tsfc_dyohm(Temp_in, Qs, K, C, z, nz, T_bottom, dt, errorState) RESU
     REAL(KIND(1D0)), INTENT(IN) :: K, C, z(nz), Qs, T_bottom
     TYPE(error_state), INTENT(INOUT), OPTIONAL :: errorState ! per-grid warning log (GH#1737)
     REAL(KIND(1D0)) :: Temp_out(nz)
-    REAL(KIND(1D0)) :: alpha, dz_up, dz_down, dz_tot, dz_surface, dz_min, d2Tdz2
+    REAL(KIND(1D0)) :: alpha, dz_up, dz_down, dz_tot, dz_surface, d2Tdz2
+    REAL(KIND(1D0)) :: dz2_min ! smallest spacing product over interior nodes [m2]
     INTEGER :: i
 
     !----------------------------------------------------------
@@ -347,11 +357,17 @@ FUNCTION cal_tsfc_dyohm(Temp_in, Qs, K, C, z, nz, T_bottom, dt, errorState) RESU
     !----------------------------------------------------------
     ! Stability check
     !----------------------------------------------------------
-    dz_min = MINVAL(z(2:nz) - z(1:nz-1))
-    IF (alpha * dt / (dz_min**2) > 0.5D0) THEN
-       IF (PRESENT(errorState)) CALL errorState%report( &
-          message='time step may be too large for stability', &
-          location='cal_tsfc_dyohm', is_fatal=.FALSE.)
+    IF (nz >= 3) THEN
+       ! Node 2: the flux boundary replaces its upper neighbour (see Notes)
+       dz2_min = (z(3) - z(1)) * (z(3) - z(2))
+       DO i = 3, nz - 1
+          dz2_min = MIN(dz2_min, (z(i) - z(i-1)) * (z(i+1) - z(i)))
+       END DO
+       IF (2.0D0 * alpha * dt > dz2_min) THEN
+          IF (PRESENT(errorState)) CALL errorState%report( &
+             message='time step may be too large for stability', &
+             location='cal_tsfc_dyohm', is_fatal=.FALSE.)
+       END IF
     END IF
 
     ! Initialize output

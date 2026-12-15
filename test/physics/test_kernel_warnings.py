@@ -230,15 +230,19 @@ STEPS_PER_HOUR = 12  # sample forcing is at 5-minute resolution
 
 def _dyohm_sim_with_unstable_paved_layer(sample_yaml_path, n_steps):
     """Sample run under DyOHM with a paved first layer that violates the
-    explicit-scheme stability limit (alpha*dt/dz_min**2 > 0.5), so the
-    ``cal_tsfc_dyohm`` guard fires deterministically on every timestep."""
+    explicit-scheme stability limit (2*alpha*dt larger than the smallest
+    interior spacing product, see ``cal_tsfc_dyohm``), so the guard fires
+    deterministically on every timestep."""
     sim = SUEWSSimulation(str(sample_yaml_path))
     config = sim.config.model_copy(deep=True)
     config.model.physics.storage_heat = DYOHM
     paved = config.sites[0].properties.land_cover.paved.thermal_layers
-    # alpha = k / rho_cp; with the driver's fixed dz_min of 0.03 m and a
-    # 300 s timestep, rho_cp = 2e5 J m-3 K-1 gives alpha*dt/dz**2 ~ 1.8
-    paved.rho_cp.value[0] = 2.0e5
+    # alpha = k / rho_cp; on the driver's fixed grid node 2 binds with a
+    # spacing product of 0.1 m * 0.07 m. With the sample k of 1.1 W m-1 K-1,
+    # rho_cp = 7e4 J m-3 K-1 puts the limit at about 220 s, below the 300 s
+    # timestep; 300 s stays below the roughly 420 s at which the profile
+    # update itself would start to grow.
+    paved.rho_cp.value[0] = 7.0e4
     sim.update_config(config)
     sim.update_forcing(sim.forcing.df.iloc[:n_steps])
     return sim

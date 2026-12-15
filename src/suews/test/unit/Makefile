@@ -93,7 +93,7 @@ KERNEL_OBJS := $(OBJ_DIR)/suews_ctrl_error_tls.o \
 FRAMEWORK_OBJ := $(OBJ_DIR)/test_framework.o
 
 # Test programs that must pass.
-TESTS := test_state_init test_atmmoiststab test_lumps test_ohm
+TESTS := test_state_init test_atmmoiststab test_lumps test_ohm test_dyohm
 # Self-test of the harness: it asserts things that are false on purpose and
 # must therefore exit non-zero, with exactly SELFTEST_FAILURES failures.
 SELFTEST := test_selftest_failures

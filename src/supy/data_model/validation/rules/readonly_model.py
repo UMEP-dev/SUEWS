@@ -34,6 +34,7 @@ import datetime
 from enum import Enum, Flag
 import functools
 import operator
+import threading
 from types import (
     BuiltinMethodType,
     FunctionType,
@@ -3723,7 +3724,62 @@ def _freeze_optional_str_metadata(value: Any) -> Any:
     return _freeze_field_metadata_value(value)
 
 
+def _field_declaration_sources(model_cls: type[BaseModel]) -> tuple[Any, ...]:
+    """Return the objects ``_build_frozen_model_fields`` reads, for identity comparison."""
+    return tuple(
+        (
+            field_name,
+            info,
+            info.annotation,
+            info.default,
+            info.alias,
+            info.title,
+            info.description,
+            info.deprecated,
+            tuple(info.metadata),
+            info.json_schema_extra,
+        )
+        for field_name, info in model_cls.model_fields.items()
+    )
+
+
+def _same_objects(left: Any, right: Any) -> bool:
+    """Compare two nested tuples of declaration objects by identity, not equality."""
+    if type(left) is tuple and type(right) is tuple:
+        return len(left) == len(right) and all(
+            _same_objects(a, b) for a, b in zip(left, right)
+        )
+    return left is right
+
+
+#: Frozen field declarations by model class, with the declaration objects
+#: they were built from. Every proxy over a configuration snapshots the
+#: declarations of each model class it reaches, which is most of the cost of
+#: building it, while the declarations change only when a class is redefined
+#: or rebuilt. A stored snapshot is reused only while every object it was
+#: built from is still the one the class declares.
+_FROZEN_FIELDS_CACHE: weakref.WeakKeyDictionary[
+    type[BaseModel], tuple[tuple[Any, ...], Mapping[str, ReadOnlyFieldInfo]]
+] = weakref.WeakKeyDictionary()
+_FROZEN_FIELDS_LOCK = threading.Lock()
+
+
 def _freeze_model_fields(model_cls: type[BaseModel]) -> Mapping[str, ReadOnlyFieldInfo]:
+    """Return a detached read-only snapshot of ``model_cls.model_fields``."""
+    sources = _field_declaration_sources(model_cls)
+    with _FROZEN_FIELDS_LOCK:
+        cached = _FROZEN_FIELDS_CACHE.get(model_cls)
+    if cached is not None and _same_objects(cached[0], sources):
+        return cached[1]
+    frozen = _build_frozen_model_fields(model_cls)
+    with _FROZEN_FIELDS_LOCK:
+        _FROZEN_FIELDS_CACHE[model_cls] = (sources, frozen)
+    return frozen
+
+
+def _build_frozen_model_fields(
+    model_cls: type[BaseModel],
+) -> Mapping[str, ReadOnlyFieldInfo]:
     """Build a detached read-only snapshot of ``model_cls.model_fields``."""
     frozen: dict[str, ReadOnlyFieldInfo] = {}
     for field_name, info in model_cls.model_fields.items():

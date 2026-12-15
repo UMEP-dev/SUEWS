@@ -25,7 +25,6 @@ from ...core.type import resolve_emissions_code
 from ..core.yaml_helpers import get_ref_or_bare
 from ..pipeline.document import unwrap_entry
 from ..required_fields import (
-    ANOHM_FIELDS,
     BIOGENIC_CO2_ENH_FIELDS,
     BIOGENIC_CO2_ENH_SURFACE,
     BIOGENIC_CO2_NON_NULL_FAMILIES,
@@ -259,11 +258,7 @@ def _defaulted_sites(
             storage = tuple(
                 field
                 for field in storage_fields(storage_code, surf_name)
-                if (
-                    field not in ANOHM_FIELDS
-                    or (site.index, f"storage_heat.{surf_name}") not in blocked
-                )
-                and (site.index, f"storage_heat.{surf_name}.{field}") not in blocked
+                if (site.index, f"storage_heat.{surf_name}.{field}") not in blocked
             )
             props = surface_properties(site, surf_name)
             if props is None:

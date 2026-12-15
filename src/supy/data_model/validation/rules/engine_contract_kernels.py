@@ -250,8 +250,6 @@ def _storage_heat_issues(
         if surface is None:
             continue
         for field_name in storage_fields(sh_code, surf_name):
-            if field_name in ANOHM_FIELDS and surface.sfr is None:
-                continue
             if field_name == "ohm_threshold_wet_dry":
                 capacity = surface.soil_store_capacity
                 if not is_finite_real_number(capacity) or float(capacity) <= 0:
@@ -307,7 +305,8 @@ def defaulted_null_issues(
       ``sfr``, under the storage-heat methods that read the land-cover OHM
       coefficients (1, 3, 6, 7, 8);
     - ``ch_anohm``, ``k_anohm`` and ``rho_cp_anohm`` under AnOHM (3) on
-      active surfaces.
+      every surface regardless of ``sfr`` (``AnOHM`` loops over ``1..nsurf``
+      and the Rust bridge requires them on all seven surfaces).
 
     *method* is the emissions method code and *sh_code* the storage-heat
     method code (``None`` when unresolved, which counts as reading).

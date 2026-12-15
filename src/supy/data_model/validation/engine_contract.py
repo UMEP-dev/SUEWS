@@ -45,7 +45,6 @@ from .core.yaml_helpers import read_section
 from .pipeline.document import is_ref_wrapper
 from .pipeline.report_schema import Issue, finding_identity_key
 from .required_fields import (
-    ANOHM_FIELDS,
     BIOGENIC_CO2_ENH_FIELDS,
     BIOGENIC_CO2_ENH_SURFACE,
     BIOGENIC_CO2_NON_NULL_FAMILIES,
@@ -206,10 +205,6 @@ def _scheme_instances(site, storage, *, water_observed: bool):
                     ("model.physics.emissions", *extra_reads, f"{prefix}.{name}"),
                 )
         fields = tuple(storage_fields(storage, surface))
-        if any(field in ANOHM_FIELDS for field in fields):
-            # Only AnOHM checks depend on surface activity; OHM thresholds are
-            # read by the bridge regardless of sfr.
-            yield (index, f"storage_heat.{surface}"), (f"{prefix}.sfr",)
         for field in fields:
             reads = ("model.physics.storage_heat", f"{prefix}.{field}")
             if field == "ohm_threshold_wet_dry":

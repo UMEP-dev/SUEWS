@@ -461,7 +461,8 @@ def test_rsl_activation_uses_single_precision_kernel_thresholds(
 
     With ``bldgs.sfr=0.544`` and ``evetr.sfr=0.2`` the kernel's PAI is
     0.6800000014 (evergreen porosity float32(0.32)), below float32(0.68), so
-    RSL runs with ``zH_RSL = 16 m`` and ``z = 15 m`` fails with error 119.
+    RSL runs with ``zH_RSL = 16 m`` and ``z = 15 m`` breaks the kernel's
+    ``z > zH_RSL`` guard (error 119).
     """
     clear_simulation_validation_cache()
     cfg = _load_sample_dict()
@@ -474,6 +475,16 @@ def test_rsl_activation_uses_single_precision_kernel_thresholds(
     errors = _forcing_height_errors(cfg)
     assert any("zH_RSL=16.00" in msg for msg in errors), errors
 
+    # Evergreen trees alone at the lower bound: PAI is 0.1000000025 with the
+    # kernel's float32(0.32) porosity, above float32(0.1), so RSL runs; with
+    # porosity 0.32 in double it would be 0.1000000015, at the bound, and off.
+    cfg_low = _load_sample_dict()
+    lc_low = _rsl_land_cover(cfg_low, paved=0.8529411743, evetr=0.1470588257)
+    lc_low["evetr"]["height_evergreen_tree"] = {"value": 30.0}
+    cfg_low["sites"][0]["properties"]["z"] = {"value": 25.0}
+    cfg_low["model"]["physics"]["roughness_sublayer"] = {"value": 2}
+    errors_low = _forcing_height_errors(cfg_low)
+    assert any("zH_RSL=30.00" in msg for msg in errors_low), errors_low
 
     rust_calls: list[int] = []
     _stub_run_backend(monkeypatch, rust_calls)

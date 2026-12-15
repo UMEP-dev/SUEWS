@@ -1451,7 +1451,7 @@ def _effective_rsl_canopy_height(site, rslmethod_val: int | None) -> float | Non
         "model.physics.net_radiation",
         "model.physics.stebbs.enabled",
     ),
-    when_description="sites with buildings (bldgs.sfr > 0) or active RSL canopy",
+    when_description="sites with buildings (bldgs.sfr > 0) or with the RSL branch active",
     level="config_runnable",
 )
 def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
@@ -1533,7 +1533,8 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
         sfr = site.surface_sfr("bldgs")
 
         # A site without buildings (bldgs.sfr == 0) has no building height to
-        # scale z against, though an active RSL canopy (from trees) still requires z > zH_RSL.
+        # scale z against, though an active RSL branch still requires z > zH_RSL
+        # (from trees, or the 2 m floor under forced RSL).
         if sfr is not None and sfr <= 0.0:
             if zh_rsl is not None and z <= zh_rsl:
                 results.append(

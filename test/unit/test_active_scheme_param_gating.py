@@ -144,6 +144,26 @@ REJECT_NULL_ONLY = [
         f"{LC}.paved.ch_anohm",
         "land_cover.paved.ch_anohm needs a number",
     ),
+    # The sample has no evergreen trees (evetr.sfr == 0), yet AnOHM loops over
+    # 1..nsurf and the Rust bridge requires all three fields regardless of sfr.
+    (
+        "anohm-ch-zero-sfr",
+        {SH: {"value": 3}},
+        f"{LC}.evetr.ch_anohm",
+        "land_cover.evetr.ch_anohm needs a number",
+    ),
+    (
+        "anohm-k-zero-sfr",
+        {SH: {"value": 3}},
+        f"{LC}.evetr.k_anohm",
+        "land_cover.evetr.k_anohm needs a number",
+    ),
+    (
+        "anohm-rho-cp-zero-sfr",
+        {SH: {"value": 3}},
+        f"{LC}.evetr.rho_cp_anohm",
+        "land_cover.evetr.rho_cp_anohm needs a number",
+    ),
 ]
 
 # (case id, physics, path) -- the selected scheme does not read the field.

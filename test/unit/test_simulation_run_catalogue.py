@@ -421,6 +421,9 @@ def test_run_validates_calendar_of_clipped_forcing_period(
     _stub_run_backend(monkeypatch, rust_calls)
     sim = SUEWSSimulation(data)
     sim.update_forcing(forcing)
+    # check_readiness() with the same clipping reaches the same verdict.
+    readiness = sim.check_readiness(clip_to_forcing=True)
+    assert readiness.is_config_runnable is not refuses
     if refuses:
         with pytest.raises(ValueError, match=r"366|ie_end|irrigation"):
             sim.run(clip_to_forcing=True, _validate_forcing=False)
@@ -470,6 +473,7 @@ def test_rsl_activation_uses_single_precision_kernel_thresholds(
 
     errors = _forcing_height_errors(cfg)
     assert any("zH_RSL=16.00" in msg for msg in errors), errors
+
 
     rust_calls: list[int] = []
     _stub_run_backend(monkeypatch, rust_calls)

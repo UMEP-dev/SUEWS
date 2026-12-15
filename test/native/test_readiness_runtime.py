@@ -129,7 +129,7 @@ def test_simulation_check_readiness_two_level_and_period_guards(
     assert not rep_bad_period.is_valid
     assert rep_bad_period.verdict == "cannot_run"
     assert any(
-        i.code == "run_period" and i.raw_code == "A.FORCING.RUN_PERIOD"
+        i.code == "run_period"
         for i in rep_bad_period.errors
     )
 
@@ -170,7 +170,7 @@ def test_simulation_checkpoint_readiness(tmp_path: Path) -> None:
     assert not rep_gap.is_valid
     assert rep_gap.verdict == "cannot_run"
     assert any(
-        i.code == "restart_readiness" and i.raw_code == "C.RUNTIME.RESTART_INVALID"
+        i.code == "restart_readiness"
         for i in rep_gap.errors
     )
 
@@ -194,7 +194,6 @@ def test_validator_file_based_checkpoint_continuity(tmp_path: Path) -> None:
     assert rep_overlap.verdict == "cannot_run"
     assert any(
         i.code == "restart_readiness"
-        and i.raw_code == "C.RUNTIME.RESTART_INVALID"
         and "overlaps" in i.message
         for i in rep_overlap.errors
     )
@@ -226,7 +225,6 @@ def test_validator_file_based_checkpoint_continuity(tmp_path: Path) -> None:
     assert rep_gap.verdict == "cannot_run"
     assert any(
         i.code == "restart_readiness"
-        and i.raw_code == "C.RUNTIME.RESTART_INVALID"
         and "gap" in i.message
         for i in rep_gap.errors
     )
@@ -238,7 +236,6 @@ def test_validator_file_based_checkpoint_continuity(tmp_path: Path) -> None:
     assert rep_no_ts.verdict == "cannot_run"
     assert any(
         i.code == "restart_readiness"
-        and i.raw_code == "C.RUNTIME.RESTART_INVALID"
         and "last_timestamp" in i.message
         for i in rep_no_ts.errors
     )
@@ -272,7 +269,6 @@ def test_validator_file_based_checkpoint_schema_and_grid_mismatch(
         assert rep_legacy.verdict == "cannot_run"
         assert any(
             i.code == "restart_readiness"
-            and i.raw_code == "C.RUNTIME.RESTART_INVALID"
             for i in rep_legacy.errors
         )
 
@@ -285,7 +281,6 @@ def test_validator_file_based_checkpoint_schema_and_grid_mismatch(
     assert rep_mismatch.verdict == "cannot_run"
     assert any(
         i.code == "restart_readiness"
-        and i.raw_code == "C.RUNTIME.RESTART_GRID_MISMATCH"
         for i in rep_mismatch.errors
     )
 
@@ -314,7 +309,6 @@ def test_checkpoint_timestep_mismatch_rejected_across_readiness_and_run(
         assert rep.verdict == "cannot_run"
         assert any(
             i.code == "restart_readiness"
-            and i.raw_code == "C.RUNTIME.RESTART_INVALID"
             and "timestep" in i.message.lower()
             for i in rep.errors
         )
@@ -326,7 +320,6 @@ def test_checkpoint_timestep_mismatch_rejected_across_readiness_and_run(
     assert rep_sim_noforcing.verdict == "cannot_run"
     assert any(
         i.code == "restart_readiness"
-        and i.raw_code == "C.RUNTIME.RESTART_INVALID"
         and "timestep" in i.message.lower()
         for i in rep_sim_noforcing.errors
     )
@@ -337,7 +330,6 @@ def test_checkpoint_timestep_mismatch_rejected_across_readiness_and_run(
     assert rep_sim.verdict == "cannot_run"
     assert any(
         i.code == "restart_readiness"
-        and i.raw_code == "C.RUNTIME.RESTART_INVALID"
         and "timestep" in i.message.lower()
         for i in rep_sim.errors
     )
@@ -388,7 +380,6 @@ def test_checkpoint_ehc_dimension_mismatch_rejected_across_readiness_and_run(
         assert rep.verdict == "cannot_run"
         assert any(
             i.code == "restart_readiness"
-            and i.raw_code == "C.RUNTIME.RESTART_INVALID"
             and "nlayer" in i.message
             for i in rep.errors
         )
@@ -402,7 +393,6 @@ def test_checkpoint_ehc_dimension_mismatch_rejected_across_readiness_and_run(
     assert rep_sim.verdict == "cannot_run"
     assert any(
         i.code == "restart_readiness"
-        and i.raw_code == "C.RUNTIME.RESTART_INVALID"
         and "nlayer" in i.message
         for i in rep_sim.errors
     )
@@ -500,7 +490,7 @@ def test_validate_config_forcing_rejects_conflicting_multifile_with_unset_bounds
     assert not rep_conflict.is_valid
     assert rep_conflict.verdict == "cannot_run"
     assert any(
-        i.code == "run_period" and i.raw_code == "A.FORCING.RUN_PERIOD"
+        i.code == "run_period"
         for i in rep_conflict.errors
     )
 
@@ -564,7 +554,7 @@ def test_single_file_and_singleton_list_resampled_forcing_validated(
         assert not rep.is_valid
         assert rep.verdict == "cannot_run"
         assert any(
-            i.code == "run_period" and i.raw_code == "A.FORCING.RUN_PERIOD"
+            i.code == "run_period"
             for i in rep.errors
         )
 
@@ -645,7 +635,6 @@ def test_cold_start_duplicate_gridiv_rejected_across_readiness_and_run(
     assert rep_file.verdict == "cannot_run"
     assert any(
         i.code == "restart_readiness"
-        and i.raw_code == "C.RUNTIME.RESTART_INVALID"
         and "Duplicate gridiv" in i.message
         for i in rep_file.errors
     )
@@ -656,7 +645,6 @@ def test_cold_start_duplicate_gridiv_rejected_across_readiness_and_run(
     assert rep_oop.verdict == "cannot_run"
     assert any(
         i.code == "restart_readiness"
-        and i.raw_code == "C.RUNTIME.RESTART_INVALID"
         and "Duplicate gridiv" in i.message
         for i in rep_oop.errors
     )
@@ -706,7 +694,6 @@ def test_streaming_output_preflight_parity_across_file_oop_and_run(
         assert rep.verdict == "cannot_run"
         assert any(
             i.code == "restart_readiness"
-            and i.raw_code == "C.RUNTIME.RESTART_INVALID"
             and "provisional" in i.message.lower()
             for i in rep.errors
         )
@@ -746,7 +733,6 @@ def test_oop_check_readiness_blocks_on_backend_output_layout_mismatch(
         assert rep.verdict == "cannot_run"
         assert any(
             i.code == "backend_readiness"
-            and i.raw_code == "C.RUNTIME.BACKEND_UNAVAILABLE"
             and "output column counts" in i.message.lower()
             for i in rep.errors
         )
@@ -777,7 +763,6 @@ def test_file_and_oop_readiness_reject_omitted_storage_drain_params_block(
     assert rep_file.verdict == "cannot_run"
     assert any(
         i.code == "drainage_blocks_present"
-        and i.raw_code == "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT"
         and "storage_drain_params" in i.message
         for i in rep_file.errors
     )
@@ -788,7 +773,6 @@ def test_file_and_oop_readiness_reject_omitted_storage_drain_params_block(
     assert rep_oop.verdict == "cannot_run"
     assert any(
         i.code == "drainage_blocks_present"
-        and i.raw_code == "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT"
         and "storage_drain_params" in i.message
         for i in rep_oop.errors
     )

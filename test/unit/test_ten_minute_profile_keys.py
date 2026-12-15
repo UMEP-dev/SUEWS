@@ -23,10 +23,9 @@ from supy.data_model.core.profile import (
     normalise_ten_minute_profile_mapping,
 )
 from supy.data_model.core.site import ArchetypeProperties
-from supy.data_model.validation.pipeline.orchestrator import (
-    run_phase_a,
-    run_phase_b,
-    run_phase_c,
+from supy.data_model.validation import validate_config
+from supy.data_model.validation.pipeline.structure_checks import (
+    annotate_missing_parameters,
 )
 
 pytestmark = [
@@ -444,77 +443,48 @@ def test_validation_pipeline_phases_a_b_c_normalise_zero_padded_ten_minute_keys(
     out_a_yaml = tmp_path / "out_a.yml"
     out_a_report = tmp_path / "report_a.txt"
 
-    with as_file(files("supy") / "sample_data" / "sample_config.yml") as std_path:
-        report_a = run_phase_a(
-            str(cfg_path),
-            str(std_path),
-            str(out_a_yaml),
-            str(out_a_report),
-            mode="public",
-            silent=True,
-            forcing="off",
-        )
-        assert not report_a.has_errors, report_a.issues
-        a_props = _load_yaml(out_a_yaml.read_text(encoding="utf-8"))["sites"][0][
-            "properties"
-        ]
-        assert (
-            tuple(a_props["building_archetype"]["profile_metabolism"]["working_day"])
-            == CANONICAL_TEN_MINUTE_KEYS
-        )
-        assert a_props["building_archetype"]["profile_metabolism"]["working_day"][
-            "1"
-        ] == pytest.approx(val_1)
-        assert (
-            tuple(
-                a_props["building_archetype"][
-                    "profile_setpoint_temperature_heating_air"
-                ]["holiday"]
-            )
-            == CANONICAL_TEN_MINUTE_KEYS
-        )
-        assert (
-            tuple(a_props["stebbs"]["profile_appliance"]["working_day"])
-            == CANONICAL_TEN_MINUTE_KEYS
-        )
-
-        report_b = run_phase_b(
-            str(out_a_yaml),
-            str(cfg_path),
-            str(std_path),
-            str(tmp_path / "out_b.yml"),
-            str(tmp_path / "report_b.txt"),
-            str(out_a_report),
-            phase_a_performed=True,
-            mode="public",
-            silent=True,
-            science_fixes="off",
-        )
-        assert not report_b.has_errors, report_b.issues
-
-    # Run Phase C on both Phase A output (chained A -> C) and raw zero-padded input (standalone C).
-    report_c_chained = run_phase_c(
-        str(out_a_yaml),
-        str(tmp_path / "out_c.yml"),
-        str(tmp_path / "report_c.txt"),
-        mode="public",
-        silent=True,
+    report_a = annotate_missing_parameters(
+        user_file=str(cfg_path),
+        uptodate_file=str(out_a_yaml),
+        report_file=str(out_a_report),
+        forcing="off",
     )
-    assert not report_c_chained.has_errors, report_c_chained.issues
-
-    out_c_direct = tmp_path / "out_c_direct.yml"
-    report_c_direct = run_phase_c(
-        str(cfg_path),
-        str(out_c_direct),
-        str(tmp_path / "report_c_direct.txt"),
-        mode="public",
-        silent=True,
+    assert not report_a.has_errors, report_a.issues
+    a_props = _load_yaml(out_a_yaml.read_text(encoding="utf-8"))["sites"][0][
+        "properties"
+    ]
+    assert (
+        tuple(a_props["building_archetype"]["profile_metabolism"]["working_day"])
+        == CANONICAL_TEN_MINUTE_KEYS
     )
-    assert not report_c_direct.has_errors, report_c_direct.issues
-    data_c = _load_yaml(out_c_direct.read_text(encoding="utf-8"))
+    assert a_props["building_archetype"]["profile_metabolism"]["working_day"][
+        "1"
+    ] == pytest.approx(val_1)
     assert (
         tuple(
-            data_c["sites"][0]["properties"]["building_archetype"][
+            a_props["building_archetype"][
+                "profile_setpoint_temperature_heating_air"
+            ]["holiday"]
+        )
+        == CANONICAL_TEN_MINUTE_KEYS
+    )
+    assert (
+        tuple(a_props["stebbs"]["profile_appliance"]["working_day"])
+        == CANONICAL_TEN_MINUTE_KEYS
+    )
+
+    report = validate_config(
+        str(cfg_path),
+        mode="public",
+        forcing="off",
+        science_fixes="off",
+        write_outputs=True,
+    )
+    assert not report.has_errors, report.issues
+    data_out = _load_yaml(Path(report.phases[-1].yaml_out).read_text(encoding="utf-8"))
+    assert (
+        tuple(
+            data_out["sites"][0]["properties"]["building_archetype"][
                 "profile_metabolism"
             ]["working_day"]
         )
@@ -525,7 +495,7 @@ def test_validation_pipeline_phases_a_b_c_normalise_zero_padded_ten_minute_keys(
 def test_phase_a_to_c_preserves_malformed_ten_minute_key_for_rejection(
     tmp_path: Path,
 ) -> None:
-    """Phase A preserves malformed 10-min keys so Phase C rejects the invalid key."""
+    """Structure check preserves malformed 10-min keys so model validation rejects the invalid key."""
     raw = _load_sample_config_dict()
     wd = raw["sites"][0]["properties"]["building_archetype"]["profile_metabolism"][
         "working_day"
@@ -536,39 +506,29 @@ def test_phase_a_to_c_preserves_malformed_ten_minute_key_for_rejection(
     in_yaml.write_text(_dump_yaml(raw), encoding="utf-8")
 
     out_a_yaml = tmp_path / "updatedA_malformed_10min.yml"
-    with as_file(files("supy") / "sample_data" / "sample_config.yml") as std_path:
-        run_phase_a(
-            str(in_yaml),
-            str(std_path),
-            str(out_a_yaml),
-            str(tmp_path / "reportA_malformed_10min.txt"),
-            mode="public",
-            silent=True,
-            forcing="off",
-        )
+    annotate_missing_parameters(
+        user_file=str(in_yaml),
+        uptodate_file=str(out_a_yaml),
+        report_file=str(tmp_path / "reportA_malformed_10min.txt"),
+        forcing="off",
+    )
     data_a = _load_yaml(out_a_yaml.read_text(encoding="utf-8"))
     a_wd = data_a["sites"][0]["properties"]["building_archetype"]["profile_metabolism"][
         "working_day"
     ]
     assert "+1" in a_wd
 
-    report_c = run_phase_c(
-        str(out_a_yaml),
-        str(tmp_path / "updatedC_malformed_10min.yml"),
-        str(tmp_path / "reportC_malformed_10min.txt"),
-        mode="public",
-        silent=True,
-    )
-    assert report_c.has_errors
+    report = validate_config(str(out_a_yaml), mode="public", forcing="off")
+    assert report.has_errors
     assert any(
-        "Invalid 10-minute profile key" in issue.message for issue in report_c.issues
+        "Invalid 10-minute profile key" in issue.message for issue in report.issues
     )
 
 
 def test_phase_a_missing_ten_minute_slot_preserves_supplied_values_across_df_state_roundtrip(
     tmp_path: Path,
 ) -> None:
-    """Phase A -> from_yaml -> ArchetypeProperties to_df_state/from_df_state preserves supplied values when a slot is missing."""
+    """Structure check -> from_yaml -> ArchetypeProperties to_df_state/from_df_state preserves supplied values when a slot is missing."""
     raw = _load_sample_config_dict()
     wd = raw["sites"][0]["properties"]["building_archetype"]["profile_metabolism"][
         "working_day"
@@ -579,16 +539,12 @@ def test_phase_a_missing_ten_minute_slot_preserves_supplied_values_across_df_sta
     in_yaml.write_text(_dump_yaml(raw), encoding="utf-8")
 
     out_a_yaml = tmp_path / "updatedA_missing_144.yml"
-    with as_file(files("supy") / "sample_data" / "sample_config.yml") as std_path:
-        run_phase_a(
-            str(in_yaml),
-            str(std_path),
-            str(out_a_yaml),
-            str(tmp_path / "reportA_missing_144.txt"),
-            mode="public",
-            silent=True,
-            forcing="off",
-        )
+    annotate_missing_parameters(
+        user_file=str(in_yaml),
+        uptodate_file=str(out_a_yaml),
+        report_file=str(tmp_path / "reportA_missing_144.txt"),
+        forcing="off",
+    )
 
     loaded = SUEWSConfig.from_yaml(str(out_a_yaml))
     archetype = loaded.sites[0].properties.building_archetype
@@ -640,20 +596,13 @@ def test_standalone_model_check_refuses_legacy_ten_minute_profile_aliases(
     sec_dict[alias] = {"working_day": wd, "holiday": dict(orig_prof["holiday"])}
 
     in_yaml = tmp_path / f"{alias}.yml"
-    out_yaml = tmp_path / f"{alias}_out_c.yml"
     in_yaml.write_text(_dump_yaml(raw), encoding="utf-8")
 
-    report_c = run_phase_c(
-        str(in_yaml),
-        str(out_yaml),
-        str(tmp_path / f"{alias}_report_c.txt"),
-        mode="public",
-        silent=True,
-    )
-    assert report_c.has_errors
+    report = validate_config(str(in_yaml), mode="public", forcing="off")
+    assert report.has_errors
     assert any(
         issue.code == "pydantic_model"
-        and issue.raw_code == "C.PYDANTIC.EXTRA_FORBIDDEN"
+        and issue._internal_code == "C.PYDANTIC.EXTRA_FORBIDDEN"
         and alias in f"{issue.message} {issue.yaml_path}"
-        for issue in report_c.issues
-    ), report_c.issues
+        for issue in report.issues
+    ), report.issues

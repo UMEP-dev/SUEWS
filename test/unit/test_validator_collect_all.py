@@ -95,7 +95,7 @@ def test_rule_reading_an_invalid_scheme_is_skipped_not_failed() -> None:
 
     # ASSERT
     codes = _codes(report)
-    raw_codes = [issue.raw_code for phase in report.phases for issue in phase.issues]
+    raw_codes = [issue._internal_code for phase in report.phases for issue in phase.issues]
     assert not [c for c in raw_codes if c.startswith("VALIDATOR.RULE_FAILED.")]
     blocked = [r for r in _records(report) if r.get("blocked_by")]
     assert blocked, "no rule recorded as skipped over the invalid field"
@@ -122,7 +122,7 @@ def test_skip_notice_names_the_field_and_does_not_block() -> None:
         issue
         for phase in report.phases
         for issue in phase.issues
-        if issue.raw_code.startswith("VALIDATOR.RULE_SKIPPED.")
+        if issue._internal_code.startswith("VALIDATOR.RULE_SKIPPED.")
     ]
     assert notices
     for notice in notices:
@@ -141,7 +141,7 @@ def test_default_collects_issues_from_every_check(continue_on_error) -> None:
     assert "land_cover" in codes
     assert any(
         issue.code == "land_cover"
-        and issue.legacy_code == "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"
+        and issue._internal_code == "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"
         for issue in report.errors
     )
     by_phase = {
@@ -157,30 +157,12 @@ def test_default_collects_issues_from_every_check(continue_on_error) -> None:
     assert not by_phase["C"]
 
 
-@pytest.mark.parametrize("pipeline", ["B", "AB"])
-def test_scientific_check_alone_blocks_on_an_invalid_field(pipeline: str) -> None:
-    """Without the model check, the invalid field still blocks, once."""
-    report = validate_config(_config(bad_scheme=True), pipeline=pipeline)
-
-    assert "C" not in [p.phase for p in report.phases]
-    field_errors = [
-        issue
-        for phase in report.phases
-        for issue in phase.issues
-        if issue.code == "invalid_field_value"
-    ]
-    assert len(field_errors) == 1
-    assert field_errors[0].severity == "ERROR"
-    assert field_errors[0].yaml_path == INVALID_FIELD
-    assert report.verdict == "cannot_run"
-
-
 def test_an_invalid_nested_stebbs_selector_is_named_at_its_own_path() -> None:
     """A STEBBS option is reported under ``model.physics.stebbs``, where it is written."""
     cfg = _config()
     cfg["model"]["physics"]["stebbs"].update(enabled=True, setpoint="not_a_scheme")
 
-    report = validate_config(cfg, pipeline="B")
+    report = validate_config(cfg, mode="dev")
 
     paths = {
         issue.yaml_path
@@ -205,7 +187,7 @@ def test_an_invalid_stebbs_capacitance_is_named_as_written() -> None:
     cfg["model"]["physics"]["stebbs"]["enabled"] = True
     cfg["model"]["physics"]["stebbs"]["capacitance"] = "not_a_scheme"
 
-    report = validate_config(cfg, pipeline="B")
+    report = validate_config(cfg, mode="dev")
 
     path = "model.physics.stebbs.capacitance"
     paths = {
@@ -240,13 +222,13 @@ def test_an_invalid_selector_does_not_hide_the_land_cover_findings() -> None:
     cfg = _config(sfr_off=True)
     cfg["model"]["physics"]["soil_moisture"] = "not_a_scheme"
 
-    report = validate_config(cfg, pipeline="B")
+    report = validate_config(cfg)
 
     codes = _codes(report)
     assert "land_cover" in codes
     assert any(
         issue.code == "land_cover"
-        and issue.legacy_code == "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"
+        and issue._internal_code == "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"
         for issue in report.errors
     )
     assert "invalid_field_value" in codes
@@ -450,7 +432,7 @@ def _assert_each_clash_once_beside_the_other_faults(report, cases, without) -> N
     assert {i.code for i in clashes} == {"spelling_clash"}
     for clash in clashes:
         assert [i for i in report.errors if clash.message in i.message] == [clash]
-    assert not _REPEATS & {issue.raw_code for issue in report.errors}
+    assert not _REPEATS & {issue._internal_code for issue in report.errors}
     # Every other check ran and found exactly what it finds without the clash.
     assert _other_errors(report) == _other_errors(without)
     assert [p.phase for p in report.phases] == [p.phase for p in without.phases]
@@ -568,7 +550,7 @@ def test_a_spelling_clash_is_reported_once_beside_a_missing_forcing_file_by_the_
         "spelling_clash",
         remove,
     )
-    assert not _REPEATS & {e.get("legacy_code") or e.get(code_key) for e in errors}
+    assert not any(e.get(code_key) == "pydantic_model" for e in errors)
 
 
 @_COMMAND_ROUTES
@@ -658,16 +640,15 @@ def test_a_policy_stop_lists_the_clash_beside_the_policy_error(
     ]
 
 
-def test_a_staged_selector_stopped_by_policy_reports_entry_clash(
+def test_written_run_stopped_by_policy_reports_entry_clash(
     tmp_path,
 ) -> None:
-    """Staged selectors report entry clashes even when policy stops the run."""
+    """Written runs report entry clashes even when policy stops the run."""
     path = _restricted_clash_file(tmp_path)
 
-    with pytest.warns(DeprecationWarning):
-        report = validate_config(
-            path, pipeline="A", continue_on_error=False, write_outputs=True
-        )
+    report = validate_config(
+        path, continue_on_error=False, write_outputs=True
+    )
 
     codes = [issue.code for issue in report.errors]
     assert "experimental_features" in codes
@@ -904,11 +885,11 @@ def test_the_engine_contract_does_not_repeat_a_reported_error() -> None:
     assert "land_cover" in codes
     assert any(
         issue.code == "land_cover"
-        and issue.legacy_code == "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"
+        and issue._internal_code == "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"
         for issue in report.errors
     )
     assert "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT" not in [
-        issue.raw_code for issue in report.errors
+        issue._internal_code for issue in report.errors
     ]
 
 
@@ -989,12 +970,12 @@ def test_command_default_collects_issues_from_every_check(tmp_path) -> None:
     result, envelope = _run_command(tmp_path, _config(bad_scheme=True, sfr_off=True))
 
     assert result.exit_code == 1, result.output
-    assert envelope["data"]["phases_run"] == ["A", "B", "C"]
+    assert "phases_run" not in envelope["data"]
     codes = [issue["code"] for issue in envelope["errors"]]
     assert "land_cover" in codes
     assert any(
         issue["code"] == "land_cover"
-        and issue.get("legacy_code") == "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"
+        and "sum" in issue.get("message", "").lower()
         for issue in envelope["errors"]
     )
     field_codes = {
@@ -1003,27 +984,7 @@ def test_command_default_collects_issues_from_every_check(tmp_path) -> None:
         if issue["yaml_path"] == INVALID_FIELD
     }
     assert field_codes == {"invalid_field_value"}
-    assert not any(
-        (issue.get("legacy_code") or "").startswith("VALIDATOR.RULE_FAILED")
-        for issue in envelope["errors"]
-    )
-
-
-@pytest.mark.parametrize("pipeline", ["B", "AB"])
-def test_command_scientific_check_alone_fails_on_an_invalid_field(
-    tmp_path, pipeline: str
-) -> None:
-    """``suews validate -p B`` exits 1 on an unknown scheme name."""
-    result, envelope = _run_command(
-        tmp_path, _config(bad_scheme=True), "--pipeline", pipeline
-    )
-
-    assert result.exit_code == 1, result.output
-    assert any(
-        issue["code"] == "invalid_field_value"
-        and issue["yaml_path"] == INVALID_FIELD
-        for issue in envelope["errors"]
-    )
+    assert "validator_rule_failed" not in codes
 
 
 def test_command_public_restriction_is_reported_with_the_other_issues(tmp_path) -> None:
@@ -1036,13 +997,13 @@ def test_command_public_restriction_is_reported_with_the_other_issues(tmp_path) 
 
     result, envelope = _run_command(tmp_path, cfg)
     assert result.exit_code == 1, result.output
-    assert envelope["data"]["phases_run"] == ["A", "B", "C"]
+    assert "phases_run" not in envelope["data"]
     codes = [issue["code"] for issue in envelope["errors"]]
     assert "experimental_features" in codes
     assert "land_cover" in codes
     assert any(
         issue["code"] == "land_cover"
-        and issue.get("legacy_code") == "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"
+        and "sum" in issue.get("message", "").lower()
         for issue in envelope["errors"]
     )
 

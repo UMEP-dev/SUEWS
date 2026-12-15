@@ -38,13 +38,13 @@ def _assert_readiness_conflict(report, initial, target):
     (issue,) = [
         i
         for i in report.errors
-        if i.code == "forcing_data" and i.raw_code == "A.FORCING.TIMESTEP"
+        if i.code == "forcing_data"
     ]
     assert issue.yaml_path == "model.control.tstep"
     assert issue.rule_id == "forcing_data"
     assert issue.verdict == "needs_input"
     assert not any(
-        i.code == "run_period" or i.raw_code == "A.FORCING.RUN_PERIOD"
+        i.code == "run_period"
         for i in report.errors
     )
     records = report.rule_evaluations
@@ -224,7 +224,6 @@ def test_readiness_reports_same_cadence_error(sample_config_loaded, original_hou
     assert uncovered.verdict == "cannot_run"
     (issue,) = uncovered.errors
     assert issue.code == "run_period"
-    assert issue.raw_code == "A.FORCING.RUN_PERIOD"
     assert issue.yaml_path == "model.control.start_time"
     assert issue.rule_id == "run_period"
 

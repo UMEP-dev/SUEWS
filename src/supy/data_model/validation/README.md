@@ -72,13 +72,13 @@ default and supports `write_outputs=True` for staged file publication:
 ```python
 import supy
 
-report = supy.validate_config("config.yml", pipeline="ABC")
+report = supy.validate_config("config.yml")
 if not report.is_valid:
     print(report.to_text())
 ```
 
-The lower-level phase runners (`run_pipeline`, `run_phase_a`, `run_phase_b`,
-`run_phase_c`) live in `supy.data_model.validation.pipeline.orchestrator`.
+The lower-level staged runner (`run_pipeline`) lives in
+`supy.data_model.validation.pipeline.orchestrator`.
 
 ## CLI Integration
 

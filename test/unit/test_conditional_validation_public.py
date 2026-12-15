@@ -480,7 +480,7 @@ def test_same_surface_requires_identical_values(
             f"so all {surfaces_field} {property_name} values must be identical",
         )
     with pytest.warns(FutureWarning, match=rf"{flag} is deprecated"):
-        report = validate_config(data, pipeline="ABC", forcing="off")
+        report = validate_config(data, forcing="off")
     assert not report.is_valid
     assert any(
         f"so all {surfaces_field} {property_name} values must be identical" in issue.message
@@ -684,7 +684,7 @@ def test_optional_same_switches_load_and_validate_without_deprecation(value, tmp
                 assert getattr(raw, "value", raw) is None
         for source in (data, path, config, reloaded):
             # Enabled STEBBS is an experimental feature requiring dev mode.
-            report = validate_config(source, pipeline="ABC", forcing="off", mode="dev")
+            report = validate_config(source, forcing="off", mode="dev")
             assert report.is_valid, report.to_text()
     assert not [
         warning
@@ -715,7 +715,7 @@ def test_deprecated_same_switch_warns_and_accepts_consistent_layers(
     config.validate_for_engine()
     with pytest.warns(FutureWarning, match=rf"{flag}.*next formal release"):
         # Enabled STEBBS is an experimental feature requiring dev mode.
-        report = validate_config(data, pipeline="ABC", forcing="off", mode="dev")
+        report = validate_config(data, forcing="off", mode="dev")
     assert report.is_valid, report.to_text()
 
 

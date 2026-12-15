@@ -360,7 +360,6 @@ def _issue_row(issue: Any, case_dir: Path | None = None) -> str:
     digest = hashlib.sha1(message.encode("utf-8")).hexdigest()[:10]
     suggested = _field(issue, "suggested_value")
     fields = [
-        _field(issue, "phase"),
         _field(issue, "severity"),
         _field(issue, "code"),
         _field(issue, "yaml_path"),
@@ -424,10 +423,9 @@ def _run_one(cfg_path: Path, profile: dict[str, Any]) -> dict[str, Any]:
     _LAST_MESSAGES.update(messages)
     return {
         "verdict": report.verdict,
-        "phases_run": [phase.phase for phase in report.phases],
         "issues": issues,
-        # The whole public serialisation (PASS issues, categories, phase
-        # extras), so a field the rows above leave out still counts.
+        # The whole public serialisation (PASS issues, categories, rule
+        # evaluations), so a field the rows above leave out still counts.
         "report_digest": _digest(report.to_dict(), case_dir),
         "input_unchanged": _byte_digest(cfg_path) == input_digest,
         # The engine writes nothing unless asked to.
@@ -436,13 +434,13 @@ def _run_one(cfg_path: Path, profile: dict[str, Any]) -> dict[str, Any]:
 
 
 def _find_report(node: Any, path: str = "") -> tuple[str, dict[str, Any]] | None:
-    """Return ``(dotted path, mapping)`` for the first mapping carrying ``phases``.
+    """Return ``(dotted path, mapping)`` for the first validation report mapping.
 
     The path is recorded in the snapshot, so moving the report inside the
     envelope is a visible change rather than something the search absorbs.
     """
     if isinstance(node, dict):
-        if isinstance(node.get("phases"), list):
+        if isinstance(node.get("findings"), list) and "overall_status" in node:
             return path or "<root>", node
         for key, value in node.items():
             found = _find_report(value, f"{path}.{key}" if path else str(key))
@@ -457,7 +455,7 @@ def _find_report(node: Any, path: str = "") -> tuple[str, dict[str, Any]] | None
 
 
 def _key_paths(node: Any, path: str = "") -> list[str]:
-    """Return the dotted key paths of an envelope, without the report's phases.
+    """Return the dotted key paths of an envelope.
 
     Values are left out: the ``meta`` block carries versions and times. The
     set of keys is the shape a JSON consumer depends on.
@@ -467,8 +465,7 @@ def _key_paths(node: Any, path: str = "") -> list[str]:
         for key, value in node.items():
             child = f"{path}.{key}" if path else str(key)
             paths.append(child)
-            if key != "phases":
-                paths.extend(_key_paths(value, child))
+            paths.extend(_key_paths(value, child))
     return paths
 
 
@@ -487,7 +484,6 @@ def _message_rows(entries: Any, case_dir: Path) -> list[str]:
     """Return envelope ``errors`` or ``warnings`` as stable rows."""
     return sorted(
         "|".join((
-            str(entry.get("phase") or ""),
             str(entry.get("severity") or ""),
             str(entry.get("code") or ""),
             str(entry.get("yaml_path") or ""),
@@ -548,18 +544,16 @@ def _run_cli(cfg_path: Path, args: list[str]) -> dict[str, Any]:
         # differ from every snapshot taken while the command still answered.
         envelope = {"status": "invalid_json", "errors": [{"message": result.output}]}
     report_at, report = _find_report(envelope) or ("", {})
-    phases = report.get("phases") or []
+    findings = report.get("findings") or []
     data = envelope.get("data") if isinstance(envelope.get("data"), dict) else {}
     issues = sorted(
         _issue_row(issue, case_dir)
-        for phase in phases
-        for issue in phase.get("issues") or []
+        for issue in findings
         if issue.get("severity") != "PASS"
     )
     _LAST_MESSAGES.update({
         _issue_row(issue, case_dir): _scrub(issue.get("message"), case_dir)
-        for phase in phases
-        for issue in phase.get("issues") or []
+        for issue in findings
     })
     written = _new_files(case_dir, before)
     return {
@@ -572,7 +566,6 @@ def _run_cli(cfg_path: Path, args: list[str]) -> dict[str, Any]:
         },
         "report_at": report_at,
         "envelope_keys": sorted(_key_paths(envelope)),
-        "phases_run": [phase.get("phase") for phase in phases],
         "issues": issues,
         "errors": _message_rows(envelope.get("errors"), case_dir),
         "warnings": _message_rows(envelope.get("warnings"), case_dir),
@@ -644,12 +637,8 @@ def diff_snapshots(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
                 continue
             if a["verdict"] != b["verdict"]:
                 lines.append(f"{case}/{prof}: verdict {a['verdict']} -> {b['verdict']}")
-            if a["phases_run"] != b["phases_run"]:
-                lines.append(
-                    f"{case}/{prof}: phases {a['phases_run']} -> {b['phases_run']}"
-                )
             # Every recorded field except the issue rows, which are listed below.
-            for key in sorted((set(a) | set(b)) - {"verdict", "phases_run", "issues"}):
+            for key in sorted((set(a) | set(b)) - {"verdict", "issues"}):
                 if a.get(key) != b.get(key):
                     lines.append(f"{case}/{prof}: {key} {a.get(key)} -> {b.get(key)}")
             # Counters, not sets: a duplicated or lost repeat of a row counts.

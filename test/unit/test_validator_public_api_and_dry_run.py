@@ -92,7 +92,7 @@ def test_supy_validate_config_accepts_path_dict_and_model_without_writes(
         assert report.errors == []
         assert [p.phase for p in report.phases] == ["A", "B", "C"]
         payload = report.to_dict()
-        assert set(payload.keys()) == {"overall_status", "verdict", "findings", "phases"}
+        assert set(payload.keys()) == {"overall_status", "verdict", "findings", "rule_evaluations"}
         assert payload["verdict"] == "config_runnable"
         rendered = report.to_text()
         assert "# SUEWS Validation Report" in rendered
@@ -109,16 +109,14 @@ def test_validate_config_catches_phase_b_scientific_error_and_public_mode(
     assert not pub_report.is_valid
     assert any(
         i.code == "experimental_features"
-        and i.legacy_code == "MODE.PUBLIC.RESTRICTED_FEATURE"
         for i in pub_report.errors
     )
 
-    # 2. Phase B scientific error in dev mode (STEBBS internal_shading=1 without factor).
+    # 2. Scientific error in dev mode (STEBBS internal_shading=1 without factor).
     stebbs_cfg["sites"][0]["properties"]["stebbs"]["internal_shading"] = {"value": 1}
     stebbs_cfg["sites"][0]["properties"]["stebbs"]["reduction_factor_shading"] = None
     dev_report = validate_config(
         stebbs_cfg,
-        pipeline="ABC",
         mode="dev",
         forcing="off",
         science_fixes="off",
@@ -126,15 +124,15 @@ def test_validate_config_catches_phase_b_scientific_error_and_public_mode(
     assert not dev_report.is_valid
     assert any("reduction_factor_shading" in e.message for e in dev_report.errors)
 
-    # 3. continue_on_error runs downstream read-only phases after Phase A failure.
+    # 3. continue_on_error runs downstream read-only stages after structural failure.
     bad_nlayer = _load_sample_dict()
     bad_nlayer["model"]["physics"]["storage_heat"] = {"value": 5}
     bad_nlayer["sites"][0]["properties"]["vertical_layers"]["nlayer"] = {"value": 4}
     stop_report = validate_config(
-        bad_nlayer, pipeline="ABC", forcing="off", continue_on_error=False
+        bad_nlayer, forcing="off", continue_on_error=False
     )
     cont_report = validate_config(
-        bad_nlayer, pipeline="ABC", forcing="off", continue_on_error=True
+        bad_nlayer, forcing="off", continue_on_error=True
     )
     assert [p.phase for p in stop_report.phases] == ["A"]
     assert [p.phase for p in cont_report.phases] == ["A", "B", "C"]
@@ -185,9 +183,8 @@ def test_dry_run_abc_catches_phase_b_scientific_error_without_writing_files(
     ), envelope["errors"]
 
 
-@pytest.mark.parametrize("pipeline", ["ABC", "C"])
 def test_dry_run_enforces_public_mode_restrictions_consistently(
-    tmp_path: Path, pipeline: str
+    tmp_path: Path,
 ) -> None:
     """``--mode public`` blocks experimental features under ``--dry-run`` too."""
     data = _load_sample_dict()
@@ -197,7 +194,7 @@ def test_dry_run_enforces_public_mode_restrictions_consistently(
 
     pub_result = CliRunner().invoke(
         validate_cli,
-        ["-p", pipeline, "--mode", "public", "--dry-run", "--format", "json", str(cfg_path)],
+        ["--mode", "public", "--dry-run", "--format", "json", str(cfg_path)],
     )
     assert pub_result.exit_code == 1, pub_result.output
     assert set(tmp_path.rglob("*")) == before_entries
@@ -207,7 +204,7 @@ def test_dry_run_enforces_public_mode_restrictions_consistently(
     # Same config succeeds under --mode dev (with STEBBS valid defaults).
     dev_result = CliRunner().invoke(
         validate_cli,
-        ["-p", pipeline, "--mode", "dev", "--dry-run", "--format", "json", str(cfg_path)],
+        ["--mode", "dev", "--dry-run", "--format", "json", str(cfg_path)],
     )
     assert dev_result.exit_code == 0, dev_result.output
     assert set(tmp_path.rglob("*")) == before_entries
@@ -244,7 +241,7 @@ def test_public_api_and_cli_dry_run_handle_malformed_and_incomplete_inputs(
     #    while malformed inputs return structured errors (never 'severity FAIL' or rule crashes).
     for default_like in (SUEWSConfig(), {}):
         rep_default = supy.validate_config(
-            default_like, pipeline="ABC", forcing="off", continue_on_error=True
+            default_like, forcing="off", continue_on_error=True
         )
         assert any(
             i.severity == "WARNING" and "season-dependent checks" in i.message
@@ -255,39 +252,39 @@ def test_public_api_and_cli_dry_run_handle_malformed_and_incomplete_inputs(
         {"model": {"control": {"start_time": "soon"}}, "sites": []},
     ):
         rep = supy.validate_config(
-            bad_input, pipeline="ABC", forcing="off", continue_on_error=True
+            bad_input, forcing="off", continue_on_error=True
         )
         assert rep.has_errors
         assert not rep.is_valid
         assert not any(
-            i.raw_code.startswith("VALIDATOR.RULE_FAILED") for i in rep.issues
+            i.verdict == "incomplete" for i in rep.issues
         ), rep.issues
 
-    # 2. Empty YAML file fails cleanly in Phase A alone (not is_valid=True) and in CLI JSON dry-run.
+    # 2. Empty YAML file fails cleanly (not is_valid=True) and in CLI JSON dry-run.
     empty_yml = tmp_path / "empty.yml"
     empty_yml.write_text("", encoding="utf-8")
-    rep_empty_a = supy.validate_config(empty_yml, pipeline="A", forcing="off")
-    assert rep_empty_a.has_errors
+    rep_empty = supy.validate_config(empty_yml, forcing="off")
+    assert rep_empty.has_errors
     assert any(
-        i.code == "yaml_not_mapping" and i.legacy_code == "A.PIPELINE.YAML_NOT_MAPPING"
-        for i in rep_empty_a.errors
+        i.code == "yaml_not_mapping"
+        for i in rep_empty.errors
     )
 
     cli_empty = CliRunner().invoke(
         validate_cli,
-        ["-p", "ABC", "--dry-run", "--format", "json", str(empty_yml)],
+        ["--dry-run", "--format", "json", str(empty_yml)],
     )
     assert cli_empty.exit_code == 1
     payload_empty = json.loads(cli_empty.stdout)
     assert payload_empty["status"] == "error"
 
-    # 3. Invalid UTF-8 bytes produce structured READ_ERROR instead of uncaught UnicodeDecodeError.
+    # 3. Invalid UTF-8 bytes produce structured read_error instead of uncaught UnicodeDecodeError.
     bad_utf8 = tmp_path / "bad_utf8.yml"
     bad_utf8.write_bytes(b"\xff\xfe\x00")
-    rep_utf8 = supy.validate_config(bad_utf8, pipeline="ABC", forcing="off")
+    rep_utf8 = supy.validate_config(bad_utf8, forcing="off")
     assert rep_utf8.has_errors
     assert any(
-        i.code == "read_error" and i.legacy_code == "A.PIPELINE.READ_ERROR"
+        i.code == "read_error"
         for i in rep_utf8.errors
     )
 
@@ -297,22 +294,21 @@ def test_public_api_and_cli_dry_run_handle_malformed_and_incomplete_inputs(
         "model:\n  physics:\n    snow_use: bogus\nsites: []\n",
         encoding="utf-8",
     )
-    rep_snow = supy.validate_config(bad_snow, pipeline="ABC", mode="public", forcing="off")
+    rep_snow = supy.validate_config(bad_snow, mode="public", forcing="off")
     assert rep_snow.has_errors
     cli_snow = CliRunner().invoke(
         validate_cli,
-        ["-p", "ABC", "--dry-run", "--mode", "public", "--format", "json", str(bad_snow)],
+        ["--dry-run", "--mode", "public", "--format", "json", str(bad_snow)],
     )
     assert cli_snow.exit_code == 1
     payload_snow = json.loads(cli_snow.stdout)
     assert payload_snow["status"] == "error"
 
-    # 5. Phase B blocking errors suppress scientific suggestions/apply in memory.
+    # 5. Blocking scientific errors suppress scientific suggestions/apply in memory.
     cfg = _load_sample_dict()
     cfg["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] = {"value": 0.99}
     rep_b_err = supy.validate_config(
         cfg,
-        pipeline="B",
         mode="dev",
         forcing="off",
         science_fixes="suggest",
@@ -327,7 +323,7 @@ def test_public_api_and_cli_dry_run_handle_malformed_and_incomplete_inputs(
 def test_round2_parity_staged_policy_legacy_phase_b_frozen_tuples_and_norm_errors(
     tmp_path: Path,
 ) -> None:
-    """Verify staged policy publication parity, Phase B on current names, frozen tuples, and norm errors."""
+    """Verify staged policy publication parity, scientific checks on current names, frozen tuples, and norm errors."""
 
     def _freeze(obj):
         if isinstance(obj, dict):
@@ -344,7 +340,6 @@ def test_round2_parity_staged_policy_legacy_phase_b_frozen_tuples_and_norm_error
 
     staged_rep = supy.validate_config(
         stebbs_yml,
-        pipeline="C",
         mode="public",
         forcing="off",
         continue_on_error=True,
@@ -353,7 +348,6 @@ def test_round2_parity_staged_policy_legacy_phase_b_frozen_tuples_and_norm_error
     assert staged_rep.has_errors
     assert any(
         i.code == "experimental_features"
-        and i.legacy_code == "MODE.PUBLIC.RESTRICTED_FEATURE"
         for i in staged_rep.errors
     )
     pub_txt = (tmp_path / "report_stebbs_public.txt").read_text(encoding="utf-8")
@@ -363,15 +357,13 @@ def test_round2_parity_staged_policy_legacy_phase_b_frozen_tuples_and_norm_error
     assert "# Mode: Public" in pub_txt
     assert "STEBBS" in pub_txt
     assert pub_json["overall_status"] == "FAILED"
+    assert "phases" not in pub_json
     assert any(
         issue["code"] == "experimental_features"
-        and issue.get("legacy_code") == "MODE.PUBLIC.RESTRICTED_FEATURE"
-        for phase in pub_json["phases"]
-        for issue in phase["issues"]
+        for issue in pub_json["findings"]
     )
-    assert not (tmp_path / "updated_stebbs_public.yml").exists()
 
-    # 2. Standalone in-memory Phase B reads current names (older spellings
+    # 2. In-memory validator reads current names (older spellings
     # such as WallReflectivity are the converter's, gh#2671).
     legacy_b = _load_sample_dict()
     legacy_b["model"]["physics"]["stebbs"]["enabled"] = True
@@ -380,11 +372,11 @@ def test_round2_parity_staged_policy_legacy_phase_b_frozen_tuples_and_norm_error
     arch["absorptivity_wall_external"] = 0.8
     arch["transmissivity_wall_external"] = 0.8
     rep_legacy_b = supy.validate_config(
-        legacy_b, pipeline="B", mode="dev", forcing="off", science_fixes="off"
+        legacy_b, mode="dev", forcing="off", science_fixes="off"
     )
     assert rep_legacy_b.has_errors
 
-    # 3. Recursively frozen mappings AND tuples thaw cleanly for patches and full ABC apply.
+    # 3. Recursively frozen mappings AND tuples thaw cleanly for patches and full apply.
     frozen_doc = ConfigDocument.from_dict({"sites": ({"gridiv": 1},)}, normalise=False)
     patched_frozen = frozen_doc.apply_patches([ConfigPatch("sites[0].gridiv", "set", 2)])
     assert patched_frozen.read("sites[0].gridiv") == 2
@@ -392,7 +384,6 @@ def test_round2_parity_staged_policy_legacy_phase_b_frozen_tuples_and_norm_error
     frozen_sample = _freeze(_load_sample_dict())
     rep_frozen = supy.validate_config(
         frozen_sample,
-        pipeline="ABC",
         mode="public",
         forcing="off",
         science_fixes="apply",
@@ -407,21 +398,19 @@ def test_round3_parity_norm_errors_missing_physics_nlayer_and_cli_continue(
     # 1. Conflicting physics selectors (snow_use + snow) return structured errors, not raw ValueError.
     dup_snow = _load_sample_dict()
     dup_snow["model"]["physics"]["snow_use"] = 0
-    for pipe in ("A", "B", "ABC"):
-        rep_dup = supy.validate_config(
-            dup_snow,
-            pipeline=pipe,
-            mode="dev",
-            forcing="off",
-            continue_on_error=True,
-        )
-        assert rep_dup.has_errors
+    rep_dup = supy.validate_config(
+        dup_snow,
+        mode="dev",
+        forcing="off",
+        continue_on_error=True,
+    )
+    assert rep_dup.has_errors
 
     # 2. ASCII guarantee on to_text() even with land-cover sum error (0.53) and Unicode path.
     bad_lc = _load_sample_dict()
     bad_lc["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] = {"value": 0.53}
     rep_lc = supy.validate_config(
-        bad_lc, pipeline="B", mode="dev", forcing="off", science_fixes="off"
+        bad_lc, mode="dev", forcing="off", science_fixes="off"
     )
     assert rep_lc.has_errors
     assert rep_lc.to_text().isascii()
@@ -430,35 +419,28 @@ def test_round3_parity_norm_errors_missing_physics_nlayer_and_cli_continue(
     no_physics = _load_sample_dict()
     no_physics["model"].pop("physics")
     rep_no_phys = supy.validate_config(
-        no_physics, pipeline="ABC", mode="public", forcing="off", science_fixes="off"
+        no_physics, mode="public", forcing="off", science_fixes="off"
     )
     assert rep_no_phys.has_errors
     assert any(
-        i.code == "schema_completeness" and i.legacy_code == "A.MISSING_PARAM.CRITICAL"
+        i.code == "schema_completeness"
         for i in rep_no_phys.errors
     )
 
-    # 4. Oversized nlayer (e.g. 10**30) under active vertical_layers (EHC) returns structured Phase A limit error, never OverflowError.
+    # 4. Oversized nlayer (e.g. 10**30) under active vertical_layers (EHC) returns structured limit error, never OverflowError.
     huge_nlayer = _load_sample_dict()
     huge_nlayer["model"]["physics"]["storage_heat"] = {"value": 5}
     huge_nlayer["sites"][0]["properties"]["vertical_layers"]["nlayer"] = {"value": 10**30}
-    rep_huge_a = supy.validate_config(
-        huge_nlayer, pipeline="A", mode="public", forcing="off", science_fixes="off"
-    )
-    assert any(
-        i.code == "vertical_layer_dimensions" and i.legacy_code == "A.NLAYER_LIMIT"
-        for i in rep_huge_a.issues
-    )
     rep_huge = supy.validate_config(
-        huge_nlayer, pipeline="ABC", mode="public", forcing="off", science_fixes="off"
+        huge_nlayer, mode="public", forcing="off", science_fixes="off"
     )
     assert rep_huge.has_errors
     assert any(
-        i.code == "vertical_layer_dimensions" and i.legacy_code == "A.NLAYER_LIMIT"
+        i.code == "vertical_layer_dimensions"
         for i in rep_huge.issues
     )
 
-    # 5. CLI --mode public --continue-on-error runs downstream phases alongside policy restriction.
+    # 5. CLI --mode public --continue-on-error runs downstream checks alongside policy restriction.
     snow_cfg = _load_sample_dict()
     snow_cfg["model"]["physics"]["snow"] = "enabled"
     snow_cfg["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] = {"value": 0.99}
@@ -467,8 +449,6 @@ def test_round3_parity_norm_errors_missing_physics_nlayer_and_cli_continue(
     cli_cont = CliRunner().invoke(
         validate_cli,
         [
-            "-p",
-            "ABC",
             "--mode",
             "public",
             "--forcing",
@@ -481,14 +461,14 @@ def test_round3_parity_norm_errors_missing_physics_nlayer_and_cli_continue(
     )
     assert cli_cont.exit_code == 1
     cont_payload = json.loads(cli_cont.stdout)
-    phases_run = [p["phase"] for p in cont_payload["data"]["validation_report"]["phases"]]
-    assert phases_run == ["A", "B", "C"]
+    assert "phases" not in cont_payload["data"]["validation_report"]
+    assert "phases_run" not in cont_payload["data"]
     all_codes = [
         i["code"]
-        for p in cont_payload["data"]["validation_report"]["phases"]
-        for i in p["issues"]
+        for i in cont_payload["data"]["validation_report"]["findings"]
     ]
     assert "experimental_features" in all_codes
+    assert "land_cover" in all_codes
 
 
 def test_validate_config_handles_null_bounds_with_and_without_forcing(
@@ -509,7 +489,7 @@ def test_validate_config_handles_null_bounds_with_and_without_forcing(
     cfg_path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 
     rep_with_forcing = supy.validate_config(
-        cfg_path, pipeline="ABC", mode="public", forcing="on", science_fixes="suggest"
+        cfg_path, mode="public", forcing="on", science_fixes="suggest"
     )
     assert rep_with_forcing.is_valid, rep_with_forcing.to_text()
     assert not any(
@@ -523,7 +503,6 @@ def test_validate_config_handles_null_bounds_with_and_without_forcing(
     dict_no_forcing["model"]["control"]["forcing"] = {"file": None}
     rep_no_forcing = supy.validate_config(
         dict_no_forcing,
-        pipeline="ABC",
         mode="public",
         forcing="off",
         science_fixes="apply",
@@ -538,24 +517,24 @@ def test_validate_config_handles_null_bounds_with_and_without_forcing(
 def test_in_memory_and_staged_parity_for_non_mapping_bc_continue_and_to_text(
     tmp_path: Path,
 ) -> None:
-    """Verify non-mapping BC error, unmutated Phase C input on A failure, and to_text() mode."""
-    # 1. Non-mapping YAML ('[]') fails in pipeline='BC' for both write_outputs=False and True.
+    """Verify non-mapping error, unmutated model-check input on structural failure, and to_text() mode."""
+    # 1. Non-mapping YAML ('[]') fails for both write_outputs=False and True.
     list_yml = tmp_path / "list_root.yml"
     list_yml.write_text("[]\n", encoding="utf-8")
-    rep_mem_bc = supy.validate_config(
-        list_yml, pipeline="BC", forcing="off", science_fixes="off", write_outputs=False
+    rep_mem = supy.validate_config(
+        list_yml, forcing="off", science_fixes="off", write_outputs=False
     )
-    rep_stg_bc = supy.validate_config(
-        list_yml, pipeline="BC", forcing="off", science_fixes="off", write_outputs=True
+    rep_stg = supy.validate_config(
+        list_yml, forcing="off", science_fixes="off", write_outputs=True
     )
-    assert rep_mem_bc.has_errors
+    assert rep_mem.has_errors
     assert any(
-        i.code == "yaml_not_mapping" and i.legacy_code == "B.PIPELINE.YAML_NOT_MAPPING"
-        for i in rep_mem_bc.errors
+        i.code == "yaml_not_mapping"
+        for i in rep_mem.errors
     )
-    assert rep_stg_bc.has_errors
+    assert rep_stg.has_errors
 
-    # 2. Continuing after Phase A dimension error forwards the original unpadded data to Phase C.
+    # 2. Continuing after structural dimension error forwards the original unpadded data to model check.
     short_height = _load_sample_dict()
     short_height["sites"][0]["properties"]["vertical_layers"]["height"] = {
         "value": [0.0, 10.0]
@@ -565,34 +544,29 @@ def test_in_memory_and_staged_parity_for_non_mapping_bc_continue_and_to_text(
     stg_dir.mkdir()
     stg_yml = _write_yaml(stg_dir / "short_stg.yml", short_height)
 
-    rep_mem_ac = supy.validate_config(
+    rep_mem_cont = supy.validate_config(
         mem_yml,
-        pipeline="AC",
         forcing="off",
         continue_on_error=True,
         write_outputs=False,
     )
-    rep_stg_ac = supy.validate_config(
+    rep_stg_cont = supy.validate_config(
         stg_yml,
-        pipeline="AC",
         forcing="off",
         continue_on_error=True,
         write_outputs=True,
     )
-    assert [p.phase for p in rep_mem_ac.phases] == ["A", "C"]
-    assert [p.phase for p in rep_stg_ac.phases] == ["A", "C"]
     mem_c_msgs = sorted(
-        i.message for i in rep_mem_ac.phases[1].issues if i.severity == "ERROR"
+        i.message for i in rep_mem_cont.errors
     )
     stg_c_msgs = sorted(
-        i.message for i in rep_stg_ac.phases[1].issues if i.severity == "ERROR"
+        i.message for i in rep_stg_cont.errors
     )
     assert mem_c_msgs == stg_c_msgs
 
     # 3. ValidationReport.to_text() preserves the mode and science_fixes used during validation.
     rep_dev = supy.validate_config(
         _load_sample_dict(),
-        pipeline="ABC",
         mode="dev",
         forcing="off",
         science_fixes="apply",
@@ -600,7 +574,7 @@ def test_in_memory_and_staged_parity_for_non_mapping_bc_continue_and_to_text(
     assert rep_dev.is_valid
     assert "# Mode: Dev" in rep_dev.to_text()
     assert "# Mode: Public" in rep_dev.to_text(mode="public")
-    assert set(rep_dev.to_dict().keys()) == {"overall_status", "verdict", "findings", "phases"}
+    assert set(rep_dev.to_dict().keys()) == {"overall_status", "verdict", "findings", "rule_evaluations"}
 
 
 @pytest.mark.medium  # CI measured about 21 CPU-s on the Linux reference runner.
@@ -622,15 +596,13 @@ def test_dry_run_respects_science_fixes_continue_on_error_and_two_site_identity(
     stop_res = CliRunner().invoke(
         validate_cli,
         [
-            "-p", "ABC", "--dry-run", "--forcing", "off", "--stop-on-error",
+            "--dry-run", "--forcing", "off", "--stop-on-error",
             "--format", "json", str(bad_ab_path),
         ],
     )
     cont_res = CliRunner().invoke(
         validate_cli,
         [
-            "-p",
-            "ABC",
             "--dry-run",
             "--forcing",
             "off",
@@ -670,8 +642,6 @@ def test_dry_run_respects_science_fixes_continue_on_error_and_two_site_identity(
     suggest_res = CliRunner().invoke(
         validate_cli,
         [
-            "-p",
-            "ABC",
             "--dry-run",
             "--forcing",
             "off",
@@ -686,8 +656,6 @@ def test_dry_run_respects_science_fixes_continue_on_error_and_two_site_identity(
     apply_res = CliRunner().invoke(
         validate_cli,
         [
-            "-p",
-            "ABC",
             "--dry-run",
             "--forcing",
             "off",
@@ -718,8 +686,6 @@ def test_dry_run_respects_science_fixes_continue_on_error_and_two_site_identity(
     two_res = CliRunner().invoke(
         validate_cli,
         [
-            "-p",
-            "ABC",
             "--dry-run",
             "--forcing",
             "off",
@@ -758,8 +724,6 @@ def test_apply_dry_run_validates_transformed_document_without_stale_schema_error
     dry_apply = CliRunner().invoke(
         validate_cli,
         [
-            "-p",
-            "ABC",
             "--dry-run",
             "--forcing",
             "off",
@@ -780,8 +744,6 @@ def test_apply_dry_run_validates_transformed_document_without_stale_schema_error
     dry_suggest = CliRunner().invoke(
         validate_cli,
         [
-            "-p",
-            "ABC",
             "--dry-run",
             "--forcing",
             "off",
@@ -804,8 +766,6 @@ def test_apply_dry_run_validates_transformed_document_without_stale_schema_error
     dry_winter = CliRunner().invoke(
         validate_cli,
         [
-            "-p",
-            "ABC",
             "--dry-run",
             "--forcing",
             "off",
@@ -841,25 +801,20 @@ def test_phase_c_and_suews_config_reject_omitted_required_physics(
         del data["model"]["physics"]["stebbs"]["capacitance"]
         mode = "dev"
 
-    # 1. Pipeline C Python API rejects missing switch on raw mapping.
-    c_map_report = validate_config(data, pipeline="C", mode=mode, forcing="off")
-    assert not c_map_report.is_valid
+    # 1. Python API rejects missing switch on raw mapping.
+    map_report = validate_config(data, mode=mode, forcing="off")
+    assert not map_report.is_valid
     assert any(
-        expected_path in (issue.yaml_path or "") for issue in c_map_report.errors
-    ), c_map_report.errors
+        expected_path in (issue.yaml_path or "") for issue in map_report.errors
+    ), map_report.errors
 
-    # 2. Equivalent SUEWSConfig preserves omission provenance across ABC and C.
+    # 2. Equivalent SUEWSConfig preserves omission provenance.
     cfg = SUEWSConfig.from_dict(copy.deepcopy(data))
-    abc_cfg_report = validate_config(cfg, pipeline="ABC", mode=mode, forcing="off")
-    c_cfg_report = validate_config(cfg, pipeline="C", mode=mode, forcing="off")
-    assert not abc_cfg_report.is_valid
+    cfg_report = validate_config(cfg, mode=mode, forcing="off")
+    assert not cfg_report.is_valid
     assert any(
-        expected_path in (issue.yaml_path or "") for issue in abc_cfg_report.errors
-    ), abc_cfg_report.errors
-    assert not c_cfg_report.is_valid
-    assert any(
-        expected_path in (issue.yaml_path or "") for issue in c_cfg_report.errors
-    ), c_cfg_report.errors
+        expected_path in (issue.yaml_path or "") for issue in cfg_report.errors
+    ), cfg_report.errors
 
     # 3. Explicitly assigning the missing switch on the live SUEWSConfig makes it valid.
     from supy.data_model.core.model import RCMethod
@@ -869,14 +824,14 @@ def test_phase_c_and_suews_config_reject_omitted_required_physics(
         cfg.model.physics.stability = 3
     else:
         cfg.model.physics.stebbs.capacitance = RefValue(RCMethod.DEFAULT)
-    repaired_report = validate_config(cfg, pipeline="ABC", mode=mode, forcing="off")
+    repaired_report = validate_config(cfg, mode=mode, forcing="off")
     assert repaired_report.is_valid, repaired_report.errors
 
-    # 4. CLI -p C --dry-run agrees on the same omitted switch.
+    # 4. CLI --dry-run agrees on the same omitted switch.
     yaml_path = _write_yaml(tmp_path / f"omit_{omit_kind}.yml", data)
     cli_res = CliRunner().invoke(
         validate_cli,
-        ["-p", "C", "--mode", mode, "--dry-run", "--format", "json", str(yaml_path)],
+        ["--mode", mode, "--dry-run", "--format", "json", str(yaml_path)],
     )
     assert cli_res.exit_code == 1, cli_res.output
     cli_env = json.loads(cli_res.stdout)
@@ -886,7 +841,7 @@ def test_phase_c_and_suews_config_reject_omitted_required_physics(
 
 
 def test_dry_run_surfaces_skipped_seasonal_checks_warning(tmp_path: Path) -> None:
-    """Dry-run forwards engine warnings such as skipped seasonal checks with phase metadata."""
+    """Dry-run forwards engine warnings such as skipped seasonal checks without phase keys."""
     data = _load_sample_dict()
     data["model"]["control"]["start_time"] = None
     data["model"]["control"]["end_time"] = None
@@ -895,7 +850,7 @@ def test_dry_run_surfaces_skipped_seasonal_checks_warning(tmp_path: Path) -> Non
 
     res = CliRunner().invoke(
         validate_cli,
-        ["-p", "ABC", "--dry-run", "--forcing", "off", "--format", "json", str(null_bounds_path)],
+        ["--dry-run", "--forcing", "off", "--format", "json", str(null_bounds_path)],
     )
     assert res.exit_code == 0, res.output
     env = json.loads(res.stdout)
@@ -904,8 +859,8 @@ def test_dry_run_surfaces_skipped_seasonal_checks_warning(tmp_path: Path) -> Non
     assert any(
         isinstance(w, dict)
         and "phase" not in w
+        and "legacy_code" not in w
         and w.get("issue_code") == "seasonal_bounds_unavailable"
-        and w.get("legacy_code") == "SEASONAL.MODEL_CONTROL_START_TIME"
         for w in env["warnings"]
     ), env["warnings"]
 
@@ -940,8 +895,6 @@ def test_dry_run_legacy_flat_stebbs_by_science_fix_mode(
     res = CliRunner().invoke(
         validate_cli,
         [
-            "-p",
-            "ABC",
             "--dry-run",
             "--forcing",
             "off",
@@ -967,13 +920,13 @@ def test_suews_config_child_edits_repair_omitted_stebbs_block() -> None:
     data_off = copy.deepcopy(sample)
     del data_off["model"]["physics"]["stebbs"]
     cfg_off = SUEWSConfig.from_dict(copy.deepcopy(data_off))
-    assert validate_config(cfg_off, pipeline="C", forcing="off").is_valid
+    assert validate_config(cfg_off, forcing="off").is_valid
 
     # With STEBBS enabled, omitted required leaves are rejected until explicitly assigned.
     data = copy.deepcopy(sample)
     data["model"]["physics"]["stebbs"] = {"enabled": {"value": True}}
     cfg = SUEWSConfig.from_dict(copy.deepcopy(data))
-    assert not validate_config(cfg, pipeline="C", mode="dev", forcing="off").is_valid
+    assert not validate_config(cfg, mode="dev", forcing="off").is_valid
 
     # Only capacitance and setpoint are required; deprecated same_* may stay omitted.
     for leaf in ("capacitance", "setpoint"):
@@ -983,39 +936,34 @@ def test_suews_config_child_edits_repair_omitted_stebbs_block() -> None:
             copy.deepcopy(getattr(orig.model.physics.stebbs, leaf)),
         )
 
-    repaired_c = validate_config(cfg, pipeline="C", mode="dev", forcing="off")
-    repaired_abc = validate_config(cfg, pipeline="ABC", mode="dev", forcing="off")
-    assert repaired_c.is_valid, repaired_c.errors
-    assert repaired_abc.is_valid, repaired_abc.errors
+    repaired = validate_config(cfg, mode="dev", forcing="off")
+    assert repaired.is_valid, repaired.errors
 
 
-@pytest.mark.parametrize("pipeline", ["A", "C", "AC", "ABC"])
-def test_omitted_model_root_rejected_across_pipelines(
-    tmp_path: Path, pipeline: str
+def test_omitted_model_root_rejected(
+    tmp_path: Path,
 ) -> None:
     """Omitting the top-level ``model`` section never bypasses required physics checks."""
     sample = _load_sample_dict()
     for omitted in ({}, {"sites": copy.deepcopy(sample["sites"])}):
-        report = supy.validate_config(omitted, pipeline=pipeline, forcing="off")
-        assert not report.is_valid, (pipeline, report.to_text())
+        report = supy.validate_config(omitted, forcing="off")
+        assert not report.is_valid, report.to_text()
         assert any(
-            i.raw_code.startswith("C.MISSING_PARAM.")
-            or i.raw_code == "A.MISSING_PARAM.CRITICAL"
+            i.code == "schema_completeness"
             for i in report.errors
         ), report.errors
 
     # Staged disk output mode enforces the same omitted-model rejection.
-    staged_dir = tmp_path / f"staged_{pipeline.lower()}"
+    staged_dir = tmp_path / "staged"
     staged_dir.mkdir()
     empty_map_path = staged_dir / "empty_map.yml"
     empty_map_path.write_text("{}\n", encoding="utf-8")
     staged_report = supy.validate_config(
-        empty_map_path, pipeline=pipeline, forcing="off", write_outputs=True
+        empty_map_path, forcing="off", write_outputs=True
     )
-    assert not staged_report.is_valid, (pipeline, staged_report.to_text())
+    assert not staged_report.is_valid, staged_report.to_text()
     assert any(
-        i.raw_code.startswith("C.MISSING_PARAM.")
-        or i.raw_code == "A.MISSING_PARAM.CRITICAL"
+        i.code == "schema_completeness"
         for i in staged_report.errors
     ), staged_report.errors
 
@@ -1036,13 +984,12 @@ def test_validate_config_rejects_mixed_int_string_profile_collisions_without_mut
     snapshot_keys = list(target_map.keys())
     snapshot_items = list(target_map.items())
 
-    for pipeline in ("ABC", "C"):
-        report = supy.validate_config(cfg, pipeline=pipeline, forcing="off")
-        assert not report.is_valid, (profile_kind, pipeline, report.to_text())
-        assert any(
-            "Duplicate" in err.message and "colliding keys" in err.message
-            for err in report.errors
-        ), report.errors
+    report = supy.validate_config(cfg, forcing="off")
+    assert not report.is_valid, (profile_kind, report.to_text())
+    assert any(
+        "Duplicate" in err.message and "colliding keys" in err.message
+        for err in report.errors
+    ), report.errors
 
     # Caller's SUEWSConfig remains completely untouched.
     assert list(target_map.keys()) == snapshot_keys
@@ -1053,7 +1000,7 @@ def test_validate_config_rejects_mixed_int_string_profile_collisions_without_mut
     # Removing the colliding string key leaves a valid non-canonical int key:
     # validation succeeds and still does not mutate caller input in place.
     del target_map["1"]
-    valid_report = supy.validate_config(cfg, pipeline="ABC", forcing="off")
+    valid_report = supy.validate_config(cfg, forcing="off")
     assert valid_report.is_valid, valid_report.errors
     assert 1 in target_map
     assert "1" not in target_map
@@ -1075,7 +1022,6 @@ def test_invalid_unquoted_yaml_date_returns_structured_error_across_api_and_cli(
         for write_outputs in (False, True):
             rep = supy.validate_config(
                 bad_date,
-                pipeline="ABC",
                 mode=mode,
                 forcing="off",
                 write_outputs=write_outputs,
@@ -1083,75 +1029,68 @@ def test_invalid_unquoted_yaml_date_returns_structured_error_across_api_and_cli(
             assert not rep.is_valid, (mode, write_outputs)
             assert any(
                 i.code == "yaml_parse_error"
-                and i.legacy_code == "A.PIPELINE.YAML_PARSE_ERROR"
                 for i in rep.errors
             ), rep.errors
 
-    # 2. CLI dry-run (-p ABC and -p C) across both JSON and table output formats.
-    for pipeline in ("ABC", "C"):
-        json_res = CliRunner().invoke(
-            validate_cli,
-            ["-p", pipeline, "--dry-run", "--format", "json", str(bad_date)],
-        )
-        assert json_res.exit_code == 1, (pipeline, json_res.output)
-        payload = json.loads(json_res.stdout)
-        assert payload["status"] == "error"
-        assert payload["data"]["is_valid"] is False
+    # 2. CLI dry-run across both JSON and table output formats.
+    json_res = CliRunner().invoke(
+        validate_cli,
+        ["--dry-run", "--format", "json", str(bad_date)],
+    )
+    assert json_res.exit_code == 1, json_res.output
+    payload = json.loads(json_res.stdout)
+    assert payload["status"] == "error"
+    assert payload["data"]["is_valid"] is False
 
-        table_res = CliRunner().invoke(
-            validate_cli,
-            ["-p", pipeline, "--dry-run", "--format", "table", str(bad_date)],
-        )
-        assert table_res.exit_code == 1, (pipeline, table_res.output)
-        assert table_res.exception is None or isinstance(table_res.exception, SystemExit)
+    table_res = CliRunner().invoke(
+        validate_cli,
+        ["--dry-run", "--format", "table", str(bad_date)],
+    )
+    assert table_res.exit_code == 1, table_res.output
+    assert table_res.exception is None or isinstance(table_res.exception, SystemExit)
 
-    # 3. CLI non-dry-run (legacy/staged path) across public and dev modes and -p ABC / -p C.
+    # 3. CLI non-dry-run (staged path) across public and dev modes.
     for mode in ("public", "dev"):
-        for pipeline in ("ABC", "C"):
-            case_dir = tmp_path / f"cli_{mode}_{pipeline.lower()}"
-            case_dir.mkdir()
-            case_yml = case_dir / "invalid_date.yml"
-            case_yml.write_text(
-                "model:\n  control:\n    start_time: 2026-02-30\nsites: []\n",
-                encoding="utf-8",
-            )
-            cli_res = CliRunner().invoke(
-                validate_cli,
-                [
-                    "-p",
-                    pipeline,
-                    "--mode",
-                    mode,
-                    "--forcing",
-                    "off",
-                    "--format",
-                    "json",
-                    str(case_yml),
-                ],
-            )
-            assert cli_res.exit_code == 1, (mode, pipeline, cli_res.output)
-            cli_payload = json.loads(cli_res.stdout)
-            assert cli_payload["status"] == "error"
-            assert cli_res.exception is None or isinstance(cli_res.exception, SystemExit)
+        case_dir = tmp_path / f"cli_{mode}"
+        case_dir.mkdir()
+        case_yml = case_dir / "invalid_date.yml"
+        case_yml.write_text(
+            "model:\n  control:\n    start_time: 2026-02-30\nsites: []\n",
+            encoding="utf-8",
+        )
+        cli_res = CliRunner().invoke(
+            validate_cli,
+            [
+                "--mode",
+                mode,
+                "--forcing",
+                "off",
+                "--format",
+                "json",
+                str(case_yml),
+            ],
+        )
+        assert cli_res.exit_code == 1, (mode, cli_res.output)
+        cli_payload = json.loads(cli_res.stdout)
+        assert cli_payload["status"] == "error"
+        assert cli_res.exception is None or isinstance(cli_res.exception, SystemExit)
 
-            cli_table = CliRunner().invoke(
-                validate_cli,
-                [
-                    "-p",
-                    pipeline,
-                    "--mode",
-                    mode,
-                    "--forcing",
-                    "off",
-                    "--format",
-                    "table",
-                    str(case_yml),
-                ],
-            )
-            assert cli_table.exit_code == 1, (mode, pipeline, cli_table.output)
-            assert cli_table.exception is None or isinstance(
-                cli_table.exception, SystemExit
-            )
+        cli_table = CliRunner().invoke(
+            validate_cli,
+            [
+                "--mode",
+                mode,
+                "--forcing",
+                "off",
+                "--format",
+                "table",
+                str(case_yml),
+            ],
+        )
+        assert cli_table.exit_code == 1, (mode, cli_table.output)
+        assert cli_table.exception is None or isinstance(
+            cli_table.exception, SystemExit
+        )
 
 
 def test_dry_run_preserves_spartacus_land_cover_morphology_warnings(
@@ -1169,29 +1108,25 @@ def test_dry_run_preserves_spartacus_land_cover_morphology_warnings(
     cfg_path = _write_yaml(tmp_path / "spartacus_mismatch.yml", data)
 
     py_report = supy.validate_config(
-        cfg_path, pipeline="ABC", mode="public", forcing="off"
+        cfg_path, mode="public", forcing="off"
     )
     py_codes = {w.code for w in py_report.warnings}
-    py_legacy = {w.raw_code for w in py_report.warnings}
+    py_paths = {w.yaml_path for w in py_report.warnings}
     assert "land_cover" in py_codes, py_codes
-    assert "LAND_COVER.LAND_COVER_BLDGS_SFR" in py_legacy, py_legacy
-    assert "LAND_COVER.LAND_COVER_TREE_SFR" in py_legacy, py_legacy
+    assert any(p and "bldgs.sfr" in p for p in py_paths), py_paths
+    assert any(p and "evetr" in p for p in py_paths) or any("tree" in w.message.lower() for w in py_report.warnings)
 
     cli_res = CliRunner().invoke(
         validate_cli,
-        ["-p", "ABC", "--dry-run", "--forcing", "off", "--format", "json", str(cfg_path)],
+        ["--dry-run", "--forcing", "off", "--format", "json", str(cfg_path)],
     )
     assert cli_res.exit_code == 0, cli_res.output
     envelope = json.loads(cli_res.stdout)
     warn_codes = {
         w.get("issue_code") for w in envelope["warnings"] if isinstance(w, dict)
     }
-    warn_legacy = {
-        w.get("legacy_code") for w in envelope["warnings"] if isinstance(w, dict)
-    }
     assert "land_cover" in warn_codes, envelope["warnings"]
-    assert "LAND_COVER.LAND_COVER_BLDGS_SFR" in warn_legacy, envelope["warnings"]
-    assert "LAND_COVER.LAND_COVER_TREE_SFR" in warn_legacy, envelope["warnings"]
+    assert all("legacy_code" not in w for w in envelope["warnings"] if isinstance(w, dict))
 
 
 def test_symlink_config_resolves_same_forcing_for_in_memory_and_staged(
@@ -1216,10 +1151,10 @@ def test_symlink_config_resolves_same_forcing_for_in_memory_and_staged(
     link_cfg.symlink_to(shared_cfg)
 
     mem_report = supy.validate_config(
-        link_cfg, pipeline="ABC", mode="public", forcing="on", write_outputs=False
+        link_cfg, mode="public", forcing="on", write_outputs=False
     )
     staged_report = supy.validate_config(
-        link_cfg, pipeline="ABC", mode="public", forcing="on", write_outputs=True
+        link_cfg, mode="public", forcing="on", write_outputs=True
     )
     assert mem_report.is_valid, mem_report.to_text()
     assert staged_report.is_valid, staged_report.to_text()
@@ -1229,19 +1164,18 @@ def test_validate_config_rejects_explicit_null_sdd_id_on_model_and_mapping() -> 
     """Explicit null ``sdd_id`` via ``model_copy(update=...)`` matches mapping rejection without mutating input."""
     sample_map = _load_sample_dict()
     sample_map["sites"][0]["initial_states"]["evetr"]["sdd_id"] = None
-    map_report = supy.validate_config(sample_map, pipeline="ABC", forcing="off")
+    map_report = supy.validate_config(sample_map, forcing="off")
     assert not map_report.is_valid
 
     cfg = SUEWSConfig.from_dict(_load_sample_dict())
     evetr_null = cfg.sites[0].initial_states.evetr.model_copy(update={"sdd_id": None})
     cfg.sites[0].initial_states.evetr = evetr_null
 
-    for pipeline in ("ABC", "C"):
-        model_report = supy.validate_config(cfg, pipeline=pipeline, forcing="off")
-        assert not model_report.is_valid, (pipeline, model_report.to_text())
-        assert any("sdd_id" in err.message for err in model_report.errors), (
-            model_report.errors
-        )
+    model_report = supy.validate_config(cfg, forcing="off")
+    assert not model_report.is_valid, model_report.to_text()
+    assert any("sdd_id" in err.message for err in model_report.errors), (
+        model_report.errors
+    )
 
     # Caller's live SUEWSConfig remains completely untouched.
     assert cfg.sites[0].initial_states.evetr is evetr_null
@@ -1253,33 +1187,32 @@ def test_validate_config_rejects_explicit_null_tstep_and_malformed_roofs_list() 
     # 1. Parity for explicit null non-optional RefValue beyond sdd_id (e.g. model.control.tstep=None).
     map_null_tstep = _load_sample_dict()
     map_null_tstep["model"]["control"]["tstep"] = None
-    assert not supy.validate_config(map_null_tstep, pipeline="ABC", forcing="off").is_valid
+    assert not supy.validate_config(map_null_tstep, forcing="off").is_valid
 
     cfg = SUEWSConfig.from_dict(_load_sample_dict())
     ctrl_null = cfg.model.control.model_copy(update={"tstep": None})
     cfg.model.control = ctrl_null
-    for pipeline in ("ABC", "C"):
-        rep = supy.validate_config(cfg, pipeline=pipeline, forcing="off")
-        assert not rep.is_valid, (pipeline, rep.to_text())
-        assert any("tstep" in err.message for err in rep.errors), rep.errors
+    rep = supy.validate_config(cfg, forcing="off")
+    assert not rep.is_valid, rep.to_text()
+    assert any("tstep" in err.message for err in rep.errors), rep.errors
     assert cfg.model.control is ctrl_null
     assert cfg.model.control.tstep is None
 
     # 2. Malformed vertical_layers.roofs: [None] with nlayer=3 under active SPARTACUS never raises
-    #    AttributeError and allows continue_on_error=True to reach downstream phases cleanly.
+    #    AttributeError and allows continue_on_error=True to reach downstream checks cleanly.
     bad_roofs = _load_sample_dict()
     bad_roofs["model"]["physics"]["storage_heat"] = {"value": 5}
     bad_roofs["model"]["physics"]["net_radiation"] = {"value": 1001}
     bad_roofs["sites"][0]["properties"]["vertical_layers"]["nlayer"] = {"value": 3}
     bad_roofs["sites"][0]["properties"]["vertical_layers"]["roofs"] = [None]
     rep_stop = supy.validate_config(
-        bad_roofs, pipeline="ABC", forcing="off", continue_on_error=False
+        bad_roofs, forcing="off", continue_on_error=False
     )
     assert not rep_stop.is_valid
     assert [p.phase for p in rep_stop.phases] == ["A"]
 
     rep_cont = supy.validate_config(
-        bad_roofs, pipeline="ABC", forcing="off", continue_on_error=True
+        bad_roofs, forcing="off", continue_on_error=True
     )
     assert not rep_cont.is_valid
     assert [p.phase for p in rep_cont.phases] == ["A", "B", "C"]
@@ -1292,21 +1225,20 @@ def test_validate_config_rejects_null_non_optional_model_fields_and_malformed_ne
     # 1. Parity with mapping input for explicit null non-optional non-RefValue field (`sites=None`).
     map_null_sites = _load_sample_dict()
     map_null_sites["sites"] = None
-    assert not supy.validate_config(map_null_sites, pipeline="C", forcing="off").is_valid
+    assert not supy.validate_config(map_null_sites, forcing="off").is_valid
 
     cfg_null_sites = SUEWSConfig.from_dict(_load_sample_dict()).model_copy(
         update={"sites": None}
     )
-    for pipeline in ("C", "AC", "ABC"):
-        rep = supy.validate_config(cfg_null_sites, pipeline=pipeline, forcing="off")
-        assert not rep.is_valid, (pipeline, rep.to_text())
-        assert any("sites" in err.message for err in rep.errors), rep.errors
+    rep = supy.validate_config(cfg_null_sites, forcing="off")
+    assert not rep.is_valid, rep.to_text()
+    assert any("sites" in err.message for err in rep.errors), rep.errors
     assert cfg_null_sites.sites is None
 
     cfg_null_model = SUEWSConfig.from_dict(_load_sample_dict()).model_copy(
         update={"model": None}
     )
-    rep_null_model = supy.validate_config(cfg_null_model, pipeline="C", forcing="off")
+    rep_null_model = supy.validate_config(cfg_null_model, forcing="off")
     assert not rep_null_model.is_valid
     assert any("model" in err.message for err in rep_null_model.errors), (
         rep_null_model.errors
@@ -1317,16 +1249,14 @@ def test_validate_config_rejects_null_non_optional_model_fields_and_malformed_ne
     cfg_bad_evetr = SUEWSConfig.from_dict(_load_sample_dict())
     bad_states = cfg_bad_evetr.sites[0].initial_states.model_copy(update={"evetr": 7})
     cfg_bad_evetr.sites[0].initial_states = bad_states
-    for pipeline in ("C", "ABC"):
-        for cont in (False, True):
-            rep = supy.validate_config(
-                cfg_bad_evetr,
-                pipeline=pipeline,
-                forcing="off",
-                continue_on_error=cont,
-            )
-            assert not rep.is_valid, (pipeline, cont, rep.to_text())
-            assert any("evetr" in err.message for err in rep.errors), rep.errors
+    for cont in (False, True):
+        rep = supy.validate_config(
+            cfg_bad_evetr,
+            forcing="off",
+            continue_on_error=cont,
+        )
+        assert not rep.is_valid, (cont, rep.to_text())
+        assert any("evetr" in err.message for err in rep.errors), rep.errors
     assert cfg_bad_evetr.sites[0].initial_states is bad_states
     assert cfg_bad_evetr.sites[0].initial_states.evetr == 7
 
@@ -1337,22 +1267,20 @@ def test_dry_run_matches_conditional_inactive_irrigation_contract(
 ) -> None:
     """Dry-run accepts inactive irrigation DOY placeholders and rejects active invalid ones."""
     # 1. Inactive irrigation (water_use=1, ie_start=20.5, ie_end=null) passes
-    #    Python API, -p ABC --dry-run (suggest/off/apply), and -p C --dry-run.
+    #    Python API and --dry-run (suggest/off/apply).
     inactive_irr = _load_sample_dict()
     inactive_irr["model"]["physics"]["water_use"] = {"value": 1}
     inactive_irr["sites"][0]["properties"]["irrigation"]["ie_start"] = {"value": 20.5}
     inactive_irr["sites"][0]["properties"]["irrigation"]["ie_end"] = None
     irr_path = _write_yaml(tmp_path / "inactive_irrigation.yml", inactive_irr)
 
-    py_rep = supy.validate_config(irr_path, pipeline="ABC", forcing="off")
+    py_rep = supy.validate_config(irr_path, forcing="off")
     assert py_rep.is_valid, py_rep.to_text()
 
     for fix_mode in ("suggest", "off", "apply"):
         abc_res = CliRunner().invoke(
             validate_cli,
             [
-                "-p",
-                "ABC",
                 "--dry-run",
                 "--forcing",
                 "off",
@@ -1366,15 +1294,8 @@ def test_dry_run_matches_conditional_inactive_irrigation_contract(
         assert abc_res.exit_code == 0, (fix_mode, abc_res.output)
         assert json.loads(abc_res.stdout)["data"]["is_valid"] is True
 
-    c_res = CliRunner().invoke(
-        validate_cli,
-        ["-p", "C", "--dry-run", "--format", "json", str(irr_path)],
-    )
-    assert c_res.exit_code == 0, c_res.output
-    assert json.loads(c_res.stdout)["data"]["is_valid"] is True
-
     # 2. Negative control: active modelled irrigation (water_use=0, daywat.monday=1.0)
-    #    still rejects fractional ie_start=20.5 across -p ABC --dry-run and -p C --dry-run.
+    #    still rejects fractional ie_start=20.5 under --dry-run.
     active_irr = _load_sample_dict()
     active_irr["model"]["physics"]["water_use"] = {"value": 0}
     active_irr["sites"][0]["properties"]["irrigation"]["daywat"]["monday"] = {
@@ -1384,30 +1305,29 @@ def test_dry_run_matches_conditional_inactive_irrigation_contract(
     active_irr["sites"][0]["properties"]["irrigation"]["ie_end"] = None
     active_path = _write_yaml(tmp_path / "active_irrigation_bad.yml", active_irr)
 
-    for cmd in (
-        ["-p", "ABC", "--dry-run", "--forcing", "off", "--format", "json", str(active_path)],
-        ["-p", "C", "--dry-run", "--format", "json", str(active_path)],
-    ):
-        res = CliRunner().invoke(validate_cli, cmd)
-        assert res.exit_code == 1, (cmd, res.output)
-        assert json.loads(res.stdout)["data"]["is_valid"] is False
+    res = CliRunner().invoke(
+        validate_cli,
+        ["--dry-run", "--forcing", "off", "--format", "json", str(active_path)],
+    )
+    assert res.exit_code == 1, res.output
+    assert json.loads(res.stdout)["data"]["is_valid"] is False
 
 
 def test_validate_config_preserves_explicit_optional_nulls_and_loaded_yaml_base_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Explicit optional nulls reach Phase B and ``from_yaml`` objects keep their forcing base_dir."""
+    """Explicit optional nulls reach scientific rules and ``from_yaml`` objects keep their forcing base_dir."""
     # 1. Explicit optional null (ohm_threshold_wet_dry=None) on a live SUEWSConfig
     #    matches the equivalent mapping route rather than being erased by exclude_none.
     raw_map = _load_sample_dict()
     raw_map["sites"][0]["properties"]["land_cover"]["paved"][
         "ohm_threshold_wet_dry"
     ] = None
-    map_rep = supy.validate_config(raw_map, pipeline="ABC", forcing="off")
+    map_rep = supy.validate_config(raw_map, forcing="off")
 
     cfg = SUEWSConfig.from_dict(_load_sample_dict())
     cfg.sites[0].properties.land_cover.paved.ohm_threshold_wet_dry = None
-    model_rep = supy.validate_config(cfg, pipeline="ABC", forcing="off")
+    model_rep = supy.validate_config(cfg, forcing="off")
 
     map_ohm = [i for i in map_rep.issues if "ohm_threshold_wet_dry" in i.message]
     model_ohm = [i for i in model_rep.issues if "ohm_threshold_wet_dry" in i.message]
@@ -1416,7 +1336,7 @@ def test_validate_config_preserves_explicit_optional_nulls_and_loaded_yaml_base_
     assert {i.code for i in model_ohm} == {i.code for i in map_ohm}
 
     # 2. SUEWSConfig loaded via from_yaml() preserves its YAML parent directory for
-    #    Phase B seasonal bound inference even when validated from another CWD.
+    #    seasonal bound inference even when validated from another CWD.
     cfg_dir = tmp_path / "site_run"
     other_cwd = tmp_path / "other_cwd"
     cfg_dir.mkdir()
@@ -1440,18 +1360,16 @@ def test_validate_config_preserves_explicit_optional_nulls_and_loaded_yaml_base_
     (other_cwd / "Kc_2012_data_60.txt").write_text("corrupt forcing\n", encoding="utf-8")
     monkeypatch.chdir(other_cwd)
 
-    path_rep = supy.validate_config(cfg_path, pipeline="ABC", forcing="off")
-    obj_rep = supy.validate_config(loaded_cfg, pipeline="ABC", forcing="off")
+    path_rep = supy.validate_config(cfg_path, forcing="off")
+    obj_rep = supy.validate_config(loaded_cfg, forcing="off")
     assert path_rep.is_valid, path_rep.to_text()
     assert obj_rep.is_valid, obj_rep.to_text()
     assert not any(
         w.code == "seasonal_bounds_unavailable"
-        or w.raw_code == "SEASONAL.MODEL_CONTROL_START_TIME"
         for w in path_rep.warnings
     )
     assert not any(
         w.code == "seasonal_bounds_unavailable"
-        or w.raw_code == "SEASONAL.MODEL_CONTROL_START_TIME"
         for w in obj_rep.warnings
     )
 
@@ -1470,7 +1388,7 @@ def test_validate_config_handles_dict_backed_sites_and_physics_without_losing_co
     dict_site_cfg = SUEWSConfig.from_dict(_load_sample_dict()).model_copy(
         update={"sites": [copy.deepcopy(raw["sites"][0])]}
     )
-    rep_collision = supy.validate_config(dict_site_cfg, pipeline="ABC", forcing="off")
+    rep_collision = supy.validate_config(dict_site_cfg, forcing="off")
     assert not rep_collision.is_valid, rep_collision.to_text()
     assert any(
         "PROFILE_KEY_ERROR" in err.code or "duplicate" in err.message.lower()
@@ -1493,5 +1411,5 @@ def test_validate_config_handles_dict_backed_sites_and_physics_without_losing_co
             )
         }
     )
-    rep_phys = supy.validate_config(cfg_dict_phys, pipeline="ABC", forcing="off")
+    rep_phys = supy.validate_config(cfg_dict_phys, forcing="off")
     assert rep_phys.is_valid, rep_phys.to_text()

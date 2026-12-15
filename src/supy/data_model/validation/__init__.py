@@ -1,8 +1,7 @@
 """SUEWS Data Model Validation Module.
 
 Provides the unified :class:`ValidationEngine` / :func:`validate_config` API,
-shared validation rules, core utilities, and the three-phase validation
-pipeline (Phase A, B, C, and orchestrator).
+shared validation rules, and core validation utilities.
 """
 
 # Re-export package-level utilities for use by submodules
@@ -32,11 +31,8 @@ from .engine import (
     validate_config,
 )
 
-# Pipeline facades (retained for backward compatibility)
+# File-handling utilities
 from .pipeline.orchestrator import (
-    run_phase_a,
-    run_phase_b,
-    run_phase_c,
     setup_output_paths,
     validate_input_file,
 )
@@ -58,19 +54,10 @@ from .catalogue import (
     compute_rule_verdict,
     resolve_rule_execution_order,
 )
-from .pipeline.renderers import (
-    LEGACY_PHASE_DEPRECATION_MESSAGE,
-    PHASE_FAILURE_ERROR_CODES,
-    render_phase_compat_dict,
-    render_phase_compat_report,
-    warn_legacy_phase_deprecation,
-)
 from .pipeline.report_schema import (
-    LEGACY_CODE_ALIASES,
     Issue,
     PhaseReport,
     ValidationReport,
-    resolve_legacy_code,
 )
 from .readiness import (
     RUN_READY_RULE_IDS,
@@ -84,9 +71,6 @@ from .readiness import (
 __all__ = [
     "CANONICAL_BLOCKING_TABLE",
     "Issue",
-    "LEGACY_CODE_ALIASES",
-    "LEGACY_PHASE_DEPRECATION_MESSAGE",
-    "PHASE_FAILURE_ERROR_CODES",
     "PatchConflict",
     "PatchConflictError",
     "PhaseReport",
@@ -115,18 +99,11 @@ __all__ = [
     "evaluate_runtime_readiness_for_config",
     "gating_switches_for_catalogue",
     "logger_supy",
-    "render_phase_compat_dict",
-    "render_phase_compat_report",
-    "resolve_legacy_code",
     "resolve_rule_execution_order",
-    "run_phase_a",
-    "run_phase_b",
-    "run_phase_c",
     "setup_output_paths",
     "summarise_readiness",
     "validate_config",
     "validate_input_file",
     "validate_only_when_complete",
-    "warn_legacy_phase_deprecation",
     "warn_missing_params",
 ]

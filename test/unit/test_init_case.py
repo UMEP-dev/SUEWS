@@ -132,7 +132,7 @@ def test_init_output_validates_via_dispatcher(tmp_path: Path) -> None:
     # Use dry-run pipeline C: read-only schema validation, no side files.
     result_validate = CliRunner().invoke(
         dispatcher,
-        ["validate", "--pipeline", "C", "--dry-run", str(path_yaml)],
+        ["validate", "--dry-run", str(path_yaml)],
     )
     assert result_validate.exit_code == 0, (
         "suews validate (dry-run pipeline C) failed on scaffolded config:\n"

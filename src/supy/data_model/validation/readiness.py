@@ -1267,12 +1267,10 @@ def assess_simulation_readiness(
     report = ValidationEngine().validate(
         config_obj,
         _admitted_models=admitted,
-        pipeline="ABC",
         mode=mode,
         forcing="off",
         science_fixes="off",
         continue_on_error=True,
-        _internal=True,
         _preserve_resolved_defaults=True,
     )
     if not admitted:
@@ -1721,12 +1719,10 @@ def validate_simulation_config_catalogue(
 
     report = ValidationEngine().validate(
         effective_config,
-        pipeline="ABC",
         mode=mode_norm,
         forcing="off",
         science_fixes="off",
         continue_on_error=True,
-        _internal=True,
         _preserve_resolved_defaults=True,
     )
     verdict = report.verdict

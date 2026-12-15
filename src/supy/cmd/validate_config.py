@@ -36,14 +36,11 @@ except ImportError:
 # Canonical SUEWS CLI JSON envelope (gh#1360 / gh#1368).
 from .json_envelope import Envelope, _now_iso, silent_supy_logger
 
-# Orchestrated YAML processor phases (A/B/C)
+# Orchestrated YAML processor helpers
 try:
     from ..data_model.validation.pipeline.orchestrator import (
         validate_input_file as _processor_validate_input_file,
         setup_output_paths as _processor_setup_output_paths,
-        run_phase_a as _processor_run_phase_a,
-        run_phase_b as _processor_run_phase_b,
-        run_phase_c as _processor_run_phase_c,
         create_final_user_files as _processor_create_final_user_files,
         copy_report_with_json as _processor_copy_report_with_json,
         move_report_with_json as _processor_move_report_with_json,
@@ -52,9 +49,6 @@ try:
 except Exception:
     _processor_validate_input_file = None
     _processor_setup_output_paths = None
-    _processor_run_phase_a = None
-    _processor_run_phase_b = None
-    _processor_run_phase_c = None
     _processor_create_final_user_files = None
     _processor_copy_report_with_json = None
     _processor_move_report_with_json = None
@@ -92,7 +86,7 @@ def _status_text(message: str, ok: bool) -> Text:
     return _console_text(f"{marker} {message}", "green" if ok else "red")
 
 
-def _older_schema_errors(file_path: Path, schema: dict, first_phase: str = "A") -> list:
+def _older_schema_errors(file_path: Path, schema: dict) -> list:
     """Check *file_path* against an explicitly older saved JSON Schema.
 
     This is a structural check of the file as written, not the engine's
@@ -110,12 +104,11 @@ def _older_schema_errors(file_path: Path, schema: dict, first_phase: str = "A") 
                     ValidationError(
                         code=ErrorCode.VALIDATION_FAILED,
                         message=str(exc),
-                        field=f"phase_{first_phase.lower()}",
+                        field=None,
                         location=str(file_path),
                         details={
                             "issue_code": "invalid_document",
                             "rule_id": "invalid_document",
-                            "legacy_code": f"{first_phase}.PIPELINE.INVALID_DOCUMENT",
                         },
                     )
                 ]
@@ -140,7 +133,6 @@ def _older_schema_errors(file_path: Path, schema: dict, first_phase: str = "A") 
                     details={
                         "issue_code": "older_schema_validation",
                         "rule_id": "older_schema_validation",
-                        "legacy_code": code.name,
                     },
                 )
             )
@@ -153,7 +145,6 @@ def _older_schema_errors(file_path: Path, schema: dict, first_phase: str = "A") 
                 details={
                     "issue_code": "yaml_parse_error",
                     "rule_id": "yaml_parse_error",
-                    "legacy_code": f"{first_phase}.PIPELINE.YAML_PARSE_ERROR",
                 },
             )
         )
@@ -166,7 +157,6 @@ def _older_schema_errors(file_path: Path, schema: dict, first_phase: str = "A") 
                 details={
                     "issue_code": "file_not_found",
                     "rule_id": "file_not_found",
-                    "legacy_code": f"{first_phase}.PIPELINE.FILE_NOT_FOUND",
                 },
             )
         )
@@ -179,24 +169,20 @@ def _older_schema_errors(file_path: Path, schema: dict, first_phase: str = "A") 
                 details={
                     "issue_code": "older_schema_validation",
                     "rule_id": "older_schema_validation",
-                    "legacy_code": ErrorCode.VALIDATION_FAILED.name,
                 },
             )
         )
     return errors
 
 
-def _dry_run_older_schema_result(file_path: Path, schema: dict, first_phase: str) -> dict:
+def _dry_run_older_schema_result(file_path: Path, schema: dict) -> dict:
     """:func:`_older_schema_errors` in the dry run's per-file shape."""
-    errors = [err.to_dict() for err in _older_schema_errors(file_path, schema, first_phase)]
+    errors = [err.to_dict() for err in _older_schema_errors(file_path, schema)]
     findings = []
     for err in errors:
         details = err.get("details") if isinstance(err.get("details"), dict) else {}
         code = details.get("issue_code") or err.get("code_name") or str(err.get("code") or "")
-        raw_field = err.get("field") or None
-        yaml_path = (
-            None if raw_field in {"phase_a", "phase_b", "phase_c"} else raw_field
-        )
+        yaml_path = err.get("field") or None
         entry = {
             "severity": "ERROR",
             "code": code,
@@ -205,8 +191,6 @@ def _dry_run_older_schema_result(file_path: Path, schema: dict, first_phase: str
         }
         if details.get("rule_id"):
             entry["rule_id"] = details["rule_id"]
-        if details.get("legacy_code"):
-            entry["legacy_code"] = details["legacy_code"]
         findings.append(entry)
     return {
         "file": str(file_path),
@@ -228,8 +212,6 @@ def _dry_run_issue_entry(file: str, issue) -> dict:
         "issue_code": issue.code,
         "rule_id": issue.rule_id,
     }
-    if issue.legacy_code is not None:
-        entry["legacy_code"] = issue.legacy_code
     if issue.site_index is not None:
         entry["site_index"] = issue.site_index
     if issue.site_gridid is not None:
@@ -275,7 +257,6 @@ def _envelope_code(issue_code: str) -> dict:
 def _dry_run_result(
     file: str,
     *,
-    pipeline: str,
     mode: str,
     forcing: str,
     science_fixes: str,
@@ -297,16 +278,12 @@ def _dry_run_result(
         if isinstance(exc, FileNotFoundError):
             code = ErrorCode.FILE_NOT_FOUND
             finding_rule = "file_not_found"
-            legacy_suffix = "FILE_NOT_FOUND"
         elif isinstance(exc, UnicodeDecodeError):
             code = ErrorCode.INVALID_YAML
             finding_rule = "read_error"
-            legacy_suffix = "READ_ERROR"
         else:
             code = ErrorCode.FILE_READ_ERROR
             finding_rule = "read_error"
-            legacy_suffix = "READ_ERROR"
-        first_phase = pipeline[0] if pipeline else "A"
         return {
             "file": str(file),
             "valid": False,
@@ -318,7 +295,6 @@ def _dry_run_result(
                     "severity": "ERROR",
                     "message": str(exc),
                     "yaml_path": None,
-                    "legacy_code": f"{first_phase}.PIPELINE.{legacy_suffix}",
                 }
             ],
             "errors": [
@@ -328,7 +304,6 @@ def _dry_run_result(
                     "schema_path": None,
                     "issue_code": "invalid_input_file",
                     "rule_id": finding_rule,
-                    "legacy_code": f"{first_phase}.PIPELINE.{legacy_suffix}",
                     "code": code.value,
                     "code_name": code.name,
                     "severity": "ERROR",
@@ -345,7 +320,6 @@ def _dry_run_result(
             science_fixes=science_fixes,
             continue_on_error=continue_on_error,
             source_text=entry_text[0],
-            pipeline=pipeline,
         )
     except Exception as exc:
         # An engine exception leaves no report. Keep the other files' results
@@ -376,7 +350,7 @@ def _dry_run_result(
             **_dry_run_issue_entry(str(file), issue),
             "field": issue.yaml_path,
             "severity": issue.severity,
-            **_envelope_code(issue.raw_code),
+            **_envelope_code(issue._internal_code),
         }
         for issue in error_issues
     ]
@@ -465,7 +439,6 @@ def validate_single_file(
 
     result = _dry_run_result(
         str(file_path),
-        pipeline="ABC",
         mode="dev",
         forcing="off",
         science_fixes="suggest",
@@ -481,7 +454,7 @@ def validate_single_file(
             location=str(file_path),
             details={
                 key: err[key]
-                for key in ("issue_code", "rule_id", "legacy_code", "site_index", "site_gridid")
+                for key in ("issue_code", "rule_id", "site_index", "site_gridid")
                 if err.get(key) is not None
             },
         )
@@ -570,17 +543,18 @@ def _emit_validation_envelope(
                     "site_index",
                     "issue_code",
                     "rule_id",
-                    "legacy_code",
                 ):
                     if err.get(key) is not None:
                         envelope_err[key] = err[key]
                 details = err.get("details")
                 if isinstance(details, dict):
-                    for key in ("site_gridid", "site_index", "issue_code", "rule_id", "legacy_code"):
+                    for key in ("site_gridid", "site_index", "issue_code", "rule_id"):
                         if details.get(key) is not None and key not in envelope_err:
                             envelope_err[key] = details[key]
-                raw_issue_code = envelope_err.get("legacy_code") or envelope_err.get("issue_code", "")
-                if raw_issue_code.endswith(".PIPELINE.SCHEMA_VERSION"):
+                if (
+                    envelope_err.get("issue_code") == "schema_version"
+                    or envelope_err.get("code_name") == ErrorCode.SCHEMA_VERSION_MISMATCH.name
+                ):
                     envelope_err["field"] = schema_path
                 list_errors.append(envelope_err)
             else:
@@ -650,25 +624,17 @@ def _emit_validation_envelope(
 @click.command(name="validate")
 @click.argument("files", nargs=-1, type=click.Path(exists=True))
 @click.option(
-    "--pipeline",
-    "-p",
-    type=click.Choice(["A", "B", "C", "AB", "AC", "BC", "ABC"]),
-    default="ABC",
-    show_default=True,
-    help="Phase pipeline to run",
-)
-@click.option(
     "--mode",
     "-m",
     type=click.Choice(["public", "dev"]),
     default="public",
     show_default=True,
-    help="Validation mode for phase pipeline",
+    help="Validation mode",
 )
 @click.option(
     "--dry-run",
     is_flag=True,
-    help="Do not write files; validate .yml/.yaml input(s) only (supports pipeline C and ABC)",
+    help="Do not write files; validate one or more .yml/.yaml input(s) only",
 )
 @click.option(
     "--format",
@@ -676,7 +642,7 @@ def _emit_validation_envelope(
     type=click.Choice(["table", "json"]),
     default="table",
     show_default=True,
-    help="Output format for ``--dry-run`` results",
+    help="Output format for validation results",
 )
 @click.option(
     "--schema-version",
@@ -698,7 +664,7 @@ def _emit_validation_envelope(
     type=click.Choice(["suggest", "apply", "off"]),
     default="suggest",
     show_default=True,
-    help="Handle Phase B scientific transformations",
+    help="Handle scientific transformations",
 )
 @click.option(
     "--continue-on-error/--stop-on-error",
@@ -714,7 +680,6 @@ def _emit_validation_envelope(
 def cli(
     ctx,
     files,
-    pipeline,
     mode,
     dry_run,
     out_format,
@@ -726,46 +691,16 @@ def cli(
     """SUEWS Configuration Validator.
 
     Default behaviour: run the complete validation pipeline on one FILE. Use
-    ``--dry-run`` for the same checks without writing files (``-p C --dry-run
-    FILES...`` runs only the model check, on one or more files);
+    ``--dry-run FILES...`` for the same checks without writing files;
     use ``suews schema`` for schema lifecycle operations.
     """
-    pipeline_source = ctx.get_parameter_source("pipeline")
-    if pipeline_source == click.core.ParameterSource.COMMANDLINE:
-        from ..data_model.validation.pipeline.renderers import (
-            LEGACY_PHASE_DEPRECATION_MESSAGE,
-        )
-
-        # A hard stderr line, as for the hyphenated CLI aliases
-        # (``suews_cli._emit_deprecation``): a ``DeprecationWarning`` is hidden by
-        # Python's default filters outside ``__main__``, and any warning can be
-        # silenced by filters set at import time, so a command-line user would
-        # never see it. stderr keeps ``--format json`` stdout parseable.
-        click.echo(
-            "DEPRECATED: "
-            + LEGACY_PHASE_DEPRECATION_MESSAGE.format(
-                surface=f"The `-p`/`--pipeline {pipeline}` phase selector"
-            ),
-            err=True,
-        )
-
     # Dry-run handler: the full run's entry and checks, without publishing
     # (gh#2680). An explicitly older --schema-version is a structural check
     # of the saved JSON Schema only.
     if dry_run:
-        if pipeline not in ("C", "ABC"):
+        if not files:
             console.print(
-                _status_text("--dry-run is supported for pipeline C or ABC only", ok=False)
-            )
-            ctx.exit(2)
-        if pipeline == "C" and not files:
-            console.print(
-                _status_text("Provide one or more YAML files for -p C --dry-run", ok=False)
-            )
-            ctx.exit(2)
-        if pipeline == "ABC" and len(files) != 1:
-            console.print(
-                _status_text("Provide exactly one YAML file for -p ABC --dry-run", ok=False)
+                _status_text("Provide one or more YAML files for --dry-run", ok=False)
             )
             ctx.exit(2)
 
@@ -776,8 +711,7 @@ def cli(
         forcing_source = ctx.get_parameter_source("forcing")
         dry_run_forcing = (
             forcing
-            if pipeline == "ABC"
-            and forcing_source == click.core.ParameterSource.COMMANDLINE
+            if forcing_source == click.core.ParameterSource.COMMANDLINE
             else "off"
         )
         older_schema = None
@@ -800,13 +734,12 @@ def cli(
             ):
                 if older_schema is not None:
                     results.append(
-                        _dry_run_older_schema_result(Path(file_path), older_schema, pipeline[0])
+                        _dry_run_older_schema_result(Path(file_path), older_schema)
                     )
                 else:
                     results.append(
                         _dry_run_result(
                             file_path,
-                            pipeline=pipeline,
                             mode=mode,
                             forcing=dry_run_forcing,
                             science_fixes=science_fixes,
@@ -842,12 +775,11 @@ def cli(
     # Non-dry-run: execute pipeline with file writes
     if len(files) != 1:
         console.print(
-            _status_text("Provide exactly one YAML FILE for pipeline execution", ok=False)
+            _status_text("Provide exactly one YAML FILE for validation", ok=False)
         )
         ctx.exit(2)
     code = _execute_pipeline(
         file=files[0],
-        pipeline=pipeline,
         mode=mode,
         forcing=forcing,
         science_fixes=science_fixes,
@@ -910,7 +842,7 @@ def _experimental_features_restriction_with_data(
         user_yaml_file, first_phase=first_phase, source_text=source_text
     )
     if error is not None:
-        graph_error = any(issue.raw_code.endswith(".INVALID_DOCUMENT") for issue in error.issues)
+        graph_error = any(issue._internal_code.endswith(".INVALID_DOCUMENT") for issue in error.issues)
         if (graph_error and prepared_entry_out is not None) or not blocking_for_profile(
             "experimental_feature", mode
         ):
@@ -998,30 +930,6 @@ def _check_experimental_features_restriction(user_yaml_file, mode):
     else:
         _print_experimental_features_restriction(restrictions_violated)
     return False
-
-
-def _format_phase_output(
-    phase, success, input_file, output_file=None, report_file=None, errors=None
-):
-    """Format phase execution output based on format preference."""
-    from ..data_model.validation.pipeline.renderers import (
-        warn_legacy_phase_deprecation,
-    )
-
-    warn_legacy_phase_deprecation("_format_phase_output()", stacklevel=2)
-    if JSONOutput:
-        json_formatter = JSONOutput(command="suews-validate")
-        output = json_formatter.phase_result(
-            phase=phase,
-            success=success,
-            input_file=str(input_file),
-            output_file=str(output_file) if output_file else None,
-            report_file=str(report_file) if report_file else None,
-            errors=errors if errors else None,
-            _internal=True,
-        )
-        return output
-    return None
 
 
 def _write_consolidated_sidecar(phases: list, report_path) -> None:
@@ -1164,7 +1072,6 @@ def _render_pipeline_result(
             "verdict": verdict,
             "report_file": str(report_path),
             "updated_yaml": str(yaml_path) if yaml_path else None,
-            "phases_run": [p.phase for p in phases],
         }
         error_issues, warning_issues = validation_report.partition_findings()
         warnings = [issue.to_finding_dict() for issue in warning_issues]
@@ -1190,12 +1097,12 @@ def _render_pipeline_result(
                     **issue.to_finding_dict(),
                     **(
                         {"field": issue.yaml_path, "schema_path": issue.yaml_path}
-                        if issue.raw_code.endswith(".PIPELINE.SCHEMA_VERSION")
+                        if issue._internal_code.endswith(".PIPELINE.SCHEMA_VERSION")
                         else {}
                     ),
                     **(
                         {"code_name": ErrorCode.INVALID_YAML.name, "issue_code": issue.code}
-                        if issue.raw_code.endswith(".PIPELINE.YAML_PARSE_ERROR")
+                        if issue._internal_code.endswith(".PIPELINE.YAML_PARSE_ERROR")
                         else {}
                     ),
                 }
@@ -1213,7 +1120,7 @@ def _render_pipeline_result(
     console.print(_console_text(f"Readiness: {verdict}"))
     for phase in phases:
         for issue in phase.issues:
-            if issue.raw_code.endswith((".INVALID_DOCUMENT", ".SPELLING_CLASH")):
+            if issue._internal_code.endswith((".INVALID_DOCUMENT", ".SPELLING_CLASH")):
                 console.print(_console_text(f"{issue.code}: {issue.message}"), soft_wrap=True)
     if cleanup_warning:
         console.print(_console_text(
@@ -1239,11 +1146,10 @@ def _emit_pipeline_startup_error(
     verdict: str = "cannot_run",
     extra_errors: Optional[list[dict]] = None,
     issue_code: str | None = None,
-    legacy_code: str | None = None,
     rule_id: str | None = None,
     findings: list[dict] | None = None,
 ) -> int:
-    """Emit an early pipeline error before phase reports exist.
+    """Emit an early pipeline error before validation reports exist.
 
     *extra_errors* are further errors found before the stop (JSON only;
     the table route prints its own), listed after the main one.
@@ -1256,14 +1162,9 @@ def _emit_pipeline_startup_error(
         error = {"message": message, "code": code}
         if rule_id:
             error["rule_id"] = rule_id
-        raw_issue_code = legacy_code or issue_code or ""
-        if issue_code == "yaml_parse_error" or raw_issue_code.endswith(
-            ".PIPELINE.YAML_PARSE_ERROR"
-        ):
+        if issue_code == "yaml_parse_error":
             error["code_name"] = ErrorCode.INVALID_YAML.name
-            error["issue_code"] = issue_code or "yaml_parse_error"
-            if legacy_code:
-                error["legacy_code"] = legacy_code
+            error["issue_code"] = "yaml_parse_error"
         Envelope.error(
             errors=[error, *(extra_errors or [])],
             command=command,
@@ -1283,7 +1184,7 @@ def _emit_pipeline_startup_error(
 
 
 def _interrupted_publication_message(exc) -> str:
-    """Describe outputs an interrupted ABC publication could not restore."""
+    """Describe outputs an interrupted publication could not restore."""
     lines = [str(exc)]
     for item in exc.unrestored:
         recovery = (
@@ -1296,7 +1197,6 @@ def _interrupted_publication_message(exc) -> str:
 
 def _execute_pipeline(
     file,
-    pipeline,
     mode,
     forcing="on",
     science_fixes="suggest",
@@ -1305,25 +1205,21 @@ def _execute_pipeline(
 ):
     """Run YAML validation pipeline to validate and generate reports/YAML.
 
-    The validation system uses multiple internal phases:
-    - Structure validation: Update YAML structure and detect parameters
-    - Scientific validation: Apply scientific checks and adjustments
-    - Model validation: Pydantic validation with physics conditionals
-
-    All findings are consolidated into a single report and updated YAML file.
+    The validation system runs structure, scientific, and model consistency
+    checks and consolidates all findings into a single report and updated YAML
+    file.
 
     When ``out_format == "json"`` the function emits the canonical SUEWS
-    envelope on stdout (via :func:`_emit_pipeline_result`) instead of the
+    envelope on stdout (via :func:`_render_pipeline_result`) instead of the
     legacy text banner; the report file and updated YAML are still
     produced on disk in both modes (gh#1409 follow-up).
     """
     started_at = _now_iso()
-    command_str = f"suews validate -p {pipeline} {file} --format {out_format}"
+    command_str = f"suews validate {file} --format {out_format}"
     debug = os.environ.get("SUEWS_DEBUG", "").lower() in ("1", "true", "yes")
     if debug:
         print(f"[DEBUG] _execute_pipeline called", file=sys.stderr)
         print(f"[DEBUG]   file: {file}", file=sys.stderr)
-        print(f"[DEBUG]   pipeline: {pipeline}", file=sys.stderr)
         print(f"[DEBUG]   mode: {mode}", file=sys.stderr)
         print(f"[DEBUG]   science_fixes: {science_fixes}", file=sys.stderr)
 
@@ -1331,9 +1227,6 @@ def _execute_pipeline(
     if not all([
         _processor_validate_input_file,
         _processor_setup_output_paths,
-        _processor_run_phase_a,
-        _processor_run_phase_b,
-        _processor_run_phase_c,
         _processor_create_final_user_files,
         _processor_copy_report_with_json,
         _processor_move_report_with_json,
@@ -1355,8 +1248,6 @@ def _execute_pipeline(
         user_yaml_file = _processor_validate_input_file(file, text_out=entry_text)
     except Exception as e:
         finding_rule = "file_not_found" if isinstance(e, FileNotFoundError) else "read_error"
-        legacy_suffix = "FILE_NOT_FOUND" if isinstance(e, FileNotFoundError) else "READ_ERROR"
-        first_phase = pipeline[0] if pipeline else "A"
         return _emit_pipeline_startup_error(
             str(e),
             out_format=out_format,
@@ -1364,7 +1255,6 @@ def _execute_pipeline(
             started_at=started_at,
             code="invalid_input_file",
             rule_id=finding_rule,
-            legacy_code=f"{first_phase}.PIPELINE.{legacy_suffix}",
             findings=[
                 {
                     "code": finding_rule,
@@ -1372,7 +1262,6 @@ def _execute_pipeline(
                     "severity": "ERROR",
                     "message": str(e),
                     "yaml_path": None,
-                    "legacy_code": f"{first_phase}.PIPELINE.{legacy_suffix}",
                 }
             ],
             data={"file": str(file)},
@@ -1383,16 +1272,9 @@ def _execute_pipeline(
     from ..data_model.validation.pipeline.orchestrator import (
         ABCOutputError,
         ABCPublicationInterrupted,
-        _StagedConversion,
         publish_validation_outputs,
-        run_pipeline,
     )
 
-    final_yaml_name = (
-        f"updated{pipeline}_{Path(user_yaml_file).name}"
-        if pipeline in ("A", "B")
-        else None
-    )
     logger = logging.getLogger("SuPy")
     was_disabled = logger.disabled
     try:
@@ -1412,12 +1294,10 @@ def _execute_pipeline(
             mode,
             source_text=source_text,
             declash=True,
-            first_phase=pipeline[0],
+            first_phase="A",
             clash_issues_out=gate_clash_issues,
             prepared_entry_out=gate_prepared_entry,
         )
-        policy_issues = []
-        policy_rule_evaluations: list[dict] = []
 
         prepared = gate_prepared_entry[0] if gate_prepared_entry else None
         if not ok_experimental:
@@ -1434,7 +1314,6 @@ def _execute_pipeline(
                     started_at=started_at,
                     code="yaml_read_failed",
                     issue_code=refusal_issue.code if refusal_issue else None,
-                    legacy_code=refusal_issue.legacy_code if refusal_issue else None,
                     rule_id=refusal_issue.rule_id if refusal_issue else None,
                     findings=(
                         [refusal_issue.to_finding_dict()]
@@ -1457,7 +1336,7 @@ def _execute_pipeline(
                     startup_policy_issues = build_experimental_feature_issues(
                         prepared.document if prepared else preloaded_user_data,
                         mode=mode,
-                        phase=pipeline[0],
+                        phase="A",
                     )
                     notice_findings = [
                         issue.to_finding_dict()
@@ -1489,67 +1368,29 @@ def _execute_pipeline(
                     restrictions_violated, clash_errors
                 )
                 return 1
-        # A failed conversion already carries the clash and schema issues.
-        if prepared is None or prepared.refusal is None:
-            from ..data_model.validation.engine import (
-                build_experimental_feature_issues,
-                build_experimental_feature_record,
-            )
 
-            policy_issues = build_experimental_feature_issues(
-                prepared.document if prepared else preloaded_user_data, mode=mode, phase=pipeline[0]
-            )
-            policy_rule_evaluations = [
-                build_experimental_feature_record(policy_issues, mode=mode).to_dict()
-            ]
-
-        phase_a_preload_kwargs = (
-            {"_preloaded_user_data": preloaded_user_data}
-            if preloaded_user_data is not _PRELOADED_YAML_UNSET
-            else {}
-        )
-
-        if prepared and pipeline != "ABC":
-            phase_a_preload_kwargs["_prepared_conversion"] = _StagedConversion.from_entry(
-                prepared, source_text, pipeline[0]
-            )
-
-        # Reports carry the diagnostics. Legacy phase progress must never
+        # Reports carry the diagnostics. Internal progress must never
         # contaminate the one public JSON envelope on stdout.
         with silent_supy_logger(), redirect_stdout(io.StringIO()):
-            if pipeline == "ABC":
-                # One in-memory run; the outputs are written once, at the
-                # end. Policy findings come from the engine's own check.
-                report, document = validate_for_publication(
-                    user_yaml_file,
-                    mode=mode,
-                    forcing=forcing,
-                    science_fixes=science_fixes,
-                    continue_on_error=continue_on_error,
-                    source_text=source_text,
-                    _prepared_entry=prepared,
-                )
-                result = publish_validation_outputs(
-                    user_yaml_file,
-                    report.phases,
-                    document.text if document is not None else None,
-                    document.phases if document is not None else (),
-                    mode=mode,
-                    science_fixes=science_fixes,
-                )
-            else:
-                result = run_pipeline(
-                    user_yaml_file,
-                    pipeline=pipeline,
-                    mode=mode,
-                    forcing=forcing,
-                    science_fixes=science_fixes,
-                    final_yaml_name=final_yaml_name,
-                    continue_on_error=continue_on_error,
-                    prepend_issues=policy_issues or None,
-                    prepend_rule_evaluations=policy_rule_evaluations or None,
-                    **phase_a_preload_kwargs,
-                )
+            # One in-memory run; the outputs are written once, at the
+            # end. Policy findings come from the engine's own check.
+            report, document = validate_for_publication(
+                user_yaml_file,
+                mode=mode,
+                forcing=forcing,
+                science_fixes=science_fixes,
+                continue_on_error=continue_on_error,
+                source_text=source_text,
+                _prepared_entry=prepared,
+            )
+            result = publish_validation_outputs(
+                user_yaml_file,
+                report.phases,
+                document.text if document is not None else None,
+                document.phases if document is not None else (),
+                mode=mode,
+                science_fixes=science_fixes,
+            )
     except ABCPublicationInterrupted as exc:
         # Name the outputs left inconsistent before the interrupt
         # propagates; Click would otherwise print only "Aborted!".

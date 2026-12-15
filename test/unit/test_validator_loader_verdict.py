@@ -223,7 +223,6 @@ def test_route_gives_the_loader_verdict(loader_case, route: str) -> None:
         report = validate_config(path, forcing="on")
         assert report.verdict == "cannot_run"
         assert [i.code for i in report.errors] == ["invalid_document"]
-        assert [i.legacy_code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
         assert report.errors[0].verdict == "needs_input"
         assert "recursive alias" in report.errors[0].message
         return
@@ -293,7 +292,6 @@ def test_the_sweep_covers_most_of_the_rename_table() -> None:
 
 _CONVERTED = "schema_converted"
 _UNREADABLE = "schema_version"
-_STAGED = ("A", "B", "C", "AB", "AC", "BC")
 
 
 def _cli_json(path: Path, *extra: str) -> tuple[int, dict]:
@@ -310,7 +308,7 @@ def _cli_json(path: Path, *extra: str) -> tuple[int, dict]:
 
 def _report_codes(envelope: dict) -> list[str]:
     report = envelope["data"]["validation_report"]
-    return [issue["code"] for phase in report["phases"] for issue in phase["issues"]]
+    return [issue["code"] for issue in report["findings"]]
 
 
 def test_r13_hybrid_packaged_sample_is_refused(tmp_path: Path) -> None:
@@ -327,9 +325,8 @@ def test_r13_hybrid_packaged_sample_is_refused(tmp_path: Path) -> None:
             load(source)
         assert reason in str(error.value)
 
-    with pytest.warns(DeprecationWarning):
-        staged = validate_config(path, pipeline="A", write_outputs=True)
-    for report in (validate_config(path), validate_config(cfg), staged):
+    written = validate_config(path, write_outputs=True)
+    for report in (validate_config(path), validate_config(cfg), written):
         assert report.verdict == "cannot_run"
         assert any(reason in issue.message for issue in report.errors), report.errors
 
@@ -342,8 +339,7 @@ def test_r13_hybrid_packaged_sample_is_refused(tmp_path: Path) -> None:
         if "--dry-run" in extra:
             issues = envelope["errors"]
         else:
-            phases = envelope["data"]["validation_report"]["phases"]
-            issues = [issue for phase in phases for issue in phase["issues"]]
+            issues = envelope["data"]["validation_report"]["findings"]
         assert any(reason in issue["message"] for issue in issues), issues
 
 
@@ -389,22 +385,17 @@ def test_dry_run_reports_the_conversion_once(tmp_path: Path, extra: list[str]) -
     assert exit_code == 0, envelope["errors"]
 
 
-@pytest.mark.parametrize("pipeline", _STAGED)
-def test_staged_routes_convert_an_older_label_at_the_entry(
-    tmp_path: Path, pipeline: str
+def test_command_written_route_converts_an_older_label_at_the_entry(
+    tmp_path: Path,
 ) -> None:
-    """The legacy ``-p`` routes read the converted document, not the file."""
+    """The CLI command converts an older labelled file at the entry before writing."""
     path = _write(tmp_path, _soildepth, "2026.5")
-    _exit_code, envelope = _cli_json(path, "-p", pipeline, "--mode", "dev")
+    _exit_code, envelope = _cli_json(path, "--mode", "dev")
     codes = _report_codes(envelope)
     assert codes.count(_CONVERTED) == 1, codes
-    all_issues = [
-        issue
-        for phase in envelope["data"]["validation_report"]["phases"]
-        for issue in phase["issues"]
-    ]
+    all_issues = envelope["data"]["validation_report"]["findings"]
     assert not any(
-        "EXTRA_PARAM" in str(issue.get("legacy_code", issue["code"]))
+        issue["code"] == "unknown_field" and "soildepth" in issue.get("message", "")
         for issue in all_issues
     ), all_issues
     updated = yaml.safe_load(
@@ -415,18 +406,19 @@ def test_staged_routes_convert_an_older_label_at_the_entry(
     assert "soildepth" not in paved
 
 
-def test_library_staged_route_converts_like_the_in_memory_route(
+def test_library_written_route_converts_like_the_in_memory_route(
     tmp_path: Path,
 ) -> None:
     path = _write(tmp_path, _soildepth, "2026.5")
-    with pytest.warns(DeprecationWarning):
-        staged = validate_config(path, pipeline="A", write_outputs=True)
-    with pytest.warns(DeprecationWarning):
-        in_memory = validate_config(path, pipeline="A")
-    for report in (staged, in_memory):
+    written = validate_config(path, write_outputs=True)
+    in_memory = validate_config(path)
+    for report in (written, in_memory):
         codes = [issue.code for issue in report.warnings]
         assert codes.count(_CONVERTED) == 1, codes
-        assert not any("EXTRA_PARAM" in issue.raw_code for issue in report.issues)
+        assert not any(
+            issue.code == "unknown_field" and "soildepth" in issue.message
+            for issue in report.issues
+        )
 
 
 def test_unreadable_label_is_one_error_on_the_library(tmp_path: Path) -> None:
@@ -436,12 +428,11 @@ def test_unreadable_label_is_one_error_on_the_library(tmp_path: Path) -> None:
     assert [issue.code for issue in report.errors] == [_UNREADABLE]
 
 
-@pytest.mark.parametrize("extra", [[], *(["-p", p] for p in _STAGED)])
 def test_unreadable_label_is_one_error_on_the_command(
-    tmp_path: Path, extra: list[str]
+    tmp_path: Path,
 ) -> None:
     path = _write(tmp_path, _unchanged, "2099.1")
-    exit_code, envelope = _cli_json(path, "--mode", "dev", *extra)
+    exit_code, envelope = _cli_json(path, "--mode", "dev")
     codes = _report_codes(envelope)
     assert exit_code == 1
     assert codes == [_UNREADABLE], codes
@@ -458,32 +449,25 @@ def test_library_refusal_names_the_label_the_user_wrote(tmp_path: Path) -> None:
     """The model check sees the entry's source label, as the loader does."""
     path = _write(tmp_path, _unknown_site_key, "2026.1")
     report = validate_config(path)
-    hints = [i.message for i in report.issues if i.raw_code == "C.SCHEMA_DRIFT_HINT"]
+    hints = [i.message for i in report.issues if i._internal_code == "C.SCHEMA_DRIFT_HINT"]
     assert len(hints) == 1, hints
     assert _LABEL_HINT in hints[0]
 
 
-@pytest.mark.parametrize("extra", [[], ["-p", "C"], ["-p", "BC"]])
 def test_command_refusal_names_the_label_the_user_wrote(
-    tmp_path: Path, extra: list[str]
+    tmp_path: Path,
 ) -> None:
     path = _write(tmp_path, _unknown_site_key, "2026.1")
-    exit_code, envelope = _cli_json(path, *extra)
+    exit_code, envelope = _cli_json(path)
     assert exit_code == 1
-    phases = envelope["data"]["validation_report"]["phases"]
+    findings = envelope["data"]["validation_report"]["findings"]
     hints = [
         issue["message"]
-        for phase in phases
-        for issue in phase["issues"]
-        if (issue.get("legacy_code") or issue["code"]) == "C.SCHEMA_DRIFT_HINT"
+        for issue in findings
+        if _LABEL_HINT in issue["message"]
     ]
     assert len(hints) == 1, hints
-    assert _LABEL_HINT in hints[0]
     assert "already declares the current schema version" not in hints[0]
-    # The report names the user's file, not the entry's converted copy.
-    assert not any(
-        "converted_" in Path(phase.get("yaml_in") or "").name for phase in phases
-    ), phases
 
 
 def _forcing_file_and_stebbs_on(cfg: dict) -> None:

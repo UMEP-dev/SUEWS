@@ -102,7 +102,10 @@ def test_applies_reports_matches_model(active, rule, field, bad):
     messages = [i.message for i in report.errors if i.rule_id == rule]
     if field.endswith("veg_ext"):
         # The repair diagnostic keeps the original and expected counts.
-        assert any(i.raw_code == "A.DIMENSION_MISMATCH" for i in report.errors)
+        assert any(
+            i.rule_id == DIM and "expected" in i.message.lower()
+            for i in report.errors
+        )
     else:
         assert messages == [result.message]
         assert all(
@@ -197,10 +200,10 @@ def test_combined_repair_and_independent_error(active):
     records = [r for r in report.rule_evaluations if r["rule_id"] == DIM]
     assert len(records) == 1
     assert records[0]["issue_count"] == 2
-    assert {i.raw_code for i in report.errors if i.rule_id == DIM} == {
-        "A.DIMENSION_MISMATCH",
-        "STRUCTURE.VERTICAL_LAYER_INPUT",
-    }
+    dim_errors = [i for i in report.errors if i.rule_id == DIM]
+    assert len(dim_errors) == 2
+    assert any("ndepth" in (i.yaml_path or "") or "ndepth" in i.message for i in dim_errors)
+    assert any("veg_scale" in (i.yaml_path or "") or "veg_scale" in i.message for i in dim_errors)
 
 
 @pytest.mark.parametrize("layers", [None, {}, {"k": None}, {"k": []}])
@@ -242,7 +245,7 @@ def test_repair_keeps_fraction_error_at_same_path(active):
     errors = [i for i in report.errors if i.rule_id == DIM]
     assert len(errors) == 2
     assert any("cannot increase" in i.message for i in errors)
-    assert any(i.raw_code == "A.DIMENSION_MISMATCH" for i in errors)
+    assert any("expected" in i.message.lower() for i in errors)
 
 
 def test_null_initial_states_and_omitted_states(active):
@@ -361,18 +364,11 @@ def test_r5_spartacus_phase_b_dimensions_and_dedup(active, kind):
     else:
         data["sites"][0]["initial_states"][kind] = [{}]
         expected_path = f"sites[0].initial_states.{kind}"
-    rep_b = validate_config(deepcopy(data), pipeline="B", mode="dev")
-    b_hits = [
-        i
-        for i in rep_b.errors
-        if i.rule_id == DIM and i.yaml_path == expected_path
-    ]
-    assert len(b_hits) == 1
-    rep_abc = validate_config(deepcopy(data), pipeline="ABC", mode="dev")
+    rep_abc = validate_config(deepcopy(data), mode="dev")
     abc_hits = [
         i
         for i in rep_abc.errors
         if i.rule_id == DIM and i.yaml_path == expected_path
     ]
     assert len(abc_hits) == 1
-    assert abc_hits[0].raw_code == "A.DIMENSION_MISMATCH"
+    assert "expected" in abc_hits[0].message.lower() or "length" in abc_hits[0].message.lower()

@@ -34,7 +34,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, List, Optional, Union
 
@@ -66,10 +66,9 @@ VALID_PHASES = frozenset({"A", "B", "C"})
 class Issue:
     """One discrete validator finding.
 
-    ``code`` is the canonical ``rule_id`` when present (gh#2681). The previous
-    ``A.``/``B.``/``C.`` or category-prefixed code is preserved in
-    ``legacy_code`` as a compatibility alias until the next formal release
-    (gh#2624).
+    ``code`` is the canonical ``rule_id`` when present (gh#2681). Serialised
+    dictionaries (``to_dict`` and ``to_finding_dict``) are phase-free and omit
+    phase-era compatibility aliases (gh#2624).
     """
 
     phase: str
@@ -84,7 +83,7 @@ class Issue:
     applied_fix: bool = False
     verdict: Optional[str] = None
     rule_id: Optional[str] = None
-    legacy_code: str | None = None
+    _detail_code: str = field(default="", repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self.phase not in VALID_PHASES:
@@ -112,22 +111,18 @@ class Issue:
         if isinstance(self.rule_id, str) and self.rule_id.strip():
             rid = self.rule_id.strip()
             self.rule_id = rid
-            if self.legacy_code is None and self.code and self.code != rid:
-                self.legacy_code = self.code
+            if not self._detail_code and self.code and self.code != rid:
+                self._detail_code = self.code
             self.code = rid
 
     @property
-    def raw_code(self) -> str:
-        """The legacy sub-code when present, otherwise ``code``."""
-        return self.legacy_code or self.code
-
-    def matches_code(self, code: str) -> bool:
-        """Return True if *code* matches either canonical ``code`` or ``legacy_code``."""
-        return code in {self.code, self.legacy_code}
+    def _internal_code(self) -> str:
+        """Internal diagnostic sub-code when present, otherwise ``code``."""
+        return self._detail_code or self.code
 
     def to_finding_dict(self) -> dict:
-        """Return the phase-free unified finding representation (gh#2681)."""
-        entry: dict[str, Any] = {
+        """Return the phase-free unified finding representation (gh#2681, gh#2624)."""
+        return {
             "code": self.code,
             "rule_id": self.rule_id,
             "severity": self.severity,
@@ -140,273 +135,10 @@ class Issue:
             "applied_fix": self.applied_fix,
             "verdict": self.verdict,
         }
-        if self.legacy_code is not None:
-            entry["legacy_code"] = self.legacy_code
-        return entry
 
     def to_dict(self) -> dict:
-        return asdict(self)
-
-
-# Ambiguous legacy codes shared by multiple rules; intentionally excluded from
-# ``LEGACY_CODE_ALIASES`` and returned unchanged by ``resolve_legacy_code`` so
-# callers inspect ``issue.code`` or ``issue.rule_id`` directly.
-_AMBIGUOUS_LEGACY_CODES: frozenset[str] = frozenset({
-    "A.PIPELINE.EXCEPTION",
-    "B.PIPELINE.EXCEPTION",
-    "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
-    "C.PIPELINE.EXCEPTION",
-    "C.PYDANTIC.DICT_TYPE",
-    "C.PYDANTIC.MISSING",
-    "C.PYDANTIC.VALUE_ERROR",
-    "EMISSIONS.NULL_DAY",
-    "IRRIGATION.NULL_DAY",
-    "LAND_COVER.NULL_DEFAULT",
-    "STEBBS.PROFILE_KEYS",
-})
-
-# Scoped compatibility alias lookup from documented high-frequency unambiguous
-# legacy A./B./C. and pipeline finding codes to canonical rule IDs (scheduled
-# for removal in gh#2624). This mapping is intentionally a scoped migration
-# helper rather than an exhaustive injective table over every historical
-# diagnostic string; inspect ``issue.code`` or ``issue.rule_id`` directly on
-# emitted findings.
-LEGACY_CODE_ALIASES: Mapping[str, str] = {
-    "A.MISSING_PARAM": "schema_completeness",
-    "A.MISSING_PARAM.CRITICAL": "schema_completeness",
-    "A.EXTRA_PARAM": "schema_completeness",
-    "A.LEGACY_SOIL_MIGRATION": "schema_completeness",
-    "A.DIMENSION_MISMATCH": "vertical_layer_dimensions",
-    "A.NLAYER_LIMIT": "vertical_layer_dimensions",
-    "A.FORCING": "forcing_data",
-    "A.FORCING.RUNTIME": "forcing_data",
-    "A.FORCING.TIMESTEP": "forcing_data",
-    "A.FORCING.RUN_PERIOD": "run_period",
-    "A.CONFIG_CONSISTENCY.INVALID_MODEL_STATE": "invalid_model_state",
-    "C.CONFIG_CONSISTENCY.INVALID_MODEL_STATE": "invalid_model_state",
-    "C.CONFIG_CONSISTENCY.NO_CONFIG": "pydantic_model",
-    "A.PIPELINE.DIMENSION_VALIDATION_ERROR": "vertical_layer_dimensions",
-    "A.PIPELINE.FILE_NOT_FOUND": "file_not_found",
-    "A.PIPELINE.MISSING_YAML": "missing_yaml",
-    "A.PIPELINE.MALFORMED_YAML_HEADER": "malformed_yaml_header",
-    "A.PIPELINE.MISSING_REPORT": "missing_report",
-    "A.PIPELINE.NO_CONFIG": "schema_completeness",
-    "A.PIPELINE.YAML_PARSE_ERROR": "yaml_parse_error",
-    "A.PIPELINE.YAML_NOT_MAPPING": "yaml_not_mapping",
-    "A.PIPELINE.SCHEMA_VERSION": "schema_version",
-    "A.PIPELINE.SCHEMA_CONVERTED": "schema_converted",
-    "A.PIPELINE.INVALID_DOCUMENT": "invalid_document",
-    "A.PIPELINE.SPELLING_CLASH": "spelling_clash",
-    "A.PIPELINE.NORMALISATION_ERROR": "normalisation_error",
-    "A.PIPELINE.READ_ERROR": "read_error",
-    "B.PIPELINE.FILE_NOT_FOUND": "file_not_found",
-    "B.PIPELINE.MISSING_YAML": "missing_yaml",
-    "B.PIPELINE.MALFORMED_YAML_HEADER": "malformed_yaml_header",
-    "B.PIPELINE.MISSING_REPORT": "missing_report",
-    "B.PIPELINE.YAML_PARSE_ERROR": "yaml_parse_error",
-    "B.PIPELINE.YAML_NOT_MAPPING": "yaml_not_mapping",
-    "B.PIPELINE.SCHEMA_VERSION": "schema_version",
-    "B.PIPELINE.SCHEMA_CONVERTED": "schema_converted",
-    "B.PIPELINE.INVALID_DOCUMENT": "invalid_document",
-    "B.PIPELINE.SPELLING_CLASH": "spelling_clash",
-    "B.PIPELINE.NORMALISATION_ERROR": "normalisation_error",
-    "B.PIPELINE.READ_ERROR": "read_error",
-    "C.PIPELINE.FILE_NOT_FOUND": "file_not_found",
-    "C.PIPELINE.IMPORT_ERROR": "pydantic_model",
-    "C.PIPELINE.MISSING_YAML": "missing_yaml",
-    "C.PIPELINE.MALFORMED_YAML_HEADER": "malformed_yaml_header",
-    "C.PIPELINE.MISSING_REPORT": "missing_report",
-    "C.PIPELINE.YAML_PARSE_ERROR": "yaml_parse_error",
-    "C.PIPELINE.YAML_NOT_MAPPING": "yaml_not_mapping",
-    "C.PIPELINE.SCHEMA_VERSION": "schema_version",
-    "C.PIPELINE.SCHEMA_CONVERTED": "schema_converted",
-    "C.PIPELINE.INVALID_DOCUMENT": "invalid_document",
-    "C.PIPELINE.SPELLING_CLASH": "spelling_clash",
-    "C.PIPELINE.NORMALISATION_ERROR": "normalisation_error",
-    "C.PIPELINE.READ_ERROR": "read_error",
-    "C.PYDANTIC.BOOL_PARSING": "pydantic_model",
-    "C.PYDANTIC.EXTRA_FORBIDDEN": "pydantic_model",
-    "C.PYDANTIC.FLOAT_PARSING": "pydantic_model",
-    "C.PYDANTIC.GREATER_THAN": "pydantic_model",
-    "C.PYDANTIC.GREATER_THAN_EQUAL": "pydantic_model",
-    "C.PYDANTIC.INT_PARSING": "pydantic_model",
-    "C.PYDANTIC.LESS_THAN": "pydantic_model",
-    "C.PYDANTIC.LESS_THAN_EQUAL": "pydantic_model",
-    "C.RUNTIME.BACKEND_UNAVAILABLE": "backend_readiness",
-    "C.RUNTIME.RUN_PERIOD": "run_period",
-    "C.RUNTIME.RESTART_READINESS": "restart_readiness",
-    "C.RUNTIME.RESTART_INVALID": "restart_readiness",
-    "C.RUNTIME.RESTART_GRID_MISMATCH": "restart_readiness",
-    "C.SCHEMA_DRIFT_HINT": "pydantic_model",
-    "C.VALIDATION_SUMMARY": "validation_summary",
-    "CONDUCTANCE.MISSING_PARAMETERS": "conductance_parameters_present",
-    "EMISSIONS.BIOGENIC": "biogenic_co2_inputs_present",
-    "EMISSIONS.CO2_MISSING": "co2_parameters_present",
-    "EMISSIONS.HOURLY_PROFILE": "hourly_profile_complete",
-    "EMISSIONS.INPUT": "anthropogenic_emission_inputs_present",
-    "FORCING.PROPERTIES_LAND_COVER_BLDGS": "forcing_height",
-    "FORCING.PROPERTIES_Z": "forcing_height",
-    "GEOGRAPHY.ANTHROPOGENIC_EMISSIONS_STARTDLS,ENDDLS": "geographic",
-    "GEOGRAPHY.DLS_SCHEDULE_MISMATCH": "dls_schedule_mismatch",
-    "GEOGRAPHY.GEOGRAPHIC_COORDINATES": "geographic",
-    "GEOGRAPHY.LAT": "geographic",
-    "GEOGRAPHY.LNG": "geographic",
-    "GEOGRAPHY.TIMEZONE": "geographic",
-    "INITIALIZATION.MODEL_CONTROL": "validation_initialization",
-    "INITIAL_STATES.ALB_ID.OUT_OF_RANGE": "vegetation_albedo_range",
-    "INITIAL_STATES.ALB_ID.RELAXED_BOUND": "vegetation_albedo_range",
-    "IRRIGATION.DAYWAT_FLAG": "irrigation_weekday_flags",
-    "IRRIGATION.ENGINE_INPUT_MISSING": "irrigation_engine_inputs_present",
-    "IRRIGATION.FAUT_INVALID": "irrigation_engine_inputs_present",
-    "IRRIGATION.IE_END.OUT_OF_RANGE": "irrigation",
-    "IRRIGATION.IE_START.OUT_OF_RANGE": "irrigation",
-    "IRRIGATION.WINDOW_UNPAIRED": "irrigation",
-    "LAND_COVER.BLDGS_FAIBLDG": "morphology",
-    "LAND_COVER.DRAINAGE.STORAGE_DRAIN_PARAMS": "drainage_blocks_present",
-    "LAND_COVER.LAI_MAX.NOT_POSITIVE": "vegetation_lai_max_positive",
-    "LAND_COVER.LAI_RANGE": "land_cover_parameters_present",
-    "LAND_COVER.LAND_COVER": "land_cover",
-    "LAND_COVER.LAND_COVER_BLDGS": "land_cover",
-    "LAND_COVER.LAND_COVER_BSOIL": "land_cover",
-    "LAND_COVER.LAND_COVER_DECTR": "land_cover",
-    "LAND_COVER.LAND_COVER_EVETR": "land_cover",
-    "LAND_COVER.LAND_COVER_GRASS": "land_cover",
-    "LAND_COVER.LAND_COVER_PAVED": "land_cover",
-    "LAND_COVER.LAND_COVER_TREE_SFR": "land_cover",
-    "LAND_COVER.LAND_COVER_VALIDATION": "land_cover",
-    "LAND_COVER.LAND_COVER_WATER": "land_cover",
-    "LAND_COVER.MORPHOLOGY.FAI_NOT_POSITIVE": "morphology",
-    "LAND_COVER.MORPHOLOGY.HEIGHT_NOT_POSITIVE": "morphology",
-    "LAND_COVER.SFR.NON_FINITE": "land_cover",
-    "LAND_COVER.SFR.OUT_OF_RANGE": "land_cover",
-    "LAND_COVER.SOIL_DEPTH.ZERO_WITH_CAPACITY": "soil_depth_capacity",
-    "LAND_COVER.SURFACE_FRACTIONS.ALL_ZERO": "land_cover",
-    "LAND_COVER.SURFACE_FRACTIONS.SMALL_DRIFT": "land_cover",
-    "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR": "land_cover",
-    "LAND_COVER.WATER_DISTRIBUTION.INVALID": "water_distribution_routing",
-    "C.LAND_COVER.SURFACE_FRACTIONS.ALL_ZERO": "land_cover_sum_kernel",
-    "C.LAND_COVER.SURFACE_FRACTIONS.SMALL_DRIFT": "land_cover_sum_kernel",
-    "C.LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR": "land_cover_sum_kernel",
-    "MODE.DEV.EXPERIMENTAL_FEATURE": "experimental_features",
-    "MODE.PUBLIC.RESTRICTED_FEATURE": "experimental_features",
-    "MODEL_OPTIONS.BUILDING_ARCHETYPE_PROFILE_METABOLISM": "occupants_metabolism",
-    "MODEL_OPTIONS.EMISSIONS_STEBBS": "option_dependencies",
-    "MODEL_OPTIONS.NETRADIATIONMETHOD_STORAGEHEATMETHOD_BLDGS": "option_dependencies",
-    "MODEL_OPTIONS.PROFILE_SETPOINT_TEMPERATURE_COOLING_AIR": "setpoint",
-    "MODEL_OPTIONS.PROFILE_SETPOINT_TEMPERATURE_HEATING_AIR": "setpoint",
-    "MODEL_OPTIONS.RSLMETHOD-STABILITYMETHOD": "option_dependencies",
-    "MODEL_OPTIONS.RSLMETHOD_STABILITYMETHOD": "option_dependencies",
-    "MODEL_OPTIONS.SAME_ALBEDO_ROOF": "same_albedo",
-    "MODEL_OPTIONS.SAME_ALBEDO_WALL": "same_albedo",
-    "MODEL_OPTIONS.SAME_EMISSIVITY_ROOF": "same_emissivity",
-    "MODEL_OPTIONS.SAME_EMISSIVITY_WALL": "same_emissivity",
-    "MODEL_OPTIONS.SETPOINT_TEMPERATURE_COOLING_AIR": "setpoint",
-    "MODEL_OPTIONS.SETPOINT_TEMPERATURE_HEATING_AIR": "setpoint",
-    "MODEL_OPTIONS.SMDMETHOD_SOIL_OBSERVATION": "option_dependencies",
-    "MODEL_OPTIONS.STABILITYMETHOD_RSLMETHOD": "option_dependencies",
-    "MODEL_OPTIONS.STEBBS_DAYLIGHT_CONTROL": "daylight_control",
-    "MODEL_OPTIONS.STEBBS_THRESHOLD_LIGHTING_ILLUMINANCE": "daylight_control",
-    "MODEL_OPTIONS.STORAGEHEATMETHOD_NETRADIATIONMETHOD": "option_dependencies",
-    "MODEL_OPTIONS.STORAGEHEATMETHOD-OHMINCQF": "option_dependencies",
-    "MODEL_OPTIONS.STORAGEHEATMETHOD_OHMINCQF": "option_dependencies",
-    "MODEL_OPTIONS.STORAGEHEATMETHOD_STEBBSMETHOD": "option_dependencies",
-    "PHYSICS.DYOHM_LAMBDA_C_POSITIVE": "dyohm_storage_inputs",
-    "PHYSICS.DYOHM_STORAGE_INPUTS": "dyohm_storage_inputs",
-    "PHYSICS.DYOHM_STORAGE_NET_RADIATION": "dyohm_storage_inputs",
-    "PHYSICS.EHC_FACET_INPUTS": "ehc_facet_inputs_present",
-    "PHYSICS.MODEL_PHYSICS": "physics_params",
-    "PHYSICS.RSL_BUILDING_FRONTAL_AREA": "rsl_building_frontal_area",
-    "PHYSICS.SCHEME_FIELD_NON_FINITE": "physics_scheme_fields_present",
-    "PHYSICS.SCHEME_FIELD_NULL": "physics_scheme_fields_present",
-    "PHYSICS.SPARTACUS_GEOMETRY": "spartacus_geometry",
-    "PHYSICS.SPARTACUS_INPUTS": "spartacus_inputs_present",
-    "PIPELINE.CLEANUP_WARNING": "cleanup_warning",
-    "SEASONAL.MODEL_CONTROL_END_TIME": "seasonal_bounds_unavailable",
-    "SEASONAL.MODEL_CONTROL_START_TIME": "seasonal_bounds_unavailable",
-    "SITE.PROPERTIES_MISSING": "site_required_scheme_fields",
-    "SITE.REQUIRED_FIELD_MISSING": "site_required_scheme_fields",
-    "SITE.ROUGHNESS_LENGTH_ORDER": "roughness_length_order",
-    "SITE.SCHEME_SCALAR_INVALID": "site_scheme_scalars_present",
-    "SNOW.BLOCK": "snow_block_present",
-    "SNOW.INPUT": "snow_engine_inputs_present",
-    "SNOW.PARAMETERS": "snow_parameter_order",
-    "SNOW.STATES": "snow_initial_states_range",
-    "SOIL_OBSERVATION.INCONSISTENT": "soil_observation_consistency",
-    "SPARTACUS.NON_FACET_STORAGE_HEAT": "option_dependencies",
-    "SPARTACUS.OBSERVED_STORAGE_HEAT": "option_dependencies",
-    "SPARTACUS.STEBBS_STORAGE_DISABLED": "option_dependencies",
-    "STEBBS.BLOCKS": "stebbs_blocks_present",
-    "STEBBS.INTERNAL_SHADING.INVALID_MODE": "internal_shading",
-    "STEBBS.PROFILE_INCOMPLETE": "stebbs_ten_minute_profiles_complete",
-    "STEBBS.REDUCTION_FACTOR_SHADING.OUT_OF_RANGE": "internal_shading",
-    "STEBBS.REQUIRED_PARAMETERS": "stebbs_required_parameters",
-    "STRUCTURE.SITES": "site_structure",
-    "STRUCTURE.VERTICAL_LAYER_DIMENSIONS": "vertical_layer_dimensions",
-    "STRUCTURE.VERTICAL_LAYER_INPUT": "vertical_layer_dimensions",
-    "VALIDATOR.INVALID_FIELD_VALUE": "invalid_field_value",
-}
-
-_DISABLED_SCHEME_LEGACY_SUFFIXES = frozenset({
-    "ANTHROPOGENIC_EMISSIONS_CO2",
-    "BUILDING_ARCHETYPE",
-    "STEBBS",
-})
-
-_DLS_FIX_LEGACY_SUFFIXES = frozenset({
-    "ANTHROPOGENIC_EMISSIONS_STARTDLS",
-    "ANTHROPOGENIC_EMISSIONS_ENDDLS",
-})
-
-
-_LEGACY_PREFIX_ALIASES: tuple[tuple[str, str], ...] = (
-    ("C.DEFAULT_APPLIED.", "default_applied"),
-    ("C.CRITICAL_PARAM.", "critical_physics_nulls"),
-    ("C.MISSING_PARAM.", "critical_physics_nulls"),
-    ("ARCHETYPE.", "archetype_properties"),
-    ("LAND_COVER.DRAINAGE.", "drainage_coefficients"),
-)
-
-
-def resolve_legacy_code(code: str) -> str:
-    """Resolve a documented legacy ``A.``/``B.``/``C.`` finding code to its canonical ``rule_id``.
-
-    This is a scoped migration helper (scheduled for removal in gh#2624), not an
-    exhaustive injective mapping across every historical diagnostic code.
-    Ambiguous multi-rule legacy codes (such as ``C.PYDANTIC.VALUE_ERROR``,
-    ``C.CONFIG_CONSISTENCY.ENGINE_CONTRACT``, ``STEBBS.PROFILE_KEYS``,
-    ``LAND_COVER.NULL_DEFAULT``, ``IRRIGATION.NULL_DAY``, ``EMISSIONS.NULL_DAY``,
-    and ``A.``/``B.``/``C.PIPELINE.EXCEPTION``) and unmapped codes are returned
-    unchanged; inspect ``issue.code`` or ``issue.rule_id`` directly on emitted
-    findings instead.
-    """
-    if code in _AMBIGUOUS_LEGACY_CODES:
-        return code
-    resolved = LEGACY_CODE_ALIASES.get(code)
-    if resolved is not None:
-        return resolved
-    for prefix, target in _LEGACY_PREFIX_ALIASES:
-        if code.startswith(prefix):
-            return target
-    for prefix in ("VALIDATOR.RULE_SKIPPED.", "VALIDATOR.RULE_FAILED."):
-        if code.startswith(prefix):
-            return code.removeprefix(prefix).lower()
-    for prefix in ("SCIENCE.", "B.APPLIED_FIX."):
-        if code.startswith(prefix):
-            suffix = code.removeprefix(prefix)
-            if suffix.startswith(("INITIAL_STATES_", "STEBBS_TEMPERATURE_AIR_")):
-                resolved = "initial_state_temperatures"
-            elif suffix.startswith("BUILDING_ARCHETYPE_PROFILE_SETPOINT_"):
-                resolved = "setpoint_cleanup"
-            elif suffix == "GRASS_ALB_ID":
-                resolved = "seasonal_lai_albedo"
-            elif suffix in _DLS_FIX_LEGACY_SUFFIXES:
-                resolved = "dls_timezone_fix"
-            elif suffix in _DISABLED_SCHEME_LEGACY_SUFFIXES or suffix.endswith(
-                "_BIOGENIC_PARAMS"
-            ):
-                resolved = "disabled_scheme_nullification"
-            break
-    return resolved if resolved is not None else code
+        """Return the JSON-serialisable finding representation without phase keys."""
+        return self.to_finding_dict()
 
 
 @dataclass
@@ -437,7 +169,7 @@ class PhaseReport:
                 if rid and rid not in found:
                     found.append(str(rid))
         for issue in self.issues:
-            if issue.verdict == "incomplete" or issue.raw_code.startswith(
+            if issue.verdict == "incomplete" or issue._internal_code.startswith(
                 "VALIDATOR.RULE_FAILED."
             ):
                 rid = issue.rule_id or issue.yaml_path or issue.code
@@ -503,7 +235,7 @@ class PhaseReport:
             if issue.severity != SEVERITY_ERROR
             and (
                 issue.verdict in {"needs_input", "incomplete"}
-                or issue.raw_code.startswith("VALIDATOR.RULE_FAILED.")
+                or issue._internal_code.startswith("VALIDATOR.RULE_FAILED.")
                 or (
                     issue.rule_id is not None
                     and issue.rule_id in rule_level_blocking_ids
@@ -549,7 +281,6 @@ class PhaseReport:
 
     def to_dict(self) -> dict:
         return {
-            "phase": self.phase,
             "status": self.status,
             "issues": [i.to_dict() for i in self.issues],
             "yaml_in": self.yaml_in,
@@ -621,7 +352,7 @@ class ValidationReport:
         )
 
         parse_failed = any(
-            i.raw_code.endswith((".YAML_PARSE_ERROR", ".YAML_NOT_MAPPING", ".FILE_NOT_FOUND"))
+            i._internal_code.endswith((".YAML_PARSE_ERROR", ".YAML_NOT_MAPPING", ".FILE_NOT_FOUND"))
             for i in self.issues
             if i.severity == SEVERITY_ERROR
         )
@@ -754,7 +485,7 @@ class ValidationReport:
             "overall_status": self.overall_status,
             "verdict": self.verdict,
             "findings": self.findings,
-            "phases": [p.to_dict() for p in self.phases],
+            "rule_evaluations": self.rule_evaluations,
         }
 
 
@@ -1062,7 +793,7 @@ def merge_phase_findings(
                     rule_id == "vertical_layer_dimensions"
                     and phases[existing[0]].phase == "A"
                     and phase_rep.phase == "B"
-                    and issue.raw_code != "STRUCTURE.VERTICAL_LAYER_DIMENSIONS"
+                    and issue._internal_code != "STRUCTURE.VERTICAL_LAYER_DIMENSIONS"
                 )
             ):
                 if _promote_duplicate_targets(existing[1], issue):

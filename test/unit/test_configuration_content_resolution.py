@@ -546,7 +546,7 @@ def test_explicit_label_loader_routes(label, release, tmp_path):
             issue
             for issue in result.warnings
             if issue.code == "schema_converted"
-            and issue.raw_code.endswith(".SCHEMA_CONVERTED")
+            and issue._internal_code.endswith(".SCHEMA_CONVERTED")
         ]
         assert len(notices) == 1
         assert notices[0].message.splitlines()[0] == expected_notice
@@ -763,7 +763,7 @@ def test_null_label_current_success_and_legacy_refusal(tmp_path):
             )
             assert not any(
                 issue.code == "schema_converted"
-                or issue.raw_code.endswith(".SCHEMA_CONVERTED")
+                or issue._internal_code.endswith(".SCHEMA_CONVERTED")
                 for issue in report.warnings
             )
 
@@ -880,7 +880,7 @@ def test_qf_wrapper_reference_inference_and_preservation(shape, key, tmp_path):
             issue.message
             for issue in report.warnings
             if issue.code == "schema_converted"
-            and issue.raw_code.endswith(".SCHEMA_CONVERTED")
+            and issue._internal_code.endswith(".SCHEMA_CONVERTED")
         ]
         assert len(notices) == 1
         assert notices[0].splitlines().count(expected_advisory) == 1
@@ -1489,8 +1489,8 @@ def _r9_anchor_chain(kind):
         yaml_upgrade.load_yaml_bounded, upgrade_yaml, SUEWSConfig.from_yaml,
         read_yaml_file, migrate_config_file, check_migration_needed,
         "validate", "staged", "orchestrator", validate_config_against_schema, StyleLedger.from_yaml_text,
-        update_yaml_schema_version, orchestrator.run_phase_a,
-        orchestrator.run_phase_b, orchestrator.run_phase_c,
+        update_yaml_schema_version, orchestrator._run_phase_a,
+        orchestrator._run_phase_b, orchestrator._run_phase_c,
     ],
 )
 def test_r9_before_yaml_construction(tmp_path, monkeypatch, capsys, kind, route):
@@ -1508,9 +1508,9 @@ def test_r9_before_yaml_construction(tmp_path, monkeypatch, capsys, kind, route)
     output = str(tmp_path / "output.yml")
     report = str(tmp_path / "report.txt")
     phases = {
-        orchestrator.run_phase_a: (str(path), None, output, report),
-        orchestrator.run_phase_b: (str(path), str(path), None, output, report, None),
-        orchestrator.run_phase_c: (str(path), output, report),
+        orchestrator._run_phase_a: (str(path), None, output, report),
+        orchestrator._run_phase_b: (str(path), str(path), None, output, report, None),
+        orchestrator._run_phase_c: (str(path), output, report),
     }
     if route in phases:
         result = route(*phases[route], silent=True)
@@ -1530,7 +1530,7 @@ def test_r9_before_yaml_construction(tmp_path, monkeypatch, capsys, kind, route)
         assert path.read_text(encoding="utf-8") == text
         return
     if route in {"validate", "staged"}:
-        args = ["--dry-run"] if route == "validate" else ["-p", "ABC"]
+        args = ["--dry-run"] if route == "validate" else []
         result = CliRunner().invoke(cli, ["validate", *args, "--format", "json", str(path)])
         assert result.exit_code != 0
         assert message in result.output
@@ -1568,7 +1568,7 @@ def test_r9_validate_mapping_before_thaw(kind, monkeypatch):
     report = supy.validate_config(data)
     assert report.verdict == "cannot_run"
     assert [i.code for i in report.errors] == ["invalid_document"]
-    assert [i.raw_code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
+    assert [i._internal_code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
     assert message in report.errors[0].message
 
 
@@ -1587,7 +1587,7 @@ def test_r14_excess_repeats_before_copy(route, monkeypatch):
         report = route({"rows": [row, row, row]})
         assert report.verdict == "cannot_run"
         assert [i.code for i in report.errors] == ["invalid_document"]
-        assert [i.raw_code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
+        assert [i._internal_code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
         assert "aliases expand" in report.errors[0].message
     else:
         with pytest.raises((ValueError, YamlUpgradeError), match="aliases expand"):
@@ -1649,7 +1649,7 @@ def test_r9_validate_yaml(tmp_path, recursive):
     report = supy.validate_config(path)
     assert report.verdict == "cannot_run"
     assert [i.code for i in report.errors] == ["invalid_document"]
-    assert [i.raw_code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
+    assert [i._internal_code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
     assert message in report.errors[0].message
 
 
@@ -1778,7 +1778,7 @@ def test_r9_validation_rejects_indirect_merge_cycle(tmp_path):
     report = supy.validate_config(path)
     assert report.verdict == "cannot_run"
     assert [i.code for i in report.errors] == ["invalid_document"]
-    assert [i.raw_code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
+    assert [i._internal_code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
     assert "recursive alias" in report.errors[0].message
 
 
@@ -2125,7 +2125,7 @@ def test_r20_key_depth_boundary(tmp_path):
     report = validate_config(data)
     assert report.verdict == "cannot_run"
     assert [i.code for i in report.errors] == ["invalid_document"]
-    assert [i.raw_code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
+    assert [i._internal_code for i in report.errors] == ["A.PIPELINE.INVALID_DOCUMENT"]
     assert "nesting depth" in report.errors[0].message
     for route in (matching_releases, to_current_schema, SUEWSConfig.from_dict):
         with pytest.raises((ValueError, YamlUpgradeError), match=r"nesting (?:is too deep|depth)"):

@@ -42,39 +42,30 @@ spin-up workflows, historical timezone settings, or specialist case studies.
 
 ```bash
 # Complete validation, default scientific policy is suggest
-suews-validate config.yml
+suews validate config.yml
 
-# Apply Phase B scientific transformations to output YAML
-suews-validate --science-fixes apply config.yml
+# Apply scientific transformations to output YAML
+suews validate --science-fixes apply config.yml
 
-# Disable Phase B scientific transformation suggestions
-suews-validate --science-fixes off config.yml
-
-# Run individual or combined phases
-suews-validate --pipeline A config.yml
-suews-validate --pipeline B config.yml
-suews-validate --pipeline C config.yml
-suews-validate --pipeline AB config.yml
-suews-validate --pipeline AC config.yml
-suews-validate --pipeline BC config.yml
+# Disable scientific transformation suggestions
+suews validate --science-fixes off config.yml
 ```
 
 ## Python Entry Points
 
 ```python
+from supy.data_model.validation import validate_config
 from supy.data_model.validation.pipeline.orchestrator import (
+    run_pipeline,
     validate_input_file,
     setup_output_paths,
-    run_phase_a,
-    run_phase_b,
-    run_phase_c,
 )
 ```
 
 Direct module use:
 
 ```bash
-python -m supy.data_model.validation.pipeline.orchestrator user_config.yml --phase ABC --mode public
+python -m supy.data_model.validation.pipeline.orchestrator user_config.yml --mode public
 ```
 
 ## Report Sections

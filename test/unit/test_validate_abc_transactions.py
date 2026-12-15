@@ -76,7 +76,7 @@ def _entry_point(route):
 
 def _command(route, source, science, mode="public", out_format="json"):
     command = _entry_point(route)
-    command += [str(source), "-p", "ABC", "--mode", mode, "--science-fixes", science]
+    command += [str(source), "--mode", mode, "--science-fixes", science]
     if out_format == "json":
         command += ["--format", "json"]
     return command
@@ -170,7 +170,7 @@ def _invoke_standalone_click(
 
 
 def _run(route, source, science, mode="public", out_format="json", extra=()):
-    args = [str(source), "-p", "ABC", "--mode", mode, "--science-fixes", science]
+    args = [str(source), "--mode", mode, "--science-fixes", science]
     if out_format == "json":
         args += ["--format", "json"]
     args += list(extra)
@@ -203,16 +203,16 @@ def _snapshot(paths):
 def _success(result, science):
     assert result.returncode == 0, result.stdout + result.stderr
     envelope = json.loads(result.stdout)  # Reject mixed output, not just its last JSON object.
-    assert envelope["status"] == "warning"  # The real sample has Phase B advisories.
+    assert envelope["status"] == "warning"  # The real sample has scientific advisories.
     assert envelope["errors"] == []
-    assert envelope["data"]["phases_run"] == ["A", "B", "C"]
+    assert "phases_run" not in envelope["data"]
     report = envelope["data"]["validation_report"]
     assert report["overall_status"] == "WARNING"
-    assert all(phase["status"] != "FAILED" for phase in report["phases"])
-    issues = report["phases"][1]["issues"]
+    assert "phases" not in report
+    issues = report["findings"]
     assert any(
-        issue.get("legacy_code") == "LAND_COVER.LAND_COVER_EVETR"
-        and issue["code"] == "land_cover"
+        issue["code"] == "land_cover"
+        and "evetr" in (issue.get("yaml_path") or "")
         for issue in issues
     )
     assert any(issue["severity"] == "SUGGESTION" for issue in issues) == (science == "suggest")
@@ -412,8 +412,8 @@ def test_public_abc_table_json_and_rejection_evidence(source, route, out_format,
     assert "Traceback" not in result.stdout + result.stderr
     products = _products(source)
     report = json.loads(products[f"report_{source.stem}.json"])
-    assert [p["phase"] for p in report["phases"]] == ["A", "B", "C"]
-    assert [p["phase"] for p in report["phases"] if p["status"] == "FAILED"] == (["C"] if reject else [])
+    assert "phases" not in report
+    assert report["overall_status"] == ("FAILED" if reject else "WARNING")
     if out_format == "json":
         envelope = json.loads(result.stdout)
         assert envelope["data"]["validation_report"] == report
@@ -422,10 +422,7 @@ def test_public_abc_table_json_and_rejection_evidence(source, route, out_format,
         assert ("Validation failed" if reject else "Validation completed") in result.stdout
     if reject:
         assert b"bogus_extra_param" in products[f"report_{source.stem}.txt"]
-        # The last check that produced a document names the published YAML;
-        # the rejecting check names none, and no workspace is left behind.
-        assert report["phases"][1]["yaml_out"] == str(source.parent / f"updated_{source.name}")
-        assert report["phases"][-1]["yaml_out"] is None
+        assert (source.parent / f"updated_{source.name}").is_file()
     assert not list(source.parent.glob(".suews-validate-*"))
     assert _snapshot(original) == original
 
@@ -441,10 +438,10 @@ def test_public_abc_forcing_option_reaches_shared_phase_a(source, route, forcing
     envelope = json.loads(result.stdout)
     if forcing == "on":
         assert result.returncode == 1
-        assert envelope["data"]["phases_run"] == ["A"]
+        assert "phases_run" not in envelope["data"]
         assert any(
             issue["code"] == "forcing_data"
-            and issue.get("legacy_code") == "A.FORCING"
+            and "legacy_code" not in issue
             and "missing-forcing.txt" in issue["message"]
             for issue in envelope["errors"]
         )
@@ -590,16 +587,16 @@ def test_installed_validator_text_keeps_literal_product_paths(source, encoding):
     )
 
 
-@pytest.mark.parametrize("pipeline", ["C", "ABC"])
+@pytest.mark.parametrize("multi_file", [False, True])
 @pytest.mark.parametrize("encoding", ["cp1252", "utf-8"])
-def test_installed_validator_dry_run_literal_issue_and_filename(source, pipeline, encoding):
+def test_installed_validator_dry_run_literal_issue_and_filename(source, multi_file, encoding):
     rejected = source.with_name("bad[red]\u7ad9.yml")
     payload = _load_sample_dict()
     key = "bad[red]\u7ad9"
     payload["sites"][0]["properties"][key] = 42
     rejected.write_text(yaml.dump(payload, Dumper=_YAML_DUMPER, sort_keys=False), encoding="utf-8")
-    inputs = [source, rejected] if pipeline == "C" else [rejected]
-    result = _encoded_validate(source, [*inputs, "-p", pipeline, "--dry-run"], encoding)
+    inputs = [source, rejected] if multi_file else [rejected]
+    result = _encoded_validate(source, [*inputs, "--dry-run"], encoding)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "Traceback" not in result.stdout + result.stderr
     display = r"bad[red]\u7ad9"
@@ -621,15 +618,15 @@ def test_installed_validator_dry_run_literal_issue_and_filename(source, pipeline
         and display in cells[3]
         for cells in rows
     ), result.stdout
-    summary = "0/1 files valid" if pipeline == "ABC" else "1/2 files valid"
+    summary = "1/2 files valid" if multi_file else "0/1 files valid"
     assert summary in result.stdout
     assert not (source.parent / f"updated_{rejected.name}").exists()
 
 
 def test_installed_validator_legacy_stream_usage_and_public_restriction(source):
-    usage = _encoded_validate(source, [source, "-p", "B", "--dry-run"], "cp1252")
+    usage = _encoded_validate(source, ["--dry-run"], "cp1252")
     assert usage.returncode == 2
-    assert "[X] --dry-run is supported for pipeline C or ABC only" in usage.stdout
+    assert "[X] Provide one or more YAML files for --dry-run" in usage.stdout
     payload = _load_sample_dict()
     payload["model"]["physics"]["stebbs"]["enabled"] = {"value": True}
     source.write_text(yaml.dump(payload, Dumper=_YAML_DUMPER, sort_keys=False), encoding="utf-8")

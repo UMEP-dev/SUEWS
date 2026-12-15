@@ -80,9 +80,9 @@ class TestPhaseA:
         """Explicit null skips the file checks and reports a warning only."""
         report = _run_phase_a(null_config_path, tmp_path)
 
-        codes = {issue.raw_code: issue for issue in report.issues}
-        assert "A.FORCING" not in codes
-        warning = codes["A.FORCING.RUNTIME"]
+        forcing_issues = [i for i in report.issues if i.category == "FORCING"]
+        assert len(forcing_issues) == 1
+        warning = forcing_issues[0]
         assert warning.code == "forcing_data"
         assert warning.severity == "WARNING"
         assert warning.yaml_path == "model.control.forcing.file"
@@ -111,7 +111,6 @@ class TestPhaseA:
 
         forcing_issues = [i for i in report.issues if i.category == "FORCING"]
         assert [i.code for i in forcing_issues] == ["forcing_data"]
-        assert [i.raw_code for i in forcing_issues] == ["A.FORCING"]
         assert forcing_issues[0].severity == "ERROR"
         assert message in forcing_issues[0].message
 

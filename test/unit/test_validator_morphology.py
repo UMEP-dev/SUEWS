@@ -270,7 +270,7 @@ def test_zero_height_or_fai_on_an_active_surface_blocks(
     report, issues = _rule_issues(data)
 
     errors = [i for i in issues if i.severity == "ERROR"]
-    assert [(i.raw_code, i.yaml_path) for i in errors] == [(code, f"{surface}.{field}")]
+    assert [(i.code, i.yaml_path) for i in errors] == [(RULE_ID, f"{surface}.{field}")]
     assert any(e.rule_id == RULE_ID for e in report.errors)
     # A zero bldgh or faibldg suppresses the building geometry warning; a
     # contradiction on the trees leaves it in place.
@@ -317,9 +317,9 @@ def test_negative_height_on_an_active_surface_blocks(surface: str, field: str) -
 
     _, issues = _rule_issues(data)
 
-    errors = [(i.raw_code, i.yaml_path) for i in issues if i.severity == "ERROR"]
+    errors = [(i.code, i.yaml_path) for i in issues if i.severity == "ERROR"]
     assert errors == [
-        ("LAND_COVER.MORPHOLOGY.HEIGHT_NOT_POSITIVE", f"{surface}.{field}")
+        (RULE_ID, f"{surface}.{field}")
     ]
 
 
@@ -339,7 +339,8 @@ def test_contradiction_blocks_through_the_cli_and_apply_changes_nothing(
     report = supy.validate_config(path, forcing="off", science_fixes="apply")
 
     assert result.exit_code != 0, result.output
-    assert "LAND_COVER.MORPHOLOGY.HEIGHT_NOT_POSITIVE" in result.output
+    assert "dectr.height_deciduous_tree" in result.output
+    assert RULE_ID in result.output
     morphology = [i for i in report.issues if i.rule_id == RULE_ID]
     assert [(i.severity, i.yaml_path) for i in morphology if i.severity == "ERROR"] == [
         ("ERROR", "dectr.height_deciduous_tree")
@@ -361,8 +362,8 @@ def test_config_object_input_is_checked_and_the_constructor_bypass_holds() -> No
     report = supy.validate_config(config, mode="dev")
 
     errors = [
-        (i.raw_code, i.yaml_path)
+        (i.code, i.yaml_path)
         for i in report.issues
         if i.rule_id == RULE_ID and i.severity == "ERROR"
     ]
-    assert errors == [("LAND_COVER.MORPHOLOGY.HEIGHT_NOT_POSITIVE", "bldgs.bldgh")]
+    assert errors == [(RULE_ID, "bldgs.bldgh")]

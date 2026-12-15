@@ -1,11 +1,9 @@
 """SUEWS YAML Configuration Processor
 
-Three-phase validation workflow:
+Runs the unified SUEWS configuration validation workflow:
 - Configuration structure check and parameter detection
 - Physics validation and automatic adjustments
 - Configuration consistency validation based on physics options
-
-Supports individual phases (A, B, C) or combined workflows (AB, AC, BC, ABC).
 """
 
 from __future__ import annotations
@@ -416,8 +414,6 @@ def create_consolidated_report(
         print(f"[DEBUG]   phases_run: {phases_run}", file=sys.stderr)
         print(f"[DEBUG]   no_action_messages count: {len(no_action_messages)}", file=sys.stderr)
 
-    phase_str = "".join(phases_run) if phases_run else "Combined"
-
     # Use unified report title for all validation phases
     title = "SUEWS Validation Report"
 
@@ -776,14 +772,12 @@ class ABCOutputError(OSError):
         self.evidence_dir = evidence_dir
 
 
-VALID_PIPELINES = frozenset({"A", "B", "C", "AB", "AC", "BC", "ABC"})
 PipelineResult = ABCPipelineResult
 
 
 def run_pipeline(
     user_yaml_file: str,
     *,
-    pipeline: str = "ABC",
     mode: str = "public",
     forcing: str = "on",
     science_fixes: str = "suggest",
@@ -799,19 +793,13 @@ def run_pipeline(
     checkpoint: object | None = None,
     _prepared_conversion: _StagedConversion | None = None,
 ) -> ABCPipelineResult:
-    """Run any phase combination in private staging, then publish atomically.
+    """Run the unified validation pipeline in private staging, then publish atomically.
 
-    Supports all seven workflows (``A``, ``B``, ``C``, ``AB``, ``AC``, ``BC``,
-    ``ABC``). Phase A receives the original path so config-relative forcing
-    resolves against the source directory; subsequent phases consume only this
+    Structure checks receive the original path so config-relative forcing
+    resolves against the source directory; subsequent stages consume only this
     invocation's staged YAML. Rejections and I/O failures retain staging
     evidence.
     """
-    if pipeline not in VALID_PIPELINES:
-        raise ValueError(
-            f"Unknown validation pipeline {pipeline!r}; expected one of "
-            f"{sorted(VALID_PIPELINES)}"
-        )
     workspace = Path(
         tempfile.mkdtemp(
             prefix=".suews-validate-",
@@ -821,8 +809,7 @@ def run_pipeline(
     try:
         cb = progress or (lambda _message: None)
         if (
-            pipeline == "ABC"
-            and final_yaml_name is None
+            final_yaml_name is None
             and not continue_on_error
             and publish_rejected_yaml
             and not prepend_issues
@@ -846,7 +833,7 @@ def run_pipeline(
             user_yaml_file,
             None,
             workspace,
-            pipeline=pipeline,
+            pipeline="ABC",
             mode=mode,
             forcing=forcing,
             science_fixes=science_fixes,
@@ -878,15 +865,14 @@ def run_abc_pipeline(
     _preloaded_user_data=_PHASE_A_MISSING,
     checkpoint: object | None = None,
 ) -> ABCPipelineResult:
-    """Run ABC once in private staging, then publish the complete output set.
+    """Run the unified validation workflow in private staging, then publish outputs.
 
-    The caller checks input/mode policy. Phase A receives the original path,
-    preserving config-relative forcing; subsequent phases consume only this
-    invocation's generated YAML. Rejections and I/O failures retain evidence.
+    The caller checks input/mode policy. Structure checks receive the original
+    path, preserving config-relative forcing; subsequent stages consume only
+    this invocation's generated YAML. Rejections and I/O failures retain evidence.
     """
     return run_pipeline(
         user_yaml_file,
-        pipeline="ABC",
         mode=mode,
         forcing=forcing,
         science_fixes=science_fixes,
@@ -1024,7 +1010,7 @@ def _run_pipeline_staged(
     _prepared_conversion: _StagedConversion | None = None,
 ) -> ABCPipelineResult:
     """Execute any phase combination within one invocation staging directory."""
-    from .report_schema import merge_phase_findings, rewrite_written_paths
+    from .report_schema import merge_phase_findings
     from ..readiness import (
         evaluate_runtime_readiness_for_config,
     )
@@ -1104,7 +1090,7 @@ def _run_pipeline_staged(
     phase_a_invalid_fields: dict[str, Any] = {}
     if "A" in phases_requested and not conversion_failed:
         progress("Configuration structure check...")
-        phase_a_report = run_phase_a(
+        phase_a_report = _run_phase_a(
             user_yaml_file,
             standard_yaml_file,
             uptodate_file,
@@ -1123,7 +1109,6 @@ def _run_pipeline_staged(
             ),
             _invalid_fields_out=phase_a_invalid_fields,
             _written_switch_paths=effective_written_paths,
-            _internal=True,
         )
         reports.append(phase_a_report)
         source_yaml = uptodate_file
@@ -1159,7 +1144,7 @@ def _run_pipeline_staged(
             and science_fixes == "apply"
             else science_fixes
         )
-        phase_b_report = run_phase_b(
+        phase_b_report = _run_phase_b(
             user_yaml_file,
             current_input,
             standard_yaml_file,
@@ -1172,7 +1157,6 @@ def _run_pipeline_staged(
             silent=True,
             science_fixes=effective_science_fixes,
             _written_switch_paths=effective_written_paths,
-            _internal=True,
         )
         if phase_a_ran:
             combine_vertical_checks(phase_a_report, phase_b_report)
@@ -1200,7 +1184,7 @@ def _run_pipeline_staged(
         progress("Configuration consistency check...")
         upstream_failed = any(r.has_errors for r in reports)
         c_staged_yaml = str(workspace / f"updatedC_{basename}")
-        phase_c_report = run_phase_c(
+        phase_c_report = _run_phase_c(
             current_input,
             c_staged_yaml,
             report_c_file,
@@ -1211,7 +1195,6 @@ def _run_pipeline_staged(
             _source_label=conversion.source_label,
             _entry_prepared=True,
             _written_switch_paths=effective_written_paths,
-            _internal=True,
         )
         reports.append(phase_c_report)
         merge_phase_findings(reports)
@@ -1326,7 +1309,7 @@ def _run_pipeline_staged(
         and not extra_issues
         and not combined_invalid
         and not any(
-            i.raw_code.startswith("VALIDATOR.RULE_SKIPPED.") for i in reports[0].issues
+            i._internal_code.startswith("VALIDATOR.RULE_SKIPPED.") for i in reports[0].issues
         )
         and Path(report_a_file).is_file()
     ):
@@ -1564,7 +1547,7 @@ def create_final_user_files(user_yaml_file: str, source_yaml: str, source_report
     return final_yaml, final_report
 
 
-def run_phase_a(
+def _run_phase_a(
     user_yaml_file: str,
     standard_yaml_file: str | None,
     uptodate_file: str,
@@ -1580,23 +1563,18 @@ def run_phase_a(
     _publication_text=_PHASE_A_MISSING,
     _invalid_fields_out: dict[str, Any] | None = None,
     _written_switch_paths: Mapping[str, str] | None = None,
-    _internal: bool = False,
 ) -> "PhaseReport":
-    """Execute Phase A: Configuration structure checks and parameter updates.
+    """Execute internal structure-check stage and parameter updates.
 
-    Returns the structured ``PhaseReport`` from this phase. Use
+    Returns the structured ``PhaseReport`` from this stage. Use
     ``phase_report.has_errors`` to gate downstream work.
     """
-    from .renderers import warn_legacy_phase_deprecation
     from .report_schema import (
         Issue,
         JSON_REPORT_WRITER,
         PhaseReport,
         SEVERITY_ERROR,
     )
-
-    if not _internal:
-        warn_legacy_phase_deprecation("run_phase_a()", stacklevel=2)
 
     if not silent:
         print("Configuration structure check...")
@@ -1671,7 +1649,7 @@ def run_phase_a(
         if not Path(uptodate_file).is_file():
             phase_report.yaml_out = None
         if _invalid_fields_out is None and any(
-            issue.raw_code
+            issue._internal_code
             in {
                 "VALIDATOR.INVALID_FIELD_VALUE",
                 "VALIDATOR.RULE_SKIPPED.VERTICAL_LAYER_DIMENSIONS",
@@ -1702,7 +1680,7 @@ def run_phase_a(
     return phase_report
 
 
-def run_phase_b(
+def _run_phase_b(
     user_yaml_file: str,
     uptodate_file: str,
     standard_yaml_file: str | None,
@@ -1716,23 +1694,18 @@ def run_phase_b(
     science_fixes: str = "suggest",
     *,
     _written_switch_paths: Mapping[str, str] | None = None,
-    _internal: bool = False,
 ) -> "PhaseReport":
-    """Execute Phase B: physics validation and optional scientific fixes.
+    """Execute internal scientific checks and optional scientific fixes.
 
-    Returns the structured ``PhaseReport`` from this phase. Use
+    Returns the structured ``PhaseReport`` from this stage. Use
     ``phase_report.has_errors`` to gate downstream work.
     """
-    from .renderers import warn_legacy_phase_deprecation
     from .report_schema import (
         Issue,
         JSON_REPORT_WRITER,
         PhaseReport,
         SEVERITY_ERROR,
     )
-
-    if not _internal:
-        warn_legacy_phase_deprecation("run_phase_b()", stacklevel=2)
 
     try:
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
@@ -1804,7 +1777,7 @@ def run_phase_b(
     return phase_report
 
 
-def run_phase_c(
+def _run_phase_c(
     input_yaml_file: str,
     pydantic_yaml_file: str,
     pydantic_report_file: str,
@@ -1819,9 +1792,8 @@ def run_phase_c(
     _source_label: str | None = None,
     _entry_prepared: bool = False,
     _written_switch_paths: Mapping[str, str] | None = None,
-    _internal: bool = False,
 ) -> PhaseReport:
-    """Execute single-pass Phase C validation and return the structured ``PhaseReport``.
+    """Execute internal consistency validation and return the structured ``PhaseReport``.
 
     Calls :func:`validate_phase_c` once (preserving ``_yaml_raw`` completeness
     checks, structured ``ValidationError`` entries, explicit critical-null
@@ -1831,11 +1803,8 @@ def run_phase_c(
     directly from structured issues, and writes the JSON sidecar.
     """
     from .consistency_checks import validate_phase_c
-    from .renderers import render_text_report, warn_legacy_phase_deprecation
+    from .renderers import render_text_report
     from .report_schema import JSON_REPORT_WRITER, PhaseReport
-
-    if not _internal:
-        warn_legacy_phase_deprecation("run_phase_c()", stacklevel=2)
 
     result = validate_phase_c(
         input_yaml_file,
@@ -1999,24 +1968,14 @@ def copy_yaml_with_standard_header(source_file: str, dest_file: str) -> None:
 
 
 def main():
-    """Main entry point for Phase A-B-C workflow."""
+    """Main entry point for unified SUEWS YAML validation."""
     parser = argparse.ArgumentParser(
-        description="SUEWS YAML Configuration Processor - Phase A, B, and/or C workflow",
+        description="SUEWS YAML Configuration Processor",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  python suews_yaml_processor.py user.yml                        # Run complete A→B→C workflow (default, public mode)
-  python suews_yaml_processor.py user.yml --phase A              # Run Phase A only
-  python suews_yaml_processor.py user.yml --phase AB             # Run A→B workflow
-  python suews_yaml_processor.py user.yml --phase C              # Run Phase C only (consistency checks)
-  python suews_yaml_processor.py user.yml --phase BC             # Run complete B→C workflow
-  python suews_yaml_processor.py user.yml --mode dev             # Run full validation in dev mode (available)
-  python suews_yaml_processor.py user.yml --phase A --mode public  # Run Phase A in public mode (explicit)
-
-Phases:
-  Phase A: Configuration structure checks and parameter updates
-  Phase B: Physics validation checks and optional scientific initialisation updates
-  Phase C: Configuration consistency checks based on model physics options
+  python suews_yaml_processor.py user.yml                # Run full validation (default, public mode)
+  python suews_yaml_processor.py user.yml --mode dev     # Run full validation in dev mode
 
 Modes:
   public: Standard validation mode with user-friendly messaging (default)
@@ -2025,14 +1984,6 @@ Modes:
     )
 
     parser.add_argument("yaml_file", help="Input YAML configuration file")
-
-    parser.add_argument(
-        "--phase",
-        "-p",
-        choices=["A", "B", "C", "AB", "AC", "BC", "ABC"],
-        default="ABC",
-        help="Phase to run: A (structure check), B (physics validation), C (consistency check), AB (A->B workflow), AC (A->C), BC (B->C), or ABC (complete workflow, default)",
-    )
 
     parser.add_argument(
         "--mode",
@@ -2046,12 +1997,11 @@ Modes:
         "--science-fixes",
         choices=["suggest", "apply", "off"],
         default="suggest",
-        help="Handle Phase B scientific transformations: suggest, apply, or off (default: suggest)",
+        help="Handle scientific transformations: suggest, apply, or off (default: suggest)",
     )
 
     args = parser.parse_args()
     user_yaml_file = args.yaml_file
-    phase = args.phase
     mode = args.mode
     science_fixes = args.science_fixes
 
@@ -2063,21 +2013,10 @@ Modes:
         entry_text = []
         user_yaml_file = validate_input_file(user_yaml_file, text_out=entry_text)
 
-        # Print workflow header (after variables are defined)
-        phase_desc = {
-            "A": "Phase A",
-            "B": "Phase B",
-            "C": "Phase C",
-            "AB": "Phase AB",
-            "AC": "Phase AC",
-            "BC": "Phase BC",
-            "ABC": "Full Validation",
-        }
         print(f"==================================")
         print(f"SUEWS YAML Configuration Processor")
         print(f"==================================")
         print(f"YAML user file: {user_yaml_file}")
-        print(f"Processor Selected Mode: {phase_desc[phase]}")
         print(
             f"User Mode: {'Developer' if internal_mode.lower() == 'dev' else 'Public'}"
         )
@@ -2085,7 +2024,7 @@ Modes:
         print()
 
         conversion = _convert_staged_input(
-            user_yaml_file, _PHASE_A_MISSING, first_phase=phase[0], source_text=entry_text[0]
+            user_yaml_file, _PHASE_A_MISSING, first_phase="A", source_text=entry_text[0]
         )
         if internal_mode.lower() == "public" and conversion.error is None:
             from ..engine import check_public_mode_restrictions
@@ -2114,11 +2053,10 @@ Modes:
 
         result = run_pipeline(
             user_yaml_file,
-            pipeline=phase,
             mode=internal_mode,
             science_fixes=science_fixes,
             progress=print,
-            publish_rejected_yaml=phase not in {"B", "C"},
+            publish_rejected_yaml=True,
             _prepared_conversion=conversion,
         )
         if result.cleanup_warning:

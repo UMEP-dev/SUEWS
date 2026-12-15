@@ -1486,8 +1486,6 @@ class TestPublicConsumerVerification:
             suews_cli,
             [
                 "validate",
-                "-p",
-                "A",
                 "--forcing",
                 "off",
                 "--format",
@@ -1546,15 +1544,15 @@ class TestPublicConsumerVerification:
         }
         _write_yaml(neg_yaml, neg_data)
 
-        # ACT: invoke shipped top-level ``suews validate -p C --format json``
+        # ACT: invoke shipped top-level ``suews validate --format json``
         runner = CliRunner()
         pos_result = runner.invoke(
             suews_cli,
-            ["validate", "-p", "C", "--format", "json", str(pos_yaml)],
+            ["validate", "--forcing", "off", "--format", "json", str(pos_yaml)],
         )
         neg_result = runner.invoke(
             suews_cli,
-            ["validate", "-p", "C", "--format", "json", str(neg_yaml)],
+            ["validate", "--forcing", "off", "--format", "json", str(neg_yaml)],
         )
 
         # ASSERT: positive passes with JSON envelope, negative fails naming bldgh

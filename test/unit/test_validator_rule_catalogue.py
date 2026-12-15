@@ -172,7 +172,7 @@ def _non_pass_rule_issues(report: ValidationReport, rule_id: str) -> list[Any]:
 
 
 def _matches(issue: Any, severity: str, code: str) -> bool:
-    raw = issue.raw_code
+    raw = issue._internal_code
     return issue.severity == severity and (
         raw == code or raw.startswith(code + ",")
     )
@@ -510,7 +510,7 @@ def _forcing_missing_reports(
     report = supy.validate_config(cfg_path, forcing="on", science_fixes="off")
     forcing_hits = _rule_issues(report, "forcing_data")
     assert forcing_hits and {i.code for i in forcing_hits} == {"forcing_data"}
-    assert {i.legacy_code for i in forcing_hits} == {"A.FORCING"}
+    assert {i._internal_code for i in forcing_hits} == {"A.FORCING"}
     return report
 
 
@@ -531,11 +531,36 @@ def _forcing_off_skipped(
 def _critical_physics_missing_reports(
     _tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
 ) -> ValidationReport:
-    """Missing critical physics reports via ``critical_physics_nulls`` when schema_completeness is bypassed."""
+    """Missing critical physics reports via ``critical_physics_nulls`` directly."""
     data = _load_sample_dict()
     _physics(data).pop("net_radiation")
-    with pytest.warns(DeprecationWarning, match="next formal release"):
-        return supy.validate_config(data, mode="dev", pipeline="C")
+    return _consistency_kernel_report(data)
+
+
+def _consistency_kernel_report(data: dict[str, Any]) -> ValidationReport:
+    """Run the consistency kernel directly to observe rules deduplicated in full runs."""
+    from supy.data_model.validation.pipeline import consistency_checks, report_schema
+
+    res = consistency_checks.validate_phase_c(
+        None,
+        raw_data=data,
+        check_missing_critical_physics=True,
+        _entry_prepared=True,
+    )
+    phase_rep = report_schema.PhaseReport(
+        phase="C",
+        issues=res.issues,
+        extra={"rule_evaluations": [r.to_dict() for r in res.rule_evaluations]},
+    )
+    return ValidationReport(phases=[phase_rep])
+
+
+def _land_cover_sum_kernel_reports(
+    _tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+) -> ValidationReport:
+    data = _load_sample_dict()
+    _bump_paved_sfr(0.2)(data)
+    return _consistency_kernel_report(data)
 
 
 def _run_period_outside_forcing_reports(
@@ -563,7 +588,7 @@ def _restart_missing_checkpoint_reports(
         checkpoint=tmp_path / "missing_checkpoint.json",
     )
     restart_hits = _rule_issues(report, "restart_readiness")
-    assert [(i.code, i.legacy_code, i.yaml_path) for i in restart_hits] == [
+    assert [(i.code, i._internal_code, i.yaml_path) for i in restart_hits] == [
         ("restart_readiness", "C.RUNTIME.RESTART_INVALID", "checkpoint")
     ]
     return report
@@ -1371,10 +1396,10 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         applies_quiet=_QUIET_DEFAULT,
     ),
     "land_cover_sum_kernel": RuleCaseSpec(
-        # gh#2681: in pipeline="ABC", Phase C's land_cover_sum_kernel merges
-        # into Phase B's land_cover finding by (rule_id, path); exercise the
-        # Phase C kernel rule directly via pipeline="C".
-        reports=_run_in_memory(_bump_paved_sfr(0.2), kwargs={"pipeline": "C"}),
+        # gh#2681: in the unified pipeline, land_cover_sum_kernel merges
+        # into the land_cover finding by (rule_id, path); exercise the
+        # consistency kernel rule directly.
+        reports=_land_cover_sum_kernel_reports,
         severity="ERROR",
         code="C.LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR",
         verdict="cannot_run",
@@ -1645,22 +1670,19 @@ def test_every_catalogue_rule_reports_applies_quietly_and_respects_guards(
             assert skip_record["blocks"] is False, (rule_id, idx, skip_record)
 
 
-def test_critical_physics_nulls_and_sum_kernel_fire_in_consistency_only_runs() -> None:
-    """Consistency-only runs (deprecated ``pipeline='C'``) also report missing physics and bad sums."""
+def test_critical_physics_nulls_and_sum_kernel_fire_in_consistency_kernel() -> None:
+    """Consistency kernel reports missing critical physics and bad surface-fraction sums."""
     missing_physics = _load_sample_dict()
     _physics(missing_physics).pop("net_radiation")
     bad_sum = _load_sample_dict()
     _props(bad_sum)["land_cover"]["paved"]["sfr"] = {"value": 0.9}
 
-    with pytest.warns(DeprecationWarning, match="next formal release"):
-        rep_null = supy.validate_config(missing_physics, mode="dev", pipeline="C")
-    with pytest.warns(DeprecationWarning, match="next formal release"):
-        rep_sum = supy.validate_config(bad_sum, mode="dev", pipeline="C")
-    with pytest.warns(DeprecationWarning, match="next formal release"):
-        rep_clean = supy.validate_config(_load_sample_dict(), mode="dev", pipeline="C")
+    rep_null = _consistency_kernel_report(missing_physics)
+    rep_sum = _consistency_kernel_report(bad_sum)
+    rep_clean = _consistency_kernel_report(_load_sample_dict())
 
     null_hits = _rule_issues(rep_null, "critical_physics_nulls")
-    assert [(i.severity, i.code, i.legacy_code, i.yaml_path) for i in null_hits] == [
+    assert [(i.severity, i.code, i._internal_code, i.yaml_path) for i in null_hits] == [
         ("ERROR", "critical_physics_nulls", "C.MISSING_PARAM.NET_RADIATION", "model.physics.net_radiation")
     ]
     assert _evaluation(rep_null, "critical_physics_nulls")["blocks"] is True
@@ -1669,7 +1691,7 @@ def test_critical_physics_nulls_and_sum_kernel_fire_in_consistency_only_runs() -
     sum_hits = _rule_issues(rep_sum, "land_cover_sum_kernel")
     assert sum_hits and all(i.severity == "ERROR" for i in sum_hits)
     assert {i.code for i in sum_hits} == {"land_cover_sum_kernel"}
-    assert {i.legacy_code for i in sum_hits} == {"C.LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"}
+    assert {i._internal_code for i in sum_hits} == {"C.LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"}
     assert "1.4700" in sum_hits[0].message
     assert _evaluation(rep_sum, "land_cover_sum_kernel")["blocks"] is True
 

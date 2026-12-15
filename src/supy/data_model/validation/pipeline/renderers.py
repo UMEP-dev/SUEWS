@@ -8,8 +8,6 @@ scraping intermediate ``.txt`` files via regular expressions or line parsers.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any
-import warnings
 
 from .report_schema import (
     SEVERITY_APPLIED_FIX,
@@ -25,38 +23,6 @@ from .report_writer import STOPPING_PHASE_PREFIX, VALIDATION_PHASE_NAMES
 
 REPORT_TITLE = "SUEWS Validation Report"
 _BORDER = "# " + "=" * 50
-
-LEGACY_PHASE_DEPRECATION_MESSAGE = (
-    "{surface} is deprecated and will be removed in the next formal release. "
-    "Legacy phase selectors (A/B/C), phase error codes (PHASE_X_FAILED), and "
-    "phase-shaped validation outputs remain only as a compatibility layer; "
-    "migrate to the unified validator (`supy.validate_config` / `suews validate`) "
-    "and its two-level readiness verdict (`config_runnable` / `run_ready`)."
-)
-
-PHASE_FAILURE_ERROR_CODES: dict[str, str] = {
-    "A": "PHASE_A_FAILED",
-    "B": "PHASE_B_FAILED",
-    "C": "PHASE_C_FAILED",
-}
-
-
-def warn_legacy_phase_deprecation(surface: str, *, stacklevel: int = 2) -> None:
-    """Emit a ``DeprecationWarning`` for explicit legacy phase-shaped usage.
-
-    Parameters
-    ----------
-    surface : str
-        Human-readable label describing the deprecated flag, helper, or output surface.
-    stacklevel : int, default 2
-        Stack level relative to the caller of :func:`warn_legacy_phase_deprecation`
-        (incremented by 1 internally so the warning attributes to the external caller).
-    """
-    warnings.warn(
-        LEGACY_PHASE_DEPRECATION_MESSAGE.format(surface=surface),
-        DeprecationWarning,
-        stacklevel=stacklevel + 1,
-    )
 
 _PHASE_PASS_MESSAGES: dict[str, str] = {
     "A": "Configuration structure check passed",
@@ -101,8 +67,8 @@ def _render_action_needed(issues: list[Issue]) -> list[str]:
     phase_c = [i for i in issues if i.phase == "C"]
 
     if phase_a:
-        phase_a_forcing = [i for i in phase_a if i.raw_code == "A.FORCING"]
-        phase_a_other = [i for i in phase_a if i.raw_code != "A.FORCING"]
+        phase_a_forcing = [i for i in phase_a if i._internal_code == "A.FORCING"]
+        phase_a_other = [i for i in phase_a if i._internal_code != "A.FORCING"]
         if phase_a_forcing:
             lines.append(
                 f"- Found ({len(phase_a_forcing)}) forcing data validation error(s):"
@@ -148,15 +114,15 @@ def _render_review_advised(issues: list[Issue]) -> list[str]:
     """Render all non-blocking ``WARNING`` issues grouped by phase."""
     lines: list[str] = []
     a_missing = [
-        i for i in issues if i.phase == "A" and i.raw_code == "A.MISSING_PARAM"
+        i for i in issues if i.phase == "A" and i._internal_code == "A.MISSING_PARAM"
     ]
     a_extra = [
-        i for i in issues if i.phase == "A" and i.raw_code == "A.EXTRA_PARAM"
+        i for i in issues if i.phase == "A" and i._internal_code == "A.EXTRA_PARAM"
     ]
     a_other = [
         i
         for i in issues
-        if i.phase == "A" and i.raw_code not in {"A.MISSING_PARAM", "A.EXTRA_PARAM"}
+        if i.phase == "A" and i._internal_code not in {"A.MISSING_PARAM", "A.EXTRA_PARAM"}
     ]
     b_warnings = [i for i in issues if i.phase == "B"]
     c_warnings = [i for i in issues if i.phase == "C"]
@@ -342,50 +308,3 @@ def render_text_report(
     lines.append(_BORDER)
     rendered = "\n".join(lines) + "\n"
     return rendered.encode("ascii", "backslashreplace").decode("ascii")
-
-
-def render_phase_compat_report(
-    report: ValidationReport | PhaseReport | Sequence[PhaseReport],
-    *,
-    mode: str = "public",
-    science_fixes: str = "suggest",
-    _internal: bool = False,
-) -> str:
-    """Render a legacy phase-compatible ASCII report and warn on external calls.
-
-    Preserves ``# Validation stopped at:``, legacy headings, and section structure
-    for downstream consumers (UMEP, SUEWS-MCP, existing tests) while emitting a
-    ``DeprecationWarning`` when invoked directly (Decision 38).
-    """
-    if not _internal:
-        warn_legacy_phase_deprecation("render_phase_compat_report()", stacklevel=2)
-    return render_text_report(report, mode=mode, science_fixes=science_fixes)
-
-
-def render_phase_compat_dict(
-    report: ValidationReport | PhaseReport | Sequence[PhaseReport],
-    *,
-    _internal: bool = False,
-) -> dict[str, Any]:
-    """Render a legacy phase-shaped dictionary with ``phases`` and ``PHASE_X_FAILED``.
-
-    Preserves the ``phases`` key, ``PHASE_X_FAILED`` failure code, and
-    ``stopping_stage`` compatibility fields while emitting a ``DeprecationWarning``
-    when invoked directly (Decision 38).
-    """
-    if not _internal:
-        warn_legacy_phase_deprecation("render_phase_compat_dict()", stacklevel=2)
-    val_report = (
-        report
-        if isinstance(report, ValidationReport)
-        else ValidationReport(phases=_normalise_phases(report))
-    )
-    failed_phase = next((p.phase for p in val_report.phases if p.has_errors), None)
-    payload = val_report.to_dict()
-    payload["phase_error_code"] = (
-        PHASE_FAILURE_ERROR_CODES.get(failed_phase) if failed_phase is not None else None
-    )
-    payload["stopping_stage"] = (
-        VALIDATION_PHASE_NAMES.get(failed_phase) if failed_phase is not None else None
-    )
-    return payload

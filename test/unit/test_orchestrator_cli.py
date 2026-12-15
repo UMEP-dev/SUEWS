@@ -72,7 +72,7 @@ def _evidence(tmp_path):
 
 
 def _run_module_inprocess(
-    monkeypatch, capsys, path, mode="dev", phase="ABC", science_fixes="suggest"
+    monkeypatch, capsys, path, mode="dev", science_fixes="suggest"
 ):
     """Invoke ``orchestrator.main()`` directly in-process with argv/cwd isolated."""
     from supy.data_model.validation.pipeline import orchestrator
@@ -86,8 +86,6 @@ def _run_module_inprocess(
             str(path),
             "--mode",
             mode,
-            "--phase",
-            phase,
             "--science-fixes",
             science_fixes,
         ],
@@ -103,7 +101,7 @@ def _run_module_inprocess(
 
 
 def _run_module_subprocess(
-    path, mode="dev", phase="ABC", science_fixes="suggest", hash_seed=None
+    path, mode="dev", science_fixes="suggest", hash_seed=None
 ):
     """Run ``python -m supy.data_model.validation.pipeline.orchestrator`` in a subprocess."""
     env = os.environ.copy()
@@ -112,7 +110,7 @@ def _run_module_subprocess(
     return subprocess.run(
         [
             sys.executable, "-m", "supy.data_model.validation.pipeline.orchestrator",
-            str(path), "--mode", mode, "--phase", phase,
+            str(path), "--mode", mode,
             "--science-fixes", science_fixes,
         ],
         cwd=path.parent, capture_output=True, text=True, check=False, timeout=180, env=env,
@@ -146,17 +144,16 @@ def test_module_cli_subprocess_smoke(tmp_path, sample_config, valid, expected_co
 
 
 @pytest.mark.parametrize("mode", ["public", "dev"])
-@pytest.mark.parametrize("phase", ["AB", "ABC"])
 @pytest.mark.parametrize("science_fixes", ["suggest", "apply", "off"])
 @pytest.mark.parametrize("warning_only", [False, True])
 def test_module_cli_runs_phases_and_preserves_science_mode(
-    tmp_path, sample_config, monkeypatch, capsys, mode, phase, science_fixes, warning_only
+    tmp_path, sample_config, monkeypatch, capsys, mode, science_fixes, warning_only
 ):
-    """Phase B must run and apply corrections only when explicitly requested."""
+    """Scientific checks must run and apply corrections only when explicitly requested."""
     path = sample_config
     payload = _load_sample_dict()
     land_cover = payload["sites"][0]["properties"]["land_cover"]
-    # A small fraction-sum discrepancy is a real Phase B correction.
+    # A small fraction-sum discrepancy is a real scientific correction.
     land_cover["paved"]["sfr"]["value"] -= 0.00005
     original_sum = sum(
         surface["sfr"]["value"] for surface in land_cover.values() if "sfr" in surface
@@ -167,13 +164,12 @@ def test_module_cli_runs_phases_and_preserves_science_mode(
         )
     path.write_text(_dump_yaml(payload), encoding="utf-8")
 
-    result = _run_module_inprocess(monkeypatch, capsys, path, mode, phase, science_fixes)
+    result = _run_module_inprocess(monkeypatch, capsys, path, mode, science_fixes)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Unexpected error" not in result.stdout
     assert "Configuration structure check..." in result.stdout
     assert "Physics validation check..." in result.stdout
-    if phase == "ABC":
-        assert "Configuration consistency check..." in result.stdout
+    assert "Configuration consistency check..." in result.stdout
     updated_path = tmp_path / "updated_sample_config.yml"
     assert updated_path.is_file()
     updated = _load_yaml(updated_path.read_text(encoding="utf-8"))
@@ -194,20 +190,19 @@ def test_module_cli_runs_phases_and_preserves_science_mode(
     if warning_only:
         assert "emission_factor_co2_fuel" in report
 
-    if phase == "ABC":
-        sidecar = json.loads(report_path.with_suffix(".json").read_text(encoding="utf-8"))
-        assert [p["phase"] for p in sidecar["phases"]] == ["A", "B", "C"]
-        assert all(p["status"] != "FAILED" for p in sidecar["phases"])
-        b_issues = sidecar["phases"][1]["issues"]
-        if science_fixes == "suggest":
-            assert any(i["severity"] == "SUGGESTION" for i in b_issues)
-        elif science_fixes == "apply":
-            assert "## APPLIED UPDATES" in report
-            assert any(i["severity"] == "APPLIED_FIX" for i in b_issues)
-        else:
-            assert not any(
-                i["severity"] in {"SUGGESTION", "APPLIED_FIX"} for i in b_issues
-            )
+    sidecar = json.loads(report_path.with_suffix(".json").read_text(encoding="utf-8"))
+    assert "phases" not in sidecar
+    assert sidecar["overall_status"] != "FAILED"
+    findings = sidecar["findings"]
+    if science_fixes == "suggest":
+        assert any(i["severity"] == "SUGGESTION" for i in findings)
+    elif science_fixes == "apply":
+        assert "## APPLIED UPDATES" in report
+        assert any(i["severity"] == "APPLIED_FIX" for i in findings)
+    else:
+        assert not any(
+            i["severity"] in {"SUGGESTION", "APPLIED_FIX"} for i in findings
+        )
 
 
 @pytest.mark.parametrize("mode", ["public", "dev"])
@@ -244,13 +239,12 @@ def test_module_abc_c_rejection_keeps_diagnosis_and_last_b_yaml(
         _evidence(tmp_path) / "updatedB_sample_config.yml"
     ).read_bytes()
     sidecar = json.loads((tmp_path / "report_sample_config.json").read_text(encoding="utf-8"))
-    assert [p["phase"] for p in sidecar["phases"]] == ["A", "B", "C"]
-    assert [p["phase"] for p in sidecar["phases"] if p["status"] == "FAILED"] == ["C"]
+    assert sidecar["overall_status"] == "FAILED"
+    assert "phases" not in sidecar
     assert any(
         i["code"] == "pydantic_model"
-        and str(i.get("legacy_code", "")).startswith("C.PYDANTIC")
-        and "bogus_extra_param" in i["yaml_path"]
-        for i in sidecar["phases"][2]["issues"]
+        and "bogus_extra_param" in (i.get("yaml_path") or "")
+        for i in sidecar["findings"]
     )
 
 
@@ -295,10 +289,9 @@ def test_module_abc_stops_at_first_failure(
     assert "## ACTION NEEDED" in report
     assert ("net_radiation" if failed_phase == "A" else "sfr") in report
     sidecar = json.loads((tmp_path / "report_sample_config.json").read_text(encoding="utf-8"))
-    assert [p["phase"] for p in sidecar["phases"]] == (
-        ["A"] if failed_phase == "A" else ["A", "B"]
-    )
-    assert sidecar["phases"][-1]["status"] == "FAILED"
+    assert sidecar["overall_status"] == "FAILED"
+    assert "phases" not in sidecar
+    assert any(i["severity"] == "ERROR" for i in sidecar["findings"])
     assert (tmp_path / "updated_sample_config.yml").read_bytes() == (
         _evidence(tmp_path) / "updatedA_sample_config.yml"
     ).read_bytes()
@@ -377,14 +370,14 @@ def test_module_abc_repeat_run_updates_canonical_outputs(
             payload["sites"][0]["properties"]["land_cover"]["paved"]["sfr"]["value"], abs=1e-10
         )
         sidecar = json.loads((tmp_path / "report_sample_config.json").read_text(encoding="utf-8"))
-        assert [p["phase"] for p in sidecar["phases"]] == ["A", "B", "C"]
-        assert all(p["status"] != "FAILED" for p in sidecar["phases"])
+        assert sidecar["overall_status"] != "FAILED"
+        assert "phases" not in sidecar
         report = (tmp_path / "report_sample_config.txt").read_text(encoding="utf-8")
         assert "Validation stopped at:" not in report
         if run and changed_input:
             assert "sfr" in report
-            assert any(i["severity"] == "SUGGESTION" and "sfr" in i["yaml_path"]
-                       for i in sidecar["phases"][1]["issues"])
+            assert any(i["severity"] == "SUGGESTION" and "sfr" in (i.get("yaml_path") or "")
+                       for i in sidecar["findings"])
         assert {path.name for path in tmp_path.iterdir()} - before == {
             "report_sample_config.txt", "report_sample_config.json", "updated_sample_config.yml",
         }
@@ -404,12 +397,10 @@ def test_module_abc_malformed_input_retains_diagnostic_without_yaml(
     assert "Updated YAML:" not in result.stdout
     sidecar = json.loads((tmp_path / "report_malformed.json").read_text(encoding="utf-8"))
     assert sidecar["overall_status"] == "FAILED"
-    assert [phase["phase"] for phase in sidecar["phases"]] == ["A"]
-    phase = sidecar["phases"][0]
-    assert phase["yaml_out"] is None
+    assert "phases" not in sidecar
     report = (tmp_path / "report_malformed.txt").read_text(encoding="utf-8")
     assert "Validation stopped at: Completeness Check" in report
-    assert all(issue["message"] in report for issue in phase["issues"])
+    assert all(issue["message"] in report for issue in sidecar["findings"])
     assert not (tmp_path / "updated_malformed.yml").exists()
 
 
@@ -554,8 +545,8 @@ def test_module_abc_malformed_rerun_does_not_advertise_stale_yaml(
     assert not (tmp_path / "updated_sample_config.yml").exists()
     sidecar = json.loads((tmp_path / "report_sample_config.json").read_text(encoding="utf-8"))
     assert sidecar["overall_status"] == "FAILED"
-    assert len(sidecar["phases"]) == 1
-    assert sidecar["phases"][0]["yaml_out"] is None
+    assert "phases" not in sidecar
+    assert any(i["severity"] == "ERROR" for i in sidecar["findings"])
     assert "Validation stopped at: Completeness Check" in (
         tmp_path / "report_sample_config.txt"
     ).read_text(encoding="utf-8")
@@ -586,7 +577,7 @@ def _hash_seed_snapshots(tmp_path_factory):
         "        os.chdir(workdir)\n"
         "        sys.argv = [\n"
         "            'orchestrator', str(workdir / 'sample_config.yml'),\n"
-        "            '--mode', mode, '--phase', 'ABC', '--science-fixes', science,\n"
+        "            '--mode', mode, '--science-fixes', science,\n"
         "        ]\n"
         "        rc = orchestrator.main()\n"
         "        if rc != 0:\n"
@@ -703,7 +694,8 @@ def test_module_abc_cleanup_failure_keeps_published_success(
         payload["sites"][0]["properties"]["land_cover"]["paved"]["sfr"]["value"], abs=1e-10
     )
     report = json.loads((tmp_path / "report_sample_config.json").read_text(encoding="utf-8"))
-    assert all(phase["status"] != "FAILED" for phase in report["phases"])
+    assert report["overall_status"] != "FAILED"
+    assert "phases" not in report
     published = {path.name: path.read_bytes() for path in tmp_path.glob("report_sample_config.*")}
     assert orchestrator.main() == 0
     assert list(tmp_path.glob(".suews-validate-*")) == [evidence]

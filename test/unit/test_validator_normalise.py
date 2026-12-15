@@ -144,7 +144,6 @@ def test_validate_refuses_flat_switch_beside_nested_stebbs() -> None:
     assert report.verdict == "cannot_run"
     assert any(
         i.code == "spelling_clash"
-        and i.legacy_code == "A.PIPELINE.SPELLING_CLASH"
         and "setpoint" in str(i.yaml_path)
         and "stebbs.setpoint" in i.message
         for i in report.errors
@@ -186,13 +185,14 @@ def test_no_check_repairs_older_stebbs_shapes() -> None:
 
 
 def test_model_check_after_the_scientific_check_sees_the_block_as_given() -> None:
-    """BC hands the scientific check's input to the model check unrepaired."""
+    """Validation hands the scientific check's input to the model check unrepaired."""
     report = validate_config(
         _sample_with_malformed_nested_stebbs(),
-        pipeline="BC",
         mode="dev",
         continue_on_error=True,
     )
-    codes = {i.raw_code for i in report.issues if i.phase == "C"}
-    assert "C.PYDANTIC.EXTRA_FORBIDDEN" in codes
+    assert any(
+        i.code == "pydantic_model" and "Extra inputs are not permitted" in i.message
+        for i in report.errors
+    ), report.errors
     assert report.verdict not in {"config_runnable", "run_ready"}

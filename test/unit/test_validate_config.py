@@ -224,7 +224,7 @@ def test_validate_malformed_mapping_emits_location(
     container[field] = value
     path = tmp_path / "malformed.yml"
     _write_yaml(path, payload)
-    args = ["validate", str(path), "-p", "C", "--mode", mode, "--format", "json"]
+    args = ["validate", str(path), "--mode", mode, "--format", "json"]
     if dry_run:
         args.append("--dry-run")
     result = CliRunner().invoke(cli, args)
@@ -250,12 +250,12 @@ def test_validate_c_valid_mapping_executes_phase(tmp_path, mode):
 
     path = _copy_sample_data(tmp_path)
     result = CliRunner().invoke(
-        cli, ["validate", str(path), "-p", "C", "--mode", mode, "--format", "json"]
+        cli, ["validate", str(path), "--mode", mode, "--format", "json"]
     )
     assert result.exit_code == 0, result.output
     envelope = json.loads(result.stdout)
     assert not envelope["errors"]
-    assert envelope["data"]["phases_run"] == ["C"]
+    assert "phases_run" not in envelope["data"]
 
 @lru_cache(maxsize=1)
 def _resolved_sample_dict_template():
@@ -272,9 +272,8 @@ def _resolved_sample_dict():
     return copy.deepcopy(_resolved_sample_dict_template())
 
 
-@pytest.mark.parametrize("pipeline", ["C", "ABC"])
 @pytest.mark.parametrize("spelling", ["canonical", "alias", "duplicate"])
-def test_site_longitude_source_compatibility(tmp_path, pipeline, spelling):
+def test_site_longitude_source_compatibility(tmp_path, spelling):
     """Run the public CLI with canonical, alias-only and duplicate input."""
     import jsonschema
     from supy.cmd.suews_cli import cli
@@ -293,8 +292,7 @@ def test_site_longitude_source_compatibility(tmp_path, pipeline, spelling):
     original = path.read_bytes()
     result = CliRunner().invoke(
         cli,
-        ["validate", "--pipeline", pipeline, "--dry-run",
-         "--format", "json", str(path)],
+        ["validate", "--dry-run", "--format", "json", str(path)],
     )
     assert path.read_bytes() == original
     envelope = json.loads(result.stdout)
@@ -314,23 +312,16 @@ def test_site_longitude_source_compatibility(tmp_path, pipeline, spelling):
 
 
 _LONGITUDE_ENTRIES = (
-    "cli-C", "cli-ABC", "standalone-C", "standalone-ABC", "orchestrator-ABC",
+    "cli", "standalone", "orchestrator",
 )
 _LONGITUDE_SPELLINGS = (
     "canonical", "alias", "alias-null", "alias-wrapped-null", "duplicate",
     "duplicate-null", "duplicate-invalid-both", "canonical-invalid",
 )
 _VALIDATION_MODES = ("public", "dev")
-# The Click command and its standalone module share one implementation per
-# pipeline, so each standalone entry starts on the opposite mode to its CLI
-# twin: together they run every spelling in both modes through that pipeline.
 _LONGITUDE_MODE_OFFSET = {
-    "cli-C": 0, "standalone-C": 1, "cli-ABC": 1, "standalone-ABC": 0, "orchestrator-ABC": 0,
+    "cli": 1, "standalone": 0, "orchestrator": 0,
 }
-# Each case runs a whole validation pipeline. Every entry point meets every
-# spelling (each entry normalises the input on its own path), while the mode
-# alternates so that each entry and each spelling still runs in both modes:
-# 40 cases instead of the 80 of the full product.
 _LONGITUDE_CASES = [
     (entry, _VALIDATION_MODES[(_LONGITUDE_MODE_OFFSET[entry] + j) % 2], spelling)
     for entry in _LONGITUDE_ENTRIES
@@ -385,36 +376,32 @@ def test_site_longitude_normal_pipeline(
     }
     updated_path = path.with_name(f"updated_{path.name}")
     report_path = path.with_name(f"report_{path.stem}.txt")
-    pipeline = entry.rsplit("-", 1)[1]
     rejected = spelling != "canonical"
-    stops_at_b = pipeline == "ABC" and (
+    stops_at_b = (
         spelling.startswith("alias")
         or spelling in {"duplicate-invalid-both", "canonical-invalid"}
     )
-    expected_phases = ["C"] if pipeline == "C" else (["A", "B"] if stops_at_b else ["A", "B", "C"])
-    failed_phase = "B" if stops_at_b else "C"
 
-    if entry == "orchestrator-ABC":
+    if entry == "orchestrator":
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr(
             "sys.argv",
-            ["suews_yaml_processor", str(path), "--phase", "ABC", "--mode", mode],
+            ["suews_yaml_processor", str(path), "--mode", mode],
         )
         exit_code = orchestrator.main()
         diagnostics = capsys.readouterr().out
     else:
-        route = "suews-validate" if entry.startswith("standalone") else "suews"
+        route = "suews-validate" if entry == "standalone" else "suews"
         result = _invoke_validate_inprocess(
             route,
             # Stop mode: this test pins where each spelling is rejected.
-            [str(path), "--pipeline", pipeline, "--mode", mode, "--format", "json",
-             "--stop-on-error"],
+            [str(path), "--mode", mode, "--format", "json", "--stop-on-error"],
             cwd=tmp_path,
         )
         exit_code = result.returncode
         diagnostics = result.stdout + result.stderr
         envelope = json.loads(result.stdout)
-        assert envelope["data"]["phases_run"] == expected_phases
+        assert "phases_run" not in envelope["data"]
         assert bool(envelope["errors"]) == rejected
 
     assert exit_code == int(rejected), diagnostics
@@ -422,15 +409,12 @@ def test_site_longitude_normal_pipeline(
     assert report_path.is_file(), diagnostics
     report = report_path.read_text(encoding="utf-8")
     sidecar = json.loads(report_path.with_suffix(".json").read_text(encoding="utf-8"))
-    phases = sidecar["phases"]
-    assert [phase["phase"] for phase in phases] == expected_phases
-    assert [phase["phase"] for phase in phases if phase["status"] == "FAILED"] == (
-        [failed_phase] if rejected else []
-    )
+    findings = sidecar["findings"]
+    assert (sidecar["overall_status"] == "FAILED") == rejected
     assert "sites[0].properties.lon changed to sites[0].properties.lng" not in report
     assert "A.INPUT.AMBIGUOUS_LONGITUDE" not in report
     assert "A.PIPELINE.EXCEPTION" not in report
-    if entry != "orchestrator-ABC":
+    if entry != "orchestrator":
         assert envelope["data"]["validation_report"] == sidecar
 
     updated = _load_yaml(updated_path.read_text(encoding="utf-8"))
@@ -441,48 +425,46 @@ def test_site_longitude_normal_pipeline(
     if rejected:
         authored_key = "lng" if spelling == "canonical-invalid" else "lon"
         if stops_at_b:
-            assert any(issue["code"] == "geographic"
-                       and issue.get("legacy_code") == "GEOGRAPHY.LNG"
-                       and issue["severity"] == "ERROR"
-                       and issue["yaml_path"] == "lng"
-                       for issue in phases[-1]["issues"])
+            assert any(
+                issue["code"] == "geographic"
+                and issue["severity"] == "ERROR"
+                and issue["yaml_path"] == "lng"
+                for issue in findings
+            )
             if authored_key == "lon":
-                assert any(issue["code"] == "schema_completeness"
-                           and issue.get("legacy_code") == "A.EXTRA_PARAM"
-                           and issue["yaml_path"] == "sites[0].properties.lon"
-                           for issue in phases[0]["issues"])
+                assert any(
+                    issue["code"] == "schema_completeness"
+                    and issue["yaml_path"] == "sites[0].properties.lon"
+                    for issue in findings
+                )
                 assert "sites[0].properties.lon" in report
             else:
                 assert "lng" in report
         else:
             authored_issues = [
-                issue for issue in phases[-1]["issues"]
+                issue for issue in findings
                 if f".properties.{authored_key}" in (issue.get("yaml_path") or "")
             ]
-            assert authored_issues, phases[-1]
+            assert authored_issues, findings
             if authored_key == "lon":
                 assert any(
                     issue["code"] == "pydantic_model"
-                    and issue.get("legacy_code") == "C.PYDANTIC.EXTRA_FORBIDDEN"
                     for issue in authored_issues
                 )
             assert f"properties.{authored_key}" in report
         # A fallback is evidence, not an accepted alternative configuration.
         with pytest.raises(ValueError):
             SUEWSConfig.from_yaml(str(updated_path))
-        if entry == "orchestrator-ABC":
-            # The staged pipeline keeps its per-phase evidence on rejection.
+        if entry == "orchestrator":
+            # The orchestrator keeps its per-phase evidence on rejection.
             evidence, = tmp_path.glob(".suews-validate-*")
             last_success = "A" if stops_at_b else "B"
             assert updated_path.read_bytes() == (
                 evidence / f"updated{last_success}_{path.name}"
             ).read_bytes()
-            assert phases[-1]["yaml_out"] is None
-        elif pipeline == "ABC":
-            # The command publishes once from the in-memory engine: the
-            # rejecting check names no YAML and no workspace is left behind.
+        else:
+            # The command publishes once from the in-memory engine: no workspace is left behind.
             assert not list(tmp_path.glob(".suews-validate-*"))
-            assert phases[-1]["yaml_out"] is None
     else:
         assert "lon" not in annotated
         config = SUEWSConfig.from_yaml(str(updated_path))
@@ -492,7 +474,7 @@ def test_site_longitude_normal_pipeline(
         assert "lon" not in resolved
         longitude = resolved["lng"]
         assert (longitude["value"] if isinstance(longitude, dict) else longitude) == 0.0
-        if pipeline == "ABC":
+        if entry != "orchestrator":
             assert not list(tmp_path.glob(".suews-validate-*"))
     assert {
         item: (item.read_bytes(), item.stat().st_mtime_ns, item.stat().st_ctime_ns)
@@ -506,18 +488,9 @@ _SOIL_ALIASES = (
 )
 _SOIL_SPELLINGS = ("canonical", "alias")
 _SOIL_FORMS = ("valid", "null", "wrapped-null")
-_SOIL_PIPELINES = ("C", "ABC")
-# Each case runs a whole validation pipeline. Field, spelling and value form
-# are crossed in full (the alias-and-null combination per field is what this
-# test guards). An alias runs through both pipelines, because each reads it as
-# written and refuses it as the loader does (gh#2671); the canonical spelling
-# takes one pipeline in turn. Mode is assigned so that
-# every pair of values from any two of the five axes still appears: 18 cases
-# instead of 48.
 _SOIL_ALIAS_CASES = [
     (
-        _VALIDATION_MODES[(s + k + p) % 2],
-        _SOIL_PIPELINES[p],
+        _VALIDATION_MODES[(f + s + k) % 2],
         spelling,
         form,
         canonical,
@@ -526,7 +499,6 @@ _SOIL_ALIAS_CASES = [
     for f, (canonical, alias) in enumerate(_SOIL_ALIASES)
     for s, spelling in enumerate(_SOIL_SPELLINGS)
     for k, form in enumerate(_SOIL_FORMS)
-    for p in (range(len(_SOIL_PIPELINES)) if spelling == "alias" else [(f + k) % 2])
 ]
 
 
@@ -549,53 +521,43 @@ def test_reduced_pipeline_case_lists_keep_pairwise_coverage():
     assert {(e, s) for e, _, s in _LONGITUDE_CASES} == {
         (e, s) for e in _LONGITUDE_ENTRIES for s in _LONGITUDE_SPELLINGS
     }
-    for pipeline in ("C", "ABC"):
-        twins = {f"cli-{pipeline}", f"standalone-{pipeline}"}
-        assert {(m, s) for e, m, s in _LONGITUDE_CASES if e in twins} == {
-            (m, s) for m in _VALIDATION_MODES for s in _LONGITUDE_SPELLINGS
-        }
-    soil = [(m, p, s, f, c) for m, p, s, f, c, _ in _SOIL_ALIAS_CASES]
+    twins = {"cli", "standalone"}
+    assert {(m, s) for e, m, s in _LONGITUDE_CASES if e in twins} == {
+        (m, s) for m in _VALIDATION_MODES for s in _LONGITUDE_SPELLINGS
+    }
+    soil = [(m, s, f, c) for m, s, f, c, _ in _SOIL_ALIAS_CASES]
     assert _covers_all_pairs(
         soil,
         (
             _VALIDATION_MODES,
-            _SOIL_PIPELINES,
             _SOIL_SPELLINGS,
             _SOIL_FORMS,
             tuple(c for c, _ in _SOIL_ALIASES),
         ),
     )
-    assert {(s, f, c) for _, _, s, f, c in soil} == {
+    assert {(s, f, c) for _, s, f, c in soil} == {
         (s, f, c)
         for s in _SOIL_SPELLINGS
-        for f in _SOIL_FORMS
-        for c, _ in _SOIL_ALIASES
-    }
-    assert {(p, f, c) for _, p, s, f, c in soil if s == "alias"} == {
-        (p, f, c)
-        for p in _SOIL_PIPELINES
         for f in _SOIL_FORMS
         for c, _ in _SOIL_ALIASES
     }
 
 
 @pytest.mark.parametrize(
-    "mode,pipeline,spelling,form,canonical,alias",
+    "mode,spelling,form,canonical,alias",
     _SOIL_ALIAS_CASES,
-    # Same order as the ids of the former stacked parametrisation, so recorded
-    # durations still match the surviving cases.
     ids=[
-        f"{canonical}-{alias}-{form}-{spelling}-{pipeline}-{mode}"
-        for mode, pipeline, spelling, form, canonical, alias in _SOIL_ALIAS_CASES
+        f"{canonical}-{alias}-{form}-{spelling}-{mode}"
+        for mode, spelling, form, canonical, alias in _SOIL_ALIAS_CASES
     ],
 )
 def test_supported_soil_aliases_preserve_required_null_rejection(
-    tmp_path, mode, pipeline, spelling, form, canonical, alias
+    tmp_path, mode, spelling, form, canonical, alias
 ):
-    """No pipeline renames an older soil spelling; neither spelling hides explicit nulls.
+    """Validation never renames an older soil spelling; neither spelling hides explicit nulls.
 
-    The loader reads only current names, so it refuses an alias, and every
-    validate pipeline reads the file as written and refuses it too (gh#2671).
+    The loader reads only current names, so it refuses an alias, and
+    validate reads the file as written and refuses it too (gh#2671).
     """
     from supy.cmd.suews_cli import cli
     from supy.data_model.core.config import SUEWSConfig
@@ -617,22 +579,20 @@ def test_supported_soil_aliases_preserve_required_null_rejection(
     output_key = key
     # Nothing renames the alias: the updated file keeps the spelling as written.
     result = CliRunner().invoke(cli, [
-        "validate", str(path), "--pipeline", pipeline, "--mode", mode, "--format", "json",
+        "validate", str(path), "--mode", mode, "--format", "json",
     ])
     assert result.exit_code == int(rejected), result.output
     assert "Traceback" not in result.output
     envelope = json.loads(result.stdout)
     assert bool(envelope["errors"]) == rejected
-    assert envelope["data"]["phases_run"][0] == pipeline[0]
+    assert "phases_run" not in envelope["data"]
     report_path = tmp_path / f"report_{path.stem}.txt"
     sidecar = json.loads(report_path.with_suffix(".json").read_text(encoding="utf-8"))
     assert envelope["data"]["validation_report"] == sidecar
     updated = tmp_path / f"updated_{path.name}"
     assert all(
         issue["code"] != "C.PIPELINE.EXCEPTION"
-        and issue.get("legacy_code") != "C.PIPELINE.EXCEPTION"
-        for phase in sidecar["phases"]
-        for issue in phase["issues"]
+        for issue in sidecar["findings"]
     )
     loader_outcome = (
         pytest.raises(ValueError, match=alias) if output_key == alias else required_value
@@ -785,8 +745,6 @@ def test_validate_sample_config_emits_envelope() -> None:
         result = runner.invoke(
             validate_cli,
             [
-                "--pipeline",
-                "ABC",
                 "--dry-run",
                 "--format",
                 "json",
@@ -810,8 +768,8 @@ def test_validate_sample_config_emits_envelope() -> None:
         assert key in meta, f"meta key {key!r} missing from envelope"
 
 
-def test_validate_pipeline_c_json_accepts_multiple_files() -> None:
-    """Pipeline C dry-run JSON mode validates more than one file."""
+def test_validate_dry_run_json_accepts_multiple_files() -> None:
+    """Dry-run JSON mode validates more than one file."""
     from supy.cmd.validate_config import cli as validate_cli
 
     with _sample_yaml_path() as sample:
@@ -822,8 +780,6 @@ def test_validate_pipeline_c_json_accepts_multiple_files() -> None:
         result = runner.invoke(
             validate_cli,
             [
-                "--pipeline",
-                "C",
                 "--dry-run",
                 "--format",
                 "json",
@@ -833,7 +789,7 @@ def test_validate_pipeline_c_json_accepts_multiple_files() -> None:
         )
     assert result.exit_code == 0, result.output
     envelope = json.loads(result.stdout)
-    assert envelope["status"] == "success"
+    assert envelope["status"] in {"success", "warning"}
     assert len(envelope["data"]["files"]) == 2
 
 
@@ -863,8 +819,8 @@ def _source_file_snapshot(root):
     return snapshot
 
 
-def _run_public_validation(path, pipeline, out_format, cwd, *, dry_run=False):
-    args = [str(path), "-p", pipeline]
+def _run_public_validation(path, out_format, cwd, *, dry_run=False):
+    args = [str(path)]
     if dry_run:
         args.append("--dry-run")
     if out_format == "json":
@@ -949,9 +905,6 @@ def _assert_sample_geometry_warning_only(envelope: dict) -> None:
     assert [w["issue_code"] for w in envelope["warnings"]] == (
         _SAMPLE_GEOMETRY_WARNING_CODES
     )
-    assert [w.get("legacy_code") for w in envelope["warnings"]] == (
-        _SAMPLE_GEOMETRY_LEGACY_CODES
-    )
 
 
 def _assert_dry_run_forcing_json_subprocess(route: str, tmp_path: Path) -> None:
@@ -1000,25 +953,18 @@ def test_installed_validate_cli_subprocess_smoke(
         payload["model"]["control"]["tstep"] = "not an integer"
         _write_yaml(path, payload)
     before = _source_file_snapshot(tmp_path)
-    args = [str(path), "-p", "C", "--dry-run"]
+    args = [str(path), "--dry-run"]
     if out_format == "json":
         args.extend(["--format", "json"])
     result = _run_installed_validate_subprocess(route, args, tmp_path)
     valid = case == "valid"
     assert result.returncode == (0 if valid else 1), result.stdout + result.stderr
     assert "Traceback" not in result.stdout + result.stderr
-    # The explicit -p selector is deprecated; the notice must reach a user
-    # under default warning filters, on stderr so JSON stdout stays parseable.
-    assert (
-        "DEPRECATED: The `-p`/`--pipeline C` phase selector is deprecated"
-        in result.stderr
-    )
-    assert "phase selector is deprecated" not in result.stdout
     assert _source_file_snapshot(tmp_path) == before
     if out_format == "json":
         envelope = json.loads(result.stdout)
         assert set(envelope) == {"status", "data", "errors", "warnings", "meta"}
-        assert envelope["status"] == "success"
+        assert envelope["status"] in {"success", "warning"}
         assert envelope["data"]["is_valid"] is True
         assert envelope["errors"] == []
         _assert_dry_run_forcing_json_subprocess(route, tmp_path)
@@ -1029,11 +975,10 @@ def test_installed_validate_cli_subprocess_smoke(
         assert "model.control.tstep" in rendered
 
 
-@pytest.mark.parametrize("pipeline", ["C", "ABC"])
 @pytest.mark.parametrize("out_format", [pytest.param(None, id="default"), "json"])
 @pytest.mark.parametrize("case", ["valid", "bad-tstep", "unknown-property"])
 def test_public_validate_dry_run_reports_field_reason_without_writes(
-    tmp_path, public_validator_sample, pipeline, out_format, case
+    tmp_path, public_validator_sample, out_format, case
 ):
     """Exercise the public command in-process, including its ordinary renderer."""
     path = public_validator_sample
@@ -1047,15 +992,11 @@ def test_public_validate_dry_run_reports_field_reason_without_writes(
             "Input should be a valid integer, unable to parse string as an integer"
         )
         expected_code = "pydantic_model"
-        expected_legacy = "C.PYDANTIC.INT_PARSING"
     elif case == "unknown-property":
         payload["sites"][0]["properties"]["unknown_extra"] = 42
         expected_path = "sites.1.properties.unknown_extra"
         expected_reason = "Extra inputs are not permitted"
         expected_code = "pydantic_model"
-        expected_legacy = "C.PYDANTIC.EXTRA_FORBIDDEN"
-    else:
-        expected_legacy = None
     if case != "valid":
         _write_yaml(path, payload)
     # Existing generated files must also remain unchanged in read-only mode.
@@ -1066,7 +1007,7 @@ def test_public_validate_dry_run_reports_field_reason_without_writes(
     before = _source_file_snapshot(tmp_path)
     entries_before = set(tmp_path.rglob("*"))
     result = _run_public_validation(
-        path, pipeline, out_format, tmp_path, dry_run=True,
+        path, out_format, tmp_path, dry_run=True,
     )
     valid = case == "valid"
     assert result.returncode == (0 if valid else 1), result.stdout + result.stderr
@@ -1077,10 +1018,10 @@ def test_public_validate_dry_run_reports_field_reason_without_writes(
 
     if out_format == "json":
         envelope = json.loads(result.stdout)
-        if valid and "B" in pipeline:
+        if valid:
             _assert_sample_geometry_warning_only(envelope)
         else:
-            assert envelope["status"] == ("success" if valid else "error")
+            assert envelope["status"] == "error"
         assert envelope["data"]["is_valid"] is valid
         record, = envelope["data"]["files"]
         assert record["valid"] is valid
@@ -1094,7 +1035,6 @@ def test_public_validate_dry_run_reports_field_reason_without_writes(
                 issue["schema_path"] == expected_path
                 and issue["message"] == expected_reason
                 and issue["issue_code"] == expected_code
-                and issue.get("legacy_code") == expected_legacy
                 and issue["severity"] == "ERROR"
                 for issue in envelope["errors"]
             ), envelope["errors"]
@@ -1121,15 +1061,14 @@ def test_public_validate_dry_run_reports_field_reason_without_writes(
                 assert "RefValue[int]" in rendered
 
 
-@pytest.mark.parametrize("pipeline", ["C", "ABC"])
 @pytest.mark.parametrize("out_format", [pytest.param(None, id="default"), "json"])
 def test_public_validate_normal_sample_preserves_sources(
-    tmp_path, public_validator_sample, pipeline, out_format
+    tmp_path, public_validator_sample, out_format
 ):
     """The dry-run control must also be valid with real config-relative forcing."""
     path = public_validator_sample
     before = _source_file_snapshot(tmp_path)
-    result = _run_public_validation(path, pipeline, out_format, tmp_path)
+    result = _run_public_validation(path, out_format, tmp_path)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Traceback" not in result.stdout + result.stderr
     after = _source_file_snapshot(tmp_path)
@@ -1139,27 +1078,23 @@ def test_public_validate_normal_sample_preserves_sources(
     updated_path = path.parent / f"updated_{path.name}"
     assert "Validation stopped at:" not in report_path.read_text(encoding="utf-8")
     report = json.loads(sidecar_path.read_text(encoding="utf-8"))
-    assert [phase["phase"] for phase in report["phases"]] == list(pipeline)
-    assert all(phase["status"] != "FAILED" for phase in report["phases"])
+    assert "phases" not in report
+    assert report["overall_status"] != "FAILED"
     updated = _load_yaml(updated_path.read_text(encoding="utf-8"))
     tstep = updated["model"]["control"]["tstep"]
     assert (tstep["value"] if isinstance(tstep, dict) else tstep) == 300
     if out_format == "json":
         envelope = json.loads(result.stdout)
-        # Phase B reports the sample's zero-area evergreen surface as an advisory.
-        if "B" in pipeline:
-            assert envelope["status"] == "warning"
-            assert all("phase" not in warning for warning in envelope["warnings"])
-            assert any(
-                warning["code"] == "land_cover"
-                and warning.get("legacy_code") == "LAND_COVER.LAND_COVER_EVETR"
-                for warning in envelope["warnings"]
-            )
-        else:
-            assert envelope["status"] == "success"
-            assert envelope["warnings"] == []
+        # Reports the sample's zero-area evergreen surface as an advisory.
+        assert envelope["status"] == "warning"
+        assert all("phase" not in warning for warning in envelope["warnings"])
+        assert any(
+            warning["code"] == "land_cover"
+            and "evetr" in warning.get("message", "").lower()
+            for warning in envelope["warnings"]
+        )
         assert envelope["errors"] == []
-        assert envelope["data"]["phases_run"] == list(pipeline)
+        assert "phases_run" not in envelope["data"]
         assert envelope["data"]["validation_report"] == report
     else:
         assert "Validation completed" in result.stdout
@@ -1271,8 +1206,6 @@ def test_validate_invalid_sfr_returns_error_envelope(
     result = runner.invoke(
         validate_cli,
         [
-            "--pipeline",
-            "ABC",
             "--dry-run",
             "--format",
             "json",
@@ -1492,7 +1425,6 @@ def test_validate_flat_stebbs_form_refused_as_loader_refuses(tmp_path: Path) -> 
     # The model check names the key by its path (gh#2680).
     assert any(
         e.get("issue_code") == "pydantic_model"
-        and e.get("legacy_code") == "C.PYDANTIC.EXTRA_FORBIDDEN"
         and "capacitance" in (e.get("schema_path") or "")
         for e in errors
     ), errors
@@ -1548,8 +1480,6 @@ def test_validate_full_pipeline_emits_json_envelope(tmp_path: Path) -> None:
     result = runner.invoke(
         validate_cli,
         [
-            "--pipeline",
-            "ABC",
             "--format",
             "json",
             str(config_path),
@@ -1568,17 +1498,13 @@ def test_validate_full_pipeline_emits_json_envelope(tmp_path: Path) -> None:
     )
     assert data["validation_report"]["overall_status"] == "FAILED"
     assert "report_file" in data and "updated_yaml" in data
-    # phases_run records which phases actually executed; for a Phase-A
-    # failure the list contains just "A" because the pipeline bails
-    # before B/C.
-    assert isinstance(data["phases_run"], list)
-    assert "A" in data["phases_run"]
+    assert "phases_run" not in data
 
 
 @pytest.mark.parametrize("failed_phase", ["A", "B"])
 @pytest.mark.parametrize("mode", ["public", "dev"])
 def test_validate_abc_failed_phase_envelope(tmp_path, failed_phase, mode):
-    """Real early rejections preserve their phase, diagnosis and consolidated sidecar."""
+    """Real early rejections preserve their diagnosis and consolidated sidecar."""
     from supy.cmd.suews_cli import cli
 
     _copy_sample_data(tmp_path)
@@ -1590,7 +1516,7 @@ def test_validate_abc_failed_phase_envelope(tmp_path, failed_phase, mode):
         _set_first_paved_sfr(payload, -0.1)
     _write_yaml(path, payload)
     result = CliRunner().invoke(cli, [
-        "validate", str(path), "-p", "ABC", "--mode", mode, "--format", "json",
+        "validate", str(path), "--mode", mode, "--format", "json",
         "--stop-on-error",
     ])
 
@@ -1599,10 +1525,10 @@ def test_validate_abc_failed_phase_envelope(tmp_path, failed_phase, mode):
     assert envelope["status"] == "error"
     assert envelope["errors"]
     data = envelope["data"]
-    assert data["phases_run"] == (["A"] if failed_phase == "A" else ["A", "B"])
+    assert "phases_run" not in data
     report = data["validation_report"]
     assert report["overall_status"] == "FAILED"
-    assert report["phases"][-1]["status"] == "FAILED"
+    assert "phases" not in report
     assert json.loads(Path(data["report_file"]).with_suffix(".json").read_text(encoding="utf-8")) == report
     text = Path(data["report_file"]).read_text(encoding="utf-8")
     assert ("net_radiation" if failed_phase == "A" else "sfr") in text
@@ -1611,13 +1537,13 @@ def test_validate_abc_failed_phase_envelope(tmp_path, failed_phase, mode):
 @pytest.mark.parametrize("mode", ["public", "dev"])
 @pytest.mark.parametrize("content", ["model: [unterminated\n", "model: null\n"])
 def test_validate_abc_malformed_input_envelope(tmp_path, content, mode):
-    """ABC retains the genuine startup or Phase A diagnosis for malformed inputs."""
+    """Unified validate retains the genuine startup or parse diagnosis for malformed inputs."""
     from supy.cmd.suews_cli import cli
 
     path = tmp_path / "malformed.yml"
     path.write_text(content, encoding="utf-8")
     result = CliRunner().invoke(cli, [
-        "validate", str(path), "-p", "ABC", "--mode", mode, "--format", "json",
+        "validate", str(path), "--mode", mode, "--format", "json",
     ])
 
     assert result.exit_code == 1, result.output
@@ -1630,39 +1556,28 @@ def test_validate_abc_malformed_input_envelope(tmp_path, content, mode):
         assert not (tmp_path / "updated_malformed.yml").exists()
         return
     data = envelope["data"]
+    report = data["validation_report"]
     if "unterminated" in content:
-        assert data["phases_run"] == ["A"]
-        phase = data["validation_report"]["phases"][0]
-        assert phase["status"] == "FAILED"
-        assert phase["yaml_out"] is None
+        assert "phases_run" not in data
+        assert report["overall_status"] == "FAILED"
         text = Path(data["report_file"]).read_text(encoding="utf-8")
         assert "Validation stopped at: Completeness Check" in text
-        assert all(issue["message"] in text for issue in phase["issues"])
+        assert all(issue["message"] in text for issue in report["findings"])
         return
     # A null model is well-formed YAML: the command runs the library's
     # in-memory checks and rejects it at the model check with a typed error,
     # not a pipeline exception from the structural step.
-    assert data["phases_run"] == ["A", "B", "C"]
-    phases = data["validation_report"]["phases"]
-    codes = [
-        (issue["code"], issue.get("legacy_code"))
-        for phase in phases
-        for issue in phase["issues"]
-    ]
-    assert all(
-        code != "A.PIPELINE.EXCEPTION" and legacy != "A.PIPELINE.EXCEPTION"
-        for code, legacy in codes
-    )
-    phase = phases[-1]
-    assert phase["status"] == "FAILED"
-    assert phase["yaml_out"] is None
-    assert any(
-        issue["code"] == "pydantic_model"
-        and issue.get("legacy_code") == "C.PYDANTIC.MODEL_TYPE"
-        for issue in phase["issues"]
-    )
+    assert "phases_run" not in data
+    findings = report["findings"]
+    assert all(issue["code"] != "A.PIPELINE.EXCEPTION" for issue in findings)
+    assert report["overall_status"] == "FAILED"
+    assert any(issue["code"] == "pydantic_model" for issue in findings)
     text = Path(data["report_file"]).read_text(encoding="utf-8")
-    assert all(issue["message"] in text for issue in phase["issues"])
+    assert all(
+        issue["message"] in text
+        for issue in findings
+        if issue["severity"] == "ERROR"
+    )
 
 
 def test_validate_full_pipeline_experimental_restriction_emits_json_envelope(
@@ -1685,8 +1600,6 @@ def test_validate_full_pipeline_experimental_restriction_emits_json_envelope(
     result = runner.invoke(
         validate_cli,
         [
-            "--pipeline",
-            "ABC",
             "--format",
             "json",
             "--stop-on-error",
@@ -1917,11 +1830,9 @@ def test_final_text_report_matches_failed_structured_phase(
     payload = json.loads(
         report_path.with_suffix(".json").read_text(encoding="utf-8")
     )
-    failed_entries = [
-        phase for phase in payload["phases"] if phase["status"] == "FAILED"
-    ]
-    assert [phase["phase"] for phase in failed_entries] == [failed_phase]
-    assert expected_name == VALIDATION_PHASE_NAMES[failed_entries[0]["phase"]]
+    assert payload["overall_status"] == "FAILED"
+    assert payload["verdict"] == "cannot_run"
+    assert "phases" not in payload
 
 
 @pytest.mark.parametrize("pipeline", ["A", "B", "C", "AB", "AC", "BC", "ABC"])
@@ -2045,39 +1956,24 @@ def test_validate_sidecar_includes_non_error_info_messages(tmp_path: Path) -> No
     assert sidecar.exists(), "sidecar JSON not written"
     payload = json.loads(sidecar.read_text(encoding="utf-8"))
 
-    # Consolidated sidecar is a multi-phase ValidationReport (gh#1467),
-    # not a single Phase-C PhaseReport.
+    # Consolidated sidecar is a phase-free ValidationReport (gh#2624).
     assert "overall_status" in payload, payload.keys()
-    assert isinstance(payload.get("phases"), list)
-    assert {p["phase"] for p in payload["phases"]} >= {"A", "B", "C"}
+    assert "phases" not in payload
+    assert isinstance(payload.get("findings"), list)
 
-    all_issues = [i for p in payload["phases"] for i in p["issues"]]
+    all_issues = payload["findings"]
     assert any(
         i["code"] == "schema_completeness"
-        and i.get("legacy_code") == "A.MISSING_PARAM"
         and "emission_factor_co2_fuel" in (i.get("yaml_path") or "")
         and i["severity"] != "ERROR"
         for i in all_issues
     ), f"emission_factor_co2_fuel informational issue missing from sidecar: {all_issues}"
 
-    # gh#1467: the consolidated sidecar must not publish paths to files that
-    # no longer exist. In a multi-phase run the intermediate temp reports and
-    # updated*_ YAMLs are merged/deleted, so every path the sidecar advertises
-    # must resolve, and report paths point at the surviving consolidated pair.
     assert "temp_report" not in sidecar.read_text(encoding="utf-8")
-    for p in payload["phases"]:
-        assert Path(p["text_report_path"]).name == "report_myconfig.txt"
-        assert Path(p["json_report_path"]).name == "report_myconfig.json"
-        for key in ("text_report_path", "json_report_path", "yaml_in", "yaml_out"):
-            val = p.get(key)
-            assert val is None or Path(val).exists(), (
-                f"sidecar phase {p['phase']} {key}={val} does not exist"
-            )
 
 
 def test_validate_sidecar_is_validation_report_for_clean_config(tmp_path: Path) -> None:
-    """The consolidated CLI sidecar is a multi-phase ValidationReport even
-    for the bundled sample config (which already carries Phase B notes)."""
+    """The consolidated CLI sidecar is a phase-free ValidationReport."""
     from supy.cmd.validate_config import cli as validate_cli
 
     with _sample_yaml_path() as sample:
@@ -2090,23 +1986,21 @@ def test_validate_sidecar_is_validation_report_for_clean_config(tmp_path: Path) 
 
     payload = json.loads((tmp_path / "report_clean.json").read_text(encoding="utf-8"))
     assert payload["overall_status"] in {"PASSED", "WARNING"}
-    assert {p["phase"] for p in payload["phases"]} >= {"A", "B", "C"}
-    # Each phase entry preserves the PhaseReport shape.
-    for phase_entry in payload["phases"]:
-        assert {"phase", "status", "issues"} <= set(phase_entry)
+    assert "phases" not in payload
+    assert isinstance(payload.get("findings"), list)
+    assert isinstance(payload.get("rule_evaluations"), list)
 
 
 def test_validate_sidecar_keeps_info_alongside_errors(tmp_path: Path) -> None:
-    """A failing config keeps Phase A informational issues beside Phase C
-    errors in the same consolidated sidecar."""
+    """A failing config keeps informational issues beside errors in the sidecar."""
     from supy.cmd.validate_config import cli as validate_cli
 
     with _sample_yaml_path() as sample:
         data = _load_yaml(sample.read_text(encoding="utf-8"))
     data["sites"][0]["properties"]["anthropogenic_emissions"]["co2"].pop(
         "emission_factor_co2_fuel"
-    )  # -> A.MISSING_PARAM (info)
-    data["sites"][0]["properties"]["bogus_extra_param"] = 42  # -> C.PYDANTIC error
+    )  # -> schema_completeness (info/warning)
+    data["sites"][0]["properties"]["bogus_extra_param"] = 42  # -> pydantic error
 
     config_path = tmp_path / "bad.yml"
     _write_yaml(config_path, data)
@@ -2117,14 +2011,11 @@ def test_validate_sidecar_keeps_info_alongside_errors(tmp_path: Path) -> None:
 
     payload = json.loads((tmp_path / "report_bad.json").read_text(encoding="utf-8"))
     assert payload["overall_status"] == "FAILED"
-    all_issues = [i for p in payload["phases"] for i in p["issues"]]
+    all_issues = payload["findings"]
+    assert any(i["code"] == "pydantic_model" for i in all_issues), all_issues
     assert any(
-        i["code"] == "pydantic_model"
-        and (i.get("legacy_code") or "").startswith("C.PYDANTIC")
-        for i in all_issues
-    ), all_issues
-    assert any(
-        i["code"] == "schema_completeness" and i.get("legacy_code") == "A.MISSING_PARAM"
+        i["code"] == "schema_completeness"
+        and "emission_factor_co2_fuel" in (i.get("yaml_path") or "")
         for i in all_issues
     ), all_issues
 
@@ -2171,8 +2062,8 @@ def test_emit_pipeline_result_writes_consolidated_sidecar(
     assert sidecar.exists()
     payload = json.loads(sidecar.read_text(encoding="utf-8"))
     assert payload["overall_status"] == "FAILED"
-    assert {p["phase"] for p in payload["phases"]} == {"A", "C"}
-    info_codes = [i["code"] for p in payload["phases"] for i in p["issues"]]
+    assert "phases" not in payload
+    info_codes = [i["code"] for i in payload["findings"]]
     assert "A.INFO.NOTE" in info_codes  # non-error info survived
     assert "C.PYDANTIC.X" in info_codes
     capsys.readouterr()  # drain captured table output
@@ -2221,14 +2112,14 @@ def test_emit_pipeline_result_clears_missing_phase_yaml_paths(
     )
     capsys.readouterr()
 
+    # Vanished intermediate/failed YAML paths are cleared on PhaseReport objects.
+    assert phases[0].yaml_in is None
+    assert phases[0].yaml_out is None
+    assert phases[1].yaml_out is None
+    assert all(p.yaml_out != str(existing_yaml) for p in phases)
     payload = json.loads((tmp_path / "report_x.json").read_text(encoding="utf-8"))
-    by_phase = {p["phase"]: p for p in payload["phases"]}
-    # Vanished intermediate/failed YAML paths are cleared, not repointed.
-    assert by_phase["A"]["yaml_in"] is None
-    assert by_phase["A"]["yaml_out"] is None
-    assert by_phase["B"]["yaml_out"] is None
-    # No phase falsely claims the surviving final YAML as its own output.
-    assert all(p["yaml_out"] != str(existing_yaml) for p in payload["phases"])
+    assert "phases" not in payload
+    assert payload["overall_status"] == "FAILED"
 
 
 # ---------------------------------------------------------------------------
@@ -2244,8 +2135,7 @@ def _forcing_issues(tmp_path: Path) -> list:
     )
     return [
         issue
-        for phase in payload["phases"]
-        for issue in phase["issues"]
+        for issue in payload["findings"]
         if issue["category"] == "FORCING"
     ]
 
@@ -2296,14 +2186,14 @@ def _validate_sample_with_bounds(
     _write_yaml(config_path, payload)
 
     result = CliRunner().invoke(
-        validate_cli, ["--pipeline", "ABC", "--format", "json", str(config_path)]
+        validate_cli, ["--format", "json", str(config_path)]
     )
     envelope = json.loads(result.stdout)
     return envelope["data"]["validation_report"]
 
 
 def _issue_messages(report: Dict[str, Any]) -> list:
-    return [issue["message"] for phase in report["phases"] for issue in phase["issues"]]
+    return [issue["message"] for issue in report["findings"]]
 
 
 def test_validate_accepts_timestamp_bounds(tmp_path: Path) -> None:
@@ -2375,7 +2265,7 @@ def test_validate_updated_yaml_keeps_constant_kdown_fraction(tmp_path: Path) -> 
     assert split["constant"]["sw_dn_direct_frac"] == pytest.approx(0.45)
 
     result = CliRunner().invoke(
-        validate_cli, ["--pipeline", "ABC", "--forcing", "off", str(config_path)]
+        validate_cli, ["--forcing", "off", str(config_path)]
     )
     assert result.exit_code == 0, result.output
 
@@ -2399,7 +2289,7 @@ def test_default_export_survives_disabled_stebbs_science_fixes(tmp_path):
     config.to_yaml(str(path))
 
     result = CliRunner().invoke(validate_cli, [
-        str(path), "--pipeline", "BC", "--science-fixes", "apply",
+        str(path), "--science-fixes", "apply",
         "--forcing", "off", "--mode", "dev",
     ])
 
@@ -2489,7 +2379,7 @@ def test_default_export_survives_annual_mean_science_fix(tmp_path, monkeypatch):
     SUEWSConfig.from_dict(data).to_yaml(str(path))
 
     result = CliRunner().invoke(validate_cli, [
-        str(path), "--pipeline", "BC", "--science-fixes", "apply",
+        str(path), "--science-fixes", "apply",
         "--forcing", "off", "--mode", "dev",
     ])
 
@@ -2561,27 +2451,24 @@ def test_abc_all_bare_scalar_multi_site_config_passes(tmp_path: Path) -> None:
     _write_yaml(path, data)
 
     result = CliRunner().invoke(
-        validate_cli, [str(path), "-p", "ABC", "--format", "json"]
+        validate_cli, [str(path), "--format", "json"]
     )
 
     envelope = json.loads(result.stdout)
     report = envelope["data"]["validation_report"]
-    issues = [
-        issue for phase in report["phases"] for issue in phase["issues"]
-    ]
+    issues = report["findings"]
     assert not [
         issue
         for issue in issues
-        if str(issue.get("legacy_code", issue["code"])).startswith("VALIDATOR.RULE_FAILED")
+        if issue["code"] == "validator_rule_failed"
     ]
     assert all(
         issue["code"] != "C.PIPELINE.UNKNOWN"
-        and issue.get("legacy_code") != "C.PIPELINE.UNKNOWN"
         for issue in issues
     )
     assert result.exit_code == 0, result.output
     assert envelope["errors"] == []
-    assert envelope["data"]["phases_run"] == ["A", "B", "C"]
+    assert "phases_run" not in envelope["data"]
     updated = _load_yaml(
         (tmp_path / "updated_sample_config.yml").read_text(encoding="utf-8")
     )
@@ -2589,7 +2476,7 @@ def test_abc_all_bare_scalar_multi_site_config_passes(tmp_path: Path) -> None:
 
 
 def test_abc_reports_a_crashing_phase_b_rule(tmp_path: Path, monkeypatch) -> None:
-    """A Phase B rule that raises is reported as one error naming it, and B fails."""
+    """A rule that raises is reported as one error naming it, and validation fails."""
     from supy.cmd.validate_config import cli as validate_cli
     from supy.data_model.validation.catalogue import RulesRegistry
 
@@ -2600,26 +2487,22 @@ def test_abc_reports_a_crashing_phase_b_rule(tmp_path: Path, monkeypatch) -> Non
     path = _copy_sample_data(tmp_path)
 
     result = CliRunner().invoke(
-        validate_cli, [str(path), "-p", "ABC", "--format", "json"]
+        validate_cli, [str(path), "--format", "json"]
     )
 
     assert result.exit_code != 0, result.output
     envelope = json.loads(result.stdout)
-    phase_b = next(
-        phase
-        for phase in envelope["data"]["validation_report"]["phases"]
-        if phase["phase"] == "B"
-    )
-    assert phase_b["status"] == "FAILED"
+    report = envelope["data"]["validation_report"]
+    assert report["overall_status"] == "FAILED"
+    findings = report["findings"]
     crashed = [
-        issue for issue in phase_b["issues"]
-        if issue["code"] == "boom"
-        and issue.get("legacy_code") == "VALIDATOR.RULE_FAILED.BOOM"
+        issue for issue in findings
+        if issue["code"] == "boom" and issue["severity"] == "ERROR"
     ]
     assert len(crashed) == 1
     assert "rule exploded" in crashed[0]["message"]
     # The registered rules still ran alongside the faulty one.
-    assert any(issue["code"] == "land_cover" for issue in phase_b["issues"])
+    assert any(issue["code"] == "land_cover" for issue in findings)
 
 
 def test_dry_run_forcing_on_format_json_emits_pure_json_stdout(
@@ -2924,7 +2807,6 @@ def _envelope_case(tmp_path: Path, case: str) -> Path:
     return path
 
 
-@pytest.mark.parametrize("route", [(), ("-p", "C")], ids=["dry_run", "model_check"])
 @pytest.mark.parametrize(
     ("case", "code_name"),
     [
@@ -2933,11 +2815,11 @@ def _envelope_case(tmp_path: Path, case: str) -> Path:
         ("missing_physics", "MISSING_REQUIRED_FIELD"),
     ],
 )
-def test_dry_run_envelope_code_does_not_depend_on_the_stage_letter(
-    tmp_path: Path, route: tuple[str, ...], case: str, code_name: str
+def test_dry_run_envelope_code_maps_engine_findings(
+    tmp_path: Path, case: str, code_name: str
 ) -> None:
-    """``-p C --dry-run`` maps the engine's ``C.`` codes as ABC maps ``A.``."""
-    is_valid, errors = _dry_run_errors(_envelope_case(tmp_path, case), *route)
+    """Dry-run maps the engine's canonical findings to stable envelope codes."""
+    is_valid, errors = _dry_run_errors(_envelope_case(tmp_path, case))
 
     assert not is_valid
     assert code_name in {err.get("code_name") for err in errors}, errors
@@ -2965,7 +2847,7 @@ def test_validate_single_file_reports_engine_findings(tmp_path: Path) -> None:
         ErrorCode.INVALID_VALUE,
     }
     assert {err.details["issue_code"] for err in tstep} == {"pydantic_model"}
-    assert "C.PYDANTIC.INT_PARSING" in {err.details["legacy_code"] for err in tstep}
+    assert all("legacy_code" not in err.details for err in tstep)
     assert all("phase" not in err.details for err in tstep)
 
 
@@ -3084,7 +2966,7 @@ def test_dry_run_reports_an_engine_that_could_not_finish(
 
     result = CliRunner().invoke(
         validate_command.cli,
-        ["-p", "C", "--dry-run", "--format", "json", str(bad), str(good)],
+        ["--dry-run", "--format", "json", str(bad), str(good)],
     )
     files = {
         Path(rec["file"]).name: rec for rec in json.loads(result.stdout)["data"]["files"]

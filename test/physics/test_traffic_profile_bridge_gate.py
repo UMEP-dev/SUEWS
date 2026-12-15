@@ -58,8 +58,6 @@ def _repair(tmp_path: Path, data: dict) -> Path:
         validate_cli,
         [
             str(path),
-            "--pipeline",
-            "BC",
             "--science-fixes",
             "apply",
             "--forcing",

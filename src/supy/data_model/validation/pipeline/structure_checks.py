@@ -1375,23 +1375,23 @@ def combine_vertical_checks(structure, science) -> None:
     repaired = {
         issue.yaml_path
         for issue in structure.issues
-        if issue.raw_code == "A.DIMENSION_MISMATCH"
+        if issue._internal_code == "A.DIMENSION_MISMATCH"
     }
     limits = {
         issue.yaml_path
         for issue in structure.issues
-        if issue.raw_code == "A.NLAYER_LIMIT"
+        if issue._internal_code == "A.NLAYER_LIMIT"
     }
     science.issues = [
         issue
         for issue in science.issues
         if not (
             (
-                issue.raw_code == "STRUCTURE.VERTICAL_LAYER_DIMENSIONS"
+                issue._internal_code == "STRUCTURE.VERTICAL_LAYER_DIMENSIONS"
                 and issue.yaml_path in repaired
             )
             or (
-                issue.raw_code == "STRUCTURE.VERTICAL_LAYER_INPUT"
+                issue._internal_code == "STRUCTURE.VERTICAL_LAYER_INPUT"
                 and issue.yaml_path in limits
             )
             or (

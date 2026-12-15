@@ -70,11 +70,7 @@ def test_validate_sample_config_succeeds() -> None:
         "land_cover",
         "morphology",
     ], envelope.get("warnings")
-    assert [w.get("legacy_code") for w in envelope.get("warnings", [])] == [
-        "LAND_COVER.LAND_COVER_EVETR",
-        "LAND_COVER.LAND_COVER_BSOIL",
-        "LAND_COVER.BLDGS_FAIBLDG",
-    ], envelope.get("warnings")
+    assert all("legacy_code" not in w for w in envelope.get("warnings", []))
 
     data = envelope.get("data") or {}
     assert data.get("is_valid") is True, (

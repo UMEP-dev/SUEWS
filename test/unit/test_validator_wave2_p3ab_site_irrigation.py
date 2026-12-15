@@ -560,15 +560,11 @@ def test_sole_invalid_weekday(mixed):
     report = validate_config(data, mode="dev")
     errors = report.errors
     expected = (
-        [
-            "C.PYDANTIC.GREATER_THAN_EQUAL",
-            "IRRIGATION.DAYWAT_FLAG",
-            "IRRIGATION.IE_END.OUT_OF_RANGE",
-        ]
+        ["irrigation", "irrigation_weekday_flags", "pydantic_model"]
         if mixed
-        else ["IRRIGATION.DAYWAT_FLAG"]
+        else ["irrigation_weekday_flags"]
     )
-    assert sorted(i.raw_code for i in errors) == expected
+    assert sorted(i.code for i in errors) == expected
     assert any("sites[0]" in i.message and "monday=0.5" in i.message for i in errors)
 
 
@@ -641,25 +637,31 @@ def test_r3_bad_latitude_keeps_date_error(lat):
     _props(data)["lat"] = lat
     _props(data)["irrigation"]["ie_end"] = 0
     report = validate_config(data, mode="dev")
-    assert "IRRIGATION.IE_END.OUT_OF_RANGE" in {i.raw_code for i in report.errors}
+    assert any(
+        i.code == "irrigation" and "ie_end" in (i.yaml_path or "")
+        for i in report.errors
+    )
 
 
 @pytest.mark.parametrize(
-    "value,code",
-    [("abc", "C.PYDANTIC.FLOAT_PARSING"), ({"value": 0.5}, "C.PYDANTIC.FLOAT_TYPE")],
+    "value",
+    ["abc", {"value": 0.5}],
 )
-def test_r4_weekday_type_error(value, code):
+def test_r4_weekday_type_error(value):
     data = _sample()
     _active_irrigation(data)
     flags = dict.fromkeys(WEEKDAYS, 0)
     flags["monday"] = value
     _props(data)["irrigation"]["daywat"] = flags
     report = validate_config(data, mode="dev")
-    assert sorted(i.raw_code for i in report.errors) == [
-        code,
-        "VALIDATOR.INVALID_FIELD_VALUE",
+    assert sorted(i.code for i in report.errors) == [
+        "invalid_field_value",
+        "pydantic_model",
     ]
-    assert any(i.raw_code == "VALIDATOR.RULE_SKIPPED.IRRIGATION" for i in report.warnings)
+    assert any(
+        i.rule_id == "irrigation" and "skipped" in i.message.lower()
+        for i in report.warnings
+    )
 
 
 @pytest.mark.parametrize("field", ["lat", "lng"])
@@ -686,8 +688,12 @@ def test_r3_dyohm_owners(method):
     layers.update(k=[], dz=[1.0])
     report = validate_config(data, mode="dev")
     # The schema rejects a negative ratio before DyOHM can use it.
-    assert any(i.raw_code == "VALIDATOR.RULE_SKIPPED.DYOHM_STORAGE_INPUTS"
-               and "lambda_c" in i.message for i in report.warnings)
+    assert any(
+        i.rule_id == "dyohm_storage_inputs"
+        and "skipped" in i.message.lower()
+        and "lambda_c" in i.message
+        for i in report.warnings
+    )
     assert not any(i.rule_id == "dyohm_storage_inputs" and "lambda_c" in i.message
                    for i in report.errors)
     for field, owner in (

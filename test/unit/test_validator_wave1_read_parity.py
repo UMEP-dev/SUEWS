@@ -3610,7 +3610,7 @@ def test_r21_required_sibling(absent, present, key):
         props[present]["convection_coefficient_window_internal"] = None
     report = validate_config(data, mode="dev")
     issues = [issue for phase in report.phases for issue in phase.issues]
-    required = [i.message for i in issues if i.raw_code == "STEBBS.REQUIRED_PARAMETERS"]
+    required = [i.message for i in issues if i.rule_id == "stebbs_required_parameters"]
     assert len(required) == 1 and key in required[0]
     assert "convection_coefficient_window_internal" not in required[0]
     block = f"Required field '{absent}'"
@@ -3764,10 +3764,14 @@ def test_r22_stebbs_blocks_with_bad_storage(enabled, bad):
     decision = decide_rule_applicability(RulesRegistry.catalogue()[rule], data)
     report = validate_config(data, mode="dev")
     issues = [i for phase in report.phases for i in phase.issues]
-    assert [i.yaml_path for i in issues if i.raw_code == "VALIDATOR.INVALID_FIELD_VALUE"] == [
+    assert [i.yaml_path for i in issues if i.code == "invalid_field_value"] == [
         "model.physics." + bad
     ]
-    blocks = [i.message for i in issues if i.raw_code == "STEBBS.BLOCKS"]
+    blocks = [
+        i.message
+        for i in issues
+        if i._internal_code == "STEBBS.BLOCKS"
+    ]
     if enabled:
         assert decision.value == "applies"
         for section in ("building_archetype", "stebbs"):
@@ -4115,13 +4119,13 @@ def test_r23_invalid_selector_preserves_required_parameters(selector, rule, bad)
     props["stebbs"]["depth_ground"] = None
     props["building_archetype"]["archetype_height"] = None
     props["building_archetype"]["fraction_heat_capacity_wall_external"] = None
-    report = validate_config(data, pipeline="B")
+    report = validate_config(data, mode="dev")
     issues = [issue for phase in report.phases for issue in phase.issues]
     path = f"model.physics.stebbs.{selector}"
-    assert [i.yaml_path for i in issues if i.raw_code == "VALIDATOR.INVALID_FIELD_VALUE"] == [path]
+    assert [i.yaml_path for i in issues if i.code == "invalid_field_value"] == [path]
     records = {r["rule_id"]: r for r in report.rule_evaluations}
     assert records[rule]["blocked_by"] == [path]
-    messages = [i.message for i in issues if i.raw_code == "STEBBS.REQUIRED_PARAMETERS"]
+    messages = [i.message for i in issues if i.rule_id == "stebbs_required_parameters"]
     assert any("depth_ground" in m and "archetype_height" in m for m in messages)
     assert all("setpoint_temperature_" not in m for m in messages)
     if selector == "capacitance":
@@ -4373,7 +4377,7 @@ def test_r24_invalid_timestep_and_negative_frequency():
     report = validate_config(data)
     issues = [i for phase in report.phases for i in phase.issues]
     assert any(
-        i.yaml_path == "model.control.tstep.int" and i.raw_code == "C.PYDANTIC.INT_PARSING"
+        i.yaml_path == "model.control.tstep.int" and i.code == "pydantic_model"
         for i in issues
     )
     assert any(

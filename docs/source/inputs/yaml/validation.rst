@@ -103,17 +103,6 @@ schema does not know at all are still reported. If a dry run of an older file
 reports unknown or missing parameters, run ``suews validate`` once without
 ``--dry-run`` and check the updated YAML.
 
-.. note::
-
-   The ``-p``/``--pipeline`` option (``A``, ``B``, ``C`` and their
-   combinations) is deprecated: passing it prints a ``DEPRECATED:`` notice on
-   stderr. The phase selectors, ``PHASE_X_FAILED`` error codes and
-   phase-shaped outputs remain only as a compatibility layer and will be
-   removed in the next formal release. Omit ``-p`` to run the unified
-   validator. ``-p C --dry-run`` is the only form that accepts several files
-   at once; to check several files without it, call ``suews validate
-   --dry-run`` once per file (see `Batch Processing`_).
-
 For complete usage options and advanced features, use:
 
 .. code-block:: bash
@@ -271,11 +260,10 @@ parseable. The content of ``data`` depends on the run:
 
 - Without ``--dry-run``, for a run that completes: ``validation_report``
   (the same consolidated ``ValidationReport`` as the JSON sidecar),
-  ``verdict``, ``report_file``, ``updated_yaml`` and ``phases_run``. Each
-  finding in ``validation_report.phases[].issues`` carries ``phase``, ``severity``,
-  ``code``, ``message``, ``yaml_path``, ``site_gridid``, ``site_index``,
-  ``category``, ``suggested_value``, ``applied_fix``, ``verdict`` and
-  ``rule_id``.
+  ``verdict``, ``report_file`` and ``updated_yaml``. Each finding in
+  ``validation_report.findings`` carries ``code``, ``rule_id``, ``severity``,
+  ``message``, ``yaml_path``, ``site_gridid``, ``site_index``, ``category``,
+  ``suggested_value``, ``applied_fix`` and ``verdict``.
 - Without ``--dry-run``, when validation cannot start or stops before it can
   return a report (for example a file without a ``.yml`` or ``.yaml``
   extension, YAML that cannot be read under ``--mode public``, a
@@ -286,8 +274,8 @@ parseable. The content of ``data`` depends on the run:
   ``status`` is ``error``, the reason and an error ``code`` are in
   ``errors``, and ``data`` holds only ``verdict`` (``cannot_run`` or
   ``incomplete``) with, where known, ``file`` and a few fields specific to
-  the failure; ``validation_report``, ``report_file``, ``updated_yaml`` and
-  ``phases_run`` are absent.
+  the failure; ``validation_report``, ``report_file`` and ``updated_yaml``
+  are absent.
 - With ``--dry-run``: ``schema_version``, ``files`` (one entry per file with
   ``file``, ``valid``, ``error_count`` and ``verdict``), ``is_valid`` and
   ``verdict``. Blocking findings are listed in the top-level ``errors``.

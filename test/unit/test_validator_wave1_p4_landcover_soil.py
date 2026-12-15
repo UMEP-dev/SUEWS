@@ -580,8 +580,12 @@ def test_r3_endpoint(state, rule, key, default, other, value):
     if state == "null":
         assert key in refusal
         assert len(messages) == 1 and key in messages[0]
-        assert any(i.raw_code == f"VALIDATOR.RULE_SKIPPED.{rule}".upper()
-                   and i.severity == "WARNING" for i in report.issues)
+        assert any(
+            i.rule_id == rule
+            and i.severity == "WARNING"
+            and "skipped" in i.message.lower()
+            for i in report.issues
+        )
     else:
         assert messages and messages[0] in refusal
 
@@ -694,12 +698,12 @@ def _model_sum_band(data: dict[str, Any]) -> str:
     return check_land_cover_fraction_sum(fractions).band
 
 
-def _sum_codes(data: dict[str, Any]) -> list[str]:
+def _sum_errors(data: dict[str, Any]) -> list[str]:
     report = _validate(copy.deepcopy(data))
     return [
-        i.raw_code
-        for i in report.issues
-        if i.rule_id == "land_cover" and "SURFACE_FRACTIONS" in (i.raw_code or "")
+        i.code
+        for i in report.errors
+        if i.rule_id == "land_cover" and "Surface fractions sum to" in i.message
     ]
 
 
@@ -708,7 +712,7 @@ def test_r5_default_fraction_balances_total(state: str) -> None:
     """Six explicit fractions of 6/7 plus a defaulted seventh sum to 1.0."""
     data = _sample()
     _r5_default_evetr(data, state, scale=True)
-    assert _sum_codes(data) == []
+    assert _sum_errors(data) == []
     assert _model_sum_band(data) == "pass"
 
 
@@ -717,7 +721,7 @@ def test_r5_default_fraction_counts_towards_excess(state: str) -> None:
     """Explicit fractions summing to 1.0 plus a defaulted seventh exceed 1.0."""
     data = _sample()
     _r5_default_evetr(data, state, scale=False)
-    assert _sum_codes(data) == ["LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"]
+    assert _sum_errors(data) == ["land_cover"]
     assert _model_sum_band(data) == "error"
 
 
@@ -728,7 +732,7 @@ def test_r5_explicit_null_fraction_contributes_nothing(target: str) -> None:
     _r5_default_evetr(data, "empty", scale=True)
     land_cover = _land_cover(data)
     land_cover["evetr"] = None if target == "evetr_null" else {"sfr": None}
-    assert _sum_codes(data) == ["LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"]
+    assert _sum_errors(data) == ["land_cover"]
 
 
 def test_r5_fraction_fix_sees_default_surface() -> None:

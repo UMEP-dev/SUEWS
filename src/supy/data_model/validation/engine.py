@@ -68,17 +68,13 @@ from .pipeline import (
 )
 from .pipeline.document import thaw_copy, unwrap_entry
 from .pipeline.orchestrator import (
-    VALID_PIPELINES,
-    _StagedConversion,
     publish_validation_outputs,
     render_yaml_with_standard_header,
     restamp_yaml_header,
-    run_pipeline,
 )
 from .engine_contract import (
     not_evaluated_records as not_evaluated_engine_contract_records,
 )
-from .pipeline.renderers import warn_legacy_phase_deprecation
 from .readiness import (
     engine_contract_alongside_errors_with_records,
     evaluate_runtime_readiness_for_config,
@@ -198,16 +194,6 @@ def check_public_mode_restrictions(raw_data: Any) -> list[str]:
             restrictions.append("Snow calculations are enabled (snow_use != 0)")
 
     return restrictions
-
-
-def _normalise_pipeline_arg(pipeline: str) -> str:
-    normalised = str(pipeline).upper()
-    if normalised not in VALID_PIPELINES:
-        raise ValueError(
-            f"Unknown validation pipeline {pipeline!r}; expected one of "
-            f"{sorted(VALID_PIPELINES)}"
-        )
-    return normalised
 
 
 def _normalise_mode_arg(mode: str) -> str:
@@ -891,7 +877,7 @@ def _load_source_in_memory(
         if pre_dump_err is not None and (
             not recover_live
             or any(
-                issue.raw_code.endswith(".CONFIG_CONSISTENCY.INVALID_MODEL_STATE")
+                issue._internal_code.endswith(".CONFIG_CONSISTENCY.INVALID_MODEL_STATE")
                 and ": expected " in issue.message
                 for issue in pre_dump_err.issues
             )
@@ -2245,7 +2231,7 @@ def _append_unreported_invalid_switches(
         canonical_switch_path(issue.yaml_path)
         for phase_rep in phases
         for issue in phase_rep.issues
-        if issue.raw_code == "VALIDATOR.INVALID_FIELD_VALUE" and issue.yaml_path
+        if issue._internal_code == "VALIDATOR.INVALID_FIELD_VALUE" and issue.yaml_path
     }
     missing = [
         exc
@@ -2300,7 +2286,6 @@ def _prepend_rule_evaluations(
 
 def _is_run_ready_completed(
     *,
-    pipeline_norm: str,
     forcing_norm: str,
     source_path: Path | None,
     phases: list[PhaseReport],
@@ -2318,7 +2303,7 @@ def _is_run_ready_completed(
     """
     if not (restart_checked and backend_checked):
         return False
-    if pipeline_norm != "ABC" or forcing_norm != "on" or source_path is None:
+    if forcing_norm != "on" or source_path is None:
         return False
     phases_ran = {p.phase for p in phases}
     if not {"A", "B", "C"}.issubset(phases_ran):
@@ -2329,7 +2314,7 @@ def _is_run_ready_completed(
         for issue in phase_rep.issues:
             if (
                 phase_a.RUNTIME_FORCING_WARNING in issue.message
-                or "RUNTIME" in issue.raw_code.upper()
+                or "RUNTIME" in issue._internal_code.upper()
             ):
                 return False
     if isinstance(working_data, Mapping) and phase_a.forcing_file_is_runtime(
@@ -2342,18 +2327,16 @@ def _is_run_ready_completed(
 class ValidationEngine:
     """Single entry point for SUEWS YAML configuration validation.
 
-    Runs phases A (structural completeness), B (scientific consistency), and
-    C (Pydantic model validation) in memory by default with zero disk writes.
-    Pass ``write_outputs=True`` with a file path to run the transactional
-    staged writer that publishes ``updated_<name>.yml``, ``report_<stem>.txt``,
-    and ``report_<stem>.json``.
+    Runs structural, scientific, and Pydantic model validation in memory by
+    default with zero disk writes. Pass ``write_outputs=True`` with a file
+    path to run the transactional staged writer that publishes
+    ``updated_<name>.yml``, ``report_<stem>.txt``, and ``report_<stem>.json``.
     """
 
     def _validate_staged(
         self,
         source: str | Path | Mapping[str, Any] | SUEWSConfig | ReadOnlyModelProxy,
         *,
-        pipeline_norm: str,
         mode_norm: str,
         forcing_norm: str,
         fixes_norm: str,
@@ -2365,123 +2348,34 @@ class ValidationEngine:
                 "write_outputs=True requires a YAML file path (str or Path)."
             )
         path_str = str(Path(source).resolve())
-        if pipeline_norm == "ABC":
-            # The unified run: load, scan clashes, convert, check policy and
-            # validate once in memory, then publish outputs once (gh#2690).
-            early_stop: list[bool] = []
-            report, document = self._validate_in_memory(
-                path_str,
-                pipeline_norm=pipeline_norm,
-                mode_norm=mode_norm,
-                forcing_norm=forcing_norm,
-                fixes_norm=fixes_norm,
-                continue_on_error=continue_on_error,
-                checkpoint=checkpoint,
-                want_document=True,
-                _early_stop_out=early_stop,
-            )
-            if early_stop and document is None:
-                return report
-            staged = publish_validation_outputs(
-                path_str,
-                report.phases,
-                document.text if document is not None else None,
-                document.phases if document is not None else (),
-                mode=mode_norm,
-                science_fixes=fixes_norm,
-            )
-        else:
-            entry_text: list[str] = []
-            raw_for_policy, _, load_err = _load_source_in_memory(
-                path_str, first_phase=pipeline_norm[0], text_out=entry_text
-            )
-            clashes = []
-            if load_err is None:
-                entry = _prepare_validation_entry(
-                    raw_for_policy, path_str, Path(path_str), first_phase=pipeline_norm[0]
-                )
-                conversion_notices = entry.notice
-                load_err = entry.refusal
-                clashes = entry.clashes
-                policy_doc = entry.document
-            if load_err is not None:
-                if clashes:
-                    staged = publish_validation_outputs(
-                        path_str,
-                        [load_err],
-                        entry_text[0],
-                        (pipeline_norm[0],),
-                        mode=mode_norm,
-                        science_fixes=fixes_norm,
-                    )
-                    return self._staged_report(staged, path_str, pipeline_norm, mode_norm, fixes_norm)
-                return ValidationReport(
-                    phases=[load_err],
-                    _render_mode=mode_norm,
-                    _render_science_fixes=fixes_norm,
-                    _run_ready_checked=False,
-                )
-            written_switch_paths = entry.written_switch_paths
-            policy_issues, policy_record, policy_invalid_fields = (
-                _evaluate_experimental_features_policy(
-                    policy_doc,
-                    mode_norm=mode_norm,
-                    first_phase=pipeline_norm[0],
-                    written_paths=written_switch_paths,
-                )
-            )
-            has_policy_errors = any(
-                issue.severity == SEVERITY_ERROR for issue in policy_issues
-            )
-            if has_policy_errors and not continue_on_error:
-                early_issues = [
-                    *conversion_notices,
-                    *entry.entry_issues(pipeline_norm[0]),
-                    *policy_issues,
-                    *(
-                        replace(
-                            invalid_field_result(exc).to_issue(),
-                            phase=pipeline_norm[0],
-                        )
-                        for exc in policy_invalid_fields.values()
-                    ),
-                ]
-                return ValidationReport(
-                    phases=[
-                        PhaseReport(
-                            phase=pipeline_norm[0],
-                            issues=early_issues,
-                            yaml_in=path_str,
-                            extra={"rule_evaluations": [policy_record.to_dict()]},
-                        )
-                    ],
-                    _render_mode=mode_norm,
-                    _render_science_fixes=fixes_norm,
-                    _run_ready_checked=False,
-                )
-            prepared_conv = _StagedConversion.from_entry(entry, entry_text[0], pipeline_norm[0])
-            staged = run_pipeline(
-                path_str,
-                pipeline=pipeline_norm,
-                mode=mode_norm,
-                forcing=forcing_norm,
-                science_fixes=(
-                    "off" if has_policy_errors and fixes_norm == "apply" else fixes_norm
-                ),
-                continue_on_error=continue_on_error,
-                prepend_issues=policy_issues or None,
-                prepend_rule_evaluations=[policy_record.to_dict()],
-                prepend_invalid_fields=policy_invalid_fields or None,
-                written_switch_paths=written_switch_paths,
-                checkpoint=checkpoint,
-                _preloaded_user_data=raw_for_policy,
-                _prepared_conversion=prepared_conv,
-            )
-        return self._staged_report(staged, path_str, pipeline_norm, mode_norm, fixes_norm)
+        # The unified run: load, scan clashes, convert, check policy and
+        # validate once in memory, then publish outputs once (gh#2690).
+        early_stop: list[bool] = []
+        report, document = self._validate_in_memory(
+            path_str,
+            mode_norm=mode_norm,
+            forcing_norm=forcing_norm,
+            fixes_norm=fixes_norm,
+            continue_on_error=continue_on_error,
+            checkpoint=checkpoint,
+            want_document=True,
+            _early_stop_out=early_stop,
+        )
+        if early_stop and document is None:
+            return report
+        staged = publish_validation_outputs(
+            path_str,
+            report.phases,
+            document.text if document is not None else None,
+            document.phases if document is not None else (),
+            mode=mode_norm,
+            science_fixes=fixes_norm,
+        )
+        return self._staged_report(staged, path_str, mode_norm, fixes_norm)
 
     @staticmethod
     def _staged_report(
-        staged, path_str: str, pipeline_norm: str, mode_norm: str, fixes_norm: str
+        staged, path_str: str, mode_norm: str, fixes_norm: str
     ) -> ValidationReport:
         """Include cleanup warnings even when only rejected YAML was written."""
         staged_phases = list(staged.phases)
@@ -2492,7 +2386,7 @@ class ValidationEngine:
                 else ""
             )
             cleanup_issue = Issue(
-                phase=pipeline_norm[-1],
+                phase="C",
                 severity=SEVERITY_WARNING,
                 code="PIPELINE.CLEANUP_WARNING",
                 message=f"{staged.cleanup_warning}{evidence_note}",
@@ -2504,7 +2398,7 @@ class ValidationEngine:
             else:
                 staged_phases.append(
                     PhaseReport(
-                        phase=pipeline_norm[-1],
+                        phase="C",
                         issues=[cleanup_issue],
                         yaml_in=path_str,
                     )
@@ -2519,24 +2413,16 @@ class ValidationEngine:
         self,
         source: str | Path | Mapping[str, Any] | SUEWSConfig | ReadOnlyModelProxy,
         *,
-        pipeline: str | None = None,
         mode: str = "public",
         forcing: str = "off",
         science_fixes: str = "suggest",
         continue_on_error: bool = True,
         write_outputs: bool = False,
         checkpoint: Any = None,
-        _internal: bool = False,
         _preserve_resolved_defaults: bool = False,
         _admitted_models: list[BaseModel] | None = None,
     ) -> ValidationReport:
         """Validate *source* and return a structured :class:`ValidationReport`."""
-        if pipeline is not None and not _internal:
-            warn_legacy_phase_deprecation(
-                f"The `pipeline={pipeline!r}` phase selector",
-                stacklevel=2,
-            )
-        pipeline_norm = _normalise_pipeline_arg("ABC" if pipeline is None else pipeline)
         mode_norm = _normalise_mode_arg(mode)
         forcing_norm = _normalise_forcing_arg(forcing)
         fixes_norm = _normalise_science_fixes_arg(science_fixes)
@@ -2544,7 +2430,6 @@ class ValidationEngine:
         if write_outputs:
             return self._validate_staged(
                 source,
-                pipeline_norm=pipeline_norm,
                 mode_norm=mode_norm,
                 forcing_norm=forcing_norm,
                 fixes_norm=fixes_norm,
@@ -2554,7 +2439,6 @@ class ValidationEngine:
 
         report, _ = self._validate_in_memory(
             source,
-            pipeline_norm=pipeline_norm,
             mode_norm=mode_norm,
             forcing_norm=forcing_norm,
             fixes_norm=fixes_norm,
@@ -2569,7 +2453,6 @@ class ValidationEngine:
         self,
         source: str | Path | Mapping[str, Any] | SUEWSConfig | ReadOnlyModelProxy,
         *,
-        pipeline_norm: str,
         mode_norm: str,
         forcing_norm: str,
         fixes_norm: str,
@@ -2589,11 +2472,11 @@ class ValidationEngine:
         document of the last check that passed (the structure check's
         annotated copy of the user's text, the scientific check's
         serialisation, or the consistency check's restamped copy), with the
-        phases that produced a document. It is ``None`` when no check
+        stages that produced a document. It is ``None`` when no check
         produced one, except that a failed conversion with spelling clashes
         retains the captured input for publication.
         """
-        first_phase = pipeline_norm[0]
+        first_phase = "A"
         entry_text: list[str] = []
         models: list[BaseModel] = []
         entry = _prepared_entry
@@ -2707,29 +2590,28 @@ class ValidationEngine:
         has_errors = has_policy_errors or bool(clash_issues)
         phase_a_invalid_fields: dict[str, InvalidFieldValue] = {}
 
-        if "A" in pipeline_norm:
-            findings: dict[str, Any] = {}
-            phase_a_out, phase_a_report = _run_phase_a_in_memory(
-                checked_data,
-                source_path=source_path,
-                forcing=forcing_norm,
-                findings_out=findings,
-                written_switch_paths=written_switch_paths,
-                invalid_fields_out=phase_a_invalid_fields,
+        findings: dict[str, Any] = {}
+        phase_a_out, phase_a_report = _run_phase_a_in_memory(
+            checked_data,
+            source_path=source_path,
+            forcing=forcing_norm,
+            findings_out=findings,
+            written_switch_paths=written_switch_paths,
+            invalid_fields_out=phase_a_invalid_fields,
+        )
+        phases.append(phase_a_report)
+        if want_document:
+            document = _render_structure_document(
+                entry_text[0] if entry_text else None,
+                raw_data,
+                findings,
+                mode=mode_norm,
             )
-            phases.append(phase_a_report)
-            if want_document:
-                document = _render_structure_document(
-                    entry_text[0] if entry_text else None,
-                    raw_data,
-                    findings,
-                    mode=mode_norm,
-                )
-                if document is not None:
-                    document_phases.append("A")
-            if not phase_a_report.has_errors:
-                working_data = phase_a_out
-            has_errors = has_errors or phase_a_report.has_errors
+            if document is not None:
+                document_phases.append("A")
+        if not phase_a_report.has_errors:
+            working_data = phase_a_out
+        has_errors = has_errors or phase_a_report.has_errors
 
         bound_base_dir: Path | None = (
             source_path.parent if source_path is not None else None
@@ -2739,7 +2621,7 @@ class ValidationEngine:
             if isinstance(yaml_path_attr, (str, Path)) and str(yaml_path_attr).strip():
                 bound_base_dir = Path(yaml_path_attr).resolve().parent
 
-        if "B" in pipeline_norm and (not has_errors or continue_on_error):
+        if not has_errors or continue_on_error:
             phase_b_typed_source = models[0] if models else None
             phase_b_out, phase_b_report = _run_phase_b_in_memory(
                 working_data,
@@ -2752,26 +2634,25 @@ class ValidationEngine:
                 typed_model=phase_b_typed_source,
                 written_switch_paths=written_switch_paths,
             )
-            if "A" in pipeline_norm:
-                phase_a.combine_vertical_checks(phase_a_report, phase_b_report)
+            phase_a.combine_vertical_checks(phase_a_report, phase_b_report)
             phases.append(phase_b_report)
             if not phase_b_report.has_errors:
                 working_data = phase_b_out
                 if want_document and not has_errors and not clashes:
                     document = _render_science_document(
                         phase_b_out,
-                        phase_a_performed="A" in pipeline_norm,
+                        phase_a_performed=True,
                         publication_input=raw_data,
                         source_text=entry_text[0] if entry_text else None,
                     )
                     document_phases.append("B")
             has_errors = has_errors or phase_b_report.has_errors
 
-        if "C" in pipeline_norm and (not has_errors or continue_on_error):
+        if not has_errors or continue_on_error:
             phase_c_report = _run_phase_c_in_memory(
                 working_data,
                 source_path=source_path,
-                check_missing_critical_physics="A" not in pipeline_norm,
+                check_missing_critical_physics=False,
                 source_label=source_label,
                 written_switch_paths=written_switch_paths,
             )
@@ -2819,11 +2700,7 @@ class ValidationEngine:
             document_phases = [first_phase]
 
         checks_failed = any(p.has_errors for p in phases)
-        if (
-            pipeline_norm == "ABC"
-            and phases
-            and (not checks_failed or checkpoint is not None)
-        ):
+        if phases and (not checks_failed or checkpoint is not None):
             rt_issues, rt_records = evaluate_runtime_readiness_for_config(
                 checked_data if clashes else working_data,
                 source_path=source_path,
@@ -2840,7 +2717,7 @@ class ValidationEngine:
                     *(list(existing_evals) if isinstance(existing_evals, list) else []),
                     *(rec.to_dict() for rec in rt_records),
                 ]
-        if pipeline_norm == "ABC" and phases:
+        if phases:
             _append_engine_contract(
                 phases,
                 working_data,
@@ -2893,7 +2770,6 @@ def validate_for_publication(
     science_fixes: str = "suggest",
     continue_on_error: bool = True,
     source_text: str | None = None,
-    pipeline: str = "ABC",
     _prepared_entry: PreparedEntry | None = None,
 ) -> tuple[ValidationReport, PublishedDocument | None]:
     """Validate a YAML file in memory and render the updated YAML it publishes.
@@ -2907,16 +2783,9 @@ def validate_for_publication(
 
     *source_text* is the file's text when the caller has already read it
     (the command does, once, at entry); the file is then not opened again.
-    *pipeline* is ``"ABC"`` except for the deprecated ``-p C --dry-run``.
     """
-    pipeline_norm = _normalise_pipeline_arg(pipeline)
-    if pipeline_norm not in {"ABC", "C"}:
-        raise ValueError(
-            f"validate_for_publication runs pipeline 'ABC' or 'C', not {pipeline!r}"
-        )
     return ValidationEngine()._validate_in_memory(
         source,
-        pipeline_norm=pipeline_norm,
         mode_norm=_normalise_mode_arg(mode),
         forcing_norm=_normalise_forcing_arg(forcing),
         fixes_norm=_normalise_science_fixes_arg(science_fixes),
@@ -2930,14 +2799,12 @@ def validate_for_publication(
 def validate_config(
     source: str | Path | Mapping[str, Any] | SUEWSConfig | ReadOnlyModelProxy,
     *,
-    pipeline: str | None = None,
     mode: str = "public",
     forcing: str = "off",
     science_fixes: str = "suggest",
     continue_on_error: bool = True,
     write_outputs: bool = False,
     checkpoint: Any = None,
-    _internal: bool = False,
 ) -> ValidationReport:
     """Validate a SUEWS YAML configuration file, dict, or ``SUEWSConfig`` object.
 
@@ -2955,10 +2822,6 @@ def validate_config(
         Path to a SUEWS YAML configuration, an in-memory config mapping, an
         already-loaded :class:`~supy.data_model.SUEWSConfig`, or a
         :class:`~supy.data_model.validation.rules.readonly_model.ReadOnlyModelProxy`.
-    pipeline : str, optional
-        Deprecated phase selector (``"A"``, ``"B"``, ``"C"``, ``"AB"``, ``"AC"``,
-        ``"BC"``, or ``"ABC"``). Omit to run the unified validator without a
-        deprecation warning.
     mode : str, default "public"
         Validation mode: ``"public"`` (rejects experimental features such as
         STEBBS and snow) or ``"dev"``.
@@ -2966,7 +2829,7 @@ def validate_config(
         Forcing and runtime-readiness switch (``"off"`` for ``config_runnable``
         or ``"on"`` for ``run_ready`` checks on a YAML file path).
     science_fixes : str, default "suggest"
-        Phase B scientific transformation policy: ``"suggest"``, ``"apply"``,
+        Scientific transformation policy: ``"suggest"``, ``"apply"``,
         or ``"off"``.
     continue_on_error : bool, default True
         Collect every issue: later checks still run after an earlier one
@@ -2990,21 +2853,14 @@ def validate_config(
         ``errors``, ``warnings``, ``suggestions``, ``applied_fixes``,
         ``to_dict()``, and ``to_text()``.
     """
-    if pipeline is not None and not _internal:
-        warn_legacy_phase_deprecation(
-            f"The `pipeline={pipeline!r}` phase selector",
-            stacklevel=2,
-        )
     return ValidationEngine().validate(
         source,
-        pipeline=pipeline,
         mode=mode,
         forcing=forcing,
         science_fixes=science_fixes,
         continue_on_error=continue_on_error,
         write_outputs=write_outputs,
         checkpoint=checkpoint,
-        _internal=True,
     )
 
 
@@ -3059,14 +2915,14 @@ def _append_engine_contract(
                 issue.yaml_path
                 for issue in reported
                 if issue.yaml_path and (
-                    issue.raw_code == "VALIDATOR.INVALID_FIELD_VALUE"
-                    or issue.raw_code.endswith(".INVALID_MODEL_STATE")
+                    issue._internal_code == "VALIDATOR.INVALID_FIELD_VALUE"
+                    or issue._internal_code.endswith(".INVALID_MODEL_STATE")
                 )
             ],
             skipped_rule_ids=[
                 issue.rule_id
                 for issue in reported
-                if issue.raw_code.startswith("VALIDATOR.RULE_SKIPPED.")
+                if issue._internal_code.startswith("VALIDATOR.RULE_SKIPPED.")
                 and issue.rule_id
             ],
             profile=profile,
@@ -3095,7 +2951,7 @@ def _append_engine_contract(
         substantive = [
             i
             for i in hits
-            if not i.raw_code.startswith("VALIDATOR.RULE_SKIPPED.")
+            if not i._internal_code.startswith("VALIDATOR.RULE_SKIPPED.")
         ]
         if rec.status == "skipped" and not substantive:
             reconciled.append(

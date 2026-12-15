@@ -279,14 +279,16 @@ def test_phase_c_runs_single_pydantic_pass_and_emits_schema_version_default(
 
     out_yaml = tmp_path / "updatedC.yml"
     out_report = tmp_path / "reportC.txt"
-    phase_report = orchestrator.run_phase_c(
+    phase_report = orchestrator._run_phase_c(
         str(config_path), str(out_yaml), str(out_report), mode="public", silent=True
     )
 
     assert calls == 1
     assert not phase_report.has_errors
     assert any(
-        issue.raw_code == "C.DEFAULT_APPLIED.SCHEMA_VERSION"
+        issue.code == "default_applied"
+        and issue._internal_code == "C.DEFAULT_APPLIED.SCHEMA_VERSION"
+        and "schema_version" in issue.message
         and issue.severity == SEVERITY_INFO
         for issue in phase_report.issues
     )
@@ -309,14 +311,15 @@ def test_abc_pipeline_renders_report_without_txt_scraping(
     )
 
     result = orchestrator.run_pipeline(
-        str(config_path), pipeline="ABC", mode="public", forcing="off"
+        str(config_path), mode="public", forcing="off"
     )
     assert not result.has_errors
     assert result.report_path.is_file()
     sidecar = json.loads(
         result.report_path.with_suffix(".json").read_text(encoding="utf-8")
     )
-    assert [p["phase"] for p in sidecar["phases"]] == ["A", "B", "C"]
+    assert "phases" not in sidecar
+    assert sidecar["overall_status"] in {"PASSED", "WARNING"}
     # Also verify validate_phase_c does not fail with C.PIPELINE.UNKNOWN on bad input.
     bad_path = tmp_path / "bad.yml"
     bad_path.write_text("model: null\nsites: []\n", encoding="utf-8")
@@ -420,7 +423,11 @@ def test_phase_c_extra_forbidden_emits_drift_hint_in_single_pass(
     result = validate_phase_c(str(config_path))
     assert calls == 1
     assert result.has_errors
-    hint_issues = [i for i in result.issues if i.raw_code == "C.SCHEMA_DRIFT_HINT"]
+    hint_issues = [
+        i
+        for i in result.issues
+        if i.code == "pydantic_model" and i._internal_code == "C.SCHEMA_DRIFT_HINT"
+    ]
     assert len(hint_issues) == 1
     assert hint_issues[0].severity == SEVERITY_INFO
     # The file was converted in memory already, so the hint names the key
@@ -431,48 +438,32 @@ def test_phase_c_extra_forbidden_emits_drift_hint_in_single_pass(
 
 @pytest.mark.e2e
 @pytest.mark.parametrize(
-    ("schema_mode", "pipeline", "expected_snippet", "forbidden_snippet"),
+    ("schema_mode", "expected_snippet", "forbidden_snippet"),
     [
         (
             "current",
-            "C",
             "already declares the current schema version",
             "suews-convert",
         ),
         (
             "older",
-            "C",
             "labelled 2026.1 and was converted in memory",
             "suews-convert",
         ),
         (
             "unsigned",
-            "C",
             "No schema_version field in YAML",
             None,
-        ),
-        (
-            "older",
-            "BC",
-            "converting the file again keeps them",
-            "suews-convert",
-        ),
-        (
-            "current",
-            "ABC",
-            "already declares the current schema version",
-            "suews-convert",
         ),
     ],
 )
 def test_installed_cli_phase_c_drift_hint_outer_boundary(
     tmp_path: Path,
     schema_mode: str,
-    pipeline: str,
     expected_snippet: str,
     forbidden_snippet: str | None,
 ) -> None:
-    """Installed CLI preserves _drift_hint in text/JSON reports and exits 1 on Phase C failure."""
+    """Installed CLI preserves _drift_hint in text/JSON reports and exits 1 on failure."""
     config_path = _copy_sample_case(tmp_path)
     payload = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     if schema_mode == "older":
@@ -485,8 +476,6 @@ def test_installed_cli_phase_c_drift_hint_outer_boundary(
     proc = subprocess.run(
         [
             *_installed_suews_validate_cmd(),
-            "-p",
-            pipeline,
             "--forcing",
             "off",
             "--format",
@@ -502,20 +491,14 @@ def test_installed_cli_phase_c_drift_hint_outer_boundary(
     assert proc.returncode == 1, proc.stdout + proc.stderr
     envelope = json.loads(proc.stdout)
     assert envelope["status"] == "error"
-    if pipeline == "ABC":
-        # The whole pipeline publishes once from the in-memory engine.
-        assert "evidence_dir" not in envelope["data"]
-        assert not list(tmp_path.glob(".suews-validate-*"))
-    else:
-        evidence_dir = Path(envelope["data"]["evidence_dir"])
-        assert evidence_dir.is_dir()
-        assert list(tmp_path.glob(".suews-validate-*")) == [evidence_dir]
+    # The unified pipeline publishes once from the in-memory engine.
+    assert "evidence_dir" not in envelope["data"]
+    assert not list(tmp_path.glob(".suews-validate-*"))
 
     report_txt = (tmp_path / "report_sample_config.txt").read_text(encoding="utf-8")
     report_json = json.loads(
         (tmp_path / "report_sample_config.json").read_text(encoding="utf-8")
     )
-    assert "Validation stopped at: Model Compatibility" in report_txt
     assert "## ACTION NEEDED" in report_txt
     assert "## INFO" in report_txt
     assert expected_snippet in report_txt
@@ -524,11 +507,14 @@ def test_installed_cli_phase_c_drift_hint_outer_boundary(
     if forbidden_snippet is not None:
         assert forbidden_snippet not in report_txt
 
-    c_phase = report_json["phases"][-1]
-    assert c_phase["phase"] == "C"
-    assert c_phase["status"] == "FAILED"
+    assert "phases" not in report_json
+    assert report_json["overall_status"] == "FAILED"
     drift_issues = [
-        i for i in c_phase["issues"] if i.get("legacy_code") == "C.SCHEMA_DRIFT_HINT"
+        i
+        for i in report_json["findings"]
+        if i["code"] == "pydantic_model"
+        and i["severity"] == SEVERITY_INFO
+        and i.get("yaml_path") == "schema_version"
     ]
     assert len(drift_issues) == 1
     assert drift_issues[0]["severity"] == SEVERITY_INFO

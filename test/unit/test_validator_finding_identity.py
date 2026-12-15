@@ -34,42 +34,6 @@ def _sample_dict() -> dict:
     return yaml.safe_load(sample_file.read_text(encoding="utf-8"))
 
 
-_AMBIGUOUS_LEGACY_CODES = frozenset({
-    "A.PIPELINE.EXCEPTION",
-    "B.PIPELINE.EXCEPTION",
-    "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
-    "C.PIPELINE.EXCEPTION",
-    "C.PYDANTIC.DICT_TYPE",
-    "C.PYDANTIC.MISSING",
-    "C.PYDANTIC.VALUE_ERROR",
-    "EMISSIONS.NULL_DAY",
-    "IRRIGATION.NULL_DAY",
-    "LAND_COVER.NULL_DEFAULT",
-    "STEBBS.PROFILE_KEYS",
-})
-
-
-def _assert_legacy_aliases_resolve(report, context: str) -> None:
-    from supy.data_model.validation import (  # ruff: ignore[import-outside-top-level]
-        resolve_legacy_code,
-    )
-
-    for issue in report.issues:
-        if issue.legacy_code is None:
-            continue
-        if issue.legacy_code in _AMBIGUOUS_LEGACY_CODES:
-            assert resolve_legacy_code(issue.legacy_code) == issue.legacy_code, (
-                context,
-                issue.legacy_code,
-            )
-        else:
-            assert resolve_legacy_code(issue.legacy_code) == issue.rule_id, (
-                context,
-                issue.legacy_code,
-                issue.rule_id,
-            )
-
-
 @pytest.mark.parametrize("case", case_names())
 def test_every_corpus_finding_carries_non_empty_rule_id(case: str, tmp_path: Path) -> None:
     """Fail if any finding on any corpus case lacks a non-empty ``rule_id``."""
@@ -81,7 +45,6 @@ def test_every_corpus_finding_carries_non_empty_rule_id(case: str, tmp_path: Pat
         if not (isinstance(issue.rule_id, str) and issue.rule_id.strip())
     ]
     assert not missing, f"{case} (public/suggest) emitted findings without rule_id: {missing}"
-    _assert_legacy_aliases_resolve(report, f"{case}:public/suggest")
 
 
 @pytest.mark.parametrize("case", ("sample", "stebbs_on"))
@@ -98,7 +61,6 @@ def test_dev_and_apply_modes_carry_non_empty_rule_id(
         if not (isinstance(issue.rule_id, str) and issue.rule_id.strip())
     ]
     assert not missing, f"{case} ({mode}/{fixes}) emitted findings without rule_id: {missing}"
-    _assert_legacy_aliases_resolve(report, f"{case}:{mode}/{fixes}")
 
 
 def test_entry_refusal_routes_carry_non_empty_rule_ids(tmp_path: Path) -> None:
@@ -319,12 +281,11 @@ def test_scheduled_setpoint_profile_retains_null_and_invalid_slot_together() -> 
 
 def test_unhashable_site_gridiv_does_not_crash_finding_dedup() -> None:
     """Malformed container ``gridiv`` (e.g. ``[1, 2]``) must validate cleanly without TypeError."""
-    for pipeline in ("ABC", "C"):
-        doc = _sample_dict()
-        doc["sites"][0]["gridiv"] = [1, 2]
-        report = validate_config(doc, pipeline=pipeline, mode="dev", forcing="off")
-        assert report.errors
-        assert all(i.rule_id and i.rule_id.strip() for i in report.issues)
+    doc = _sample_dict()
+    doc["sites"][0]["gridiv"] = [1, 2]
+    report = validate_config(doc, mode="dev", forcing="off")
+    assert report.errors
+    assert all(i.rule_id and i.rule_id.strip() for i in report.issues)
 
 
 def test_active_defaulted_null_and_land_cover_kernel_eval_count() -> None:
@@ -339,16 +300,6 @@ def test_active_defaulted_null_and_land_cover_kernel_eval_count() -> None:
     ohm_doc["sites"][0]["properties"]["land_cover"]["paved"][
         "ohm_threshold_summer_winter"
     ] = None
-    c_report = validate_config(ohm_doc, pipeline="C", mode="dev", forcing="off")
-    c_hits = [
-        i
-        for i in c_report.errors
-        if "ohm_threshold_summer_winter" in (i.yaml_path or "")
-        or "ohm_threshold_summer_winter" in i.message
-    ]
-    assert len(c_hits) == 1, c_hits
-    assert c_hits[0].rule_id == "active_scheme_nulls"
-
     full_report = validate_config(ohm_doc, mode="dev", forcing="off")
     full_hits = [
         i
@@ -446,7 +397,7 @@ def test_two_site_missing_scalar_setpoints_and_two_day_phase_c_survive() -> None
     two_day["sites"][0]["properties"]["building_archetype"][
         "profile_setpoint_temperature_heating_air"
     ] = {"working_day": 123, "holiday": 123}
-    c_only = validate_config(two_day, pipeline="C", mode="dev", forcing="off")
+    c_only = validate_config(two_day, mode="dev", forcing="off")
     day_paths = [
         i.yaml_path
         for i in c_only.errors
@@ -587,45 +538,22 @@ def test_written_path_preserves_public_alias_in_current_document(
     assert not cross_phase_dups, f"Cross-phase duplicate keys: {cross_phase_dups}"
 
 
-def test_issue_code_equals_rule_id_with_legacy_alias_and_phase_free_findings() -> None:
-    """Every finding has ``code == rule_id``, keeps ``legacy_code``, and omits ``phase`` in ``findings``."""
-    from supy.data_model.validation import (  # ruff: ignore[import-outside-top-level]
-        resolve_legacy_code,
-    )
-
-    assert resolve_legacy_code("A.MISSING_PARAM") == "schema_completeness"
-    assert resolve_legacy_code("A.FORCING") == "forcing_data"
-    assert resolve_legacy_code("C.VALIDATION_SUMMARY") == "validation_summary"
-    assert resolve_legacy_code("LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR") == "land_cover"
-    assert resolve_legacy_code("MODE.DEV.EXPERIMENTAL_FEATURE") == "experimental_features"
-    assert resolve_legacy_code("B.PIPELINE.SPELLING_CLASH") == "spelling_clash"
-    assert resolve_legacy_code("FORCING.PROPERTIES_Z") == "forcing_height"
-    assert resolve_legacy_code("SITE.ROUGHNESS_LENGTH_ORDER") == "roughness_length_order"
-    assert (
-        resolve_legacy_code("PHYSICS.RSL_BUILDING_FRONTAL_AREA")
-        == "rsl_building_frontal_area"
-    )
-    # Ambiguous multi-rule legacy codes return unchanged
-    for ambiguous in _AMBIGUOUS_LEGACY_CODES:
-        assert resolve_legacy_code(ambiguous) == ambiguous
-
+def test_issue_code_equals_rule_id_and_phase_free_findings() -> None:
+    """Every finding has ``code == rule_id`` and omits ``phase`` and ``legacy_code``."""
     doc = _sample_dict()
     doc["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] = {"value": 0.9}
     report = validate_config(doc, mode="dev", forcing="off")
-    _assert_legacy_aliases_resolve(report, "sfr_drift:dev")
     assert report.errors
     for issue in report.issues:
         assert issue.rule_id
         assert issue.code == issue.rule_id
-        if issue.legacy_code is not None:
-            assert issue.matches_code(issue.legacy_code)
-            assert issue.matches_code(issue.code)
 
     findings = report.findings
     assert findings == report.to_dict()["findings"]
     assert len(findings) == len(report.issues)
     for finding in findings:
         assert "phase" not in finding
+        assert "legacy_code" not in finding
         assert finding["code"] == finding["rule_id"]
 
 
@@ -822,7 +750,7 @@ def test_r1_review_regressions_blocked_ec_and_startup_json(
     assert env_clash["errors"][0]["rule_id"] == "experimental_features"
     assert any(
         e.get("code") == "spelling_clash"
-        and e.get("legacy_code") == "A.PIPELINE.SPELLING_CLASH"
+        and "legacy_code" not in e
         for e in env_clash["errors"]
     ), env_clash["errors"]
     assert env_clash["data"]["findings"]
@@ -906,7 +834,7 @@ def test_r1_review_regressions_older_schema_dry_run_findings(tmp_path: Path) -> 
     assert malformed_findings
     assert malformed_findings[0]["code"] == "yaml_parse_error"
     assert malformed_findings[0]["rule_id"] == "yaml_parse_error"
-    assert malformed_findings[0]["legacy_code"] == "A.PIPELINE.YAML_PARSE_ERROR"
+    assert "legacy_code" not in malformed_findings[0]
     assert malformed_findings[0]["yaml_path"] is None
     assert all("phase" not in f for f in malformed_findings)
 
@@ -930,14 +858,15 @@ def test_r1_review_regressions_older_schema_dry_run_findings(tmp_path: Path) -> 
     assert any(
         f["code"] == "older_schema_validation"
         and f["rule_id"] == "older_schema_validation"
-        and f["legacy_code"] == "TYPE_ERROR"
+        and "legacy_code" not in f
         and "phase" not in f
         for f in struct_findings
     ), struct_findings
     assert any(
         e.get("issue_code") == "older_schema_validation"
         and e.get("rule_id") == "older_schema_validation"
-        and e.get("legacy_code") == "TYPE_ERROR"
+        and e.get("code_name") == "TYPE_ERROR"
+        and "legacy_code" not in e
         for e in env_older_struct["errors"]
     ), env_older_struct["errors"]
 

@@ -373,7 +373,7 @@ def test_critical_null_pipeline_and_model_share_kernel() -> None:
     data = _sample()
     _null_stability(data)
     issues = collect_critical_physics_issues(data)
-    assert [(i.raw_code, i.yaml_path) for i in issues] == [
+    assert [(i._internal_code, i.yaml_path) for i in issues] == [
         ("C.CRITICAL_PARAM.STABILITY", "model.physics.stability")
     ]
 
@@ -381,7 +381,7 @@ def test_critical_null_pipeline_and_model_share_kernel() -> None:
     _physics(missing).pop("stability")
     missing_issues = collect_critical_physics_issues(missing)
     assert [i.code for i in missing_issues] == ["critical_physics_nulls"]
-    assert [i.raw_code for i in missing_issues] == ["C.MISSING_PARAM.STABILITY"]
+    assert [i._internal_code for i in missing_issues] == ["C.MISSING_PARAM.STABILITY"]
     assert collect_critical_physics_issues(missing, check_missing=False) == []
 
     assert collect_critical_physics_issues(_sample()) == []
@@ -422,7 +422,7 @@ def test_rule_applies_reports(rule_id: str) -> None:
     assert record["status"] == "completed", record
     assert record["blocks"] is True, record
     assert any(
-        i.rule_id == rule_id and i.raw_code == case["code"] for i in report.errors
+        i.rule_id == rule_id and i._internal_code == case["code"] for i in report.errors
     ), report.issues
 
 
@@ -444,13 +444,27 @@ def test_rule_not_applicable(rule_id: str) -> None:
 
 
 def test_critical_physics_nulls_reports_and_stays_quiet() -> None:
+    from supy.data_model.validation.pipeline import consistency_checks, report_schema
+
     data = _sample()
     _physics(data).pop("stability")
-    # The pipeline="C" selector alone, so schema_completeness does not pre-empt it.
-    with pytest.warns(DeprecationWarning, match="next formal release"):
-        report = supy.validate_config(data, mode="dev", pipeline="C")
+    res = consistency_checks.validate_phase_c(
+        None,
+        raw_data=data,
+        check_missing_critical_physics=True,
+        _entry_prepared=True,
+    )
+    report = report_schema.ValidationReport(
+        phases=[
+            report_schema.PhaseReport(
+                phase="C",
+                issues=res.issues,
+                extra={"rule_evaluations": [r.to_dict() for r in res.rule_evaluations]},
+            )
+        ]
+    )
     assert [
-        (i.raw_code, i.yaml_path)
+        (i._internal_code, i.yaml_path)
         for i in report.issues
         if i.rule_id == "critical_physics_nulls"
     ] == [("C.MISSING_PARAM.STABILITY", "model.physics.stability")]
@@ -484,7 +498,7 @@ def test_document_nonfinite_resistance(method):
         )
 
     report = _validate(mutate)
-    assert any(i.raw_code == "PHYSICS.SCHEME_FIELD_NON_FINITE" for i in report.issues)
+    assert any(i._internal_code == "PHYSICS.SCHEME_FIELD_NON_FINITE" for i in report.issues)
 
 
 def test_document_rsl_default_fraction():
@@ -493,7 +507,7 @@ def test_document_rsl_default_fraction():
         del _props(data)["land_cover"]["bldgs"]["sfr"]
 
     assert any(
-        i.raw_code == "PHYSICS.RSL_BUILDING_FRONTAL_AREA" for i in _validate(mutate).issues
+        i._internal_code == "PHYSICS.RSL_BUILDING_FRONTAL_AREA" for i in _validate(mutate).issues
     )
 
 
@@ -515,7 +529,7 @@ def test_document_critical_null_text():
     assert issue.message == critical_physics_null_message("stability")
     assert issue.yaml_path == "model.physics.stability"
     assert issue.code == "critical_physics_nulls"
-    assert issue.legacy_code == "C.CRITICAL_PARAM.STABILITY"
+    assert issue._internal_code == "C.CRITICAL_PARAM.STABILITY"
 
 
 def _r4_default_bldgs(state: str) -> Callable[[dict[str, Any]], None]:

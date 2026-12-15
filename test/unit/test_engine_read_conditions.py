@@ -164,10 +164,9 @@ def test_never_read_stebbs_same_switch_skipped_while_active_switch_checked() -> 
     assert not rep_cap.is_valid
     assert any(
         i.code == "invalid_model_state"
-        and "INVALID_MODEL_STATE" in i.raw_code
         and "model.physics.stebbs.capacitance: value cannot be null" in i.message
         for i in rep_cap.errors
-    ), [(i.code, i.raw_code, i.message) for i in rep_cap.errors]
+    ), [(i.code, i.message) for i in rep_cap.errors]
 
 
 def test_facet_initial_states_skipped_without_spartacus_and_checked_with_spartacus() -> None:
@@ -199,10 +198,9 @@ def test_facet_initial_states_skipped_without_spartacus_and_checked_with_spartac
     assert not rep_sp.is_valid
     assert any(
         i.code == "invalid_model_state"
-        and "INVALID_MODEL_STATE" in i.raw_code
         and "sites[0].initial_states.roofs: expected list, got str" in i.message
         for i in rep_sp.errors
-    ), [(i.code, i.raw_code, i.message) for i in rep_sp.errors]
+    ), [(i.code, i.message) for i in rep_sp.errors]
 
 
 def test_land_cover_thermal_layers_block_skipped_on_paved_and_checked_on_bldgs_under_dyohm_building() -> (
@@ -236,11 +234,10 @@ def test_land_cover_thermal_layers_block_skipped_on_paved_and_checked_on_bldgs_u
     assert not rep_bldgs.is_valid
     assert any(
         i.code == "invalid_model_state"
-        and "INVALID_MODEL_STATE" in i.raw_code
         and "sites[0].properties.land_cover.bldgs.thermal_layers: value cannot be null"
         in i.message
         for i in rep_bldgs.errors
-    ), [(i.code, i.raw_code, i.message) for i in rep_bldgs.errors]
+    ), [(i.code, i.message) for i in rep_bldgs.errors]
 
 
 def test_unreadable_live_switch_fails_closed_and_keeps_dependent_shape_check() -> None:

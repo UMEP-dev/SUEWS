@@ -14,18 +14,12 @@ import pytest
 import yaml
 
 import supy
-from supy.cmd.json_output import JSONOutput
 from supy.cmd.validate_config import cli as validate_cli
 from supy.data_model.validation import (
     ValidationEngine,
     ValidationReport,
     build_recheck_dependency_graph,
-    render_phase_compat_dict,
-    render_phase_compat_report,
     resolve_rule_execution_order,
-    run_phase_a,
-    run_phase_b,
-    run_phase_c,
     validate_config,
 )
 from supy.data_model.validation.pipeline.document import ConfigPatch
@@ -296,7 +290,7 @@ def test_two_level_readiness_runtime_deferred_checkpoint_blocking_and_partial(
     )
     assert not api_bad_ckpt.is_valid
     assert api_bad_ckpt.verdict == "cannot_run"
-    assert any(i.raw_code == "C.RUNTIME.RESTART_INVALID" for i in api_bad_ckpt.errors)
+    assert any(i.code == "restart_readiness" for i in api_bad_ckpt.errors)
 
     # 3. Blocking config error -> cannot_run across dry-run and API.
     bad_data = _load_sample_dict()
@@ -310,19 +304,9 @@ def test_two_level_readiness_runtime_deferred_checkpoint_blocking_and_partial(
     assert env_bad["data"]["verdict"] == "cannot_run"
     assert env_bad["data"]["files"][0]["verdict"] == "cannot_run"
 
-    # 4. Partial phase dry-run (-p C) yields 'partial' rather than 'config_runnable'.
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", DeprecationWarning)
-        res_partial = runner.invoke(
-            validate_cli,
-            ["-p", "C", "--dry-run", "--format", "json", str(ok_cfg)],
-        )
-    assert res_partial.exit_code == 0, res_partial.output
-    assert json.loads(res_partial.stdout)["data"]["verdict"] == "partial"
-
 
 # ---------------------------------------------------------------------------
-# Deliverable 3: Compatibility renderer & IMMEDIATE DeprecationWarning (Decision 38)
+# Deliverable 3: Unified usage emits zero deprecation warnings
 # ---------------------------------------------------------------------------
 
 
@@ -353,88 +337,6 @@ def test_default_unified_usage_emits_zero_deprecation_warnings(
     assert dep_warnings == [], [str(w.message) for w in dep_warnings]
 
 
-def test_explicit_legacy_phase_usage_emits_deprecation_warning_and_preserves_compat(
-    tmp_path: Path,
-) -> None:
-    """Explicit legacy phase selectors and compat renderers emit DeprecationWarning."""
-    cfg_path = _copy_sample_case(tmp_path / "legacy_warn")
-    runner = CliRunner()
-
-    with pytest.warns(DeprecationWarning, match="next formal release"):
-        rep_c = supy.validate_config(cfg_path, pipeline="C")
-    assert rep_c.is_valid
-
-    with pytest.warns(DeprecationWarning, match="deprecated"):
-        rep_ab = ValidationEngine().validate(cfg_path, pipeline="AB")
-    assert rep_ab.is_valid
-
-    # The CLI selector prints a hard stderr notice instead of a Python warning
-    # (invisible to command-line users under default filters); the Python API
-    # surfaces below keep DeprecationWarning.
-    with warnings.catch_warnings(record=True) as cli_caught:
-        warnings.simplefilter("always")
-        res_cli = runner.invoke(
-            validate_cli,
-            ["-p", "C", "--dry-run", "--format", "json", str(cfg_path)],
-        )
-    assert res_cli.exit_code == 0, res_cli.output
-    assert json.loads(res_cli.stdout)["status"] == "success"
-    assert res_cli.stderr.startswith("DEPRECATED: The `-p`/`--pipeline C`")
-    assert "next formal release" in res_cli.stderr
-    assert not [w for w in cli_caught if "--pipeline" in str(w.message)]
-
-    with pytest.warns(DeprecationWarning, match="run_phase_a"):
-        run_phase_a(
-            str(cfg_path),
-            None,
-            str(tmp_path / "out_a.yml"),
-            str(tmp_path / "rep_a.txt"),
-            forcing="off",
-            silent=True,
-        )
-    with pytest.warns(DeprecationWarning, match="run_phase_b"):
-        run_phase_b(
-            str(cfg_path),
-            str(tmp_path / "out_a.yml"),
-            None,
-            str(tmp_path / "out_b.yml"),
-            str(tmp_path / "rep_b.txt"),
-            str(tmp_path / "rep_a.txt"),
-            silent=True,
-        )
-    with pytest.warns(DeprecationWarning, match="run_phase_c"):
-        run_phase_c(
-            str(tmp_path / "out_b.yml"),
-            str(tmp_path / "out_c.yml"),
-            str(tmp_path / "rep_c.txt"),
-            silent=True,
-        )
-
-    with pytest.warns(DeprecationWarning, match="phase_result"):
-        payload = JSONOutput("suews-validate").phase_result(
-            phase="C", success=True, input_file=str(cfg_path)
-        )
-    assert payload["metadata"]["phase"] == "C"
-
-    bad_data = _load_sample_dict()
-    bad_data["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] = {"value": 0.99}
-    bad_rep = validate_config(bad_data, continue_on_error=False)
-    assert isinstance(bad_rep, ValidationReport)
-    assert bad_rep.verdict == "cannot_run"
-
-    with pytest.warns(DeprecationWarning, match="render_phase_compat_report"):
-        compat_txt = render_phase_compat_report(bad_rep)
-    assert "# Validation stopped at: Scientific Validation" in compat_txt
-    assert "## ACTION NEEDED" in compat_txt
-
-    with pytest.warns(DeprecationWarning, match="render_phase_compat_dict"):
-        compat_dict = render_phase_compat_dict(bad_rep)
-    assert "phases" in compat_dict
-    assert compat_dict["phase_error_code"] == "PHASE_B_FAILED"
-    assert compat_dict["stopping_stage"] == "Scientific Validation"
-    assert compat_dict["verdict"] == "cannot_run"
-
-
 def test_checkpoint_schema_and_stebbs_incompatibility_rejected_as_object_and_file(
     tmp_path: Path,
 ) -> None:
@@ -455,7 +357,7 @@ def test_checkpoint_schema_and_stebbs_incompatibility_rejected_as_object_and_fil
         rep = validate_config(cfg_path, checkpoint=source_ckpt)
         assert not rep.is_valid
         assert rep.verdict == "cannot_run"
-        assert any(i.raw_code == "C.RUNTIME.RESTART_INVALID" for i in rep.errors)
+        assert any(i.code == "restart_readiness" for i in rep.errors)
 
     # 2. Current schema version 4 but incompatible STEBBS state schema version.
     bad_stebbs_state = {
@@ -480,7 +382,7 @@ def test_checkpoint_schema_and_stebbs_incompatibility_rejected_as_object_and_fil
         assert not rep.is_valid
         assert rep.verdict == "cannot_run"
         assert any(
-            i.raw_code == "C.RUNTIME.RESTART_INVALID" and "stebbs_state" in i.message
+            i.code == "restart_readiness" and "stebbs_state" in i.message
             for i in rep.errors
         )
 
@@ -504,7 +406,7 @@ def test_file_based_readiness_rejects_duplicate_gridiv(
     assert not rep_dup.is_valid
     assert rep_dup.verdict == "cannot_run"
     assert any(
-        i.raw_code == "C.RUNTIME.RESTART_INVALID" and "Duplicate gridiv" in i.message
+        i.code == "restart_readiness" and "Duplicate gridiv" in i.message
         for i in rep_dup.errors
     )
 
@@ -517,7 +419,7 @@ def test_file_based_readiness_rejects_duplicate_gridiv(
     assert not rep_omitted.is_valid
     assert rep_omitted.verdict == "cannot_run"
     assert any(
-        i.raw_code == "C.RUNTIME.RESTART_INVALID" and "Duplicate gridiv" in i.message
+        i.code == "restart_readiness" and "Duplicate gridiv" in i.message
         for i in rep_omitted.errors
     )
 
@@ -556,7 +458,7 @@ def test_file_based_readiness_enforces_streaming_output_preflight(
     assert not rep_prov.is_valid
     assert rep_prov.verdict == "cannot_run"
     assert any(
-        i.raw_code == "C.RUNTIME.RESTART_INVALID" and "provisional" in i.message.lower()
+        i.code == "restart_readiness" and "provisional" in i.message.lower()
         for i in rep_prov.errors
     )
     assert res_dry_prov.exit_code == 1
@@ -573,7 +475,7 @@ def test_file_based_readiness_enforces_streaming_output_preflight(
     assert not rep_empty.is_valid
     assert rep_empty.verdict == "cannot_run"
     assert any(
-        i.raw_code == "C.RUNTIME.RESTART_INVALID" and "names no group" in i.message.lower()
+        i.code == "restart_readiness" and "names no group" in i.message.lower()
         for i in rep_empty.errors
     )
 
@@ -703,7 +605,7 @@ def test_file_based_readiness_enforces_validate_for_engine_omitted_drainage_bloc
         assert not rep_api.is_valid
         assert rep_api.verdict == "cannot_run"
         assert any(
-            i.raw_code == "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT"
+            i.code == "drainage_blocks_present"
             and "storage_drain_params" in i.message
             for i in rep_api.errors
         )
@@ -744,7 +646,7 @@ def test_file_based_readiness_enforces_validate_for_engine_omitted_drainage_bloc
         assert env_staged["data"]["verdict"] == "cannot_run"
         assert any(
             err.get("code") == "drainage_blocks_present"
-            and err.get("legacy_code") == "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT"
+            and "legacy_code" not in err
             and "storage_drain_params" in err.get("message", "")
             for err in env_staged["errors"]
         )
@@ -787,8 +689,8 @@ def test_staged_cli_readiness_evaluates_repaired_config_not_raw_input(
     env_bad = json.loads(res_bad.stdout)
     assert env_bad["data"]["verdict"] == "cannot_run"
     assert any(
-        err.get("legacy_code") == "C.RUNTIME.RESTART_INVALID"
-        and err.get("code") == "restart_readiness"
+        err.get("code") == "restart_readiness"
+        and "legacy_code" not in err
         and "names no group" in err.get("message", "").lower()
         for err in env_bad["errors"]
     )

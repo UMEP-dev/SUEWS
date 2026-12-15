@@ -508,7 +508,7 @@ def test_cli_validate_and_phase_c_reject_active_zero_lai_max_and_accept_inactive
     ), issues
 
     runner = CliRunner()
-    res_bad = runner.invoke(cli, ["validate", str(bad_path), "-p", "C"])
+    res_bad = runner.invoke(cli, ["validate", str(bad_path), "--forcing", "off"])
     assert res_bad.exit_code != 0, res_bad.output
     report_path = tmp_path / "report_cli_bad_grass.txt"
     assert report_path.is_file(), res_bad.output

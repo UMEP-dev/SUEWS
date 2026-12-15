@@ -320,7 +320,7 @@ by `test/tooling/test_core_guard.py`. [fact: git grep -n "GATE_AXIS_SCHEMA: '2'"
   unit jobs in gh#2832). Revisit the shard count if, in five consecutive
   merge-queue runs whose unit shards all succeeded (runs with a skipped,
   cancelled or failed unit shard are not counted), the last unit shard ends
-  more than 16 minutes after the run's first job starts. [decision: software maintainer, 2026-11-26; amended 2026-12-14] [fact: git grep -n "shard_count: .*'pull_request' || github.event_name == 'merge_group' || .*inputs.pr_api_lane == true)) && 4 || 1 }}" .github/workflows/build-publish_to_pypi.yml] [fact: git grep -n 'UNSHARDED_TIERS = ("smoke", "core", "cfg")' scripts/suews/ci_test_layout.py] [fact: git grep -n "uses: \$/.github/workflows/test-source-lane-reusable.yml" .github/workflows/build-publish_to_pypi.yml && git grep -n "SUEWS_SOURCE_LANE_ONLY" .github/workflows/test-source-lane-reusable.yml]
+  more than 16 minutes after the run's first job starts. [decision: software maintainer, 2026-11-26; amended 2026-12-14] [fact: git grep -n "shard_count: 4$" .github/workflows/build-publish_to_pypi.yml] [fact: git grep -n 'UNSHARDED_TIERS = ("smoke", "core", "cfg")' scripts/suews/ci_test_layout.py] [fact: git grep -n "uses: \$/.github/workflows/test-source-lane-reusable.yml" .github/workflows/build-publish_to_pypi.yml && git grep -n "SUEWS_SOURCE_LANE_ONLY" .github/workflows/test-source-lane-reusable.yml]
 - **`native` on one Python per OS.** Chained behind each platform's wheel build
   in `build-wheels-reusable.yml` (via `test-wheel-lane-reusable.yml`), `native`
   runs once per built OS on the abi3 build floor (`cp312`; 2 shards on Linux

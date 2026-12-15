@@ -176,6 +176,110 @@ pub fn is_dyohm(code: i32) -> bool {
     )
 }
 
+// `EmissionsMethod`, mirroring the `EMISSIONS_*`, `QF_HEAT_*` and `BIOCO2_*`
+// constants and the `emissions_*` functions in `module_ctrl_const_options`.
+// Two codes stand alone; every other valid code is packed as
+// `EMISSIONS_PACK_BASE * biogenic + heat`, where the units digit (`QfHeat`)
+// picks the anthropogenic heat basis and whether anthropogenic CO2 is
+// detailed (4 to 6) or QF-linked (1 to 3), and the tens digit (`BioCo2`)
+// picks the biogenic CO2 scheme. Read packed codes through the functions
+// below, never by digit arithmetic at the call site.
+
+pub const EMISSIONS_OBSERVED: i32 = 0;
+pub const EMISSIONS_STEBBS: i32 = 7;
+pub const EMISSIONS_PACK_BASE: i32 = 10;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum QfHeat {
+    L11 = 1,
+    J11 = 2,
+    L11Updated = 3,
+    L11Detailed = 4,
+    J11Detailed = 5,
+    L11UpdatedDetailed = 6,
+}
+
+impl QfHeat {
+    pub const fn as_i32(self) -> i32 {
+        self as i32
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum BioCo2 {
+    None = 0,
+    Rectangular = 1,
+    BelluccoLocal = 2,
+    BelluccoGeneral = 3,
+    Conductance = 4,
+}
+
+impl BioCo2 {
+    pub const fn as_i32(self) -> i32 {
+        self as i32
+    }
+}
+
+/// Units digit of an `EmissionsMethod` code (heat basis and CO2 detail).
+/// Rust `%` truncates like Fortran `MOD`, so negative codes match the kernel.
+pub const fn emissions_heat(code: i32) -> i32 {
+    code % EMISSIONS_PACK_BASE
+}
+
+/// Tens digit of an `EmissionsMethod` code (biogenic CO2 scheme), with the
+/// same truncation as Fortran integer division.
+pub const fn emissions_biogenic(code: i32) -> i32 {
+    code / EMISSIONS_PACK_BASE
+}
+
+/// True for the thirty modelled codes 1 to 6, 11 to 16, ..., 41 to 46.
+pub const fn emissions_is_packed(code: i32) -> bool {
+    let heat = emissions_heat(code);
+    let biogenic = emissions_biogenic(code);
+    heat >= QfHeat::L11.as_i32()
+        && heat <= QfHeat::L11UpdatedDetailed.as_i32()
+        && biogenic >= BioCo2::None.as_i32()
+        && biogenic <= BioCo2::Conductance.as_i32()
+}
+
+/// Heat basis named by the units digit (`L11`, `J11` or `L11Updated`; the
+/// detailed digits share their basis), or `None` outside 1 to 6.
+pub const fn emissions_qf_basis(code: i32) -> Option<QfHeat> {
+    let heat = emissions_heat(code);
+    if heat == QfHeat::L11.as_i32() || heat == QfHeat::L11Detailed.as_i32() {
+        Some(QfHeat::L11)
+    } else if heat == QfHeat::J11.as_i32() || heat == QfHeat::J11Detailed.as_i32() {
+        Some(QfHeat::J11)
+    } else if heat == QfHeat::L11Updated.as_i32() || heat == QfHeat::L11UpdatedDetailed.as_i32() {
+        Some(QfHeat::L11Updated)
+    } else {
+        None
+    }
+}
+
+/// True when the units digit asks for detailed anthropogenic CO2 (4 to 6).
+pub const fn emissions_qf_detailed(code: i32) -> bool {
+    let heat = emissions_heat(code);
+    heat >= QfHeat::L11Detailed.as_i32() && heat <= QfHeat::L11UpdatedDetailed.as_i32()
+}
+
+/// True for every code above the plain QF range, i.e. 11 and over.
+pub const fn emissions_has_co2(code: i32) -> bool {
+    code > EMISSIONS_PACK_BASE
+}
+
+/// True when a packed code selects the biogenic CO2 scheme `scheme`.
+pub const fn emissions_uses_bioco2(code: i32, scheme: BioCo2) -> bool {
+    emissions_is_packed(code) && emissions_biogenic(code) == scheme.as_i32()
+}
+
+/// Every code the kernel accepts: the two whole codes and the packed ones.
+pub const fn emissions_is_valid(code: i32) -> bool {
+    code == EMISSIONS_OBSERVED || code == EMISSIONS_STEBBS || emissions_is_packed(code)
+}
+
 // contract: C-BIND, C-SCHEMA
 #[cfg(test)]
 mod tests {
@@ -290,6 +394,58 @@ mod tests {
     fn dyohm_membership() {
         for code in -1..=9 {
             assert_eq!(is_dyohm(code), [6, 7, 8].contains(&code));
+        }
+    }
+
+    #[test]
+    fn emissions_decoding_matches_the_literal_sets() {
+        // The literal ranges and lists the kernel and bridge used before the
+        // codes were named, checked over a range that covers negative and
+        // out-of-range codes as well as the valid ones.
+        let packed: Vec<i32> = (0..=4)
+            .flat_map(|b| (1..=6).map(move |h| 10 * b + h))
+            .collect();
+        for code in -300..=300 {
+            let sub = code % 10;
+            assert_eq!(emissions_is_packed(code), packed.contains(&code), "{code}");
+            assert_eq!(
+                emissions_is_valid(code),
+                (0..=7).contains(&code) || ((11..=46).contains(&code) && (1..=6).contains(&sub)),
+                "{code}"
+            );
+            assert_eq!(emissions_has_co2(code), code >= 11, "{code}");
+            assert_eq!(
+                emissions_qf_detailed(code),
+                (4..=6).contains(&sub),
+                "{code}"
+            );
+            assert_eq!(
+                emissions_qf_basis(code) == Some(QfHeat::L11),
+                matches!(sub, 1 | 4),
+                "{code}"
+            );
+            assert_eq!(
+                emissions_qf_basis(code) == Some(QfHeat::J11),
+                matches!(sub, 2 | 5),
+                "{code}"
+            );
+            assert_eq!(
+                emissions_qf_basis(code) == Some(QfHeat::L11Updated),
+                matches!(sub, 3 | 6),
+                "{code}"
+            );
+            for (scheme, lo) in [
+                (BioCo2::Rectangular, 11),
+                (BioCo2::BelluccoLocal, 21),
+                (BioCo2::BelluccoGeneral, 31),
+                (BioCo2::Conductance, 41),
+            ] {
+                assert_eq!(
+                    emissions_uses_bioco2(code, scheme),
+                    (lo..=lo + 5).contains(&code),
+                    "{code}"
+                );
+            }
         }
     }
 }

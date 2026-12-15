@@ -12,6 +12,10 @@
 !========================================================================================
 MODULE module_ctrl_driver
    USE module_ctrl_const_options, ONLY: &
+      BIOCO2_BELLUCCO_GENERAL, EMISSIONS_OBSERVED, EMISSIONS_STEBBS, &
+      QF_HEAT_J11, QF_HEAT_L11, QF_HEAT_L11_UPDATED, QF_HEAT_L11_UPDATED_DETAILED, &
+      emissions_has_co2, emissions_qf_basis, &
+      emissions_qf_detailed, emissions_uses_bioco2, &
       OHM_QF_EXCLUDE, OHM_QF_INCLUDE, SHM_ANOHM, SHM_DYOHM, &
       SHM_DYOHM_BUILDING, SHM_EHC, SHM_OBSERVED, SHM_OHM, &
       SHM_STEBBS, STEBBS_DEFAULT, STEBBS_PROVIDED
@@ -1426,7 +1430,7 @@ CONTAINS
       REAL(KIND(1D0)) :: MaxFCMetab
       REAL(KIND(1D0)) :: MinFCMetab
       REAL(KIND(1D0)) :: CO2PointSource
-      INTEGER :: emissions_sub
+      INTEGER :: qf_basis ! anthropogenic heat basis of the emissions code [-]
       LOGICAL :: calc_co2
       LOGICAL :: use_detailed_qf
 
@@ -1434,7 +1438,7 @@ CONTAINS
       REAL(KIND(1D0)), PARAMETER :: notUsed = -999
       REAL(KIND(1D0)) :: Tair !ambient air temperature [degC]
 
-      IF (config%EmissionsMethod == 7) THEN
+      IF (config%EmissionsMethod == EMISSIONS_STEBBS) THEN
          ! Building-only QF is assigned from this pass's STEBBS QEC in
          ! SUEWS_cal_Qs. Do not read or add legacy SAHP, traffic or metabolism.
          modState%heatState%qf = 0.0D0
@@ -1483,7 +1487,7 @@ CONTAINS
                QF_obs => forcing%QF_obs &
                )
 
-               IF (EmissionsMethod == 0) THEN ! use observed qf
+               IF (EmissionsMethod == EMISSIONS_OBSERVED) THEN ! use observed qf
                   qf = QF_obs
                   ! Observed QF carries no split by source. Fallback: the
                   ! site's building energy-use fraction of the base QF,
@@ -1496,10 +1500,11 @@ CONTAINS
                      QF0_BEU(2) = ahemisPrm%anthro_heat%qf0_beu_holiday
                      ehcDiag%qf_build = QF0_BEU(cal_weekday_index(DayofWeek_id(1)))*qf
                   END IF
-               ELSEIF ((EmissionsMethod > 0 .AND. EmissionsMethod <= 6) .OR. EmissionsMethod >= 11) THEN
-                  emissions_sub = MOD(EmissionsMethod, 10)
-                  calc_co2 = (EmissionsMethod >= 11)
-                  use_detailed_qf = (emissions_sub >= 4 .AND. emissions_sub <= 6)
+               ELSEIF ((EmissionsMethod > EMISSIONS_OBSERVED .AND. EmissionsMethod <= QF_HEAT_L11_UPDATED_DETAILED) &
+                       .OR. emissions_has_co2(EmissionsMethod)) THEN
+                  qf_basis = emissions_qf_basis(EmissionsMethod)
+                  calc_co2 = emissions_has_co2(EmissionsMethod)
+                  use_detailed_qf = emissions_qf_detailed(EmissionsMethod)
 
                   ! Zero-initialise optional sub-method inputs so inactive
                   ! fields are never read before entering AnthropogenicEmissions (#2363).
@@ -1536,21 +1541,21 @@ CONTAINS
                   PopProf_24hr(:, 2) = ahemisPrm%anthro_heat%popprof_24hr_holiday
 
                   ! Sub-method-specific QF temperature-response parameters
-                  IF (emissions_sub == 1 .OR. emissions_sub == 4) THEN
+                  IF (qf_basis == QF_HEAT_L11) THEN
                      AH_MIN(1) = ahemisPrm%anthro_heat%ah_min_working
                      AH_MIN(2) = ahemisPrm%anthro_heat%ah_min_holiday
                      AH_SLOPE_Heating(1) = ahemisPrm%anthro_heat%ah_slope_heating_working
                      AH_SLOPE_Heating(2) = ahemisPrm%anthro_heat%ah_slope_heating_holiday
                      BaseT_Heating(1) = ahemisPrm%anthro_heat%baset_heating_working
                      BaseT_Heating(2) = ahemisPrm%anthro_heat%baset_heating_holiday
-                  ELSEIF (emissions_sub == 2 .OR. emissions_sub == 5) THEN
+                  ELSEIF (qf_basis == QF_HEAT_J11) THEN
                      Qf_A(1) = ahemisPrm%anthro_heat%qf_a_working
                      Qf_A(2) = ahemisPrm%anthro_heat%qf_a_holiday
                      Qf_B(1) = ahemisPrm%anthro_heat%qf_b_working
                      Qf_B(2) = ahemisPrm%anthro_heat%qf_b_holiday
                      Qf_C(1) = ahemisPrm%anthro_heat%qf_c_working
                      Qf_C(2) = ahemisPrm%anthro_heat%qf_c_holiday
-                  ELSEIF (emissions_sub == 3 .OR. emissions_sub == 6) THEN
+                  ELSEIF (qf_basis == QF_HEAT_L11_UPDATED) THEN
                      AH_MIN(1) = ahemisPrm%anthro_heat%ah_min_working
                      AH_MIN(2) = ahemisPrm%anthro_heat%ah_min_holiday
                      AH_SLOPE_Heating(1) = ahemisPrm%anthro_heat%ah_slope_heating_working
@@ -1577,7 +1582,7 @@ CONTAINS
                      EnEF_v_Jkm = ahemisPrm%en_ef_v_jkm
                   END IF
 
-                  ! CO2-specific parameters are only consumed when EmissionsMethod >= 11
+                  ! CO2-specific parameters are only consumed when emissions_has_co2
                   IF (calc_co2) THEN
                      EF_umolCO2perJ = ahemisPrm%ef_umol_co2_per_j
                      FcEF_v_kgkm = ahemisPrm%fc_ef_v_kgkm
@@ -1613,9 +1618,9 @@ CONTAINS
                   IF (supy_error_flag()) RETURN
                END IF
 
-               IF (EmissionsMethod >= 1) qf = QF_SAHP
+               IF (EmissionsMethod > EMISSIONS_OBSERVED) qf = QF_SAHP
 
-               IF (EmissionsMethod >= 0 .AND. EmissionsMethod <= 6) THEN
+               IF (EmissionsMethod >= EMISSIONS_OBSERVED .AND. EmissionsMethod <= QF_HEAT_L11_UPDATED_DETAILED) THEN
                   Fc_anthro = 0
                   Fc_metab = 0
                   Fc_traff = 0
@@ -1747,7 +1752,7 @@ CONTAINS
                TL => conductancePrm%TL &
                )
 
-               IF (EmissionsMethod >= 11) THEN
+               IF (emissions_has_co2(EmissionsMethod)) THEN
                   ! Copy biogenic CO2 and vegetation parameters only when CO2
                   ! calculations are active and only for present vegetation
                   ! surfaces (sfr_surf > 0) (#2363).
@@ -1775,7 +1780,7 @@ CONTAINS
                      resp_b(ivConif) = evetrPrm%bioco2%resp_b
                      theta_bioCO2(ivConif) = evetrPrm%bioco2%theta_bioCO2
                      MaxConductance(ivConif) = evetrPrm%max_conductance
-                  ELSE IF (EmissionsMethod >= 31 .AND. EmissionsMethod <= 36) THEN
+                  ELSE IF (emissions_uses_bioco2(EmissionsMethod, BIOCO2_BELLUCCO_GENERAL)) THEN
                      ! General Bellucco model (31..36): pass valid non-sentinel
                      ! coefficients on absent surfaces to preserve legacy
                      ! normalisation, or -999 sentinel when absent/poisoned.
@@ -1809,7 +1814,7 @@ CONTAINS
                      resp_b(ivDecid) = dectrPrm%bioco2%resp_b
                      theta_bioCO2(ivDecid) = dectrPrm%bioco2%theta_bioCO2
                      MaxConductance(ivDecid) = dectrPrm%max_conductance
-                  ELSE IF (EmissionsMethod >= 31 .AND. EmissionsMethod <= 36) THEN
+                  ELSE IF (emissions_uses_bioco2(EmissionsMethod, BIOCO2_BELLUCCO_GENERAL)) THEN
                      IF (is_valid_bioco2_val(dectrPrm%bioco2%alpha_bioco2) .AND. &
                          is_valid_bioco2_val(dectrPrm%bioco2%beta_bioCO2) .AND. &
                          is_valid_bioco2_val(dectrPrm%bioco2%theta_bioCO2)) THEN
@@ -1834,7 +1839,7 @@ CONTAINS
                      resp_b(ivGrass) = grassPrm%bioco2%resp_b
                      theta_bioCO2(ivGrass) = grassPrm%bioco2%theta_bioCO2
                      MaxConductance(ivGrass) = grassPrm%max_conductance
-                  ELSE IF (EmissionsMethod >= 31 .AND. EmissionsMethod <= 36) THEN
+                  ELSE IF (emissions_uses_bioco2(EmissionsMethod, BIOCO2_BELLUCCO_GENERAL)) THEN
                      IF (is_valid_bioco2_val(grassPrm%bioco2%alpha_bioco2) .AND. &
                          is_valid_bioco2_val(grassPrm%bioco2%beta_bioCO2) .AND. &
                          is_valid_bioco2_val(grassPrm%bioco2%theta_bioCO2)) THEN
@@ -2675,7 +2680,7 @@ CONTAINS
 
                ! EmissionsMethod 7 takes QF from STEBBS QEC, so it needs coupled
                ! STEBBS storage heat and SPARTACUS facet radiation (#2373).
-               IF (EmissionsMethod == 7) THEN
+               IF (EmissionsMethod == EMISSIONS_STEBBS) THEN
                   IF (StorageHeatMethod /= SHM_STEBBS .OR. &
                       (config%stebbsmethod /= STEBBS_DEFAULT .AND. config%stebbsmethod /= STEBBS_PROVIDED) .OR. &
                       config%NetRadiationMethod < 1001 .OR. config%NetRadiationMethod > 1003) THEN
@@ -2701,7 +2706,7 @@ CONTAINS
                   IF (supy_error_flag()) RETURN
                END IF
 
-               IF (EmissionsMethod == 7) THEN
+               IF (EmissionsMethod == EMISSIONS_STEBBS) THEN
                   ! QEC already includes STEBBS sensible metabolism. Convert
                   ! footprint to grid area once; replace, never accumulate QF.
                   qf = 0.0D0

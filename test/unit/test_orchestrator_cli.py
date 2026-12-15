@@ -222,10 +222,13 @@ def test_module_abc_c_rejection_keeps_diagnosis_and_last_b_yaml(
         monkeypatch, capsys, sample_config, mode, science_fixes=science_fixes
     )
     assert result.returncode == 1, result.stdout + result.stderr
-    assert "[OK] Phase B completed" in result.stdout
+    assert "[OK] Scientific checks completed" in result.stdout
     assert "[OK] Validation completed" not in result.stdout
     report = (tmp_path / "report_sample_config.txt").read_text(encoding="utf-8")
-    assert "Validation stopped at: Model Compatibility" in report
+    # Every check group ran, so the header says nothing about stopping, and
+    # it names no validation stage (gh#2872).
+    assert "Validation stopped at" not in report
+    assert "Model Compatibility" not in report
     assert "## ACTION NEEDED" in report
     assert "bogus_extra_param" in report
     assert "emission_factor_co2_fuel" in report
@@ -284,8 +287,9 @@ def test_module_abc_stops_at_first_failure(
     assert "Configuration consistency check..." not in result.stdout
     assert "[OK] Validation completed" not in result.stdout
     report = (tmp_path / "report_sample_config.txt").read_text(encoding="utf-8")
-    stage = "Completeness Check" if failed_phase == "A" else "Scientific Validation"
-    assert f"Validation stopped at: {stage}" in report
+    assert "# Validation stopped at the first error;" in report
+    assert "Completeness Check" not in report
+    assert "Scientific Validation" not in report
     assert "## ACTION NEEDED" in report
     assert ("net_radiation" if failed_phase == "A" else "sfr") in report
     sidecar = json.loads((tmp_path / "report_sample_config.json").read_text(encoding="utf-8"))
@@ -399,7 +403,8 @@ def test_module_abc_malformed_input_retains_diagnostic_without_yaml(
     assert sidecar["overall_status"] == "FAILED"
     assert "phases" not in sidecar
     report = (tmp_path / "report_malformed.txt").read_text(encoding="utf-8")
-    assert "Validation stopped at: Completeness Check" in report
+    assert "# Validation stopped at the first error;" in report
+    assert "Completeness Check" not in report
     assert all(issue["message"] in report for issue in sidecar["findings"])
     assert not (tmp_path / "updated_malformed.yml").exists()
 
@@ -547,7 +552,7 @@ def test_module_abc_malformed_rerun_does_not_advertise_stale_yaml(
     assert sidecar["overall_status"] == "FAILED"
     assert "phases" not in sidecar
     assert any(i["severity"] == "ERROR" for i in sidecar["findings"])
-    assert "Validation stopped at: Completeness Check" in (
+    assert "# Validation stopped at the first error;" in (
         tmp_path / "report_sample_config.txt"
     ).read_text(encoding="utf-8")
 
@@ -731,5 +736,5 @@ def test_module_abc_interrupt_with_failed_rollback_names_recovery_paths(
     backup = evidence / "previous_1"
     assert f"{report_txt}: injected rollback failure on the text report" in stdout
     assert f"previous copy kept at {backup}" in stdout
-    assert f"Phase evidence: {evidence}" in stdout
+    assert f"Validation evidence: {evidence}" in stdout
     assert backup.read_bytes() == previous

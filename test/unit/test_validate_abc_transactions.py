@@ -689,7 +689,7 @@ def test_public_abc_interrupt_with_failed_rollback_names_unrestored_outputs(
         assert f"{report_txt}: injected rollback failure on the text report" in result.stdout
         backup = evidence / "previous_1"
         assert f"previous copy kept at {backup}" in result.stdout
-        assert f"Phase evidence: {evidence}" in result.stdout
+        assert f"Validation evidence: {evidence}" in result.stdout
     assert backup.parent == evidence
     assert backup.read_bytes() == before[report_txt.name]
     after = _products(source)

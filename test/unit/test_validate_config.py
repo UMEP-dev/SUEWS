@@ -1565,7 +1565,8 @@ def test_validate_abc_malformed_input_envelope(tmp_path, content, mode):
         assert "phases_run" not in data
         assert report["overall_status"] == "FAILED"
         text = Path(data["report_file"]).read_text(encoding="utf-8")
-        assert "Validation stopped at: Completeness Check" in text
+        assert "# Validation stopped at the first error;" in text
+        assert "Completeness Check" not in text
         assert all(issue["message"] in text for issue in report["findings"])
         return
     # A null model is well-formed YAML: the command runs the library's
@@ -1789,10 +1790,6 @@ def test_final_text_report_matches_failed_structured_phase(
         PhaseReport,
         SEVERITY_ERROR,
     )
-    from supy.data_model.validation.pipeline.report_writer import (
-        VALIDATION_PHASE_NAMES,
-    )
-
     phases = []
     for phase in pipeline:
         issues = []
@@ -1832,9 +1829,8 @@ def test_final_text_report_matches_failed_structured_phase(
 
     assert exit_code == 1
     text = report_path.read_text(encoding="utf-8")
-    expected_name = VALIDATION_PHASE_NAMES[failed_phase]
-    assert f"# Validation stopped at: {expected_name}" in text
-    assert text.count("# Validation stopped at:") == 1
+    # The header names no validation stage (gh#2872).
+    assert "# Validation stopped at:" not in text
     assert f"# Mode: {'Public' if mode == 'public' else 'Developer'}" in text
 
     payload = json.loads(
@@ -2254,6 +2250,7 @@ def test_validate_accepts_null_bounds_from_forcing(tmp_path: Path) -> None:
     report = _validate_sample_with_bounds(tmp_path, None, None)
     messages = _issue_messages(report)
     assert report["overall_status"] != "FAILED", messages
+    assert not any("Validation could not start" in m for m in messages), messages
     assert not any("Phase B initialization failed" in m for m in messages), messages
     assert not any("season-dependent checks" in m for m in messages), messages
 

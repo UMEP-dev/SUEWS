@@ -119,27 +119,17 @@ def test_json_report_writer_emits_utf8_with_trailing_newline(tmp_path):
     assert payload["issues"][0]["message"] == "é"
 
 
-@pytest.mark.parametrize(
-    "failed_phase, expected_name",
-    [
-        ("A", "Completeness Check"),
-        ("B", "Scientific Validation"),
-        ("C", "Model Compatibility"),
-    ],
-)
-def test_report_header_uses_first_failed_structured_phase(
-    failed_phase, expected_name
-):
+@pytest.mark.parametrize("failed_phase", ["A", "B", "C"])
+def test_report_header_names_no_validation_stage(failed_phase):
+    """A failed check group adds no stage-named line to the header (gh#2872)."""
     content = (
         "# SUEWS Validation Report\n"
         "# ==================================================\n"
         "# Mode: Public\n"
+        "# Validation stopped at: Scientific Validation\n"
         "# ==================================================\n"
     )
-    phases = [PhaseReport(phase="A", issues=[])] if failed_phase != "A" else []
-    if failed_phase == "C":
-        phases.append(PhaseReport(phase="B", issues=[]))
-    phases.append(
+    phases = [
         PhaseReport(
             phase=failed_phase,
             issues=[
@@ -151,35 +141,53 @@ def test_report_header_uses_first_failed_structured_phase(
                 )
             ],
         )
-    )
+    ]
 
     formatted = format_report_stopping_phase(content, phases)
 
-    assert f"# Validation stopped at: {expected_name}\n" in formatted
-    assert formatted.count("# Validation stopped at:") == 1
+    assert "Validation stopped at:" not in formatted
+    for stage_name in (
+        "Completeness Check",
+        "Scientific Validation",
+        "Model Compatibility",
+    ):
+        assert stage_name not in formatted
+    assert "# Mode: Public\n" in formatted
 
 
-def test_report_header_uses_first_failure_when_multiple_phases_failed():
-    content = "# SUEWS Validation Report\n# Mode: Public\n"
-    failed_phases = [
-        PhaseReport(
-            phase=phase,
-            issues=[
-                Issue(
-                    phase=phase,
-                    severity=SEVERITY_ERROR,
-                    code=f"{phase}.TEST.ERROR",
-                    message="blocking error",
-                )
-            ],
+def _failing(phase):
+    return PhaseReport(
+        phase=phase,
+        issues=[
+            Issue(
+                phase=phase,
+                severity=SEVERITY_ERROR,
+                code=f"{phase}.TEST.ERROR",
+                message="blocking error",
+            )
+        ],
+    )
+
+
+def test_rendered_report_says_when_validation_stopped_early():
+    """When later check groups never ran, the header says so (gh#2872)."""
+    from supy.data_model.validation.pipeline.renderers import render_text_report
+    from supy.data_model.validation.pipeline.report_writer import STOPPED_EARLY_LINE
+
+    stopped = render_text_report(
+        ValidationReport(phases=[PhaseReport(phase="A", issues=[]), _failing("B")])
+    )
+    collected = render_text_report(
+        ValidationReport(
+            phases=[_failing("A"), _failing("B"), PhaseReport(phase="C", issues=[])]
         )
-        for phase in ("B", "C")
-    ]
+    )
 
-    formatted = format_report_stopping_phase(content, failed_phases)
-
-    assert "# Validation stopped at: Scientific Validation\n" in formatted
-    assert "Model Compatibility" not in formatted
+    assert STOPPED_EARLY_LINE in stopped
+    assert STOPPED_EARLY_LINE not in collected
+    for text in (stopped, collected):
+        assert "Validation stopped at:" not in text
+        assert "First failing phase" not in text
 
 
 @pytest.mark.parametrize("status", ["success", "warning"])

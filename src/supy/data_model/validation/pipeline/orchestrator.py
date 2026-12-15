@@ -1100,7 +1100,7 @@ def _run_pipeline_staged(
         elif not upstream_failed:
             source_yaml = science_yaml_file
             current_input = science_yaml_file
-            progress("[OK] Phase B completed")
+            progress("[OK] Scientific checks completed")
 
     can_continue = not conversion_failed and (
         (
@@ -1553,7 +1553,7 @@ def _run_phase_a(
             phase="A",
             severity=SEVERITY_ERROR,
             code="A.PIPELINE.MISSING_YAML",
-            message="Phase A did not produce an updated YAML",
+            message="The structure check did not produce an updated YAML",
             category="PIPELINE",
             rule_id="missing_yaml",
         ))
@@ -1573,7 +1573,7 @@ def _run_phase_a(
             phase="A",
             severity=SEVERITY_ERROR,
             code="A.PIPELINE.MISSING_REPORT",
-            message="Phase A did not produce a text report",
+            message="The structure check did not produce a text report",
             category="PIPELINE",
             rule_id="missing_report",
         ))
@@ -1677,7 +1677,7 @@ def _run_phase_b(
             phase="B",
             severity=SEVERITY_ERROR,
             code="B.PIPELINE.MISSING_REPORT",
-            message="Phase B did not produce the expected text report",
+            message="The scientific checks did not produce the expected text report",
             rule_id="missing_report",
         ))
     if science_yaml_file and not os.path.exists(science_yaml_file) and not phase_report.has_errors:
@@ -1685,7 +1685,7 @@ def _run_phase_b(
             phase="B",
             severity=SEVERITY_ERROR,
             code="B.PIPELINE.MISSING_YAML",
-            message="Phase B did not produce the expected YAML output",
+            message="The scientific checks did not produce the expected YAML output",
             rule_id="missing_yaml",
         ))
 
@@ -1705,7 +1705,7 @@ def _run_phase_b(
             if science_yaml_file:
                 print(f"Updated YAML: {science_yaml_file}")
         else:
-            print("[OK] Phase B completed")
+            print("[OK] Scientific checks completed")
 
     return phase_report
 
@@ -2001,7 +2001,7 @@ Modes:
             if result.evidence_dir:
                 print("Remaining temporary directory:", result.evidence_dir)
         elif result.evidence_dir:
-            print("Phase evidence:", result.evidence_dir)
+            print("Validation evidence:", result.evidence_dir)
         print(
             "[X] Validation failed!"
             if result.has_errors
@@ -2021,11 +2021,11 @@ Modes:
                 else "no previous copy existed; delete it"
             )
             print(f"  {item.path}: {item.error} ({recovery})")
-        print("Phase evidence:", e.evidence_dir)
+        print("Validation evidence:", e.evidence_dir)
         raise
     except ABCOutputError as e:
         print(f"[X] Output error: {e}")
-        print("Phase evidence:", e.evidence_dir)
+        print("Validation evidence:", e.evidence_dir)
         return 1
     except FileNotFoundError as e:
         print()

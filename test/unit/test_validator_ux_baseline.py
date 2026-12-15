@@ -168,7 +168,7 @@ def test_abc_science_fixes_policy_preserves_bare_and_ref_metadata(
 def test_abc_failure_stopping_phase_and_exit_code(
     tmp_path: Path, failed_phase: str, expected_stage: str
 ) -> None:
-    """ABC stops at the first failing phase, sets exit code 1, and records stopping banner."""
+    """Stop-on-error stops at the first failing check group, exits 1, and says it stopped early."""
     config_path = _copy_sample_case(tmp_path)
     payload = _load_yaml(config_path)
     if failed_phase == "A":
@@ -194,7 +194,12 @@ def test_abc_failure_stopping_phase_and_exit_code(
     assert len(envelope["errors"]) >= 1
 
     report_text = (tmp_path / "report_sample_config.txt").read_text(encoding="utf-8")
-    assert f"Validation stopped at: {expected_stage}" in report_text
+    # The header names no validation stage (gh#2872); it says validation
+    # stopped early only when later checks never ran.
+    assert expected_stage not in report_text
+    assert "Validation stopped at:" not in report_text
+    stopped_early = "# Validation stopped at the first error;" in report_text
+    assert stopped_early == (failed_phase != "C")
     assert "## ACTION NEEDED" in report_text
 
     sidecar = json.loads(
@@ -507,7 +512,8 @@ def test_installed_cli_outer_boundary_json_exit_and_transactional_publication(
     assert not list(tmp_path.glob(".suews-validate-*"))
 
     fail_report = (tmp_path / "report_failing_config.txt").read_text(encoding="utf-8")
-    assert "Validation stopped at: Model Compatibility" in fail_report
+    assert "Validation stopped at:" not in fail_report
+    assert "Model Compatibility" not in fail_report
     assert "## ACTION NEEDED" in fail_report
     assert ".suews-validate-" not in fail_report
 

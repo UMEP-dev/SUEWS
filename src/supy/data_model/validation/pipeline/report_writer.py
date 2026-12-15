@@ -12,11 +12,14 @@ if TYPE_CHECKING:
 
 PathLike = Union[str, Path]
 
-VALIDATION_PHASE_NAMES = {
-    "A": "Completeness Check",
-    "B": "Scientific Validation",
-    "C": "Model Compatibility",
-}
+# Header line written when validation ended before every check had run
+# (``--stop-on-error``, or a file that could not be read). Reports name no
+# validation stage (gh#2872).
+STOPPED_EARLY_LINE = (
+    "# Validation stopped at the first error; later checks did not run."
+)
+# Header prefix of the stage-named line earlier releases wrote; stripped from
+# any report that still carries it.
 STOPPING_PHASE_PREFIX = "# Validation stopped at:"
 
 
@@ -46,38 +49,19 @@ REPORT_WRITER = ValidationReportWriter()
 def format_report_stopping_phase(
     content: str, phase_reports: Iterable[PhaseReport]
 ) -> str:
-    """Synchronise a text-report header with structured phase results.
+    """Remove any stage-named stopping line from a text-report header.
 
-    The first failed ``PhaseReport`` is the sole source of the public stage
-    name. Successful and warning-only results do not carry a stopping-stage
-    line.
+    Reports no longer name a validation stage (gh#2872); whether validation
+    stopped early is stated by the renderer from the whole report. The
+    ``phase_reports`` argument is kept for the existing callers.
     """
-    failed_phase = next(
-        (report.phase for report in phase_reports if report.has_errors), None
-    )
-    stage_name = VALIDATION_PHASE_NAMES.get(failed_phase)
-
+    del phase_reports
     lines = content.splitlines(keepends=True)
-    lines = [
+    return "".join(
         line
         for line in lines
         if not line.rstrip("\r\n").startswith(STOPPING_PHASE_PREFIX)
-    ]
-    if stage_name is None:
-        return "".join(lines)
-
-    for index, line in enumerate(lines):
-        if line.rstrip("\r\n").startswith("# Mode:"):
-            newline = "\r\n" if line.endswith("\r\n") else "\n"
-            if not line.endswith(("\r", "\n")):
-                lines[index] = f"{line}{newline}"
-            lines.insert(
-                index + 1,
-                f"{STOPPING_PHASE_PREFIX} {stage_name}{newline}",
-            )
-            break
-
-    return "".join(lines)
+    )
 
 
 def sync_text_report_stopping_phase(

@@ -1124,7 +1124,7 @@ def _render_pipeline_result(
             f"Warning: Outputs published; temporary cleanup failed: {cleanup_warning}"
         ))
     if evidence_dir:
-        console.print(_console_text(f"Phase evidence: {evidence_dir}"), soft_wrap=True)
+        console.print(_console_text(f"Validation evidence: {evidence_dir}"), soft_wrap=True)
     if report_path:
         console.print(_console_text(f"Report: {report_path}"), soft_wrap=True)
     if yaml_path:
@@ -1174,7 +1174,7 @@ def _emit_pipeline_startup_error(
         console.print(_console_text(f"Readiness: {payload_data['verdict']}"))
         if payload_data.get("evidence_dir"):
             console.print(
-                _console_text(f"Phase evidence: {payload_data['evidence_dir']}"),
+                _console_text(f"Validation evidence: {payload_data['evidence_dir']}"),
                 soft_wrap=True,
             )
     return 1

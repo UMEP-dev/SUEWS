@@ -2038,7 +2038,7 @@ def rule_crash_result(label: str, rule_id: str, exc: BaseException) -> Validatio
         parameter=str(rule_id),
         code=f"VALIDATOR.RULE_FAILED.{rule_id}".upper(),
         message=(
-            f"Phase B {label} failed with {type(exc).__name__}: {exc}. "
+            f"The validator's {label} failed with {type(exc).__name__}: {exc}. "
             "The remaining checks still ran. This is a validator fault rather "
             "than a configuration error; please report it with the YAML file."
         ),

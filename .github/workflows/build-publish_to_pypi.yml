@@ -588,12 +588,14 @@ jobs:
       python_json: ${{ needs.determine_matrix.outputs.source_python || needs.determine_matrix.outputs.python }}
       test_tier: ${{ needs.determine_matrix.outputs.test_tier }}
       shard_python: 'all'
-      # Four shards on pull requests, the merge queue and the pr_api_lane
-      # dispatch (one job for smoke, core and cfg tiers). The hash split
-      # already gives each shard about the same work; the lane ends when the
-      # shard on the slowest runner does, so only less work per shard
-      # shortens it. The measurements behind the count are in #2832.
-      shard_count: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && inputs.pr_api_lane == true)) && 4 || 1 }}
+      # Four shards on pull requests, the merge queue, the nightly schedule
+      # and the pr_api_lane dispatch (one job for smoke, core and cfg tiers).
+      # The hash split already gives each shard about the same work; the lane
+      # ends when the shard on the slowest runner does, so only less work per
+      # shard shortens it. The measurements behind the count are in #2832.
+      # The nightly is sharded too because one unsharded job outgrew the
+      # 45-minute job limit (#2837).
+      shard_count: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr_api_lane == true)) && 4 || 1 }}
 
   # One reusable-workflow call per platform, so each platform's wheel-backed
   # lanes (native, os_compat, abi3_smoke; chained inside build-wheels-reusable.yml)

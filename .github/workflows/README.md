@@ -39,8 +39,8 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
 **Test tier routing (Schema 2, `GATE_AXIS_SCHEMA=2`):**
 - **Source-checkout lanes (`tooling`, `unit`)** start at `t=0` via
   `test-source-lane-reusable.yml` on Linux with `SUEWS_SOURCE_LANE_ONLY=1`
-  without waiting for a wheel or MCP build (`unit` runs in 4 shards on PRs and
-  in the merge queue). Each source-lane job runs its selection in two passes:
+  without waiting for a wheel or MCP build (`unit` runs in 4 shards on PRs,
+  in the merge queue and on the nightly schedule). Each source-lane job runs its selection in two passes:
   everything but `serial` modules on four xdist workers, then the `serial`
   modules without workers. Each pass writes its metrics under `$RUNNER_TEMP`;
   the merge (`scripts/suews/pytest_ci_metrics_merge.py`, given both raw pass

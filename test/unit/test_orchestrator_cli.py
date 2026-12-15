@@ -168,7 +168,7 @@ def test_module_cli_runs_phases_and_preserves_science_mode(
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Unexpected error" not in result.stdout
     assert "Configuration structure check..." in result.stdout
-    assert "Physics validation check..." in result.stdout
+    assert "Scientific checks..." in result.stdout
     assert "Configuration consistency check..." in result.stdout
     updated_path = tmp_path / "updated_sample_config.yml"
     assert updated_path.is_file()
@@ -287,7 +287,7 @@ def test_module_abc_stops_at_first_failure(
     assert "Configuration consistency check..." not in result.stdout
     assert "[OK] Validation completed" not in result.stdout
     report = (tmp_path / "report_sample_config.txt").read_text(encoding="utf-8")
-    assert "# Validation stopped at the first error;" in report
+    assert "# Validation stopped after a check reported an error;" in report
     assert "Completeness Check" not in report
     assert "Scientific Validation" not in report
     assert "## ACTION NEEDED" in report
@@ -403,7 +403,7 @@ def test_module_abc_malformed_input_retains_diagnostic_without_yaml(
     assert sidecar["overall_status"] == "FAILED"
     assert "phases" not in sidecar
     report = (tmp_path / "report_malformed.txt").read_text(encoding="utf-8")
-    assert "# Validation stopped at the first error;" in report
+    assert "# Validation stopped after a check reported an error;" in report
     assert "Completeness Check" not in report
     assert all(issue["message"] in report for issue in sidecar["findings"])
     assert not (tmp_path / "updated_malformed.yml").exists()
@@ -552,7 +552,7 @@ def test_module_abc_malformed_rerun_does_not_advertise_stale_yaml(
     assert sidecar["overall_status"] == "FAILED"
     assert "phases" not in sidecar
     assert any(i["severity"] == "ERROR" for i in sidecar["findings"])
-    assert "# Validation stopped at the first error;" in (
+    assert "# Validation stopped after a check reported an error;" in (
         tmp_path / "report_sample_config.txt"
     ).read_text(encoding="utf-8")
 

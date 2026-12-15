@@ -648,7 +648,7 @@ def resolve_simulation_parameters(
                 path=path,
                 site_index=None,
                 status="ERROR",
-                message=f"Validation could not start: {message}",
+                message=f"Could not read the simulation period: {message}",
                 severity="ERROR",
                 category="INITIALIZATION",
                 rule_id="simulation_bounds",
@@ -2406,7 +2406,7 @@ def run_science_check(
                     parameter=finding.path or "model.control",
                     path=finding.path or "model.control",
                     site_index=finding.site_index,
-                    message=f"Validation could not start: {finding.message}",
+                    message=f"The scientific checks could not start: {finding.message}",
                     suggested_value=None,
                     rule_id=finding.rule_id,
                 )
@@ -2418,7 +2418,7 @@ def run_science_check(
                     status="ERROR",
                     category="INITIALIZATION",
                     parameter="model.control",
-                    message=f"Validation could not start: {e}",
+                    message=f"The scientific checks could not start: {e}",
                     suggested_value=None,
                     rule_id="validation_initialization",
                 )

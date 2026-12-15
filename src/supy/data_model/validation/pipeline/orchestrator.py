@@ -1069,7 +1069,7 @@ def _run_pipeline_staged(
         or continue_on_error
     )
     if "B" in phases_requested and can_continue:
-        progress("Physics validation check...")
+        progress("Scientific checks...")
         upstream_failed = any(r.has_errors for r in reports)
         effective_science_fixes = (
             "off"

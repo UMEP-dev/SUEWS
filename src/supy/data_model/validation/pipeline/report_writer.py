@@ -13,10 +13,11 @@ if TYPE_CHECKING:
 PathLike = Union[str, Path]
 
 # Header line written when validation ended before every check had run
-# (``--stop-on-error``, or a file that could not be read). Reports name no
-# validation stage (gh#2872).
+# (``--stop-on-error``, or a file that could not be read). The check that
+# reported the error still finishes, so the line does not claim validation
+# stopped at the error itself. Reports name no validation stage (gh#2872).
 STOPPED_EARLY_LINE = (
-    "# Validation stopped at the first error; later checks did not run."
+    "# Validation stopped after a check reported an error; later checks did not run."
 )
 # Header prefix of the stage-named line earlier releases wrote; stripped from
 # any report that still carries it.
@@ -67,7 +68,7 @@ def format_report_stopping_phase(
 def sync_text_report_stopping_phase(
     report_path: PathLike, phase_reports: Iterable[PhaseReport]
 ) -> None:
-    """Apply the structured stopping phase to an existing text report.
+    """Remove the stage-named stopping line from an existing text report.
 
     Report I/O must not change validation exit behaviour. Missing or
     unwritable reports remain the responsibility of the existing pipeline

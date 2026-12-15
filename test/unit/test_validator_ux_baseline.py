@@ -198,7 +198,7 @@ def test_abc_failure_stopping_phase_and_exit_code(
     # stopped early only when later checks never ran.
     assert expected_stage not in report_text
     assert "Validation stopped at:" not in report_text
-    stopped_early = "# Validation stopped at the first error;" in report_text
+    stopped_early = "# Validation stopped after a check reported an error;" in report_text
     assert stopped_early == (failed_phase != "C")
     assert "## ACTION NEEDED" in report_text
 

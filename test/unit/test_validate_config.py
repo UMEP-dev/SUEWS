@@ -1505,9 +1505,10 @@ def test_validate_full_pipeline_emits_json_envelope(tmp_path: Path) -> None:
     assert "phases_run" not in data
 
 
+@pytest.mark.parametrize("stop_on_error", [True, False])
 @pytest.mark.parametrize("failed_phase", ["A", "B"])
 @pytest.mark.parametrize("mode", ["public", "dev"])
-def test_validate_abc_failed_phase_envelope(tmp_path, failed_phase, mode):
+def test_validate_abc_failed_phase_envelope(tmp_path, failed_phase, mode, stop_on_error):
     """Real early rejections preserve their diagnosis and consolidated sidecar."""
     from supy.cmd.suews_cli import cli
 
@@ -1521,7 +1522,7 @@ def test_validate_abc_failed_phase_envelope(tmp_path, failed_phase, mode):
     _write_yaml(path, payload)
     result = CliRunner().invoke(cli, [
         "validate", str(path), "--mode", mode, "--format", "json",
-        "--stop-on-error",
+        *(["--stop-on-error"] if stop_on_error else []),
     ])
 
     assert result.exit_code == 1, result.output
@@ -1536,6 +1537,10 @@ def test_validate_abc_failed_phase_envelope(tmp_path, failed_phase, mode):
     assert json.loads(Path(data["report_file"]).with_suffix(".json").read_text(encoding="utf-8")) == report
     text = Path(data["report_file"]).read_text(encoding="utf-8")
     assert ("net_radiation" if failed_phase == "A" else "sfr") in text
+    # Only a run that skipped later checks says so; a collect-all run with an
+    # early failure still ran every check (gh#2872).
+    stopped_line = "# Validation stopped after a check reported an error;"
+    assert (stopped_line in text) is stop_on_error
 
 
 @pytest.mark.parametrize("mode", ["public", "dev"])
@@ -1565,7 +1570,7 @@ def test_validate_abc_malformed_input_envelope(tmp_path, content, mode):
         assert "phases_run" not in data
         assert report["overall_status"] == "FAILED"
         text = Path(data["report_file"]).read_text(encoding="utf-8")
-        assert "# Validation stopped at the first error;" in text
+        assert "# Validation stopped after a check reported an error;" in text
         assert "Completeness Check" not in text
         assert all(issue["message"] in text for issue in report["findings"])
         return
@@ -1783,7 +1788,7 @@ def test_final_text_report_matches_failed_structured_phase(
     pipeline: str,
     failed_phase: str,
 ) -> None:
-    """Every pipeline selection derives its final header from PhaseReport."""
+    """Every pipeline selection strips a stage-named header line (gh#2872)."""
     from supy.cmd.validate_config import _emit_pipeline_result
     from supy.data_model.validation.pipeline.report_schema import (
         Issue,
@@ -1811,6 +1816,7 @@ def test_final_text_report_matches_failed_structured_phase(
         "# SUEWS Validation Report\n"
         "# ==================================================\n"
         f"# Mode: {'Public' if mode == 'public' else 'Developer'}\n"
+        "# Validation stopped at: Scientific Validation\n"
         "# ==================================================\n\n"
         "## ACTION NEEDED\n"
         "- Fix the blocking error.\n",
@@ -2250,7 +2256,8 @@ def test_validate_accepts_null_bounds_from_forcing(tmp_path: Path) -> None:
     report = _validate_sample_with_bounds(tmp_path, None, None)
     messages = _issue_messages(report)
     assert report["overall_status"] != "FAILED", messages
-    assert not any("Validation could not start" in m for m in messages), messages
+    assert not any("could not start" in m for m in messages), messages
+    assert not any("Could not read the simulation period" in m for m in messages), messages
     assert not any("Phase B initialization failed" in m for m in messages), messages
     assert not any("season-dependent checks" in m for m in messages), messages
 

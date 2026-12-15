@@ -6,15 +6,17 @@ import json
 
 import pytest
 
+from supy.data_model.validation.pipeline.renderers import render_text_report
 from supy.data_model.validation.pipeline.report_schema import (
+    SEVERITY_ERROR,
+    SEVERITY_WARNING,
     Issue,
     JSONReportWriter,
     PhaseReport,
-    SEVERITY_ERROR,
-    SEVERITY_WARNING,
     ValidationReport,
 )
 from supy.data_model.validation.pipeline.report_writer import (
+    STOPPED_EARLY_LINE,
     format_report_stopping_phase,
 )
 
@@ -171,8 +173,6 @@ def _failing(phase):
 
 def test_rendered_report_says_when_validation_stopped_early():
     """When later check groups never ran, the header says so (gh#2872)."""
-    from supy.data_model.validation.pipeline.renderers import render_text_report
-    from supy.data_model.validation.pipeline.report_writer import STOPPED_EARLY_LINE
 
     stopped = render_text_report(
         ValidationReport(phases=[PhaseReport(phase="A", issues=[]), _failing("B")])
@@ -216,3 +216,23 @@ def test_report_header_omits_stopping_phase_without_errors(status):
 
     assert "Validation stopped at:" not in formatted
     assert "# Mode: Developer\n" in formatted
+
+
+RETIRED_STAGE_NAMES = (
+    "Phase A",
+    "Phase B",
+    "Phase C",
+    "Completeness Check",
+    "Scientific Validation",
+    "Model Compatibility",
+)
+
+
+def test_rule_crash_message_names_no_validation_stage():
+    """A crashing rule is reported without a retired stage name (gh#2872)."""
+    from supy.data_model.validation.catalogue.rules_core import rule_crash_result
+
+    message = rule_crash_result("geographic check", "geographic", ValueError("x")).message
+    assert "geographic check" in message
+    for name in RETIRED_STAGE_NAMES:
+        assert name not in message

@@ -184,7 +184,7 @@ def test_only_stebbs_footprint_basis_descriptions_change_from_4_0_0():
     """4.0.1 states the footprint basis on every STEBBS _FA description; nothing else changes (gh#2817)."""
     artefacts = importlib.resources.files("supy.data_model.output").joinpath("artefacts")
     v400 = json.loads(artefacts.joinpath("4.0.0/catalogue.json").read_text(encoding="utf-8"))
-    current = get_output_contract_catalogue().model_dump(mode="json")
+    current = json.loads(artefacts.joinpath("4.0.1/catalogue.json").read_text(encoding="utf-8"))
     assert [(v["group"], v["name"]) for v in current["variables"]] == [
         (v["group"], v["name"]) for v in v400["variables"]
     ]

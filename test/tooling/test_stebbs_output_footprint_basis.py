@@ -3,7 +3,8 @@
 The registry descriptions say "per building footprint area" (gh#2817). This
 test reads the STEBBS kernel source and confirms that the claim holds for each
 ``_FA`` column: the column sits where the kernel writes a ``*_tstepFA`` value,
-that value reaches the output under the same name, and the kernel forms it by
+that value is carried to the output line under the same name through
+``tstep``, ``energy_exchanges`` and ``suewsstebbscouple``, and the kernel forms it by
 dividing a per-timestep energy total by ``timestep`` and the building
 footprint area, or from other such values.
 """
@@ -44,8 +45,9 @@ EFFICIENCIES = {
 
 
 def _code(text):
-    """Return Fortran source with comments removed."""
-    return "\n".join(line.split("!", 1)[0] for line in text.splitlines())
+    """Return Fortran source with comments removed and continuations joined."""
+    code = "\n".join(line.split("!", 1)[0] for line in text.splitlines())
+    return re.sub(r"&[ \t]*\n[ \t]*&?", " ", code)
 
 
 def _items(text):
@@ -89,8 +91,22 @@ def test_every_fa_description_states_the_footprint_basis():
             assert "footprint" not in description, name
 
 
-def test_tstep_outputs_reach_the_output_line_under_their_names(code):
-    """Each ``*_tstepFA`` dummy of ``tstep`` arrives under the same local name."""
+def test_couple_outputs_reach_the_output_line_under_their_names(code):
+    """``suewsstebbscouple`` hands each ``*_tstepFA`` back to the same name."""
+    dummies = _items(_section(code, r"SUBROUTINE suewsstebbscouple\(", r"\)"))
+    actuals = _items(_section(code, r"CALL suewsstebbscouple\(", r"\)\s*\n"))
+    assert len(dummies) == len(actuals)
+    passed = {dummy for dummy, actual in zip(dummies, actuals) if dummy.endswith("_tstepFA")}
+    for dummy, actual in zip(dummies, actuals):
+        if dummy.endswith("_tstepFA"):
+            assert actual == dummy
+    assert passed == {name for name in _items(
+        _section(code, r"dataOutLineSTEBBS = \[", r"\]")
+    ) if name.endswith("_tstepFA")}
+
+
+def test_tstep_outputs_reach_the_couple_under_their_names(code):
+    """Each ``*_tstepFA`` dummy of ``tstep`` arrives in the couple under the same name."""
     dummies = _items(_section(code, r"SUBROUTINE tstep\(", r"\)"))
     actuals = _items(_section(code, r"CALL tstep\(", r"\)\s*\n"))
     assert len(dummies) == len(actuals)

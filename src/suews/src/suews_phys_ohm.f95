@@ -114,11 +114,11 @@ CONTAINS
 
       REAL(KIND(1D0)), INTENT(in) :: ws ! wind speed at half building height [m/s]
       REAL(KIND(1D0)), INTENT(in) :: T_half_bldg_C ! current half building height temperature [°C]
-      REAL(KIND(1D0)), INTENT(in) :: T2_C ! current 2 m air temperature [°C]
+      REAL(KIND(1D0)), INTENT(in) :: T2_C ! current 2 m air temperature [degC]
       ! DyOHM a3 uses the change in midnight air temperature: at half building
       ! height for buildings, at 2 m for the other surfaces (gh#2847).
-      REAL(KIND(1D0)), INTENT(inout) :: T_hbh_prev ! previous midnight half building height temperature [°C]
-      REAL(KIND(1D0)), INTENT(inout) :: T2_prev ! previous midnight 2 m air temperature [°C]
+      REAL(KIND(1D0)), INTENT(inout) :: T_hbh_prev ! previous midnight half building height temperature [degC]
+      REAL(KIND(1D0)), INTENT(inout) :: T2_prev ! previous midnight 2 m air temperature [degC]
       LOGICAL, INTENT(inout) :: T_prev_ready ! T_hbh_prev and T2_prev hold a midnight sample taken in this run
       LOGICAL, INTENT(inout) :: dyn_coef_ready ! dynamic coefficients have been computed in this run
       REAL(KIND(1D0)), INTENT(inout) :: ws_rav ! running average of wind speed [m/s]

@@ -164,7 +164,7 @@ def dyohm_sample_reference(sample_yaml_path):
     """Uninterrupted three-day method-6 run of the sample configuration.
 
     The third day's update is the first to read the stored midnight
-    temperatures (2 m and half building height, gh#2847), so a restart
+    temperatures (2 m and half building height, gh#2847), so every restart
     before it must carry both.
     """
     base_sim = SUEWSSimulation(sample_yaml_path)
@@ -181,8 +181,10 @@ def dyohm_sample_reference(sample_yaml_path):
 
 
 # Restart points around the first dynamic update: before the first midnight,
-# the last step before it, the update step itself, and half a day after it;
-# then the second update, the first to read the stored midnight temperatures.
+# the last step before it, the update step itself, and half a day after it.
+# Each resumed run then reaches the 2012-06-03 update, the first to read the
+# stored midnight temperatures. The last split runs that update before the
+# restart (splits use side="right"), so the resumed run carries its result.
 SPLIT_TIMES = (
     "2012-06-01 12:15",
     "2012-06-01 23:55",

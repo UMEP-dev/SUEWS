@@ -185,13 +185,14 @@ def test_checkpoint_continuation_reports_invalid_value_path(short_sample_sim):
     [
         ("ohm_state", 1, 53),
         ("ohm_state", 2, 751),
+        ("ohm_state", 4, 752),
         ("snow_state", 1, 79),
     ],
 )
 def test_checkpoint_continuation_rejects_legacy_member_schemas(
     short_sample_sim, member, legacy_version, legacy_len
 ):
-    """Legacy OHM_STATE v1/v2 and SNOW_STATE v1 checkpoint members are rejected."""
+    """Legacy OHM_STATE v1/v2/v4 and SNOW_STATE v1 checkpoint members are rejected."""
     sim_first = short_sample_sim()
     forcing = sim_first.forcing.df.iloc[:24]
     sim_first.update_forcing(forcing.iloc[:12])

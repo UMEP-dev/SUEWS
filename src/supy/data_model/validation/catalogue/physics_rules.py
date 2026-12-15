@@ -1366,7 +1366,10 @@ def _effective_rsl_canopy_height(site, rslmethod_val: int | None) -> float | Non
 
     Mirrors ``suews_phys_resist.f95`` (PAI and porosity-weighted ``Zh``) and
     ``suews_phys_rslprof.f95`` (``flag_RSL`` and ``zH_RSL = max(Zh, ZH_MIN)``).
-    Returns ``None`` when MOST is selected or RSL activation conditions are not met.
+    Returns ``None`` when MOST is selected, RSL activation conditions are not
+    met, or a contributing surface has no height. Under forced RSL
+    (``rslmethod_val == 1``) the kernel applies the ``ZH_MIN`` floor even with
+    no buildings or trees (``PAI == 0``), so the floor is returned then too.
     """
     if rslmethod_val not in (1, 2):
         return None
@@ -1408,7 +1411,7 @@ def _effective_rsl_canopy_height(site, rslmethod_val: int | None) -> float | Non
     w_dectr = max(sfr_dectr, 0.0) * (1.0 - por_dectr)
     pai = min(max(w_bldg + w_evetr + w_dectr, 0.0), 1.0)
     if pai <= 0.0:
-        return None
+        return _RSL_ZH_MIN if rslmethod_val == 1 else None
 
     # Require finite heights for every contributing roughness surface.
     if (
@@ -1481,8 +1484,11 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
 
     Notes
     -----
-    - Sites without buildings (``bldgs.sfr <= 0``) are skipped, because there
-      is no building height to scale ``z`` against.
+    - Sites without buildings (``bldgs.sfr <= 0``) get no building-height
+      checks, because there is no building height to scale ``z`` against.
+      When the RSL branch is active they must still satisfy ``z > zH_RSL``;
+      under forced RSL (``roughness_sublayer`` is 1) ``zH_RSL`` is at least
+      2 m even with no buildings or trees.
     - Sites with no ``z`` are skipped; a missing ``bldgh`` or building
       ``sfr`` is reported as a warning.
     """

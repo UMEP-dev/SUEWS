@@ -505,3 +505,28 @@ def test_rsl_omitted_porosity_id_uses_state_default(
     with pytest.raises(ValueError, match=r"zH_RSL=23.33"):
         _make_stubbed_sim(cfg).run(_validate_forcing=False)
     assert rust_calls == []
+
+
+def test_forced_rsl_without_canopy_keeps_two_metre_floor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Forced RSL with no buildings or trees still needs ``z > 2 m`` (#2836)."""
+    clear_simulation_validation_cache()
+    cfg = _load_sample_dict()
+    _rsl_land_cover(cfg, paved=0.5, grass=0.5)
+    cfg["sites"][0]["properties"]["z"] = {"value": 1.5}
+    cfg["model"]["physics"]["roughness_sublayer"] = {"value": 1}
+
+    errors = _forcing_height_errors(cfg)
+    assert any("zH_RSL=2.00" in msg for msg in errors), errors
+
+    rust_calls: list[int] = []
+    _stub_run_backend(monkeypatch, rust_calls)
+    with pytest.raises(ValueError, match=r"zH_RSL|forcing_height"):
+        _make_stubbed_sim(cfg).run(_validate_forcing=False)
+    assert rust_calls == []
+
+    # Under the automatic choice (roughness_sublayer=2) PAI == 0 keeps MOST.
+    cfg_auto = copy.deepcopy(cfg)
+    cfg_auto["model"]["physics"]["roughness_sublayer"] = {"value": 2}
+    assert _forcing_height_errors(cfg_auto) == []

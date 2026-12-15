@@ -1063,8 +1063,11 @@ maximum building height (the largest of ``bldgh``, the STEBBS
 ``archetype_height`` and the SPARTACUS top-layer height, where those
 schemes are active), give warnings.
 
-- Sites without buildings (``bldgs.sfr <= 0``) are skipped, because there
-  is no building height to scale ``z`` against.
+- Sites without buildings (``bldgs.sfr <= 0``) get no building-height
+  checks, because there is no building height to scale ``z`` against.
+  When the RSL branch is active they must still satisfy ``z > zH_RSL``;
+  under forced RSL (``roughness_sublayer`` is 1) ``zH_RSL`` is at least
+  2 m even with no buildings or trees.
 - Sites with no ``z`` are skipped; a missing ``bldgh`` or building
   ``sfr`` is reported as a warning.
 

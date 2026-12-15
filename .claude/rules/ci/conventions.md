@@ -313,14 +313,16 @@ by `test/tooling/test_core_guard.py`. [fact: git grep -n "GATE_AXIS_SCHEMA: '2'"
 - **From source at t=0 (`tooling`, `unit`).** `tooling` and `unit` start with
   the workflow in `test-source-lane-reusable.yml` on Linux (`ubuntu-latest`,
   `cp312`) directly from a source checkout (`SUEWS_SOURCE_LANE_ONLY=1`),
-  without waiting for a wheel or MCP build. On pull requests, the merge queue
-  and the `pr_api_lane` dispatch, `unit` runs in 4 shards (one job for the
-  smoke, core and cfg tiers), because the lane ends when the shard on the
-  slowest runner does and only less work per shard shortens it (replay of 95
-  unit jobs in gh#2832). Revisit the shard count if, in five consecutive
-  merge-queue runs whose unit shards all succeeded (runs with a skipped,
-  cancelled or failed unit shard are not counted), the last unit shard ends
-  more than 16 minutes after the run's first job starts. [decision: software maintainer, 2026-11-26; amended 2026-12-14] [fact: git grep -n "shard_count: 4$" .github/workflows/build-publish_to_pypi.yml] [fact: git grep -n 'UNSHARDED_TIERS = ("smoke", "core", "cfg")' scripts/suews/ci_test_layout.py] [fact: git grep -n "uses: \$/.github/workflows/test-source-lane-reusable.yml" .github/workflows/build-publish_to_pypi.yml && git grep -n "SUEWS_SOURCE_LANE_ONLY" .github/workflows/test-source-lane-reusable.yml]
+  without waiting for a wheel or MCP build. On every event (pull requests,
+  the merge queue, workflow dispatches, the nightly schedule and release
+  tags), `unit` runs in 4 shards (one job for the smoke, core and cfg tiers),
+  because the lane ends when the shard on the slowest runner does and only
+  less work per shard shortens it (replay of 95 unit jobs in gh#2832), and
+  because tier `all`, which the nightly and release tags run, outgrew the
+  45-minute job limit as a single job (gh#2837). Revisit the shard count if,
+  in five consecutive merge-queue runs whose unit shards all succeeded (runs
+  with a skipped, cancelled or failed unit shard are not counted), the last
+  unit shard ends more than 16 minutes after the run's first job starts. [decision: software maintainer, 2026-11-26; amended 2026-12-14, 2026-12-15] [fact: git grep -n "shard_count: 4$" .github/workflows/build-publish_to_pypi.yml] [fact: git grep -n "timeout-minutes: 45" .github/workflows/test-source-lane-reusable.yml] [fact: git grep -n 'UNSHARDED_TIERS = ("smoke", "core", "cfg")' scripts/suews/ci_test_layout.py] [fact: git grep -n "uses: \$/.github/workflows/test-source-lane-reusable.yml" .github/workflows/build-publish_to_pypi.yml && git grep -n "SUEWS_SOURCE_LANE_ONLY" .github/workflows/test-source-lane-reusable.yml]
 - **`native` on one Python per OS.** Chained behind each platform's wheel build
   in `build-wheels-reusable.yml` (via `test-wheel-lane-reusable.yml`), `native`
   runs once per built OS on the abi3 build floor (`cp312`; 2 shards on Linux

@@ -1455,17 +1455,17 @@ ACTIVE_FROM_YAML_SPECS: tuple[RequiredRuleSpec, ...] = (
     ),
     *(
         RequiredRuleSpec(
-            case_id=f"SiteProperties.{field}",
+            case_id=f"SiteProperties.{field}[{branch}]",
             model_name="SiteProperties",
             field_name=field,
-            active_method="roughness_length_momentum=1 or roughness_sublayer!=1",
+            active_method=active_label,
             error_pattern=rf"Required field '{re.escape(field)}' is missing",
             build_active_missing=(
-                lambda base, _f=field: (
+                lambda base, _f=field, _m=mom, _r=rsl: (
                     (d := copy.deepcopy(base)),
                     d["model"]["physics"].update({
-                        "roughness_length_momentum": {"value": 1},
-                        "roughness_sublayer": {"value": 2},
+                        "roughness_length_momentum": {"value": _m},
+                        "roughness_sublayer": {"value": _r},
                     }),
                     d["sites"][0]["properties"].pop(_f, None),
                 )[0]
@@ -1483,6 +1483,10 @@ ACTIVE_FROM_YAML_SPECS: tuple[RequiredRuleSpec, ...] = (
             build_active_valid=lambda base: copy.deepcopy(base),
         )
         for field in ("z0m_in", "zdm_in")
+        for branch, mom, rsl, active_label in (
+            ("fixed_mom", 1, 1, "roughness_length_momentum=1 (RSL=1)"),
+            ("non_rst", 2, 2, "roughness_sublayer!=1 (momentum=2)"),
+        )
     ),
     RequiredRuleSpec(
         case_id="SiteProperties.pipecapacity",

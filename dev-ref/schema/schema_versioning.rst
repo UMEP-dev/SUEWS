@@ -178,7 +178,9 @@ the schema that shipped with it in the model-version registry,
    explicitly instead of silently substituting placeholder London values;
    inactive scheme-gated scalars remain omissible. The ``2026.6.dev28 ->
    2026.6.dev29`` migration preserves authored fields unchanged without
-   fabricating site coordinates.
+   fabricating site coordinates; configurations that relied on any of the
+   removed defaults fail migration validation until the missing site scalar(s)
+   are supplied explicitly.
 
 **Schema 2026.6.dev28**
 

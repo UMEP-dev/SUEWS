@@ -549,6 +549,21 @@ def _get_minimal_example(version: str) -> Dict[str, Any]:
     Returns:
         Minimal configuration dictionary
     """
+    properties: Dict[str, Any] = {
+        "lat": 51.5,
+        "lng": -0.1,
+        "alt": 10.0,
+        "timezone": 0,
+        "surfacearea": 1000000.0,
+    }
+    if version not in SCHEMA_VERSIONS or Version(version) >= Version("2026.6.dev29"):
+        properties.update({
+            "z": 40.0,
+            "z0m_in": 1.0,
+            "zdm_in": 5.0,
+            "pipecapacity": 100.0,
+            "runofftowater": 0.1,
+        })
     return {
         "name": "minimal_config",
         "schema_version": version,
@@ -561,13 +576,7 @@ def _get_minimal_example(version: str) -> Dict[str, Any]:
             {
                 "name": "example_site",
                 "gridiv": 1,
-                "properties": {
-                    "lat": 51.5,
-                    "lng": -0.1,
-                    "alt": 10.0,
-                    "timezone": 0,
-                    "surfacearea": 1000000.0,
-                },
+                "properties": properties,
             }
         ],
     }

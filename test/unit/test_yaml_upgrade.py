@@ -2510,3 +2510,28 @@ def test_legacy_metadata_consumed_before_strict_reload(sample_yaml_path, tmp_pat
     assert SchemaMigrator().migrate(document) == result
     assert SUEWSConfig.from_dict(result).schema_version == CURRENT_SCHEMA_VERSION
     assert SUEWSConfig.from_yaml(str(target)).schema_version == CURRENT_SCHEMA_VERSION
+
+
+def test_dev28_to_dev29_migration_preserves_complete_and_rejects_omitted_coordinate(
+    sample_yaml_path, tmp_path
+):
+    """dev28 -> dev29 migration advances complete configs and rejects omitted coordinates."""
+    complete = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    complete["schema_version"] = "2026.6.dev28"
+    src_ok, dst_ok = tmp_path / "dev28_ok.yml", tmp_path / "dev29_ok.yml"
+    src_ok.write_text(yaml.safe_dump(complete, sort_keys=False), encoding="utf-8")
+
+    upgrade_yaml(src_ok, dst_ok)
+    upgraded = yaml.safe_load(dst_ok.read_text(encoding="utf-8"))
+    assert upgraded["schema_version"] == CURRENT_SCHEMA_VERSION
+    assert SUEWSConfig.from_yaml(str(dst_ok)).schema_version == CURRENT_SCHEMA_VERSION
+
+    missing_lng = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    missing_lng["schema_version"] = "2026.6.dev28"
+    missing_lng["sites"][0]["properties"].pop("lng")
+    src_bad, dst_bad = tmp_path / "dev28_bad.yml", tmp_path / "dev29_bad.yml"
+    src_bad.write_text(yaml.safe_dump(missing_lng, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=r"Required field 'lng' is missing"):
+        upgrade_yaml(src_bad, dst_bad)
+    assert not dst_bad.exists()

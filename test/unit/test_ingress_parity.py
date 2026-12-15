@@ -457,6 +457,20 @@ def test_independent_sites():
     ]
 
 
+_INDEPENDENT_SITE_SCALARS = {
+    "lat": 51.5,
+    "lng": -0.1,
+    "alt": 40.0,
+    "timezone": 0,
+    "surfacearea": 100.0,
+    "z": 40.0,
+    "z0m_in": 1.0,
+    "zdm_in": 5.0,
+    "pipecapacity": 100.0,
+    "runofftowater": 0.1,
+}
+
+
 def _admitted_input(case, site_count=12):
     data = {"schema_version": "2026.6.5"}
     if case == "label":
@@ -468,7 +482,10 @@ def _admitted_input(case, site_count=12):
     elif case == "clash":
         data["model"] = {"control": deepcopy(_CONTROL)}
     else:
-        data["sites"] = [{"gridiv": i} for i in range(site_count)]
+        data["sites"] = [
+            {"gridiv": i, "properties": dict(_INDEPENDENT_SITE_SCALARS)}
+            for i in range(site_count)
+        ]
     return data
 
 
@@ -489,7 +506,15 @@ def _assert_capture(route, case, call, text, before):
             paths.add("sites")
             if case == "independent":
                 for i in range(len(before["sites"])):
-                    paths.update({f"sites[{i}]", f"sites[{i}].gridiv"})
+                    paths.update({
+                        f"sites[{i}]",
+                        f"sites[{i}].gridiv",
+                        f"sites[{i}].properties",
+                        *(
+                            f"sites[{i}].properties.{key}"
+                            for key in _INDEPENDENT_SITE_SCALARS
+                        ),
+                    })
         assert set(result.paths()) == paths
     elif route in {"document", "constructor", "document_text"}:
         assert result.data == (

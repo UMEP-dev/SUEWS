@@ -585,10 +585,23 @@ def test_recorded_derived_defaults_exist_and_resolve_at_runtime() -> None:
 
     # Runtime check 2: InitialState*.alb_id follows opposite LAI directions for
     # trees (increasing with LAI) and grass (decreasing with LAI).
+    site_scalars = {
+        "lat": 51.5,
+        "lng": -0.1,
+        "alt": 40.0,
+        "timezone": 0,
+        "surfacearea": 100.0,
+        "z": 40.0,
+        "z0m_in": 1.0,
+        "zdm_in": 5.0,
+        "pipecapacity": 100.0,
+        "runofftowater": 0.1,
+    }
     cfg = SUEWSConfig(
         sites=[
             {
                 "properties": {
+                    **site_scalars,
                     "land_cover": {
                         "evetr": {
                             "alb_min": 0.10,
@@ -634,7 +647,10 @@ def test_recorded_derived_defaults_exist_and_resolve_at_runtime() -> None:
     assert control.end_time is None
 
     # Runtime check 5: an omitted schema_version resolves to the current one.
-    assert SUEWSConfig(sites=[{}]).schema_version == CURRENT_SCHEMA_VERSION
+    assert (
+        SUEWSConfig(sites=[{"properties": site_scalars}]).schema_version
+        == CURRENT_SCHEMA_VERSION
+    )
 
 
 def test_every_recorded_unused_field_reaches_the_reference(

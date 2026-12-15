@@ -695,3 +695,37 @@ def test_r3_dyohm_owners(method):
         ("thermal_layers.dz", "ehc_facet_inputs_present"),
     ):
         assert [i.rule_id for i in report.errors if field in i.message] == [owner]
+
+
+def test_omitted_timezone_reports_geographic_error_without_zero_offset_notice():
+    """Omitting timezone is a geographic ERROR with no fabricated zero-UTC warning (gh#2856)."""
+    data = _sample()
+    data["model"]["control"]["output"]["timestamp_reference"] = "local_standard_time"
+    _props(data).pop("timezone", None)
+
+    report = validate_config(data, mode="public", forcing="off")
+
+    assert report.verdict == "cannot_run"
+    geo_tz = [
+        i
+        for i in report.errors
+        if i.rule_id == "geographic" and i.yaml_path == "timezone"
+    ]
+    assert geo_tz, report.errors
+    assert "missing or null" in geo_tz[0].message.lower()
+    assert geo_tz[0].suggested_value is not None
+    # output_daylight_timezone must not substitute default=0 and warn about UTC offset.
+    tz_warnings = [
+        i for i in report.warnings if i.rule_id == "output_daylight_timezone"
+    ]
+    assert not tz_warnings, tz_warnings
+
+    # Providing an incorrect explicit offset still yields a coordinate-derived suggestion.
+    _props(data)["timezone"] = {"value": 5}
+    offset_report = validate_config(data, mode="public", forcing="off")
+    tz_suggestions = [
+        i
+        for i in offset_report.suggestions
+        if i.rule_id == "dls_timezone_fix" and i.yaml_path == "timezone"
+    ]
+    assert tz_suggestions, offset_report.suggestions

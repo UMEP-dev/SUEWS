@@ -1,32 +1,23 @@
-"""Canonical machine-readable schema for validator phase output.
+"""Canonical machine-readable schema for unified validator output.
 
-Every phase of the validation pipeline (A: structure, B: physics,
-C: Pydantic consistency) emits issues that conform to ``Issue``.
-The orchestrator aggregates per-phase ``PhaseReport`` objects into a
-single ``ValidationReport`` which is also what the CLI envelope's
-``data.phases`` field carries.
+Each internal stage of the validation pipeline (structure, science, and
+Pydantic consistency) emits issues that conform to ``Issue``.
+The engine aggregates internal ``PhaseReport`` objects into a single
+``ValidationReport`` whose serialised form exposes phase-free ``findings``
+and ``rule_evaluations`` (gh#2681, gh#2624).
 
-Severity vocabulary matches the legacy ``ValidationResult`` used by
-the rule catalogue (see ``catalogue/rules_core.py``); both share the same
+Severity vocabulary matches the ``ValidationResult`` used by the rule
+catalogue (see ``catalogue/rules_core.py``); both share the same
 ``Issue.severity`` strings so consumers do not need to special-case
-which phase produced the issue.
+which stage produced the issue.
 
 The text reports retain their existing action sections and add a stopping-stage
-line for blocking failures, derived from these structured phase results. This
-module also adds a JSON sidecar (``<report>.json``) next to every
+line for blocking failures, derived from these structured results. This
+module also writes a JSON sidecar (``<report>.json``) next to every
 ``<report>.txt`` so downstream tooling (MCP, agents, CI) can consume the
-validator output without parsing the human-readable form.
-
-Two sidecar shapes exist (gh#1467):
-
-- A direct ``run_phase_A/B/C`` library call writes a single
-  ``PhaseReport`` for that phase.
-- The full ``suews validate`` CLI run writes a consolidated
-  ``ValidationReport`` (``{overall_status, phases:[...]}``) at the final
-  report path, aggregating every phase's issues across all severities so
-  non-error informational messages are exposed, not only errors. This is
-  identical to the stdout ``--format json`` envelope's
-  ``data.validation_report``.
+validator output without parsing the human-readable form. The sidecar payload
+(``{overall_status, verdict, findings, rule_evaluations}``) is identical to
+the stdout ``--format json`` envelope's ``data.validation_report``.
 """
 
 from __future__ import annotations

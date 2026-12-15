@@ -270,13 +270,6 @@ float truncation and ambiguity. No SUEWS release wrote ``"2025.10"`` or
 when labelled, while 2026.1.28 and 2026.4.3 wrote ``"2025.12"``), so
 ``"2025.10"`` and ``"2025.11"`` appear in a file only when added by hand.
 
-.. note::
-
-   Several sections below check a migrated file with ``suews validate -p C
-   --dry-run``. The ``-p``/``--pipeline`` phase selector still works but prints
-   a ``DEPRECATED:`` notice on stderr and will be removed in the next formal
-   release; the unified validator is described in :ref:`validation`.
-
 The sections below summarise what users see change between schemas.
 The authoritative lineage (including release-tag to schema mapping)
 lives in :ref:`schema_version_history`.
@@ -558,8 +551,8 @@ Upgrading to Schema 2026.6.dev21
 ``2026.6.dev21`` unifies three validation contracts across the configuration
 pipeline and runtime engine handoff:
 
-- **Land-cover surface fraction sum policy**: Phase B, Phase C (including
-  ``suews validate -p C --dry-run``), ``SUEWSConfig.validate_for_engine()``,
+- **Land-cover surface fraction sum policy**: the unified validator (including
+  ``suews validate --dry-run``), ``SUEWSConfig.validate_for_engine()``,
   and ``SUEWSSimulation.run()`` now share one three-band sum kernel.
   Per-site ``sfr`` sums within ``1e-6`` of ``1.0`` pass, drift between
   ``1e-6`` and ``1e-4`` is reported as a warning and can be auto-normalised on
@@ -792,7 +785,7 @@ first command wrote ``site.migrated.yml``, then check the saved configuration:
 .. code-block:: bash
 
    suews schema migrate site.yml
-   suews validate -p C --dry-run site.migrated.yml --format json
+   suews validate --dry-run site.migrated.yml --format json
 
 On a dev15 installation, a file already at ``2026.6.dev15`` needs no
 migration (``suews schema migrate`` creates no copy); validate ``site.yml``
@@ -873,14 +866,14 @@ saved configuration:
 .. code-block:: bash
 
    suews schema migrate site.yml
-   suews validate -p C --dry-run site.migrated.yml --format json
+   suews validate --dry-run site.migrated.yml --format json
 
 **The file has no schema version.** Some older YAMLs are treated as current
 when their version cannot be inferred. In that case ``suews schema migrate``
 can exit successfully without creating a copy. The corrected reader still
 uses the supplied runoff fraction when it loads the original. Inspect paved
 and building ``waterdist`` blocks for the unused ``to_soilstore`` zero. You
-can check this file directly with ``suews validate -p C --dry-run site.yml
+can check this file directly with ``suews validate --dry-run site.yml
 --format json``. To create a versioned copy, check the release or schema
 that produced the file in your run records. For example, if it was written
 with ``2026.6.dev11``, use the explicit source version below. The converter
@@ -890,7 +883,7 @@ source version if it differs from this example.
 .. code-block:: bash
 
    suews convert -i site.yml -o site.migrated.yml --from 2026.6.dev11
-   suews validate -p C --dry-run site.migrated.yml --format json
+   suews validate --dry-run site.migrated.yml --format json
 
 **The file already says** ``schema_version: 2026.6.dev12``. On a dev12
 installation, ``suews schema migrate`` creates no copy because the file is
@@ -898,7 +891,7 @@ already at the installed schema; validate the original directly:
 
 .. code-block:: bash
 
-   suews validate -p C --dry-run site.yml --format json
+   suews validate --dry-run site.yml --format json
 
 On a newer installation, validating the original directly fails with a
 schema-version mismatch. Migrate ``site.yml`` to the installed schema first,
@@ -908,7 +901,7 @@ copy:
 .. code-block:: bash
 
    suews schema migrate site.yml
-   suews validate -p C --dry-run site.migrated.yml --format json
+   suews validate --dry-run site.migrated.yml --format json
 
 On installations newer than dev12, migration to the installed schema can
 also stop on later-schema checks for

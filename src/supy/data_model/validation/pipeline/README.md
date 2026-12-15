@@ -58,7 +58,6 @@ from supy.data_model.validation import validate_config
 from supy.data_model.validation.pipeline.orchestrator import (
     run_pipeline,
     validate_input_file,
-    setup_output_paths,
 )
 ```
 

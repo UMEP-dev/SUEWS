@@ -2181,12 +2181,11 @@ def print_critical_halt_message(critical_errors: List[ValidationResult]):
 
     print("OPTIONS TO RESOLVE:")
     print("1. Fix the issues manually in your YAML file, or")
-    print("2. Run Phase A first to auto-detect and fix missing parameters:")
-    print("   python suews_yaml_processor.py user.yml --phase A")
-    print("3. Then re-run Phase B")
+    print("2. Run the unified validator to inspect missing parameters and defaults:")
+    print("   suews validate user.yml")
     print()
-    print("Phase A can help detect missing parameters and provide")
-    print("appropriate defaults for critical physics options.")
+    print("The unified validator checks structural completeness and provides")
+    print("guidance for critical physics options.")
     print()
     print("=" * 60)
 

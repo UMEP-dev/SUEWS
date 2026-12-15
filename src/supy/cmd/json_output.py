@@ -30,9 +30,6 @@ class ErrorCode(Enum):
     INVALID_YAML = 2004
 
     # Processing errors (3000-3999)
-    PHASE_A_FAILED = 3001
-    PHASE_B_FAILED = 3002
-    PHASE_C_FAILED = 3003
     PROCESSING_ERROR = 3004
 
     # Schema errors (4000-4999)

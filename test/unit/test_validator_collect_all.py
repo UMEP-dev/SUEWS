@@ -984,7 +984,18 @@ def test_command_default_collects_issues_from_every_check(tmp_path) -> None:
         if issue["yaml_path"] == INVALID_FIELD
     }
     assert field_codes == {"invalid_field_value"}
-    assert "validator_rule_failed" not in codes
+    assert not any(
+        issue.get("verdict") == "incomplete" for issue in envelope["errors"]
+    )
+    val_report = envelope["data"]["validation_report"]
+    assert not any(
+        finding.get("verdict") == "incomplete"
+        for finding in val_report["findings"]
+    )
+    assert not any(
+        rec.get("status") == "incomplete"
+        for rec in val_report.get("rule_evaluations", ())
+    )
 
 
 def test_command_public_restriction_is_reported_with_the_other_issues(tmp_path) -> None:

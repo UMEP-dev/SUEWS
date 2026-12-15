@@ -40,7 +40,6 @@ from .json_envelope import Envelope, _now_iso, silent_supy_logger
 try:
     from ..data_model.validation.pipeline.orchestrator import (
         validate_input_file as _processor_validate_input_file,
-        setup_output_paths as _processor_setup_output_paths,
         create_final_user_files as _processor_create_final_user_files,
         copy_report_with_json as _processor_copy_report_with_json,
         move_report_with_json as _processor_move_report_with_json,
@@ -48,7 +47,6 @@ try:
     )
 except Exception:
     _processor_validate_input_file = None
-    _processor_setup_output_paths = None
     _processor_create_final_user_files = None
     _processor_copy_report_with_json = None
     _processor_move_report_with_json = None
@@ -220,8 +218,8 @@ def _dry_run_issue_entry(file: str, issue) -> dict:
 
 
 # The envelope's ``code`` / ``code_name`` for an engine finding, which tools
-# dispatch on; ``issue_code`` keeps the engine's own code. Keys are the code
-# without its stage letter, so ``-p C --dry-run`` (``C.``) maps as ABC does.
+# dispatch on; ``issue_code`` keeps the engine's canonical code. Keys strip the
+# internal diagnostic prefix so engine findings map uniformly to ErrorCode.
 _DRY_RUN_ENVELOPE_CODES = {
     "PIPELINE.YAML_PARSE_ERROR": "INVALID_YAML",
     "PIPELINE.YAML_NOT_MAPPING": "INVALID_YAML",
@@ -941,9 +939,8 @@ def _write_consolidated_sidecar(phases: list, report_path) -> None:
     validation errors. The payload is identical to the stdout
     ``--format json`` envelope's ``data.validation_report``.
 
-    This supersedes the Phase-C-only ``PhaseReport`` sidecar that
-    ``run_phase_c`` (and the move/copy helpers) leave at this path during
-    the pipeline run. A serialisation or I/O failure is swallowed (with a
+    This writes the consolidated ``ValidationReport`` sidecar at the final
+    report path. A serialisation or I/O failure is swallowed (with a
     ``SUEWS_DEBUG`` note) so a sidecar problem never breaks validation,
     mirroring ``_sync_report_json_paths``.
 
@@ -1226,7 +1223,6 @@ def _execute_pipeline(
     # Ensure processor is importable
     if not all([
         _processor_validate_input_file,
-        _processor_setup_output_paths,
         _processor_create_final_user_files,
         _processor_copy_report_with_json,
         _processor_move_report_with_json,

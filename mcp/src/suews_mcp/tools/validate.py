@@ -55,8 +55,8 @@ def validate_config(
       (for example the quoted number ``"300"``) is accepted, as loading
       accepts it.
 
-    Each finding carries the engine's ``issue_code`` and ``phase`` beside
-    the envelope ``code``.
+    Each finding carries the engine's ``issue_code`` beside the envelope
+    ``code``.
 
     What is **not** checked by default: forcing-file content (run
     ``suews validate --dry-run --forcing on <path>`` from the CLI) or runtime

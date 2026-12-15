@@ -33,7 +33,6 @@ from .engine import (
 
 # File-handling utilities
 from .pipeline.orchestrator import (
-    setup_output_paths,
     validate_input_file,
 )
 from .pipeline.patch_normaliser import (
@@ -100,7 +99,6 @@ __all__ = [
     "gating_switches_for_catalogue",
     "logger_supy",
     "resolve_rule_execution_order",
-    "setup_output_paths",
     "summarise_readiness",
     "validate_config",
     "validate_input_file",

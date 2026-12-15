@@ -665,7 +665,12 @@ def test_written_file_outputs_preserve_single_invalid_switch_error(
     payload = json.loads(json_report.read_text(encoding="utf-8"))
     assert payload["verdict"] == "cannot_run"
     disk_issues = payload["findings"]
-    assert not [i for i in disk_issues if i.get("code") == "validator_rule_failed"]
+    assert not [i for i in disk_issues if i.get("verdict") == "incomplete"]
+    assert not [
+        rec
+        for rec in payload.get("rule_evaluations", ())
+        if rec.get("status") == "incomplete"
+    ]
     disk_invalid = [
         i
         for i in disk_issues

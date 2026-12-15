@@ -82,9 +82,12 @@ Basic Usage
     # blocking error (by default every stage runs, so one report lists every issue)
     suews validate --stop-on-error config.yml
 
-A dry run takes exactly one file and skips forcing checks unless
-``--forcing on`` is passed, so its verdict is at most ``config_runnable``
-(see :ref:`api_command_line` for all ``suews validate`` flags and defaults).
+A dry run accepts one or more files (reporting an aggregate verdict and
+exiting non-zero if any file has blocking errors) and skips forcing checks
+unless ``--forcing on`` is passed, so its verdict is at most
+``config_runnable`` (see :ref:`api_command_line` for all ``suews validate``
+flags and defaults). Without ``--dry-run``, ``suews validate`` takes a single
+file.
 A file labelled with an older ``schema_version`` is checked after the same
 in-memory conversion that loading applies, with a warning; a label that no
 release used, or a newer one, is an error. A current or unlabelled file is
@@ -167,8 +170,8 @@ beside the input file:
   validation stage
 - ``report_config.txt`` - the consolidated validation report
 - ``report_config.json`` - the machine-readable sidecar. It is a consolidated
-  ``ValidationReport`` (``{overall_status, verdict, phases:[...]}``) carrying
-  every stage's findings across all severities (``ERROR``, ``WARNING``,
+  ``ValidationReport`` (``{overall_status, verdict, findings, rule_evaluations}``)
+  carrying every stage's findings across all severities (``ERROR``, ``WARNING``,
   ``INFO``, ``SUGGESTION``, ``APPLIED_FIX``, ``PASS``), so non-error
   informational messages are available to tooling, not just validation
   errors. This matches the ``data.validation_report`` field of the
@@ -248,7 +251,7 @@ For scripting and CI/CD:
   file without a ``.yml`` or
   ``.yaml`` extension; ``--dry-run`` reads the file whatever its extension)
 - ``2`` - command usage errors, such as a path that does not exist, an
-  unknown option, or more than one file
+  unknown option, or more than one file without ``--dry-run``
 
 JSON Output
 -----------

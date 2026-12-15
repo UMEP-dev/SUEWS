@@ -84,6 +84,7 @@ def test_phase_era_symbols_are_not_exported() -> None:
         "run_phase_a",
         "run_phase_b",
         "run_phase_c",
+        "setup_output_paths",
         "LEGACY_CODE_ALIASES",
         "resolve_legacy_code",
         "LEGACY_PHASE_DEPRECATION_MESSAGE",
@@ -94,7 +95,13 @@ def test_phase_era_symbols_are_not_exported() -> None:
     ):
         assert not hasattr(validation, name), f"validation still exports {name}"
 
-    for name in ("run_phase_a", "run_phase_b", "run_phase_c", "VALID_PIPELINES"):
+    for name in (
+        "run_phase_a",
+        "run_phase_b",
+        "run_phase_c",
+        "setup_output_paths",
+        "VALID_PIPELINES",
+    ):
         assert not hasattr(orchestrator, name), f"orchestrator still exports {name}"
 
     for name in ("LEGACY_CODE_ALIASES", "resolve_legacy_code"):
@@ -109,6 +116,11 @@ def test_phase_era_symbols_are_not_exported() -> None:
     ):
         assert not hasattr(renderers, name), f"renderers still exports {name}"
 
+    for name in ("PHASE_A_FAILED", "PHASE_B_FAILED", "PHASE_C_FAILED"):
+        assert not hasattr(json_output.ErrorCode, name), (
+            f"ErrorCode still defines deprecated {name}"
+        )
+    assert json_output.ErrorCode.PROCESSING_ERROR.value == 3004
     assert not hasattr(json_output.JSONOutput, "phase_result")
     assert not hasattr(validate_cmd, "_format_phase_output")
 

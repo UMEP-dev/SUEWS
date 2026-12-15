@@ -42,29 +42,15 @@ The orchestrator supports seven distinct workflows:
 
 ### Execution Flow
 
-```python
-# Phase execution mapping
-phase_map = {
-    "A": [("A", run_phase_a)],
-    "B": [("B", run_phase_b)],
-    "C": [("C", run_phase_c)],
-    "AB": [("A", run_phase_a), ("B", run_phase_b)],
-    "AC": [("A", run_phase_a), ("C", run_phase_c)],
-    "BC": [("B", run_phase_b), ("C", run_phase_c)],
-    "ABC": [("A", run_phase_a), ("B", run_phase_b), ("C", run_phase_c)]
-}
-```
-
-### File Flow Management
-
-Each phase processes the configuration internally, producing standardised final output:
+The orchestrator always runs the unified validation pipeline in order
+(structural checks, scientific checks, and model consistency checks):
 
 ```text
 User Input: config.yml
     ↓
-Internal: Phase A → Phase B → Phase C
+Internal: Structural → Scientific → Consistency
     ↓
-Final Output: updated_config.yml, report_config.txt
+Final Output: updated_config.yml, report_config.txt, report_config.json
 ```
 
 ## File Naming Conventions
@@ -73,12 +59,11 @@ Final Output: updated_config.yml, report_config.txt
 
 All workflows produce standardised output files:
 
-- **Updated YAML**: `updated_config.yml` 
-- **Consolidated Report**: `report_config.txt` 
+- **Updated YAML**: `updated_config.yml`
+- **Consolidated Report**: `report_config.txt`
+- **JSON Sidecar**: `report_config.json`
 
-The final YAML represents the output from the last successful validation phase(s). For example:
-- **AB pipeline**: If A succeeds but B fails, `updated_config.yml` contains Phase A output
-- **ABC pipeline**: If all phases succeed, `updated_config.yml` contains Phase A, B and C output
+The final YAML represents the output from the last successful internal stage.
 
 ### Cleanup Strategy
 
@@ -226,7 +211,7 @@ python orchestrator.py config.yml --mode dev
 The CLI enforces experimental features restrictions in public mode, providing clear feedback when restricted features are detected:
 
 ```bash
-$ suews-validate --pipeline ABC config.yml
+$ suews validate config.yml
 ✗ Configuration contains experimental features restricted in public mode:
   • STEBBS method is enabled (stebbsmethod != 0)
 
@@ -238,21 +223,21 @@ Options to resolve:
 
 ### Harmonised Terminal Output
 
-Terminal output has been standardised across all pipelines for consistency:
+Terminal output has been standardised across runs for consistency:
 
 **Success Output:**
 
 ```bash
-$ suews-validate --pipeline AB config.yml
+$ suews validate config.yml
 ✓ Validation successful
 Report: report_config.txt
 Updated YAML: updated_config.yml
 ```
 
-**Failure Output (shows final file locations regardless of which phase failed):**
+**Failure Output (shows final file locations regardless of which stage failed):**
 
 ```bash
-$ suews-validate --pipeline ABC config.yml
+$ suews validate config.yml
 ✗ Validation failed
 Report: report_config.txt
 Updated YAML: updated_config.yml

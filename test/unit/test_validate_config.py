@@ -2460,7 +2460,12 @@ def test_abc_all_bare_scalar_multi_site_config_passes(tmp_path: Path) -> None:
     assert not [
         issue
         for issue in issues
-        if issue["code"] == "validator_rule_failed"
+        if issue.get("verdict") == "incomplete"
+    ]
+    assert not [
+        rec
+        for rec in report.get("rule_evaluations", ())
+        if rec.get("status") == "incomplete"
     ]
     assert all(
         issue["code"] != "C.PIPELINE.UNKNOWN"

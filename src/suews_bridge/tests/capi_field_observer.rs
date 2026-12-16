@@ -1518,6 +1518,7 @@ fn build_ohm_state(
         a2: exp.real(&p("a2")),
         a3: exp.real(&p("a3")),
         t2_prev: exp.real(&p("t2_prev")),
+        t_hbh_prev: exp.real(&p("t_hbh_prev")),
         ws_rav: exp.real(&p("ws_rav")),
         qn_rav: exp.real_arr_1d::<NSURF>(&p("qn_rav"), 1),
         dyn_a1,

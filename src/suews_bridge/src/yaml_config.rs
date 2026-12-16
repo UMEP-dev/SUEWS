@@ -4822,7 +4822,7 @@ fn apply_state_overrides(
     // - DyOHM (storage_heat 6-8) uses the ordinary OHM coefficients until the first
     //   midnight after a full day of running means; that first update assumes no
     //   midnight temperature change (`t2_prev_ready` / `dyn_coef_ready` start false,
-    //   so the 0 degC `t2_prev` default is never read). `temp_surf_dyohm` /
+    //   so the 0 degC `t2_prev` / `t_hbh_prev` defaults are never read). `temp_surf_dyohm` /
     //   `tsfc_surf_dyohm` are seeded from the first forcing air temperature in
     //   `sim.rs` (gh#2810).
     // - STEBBS under NetRadiationMethod < 1000 sees 0 W m-2 BEERS roof/wall radiation

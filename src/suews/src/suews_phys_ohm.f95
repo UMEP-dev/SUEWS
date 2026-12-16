@@ -25,7 +25,7 @@ CONTAINS
                   soilstore_id, SoilStoreCap, state_id, &
                   BldgSurf, WaterSurf, &
                   SnowUse, SnowFrac, &
-                  ws, T_half_bldg_C, T_prev, T_prev_ready, dyn_coef_ready, &
+                  ws, T_half_bldg_C, T2_C, T_hbh_prev, T2_prev, T_prev_ready, dyn_coef_ready, &
                   ws_rav, qn_rav, &
                   dz_surf, cp_surf, k_surf, &
                   lambda_c, &
@@ -114,8 +114,12 @@ CONTAINS
 
       REAL(KIND(1D0)), INTENT(in) :: ws ! wind speed at half building height [m/s]
       REAL(KIND(1D0)), INTENT(in) :: T_half_bldg_C ! current half building height temperature [°C]
-      REAL(KIND(1D0)), INTENT(inout) :: T_prev ! previous midnight air temperature [°C]
-      LOGICAL, INTENT(inout) :: T_prev_ready ! T_prev holds a midnight sample taken in this run
+      REAL(KIND(1D0)), INTENT(in) :: T2_C ! current 2 m air temperature [degC]
+      ! DyOHM a3 uses the change in midnight air temperature: at half building
+      ! height for buildings, at 2 m for the other surfaces (gh#2847).
+      REAL(KIND(1D0)), INTENT(inout) :: T_hbh_prev ! previous midnight half building height temperature [degC]
+      REAL(KIND(1D0)), INTENT(inout) :: T2_prev ! previous midnight 2 m air temperature [degC]
+      LOGICAL, INTENT(inout) :: T_prev_ready ! T_hbh_prev and T2_prev hold a midnight sample taken in this run
       LOGICAL, INTENT(inout) :: dyn_coef_ready ! dynamic coefficients have been computed in this run
       REAL(KIND(1D0)), INTENT(inout) :: ws_rav ! running average of wind speed [m/s]
       REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(inout) :: qn_rav ! running average of net all-wave radiation [W m-2]
@@ -150,7 +154,8 @@ CONTAINS
       REAL(KIND(1D0)) :: deltaQi0 ! temporarily store
       REAL(KIND(1D0)) :: a1_surf_ohm, a2_surf_ohm, a3_surf_ohm
       REAL(KIND(1D0)) :: qs_ohm_grid, qs_bldg_static, qs_bldg_dyohm
-      REAL(KIND(1D0)) :: T_prev_eff ! previous midnight temperature used in this update [degC]
+      REAL(KIND(1D0)) :: T_hbh_prev_eff ! previous midnight half building height temperature used in this update [degC]
+      REAL(KIND(1D0)) :: T2_prev_eff ! previous midnight 2 m air temperature used in this update [degC]
       REAL(KIND(1D0)), DIMENSION(nsurf) :: a1_dyn, a2_dyn, a3_dyn ! per-surface coefficients used by DyOHM QS
 
       ! REAL(KIND(1d0)):: qn1_store_grid0(nsh), qn1_av_store_grid0(2*nsh+1) ! temporarily store
@@ -207,12 +212,13 @@ CONTAINS
                ! Without a midnight sample from the previous day, assume no
                ! change in midnight temperature (dT = 0 K) for this update
                ! rather than reading the type default (gh#2810).
-               T_prev_eff = MERGE(T_prev, T_half_bldg_C, T_prev_ready)
+               T_hbh_prev_eff = MERGE(T_hbh_prev, T_half_bldg_C, T_prev_ready)
+               T2_prev_eff = MERGE(T2_prev, T2_C, T_prev_ready)
                IF (dyohm_all_surfaces .OR. dyohm_building_only) THEN
                   ! The building DyOHM coefficients use the building surface,
                   ! not a SPARTACUS wall layer.
                   CALL OHM_yl_cal(dt_since_start, &
-                                  ws_rav, T_half_bldg_C, T_prev_eff, qn_rav(BldgSurf), & ! Input
+                                  ws_rav, T_half_bldg_C, T_hbh_prev_eff, qn_rav(BldgSurf), & ! Input
                                   dz_surf(BldgSurf, 1), cp_surf(BldgSurf, 1), &
                                   k_surf(BldgSurf, 1), lambda_c, &
                                   a1_bldg, a2_bldg, a3_bldg & ! Output
@@ -221,42 +227,44 @@ CONTAINS
                IF (.NOT. dyohm_building_only) THEN
                   ! Fully coupled DyOHM modes update dynamic coefficients for
                   ! non-building surfaces. DyOHM-building leaves them as ordinary OHM.
-                  ! For non-building surfaces, assume WS=0 at ground level and lambda_c=1.
+                  ! For non-building surfaces, assume WS=0 at ground level and lambda_c=1,
+                  ! and use the 2 m air temperature (gh#2847).
                   ws0 = 0.0D0
                   CALL OHM_yl_cal(dt_since_start, &
-                                  ws0, T_half_bldg_C, T_prev_eff, qn_rav(1), & ! Input
+                                  ws0, T2_C, T2_prev_eff, qn_rav(1), & ! Input
                                   dz_surf(1, 1), cp_surf(1, 1), k_surf(1, 1), lambda_c1, &
                                   a1_paved, a2_paved, a3_paved & ! Output
                                   )
                   CALL OHM_yl_cal(dt_since_start, &
-                                  ws0, T_half_bldg_C, T_prev_eff, qn_rav(3), & ! Input
+                                  ws0, T2_C, T2_prev_eff, qn_rav(3), & ! Input
                                   dz_surf(3, 1), cp_surf(3, 1), k_surf(3, 1), lambda_c1, &
                                   a1_evetr, a2_evetr, a3_evetr & ! Output
                                   )
                   CALL OHM_yl_cal(dt_since_start, &
-                                  ws0, T_half_bldg_C, T_prev_eff, qn_rav(4), & ! Input
+                                  ws0, T2_C, T2_prev_eff, qn_rav(4), & ! Input
                                   dz_surf(4, 1), cp_surf(4, 1), k_surf(4, 1), lambda_c1, &
                                   a1_dectr, a2_dectr, a3_dectr & ! Output
                                   )
                   CALL OHM_yl_cal(dt_since_start, &
-                                  ws0, T_half_bldg_C, T_prev_eff, qn_rav(5), & ! Input
+                                  ws0, T2_C, T2_prev_eff, qn_rav(5), & ! Input
                                   dz_surf(5, 1), cp_surf(5, 1), k_surf(5, 1), lambda_c1, &
                                   a1_grass, a2_grass, a3_grass & ! Output
                                   )
                   CALL OHM_yl_cal(dt_since_start, &
-                                  ws0, T_half_bldg_C, T_prev_eff, qn_rav(6), & ! Input
+                                  ws0, T2_C, T2_prev_eff, qn_rav(6), & ! Input
                                   dz_surf(6, 1), cp_surf(6, 1), k_surf(6, 1), lambda_c1, &
                                   a1_bsoil, a2_bsoil, a3_bsoil & ! Output
                                   )
                   CALL OHM_yl_cal(dt_since_start, &
-                                  ws0, T_half_bldg_C, T_prev_eff, qn_rav(7), & ! Input
+                                  ws0, T2_C, T2_prev_eff, qn_rav(7), & ! Input
                                   dz_surf(7, 1), cp_surf(7, 1), k_surf(7, 1), lambda_c1, &
                                   a1_water, a2_water, a3_water & ! Output
                                   )
                END IF
                dyn_coef_ready = .TRUE.
             END IF
-            T_prev = T_half_bldg_C
+            T_hbh_prev = T_half_bldg_C
+            T2_prev = T2_C
             T_prev_ready = .TRUE.
          END IF
 

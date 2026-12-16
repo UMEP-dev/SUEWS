@@ -1925,7 +1925,7 @@ contains
       pos = 0_c_int
       unpack_err = SUEWS_CAPI_OK
       err = SUEWS_CAPI_OK
-      if (n_meta < 36_c_int) then
+      if (n_meta < 37_c_int) then
          err = SUEWS_CAPI_BAD_BUFFER
          return
       end if
@@ -1945,32 +1945,33 @@ contains
       call obs_emit_real_scalar(8_c_int, actual%a2, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       call obs_emit_real_scalar(9_c_int, actual%a3, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       call obs_emit_real_scalar(10_c_int, actual%t2_prev, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(11_c_int, actual%ws_rav, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(12_c_int, actual%qn_rav, int(lbound(actual%qn_rav, 1), c_int), int(ubound(actual%qn_rav, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(13_c_int, actual%a1_bldg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(14_c_int, actual%a2_bldg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(15_c_int, actual%a3_bldg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(16_c_int, actual%a1_paved, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(17_c_int, actual%a2_paved, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(18_c_int, actual%a3_paved, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(19_c_int, actual%a1_evetr, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(20_c_int, actual%a2_evetr, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(21_c_int, actual%a3_evetr, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(22_c_int, actual%a1_dectr, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(23_c_int, actual%a2_dectr, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(24_c_int, actual%a3_dectr, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(25_c_int, actual%a1_grass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(26_c_int, actual%a2_grass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(27_c_int, actual%a3_grass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(28_c_int, actual%a1_bsoil, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(29_c_int, actual%a2_bsoil, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(30_c_int, actual%a3_bsoil, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(31_c_int, actual%a1_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(32_c_int, actual%a2_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(33_c_int, actual%a3_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_logical_scalar(34_c_int, actual%t2_prev_ready, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_logical_scalar(35_c_int, actual%dyn_coef_ready, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_logical_scalar(36_c_int, actual%iter_safe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(11_c_int, actual%t_hbh_prev, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(12_c_int, actual%ws_rav, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(13_c_int, actual%qn_rav, int(lbound(actual%qn_rav, 1), c_int), int(ubound(actual%qn_rav, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(14_c_int, actual%a1_bldg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(15_c_int, actual%a2_bldg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(16_c_int, actual%a3_bldg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(17_c_int, actual%a1_paved, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(18_c_int, actual%a2_paved, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(19_c_int, actual%a3_paved, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(20_c_int, actual%a1_evetr, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(21_c_int, actual%a2_evetr, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(22_c_int, actual%a3_evetr, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(23_c_int, actual%a1_dectr, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(24_c_int, actual%a2_dectr, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(25_c_int, actual%a3_dectr, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(26_c_int, actual%a1_grass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(27_c_int, actual%a2_grass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(28_c_int, actual%a3_grass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(29_c_int, actual%a1_bsoil, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(30_c_int, actual%a2_bsoil, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(31_c_int, actual%a3_bsoil, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(32_c_int, actual%a1_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(33_c_int, actual%a2_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(34_c_int, actual%a3_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_logical_scalar(35_c_int, actual%t2_prev_ready, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_logical_scalar(36_c_int, actual%dyn_coef_ready, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_logical_scalar(37_c_int, actual%iter_safe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
 
       n_out = pos
    end subroutine suews_obs_unpack_ohm_state
@@ -6947,7 +6948,7 @@ contains
       pos = 0_c_int
       unpack_err = SUEWS_CAPI_OK
       err = SUEWS_CAPI_OK
-      if (n_meta < 661_c_int) then
+      if (n_meta < 662_c_int) then
          err = SUEWS_CAPI_BAD_BUFFER
          return
       end if
@@ -6986,382 +6987,374 @@ contains
       call obs_emit_real_scalar(25_c_int, actual%ohmState%a2, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       call obs_emit_real_scalar(26_c_int, actual%ohmState%a3, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       call obs_emit_real_scalar(27_c_int, actual%ohmState%t2_prev, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(28_c_int, actual%ohmState%ws_rav, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(29_c_int, actual%ohmState%qn_rav, int(lbound(actual%ohmState%qn_rav, 1), c_int), int(ubound(actual%ohmState%qn_rav, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(30_c_int, actual%ohmState%a1_bldg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(31_c_int, actual%ohmState%a2_bldg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(32_c_int, actual%ohmState%a3_bldg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(33_c_int, actual%ohmState%a1_paved, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(34_c_int, actual%ohmState%a2_paved, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(35_c_int, actual%ohmState%a3_paved, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(36_c_int, actual%ohmState%a1_evetr, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(37_c_int, actual%ohmState%a2_evetr, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(38_c_int, actual%ohmState%a3_evetr, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(39_c_int, actual%ohmState%a1_dectr, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(40_c_int, actual%ohmState%a2_dectr, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(41_c_int, actual%ohmState%a3_dectr, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(42_c_int, actual%ohmState%a1_grass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(43_c_int, actual%ohmState%a2_grass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(44_c_int, actual%ohmState%a3_grass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(45_c_int, actual%ohmState%a1_bsoil, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(46_c_int, actual%ohmState%a2_bsoil, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(47_c_int, actual%ohmState%a3_bsoil, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(48_c_int, actual%ohmState%a1_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(49_c_int, actual%ohmState%a2_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(50_c_int, actual%ohmState%a3_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_logical_scalar(51_c_int, actual%ohmState%t2_prev_ready, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_logical_scalar(52_c_int, actual%ohmState%dyn_coef_ready, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_logical_scalar(53_c_int, actual%ohmState%iter_safe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(54_c_int, actual%solarState%azimuth_deg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(55_c_int, actual%solarState%zenith_deg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_logical_scalar(56_c_int, actual%solarState%iter_safe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(57_c_int, actual%atmState%f_cloud, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(58_c_int, actual%atmState%av_cp, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(59_c_int, actual%atmState%dens_dry, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(60_c_int, actual%atmState%av_density, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(61_c_int, actual%atmState%dq, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(62_c_int, actual%atmState%Ea_hPa, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(63_c_int, actual%atmState%Es_hPa, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(64_c_int, actual%atmState%lv_J_kg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(65_c_int, actual%atmState%lv_s_j_kg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(66_c_int, actual%atmState%tlv, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(67_c_int, actual%atmState%psyc_hPa, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(68_c_int, actual%atmState%psyc_ice_h_pa, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(69_c_int, actual%atmState%s_Pa, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(70_c_int, actual%atmState%s_hpa, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(71_c_int, actual%atmState%s_ice_hpa, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(72_c_int, actual%atmState%vpd_hPa, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(73_c_int, actual%atmState%vpd_pa, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(74_c_int, actual%atmState%U10_ms, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(75_c_int, actual%atmState%U_hbh, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(76_c_int, actual%atmState%T2_C, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(77_c_int, actual%atmState%T_half_bldg_C, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(78_c_int, actual%atmState%q2_gkg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(79_c_int, actual%atmState%RH2, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(80_c_int, actual%atmState%L_mod, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(81_c_int, actual%atmState%z_l, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(82_c_int, actual%atmState%RA_h, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(83_c_int, actual%atmState%RS, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(84_c_int, actual%atmState%u_star, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(85_c_int, actual%atmState%t_star, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(86_c_int, actual%atmState%RB, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(87_c_int, actual%atmState%Tair_av, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(88_c_int, actual%atmState%rss_surf, int(lbound(actual%atmState%rss_surf, 1), c_int), int(ubound(actual%atmState%rss_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_logical_scalar(89_c_int, actual%atmState%iter_safe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(90_c_int, actual%phenState%alb, int(lbound(actual%phenState%alb, 1), c_int), int(ubound(actual%phenState%alb, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(91_c_int, actual%phenState%lai_id, int(lbound(actual%phenState%lai_id, 1), c_int), int(ubound(actual%phenState%lai_id, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(92_c_int, actual%phenState%GDD_id, int(lbound(actual%phenState%GDD_id, 1), c_int), int(ubound(actual%phenState%GDD_id, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(93_c_int, actual%phenState%SDD_id, int(lbound(actual%phenState%SDD_id, 1), c_int), int(ubound(actual%phenState%SDD_id, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(94_c_int, actual%phenState%veg_phen_lumps, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(95_c_int, actual%phenState%porosity_id, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(96_c_int, actual%phenState%decidcap_id, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(97_c_int, actual%phenState%albDecTr_id, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(98_c_int, actual%phenState%albEveTr_id, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(99_c_int, actual%phenState%albGrass_id, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(100_c_int, actual%phenState%Tmin_id, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(101_c_int, actual%phenState%Tmax_id, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(102_c_int, actual%phenState%lenDay_id, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(103_c_int, actual%phenState%temp_veg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_2d(104_c_int, actual%phenState%storage_drain_params, int(lbound(actual%phenState%storage_drain_params, 1), c_int), int(ubound(actual%phenState%storage_drain_params, 1), c_int), int(lbound(actual%phenState%storage_drain_params, 2), c_int), int(ubound(actual%phenState%storage_drain_params, 2), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(105_c_int, actual%phenState%g_func, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(106_c_int, actual%phenState%gsc, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(107_c_int, actual%phenState%g_kdown, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(108_c_int, actual%phenState%g_dq, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(109_c_int, actual%phenState%g_ta, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(110_c_int, actual%phenState%g_smd, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(111_c_int, actual%phenState%g_lai, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_logical_scalar(112_c_int, actual%phenState%iter_safe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(113_c_int, actual%snowState%snowfall_cum, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(114_c_int, actual%snowState%snow_albedo, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(115_c_int, actual%snowState%chSnow_per_interval, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(116_c_int, actual%snowState%mwh, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(117_c_int, actual%snowState%melt_water_store, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(118_c_int, actual%snowState%qn_snow, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(119_c_int, actual%snowState%qm, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(120_c_int, actual%snowState%qm_freeze, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(121_c_int, actual%snowState%qm_rain, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(122_c_int, actual%snowState%swe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(123_c_int, actual%snowState%z0v_snow, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(124_c_int, actual%snowState%ra_snow, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(125_c_int, actual%snowState%snow_removal, int(lbound(actual%snowState%snow_removal, 1), c_int), int(ubound(actual%snowState%snow_removal, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(126_c_int, actual%snowState%ice_frac, int(lbound(actual%snowState%ice_frac, 1), c_int), int(ubound(actual%snowState%ice_frac, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(127_c_int, actual%snowState%snow_density, int(lbound(actual%snowState%snow_density, 1), c_int), int(ubound(actual%snowState%snow_density, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(128_c_int, actual%snowState%snow_fraction, int(lbound(actual%snowState%snow_fraction, 1), c_int), int(ubound(actual%snowState%snow_fraction, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(129_c_int, actual%snowState%snow_pack, int(lbound(actual%snowState%snow_pack, 1), c_int), int(ubound(actual%snowState%snow_pack, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(130_c_int, actual%snowState%snow_water, int(lbound(actual%snowState%snow_water, 1), c_int), int(ubound(actual%snowState%snow_water, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(131_c_int, actual%snowState%kup_ind_snow, int(lbound(actual%snowState%kup_ind_snow, 1), c_int), int(ubound(actual%snowState%kup_ind_snow, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(132_c_int, actual%snowState%qn_ind_snow, int(lbound(actual%snowState%qn_ind_snow, 1), c_int), int(ubound(actual%snowState%qn_ind_snow, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(133_c_int, actual%snowState%delta_qi, int(lbound(actual%snowState%delta_qi, 1), c_int), int(ubound(actual%snowState%delta_qi, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(134_c_int, actual%snowState%Tsurf_ind_snow, int(lbound(actual%snowState%Tsurf_ind_snow, 1), c_int), int(ubound(actual%snowState%Tsurf_ind_snow, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_logical_scalar(135_c_int, actual%snowState%iter_safe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(136_c_int, actual%hydroState%soil_store_surf, int(lbound(actual%hydroState%soil_store_surf, 1), c_int), int(ubound(actual%hydroState%soil_store_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(137_c_int, actual%hydroState%state_surf, int(lbound(actual%hydroState%state_surf, 1), c_int), int(ubound(actual%hydroState%state_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(138_c_int, actual%hydroState%wu_day_total, int(lbound(actual%hydroState%wu_day_total, 1), c_int), int(ubound(actual%hydroState%wu_day_total, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(139_c_int, actual%hydroState%wu_day_auto, int(lbound(actual%hydroState%wu_day_auto, 1), c_int), int(ubound(actual%hydroState%wu_day_auto, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(140_c_int, actual%hydroState%wu_day_manual, int(lbound(actual%hydroState%wu_day_manual, 1), c_int), int(ubound(actual%hydroState%wu_day_manual, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(28_c_int, actual%ohmState%t_hbh_prev, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(29_c_int, actual%ohmState%ws_rav, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(30_c_int, actual%ohmState%qn_rav, int(lbound(actual%ohmState%qn_rav, 1), c_int), int(ubound(actual%ohmState%qn_rav, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(31_c_int, actual%ohmState%a1_bldg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(32_c_int, actual%ohmState%a2_bldg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(33_c_int, actual%ohmState%a3_bldg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(34_c_int, actual%ohmState%a1_paved, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(35_c_int, actual%ohmState%a2_paved, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(36_c_int, actual%ohmState%a3_paved, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(37_c_int, actual%ohmState%a1_evetr, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(38_c_int, actual%ohmState%a2_evetr, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(39_c_int, actual%ohmState%a3_evetr, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(40_c_int, actual%ohmState%a1_dectr, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(41_c_int, actual%ohmState%a2_dectr, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(42_c_int, actual%ohmState%a3_dectr, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(43_c_int, actual%ohmState%a1_grass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(44_c_int, actual%ohmState%a2_grass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(45_c_int, actual%ohmState%a3_grass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(46_c_int, actual%ohmState%a1_bsoil, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(47_c_int, actual%ohmState%a2_bsoil, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(48_c_int, actual%ohmState%a3_bsoil, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(49_c_int, actual%ohmState%a1_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(50_c_int, actual%ohmState%a2_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(51_c_int, actual%ohmState%a3_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_logical_scalar(52_c_int, actual%ohmState%t2_prev_ready, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_logical_scalar(53_c_int, actual%ohmState%dyn_coef_ready, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_logical_scalar(54_c_int, actual%ohmState%iter_safe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(55_c_int, actual%solarState%azimuth_deg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(56_c_int, actual%solarState%zenith_deg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_logical_scalar(57_c_int, actual%solarState%iter_safe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(58_c_int, actual%atmState%f_cloud, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(59_c_int, actual%atmState%av_cp, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(60_c_int, actual%atmState%dens_dry, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(61_c_int, actual%atmState%av_density, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(62_c_int, actual%atmState%dq, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(63_c_int, actual%atmState%Ea_hPa, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(64_c_int, actual%atmState%Es_hPa, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(65_c_int, actual%atmState%lv_J_kg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(66_c_int, actual%atmState%lv_s_j_kg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(67_c_int, actual%atmState%tlv, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(68_c_int, actual%atmState%psyc_hPa, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(69_c_int, actual%atmState%psyc_ice_h_pa, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(70_c_int, actual%atmState%s_Pa, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(71_c_int, actual%atmState%s_hpa, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(72_c_int, actual%atmState%s_ice_hpa, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(73_c_int, actual%atmState%vpd_hPa, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(74_c_int, actual%atmState%vpd_pa, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(75_c_int, actual%atmState%U10_ms, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(76_c_int, actual%atmState%U_hbh, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(77_c_int, actual%atmState%T2_C, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(78_c_int, actual%atmState%T_half_bldg_C, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(79_c_int, actual%atmState%q2_gkg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(80_c_int, actual%atmState%RH2, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(81_c_int, actual%atmState%L_mod, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(82_c_int, actual%atmState%z_l, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(83_c_int, actual%atmState%RA_h, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(84_c_int, actual%atmState%RS, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(85_c_int, actual%atmState%u_star, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(86_c_int, actual%atmState%t_star, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(87_c_int, actual%atmState%RB, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(88_c_int, actual%atmState%Tair_av, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(89_c_int, actual%atmState%rss_surf, int(lbound(actual%atmState%rss_surf, 1), c_int), int(ubound(actual%atmState%rss_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_logical_scalar(90_c_int, actual%atmState%iter_safe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(91_c_int, actual%phenState%alb, int(lbound(actual%phenState%alb, 1), c_int), int(ubound(actual%phenState%alb, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(92_c_int, actual%phenState%lai_id, int(lbound(actual%phenState%lai_id, 1), c_int), int(ubound(actual%phenState%lai_id, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(93_c_int, actual%phenState%GDD_id, int(lbound(actual%phenState%GDD_id, 1), c_int), int(ubound(actual%phenState%GDD_id, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(94_c_int, actual%phenState%SDD_id, int(lbound(actual%phenState%SDD_id, 1), c_int), int(ubound(actual%phenState%SDD_id, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(95_c_int, actual%phenState%veg_phen_lumps, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(96_c_int, actual%phenState%porosity_id, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(97_c_int, actual%phenState%decidcap_id, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(98_c_int, actual%phenState%albDecTr_id, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(99_c_int, actual%phenState%albEveTr_id, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(100_c_int, actual%phenState%albGrass_id, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(101_c_int, actual%phenState%Tmin_id, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(102_c_int, actual%phenState%Tmax_id, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(103_c_int, actual%phenState%lenDay_id, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(104_c_int, actual%phenState%temp_veg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_2d(105_c_int, actual%phenState%storage_drain_params, int(lbound(actual%phenState%storage_drain_params, 1), c_int), int(ubound(actual%phenState%storage_drain_params, 1), c_int), int(lbound(actual%phenState%storage_drain_params, 2), c_int), int(ubound(actual%phenState%storage_drain_params, 2), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(106_c_int, actual%phenState%g_func, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(107_c_int, actual%phenState%gsc, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(108_c_int, actual%phenState%g_kdown, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(109_c_int, actual%phenState%g_dq, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(110_c_int, actual%phenState%g_ta, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(111_c_int, actual%phenState%g_smd, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(112_c_int, actual%phenState%g_lai, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_logical_scalar(113_c_int, actual%phenState%iter_safe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(114_c_int, actual%snowState%snowfall_cum, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(115_c_int, actual%snowState%snow_albedo, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(116_c_int, actual%snowState%chSnow_per_interval, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(117_c_int, actual%snowState%mwh, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(118_c_int, actual%snowState%melt_water_store, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(119_c_int, actual%snowState%qn_snow, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(120_c_int, actual%snowState%qm, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(121_c_int, actual%snowState%qm_freeze, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(122_c_int, actual%snowState%qm_rain, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(123_c_int, actual%snowState%swe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(124_c_int, actual%snowState%z0v_snow, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(125_c_int, actual%snowState%ra_snow, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(126_c_int, actual%snowState%snow_removal, int(lbound(actual%snowState%snow_removal, 1), c_int), int(ubound(actual%snowState%snow_removal, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(127_c_int, actual%snowState%ice_frac, int(lbound(actual%snowState%ice_frac, 1), c_int), int(ubound(actual%snowState%ice_frac, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(128_c_int, actual%snowState%snow_density, int(lbound(actual%snowState%snow_density, 1), c_int), int(ubound(actual%snowState%snow_density, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(129_c_int, actual%snowState%snow_fraction, int(lbound(actual%snowState%snow_fraction, 1), c_int), int(ubound(actual%snowState%snow_fraction, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(130_c_int, actual%snowState%snow_pack, int(lbound(actual%snowState%snow_pack, 1), c_int), int(ubound(actual%snowState%snow_pack, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(131_c_int, actual%snowState%snow_water, int(lbound(actual%snowState%snow_water, 1), c_int), int(ubound(actual%snowState%snow_water, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(132_c_int, actual%snowState%kup_ind_snow, int(lbound(actual%snowState%kup_ind_snow, 1), c_int), int(ubound(actual%snowState%kup_ind_snow, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(133_c_int, actual%snowState%qn_ind_snow, int(lbound(actual%snowState%qn_ind_snow, 1), c_int), int(ubound(actual%snowState%qn_ind_snow, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(134_c_int, actual%snowState%delta_qi, int(lbound(actual%snowState%delta_qi, 1), c_int), int(ubound(actual%snowState%delta_qi, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(135_c_int, actual%snowState%Tsurf_ind_snow, int(lbound(actual%snowState%Tsurf_ind_snow, 1), c_int), int(ubound(actual%snowState%Tsurf_ind_snow, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_logical_scalar(136_c_int, actual%snowState%iter_safe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(137_c_int, actual%hydroState%soil_store_surf, int(lbound(actual%hydroState%soil_store_surf, 1), c_int), int(ubound(actual%hydroState%soil_store_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(138_c_int, actual%hydroState%state_surf, int(lbound(actual%hydroState%state_surf, 1), c_int), int(ubound(actual%hydroState%state_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(139_c_int, actual%hydroState%wu_day_total, int(lbound(actual%hydroState%wu_day_total, 1), c_int), int(ubound(actual%hydroState%wu_day_total, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(140_c_int, actual%hydroState%wu_day_auto, int(lbound(actual%hydroState%wu_day_auto, 1), c_int), int(ubound(actual%hydroState%wu_day_auto, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(141_c_int, actual%hydroState%wu_day_manual, int(lbound(actual%hydroState%wu_day_manual, 1), c_int), int(ubound(actual%hydroState%wu_day_manual, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       if (allocated(actual%hydroState%soil_store_roof)) then
-         call obs_emit_real_1d(141_c_int, actual%hydroState%soil_store_roof, int(lbound(actual%hydroState%soil_store_roof, 1), c_int), int(ubound(actual%hydroState%soil_store_roof, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      else
-         call obs_emit_unallocated(141_c_int, out_meta, n_meta, err)
-      end if
-      if (allocated(actual%hydroState%state_roof)) then
-         call obs_emit_real_1d(142_c_int, actual%hydroState%state_roof, int(lbound(actual%hydroState%state_roof, 1), c_int), int(ubound(actual%hydroState%state_roof, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+         call obs_emit_real_1d(142_c_int, actual%hydroState%soil_store_roof, int(lbound(actual%hydroState%soil_store_roof, 1), c_int), int(ubound(actual%hydroState%soil_store_roof, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       else
          call obs_emit_unallocated(142_c_int, out_meta, n_meta, err)
       end if
-      if (allocated(actual%hydroState%soil_store_wall)) then
-         call obs_emit_real_1d(143_c_int, actual%hydroState%soil_store_wall, int(lbound(actual%hydroState%soil_store_wall, 1), c_int), int(ubound(actual%hydroState%soil_store_wall, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      if (allocated(actual%hydroState%state_roof)) then
+         call obs_emit_real_1d(143_c_int, actual%hydroState%state_roof, int(lbound(actual%hydroState%state_roof, 1), c_int), int(ubound(actual%hydroState%state_roof, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       else
          call obs_emit_unallocated(143_c_int, out_meta, n_meta, err)
       end if
-      if (allocated(actual%hydroState%state_wall)) then
-         call obs_emit_real_1d(144_c_int, actual%hydroState%state_wall, int(lbound(actual%hydroState%state_wall, 1), c_int), int(ubound(actual%hydroState%state_wall, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      if (allocated(actual%hydroState%soil_store_wall)) then
+         call obs_emit_real_1d(144_c_int, actual%hydroState%soil_store_wall, int(lbound(actual%hydroState%soil_store_wall, 1), c_int), int(ubound(actual%hydroState%soil_store_wall, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       else
          call obs_emit_unallocated(144_c_int, out_meta, n_meta, err)
       end if
-      if (allocated(actual%hydroState%ev_roof)) then
-         call obs_emit_real_1d(145_c_int, actual%hydroState%ev_roof, int(lbound(actual%hydroState%ev_roof, 1), c_int), int(ubound(actual%hydroState%ev_roof, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      if (allocated(actual%hydroState%state_wall)) then
+         call obs_emit_real_1d(145_c_int, actual%hydroState%state_wall, int(lbound(actual%hydroState%state_wall, 1), c_int), int(ubound(actual%hydroState%state_wall, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       else
          call obs_emit_unallocated(145_c_int, out_meta, n_meta, err)
       end if
-      if (allocated(actual%hydroState%ev_wall)) then
-         call obs_emit_real_1d(146_c_int, actual%hydroState%ev_wall, int(lbound(actual%hydroState%ev_wall, 1), c_int), int(ubound(actual%hydroState%ev_wall, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      if (allocated(actual%hydroState%ev_roof)) then
+         call obs_emit_real_1d(146_c_int, actual%hydroState%ev_roof, int(lbound(actual%hydroState%ev_roof, 1), c_int), int(ubound(actual%hydroState%ev_roof, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       else
          call obs_emit_unallocated(146_c_int, out_meta, n_meta, err)
       end if
-      call obs_emit_real_1d(147_c_int, actual%hydroState%ev0_surf, int(lbound(actual%hydroState%ev0_surf, 1), c_int), int(ubound(actual%hydroState%ev0_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(148_c_int, actual%hydroState%ev_surf, int(lbound(actual%hydroState%ev_surf, 1), c_int), int(ubound(actual%hydroState%ev_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(149_c_int, actual%hydroState%wu_surf, int(lbound(actual%hydroState%wu_surf, 1), c_int), int(ubound(actual%hydroState%wu_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(150_c_int, actual%hydroState%runoff_soil, int(lbound(actual%hydroState%runoff_soil, 1), c_int), int(ubound(actual%hydroState%runoff_soil, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(151_c_int, actual%hydroState%smd_surf, int(lbound(actual%hydroState%smd_surf, 1), c_int), int(ubound(actual%hydroState%smd_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(152_c_int, actual%hydroState%drain_surf, int(lbound(actual%hydroState%drain_surf, 1), c_int), int(ubound(actual%hydroState%drain_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(153_c_int, actual%hydroState%drain_per_tstep, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(154_c_int, actual%hydroState%ev_per_tstep, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(155_c_int, actual%hydroState%wu_ext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(156_c_int, actual%hydroState%wu_int, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(157_c_int, actual%hydroState%runoff_ag_veg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(158_c_int, actual%hydroState%runoff_ag_impervious, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(159_c_int, actual%hydroState%runoff_per_tstep, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(160_c_int, actual%hydroState%runoff_pipes, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(161_c_int, actual%hydroState%runoff_soil_per_tstep, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(162_c_int, actual%hydroState%runoff_waterbody, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(163_c_int, actual%hydroState%smd, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(164_c_int, actual%hydroState%soil_state, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(165_c_int, actual%hydroState%state_per_tstep, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(166_c_int, actual%hydroState%surf_chang_per_tstep, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(167_c_int, actual%hydroState%tot_chang_per_tstep, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(168_c_int, actual%hydroState%runoff_per_interval, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(169_c_int, actual%hydroState%nw_state_per_tstep, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(170_c_int, actual%hydroState%soil_moist_cap, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(171_c_int, actual%hydroState%vsmd, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(172_c_int, actual%hydroState%additional_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(173_c_int, actual%hydroState%add_impervious, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(174_c_int, actual%hydroState%add_pipes, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(175_c_int, actual%hydroState%add_veg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(176_c_int, actual%hydroState%add_water_body, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(177_c_int, actual%hydroState%add_water, int(lbound(actual%hydroState%add_water, 1), c_int), int(ubound(actual%hydroState%add_water, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(178_c_int, actual%hydroState%frac_water2runoff, int(lbound(actual%hydroState%frac_water2runoff, 1), c_int), int(ubound(actual%hydroState%frac_water2runoff, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_logical_scalar(179_c_int, actual%hydroState%iter_safe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      if (allocated(actual%heatState%temp_roof)) then
-         call obs_emit_real_2d(180_c_int, actual%heatState%temp_roof, int(lbound(actual%heatState%temp_roof, 1), c_int), int(ubound(actual%heatState%temp_roof, 1), c_int), int(lbound(actual%heatState%temp_roof, 2), c_int), int(ubound(actual%heatState%temp_roof, 2), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      if (allocated(actual%hydroState%ev_wall)) then
+         call obs_emit_real_1d(147_c_int, actual%hydroState%ev_wall, int(lbound(actual%hydroState%ev_wall, 1), c_int), int(ubound(actual%hydroState%ev_wall, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       else
-         call obs_emit_unallocated(180_c_int, out_meta, n_meta, err)
+         call obs_emit_unallocated(147_c_int, out_meta, n_meta, err)
       end if
-      if (allocated(actual%heatState%temp_wall)) then
-         call obs_emit_real_2d(181_c_int, actual%heatState%temp_wall, int(lbound(actual%heatState%temp_wall, 1), c_int), int(ubound(actual%heatState%temp_wall, 1), c_int), int(lbound(actual%heatState%temp_wall, 2), c_int), int(ubound(actual%heatState%temp_wall, 2), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(148_c_int, actual%hydroState%ev0_surf, int(lbound(actual%hydroState%ev0_surf, 1), c_int), int(ubound(actual%hydroState%ev0_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(149_c_int, actual%hydroState%ev_surf, int(lbound(actual%hydroState%ev_surf, 1), c_int), int(ubound(actual%hydroState%ev_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(150_c_int, actual%hydroState%wu_surf, int(lbound(actual%hydroState%wu_surf, 1), c_int), int(ubound(actual%hydroState%wu_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(151_c_int, actual%hydroState%runoff_soil, int(lbound(actual%hydroState%runoff_soil, 1), c_int), int(ubound(actual%hydroState%runoff_soil, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(152_c_int, actual%hydroState%smd_surf, int(lbound(actual%hydroState%smd_surf, 1), c_int), int(ubound(actual%hydroState%smd_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(153_c_int, actual%hydroState%drain_surf, int(lbound(actual%hydroState%drain_surf, 1), c_int), int(ubound(actual%hydroState%drain_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(154_c_int, actual%hydroState%drain_per_tstep, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(155_c_int, actual%hydroState%ev_per_tstep, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(156_c_int, actual%hydroState%wu_ext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(157_c_int, actual%hydroState%wu_int, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(158_c_int, actual%hydroState%runoff_ag_veg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(159_c_int, actual%hydroState%runoff_ag_impervious, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(160_c_int, actual%hydroState%runoff_per_tstep, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(161_c_int, actual%hydroState%runoff_pipes, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(162_c_int, actual%hydroState%runoff_soil_per_tstep, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(163_c_int, actual%hydroState%runoff_waterbody, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(164_c_int, actual%hydroState%smd, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(165_c_int, actual%hydroState%soil_state, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(166_c_int, actual%hydroState%state_per_tstep, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(167_c_int, actual%hydroState%surf_chang_per_tstep, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(168_c_int, actual%hydroState%tot_chang_per_tstep, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(169_c_int, actual%hydroState%runoff_per_interval, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(170_c_int, actual%hydroState%nw_state_per_tstep, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(171_c_int, actual%hydroState%soil_moist_cap, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(172_c_int, actual%hydroState%vsmd, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(173_c_int, actual%hydroState%additional_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(174_c_int, actual%hydroState%add_impervious, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(175_c_int, actual%hydroState%add_pipes, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(176_c_int, actual%hydroState%add_veg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(177_c_int, actual%hydroState%add_water_body, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(178_c_int, actual%hydroState%add_water, int(lbound(actual%hydroState%add_water, 1), c_int), int(ubound(actual%hydroState%add_water, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(179_c_int, actual%hydroState%frac_water2runoff, int(lbound(actual%hydroState%frac_water2runoff, 1), c_int), int(ubound(actual%hydroState%frac_water2runoff, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_logical_scalar(180_c_int, actual%hydroState%iter_safe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      if (allocated(actual%heatState%temp_roof)) then
+         call obs_emit_real_2d(181_c_int, actual%heatState%temp_roof, int(lbound(actual%heatState%temp_roof, 1), c_int), int(ubound(actual%heatState%temp_roof, 1), c_int), int(lbound(actual%heatState%temp_roof, 2), c_int), int(ubound(actual%heatState%temp_roof, 2), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       else
          call obs_emit_unallocated(181_c_int, out_meta, n_meta, err)
       end if
-      if (allocated(actual%heatState%temp_surf)) then
-         call obs_emit_real_2d(182_c_int, actual%heatState%temp_surf, int(lbound(actual%heatState%temp_surf, 1), c_int), int(ubound(actual%heatState%temp_surf, 1), c_int), int(lbound(actual%heatState%temp_surf, 2), c_int), int(ubound(actual%heatState%temp_surf, 2), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      if (allocated(actual%heatState%temp_wall)) then
+         call obs_emit_real_2d(182_c_int, actual%heatState%temp_wall, int(lbound(actual%heatState%temp_wall, 1), c_int), int(ubound(actual%heatState%temp_wall, 1), c_int), int(lbound(actual%heatState%temp_wall, 2), c_int), int(ubound(actual%heatState%temp_wall, 2), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       else
          call obs_emit_unallocated(182_c_int, out_meta, n_meta, err)
       end if
-      if (allocated(actual%heatState%temp_surf_dyohm)) then
-         call obs_emit_real_2d(183_c_int, actual%heatState%temp_surf_dyohm, int(lbound(actual%heatState%temp_surf_dyohm, 1), c_int), int(ubound(actual%heatState%temp_surf_dyohm, 1), c_int), int(lbound(actual%heatState%temp_surf_dyohm, 2), c_int), int(ubound(actual%heatState%temp_surf_dyohm, 2), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      if (allocated(actual%heatState%temp_surf)) then
+         call obs_emit_real_2d(183_c_int, actual%heatState%temp_surf, int(lbound(actual%heatState%temp_surf, 1), c_int), int(ubound(actual%heatState%temp_surf, 1), c_int), int(lbound(actual%heatState%temp_surf, 2), c_int), int(ubound(actual%heatState%temp_surf, 2), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       else
          call obs_emit_unallocated(183_c_int, out_meta, n_meta, err)
       end if
-      if (allocated(actual%heatState%tsfc_roof)) then
-         call obs_emit_real_1d(184_c_int, actual%heatState%tsfc_roof, int(lbound(actual%heatState%tsfc_roof, 1), c_int), int(ubound(actual%heatState%tsfc_roof, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      if (allocated(actual%heatState%temp_surf_dyohm)) then
+         call obs_emit_real_2d(184_c_int, actual%heatState%temp_surf_dyohm, int(lbound(actual%heatState%temp_surf_dyohm, 1), c_int), int(ubound(actual%heatState%temp_surf_dyohm, 1), c_int), int(lbound(actual%heatState%temp_surf_dyohm, 2), c_int), int(ubound(actual%heatState%temp_surf_dyohm, 2), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       else
          call obs_emit_unallocated(184_c_int, out_meta, n_meta, err)
       end if
-      if (allocated(actual%heatState%tsfc_wall)) then
-         call obs_emit_real_1d(185_c_int, actual%heatState%tsfc_wall, int(lbound(actual%heatState%tsfc_wall, 1), c_int), int(ubound(actual%heatState%tsfc_wall, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      if (allocated(actual%heatState%tsfc_roof)) then
+         call obs_emit_real_1d(185_c_int, actual%heatState%tsfc_roof, int(lbound(actual%heatState%tsfc_roof, 1), c_int), int(ubound(actual%heatState%tsfc_roof, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       else
          call obs_emit_unallocated(185_c_int, out_meta, n_meta, err)
       end if
-      if (allocated(actual%heatState%tsfc_surf)) then
-         call obs_emit_real_1d(186_c_int, actual%heatState%tsfc_surf, int(lbound(actual%heatState%tsfc_surf, 1), c_int), int(ubound(actual%heatState%tsfc_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      if (allocated(actual%heatState%tsfc_wall)) then
+         call obs_emit_real_1d(186_c_int, actual%heatState%tsfc_wall, int(lbound(actual%heatState%tsfc_wall, 1), c_int), int(ubound(actual%heatState%tsfc_wall, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       else
          call obs_emit_unallocated(186_c_int, out_meta, n_meta, err)
       end if
-      if (allocated(actual%heatState%tsfc_surf_dyohm)) then
-         call obs_emit_real_1d(187_c_int, actual%heatState%tsfc_surf_dyohm, int(lbound(actual%heatState%tsfc_surf_dyohm, 1), c_int), int(ubound(actual%heatState%tsfc_surf_dyohm, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      if (allocated(actual%heatState%tsfc_surf)) then
+         call obs_emit_real_1d(187_c_int, actual%heatState%tsfc_surf, int(lbound(actual%heatState%tsfc_surf, 1), c_int), int(ubound(actual%heatState%tsfc_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       else
          call obs_emit_unallocated(187_c_int, out_meta, n_meta, err)
       end if
-      if (allocated(actual%heatState%tsfc_roof_stepstart)) then
-         call obs_emit_real_1d(188_c_int, actual%heatState%tsfc_roof_stepstart, int(lbound(actual%heatState%tsfc_roof_stepstart, 1), c_int), int(ubound(actual%heatState%tsfc_roof_stepstart, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      if (allocated(actual%heatState%tsfc_surf_dyohm)) then
+         call obs_emit_real_1d(188_c_int, actual%heatState%tsfc_surf_dyohm, int(lbound(actual%heatState%tsfc_surf_dyohm, 1), c_int), int(ubound(actual%heatState%tsfc_surf_dyohm, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       else
          call obs_emit_unallocated(188_c_int, out_meta, n_meta, err)
       end if
-      if (allocated(actual%heatState%tsfc_wall_stepstart)) then
-         call obs_emit_real_1d(189_c_int, actual%heatState%tsfc_wall_stepstart, int(lbound(actual%heatState%tsfc_wall_stepstart, 1), c_int), int(ubound(actual%heatState%tsfc_wall_stepstart, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      if (allocated(actual%heatState%tsfc_roof_stepstart)) then
+         call obs_emit_real_1d(189_c_int, actual%heatState%tsfc_roof_stepstart, int(lbound(actual%heatState%tsfc_roof_stepstart, 1), c_int), int(ubound(actual%heatState%tsfc_roof_stepstart, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       else
          call obs_emit_unallocated(189_c_int, out_meta, n_meta, err)
       end if
-      if (allocated(actual%heatState%tsfc_surf_stepstart)) then
-         call obs_emit_real_1d(190_c_int, actual%heatState%tsfc_surf_stepstart, int(lbound(actual%heatState%tsfc_surf_stepstart, 1), c_int), int(ubound(actual%heatState%tsfc_surf_stepstart, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      if (allocated(actual%heatState%tsfc_wall_stepstart)) then
+         call obs_emit_real_1d(190_c_int, actual%heatState%tsfc_wall_stepstart, int(lbound(actual%heatState%tsfc_wall_stepstart, 1), c_int), int(ubound(actual%heatState%tsfc_wall_stepstart, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       else
          call obs_emit_unallocated(190_c_int, out_meta, n_meta, err)
       end if
-      if (allocated(actual%heatState%QS_roof)) then
-         call obs_emit_real_1d(191_c_int, actual%heatState%QS_roof, int(lbound(actual%heatState%QS_roof, 1), c_int), int(ubound(actual%heatState%QS_roof, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      if (allocated(actual%heatState%tsfc_surf_stepstart)) then
+         call obs_emit_real_1d(191_c_int, actual%heatState%tsfc_surf_stepstart, int(lbound(actual%heatState%tsfc_surf_stepstart, 1), c_int), int(ubound(actual%heatState%tsfc_surf_stepstart, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       else
          call obs_emit_unallocated(191_c_int, out_meta, n_meta, err)
       end if
-      if (allocated(actual%heatState%QN_roof)) then
-         call obs_emit_real_1d(192_c_int, actual%heatState%QN_roof, int(lbound(actual%heatState%QN_roof, 1), c_int), int(ubound(actual%heatState%QN_roof, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      if (allocated(actual%heatState%QS_roof)) then
+         call obs_emit_real_1d(192_c_int, actual%heatState%QS_roof, int(lbound(actual%heatState%QS_roof, 1), c_int), int(ubound(actual%heatState%QS_roof, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       else
          call obs_emit_unallocated(192_c_int, out_meta, n_meta, err)
       end if
-      if (allocated(actual%heatState%qe_roof)) then
-         call obs_emit_real_1d(193_c_int, actual%heatState%qe_roof, int(lbound(actual%heatState%qe_roof, 1), c_int), int(ubound(actual%heatState%qe_roof, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      if (allocated(actual%heatState%QN_roof)) then
+         call obs_emit_real_1d(193_c_int, actual%heatState%QN_roof, int(lbound(actual%heatState%QN_roof, 1), c_int), int(ubound(actual%heatState%QN_roof, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       else
          call obs_emit_unallocated(193_c_int, out_meta, n_meta, err)
       end if
-      if (allocated(actual%heatState%qh_roof)) then
-         call obs_emit_real_1d(194_c_int, actual%heatState%qh_roof, int(lbound(actual%heatState%qh_roof, 1), c_int), int(ubound(actual%heatState%qh_roof, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      if (allocated(actual%heatState%qe_roof)) then
+         call obs_emit_real_1d(194_c_int, actual%heatState%qe_roof, int(lbound(actual%heatState%qe_roof, 1), c_int), int(ubound(actual%heatState%qe_roof, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       else
          call obs_emit_unallocated(194_c_int, out_meta, n_meta, err)
       end if
-      if (allocated(actual%heatState%qh_resist_roof)) then
-         call obs_emit_real_1d(195_c_int, actual%heatState%qh_resist_roof, int(lbound(actual%heatState%qh_resist_roof, 1), c_int), int(ubound(actual%heatState%qh_resist_roof, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      if (allocated(actual%heatState%qh_roof)) then
+         call obs_emit_real_1d(195_c_int, actual%heatState%qh_roof, int(lbound(actual%heatState%qh_roof, 1), c_int), int(ubound(actual%heatState%qh_roof, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       else
          call obs_emit_unallocated(195_c_int, out_meta, n_meta, err)
       end if
-      if (allocated(actual%heatState%QS_wall)) then
-         call obs_emit_real_1d(196_c_int, actual%heatState%QS_wall, int(lbound(actual%heatState%QS_wall, 1), c_int), int(ubound(actual%heatState%QS_wall, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      if (allocated(actual%heatState%qh_resist_roof)) then
+         call obs_emit_real_1d(196_c_int, actual%heatState%qh_resist_roof, int(lbound(actual%heatState%qh_resist_roof, 1), c_int), int(ubound(actual%heatState%qh_resist_roof, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       else
          call obs_emit_unallocated(196_c_int, out_meta, n_meta, err)
       end if
-      if (allocated(actual%heatState%QN_wall)) then
-         call obs_emit_real_1d(197_c_int, actual%heatState%QN_wall, int(lbound(actual%heatState%QN_wall, 1), c_int), int(ubound(actual%heatState%QN_wall, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      if (allocated(actual%heatState%QS_wall)) then
+         call obs_emit_real_1d(197_c_int, actual%heatState%QS_wall, int(lbound(actual%heatState%QS_wall, 1), c_int), int(ubound(actual%heatState%QS_wall, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       else
          call obs_emit_unallocated(197_c_int, out_meta, n_meta, err)
       end if
-      if (allocated(actual%heatState%qe_wall)) then
-         call obs_emit_real_1d(198_c_int, actual%heatState%qe_wall, int(lbound(actual%heatState%qe_wall, 1), c_int), int(ubound(actual%heatState%qe_wall, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      if (allocated(actual%heatState%QN_wall)) then
+         call obs_emit_real_1d(198_c_int, actual%heatState%QN_wall, int(lbound(actual%heatState%QN_wall, 1), c_int), int(ubound(actual%heatState%QN_wall, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       else
          call obs_emit_unallocated(198_c_int, out_meta, n_meta, err)
       end if
-      if (allocated(actual%heatState%qh_wall)) then
-         call obs_emit_real_1d(199_c_int, actual%heatState%qh_wall, int(lbound(actual%heatState%qh_wall, 1), c_int), int(ubound(actual%heatState%qh_wall, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      if (allocated(actual%heatState%qe_wall)) then
+         call obs_emit_real_1d(199_c_int, actual%heatState%qe_wall, int(lbound(actual%heatState%qe_wall, 1), c_int), int(ubound(actual%heatState%qe_wall, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       else
          call obs_emit_unallocated(199_c_int, out_meta, n_meta, err)
       end if
-      if (allocated(actual%heatState%qh_resist_wall)) then
-         call obs_emit_real_1d(200_c_int, actual%heatState%qh_resist_wall, int(lbound(actual%heatState%qh_resist_wall, 1), c_int), int(ubound(actual%heatState%qh_resist_wall, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      if (allocated(actual%heatState%qh_wall)) then
+         call obs_emit_real_1d(200_c_int, actual%heatState%qh_wall, int(lbound(actual%heatState%qh_wall, 1), c_int), int(ubound(actual%heatState%qh_wall, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       else
          call obs_emit_unallocated(200_c_int, out_meta, n_meta, err)
       end if
-      call obs_emit_real_1d(201_c_int, actual%heatState%qs_surf, int(lbound(actual%heatState%qs_surf, 1), c_int), int(ubound(actual%heatState%qs_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(202_c_int, actual%heatState%QN_surf, int(lbound(actual%heatState%QN_surf, 1), c_int), int(ubound(actual%heatState%QN_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(203_c_int, actual%heatState%qe0_surf, int(lbound(actual%heatState%qe0_surf, 1), c_int), int(ubound(actual%heatState%qe0_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(204_c_int, actual%heatState%qe_surf, int(lbound(actual%heatState%qe_surf, 1), c_int), int(ubound(actual%heatState%qe_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(205_c_int, actual%heatState%qh_surf, int(lbound(actual%heatState%qh_surf, 1), c_int), int(ubound(actual%heatState%qh_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(206_c_int, actual%heatState%qh_resist_surf, int(lbound(actual%heatState%qh_resist_surf, 1), c_int), int(ubound(actual%heatState%qh_resist_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(207_c_int, actual%heatState%tsurf_ind, int(lbound(actual%heatState%tsurf_ind, 1), c_int), int(ubound(actual%heatState%tsurf_ind, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(208_c_int, actual%heatState%QH_LUMPS, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(209_c_int, actual%heatState%QE_LUMPS, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(210_c_int, actual%heatState%k_clear, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(211_c_int, actual%heatState%k_up, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(212_c_int, actual%heatState%l_down, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(213_c_int, actual%heatState%l_up, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(214_c_int, actual%heatState%qe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(215_c_int, actual%heatState%qf, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(216_c_int, actual%heatState%QF_SAHP, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(217_c_int, actual%heatState%qh, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(218_c_int, actual%heatState%qh_residual, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(219_c_int, actual%heatState%qh_resist, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(220_c_int, actual%heatState%qn, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(221_c_int, actual%heatState%qn_snowfree, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(222_c_int, actual%heatState%qs, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(223_c_int, actual%heatState%TSfc_C, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(224_c_int, actual%heatState%tsurf, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(225_c_int, actual%heatState%QH_Init, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(226_c_int, actual%heatState%roof_in_sw_spc, int(lbound(actual%heatState%roof_in_sw_spc, 1), c_int), int(ubound(actual%heatState%roof_in_sw_spc, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(227_c_int, actual%heatState%roof_in_lw_spc, int(lbound(actual%heatState%roof_in_lw_spc, 1), c_int), int(ubound(actual%heatState%roof_in_lw_spc, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(228_c_int, actual%heatState%wall_in_sw_spc, int(lbound(actual%heatState%wall_in_sw_spc, 1), c_int), int(ubound(actual%heatState%wall_in_sw_spc, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(229_c_int, actual%heatState%wall_in_lw_spc, int(lbound(actual%heatState%wall_in_lw_spc, 1), c_int), int(ubound(actual%heatState%wall_in_lw_spc, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_logical_scalar(230_c_int, actual%heatState%iter_safe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(231_c_int, actual%roughnessState%fai_bldg_use, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(232_c_int, actual%roughnessState%fai_evetree_use, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(233_c_int, actual%roughnessState%fai_dectree_use, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(234_c_int, actual%roughnessState%FAI, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(235_c_int, actual%roughnessState%PAI, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(236_c_int, actual%roughnessState%Zh, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(237_c_int, actual%roughnessState%z0m, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(238_c_int, actual%roughnessState%z0v, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(239_c_int, actual%roughnessState%zdm, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(240_c_int, actual%roughnessState%ZZD, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_logical_scalar(241_c_int, actual%roughnessState%iter_safe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(242_c_int, actual%stebbsState%kdown_2d, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(243_c_int, actual%stebbsState%kup_2d, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(244_c_int, actual%stebbsState%k_west, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(245_c_int, actual%stebbsState%k_south, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(246_c_int, actual%stebbsState%k_north, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(247_c_int, actual%stebbsState%k_east, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(248_c_int, actual%stebbsState%ldown_2d, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(249_c_int, actual%stebbsState%lup_2d, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(250_c_int, actual%stebbsState%l_west, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(251_c_int, actual%stebbsState%l_south, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(252_c_int, actual%stebbsState%l_north, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(253_c_int, actual%stebbsState%l_east, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(254_c_int, actual%stebbsState%z_array, int(lbound(actual%stebbsState%z_array, 1), c_int), int(ubound(actual%stebbsState%z_array, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(255_c_int, actual%stebbsState%dataout_line_u_rsl, int(lbound(actual%stebbsState%dataout_line_u_rsl, 1), c_int), int(ubound(actual%stebbsState%dataout_line_u_rsl, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(256_c_int, actual%stebbsState%dataout_line_t_rsl, int(lbound(actual%stebbsState%dataout_line_t_rsl, 1), c_int), int(ubound(actual%stebbsState%dataout_line_t_rsl, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_1d(257_c_int, actual%stebbsState%dataout_line_q_rsl, int(lbound(actual%stebbsState%dataout_line_q_rsl, 1), c_int), int(ubound(actual%stebbsState%dataout_line_q_rsl, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(258_c_int, actual%stebbsState%deep_soil_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(259_c_int, actual%stebbsState%MonthMeanAirTemperature_diffmax, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(260_c_int, actual%stebbsState%outdoor_air_start_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(261_c_int, actual%stebbsState%indoor_air_start_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(262_c_int, actual%stebbsState%indoor_mass_start_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(263_c_int, actual%stebbsState%wall_indoor_surface_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(264_c_int, actual%stebbsState%wall_outdoor_surface_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(265_c_int, actual%stebbsState%roof_indoor_surface_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(266_c_int, actual%stebbsState%roof_outdoor_surface_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(267_c_int, actual%stebbsState%window_indoor_surface_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(268_c_int, actual%stebbsState%window_outdoor_surface_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(269_c_int, actual%stebbsState%ground_floor_indoor_surface_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(270_c_int, actual%stebbsState%ground_floor_outdoor_surface_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(271_c_int, actual%stebbsState%water_tank_temperature_state, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(272_c_int, actual%stebbsState%internal_wall_water_tank_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(273_c_int, actual%stebbsState%external_wall_water_tank_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(274_c_int, actual%stebbsState%mains_water_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(275_c_int, actual%stebbsState%domestic_hot_water_temperature_in_use_in_building, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(276_c_int, actual%stebbsState%internal_wall_dhw_vessel_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(277_c_int, actual%stebbsState%external_wall_dhw_vessel_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(278_c_int, actual%stebbsState%QS_stebbs, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      if (allocated(actual%stebbsState%buildings)) then
-         call obs_emit_alloc_bounds_1d(279_c_int, int(lbound(actual%stebbsState%buildings, 1), c_int), int(ubound(actual%stebbsState%buildings, 1), c_int), out_meta, n_meta, err)
+      if (allocated(actual%heatState%qh_resist_wall)) then
+         call obs_emit_real_1d(201_c_int, actual%heatState%qh_resist_wall, int(lbound(actual%heatState%qh_resist_wall, 1), c_int), int(ubound(actual%heatState%qh_resist_wall, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       else
-         call obs_emit_unallocated(279_c_int, out_meta, n_meta, err)
+         call obs_emit_unallocated(201_c_int, out_meta, n_meta, err)
       end if
+      call obs_emit_real_1d(202_c_int, actual%heatState%qs_surf, int(lbound(actual%heatState%qs_surf, 1), c_int), int(ubound(actual%heatState%qs_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(203_c_int, actual%heatState%QN_surf, int(lbound(actual%heatState%QN_surf, 1), c_int), int(ubound(actual%heatState%QN_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(204_c_int, actual%heatState%qe0_surf, int(lbound(actual%heatState%qe0_surf, 1), c_int), int(ubound(actual%heatState%qe0_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(205_c_int, actual%heatState%qe_surf, int(lbound(actual%heatState%qe_surf, 1), c_int), int(ubound(actual%heatState%qe_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(206_c_int, actual%heatState%qh_surf, int(lbound(actual%heatState%qh_surf, 1), c_int), int(ubound(actual%heatState%qh_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(207_c_int, actual%heatState%qh_resist_surf, int(lbound(actual%heatState%qh_resist_surf, 1), c_int), int(ubound(actual%heatState%qh_resist_surf, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(208_c_int, actual%heatState%tsurf_ind, int(lbound(actual%heatState%tsurf_ind, 1), c_int), int(ubound(actual%heatState%tsurf_ind, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(209_c_int, actual%heatState%QH_LUMPS, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(210_c_int, actual%heatState%QE_LUMPS, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(211_c_int, actual%heatState%k_clear, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(212_c_int, actual%heatState%k_up, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(213_c_int, actual%heatState%l_down, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(214_c_int, actual%heatState%l_up, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(215_c_int, actual%heatState%qe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(216_c_int, actual%heatState%qf, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(217_c_int, actual%heatState%QF_SAHP, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(218_c_int, actual%heatState%qh, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(219_c_int, actual%heatState%qh_residual, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(220_c_int, actual%heatState%qh_resist, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(221_c_int, actual%heatState%qn, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(222_c_int, actual%heatState%qn_snowfree, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(223_c_int, actual%heatState%qs, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(224_c_int, actual%heatState%TSfc_C, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(225_c_int, actual%heatState%tsurf, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(226_c_int, actual%heatState%QH_Init, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(227_c_int, actual%heatState%roof_in_sw_spc, int(lbound(actual%heatState%roof_in_sw_spc, 1), c_int), int(ubound(actual%heatState%roof_in_sw_spc, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(228_c_int, actual%heatState%roof_in_lw_spc, int(lbound(actual%heatState%roof_in_lw_spc, 1), c_int), int(ubound(actual%heatState%roof_in_lw_spc, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(229_c_int, actual%heatState%wall_in_sw_spc, int(lbound(actual%heatState%wall_in_sw_spc, 1), c_int), int(ubound(actual%heatState%wall_in_sw_spc, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(230_c_int, actual%heatState%wall_in_lw_spc, int(lbound(actual%heatState%wall_in_lw_spc, 1), c_int), int(ubound(actual%heatState%wall_in_lw_spc, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_logical_scalar(231_c_int, actual%heatState%iter_safe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(232_c_int, actual%roughnessState%fai_bldg_use, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(233_c_int, actual%roughnessState%fai_evetree_use, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(234_c_int, actual%roughnessState%fai_dectree_use, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(235_c_int, actual%roughnessState%FAI, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(236_c_int, actual%roughnessState%PAI, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(237_c_int, actual%roughnessState%Zh, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(238_c_int, actual%roughnessState%z0m, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(239_c_int, actual%roughnessState%z0v, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(240_c_int, actual%roughnessState%zdm, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(241_c_int, actual%roughnessState%ZZD, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_logical_scalar(242_c_int, actual%roughnessState%iter_safe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(243_c_int, actual%stebbsState%kdown_2d, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(244_c_int, actual%stebbsState%kup_2d, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(245_c_int, actual%stebbsState%k_west, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(246_c_int, actual%stebbsState%k_south, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(247_c_int, actual%stebbsState%k_north, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(248_c_int, actual%stebbsState%k_east, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(249_c_int, actual%stebbsState%ldown_2d, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(250_c_int, actual%stebbsState%lup_2d, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(251_c_int, actual%stebbsState%l_west, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(252_c_int, actual%stebbsState%l_south, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(253_c_int, actual%stebbsState%l_north, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(254_c_int, actual%stebbsState%l_east, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(255_c_int, actual%stebbsState%z_array, int(lbound(actual%stebbsState%z_array, 1), c_int), int(ubound(actual%stebbsState%z_array, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(256_c_int, actual%stebbsState%dataout_line_u_rsl, int(lbound(actual%stebbsState%dataout_line_u_rsl, 1), c_int), int(ubound(actual%stebbsState%dataout_line_u_rsl, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(257_c_int, actual%stebbsState%dataout_line_t_rsl, int(lbound(actual%stebbsState%dataout_line_t_rsl, 1), c_int), int(ubound(actual%stebbsState%dataout_line_t_rsl, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_1d(258_c_int, actual%stebbsState%dataout_line_q_rsl, int(lbound(actual%stebbsState%dataout_line_q_rsl, 1), c_int), int(ubound(actual%stebbsState%dataout_line_q_rsl, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(259_c_int, actual%stebbsState%deep_soil_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(260_c_int, actual%stebbsState%MonthMeanAirTemperature_diffmax, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(261_c_int, actual%stebbsState%outdoor_air_start_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(262_c_int, actual%stebbsState%indoor_air_start_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(263_c_int, actual%stebbsState%indoor_mass_start_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(264_c_int, actual%stebbsState%wall_indoor_surface_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(265_c_int, actual%stebbsState%wall_outdoor_surface_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(266_c_int, actual%stebbsState%roof_indoor_surface_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(267_c_int, actual%stebbsState%roof_outdoor_surface_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(268_c_int, actual%stebbsState%window_indoor_surface_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(269_c_int, actual%stebbsState%window_outdoor_surface_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(270_c_int, actual%stebbsState%ground_floor_indoor_surface_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(271_c_int, actual%stebbsState%ground_floor_outdoor_surface_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(272_c_int, actual%stebbsState%water_tank_temperature_state, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(273_c_int, actual%stebbsState%internal_wall_water_tank_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(274_c_int, actual%stebbsState%external_wall_water_tank_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(275_c_int, actual%stebbsState%mains_water_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(276_c_int, actual%stebbsState%domestic_hot_water_temperature_in_use_in_building, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(277_c_int, actual%stebbsState%internal_wall_dhw_vessel_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(278_c_int, actual%stebbsState%external_wall_dhw_vessel_temperature, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(279_c_int, actual%stebbsState%QS_stebbs, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
       if (allocated(actual%stebbsState%buildings)) then
-         if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_int_scalar(280_c_int, actual%stebbsState%buildings(1)%id_lbm, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-         else
-            call obs_emit_unallocated(280_c_int, out_meta, n_meta, err)
-         end if
+         call obs_emit_alloc_bounds_1d(280_c_int, int(lbound(actual%stebbsState%buildings, 1), c_int), int(ubound(actual%stebbsState%buildings, 1), c_int), out_meta, n_meta, err)
       else
          call obs_emit_unallocated(280_c_int, out_meta, n_meta, err)
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_int_scalar(281_c_int, actual%stebbsState%buildings(1)%appliance_totalnumber, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_int_scalar(281_c_int, actual%stebbsState%buildings(1)%id_lbm, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(281_c_int, out_meta, n_meta, err)
          end if
@@ -7370,7 +7363,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(282_c_int, actual%stebbsState%buildings(1)%QHload_heating_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_int_scalar(282_c_int, actual%stebbsState%buildings(1)%appliance_totalnumber, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(282_c_int, out_meta, n_meta, err)
          end if
@@ -7379,7 +7372,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(283_c_int, actual%stebbsState%buildings(1)%QHload_cooling_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(283_c_int, actual%stebbsState%buildings(1)%QHload_heating_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(283_c_int, out_meta, n_meta, err)
          end if
@@ -7388,7 +7381,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(284_c_int, actual%stebbsState%buildings(1)%QH_metabolism, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(284_c_int, actual%stebbsState%buildings(1)%QHload_cooling_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(284_c_int, out_meta, n_meta, err)
          end if
@@ -7397,7 +7390,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(285_c_int, actual%stebbsState%buildings(1)%QE_metabolism, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(285_c_int, actual%stebbsState%buildings(1)%QH_metabolism, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(285_c_int, out_meta, n_meta, err)
          end if
@@ -7406,7 +7399,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(286_c_int, actual%stebbsState%buildings(1)%QHload_dhw_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(286_c_int, actual%stebbsState%buildings(1)%QE_metabolism, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(286_c_int, out_meta, n_meta, err)
          end if
@@ -7415,7 +7408,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(287_c_int, actual%stebbsState%buildings(1)%Qloss_drain_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(287_c_int, actual%stebbsState%buildings(1)%QHload_dhw_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(287_c_int, out_meta, n_meta, err)
          end if
@@ -7424,7 +7417,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(288_c_int, actual%stebbsState%buildings(1)%ratio_window_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(288_c_int, actual%stebbsState%buildings(1)%Qloss_drain_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(288_c_int, out_meta, n_meta, err)
          end if
@@ -7433,7 +7426,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(289_c_int, actual%stebbsState%buildings(1)%a_footprint, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(289_c_int, actual%stebbsState%buildings(1)%ratio_window_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(289_c_int, out_meta, n_meta, err)
          end if
@@ -7442,7 +7435,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(290_c_int, actual%stebbsState%buildings(1)%height_building, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(290_c_int, actual%stebbsState%buildings(1)%a_footprint, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(290_c_int, out_meta, n_meta, err)
          end if
@@ -7451,7 +7444,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(291_c_int, actual%stebbsState%buildings(1)%wall_external_area, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(291_c_int, actual%stebbsState%buildings(1)%height_building, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(291_c_int, out_meta, n_meta, err)
          end if
@@ -7460,7 +7453,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(292_c_int, actual%stebbsState%buildings(1)%internal_volume_ratio, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(292_c_int, actual%stebbsState%buildings(1)%wall_external_area, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(292_c_int, out_meta, n_meta, err)
          end if
@@ -7469,7 +7462,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(293_c_int, actual%stebbsState%buildings(1)%thickness_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(293_c_int, actual%stebbsState%buildings(1)%internal_volume_ratio, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(293_c_int, out_meta, n_meta, err)
          end if
@@ -7478,7 +7471,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(294_c_int, actual%stebbsState%buildings(1)%thickness_wallext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(294_c_int, actual%stebbsState%buildings(1)%thickness_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(294_c_int, out_meta, n_meta, err)
          end if
@@ -7487,7 +7480,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(295_c_int, actual%stebbsState%buildings(1)%thickness_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(295_c_int, actual%stebbsState%buildings(1)%thickness_wallext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(295_c_int, out_meta, n_meta, err)
          end if
@@ -7496,7 +7489,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(296_c_int, actual%stebbsState%buildings(1)%thickness_roofext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(296_c_int, actual%stebbsState%buildings(1)%thickness_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(296_c_int, out_meta, n_meta, err)
          end if
@@ -7505,7 +7498,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(297_c_int, actual%stebbsState%buildings(1)%thickness_groundfloor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(297_c_int, actual%stebbsState%buildings(1)%thickness_roofext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(297_c_int, out_meta, n_meta, err)
          end if
@@ -7514,7 +7507,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(298_c_int, actual%stebbsState%buildings(1)%depth_ground, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(298_c_int, actual%stebbsState%buildings(1)%thickness_groundfloor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(298_c_int, out_meta, n_meta, err)
          end if
@@ -7523,7 +7516,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(299_c_int, actual%stebbsState%buildings(1)%thickness_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(299_c_int, actual%stebbsState%buildings(1)%depth_ground, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(299_c_int, out_meta, n_meta, err)
          end if
@@ -7532,7 +7525,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(300_c_int, actual%stebbsState%buildings(1)%conv_coeff_intwall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(300_c_int, actual%stebbsState%buildings(1)%thickness_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(300_c_int, out_meta, n_meta, err)
          end if
@@ -7541,7 +7534,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(301_c_int, actual%stebbsState%buildings(1)%conv_coeff_introof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(301_c_int, actual%stebbsState%buildings(1)%conv_coeff_intwall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(301_c_int, out_meta, n_meta, err)
          end if
@@ -7550,7 +7543,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(302_c_int, actual%stebbsState%buildings(1)%conv_coeff_indoormass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(302_c_int, actual%stebbsState%buildings(1)%conv_coeff_introof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(302_c_int, out_meta, n_meta, err)
          end if
@@ -7559,7 +7552,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(303_c_int, actual%stebbsState%buildings(1)%conv_coeff_intgroundfloor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(303_c_int, actual%stebbsState%buildings(1)%conv_coeff_indoormass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(303_c_int, out_meta, n_meta, err)
          end if
@@ -7568,7 +7561,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(304_c_int, actual%stebbsState%buildings(1)%conv_coeff_intwindow, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(304_c_int, actual%stebbsState%buildings(1)%conv_coeff_intgroundfloor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(304_c_int, out_meta, n_meta, err)
          end if
@@ -7577,7 +7570,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(305_c_int, actual%stebbsState%buildings(1)%conv_coeff_extwall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(305_c_int, actual%stebbsState%buildings(1)%conv_coeff_intwindow, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(305_c_int, out_meta, n_meta, err)
          end if
@@ -7586,7 +7579,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(306_c_int, actual%stebbsState%buildings(1)%conv_coeff_extroof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(306_c_int, actual%stebbsState%buildings(1)%conv_coeff_extwall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(306_c_int, out_meta, n_meta, err)
          end if
@@ -7595,7 +7588,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(307_c_int, actual%stebbsState%buildings(1)%conv_coeff_extwindow, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(307_c_int, actual%stebbsState%buildings(1)%conv_coeff_extroof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(307_c_int, out_meta, n_meta, err)
          end if
@@ -7604,7 +7597,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(308_c_int, actual%stebbsState%buildings(1)%conductivity_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(308_c_int, actual%stebbsState%buildings(1)%conv_coeff_extwindow, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(308_c_int, out_meta, n_meta, err)
          end if
@@ -7613,7 +7606,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(309_c_int, actual%stebbsState%buildings(1)%conductivity_wallext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(309_c_int, actual%stebbsState%buildings(1)%conductivity_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(309_c_int, out_meta, n_meta, err)
          end if
@@ -7622,7 +7615,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(310_c_int, actual%stebbsState%buildings(1)%conductivity_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(310_c_int, actual%stebbsState%buildings(1)%conductivity_wallext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(310_c_int, out_meta, n_meta, err)
          end if
@@ -7631,7 +7624,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(311_c_int, actual%stebbsState%buildings(1)%conductivity_roofext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(311_c_int, actual%stebbsState%buildings(1)%conductivity_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(311_c_int, out_meta, n_meta, err)
          end if
@@ -7640,7 +7633,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(312_c_int, actual%stebbsState%buildings(1)%conductivity_groundfloor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(312_c_int, actual%stebbsState%buildings(1)%conductivity_roofext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(312_c_int, out_meta, n_meta, err)
          end if
@@ -7649,7 +7642,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(313_c_int, actual%stebbsState%buildings(1)%conductivity_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(313_c_int, actual%stebbsState%buildings(1)%conductivity_groundfloor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(313_c_int, out_meta, n_meta, err)
          end if
@@ -7658,7 +7651,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(314_c_int, actual%stebbsState%buildings(1)%conductivity_ground, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(314_c_int, actual%stebbsState%buildings(1)%conductivity_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(314_c_int, out_meta, n_meta, err)
          end if
@@ -7667,7 +7660,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(315_c_int, actual%stebbsState%buildings(1)%density_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(315_c_int, actual%stebbsState%buildings(1)%conductivity_ground, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(315_c_int, out_meta, n_meta, err)
          end if
@@ -7676,7 +7669,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(316_c_int, actual%stebbsState%buildings(1)%density_wallext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(316_c_int, actual%stebbsState%buildings(1)%density_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(316_c_int, out_meta, n_meta, err)
          end if
@@ -7685,7 +7678,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(317_c_int, actual%stebbsState%buildings(1)%density_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(317_c_int, actual%stebbsState%buildings(1)%density_wallext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(317_c_int, out_meta, n_meta, err)
          end if
@@ -7694,7 +7687,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(318_c_int, actual%stebbsState%buildings(1)%density_roofext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(318_c_int, actual%stebbsState%buildings(1)%density_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(318_c_int, out_meta, n_meta, err)
          end if
@@ -7703,7 +7696,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(319_c_int, actual%stebbsState%buildings(1)%weighting_factor_heatcapacity_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(319_c_int, actual%stebbsState%buildings(1)%density_roofext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(319_c_int, out_meta, n_meta, err)
          end if
@@ -7712,7 +7705,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(320_c_int, actual%stebbsState%buildings(1)%weighting_factor_heatcapacity_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(320_c_int, actual%stebbsState%buildings(1)%weighting_factor_heatcapacity_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(320_c_int, out_meta, n_meta, err)
          end if
@@ -7721,7 +7714,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(321_c_int, actual%stebbsState%buildings(1)%density_groundfloor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(321_c_int, actual%stebbsState%buildings(1)%weighting_factor_heatcapacity_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(321_c_int, out_meta, n_meta, err)
          end if
@@ -7730,7 +7723,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(322_c_int, actual%stebbsState%buildings(1)%density_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(322_c_int, actual%stebbsState%buildings(1)%density_groundfloor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(322_c_int, out_meta, n_meta, err)
          end if
@@ -7739,7 +7732,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(323_c_int, actual%stebbsState%buildings(1)%density_indoormass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(323_c_int, actual%stebbsState%buildings(1)%density_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(323_c_int, out_meta, n_meta, err)
          end if
@@ -7748,7 +7741,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(324_c_int, actual%stebbsState%buildings(1)%density_air_ind, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(324_c_int, actual%stebbsState%buildings(1)%density_indoormass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(324_c_int, out_meta, n_meta, err)
          end if
@@ -7757,7 +7750,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(325_c_int, actual%stebbsState%buildings(1)%cp_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(325_c_int, actual%stebbsState%buildings(1)%density_air_ind, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(325_c_int, out_meta, n_meta, err)
          end if
@@ -7766,7 +7759,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(326_c_int, actual%stebbsState%buildings(1)%cp_wallext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(326_c_int, actual%stebbsState%buildings(1)%cp_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(326_c_int, out_meta, n_meta, err)
          end if
@@ -7775,7 +7768,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(327_c_int, actual%stebbsState%buildings(1)%cp_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(327_c_int, actual%stebbsState%buildings(1)%cp_wallext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(327_c_int, out_meta, n_meta, err)
          end if
@@ -7784,7 +7777,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(328_c_int, actual%stebbsState%buildings(1)%cp_roofext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(328_c_int, actual%stebbsState%buildings(1)%cp_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(328_c_int, out_meta, n_meta, err)
          end if
@@ -7793,7 +7786,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(329_c_int, actual%stebbsState%buildings(1)%cp_groundfloor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(329_c_int, actual%stebbsState%buildings(1)%cp_roofext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(329_c_int, out_meta, n_meta, err)
          end if
@@ -7802,7 +7795,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(330_c_int, actual%stebbsState%buildings(1)%cp_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(330_c_int, actual%stebbsState%buildings(1)%cp_groundfloor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(330_c_int, out_meta, n_meta, err)
          end if
@@ -7811,7 +7804,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(331_c_int, actual%stebbsState%buildings(1)%cp_indoormass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(331_c_int, actual%stebbsState%buildings(1)%cp_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(331_c_int, out_meta, n_meta, err)
          end if
@@ -7820,7 +7813,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(332_c_int, actual%stebbsState%buildings(1)%cp_air_ind, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(332_c_int, actual%stebbsState%buildings(1)%cp_indoormass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(332_c_int, out_meta, n_meta, err)
          end if
@@ -7829,7 +7822,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(333_c_int, actual%stebbsState%buildings(1)%emissivity_extwall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(333_c_int, actual%stebbsState%buildings(1)%cp_air_ind, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(333_c_int, out_meta, n_meta, err)
          end if
@@ -7838,7 +7831,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(334_c_int, actual%stebbsState%buildings(1)%emissivity_extroof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(334_c_int, actual%stebbsState%buildings(1)%emissivity_extwall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(334_c_int, out_meta, n_meta, err)
          end if
@@ -7847,7 +7840,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(335_c_int, actual%stebbsState%buildings(1)%emissivity_intwall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(335_c_int, actual%stebbsState%buildings(1)%emissivity_extroof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(335_c_int, out_meta, n_meta, err)
          end if
@@ -7856,7 +7849,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(336_c_int, actual%stebbsState%buildings(1)%emissivity_introof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(336_c_int, actual%stebbsState%buildings(1)%emissivity_intwall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(336_c_int, out_meta, n_meta, err)
          end if
@@ -7865,7 +7858,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(337_c_int, actual%stebbsState%buildings(1)%emissivity_indoormass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(337_c_int, actual%stebbsState%buildings(1)%emissivity_introof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(337_c_int, out_meta, n_meta, err)
          end if
@@ -7874,7 +7867,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(338_c_int, actual%stebbsState%buildings(1)%emissivity_extwindow, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(338_c_int, actual%stebbsState%buildings(1)%emissivity_indoormass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(338_c_int, out_meta, n_meta, err)
          end if
@@ -7883,7 +7876,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(339_c_int, actual%stebbsState%buildings(1)%emissivity_intwindow, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(339_c_int, actual%stebbsState%buildings(1)%emissivity_extwindow, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(339_c_int, out_meta, n_meta, err)
          end if
@@ -7892,7 +7885,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(340_c_int, actual%stebbsState%buildings(1)%window_transmissivity, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(340_c_int, actual%stebbsState%buildings(1)%emissivity_intwindow, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(340_c_int, out_meta, n_meta, err)
          end if
@@ -7901,7 +7894,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(341_c_int, actual%stebbsState%buildings(1)%window_absorptivity, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(341_c_int, actual%stebbsState%buildings(1)%window_transmissivity, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(341_c_int, out_meta, n_meta, err)
          end if
@@ -7910,7 +7903,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(342_c_int, actual%stebbsState%buildings(1)%window_reflectivity, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(342_c_int, actual%stebbsState%buildings(1)%window_absorptivity, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(342_c_int, out_meta, n_meta, err)
          end if
@@ -7919,7 +7912,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(343_c_int, actual%stebbsState%buildings(1)%wall_transmissivity_state, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(343_c_int, actual%stebbsState%buildings(1)%window_reflectivity, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(343_c_int, out_meta, n_meta, err)
          end if
@@ -7928,7 +7921,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(344_c_int, actual%stebbsState%buildings(1)%wall_absorptivity, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(344_c_int, actual%stebbsState%buildings(1)%wall_transmissivity_state, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(344_c_int, out_meta, n_meta, err)
          end if
@@ -7937,7 +7930,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(345_c_int, actual%stebbsState%buildings(1)%wall_reflectivity, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(345_c_int, actual%stebbsState%buildings(1)%wall_absorptivity, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(345_c_int, out_meta, n_meta, err)
          end if
@@ -7946,7 +7939,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(346_c_int, actual%stebbsState%buildings(1)%roof_transmissivity_state, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(346_c_int, actual%stebbsState%buildings(1)%wall_reflectivity, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(346_c_int, out_meta, n_meta, err)
          end if
@@ -7955,7 +7948,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(347_c_int, actual%stebbsState%buildings(1)%roof_absorptivity, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(347_c_int, actual%stebbsState%buildings(1)%roof_transmissivity_state, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(347_c_int, out_meta, n_meta, err)
          end if
@@ -7964,7 +7957,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(348_c_int, actual%stebbsState%buildings(1)%roof_reflectivity, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(348_c_int, actual%stebbsState%buildings(1)%roof_absorptivity, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(348_c_int, out_meta, n_meta, err)
          end if
@@ -7973,7 +7966,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(349_c_int, actual%stebbsState%buildings(1)%occupants_state, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(349_c_int, actual%stebbsState%buildings(1)%roof_reflectivity, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(349_c_int, out_meta, n_meta, err)
          end if
@@ -7982,7 +7975,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(350_c_int, actual%stebbsState%buildings(1)%metabolic_rate, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(350_c_int, actual%stebbsState%buildings(1)%occupants_state, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(350_c_int, out_meta, n_meta, err)
          end if
@@ -7991,7 +7984,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(351_c_int, actual%stebbsState%buildings(1)%metabolism_threshold, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(351_c_int, actual%stebbsState%buildings(1)%metabolic_rate, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(351_c_int, out_meta, n_meta, err)
          end if
@@ -8000,7 +7993,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(352_c_int, actual%stebbsState%buildings(1)%ratio_metabolic_latent_sensible, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(352_c_int, actual%stebbsState%buildings(1)%metabolism_threshold, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(352_c_int, out_meta, n_meta, err)
          end if
@@ -8009,7 +8002,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_int_scalar(353_c_int, actual%stebbsState%buildings(1)%internal_shading, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(353_c_int, actual%stebbsState%buildings(1)%ratio_metabolic_latent_sensible, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(353_c_int, out_meta, n_meta, err)
          end if
@@ -8018,7 +8011,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(354_c_int, actual%stebbsState%buildings(1)%reduction_factor_shading, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_int_scalar(354_c_int, actual%stebbsState%buildings(1)%internal_shading, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(354_c_int, out_meta, n_meta, err)
          end if
@@ -8027,7 +8020,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(355_c_int, actual%stebbsState%buildings(1)%temperature_threshold_shading, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(355_c_int, actual%stebbsState%buildings(1)%reduction_factor_shading, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(355_c_int, out_meta, n_meta, err)
          end if
@@ -8036,7 +8029,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(356_c_int, actual%stebbsState%buildings(1)%radiation_threshold_shading, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(356_c_int, actual%stebbsState%buildings(1)%temperature_threshold_shading, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(356_c_int, out_meta, n_meta, err)
          end if
@@ -8045,7 +8038,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(357_c_int, actual%stebbsState%buildings(1)%appliance_power_rating, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(357_c_int, actual%stebbsState%buildings(1)%radiation_threshold_shading, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(357_c_int, out_meta, n_meta, err)
          end if
@@ -8054,7 +8047,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(358_c_int, actual%stebbsState%buildings(1)%lighting_power_rating, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(358_c_int, actual%stebbsState%buildings(1)%appliance_power_rating, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(358_c_int, out_meta, n_meta, err)
          end if
@@ -8063,7 +8056,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(359_c_int, actual%stebbsState%buildings(1)%frac_hotwater, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(359_c_int, actual%stebbsState%buildings(1)%lighting_power_rating, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(359_c_int, out_meta, n_meta, err)
          end if
@@ -8072,7 +8065,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(360_c_int, actual%stebbsState%buildings(1)%maxheatingpower_air, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(360_c_int, actual%stebbsState%buildings(1)%frac_hotwater, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(360_c_int, out_meta, n_meta, err)
          end if
@@ -8081,7 +8074,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(361_c_int, actual%stebbsState%buildings(1)%heating_efficiency_air, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(361_c_int, actual%stebbsState%buildings(1)%maxheatingpower_air, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(361_c_int, out_meta, n_meta, err)
          end if
@@ -8090,7 +8083,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_int_scalar(362_c_int, actual%stebbsState%buildings(1)%destination_waste_heat, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(362_c_int, actual%stebbsState%buildings(1)%heating_efficiency_air, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(362_c_int, out_meta, n_meta, err)
          end if
@@ -8099,7 +8092,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(363_c_int, actual%stebbsState%buildings(1)%fraction_convective_heating, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_int_scalar(363_c_int, actual%stebbsState%buildings(1)%destination_waste_heat, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(363_c_int, out_meta, n_meta, err)
          end if
@@ -8108,7 +8101,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(364_c_int, actual%stebbsState%buildings(1)%maxcoolingpower_air, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(364_c_int, actual%stebbsState%buildings(1)%fraction_convective_heating, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(364_c_int, out_meta, n_meta, err)
          end if
@@ -8117,7 +8110,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(365_c_int, actual%stebbsState%buildings(1)%coeff_performance_cooling, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(365_c_int, actual%stebbsState%buildings(1)%maxcoolingpower_air, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(365_c_int, out_meta, n_meta, err)
          end if
@@ -8126,7 +8119,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(366_c_int, actual%stebbsState%buildings(1)%Vair_ind, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(366_c_int, actual%stebbsState%buildings(1)%coeff_performance_cooling, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(366_c_int, out_meta, n_meta, err)
          end if
@@ -8135,7 +8128,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(367_c_int, actual%stebbsState%buildings(1)%ventilation_rate, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(367_c_int, actual%stebbsState%buildings(1)%Vair_ind, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(367_c_int, out_meta, n_meta, err)
          end if
@@ -8144,7 +8137,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(368_c_int, actual%stebbsState%buildings(1)%a_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(368_c_int, actual%stebbsState%buildings(1)%ventilation_rate, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(368_c_int, out_meta, n_meta, err)
          end if
@@ -8153,7 +8146,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(369_c_int, actual%stebbsState%buildings(1)%a_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(369_c_int, actual%stebbsState%buildings(1)%a_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(369_c_int, out_meta, n_meta, err)
          end if
@@ -8162,7 +8155,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(370_c_int, actual%stebbsState%buildings(1)%v_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(370_c_int, actual%stebbsState%buildings(1)%a_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(370_c_int, out_meta, n_meta, err)
          end if
@@ -8171,7 +8164,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(371_c_int, actual%stebbsState%buildings(1)%v_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(371_c_int, actual%stebbsState%buildings(1)%v_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(371_c_int, out_meta, n_meta, err)
          end if
@@ -8180,7 +8173,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(372_c_int, actual%stebbsState%buildings(1)%v_ground_floor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(372_c_int, actual%stebbsState%buildings(1)%v_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(372_c_int, out_meta, n_meta, err)
          end if
@@ -8189,7 +8182,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(373_c_int, actual%stebbsState%buildings(1)%a_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(373_c_int, actual%stebbsState%buildings(1)%v_ground_floor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(373_c_int, out_meta, n_meta, err)
          end if
@@ -8198,7 +8191,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(374_c_int, actual%stebbsState%buildings(1)%v_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(374_c_int, actual%stebbsState%buildings(1)%a_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(374_c_int, out_meta, n_meta, err)
          end if
@@ -8207,7 +8200,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(375_c_int, actual%stebbsState%buildings(1)%v_indoor_mass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(375_c_int, actual%stebbsState%buildings(1)%v_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(375_c_int, out_meta, n_meta, err)
          end if
@@ -8216,7 +8209,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(376_c_int, actual%stebbsState%buildings(1)%a_indoor_mass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(376_c_int, actual%stebbsState%buildings(1)%v_indoor_mass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(376_c_int, out_meta, n_meta, err)
          end if
@@ -8225,7 +8218,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(377_c_int, actual%stebbsState%buildings(1)%Tair_ind, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(377_c_int, actual%stebbsState%buildings(1)%a_indoor_mass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(377_c_int, out_meta, n_meta, err)
          end if
@@ -8234,7 +8227,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(378_c_int, actual%stebbsState%buildings(1)%t_indoor_mass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(378_c_int, actual%stebbsState%buildings(1)%Tair_ind, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(378_c_int, out_meta, n_meta, err)
          end if
@@ -8243,7 +8236,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(379_c_int, actual%stebbsState%buildings(1)%t_int_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(379_c_int, actual%stebbsState%buildings(1)%t_indoor_mass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(379_c_int, out_meta, n_meta, err)
          end if
@@ -8252,7 +8245,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(380_c_int, actual%stebbsState%buildings(1)%t_int_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(380_c_int, actual%stebbsState%buildings(1)%t_int_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(380_c_int, out_meta, n_meta, err)
          end if
@@ -8261,7 +8254,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(381_c_int, actual%stebbsState%buildings(1)%t_ext_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(381_c_int, actual%stebbsState%buildings(1)%t_int_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(381_c_int, out_meta, n_meta, err)
          end if
@@ -8270,7 +8263,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(382_c_int, actual%stebbsState%buildings(1)%t_ext_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(382_c_int, actual%stebbsState%buildings(1)%t_ext_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(382_c_int, out_meta, n_meta, err)
          end if
@@ -8279,7 +8272,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(383_c_int, actual%stebbsState%buildings(1)%t_int_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(383_c_int, actual%stebbsState%buildings(1)%t_ext_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(383_c_int, out_meta, n_meta, err)
          end if
@@ -8288,7 +8281,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(384_c_int, actual%stebbsState%buildings(1)%t_ext_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(384_c_int, actual%stebbsState%buildings(1)%t_int_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(384_c_int, out_meta, n_meta, err)
          end if
@@ -8297,7 +8290,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(385_c_int, actual%stebbsState%buildings(1)%t_int_ground_floor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(385_c_int, actual%stebbsState%buildings(1)%t_ext_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(385_c_int, out_meta, n_meta, err)
          end if
@@ -8306,7 +8299,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(386_c_int, actual%stebbsState%buildings(1)%t_ext_ground_floor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(386_c_int, actual%stebbsState%buildings(1)%t_int_ground_floor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(386_c_int, out_meta, n_meta, err)
          end if
@@ -8315,7 +8308,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(387_c_int, actual%stebbsState%buildings(1)%Twater_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(387_c_int, actual%stebbsState%buildings(1)%t_ext_ground_floor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(387_c_int, out_meta, n_meta, err)
          end if
@@ -8324,7 +8317,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(388_c_int, actual%stebbsState%buildings(1)%Tintwall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(388_c_int, actual%stebbsState%buildings(1)%Twater_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(388_c_int, out_meta, n_meta, err)
          end if
@@ -8333,7 +8326,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(389_c_int, actual%stebbsState%buildings(1)%Textwall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(389_c_int, actual%stebbsState%buildings(1)%Tintwall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(389_c_int, out_meta, n_meta, err)
          end if
@@ -8342,7 +8335,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(390_c_int, actual%stebbsState%buildings(1)%thickness_tankwall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(390_c_int, actual%stebbsState%buildings(1)%Textwall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(390_c_int, out_meta, n_meta, err)
          end if
@@ -8351,7 +8344,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(391_c_int, actual%stebbsState%buildings(1)%Tincomingwater_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(391_c_int, actual%stebbsState%buildings(1)%thickness_tankwall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(391_c_int, out_meta, n_meta, err)
          end if
@@ -8360,7 +8353,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(392_c_int, actual%stebbsState%buildings(1)%Vwater_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(392_c_int, actual%stebbsState%buildings(1)%Tincomingwater_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(392_c_int, out_meta, n_meta, err)
          end if
@@ -8369,7 +8362,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(393_c_int, actual%stebbsState%buildings(1)%Asurf_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(393_c_int, actual%stebbsState%buildings(1)%Vwater_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(393_c_int, out_meta, n_meta, err)
          end if
@@ -8378,7 +8371,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(394_c_int, actual%stebbsState%buildings(1)%Vwall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(394_c_int, actual%stebbsState%buildings(1)%Asurf_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(394_c_int, out_meta, n_meta, err)
          end if
@@ -8387,7 +8380,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(395_c_int, actual%stebbsState%buildings(1)%setTwater_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(395_c_int, actual%stebbsState%buildings(1)%Vwall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(395_c_int, out_meta, n_meta, err)
          end if
@@ -8396,7 +8389,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(396_c_int, actual%stebbsState%buildings(1)%init_wtTs, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(396_c_int, actual%stebbsState%buildings(1)%setTwater_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(396_c_int, out_meta, n_meta, err)
          end if
@@ -8405,7 +8398,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(397_c_int, actual%stebbsState%buildings(1)%Twater_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(397_c_int, actual%stebbsState%buildings(1)%init_wtTs, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(397_c_int, out_meta, n_meta, err)
          end if
@@ -8414,7 +8407,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(398_c_int, actual%stebbsState%buildings(1)%Tintwall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(398_c_int, actual%stebbsState%buildings(1)%Twater_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(398_c_int, out_meta, n_meta, err)
          end if
@@ -8423,7 +8416,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(399_c_int, actual%stebbsState%buildings(1)%Textwall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(399_c_int, actual%stebbsState%buildings(1)%Tintwall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(399_c_int, out_meta, n_meta, err)
          end if
@@ -8432,7 +8425,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(400_c_int, actual%stebbsState%buildings(1)%thickness_wall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(400_c_int, actual%stebbsState%buildings(1)%Textwall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(400_c_int, out_meta, n_meta, err)
          end if
@@ -8441,7 +8434,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(401_c_int, actual%stebbsState%buildings(1)%Vwater_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(401_c_int, actual%stebbsState%buildings(1)%thickness_wall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(401_c_int, out_meta, n_meta, err)
          end if
@@ -8450,7 +8443,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(402_c_int, actual%stebbsState%buildings(1)%Awater_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(402_c_int, actual%stebbsState%buildings(1)%Vwater_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(402_c_int, out_meta, n_meta, err)
          end if
@@ -8459,7 +8452,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(403_c_int, actual%stebbsState%buildings(1)%Vwall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(403_c_int, actual%stebbsState%buildings(1)%Awater_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(403_c_int, out_meta, n_meta, err)
          end if
@@ -8468,7 +8461,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(404_c_int, actual%stebbsState%buildings(1)%flowrate_water_supply, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(404_c_int, actual%stebbsState%buildings(1)%Vwall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(404_c_int, out_meta, n_meta, err)
          end if
@@ -8477,7 +8470,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_2d(405_c_int, actual%stebbsState%buildings(1)%flowrate_water_supply_profile, int(lbound(actual%stebbsState%buildings(1)%flowrate_water_supply_profile, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%flowrate_water_supply_profile, 1), c_int), int(lbound(actual%stebbsState%buildings(1)%flowrate_water_supply_profile, 2), c_int), int(ubound(actual%stebbsState%buildings(1)%flowrate_water_supply_profile, 2), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(405_c_int, actual%stebbsState%buildings(1)%flowrate_water_supply, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(405_c_int, out_meta, n_meta, err)
          end if
@@ -8486,7 +8479,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(406_c_int, actual%stebbsState%buildings(1)%single_flowrate_water_supply, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_2d(406_c_int, actual%stebbsState%buildings(1)%flowrate_water_supply_profile, int(lbound(actual%stebbsState%buildings(1)%flowrate_water_supply_profile, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%flowrate_water_supply_profile, 1), c_int), int(lbound(actual%stebbsState%buildings(1)%flowrate_water_supply_profile, 2), c_int), int(ubound(actual%stebbsState%buildings(1)%flowrate_water_supply_profile, 2), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(406_c_int, out_meta, n_meta, err)
          end if
@@ -8495,7 +8488,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(407_c_int, actual%stebbsState%buildings(1)%single_flowrate_water_drain, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(407_c_int, actual%stebbsState%buildings(1)%single_flowrate_water_supply, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(407_c_int, out_meta, n_meta, err)
          end if
@@ -8504,7 +8497,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(408_c_int, actual%stebbsState%buildings(1)%cp_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(408_c_int, actual%stebbsState%buildings(1)%single_flowrate_water_drain, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(408_c_int, out_meta, n_meta, err)
          end if
@@ -8513,7 +8506,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(409_c_int, actual%stebbsState%buildings(1)%cp_wall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(409_c_int, actual%stebbsState%buildings(1)%cp_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(409_c_int, out_meta, n_meta, err)
          end if
@@ -8522,7 +8515,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(410_c_int, actual%stebbsState%buildings(1)%cp_wall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(410_c_int, actual%stebbsState%buildings(1)%cp_wall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(410_c_int, out_meta, n_meta, err)
          end if
@@ -8531,7 +8524,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(411_c_int, actual%stebbsState%buildings(1)%density_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(411_c_int, actual%stebbsState%buildings(1)%cp_wall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(411_c_int, out_meta, n_meta, err)
          end if
@@ -8540,7 +8533,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(412_c_int, actual%stebbsState%buildings(1)%density_wall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(412_c_int, actual%stebbsState%buildings(1)%density_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(412_c_int, out_meta, n_meta, err)
          end if
@@ -8549,7 +8542,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(413_c_int, actual%stebbsState%buildings(1)%density_wall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(413_c_int, actual%stebbsState%buildings(1)%density_wall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(413_c_int, out_meta, n_meta, err)
          end if
@@ -8558,7 +8551,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(414_c_int, actual%stebbsState%buildings(1)%BVF_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(414_c_int, actual%stebbsState%buildings(1)%density_wall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(414_c_int, out_meta, n_meta, err)
          end if
@@ -8567,7 +8560,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(415_c_int, actual%stebbsState%buildings(1)%MVF_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(415_c_int, actual%stebbsState%buildings(1)%BVF_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(415_c_int, out_meta, n_meta, err)
          end if
@@ -8576,7 +8569,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(416_c_int, actual%stebbsState%buildings(1)%conductivity_wall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(416_c_int, actual%stebbsState%buildings(1)%MVF_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(416_c_int, out_meta, n_meta, err)
          end if
@@ -8585,7 +8578,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(417_c_int, actual%stebbsState%buildings(1)%conv_coeff_intwall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(417_c_int, actual%stebbsState%buildings(1)%conductivity_wall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(417_c_int, out_meta, n_meta, err)
          end if
@@ -8594,7 +8587,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(418_c_int, actual%stebbsState%buildings(1)%conv_coeff_extwall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(418_c_int, actual%stebbsState%buildings(1)%conv_coeff_intwall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(418_c_int, out_meta, n_meta, err)
          end if
@@ -8603,7 +8596,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(419_c_int, actual%stebbsState%buildings(1)%emissivity_extwall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(419_c_int, actual%stebbsState%buildings(1)%conv_coeff_extwall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(419_c_int, out_meta, n_meta, err)
          end if
@@ -8612,7 +8605,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(420_c_int, actual%stebbsState%buildings(1)%conductivity_wall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(420_c_int, actual%stebbsState%buildings(1)%emissivity_extwall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(420_c_int, out_meta, n_meta, err)
          end if
@@ -8621,7 +8614,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(421_c_int, actual%stebbsState%buildings(1)%conv_coeff_intwall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(421_c_int, actual%stebbsState%buildings(1)%conductivity_wall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(421_c_int, out_meta, n_meta, err)
          end if
@@ -8630,7 +8623,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(422_c_int, actual%stebbsState%buildings(1)%conv_coeff_extwall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(422_c_int, actual%stebbsState%buildings(1)%conv_coeff_intwall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(422_c_int, out_meta, n_meta, err)
          end if
@@ -8639,7 +8632,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(423_c_int, actual%stebbsState%buildings(1)%emissivity_extwall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(423_c_int, actual%stebbsState%buildings(1)%conv_coeff_extwall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(423_c_int, out_meta, n_meta, err)
          end if
@@ -8648,7 +8641,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(424_c_int, actual%stebbsState%buildings(1)%maxheatingpower_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(424_c_int, actual%stebbsState%buildings(1)%emissivity_extwall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(424_c_int, out_meta, n_meta, err)
          end if
@@ -8657,7 +8650,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(425_c_int, actual%stebbsState%buildings(1)%heating_efficiency_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(425_c_int, actual%stebbsState%buildings(1)%maxheatingpower_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(425_c_int, out_meta, n_meta, err)
          end if
@@ -8666,7 +8659,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(426_c_int, actual%stebbsState%buildings(1)%minVwater_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(426_c_int, actual%stebbsState%buildings(1)%heating_efficiency_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(426_c_int, out_meta, n_meta, err)
          end if
@@ -8675,7 +8668,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(427_c_int, actual%stebbsState%buildings(1)%maxVwater_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(427_c_int, actual%stebbsState%buildings(1)%minVwater_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(427_c_int, out_meta, n_meta, err)
          end if
@@ -8684,7 +8677,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(428_c_int, actual%stebbsState%buildings(1)%minHeatingPower_DHW, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(428_c_int, actual%stebbsState%buildings(1)%maxVwater_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(428_c_int, out_meta, n_meta, err)
          end if
@@ -8693,7 +8686,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(429_c_int, actual%stebbsState%buildings(1)%HeatingPower_DHW, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(429_c_int, actual%stebbsState%buildings(1)%minHeatingPower_DHW, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(429_c_int, out_meta, n_meta, err)
          end if
@@ -8702,7 +8695,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(430_c_int, actual%stebbsState%buildings(1)%qfm_dom, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(430_c_int, actual%stebbsState%buildings(1)%HeatingPower_DHW, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(430_c_int, out_meta, n_meta, err)
          end if
@@ -8711,7 +8704,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(431_c_int, actual%stebbsState%buildings(1)%qheat_dom, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(431_c_int, actual%stebbsState%buildings(1)%qfm_dom, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(431_c_int, out_meta, n_meta, err)
          end if
@@ -8720,7 +8713,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(432_c_int, actual%stebbsState%buildings(1)%qcool_dom, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(432_c_int, actual%stebbsState%buildings(1)%qheat_dom, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(432_c_int, out_meta, n_meta, err)
          end if
@@ -8729,7 +8722,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(433_c_int, actual%stebbsState%buildings(1)%qfb_hw_dom, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(433_c_int, actual%stebbsState%buildings(1)%qcool_dom, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(433_c_int, out_meta, n_meta, err)
          end if
@@ -8738,7 +8731,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(434_c_int, actual%stebbsState%buildings(1)%qfb_dom_air, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(434_c_int, actual%stebbsState%buildings(1)%qfb_hw_dom, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(434_c_int, out_meta, n_meta, err)
          end if
@@ -8747,7 +8740,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(435_c_int, actual%stebbsState%buildings(1)%dom_temp, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(435_c_int, actual%stebbsState%buildings(1)%qfb_dom_air, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(435_c_int, out_meta, n_meta, err)
          end if
@@ -8756,7 +8749,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(436_c_int, actual%stebbsState%buildings(1)%QN_bldg_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(436_c_int, actual%stebbsState%buildings(1)%dom_temp, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(436_c_int, out_meta, n_meta, err)
          end if
@@ -8765,7 +8758,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(437_c_int, actual%stebbsState%buildings(1)%QEC_bldg_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(437_c_int, actual%stebbsState%buildings(1)%QN_bldg_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(437_c_int, out_meta, n_meta, err)
          end if
@@ -8774,7 +8767,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(438_c_int, actual%stebbsState%buildings(1)%QS_total_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(438_c_int, actual%stebbsState%buildings(1)%QEC_bldg_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(438_c_int, out_meta, n_meta, err)
          end if
@@ -8783,7 +8776,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(439_c_int, actual%stebbsState%buildings(1)%QH_bldg_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(439_c_int, actual%stebbsState%buildings(1)%QS_total_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(439_c_int, out_meta, n_meta, err)
          end if
@@ -8792,7 +8785,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(440_c_int, actual%stebbsState%buildings(1)%QBAE_bldg_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(440_c_int, actual%stebbsState%buildings(1)%QH_bldg_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(440_c_int, out_meta, n_meta, err)
          end if
@@ -8801,7 +8794,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(441_c_int, actual%stebbsState%buildings(1)%QWaste_bldg_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(441_c_int, actual%stebbsState%buildings(1)%QBAE_bldg_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(441_c_int, out_meta, n_meta, err)
          end if
@@ -8810,7 +8803,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(442_c_int, actual%stebbsState%buildings(1)%QS_bldg_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(442_c_int, actual%stebbsState%buildings(1)%QWaste_bldg_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(442_c_int, out_meta, n_meta, err)
          end if
@@ -8819,7 +8812,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(443_c_int, actual%stebbsState%buildings(1)%QS_dhw_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(443_c_int, actual%stebbsState%buildings(1)%QS_bldg_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(443_c_int, out_meta, n_meta, err)
          end if
@@ -8828,7 +8821,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(444_c_int, actual%stebbsState%buildings(1)%QS_ground_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(444_c_int, actual%stebbsState%buildings(1)%QS_dhw_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(444_c_int, out_meta, n_meta, err)
          end if
@@ -8837,7 +8830,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(445_c_int, actual%stebbsState%buildings(1)%QEC_heating_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(445_c_int, actual%stebbsState%buildings(1)%QS_ground_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(445_c_int, out_meta, n_meta, err)
          end if
@@ -8846,7 +8839,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(446_c_int, actual%stebbsState%buildings(1)%QEC_cooling_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(446_c_int, actual%stebbsState%buildings(1)%QEC_heating_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(446_c_int, out_meta, n_meta, err)
          end if
@@ -8855,7 +8848,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_scalar(447_c_int, actual%stebbsState%buildings(1)%QEC_dhw_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(447_c_int, actual%stebbsState%buildings(1)%QEC_cooling_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(447_c_int, out_meta, n_meta, err)
          end if
@@ -8864,7 +8857,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_1d(448_c_int, actual%stebbsState%buildings(1)%ts, int(lbound(actual%stebbsState%buildings(1)%ts, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%ts, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(448_c_int, actual%stebbsState%buildings(1)%QEC_dhw_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(448_c_int, out_meta, n_meta, err)
          end if
@@ -8873,7 +8866,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_1d(449_c_int, actual%stebbsState%buildings(1)%initTs, int(lbound(actual%stebbsState%buildings(1)%initTs, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%initTs, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_1d(449_c_int, actual%stebbsState%buildings(1)%ts, int(lbound(actual%stebbsState%buildings(1)%ts, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%ts, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(449_c_int, out_meta, n_meta, err)
          end if
@@ -8882,7 +8875,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_1d(450_c_int, actual%stebbsState%buildings(1)%h_i, int(lbound(actual%stebbsState%buildings(1)%h_i, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%h_i, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_1d(450_c_int, actual%stebbsState%buildings(1)%initTs, int(lbound(actual%stebbsState%buildings(1)%initTs, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%initTs, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(450_c_int, out_meta, n_meta, err)
          end if
@@ -8891,7 +8884,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_1d(451_c_int, actual%stebbsState%buildings(1)%k_eff, int(lbound(actual%stebbsState%buildings(1)%k_eff, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%k_eff, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_1d(451_c_int, actual%stebbsState%buildings(1)%h_i, int(lbound(actual%stebbsState%buildings(1)%h_i, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%h_i, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(451_c_int, out_meta, n_meta, err)
          end if
@@ -8900,7 +8893,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_1d(452_c_int, actual%stebbsState%buildings(1)%h_o, int(lbound(actual%stebbsState%buildings(1)%h_o, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%h_o, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_1d(452_c_int, actual%stebbsState%buildings(1)%k_eff, int(lbound(actual%stebbsState%buildings(1)%k_eff, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%k_eff, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(452_c_int, out_meta, n_meta, err)
          end if
@@ -8909,7 +8902,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_1d(453_c_int, actual%stebbsState%buildings(1)%rho, int(lbound(actual%stebbsState%buildings(1)%rho, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%rho, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_1d(453_c_int, actual%stebbsState%buildings(1)%h_o, int(lbound(actual%stebbsState%buildings(1)%h_o, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%h_o, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(453_c_int, out_meta, n_meta, err)
          end if
@@ -8918,7 +8911,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_1d(454_c_int, actual%stebbsState%buildings(1)%cp, int(lbound(actual%stebbsState%buildings(1)%cp, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%cp, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_1d(454_c_int, actual%stebbsState%buildings(1)%rho, int(lbound(actual%stebbsState%buildings(1)%rho, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%rho, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(454_c_int, out_meta, n_meta, err)
          end if
@@ -8927,7 +8920,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_1d(455_c_int, actual%stebbsState%buildings(1)%emis, int(lbound(actual%stebbsState%buildings(1)%emis, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%emis, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_1d(455_c_int, actual%stebbsState%buildings(1)%cp, int(lbound(actual%stebbsState%buildings(1)%cp, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%cp, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(455_c_int, out_meta, n_meta, err)
          end if
@@ -8936,7 +8929,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_1d(456_c_int, actual%stebbsState%buildings(1)%witar, int(lbound(actual%stebbsState%buildings(1)%witar, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%witar, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_1d(456_c_int, actual%stebbsState%buildings(1)%emis, int(lbound(actual%stebbsState%buildings(1)%emis, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%emis, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(456_c_int, out_meta, n_meta, err)
          end if
@@ -8945,7 +8938,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_1d(457_c_int, actual%stebbsState%buildings(1)%waTAR, int(lbound(actual%stebbsState%buildings(1)%waTAR, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%waTAR, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_1d(457_c_int, actual%stebbsState%buildings(1)%witar, int(lbound(actual%stebbsState%buildings(1)%witar, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%witar, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(457_c_int, out_meta, n_meta, err)
          end if
@@ -8954,7 +8947,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_1d(458_c_int, actual%stebbsState%buildings(1)%roofTAR, int(lbound(actual%stebbsState%buildings(1)%roofTAR, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%roofTAR, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_1d(458_c_int, actual%stebbsState%buildings(1)%waTAR, int(lbound(actual%stebbsState%buildings(1)%waTAR, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%waTAR, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(458_c_int, out_meta, n_meta, err)
          end if
@@ -8963,7 +8956,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_1d(459_c_int, actual%stebbsState%buildings(1)%h_ts_average, int(lbound(actual%stebbsState%buildings(1)%h_ts_average, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%h_ts_average, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_1d(459_c_int, actual%stebbsState%buildings(1)%roofTAR, int(lbound(actual%stebbsState%buildings(1)%roofTAR, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%roofTAR, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(459_c_int, out_meta, n_meta, err)
          end if
@@ -8972,7 +8965,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_1d(460_c_int, actual%stebbsState%buildings(1)%HWTsAverage, int(lbound(actual%stebbsState%buildings(1)%HWTsAverage, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%HWTsAverage, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_1d(460_c_int, actual%stebbsState%buildings(1)%h_ts_average, int(lbound(actual%stebbsState%buildings(1)%h_ts_average, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%h_ts_average, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(460_c_int, out_meta, n_meta, err)
          end if
@@ -8981,7 +8974,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_1d(461_c_int, actual%stebbsState%buildings(1)%hw_power_average, int(lbound(actual%stebbsState%buildings(1)%hw_power_average, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%hw_power_average, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_1d(461_c_int, actual%stebbsState%buildings(1)%HWTsAverage, int(lbound(actual%stebbsState%buildings(1)%HWTsAverage, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%HWTsAverage, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(461_c_int, out_meta, n_meta, err)
          end if
@@ -8990,7 +8983,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_real_1d(462_c_int, actual%stebbsState%buildings(1)%energy_exchanges, int(lbound(actual%stebbsState%buildings(1)%energy_exchanges, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%energy_exchanges, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_1d(462_c_int, actual%stebbsState%buildings(1)%hw_power_average, int(lbound(actual%stebbsState%buildings(1)%hw_power_average, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%hw_power_average, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(462_c_int, out_meta, n_meta, err)
          end if
@@ -8999,11 +8992,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            if (allocated(actual%stebbsState%buildings(1)%Textwall_C)) then
-               call obs_emit_real_1d(463_c_int, actual%stebbsState%buildings(1)%Textwall_C, int(lbound(actual%stebbsState%buildings(1)%Textwall_C, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%Textwall_C, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-            else
-               call obs_emit_unallocated(463_c_int, out_meta, n_meta, err)
-            end if
+            call obs_emit_real_1d(463_c_int, actual%stebbsState%buildings(1)%energy_exchanges, int(lbound(actual%stebbsState%buildings(1)%energy_exchanges, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%energy_exchanges, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(463_c_int, out_meta, n_meta, err)
          end if
@@ -9012,8 +9001,8 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            if (allocated(actual%stebbsState%buildings(1)%Textroof_C)) then
-               call obs_emit_real_1d(464_c_int, actual%stebbsState%buildings(1)%Textroof_C, int(lbound(actual%stebbsState%buildings(1)%Textroof_C, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%Textroof_C, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            if (allocated(actual%stebbsState%buildings(1)%Textwall_C)) then
+               call obs_emit_real_1d(464_c_int, actual%stebbsState%buildings(1)%Textwall_C, int(lbound(actual%stebbsState%buildings(1)%Textwall_C, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%Textwall_C, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
             else
                call obs_emit_unallocated(464_c_int, out_meta, n_meta, err)
             end if
@@ -9025,7 +9014,11 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_logical_scalar(465_c_int, actual%stebbsState%buildings(1)%wall_surface_active, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            if (allocated(actual%stebbsState%buildings(1)%Textroof_C)) then
+               call obs_emit_real_1d(465_c_int, actual%stebbsState%buildings(1)%Textroof_C, int(lbound(actual%stebbsState%buildings(1)%Textroof_C, 1), c_int), int(ubound(actual%stebbsState%buildings(1)%Textroof_C, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            else
+               call obs_emit_unallocated(465_c_int, out_meta, n_meta, err)
+            end if
          else
             call obs_emit_unallocated(465_c_int, out_meta, n_meta, err)
          end if
@@ -9034,7 +9027,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_logical_scalar(466_c_int, actual%stebbsState%buildings(1)%window_surface_active, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_logical_scalar(466_c_int, actual%stebbsState%buildings(1)%wall_surface_active, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(466_c_int, out_meta, n_meta, err)
          end if
@@ -9043,7 +9036,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 1) then
-            call obs_emit_logical_scalar(467_c_int, actual%stebbsState%buildings(1)%iter_safe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_logical_scalar(467_c_int, actual%stebbsState%buildings(1)%window_surface_active, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(467_c_int, out_meta, n_meta, err)
          end if
@@ -9051,8 +9044,8 @@ contains
          call obs_emit_unallocated(467_c_int, out_meta, n_meta, err)
       end if
       if (allocated(actual%stebbsState%buildings)) then
-         if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_int_scalar(468_c_int, actual%stebbsState%buildings(2)%id_lbm, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+         if (size(actual%stebbsState%buildings) >= 1) then
+            call obs_emit_logical_scalar(468_c_int, actual%stebbsState%buildings(1)%iter_safe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(468_c_int, out_meta, n_meta, err)
          end if
@@ -9061,7 +9054,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_int_scalar(469_c_int, actual%stebbsState%buildings(2)%appliance_totalnumber, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_int_scalar(469_c_int, actual%stebbsState%buildings(2)%id_lbm, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(469_c_int, out_meta, n_meta, err)
          end if
@@ -9070,7 +9063,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(470_c_int, actual%stebbsState%buildings(2)%QHload_heating_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_int_scalar(470_c_int, actual%stebbsState%buildings(2)%appliance_totalnumber, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(470_c_int, out_meta, n_meta, err)
          end if
@@ -9079,7 +9072,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(471_c_int, actual%stebbsState%buildings(2)%QHload_cooling_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(471_c_int, actual%stebbsState%buildings(2)%QHload_heating_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(471_c_int, out_meta, n_meta, err)
          end if
@@ -9088,7 +9081,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(472_c_int, actual%stebbsState%buildings(2)%QH_metabolism, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(472_c_int, actual%stebbsState%buildings(2)%QHload_cooling_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(472_c_int, out_meta, n_meta, err)
          end if
@@ -9097,7 +9090,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(473_c_int, actual%stebbsState%buildings(2)%QE_metabolism, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(473_c_int, actual%stebbsState%buildings(2)%QH_metabolism, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(473_c_int, out_meta, n_meta, err)
          end if
@@ -9106,7 +9099,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(474_c_int, actual%stebbsState%buildings(2)%QHload_dhw_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(474_c_int, actual%stebbsState%buildings(2)%QE_metabolism, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(474_c_int, out_meta, n_meta, err)
          end if
@@ -9115,7 +9108,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(475_c_int, actual%stebbsState%buildings(2)%Qloss_drain_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(475_c_int, actual%stebbsState%buildings(2)%QHload_dhw_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(475_c_int, out_meta, n_meta, err)
          end if
@@ -9124,7 +9117,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(476_c_int, actual%stebbsState%buildings(2)%ratio_window_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(476_c_int, actual%stebbsState%buildings(2)%Qloss_drain_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(476_c_int, out_meta, n_meta, err)
          end if
@@ -9133,7 +9126,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(477_c_int, actual%stebbsState%buildings(2)%a_footprint, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(477_c_int, actual%stebbsState%buildings(2)%ratio_window_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(477_c_int, out_meta, n_meta, err)
          end if
@@ -9142,7 +9135,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(478_c_int, actual%stebbsState%buildings(2)%height_building, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(478_c_int, actual%stebbsState%buildings(2)%a_footprint, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(478_c_int, out_meta, n_meta, err)
          end if
@@ -9151,7 +9144,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(479_c_int, actual%stebbsState%buildings(2)%wall_external_area, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(479_c_int, actual%stebbsState%buildings(2)%height_building, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(479_c_int, out_meta, n_meta, err)
          end if
@@ -9160,7 +9153,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(480_c_int, actual%stebbsState%buildings(2)%internal_volume_ratio, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(480_c_int, actual%stebbsState%buildings(2)%wall_external_area, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(480_c_int, out_meta, n_meta, err)
          end if
@@ -9169,7 +9162,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(481_c_int, actual%stebbsState%buildings(2)%thickness_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(481_c_int, actual%stebbsState%buildings(2)%internal_volume_ratio, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(481_c_int, out_meta, n_meta, err)
          end if
@@ -9178,7 +9171,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(482_c_int, actual%stebbsState%buildings(2)%thickness_wallext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(482_c_int, actual%stebbsState%buildings(2)%thickness_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(482_c_int, out_meta, n_meta, err)
          end if
@@ -9187,7 +9180,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(483_c_int, actual%stebbsState%buildings(2)%thickness_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(483_c_int, actual%stebbsState%buildings(2)%thickness_wallext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(483_c_int, out_meta, n_meta, err)
          end if
@@ -9196,7 +9189,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(484_c_int, actual%stebbsState%buildings(2)%thickness_roofext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(484_c_int, actual%stebbsState%buildings(2)%thickness_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(484_c_int, out_meta, n_meta, err)
          end if
@@ -9205,7 +9198,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(485_c_int, actual%stebbsState%buildings(2)%thickness_groundfloor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(485_c_int, actual%stebbsState%buildings(2)%thickness_roofext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(485_c_int, out_meta, n_meta, err)
          end if
@@ -9214,7 +9207,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(486_c_int, actual%stebbsState%buildings(2)%depth_ground, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(486_c_int, actual%stebbsState%buildings(2)%thickness_groundfloor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(486_c_int, out_meta, n_meta, err)
          end if
@@ -9223,7 +9216,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(487_c_int, actual%stebbsState%buildings(2)%thickness_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(487_c_int, actual%stebbsState%buildings(2)%depth_ground, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(487_c_int, out_meta, n_meta, err)
          end if
@@ -9232,7 +9225,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(488_c_int, actual%stebbsState%buildings(2)%conv_coeff_intwall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(488_c_int, actual%stebbsState%buildings(2)%thickness_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(488_c_int, out_meta, n_meta, err)
          end if
@@ -9241,7 +9234,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(489_c_int, actual%stebbsState%buildings(2)%conv_coeff_introof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(489_c_int, actual%stebbsState%buildings(2)%conv_coeff_intwall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(489_c_int, out_meta, n_meta, err)
          end if
@@ -9250,7 +9243,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(490_c_int, actual%stebbsState%buildings(2)%conv_coeff_indoormass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(490_c_int, actual%stebbsState%buildings(2)%conv_coeff_introof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(490_c_int, out_meta, n_meta, err)
          end if
@@ -9259,7 +9252,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(491_c_int, actual%stebbsState%buildings(2)%conv_coeff_intgroundfloor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(491_c_int, actual%stebbsState%buildings(2)%conv_coeff_indoormass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(491_c_int, out_meta, n_meta, err)
          end if
@@ -9268,7 +9261,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(492_c_int, actual%stebbsState%buildings(2)%conv_coeff_intwindow, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(492_c_int, actual%stebbsState%buildings(2)%conv_coeff_intgroundfloor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(492_c_int, out_meta, n_meta, err)
          end if
@@ -9277,7 +9270,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(493_c_int, actual%stebbsState%buildings(2)%conv_coeff_extwall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(493_c_int, actual%stebbsState%buildings(2)%conv_coeff_intwindow, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(493_c_int, out_meta, n_meta, err)
          end if
@@ -9286,7 +9279,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(494_c_int, actual%stebbsState%buildings(2)%conv_coeff_extroof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(494_c_int, actual%stebbsState%buildings(2)%conv_coeff_extwall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(494_c_int, out_meta, n_meta, err)
          end if
@@ -9295,7 +9288,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(495_c_int, actual%stebbsState%buildings(2)%conv_coeff_extwindow, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(495_c_int, actual%stebbsState%buildings(2)%conv_coeff_extroof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(495_c_int, out_meta, n_meta, err)
          end if
@@ -9304,7 +9297,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(496_c_int, actual%stebbsState%buildings(2)%conductivity_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(496_c_int, actual%stebbsState%buildings(2)%conv_coeff_extwindow, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(496_c_int, out_meta, n_meta, err)
          end if
@@ -9313,7 +9306,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(497_c_int, actual%stebbsState%buildings(2)%conductivity_wallext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(497_c_int, actual%stebbsState%buildings(2)%conductivity_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(497_c_int, out_meta, n_meta, err)
          end if
@@ -9322,7 +9315,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(498_c_int, actual%stebbsState%buildings(2)%conductivity_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(498_c_int, actual%stebbsState%buildings(2)%conductivity_wallext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(498_c_int, out_meta, n_meta, err)
          end if
@@ -9331,7 +9324,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(499_c_int, actual%stebbsState%buildings(2)%conductivity_roofext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(499_c_int, actual%stebbsState%buildings(2)%conductivity_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(499_c_int, out_meta, n_meta, err)
          end if
@@ -9340,7 +9333,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(500_c_int, actual%stebbsState%buildings(2)%conductivity_groundfloor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(500_c_int, actual%stebbsState%buildings(2)%conductivity_roofext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(500_c_int, out_meta, n_meta, err)
          end if
@@ -9349,7 +9342,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(501_c_int, actual%stebbsState%buildings(2)%conductivity_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(501_c_int, actual%stebbsState%buildings(2)%conductivity_groundfloor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(501_c_int, out_meta, n_meta, err)
          end if
@@ -9358,7 +9351,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(502_c_int, actual%stebbsState%buildings(2)%conductivity_ground, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(502_c_int, actual%stebbsState%buildings(2)%conductivity_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(502_c_int, out_meta, n_meta, err)
          end if
@@ -9367,7 +9360,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(503_c_int, actual%stebbsState%buildings(2)%density_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(503_c_int, actual%stebbsState%buildings(2)%conductivity_ground, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(503_c_int, out_meta, n_meta, err)
          end if
@@ -9376,7 +9369,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(504_c_int, actual%stebbsState%buildings(2)%density_wallext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(504_c_int, actual%stebbsState%buildings(2)%density_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(504_c_int, out_meta, n_meta, err)
          end if
@@ -9385,7 +9378,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(505_c_int, actual%stebbsState%buildings(2)%density_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(505_c_int, actual%stebbsState%buildings(2)%density_wallext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(505_c_int, out_meta, n_meta, err)
          end if
@@ -9394,7 +9387,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(506_c_int, actual%stebbsState%buildings(2)%density_roofext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(506_c_int, actual%stebbsState%buildings(2)%density_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(506_c_int, out_meta, n_meta, err)
          end if
@@ -9403,7 +9396,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(507_c_int, actual%stebbsState%buildings(2)%weighting_factor_heatcapacity_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(507_c_int, actual%stebbsState%buildings(2)%density_roofext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(507_c_int, out_meta, n_meta, err)
          end if
@@ -9412,7 +9405,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(508_c_int, actual%stebbsState%buildings(2)%weighting_factor_heatcapacity_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(508_c_int, actual%stebbsState%buildings(2)%weighting_factor_heatcapacity_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(508_c_int, out_meta, n_meta, err)
          end if
@@ -9421,7 +9414,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(509_c_int, actual%stebbsState%buildings(2)%density_groundfloor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(509_c_int, actual%stebbsState%buildings(2)%weighting_factor_heatcapacity_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(509_c_int, out_meta, n_meta, err)
          end if
@@ -9430,7 +9423,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(510_c_int, actual%stebbsState%buildings(2)%density_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(510_c_int, actual%stebbsState%buildings(2)%density_groundfloor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(510_c_int, out_meta, n_meta, err)
          end if
@@ -9439,7 +9432,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(511_c_int, actual%stebbsState%buildings(2)%density_indoormass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(511_c_int, actual%stebbsState%buildings(2)%density_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(511_c_int, out_meta, n_meta, err)
          end if
@@ -9448,7 +9441,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(512_c_int, actual%stebbsState%buildings(2)%density_air_ind, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(512_c_int, actual%stebbsState%buildings(2)%density_indoormass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(512_c_int, out_meta, n_meta, err)
          end if
@@ -9457,7 +9450,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(513_c_int, actual%stebbsState%buildings(2)%cp_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(513_c_int, actual%stebbsState%buildings(2)%density_air_ind, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(513_c_int, out_meta, n_meta, err)
          end if
@@ -9466,7 +9459,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(514_c_int, actual%stebbsState%buildings(2)%cp_wallext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(514_c_int, actual%stebbsState%buildings(2)%cp_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(514_c_int, out_meta, n_meta, err)
          end if
@@ -9475,7 +9468,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(515_c_int, actual%stebbsState%buildings(2)%cp_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(515_c_int, actual%stebbsState%buildings(2)%cp_wallext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(515_c_int, out_meta, n_meta, err)
          end if
@@ -9484,7 +9477,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(516_c_int, actual%stebbsState%buildings(2)%cp_roofext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(516_c_int, actual%stebbsState%buildings(2)%cp_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(516_c_int, out_meta, n_meta, err)
          end if
@@ -9493,7 +9486,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(517_c_int, actual%stebbsState%buildings(2)%cp_groundfloor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(517_c_int, actual%stebbsState%buildings(2)%cp_roofext, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(517_c_int, out_meta, n_meta, err)
          end if
@@ -9502,7 +9495,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(518_c_int, actual%stebbsState%buildings(2)%cp_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(518_c_int, actual%stebbsState%buildings(2)%cp_groundfloor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(518_c_int, out_meta, n_meta, err)
          end if
@@ -9511,7 +9504,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(519_c_int, actual%stebbsState%buildings(2)%cp_indoormass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(519_c_int, actual%stebbsState%buildings(2)%cp_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(519_c_int, out_meta, n_meta, err)
          end if
@@ -9520,7 +9513,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(520_c_int, actual%stebbsState%buildings(2)%cp_air_ind, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(520_c_int, actual%stebbsState%buildings(2)%cp_indoormass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(520_c_int, out_meta, n_meta, err)
          end if
@@ -9529,7 +9522,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(521_c_int, actual%stebbsState%buildings(2)%emissivity_extwall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(521_c_int, actual%stebbsState%buildings(2)%cp_air_ind, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(521_c_int, out_meta, n_meta, err)
          end if
@@ -9538,7 +9531,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(522_c_int, actual%stebbsState%buildings(2)%emissivity_extroof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(522_c_int, actual%stebbsState%buildings(2)%emissivity_extwall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(522_c_int, out_meta, n_meta, err)
          end if
@@ -9547,7 +9540,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(523_c_int, actual%stebbsState%buildings(2)%emissivity_intwall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(523_c_int, actual%stebbsState%buildings(2)%emissivity_extroof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(523_c_int, out_meta, n_meta, err)
          end if
@@ -9556,7 +9549,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(524_c_int, actual%stebbsState%buildings(2)%emissivity_introof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(524_c_int, actual%stebbsState%buildings(2)%emissivity_intwall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(524_c_int, out_meta, n_meta, err)
          end if
@@ -9565,7 +9558,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(525_c_int, actual%stebbsState%buildings(2)%emissivity_indoormass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(525_c_int, actual%stebbsState%buildings(2)%emissivity_introof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(525_c_int, out_meta, n_meta, err)
          end if
@@ -9574,7 +9567,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(526_c_int, actual%stebbsState%buildings(2)%emissivity_extwindow, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(526_c_int, actual%stebbsState%buildings(2)%emissivity_indoormass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(526_c_int, out_meta, n_meta, err)
          end if
@@ -9583,7 +9576,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(527_c_int, actual%stebbsState%buildings(2)%emissivity_intwindow, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(527_c_int, actual%stebbsState%buildings(2)%emissivity_extwindow, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(527_c_int, out_meta, n_meta, err)
          end if
@@ -9592,7 +9585,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(528_c_int, actual%stebbsState%buildings(2)%window_transmissivity, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(528_c_int, actual%stebbsState%buildings(2)%emissivity_intwindow, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(528_c_int, out_meta, n_meta, err)
          end if
@@ -9601,7 +9594,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(529_c_int, actual%stebbsState%buildings(2)%window_absorptivity, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(529_c_int, actual%stebbsState%buildings(2)%window_transmissivity, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(529_c_int, out_meta, n_meta, err)
          end if
@@ -9610,7 +9603,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(530_c_int, actual%stebbsState%buildings(2)%window_reflectivity, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(530_c_int, actual%stebbsState%buildings(2)%window_absorptivity, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(530_c_int, out_meta, n_meta, err)
          end if
@@ -9619,7 +9612,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(531_c_int, actual%stebbsState%buildings(2)%wall_transmissivity_state, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(531_c_int, actual%stebbsState%buildings(2)%window_reflectivity, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(531_c_int, out_meta, n_meta, err)
          end if
@@ -9628,7 +9621,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(532_c_int, actual%stebbsState%buildings(2)%wall_absorptivity, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(532_c_int, actual%stebbsState%buildings(2)%wall_transmissivity_state, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(532_c_int, out_meta, n_meta, err)
          end if
@@ -9637,7 +9630,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(533_c_int, actual%stebbsState%buildings(2)%wall_reflectivity, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(533_c_int, actual%stebbsState%buildings(2)%wall_absorptivity, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(533_c_int, out_meta, n_meta, err)
          end if
@@ -9646,7 +9639,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(534_c_int, actual%stebbsState%buildings(2)%roof_transmissivity_state, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(534_c_int, actual%stebbsState%buildings(2)%wall_reflectivity, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(534_c_int, out_meta, n_meta, err)
          end if
@@ -9655,7 +9648,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(535_c_int, actual%stebbsState%buildings(2)%roof_absorptivity, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(535_c_int, actual%stebbsState%buildings(2)%roof_transmissivity_state, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(535_c_int, out_meta, n_meta, err)
          end if
@@ -9664,7 +9657,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(536_c_int, actual%stebbsState%buildings(2)%roof_reflectivity, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(536_c_int, actual%stebbsState%buildings(2)%roof_absorptivity, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(536_c_int, out_meta, n_meta, err)
          end if
@@ -9673,7 +9666,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(537_c_int, actual%stebbsState%buildings(2)%occupants_state, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(537_c_int, actual%stebbsState%buildings(2)%roof_reflectivity, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(537_c_int, out_meta, n_meta, err)
          end if
@@ -9682,7 +9675,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(538_c_int, actual%stebbsState%buildings(2)%metabolic_rate, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(538_c_int, actual%stebbsState%buildings(2)%occupants_state, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(538_c_int, out_meta, n_meta, err)
          end if
@@ -9691,7 +9684,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(539_c_int, actual%stebbsState%buildings(2)%metabolism_threshold, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(539_c_int, actual%stebbsState%buildings(2)%metabolic_rate, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(539_c_int, out_meta, n_meta, err)
          end if
@@ -9700,7 +9693,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(540_c_int, actual%stebbsState%buildings(2)%ratio_metabolic_latent_sensible, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(540_c_int, actual%stebbsState%buildings(2)%metabolism_threshold, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(540_c_int, out_meta, n_meta, err)
          end if
@@ -9709,7 +9702,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_int_scalar(541_c_int, actual%stebbsState%buildings(2)%internal_shading, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(541_c_int, actual%stebbsState%buildings(2)%ratio_metabolic_latent_sensible, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(541_c_int, out_meta, n_meta, err)
          end if
@@ -9718,7 +9711,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(542_c_int, actual%stebbsState%buildings(2)%reduction_factor_shading, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_int_scalar(542_c_int, actual%stebbsState%buildings(2)%internal_shading, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(542_c_int, out_meta, n_meta, err)
          end if
@@ -9727,7 +9720,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(543_c_int, actual%stebbsState%buildings(2)%temperature_threshold_shading, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(543_c_int, actual%stebbsState%buildings(2)%reduction_factor_shading, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(543_c_int, out_meta, n_meta, err)
          end if
@@ -9736,7 +9729,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(544_c_int, actual%stebbsState%buildings(2)%radiation_threshold_shading, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(544_c_int, actual%stebbsState%buildings(2)%temperature_threshold_shading, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(544_c_int, out_meta, n_meta, err)
          end if
@@ -9745,7 +9738,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(545_c_int, actual%stebbsState%buildings(2)%appliance_power_rating, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(545_c_int, actual%stebbsState%buildings(2)%radiation_threshold_shading, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(545_c_int, out_meta, n_meta, err)
          end if
@@ -9754,7 +9747,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(546_c_int, actual%stebbsState%buildings(2)%lighting_power_rating, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(546_c_int, actual%stebbsState%buildings(2)%appliance_power_rating, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(546_c_int, out_meta, n_meta, err)
          end if
@@ -9763,7 +9756,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(547_c_int, actual%stebbsState%buildings(2)%frac_hotwater, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(547_c_int, actual%stebbsState%buildings(2)%lighting_power_rating, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(547_c_int, out_meta, n_meta, err)
          end if
@@ -9772,7 +9765,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(548_c_int, actual%stebbsState%buildings(2)%maxheatingpower_air, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(548_c_int, actual%stebbsState%buildings(2)%frac_hotwater, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(548_c_int, out_meta, n_meta, err)
          end if
@@ -9781,7 +9774,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(549_c_int, actual%stebbsState%buildings(2)%heating_efficiency_air, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(549_c_int, actual%stebbsState%buildings(2)%maxheatingpower_air, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(549_c_int, out_meta, n_meta, err)
          end if
@@ -9790,7 +9783,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_int_scalar(550_c_int, actual%stebbsState%buildings(2)%destination_waste_heat, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(550_c_int, actual%stebbsState%buildings(2)%heating_efficiency_air, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(550_c_int, out_meta, n_meta, err)
          end if
@@ -9799,7 +9792,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(551_c_int, actual%stebbsState%buildings(2)%fraction_convective_heating, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_int_scalar(551_c_int, actual%stebbsState%buildings(2)%destination_waste_heat, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(551_c_int, out_meta, n_meta, err)
          end if
@@ -9808,7 +9801,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(552_c_int, actual%stebbsState%buildings(2)%maxcoolingpower_air, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(552_c_int, actual%stebbsState%buildings(2)%fraction_convective_heating, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(552_c_int, out_meta, n_meta, err)
          end if
@@ -9817,7 +9810,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(553_c_int, actual%stebbsState%buildings(2)%coeff_performance_cooling, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(553_c_int, actual%stebbsState%buildings(2)%maxcoolingpower_air, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(553_c_int, out_meta, n_meta, err)
          end if
@@ -9826,7 +9819,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(554_c_int, actual%stebbsState%buildings(2)%Vair_ind, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(554_c_int, actual%stebbsState%buildings(2)%coeff_performance_cooling, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(554_c_int, out_meta, n_meta, err)
          end if
@@ -9835,7 +9828,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(555_c_int, actual%stebbsState%buildings(2)%ventilation_rate, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(555_c_int, actual%stebbsState%buildings(2)%Vair_ind, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(555_c_int, out_meta, n_meta, err)
          end if
@@ -9844,7 +9837,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(556_c_int, actual%stebbsState%buildings(2)%a_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(556_c_int, actual%stebbsState%buildings(2)%ventilation_rate, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(556_c_int, out_meta, n_meta, err)
          end if
@@ -9853,7 +9846,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(557_c_int, actual%stebbsState%buildings(2)%a_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(557_c_int, actual%stebbsState%buildings(2)%a_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(557_c_int, out_meta, n_meta, err)
          end if
@@ -9862,7 +9855,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(558_c_int, actual%stebbsState%buildings(2)%v_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(558_c_int, actual%stebbsState%buildings(2)%a_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(558_c_int, out_meta, n_meta, err)
          end if
@@ -9871,7 +9864,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(559_c_int, actual%stebbsState%buildings(2)%v_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(559_c_int, actual%stebbsState%buildings(2)%v_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(559_c_int, out_meta, n_meta, err)
          end if
@@ -9880,7 +9873,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(560_c_int, actual%stebbsState%buildings(2)%v_ground_floor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(560_c_int, actual%stebbsState%buildings(2)%v_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(560_c_int, out_meta, n_meta, err)
          end if
@@ -9889,7 +9882,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(561_c_int, actual%stebbsState%buildings(2)%a_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(561_c_int, actual%stebbsState%buildings(2)%v_ground_floor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(561_c_int, out_meta, n_meta, err)
          end if
@@ -9898,7 +9891,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(562_c_int, actual%stebbsState%buildings(2)%v_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(562_c_int, actual%stebbsState%buildings(2)%a_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(562_c_int, out_meta, n_meta, err)
          end if
@@ -9907,7 +9900,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(563_c_int, actual%stebbsState%buildings(2)%v_indoor_mass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(563_c_int, actual%stebbsState%buildings(2)%v_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(563_c_int, out_meta, n_meta, err)
          end if
@@ -9916,7 +9909,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(564_c_int, actual%stebbsState%buildings(2)%a_indoor_mass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(564_c_int, actual%stebbsState%buildings(2)%v_indoor_mass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(564_c_int, out_meta, n_meta, err)
          end if
@@ -9925,7 +9918,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(565_c_int, actual%stebbsState%buildings(2)%Tair_ind, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(565_c_int, actual%stebbsState%buildings(2)%a_indoor_mass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(565_c_int, out_meta, n_meta, err)
          end if
@@ -9934,7 +9927,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(566_c_int, actual%stebbsState%buildings(2)%t_indoor_mass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(566_c_int, actual%stebbsState%buildings(2)%Tair_ind, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(566_c_int, out_meta, n_meta, err)
          end if
@@ -9943,7 +9936,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(567_c_int, actual%stebbsState%buildings(2)%t_int_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(567_c_int, actual%stebbsState%buildings(2)%t_indoor_mass, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(567_c_int, out_meta, n_meta, err)
          end if
@@ -9952,7 +9945,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(568_c_int, actual%stebbsState%buildings(2)%t_int_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(568_c_int, actual%stebbsState%buildings(2)%t_int_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(568_c_int, out_meta, n_meta, err)
          end if
@@ -9961,7 +9954,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(569_c_int, actual%stebbsState%buildings(2)%t_ext_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(569_c_int, actual%stebbsState%buildings(2)%t_int_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(569_c_int, out_meta, n_meta, err)
          end if
@@ -9970,7 +9963,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(570_c_int, actual%stebbsState%buildings(2)%t_ext_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(570_c_int, actual%stebbsState%buildings(2)%t_ext_wall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(570_c_int, out_meta, n_meta, err)
          end if
@@ -9979,7 +9972,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(571_c_int, actual%stebbsState%buildings(2)%t_int_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(571_c_int, actual%stebbsState%buildings(2)%t_ext_roof, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(571_c_int, out_meta, n_meta, err)
          end if
@@ -9988,7 +9981,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(572_c_int, actual%stebbsState%buildings(2)%t_ext_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(572_c_int, actual%stebbsState%buildings(2)%t_int_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(572_c_int, out_meta, n_meta, err)
          end if
@@ -9997,7 +9990,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(573_c_int, actual%stebbsState%buildings(2)%t_int_ground_floor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(573_c_int, actual%stebbsState%buildings(2)%t_ext_window, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(573_c_int, out_meta, n_meta, err)
          end if
@@ -10006,7 +9999,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(574_c_int, actual%stebbsState%buildings(2)%t_ext_ground_floor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(574_c_int, actual%stebbsState%buildings(2)%t_int_ground_floor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(574_c_int, out_meta, n_meta, err)
          end if
@@ -10015,7 +10008,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(575_c_int, actual%stebbsState%buildings(2)%Twater_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(575_c_int, actual%stebbsState%buildings(2)%t_ext_ground_floor, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(575_c_int, out_meta, n_meta, err)
          end if
@@ -10024,7 +10017,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(576_c_int, actual%stebbsState%buildings(2)%Tintwall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(576_c_int, actual%stebbsState%buildings(2)%Twater_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(576_c_int, out_meta, n_meta, err)
          end if
@@ -10033,7 +10026,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(577_c_int, actual%stebbsState%buildings(2)%Textwall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(577_c_int, actual%stebbsState%buildings(2)%Tintwall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(577_c_int, out_meta, n_meta, err)
          end if
@@ -10042,7 +10035,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(578_c_int, actual%stebbsState%buildings(2)%thickness_tankwall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(578_c_int, actual%stebbsState%buildings(2)%Textwall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(578_c_int, out_meta, n_meta, err)
          end if
@@ -10051,7 +10044,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(579_c_int, actual%stebbsState%buildings(2)%Tincomingwater_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(579_c_int, actual%stebbsState%buildings(2)%thickness_tankwall, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(579_c_int, out_meta, n_meta, err)
          end if
@@ -10060,7 +10053,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(580_c_int, actual%stebbsState%buildings(2)%Vwater_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(580_c_int, actual%stebbsState%buildings(2)%Tincomingwater_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(580_c_int, out_meta, n_meta, err)
          end if
@@ -10069,7 +10062,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(581_c_int, actual%stebbsState%buildings(2)%Asurf_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(581_c_int, actual%stebbsState%buildings(2)%Vwater_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(581_c_int, out_meta, n_meta, err)
          end if
@@ -10078,7 +10071,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(582_c_int, actual%stebbsState%buildings(2)%Vwall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(582_c_int, actual%stebbsState%buildings(2)%Asurf_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(582_c_int, out_meta, n_meta, err)
          end if
@@ -10087,7 +10080,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(583_c_int, actual%stebbsState%buildings(2)%setTwater_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(583_c_int, actual%stebbsState%buildings(2)%Vwall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(583_c_int, out_meta, n_meta, err)
          end if
@@ -10096,7 +10089,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(584_c_int, actual%stebbsState%buildings(2)%init_wtTs, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(584_c_int, actual%stebbsState%buildings(2)%setTwater_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(584_c_int, out_meta, n_meta, err)
          end if
@@ -10105,7 +10098,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(585_c_int, actual%stebbsState%buildings(2)%Twater_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(585_c_int, actual%stebbsState%buildings(2)%init_wtTs, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(585_c_int, out_meta, n_meta, err)
          end if
@@ -10114,7 +10107,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(586_c_int, actual%stebbsState%buildings(2)%Tintwall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(586_c_int, actual%stebbsState%buildings(2)%Twater_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(586_c_int, out_meta, n_meta, err)
          end if
@@ -10123,7 +10116,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(587_c_int, actual%stebbsState%buildings(2)%Textwall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(587_c_int, actual%stebbsState%buildings(2)%Tintwall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(587_c_int, out_meta, n_meta, err)
          end if
@@ -10132,7 +10125,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(588_c_int, actual%stebbsState%buildings(2)%thickness_wall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(588_c_int, actual%stebbsState%buildings(2)%Textwall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(588_c_int, out_meta, n_meta, err)
          end if
@@ -10141,7 +10134,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(589_c_int, actual%stebbsState%buildings(2)%Vwater_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(589_c_int, actual%stebbsState%buildings(2)%thickness_wall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(589_c_int, out_meta, n_meta, err)
          end if
@@ -10150,7 +10143,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(590_c_int, actual%stebbsState%buildings(2)%Awater_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(590_c_int, actual%stebbsState%buildings(2)%Vwater_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(590_c_int, out_meta, n_meta, err)
          end if
@@ -10159,7 +10152,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(591_c_int, actual%stebbsState%buildings(2)%Vwall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(591_c_int, actual%stebbsState%buildings(2)%Awater_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(591_c_int, out_meta, n_meta, err)
          end if
@@ -10168,7 +10161,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(592_c_int, actual%stebbsState%buildings(2)%flowrate_water_supply, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(592_c_int, actual%stebbsState%buildings(2)%Vwall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(592_c_int, out_meta, n_meta, err)
          end if
@@ -10177,7 +10170,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_2d(593_c_int, actual%stebbsState%buildings(2)%flowrate_water_supply_profile, int(lbound(actual%stebbsState%buildings(2)%flowrate_water_supply_profile, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%flowrate_water_supply_profile, 1), c_int), int(lbound(actual%stebbsState%buildings(2)%flowrate_water_supply_profile, 2), c_int), int(ubound(actual%stebbsState%buildings(2)%flowrate_water_supply_profile, 2), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(593_c_int, actual%stebbsState%buildings(2)%flowrate_water_supply, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(593_c_int, out_meta, n_meta, err)
          end if
@@ -10186,7 +10179,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(594_c_int, actual%stebbsState%buildings(2)%single_flowrate_water_supply, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_2d(594_c_int, actual%stebbsState%buildings(2)%flowrate_water_supply_profile, int(lbound(actual%stebbsState%buildings(2)%flowrate_water_supply_profile, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%flowrate_water_supply_profile, 1), c_int), int(lbound(actual%stebbsState%buildings(2)%flowrate_water_supply_profile, 2), c_int), int(ubound(actual%stebbsState%buildings(2)%flowrate_water_supply_profile, 2), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(594_c_int, out_meta, n_meta, err)
          end if
@@ -10195,7 +10188,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(595_c_int, actual%stebbsState%buildings(2)%single_flowrate_water_drain, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(595_c_int, actual%stebbsState%buildings(2)%single_flowrate_water_supply, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(595_c_int, out_meta, n_meta, err)
          end if
@@ -10204,7 +10197,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(596_c_int, actual%stebbsState%buildings(2)%cp_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(596_c_int, actual%stebbsState%buildings(2)%single_flowrate_water_drain, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(596_c_int, out_meta, n_meta, err)
          end if
@@ -10213,7 +10206,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(597_c_int, actual%stebbsState%buildings(2)%cp_wall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(597_c_int, actual%stebbsState%buildings(2)%cp_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(597_c_int, out_meta, n_meta, err)
          end if
@@ -10222,7 +10215,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(598_c_int, actual%stebbsState%buildings(2)%cp_wall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(598_c_int, actual%stebbsState%buildings(2)%cp_wall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(598_c_int, out_meta, n_meta, err)
          end if
@@ -10231,7 +10224,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(599_c_int, actual%stebbsState%buildings(2)%density_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(599_c_int, actual%stebbsState%buildings(2)%cp_wall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(599_c_int, out_meta, n_meta, err)
          end if
@@ -10240,7 +10233,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(600_c_int, actual%stebbsState%buildings(2)%density_wall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(600_c_int, actual%stebbsState%buildings(2)%density_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(600_c_int, out_meta, n_meta, err)
          end if
@@ -10249,7 +10242,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(601_c_int, actual%stebbsState%buildings(2)%density_wall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(601_c_int, actual%stebbsState%buildings(2)%density_wall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(601_c_int, out_meta, n_meta, err)
          end if
@@ -10258,7 +10251,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(602_c_int, actual%stebbsState%buildings(2)%BVF_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(602_c_int, actual%stebbsState%buildings(2)%density_wall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(602_c_int, out_meta, n_meta, err)
          end if
@@ -10267,7 +10260,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(603_c_int, actual%stebbsState%buildings(2)%MVF_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(603_c_int, actual%stebbsState%buildings(2)%BVF_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(603_c_int, out_meta, n_meta, err)
          end if
@@ -10276,7 +10269,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(604_c_int, actual%stebbsState%buildings(2)%conductivity_wall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(604_c_int, actual%stebbsState%buildings(2)%MVF_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(604_c_int, out_meta, n_meta, err)
          end if
@@ -10285,7 +10278,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(605_c_int, actual%stebbsState%buildings(2)%conv_coeff_intwall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(605_c_int, actual%stebbsState%buildings(2)%conductivity_wall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(605_c_int, out_meta, n_meta, err)
          end if
@@ -10294,7 +10287,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(606_c_int, actual%stebbsState%buildings(2)%conv_coeff_extwall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(606_c_int, actual%stebbsState%buildings(2)%conv_coeff_intwall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(606_c_int, out_meta, n_meta, err)
          end if
@@ -10303,7 +10296,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(607_c_int, actual%stebbsState%buildings(2)%emissivity_extwall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(607_c_int, actual%stebbsState%buildings(2)%conv_coeff_extwall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(607_c_int, out_meta, n_meta, err)
          end if
@@ -10312,7 +10305,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(608_c_int, actual%stebbsState%buildings(2)%conductivity_wall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(608_c_int, actual%stebbsState%buildings(2)%emissivity_extwall_tank, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(608_c_int, out_meta, n_meta, err)
          end if
@@ -10321,7 +10314,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(609_c_int, actual%stebbsState%buildings(2)%conv_coeff_intwall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(609_c_int, actual%stebbsState%buildings(2)%conductivity_wall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(609_c_int, out_meta, n_meta, err)
          end if
@@ -10330,7 +10323,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(610_c_int, actual%stebbsState%buildings(2)%conv_coeff_extwall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(610_c_int, actual%stebbsState%buildings(2)%conv_coeff_intwall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(610_c_int, out_meta, n_meta, err)
          end if
@@ -10339,7 +10332,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(611_c_int, actual%stebbsState%buildings(2)%emissivity_extwall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(611_c_int, actual%stebbsState%buildings(2)%conv_coeff_extwall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(611_c_int, out_meta, n_meta, err)
          end if
@@ -10348,7 +10341,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(612_c_int, actual%stebbsState%buildings(2)%maxheatingpower_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(612_c_int, actual%stebbsState%buildings(2)%emissivity_extwall_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(612_c_int, out_meta, n_meta, err)
          end if
@@ -10357,7 +10350,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(613_c_int, actual%stebbsState%buildings(2)%heating_efficiency_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(613_c_int, actual%stebbsState%buildings(2)%maxheatingpower_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(613_c_int, out_meta, n_meta, err)
          end if
@@ -10366,7 +10359,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(614_c_int, actual%stebbsState%buildings(2)%minVwater_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(614_c_int, actual%stebbsState%buildings(2)%heating_efficiency_water, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(614_c_int, out_meta, n_meta, err)
          end if
@@ -10375,7 +10368,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(615_c_int, actual%stebbsState%buildings(2)%maxVwater_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(615_c_int, actual%stebbsState%buildings(2)%minVwater_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(615_c_int, out_meta, n_meta, err)
          end if
@@ -10384,7 +10377,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(616_c_int, actual%stebbsState%buildings(2)%minHeatingPower_DHW, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(616_c_int, actual%stebbsState%buildings(2)%maxVwater_vessel, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(616_c_int, out_meta, n_meta, err)
          end if
@@ -10393,7 +10386,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(617_c_int, actual%stebbsState%buildings(2)%HeatingPower_DHW, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(617_c_int, actual%stebbsState%buildings(2)%minHeatingPower_DHW, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(617_c_int, out_meta, n_meta, err)
          end if
@@ -10402,7 +10395,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(618_c_int, actual%stebbsState%buildings(2)%qfm_dom, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(618_c_int, actual%stebbsState%buildings(2)%HeatingPower_DHW, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(618_c_int, out_meta, n_meta, err)
          end if
@@ -10411,7 +10404,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(619_c_int, actual%stebbsState%buildings(2)%qheat_dom, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(619_c_int, actual%stebbsState%buildings(2)%qfm_dom, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(619_c_int, out_meta, n_meta, err)
          end if
@@ -10420,7 +10413,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(620_c_int, actual%stebbsState%buildings(2)%qcool_dom, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(620_c_int, actual%stebbsState%buildings(2)%qheat_dom, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(620_c_int, out_meta, n_meta, err)
          end if
@@ -10429,7 +10422,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(621_c_int, actual%stebbsState%buildings(2)%qfb_hw_dom, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(621_c_int, actual%stebbsState%buildings(2)%qcool_dom, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(621_c_int, out_meta, n_meta, err)
          end if
@@ -10438,7 +10431,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(622_c_int, actual%stebbsState%buildings(2)%qfb_dom_air, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(622_c_int, actual%stebbsState%buildings(2)%qfb_hw_dom, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(622_c_int, out_meta, n_meta, err)
          end if
@@ -10447,7 +10440,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(623_c_int, actual%stebbsState%buildings(2)%dom_temp, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(623_c_int, actual%stebbsState%buildings(2)%qfb_dom_air, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(623_c_int, out_meta, n_meta, err)
          end if
@@ -10456,7 +10449,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(624_c_int, actual%stebbsState%buildings(2)%QN_bldg_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(624_c_int, actual%stebbsState%buildings(2)%dom_temp, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(624_c_int, out_meta, n_meta, err)
          end if
@@ -10465,7 +10458,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(625_c_int, actual%stebbsState%buildings(2)%QEC_bldg_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(625_c_int, actual%stebbsState%buildings(2)%QN_bldg_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(625_c_int, out_meta, n_meta, err)
          end if
@@ -10474,7 +10467,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(626_c_int, actual%stebbsState%buildings(2)%QS_total_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(626_c_int, actual%stebbsState%buildings(2)%QEC_bldg_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(626_c_int, out_meta, n_meta, err)
          end if
@@ -10483,7 +10476,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(627_c_int, actual%stebbsState%buildings(2)%QH_bldg_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(627_c_int, actual%stebbsState%buildings(2)%QS_total_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(627_c_int, out_meta, n_meta, err)
          end if
@@ -10492,7 +10485,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(628_c_int, actual%stebbsState%buildings(2)%QBAE_bldg_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(628_c_int, actual%stebbsState%buildings(2)%QH_bldg_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(628_c_int, out_meta, n_meta, err)
          end if
@@ -10501,7 +10494,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(629_c_int, actual%stebbsState%buildings(2)%QWaste_bldg_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(629_c_int, actual%stebbsState%buildings(2)%QBAE_bldg_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(629_c_int, out_meta, n_meta, err)
          end if
@@ -10510,7 +10503,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(630_c_int, actual%stebbsState%buildings(2)%QS_bldg_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(630_c_int, actual%stebbsState%buildings(2)%QWaste_bldg_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(630_c_int, out_meta, n_meta, err)
          end if
@@ -10519,7 +10512,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(631_c_int, actual%stebbsState%buildings(2)%QS_dhw_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(631_c_int, actual%stebbsState%buildings(2)%QS_bldg_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(631_c_int, out_meta, n_meta, err)
          end if
@@ -10528,7 +10521,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(632_c_int, actual%stebbsState%buildings(2)%QS_ground_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(632_c_int, actual%stebbsState%buildings(2)%QS_dhw_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(632_c_int, out_meta, n_meta, err)
          end if
@@ -10537,7 +10530,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(633_c_int, actual%stebbsState%buildings(2)%QEC_heating_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(633_c_int, actual%stebbsState%buildings(2)%QS_ground_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(633_c_int, out_meta, n_meta, err)
          end if
@@ -10546,7 +10539,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(634_c_int, actual%stebbsState%buildings(2)%QEC_cooling_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(634_c_int, actual%stebbsState%buildings(2)%QEC_heating_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(634_c_int, out_meta, n_meta, err)
          end if
@@ -10555,7 +10548,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_scalar(635_c_int, actual%stebbsState%buildings(2)%QEC_dhw_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(635_c_int, actual%stebbsState%buildings(2)%QEC_cooling_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(635_c_int, out_meta, n_meta, err)
          end if
@@ -10564,7 +10557,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_1d(636_c_int, actual%stebbsState%buildings(2)%ts, int(lbound(actual%stebbsState%buildings(2)%ts, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%ts, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_scalar(636_c_int, actual%stebbsState%buildings(2)%QEC_dhw_tstepFA, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(636_c_int, out_meta, n_meta, err)
          end if
@@ -10573,7 +10566,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_1d(637_c_int, actual%stebbsState%buildings(2)%initTs, int(lbound(actual%stebbsState%buildings(2)%initTs, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%initTs, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_1d(637_c_int, actual%stebbsState%buildings(2)%ts, int(lbound(actual%stebbsState%buildings(2)%ts, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%ts, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(637_c_int, out_meta, n_meta, err)
          end if
@@ -10582,7 +10575,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_1d(638_c_int, actual%stebbsState%buildings(2)%h_i, int(lbound(actual%stebbsState%buildings(2)%h_i, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%h_i, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_1d(638_c_int, actual%stebbsState%buildings(2)%initTs, int(lbound(actual%stebbsState%buildings(2)%initTs, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%initTs, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(638_c_int, out_meta, n_meta, err)
          end if
@@ -10591,7 +10584,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_1d(639_c_int, actual%stebbsState%buildings(2)%k_eff, int(lbound(actual%stebbsState%buildings(2)%k_eff, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%k_eff, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_1d(639_c_int, actual%stebbsState%buildings(2)%h_i, int(lbound(actual%stebbsState%buildings(2)%h_i, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%h_i, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(639_c_int, out_meta, n_meta, err)
          end if
@@ -10600,7 +10593,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_1d(640_c_int, actual%stebbsState%buildings(2)%h_o, int(lbound(actual%stebbsState%buildings(2)%h_o, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%h_o, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_1d(640_c_int, actual%stebbsState%buildings(2)%k_eff, int(lbound(actual%stebbsState%buildings(2)%k_eff, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%k_eff, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(640_c_int, out_meta, n_meta, err)
          end if
@@ -10609,7 +10602,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_1d(641_c_int, actual%stebbsState%buildings(2)%rho, int(lbound(actual%stebbsState%buildings(2)%rho, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%rho, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_1d(641_c_int, actual%stebbsState%buildings(2)%h_o, int(lbound(actual%stebbsState%buildings(2)%h_o, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%h_o, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(641_c_int, out_meta, n_meta, err)
          end if
@@ -10618,7 +10611,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_1d(642_c_int, actual%stebbsState%buildings(2)%cp, int(lbound(actual%stebbsState%buildings(2)%cp, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%cp, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_1d(642_c_int, actual%stebbsState%buildings(2)%rho, int(lbound(actual%stebbsState%buildings(2)%rho, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%rho, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(642_c_int, out_meta, n_meta, err)
          end if
@@ -10627,7 +10620,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_1d(643_c_int, actual%stebbsState%buildings(2)%emis, int(lbound(actual%stebbsState%buildings(2)%emis, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%emis, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_1d(643_c_int, actual%stebbsState%buildings(2)%cp, int(lbound(actual%stebbsState%buildings(2)%cp, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%cp, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(643_c_int, out_meta, n_meta, err)
          end if
@@ -10636,7 +10629,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_1d(644_c_int, actual%stebbsState%buildings(2)%witar, int(lbound(actual%stebbsState%buildings(2)%witar, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%witar, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_1d(644_c_int, actual%stebbsState%buildings(2)%emis, int(lbound(actual%stebbsState%buildings(2)%emis, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%emis, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(644_c_int, out_meta, n_meta, err)
          end if
@@ -10645,7 +10638,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_1d(645_c_int, actual%stebbsState%buildings(2)%waTAR, int(lbound(actual%stebbsState%buildings(2)%waTAR, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%waTAR, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_1d(645_c_int, actual%stebbsState%buildings(2)%witar, int(lbound(actual%stebbsState%buildings(2)%witar, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%witar, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(645_c_int, out_meta, n_meta, err)
          end if
@@ -10654,7 +10647,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_1d(646_c_int, actual%stebbsState%buildings(2)%roofTAR, int(lbound(actual%stebbsState%buildings(2)%roofTAR, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%roofTAR, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_1d(646_c_int, actual%stebbsState%buildings(2)%waTAR, int(lbound(actual%stebbsState%buildings(2)%waTAR, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%waTAR, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(646_c_int, out_meta, n_meta, err)
          end if
@@ -10663,7 +10656,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_1d(647_c_int, actual%stebbsState%buildings(2)%h_ts_average, int(lbound(actual%stebbsState%buildings(2)%h_ts_average, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%h_ts_average, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_1d(647_c_int, actual%stebbsState%buildings(2)%roofTAR, int(lbound(actual%stebbsState%buildings(2)%roofTAR, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%roofTAR, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(647_c_int, out_meta, n_meta, err)
          end if
@@ -10672,7 +10665,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_1d(648_c_int, actual%stebbsState%buildings(2)%HWTsAverage, int(lbound(actual%stebbsState%buildings(2)%HWTsAverage, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%HWTsAverage, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_1d(648_c_int, actual%stebbsState%buildings(2)%h_ts_average, int(lbound(actual%stebbsState%buildings(2)%h_ts_average, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%h_ts_average, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(648_c_int, out_meta, n_meta, err)
          end if
@@ -10681,7 +10674,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_1d(649_c_int, actual%stebbsState%buildings(2)%hw_power_average, int(lbound(actual%stebbsState%buildings(2)%hw_power_average, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%hw_power_average, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_1d(649_c_int, actual%stebbsState%buildings(2)%HWTsAverage, int(lbound(actual%stebbsState%buildings(2)%HWTsAverage, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%HWTsAverage, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(649_c_int, out_meta, n_meta, err)
          end if
@@ -10690,7 +10683,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_real_1d(650_c_int, actual%stebbsState%buildings(2)%energy_exchanges, int(lbound(actual%stebbsState%buildings(2)%energy_exchanges, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%energy_exchanges, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_real_1d(650_c_int, actual%stebbsState%buildings(2)%hw_power_average, int(lbound(actual%stebbsState%buildings(2)%hw_power_average, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%hw_power_average, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(650_c_int, out_meta, n_meta, err)
          end if
@@ -10699,11 +10692,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            if (allocated(actual%stebbsState%buildings(2)%Textwall_C)) then
-               call obs_emit_real_1d(651_c_int, actual%stebbsState%buildings(2)%Textwall_C, int(lbound(actual%stebbsState%buildings(2)%Textwall_C, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%Textwall_C, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-            else
-               call obs_emit_unallocated(651_c_int, out_meta, n_meta, err)
-            end if
+            call obs_emit_real_1d(651_c_int, actual%stebbsState%buildings(2)%energy_exchanges, int(lbound(actual%stebbsState%buildings(2)%energy_exchanges, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%energy_exchanges, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(651_c_int, out_meta, n_meta, err)
          end if
@@ -10712,8 +10701,8 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            if (allocated(actual%stebbsState%buildings(2)%Textroof_C)) then
-               call obs_emit_real_1d(652_c_int, actual%stebbsState%buildings(2)%Textroof_C, int(lbound(actual%stebbsState%buildings(2)%Textroof_C, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%Textroof_C, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            if (allocated(actual%stebbsState%buildings(2)%Textwall_C)) then
+               call obs_emit_real_1d(652_c_int, actual%stebbsState%buildings(2)%Textwall_C, int(lbound(actual%stebbsState%buildings(2)%Textwall_C, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%Textwall_C, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
             else
                call obs_emit_unallocated(652_c_int, out_meta, n_meta, err)
             end if
@@ -10725,7 +10714,11 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_logical_scalar(653_c_int, actual%stebbsState%buildings(2)%wall_surface_active, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            if (allocated(actual%stebbsState%buildings(2)%Textroof_C)) then
+               call obs_emit_real_1d(653_c_int, actual%stebbsState%buildings(2)%Textroof_C, int(lbound(actual%stebbsState%buildings(2)%Textroof_C, 1), c_int), int(ubound(actual%stebbsState%buildings(2)%Textroof_C, 1), c_int), out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            else
+               call obs_emit_unallocated(653_c_int, out_meta, n_meta, err)
+            end if
          else
             call obs_emit_unallocated(653_c_int, out_meta, n_meta, err)
          end if
@@ -10734,7 +10727,7 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_logical_scalar(654_c_int, actual%stebbsState%buildings(2)%window_surface_active, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_logical_scalar(654_c_int, actual%stebbsState%buildings(2)%wall_surface_active, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(654_c_int, out_meta, n_meta, err)
          end if
@@ -10743,19 +10736,28 @@ contains
       end if
       if (allocated(actual%stebbsState%buildings)) then
          if (size(actual%stebbsState%buildings) >= 2) then
-            call obs_emit_logical_scalar(655_c_int, actual%stebbsState%buildings(2)%iter_safe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+            call obs_emit_logical_scalar(655_c_int, actual%stebbsState%buildings(2)%window_surface_active, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
          else
             call obs_emit_unallocated(655_c_int, out_meta, n_meta, err)
          end if
       else
          call obs_emit_unallocated(655_c_int, out_meta, n_meta, err)
       end if
-      call obs_emit_logical_scalar(656_c_int, actual%stebbsState%iter_safe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(657_c_int, actual%nhoodState%U_hbh_1dravg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(658_c_int, actual%nhoodState%QN_1dravg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(659_c_int, actual%nhoodState%Tair_mn_prev, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_real_scalar(660_c_int, actual%nhoodState%iter_count, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
-      call obs_emit_logical_scalar(661_c_int, actual%nhoodState%iter_safe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      if (allocated(actual%stebbsState%buildings)) then
+         if (size(actual%stebbsState%buildings) >= 2) then
+            call obs_emit_logical_scalar(656_c_int, actual%stebbsState%buildings(2)%iter_safe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+         else
+            call obs_emit_unallocated(656_c_int, out_meta, n_meta, err)
+         end if
+      else
+         call obs_emit_unallocated(656_c_int, out_meta, n_meta, err)
+      end if
+      call obs_emit_logical_scalar(657_c_int, actual%stebbsState%iter_safe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(658_c_int, actual%nhoodState%U_hbh_1dravg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(659_c_int, actual%nhoodState%QN_1dravg, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(660_c_int, actual%nhoodState%Tair_mn_prev, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_real_scalar(661_c_int, actual%nhoodState%iter_count, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
+      call obs_emit_logical_scalar(662_c_int, actual%nhoodState%iter_safe, out_fid, out_kind, out_i1, out_i2, out_f64, out_i64, out_meta, n_meta, cap, pos, err)
 
       n_out = pos
    end subroutine suews_obs_unpack_suews_state
@@ -12251,8 +12253,14 @@ contains
             err = SUEWS_CAPI_BAD_BUFFER
             return
          end if
-         actual%ws_rav = real(val_f64, kind(1d0))
+         actual%t_hbh_prev = real(val_f64, kind(1d0))
       case (12_c_int)
+         if (fkind /= OBS_KIND_REAL) then
+            err = SUEWS_CAPI_BAD_BUFFER
+            return
+         end if
+         actual%ws_rav = real(val_f64, kind(1d0))
+      case (13_c_int)
          if (fkind /= OBS_KIND_REAL .or. &
              i1 < int(lbound(actual%qn_rav, 1), c_int) .or. &
              i1 > int(ubound(actual%qn_rav, 1), c_int)) then
@@ -12260,145 +12268,145 @@ contains
             return
          end if
          actual%qn_rav(i1) = real(val_f64, kind(1d0))
-      case (13_c_int)
-         if (fkind /= OBS_KIND_REAL) then
-            err = SUEWS_CAPI_BAD_BUFFER
-            return
-         end if
-         actual%a1_bldg = real(val_f64, kind(1d0))
       case (14_c_int)
          if (fkind /= OBS_KIND_REAL) then
             err = SUEWS_CAPI_BAD_BUFFER
             return
          end if
-         actual%a2_bldg = real(val_f64, kind(1d0))
+         actual%a1_bldg = real(val_f64, kind(1d0))
       case (15_c_int)
          if (fkind /= OBS_KIND_REAL) then
             err = SUEWS_CAPI_BAD_BUFFER
             return
          end if
-         actual%a3_bldg = real(val_f64, kind(1d0))
+         actual%a2_bldg = real(val_f64, kind(1d0))
       case (16_c_int)
          if (fkind /= OBS_KIND_REAL) then
             err = SUEWS_CAPI_BAD_BUFFER
             return
          end if
-         actual%a1_paved = real(val_f64, kind(1d0))
+         actual%a3_bldg = real(val_f64, kind(1d0))
       case (17_c_int)
          if (fkind /= OBS_KIND_REAL) then
             err = SUEWS_CAPI_BAD_BUFFER
             return
          end if
-         actual%a2_paved = real(val_f64, kind(1d0))
+         actual%a1_paved = real(val_f64, kind(1d0))
       case (18_c_int)
          if (fkind /= OBS_KIND_REAL) then
             err = SUEWS_CAPI_BAD_BUFFER
             return
          end if
-         actual%a3_paved = real(val_f64, kind(1d0))
+         actual%a2_paved = real(val_f64, kind(1d0))
       case (19_c_int)
          if (fkind /= OBS_KIND_REAL) then
             err = SUEWS_CAPI_BAD_BUFFER
             return
          end if
-         actual%a1_evetr = real(val_f64, kind(1d0))
+         actual%a3_paved = real(val_f64, kind(1d0))
       case (20_c_int)
          if (fkind /= OBS_KIND_REAL) then
             err = SUEWS_CAPI_BAD_BUFFER
             return
          end if
-         actual%a2_evetr = real(val_f64, kind(1d0))
+         actual%a1_evetr = real(val_f64, kind(1d0))
       case (21_c_int)
          if (fkind /= OBS_KIND_REAL) then
             err = SUEWS_CAPI_BAD_BUFFER
             return
          end if
-         actual%a3_evetr = real(val_f64, kind(1d0))
+         actual%a2_evetr = real(val_f64, kind(1d0))
       case (22_c_int)
          if (fkind /= OBS_KIND_REAL) then
             err = SUEWS_CAPI_BAD_BUFFER
             return
          end if
-         actual%a1_dectr = real(val_f64, kind(1d0))
+         actual%a3_evetr = real(val_f64, kind(1d0))
       case (23_c_int)
          if (fkind /= OBS_KIND_REAL) then
             err = SUEWS_CAPI_BAD_BUFFER
             return
          end if
-         actual%a2_dectr = real(val_f64, kind(1d0))
+         actual%a1_dectr = real(val_f64, kind(1d0))
       case (24_c_int)
          if (fkind /= OBS_KIND_REAL) then
             err = SUEWS_CAPI_BAD_BUFFER
             return
          end if
-         actual%a3_dectr = real(val_f64, kind(1d0))
+         actual%a2_dectr = real(val_f64, kind(1d0))
       case (25_c_int)
          if (fkind /= OBS_KIND_REAL) then
             err = SUEWS_CAPI_BAD_BUFFER
             return
          end if
-         actual%a1_grass = real(val_f64, kind(1d0))
+         actual%a3_dectr = real(val_f64, kind(1d0))
       case (26_c_int)
          if (fkind /= OBS_KIND_REAL) then
             err = SUEWS_CAPI_BAD_BUFFER
             return
          end if
-         actual%a2_grass = real(val_f64, kind(1d0))
+         actual%a1_grass = real(val_f64, kind(1d0))
       case (27_c_int)
          if (fkind /= OBS_KIND_REAL) then
             err = SUEWS_CAPI_BAD_BUFFER
             return
          end if
-         actual%a3_grass = real(val_f64, kind(1d0))
+         actual%a2_grass = real(val_f64, kind(1d0))
       case (28_c_int)
          if (fkind /= OBS_KIND_REAL) then
             err = SUEWS_CAPI_BAD_BUFFER
             return
          end if
-         actual%a1_bsoil = real(val_f64, kind(1d0))
+         actual%a3_grass = real(val_f64, kind(1d0))
       case (29_c_int)
          if (fkind /= OBS_KIND_REAL) then
             err = SUEWS_CAPI_BAD_BUFFER
             return
          end if
-         actual%a2_bsoil = real(val_f64, kind(1d0))
+         actual%a1_bsoil = real(val_f64, kind(1d0))
       case (30_c_int)
          if (fkind /= OBS_KIND_REAL) then
             err = SUEWS_CAPI_BAD_BUFFER
             return
          end if
-         actual%a3_bsoil = real(val_f64, kind(1d0))
+         actual%a2_bsoil = real(val_f64, kind(1d0))
       case (31_c_int)
          if (fkind /= OBS_KIND_REAL) then
             err = SUEWS_CAPI_BAD_BUFFER
             return
          end if
-         actual%a1_water = real(val_f64, kind(1d0))
+         actual%a3_bsoil = real(val_f64, kind(1d0))
       case (32_c_int)
          if (fkind /= OBS_KIND_REAL) then
             err = SUEWS_CAPI_BAD_BUFFER
             return
          end if
-         actual%a2_water = real(val_f64, kind(1d0))
+         actual%a1_water = real(val_f64, kind(1d0))
       case (33_c_int)
          if (fkind /= OBS_KIND_REAL) then
             err = SUEWS_CAPI_BAD_BUFFER
             return
          end if
-         actual%a3_water = real(val_f64, kind(1d0))
+         actual%a2_water = real(val_f64, kind(1d0))
       case (34_c_int)
-         if (fkind /= OBS_KIND_LOGICAL) then
+         if (fkind /= OBS_KIND_REAL) then
             err = SUEWS_CAPI_BAD_BUFFER
             return
          end if
-         actual%t2_prev_ready = (val_i64 /= 0_c_int64_t)
+         actual%a3_water = real(val_f64, kind(1d0))
       case (35_c_int)
          if (fkind /= OBS_KIND_LOGICAL) then
             err = SUEWS_CAPI_BAD_BUFFER
             return
          end if
-         actual%dyn_coef_ready = (val_i64 /= 0_c_int64_t)
+         actual%t2_prev_ready = (val_i64 /= 0_c_int64_t)
       case (36_c_int)
+         if (fkind /= OBS_KIND_LOGICAL) then
+            err = SUEWS_CAPI_BAD_BUFFER
+            return
+         end if
+         actual%dyn_coef_ready = (val_i64 /= 0_c_int64_t)
+      case (37_c_int)
          if (fkind /= OBS_KIND_LOGICAL) then
             err = SUEWS_CAPI_BAD_BUFFER
             return
@@ -18817,26 +18825,26 @@ contains
             call obs_seed_flag_state(actual%flagState, fid - 1_c_int, in_kind(k), in_i1(k), in_i2(k), in_f64(k), in_i64(k), err)
          else if (fid >= 7_c_int .and. fid <= 17_c_int) then
             call obs_seed_anthroemis_state(actual%anthroemisState, fid - 6_c_int, in_kind(k), in_i1(k), in_i2(k), in_f64(k), in_i64(k), err)
-         else if (fid >= 18_c_int .and. fid <= 53_c_int) then
+         else if (fid >= 18_c_int .and. fid <= 54_c_int) then
             call obs_seed_ohm_state(actual%ohmState, fid - 17_c_int, in_kind(k), in_i1(k), in_i2(k), in_f64(k), in_i64(k), err)
-         else if (fid >= 54_c_int .and. fid <= 56_c_int) then
-            call obs_seed_solar_state(actual%solarState, fid - 53_c_int, in_kind(k), in_i1(k), in_i2(k), in_f64(k), in_i64(k), err)
-         else if (fid >= 57_c_int .and. fid <= 89_c_int) then
-            call obs_seed_atm_state(actual%atmState, fid - 56_c_int, in_kind(k), in_i1(k), in_i2(k), in_f64(k), in_i64(k), err)
-         else if (fid >= 90_c_int .and. fid <= 112_c_int) then
-            call obs_seed_phenology_state(actual%phenState, fid - 89_c_int, in_kind(k), in_i1(k), in_i2(k), in_f64(k), in_i64(k), err)
-         else if (fid >= 113_c_int .and. fid <= 135_c_int) then
-            call obs_seed_snow_state(actual%snowState, fid - 112_c_int, in_kind(k), in_i1(k), in_i2(k), in_f64(k), in_i64(k), err)
-         else if (fid >= 136_c_int .and. fid <= 179_c_int) then
-            call obs_seed_hydro_state(actual%hydroState, fid - 135_c_int, in_kind(k), in_i1(k), in_i2(k), in_f64(k), in_i64(k), err)
-         else if (fid >= 180_c_int .and. fid <= 230_c_int) then
-            call obs_seed_heat_state(actual%heatState, fid - 179_c_int, in_kind(k), in_i1(k), in_i2(k), in_f64(k), in_i64(k), err)
-         else if (fid >= 231_c_int .and. fid <= 241_c_int) then
-            call obs_seed_roughness_state(actual%roughnessState, fid - 230_c_int, in_kind(k), in_i1(k), in_i2(k), in_f64(k), in_i64(k), err)
-         else if (fid >= 242_c_int .and. fid <= 656_c_int) then
-            call obs_seed_stebbs_state(actual%stebbsState, fid - 241_c_int, in_kind(k), in_i1(k), in_i2(k), in_f64(k), in_i64(k), err)
-         else if (fid >= 657_c_int .and. fid <= 661_c_int) then
-            call obs_seed_nhood_state(actual%nhoodState, fid - 656_c_int, in_kind(k), in_i1(k), in_i2(k), in_f64(k), in_i64(k), err)
+         else if (fid >= 55_c_int .and. fid <= 57_c_int) then
+            call obs_seed_solar_state(actual%solarState, fid - 54_c_int, in_kind(k), in_i1(k), in_i2(k), in_f64(k), in_i64(k), err)
+         else if (fid >= 58_c_int .and. fid <= 90_c_int) then
+            call obs_seed_atm_state(actual%atmState, fid - 57_c_int, in_kind(k), in_i1(k), in_i2(k), in_f64(k), in_i64(k), err)
+         else if (fid >= 91_c_int .and. fid <= 113_c_int) then
+            call obs_seed_phenology_state(actual%phenState, fid - 90_c_int, in_kind(k), in_i1(k), in_i2(k), in_f64(k), in_i64(k), err)
+         else if (fid >= 114_c_int .and. fid <= 136_c_int) then
+            call obs_seed_snow_state(actual%snowState, fid - 113_c_int, in_kind(k), in_i1(k), in_i2(k), in_f64(k), in_i64(k), err)
+         else if (fid >= 137_c_int .and. fid <= 180_c_int) then
+            call obs_seed_hydro_state(actual%hydroState, fid - 136_c_int, in_kind(k), in_i1(k), in_i2(k), in_f64(k), in_i64(k), err)
+         else if (fid >= 181_c_int .and. fid <= 231_c_int) then
+            call obs_seed_heat_state(actual%heatState, fid - 180_c_int, in_kind(k), in_i1(k), in_i2(k), in_f64(k), in_i64(k), err)
+         else if (fid >= 232_c_int .and. fid <= 242_c_int) then
+            call obs_seed_roughness_state(actual%roughnessState, fid - 231_c_int, in_kind(k), in_i1(k), in_i2(k), in_f64(k), in_i64(k), err)
+         else if (fid >= 243_c_int .and. fid <= 657_c_int) then
+            call obs_seed_stebbs_state(actual%stebbsState, fid - 242_c_int, in_kind(k), in_i1(k), in_i2(k), in_f64(k), in_i64(k), err)
+         else if (fid >= 658_c_int .and. fid <= 662_c_int) then
+            call obs_seed_nhood_state(actual%nhoodState, fid - 657_c_int, in_kind(k), in_i1(k), in_i2(k), in_f64(k), in_i64(k), err)
          else
             err = SUEWS_CAPI_BAD_BUFFER
          end if

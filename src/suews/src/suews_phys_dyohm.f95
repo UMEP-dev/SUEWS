@@ -31,9 +31,11 @@ CONTAINS
 
       ! Meteorology
       REAL(KIND(1D0)) :: ws ! Wind speed [ms-1]
-      REAL(KIND(1D0)) :: t_now ! Current 2m-air temperature [degC]
-      REAL(KIND(1D0)) :: t_prev ! Previous midnight 2m-air temperature [degC]
-      REAL(KIND(1D0)) :: dtair ! Mid-night (00:00) 2m-air temperature difference compared to the previous day (degC)
+      ! Air temperature at half building height for buildings and at 2 m for
+      ! the other surfaces (gh#2847).
+      REAL(KIND(1D0)) :: t_now ! Current midnight air temperature [degC]
+      REAL(KIND(1D0)) :: t_prev ! Previous midnight air temperature [degC]
+      REAL(KIND(1D0)) :: dtair ! Mid-night (00:00) air temperature difference compared to the previous day (degC)
       REAL(KIND(1D0)) :: qstar ! Daily mean net all-wave radiation (normalized by building footprint area) [W m-2]
 
       ! Local variables for file I/O
@@ -205,7 +207,7 @@ CONTAINS
       IMPLICIT NONE
       ! Input parameters
       REAL(KIND(1D0)), INTENT(in) :: QStar ! Daily mean net all-wave radiation normalized by building footprint area (W m-2)
-      REAL(KIND(1D0)), INTENT(in) :: dTair ! Mid-night (00:00) 2m-air temperature difference compared to the previous day (degC)
+      REAL(KIND(1D0)), INTENT(in) :: dTair ! Mid-night (00:00) air temperature difference compared to the previous day (degC): half building height for buildings, 2 m otherwise
       REAL(KIND(1D0)), INTENT(in) :: a1 ! Coefficient a1 derived from building material and meteorological condition
       REAL(KIND(1D0)), INTENT(in) :: lambda_c ! Building surface to plan area ratio (dimensionless)
 

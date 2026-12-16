@@ -217,8 +217,13 @@ the schema-version bump that ships each rename.
 
 Numeric option codes (`1`, `2`, `3`) are not accepted at the YAML
 surface -- they were always a leaky abstraction over Fortran integer
-flags. Migration converts the integer to the corresponding enum
-string.
+flags. Migration converts the integer, bare or as `{value: N}`, to the
+option's written form, and the loader rejects a numeric code with a
+message that names the converter. Each option has one written form,
+listed in the option name table (#2890); other registered names for the
+same option (for example `campbell_norman` for `CN98`) are still read,
+and the converter rewrites them to the written form.
+[decision: software maintainer, 2026-12-16]
 
 ---
 
@@ -357,6 +362,15 @@ development labels (`.devN`) may still change before a release freezes
 them. This rule is revisited if a needed change cannot be carried by a
 new key name plus a migration handler without costing users more than
 reusing the name would. [decision: software maintainer, 2026-12-08]
+
+Respelling a key's values is not a change of type or meaning when every
+value the published schema accepted maps to exactly one value of the new
+spelling with the same meaning, a handler in
+`src/supy/util/converter/yaml_upgrade.py` performs that mapping under a
+`CURRENT_SCHEMA_VERSION` bump, and the loader rejects the old spelling
+with a message that names the converter. Retiring numeric option codes
+in favour of the named form (Rule 3) is the case this covers.
+[decision: software maintainer, 2026-12-16]
 
 - **Origin:**
   - **Violation:**

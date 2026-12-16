@@ -318,7 +318,7 @@ def test_rule_and_config_verdict_trees_separated_from_applied_fix() -> None:
     assert (
         compute_config_verdict(
             issues=[
-                Issue(phase="B", severity=SEVERITY_ERROR, code="B.ERR", message="err")
+                Issue(phase="B", severity=SEVERITY_ERROR, code="value.invalid", message="err")
             ]
         )
         == "cannot_run"

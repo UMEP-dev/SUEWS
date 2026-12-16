@@ -8,7 +8,7 @@ memory with zero disk writes, executing the same Phase A (structural), Phase B
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -2352,6 +2352,16 @@ def _is_run_ready_completed(
     return True
 
 
+def _record_producer_batch(
+    sink: list[tuple[str, dict[str, Any]]],
+    route: str,
+    issues: Sequence[Issue],
+) -> None:
+    """Append detached finding dictionary copies from one producer *route* before merging."""
+    for issue in issues:
+        sink.append((route, deepcopy(issue.to_finding_dict())))
+
+
 class ValidationEngine:
     """Single entry point for SUEWS YAML configuration validation.
 
@@ -2449,6 +2459,7 @@ class ValidationEngine:
         checkpoint: Any = None,
         _preserve_resolved_defaults: bool = False,
         _admitted_models: list[BaseModel] | None = None,
+        _pre_merge_findings: list[tuple[str, dict[str, Any]]] | None = None,
     ) -> ValidationReport:
         """Validate *source* and return a structured :class:`ValidationReport`."""
         mode_norm = _normalise_mode_arg(mode)
@@ -2474,6 +2485,7 @@ class ValidationEngine:
             checkpoint=checkpoint,
             preserve_resolved_defaults=_preserve_resolved_defaults,
             _admitted_models=_admitted_models,
+            _pre_merge_findings=_pre_merge_findings,
         )
         return report
 
@@ -2495,6 +2507,7 @@ class ValidationEngine:
         _prepared_entry: PreparedEntry | None = None,
         _early_stop_out: list[bool] | None = None,
         _admitted_models: list[BaseModel] | None = None,
+        _pre_merge_findings: list[tuple[str, dict[str, Any]]] | None = None,
     ) -> tuple[ValidationReport, PublishedDocument | None]:
         """Run every requested check in memory, writing nothing.
 
@@ -2652,6 +2665,10 @@ class ValidationEngine:
             if isinstance(yaml_path_attr, (str, Path)) and str(yaml_path_attr).strip():
                 bound_base_dir = Path(yaml_path_attr).resolve().parent
 
+        if _pre_merge_findings is not None:
+            _record_producer_batch(
+                _pre_merge_findings, "phase_a", phase_a_report.issues
+            )
         if not has_errors or continue_on_error:
             phase_b_typed_source = models[0] if models else None
             phase_b_out, phase_b_report = _run_phase_b_in_memory(
@@ -2665,6 +2682,10 @@ class ValidationEngine:
                 typed_model=phase_b_typed_source,
                 written_switch_paths=written_switch_paths,
             )
+            if _pre_merge_findings is not None:
+                _record_producer_batch(
+                    _pre_merge_findings, "phase_b", phase_b_report.issues
+                )
             phase_a.combine_vertical_checks(phase_a_report, phase_b_report)
             phases.append(phase_b_report)
             if not phase_b_report.has_errors:
@@ -2688,6 +2709,10 @@ class ValidationEngine:
                 written_switch_paths=written_switch_paths,
             )
             phases.append(phase_c_report)
+            if _pre_merge_findings is not None:
+                _record_producer_batch(
+                    _pre_merge_findings, "phase_c", phase_c_report.issues
+                )
             merge_phase_findings(phases)
             previous_doc = (
                 document
@@ -2739,6 +2764,8 @@ class ValidationEngine:
                 _entry_prepared=True,
             )
             if rt_issues:
+                if _pre_merge_findings is not None:
+                    _record_producer_batch(_pre_merge_findings, "runtime", rt_issues)
                 phases[-1].issues.extend(rt_issues)
             if rt_records:
                 existing_evals = phases[-1].extra.get("rule_evaluations", [])
@@ -2753,6 +2780,7 @@ class ValidationEngine:
                 source_path=source_path,
                 run_alongside=bool(checks_failed and continue_on_error),
                 profile=mode_norm,
+                pre_merge_findings=_pre_merge_findings,
             )
 
         rewrite_written_paths(phases, written_paths)
@@ -2897,6 +2925,7 @@ def _append_engine_contract(
     source_path: str | None,
     run_alongside: bool,
     profile: str,
+    pre_merge_findings: list[tuple[str, dict[str, Any]]] | None = None,
 ) -> None:
     """Add the engine-contract findings and records to the last phase.
 
@@ -2910,6 +2939,7 @@ def _append_engine_contract(
     """
     if run_alongside:
         reported = [issue for phase in phases for issue in phase.issues]
+        raw_ec_issues: list[Issue] | None = [] if pre_merge_findings is not None else None
         ec_issues, ec_records = engine_contract_alongside_errors_with_records(
             working_data,
             source_path=source_path,
@@ -2933,7 +2963,12 @@ def _append_engine_contract(
                 and issue.rule_id
             ],
             profile=profile,
+            raw_issues_out=raw_ec_issues,
         )
+        if pre_merge_findings is not None and raw_ec_issues is not None:
+            _record_producer_batch(
+                pre_merge_findings, "engine_contract", raw_ec_issues
+            )
         phases[-1].issues.extend(ec_issues)
     else:
         ec_records = not_evaluated_engine_contract_records()

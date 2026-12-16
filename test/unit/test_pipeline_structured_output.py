@@ -119,7 +119,7 @@ def test_write_consolidated_sidecar_writes_validation_report(tmp_path):
     """gh#1467: the helper serialises a phase-free ValidationReport."""
     phases = [
         PhaseReport(phase="A", issues=[
-            Issue(phase="A", severity=SEVERITY_INFO, code="A.X", message="hi"),
+            Issue(phase="A", severity=SEVERITY_INFO, code="validator.summary", message="hi"),
         ]),
         PhaseReport(phase="C", issues=[]),
     ]
@@ -129,5 +129,5 @@ def test_write_consolidated_sidecar_writes_validation_report(tmp_path):
     payload = json.loads((tmp_path / "report_y.json").read_text(encoding="utf-8"))
     assert payload["overall_status"] == "PASSED"
     assert "phases" not in payload
-    assert payload["findings"][0]["code"] == "A.X"
+    assert payload["findings"][0]["code"] == "validator.summary"
     assert "phase" not in payload["findings"][0]

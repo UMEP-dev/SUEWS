@@ -39,7 +39,7 @@ from ..applicability import (
 )
 from ..rules.readonly_model import ReadOnlyModelProxy, freeze_model
 from ...core.field_errors import InvalidFieldValue
-from ..problem_codes import RULE_FAILED, RULE_SKIPPED
+from ..problem_codes import RULE_FAILED, RULE_SKIPPED, is_known_problem_code
 from ..rules.typed_view import TypedConfigView, stebbs_switch as _switch
 from ..read_conditions import absent_field_code
 from ..rules.site_kernels import switch_value_code
@@ -1359,6 +1359,15 @@ class ValidationResult:
     _layer_check: Optional[str] = field(default=None, repr=False, compare=False)
 
     def __setattr__(self, name, value):
+        if (
+            name == "code"
+            and self.__dict__.get("_initialized", False)
+            and not is_known_problem_code(value)
+        ):
+            raise ValueError(
+                f"Unknown problem code {value!r} for {self.parameter!r}; "
+                "register it in supy.data_model.validation.problem_codes.PROBLEM_CODES (gh#2870)."
+            )
         if name in {"status", "severity"} and isinstance(value, str):
             norm = value.upper()
             if self.__dict__.get("_initialized", False) and norm not in VALID_SEVERITIES:
@@ -1391,6 +1400,11 @@ class ValidationResult:
             raise ValueError(
                 f"ValidationResult for {self.parameter!r} needs a problem code "
                 "chosen by its producer (gh#2870)."
+            )
+        if not is_known_problem_code(self.code):
+            raise ValueError(
+                f"Unknown problem code {self.code!r} for {self.parameter!r}; "
+                "register it in supy.data_model.validation.problem_codes.PROBLEM_CODES (gh#2870)."
             )
         if self.path is None:
             object.__setattr__(self, "path", self.parameter)

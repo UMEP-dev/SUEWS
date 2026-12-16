@@ -30,7 +30,12 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, List, Optional, Union
 
-from ..problem_codes import LAYER_LENGTH, PARSE_FAILURE_CODES, RULE_FAILED
+from ..problem_codes import (
+    LAYER_LENGTH,
+    PARSE_FAILURE_CODES,
+    RULE_FAILED,
+    is_known_problem_code,
+)
 
 if TYPE_CHECKING:  # pragma: no cover - import only for annotations (cycle at runtime)
     from ..readiness import ReadinessSummary
@@ -206,6 +211,14 @@ class Issue:
     #: renaming a code cannot change which findings are dropped.
     _layer_check: Optional[str] = field(default=None, repr=False, compare=False)
 
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name == "code" and not is_known_problem_code(value):
+            raise ValueError(
+                f"Unknown problem code {value!r}; register it in "
+                "supy.data_model.validation.problem_codes.PROBLEM_CODES (gh#2870)."
+            )
+        object.__setattr__(self, name, value)
+
     def __post_init__(self) -> None:
         if self.phase not in VALID_PHASES:
             raise ValueError(
@@ -215,6 +228,11 @@ class Issue:
         if self.severity not in VALID_SEVERITIES:
             raise ValueError(
                 f"Invalid severity {self.severity!r}; expected one of {sorted(VALID_SEVERITIES)}"
+            )
+        if not is_known_problem_code(self.code):
+            raise ValueError(
+                f"Unknown problem code {self.code!r}; register it in "
+                "supy.data_model.validation.problem_codes.PROBLEM_CODES (gh#2870)."
             )
         if self.verdict is not None:
             valid_verdicts = {

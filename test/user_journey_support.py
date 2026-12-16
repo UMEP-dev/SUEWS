@@ -23,6 +23,14 @@ def snapshot(directory: Path) -> dict[str, str]:
     return result
 
 
+def journey_interpreter(python: str, invocation_dir: Path) -> str:
+    """Anchor interpreter paths before the probe changes directory."""
+    if not os.path.dirname(python):
+        return python  # Leave bare commands to PATH lookup.
+    # Resolving a venv symlink would select its base interpreter instead.
+    return str(invocation_dir / python)
+
+
 def clean_environment() -> dict[str, str]:
     """Prevent source-path injection without removing runtime guard settings."""
     env = os.environ.copy()

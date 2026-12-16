@@ -1,4 +1,4 @@
-"""Invalidate reviewed journeys when their guide blocks or conditions change."""
+"""Check the user journey inventory and interpreter selection."""
 
 import ast
 import hashlib
@@ -7,11 +7,21 @@ from pathlib import Path
 import textwrap
 
 import pytest
+from user_journey_support import journey_interpreter
 
 pytestmark = [pytest.mark.tooling, pytest.mark.contract("C-TOOLING")]
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "test/fixtures/user_journeys/manifest.json"
+
+
+def test_journey_interpreter_preserves_venv_paths_and_bare_commands(tmp_path):
+    relative = Path(".venv/bin/python")
+    absolute = tmp_path / relative
+    assert journey_interpreter(str(relative), tmp_path) == str(absolute)
+    assert journey_interpreter(str(absolute), tmp_path) == str(absolute)
+    assert journey_interpreter("./python", tmp_path) == str(tmp_path / "python")
+    assert journey_interpreter("python", tmp_path) == "python"
 
 
 def test_reviewed_guide_sections_are_current():

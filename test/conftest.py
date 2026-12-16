@@ -2069,6 +2069,10 @@ def journey_runtime(request, tmp_path_factory):
     require_compiled_runtime("fixture journey_runtime")
     support = importlib.import_module("user_journey_support")
     python = request.config.getoption("--journey-python")
+    if python:
+        python = support.journey_interpreter(
+            python, request.config.invocation_params.dir
+        )
     expected = request.config.getoption("--journey-expected-commit")
     # Only the implicit local interpreter may use 'make dev'. An explicit
     # wheel, CI run or requested revision must retain the strict wheel checks.

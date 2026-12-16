@@ -1602,9 +1602,7 @@ def _holds_index(node: Any, part: Any) -> bool:
     return isinstance(part, int) and isinstance(node, list) and 0 <= part < len(node)
 
 
-def _is_union_arm(
-    part: Any, node: Any, *, last: bool, error_type: str | None
-) -> bool:
+def _is_union_arm(part: Any, node: Any, *, last: bool, error_type: str | None) -> bool:
     """Return whether *part* names a union arm rather than a key of *node*.
 
     *part* is known not to be a key of *node*. Below a scalar there are no

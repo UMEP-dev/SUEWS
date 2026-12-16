@@ -1240,9 +1240,10 @@ def check_roughness_element_morphology(
     the supplied FAI (``frontal_area_index: observed``); under the
     ``modelled`` scheme the kernel derives FAI itself.
 
-    A surface with ``sfr = 0`` is not checked: the kernel ignores its height
-    and FAI, and the ``land_cover`` rule already warns that parameters under
-    a zero-fraction surface are unused.
+    A surface with ``sfr = 0`` is not checked here: the roughness kernel
+    ignores its height and FAI, while ``land_cover`` notes that
+    active-surface completeness checks skip it even though other active
+    schemes may still validate or read parameters under it.
 
     Missing (``None``) values are not reported here: the ``land_cover`` rule
     already reports a missing parameter on an active surface, and a null FAI

@@ -640,8 +640,8 @@ sites:
 -- anthropogenic_emissions.startdls at site [0]: 15.0 → 91 (Calculated DLS start for coordinates (51.51, -0.12))
 
 - Revise (4) warnings/info messages:
--- land_cover.evetr at site [0]: Parameters under sites.properties.land_cover.evetr are not checked because 'evetr' surface fraction is 0.
--- land_cover.bsoil at site [0]: Parameters under sites.properties.land_cover.bsoil are not checked because 'bsoil' surface fraction is 0.
+-- land_cover.evetr at site [0]: Surface 'evetr' at sites[0].properties.land_cover.evetr has surface fraction 0; active-surface completeness checks skip it, though active schemes may still validate or read parameters under it.
+-- land_cover.bsoil at site [0]: Surface 'bsoil' at sites[0].properties.land_cover.bsoil has surface fraction 0; active-surface completeness checks skip it, though active schemes may still validate or read parameters under it.
 -- startdls for site KCL: DLS values differ from calculated values based on your location (lat=51.51, lng=-0.12). Check your value (15) against the calculated one (91). You might need to change your startdls.
 -- enddls for site KCL: DLS values differ from calculated values based on your location (lat=51.51, lng=-0.12). Check your value (20) against the calculated one (301). You might need to change your enddls.
 

@@ -385,11 +385,10 @@ def _collect_land_cover_sum_issues(
         if sum_check.band == "pass" or sum_check.violation is None:
             continue
         site_gridid = gridid_map.get(site_idx, getattr(site, "gridiv", None))
-        param = sum_check.violation.parameter
-        if param.startswith("land_cover."):
-            yaml_path = f"sites[{site_idx}].properties.{param}"
-        else:
-            yaml_path = f"sites[{site_idx}].properties.land_cover.{param}"
+        # The path is relative to the site (``paved.sfr``, ``land_cover``);
+        # ``Issue`` places it under ``sites[site_idx]`` as the catalogue route
+        # does, so the two reports of one fault share a key (gh#2871).
+        yaml_path = sum_check.violation.finding_path
         severity = SEVERITY_ERROR if sum_check.band == "error" else SEVERITY_WARNING
         issues.append(
             Issue(

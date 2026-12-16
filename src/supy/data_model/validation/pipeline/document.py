@@ -1559,7 +1559,8 @@ def format_pydantic_loc(
     ``"sites[0].properties.lat"``.
 
     Given *data*, the input the model was validated from, the location is
-    walked through it and the union arm names Pydantic adds after a field
+    walked through it: a list index is written in brackets, and the union arm
+    names Pydantic adds after a field
     (``lat.RefValue[float]``, ``lat.float``) are dropped, so the path ends at
     the key the user wrote, or below it (``lat.value``). A key the input does
     not hold is kept only where *error_type* says it is missing; a key the
@@ -1584,8 +1585,12 @@ def format_pydantic_loc(
                 part, node, last=idx == len(loc_tuple) - 1, error_type=error_type
             ):
                 continue
-            elif _holds_index(node, part):
+            elif _holds_index(node, part) and parts:
+                # A list index: written in brackets on the key that holds the
+                # list (``roofs[0]``, ``value[1]``).
                 node = node[part]
+                parts[-1] = f"{parts[-1]}[{part}]"
+                continue
             else:
                 node = _NOT_GIVEN
             tracking = node is not _NOT_GIVEN

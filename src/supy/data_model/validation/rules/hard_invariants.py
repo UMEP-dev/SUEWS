@@ -131,6 +131,11 @@ class InvariantViolation:
     #: a label rather than that field's path.
     path: str | None = None
 
+    @property
+    def finding_path(self) -> str:
+        """Return the path a finding built from this violation reports."""
+        return self.path or self.parameter
+
 
 def _default_coerce_doy(value: Any, name: str) -> int:
     # Lazy import avoids circular bootstrap with supy.data_model.core.human_activity.
@@ -1009,6 +1014,7 @@ def check_land_cover_fraction_sum(
                 code="LAND_COVER.SURFACE_FRACTIONS.ALL_ZERO",
                 category="LAND_COVER",
                 parameter="land_cover.surface_fractions",
+                path="land_cover",
                 message="All surface fractions are zero or missing",
                 suggested_value=(
                     "Set surface fractions (paved.sfr, bldgs.sfr, evetr.sfr, "
@@ -1083,6 +1089,7 @@ def check_land_cover_fraction_sum(
                 code="LAND_COVER.SURFACE_FRACTIONS.ALL_ZERO",
                 category="LAND_COVER",
                 parameter="land_cover.surface_fractions",
+                path="land_cover",
                 message="All surface fractions are zero or missing",
                 suggested_value=(
                     "Set surface fractions (paved.sfr, bldgs.sfr, evetr.sfr, "

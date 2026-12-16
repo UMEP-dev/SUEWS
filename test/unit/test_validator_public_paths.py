@@ -225,6 +225,17 @@ def _site_props(**props: Any) -> dict[str, Any]:
             _site_props(lat={"value": "abc"}),
             "sites[0].properties.lat.value",
         ),
+        # A list index is written in brackets on the key holding the list.
+        (
+            ("sites", 0, "properties", "vertical_layers", "roofs", 0, "alb", "float"),
+            _site_props(vertical_layers={"roofs": [{"alb": "abc"}]}),
+            "sites[0].properties.vertical_layers.roofs[0].alb",
+        ),
+        (
+            ("sites", 0, "properties", "height", "value", 1, "float"),
+            _site_props(height={"value": [1.0, "abc"]}),
+            "sites[0].properties.height.value[1]",
+        ),
         # A primitive arm tried on a mapping the user wrote.
         (
             ("model", "control", "tstep", "int"),

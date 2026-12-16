@@ -139,6 +139,16 @@ def _lat_wrong_type(cfg: dict) -> None:
     _props(cfg)["lat"] = "abc"
 
 
+def _roof_wrong_type(cfg: dict) -> None:
+    _props(cfg)["vertical_layers"]["roofs"][0]["alb"] = "abc"
+
+
+def _all_sfr_zero(cfg: dict) -> None:
+    for surface in _props(cfg)["land_cover"].values():
+        if isinstance(surface, dict) and "sfr" in surface:
+            surface["sfr"] = {"value": 0.0}
+
+
 def _dls_half(cfg: dict) -> None:
     _props(cfg)["anthropogenic_emissions"]["enddls"] = None
 
@@ -216,6 +226,8 @@ SAMPLE_CASES: dict[str, Mutation | None] = {
     "stebbs_anthropogenic_heat": _stebbs_anthropogenic_heat,
     "storage_heat_stebbs": _storage_heat_stebbs,
     "lat_wrong_type": _lat_wrong_type,
+    "roof_wrong_type": _roof_wrong_type,
+    "all_sfr_zero": _all_sfr_zero,
     "rsl_rst_hoegstrom": _rsl_rst_hoegstrom,
     "rsl_variable_bh71": _rsl_variable_bh71,
     "bad_rsl_name": _bad_rsl_name,

@@ -527,6 +527,7 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                             status="INFO",
                             category="LAND_COVER",
                             parameter=sum_check.violation.parameter,
+                            path=sum_check.violation.path,
                             site_index=site_idx,
                             site_gridid=site_gridid,
                             message=(
@@ -545,6 +546,7 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                             status=sum_check.severity,
                             category=sum_check.violation.category,
                             parameter=sum_check.violation.parameter,
+                            path=sum_check.violation.path,
                             site_index=site_idx,
                             site_gridid=site_gridid,
                             message=sum_check.violation.message,
@@ -559,6 +561,7 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                         status=sum_check.severity,
                         category=sum_check.violation.category,
                         parameter=sum_check.violation.parameter,
+                        path=sum_check.violation.path,
                         site_index=site_idx,
                         site_gridid=site_gridid,
                         message=sum_check.violation.message,

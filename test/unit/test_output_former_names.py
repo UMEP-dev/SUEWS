@@ -114,6 +114,17 @@ def test_output_lookup_of_old_name_names_replacement():
         _ = output.P_day
 
 
+def test_output_lookup_of_removed_name_names_column_with_same_values():
+    """New output has no WU_Grass1: every lookup route says to ask for WU_Grass_total."""
+    output = _dailystate_output(["WU_Grass_total", "WU_Grass_auto"])
+    with pytest.raises(ValueError, match="request 'WU_Grass_total'"):
+        output.get_variable("WU_Grass1")
+    with pytest.raises(ValueError, match="request 'WU_Grass_total'"):
+        output.get_variable("WU_Grass1", group="DailyState")
+    with pytest.raises(AttributeError, match="request 'WU_Grass_total'"):
+        _ = output.WU_Grass1
+
+
 def test_output_lookup_of_unknown_name_keeps_listing():
     output = _dailystate_output(["Tmean", "Rain_daily"])
     with pytest.raises(ValueError, match="Available variables"):

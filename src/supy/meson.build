@@ -164,6 +164,7 @@ py.install_sources(
             'data_model/output/registry.py',
             'data_model/output/version.py',
             'data_model/output/variables.py',
+            'data_model/output/former_names.py',
             'data_model/output/datetime_vars.py',
             'data_model/output/suews_vars.py',
             'data_model/output/snow_vars.py',

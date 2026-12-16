@@ -81,7 +81,7 @@ def cold_start_temperatures(request):
 def test_cold_start_uses_forcing_then_previous_rsl_temperature(cold_start_temperatures):
     daily, samples = cold_start_temperatures
     np.testing.assert_allclose(
-        daily[["Tmin", "Tmax", "HDD3_Tmean"]],
+        daily[["Tmin", "Tmax", "Tmean"]],
         [min(samples), max(samples), np.mean(samples)],
         rtol=0,
         atol=1e-12,
@@ -89,7 +89,7 @@ def test_cold_start_uses_forcing_then_previous_rsl_temperature(cold_start_temper
 
 
 def test_native_dailystate_accumulates_right_closed_window_and_emits_at_midnight():
-    """Midnight step D+1 00:00 belongs to day D for P_day, Tmin/Tmax, DLHrs and HDD."""
+    """Midnight step D+1 00:00 belongs to day D for Rain_daily, Tmin/Tmax, DLHrs and HDD."""
     sim, df_forcing = _make_sim_and_forcing("2012-01-01 00:05", TIMESTEPS_PER_DAY * 3)
     # Use distinct weekday/weekend base temperatures and a large sentinel in initial hdd_id.
     cfg = copy.deepcopy(sim.config)
@@ -142,28 +142,28 @@ def test_native_dailystate_accumulates_right_closed_window_and_emits_at_midnight
         window = df_forcing.loc[(df_forcing.index > day_start) & (df_forcing.index <= ts_end)]
         assert len(window) == TIMESTEPS_PER_DAY
         row = df_ds.loc[ts_end]
-        np.testing.assert_allclose(row["P_day"], expected_p[i], rtol=0, atol=1e-12)
+        np.testing.assert_allclose(row["Rain_daily"], expected_p[i], rtol=0, atol=1e-12)
         np.testing.assert_allclose(
-            row["P_day"],
+            row["Rain_daily"],
             df_grid.loc[window.index, ("SUEWS", "Rain")].sum(),
             rtol=1e-12,
             atol=1e-12,
         )
         np.testing.assert_allclose(row["Tmin"], window["Tair"].min(), rtol=0, atol=1e-12)
         np.testing.assert_allclose(row["Tmax"], window["Tair"].max(), rtol=0, atol=1e-12)
-        np.testing.assert_allclose(row["HDD3_Tmean"], window["Tair"].mean(), rtol=1e-12)
+        np.testing.assert_allclose(row["Tmean"], window["Tair"].mean(), rtol=1e-12)
         np.testing.assert_allclose(row["DLHrs"], expected_dlhrs[i], rtol=0, atol=1e-12)
         expected_tmeans.append(float(window["Tair"].mean()))
 
-    # Day 1's 5-day running mean must equal Day 1's mean (not blended with initial 99.0).
+    # Day 1's Tmean_5d (mean of the days so far) must equal Day 1's mean (not blended with initial 99.0).
     np.testing.assert_allclose(
-        df_ds.loc["2012-01-02 00:00", "HDD4_T5d"], expected_tmeans[0], rtol=1e-12
+        df_ds.loc["2012-01-02 00:00", "Tmean_5d"], expected_tmeans[0], rtol=1e-12
     )
     np.testing.assert_allclose(
-        df_ds.loc["2012-01-03 00:00", "HDD4_T5d"], np.mean(expected_tmeans[:2]), rtol=1e-12
+        df_ds.loc["2012-01-03 00:00", "Tmean_5d"], np.mean(expected_tmeans[:2]), rtol=1e-12
     )
     np.testing.assert_allclose(
-        df_ds.loc["2012-01-04 00:00", "HDD4_T5d"], np.mean(expected_tmeans[:3]), rtol=1e-12
+        df_ds.loc["2012-01-04 00:00", "Tmean_5d"], np.mean(expected_tmeans[:3]), rtol=1e-12
     )
 
 
@@ -309,19 +309,19 @@ def test_partial_day_start_at_midnight_and_midday():
     )
     # 1-step partial closing day at 2012-01-01 00:00: finite, tstepcount == 1.
     row0 = ds_a.loc["2012-01-01 00:00"]
-    assert np.isfinite(row0[["HDD1_h", "HDD2_c", "HDD3_Tmean", "Tmin", "Tmax", "P_day"]]).all()
-    np.testing.assert_allclose(row0["HDD3_Tmean"], -4.0, rtol=1e-12)
+    assert np.isfinite(row0[["HDD1_h", "HDD2_c", "Tmean", "Tmin", "Tmax", "Rain_daily"]]).all()
+    np.testing.assert_allclose(row0["Tmean"], -4.0, rtol=1e-12)
     np.testing.assert_allclose(row0["Tmin"], -4.0, rtol=1e-12)
     np.testing.assert_allclose(row0["Tmax"], -4.0, rtol=1e-12)
-    np.testing.assert_allclose(row0["P_day"], 1.25, rtol=1e-12)
+    np.testing.assert_allclose(row0["Rain_daily"], 1.25, rtol=1e-12)
 
     # Full 288-step day 2012-01-01 (00:05..00:00) must NOT include 2012-01-01 00:00.
     day1_forcing = df_a.iloc[1:]
     row1 = ds_a.loc["2012-01-02 00:00"]
-    np.testing.assert_allclose(row1["P_day"], 3.75, rtol=1e-12)
+    np.testing.assert_allclose(row1["Rain_daily"], 3.75, rtol=1e-12)
     np.testing.assert_allclose(row1["Tmin"], day1_forcing["Tair"].min(), rtol=1e-12)
     np.testing.assert_allclose(row1["Tmax"], day1_forcing["Tair"].max(), rtol=1e-12)
-    np.testing.assert_allclose(row1["HDD3_Tmean"], day1_forcing["Tair"].mean(), rtol=1e-12)
+    np.testing.assert_allclose(row1["Tmean"], day1_forcing["Tair"].mean(), rtol=1e-12)
 
     # Case B: Start mid-day at 2012-01-01 12:00 (145 steps to 2012-01-02 00:00) + full day 2.
     n_partial = 12 * 12 + 1  # 12:00 .. 00:00 inclusive = 145 steps
@@ -337,10 +337,10 @@ def test_partial_day_start_at_midnight_and_midday():
     )
     w1 = df_b.iloc[:n_partial]
     w2 = df_b.iloc[n_partial:]
-    np.testing.assert_allclose(ds_b.loc["2012-01-02 00:00", "HDD3_Tmean"], w1["Tair"].mean(), rtol=1e-12)
-    np.testing.assert_allclose(ds_b.loc["2012-01-02 00:00", "P_day"], w1["rain"].sum(), rtol=1e-12)
-    np.testing.assert_allclose(ds_b.loc["2012-01-03 00:00", "HDD3_Tmean"], w2["Tair"].mean(), rtol=1e-12)
-    np.testing.assert_allclose(ds_b.loc["2012-01-03 00:00", "P_day"], w2["rain"].sum(), rtol=1e-12)
+    np.testing.assert_allclose(ds_b.loc["2012-01-02 00:00", "Tmean"], w1["Tair"].mean(), rtol=1e-12)
+    np.testing.assert_allclose(ds_b.loc["2012-01-02 00:00", "Rain_daily"], w1["rain"].sum(), rtol=1e-12)
+    np.testing.assert_allclose(ds_b.loc["2012-01-03 00:00", "Tmean"], w2["Tair"].mean(), rtol=1e-12)
+    np.testing.assert_allclose(ds_b.loc["2012-01-03 00:00", "Rain_daily"], w2["rain"].sum(), rtol=1e-12)
 
 
 def test_hourly_timestep_right_closed_dailystate():
@@ -364,13 +364,13 @@ def test_hourly_timestep_right_closed_dailystate():
         "2012-01-04 00:00",
     ])
     assert ds.index.equals(expected_stamps)
-    np.testing.assert_allclose(ds["P_day"].to_numpy(), [2.0, 5.0, 9.0], rtol=0, atol=1e-12)
+    np.testing.assert_allclose(ds["Rain_daily"].to_numpy(), [2.0, 5.0, 9.0], rtol=0, atol=1e-12)
     np.testing.assert_allclose(ds.loc["2012-01-02 00:00", "DLHrs"], 6.0, rtol=0, atol=1e-12)
     for ts_end in expected_stamps:
         day_start = ts_end - pd.Timedelta(days=1)
         w = df_forcing.loc[(df_forcing.index > day_start) & (df_forcing.index <= ts_end)]
         assert len(w) == 24
-        np.testing.assert_allclose(ds.loc[ts_end, "HDD3_Tmean"], w["Tair"].mean(), rtol=1e-12)
+        np.testing.assert_allclose(ds.loc[ts_end, "Tmean"], w["Tair"].mean(), rtol=1e-12)
         np.testing.assert_allclose(ds.loc[ts_end, "Tmin"], w["Tair"].min(), rtol=1e-12)
         np.testing.assert_allclose(ds.loc[ts_end, "Tmax"], w["Tair"].max(), rtol=1e-12)
 
@@ -486,24 +486,24 @@ def test_offset_timestep_grid_resets_dailystate_each_day(_offset_grid_run):
     np.testing.assert_allclose(ds.loc[day1[-1], "Tmin"], 25.0, rtol=0, atol=1e-12)
     np.testing.assert_allclose(ds.loc[day1[-1], "Tmax"], 32.0, rtol=0, atol=1e-12)
     np.testing.assert_allclose(
-        ds.loc[day1[-1], "HDD3_Tmean"], df_forcing.loc[day1, "Tair"].mean(), rtol=1e-12
+        ds.loc[day1[-1], "Tmean"], df_forcing.loc[day1, "Tair"].mean(), rtol=1e-12
     )
-    np.testing.assert_allclose(ds.loc[day1[-1], "P_day"], 6.0, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(ds.loc[day1[-1], "Rain_daily"], 6.0, rtol=0, atol=1e-12)
     np.testing.assert_allclose(ds.loc[day1[-1], "DLHrs"], 10.0 / 12.0, rtol=0, atol=1e-12)
 
     # Day 2 must reset cleanly with zero carryover from hot Day 1
     np.testing.assert_allclose(ds.loc[day2[-1], "Tmin"], 4.0, rtol=0, atol=1e-12)
     np.testing.assert_allclose(ds.loc[day2[-1], "Tmax"], 8.0, rtol=0, atol=1e-12)
     np.testing.assert_allclose(
-        ds.loc[day2[-1], "HDD3_Tmean"], df_forcing.loc[day2, "Tair"].mean(), rtol=1e-12
+        ds.loc[day2[-1], "Tmean"], df_forcing.loc[day2, "Tair"].mean(), rtol=1e-12
     )
-    np.testing.assert_allclose(ds.loc[day2[-1], "P_day"], 1.5, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(ds.loc[day2[-1], "Rain_daily"], 1.5, rtol=0, atol=1e-12)
     np.testing.assert_allclose(ds.loc[day2[-1], "DLHrs"], 4.0 / 12.0, rtol=0, atol=1e-12)
 
     # Day 3 (Feb 1) must capture midnight-straddling 00:02 rain cleanly
     np.testing.assert_allclose(ds.loc[day3[-1], "Tmin"], 12.0, rtol=0, atol=1e-12)
     np.testing.assert_allclose(ds.loc[day3[-1], "Tmax"], 16.0, rtol=0, atol=1e-12)
-    np.testing.assert_allclose(ds.loc[day3[-1], "P_day"], 3.25, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(ds.loc[day3[-1], "Rain_daily"], 3.25, rtol=0, atol=1e-12)
 
     # Daily coverage metadata must align with offset-grid day ownership
     cov = output.df.attrs["supy_output_daily_coverage_s"]
@@ -515,11 +515,11 @@ def test_offset_timestep_grid_resets_dailystate_each_day(_offset_grid_run):
 def test_offset_timestep_grid_resamples_and_saves_consistently_across_groups(
     tmp_path, _offset_grid_run
 ):
-    """Offset-grid DailyState.P_day and SUEWS.Rain agree on 1D, 1ME, and saved output."""
+    """Offset-grid DailyState.Rain_daily and SUEWS.Rain agree on 1D, 1ME, and saved output."""
     output, _, _ = _offset_grid_run
 
     # Daily resampling must place Jan 30, Jan 31, Feb 01 on closing midnights
-    # (Jan 31, Feb 01, Feb 02 00:00) and keep DailyState.P_day == SUEWS.Rain.
+    # (Jan 31, Feb 01, Feb 02 00:00) and keep DailyState.Rain_daily == SUEWS.Rain.
     daily = output.resample("1D").df.xs(1, level="grid")
     daily_ds = daily["DailyState"].dropna(how="all")
     expected_daily = pd.DatetimeIndex([
@@ -530,11 +530,11 @@ def test_offset_timestep_grid_resamples_and_saves_consistently_across_groups(
     assert daily_ds.index.equals(expected_daily)
     assert daily["SUEWS"].index.equals(expected_daily)
     np.testing.assert_allclose(
-        daily_ds["P_day"].to_numpy(), [6.0, 1.5, 3.25], rtol=0, atol=1e-12
+        daily_ds["Rain_daily"].to_numpy(), [6.0, 1.5, 3.25], rtol=0, atol=1e-12
     )
     np.testing.assert_allclose(
         daily["SUEWS", "Rain"].to_numpy(),
-        daily_ds["P_day"].to_numpy(),
+        daily_ds["Rain_daily"].to_numpy(),
         rtol=0,
         atol=1e-12,
     )
@@ -549,11 +549,11 @@ def test_offset_timestep_grid_resamples_and_saves_consistently_across_groups(
     expected_monthly = pd.DatetimeIndex(["2012-01-31", "2012-02-29"], freq="ME")
     assert monthly_ds.index.equals(expected_monthly)
     np.testing.assert_allclose(
-        monthly_ds["P_day"].to_numpy(), [7.5, 3.25], rtol=0, atol=1e-12
+        monthly_ds["Rain_daily"].to_numpy(), [7.5, 3.25], rtol=0, atol=1e-12
     )
     np.testing.assert_allclose(
         monthly["SUEWS", "Rain"].to_numpy(),
-        monthly_ds["P_day"].to_numpy(),
+        monthly_ds["Rain_daily"].to_numpy(),
         rtol=0,
         atol=1e-12,
     )
@@ -569,7 +569,7 @@ def test_offset_timestep_grid_resamples_and_saves_consistently_across_groups(
     assert list(df_txt["Hour"]) == [0, 0, 0]
     assert list(df_txt["Min"]) == [0, 0, 0]
     np.testing.assert_allclose(
-        df_txt["P_day"].to_numpy(), [6.0, 1.5, 3.25], rtol=0, atol=1e-4
+        df_txt["Rain_daily"].to_numpy(), [6.0, 1.5, 3.25], rtol=0, atol=1e-4
     )
 
 

@@ -56,6 +56,7 @@ from .constants import SEC_PER_HOUR
 from .data_model import RefValue
 from .data_model.core import SUEWSConfig
 from .data_model.core.model import OutputControl, check_stream_chunk
+from .data_model.output.former_names import former_name_hint
 
 # Import new OOP classes
 from .suews_checkpoint import SUEWSCheckpoint, validate_checkpoint_continuity
@@ -2513,10 +2514,14 @@ class SUEWSSimulation:
         # Check if variable exists in results
         all_vars = self._df_output.columns.get_level_values("var").unique()
         if var_name not in all_vars:
+            hint = former_name_hint(var_name, group)
             raise ValueError(
                 f"Variable '{var_name}' not found. "
-                f"Available variables: {', '.join(all_vars[:10])}"
-                + ("..." if len(all_vars) > 10 else "")
+                + (
+                    hint
+                    or f"Available variables: {', '.join(all_vars[:10])}"
+                    + ("..." if len(all_vars) > 10 else "")
+                )
             )
 
         # Check if variable appears in multiple groups
@@ -2535,9 +2540,10 @@ class SUEWSSimulation:
                     f"Specify group parameter (e.g., group='{matching_groups[0]}')"
                 )
             elif group not in matching_groups:
+                hint = former_name_hint(var_name, group)
                 raise ValueError(
                     f"Variable '{var_name}' not found in group '{group}'. "
-                    f"Available groups for this variable: {', '.join(matching_groups)}"
+                    + (hint or f"Available groups for this variable: {', '.join(matching_groups)}")
                 )
             # Extract from specified group
             result = self._df_output.xs(

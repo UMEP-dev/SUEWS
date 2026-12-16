@@ -67,7 +67,7 @@ def _dailystate_frame(p_day_by_day, hdd_tmean_by_day, *, include_suews=True):
     cols = []
     if include_suews:
         cols.extend([("SUEWS", "Rain"), ("SUEWS", "QH"), ("SUEWS", "State")])
-    cols.extend([("DailyState", "P_day"), ("DailyState", "HDD3_Tmean")])
+    cols.extend([("DailyState", "Rain_daily"), ("DailyState", "Tmean")])
     columns = pd.MultiIndex.from_tuples(cols, names=["group", "var"])
 
     n_per_grid = len(dates)
@@ -90,8 +90,8 @@ def _dailystate_frame(p_day_by_day, hdd_tmean_by_day, *, include_suews=True):
         p_day_series[pos] = p_val
         hdd_series[pos] = hdd_val
 
-    df["DailyState", "P_day"] = np.concatenate([p_day_series, p_day_series * 2.0])
-    df["DailyState", "HDD3_Tmean"] = np.concatenate([hdd_series, hdd_series * 2.0])
+    df["DailyState", "Rain_daily"] = np.concatenate([p_day_series, p_day_series * 2.0])
+    df["DailyState", "Tmean"] = np.concatenate([hdd_series, hdd_series * 2.0])
     return df
 
 
@@ -209,16 +209,16 @@ def test_downsampling_preserves_missing_sums_means_and_last_values():
 
 
 def test_dailystate_resampling_preserves_missing_sums_and_last_states():
-    """DailyState keeps all-missing P_day as NaN and propagates partial-day LAST NaNs."""
+    """DailyState keeps all-missing Rain_daily as NaN and propagates partial-day LAST NaNs."""
     # ARRANGE: 10 days -> 5 two-day bins (2024-01-03, 01-05, 01-07, 01-09, 01-11).
-    # - Bin 0 (Days 1-2): P_day all-NaN -> NaN (never 0.0); HDD3_Tmean -> last (14.0).
-    # - Bin 1 (Days 3-4): Day 3 has genuine P_day=0.0; Day 4 is all-NaN and dropped
+    # - Bin 0 (Days 1-2): Rain_daily all-NaN -> NaN (never 0.0); Tmean -> last (14.0).
+    # - Bin 1 (Days 3-4): Day 3 has genuine Rain_daily=0.0; Day 4 is all-NaN and dropped
     #   by dropna(how="all"), leaving Day 3's genuine 0.0 and 16.0.
-    # - Bin 2 (Days 5-6): Day 6 is partial-NaN (P_day=2.5, HDD3_Tmean=NaN), so it
-    #   survives dropna(how="all"): P_day sums to 4.0 and LAST HDD3_Tmean is NaN
+    # - Bin 2 (Days 5-6): Day 6 is partial-NaN (Rain_daily=2.5, Tmean=NaN), so it
+    #   survives dropna(how="all"): Rain_daily sums to 4.0 and LAST Tmean is NaN
     #   (not backfilled with Day 5's 18.0).
     # - Bin 3 (Days 7-8): interior all-NaN DailyState gap -> NaN (never 0.0).
-    # - Bin 4 (Days 9-10): mixed NaN + 3.5 -> P_day=3.5; HDD3_Tmean -> last (26.0).
+    # - Bin 4 (Days 9-10): mixed NaN + 3.5 -> Rain_daily=3.5; Tmean -> last (26.0).
     p_day = [
         np.nan,
         np.nan,
@@ -249,7 +249,7 @@ def test_dailystate_resampling_preserves_missing_sums_and_last_states():
     df_daily = SUEWSOutput(df_output, pd.DataFrame()).resample("D").df
     df_2d = SUEWSOutput(df_output, pd.DataFrame()).resample("2D").df
 
-    # ASSERT (1-day): partial-NaN days survive; all-missing P_day stays NaN.
+    # ASSERT (1-day): partial-NaN days survive; all-missing Rain_daily stays NaN.
     # Day D is labelled D+1 00:00 (closed="right", label="right").
     daily_dates = pd.date_range("2024-01-02", periods=10, freq="D")
     for grid, scale in ((1, 1.0), (2, 2.0)):
@@ -257,16 +257,16 @@ def test_dailystate_resampling_preserves_missing_sums_and_last_states():
         expected_p = np.asarray(p_day, dtype=float) * scale
         expected_hdd = np.asarray(hdd_tmean, dtype=float) * scale
         np.testing.assert_array_equal(
-            np.isnan(ds_daily["P_day"].to_numpy()), np.isnan(expected_p)
+            np.isnan(ds_daily["Rain_daily"].to_numpy()), np.isnan(expected_p)
         )
         np.testing.assert_allclose(
-            ds_daily["P_day"].to_numpy(), expected_p, equal_nan=True
+            ds_daily["Rain_daily"].to_numpy(), expected_p, equal_nan=True
         )
         np.testing.assert_array_equal(
-            np.isnan(ds_daily["HDD3_Tmean"].to_numpy()), np.isnan(expected_hdd)
+            np.isnan(ds_daily["Tmean"].to_numpy()), np.isnan(expected_hdd)
         )
         np.testing.assert_allclose(
-            ds_daily["HDD3_Tmean"].to_numpy(), expected_hdd, equal_nan=True
+            ds_daily["Tmean"].to_numpy(), expected_hdd, equal_nan=True
         )
 
     # ASSERT (2-day): all-missing sums, genuine zeroes, trailing LAST NaNs, and
@@ -279,14 +279,14 @@ def test_dailystate_resampling_preserves_missing_sums_and_last_states():
         exp_p = expected_2d_p * scale
         exp_hdd = expected_2d_hdd * scale
         np.testing.assert_array_equal(
-            np.isnan(ds_2d["P_day"].to_numpy()), np.isnan(exp_p)
+            np.isnan(ds_2d["Rain_daily"].to_numpy()), np.isnan(exp_p)
         )
-        np.testing.assert_allclose(ds_2d["P_day"].to_numpy(), exp_p, equal_nan=True)
+        np.testing.assert_allclose(ds_2d["Rain_daily"].to_numpy(), exp_p, equal_nan=True)
         np.testing.assert_array_equal(
-            np.isnan(ds_2d["HDD3_Tmean"].to_numpy()), np.isnan(exp_hdd)
+            np.isnan(ds_2d["Tmean"].to_numpy()), np.isnan(exp_hdd)
         )
         np.testing.assert_allclose(
-            ds_2d["HDD3_Tmean"].to_numpy(), exp_hdd, equal_nan=True
+            ds_2d["Tmean"].to_numpy(), exp_hdd, equal_nan=True
         )
 
 
@@ -305,8 +305,8 @@ def test_all_missing_dailystate_never_fabricates_zeroes():
     )
     df_combined_resampled = SUEWSOutput(df_combined, pd.DataFrame()).resample("D").df
     assert not df_combined_resampled.empty
-    assert df_combined_resampled["DailyState", "P_day"].isna().all()
-    assert df_combined_resampled["DailyState", "HDD3_Tmean"].isna().all()
+    assert df_combined_resampled["DailyState", "Rain_daily"].isna().all()
+    assert df_combined_resampled["DailyState", "Tmean"].isna().all()
 
 
 def test_resample_contract_diverges_from_naive_pandas_sum_and_last():
@@ -426,7 +426,7 @@ def _calendar_suews_series(masks):
 
 
 def _calendar_dailystate_series(masks, is_record):
-    """Return DailyState P_day and HDD3_Tmean on the 00:00 record rows."""
+    """Return DailyState Rain_daily and Tmean on the 00:00 record rows."""
     is_jan, is_feb = masks["Jan"], masks["Feb"]
     ramp = 0.5 + 0.25 * np.arange(len(is_jan))
     feb_records = np.flatnonzero(is_feb & is_record)
@@ -440,7 +440,7 @@ def _calendar_dailystate_series(masks, is_record):
     hdd[is_jan & is_record] = 5.0 + ramp[is_jan & is_record]
     hdd[feb_records[:-1]] = 30.0 - ramp[feb_records[:-1]] / 10.0
     hdd[feb_end] = np.nan  # Feb closing record missing after valid ones
-    return {("DailyState", "P_day"): p_day, ("DailyState", "HDD3_Tmean"): hdd}
+    return {("DailyState", "Rain_daily"): p_day, ("DailyState", "Tmean"): hdd}
 
 
 def _calendar_frame():
@@ -457,9 +457,9 @@ def _calendar_frame():
       NaN except one genuine 0.0.
     - State (last): Jan endpoint missing after a valid row; Feb varying with
       gaps and a valid endpoint; Mar all-NaN.
-    - DailyState P_day (sum): Jan all-NaN; Feb varying with gaps and a valid
+    - DailyState Rain_daily (sum): Jan all-NaN; Feb varying with gaps and a valid
       closing record; Mar all-NaN.
-    - DailyState HDD3_Tmean (last): Jan valid throughout; Feb closing record
+    - DailyState Tmean (last): Jan valid throughout; Feb closing record
       missing after valid ones; Mar all-NaN.
     """
     dates = pd.date_range("2024-01-01 01:00", "2024-04-01 00:00", freq="1h")
@@ -515,8 +515,8 @@ def test_calendar_resampling_preserves_missing_sums_means_and_last_values(freq, 
         ("SUEWS", "Rain"): "sum",
         ("SUEWS", "QH"): "mean",
         ("SUEWS", "State"): "last",
-        ("DailyState", "P_day"): "sum",
-        ("DailyState", "HDD3_Tmean"): "last",
+        ("DailyState", "Rain_daily"): "sum",
+        ("DailyState", "Tmean"): "last",
     }
     expected_g1 = {
         col: _expected_by_month(series[col], masks, rule) for col, rule in rules.items()

@@ -1583,7 +1583,7 @@ fn production_multiline_batch_matches_step_by_step_reference() {
         obs_e.batch_output[2][17],
         rows_e[0].rain + rows_e[1].rain + rows_e[2].rain,
         1e-12,
-        "Case 1E row 2 (D+1 00:00) populated DailyState P_day",
+        "Case 1E row 2 (D+1 00:00) populated DailyState Rain_daily",
     );
     assert_wall_final_matches_ref(&obs_c, "Case 1C");
     assert_wall_final_matches_ref(&obs_d, "Case 1D");

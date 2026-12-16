@@ -55,16 +55,16 @@ def test_dailystate_aligns_with_suews_at_hourly_daily_and_monthly(
     # Hourly: day D's DailyState lands on D+1 00:00 alongside SUEWS (23:00, 00:00],
     # never on 23:00 alongside SUEWS (22:00, 23:00].
     hourly = output.resample("h").df.droplevel("grid")
-    ds_h = hourly["DailyState", "P_day"].dropna()
+    ds_h = hourly["DailyState", "Rain_daily"].dropna()
     assert ds_h.index.equals(expected_days)
     assert hourly.loc[expected_days, ("SUEWS", "Rain")].notna().all()
-    assert pd.isna(hourly.loc["2012-01-01 23:00", ("DailyState", "P_day")])
+    assert pd.isna(hourly.loc["2012-01-01 23:00", ("DailyState", "Rain_daily")])
     assert pd.Timestamp("2012-01-01 00:00") not in hourly.index
 
     # Daily: SUEWS and DailyState have identical timestamps (no extra Jan 1 row).
     daily = output.resample("D").df.droplevel("grid")
     assert daily.index.equals(expected_days)
-    assert daily["DailyState", "P_day"].notna().all()
+    assert daily["DailyState", "Rain_daily"].notna().all()
     assert daily["SUEWS", "Rain"].notna().all()
     assert pd.Timestamp("2012-01-01 00:00") not in daily.index
 
@@ -72,10 +72,10 @@ def test_dailystate_aligns_with_suews_at_hourly_daily_and_monthly(
     monthly = output.resample("ME").df.droplevel("grid")
     expected_month = pd.DatetimeIndex(["2012-01-31"])
     assert monthly.index.equals(expected_month)
-    assert monthly["DailyState", "P_day"].notna().all()
+    assert monthly["DailyState", "Rain_daily"].notna().all()
     assert monthly["SUEWS", "Rain"].notna().all()
-    assert monthly.loc["2012-01-31", ("DailyState", "P_day")] == pytest.approx(
-        daily["DailyState", "P_day"].sum()
+    assert monthly.loc["2012-01-31", ("DailyState", "Rain_daily")] == pytest.approx(
+        daily["DailyState", "Rain_daily"].sum()
     )
 
 
@@ -97,7 +97,7 @@ def test_text_parquet_and_streamed_parquet_share_dailystate_labels(
     )
     ds_txt_path = next(p for p in txt_paths if p.name.endswith("_DailyState.txt"))
     assert _read_txt_timestamps(ds_txt_path).equals(expected_days)
-    txt_p_day = pd.read_csv(ds_txt_path, sep=r"\s+")["P_day"].to_numpy()
+    txt_p_day = pd.read_csv(ds_txt_path, sep=r"\s+")["Rain_daily"].to_numpy()
 
     # 2. Unstreamed Parquet writer
     with warnings.catch_warnings():
@@ -106,7 +106,7 @@ def test_text_parquet_and_streamed_parquet_share_dailystate_labels(
     df_pq = pd.read_parquet(
         next(p for p in pq_paths if p.name.endswith("_output.parquet"))
     ).droplevel("grid")
-    pq_ds = df_pq["DailyState", "P_day"].dropna()
+    pq_ds = df_pq["DailyState", "Rain_daily"].dropna()
     assert pq_ds.index.equals(expected_days)
     assert df_pq.loc[expected_days, ("SUEWS", "Rain")].notna().all()
     if freq_s == 86400:
@@ -124,7 +124,7 @@ def test_text_parquet_and_streamed_parquet_share_dailystate_labels(
     sim_stream.run(start_date="2012-01-01", end_date="2012-01-03")
     [stream_folder] = (tmp_path / "streamed").glob("*SUEWS_output*.parquet")
     df_stream = pd.read_parquet(stream_folder).sort_index().droplevel("grid")
-    stream_ds = df_stream["DailyState", "P_day"].dropna()
+    stream_ds = df_stream["DailyState", "Rain_daily"].dropna()
     assert stream_ds.index.equals(expected_days)
     assert df_stream.index.equals(df_pq.index)
     assert df_stream.loc[expected_days, ("SUEWS", "Rain")].notna().all()
@@ -149,8 +149,8 @@ def test_streamed_parquet_keeps_dailystate_columns_on_partial_day(tmp_path):
     [stream_folder] = dir_stream.glob("*SUEWS_output*.parquet")
     saved = pd.read_parquet(stream_folder).sort_index().droplevel("grid")
     assert saved.index.equals(pd.DatetimeIndex(["2012-01-01 01:00"]))
-    assert ("DailyState", "P_day") in saved.columns
-    assert saved["DailyState", "P_day"].isna().all()
+    assert ("DailyState", "Rain_daily") in saved.columns
+    assert saved["DailyState", "Rain_daily"].isna().all()
     assert saved["SUEWS", "Rain"].notna().all()
 
 
@@ -167,13 +167,13 @@ def test_tz_aware_chained_multiday_resample_matches_direct(tz, start, end, rule)
     idx = pd.date_range(start, end, freq="5min", tz=tz)
     mi = pd.MultiIndex.from_product([[1], idx], names=["grid", "datetime"])
     cols = pd.MultiIndex.from_tuples(
-        [("SUEWS", "Rain"), ("DailyState", "P_day")], names=["group", "var"]
+        [("SUEWS", "Rain"), ("DailyState", "Rain_daily")], names=["group", "var"]
     )
     df = pd.DataFrame(np.nan, index=mi, columns=cols)
     df["SUEWS", "Rain"] = np.linspace(0.1, 1.0, len(idx))
     daily_marks = idx[(idx.hour == 23) & (idx.minute == 55)]
     for pos, mark in enumerate(daily_marks, start=1):
-        df.loc[(1, mark), ("DailyState", "P_day")] = float(pos * 10)
+        df.loc[(1, mark), ("DailyState", "Rain_daily")] = float(pos * 10)
     df.attrs["supy_output_daily_coverage_s"] = {
         f"1|{mark.isoformat()}": 86400.0 for mark in daily_marks
     }
@@ -205,7 +205,7 @@ def test_native_timestep_parquet_keeps_kernel_stamp_while_text_is_daily(
 
     # Native output.df itself emits day D's DailyState at D+1 00:00.
     assert (
-        output.df.droplevel("grid")["DailyState", "P_day"]
+        output.df.droplevel("grid")["DailyState", "Rain_daily"]
         .dropna()
         .index.equals(expected_daily)
     )
@@ -217,7 +217,7 @@ def test_native_timestep_parquet_keeps_kernel_stamp_while_text_is_daily(
     df_pq = pd.read_parquet(
         next(p for p in pq_paths if p.name.endswith("_output.parquet"))
     ).droplevel("grid")
-    assert df_pq["DailyState", "P_day"].dropna().index.equals(expected_daily)
+    assert df_pq["DailyState", "Rain_daily"].dropna().index.equals(expected_daily)
 
     # Streamed Parquet at native 300 s agrees with unstreamed Parquet and output.df.
     sim = SUEWSSimulation.from_sample_data()
@@ -231,7 +231,7 @@ def test_native_timestep_parquet_keeps_kernel_stamp_while_text_is_daily(
     sim.run(start_date="2012-01-01", end_date="2012-01-03")
     [stream_folder] = (tmp_path / "stream300").glob("*SUEWS_output*.parquet")
     df_stream = pd.read_parquet(stream_folder).sort_index().droplevel("grid")
-    assert df_stream["DailyState", "P_day"].dropna().index.equals(expected_daily)
+    assert df_stream["DailyState", "Rain_daily"].dropna().index.equals(expected_daily)
 
     # Text DailyState is always a daily (86400 s) file labelled D+1 00:00.
     txt_paths = output.save(

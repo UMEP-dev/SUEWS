@@ -70,7 +70,12 @@ subsequent `SUEWS` column ordinals by one while leaving all remaining column
 names, units, levels and values unchanged. Output contract `4.0.1` states in
 the description of every STEBBS `_FA` column that it is a flux per building
 footprint area, as the kernel computes it; every name, unit, group, ordinal,
-level and value is unchanged. A group is covered when that group is
+level and value is unchanged. Output contract `5.0.0` renames four
+DailyState columns in place (breaking change): `HDD3_Tmean` to `Tmean`,
+`HDD4_T5d` to `Tmean_5d`, `P_day` to `Rain_daily` and `DaysSR` to
+`DaysSinceRain`, with descriptions that state what each holds; ordinals, units,
+levels and values are unchanged. `former_names.py` maps each retired name to its
+replacement so that a lookup of the old name names the new one. A group is covered when that group is
 present; the contract does not promise that every optional group is emitted by
 every run.
 

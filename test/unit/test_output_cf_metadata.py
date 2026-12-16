@@ -212,6 +212,33 @@ def test_only_stebbs_footprint_basis_descriptions_change_from_4_0_0():
     assert restored == v400
 
 
+DAILYSTATE_RENAMES_5_0_0 = {
+    "HDD3_Tmean": "Tmean",
+    "HDD4_T5d": "Tmean_5d",
+    "P_day": "Rain_daily",
+    "DaysSR": "DaysSinceRain",
+}
+
+
+def test_only_dailystate_renames_change_from_4_0_1():
+    """5.0.0 renames four DailyState columns in place and rewrites their descriptions; nothing else changes (gh#2816)."""
+    artefacts = importlib.resources.files("supy.data_model.output").joinpath("artefacts")
+    v401 = json.loads(artefacts.joinpath("4.0.1/catalogue.json").read_text(encoding="utf-8"))
+    current = json.loads(artefacts.joinpath("5.0.0/catalogue.json").read_text(encoding="utf-8"))
+
+    assert {k: v for k, v in current.items() if k != "variables"} == {
+        k: v for k, v in v401.items() if k != "variables"
+    }
+    assert len(current["variables"]) == len(v401["variables"])
+    for before, after in zip(v401["variables"], current["variables"]):
+        if before["group"] == "DailyState" and before["name"] in DAILYSTATE_RENAMES_5_0_0:
+            assert after["name"] == DAILYSTATE_RENAMES_5_0_0[before["name"]]
+            assert {k for k in before if before[k] != after[k]} == {"name", "description"}
+            assert f"formerly {before['name']}" in after["description"]
+        else:
+            assert after == before
+
+
 @pytest.mark.parametrize("name", ["Tg", "Tw"])
 def test_beers_surface_temperature_excess_is_a_difference(name):
     """BEERS reports surface excess above air temperature, not surface temperature."""
@@ -270,8 +297,8 @@ def test_unknown_cf_metadata_is_rejected(invalid):
     [
         ("HDD1_h", "time: mean", "temperature: difference"),
         ("HDD2_c", "time: mean", "temperature: difference"),
-        ("HDD3_Tmean", "time: mean", "temperature: on_scale"),
-        ("P_day", "time: sum", None),
+        ("Tmean", "time: mean", "temperature: on_scale"),
+        ("Rain_daily", "time: sum", None),
         ("DLHrs", "time: sum", None),
         ("Tmin", "time: minimum", "temperature: on_scale"),
         ("Tmax", "time: maximum", "temperature: on_scale"),
@@ -284,7 +311,7 @@ def test_daily_statistics_describe_the_producer(name, method, temperature):
         for v in OUTPUT_REGISTRY.variables
         if v.group == "DailyState" and v.name == name
     )
-    assert variable.aggregation == ("S" if name == "P_day" else "L")
+    assert variable.aggregation == ("S" if name == "Rain_daily" else "L")
     assert variable.cell_methods == method
     assert variable.units_metadata == temperature
 

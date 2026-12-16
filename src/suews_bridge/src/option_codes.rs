@@ -281,6 +281,101 @@ impl TryFrom<i32> for EhcStabilityControl {
     }
 }
 
+/// `RoughLenMomMethod`, mirroring `Z0M_*`. Code 5 is reserved and has no
+/// kernel scheme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum MomentumRoughnessMethod {
+    Fixed = 1,
+    Variable = 2,
+    Macdonald = 3,
+    LambdapDependent = 4,
+}
+
+impl MomentumRoughnessMethod {
+    pub const fn as_i32(self) -> i32 {
+        self as i32
+    }
+}
+
+/// `RoughLenHeatMethod`, mirroring `Z0H_*`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum HeatRoughnessMethod {
+    Brutsaert = 1,
+    Kawai = 2,
+    VoogtGrimmond = 3,
+    Kanda = 4,
+    Adaptive = 5,
+}
+
+impl HeatRoughnessMethod {
+    pub const fn as_i32(self) -> i32 {
+        self as i32
+    }
+}
+
+/// `StabilityMethod`, mirroring `STABILITY_*`. Codes 0 and 1 are reserved
+/// and have no kernel scheme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum StabilityMethod {
+    Hoegstrom = 2,
+    CampbellNorman = 3,
+    BusingerHoegstrom = 4,
+    ChengBrutsaert = 5,
+}
+
+impl StabilityMethod {
+    pub const fn as_i32(self) -> i32 {
+        self as i32
+    }
+}
+
+/// `RSLMethod`, mirroring `RSL_METHOD_*`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum RslMethod {
+    Most = 0,
+    Rst = 1,
+    Variable = 2,
+}
+
+impl RslMethod {
+    pub const fn as_i32(self) -> i32 {
+        self as i32
+    }
+}
+
+/// `RSLLevel`, mirroring `RSL_LEVEL_*`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum RslLevel {
+    None = 0,
+    Basic = 1,
+    Detailed = 2,
+}
+
+impl RslLevel {
+    pub const fn as_i32(self) -> i32 {
+        self as i32
+    }
+}
+
+/// `FAIMethod`, mirroring `FAI_*`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum FaiMethod {
+    Observed = 0,
+    Modelled = 1,
+}
+
+impl FaiMethod {
+    pub const fn as_i32(self) -> i32 {
+        self as i32
+    }
+}
+
 /// Whether the storage scheme uses DyOHM on any surface.
 pub fn is_dyohm(code: i32) -> bool {
     matches!(

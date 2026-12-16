@@ -117,10 +117,9 @@ development version like any other version label: parts of a streamed
 dataset written under different versions, development or not, are refused as
 a mixed dataset, which the per-change counter makes reliable.
 
-The versions frozen before development versions existed (forcing ``1.0.0`` to
-``2.1.0``, output ``1.0.0`` to ``4.0.1``) were each frozen by the pull request
-that changed the contract, and none of them shipped in a formal SuPy release.
-They remain frozen and immutable.
+The versions frozen before development versions came into use were each
+frozen by the pull request that changed the contract, and none of them
+shipped in a formal SuPy release. They remain frozen and immutable.
 
 Version histories
 -----------------

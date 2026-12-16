@@ -39,6 +39,7 @@ from supy.data_model.configuration import (
     CURRENT_SCHEMA_VERSION,
     update_yaml_schema_version,
 )
+from supy.data_model.configuration.frozen_schema import matching_releases
 from supy.data_model.configuration.migration import SchemaMigrator
 from supy.data_model.core import (
     _yaml_io,  # ruff: ignore[import-private-name]
@@ -1256,6 +1257,25 @@ def test_compound_duplicate():
     assert caught.value.duplicate_mark.column == 24
 
 
+@pytest.fixture
+def release_matchers(request):
+    """Compile every release's input matcher before an unlabelled migrator case.
+
+    ``SchemaMigrator`` given a document with no ``schema_version`` tests it
+    against every release, and the first such call in a process compiles all
+    of their input schemas (about 10 CPU-s here, 20 on the CI reference
+    runner; cached per process afterwards). That cost belongs to the cache,
+    not to the case that reaches it first on its xdist worker, so it is paid
+    here, in fixture setup. Only those cases ask for it: no other test in
+    this file compiles more than one release, and the tests with a short
+    ``timeout`` never pay it.
+    """
+    params = request.node.callspec.params
+    if params["route"] == "migrator" and params["label"] is None:
+        matching_releases({}, None)
+
+
+@pytest.mark.usefixtures("release_matchers")
 @pytest.mark.parametrize("label", ["2026.5", CURRENT_SCHEMA_VERSION, None])
 @pytest.mark.parametrize("output", [None, "x", [], {"dir": "new"}])
 @pytest.mark.parametrize("reverse", [False, True])

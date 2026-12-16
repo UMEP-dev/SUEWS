@@ -14,7 +14,8 @@ use module_c_api_common, only: &
    SUEWS_CAPI_OK, SUEWS_CAPI_BAD_BUFFER, SUEWS_CAPI_BAD_STATE, &
    copy_to_c_buffer
 use module_c_api_config, only: SUEWS_CAPI_CONFIG_LEN
-use module_ctrl_const_options, only: STEBBS_DEFAULT, STEBBS_PROVIDED
+use module_ctrl_const_options, only: EHC_COUPLING_EXPLICIT, EHC_COUPLING_IMPLICIT, &
+   EHC_STABILITY_OFF, EHC_STABILITY_RELAX, EHC_STABILITY_SECANT, STEBBS_DEFAULT, STEBBS_PROVIDED
 use module_ctrl_const_allocate, only: ncolumnsDataOutSUEWS, nspec, nsurf, nvegsurf, &
    ncolumnsDataOutSnow, ncolumnsDataOutBEERS, ncolumnsDataOutESTM, ncolumnsDataOutEHC, &
    ncolumnsDataOutDailyState, ncolumnsDataOutRSL, ncolumnsDataOutDebug, &
@@ -1320,7 +1321,8 @@ subroutine unpack_config(flat, n_flat, config, err)
    end if
 
    if (.not. ieee_is_finite(flat(25)) .or. &
-       (flat(25)/=0.0_c_double .and. flat(25)/=1.0_c_double)) then
+       (flat(25)/=real(EHC_COUPLING_EXPLICIT, c_double) .and. &
+        flat(25)/=real(EHC_COUPLING_IMPLICIT, c_double))) then
       err = SUEWS_CAPI_BAD_STATE
       return
    end if
@@ -1330,7 +1332,9 @@ subroutine unpack_config(flat, n_flat, config, err)
       return
    end if
    if (.not. ieee_is_finite(flat(29)) .or. &
-       (flat(29)/=0.0_c_double .and. flat(29)/=1.0_c_double .and. flat(29)/=2.0_c_double)) then
+       (flat(29)/=real(EHC_STABILITY_OFF, c_double) .and. &
+        flat(29)/=real(EHC_STABILITY_RELAX, c_double) .and. &
+        flat(29)/=real(EHC_STABILITY_SECANT, c_double))) then
       err = SUEWS_CAPI_BAD_STATE
       return
    end if

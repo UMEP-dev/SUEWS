@@ -1605,13 +1605,12 @@ def _holds_index(node: Any, part: Any) -> bool:
 def _is_union_arm(part: Any, node: Any, *, last: bool, error_type: str | None) -> bool:
     """Return whether *part* names a union arm rather than a key of *node*.
 
-    *part* is known not to be a key of *node*. Below a scalar there are no
-    keys, only arm names. Below a mapping, the one key Pydantic names that
-    the input lacks is a missing field, reported at the end of the location.
+    *part* is known not to be a key of *node*. Below a scalar or a list
+    there are no named keys, only arm names (a list given where a single
+    value belongs). Below a mapping, the one key Pydantic names that the
+    input lacks is a missing field, reported at the end of the location.
     """
     if not isinstance(part, str):
-        return False
-    if isinstance(node, list):
         return False
     if not isinstance(node, Mapping):
         return True

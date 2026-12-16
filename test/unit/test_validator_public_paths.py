@@ -236,6 +236,17 @@ def _site_props(**props: Any) -> dict[str, Any]:
             _site_props(height={"value": [1.0, "abc"]}),
             "sites[0].properties.height.value[1]",
         ),
+        # A list given where a single value belongs: every arm is dropped.
+        (
+            ("sites", 0, "properties", "lat", "RefValue[float]"),
+            _site_props(lat=[1, 2]),
+            "sites[0].properties.lat",
+        ),
+        (
+            ("sites", 0, "properties", "lat", "float"),
+            _site_props(lat=[1, 2]),
+            "sites[0].properties.lat",
+        ),
         # A primitive arm tried on a mapping the user wrote.
         (
             ("model", "control", "tstep", "int"),

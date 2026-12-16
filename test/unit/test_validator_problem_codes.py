@@ -738,3 +738,53 @@ def test_older_schema_problem_code_follows_the_failing_keyword(tmp_path) -> None
 
     assert sites, findings
     assert {f["code"] for f in sites} == {"value.wrong_type"}, sites
+
+
+def test_empty_setting_under_a_known_scheme_is_absent_not_unknown() -> None:
+    """``{narp: null}`` names a known scheme with an empty body.
+
+    The body's missing setting is an absent field and a body that is not a
+    mapping is ``value.wrong_type``; only a token the scheme does not know is
+    ``scheme.unknown_name``.
+    """
+    cases = (
+        ("net_radiation", {"narp": None}, "field.needed_by_scheme"),
+        ("net_radiation", {"narp": {"ldown": None}}, "field.needed_by_scheme"),
+        ("net_radiation", {"narp": [1]}, "value.wrong_type"),
+        ("storage_heat", {"ohm": "x"}, "value.wrong_type"),
+        ("net_radiation", {"narp": {"ldown": "bogus"}}, "scheme.unknown_name"),
+    )
+    for key, body, expected in cases:
+        doc = _sample()
+        doc["model"]["physics"][key] = body
+
+        report = validate_config(doc, forcing="off", mode="dev")
+        codes = {
+            issue.code
+            for issue in report.issues
+            if issue.rule_id == "invalid_field_value"
+            and issue.yaml_path == f"model.physics.{key}"
+        }
+
+        assert codes == {expected}, (key, body, codes)
+
+
+def test_null_site_entry_is_field_missing() -> None:
+    """An entry of the always-read ``sites`` list left null is ``field.missing``."""
+    doc = _sample()
+    doc["sites"] = [None]
+
+    report = validate_config(doc, forcing="off", mode="dev")
+
+    assert _codes_for(report, "sites[0]") == {"field.missing"}
+
+
+def test_integer_too_large_for_a_float_is_not_finite_on_every_route() -> None:
+    """``lat: 10**400`` is ``value.not_finite`` from the catalogue and the model."""
+    doc = _sample()
+    doc["sites"][0]["properties"]["lat"] = {"value": 10**400}
+    path = "sites[0].properties.lat"
+
+    report = validate_config(doc, forcing="off", mode="dev")
+
+    assert _codes_for(report, path) == {"value.not_finite"}

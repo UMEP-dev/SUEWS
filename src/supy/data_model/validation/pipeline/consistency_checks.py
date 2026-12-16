@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 import logging
-import math
 import os
 import re
 from typing import Any
@@ -24,6 +23,7 @@ from ...core.field_names import folded_leaves
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
 from ...core.physics_families import read_physics_key, read_renamed_key
 from ...core.type import (
+    is_non_finite_value,
     is_ohm_active_for_storage_heat,
 )
 from ..catalogue.rules_core import (
@@ -214,7 +214,9 @@ def pydantic_problem_code(
         return "field.unknown"
     if value is None:
         return absent_field_code(yaml_path or "")
-    if isinstance(value, float) and not math.isfinite(value):
+    if is_non_finite_value(value):
+        # As the catalogue classifier names it: NaN, an infinity, or an
+        # integer too large for a float.
         return "value.not_finite"
     if kind == "finite_number":
         return "value.not_finite"

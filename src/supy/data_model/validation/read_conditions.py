@@ -781,7 +781,8 @@ def _node_pattern(path: str) -> str | None:
     slash-separated as the engine-contract issues write it
     (``sites[0]/properties/lat``) or written relative to its site (``lat``,
     ``paved.emis``). A trailing ``value`` or ``ref`` key that is not itself a
-    field, and the public spellings of the physics switches
+    field, a trailing list index (an entry is read when its list is), and the
+    public spellings of the physics switches
     (``model.physics.leaf_area_index``) name the field they belong to.
     """
     graph = compile_activation_graph()
@@ -798,6 +799,10 @@ def _node_pattern(path: str) -> str | None:
                 if candidate in graph.nodes:
                     return candidate
         if len(segments) > 1 and segments[-1] in _ENTRY_KEYS:
+            segments.pop()
+            continue
+        if len(segments) > 1 and segments[-1] == "*":
+            # An entry of a list (``sites[0]``) is read when its list is.
             segments.pop()
             continue
         return None

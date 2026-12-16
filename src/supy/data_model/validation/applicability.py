@@ -356,6 +356,30 @@ def _switch_code(value: Any, path: str) -> str:
     return switch_value_code(_unwrap_enum_scalar(value), path)
 
 
+def _scheme_body_code(candidate: Any, path: str) -> str:
+    """Name what is wrong with a scheme body written under a scheme name (gh#2870).
+
+    A body such as ``{narp: null}`` or ``{ohm: {include_qf: null}}`` names a
+    known scheme and leaves one of its settings empty, which is an absent
+    field, not an unknown scheme; a body that is not a mapping (``{narp: [1]}``,
+    ``{ohm: "x"}``) is ``value.wrong_type``. Only a token the scheme does not
+    know (``{narp: {ldown: "bogus"}}``) keeps the selector's own code.
+    """
+    if not isinstance(candidate, Mapping):
+        return _switch_code(candidate, path)
+    for scheme, body in candidate.items():
+        body_path = f"{path}.{scheme}"
+        if body is None:
+            return absent_field_code(body_path)
+        if not isinstance(body, Mapping):
+            return "value.wrong_type"
+        for name, setting in body.items():
+            setting = _unwrap_enum_scalar(setting)
+            if setting is None:
+                return absent_field_code(f"{body_path}.{name}")
+    return _switch_code(candidate, path)
+
+
 def _describe_refused_source(
     pattern: str, raw: Any, written_path: str
 ) -> InvalidFieldValue:
@@ -413,7 +437,7 @@ def _check_physics_enum_entry(
             return InvalidFieldValue(
                 written_path,
                 str(exc),
-                code=_switch_code(candidate, written_path),
+                code=_scheme_body_code(candidate, written_path),
             )
     if read_source(pattern, candidate) is REFUSED:
         return _describe_refused_source(pattern, candidate, written_path)

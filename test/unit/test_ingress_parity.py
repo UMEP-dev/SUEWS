@@ -3102,8 +3102,9 @@ def test_r26_historic_weekday_clash():
     [clash] = [i for i in errors if i.rule_id == "spelling_clash"]
     assert clash.yaml_path == "model.physics.snow_use"
     assert "'snow'" in clash.message and "'snow_use'" in clash.message
+    # An integer too large for a float is named as the catalogue names it.
     assert any(
-        i.code == "value.wrong_type"
+        i.code == "value.not_finite"
         and "valid number" in i.message
         and i.yaml_path == "sites[0].properties.irrigation.daywat.monday"
         for i in errors

@@ -15,6 +15,7 @@ MODULE module_ctrl_driver
       BIOCO2_BELLUCCO_GENERAL, EHC_COUPLING_IMPLICIT, EHC_STABILITY_OFF, &
       EHC_STABILITY_SECANT, EMISSIONS_OBSERVED, EMISSIONS_STEBBS, SNOW_DISABLED, SNOW_ENABLED, &
       QF_HEAT_J11, QF_HEAT_L11, QF_HEAT_L11_UPDATED, QF_HEAT_L11_UPDATED_DETAILED, &
+      RSL_LEVEL_BASIC, RSL_LEVEL_DETAILED, RSL_LEVEL_NONE, &
       emissions_has_co2, emissions_qf_basis, &
       emissions_qf_detailed, emissions_uses_bioco2, &
       OHM_QF_EXCLUDE, OHM_QF_INCLUDE, SHM_ANOHM, SHM_DYOHM, &
@@ -1610,7 +1611,7 @@ CONTAINS
                   END IF
 
                   ! choose temperature for anthropogenic heat flux calculation
-                  Tair = MERGE(T_half_bldg_C, MERGE(T2_C, Temp_C, RSLLevel == 1), RSLLevel == 2)
+                  Tair = MERGE(T_half_bldg_C, MERGE(T2_C, Temp_C, RSLLevel == RSL_LEVEL_BASIC), RSLLevel == RSL_LEVEL_DETAILED)
 
                   CALL AnthropogenicEmissions( &
                      CO2PointSource, EmissionsMethod, &
@@ -1874,9 +1875,9 @@ CONTAINS
                   gfunc2 = gfunc_use
 
                   ! Select local air temperature for biogenic CO2 calculations
-                  Tair_local = MERGE(T_half_bldg_C, MERGE(t2_C, Temp_C, RSLLevel == 1), RSLLevel == 2)
+                  Tair_local = MERGE(T_half_bldg_C, MERGE(t2_C, Temp_C, RSLLevel == RSL_LEVEL_BASIC), RSLLevel == RSL_LEVEL_DETAILED)
 
-                  IF ((gsmodel == 1 .OR. gsmodel == 2) .AND. RSLLevel > 0) THEN
+                  IF ((gsmodel == 1 .OR. gsmodel == 2) .AND. RSLLevel > RSL_LEVEL_NONE) THEN
                      CALL cal_AtmMoist( &
                         Tair_local, Press_hPa, avRh, dectime, & ! input:
                         dummy1, dummy2, & ! output:
@@ -1917,7 +1918,7 @@ CONTAINS
                         gfunc2, unused_gs, unused_rs, & ! output:
                         modState)
                      IF (supy_error_flag()) RETURN
-                  ELSEIF ((gsmodel == 1 .OR. gsmodel == 2) .AND. RSLLevel > 0) THEN
+                  ELSEIF ((gsmodel == 1 .OR. gsmodel == 2) .AND. RSLLevel > RSL_LEVEL_NONE) THEN
                      ! Use local temperature for gsmodel 1/2 with RSL diagnostics
                      t2 = Tair_local
                   ELSE
@@ -4530,7 +4531,7 @@ CONTAINS
 
                IF (Diagnose == 1) WRITE (*, *) 'Calling SurfaceResistance...'
                ! CALL SurfaceResistance(id,it)   !qsc and surface resistance out
-               Tair = MERGE(T_half_bldg_C, MERGE(T2_C, Temp_C, RSLLevel == 1), RSLLevel == 2)
+               Tair = MERGE(T_half_bldg_C, MERGE(T2_C, Temp_C, RSLLevel == RSL_LEVEL_BASIC), RSLLevel == RSL_LEVEL_DETAILED)
                CALL SurfaceResistance( &
                   id, it, & ! input:
                   SMDMethod, SnowFrac, sfr_surf, avkdn, Tair, dq, xsmd, vsmd, MaxConductance, &

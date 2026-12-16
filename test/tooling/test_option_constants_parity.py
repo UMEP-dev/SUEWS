@@ -29,7 +29,25 @@ FAMILIES = (
     ("LAI", "LaiMethod", "LAIMethod"),
     ("EHC_COUPLING", "EhcSurfaceCoupling", "EHCSurfaceCoupling"),
     ("EHC_STABILITY", "EhcStabilityControl", "EHCStabilityControl"),
+    ("Z0M", "MomentumRoughnessMethod", "MomentumRoughnessMethod"),
+    ("Z0H", "HeatRoughnessMethod", "HeatRoughnessMethod"),
+    ("STABILITY", "StabilityMethod", "StabilityMethod"),
+    ("RSL_METHOD", "RslMethod", "RSLMethod"),
+    ("RSL_LEVEL", "RslLevel", "RSLLevel"),
+    ("FAI", "FaiMethod", "FAIMethod"),
 )
+
+# Members that exist on only one side, stated so that any change to them
+# fails here. "python_only" are codes the data model lists as reserved and
+# rejects at validation, for which the kernel has no scheme; "kernel_only"
+# are codes the kernel implements but the data model does not list.
+KNOWN_GAPS = {
+    "Z0M": {"python_only": {"alternative": 5}, "kernel_only": {}},
+    "STABILITY": {
+        "python_only": {"notused": 0, "notused2": 1},
+        "kernel_only": {"chengbrutsaert": 5},
+    },
+}
 
 
 def _normalise(name):
@@ -84,7 +102,24 @@ def test_option_codes_match_across_layers(prefix, rust_name, python_name):
             if isinstance(node, ast.Assign)
         }
     assert f_codes
-    assert f_codes == r_codes == p_codes
+    if prefix in KNOWN_GAPS:
+        _assert_codes_match_with_gaps(KNOWN_GAPS[prefix], f_codes, r_codes, p_codes)
+    else:
+        assert f_codes == r_codes == p_codes
+
+
+def _assert_codes_match_with_gaps(gaps, f_codes, r_codes, p_codes):
+    """Fortran and Rust agree exactly; Python differs only by the stated gaps."""
+    python_only = gaps["python_only"]
+    kernel_only = gaps["kernel_only"]
+    assert f_codes == r_codes
+    assert {k: v for k, v in p_codes.items() if k in python_only} == python_only
+    assert {k: v for k, v in f_codes.items() if k in kernel_only} == kernel_only
+    assert not python_only.keys() & f_codes.keys()
+    assert not kernel_only.keys() & p_codes.keys()
+    shared_python = {k: v for k, v in p_codes.items() if k not in python_only}
+    shared_kernel = {k: v for k, v in f_codes.items() if k not in kernel_only}
+    assert shared_python == shared_kernel
 
 
 def _fortran_option_constants(prefix):

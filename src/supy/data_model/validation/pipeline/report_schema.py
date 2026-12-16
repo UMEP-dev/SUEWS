@@ -11,8 +11,8 @@ catalogue (see ``catalogue/rules_core.py``); both share the same
 ``Issue.severity`` strings so consumers do not need to special-case
 which stage produced the issue.
 
-The text reports retain their existing action sections and add a stopping-stage
-line for blocking failures, derived from these structured results. This
+The text reports retain their existing action sections and, when later checks
+never ran, say so in one header line that names no stage. This
 module also writes a JSON sidecar (``<report>.json``) next to every
 ``<report>.txt`` so downstream tooling (MCP, agents, CI) can consume the
 validator output without parsing the human-readable form. The sidecar payload

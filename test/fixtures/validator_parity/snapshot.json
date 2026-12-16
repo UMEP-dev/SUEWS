@@ -338,7 +338,7 @@
    "warnings": [],
    "written": {
     "report_bad_enum_and_sfr.json": "ab50b810af",
-    "report_bad_enum_and_sfr.txt": "06a35c6db1",
+    "report_bad_enum_and_sfr.txt": "a09f2bab48",
     "updated_bad_enum_and_sfr.yml": "cbfb63a9c0"
    }
   },
@@ -612,7 +612,7 @@
    "warnings": [],
    "written": {
     "report_bad_enum_and_sfr.json": "ab50b810af",
-    "report_bad_enum_and_sfr.txt": "06a35c6db1",
+    "report_bad_enum_and_sfr.txt": "a09f2bab48",
     "updated_bad_enum_and_sfr.yml": "cbfb63a9c0"
    }
   },
@@ -886,7 +886,7 @@
    "warnings": [],
    "written": {
     "report_bad_enum_and_sfr.json": "ab50b810af",
-    "report_bad_enum_and_sfr.txt": "06a35c6db1",
+    "report_bad_enum_and_sfr.txt": "a09f2bab48",
     "updated_bad_enum_and_sfr.yml": "cbfb63a9c0"
    }
   },
@@ -1160,7 +1160,7 @@
    "warnings": [],
    "written": {
     "report_bad_enum_and_sfr.json": "7a011549f1",
-    "report_bad_enum_and_sfr.txt": "62ff7b9f03",
+    "report_bad_enum_and_sfr.txt": "4cbc319af5",
     "updated_bad_enum_and_sfr.yml": "cbfb63a9c0"
    }
   },
@@ -2252,7 +2252,7 @@
    "warnings": [],
    "written": {
     "report_legacy_and_current.json": "1a197aa9e2",
-    "report_legacy_and_current.txt": "645c8e94c5",
+    "report_legacy_and_current.txt": "7f192855dd",
     "updated_legacy_and_current.yml": "40e051ade0"
    }
   },
@@ -2759,7 +2759,7 @@
    "warnings": [],
    "written": {
     "report_legacy_and_current.json": "f528ea2c04",
-    "report_legacy_and_current.txt": "f22bcce7e8",
+    "report_legacy_and_current.txt": "9e0ad631d8",
     "updated_legacy_and_current.yml": "40e051ade0"
    }
   },
@@ -3573,7 +3573,7 @@
    "warnings": [],
    "written": {
     "report_legacy_spellings.json": "fbfe823210",
-    "report_legacy_spellings.txt": "cb29243422",
+    "report_legacy_spellings.txt": "4a62ce54cc",
     "updated_legacy_spellings.yml": "f1ee15d294"
    }
   },
@@ -3989,7 +3989,7 @@
    "warnings": [],
    "written": {
     "report_legacy_spellings.json": "f839193138",
-    "report_legacy_spellings.txt": "4845be2991",
+    "report_legacy_spellings.txt": "50d899a084",
     "updated_legacy_spellings.yml": "f1ee15d294"
    }
   },
@@ -11149,7 +11149,7 @@
    "warnings": [],
    "written": {
     "report_release_2026.6.5.json": "fa2227ddd3",
-    "report_release_2026.6.5.txt": "d9b7c82424",
+    "report_release_2026.6.5.txt": "a5ce16deec",
     "updated_release_2026.6.5.yml": "a07a9fc7a3"
    }
   },
@@ -11978,7 +11978,7 @@
    "warnings": [],
    "written": {
     "report_release_2026.6.5.json": "f33aa46d71",
-    "report_release_2026.6.5.txt": "23dadea208",
+    "report_release_2026.6.5.txt": "0b6217590e",
     "updated_release_2026.6.5.yml": "a07a9fc7a3"
    }
   },
@@ -16651,7 +16651,7 @@
    "warnings": [],
    "written": {
     "report_stebbs_on.json": "8d898ada38",
-    "report_stebbs_on.txt": "67cbb3781c",
+    "report_stebbs_on.txt": "7a07d8e5e8",
     "updated_stebbs_on.yml": "356d178046"
    }
   },
@@ -17240,7 +17240,7 @@
    "warnings": [],
    "written": {
     "report_stebbs_on.json": "f98aeb8940",
-    "report_stebbs_on.txt": "b9b1af6bc0",
+    "report_stebbs_on.txt": "2bc809c1a5",
     "updated_stebbs_on.yml": "356d178046"
    }
   },
@@ -17627,7 +17627,7 @@
    "warnings": [],
    "written": {
     "report_typo_and_sfr.json": "38af6b988e",
-    "report_typo_and_sfr.txt": "efae524230",
+    "report_typo_and_sfr.txt": "8a34349fb9",
     "updated_typo_and_sfr.yml": "797c9c3b84"
    }
   },
@@ -17844,7 +17844,7 @@
    "warnings": [],
    "written": {
     "report_typo_and_sfr.json": "38af6b988e",
-    "report_typo_and_sfr.txt": "efae524230",
+    "report_typo_and_sfr.txt": "8a34349fb9",
     "updated_typo_and_sfr.yml": "797c9c3b84"
    }
   },
@@ -18061,7 +18061,7 @@
    "warnings": [],
    "written": {
     "report_typo_and_sfr.json": "38af6b988e",
-    "report_typo_and_sfr.txt": "efae524230",
+    "report_typo_and_sfr.txt": "8a34349fb9",
     "updated_typo_and_sfr.yml": "797c9c3b84"
    }
   },
@@ -18249,7 +18249,7 @@
    "warnings": [],
    "written": {
     "report_typo_and_sfr.json": "494a3629cb",
-    "report_typo_and_sfr.txt": "142a48e308",
+    "report_typo_and_sfr.txt": "6129975a47",
     "updated_typo_and_sfr.yml": "797c9c3b84"
    }
   },
@@ -18831,7 +18831,7 @@
    "warnings": [],
    "written": {
     "report_unknown_model_key.json": "39434fa2cd",
-    "report_unknown_model_key.txt": "a673e18bed",
+    "report_unknown_model_key.txt": "112e88d3f3",
     "updated_unknown_model_key.yml": "44761f1756"
    }
   },
@@ -19352,7 +19352,7 @@
    "warnings": [],
    "written": {
     "report_unknown_model_key.json": "704c3eb7bc",
-    "report_unknown_model_key.txt": "1ca89a229f",
+    "report_unknown_model_key.txt": "5d5b7c697c",
     "updated_unknown_model_key.yml": "da0cc61864"
    }
   },
@@ -19831,7 +19831,7 @@
    "warnings": [],
    "written": {
     "report_unknown_model_key.json": "39434fa2cd",
-    "report_unknown_model_key.txt": "3cc71bbfb2",
+    "report_unknown_model_key.txt": "d43315319d",
     "updated_unknown_model_key.yml": "44761f1756"
    }
   },

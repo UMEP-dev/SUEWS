@@ -171,7 +171,7 @@ def test_document_path_and_patch_application_preserves_style() -> None:
     assert site_gridid_map(patched.data) == {0: 42}
 
 
-def test_render_text_report_emits_all_sections_and_stopping_stage() -> None:
+def test_render_text_report_emits_all_sections_without_stage_names() -> None:
     """Pure TextReportRenderer emits canonical headers directly from ValidationReport."""
     report = ValidationReport(
         phases=[
@@ -241,7 +241,8 @@ def test_render_text_report_emits_all_sections_and_stopping_stage() -> None:
 
     text = render_text_report(report, mode="public", science_fixes="suggest")
     assert "# Mode: Public" in text
-    assert "# Validation stopped at: Model Compatibility" in text
+    assert "Validation stopped at:" not in text
+    assert "Model Compatibility" not in text
     assert "## ACTION NEEDED" in text
     assert "sites.1.properties.bogus" in text
     assert "## REVIEW ADVISED" in text

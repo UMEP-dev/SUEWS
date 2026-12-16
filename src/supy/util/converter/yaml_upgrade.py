@@ -3292,7 +3292,7 @@ def _advise_land_cover_and_dst_policy(cfg: dict) -> dict:
                         f"[yaml-upgrade] sites[{index}].properties.land_cover: "
                         f"{sum_check.violation.message}. Schema 2026.6.dev21 rejects "
                         "land-cover surface fraction sum deviations exceeding 1e-4 "
-                        "in Phase B, Phase C, SUEWSConfig.validate_for_engine(), "
+                        "in the validator, SUEWSConfig.validate_for_engine(), "
                         "and SUEWSSimulation.run()."
                     )
                 elif sum_check.band == "auto_fix" and sum_check.violation is not None:
@@ -3309,7 +3309,7 @@ def _advise_land_cover_and_dst_policy(cfg: dict) -> dict:
                 _advise(
                     f"[yaml-upgrade] sites[{index}].properties.anthropogenic_emissions: "
                     "only one of startdls/enddls is specified. Schema 2026.6.dev21 "
-                    "treats half-specified daylight saving as a blocking Phase B error "
+                    "treats half-specified daylight saving as a blocking validation error "
                     "unless both bounds are set, both are omitted/null, or the file "
                     "is validated with --science-fixes apply."
                 )

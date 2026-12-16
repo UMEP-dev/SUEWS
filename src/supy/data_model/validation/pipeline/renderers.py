@@ -19,20 +19,12 @@ from .report_schema import (
     PhaseReport,
     ValidationReport,
 )
-from .report_writer import STOPPING_PHASE_PREFIX, VALIDATION_PHASE_NAMES
+from .report_writer import STOPPED_EARLY_LINE
 
 REPORT_TITLE = "SUEWS Validation Report"
 _BORDER = "# " + "=" * 50
 
-_PHASE_PASS_MESSAGES: dict[str, str] = {
-    "A": "Configuration structure check passed",
-    "B": "Physics validation check passed",
-    "C": "Configuration consistency check passed",
-    "AB": "Configuration structure check and Physics validation check passed",
-    "AC": "Configuration structure check and Configuration consistency check passed",
-    "BC": "Physics validation check and Configuration consistency check passed",
-    "ABC": "All validation checks passed",
-}
+_ALL_CHECKS_PASSED = "All validation checks passed"
 
 
 def _normalise_phases(
@@ -252,10 +244,13 @@ def render_text_report(
 
     mode_title = "Public" if mode.lower() == "public" else mode.title()
     failed_idx = next((idx for idx, p in enumerate(phases) if p.has_errors), None)
-    failed_phase = phases[failed_idx].phase if failed_idx is not None else None
-    stopping_stage = VALIDATION_PHASE_NAMES.get(failed_phase)
-    continued_after_failure = (
-        failed_idx is not None and failed_idx < len(phases) - 1
+    # Validation stopped early when a check group failed and the groups after
+    # it never ran (``--stop-on-error``, or a file that could not be read); the
+    # report says so without naming a stage (gh#2872).
+    stopped_early = (
+        failed_idx is not None
+        and failed_idx == len(phases) - 1
+        and {p.phase for p in phases} != {"A", "B", "C"}
     )
 
     lines: list[str] = [
@@ -263,11 +258,8 @@ def render_text_report(
         _BORDER,
         f"# Mode: {mode_title}",
     ]
-    if stopping_stage is not None:
-        if continued_after_failure:
-            lines.append(f"# First failing phase: {stopping_stage} (continued)")
-        else:
-            lines.append(f"{STOPPING_PHASE_PREFIX} {stopping_stage}")
+    if stopped_early:
+        lines.append(STOPPED_EARLY_LINE)
     if isinstance(report, ValidationReport):
         lines.append(f"# Readiness: {report.verdict}")
     lines.append(_BORDER)
@@ -299,10 +291,8 @@ def render_text_report(
         lines.extend(body)
 
     if not has_sections:
-        phase_str = "".join(p.phase for p in phases) or "C"
-        pass_msg = _PHASE_PASS_MESSAGES.get(phase_str, f"Phase {phase_str} passed")
         lines.append("")
-        lines.append(pass_msg)
+        lines.append(_ALL_CHECKS_PASSED)
 
     lines.append("")
     lines.append(_BORDER)

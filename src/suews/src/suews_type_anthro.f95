@@ -9,10 +9,10 @@ module module_type_anthro
        REAL(KIND(1D0)) :: qf0_beu_holiday = 0.0D0 ! Fraction of base value coming from buildings (holiday) [-]
        REAL(KIND(1D0)) :: qf_a_working = 0.0D0 ! Base value for QF per unit population density (working day) [W m-2 (Cap ha-1)-1]
        REAL(KIND(1D0)) :: qf_a_holiday = 0.0D0 ! Base value for QF per unit population density (holiday) [W m-2 (Cap ha-1)-1]
-       REAL(KIND(1D0)) :: qf_b_working = 0.0D0 ! Parameter related to cooling degree days (working day) [W m-2 K-1 (Cap ha-1 )-1]
-       REAL(KIND(1D0)) :: qf_b_holiday = 0.0D0 ! Parameter related to cooling degree days (holiday) [W m-2 K-1 (Cap ha-1 )-1]
-       REAL(KIND(1D0)) :: qf_c_working = 0.0D0 ! Parameter related to heating degree days (working day) [W m-2 K-1 (Cap ha-1 )-1]
-       REAL(KIND(1D0)) :: qf_c_holiday = 0.0D0 ! Parameter related to heating degree days (holiday) [W m-2 K-1 (Cap ha-1 )-1]
+       REAL(KIND(1D0)) :: qf_b_working = 0.0D0 ! Slope for daily mean positive cooling departure (working day) [W m-2 K-1 (Cap ha-1)-1]
+       REAL(KIND(1D0)) :: qf_b_holiday = 0.0D0 ! Slope for daily mean positive cooling departure (holiday) [W m-2 K-1 (Cap ha-1)-1]
+       REAL(KIND(1D0)) :: qf_c_working = 0.0D0 ! Slope for daily mean positive heating departure (working day) [W m-2 K-1 (Cap ha-1)-1]
+       REAL(KIND(1D0)) :: qf_c_holiday = 0.0D0 ! Slope for daily mean positive heating departure (holiday) [W m-2 K-1 (Cap ha-1)-1]
        REAL(KIND(1D0)) :: baset_cooling_working = 0.0D0 ! Base temperature for cooling degree days (working day) [degC]
        REAL(KIND(1D0)) :: baset_cooling_holiday = 0.0D0 ! Base temperature for cooling degree days (holiday) [degC]
        REAL(KIND(1D0)) :: baset_heating_working = 0.0D0 ! Base temperature for heating degree days (working day) [degC]
@@ -56,18 +56,19 @@ module module_type_anthro
 
     TYPE, PUBLIC :: anthroEmis_STATE
        ! TODO: #242 split HDD_id into individual explicit variables
-       REAL(KIND(1D0)), DIMENSION(12) :: HDD_id = 0.0D0 !Heating Degree Days [degC d]
+       REAL(KIND(1D0)), DIMENSION(12) :: HDD_id = 0.0D0 ! Daily meteorological accumulators and saved means; mixed units below
        ! HDD_id:
        ! first half used for update through the day
-       ! HDD_id(1) ---- Heating [degC]: used for accumulation during calculation
-       ! HDD_id(2) ---- Cooling [degC]: used for accumulation during calculation
+       ! HDD_id(1) ---- Sum of positive heating departures [K], replaced by their mean at day close
+       ! HDD_id(2) ---- Sum of positive cooling departures [K], replaced by their mean at day close
        ! HDD_id(3) ---- Daily mean temp [degC]: used for accumulation during calculation
        ! HDD_id(4) ----
        ! HDD_id(5) ---- Daily precip total [mm]
        ! HDD_id(6) ---- Days since rain [d]
-       ! second half used for storage of the first half for the prevous day
-       ! HDD_id(6+1) ---- Heating [degC]: used for accumulation during calculation
-       ! HDD_id(6+2) ---- Cooling [degC]: used for accumulation during calculation
+       ! The second half stores the latest six values saved at day close.
+       ! HDD_id(6+1) ---- Saved daily mean positive heating departure [K], used by QF
+       ! HDD_id(6+2) ---- Saved daily mean positive cooling departure [K], used by QF
+       ! DailyState converts copies of the first two slots to amounts [K d].
        ! HDD_id(6+3) ---- Daily mean temp [degC]: used for accumulation during calculation
        ! HDD_id(6+4) ---- 5-day running mean temp [degC]: used for actual calculation
        ! HDD_id(6+5) ---- Daily precip total [mm]

@@ -137,6 +137,12 @@ lists, units, and descriptions.
    - Vegetation parameters
    - One file per grid and year, like the other groups
 
+   From output contract ``8.0.0-dev.1`` (heading for ``8.0.0``), the first two
+   data columns are ``HDD_daily`` and ``CDD_daily`` in ``K d``, replacing
+   ``HDD1_h`` and ``HDD2_c`` in place. See :ref:`output_daily_degree_days` for
+   partial coverage, inactive terms and historical-data handling. The five
+   clock columns keep their positions.
+
    Water outputs ``P_day`` and the daily water use ``WU_<veg>_total``, ``WU_<veg>_auto`` and ``WU_<veg>_manual`` (``<veg>`` is ``EveTr``, ``DecTr`` or ``Grass``) are daily totals in ``mm`` with ``time: sum``.
    The numbered ``WU_EveTr1-3``, ``WU_DecTr1-3`` and ``WU_Grass1-3`` columns (1 total, 2 automatic, 3 manual) carry the same values and are deprecated; they will be removed in a future release.
    The model sums are written unchanged, including a partial first day; a run that ends part-way through a day writes no row for that day.

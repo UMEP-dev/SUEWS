@@ -7,11 +7,16 @@ import pyarrow.parquet as pq
 import pytest
 
 import supy
-from supy._save import StreamedParquetParts, save_df_output, save_df_output_parquet
+from supy._save import (
+    StreamedParquetParts,
+    save_df_grid_group,
+    save_df_output,
+    save_df_output_parquet,
+)
 from supy.data_model.output.registry import get_output_contract_catalogue
 from supy.data_model.output.version import CURRENT_OUTPUT_VERSION
 from supy.suews_output import SUEWSOutput
-from supy.units import parse_unit
+from supy.units import UnitError, parse_unit
 
 pytestmark = [
     pytest.mark.unit,
@@ -146,10 +151,8 @@ def test_native_parquet_uses_state_timestep(frames, tmp_path):
 
 
 def test_text_unknown_and_daily_time_base(tmp_path):
-    from supy._save import save_df_grid_group
-
     frame = pd.DataFrame(
-        {"HDD1_h": [2.0], "not_registered": [4.0]},
+        {"HDD_daily": [2.0], "not_registered": [4.0]},
         index=pd.date_range("2012-01-02", periods=1, freq="D"),
     )
     path = save_df_grid_group(frame, 1, "DailyState", tmp_path, "site", freq_s=86400)
@@ -157,9 +160,107 @@ def test_text_unknown_and_daily_time_base(tmp_path):
         path.with_name(path.name + ".units.json").read_text(encoding="utf-8")
     )
     assert payload["columns"]["not_registered"] == {"status": "unknown"}
-    assert payload["columns"]["HDD1_h"]["interval"] == "1 day"
+    assert payload["columns"]["HDD_daily"]["interval"] == "covered day"
     assert payload["columns"]["Year"]["units"] == "1"
     assert payload["columns"]["Year"]["cell_methods"] == ""
+
+
+def _degree_day_output(names=("HDD_daily", "CDD_daily")):
+    """Two covered days separated by a day without either departure record."""
+    dates = pd.date_range("2012-01-02", periods=3, freq="D")
+    frame = pd.DataFrame(
+        [[4.0, 0.0, 14.0], [float("nan"), float("nan"), 18.0], [0.0, 4.0, 22.0]],
+        index=pd.MultiIndex.from_product([[1], dates], names=["grid", "datetime"]),
+        columns=pd.MultiIndex.from_tuples(
+            [("DailyState", name) for name in (*names, "Tmean")],
+            names=["group", "var"],
+        ),
+    )
+    return SUEWSOutput(frame, None)
+
+
+def test_degree_day_totals_keep_missing_bins_and_sum_valid_days():
+    output = _degree_day_output()
+    cols = ["HDD_daily", "CDD_daily"]
+    daily = output.resample("D").DailyState[cols]
+    assert daily.iloc[1].isna().all()
+    assert daily.iloc[0].tolist() == [4.0, 0.0]
+    assert daily.iloc[2].tolist() == [0.0, 4.0]
+    monthly = output.resample("ME").DailyState[cols]
+    assert monthly.iloc[0].tolist() == [4.0, 4.0]
+    # All-missing amounts remain missing even with other daily state present.
+    missing = output.df
+    for col in cols:
+        missing["DailyState", col] = float("nan")
+    assert SUEWSOutput(missing, None).resample("ME").DailyState[cols].isna().all().all()
+
+
+@pytest.mark.parametrize("old,new", [("HDD1_h", "HDD_daily"), ("HDD2_c", "CDD_daily")])
+def test_old_name_diagnostic_does_not_alias_new_amounts(old, new):
+    output = _degree_day_output()
+    message = rf"replaced by '{new}'.*K d.*verified covered duration"
+    with pytest.raises(ValueError, match=message):
+        output.get_variable(old.lower(), group="dailystate")
+    with pytest.raises(ValueError, match=message):
+        output[old]
+    with pytest.raises(AttributeError, match=message):
+        getattr(output, old)
+    with pytest.raises(ValueError, match=message):
+        output.to_units({("DailyState", old): "K d"})
+    with pytest.raises(UnitError, match="dimension"):
+        output.to_units({new: "K"})
+    converted = output.to_units({new: "K h"})
+    pd.testing.assert_frame_equal(
+        converted.get_variable(new),
+        output.get_variable(new) * 24,
+    )
+
+
+def test_legacy_means_do_not_acquire_the_current_version_on_save(tmp_path):
+    """Historical daily means must not acquire the new contract version."""
+    frame = _degree_day_output(("HDD1_h", "HDD2_c")).df
+    frame.attrs["supy_output_interval_s"] = 86400
+    table = frame["DailyState"].xs(1, level="grid")
+    path = save_df_grid_group(table, 1, "DailyState", tmp_path, "old", freq_s=86400)
+    sidecar = json.loads(
+        path.with_name(path.name + ".units.json").read_text(encoding="utf-8")
+    )
+    assert "output_contract_version" not in sidecar
+    assert sidecar["columns"]["HDD1_h"]["cell_methods"] == "time: mean"
+    with pytest.warns(FutureWarning):
+        paths = save_df_output_parquet(
+            frame, None, path_dir_save=tmp_path, freq_s=86400, save_state=False
+        )
+    path = next(p for p in paths if p.suffix == ".parquet")
+    schema = pq.read_schema(path)
+    assert b"output_contract_version" not in schema.metadata
+    saved = pd.read_parquet(path)
+    pd.testing.assert_frame_equal(saved, frame, check_freq=False)
+
+
+def test_genuine_old_degree_day_data_remain_means_without_inferred_coverage():
+    """Historical HDD1_h/HDD2_c frames stay readable without warnings or implicit conversion."""
+    output = _degree_day_output(("HDD1_h", "HDD2_c"))
+    old_values = output.get_variable("hdd1_h", group="dailystate")
+    assert old_values.iloc[0].tolist() == [4.0]
+    assert output.df.attrs["supy_output_daily_coverage_s"] is None
+    historical = output.units.metadata["DailyState", "HDD1_h"]
+    assert historical["units"] == "degC"
+    assert historical["units_metadata"] == "temperature: difference"
+    assert historical["cell_methods"] == "time: mean"
+    assert "interval" not in historical
+    monthly = output.resample("ME").DailyState
+    assert monthly[["HDD1_h", "HDD2_c"]].iloc[0].tolist() == [0.0, 4.0]
+    converted = output.to_units({"HDD1_h": "K"})
+    pd.testing.assert_frame_equal(converted.get_variable("HDD1_h"), old_values)
+    with pytest.raises(UnitError, match="dimension"):
+        output.to_units({"HDD1_h": "K d"})
+    # Explicitly preserved coverage survives; it is never reconstructed from
+    # the apparent spacing of historical daily records.
+    frame = output.df
+    coverage = {"1|2012-01-02T00:00:00": 43200.0}
+    frame.attrs["supy_output_daily_coverage_s"] = coverage
+    assert SUEWSOutput(frame, None).df.attrs["supy_output_daily_coverage_s"] == coverage
 
 
 def test_resampled_units_describe_held_rows(frames):
@@ -416,8 +517,6 @@ def test_daily_totals_use_daily_interval(tmp_path):
     result = prepare_output(frame, interval_s=300, write=True)
     assert (result.dropna() == 8.64).all().all()
     assert (prepare_output(result, interval_s=300, write=True).dropna() == 8.64).all().all()
-    from supy._save import save_df_grid_group
-
     daily = result["DailyState"].dropna().xs(1, level="grid").copy()
     path = save_df_grid_group(daily, 1, "DailyState", tmp_path, "site", freq_s=86400)
     saved = pd.read_csv(path, sep=r"\s+")

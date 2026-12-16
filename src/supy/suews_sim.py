@@ -1221,6 +1221,10 @@ class SUEWSSimulation:
                 max_workers=max_workers,
                 initial_state_json_by_grid=initial_state_json_by_grid,
             )
+            if initial_state_json_by_grid:
+                df_output = with_daily_coverage(
+                    df_output, tstep_cfg, initial_grid_states=initial_state_json_by_grid
+                )
         else:
             list_path_streamed, df_output, dict_state_json, kernel_warnings = (
                 self._run_streamed(
@@ -1777,7 +1781,12 @@ class SUEWSSimulation:
                 ),
                 keep_groups=list_keep,
             ):
-                df_chunk = with_daily_coverage(df_chunk, tstep_s, daily_steps=daily_steps)
+                df_chunk = with_daily_coverage(
+                    df_chunk,
+                    tstep_s,
+                    daily_steps=daily_steps,
+                    initial_grid_states=checkpoint.grid_states if checkpoint else None,
+                )
                 kernel_warnings.extend(warnings_chunk)
                 dict_state_json = dict_state_chunk
                 if is_parquet:

@@ -104,18 +104,16 @@ class TestSampleRunPhysics(TestCase):
         mask_has_data = df_dailystate.notna().any(axis=1)
         n_days_with_data = mask_has_data.sum()
 
-        # For even more robustness, also count unique days based on a key column
-        # that should always have data (e.g., HDD1_h)
-        if "HDD1_h" in df_dailystate.columns:
-            n_days_by_hdd = df_dailystate.loc[mask_has_data, "HDD1_h"].notna().sum()
-        else:
-            # Fallback to first column if HDD1_h doesn't exist
-            n_days_by_hdd = df_dailystate.loc[mask_has_data].iloc[:, 0].notna().sum()
+        # The sample enables both J11 terms, including days with zero demand.
+        for name in ("HDD_daily", "CDD_daily"):
+            self.assertIn(name, df_dailystate.columns)
+            self.assertEqual(
+                df_dailystate.loc[mask_has_data, name].count(), n_days_with_data
+            )
 
         # Debug information
         print(f"DailyState shape: {df_dailystate.shape}")
         print(f"Rows with any data: {n_days_with_data}")
-        print(f"Days with valid data (by column check): {n_days_by_hdd}")
 
         # Check we have the expected number of days
         # Use the count of rows with data instead of dropna().drop_duplicates()

@@ -1118,11 +1118,13 @@ class InitialStateWater(SurfaceInitialState):
 
 
 class HDD_ID(DataModelBase):
-    """Heating Degree Days and related meteorological tracking parameters.
+    """Temperature departures and related meteorological tracking parameters.
 
     This structure maintains both current day accumulations (fields 1-6) and
     previous day values (fields 7-12) for various meteorological parameters
-    used in anthropogenic heat and water use calculations.
+    used in anthropogenic heat and water use calculations. The first two
+    accumulators sum positive departures per step, then become means over
+    all represented steps at day close. The saved means used by QF are in K.
     """
 
     model_config = ConfigDict(title="Heating Degree Days")
@@ -1130,19 +1132,19 @@ class HDD_ID(DataModelBase):
     # Current day accumulations (updated throughout the day)
     hdd_accum: float = Field(
         default=0.0,
-        description="Current day's heating degree days accumulation [degC]",
+        description="Sum of positive heating departures per step, replaced by their mean at day close [K, equivalently a degC difference]",
         json_schema_extra={
             "unit": "degC",
-            "display_name": "Heating Degree Days Accumulation",
+            "display_name": "Heating Departure Accumulator",
             "internal_only": True,
         },
     )
     cdd_accum: float = Field(
         default=0.0,
-        description="Current day's cooling degree days accumulation [degC]",
+        description="Sum of positive cooling departures per step, replaced by their mean at day close [K, equivalently a degC difference]",
         json_schema_extra={
             "unit": "degC",
-            "display_name": "Cooling Degree Days Accumulation",
+            "display_name": "Cooling Departure Accumulator",
             "internal_only": True,
         },
     )
@@ -1186,19 +1188,19 @@ class HDD_ID(DataModelBase):
     # Previous day values (used in calculations)
     hdd_daily: float = Field(
         default=0.0,
-        description="Previous day's heating degree days for QF calculations [degC]",
+        description="Latest saved daily mean heating departure used by QF, including zero contributions [K, equivalently a degC difference]",
         json_schema_extra={
             "unit": "degC",
-            "display_name": "Daily Heating Degree Days",
+            "display_name": "Daily Mean Heating Departure",
             "internal_only": True,
         },
     )
     cdd_daily: float = Field(
         default=0.0,
-        description="Previous day's cooling degree days for QF calculations [degC]",
+        description="Latest saved daily mean cooling departure used by QF, including zero contributions [K, equivalently a degC difference]",
         json_schema_extra={
             "unit": "degC",
-            "display_name": "Daily Cooling Degree Days",
+            "display_name": "Daily Mean Cooling Departure",
             "internal_only": True,
         },
     )

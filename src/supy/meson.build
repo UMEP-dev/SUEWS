@@ -133,6 +133,7 @@ py.install_sources(
             'data_model/core/physics_orthogonal.py',
             'data_model/core/profile.py',
             'data_model/core/read_when.py',
+            'data_model/core/shared_build.py',
             'data_model/core/site.py',
             'data_model/core/state.py',
             'data_model/core/surface.py',

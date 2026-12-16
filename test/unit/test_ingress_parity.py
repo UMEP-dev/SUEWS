@@ -3064,7 +3064,7 @@ def test_r26_historic_weekday_clash():
     assert "'snow'" in clash.message and "'snow_use'" in clash.message
     assert any(
         i._internal_code == "C.PYDANTIC.FLOAT_TYPE"
-        and i.yaml_path == "sites.0.properties.irrigation.daywat.monday"
+        and i.yaml_path == "sites[0].properties.irrigation.daywat.monday"
         for i in errors
     )
 

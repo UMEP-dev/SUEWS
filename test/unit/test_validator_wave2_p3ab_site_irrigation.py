@@ -723,7 +723,7 @@ def test_omitted_timezone_reports_geographic_error_without_zero_offset_notice(
     geo_tz = [
         i
         for i in report.errors
-        if i.rule_id == "geographic" and i.yaml_path == "timezone"
+        if i.rule_id == "geographic" and i.yaml_path == "sites[0].properties.timezone"
     ]
     assert geo_tz, report.errors
     assert "missing or null" in geo_tz[0].message.lower()
@@ -741,6 +741,6 @@ def test_omitted_timezone_reports_geographic_error_without_zero_offset_notice(
         tz_suggestions = [
             i
             for i in offset_report.suggestions
-            if i.rule_id == "dls_timezone_fix" and i.yaml_path == "timezone"
+            if i.rule_id == "dls_timezone_fix" and i.yaml_path == "sites[0].properties.timezone"
         ]
         assert tz_suggestions, offset_report.suggestions

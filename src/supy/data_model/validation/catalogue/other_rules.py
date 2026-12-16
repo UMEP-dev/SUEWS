@@ -653,7 +653,7 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                     collect_param_names(surf_props)
 
                 if param_list:
-                    message = f"Parameters under sites.properties.land_cover.{surf_type} are not checked because '{surf_type}' surface fraction is 0."
+                    message = f"Parameters under sites[{site_idx}].properties.land_cover.{surf_type} are not checked because '{surf_type}' surface fraction is 0."
                     param_names = ", ".join(map(str, param_list))
                     suggested_fix = f"Either set {surf_type} surface fraction > 0 to activate validation, or remove unused parameters: {param_names}"
 
@@ -1377,6 +1377,7 @@ def check_missing_vegetation_albedo(context) -> List[ValidationResult]:
                     status="INFO",
                     category="SEASONAL",
                     parameter=f"{surf_key}.alb_id",
+                    path=f"initial_states.{surf_key}.alb_id",
                     site_index=site.index,
                     site_gridid=site_gridid,
                     message=(

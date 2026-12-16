@@ -1389,6 +1389,7 @@ class ValidationResult:
             status="ERROR",
             category=violation.category,
             parameter=violation.parameter,
+            path=violation.path,
             site_index=violation.site_index,
             site_gridid=violation.site_gridid,
             message=violation.message,
@@ -1404,6 +1405,7 @@ class ValidationResult:
             status=finding.status,
             category=finding.category,
             parameter=finding.parameter,
+            path=finding.path,
             site_index=finding.site_index,
             site_gridid=finding.site_gridid,
             message=finding.message,
@@ -1424,7 +1426,8 @@ class ValidationResult:
         # A passing check reports no fault in any one field, and its path
         # often defaults to a label such as ``geographic_coordinates``; it
         # carries no path (gh#2871).
-        yaml_path = None if severity == "PASS" else (self.path or self.parameter)
+        source_path = self.path or self.parameter
+        yaml_path = None if severity == "PASS" else source_path
         return Issue(
             phase="B",
             severity=severity,
@@ -1438,6 +1441,7 @@ class ValidationResult:
             applied_fix=bool(self.applied_fix),
             verdict=self.verdict,
             rule_id=self.rule_id,
+            _source_path=source_path,
         )
 
 

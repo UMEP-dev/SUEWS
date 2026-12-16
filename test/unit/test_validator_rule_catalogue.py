@@ -589,7 +589,9 @@ def _restart_missing_checkpoint_reports(
     )
     restart_hits = _rule_issues(report, "restart_readiness")
     assert [(i.code, i._internal_code, i.yaml_path) for i in restart_hits] == [
-        ("restart_readiness", "C.RUNTIME.RESTART_INVALID", "checkpoint")
+        # The checkpoint is a command argument, not a configuration field, so
+        # the finding names no path (gh#2871).
+        ("restart_readiness", "C.RUNTIME.RESTART_INVALID", None)
     ]
     return report
 
@@ -805,7 +807,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         severity="ERROR",
         code="LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR",
         verdict="cannot_run",
-        yaml_path="paved.sfr",
+        yaml_path="sites[0].properties.land_cover.paved.sfr",
         applies_quiet=_run_in_memory(
             _all_surfaces_active_clean_land_cover, cacheable=True
         ),
@@ -887,7 +889,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         severity="ERROR",
         code="FORCING.PROPERTIES_Z",
         verdict="cannot_run",
-        yaml_path="properties.z",
+        yaml_path="sites[0].properties.z",
         applies_quiet=_QUIET_DEFAULT,
     ),
     "morphology": RuleCaseSpec(
@@ -897,7 +899,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         severity="ERROR",
         code="LAND_COVER.MORPHOLOGY.FAI_NOT_POSITIVE",
         verdict="cannot_run",
-        yaml_path="bldgs.faibldg",
+        yaml_path="sites[0].properties.land_cover.bldgs.faibldg",
         applies_quiet=_run_in_memory(_geometry_consistent_faibldg, cacheable=True),
     ),
     "output_stream_chunk": RuleCaseSpec(
@@ -943,7 +945,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         severity="INFO",
         code="SEASONAL.DECTR_ALB_ID",
         verdict="config_runnable",
-        yaml_path="dectr.alb_id",
+        yaml_path="sites[0].initial_states.dectr.alb_id",
         applies_quiet=_QUIET_DEFAULT,
     ),
     # --- STEBBS and building archetype checks -------------------------------
@@ -970,7 +972,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         severity="ERROR",
         code="MODEL_OPTIONS.BUILDING_ARCHETYPE_PROFILE_METABOLISM",
         verdict="cannot_run",
-        yaml_path="building_archetype.profile_metabolism",
+        yaml_path="sites[0].properties.building_archetype.profile_metabolism",
         applies_quiet=_QUIET_STEBBS,
         not_applicable=_SKIP_STEBBS_OFF,
     ),
@@ -982,7 +984,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         severity="ERROR",
         code="MODEL_OPTIONS.STEBBS_DAYLIGHT_CONTROL",
         verdict="cannot_run",
-        yaml_path="stebbs.daylight_control",
+        yaml_path="sites[0].properties.stebbs.daylight_control",
         applies_quiet=_QUIET_STEBBS,
         not_applicable=_SKIP_STEBBS_OFF,
     ),
@@ -991,7 +993,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         severity="ERROR",
         code="STEBBS.REDUCTION_FACTOR_SHADING.OUT_OF_RANGE",
         verdict="cannot_run",
-        yaml_path="stebbs.reduction_factor_shading",
+        yaml_path="sites[0].properties.stebbs.reduction_factor_shading",
         applies_quiet=_QUIET_STEBBS,
         not_applicable=_SKIP_STEBBS_OFF,
     ),
@@ -1078,7 +1080,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         severity="WARNING",
         code="MODEL_OPTIONS.SAME_ALBEDO_WALL",
         verdict="config_runnable",
-        yaml_path="same_albedo_wall",
+        yaml_path="model.physics.stebbs.same_albedo_wall",
         applies_quiet=_run_in_memory(
             _enable_stebbs_same_albedo_checked, cacheable=True
         ),
@@ -1089,7 +1091,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         severity="WARNING",
         code="MODEL_OPTIONS.SAME_EMISSIVITY_WALL",
         verdict="config_runnable",
-        yaml_path="same_emissivity_wall",
+        yaml_path="model.physics.stebbs.same_emissivity_wall",
         applies_quiet=_run_in_memory(
             _enable_stebbs_same_emissivity_checked, cacheable=True
         ),
@@ -1101,7 +1103,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         severity="SUGGESTION",
         code="SCIENCE.PAVED_SFR",
         verdict="config_runnable",
-        yaml_path="paved.sfr",
+        yaml_path="sites[0].properties.land_cover.paved.sfr",
         applies_quiet=_QUIET_DEFAULT,
     ),
     "initial_state_temperatures": RuleCaseSpec(
@@ -1109,7 +1111,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         severity="SUGGESTION",
         code="SCIENCE.STEBBS_TEMPERATURE_AIR_OUTDOOR_INITIAL",
         verdict="config_runnable",
-        yaml_path="stebbs.temperature_air_outdoor_initial",
+        yaml_path="sites[0].properties.stebbs.temperature_air_outdoor_initial",
         applies_quiet=_run_in_memory(
             _aligned_surface_temperatures, cacheable=True
         ),
@@ -1120,7 +1122,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         severity="SUGGESTION",
         code="SCIENCE.GRASS_ALB_ID",
         verdict="config_runnable",
-        yaml_path="grass.alb_id",
+        yaml_path="sites[0].initial_states.grass.alb_id",
         applies_quiet=_run_in_memory(_aligned_seasonal_lai_albedo, cacheable=True),
         not_applicable=_SKIP_NO_START_TIME,
     ),
@@ -1131,7 +1133,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         severity="SUGGESTION",
         code="SCIENCE.INITIAL_STATES_PAVED_SOILSTORE",
         verdict="config_runnable",
-        yaml_path="initial_states.paved.soilstore",
+        yaml_path="sites[0].initial_states.paved.soilstore",
         applies_quiet=_QUIET_DEFAULT,
     ),
     "dls_timezone_fix": RuleCaseSpec(
@@ -1139,7 +1141,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         severity="SUGGESTION",
         code="SCIENCE.TIMEZONE",
         verdict="config_runnable",
-        yaml_path="timezone",
+        yaml_path="sites[0].properties.timezone",
         applies_quiet=_QUIET_DEFAULT,
         not_applicable=_SKIP_NO_START_TIME,
     ),
@@ -1166,7 +1168,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         severity="SUGGESTION",
         code="SCIENCE.STEBBS",
         verdict="config_runnable",
-        yaml_path="stebbs",
+        yaml_path="sites[0].properties.stebbs",
         applies_quiet=_run_in_memory(_nulled_disabled_schemes, cacheable=True),
     ),
     "setpoint_cleanup": RuleCaseSpec(
@@ -1192,7 +1194,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         severity="SUGGESTION",
         code="SCIENCE.STEBBS_CONVECTION_COEFFICIENT_WINDOW_INTERNAL",
         verdict="config_runnable",
-        yaml_path="stebbs.convection_coefficient_window_internal",
+        yaml_path="sites[0].properties.stebbs.convection_coefficient_window_internal",
         applies_quiet=_QUIET_STEBBS,
         not_applicable=_SKIP_STEBBS_OFF,
     ),
@@ -1428,7 +1430,6 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         severity="ERROR",
         code="C.RUNTIME.RESTART_INVALID",
         verdict="cannot_run",
-        yaml_path="checkpoint",
         applies_quiet=_forcing_on_clean,
         not_applicable=_forcing_off_skipped,
     ),
@@ -1775,12 +1776,14 @@ def test_stebbs_reads_drive_initial_state_temperature_suggestions() -> None:
         "temperature_air_annual_mean",
     }
 
+    stebbs_prefix = "sites[0].properties.stebbs."
+
     def _stebbs_suggestions(data: dict[str, Any]) -> set[str]:
         report = supy.validate_config(data, mode="dev", science_fixes="suggest")
         return {
-            i.yaml_path.removeprefix("stebbs.")
+            i.yaml_path.removeprefix(stebbs_prefix)
             for i in _rule_issues(report, "initial_state_temperatures")
-            if i.severity == "SUGGESTION" and i.yaml_path.startswith("stebbs.")
+            if i.severity == "SUGGESTION" and i.yaml_path.startswith(stebbs_prefix)
         }
 
     off = _load_sample_dict()

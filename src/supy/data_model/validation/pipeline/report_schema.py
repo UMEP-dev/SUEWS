@@ -26,6 +26,7 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, List, Optional, Union
 
@@ -54,50 +55,69 @@ VALID_PHASES = frozenset({"A", "B", "C"})
 
 
 _SITE_HEAD_RE = re.compile(r"^sites(?:\.(\d+)|\[(\d+)\])(?=$|[.\[])")
-#: Top-level keys of a configuration document; a path starting with one of
-#: them is already rooted.
-_DOCUMENT_ROOT_KEYS = frozenset(
-    {"model", "sites", "schema_version", "name", "description"}
+#: One path segment: a field name, or a list index in brackets. A mapping key
+#: after a dot may be all digits (a profile slot such as ``working_day.1``).
+_SEGMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|\[\d+\]")
+_PATH_FORM_RE = re.compile(
+    r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+|\[\d+\])*"
 )
-#: Keys that sit directly on a site rather than under its ``properties``.
-_SITE_LEVEL_KEYS = frozenset({"properties", "initial_states", "gridiv"})
-_LAND_COVER_SURFACES = frozenset(
-    {"paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"}
-)
+#: Where under a site a path written relative to that site can sit, nearest
+#: first. ``public_yaml_path`` keeps the one place the schema declares.
+_SITE_RELATIVE_ROOTS = ("", "properties.", "properties.land_cover.", "initial_states.")
+
+
+@lru_cache(maxsize=1)
+def _document_root_keys() -> tuple[frozenset[str], frozenset[str]]:
+    """Return the top-level keys of a configuration and those of a site."""
+    from ...core.config import SUEWSConfig  # ruff: ignore[import-outside-top-level]
+    from ...core.site import Site  # ruff: ignore[import-outside-top-level]
+
+    return frozenset(SUEWSConfig.model_fields), frozenset(Site.model_fields)
 
 
 def public_yaml_path(
     yaml_path: str | None, *, site_index: int | None = None
 ) -> str | None:
-    """Return *yaml_path* in the one public form (gh#2871).
+    """Return *yaml_path* in the one public form, or ``None`` (gh#2871).
 
     The public form is a full path from the document root, with list indices
     in brackets: ``sites[0].properties.land_cover.paved.sfr``. A site is
-    always named by its position in ``sites``, never by its gridid. Paths
-    that rules write relative to a site (``lat``, ``paved.sfr``,
-    ``initial_states.paved``) are rooted at ``sites[<site_index>]`` when the
-    finding names its site. An empty path becomes ``None``: the finding is
-    about the document, not one field. Other list indices keep the form the
-    producer gave them.
+    always named by its position in ``sites``, never by its gridid.
+
+    A path a rule wrote relative to a site (``lat``, ``paved.sfr``,
+    ``grass.alb_id``) is rooted at ``sites[<site_index>]`` under the one
+    place the configuration schema declares it; it is never guessed. A value
+    that is not a path (an empty string, a rule label such as
+    ``storageheatmethod-ohmincqf``), or a relative path the schema places
+    nowhere or in more than one place, gives ``None``: the finding then names
+    no field, and its message says what it is about.
     """
     raw = (yaml_path or "").strip()
-    if not raw:
-        return None
     head = _SITE_HEAD_RE.match(raw)
     if head is not None:
         written = int(head.group(1) or head.group(2))
         index = site_index if site_index is not None else written
-        return f"sites[{index}]{raw[head.end():]}"
-    first = re.split(r"[.\[]", raw, maxsplit=1)[0]
-    if site_index is None or first in _DOCUMENT_ROOT_KEYS:
+        raw = f"sites[{index}]{raw[head.end():]}"
+    if not _PATH_FORM_RE.fullmatch(raw):
+        return None
+    first = _SEGMENT_RE.match(raw).group(0)
+    root_keys, site_keys = _document_root_keys()
+    if first == "sites" or (
+        first in root_keys and (site_index is None or first not in site_keys)
+    ):
         return raw
-    if first in _SITE_LEVEL_KEYS:
-        prefix = f"sites[{site_index}]."
-    elif first in _LAND_COVER_SURFACES:
-        prefix = f"sites[{site_index}].properties.land_cover."
-    else:
-        prefix = f"sites[{site_index}].properties."
-    return prefix + raw
+    if site_index is None:
+        return None
+    from ..read_conditions import schema_has_path  # ruff: ignore[import-outside-top-level]
+
+    places = [
+        root
+        for root in _SITE_RELATIVE_ROOTS
+        if schema_has_path(f"sites.*.{root}{raw}")
+    ]
+    if len(places) != 1:
+        return None
+    return f"sites[{site_index}].{places[0]}{raw}"
 
 
 @dataclass
@@ -122,6 +142,9 @@ class Issue:
     verdict: Optional[str] = None
     rule_id: Optional[str] = None
     _detail_code: str = field(default="", repr=False, compare=False)
+    #: The path as the rule wrote it, before ``public_yaml_path``; it keeps
+    #: findings that name no field apart in deduplication.
+    _source_path: Optional[str] = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self.phase not in VALID_PHASES:
@@ -146,6 +169,8 @@ class Issue:
                 raise ValueError(
                     f"Invalid verdict {self.verdict!r}; expected one of {sorted(valid_verdicts)}"
                 )
+        if self._source_path is None:
+            self._source_path = self.yaml_path
         self.yaml_path = public_yaml_path(self.yaml_path, site_index=self.site_index)
         if isinstance(self.rule_id, str) and self.rule_id.strip():
             rid = self.rule_id.strip()
@@ -556,15 +581,6 @@ _SEVERITY_RANK: dict[str, int] = {
     SEVERITY_ERROR: 5,
 }
 _BLOCKING_VERDICTS = frozenset({"needs_input", "incomplete"})
-_SURFACE_PREFIXES = frozenset({
-    "paved",
-    "bldgs",
-    "evetr",
-    "dectr",
-    "grass",
-    "bsoil",
-    "water",
-})
 _BRACKET_INDEX_RE = re.compile(r"\[(\d+)\]")
 
 
@@ -572,28 +588,20 @@ def _normalise_identity_path(
     yaml_path: str | None,
     *,
     site_index: int | None = None,
+    source_path: str | None = None,
 ) -> str:
-    """Return a canonical dotted path for ``(rule_id, path)`` deduplication."""
-    raw = (yaml_path or "").strip()
-    fallback = f"sites.{site_index}" if site_index is not None else ""
-    if not raw:
-        return fallback
-    parts = [segment for segment in _BRACKET_INDEX_RE.sub(r".\1", raw).split(".") if segment]
-    if not parts:
-        return fallback
-    if parts[0] == "sites" and len(parts) >= 2:
-        if site_index is not None:
-            parts[1] = str(site_index)
+    """Return a canonical dotted path for ``(rule_id, path)`` deduplication.
+
+    A path is first put in its public form (``public_yaml_path``). A finding
+    that names no field is keyed by the text its rule wrote (*source_path*)
+    under its site, so two such findings of one rule stay apart.
+    """
+    public = public_yaml_path(yaml_path, site_index=site_index)
+    if public is None:
+        label = (source_path or "").strip()
+        parts = [p for p in ("" if site_index is None else f"sites.{site_index}", label) if p]
         return ".".join(parts)
-    if site_index is not None and parts[0] not in {"model", "schema_version", "sites"}:
-        if parts[0] in {"properties", "initial_states"}:
-            prefix = ["sites", str(site_index)]
-        elif parts[0] in _SURFACE_PREFIXES:
-            prefix = ["sites", str(site_index), "properties", "land_cover"]
-        else:
-            prefix = ["sites", str(site_index), "properties"]
-        return ".".join([*prefix, *parts])
-    return ".".join(parts)
+    return _BRACKET_INDEX_RE.sub(r".\1", public)
 
 
 _IDENTITY_RULE_ALIASES: Mapping[str, str] = {
@@ -612,6 +620,7 @@ def finding_identity_key(
     path = _normalise_identity_path(
         issue.yaml_path,
         site_index=issue.site_index,
+        source_path=issue._source_path,
     )
     return (rule_id, path)
 
@@ -778,10 +787,7 @@ def merge_phase_findings(
                 kept.append(issue)
                 continue
 
-            raw_path = _normalise_identity_path(
-                issue.yaml_path,
-                site_index=issue.site_index,
-            )
+            raw_path = key[1]
             exact_key = (
                 rule_id,
                 raw_path,
@@ -870,10 +876,7 @@ def filter_duplicate_runtime_issues(
         if not rule_id:
             kept.append(issue)
             continue
-        raw_path = _normalise_identity_path(
-            issue.yaml_path,
-            site_index=issue.site_index,
-        )
+        raw_path = key[1]
         exact_key = (
             rule_id,
             raw_path,

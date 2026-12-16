@@ -29,6 +29,9 @@ class AdvisoryFinding:
     suggested_value: str | None = None
     site_index: int | None = None
     site_gridid: Any = None
+    #: The configuration field the finding is about, when ``parameter`` is
+    #: a short name rather than that field's path.
+    path: str | None = None
 
 
 def _is_in_warm_season(doy: int, latitude: float) -> bool:
@@ -131,6 +134,7 @@ def check_same_surface_unchecked_advisory(
         status="WARNING",
         category="MODEL_OPTIONS",
         parameter=param_name,
+        path=f"model.physics.stebbs.{param_name}",
         site_gridid=site_gridid,
         site_index=site_index,
         message=(

@@ -1509,7 +1509,7 @@ def test_numeric_string_sfr_parity_between_rule_planner_and_public_apply(
         cfg_path, forcing="off", science_fixes="apply"
     )
     assert rep_b.is_valid, rep_b.to_text()
-    assert any(i.yaml_path == "paved.sfr" for i in rep_b.applied_fixes)
+    assert any(i.yaml_path == "sites[0].properties.land_cover.paved.sfr" for i in rep_b.applied_fixes)
 
     runner = CliRunner()
     dry_str = runner.invoke(

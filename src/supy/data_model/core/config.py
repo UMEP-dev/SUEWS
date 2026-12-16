@@ -4550,7 +4550,7 @@ class SUEWSConfig(DataModelBase):
             RuleFinding(
                 rule_id="option_dependencies",
                 message=v.message,
-                path=v.parameter,
+                path=v.path or v.parameter,
                 site_index=None,
             )
             for v in violations
@@ -4578,7 +4578,7 @@ class SUEWSConfig(DataModelBase):
             RuleFinding(
                 rule_id="option_dependencies",
                 message=v.message,
-                path=v.parameter,
+                path=v.path or v.parameter,
                 site_index=None,
             )
             for v in violations

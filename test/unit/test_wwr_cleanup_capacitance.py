@@ -45,9 +45,11 @@ _RULE_ID = "wwr_wall_window_cleanup"
 # Named here, not taken from the source constant, so that dropping a name from
 # the constant fails this test instead of moving the expectation with it.
 _KEPT_FIELDS = ("thickness_wall", "density_wall", "specific_heat_capacity_wall")
-_KEPT_PATHS = frozenset(f"building_archetype.{name}" for name in _KEPT_FIELDS)
+_KEPT_PATHS = frozenset(
+    f"sites[0].properties.building_archetype.{name}" for name in _KEPT_FIELDS
+)
 # A wall field the cleanup clears at a ratio of 1 under either method below.
-_CLEARED_WALL_PATH = "building_archetype.conductivity_wall"
+_CLEARED_WALL_PATH = "sites[0].properties.building_archetype.conductivity_wall"
 
 # Every spelling of ``parameterise`` the configuration accepts, as a mapping
 # value: plain, in a ``value`` mapping, and in a ``RefValue`` object.

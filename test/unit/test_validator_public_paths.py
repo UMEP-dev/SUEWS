@@ -15,14 +15,16 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, get_args
 
+from pydantic import BaseModel
 import pytest
 from validator_parity_corpus import case_names, load_snapshot, write_case
 import yaml
 
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.validation.pipeline.report_schema import public_yaml_path
+from supy.data_model.validation.read_conditions import schema_has_path
 
 pytestmark = [
     pytest.mark.unit,
@@ -32,8 +34,34 @@ pytestmark = [
 
 _SNAPSHOT = load_snapshot()
 _ROOT_KEYS = frozenset(SUEWSConfig.model_fields)
-_PATH_RE = re.compile(r"[^.\[\]]+(?:\.[^.\[\]]+|\[\d+\])*")
+_PATH_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+|\[\d+\])*")
 _TOKEN_RE = re.compile(r"([^.\[\]]+)|\[(\d+)\]")
+
+
+def _schema_field_names() -> frozenset[str]:
+    """Return every field name and alias declared anywhere in the schema."""
+    names: set[str] = set()
+    seen: set[type] = set()
+    stack: list[Any] = [SUEWSConfig]
+    while stack:
+        annotation = stack.pop()
+        if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+            if annotation in seen:
+                continue
+            seen.add(annotation)
+            for name, info in annotation.model_fields.items():
+                names.add(name)
+                if isinstance(info.alias, str):
+                    names.add(info.alias)
+                choices = getattr(info.validation_alias, "choices", ())
+                names.update(c for c in choices if isinstance(c, str))
+                stack.append(info.annotation)
+        else:
+            stack.extend(get_args(annotation))
+    return frozenset(names)
+
+
+_FIELD_NAMES = _schema_field_names()
 
 
 def _paths_in_record(record: dict[str, Any]) -> list[str | None]:
@@ -59,16 +87,19 @@ def _form_error(document: Any, path: str) -> str | None:
 
     The path must be rooted at a document key, use brackets exactly where the
     document holds a list (with the index in range) and dots exactly where it
-    holds a mapping. A key the document does not hold ends the walk: findings
-    report missing fields, and an older file may lack a whole block.
+    holds a mapping. Findings also report fields the file leaves out, so a
+    path may go on past the document: the rest must then be a place the
+    schema declares. Where the file spells an ancestor in an older form the
+    schema cannot follow, each further key must at least be a field the
+    schema declares somewhere.
     """
     if not _PATH_RE.fullmatch(path):
-        return "not a dotted path with bracketed indices"
+        return "not a dotted path of field names with bracketed indices"
     tokens = [(m.group(1), m.group(2)) for m in _TOKEN_RE.finditer(path)]
     if tokens[0][0] not in _ROOT_KEYS:
         return f"starts at {tokens[0][0]!r}, not at the document root"
     node = document
-    for key, index in tokens:
+    for depth, (key, index) in enumerate(tokens):
         if index is not None:
             if not isinstance(node, list):
                 return f"[{index}] on a value that is not a list"
@@ -82,11 +113,24 @@ def _form_error(document: Any, path: str) -> str | None:
             return f"{key!r} under a scalar value"
         if key in node:
             node = node[key]
-        elif key.isdecimal() and int(key) in node:
-            node = node[int(key)]
-        else:
+            continue
+        if schema_has_path(path):
             return None
+        missing = [k for k, _ in tokens[depth:] if k is not None]
+        unknown = [k for k in missing if k not in _FIELD_NAMES]
+        parent_in_schema = depth == 0 or schema_has_path(_prefix(tokens[:depth]))
+        if unknown or parent_in_schema:
+            return f"{key!r} is not in the document and the schema has no field there"
+        return None
     return None
+
+
+def _prefix(tokens: list[tuple[str | None, str | None]]) -> str:
+    """Rebuild a path from its tokens."""
+    return "".join(
+        f"[{index}]" if index is not None else (f".{key}" if i else key)
+        for i, (key, index) in enumerate(tokens)
+    )
 
 
 @pytest.mark.parametrize("case", case_names())
@@ -125,6 +169,15 @@ def test_every_reported_path_resolves_in_the_document(
         ),
         ("model.physics.net_radiation", 0, "model.physics.net_radiation"),
         ("schema_version", None, "schema_version"),
+        # A relative path goes where the schema declares it, not where a
+        # surface name suggests: alb_id is an initial state.
+        ("grass.alb_id", 0, "sites[0].initial_states.grass.alb_id"),
+        ("name", 3, "sites[3].name"),
+        # Not a field the schema places under a site, or not a path at all.
+        ("same_albedo_roof", 0, None),
+        ("storageheatmethod-ohmincqf", None, None),
+        ("anthropogenic_emissions.startdls,enddls", 0, None),
+        ("lat", None, None),
         ("", 0, None),
         (None, None, None),
     ],
@@ -132,5 +185,9 @@ def test_every_reported_path_resolves_in_the_document(
 def test_public_yaml_path_form(
     raw: str | None, site_index: int | None, expected: str | None
 ) -> None:
-    """Relative, gridid-labelled and dotted site paths all take the one form."""
+    """Relative, gridid-labelled and dotted site paths all take the one form.
+
+    A value that is not a path, or that the schema does not place, names no
+    field.
+    """
     assert public_yaml_path(raw, site_index=site_index) == expected

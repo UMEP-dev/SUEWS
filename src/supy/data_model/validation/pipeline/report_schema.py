@@ -190,7 +190,9 @@ class Issue:
     #: The ``ErrorCode`` name the CLI envelope reports when this finding is an
     #: error, for a model-check finding whose envelope code depends on how the
     #: model check refused the input rather than on the problem (``None``: the
-    #: envelope code follows from ``code`` and ``rule_id``).
+    #: envelope code follows from ``code`` and ``rule_id``). A stopgap that
+    #: keeps the integer envelope codes unchanged; gh#2874, which gives the
+    #: envelope one shape, retires it.
     _envelope_error: Optional[str] = field(default=None, repr=False, compare=False)
     #: The path as the rule wrote it, before ``public_yaml_path``; it keeps
     #: findings that name no field apart in deduplication.

@@ -19,12 +19,14 @@ is built again by each caller, so every error is raised and reported exactly
 as before. Outside the scope nothing is remembered.
 
 The model is shared by the callers that asked for it, so they must treat it
-as read-only: no stage may change its fields. The only write is the list of
-engine-contract findings that ``readiness._check_config_engine_contract``
-records on it, which each caller sets afresh before reading. Because the
-model is unchanged since the loader built it, that function exempts it from
-the exit gate's rebuild (``exit_gate.just_built``); a stage that changed the
-model would break both assumptions.
+as read-only: no stage may change its fields. Stages only add private
+bookkeeping that no later stage's verdict reads: the engine-contract findings
+that ``readiness._check_config_engine_contract`` sets afresh around each use,
+and entries in the model's validation summary. Because the fields are
+unchanged since the loader built the model, that function exempts it from
+the exit gate's rebuild (``exit_gate.just_built``), both for runtime
+readiness and for the engine contract evaluated alongside errors; a stage
+that changed a field would break both assumptions.
 """
 
 from collections.abc import Iterator

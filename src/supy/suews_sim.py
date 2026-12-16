@@ -335,19 +335,24 @@ class SUEWSSimulation:
           ``{index: patch}``, ``{site_name: patch}``, or a single-site
           shorthand patch
         """
-        # Dump only what the user explicitly set (exclude_unset): merging
-        # onto a full dump would materialise pydantic defaults as if the
-        # user had declared them, so conditional validators gated on
-        # model_fields_set or on the raw-input snapshot (e.g. RSL/faibldg,
-        # site completeness) would fire false errors on sparse configs.
+        # Dump with provenance_include so both explicitly-set fields and
+        # in-place mutations inside default-built nested models or facet lists
+        # survive unrelated dict patches, without materialising untouched
+        # Pydantic defaults as user-authored input (gh#2930).
         # round_trip omits computed outputs: they must be re-derived after
         # a patch, rather than carried back as stale user input.
         # Internal bookkeeping keys are re-stamped by from_dict; carrying
         # them through the merge would nest snapshots inside snapshots.
+        from .data_model.core import exit_gate  # ruff: ignore[import-outside-top-level]
+
+        include = exit_gate.provenance_include(config) or {}
         base = {
             k: v
             for k, v in config.model_dump(
-                exclude_unset=True, round_trip=True, mode="json"
+                include=include,
+                round_trip=True,
+                mode="json",
+                warnings=False,
             ).items()
             if not k.startswith("_")
         }
@@ -1921,8 +1926,13 @@ class SUEWSSimulation:
                 for site in getattr(self._config, "sites", [])
             ]
             try:
+                from .data_model.core.resolution import resolve_config_parameters  # ruff: ignore[import-outside-top-level]
+
+                resolved_cfg, _ = resolve_config_parameters(
+                    self._config, copy_on_noop=False
+                )
                 config_block["effective_sha256"] = json_sha256(
-                    self._config.model_dump(mode="json")
+                    resolved_cfg.model_dump(mode="json")
                 )
             except Exception:  # pragma: no cover - never let hashing fail a run
                 config_block["effective_sha256"] = None

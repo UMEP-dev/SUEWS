@@ -1779,6 +1779,9 @@ def _with_effective_bounds(
     new_control = control.model_copy(update=updates)
     new_model = model.model_copy(update={"control": new_control})
     new_config = config.model_copy(update={"model": new_model})
+    from ..core import exit_gate  # ruff: ignore[import-outside-top-level]
+
+    exit_gate.set_admission(new_config, exit_gate.admission(config))
     yaml_path = getattr(config, "_yaml_path", None)
     if yaml_path is not None:
         object.__setattr__(new_config, "_yaml_path", yaml_path)
@@ -1806,6 +1809,9 @@ def validate_simulation_config_catalogue(
     the cache key so stale on-disk forcing files cannot override runtime forcing.
     """
     from ..core import exit_gate  # ruff: ignore[import-outside-top-level]
+    from ..core.resolution import (  # ruff: ignore[import-outside-top-level]
+        resolution_registry_signature,
+    )
     from .engine import ValidationEngine  # ruff: ignore[import-outside-top-level]
 
     if exit_gate.admission(config) == exit_gate.ADMISSION_UNCHECKED:
@@ -1819,7 +1825,16 @@ def validate_simulation_config_catalogue(
         cache_key = None
     else:
         cfg_hash = config_validation_hash(effective_config)
-        cache_key = (cfg_hash, mode_norm) if cfg_hash is not None else None
+        cache_key = (
+            (
+                cfg_hash,
+                mode_norm,
+                exit_gate.admission(effective_config),
+                resolution_registry_signature(),
+            )
+            if cfg_hash is not None
+            else None
+        )
 
     if cache_key is not None:
         with _RUN_CATALOGUE_CACHE_LOCK:

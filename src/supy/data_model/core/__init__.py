@@ -42,6 +42,23 @@ from .profile import DayProfile, WeeklyProfile, HourlyProfile
 from .type import RefValue, Reference, SurfaceType
 from .timezone_enum import TimezoneOffset
 
+# Parameter resolution
+from .resolution import (
+    DEFAULT_RELATION_ORDER,
+    DerivedValue,
+    ParameterRelation,
+    RelationOutcome,
+    RelationRegistry,
+    ResolutionConflict,
+    ResolutionContext,
+    ResolutionReport,
+    UserProvenance,
+    capture_provenance_from_document,
+    capture_provenance_from_model,
+    get_default_registry,
+    resolve_config_parameters,
+)
+
 __all__ = [
     # Configuration
     "SUEWSConfig",
@@ -82,4 +99,18 @@ __all__ = [
     "Reference",
     "SurfaceType",
     "TimezoneOffset",
+    # Parameter resolution
+    "DEFAULT_RELATION_ORDER",
+    "DerivedValue",
+    "ParameterRelation",
+    "RelationOutcome",
+    "RelationRegistry",
+    "ResolutionConflict",
+    "ResolutionContext",
+    "ResolutionReport",
+    "UserProvenance",
+    "capture_provenance_from_document",
+    "capture_provenance_from_model",
+    "get_default_registry",
+    "resolve_config_parameters",
 ]

@@ -973,10 +973,21 @@ class _KeptOutputStore:
         )
 
 
+def _resolved_engine_config(
+    config: SUEWSConfig,
+    *,
+    relations: Any = None,
+) -> tuple[SUEWSConfig, Any]:
+    """Validate, resolve duplicated parameters, and re-validate for engine export."""
+    from .data_model.core.resolution import resolve_for_export  # ruff: ignore[import-outside-top-level]
+
+    return resolve_for_export(config, contract="engine", relations=relations)
+
+
 def _engine_config_dict(config: SUEWSConfig) -> dict:
-    """Validate and serialise the model for native execution."""
-    config.validate_for_engine()
-    return config.model_dump(exclude_none=True, mode="json")
+    """Validate, resolve, and serialise the model for native execution."""
+    resolved, _ = _resolved_engine_config(config)
+    return resolved.model_dump(exclude_none=True, mode="json")
 
 
 def config_to_engine_yaml(config: SUEWSConfig, *, for_file_output: bool = True) -> str:
@@ -990,7 +1001,8 @@ def config_to_engine_yaml(config: SUEWSConfig, *, for_file_output: bool = True) 
     preserving date-only versus explicit-timestamp semantics. A buffer-only run
     has no destination to resolve.
     """
-    data = _engine_config_dict(config)
+    resolved, _ = _resolved_engine_config(config)
+    data = resolved.model_dump(exclude_none=True, mode="json")
     control = data.get("model", {}).get("control")
     if isinstance(control, dict):
         for bound_key in ("start_time", "end_time"):
@@ -999,7 +1011,7 @@ def config_to_engine_yaml(config: SUEWSConfig, *, for_file_output: bool = True) 
                 control[bound_key] = canonicalise_resolved_bound(
                     raw_bound, f"model.control.{bound_key}"
                 )
-    if for_file_output and config.model.control.output.dir is None:
+    if for_file_output and resolved.model.control.output.dir is None:
         data["model"]["control"]["output"]["dir"] = str(Path.cwd())
     return yaml.dump(
         data,
@@ -1261,11 +1273,12 @@ def _grid_config_jsons(config: SUEWSConfig) -> tuple[list[int], list[str]]:
     Only this private execution copy receives native grid IDs. Source YAML,
     output indexes and checkpoint keys retain the original public labels.
     """
-    config_dict = _engine_config_dict(config)
-    list_grid_ids = [_normalise_grid_id(site.gridiv) for site in config.sites]
+    resolved, _ = _resolved_engine_config(config)
+    config_dict = resolved.model_dump(exclude_none=True, mode="json")
+    list_grid_ids = [_normalise_grid_id(site.gridiv) for site in resolved.sites]
     native_ids = _native_grid_ids(list_grid_ids)
     list_config_jsons = []
-    for grid_id, site in zip(list_grid_ids, config.sites, strict=True):
+    for grid_id, site in zip(list_grid_ids, resolved.sites, strict=True):
         site_dict = site.model_dump(exclude_none=True, mode="json")
         site_dict["gridiv"] = native_ids[grid_id]
         config_dict["sites"] = [site_dict]

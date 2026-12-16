@@ -22,6 +22,7 @@ from typing import (
     get_args,
     get_origin,
 )
+import warnings
 
 from pydantic import BaseModel
 import yaml
@@ -29,8 +30,16 @@ import yaml
 from ..core._yaml_io import (
     GraphError, check_renderable_int_values, detached_copy, is_graph_refusal, load_user_yaml,
 )
+from ..core import exit_gate
 from ..core import field_names as ledger
 from ..core import shared_build
+from ..core.resolution import (
+    ResolutionReport,
+    UserProvenance,
+    capture_provenance_from_document,
+    capture_provenance_from_model,
+    resolve_config_parameters,
+)
 from ..core.field_errors import InvalidFieldValue
 from ..core._entry import EntryClash, check_entry_label, scan_entry_clashes as find_spelling_clashes
 from ..core.field_names import spellings_of
@@ -77,6 +86,7 @@ from .engine_contract import (
     not_evaluated_records as not_evaluated_engine_contract_records,
 )
 from .readiness import (
+    _resolve_config_model_with_error,
     engine_contract_alongside_errors_with_records,
     evaluate_runtime_readiness_for_config,
 )
@@ -105,6 +115,7 @@ from .pipeline.report_schema import (
     ValidationReport,
     finding_identity_key,
     merge_phase_findings,
+    public_yaml_path,
     rewrite_written_paths,
 )
 from .rules.readonly_model import (
@@ -1092,6 +1103,7 @@ class PreparedEntry:
     written_switch_paths: Mapping[str, str] = field(default_factory=dict)
     written_paths: Mapping[str, str] = field(default_factory=dict)
     invalid: tuple[InvalidFieldValue, ...] = ()
+    provenance: UserProvenance | None = None
 
     def entry_issues(self, first_phase: str) -> list[Issue]:
         """Report clashes and rejected winners at their original paths."""
@@ -1165,11 +1177,17 @@ def _prepare_validation_entry(
         if label is None
         else dict(written_switch)
     )
+    doc_provenance = (
+        capture_provenance_from_document(document)
+        if error is None and not isinstance(source, (BaseModel, ReadOnlyModelProxy))
+        else None
+    )
     entry = PreparedEntry(
         captured=raw_data, ranked=ranked.document, document=document, source_label=label,
         notice=tuple(notices), clashes=clashes, refusal=error, invalid=ranked.invalid,
         written_switch_paths=written_switch,
         written_paths=written_all,
+        provenance=doc_provenance,
     )
     if error is not None:
         error.issues.extend(entry.entry_issues(first_phase))
@@ -1843,6 +1861,7 @@ def _run_phase_b_in_memory(
     base_dir: Path | None = None,
     typed_model: BaseModel | ReadOnlyModelProxy | None = None,
     written_switch_paths: Mapping[str, str] | None = None,
+    applied_fix_paths_out: set[str] | None = None,
 ) -> tuple[Any, PhaseReport]:
     """Run Phase B scientific checks and optional in-memory adjustments."""
     if not isinstance(working_data, Mapping):
@@ -2048,6 +2067,21 @@ def _run_phase_b_in_memory(
     if has_blocking_result or has_blocking_eval:
         adjustments = []
         data = thaw_copy(working_data) if isinstance(working_data, Mapping) else {}
+
+    if applied_fix_paths_out is not None and adjustments:
+        for adj in adjustments:
+            if adj.patches:
+                for patch in adj.patches:
+                    canon = (
+                        public_yaml_path(patch.path, site_index=adj.site_index)
+                        or patch.path
+                    )
+                    if canon:
+                        applied_fix_paths_out.add(canon)
+            elif adj.parameter:
+                canon = public_yaml_path(adj.parameter, site_index=adj.site_index)
+                if canon:
+                    applied_fix_paths_out.add(canon)
 
     issues = [r.to_issue() for r in validation_results]
     issues.extend(phase_b._adjustment_to_issue(a) for a in adjustments)
@@ -2346,6 +2380,7 @@ class ValidationEngine:
         fixes_norm: str,
         continue_on_error: bool,
         checkpoint: Any = None,
+        _relations: Any = None,
     ) -> ValidationReport:
         if not isinstance(source, (str, Path)):
             raise ValueError(
@@ -2364,6 +2399,7 @@ class ValidationEngine:
             checkpoint=checkpoint,
             want_document=True,
             _early_stop_out=early_stop,
+            _relations=_relations,
         )
         if early_stop and document is None:
             return report
@@ -2375,11 +2411,22 @@ class ValidationEngine:
             mode=mode_norm,
             science_fixes=fixes_norm,
         )
-        return self._staged_report(staged, path_str, mode_norm, fixes_norm)
+        return self._staged_report(
+            staged,
+            path_str,
+            mode_norm,
+            fixes_norm,
+            resolution_report=report.resolution_report,
+        )
 
     @staticmethod
     def _staged_report(
-        staged, path_str: str, mode_norm: str, fixes_norm: str
+        staged,
+        path_str: str,
+        mode_norm: str,
+        fixes_norm: str,
+        *,
+        resolution_report: ResolutionReport | None = None,
     ) -> ValidationReport:
         """Include cleanup warnings even when only rejected YAML was written."""
         staged_phases = list(staged.phases)
@@ -2411,6 +2458,7 @@ class ValidationEngine:
             phases=staged_phases,
             _render_mode=mode_norm,
             _render_science_fixes=fixes_norm,
+            resolution_report=resolution_report,
         )
 
     def validate(
@@ -2425,6 +2473,7 @@ class ValidationEngine:
         checkpoint: Any = None,
         _preserve_resolved_defaults: bool = False,
         _admitted_models: list[BaseModel] | None = None,
+        _relations: Any = None,
     ) -> ValidationReport:
         """Validate *source* and return a structured :class:`ValidationReport`."""
         mode_norm = _normalise_mode_arg(mode)
@@ -2439,6 +2488,7 @@ class ValidationEngine:
                 fixes_norm=fixes_norm,
                 continue_on_error=continue_on_error,
                 checkpoint=checkpoint,
+                _relations=_relations,
             )
 
         report, _ = self._validate_in_memory(
@@ -2450,6 +2500,7 @@ class ValidationEngine:
             checkpoint=checkpoint,
             preserve_resolved_defaults=_preserve_resolved_defaults,
             _admitted_models=_admitted_models,
+            _relations=_relations,
         )
         return report
 
@@ -2471,6 +2522,7 @@ class ValidationEngine:
         _prepared_entry: PreparedEntry | None = None,
         _early_stop_out: list[bool] | None = None,
         _admitted_models: list[BaseModel] | None = None,
+        _relations: Any = None,
     ) -> tuple[ValidationReport, PublishedDocument | None]:
         """Run every requested check in memory, writing nothing.
 
@@ -2523,12 +2575,21 @@ class ValidationEngine:
         if load_error is not None:
             if _early_stop_out is not None:
                 _early_stop_out.append(True)
+            err_msg = (
+                load_error.issues[0].message
+                if load_error.issues
+                else "configuration could not be loaded for parameter resolution"
+            )
             return (
                 ValidationReport(
                     phases=[load_error],
                     _render_mode=mode_norm,
                     _render_science_fixes=fixes_norm,
                     _run_ready_checked=False,
+                    resolution_report=ResolutionReport(
+                        status="unavailable",
+                        error=err_msg,
+                    ),
                 ),
                 PublishedDocument(entry_text[0], (first_phase,))
                 if want_document and clashes and entry_text
@@ -2539,6 +2600,14 @@ class ValidationEngine:
         if _admitted_models is not None:
             _admitted_models.extend(models)
         unwrapped_source: Any = models[0] if models else source
+        if models:
+            authored_provenance = capture_provenance_from_model(models[0])
+        elif isinstance(source, (BaseModel, ReadOnlyModelProxy)):
+            authored_provenance = capture_provenance_from_model(source)
+        elif entry.provenance is not None:
+            authored_provenance = entry.provenance
+        else:
+            authored_provenance = capture_provenance_from_document(checked_data)
 
         # A value written in two places is reported once, here, and every
         # check reads the document without the duplicate, so each still
@@ -2586,6 +2655,12 @@ class ValidationEngine:
                     _render_mode=mode_norm,
                     _render_science_fixes=fixes_norm,
                     _run_ready_checked=False,
+                    resolution_report=ResolutionReport(
+                        status="skipped",
+                        user_set_paths=authored_provenance.user_set_paths,
+                        skipped_reason="early_stop",
+                        provenance=authored_provenance,
+                    ),
                 ),
                 None,
             )
@@ -2628,6 +2703,7 @@ class ValidationEngine:
             if isinstance(yaml_path_attr, (str, Path)) and str(yaml_path_attr).strip():
                 bound_base_dir = Path(yaml_path_attr).resolve().parent
 
+        applied_fix_paths: set[str] = set()
         if not has_errors or continue_on_error:
             phase_b_typed_source = models[0] if models else None
             phase_b_out, phase_b_report = _run_phase_b_in_memory(
@@ -2640,6 +2716,7 @@ class ValidationEngine:
                 base_dir=bound_base_dir,
                 typed_model=phase_b_typed_source,
                 written_switch_paths=written_switch_paths,
+                applied_fix_paths_out=applied_fix_paths,
             )
             phase_a.combine_vertical_checks(phase_a_report, phase_b_report)
             phases.append(phase_b_report)
@@ -2731,6 +2808,16 @@ class ValidationEngine:
                 profile=mode_norm,
             )
 
+        resolution_report = _evaluate_parameter_resolution(
+            effective_doc=checked_data if clashes else working_data,
+            authored_provenance=authored_provenance,
+            applied_fix_paths=applied_fix_paths,
+            phases=phases,
+            checks_failed=checks_failed,
+            continue_on_error=continue_on_error,
+            relations=_relations,
+        )
+
         rewrite_written_paths(phases, written_paths)
         merge_phase_findings(phases)
 
@@ -2739,6 +2826,7 @@ class ValidationEngine:
                 phases=phases,
                 _render_mode=mode_norm,
                 _render_science_fixes=fixes_norm,
+                resolution_report=resolution_report,
             ),
             PublishedDocument(document, tuple(document_phases))
             if document is not None
@@ -2973,3 +3061,125 @@ def _append_engine_contract(
         *(list(existing_evals) if isinstance(existing_evals, list) else []),
         *(rec.to_dict() for rec in ec_records),
     ]
+
+
+def _resolution_conflicts_to_phase_records(
+    resolution_report: ResolutionReport,
+) -> tuple[list[Issue], list[RuleEvaluationRecord]]:
+    """Translate resolution conflicts into structured findings and rule records.
+
+    Emits no ``PASS`` findings and no records for routine derivations; an empty
+    conflict tuple yields ``([], [])``.
+    """
+    if not resolution_report.conflicts:
+        return [], []
+    issues: list[Issue] = []
+    by_rule: dict[str, list[Issue]] = {}
+    for conflict in resolution_report.conflicts:
+        is_error = conflict.severity == SEVERITY_ERROR
+        issue = Issue(
+            phase="C",
+            severity=conflict.severity,
+            code=conflict.code,
+            message=conflict.message,
+            yaml_path=conflict.yaml_path,
+            site_gridid=conflict.site_gridid,
+            site_index=conflict.site_index,
+            category=conflict.category,
+            suggested_value=conflict.derived_value,
+            verdict="needs_input" if is_error else "notice",
+            rule_id=conflict.rule_id,
+        )
+        issues.append(issue)
+        by_rule.setdefault(conflict.rule_id, []).append(issue)
+
+    records: list[RuleEvaluationRecord] = []
+    for rid, rule_issues in by_rule.items():
+        blocking = any(item.severity == SEVERITY_ERROR for item in rule_issues)
+        records.append(
+            RuleEvaluationRecord(
+                rule_id=rid,
+                status="completed",
+                verdict="needs_input" if blocking else "notice",
+                blocks=blocking,
+                issue_count=len(rule_issues),
+            )
+        )
+    return issues, records
+
+
+def _evaluate_parameter_resolution(
+    *,
+    effective_doc: Any,
+    authored_provenance: UserProvenance,
+    applied_fix_paths: set[str],
+    phases: list[PhaseReport],
+    checks_failed: bool,
+    continue_on_error: bool,
+    relations: Any = None,
+) -> ResolutionReport:
+    """Run parameter resolution against the effective post-fix configuration.
+
+    Preserves original authored provenance separately from Phase B applied
+    fixes, never mutates models shared through ``shared_build``, reports
+    build failures explicitly as ``unavailable``, and appends any conflict
+    findings and evaluation records before path rewriting and finding merge.
+    """
+    eff_prov = authored_provenance.with_applied_fix_paths(applied_fix_paths)
+    if eff_prov.admission == exit_gate.ADMISSION_LEGACY_DF_STATE:
+        return ResolutionReport(
+            status="already_resolved",
+            user_set_paths=eff_prov.user_set_paths,
+            already_resolved=True,
+            provenance=eff_prov,
+        )
+    if eff_prov.admission == exit_gate.ADMISSION_UNCHECKED:
+        return ResolutionReport(
+            status="skipped",
+            user_set_paths=eff_prov.user_set_paths,
+            skipped_reason="unchecked",
+            provenance=eff_prov,
+        )
+    if checks_failed and not continue_on_error:
+        return ResolutionReport(
+            status="skipped",
+            user_set_paths=eff_prov.user_set_paths,
+            skipped_reason="early_stop",
+            provenance=eff_prov,
+        )
+
+    if checks_failed:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            effective_model, effective_err = _resolve_config_model_with_error(
+                effective_doc, _entry_prepared=True
+            )
+    else:
+        effective_model, effective_err = _resolve_config_model_with_error(
+            effective_doc, _entry_prepared=True
+        )
+    if effective_model is None:
+        return ResolutionReport(
+            status="unavailable",
+            user_set_paths=eff_prov.user_set_paths,
+            error=effective_err or "configuration could not be built for parameter resolution",
+            provenance=eff_prov,
+        )
+
+    _, res_report = resolve_config_parameters(
+        effective_model,
+        provenance=eff_prov,
+        relations=relations,
+        copy_on_noop=False,
+    )
+    if res_report.conflicts and phases:
+        conflict_issues, conflict_records = _resolution_conflicts_to_phase_records(
+            res_report
+        )
+        phases[-1].issues.extend(conflict_issues)
+        existing_evals = phases[-1].extra.get("rule_evaluations", [])
+        phases[-1].extra["rule_evaluations"] = [
+            *(list(existing_evals) if isinstance(existing_evals, list) else []),
+            *(rec.to_dict() for rec in conflict_records),
+        ]
+    return res_report

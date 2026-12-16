@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, List, Optional, Union
 
 if TYPE_CHECKING:  # pragma: no cover - import only for annotations (cycle at runtime)
+    from ...core.resolution import ResolutionReport
     from ..readiness import ReadinessSummary
 
 PathLike = Union[str, Path]
@@ -400,6 +401,9 @@ class ValidationReport:
         default=None, repr=False, compare=False
     )
     _required_accounted_rules: frozenset[str] | None = field(
+        default=None, repr=False, compare=False
+    )
+    resolution_report: ResolutionReport | None = field(
         default=None, repr=False, compare=False
     )
 

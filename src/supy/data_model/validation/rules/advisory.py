@@ -26,6 +26,8 @@ class AdvisoryFinding:
     category: str
     parameter: str
     message: str
+    #: The problem the advisory names (a ``domain.problem`` code, gh#2870).
+    code: str
     suggested_value: str | None = None
     site_index: int | None = None
     site_gridid: Any = None
@@ -71,6 +73,7 @@ def check_irrigation_season_advisory(
             AdvisoryFinding(
                 status="WARNING",
                 category="IRRIGATION",
+                code="irrigation.season_unusual",
                 parameter=f"irrigation in site {site_name}",
                 path="irrigation",
                 message=(
@@ -91,6 +94,7 @@ def check_irrigation_season_advisory(
             AdvisoryFinding(
                 status="WARNING",
                 category="IRRIGATION",
+                code="irrigation.season_unusual",
                 parameter=f"irrigation in site {site_name}",
                 path="irrigation",
                 message=(
@@ -107,6 +111,7 @@ def check_irrigation_season_advisory(
             AdvisoryFinding(
                 status="WARNING",
                 category="IRRIGATION",
+                code="irrigation.season_unusual",
                 parameter=f"irrigation in site {site_name}",
                 path="irrigation",
                 message=(
@@ -136,6 +141,7 @@ def check_same_surface_unchecked_advisory(
     return AdvisoryFinding(
         status="WARNING",
         category="MODEL_OPTIONS",
+        code="building.same_value_unchecked",
         parameter=param_name,
         path=f"model.physics.stebbs.{param_name}",
         site_gridid=site_gridid,
@@ -172,6 +178,7 @@ def check_spartacus_lowest_layer_advisories(
             AdvisoryFinding(
                 status="WARNING",
                 category="LAND_COVER",
+                code="spartacus.lowest_layer_mismatch",
                 parameter="land_cover.bldgs.sfr",
                 site_index=site.index,
                 site_gridid=site_gridid,
@@ -206,6 +213,7 @@ def check_spartacus_lowest_layer_advisories(
                 AdvisoryFinding(
                     status="WARNING",
                     category="LAND_COVER",
+                    code="spartacus.lowest_layer_mismatch",
                     parameter="land_cover.tree_sfr",
                     site_index=site.index,
                     site_gridid=site_gridid,
@@ -370,6 +378,7 @@ def check_building_fai_geometry_advisory(
         AdvisoryFinding(
             status="WARNING",
             category="LAND_COVER",
+            code="land_cover.frontal_area",
             parameter="bldgs.faibldg",
             message=message,
             suggested_value=suggestion,

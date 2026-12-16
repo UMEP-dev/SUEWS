@@ -7,6 +7,7 @@ from ...core.physics_families import read_renamed_key
 from ...core.profile import TEN_MINUTE_PROFILE_PATHS
 from ...core.type import resolve_stebbs_shared_temp_fields
 from ..core.yaml_helpers import read_section
+from ..problem_codes import CHECK_PASSED
 from ..rules import hard_invariants as checks
 from ..rules.hard_invariants import check_stebbs_internal_shading
 from ..rules.typed_view import (
@@ -81,22 +82,27 @@ def check_archetype_radiation_properties(archetype_data, facet):
                 f"Facet {facet} reflectivity, absorptivity and transmissivity must "
                 f"be numbers. Current values = {values}"
             ),
+            code="value.wrong_type",
         )
-
-    result = ValidationResult(
-        status="PASS",
-        category="Archetype",
-        parameter=parameter,
-        path=path,
-    )
 
     radiation_properties_total = sum(values)
 
     if not math.isclose(radiation_properties_total, 1.0, rel_tol=0.0, abs_tol=1e-6):
-        result.status = "ERROR"
-        result.message = f"Facet reflectivity, absorptivity and transmissivity must sum to 1. Current total = {radiation_properties_total}"
-
-    return result
+        return ValidationResult(
+            status="ERROR",
+            category="Archetype",
+            parameter=parameter,
+            path=path,
+            message=f"Facet reflectivity, absorptivity and transmissivity must sum to 1. Current total = {radiation_properties_total}",
+            code="building.facet_radiation_sum",
+        )
+    return ValidationResult(
+        status="PASS",
+        category="Archetype",
+        parameter=parameter,
+        path=path,
+        code=CHECK_PASSED,
+    )
 
 
 @RulesRegistry.add_rule(
@@ -210,6 +216,7 @@ def check_occupants_metabolism(context):
                         ValidationResult(
                             status="ERROR",
                             category="MODEL_OPTIONS",
+                            code="stebbs.metabolism_without_occupants",
                             parameter="building_archetype.profile_metabolism",
                             site_index=site.index,
                             site_gridid=site.gridid,
@@ -272,6 +279,7 @@ def check_daylight_control(context):
                     ValidationResult(
                         status="ERROR",
                         category="MODEL_OPTIONS",
+                        code="value.not_allowed",
                         parameter="stebbs.daylight_control",
                         site_index=site.index,
                         site_gridid=site_gridid,
@@ -287,6 +295,7 @@ def check_daylight_control(context):
                         ValidationResult(
                             status="ERROR",
                             category="MODEL_OPTIONS",
+                            code="field.needed_by_scheme",
                             parameter="stebbs.threshold_lighting_illuminance",
                             site_index=site.index,
                             site_gridid=site_gridid,
@@ -425,6 +434,7 @@ def check_stebbs_properties(context):
                                 ValidationResult(
                                     status="ERROR",
                                     category="MODEL_OPTIONS",
+                                    code="value.not_allowed",
                                     parameter=f"stebbs.profile_flow_hot_water.{daytype}.{hour_str}",
                                     site_index=site.index,
                                     site_gridid=site_gridid,
@@ -520,6 +530,7 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                     ValidationResult(
                         status="ERROR",
                         category="MODEL_OPTIONS",
+                        code="field.needed_by_scheme",
                         parameter="setpoint_temperature_heating_air",
                         path="building_archetype.setpoint_temperature_heating_air",
                         site_gridid=site_name,
@@ -533,6 +544,7 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                     ValidationResult(
                         status="ERROR",
                         category="MODEL_OPTIONS",
+                        code="field.needed_by_scheme",
                         parameter="setpoint_temperature_cooling_air",
                         path="building_archetype.setpoint_temperature_cooling_air",
                         site_gridid=site_name,
@@ -564,6 +576,7 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                     ValidationResult(
                         status="ERROR",
                         category="MODEL_OPTIONS",
+                        code="field.needed_by_scheme",
                         parameter="profile_setpoint_temperature_heating_air",
                         path="building_archetype.profile_setpoint_temperature_heating_air",
                         site_gridid=site_name,
@@ -579,6 +592,7 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                         ValidationResult(
                             status="WARNING",
                             category="MODEL_OPTIONS",
+                            code="stebbs.setpoint_unusual",
                             parameter="profile_setpoint_temperature_heating_air",
                             path="building_archetype.profile_setpoint_temperature_heating_air",
                             site_gridid=site_name,
@@ -594,6 +608,7 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                     ValidationResult(
                         status="ERROR",
                         category="MODEL_OPTIONS",
+                        code="field.needed_by_scheme",
                         parameter="profile_setpoint_temperature_cooling_air",
                         path="building_archetype.profile_setpoint_temperature_cooling_air",
                         site_gridid=site_name,
@@ -609,6 +624,7 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                         ValidationResult(
                             status="WARNING",
                             category="MODEL_OPTIONS",
+                            code="stebbs.setpoint_unusual",
                             parameter="profile_setpoint_temperature_cooling_air",
                             path="building_archetype.profile_setpoint_temperature_cooling_air",
                             site_gridid=site_name,
@@ -738,7 +754,7 @@ def check_blocks(context):
             stebbs_present=_section(site, "stebbs") is not None,
             archetype_present=_section(site, "building_archetype") is not None,
         )
-        results.extend(_findings(site, "properties", "STEBBS.BLOCKS", errors))
+        results.extend(_findings(site, "properties", "field.needed_by_scheme", errors))
     return results
 
 
@@ -773,7 +789,7 @@ def _profiles(site):
 
 def _day_key_findings(site, path, raw):
     _, error = checks.check_ten_minute_keys(raw, f"{site.model_name}: {path}")
-    return _findings(site, path, "STEBBS.PROFILE_KEYS", [error]) if error else []
+    return _findings(site, path, "profile.bad_keys", [error]) if error else []
 
 
 def _scheduled_setpoints(view):
@@ -845,7 +861,7 @@ def check_profiles(context):
                     _findings(
                         site,
                         name,
-                        "STEBBS.PROFILE_INCOMPLETE",
+                        "profile.incomplete",
                         [
                             f"{site.model_name}: properties.{name} must be an unwrapped mapping"
                         ],
@@ -863,7 +879,7 @@ def check_profiles(context):
             for subpath, message in profile_findings:
                 target = f"{name}.{subpath}" if subpath else name
                 results.extend(
-                    _findings(site, target, "STEBBS.PROFILE_INCOMPLETE", [message])
+                    _findings(site, target, "profile.incomplete", [message])
                 )
     return results
 
@@ -912,7 +928,7 @@ def check_required_parameters(context):
             include_covered=False,
         )
         results.extend(
-            _findings(site, "properties", "STEBBS.REQUIRED_PARAMETERS", errors)
+            _findings(site, "properties", "field.needed_by_scheme", errors)
         )
     return results
 

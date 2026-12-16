@@ -43,7 +43,12 @@ from .catalogue.rules_core import (
 )
 from .core.yaml_helpers import read_section
 from .pipeline.document import is_ref_wrapper
-from .pipeline.report_schema import Issue, finding_identity_key
+from .pipeline.report_schema import (
+    Issue,
+    finding_identity_key,
+    is_invalid_field_finding,
+)
+from .problem_codes import RULE_SKIPPED
 from .required_fields import (
     BIOGENIC_CO2_ENH_FIELDS,
     BIOGENIC_CO2_ENH_SURFACE,
@@ -731,9 +736,6 @@ def _scope(meta, view, invalid):
     return _Scope(tuple(blocked), tuple(paths.values()), runnable, activity_unknown)
 
 
-_INVALID_FIELD_CODE = "VALIDATOR.INVALID_FIELD_VALUE"
-
-
 def _is_type_tag(segment: Any) -> bool:
     return isinstance(segment, str) and (
         "[" in segment or "-" in segment or segment in _TYPE_TAGS
@@ -990,10 +992,10 @@ def evaluate_engine_contract_alongside_errors(
             if key[0]:
                 seen_keys.add(key)
     for result in results:
-        if result.rule_id not in rule_ids or result.code == _INVALID_FIELD_CODE:
+        if result.rule_id not in rule_ids or is_invalid_field_finding(result):
             # Structure errors and refused switches are the main pass's to report.
             continue
-        is_skip = (result.code or "").startswith("VALIDATOR.RULE_SKIPPED.")
+        is_skip = result.code == RULE_SKIPPED
         if is_skip and result.rule_id in skipped_rule_ids:
             continue
         issue = _as_issue(result)

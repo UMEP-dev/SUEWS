@@ -184,6 +184,7 @@ py.install_sources(
             'data_model/validation/applicability.py',
             'data_model/validation/engine.py',
             'data_model/validation/normalise.py',
+            'data_model/validation/problem_codes.py',
             'data_model/validation/read_conditions.py',
             'data_model/validation/source_values.py',
             'data_model/validation/readiness.py',

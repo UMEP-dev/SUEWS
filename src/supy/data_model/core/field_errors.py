@@ -8,10 +8,16 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True, slots=True)
 class RuleFinding:
-    """One discrete validator finding carried by :class:`StructuredRuleError`."""
+    """One discrete validator finding carried by :class:`StructuredRuleError`.
+
+    ``rule_id`` names the rule that found the problem; ``code`` names the
+    problem itself (a lowercase ``domain.problem`` code, gh#2870), so the same
+    problem carries the same code whichever route reports it.
+    """
 
     rule_id: str
     message: str
+    code: str
     path: str | None = None
     site_index: int | None = None
 
@@ -56,13 +62,18 @@ class InvalidFieldValue(ValueError):
     path : str
         Dotted YAML path of the invalid field, for example
         ``model.physics.net_radiation``.
+    code : str
+        The problem with the value (gh#2870): ``scheme.unknown_name`` for a
+        physics option that names no scheme, otherwise a shared ``field.*`` or
+        ``value.*`` code.
     """
 
     rule_id: str = "invalid_field_value"
 
-    def __init__(self, path: str, message: str) -> None:
+    def __init__(self, path: str, message: str, *, code: str) -> None:
         super().__init__(message)
         self.path = path
+        self.code = code
 
 
 class ProfileKeyError(ValueError):

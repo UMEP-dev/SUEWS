@@ -207,7 +207,7 @@ def check_spartacus_storage_heat(
             )
         violations.append(
             InvariantViolation(
-                code="SPARTACUS.OBSERVED_STORAGE_HEAT",
+                code="scheme.incompatible",
                 category="MODEL_OPTIONS",
                 parameter="netradiationmethod-storageheatmethod",
                 path="model.physics.storage_heat",
@@ -249,7 +249,7 @@ def check_spartacus_storage_heat(
             )
         violations.append(
             InvariantViolation(
-                code="SPARTACUS.NON_FACET_STORAGE_HEAT",
+                code="scheme.incompatible",
                 category="MODEL_OPTIONS",
                 parameter="netradiationmethod-storageheatmethod-bldgs",
                 path="model.physics.storage_heat",
@@ -268,7 +268,7 @@ def check_spartacus_storage_heat(
         prefix = f"{site_name}: " if site_name is not None else ""
         violations.append(
             InvariantViolation(
-                code="SPARTACUS.STEBBS_STORAGE_DISABLED",
+                code="scheme.incompatible",
                 category="MODEL_OPTIONS",
                 parameter="storageheatmethod-stebbsmethod",
                 path="model.physics.stebbs.enabled",
@@ -330,7 +330,7 @@ def check_stebbs_qf_coupling(
     requirements = (
         (
             storage_heat_code == 7,
-            "STEBBS_QF.STORAGE_HEAT",
+            "scheme.incompatible",
             "emissions-storageheatmethod",
             "model.physics.storage_heat",
             "storage_heat=7 so STEBBS supplies building storage heat",
@@ -338,7 +338,7 @@ def check_stebbs_qf_coupling(
         ),
         (
             stebbs_method in {1, 2},
-            "STEBBS_QF.STEBBS_DISABLED",
+            "scheme.incompatible",
             "emissions-stebbsmethod",
             "model.physics.stebbs.enabled",
             "STEBBS to be enabled (model.physics.stebbs.enabled=true)",
@@ -346,7 +346,7 @@ def check_stebbs_qf_coupling(
         ),
         (
             net_radiation_code in SPARTACUS_METHODS,
-            "STEBBS_QF.NET_RADIATION",
+            "scheme.incompatible",
             "emissions-netradiationmethod",
             "model.physics.net_radiation",
             "SPARTACUS-Surface net radiation (1001, 1002 or 1003)",
@@ -405,7 +405,7 @@ def check_same_surface_property(
     if not layer_values:
         violations.append(
             InvariantViolation(
-                code=f"SAME_SURFACE.{param_name.upper()}.NO_LAYERS",
+                code="building.same_value_no_layers",
                 category="MODEL_OPTIONS",
                 parameter=f"vertical_layers.{layers_attr}",
                 message=(
@@ -421,7 +421,7 @@ def check_same_surface_property(
         if raw is None:
             violations.append(
                 InvariantViolation(
-                    code=f"SAME_SURFACE.{param_name.upper()}.MISSING_LAYER_VALUE",
+                    code="field.needed_by_scheme",
                     category="MODEL_OPTIONS",
                     parameter=f"vertical_layers.{layers_attr}[{idx}].{layer_field}",
                     message=(
@@ -435,7 +435,7 @@ def check_same_surface_property(
         if parsed_val is None:
             violations.append(
                 InvariantViolation(
-                    code=f"SAME_SURFACE.{param_name.upper()}.NON_NUMERIC_LAYER",
+                    code="value.wrong_type",
                     category="MODEL_OPTIONS",
                     parameter=f"vertical_layers.{layers_attr}[{idx}].{layer_field}",
                     message=(
@@ -450,7 +450,7 @@ def check_same_surface_property(
     if not vals:
         violations.append(
             InvariantViolation(
-                code=f"SAME_SURFACE.{param_name.upper()}.NO_VALID_VALUES",
+                code="building.same_value_no_layers",
                 category="MODEL_OPTIONS",
                 parameter=f"vertical_layers.{layers_attr}",
                 message=(
@@ -467,7 +467,7 @@ def check_same_surface_property(
         all_str = ", ".join(f"{layers_attr}[{i}]={v}" for i, v in vals)
         violations.append(
             InvariantViolation(
-                code=f"SAME_SURFACE.{param_name.upper()}.LAYER_MISMATCH",
+                code="building.same_value_layers_differ",
                 category="MODEL_OPTIONS",
                 parameter=f"vertical_layers.{layers_attr}",
                 message=(
@@ -480,7 +480,7 @@ def check_same_surface_property(
     if not archetype_present:
         violations.append(
             InvariantViolation(
-                code=f"SAME_SURFACE.{param_name.upper()}.MISSING_ARCHETYPE",
+                code="field.needed_by_scheme",
                 category="MODEL_OPTIONS",
                 parameter="building_archetype",
                 message=(
@@ -494,7 +494,7 @@ def check_same_surface_property(
     if archetype_value is None:
         violations.append(
             InvariantViolation(
-                code=f"SAME_SURFACE.{param_name.upper()}.MISSING_ARCHETYPE_FIELD",
+                code="field.needed_by_scheme",
                 category="MODEL_OPTIONS",
                 parameter=f"building_archetype.{archetype_attr}",
                 message=(
@@ -509,7 +509,7 @@ def check_same_surface_property(
     if arch_val is None:
         violations.append(
             InvariantViolation(
-                code=f"SAME_SURFACE.{param_name.upper()}.NON_NUMERIC_ARCHETYPE",
+                code="value.wrong_type",
                 category="MODEL_OPTIONS",
                 parameter=f"building_archetype.{archetype_attr}",
                 message=(
@@ -524,7 +524,7 @@ def check_same_surface_property(
         all_str = ", ".join(f"{layers_attr}[{i}]={v}" for i, v in vals)
         violations.append(
             InvariantViolation(
-                code=f"SAME_SURFACE.{param_name.upper()}.ARCHETYPE_MISMATCH",
+                code="building.same_value_archetype_differs",
                 category="MODEL_OPTIONS",
                 parameter=f"building_archetype.{archetype_attr}",
                 message=(
@@ -564,7 +564,7 @@ def check_stebbs_internal_shading(
     if not is_valid_mode:
         violations.append(
             InvariantViolation(
-                code="STEBBS.INTERNAL_SHADING.INVALID_MODE",
+                code="value.not_allowed",
                 category="MODEL_OPTIONS",
                 parameter="stebbs.internal_shading",
                 site_index=site_index,
@@ -592,7 +592,7 @@ def check_stebbs_internal_shading(
             continue
         violations.append(
             InvariantViolation(
-                code=f"STEBBS.{field_name.upper()}.MISSING",
+                code="field.needed_by_scheme",
                 category="MODEL_OPTIONS",
                 parameter=f"stebbs.{field_name}",
                 site_index=site_index,
@@ -609,7 +609,7 @@ def check_stebbs_internal_shading(
     ):
         violations.append(
             InvariantViolation(
-                code="STEBBS.REDUCTION_FACTOR_SHADING.OUT_OF_RANGE",
+                code="value.out_of_range",
                 category="MODEL_OPTIONS",
                 parameter="stebbs.reduction_factor_shading",
                 site_index=site_index,
@@ -638,7 +638,7 @@ def check_stebbs_internal_shading(
             comparison = "at least" if inclusive else "greater than"
             violations.append(
                 InvariantViolation(
-                    code=f"STEBBS.{field_name.upper()}.OUT_OF_RANGE",
+                    code="value.out_of_range",
                     category="MODEL_OPTIONS",
                     parameter=f"stebbs.{field_name}",
                     site_index=site_index,
@@ -811,7 +811,7 @@ def check_irrigation_doy_pair(
             has_type_error = True
             violations.append(
                 InvariantViolation(
-                    code=f"IRRIGATION.{param_name.upper()}.INVALID_TYPE",
+                    code="value.wrong_type",
                     category="IRRIGATION",
                     parameter=f"{param_name}{site_suffix}",
                     path=f"irrigation.{param_name}",
@@ -844,7 +844,7 @@ def check_irrigation_doy_pair(
                 year_detail = ""
             violations.append(
                 InvariantViolation(
-                    code=f"IRRIGATION.{param_name.upper()}.OUT_OF_RANGE",
+                    code="value.out_of_range",
                     category="IRRIGATION",
                     parameter=f"{param_name}{site_suffix}",
                     path=f"irrigation.{param_name}",
@@ -864,7 +864,7 @@ def check_irrigation_doy_pair(
         prefix = f"{site_name}: " if site_name is not None and model_year is None else ""
         violations.append(
             InvariantViolation(
-                code="IRRIGATION.WINDOW_UNPAIRED",
+                code="irrigation.window_incomplete",
                 category="IRRIGATION",
                 parameter=f"irrigation{site_suffix}",
                 path="irrigation",
@@ -919,7 +919,7 @@ def check_dls_doy_pair(
             parsed[dls_name] = None
             violations.append(
                 InvariantViolation(
-                    code=f"GEOGRAPHY.DLS.{dls_name.upper()}.INVALID_TYPE",
+                    code="value.wrong_type",
                     category="GEOGRAPHY",
                     parameter=f"anthropogenic_emissions.{dls_name}",
                     site_index=site_index,
@@ -948,7 +948,7 @@ def check_dls_doy_pair(
                 )
             violations.append(
                 InvariantViolation(
-                    code=f"GEOGRAPHY.DLS.{dls_name.upper()}.OUT_OF_RANGE",
+                    code="value.out_of_range",
                     category="GEOGRAPHY",
                     parameter=f"anthropogenic_emissions.{dls_name}",
                     site_index=site_index,
@@ -1011,7 +1011,7 @@ def check_land_cover_fraction_sum(
             total=0.0,
             difference=1.0,
             violation=InvariantViolation(
-                code="LAND_COVER.SURFACE_FRACTIONS.ALL_ZERO",
+                code="land_cover.all_fractions_zero",
                 category="LAND_COVER",
                 parameter="land_cover.surface_fractions",
                 path="land_cover",
@@ -1033,7 +1033,7 @@ def check_land_cover_fraction_sum(
                 total=0.0,
                 difference=1.0,
                 violation=InvariantViolation(
-                    code="LAND_COVER.SFR.NON_FINITE",
+                    code="value.not_finite",
                     category="LAND_COVER",
                     parameter=f"{surf_name}.sfr",
                     message=(
@@ -1052,7 +1052,7 @@ def check_land_cover_fraction_sum(
                 total=0.0,
                 difference=1.0,
                 violation=InvariantViolation(
-                    code="LAND_COVER.SFR.OUT_OF_RANGE",
+                    code="value.out_of_range",
                     category="LAND_COVER",
                     parameter=f"{surf_name}.sfr",
                     message=(
@@ -1086,7 +1086,7 @@ def check_land_cover_fraction_sum(
             difference=1.0,
             max_surface=max_surface,
             violation=InvariantViolation(
-                code="LAND_COVER.SURFACE_FRACTIONS.ALL_ZERO",
+                code="land_cover.all_fractions_zero",
                 category="LAND_COVER",
                 parameter="land_cover.surface_fractions",
                 path="land_cover",
@@ -1127,7 +1127,7 @@ def check_land_cover_fraction_sum(
                 max_surface=target_surface,
                 correction=correction,
                 violation=InvariantViolation(
-                    code="LAND_COVER.SURFACE_FRACTIONS.SMALL_DRIFT",
+                    code="land_cover.fraction_drift",
                     category="LAND_COVER",
                     parameter=f"{target_surface}.sfr",
                     message=(
@@ -1151,7 +1151,7 @@ def check_land_cover_fraction_sum(
             max_surface=max_surface,
             correction=None,
             violation=InvariantViolation(
-                code="LAND_COVER.SURFACE_FRACTIONS.SMALL_DRIFT",
+                code="land_cover.fraction_drift",
                 category="LAND_COVER",
                 parameter=f"{max_surface}.sfr",
                 message=(
@@ -1175,7 +1175,7 @@ def check_land_cover_fraction_sum(
         difference=difference,
         max_surface=max_surface,
         violation=InvariantViolation(
-            code="LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR",
+            code="land_cover.fraction_sum",
             category="LAND_COVER",
             parameter=f"{max_surface}.sfr",
             message=(
@@ -1268,7 +1268,7 @@ def check_roughness_element_morphology(
     if height is not None and height <= 0.0:
         violations.append(
             InvariantViolation(
-                code="LAND_COVER.MORPHOLOGY.HEIGHT_NOT_POSITIVE",
+                code="value.out_of_range",
                 category="LAND_COVER",
                 parameter=f"{surface}.{height_field}",
                 message=(
@@ -1287,7 +1287,7 @@ def check_roughness_element_morphology(
     if fai_is_read and fai is not None and fai <= 0.0:
         violations.append(
             InvariantViolation(
-                code="LAND_COVER.MORPHOLOGY.FAI_NOT_POSITIVE",
+                code="value.out_of_range",
                 category="LAND_COVER",
                 parameter=f"{surface}.{fai_field}",
                 message=(
@@ -1420,7 +1420,7 @@ def check_rsl_building_frontal_area(
     prefix = f"sites[{site_index}]." if site_index is not None else ""
     return [
         InvariantViolation(
-            code="PHYSICS.RSL_BUILDING_FRONTAL_AREA",
+            code="field.needed_by_scheme",
             category="PHYSICS",
             parameter=f"{prefix}properties.land_cover.bldgs.{field_name}",
             message=(
@@ -1493,7 +1493,7 @@ def check_dyohm_storage_net_radiation(
         return []
     return [
         InvariantViolation(
-            code="PHYSICS.DYOHM_STORAGE_NET_RADIATION",
+            code="scheme.incompatible",
             category="PHYSICS",
             parameter="model.physics.net_radiation",
             message=(
@@ -1560,7 +1560,7 @@ def check_dyohm_ratio(storage_heat_code, lambda_c, site_name, site_index):
     if not _is_finite_real_number(lambda_c):
         violations.append(
             InvariantViolation(
-                code="PHYSICS.DYOHM_STORAGE_INPUTS",
+                code="field.needed_by_scheme",
                 category="PHYSICS",
                 parameter=f"{prefix}properties.lambda_c",
                 message=(
@@ -1585,7 +1585,7 @@ def check_dyohm_layers(
     if bldgs_present is False:
         violations.append(
             InvariantViolation(
-                code="PHYSICS.DYOHM_STORAGE_INPUTS",
+                code="field.needed_by_scheme",
                 category="PHYSICS",
                 parameter=f"{prefix}properties.land_cover.bldgs",
                 message=(
@@ -1602,7 +1602,7 @@ def check_dyohm_layers(
                 continue
             violations.append(
                 InvariantViolation(
-                    code="PHYSICS.DYOHM_STORAGE_INPUTS",
+                    code="field.needed_by_scheme",
                     category="PHYSICS",
                     parameter=(
                         f"{prefix}properties.land_cover.bldgs.thermal_layers.{arr}"
@@ -1640,7 +1640,7 @@ def check_dyohm_lambda_c_positive(
     prefix = f"sites[{site_index}]." if site_index is not None else ""
     return [
         InvariantViolation(
-            code="PHYSICS.DYOHM_LAMBDA_C_POSITIVE",
+            code="value.out_of_range",
             category="PHYSICS",
             parameter=f"{prefix}properties.lambda_c",
             message=(
@@ -1758,7 +1758,7 @@ def check_physics_scheme_fields(
         if _is_non_finite_number(inner):
             violations.append(
                 InvariantViolation(
-                    code="PHYSICS.SCHEME_FIELD_NON_FINITE",
+                    code="value.not_finite",
                     category="PHYSICS",
                     parameter=path,
                     message=f"{path} ({inner!r}) must be finite",
@@ -1767,7 +1767,7 @@ def check_physics_scheme_fields(
         elif inner is None and active.get(field_name, False):
             violations.append(
                 InvariantViolation(
-                    code="PHYSICS.SCHEME_FIELD_NULL",
+                    code="field.needed_by_scheme",
                     category="PHYSICS",
                     parameter=path,
                     message=(

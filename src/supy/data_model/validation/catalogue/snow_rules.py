@@ -71,7 +71,7 @@ def validate_snow_block(context):
             ),
             non_water=site_non_water_active(cover),
         )
-        results.extend(_findings(site, "snow", "SNOW.BLOCK", errors))
+        results.extend(_findings(site, "snow", "field.needed_by_scheme", errors))
     return results
 
 
@@ -98,7 +98,7 @@ def validate_snow_parameters(context):
             for field in SnowParams._SNOW_NON_OPTIONAL_SCALAR_FIELDS
         }
         errors = checks.check_snow_parameters(site.model_name, values)
-        results.extend(_findings(site, "snow", "SNOW.PARAMETERS", errors))
+        results.extend(_findings(site, "snow", "value.wrong_order", errors))
     return results
 
 
@@ -131,7 +131,7 @@ def validate_snow_states(context):
                     }
                 )
         errors = checks.check_snow_states(site.model_name, albedo, surfaces)
-        results.extend(_findings(site, "initial_states", "SNOW.STATES", errors))
+        results.extend(_findings(site, "initial_states", "value.out_of_range", errors))
     return results
 
 
@@ -185,5 +185,5 @@ def validate_snow_inputs(context):
             message = checks.missing_input_message(
                 site.index, site.model_name, field, reason
             )
-            results.extend(_findings(site, field, "SNOW.INPUT", [message]))
+            results.extend(_findings(site, field, "field.needed_by_scheme", [message]))
     return results

@@ -39,6 +39,7 @@ from ..applicability import (
 )
 from ..rules.readonly_model import ReadOnlyModelProxy, freeze_model
 from ...core.field_errors import InvalidFieldValue
+from ..problem_codes import RULE_FAILED, RULE_SKIPPED
 from ..rules.typed_view import TypedConfigView, stebbs_switch as _switch
 from ..pipeline.document import deep_freeze, thaw_copy
 
@@ -238,7 +239,11 @@ class RuleMetadata:
             first_path = decision.blocked_by[0]
             raise invalid.get(
                 first_path,
-                InvalidFieldValue(first_path, f"{first_path} has an invalid value."),
+                InvalidFieldValue(
+                    first_path,
+                    f"{first_path} has an invalid value.",
+                    code="value.invalid",
+                ),
             )
         return decision.value == "applies"
 
@@ -485,8 +490,7 @@ def compute_config_verdict(
 
     for issue in issues:
         verdict = getattr(issue, "verdict", None)
-        code = str(getattr(issue, "_internal_code", None) or getattr(issue, "code", "") or "")
-        if verdict == "incomplete" or code.startswith("VALIDATOR.RULE_FAILED."):
+        if verdict == "incomplete" or getattr(issue, "code", None) == RULE_FAILED:
             return "incomplete"
 
     for record in rule_evaluations:
@@ -905,6 +909,7 @@ def _when_stebbs_capacitance_default(view: TypedConfigView) -> bool:
         raise InvalidFieldValue(
             "model.physics.stebbs.capacitance",
             f"model.physics.stebbs.capacitance has invalid value {raw_cap!r}.",
+            code="scheme.unknown_name",
         )
     return code == 0
 
@@ -1314,7 +1319,12 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
 
 @dataclass
 class ValidationResult:
-    """Structured result from scientific validation checks."""
+    """Structured result from scientific validation checks.
+
+    ``code`` names the problem (a lowercase ``domain.problem`` code, gh#2870)
+    and is required: the producer that detects the problem chooses it.
+    ``rule_id`` names the rule.
+    """
 
     status: str  # 'ERROR', 'WARNING', 'SUGGESTION', 'APPLIED_FIX', 'INFO', 'PASS'
     category: str  # 'PHYSICS', 'GEOGRAPHY', 'SEASONAL', 'LAND_COVER', 'MODEL_OPTIONS'
@@ -1361,10 +1371,10 @@ class ValidationResult:
             )
         object.__setattr__(self, "status", status_norm)
         object.__setattr__(self, "severity", severity_norm)
-        if self.code is None:
-            normalised_parameter = self.parameter.replace(".", "_").replace(" ", "_")
-            object.__setattr__(
-                self, "code", f"{self.category}.{normalised_parameter}".upper()
+        if not self.code:
+            raise ValueError(
+                f"ValidationResult for {self.parameter!r} needs a problem code "
+                "chosen by its producer (gh#2870)."
             )
         if self.path is None:
             object.__setattr__(self, "path", self.parameter)
@@ -1410,6 +1420,7 @@ class ValidationResult:
             site_gridid=finding.site_gridid,
             message=finding.message,
             suggested_value=finding.suggested_value,
+            code=finding.code,
             verdict="notice",
         )
 
@@ -1422,7 +1433,6 @@ class ValidationResult:
         from ..pipeline.report_schema import Issue, SEVERITY_INFO
 
         severity = (self.severity or self.status or SEVERITY_INFO).upper()
-        code = self.code or f"B.{self.category}.{self.parameter}".upper()
         # A passing check reports no fault in any one field, and its path
         # often defaults to a label such as ``geographic_coordinates``; it
         # carries no path (gh#2871).
@@ -1431,7 +1441,7 @@ class ValidationResult:
         return Issue(
             phase="B",
             severity=severity,
-            code=code,
+            code=self.code,
             message=self.message,
             yaml_path=yaml_path,
             site_gridid=self.site_gridid,
@@ -1677,6 +1687,7 @@ class RulesRegistry:
                     category="STRUCTURE",
                     parameter=param,
                     site_index=site_idx,
+                    code="document.sites_invalid",
                     message=message,
                     suggested_value=(
                         "Provide a mapping of site properties for each entry in 'sites'."
@@ -1875,7 +1886,7 @@ class RulesRegistry:
                 rewritten = (
                     exc
                     if written_path == exc.path
-                    else InvalidFieldValue(written_path, str(exc))
+                    else InvalidFieldValue(written_path, str(exc), code=exc.code)
                 )
                 canonical_key = canonical_switch_path(rewritten.path)
                 if not any(
@@ -2007,7 +2018,7 @@ def rule_blocked_result(
         # The notice points at the field that held the check back, so its
         # path is a real document path (gh#2871).
         path=paths[0] if paths else None,
-        code=f"VALIDATOR.RULE_SKIPPED.{rule_id}".upper(),
+        code=RULE_SKIPPED,
         message=(
             f"{subject} was skipped because it depends on "
             f"{path_text}, whose value is invalid (the error for that field "
@@ -2031,7 +2042,7 @@ def invalid_field_result(exc: InvalidFieldValue) -> ValidationResult:
         status="ERROR",
         category="VALIDATOR",
         parameter=exc.path,
-        code="VALIDATOR.INVALID_FIELD_VALUE",
+        code=exc.code,
         message=f"{exc.path}: {exc}",
         suggested_value=None,
         severity="ERROR",
@@ -2058,7 +2069,7 @@ def rule_crash_result(label: str, rule_id: str, exc: BaseException) -> Validatio
         status="ERROR",
         category="VALIDATOR",
         parameter=str(rule_id),
-        code=f"VALIDATOR.RULE_FAILED.{rule_id}".upper(),
+        code=RULE_FAILED,
         message=(
             f"The validator's {label} failed with {type(exc).__name__}: {exc}. "
             "The remaining checks still ran. This is a validator fault rather "

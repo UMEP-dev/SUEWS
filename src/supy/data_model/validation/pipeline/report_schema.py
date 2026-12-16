@@ -30,6 +30,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, List, Optional, Union
 
+from ..problem_codes import PARSE_FAILURE_CODES, RULE_FAILED
+
 if TYPE_CHECKING:  # pragma: no cover - import only for annotations (cycle at runtime)
     from ..readiness import ReadinessSummary
 
@@ -52,6 +54,20 @@ VALID_SEVERITIES = frozenset({
 })
 
 VALID_PHASES = frozenset({"A", "B", "C"})
+
+
+def is_invalid_field_finding(finding: Any) -> bool:
+    """Whether *finding* is the rules' one report of a field whose value is invalid.
+
+    Such a finding is reported once per field by the rule runner
+    (``invalid_field_result``), however many rules read the field; its
+    ``code`` names the problem with the value. Works on an ``Issue`` and on a
+    ``ValidationResult``.
+    """
+    return (
+        getattr(finding, "rule_id", None) == "invalid_field_value"
+        and getattr(finding, "category", None) == "VALIDATOR"
+    )
 
 
 _SITE_HEAD_RE = re.compile(r"^sites(?:\.(\d+)|\[(\d+)\])(?=$|[.\[])")
@@ -152,9 +168,11 @@ def _site_places(raw: str) -> list[str]:
 class Issue:
     """One discrete validator finding.
 
-    ``code`` is the canonical ``rule_id`` when present (gh#2681). Serialised
-    dictionaries (``to_dict`` and ``to_finding_dict``) are phase-free and omit
-    phase-era compatibility aliases (gh#2624).
+    ``code`` names the problem, chosen where the problem is detected, as a
+    lowercase ``domain.problem`` code; it is the same whichever route found
+    the problem. ``rule_id`` names the rule that found it (gh#2870).
+    Serialised dictionaries (``to_dict`` and ``to_finding_dict``) are
+    phase-free and omit phase-era compatibility aliases (gh#2624).
     """
 
     phase: str
@@ -169,7 +187,11 @@ class Issue:
     applied_fix: bool = False
     verdict: Optional[str] = None
     rule_id: Optional[str] = None
-    _detail_code: str = field(default="", repr=False, compare=False)
+    #: The ``ErrorCode`` name the CLI envelope reports when this finding is an
+    #: error, for a model-check finding whose envelope code depends on how the
+    #: model check refused the input rather than on the problem (``None``: the
+    #: envelope code follows from ``code`` and ``rule_id``).
+    _envelope_error: Optional[str] = field(default=None, repr=False, compare=False)
     #: The path as the rule wrote it, before ``public_yaml_path``; it keeps
     #: findings that name no field apart in deduplication.
     _source_path: Optional[str] = field(default=None, repr=False, compare=False)
@@ -206,16 +228,7 @@ class Issue:
             self.yaml_path, site_index=self.site_index, rooted=self._rooted
         )
         if isinstance(self.rule_id, str) and self.rule_id.strip():
-            rid = self.rule_id.strip()
-            self.rule_id = rid
-            if not self._detail_code and self.code and self.code != rid:
-                self._detail_code = self.code
-            self.code = rid
-
-    @property
-    def _internal_code(self) -> str:
-        """Internal diagnostic sub-code when present, otherwise ``code``."""
-        return self._detail_code or self.code
+            self.rule_id = self.rule_id.strip()
 
     def to_finding_dict(self) -> dict:
         """Return the phase-free unified finding representation (gh#2681, gh#2624)."""
@@ -266,9 +279,7 @@ class PhaseReport:
                 if rid and rid not in found:
                     found.append(str(rid))
         for issue in self.issues:
-            if issue.verdict == "incomplete" or issue._internal_code.startswith(
-                "VALIDATOR.RULE_FAILED."
-            ):
+            if issue.verdict == "incomplete" or issue.code == RULE_FAILED:
                 rid = issue.rule_id or issue.yaml_path or issue.code
                 if rid and rid not in found:
                     found.append(str(rid))
@@ -332,7 +343,7 @@ class PhaseReport:
             if issue.severity != SEVERITY_ERROR
             and (
                 issue.verdict in {"needs_input", "incomplete"}
-                or issue._internal_code.startswith("VALIDATOR.RULE_FAILED.")
+                or issue.code == RULE_FAILED
                 or (
                     issue.rule_id is not None
                     and issue.rule_id in rule_level_blocking_ids
@@ -449,7 +460,7 @@ class ValidationReport:
         )
 
         parse_failed = any(
-            i._internal_code.endswith((".YAML_PARSE_ERROR", ".YAML_NOT_MAPPING", ".FILE_NOT_FOUND"))
+            i.code in PARSE_FAILURE_CODES
             for i in self.issues
             if i.severity == SEVERITY_ERROR
         )
@@ -844,7 +855,7 @@ def merge_phase_findings(
                     rule_id == "vertical_layer_dimensions"
                     and phases[existing[0]].phase == "A"
                     and phase_rep.phase == "B"
-                    and issue._internal_code != "STRUCTURE.VERTICAL_LAYER_DIMENSIONS"
+                    and issue.code != "vertical_layers.dimension_mismatch"
                 )
             ):
                 if _promote_duplicate_targets(existing[1], issue):

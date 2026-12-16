@@ -374,7 +374,7 @@ def _check_checkpoint_compatibility(
         ckpt.validate_for_continuation()
     except Exception as exc:
         return _restart_error_result(
-            "C.RUNTIME.RESTART_INVALID",
+            "runtime.restart_invalid",
             f"Checkpoint cannot be used for restart: {exc}",
         )
 
@@ -388,7 +388,7 @@ def _check_checkpoint_compatibility(
         _validate_unique_site_gridids(resolved_config, cfg_data)
     except Exception as exc:
         return _restart_error_result(
-            "C.RUNTIME.RESTART_INVALID", str(exc), yaml_path="sites"
+            "runtime.restart_invalid", str(exc), yaml_path="sites"
         )
 
     expected_grids = (
@@ -402,7 +402,7 @@ def _check_checkpoint_compatibility(
     ckpt_grids = sorted(ckpt.grid_states.keys())
     if expected_grids and sorted(expected_grids) != ckpt_grids:
         return _restart_error_result(
-            "C.RUNTIME.RESTART_GRID_MISMATCH",
+            "runtime.restart_grid_mismatch",
             f"Checkpoint grids {ckpt_grids} do not match configuration "
             f"site grids {sorted(expected_grids)}.",
         )
@@ -426,7 +426,7 @@ def _check_checkpoint_compatibility(
             validate_checkpoint_continuity(ckpt, forcing_index[0], expected_tstep)
         _run_native_checkpoint_preflight(resolved_config, ckpt)
     except Exception as exc:
-        return _restart_error_result("C.RUNTIME.RESTART_INVALID", str(exc))
+        return _restart_error_result("runtime.restart_invalid", str(exc))
 
     return (
         [],
@@ -534,7 +534,7 @@ def _forcing_failure(
     issue = Issue(
         phase="A",
         severity=SEVERITY_ERROR,
-        code="A.FORCING.TIMESTEP" if cadence else "A.FORCING.RUN_PERIOD",
+        code="forcing.timestep_mismatch" if cadence else "forcing.run_period",
         message=str(exc),
         yaml_path="model.control.tstep" if cadence else period_path,
         category="FORCING",
@@ -612,7 +612,7 @@ def _probe_backend_readiness(
             issue = Issue(
                 phase="C",
                 severity=SEVERITY_ERROR,
-                code="C.RUNTIME.BACKEND_UNAVAILABLE",
+                code="runtime.backend_unavailable",
                 message=f"Simulation backend is unavailable: {exc}",
                 yaml_path="model.physics",
                 category="RUNTIME",
@@ -686,7 +686,7 @@ def _check_config_engine_contract(
             Issue(
                 phase="C",
                 severity=SEVERITY_ERROR,
-                code="C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
+                code="config.unavailable",
                 message=(
                     "Could not reconstruct configuration for runtime readiness: "
                     f"{config_err}"
@@ -717,7 +717,7 @@ def _check_config_engine_contract(
                 Issue(
                     phase="C",
                     severity=SEVERITY_ERROR,
-                    code="C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
+                    code=finding.code,
                     message=finding.message,
                     yaml_path=finding.path,
                     site_index=finding.site_index,
@@ -731,7 +731,7 @@ def _check_config_engine_contract(
             Issue(
                 phase="C",
                 severity=SEVERITY_ERROR,
-                code="C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
+                code="value.invalid",
                 message=str(exc),
                 category="CONFIG_CONSISTENCY",
                 verdict="needs_input",
@@ -780,7 +780,7 @@ def _evaluate_config_restart_readiness(
         except Exception as exc:
             restart_issues.append(
                 _make_restart_issue(
-                    "C.RUNTIME.RESTART_INVALID", str(exc), yaml_path="sites"
+                    "runtime.restart_invalid", str(exc), yaml_path="sites"
                 )
             )
     if config_obj is not None:
@@ -789,7 +789,7 @@ def _evaluate_config_restart_readiness(
         except Exception as exc:
             restart_issues.append(
                 _make_restart_issue(
-                    "C.RUNTIME.RESTART_INVALID",
+                    "runtime.restart_invalid",
                     str(exc),
                     yaml_path="model.control.output",
                 )
@@ -1011,7 +1011,7 @@ def _resolve_sim_config(
                             Issue(
                                 phase="C",
                                 severity=SEVERITY_ERROR,
-                                code="C.CONFIG_CONSISTENCY.NO_CONFIG",
+                                code="config.unavailable",
                                 message=f"Could not reconstruct configuration from state: {exc}",
                                 category="CONFIG_CONSISTENCY",
                                 verdict="needs_input",
@@ -1032,7 +1032,7 @@ def _resolve_sim_config(
                         Issue(
                             phase="A",
                             severity=SEVERITY_ERROR,
-                            code="A.PIPELINE.NO_CONFIG",
+                            code="config.unavailable",
                             message="No configuration loaded. Use update_config() first.",
                             category="PIPELINE",
                             verdict="needs_input",
@@ -1108,7 +1108,7 @@ def _check_sim_forcing(
         Issue(
             phase="A",
             severity=SEVERITY_ERROR,
-            code="A.FORCING",
+            code="forcing.invalid",
             message=msg,
             yaml_path="model.control.forcing",
             category="FORCING",
@@ -1140,7 +1140,7 @@ def _check_sim_restart(
     if getattr(sim, "_df_state_init", None) is None:
         restart_issues.append(
             _make_restart_issue(
-                "C.RUNTIME.RESTART_INVALID",
+                "runtime.restart_invalid",
                 "No initial state loaded. Use update_config() first.",
             )
         )
@@ -1152,7 +1152,7 @@ def _check_sim_restart(
         gridids_valid = False
         restart_issues.append(
             _make_restart_issue(
-                "C.RUNTIME.RESTART_INVALID", str(exc), yaml_path="sites"
+                "runtime.restart_invalid", str(exc), yaml_path="sites"
             )
         )
 
@@ -1178,7 +1178,7 @@ def _check_sim_restart(
         except Exception as exc:
             restart_issues.append(
                 _make_restart_issue(
-                    "C.RUNTIME.RESTART_INVALID", str(exc)
+                    "runtime.restart_invalid", str(exc)
                 )
             )
 
@@ -1187,7 +1187,7 @@ def _check_sim_restart(
     except Exception as exc:
         restart_issues.append(
             _make_restart_issue(
-                "C.RUNTIME.RESTART_INVALID",
+                "runtime.restart_invalid",
                 str(exc),
                 yaml_path="model.control.output",
             )
@@ -1325,7 +1325,7 @@ def assess_simulation_readiness(
                 Issue(
                     phase="C",
                     severity=SEVERITY_ERROR,
-                    code="C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
+                    code=finding.code,
                     message=finding.message,
                     yaml_path=finding.path,
                     site_index=finding.site_index,
@@ -1340,7 +1340,7 @@ def assess_simulation_readiness(
                 Issue(
                     phase="C",
                     severity=SEVERITY_ERROR,
-                    code="C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
+                    code="value.invalid",
                     message=str(exc),
                     category="CONFIG_CONSISTENCY",
                     verdict="needs_input",

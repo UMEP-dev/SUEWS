@@ -169,6 +169,7 @@ class PlannedAdjustment:
     """Adjustment metadata emitted alongside declarative :class:`ConfigPatch` items."""
 
     parameter: str
+    code: str
     site_index: int | None = None
     site_gridid: Any = None
     old_value: Any = None
@@ -857,6 +858,7 @@ class PatchPlan:
                     physics=adj.physics,
                     destructive=adj.destructive,
                     rule_id=adj.rule_id,
+                    code=adj.code,
                     fix_kind=adj.fix_kind,
                 )
             )
@@ -1047,6 +1049,7 @@ def _plan_stebbs_temperature_patches(
                     ),
                     physics=True,
                     rule_id="initial_state_temperatures",
+                    code="initial_state.temperature_from_forcing",
                 )
             )
 
@@ -1072,6 +1075,7 @@ def _plan_stebbs_temperature_patches(
                     reason=f"Set from CRU data for coordinates ({lat:.2f}, {lng:.2f})",
                     physics=True,
                     rule_id="initial_state_temperatures",
+                    code="initial_state.temperature_from_forcing",
                 )
             )
 
@@ -1099,6 +1103,7 @@ def _plan_stebbs_temperature_patches(
                     ),
                     physics=True,
                     rule_id="initial_state_temperatures",
+                    code="initial_state.temperature_from_forcing",
                 )
             )
 
@@ -1141,6 +1146,7 @@ def _plan_roof_wall_temperature_patches(
                         ),
                         physics=True,
                         rule_id="initial_state_temperatures",
+                        code="initial_state.temperature_from_forcing",
                     )
                 )
 
@@ -1258,6 +1264,7 @@ def plan_surface_temperature_patches(
                         ),
                         physics=True,
                         rule_id="initial_state_temperatures",
+                        code="initial_state.temperature_from_forcing",
                     )
                 )
 
@@ -1369,6 +1376,7 @@ def plan_land_cover_fraction_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                 physics=False,
                 destructive=False,
                 rule_id="land_cover_fraction_fix",
+                code="land_cover.fraction_sum",
             )
         )
 
@@ -1445,6 +1453,7 @@ def _plan_disabled_stebbs_patches(
                     physics=False,
                     destructive=True,
                     rule_id="disabled_scheme_nullification",
+                    code="field.unused_value",
                 )
             )
 
@@ -1520,6 +1529,7 @@ def _plan_site_disabled_biogenic_patches(
             physics=False,
             destructive=True,
             rule_id="disabled_scheme_nullification",
+            code="field.unused_value",
         )
     )
 
@@ -1597,6 +1607,7 @@ def _plan_disabled_co2_patches(
                         physics=False,
                         destructive=True,
                         rule_id="disabled_scheme_nullification",
+                        code="field.unused_value",
                     )
                 )
 
@@ -1724,6 +1735,7 @@ def _plan_site_seasonal_lai_patches(
                 ),
                 physics=True,
                 rule_id="seasonal_lai_albedo",
+                code="initial_state.seasonal_value",
             )
         )
 
@@ -1792,6 +1804,7 @@ def _plan_site_seasonal_albedo_patches(
                 ),
                 physics=True,
                 rule_id="seasonal_lai_albedo",
+                code="initial_state.seasonal_value",
             )
         )
 
@@ -1867,6 +1880,7 @@ def _plan_site_dls_and_tz_patches(
                         ),
                         physics=True,
                         rule_id="dls_timezone_fix",
+                        code="geography.dls_derived",
                     )
                 )
 
@@ -1894,6 +1908,7 @@ def _plan_site_dls_and_tz_patches(
                     ),
                     physics=True,
                     rule_id="dls_timezone_fix",
+                    code="geography.dls_derived",
                 )
             )
 
@@ -1952,6 +1967,7 @@ def plan_seasonal_patches(
                     physics=True,
                     destructive=True,
                     rule_id="seasonal_lai_albedo",
+                    code="initial_state.seasonal_value",
                 )
             )
 
@@ -2015,6 +2031,7 @@ def plan_rcmethod_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                             reason=f"capacitance == 0, set {key} to 0.5",
                             physics=True,
                             rule_id="rcmethod_capacity_fix",
+                            code="stebbs.capacity_fraction_set",
                         )
                     )
 
@@ -2073,6 +2090,7 @@ def plan_setpointmethod_patches(
                                 physics=False,
                                 destructive=True,
                                 rule_id="setpoint_cleanup",
+                                code="field.unused_value",
                             )
                         )
         elif setpointmethod in (0, 1):
@@ -2114,6 +2132,7 @@ def plan_setpointmethod_patches(
                                 physics=False,
                                 destructive=True,
                                 rule_id="setpoint_cleanup",
+                                code="field.unused_value",
                             )
                         )
 
@@ -2246,6 +2265,7 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
                     physics=True,
                     destructive=False,
                     rule_id="soilstore_initialisation",
+                    code="initial_state.soilstore_set",
                 )
             )
     return plan
@@ -2387,6 +2407,7 @@ def plan_stebbsmethod_wwr_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                                 physics=False,
                                 destructive=True,
                                 rule_id="wwr_wall_window_cleanup",
+                                code="field.unused_value",
                             )
                         )
 
@@ -2414,6 +2435,7 @@ def plan_stebbsmethod_wwr_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                                 physics=False,
                                 destructive=True,
                                 rule_id="wwr_wall_window_cleanup",
+                                code="field.unused_value",
                             )
                         )
 

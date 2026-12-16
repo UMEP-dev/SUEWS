@@ -243,9 +243,11 @@ from ..validation.rules.site_kernels import (
     conductance_missing_message,
     find_invalid_daywat_flags,
     find_missing_conductance_params,
+    scalar_value_code,
     site_missing_properties_message,
     site_required_field_names,
     site_scheme_scalar_activity,
+    site_scheme_scalar_code,
 )
 
 from datetime import datetime
@@ -311,6 +313,7 @@ def _finding_from_issue_dict(rule_id: str, issue: Mapping[str, Any]) -> RuleFind
     return RuleFinding(
         rule_id=rule_id,
         message=str(issue.get("error_text") or issue.get("message") or ""),
+        code=issue["code"],
         path=full_path or None,
         site_index=site_index,
     )
@@ -1800,6 +1803,7 @@ class SUEWSConfig(DataModelBase):
             critical_findings.append(
                 RuleFinding(
                     rule_id="irrigation_weekday_flags",
+                    code=issue["code"],
                     message=str(issue.get("error_text") or ""),
                     path=(
                         f"sites[{site_idx}].properties.irrigation.daywat"
@@ -2076,6 +2080,7 @@ class SUEWSConfig(DataModelBase):
                 findings.append(
                     RuleFinding(
                         rule_id="site_required_scheme_fields",
+                        code="field.missing",
                         message=site_missing_properties_message(
                             i, getattr(site, "name", "unnamed")
                         ),
@@ -2111,6 +2116,7 @@ class SUEWSConfig(DataModelBase):
                 findings.append(
                     RuleFinding(
                         rule_id="site_required_scheme_fields",
+                        code="field.needed_by_scheme",
                         message=msg,
                         path=f"sites[{i}].properties.{field}",
                         site_index=i,
@@ -2133,6 +2139,7 @@ class SUEWSConfig(DataModelBase):
                     findings.append(
                         RuleFinding(
                             rule_id="roughness_length_order",
+                            code="value.wrong_order",
                             message=finding,
                             path=f"sites[{i}].properties.z0m_in",
                             site_index=i,
@@ -2227,6 +2234,7 @@ class SUEWSConfig(DataModelBase):
                 findings.append(
                     RuleFinding(
                         rule_id="snow_block_present",
+                        code="field.needed_by_scheme",
                         message=msg,
                         path="snow",
                         site_index=i,
@@ -2241,6 +2249,7 @@ class SUEWSConfig(DataModelBase):
                     findings.append(
                         RuleFinding(
                             rule_id="snow_parameter_order",
+                            code="value.wrong_order",
                             message=msg,
                             path="snow",
                             site_index=i,
@@ -2262,6 +2271,7 @@ class SUEWSConfig(DataModelBase):
                 findings.append(
                     RuleFinding(
                         rule_id="snow_initial_states_range",
+                        code="value.out_of_range",
                         message=msg,
                         path="initial_states",
                         site_index=i,
@@ -2507,6 +2517,7 @@ class SUEWSConfig(DataModelBase):
                 findings.append(
                     RuleFinding(
                         rule_id="stebbs_blocks_present",
+                        code="field.needed_by_scheme",
                         message="model.physics.stebbs is missing when STEBBS is enabled",
                         path="model.physics.stebbs",
                     )
@@ -2524,6 +2535,7 @@ class SUEWSConfig(DataModelBase):
                     findings.append(
                         RuleFinding(
                             rule_id="stebbs_required_parameters",
+                            code="field.needed_by_scheme",
                             message=f"model.physics.stebbs: {exc}",
                             path="model.physics.stebbs",
                         )
@@ -2648,6 +2660,7 @@ class SUEWSConfig(DataModelBase):
                         findings.append(
                             RuleFinding(
                                 rule_id="stebbs_required_parameters",
+                                code="field.needed_by_scheme",
                                 message=f"{site_name}: properties.stebbs: {exc}",
                                 path="stebbs",
                                 site_index=i,
@@ -2669,6 +2682,7 @@ class SUEWSConfig(DataModelBase):
                                 findings.append(
                                     RuleFinding(
                                         rule_id="stebbs_ten_minute_profiles_complete",
+                                        code="profile.incomplete",
                                         message=msg,
                                         path=(
                                             f"stebbs.{p_name}.{subpath}"
@@ -2708,6 +2722,7 @@ class SUEWSConfig(DataModelBase):
                         findings.append(
                             RuleFinding(
                                 rule_id="stebbs_required_parameters",
+                                code="field.needed_by_scheme",
                                 message=f"{site_name}: properties.building_archetype: {exc}",
                                 path="building_archetype",
                                 site_index=i,
@@ -2740,6 +2755,7 @@ class SUEWSConfig(DataModelBase):
                                                     findings.append(
                                                         RuleFinding(
                                                             rule_id="stebbs_ten_minute_profiles_complete",
+                                                            code="value.not_finite",
                                                             message=(
                                                                 f"{site_name}: properties.building_archetype.{p_name}.{day_key}.{step_k} ({step_v!r}) must be finite"
                                                             ),
@@ -2755,6 +2771,7 @@ class SUEWSConfig(DataModelBase):
                                 findings.append(
                                     RuleFinding(
                                         rule_id="stebbs_ten_minute_profiles_complete",
+                                        code="profile.incomplete",
                                         message=msg,
                                         path=(
                                             f"building_archetype.{p_name}.{subpath}"
@@ -2827,6 +2844,7 @@ class SUEWSConfig(DataModelBase):
                     findings.append(
                         RuleFinding(
                             rule_id="physics_scheme_fields_present",
+                            code=v.code,
                             message=v.message,
                             path=v.parameter or f"model.physics.{field_name}",
                         )
@@ -2844,6 +2862,7 @@ class SUEWSConfig(DataModelBase):
                     findings.append(
                         RuleFinding(
                             rule_id="physics_scheme_fields_present",
+                            code="value.invalid",
                             message=f"model.physics.{field_name}: {exc}",
                             path=f"model.physics.{field_name}",
                         )
@@ -2880,6 +2899,7 @@ class SUEWSConfig(DataModelBase):
                 findings.append(
                     RuleFinding(
                         rule_id="ehc_facet_inputs_present",
+                        code=f.code,
                         message=f.message,
                         path=f"sites[{i}].{f.path}" if f.path else f"sites[{i}].initial_states",
                         site_index=i,
@@ -2896,6 +2916,7 @@ class SUEWSConfig(DataModelBase):
                 findings.append(
                     RuleFinding(
                         rule_id="spartacus_inputs_present",
+                        code=f.code,
                         message=f.message,
                         path=f"sites[{i}].{f.path}" if f.path else f"sites[{i}].properties.spartacus",
                         site_index=i,
@@ -2919,6 +2940,7 @@ class SUEWSConfig(DataModelBase):
                     findings.append(
                         RuleFinding(
                             rule_id="spartacus_inputs_present",
+                            code="value.invalid",
                             message=f"{site_name}: properties.spartacus: {exc}",
                             path=f"sites[{i}].properties.spartacus",
                             site_index=i,
@@ -2946,6 +2968,7 @@ class SUEWSConfig(DataModelBase):
                 findings.append(
                     RuleFinding(
                         rule_id="vertical_layer_dimensions",
+                        code=f.code,
                         message=f.message,
                         path=f"sites[{i}].{f.path}" if f.path else f"sites[{i}].properties.vertical_layers",
                         site_index=i,
@@ -2956,6 +2979,7 @@ class SUEWSConfig(DataModelBase):
                     findings.append(
                         RuleFinding(
                             rule_id="ehc_facet_inputs_present",
+                            code=f.code,
                             message=f.message,
                             path=f"sites[{i}].{f.path}" if f.path else f"sites[{i}].properties.vertical_layers",
                             site_index=i,
@@ -2983,6 +3007,7 @@ class SUEWSConfig(DataModelBase):
                     findings.append(
                         RuleFinding(
                             rule_id="site_scheme_scalars_present",
+                            code=site_scheme_scalar_code(fname, scalar_values[fname]),
                             message=msg,
                             path=f"sites[{i}].properties.{fname}",
                             site_index=i,
@@ -3001,6 +3026,7 @@ class SUEWSConfig(DataModelBase):
                     findings.append(
                         RuleFinding(
                             rule_id="irrigation_engine_inputs_present",
+                            code=scalar_value_code(_unwrap_value(irr.faut)),
                             message=faut_finding,
                             path=f"sites[{i}].properties.irrigation.faut",
                             site_index=i,
@@ -3023,6 +3049,7 @@ class SUEWSConfig(DataModelBase):
                     findings.append(
                         RuleFinding(
                             rule_id="anthropogenic_emission_inputs_present",
+                            code="field.needed_by_scheme",
                             message=msg,
                             path=f"sites[{i}].properties.anthropogenic_emissions.{key}",
                             site_index=i,
@@ -3040,6 +3067,7 @@ class SUEWSConfig(DataModelBase):
                     findings.append(
                         RuleFinding(
                             rule_id=prof_rule,
+                            code="profile.incomplete",
                             message=msg,
                             path=f"sites[{i}].properties.{name}",
                             site_index=i,
@@ -3215,6 +3243,7 @@ class SUEWSConfig(DataModelBase):
                 findings.extend(
                     RuleFinding(
                         rule_id="vegetation_albedo_range",
+                        code=v.code,
                         message=v.message,
                         path=v.parameter,
                         site_index=i,
@@ -3262,6 +3291,7 @@ class SUEWSConfig(DataModelBase):
             findings.extend(
                 RuleFinding(
                     rule_id="deciduous_porosity_range",
+                    code=v.code,
                     message=v.message,
                     path=v.parameter,
                     site_index=i,
@@ -3937,6 +3967,7 @@ class SUEWSConfig(DataModelBase):
             *(
                 RuleFinding(
                     rule_id="stebbs_blocks_present",
+                    code="field.needed_by_scheme",
                     message=msg,
                     path="properties",
                     site_index=site_index,
@@ -3946,6 +3977,7 @@ class SUEWSConfig(DataModelBase):
             *(
                 RuleFinding(
                     rule_id=rule_id,
+                    code="field.needed_by_scheme",
                     message=msg,
                     path=path,
                     site_index=site_index,
@@ -4014,6 +4046,7 @@ class SUEWSConfig(DataModelBase):
         return [
             RuleFinding(
                 rule_id="rsl_building_frontal_area",
+                code=v.code,
                 message=v.message,
                 path=v.parameter,
                 site_index=site_index,
@@ -4253,6 +4286,7 @@ class SUEWSConfig(DataModelBase):
             *(
                 RuleFinding(
                     rule_id="option_dependencies",
+                    code=v.code,
                     message=v.message,
                     path=v.finding_path,
                     site_index=None,
@@ -4262,6 +4296,7 @@ class SUEWSConfig(DataModelBase):
             *(
                 RuleFinding(
                     rule_id="dyohm_storage_inputs",
+                    code=v.code,
                     message=v.message,
                     path=v.parameter,
                     site_index=site_index,
@@ -4332,6 +4367,7 @@ class SUEWSConfig(DataModelBase):
         return [
             RuleFinding(
                 rule_id="same_surface_property_uniform",
+                code=v.code,
                 message=v.message,
                 path=v.parameter,
                 site_index=site_index,
@@ -4473,6 +4509,7 @@ class SUEWSConfig(DataModelBase):
         return [
             RuleFinding(
                 rule_id="spartacus_geometry",
+                code=f.code,
                 message=f.message,
                 path=f"sites[{site_index}].{f.path}",
                 site_index=site_index,
@@ -4495,6 +4532,7 @@ class SUEWSConfig(DataModelBase):
         return [
             RuleFinding(
                 rule_id="spartacus_geometry",
+                code=f.code,
                 message=f.message,
                 path=f"sites[{site_index}].{f.path}",
                 site_index=site_index,
@@ -4512,6 +4550,7 @@ class SUEWSConfig(DataModelBase):
         return [
             RuleFinding(
                 rule_id="spartacus_geometry",
+                code=f.code,
                 message=f.message,
                 path=f"sites[{site_index}].{f.path}",
                 site_index=site_index,
@@ -4566,6 +4605,7 @@ class SUEWSConfig(DataModelBase):
         return [
             RuleFinding(
                 rule_id="option_dependencies",
+                code=v.code,
                 message=v.message,
                 path=v.finding_path,
                 site_index=None,
@@ -4594,6 +4634,7 @@ class SUEWSConfig(DataModelBase):
         return [
             RuleFinding(
                 rule_id="option_dependencies",
+                code=v.code,
                 message=v.message,
                 path=v.finding_path,
                 site_index=None,
@@ -4778,6 +4819,7 @@ class SUEWSConfig(DataModelBase):
         return [
             RuleFinding(
                 rule_id="critical_physics_nulls",
+                code="field.needed_by_scheme",
                 message=critical_physics_null_message(name),
                 path=(
                     f"model.physics.stebbs.{name}"
@@ -5029,6 +5071,7 @@ class SUEWSConfig(DataModelBase):
         ) -> None:
             entry = {
                 "error_text": error_text,
+                "code": "field.needed_by_scheme",
                 "path": path,
                 "param": param,
                 "message": message,
@@ -5337,6 +5380,7 @@ class SUEWSConfig(DataModelBase):
             *(
                 RuleFinding(
                     rule_id="irrigation_weekday_flags",
+                    code=issue["code"],
                     message=str(issue.get("error_text") or ""),
                     path=(
                         f"sites[{idx_str}].properties.irrigation.daywat"
@@ -5470,6 +5514,7 @@ class SUEWSConfig(DataModelBase):
                 findings.append(
                     RuleFinding(
                         rule_id="land_cover",
+                        code=sum_check.violation.code,
                         message=f"{site_label}: {sum_check.violation.message}",
                         path=sum_check.violation.finding_path,
                         site_index=idx,
@@ -5650,6 +5695,7 @@ class SUEWSConfig(DataModelBase):
             findings.extend(
                 RuleFinding(
                     rule_id="dyohm_storage_inputs",
+                    code=v.code,
                     message=v.message,
                     path=v.parameter,
                     site_index=idx,
@@ -5863,6 +5909,7 @@ class SUEWSConfig(DataModelBase):
                         f"sites[{i}] ({site_name}): {field} (None) must be a finite "
                         f"number when {user}"
                     ),
+                    "code": "field.needed_by_scheme",
                     "path": f"sites[{i}]/properties/{path}",
                     "param": field.rsplit(".", 1)[-1],
                     "message": f"{field} is missing or null but {user}",
@@ -5935,6 +5982,7 @@ class SUEWSConfig(DataModelBase):
             ):
                 issues.append({
                     "error_text": issue.error_text(i, site_name),
+                    "code": "field.needed_by_scheme",
                     "path": f"sites[{i}]/properties/{issue.path}",
                     "param": issue.field.rsplit(".", 1)[-1],
                     "message": issue.message,
@@ -6069,6 +6117,7 @@ class SUEWSConfig(DataModelBase):
             message = daywat_flag_message(bad)
             issues.append({
                 "error_text": f"sites[{i}] ({site_name}): {message}",
+                "code": "value.not_allowed",
                 "path": f"sites[{i}]/properties/irrigation/daywat",
                 "param": "daywat",
                 "message": message,
@@ -6263,6 +6312,7 @@ class SUEWSConfig(DataModelBase):
                                 f"{field_name} is None but emissions method "
                                 f"{method} uses it"
                             ),
+                            "code": "field.needed_by_scheme",
                             "path": f"sites[{i}]/properties/anthropogenic_emissions/co2",
                             "param": field_name,
                             "message": message,
@@ -6357,6 +6407,7 @@ class SUEWSConfig(DataModelBase):
                 f"sites[{i}] ({site_name}): {label} needs a number when "
                 f"{user}; omitted or null, the engine refuses the run"
             ),
+            "code": "field.needed_by_scheme",
             "path": path,
             "param": param,
             "message": f"{param} is missing but {user}",
@@ -7758,6 +7809,7 @@ class SUEWSConfig(DataModelBase):
                 findings.extend(
                     RuleFinding(
                         rule_id="hourly_profile_complete",
+                        code="profile.incomplete",
                         message=msg,
                         path=f"sites[{site_index}].properties.{name}",
                         site_index=site_index,
@@ -7834,6 +7886,7 @@ class SUEWSConfig(DataModelBase):
                         findings.append(
                             RuleFinding(
                                 rule_id="ten_minute_profile_keys",
+                                code="profile.bad_keys",
                                 message=error,
                                 path=f"{profile_name}.{day_type}",
                                 site_index=site_index,

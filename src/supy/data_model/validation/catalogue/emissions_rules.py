@@ -172,7 +172,7 @@ def _when_hourly(view):
 def validate_hourly_profile_complete(context):
     """Check hourly coverage, slot values and day/night bounds for all four owners."""
     return [
-        _result(site, path, error, "EMISSIONS.HOURLY_PROFILE")
+        _result(site, path, error, "profile.incomplete")
         for site in context.view.sites
         for path, days, active in _profiles(
             context.view, site, blocked=context.blocked_instances
@@ -229,7 +229,7 @@ def _when_emissions(view):
 def validate_anthropogenic_emission_inputs(context):
     """Check population, fossil fuel fractions and emissions profile finiteness."""
     return [
-        _result(site, path, error, "EMISSIONS.INPUT")
+        _result(site, path, error, "field.needed_by_scheme")
         for site in context.view.sites
         for path, error in _emission_errors(context.view, site)
     ]
@@ -258,7 +258,7 @@ def validate_co2_parameters(context):
                     site,
                     f"anthropogenic_emissions.co2.{key}",
                     message,
-                    "EMISSIONS.CO2_MISSING",
+                    "field.needed_by_scheme",
                     warning=True,
                 )
             )
@@ -338,7 +338,7 @@ def validate_biogenic_co2_inputs(context):
                         site,
                         f"{path}.{issue['param']}",
                         issue["error_text"],
-                        "EMISSIONS.BIOGENIC",
+                        issue["code"],
                     )
                 )
     return results

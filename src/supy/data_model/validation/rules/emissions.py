@@ -226,6 +226,7 @@ def vegetated_issues(
                 f"{prefix}{sub_path}.{field_name} is None but {user} uses it "
                 f"({surface_name}.sfr={sfr_value} > 0)"
             ),
+            "code": "field.needed_by_scheme",
             "path": path + sub_path.replace(".", "/"),
             "param": field_name,
             "message": message,

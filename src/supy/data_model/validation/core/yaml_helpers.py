@@ -333,6 +333,7 @@ def _parse_stebbs_enabled_value(raw):
     raise InvalidFieldValue(
         "model.physics.stebbs.enabled",
         "model.physics.stebbs.enabled expects a boolean value.",
+        code="value.wrong_type",
     )
 
 
@@ -467,6 +468,7 @@ def get_stebbsmethod_value(physics):
         raise InvalidFieldValue(
             "model.physics.stebbs.enabled",
             "model.physics.stebbs.enabled expects a boolean value.",
+            code="value.wrong_type",
         )
     return master.code
 

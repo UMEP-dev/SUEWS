@@ -122,47 +122,72 @@ class LayerSite:
 
 @dataclass(frozen=True)
 class Finding:
-    """Site-relative field path and the message shared with the model."""
+    """Site-relative field path, the message shared with the model and the problem code."""
 
     path: str
     message: str
-    length_mismatch: bool = False
+    code: str
+
+
+def _number_code(raw: Any) -> str:
+    """Code for a value that should have been a finite number."""
+    return "value.not_finite" if is_non_finite_value(raw) else "value.wrong_type"
 
 
 def _list_errors(
     site: LayerSite, raw: Any, label: str, *, required: bool, length: int | None = None
-) -> list[str]:
+) -> list[tuple[str, str]]:
+    """Return ``(code, message)`` pairs for a list of finite numbers."""
     inner = _value(raw)
     if not isinstance(inner, (tuple, list)):
         if required:
-            return [f"{label} must be a list of finite numbers, got {inner!r}"]
+            return [
+                (
+                    "value.wrong_type",
+                    f"{label} must be a list of finite numbers, got {inner!r}",
+                )
+            ]
         return (
-            [f"{label} ({inner!r}) must be finite"]
+            [("value.not_finite", f"{label} ({inner!r}) must be finite")]
             if is_non_finite_value(inner)
             else []
         )
     if required and length is not None and len(inner) != length:
-        return [f"{label} must have exactly {length} items (got {len(inner)})"]
+        return [
+            (
+                "value.invalid",
+                f"{label} must have exactly {length} items (got {len(inner)})",
+            )
+        ]
     errors = []
     for index, item in enumerate(inner):
         if required and site.number(item) is None:
-            return [f"{label}[{index}] ({item!r}) must be a finite number"]
+            return [
+                (
+                    _number_code(item),
+                    f"{label}[{index}] ({item!r}) must be a finite number",
+                )
+            ]
         if not required and is_non_finite_value(item):
-            errors.append(f"{label}[{index}] ({item!r}) must be finite")
+            errors.append((
+                "value.not_finite",
+                f"{label}[{index}] ({item!r}) must be finite",
+            ))
     return errors
 
 
-def _scalar_error(site: LayerSite, field: str, raw: Any) -> str | None:
+def _scalar_error(site: LayerSite, field: str, raw: Any) -> tuple[str, str] | None:
+    """Return ``(code, detail)`` for an invalid facet or SPARTACUS scalar."""
     number = site.number(raw)
     if number is None:
-        return "must be a finite number"
+        return _number_code(_value(raw)), "must be a finite number"
     if field in _UNIT and not 0 <= number <= 1:
-        return "must be in [0,1]"
+        return "value.out_of_range", "must be in [0,1]"
     if (
         field in {"roof_albedo_dir_mult_fact", "ground_albedo_dir_mult_fact"}
         and number < 0
     ):
-        return "must be non-negative"
+        return "value.out_of_range", "must be non-negative"
     return None
 
 
@@ -172,7 +197,13 @@ def spartacus_inputs(site: LayerSite, *, active: bool) -> list[Finding]:
     path = "properties.spartacus"
     if not isinstance(block, Mapping):
         return (
-            [Finding(path, f"{site.name}: {path} is required when SPARTACUS is active")]
+            [
+                Finding(
+                    path,
+                    f"{site.name}: {path} is required when SPARTACUS is active",
+                    "field.needed_by_scheme",
+                )
+            ]
             if active
             else []
         )
@@ -194,27 +225,47 @@ def spartacus_inputs(site: LayerSite, *, active: bool) -> list[Finding]:
         error = None
         if not active:
             if is_non_finite_value(raw):
-                error = "must be finite"
+                error = ("value.not_finite", "must be finite")
         elif field in _FLOATS:
             error = _scalar_error(site, field, raw)
         else:
             number = site.integer(raw)
             if number is None:
-                error = "must be an integer"
+                error = (_number_code(raw), "must be an integer")
             elif field in _STREAMS and number < 1:
                 findings.append(
-                    Finding(label, f"{site.name}: {field} must be positive")
+                    Finding(
+                        label,
+                        f"{site.name}: {field} must be positive",
+                        "value.out_of_range",
+                    )
                 )
             elif field in _REGIONS and trees > 1e-12 and number not in {1, 2}:
-                findings.append(Finding(label, f"{site.name}: {field} must be 1 or 2"))
+                findings.append(
+                    Finding(
+                        label,
+                        f"{site.name}: {field} must be 1 or 2",
+                        "value.not_allowed",
+                    )
+                )
         if error:
-            findings.append(Finding(label, f"{site.name}: {label} ({raw!r}) {error}"))
+            code, detail = error
+            findings.append(
+                Finding(label, f"{site.name}: {label} ({raw!r}) {detail}", code)
+            )
     return findings
 
 
 def valid_count(count: int | None) -> bool:
     """Bound the number of layers before checking or padding arrays."""
     return count is not None and 1 <= count <= 15
+
+
+def _count_code(raw: Any, count: int | None) -> str:
+    """Code for a layer count outside ``valid_count``."""
+    if count is None:
+        return _number_code(_value(raw))
+    return "vertical_layers.too_many" if count > 15 else "value.out_of_range"
 
 
 def layer_inputs(site: LayerSite, *, active: bool, spartacus: bool) -> list[Finding]:
@@ -226,6 +277,7 @@ def layer_inputs(site: LayerSite, *, active: bool, spartacus: bool) -> list[Find
                 Finding(
                     path,
                     f"{site.name}: {path} is required when EHC or SPARTACUS is active",
+                    "field.needed_by_scheme",
                 )
             ]
             if active
@@ -238,27 +290,29 @@ def layer_inputs(site: LayerSite, *, active: bool, spartacus: bool) -> list[Find
         error = None
         if not active:
             if is_non_finite_value(raw):
-                error = "must be finite"
+                error = ("value.not_finite", "must be finite")
         elif field == "nlayer" and not valid_count(number):
-            error = "must be an integer in [1, 15]"
+            error = (_count_code(raw, number), "must be an integer in [1, 15]")
         elif field == "ndepth" and number != 5:
-            error = "must be 5"
+            error = ("value.not_allowed", "must be 5")
         if error:
+            code, detail = error
             findings.append(
                 Finding(
                     f"{path}.{field}",
-                    f"{site.name}: vertical_layers.{field} ({raw!r}) {error}",
+                    f"{site.name}: vertical_layers.{field} ({raw!r}) {detail}",
+                    code,
                 )
             )
     for field in _ARRAYS:
         required = spartacus if field.startswith("veg_") else active
-        for msg in _list_errors(
+        for code, msg in _list_errors(
             site,
             site.array(field),
             f"{site.name}: vertical_layers.{field}",
             required=required,
         ):
-            findings.append(Finding(f"{path}.{field}", msg))
+            findings.append(Finding(f"{path}.{field}", msg, code))
     if spartacus:
         findings.extend(_facet_inputs(site))
     return findings
@@ -277,6 +331,7 @@ def _facet_inputs(site: LayerSite) -> list[Finding]:
                 Finding(
                     f"{path}.{kind}",
                     f"{site.name}: vertical_layers.{kind} must be a list when SPARTACUS is active",
+                    "value.wrong_type",
                 )
             )
             continue
@@ -285,7 +340,9 @@ def _facet_inputs(site: LayerSite) -> list[Finding]:
             if not isinstance(facet, Mapping):
                 findings.append(
                     Finding(
-                        f"properties.{label}", f"{site.name}: {label} must be a mapping"
+                        f"properties.{label}",
+                        f"{site.name}: {label} must be a mapping",
+                        "value.wrong_type",
                     )
                 )
                 continue
@@ -293,10 +350,12 @@ def _facet_inputs(site: LayerSite) -> list[Finding]:
                 if field in facet and (
                     error := _scalar_error(site, field, facet[field])
                 ):
+                    code, detail = error
                     findings.append(
                         Finding(
                             f"properties.{label}.{field}",
-                            f"{site.name}: {label}.{field} {error}",
+                            f"{site.name}: {label}.{field} {detail}",
+                            code,
                         )
                     )
 
@@ -312,16 +371,17 @@ def dimensions(site: LayerSite, *, spartacus: bool) -> list[Finding]:
             Finding(
                 "properties.vertical_layers.nlayer",
                 f"{site.name}: vertical_layers.nlayer ({raw!r}) must be a positive integer",
+                _count_code(raw, count),
             )
         ]
     findings = []
 
-    def add(field: str, detail: str, *, length: bool = True) -> None:
+    def add(field: str, detail: str, *, code: str | None = None) -> None:
         findings.append(
             Finding(
                 f"properties.vertical_layers.{field}",
                 f"{site.name}: {detail}",
-                length_mismatch=length,
+                code or "vertical_layers.dimension_mismatch",
             )
         )
 
@@ -362,9 +422,17 @@ def dimensions(site: LayerSite, *, spartacus: bool) -> list[Finding]:
         if (number := site.number(v)) is not None
     ]
     if any(not 0 <= v <= 1 for v in fractions):
-        add("building_frac", "building_frac must be finite and in [0,1]", length=False)
+        add(
+            "building_frac",
+            "building_frac must be finite and in [0,1]",
+            code="value.out_of_range",
+        )
     elif any(b > a for a, b in pairwise(fractions)):
-        add("building_frac", "building_frac cannot increase with height", length=False)
+        add(
+            "building_frac",
+            "building_frac cannot increase with height",
+            code="value.wrong_order",
+        )
     for kind in FACETS:
         layers = site.vertical.get(kind, _DEFAULT_FACETS)
         if isinstance(layers, (tuple, list)) and len(layers) != count:
@@ -381,7 +449,7 @@ def dimensions(site: LayerSite, *, spartacus: bool) -> list[Finding]:
                         Finding(
                             f"initial_states.{kind}",
                             f"{site.name}: Initial state {kind} count ({len(layers)}) must match nlayer ({count})",
-                            length_mismatch=True,
+                            "vertical_layers.dimension_mismatch",
                         )
                     )
     return findings
@@ -408,6 +476,7 @@ def building_height(site: LayerSite, *, stebbs: bool) -> list[Finding]:
         Finding(
             f"properties.{path}",
             f"Site '{site.name}' has {path.split('.')[-1]}={value} exceeding SPARTACUS domain top (height[{n}]={top}).",
+            "spartacus.geometry",
         )
         for path, raw in inputs.items()
         if (value := site.number(raw)) is not None and value > top
@@ -430,6 +499,7 @@ def fractions(site: LayerSite) -> list[Finding]:
                     Finding(
                         path,
                         f"{site.name}: vertical_layers.building_frac[{i}] + vertical_layers.veg_frac[{i}] ({left + right}) exceeds 1.0",
+                        "spartacus.geometry",
                     )
                 )
     if (
@@ -440,6 +510,7 @@ def fractions(site: LayerSite) -> list[Finding]:
             Finding(
                 path,
                 f"{site.name}: vertical_layers.veg_frac[0] must be greater than 0 when vegetation is present in upper layers",
+                "spartacus.geometry",
             )
         )
     return findings
@@ -465,6 +536,7 @@ def canopy(site: LayerSite) -> list[Finding]:
             Finding(
                 "properties.vertical_layers.height",
                 f"Site {site.name}: max_tree ({tallest}) exceeds all vertical_layers heights.",
+                "spartacus.geometry",
             )
         ]
     findings = []
@@ -476,6 +548,7 @@ def canopy(site: LayerSite) -> list[Finding]:
                     Finding(
                         f"properties.vertical_layers.{field}",
                         f"Site {site.name}: {field}[{i}] should be zero (provided max tree height {tallest} does not reach height {heights[i + 1]} of layer {i + 1}).",
+                        "spartacus.geometry",
                     )
                 )
     return findings
@@ -492,6 +565,7 @@ def facet_materials(site: LayerSite) -> list[Finding]:
                     Finding(
                         f"properties.{label}",
                         f"{site.name}: {label} is required when both EHC and SPARTACUS are active",
+                        "field.needed_by_scheme",
                     )
                 )
     return findings
@@ -505,6 +579,7 @@ def temperatures(site: LayerSite, *, ehc: bool, spartacus: bool) -> list[Finding
                 Finding(
                     "initial_states",
                     f"{site.name}: initial_states is required when EHC is active",
+                    "field.needed_by_scheme",
                 )
             ]
             if ehc
@@ -519,14 +594,14 @@ def temperatures(site: LayerSite, *, ehc: bool, spartacus: bool) -> list[Finding
             else None
         )
         required = ehc and (not facet or spartacus or _value(raw) is not None)
-        for msg in _list_errors(
+        for code, msg in _list_errors(
             site,
             raw,
             f"{site.name}: {path}.temperature",
             required=required,
             length=THERMAL_LAYER_COUNT,
         ):
-            findings.append(Finding(f"{path}.temperature", msg))
+            findings.append(Finding(f"{path}.temperature", msg, code))
 
     for field in LAND_COVER_SURFACES:
         check(site.states.get(field, {}), f"initial_states.{field}", facet=False)
@@ -560,6 +635,7 @@ def thermal_issues(
     ) -> None:
         issues.append({
             "error_text": f"sites[{i}] ({site_name}): {label} {detail}",
+            "code": "field.needed_by_scheme",
             "path": f"sites[{i}]/{path}",
             "param": label.rsplit(".", 1)[-1],
             "message": f"{label} {detail}",
@@ -768,6 +844,7 @@ def soil_issues(site: LayerSite) -> list[dict[str, str]]:
                         "roof and wall facets (storage heat method 5 with "
                         "SPARTACUS)"
                     ),
+                    "code": "field.needed_by_scheme",
                     "path": (
                         f"sites[{i}]/properties/vertical_layers/{facet_attr}/{f_idx}"
                     ),

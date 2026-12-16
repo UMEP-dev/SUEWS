@@ -249,6 +249,31 @@ def check_site_scheme_scalars(
     return findings
 
 
+def scalar_value_code(value: Any, *, integer: bool = False) -> str:
+    """Name the problem with a site scalar a check refused (gh#2870).
+
+    Shared by the catalogue rules and the model validators that call
+    :func:`check_site_scheme_scalars` and :func:`check_irrigation_faut`, so
+    the same value gives the same code on either route. *integer* marks a
+    field that takes a whole number.
+    """
+    if value is None:
+        return "field.needed_by_scheme"
+    if _is_non_finite_value(value):
+        return "value.not_finite"
+    if not _is_finite_real_number(value):
+        return "value.wrong_type"
+    if integer and exact_int(value) is None:
+        return "value.wrong_type"
+    return "value.out_of_range"
+
+
+def site_scheme_scalar_code(name: str, value: Any) -> str:
+    """Name the problem :func:`check_site_scheme_scalars` found with *name*."""
+    rules = dict(SITE_SCHEME_SCALAR_RULES)
+    return scalar_value_code(value, integer=rules.get(name) == "int_ge0")
+
+
 # ---------------------------------------------------------------------------
 # Daylight saving comparison (``SUEWSConfig.validate_dls_parameters`` step 3)
 # ---------------------------------------------------------------------------

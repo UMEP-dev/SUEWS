@@ -58,9 +58,11 @@ from ..rules.site_kernels import (
     check_site_scheme_scalars,
     conductance_missing_message,
     find_missing_conductance_params,
+    scalar_value_code,
     site_missing_properties_message,
     site_required_field_names,
     site_scheme_scalar_activity,
+    site_scheme_scalar_code,
 )
 from ..rules.typed_view import SiteView, TypedConfigView, as_float, surface_fraction
 from .rules_core import RulesRegistry, ValidationContext, ValidationResult
@@ -326,7 +328,7 @@ def validate_site_required_scheme_fields(
                 _error(
                     site,
                     "properties",
-                    "SITE.PROPERTIES_MISSING",
+                    "field.missing",
                     site_missing_properties_message(site.index, site.model_name),
                 )
             )
@@ -349,7 +351,7 @@ def validate_site_required_scheme_fields(
             (message,) = check_site_required_fields(
                 {name: state}, (name,), site.model_name
             )
-            results.append(_error(site, name, "SITE.REQUIRED_FIELD_MISSING", message))
+            results.append(_error(site, name, "field.needed_by_scheme", message))
     return results
 
 
@@ -414,7 +416,7 @@ def validate_roughness_length_order(
         finding = check_roughness_length_order(z0m, zdm, site.model_name)
         if finding is not None:
             results.append(
-                _error(site, "z0m_in", "SITE.ROUGHNESS_LENGTH_ORDER", finding)
+                _error(site, "z0m_in", "value.wrong_order", finding)
             )
     return results
 
@@ -513,7 +515,9 @@ def validate_site_scheme_scalars_present(
                 {name: value}, active, site.model_name
             ):
                 results.append(
-                    _error(site, name, "SITE.SCHEME_SCALAR_INVALID", message)
+                    _error(
+                        site, name, site_scheme_scalar_code(name, value), message
+                    )
                 )
     return results
 
@@ -643,7 +647,7 @@ def validate_dls_schedule_mismatch(
                     site,
                     "GEOGRAPHY",
                     f"anthropogenic_emissions.{name}",
-                    "GEOGRAPHY.DLS_SCHEDULE_MISMATCH",
+                    "geography.dls_schedule_mismatch",
                     message,
                     status="INFO",
                 )
@@ -783,7 +787,7 @@ def validate_irrigation_engine_inputs_present(
                     site_index=site.index,
                     site_gridid=site.model_gridiv,
                     message=issue.error_text(site.index, site.model_name),
-                    code="IRRIGATION.ENGINE_INPUT_MISSING",
+                    code="field.needed_by_scheme",
                     verdict="needs_input",
                 )
             )
@@ -806,7 +810,7 @@ def validate_irrigation_engine_inputs_present(
                         site_index=site.index,
                         site_gridid=site.model_gridiv,
                         message=finding,
-                        code="IRRIGATION.FAUT_INVALID",
+                        code=scalar_value_code(faut),
                         verdict="needs_input",
                     )
                 )
@@ -869,7 +873,7 @@ def validate_conductance_parameters_present(
                     site,
                     "CONDUCTANCE",
                     "conductance",
-                    "CONDUCTANCE.MISSING_PARAMETERS",
+                    "field.needed_by_scheme",
                     conductance_missing_message(missing),
                 )
             )

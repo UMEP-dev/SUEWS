@@ -46,9 +46,7 @@ def _site_suffix(issue: Issue) -> str:
 def _issue_label(issue: Issue) -> str:
     if issue.yaml_path:
         return issue.yaml_path
-    if issue.code:
-        return issue.code
-    return "configuration"
+    return issue.rule_id or issue.code or "configuration"
 
 
 def _render_action_needed(issues: list[Issue]) -> list[str]:
@@ -59,8 +57,8 @@ def _render_action_needed(issues: list[Issue]) -> list[str]:
     phase_c = [i for i in issues if i.phase == "C"]
 
     if phase_a:
-        phase_a_forcing = [i for i in phase_a if i._internal_code == "A.FORCING"]
-        phase_a_other = [i for i in phase_a if i._internal_code != "A.FORCING"]
+        phase_a_forcing = [i for i in phase_a if i.code == "forcing.invalid"]
+        phase_a_other = [i for i in phase_a if i.code != "forcing.invalid"]
         if phase_a_forcing:
             lines.append(
                 f"- Found ({len(phase_a_forcing)}) forcing data validation error(s):"
@@ -92,7 +90,11 @@ def _render_action_needed(issues: list[Issue]) -> list[str]:
         )
         for issue in phase_c:
             path = issue.yaml_path or ""
-            field_name = path.split(".")[-1] if path else (issue.code or "configuration")
+            field_name = (
+                path.split(".")[-1]
+                if path
+                else (issue.rule_id or issue.code or "configuration")
+            )
             lines.append(f"-- {field_name}: {issue.message}")
             if path and path != "configuration":
                 lines.append(f"   Location: {path}")
@@ -105,16 +107,21 @@ def _render_action_needed(issues: list[Issue]) -> list[str]:
 def _render_review_advised(issues: list[Issue]) -> list[str]:
     """Render all non-blocking ``WARNING`` issues grouped by phase."""
     lines: list[str] = []
+
+    def schema(issue: Issue, code: str) -> bool:
+        return issue.rule_id == "schema_completeness" and issue.code == code
+
     a_missing = [
-        i for i in issues if i.phase == "A" and i._internal_code == "A.MISSING_PARAM"
+        i for i in issues if i.phase == "A" and schema(i, "field.missing")
     ]
     a_extra = [
-        i for i in issues if i.phase == "A" and i._internal_code == "A.EXTRA_PARAM"
+        i for i in issues if i.phase == "A" and schema(i, "field.unknown")
     ]
     a_other = [
         i
         for i in issues
-        if i.phase == "A" and i._internal_code not in {"A.MISSING_PARAM", "A.EXTRA_PARAM"}
+        if i.phase == "A"
+        and not (schema(i, "field.missing") or schema(i, "field.unknown"))
     ]
     b_warnings = [i for i in issues if i.phase == "B"]
     c_warnings = [i for i in issues if i.phase == "C"]

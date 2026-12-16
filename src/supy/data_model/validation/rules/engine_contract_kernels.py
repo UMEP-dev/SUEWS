@@ -155,6 +155,7 @@ def _biogenic_issues(
                     f"{method} is active; null is not accepted "
                     "(omit the field to use its default)"
                 ),
+                "code": "field.needed_by_scheme",
                 "path": f"sites[{i}]/properties/land_cover/{surf_name}",
                 "param": field_name,
                 "message": (
@@ -213,6 +214,7 @@ def _biogenic_issues(
                         "and vegetation is present; null is not accepted "
                         "(omit the field to use its default)"
                     ),
+                    "code": "field.needed_by_scheme",
                     "path": f"sites[{i}]/properties/land_cover/{surf_name}",
                     "param": field_name,
                     "message": (
@@ -259,6 +261,7 @@ def _storage_heat_issues(
                     "active; null is not accepted (omit the field to "
                     "use its default)"
                 ),
+                "code": "field.needed_by_scheme",
                 "path": f"sites[{i}]/properties/land_cover/{surf_name}",
                 "param": field_name,
                 "message": (
@@ -353,6 +356,7 @@ def _day_null_issue(
             f"sites[{i}] ({site_name}): {label} is null but {user} "
             "reads it; give a number or omit it to use its default"
         ),
+        "code": "field.needed_by_scheme",
         "path": f"sites[{i}]/properties/{path}",
         "param": label.rsplit(".", 1)[-1],
         "message": f"{label} is null but {user} reads it",

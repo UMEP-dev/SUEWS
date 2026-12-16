@@ -9,13 +9,26 @@ import pytest
 pytestmark = [pytest.mark.tooling, pytest.mark.contract("C-BIND", "C-SCHEMA")]
 
 ROOT = Path(__file__).resolve().parents[2]
+# Python side: an Enum class name, or (class, field, {member: bound}) for an
+# option the data model keeps as a bounded integer field rather than an Enum.
 FAMILIES = (
     ("SHM", "StorageHeatMethod", "StorageHeatMethod"),
     ("OHM_QF", "OhmIncQf", "OhmIncQf"),
-    ("DIAG", "DiagFlag", None),
+    ("DIAG", "DiagFlag", ("ModelControl", "diag_qs", {"off": "ge", "on": "le"})),
     ("STEBBS", "StebbsMethod", "StebbsMethod"),
     ("RC", "RcMethod", "RCMethod"),
     ("SETPOINT", "SetpointMethod", "SetpointMethod"),
+    ("SNOW", "SnowUse", "SnowUse"),
+    ("SMD", "SmdMethod", "SMDMethod"),
+    ("WATER_USE", "WaterUseMethod", "WaterUseMethod"),
+    (
+        "EVAP",
+        "EvapMethod",
+        ("ModelPhysics", "evapmethod", {"rutter": "ge", "shuttleworth": "le"}),
+    ),
+    ("LAI", "LaiMethod", "LAIMethod"),
+    ("EHC_COUPLING", "EhcSurfaceCoupling", "EHCSurfaceCoupling"),
+    ("EHC_STABILITY", "EhcStabilityControl", "EHCStabilityControl"),
 )
 
 
@@ -50,19 +63,20 @@ def test_option_codes_match_across_layers(prefix, rust_name, python_name):
         (ROOT / "src/supy/data_model/core/model.py").read_text(encoding="utf-8")
     )
     classes = {node.name: node for node in model.body if isinstance(node, ast.ClassDef)}
-    if python_name is None:
-        # Diagnostics are a bounded integer field, not a Python Enum.
+    if isinstance(python_name, tuple):
+        # A bounded integer field, not a Python Enum: its bounds are the codes.
+        class_name, field_name, members = python_name
         field = next(
             node
-            for node in classes["ModelControl"].body
-            if isinstance(node, ast.AnnAssign) and node.target.id == "diag_qs"
+            for node in classes[class_name].body
+            if isinstance(node, ast.AnnAssign) and node.target.id == field_name
         )
         bounds = {
             kw.arg: ast.literal_eval(kw.value)
             for kw in field.value.keywords
             if kw.arg in {"ge", "le"}
         }
-        p_codes = {"off": bounds["ge"], "on": bounds["le"]}
+        p_codes = {member: bounds[bound] for member, bound in members.items()}
     else:
         p_codes = {
             _normalise(node.targets[0].id): ast.literal_eval(node.value)

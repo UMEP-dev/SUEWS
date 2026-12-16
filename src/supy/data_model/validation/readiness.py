@@ -29,6 +29,7 @@ import threading
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+import pandas as pd
 from pydantic import BaseModel
 
 from .catalogue.rules_core import (
@@ -1270,9 +1271,21 @@ def assess_simulation_readiness(
     if cfg_error is not None:
         return cfg_error
 
+    # Judge the configuration on the period run() would, so both paths reach
+    # the same verdict for calendar rules.
+    bounded = _with_effective_bounds(
+        config_obj,
+        *effective_run_bounds(
+            config_obj,
+            getattr(sim, "_df_forcing", None),
+            start_date=start_date,
+            end_date=end_date,
+            clip_to_forcing=clip_to_forcing,
+        ),
+    )
     admitted = []
     report = ValidationEngine().validate(
-        config_obj,
+        bounded,
         _admitted_models=admitted,
         mode=mode,
         forcing="off",
@@ -1282,7 +1295,14 @@ def assess_simulation_readiness(
     )
     if not admitted:
         return report
-    [config_obj] = admitted
+    [admitted_obj] = admitted
+    # The runtime checks below resolve the run period themselves, so they
+    # keep the configuration's own start_time / end_time.
+    config_obj = (
+        admitted_obj
+        if bounded is config_obj
+        else _with_control_bounds_of(admitted_obj, config_obj)
+    )
 
     runtime_issues: list[Issue] = []
     runtime_records: list[RuleEvaluationRecord] = []
@@ -1633,6 +1653,104 @@ def _depends_on_external_forcing_dates(config: SUEWSConfig) -> bool:
         else None
     )
     return forcing_source not in (None, "", [])
+
+
+def _bound_iso_date(value: Any) -> str | None:
+    """Return *value* as a ``YYYY-MM-DD`` string, or ``None`` when it is not a date."""
+    if value is None:
+        return None
+    if hasattr(value, "strftime"):
+        return value.strftime("%Y-%m-%d")
+    try:
+        ts = pd.Timestamp(value)
+        return None if pd.isna(ts) else ts.strftime("%Y-%m-%d")
+    except (TypeError, ValueError):
+        return None
+
+
+def effective_run_bounds(
+    config: Any,
+    df_forcing: Any,
+    *,
+    start_date: Any = None,
+    end_date: Any = None,
+    clip_to_forcing: bool = False,
+) -> tuple[str | None, str | None]:
+    """Return the calendar bounds the rule catalogue judges a run on.
+
+    Shared by ``SUEWSSimulation.run()`` and ``check_readiness()`` so both
+    judge the same period, since calendar rules (daylight saving, day-of-year
+    bounds in a leap or non-leap year) depend on its year.
+
+    Parameters
+    ----------
+    config : SUEWSConfig
+        Configuration whose ``model.control.start_time`` / ``end_time`` apply
+        where no explicit date is given.
+    df_forcing : pandas.DataFrame or None
+        Forcing loaded for the run, if any.
+    start_date, end_date : optional
+        Explicit run bounds, as passed to ``run()``; they override the
+        configuration.
+    clip_to_forcing : bool, default False
+        Whether the run is clipped to the forcing; a clipped run is judged on
+        the forcing rows it simulates.
+
+    Returns
+    -------
+    tuple of (str or None, str or None)
+        Start and end as ``YYYY-MM-DD``. ``None`` leaves that bound to the
+        configuration. An omitted configuration bound falls back to the first
+        or last forcing row. A request the forcing cannot serve is left to the
+        run-period check to report.
+    """
+    from ..._run_period import clipped_period  # ruff: ignore[import-outside-top-level]
+
+    control = getattr(getattr(config, "model", None), "control", None)
+    cfg_start = _unwrap_ref_or_value(getattr(control, "start_time", None))
+    cfg_end = _unwrap_ref_or_value(getattr(control, "end_time", None))
+    eff_start = _bound_iso_date(start_date)
+    eff_end = _bound_iso_date(end_date)
+    index = getattr(df_forcing, "index", None)
+    if index is None or len(index) == 0:
+        return eff_start, eff_end
+    if eff_start is None and cfg_start is None:
+        eff_start = _bound_iso_date(index[0])
+    if eff_end is None and cfg_end is None:
+        eff_end = _bound_iso_date(index[-1])
+    if clip_to_forcing:
+        try:
+            tstep = int(_unwrap_ref_or_value(control.tstep))
+            clipped = clipped_period(
+                df_forcing,
+                cfg_start if start_date is None else start_date,
+                cfg_end if end_date is None else end_date,
+                tstep,
+            )
+        except (AttributeError, TypeError, ValueError):
+            clipped = None
+        if clipped is not None:
+            eff_start = _bound_iso_date(clipped[0]) or eff_start
+            eff_end = _bound_iso_date(clipped[1]) or eff_end
+    return eff_start, eff_end
+
+
+def _with_control_bounds_of(config: SUEWSConfig, source: SUEWSConfig) -> SUEWSConfig:
+    """Return a copy of *config* carrying *source*'s ``start_time`` / ``end_time``."""
+    control = config.model.control
+    source_control = source.model.control
+    new_control = control.model_copy(
+        update={
+            "start_time": source_control.start_time,
+            "end_time": source_control.end_time,
+        }
+    )
+    new_model = config.model.model_copy(update={"control": new_control})
+    new_config = config.model_copy(update={"model": new_model})
+    yaml_path = getattr(config, "_yaml_path", None)
+    if yaml_path is not None:
+        object.__setattr__(new_config, "_yaml_path", yaml_path)
+    return new_config
 
 
 def _with_effective_bounds(

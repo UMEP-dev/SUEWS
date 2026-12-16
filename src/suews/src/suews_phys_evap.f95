@@ -1,5 +1,6 @@
 ! Main module following naming standard: matches filename
 MODULE module_phys_evap
+   USE module_ctrl_const_options, ONLY: EVAP_RUTTER, EVAP_SHUTTLEWORTH
    IMPLICIT NONE
 
 CONTAINS
@@ -81,7 +82,7 @@ CONTAINS
 
          ! Evaporation calculated according to Rutter(EvapMethod=1) or Shuttleworth(EvapMethod=2).
          !Set in SUEWS_initial (so not an input to the model)
-         IF (EvapMethod == 2) THEN !-- Shuttleworth (1978): https://doi.org/10.1007/bf00123986 --
+         IF (EvapMethod == EVAP_SHUTTLEWORTH) THEN !-- Shuttleworth (1978): https://doi.org/10.1007/bf00123986 --
             RB_SG = RB*(s_hPa/psyc_hPa + 1) !Boundary-layer resistance x (slope/psychro + 1)
             rsrbsg = RS + RB_SG !RS + rsbg
 
@@ -106,7 +107,7 @@ CONTAINS
             ! PRINT*, 'numPM',numPM
             ! PRINT*, 'qe',qe
 
-         ELSEIF (EvapMethod == 1) THEN !-- Rutter --
+         ELSEIF (EvapMethod == EVAP_RUTTER) THEN !-- Rutter --
             qe = numPM/(s_hPa + psyc_hPa)
             ev = qe/tlv
 

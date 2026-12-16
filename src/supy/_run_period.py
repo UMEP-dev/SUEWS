@@ -313,6 +313,48 @@ def coverage_problem(
     )
 
 
+def clipped_period(
+    df_forcing: pd.DataFrame,
+    start_date: Any,
+    end_date: Any,
+    tstep: Optional[int] = None,
+) -> Optional[tuple[pd.Timestamp, pd.Timestamp]]:
+    """Return the first and last rows a run clipped to the forcing would cover.
+
+    Parameters
+    ----------
+    df_forcing : pandas.DataFrame
+        Loaded forcing with a ``DatetimeIndex``.
+    start_date, end_date : str, date, Timestamp or None
+        Requested run bounds, as passed to :func:`resolve_run_period`.
+    tstep : int, optional
+        Model timestep in seconds, the fallback row spacing.
+
+    Returns
+    -------
+    tuple of pandas.Timestamp or None
+        The first and last rows of the overlap when the forcing does not cover
+        the request but overlaps it; ``None`` when the forcing covers the
+        request (nothing is clipped) or when there is nothing to clip to.
+
+    Notes
+    -----
+    Uses the same coverage rule as :func:`slice_forcing_to_period` but logs
+    nothing and raises nothing for an uncovered request, so a caller that only
+    needs the clipped dates does not repeat the run's warning.
+    """
+    index = df_forcing.index
+    if df_forcing.empty or not isinstance(index, pd.DatetimeIndex):
+        return None
+    period = resolve_run_period(start_date, end_date, index)
+    if coverage_problem(period, index, tstep) is None:
+        return None
+    rows = _select_rows(df_forcing, period).index
+    if rows.empty:
+        return None
+    return rows[0], rows[-1]
+
+
 def _check_coverage(
     period: RunPeriod,
     index: pd.DatetimeIndex,

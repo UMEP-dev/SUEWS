@@ -12,7 +12,8 @@
 !========================================================================================
 MODULE module_ctrl_driver
    USE module_ctrl_const_options, ONLY: &
-      BIOCO2_BELLUCCO_GENERAL, EMISSIONS_OBSERVED, EMISSIONS_STEBBS, &
+      BIOCO2_BELLUCCO_GENERAL, EHC_COUPLING_IMPLICIT, EHC_STABILITY_OFF, &
+      EHC_STABILITY_SECANT, EMISSIONS_OBSERVED, EMISSIONS_STEBBS, SNOW_DISABLED, SNOW_ENABLED, &
       QF_HEAT_J11, QF_HEAT_L11, QF_HEAT_L11_UPDATED, QF_HEAT_L11_UPDATED_DETAILED, &
       emissions_has_co2, emissions_qf_basis, &
       emissions_qf_detailed, emissions_uses_bioco2, &
@@ -224,12 +225,13 @@ CONTAINS
          RETURN
       END IF
 
-      use_ehc_stability = config%StorageHeatMethod == SHM_EHC .AND. config%EHCSurfaceCoupling == 1 &
-                          .AND. config%control_ehc_stability > 0
+      use_ehc_stability = config%StorageHeatMethod == SHM_EHC .AND. config%EHCSurfaceCoupling == EHC_COUPLING_IMPLICIT &
+                          .AND. config%control_ehc_stability > EHC_STABILITY_OFF
       verify_ehc_stability = .FALSE.
       relax_ehc_stability = .FALSE.
       IF (config%StorageHeatMethod == SHM_EHC .AND. &
-          (config%control_ehc_stability < 0 .OR. config%control_ehc_stability > 2)) THEN
+          (config%control_ehc_stability < EHC_STABILITY_OFF .OR. &
+           config%control_ehc_stability > EHC_STABILITY_SECANT)) THEN
          CALL set_supy_error(116, 'SUEWS_cal_Main: control_ehc_stability must be 0, 1 or 2')
          CALL sync_error_to_state(modState, clock%timer)
          RETURN
@@ -304,7 +306,7 @@ CONTAINS
             ! Clear inactive snow before either iteration snapshot is saved.
             ! Otherwise check_and_reset_states restores the supplied initial
             ! snow on later iterations, even when SnowUse is off (gh#2010).
-            IF (config%snowuse == 0) THEN
+            IF (config%snowuse == SNOW_DISABLED) THEN
                snowState%snow_density = 0.
                snowState%snow_fraction = 0.
                snowState%snow_water = 0.
@@ -317,7 +319,7 @@ CONTAINS
             ! timestep-start snapshot that every nonlinear pass restores.
             ! Checkpoint entry disables the option in prepare_checkpoint_input;
             ! elapsed time also prevents reinitialisation on later timesteps.
-            IF (config%StorageHeatMethod == SHM_EHC .AND. config%EHCSurfaceCoupling == 1 &
+            IF (config%StorageHeatMethod == SHM_EHC .AND. config%EHCSurfaceCoupling == EHC_COUPLING_IMPLICIT &
                 .AND. config%control_ehc_initial_profile .AND. config%NetRadiationMethod > 1000 &
                 .AND. clock%timer%dt_since_start == clock%timer%tstep) THEN
                CALL ehc_init_envelope(config, clock, forcing, siteInfo, modState)
@@ -635,7 +637,7 @@ CONTAINS
 
                !===================Calculate surface hydrology and related soil water=======================
                ! MP: Until Snow has been fixed this should not be used (TODO)
-               IF (config%SnowUse == 1) THEN
+               IF (config%SnowUse == SNOW_ENABLED) THEN
                   ! Only show warning once per grid cell (state-based, thread-safe)
                   IF (.NOT. flagState%snow_warning_shown) THEN
 #ifdef wrf
@@ -1151,7 +1153,7 @@ CONTAINS
             )
 
             use_building_facets_for_ehc = StorageHeatMethod == SHM_EHC .AND. NetRadiationMethod > 1000
-            use_implicit = StorageHeatMethod == SHM_EHC .AND. config%EHCSurfaceCoupling == 1
+            use_implicit = StorageHeatMethod == SHM_EHC .AND. config%EHCSurfaceCoupling == EHC_COUPLING_IMPLICIT
             IF (use_implicit) THEN
                CALL ehc_implicit_qf_surface(sfr_surf, ehcDiag%ehc_q_indoor, qf_surf_ehc)
             END IF
@@ -2184,7 +2186,7 @@ CONTAINS
                IF (NetRadiationMethod_use > 0) THEN
 
                   ! IF (SnowUse==0) SnowFrac=snowFrac_obs
-                  IF (SnowUse == 0) SnowFrac = 0
+                  IF (SnowUse == SNOW_DISABLED) SnowFrac = 0
 
                   !write(*,*) DecidCap(id), id, it, imin, 'Calc - near start'
 
@@ -2859,7 +2861,7 @@ CONTAINS
                   ! ASSOCIATE (v => dz_wall(1, 1:ndepth))
                   !    PRINT *, 'dz_wall in cal_qs', v, SIZE(v)
                   ! END ASSOCIATE
-                  IF (config%EHCSurfaceCoupling == 1) THEN
+                  IF (config%EHCSurfaceCoupling == EHC_COUPLING_IMPLICIT) THEN
                      ALLOCATE (ehc_seb%a_roof(nlayer), ehc_seb%b_roof(nlayer), &
                                ehc_seb%a_wall(nlayer), ehc_seb%b_wall(nlayer), &
                                ehc_seb%tsfc_roof(nlayer), ehc_seb%tsfc_wall(nlayer))
@@ -4174,7 +4176,7 @@ CONTAINS
 
             ! sfr_surf = [pavedPrm%sfr, bldgPrm%sfr, evetrPrm%sfr, dectrPrm%sfr, grassPrm%sfr, bsoilPrm%sfr, waterPrm%sfr]
             use_building_facets_for_ehc = storageheatmethod == SHM_EHC .AND. NetRadiationMethod > 1000
-            IF (storageheatmethod == SHM_EHC .AND. config%EHCSurfaceCoupling == 1) THEN
+            IF (storageheatmethod == SHM_EHC .AND. config%EHCSurfaceCoupling == EHC_COUPLING_IMPLICIT) THEN
                CALL ehc_implicit_qf_surface(sfr_surf, ehcDiag%ehc_q_indoor, qf_surf_ehc)
             ELSE
                qf_surf_ehc = qf
@@ -4183,7 +4185,7 @@ CONTAINS
                ! QF that enters no surface energy balance: on the explicit
                ! facet route the building tile's share, in the implicit
                ! coupling everything but the indoor input to the envelope
-               IF (use_building_facets_for_ehc .AND. config%EHCSurfaceCoupling /= 1) THEN
+               IF (use_building_facets_for_ehc .AND. config%EHCSurfaceCoupling /= EHC_COUPLING_IMPLICIT) THEN
                   ehcDiag%ehc_qf_air = qf - DOT_PRODUCT(qf_surf_ehc, sfr_surf) + qf_surf_ehc(BldgSurf)*sfr_surf(BldgSurf)
                ELSE
                   ehcDiag%ehc_qf_air = qf - DOT_PRODUCT(qf_surf_ehc, sfr_surf)
@@ -4283,7 +4285,7 @@ CONTAINS
       residual = qh_residual - history%qh
       IF (residual == 0.0D0) RETURN
       proposal = history%qh + QH_RELAXATION*residual
-      IF (method == 2) THEN
+      IF (method == EHC_STABILITY_SECANT) THEN
          IF (residual < 0.0D0) THEN
             history%qh_negative = history%qh
             history%residual_negative = residual
@@ -4503,11 +4505,12 @@ CONTAINS
                ! iteration; the remaining Tsfc -> QH -> L -> r_a feedback
                ! can oscillate in stable conditions. Retain the 0.5 r_a
                ! damping on relaxed passes from outer pass 2 onwards.
-               IF (apply_relaxation .AND. config%StorageHeatMethod == SHM_EHC .AND. config%EHCSurfaceCoupling == 1 &
+               IF (apply_relaxation .AND. config%StorageHeatMethod == SHM_EHC .AND. &
+                   config%EHCSurfaceCoupling == EHC_COUPLING_IMPLICIT &
                    .AND. modState%flagState%i_iter > 1 .AND. ra_prev_iter > 0.0D0) THEN
                   RA = ra_prev_iter + ehc_implicit_ra_relax*(RA - ra_prev_iter)
                END IF
-               IF (SnowUse == 1) THEN
+               IF (SnowUse == SNOW_ENABLED) THEN
                   IF (Diagnose == 1) WRITE (*, *) 'Calling AerodynamicResistance for snow...'
                   CALL AerodynamicResistance( &
                      ZZD, & ! input:

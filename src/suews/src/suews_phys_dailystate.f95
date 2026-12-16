@@ -71,8 +71,8 @@ CONTAINS
       ! hydroState) !inout
 
       ! USE module_phys_snow, ONLY: SnowUpdate
-      USE module_ctrl_const_options, ONLY: EMISSIONS_OBSERVED, QF_HEAT_J11, QF_HEAT_L11, &
-                                           QF_HEAT_L11_UPDATED, emissions_qf_basis
+      USE module_ctrl_const_options, ONLY: EMISSIONS_OBSERVED, LAI_OBSERVED, QF_HEAT_J11, &
+                                           QF_HEAT_L11, QF_HEAT_L11_UPDATED, emissions_qf_basis
       USE module_ctrl_type, ONLY: SUEWS_SITE, SUEWS_CLOCK, SUEWS_FORCING, anthroEMIS_PRM, &
                                   PHENOLOGY_STATE, anthroEmis_STATE, SUEWS_CONFIG, &
                                   IRRIGATION_PRM, LC_PAVED_PRM, LC_BLDG_PRM, &
@@ -321,7 +321,7 @@ CONTAINS
                   LAIMax(ivGrass) = -999.0D0
                END IF
 
-               IF (LAICalcYes /= 0) THEN
+               IF (LAICalcYes /= LAI_OBSERVED) THEN
                   run_veg_lai(ivConif) = (sfr_veg(ivConif) > 0.0D0)
                   IF (.NOT. run_veg_lai(ivConif)) THEN
                      run_veg_lai(ivConif) = has_valid_absent_lai_params( &
@@ -809,6 +809,8 @@ CONTAINS
       Ie_a, Ie_m, Ie_start, Ie_end, DayWatPer, DayWat, & !input
       wu_day_total, wu_day_auto, wu_day_manual) !output
 
+      USE module_ctrl_const_options, ONLY: WATER_USE_MODELLED
+
       IMPLICIT NONE
 
       INTEGER, INTENT(IN) :: id
@@ -861,7 +863,7 @@ CONTAINS
       WUDay_A = 0
       WUDay_M = 0
 
-      IF (WaterUseMethod == 0) THEN !If water use is to be modelled (rather than observed)
+      IF (WaterUseMethod == WATER_USE_MODELLED) THEN !If water use is to be modelled (rather than observed)
 
          wd = DayofWeek_id(1)
 

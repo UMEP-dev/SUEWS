@@ -2,6 +2,8 @@ use clap::{Parser, Subcommand};
 #[cfg(all(feature = "physics", feature = "arrow-output"))]
 use std::fs;
 #[cfg(all(feature = "physics", feature = "arrow-output"))]
+use suews_bridge::option_codes::SmdMethod;
+#[cfg(all(feature = "physics", feature = "arrow-output"))]
 use suews_bridge::write_output_arrow;
 #[cfg(all(feature = "physics", feature = "arrow-output"))]
 use suews_bridge::{
@@ -107,7 +109,7 @@ fn run_physics_command(config_path: &str) -> Result<(), String> {
     let output_dir = run_cfg.output_dir.as_deref().ok_or_else(|| {
         with_resolved_yaml_hint("`model.control.output.dir` is missing".to_string())
     })?;
-    if run_cfg.config.smd_method != 0 {
+    if run_cfg.config.smd_method != SmdMethod::Modelled.as_i32() {
         return Err("Observed soil moisture requires Python soil-content preparation; use SUEWSSimulation".into());
     }
     let raw_forcing = read_forcing_block(&run_cfg.forcing_path)?;

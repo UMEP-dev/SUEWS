@@ -3,7 +3,10 @@
 Single source of truth for the release lineage: every SUEWS / supy release
 characterised by its package tag, release date, YAML schema version, physics
 era, install method, reproducibility status, and where its reference output
-lives.
+lives. A release that ships the forcing and output data contracts also
+records the contract version of each (``forcing_contract_version`` and
+``output_contract_version``, gh#2908); releases cut before the contracts
+existed leave them out.
 
 This package deliberately lives OUTSIDE ``supy.data_model`` so that edits do
 not trip the schema-version-audit CI gate -- the registry is not part of the
@@ -38,6 +41,11 @@ _ALLOWED_REPRO = {
 # day).
 _RELEASED_RE = re.compile(r"^\d{4}(-\d{2}-\d{2})?$")
 
+# A release ships a frozen contract version, never a development one
+# (MAJOR.MINOR.PATCH-dev.N), so only the plain form is accepted.
+_CONTRACT_VERSION_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
+_OPTIONAL_CONTRACT_FIELDS = ("forcing_contract_version", "output_contract_version")
+
 
 @dataclass(frozen=True)
 class ModelVersion:
@@ -51,6 +59,8 @@ class ModelVersion:
     reproducibility: str
     reference_source: Optional[str]
     version_history_anchor: Optional[str]
+    forcing_contract_version: Optional[str] = None
+    output_contract_version: Optional[str] = None
 
 
 def _validate(record: dict) -> ModelVersion:
@@ -68,7 +78,7 @@ def _validate(record: dict) -> ModelVersion:
     missing = required - keys
     if missing:
         raise ValueError(f"registry record missing fields {sorted(missing)}: {record!r}")
-    unknown = keys - required
+    unknown = keys - required - set(_OPTIONAL_CONTRACT_FIELDS)
     if unknown:
         raise ValueError(f"registry record has unknown fields {sorted(unknown)}: {record!r}")
 
@@ -84,6 +94,15 @@ def _validate(record: dict) -> ModelVersion:
         raise ValueError(f"bad install_method for {tag}: {record['install_method']!r}")
     if record["reproducibility"] not in _ALLOWED_REPRO:
         raise ValueError(f"bad reproducibility for {tag}: {record['reproducibility']!r}")
+    for field in _OPTIONAL_CONTRACT_FIELDS:
+        value = record.get(field)
+        if value is not None and (
+            not isinstance(value, str) or not _CONTRACT_VERSION_RE.match(value)
+        ):
+            raise ValueError(
+                f"registry {field} for {tag} must be a frozen MAJOR.MINOR.PATCH "
+                f"contract version: {value!r}"
+            )
 
     return ModelVersion(
         tag=tag,
@@ -94,12 +113,17 @@ def _validate(record: dict) -> ModelVersion:
         reproducibility=record["reproducibility"],
         reference_source=record["reference_source"],
         version_history_anchor=record["version_history_anchor"],
+        forcing_contract_version=record.get("forcing_contract_version"),
+        output_contract_version=record.get("output_contract_version"),
     )
 
 
 @lru_cache(maxsize=1)
 def _load_raw() -> dict:
-    text = (files("supy._model_registry") / "registry.yaml").read_text(encoding="utf-8")
+    # files(__name__), not files("supy._model_registry"): the standalone
+    # contracts publisher imports this module under another package name and
+    # must read the checkout's registry, never an installed supy's.
+    text = (files(__name__) / "registry.yaml").read_text(encoding="utf-8")
     data = yaml.safe_load(text)
     if not isinstance(data, dict) or "versions" not in data:
         raise ValueError("registry.yaml must be a mapping with a 'versions' list")

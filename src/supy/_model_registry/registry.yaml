@@ -6,6 +6,9 @@
 # reproducibility: benchmarked | pip-installable | legacy-external-ref | documented-only
 # reference_source: benchmark/results/<tag> | external:<repo>@<path> | null
 # released:        YYYY-MM-DD (preferred) or YYYY (legacy, day not reliably known)
+# forcing_contract_version, output_contract_version (optional): the frozen
+#                  MAJOR.MINOR.PATCH contract versions the release ships; left
+#                  out for releases cut before the contracts existed (gh#2908).
 
 drift_baseline_tag: "2025.7.6"
 

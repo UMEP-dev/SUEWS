@@ -122,6 +122,44 @@ The versions frozen before development versions came into use were each
 frozen by the pull request that changed the contract, and none of them
 shipped in a formal SuPy release. They remain frozen and immutable.
 
+Release map
+-----------
+
+The model registry (``src/supy/_model_registry/registry.yaml``) records which
+contract versions each SuPy release ships, in the optional fields
+``forcing_contract_version`` and ``output_contract_version`` of its entry.
+They hold frozen ``MAJOR.MINOR.PATCH`` versions only; the registry loader
+refuses a development version. Releases cut before the contracts existed,
+up to ``2026.6.5``, leave them out.
+
+The map is published three ways:
+
+- the root ``index.json`` of the contract site carries ``releases``, one
+  entry per release (``supy_release``, ``released``, ``forcing``,
+  ``output``), oldest first, and ``index.html`` lists it;
+- each version entry in ``<interface>/index.json`` carries
+  ``first_release``, the first release that ships it, or ``null`` for a
+  version that has not shipped in a formal release, such as the versions
+  frozen before development versions existed;
+- ``suews contracts info`` reports the same, in its JSON envelope
+  (``releases`` and each version's ``first_release``) and in its text output.
+
+Written output names the release that wrote it as well as the contract it
+follows: the text sidecar (``<file>.units.json``) and the Parquet schema
+metadata record ``supy_version`` beside ``output_contract_version``. Readers
+do not compare ``supy_version``: the contract version is the compatibility
+promise, so parts of one dataset written by different releases under the
+same contract version are read together.
+
+``test/unit/test_contract_release_map.py`` holds the map to the rule through
+``audit_contract_release_map`` in ``src/supy/data_model/contracts.py``: every
+release after ``2026.6.5`` names a frozen version of each contract, the
+versions a release ships never fall from one release to the next, and every
+version frozen after ``CONTRACTS_FROZEN_BEFORE_RELEASE_MAP`` (forcing
+``2.1.0``, output ``4.0.1``) is shipped by a release. The last condition is
+what ties freezing to a release: a plain version appended outside the
+release PR, with no registry entry naming it, fails the test.
+
 Version histories
 -----------------
 
@@ -193,10 +231,18 @@ release. Forcing and output freshness are checked separately by
 ``scripts/lint/check_forcing_contract_artefacts.py`` and
 ``scripts/lint/check_output_contract_artefacts.py`` in the same workflow.
 Each regenerates the current registry projection for a byte-for-byte
-comparison with its immutable release.
+comparison with its immutable release. The release map is checked by a unit
+test rather than by this workflow (see "Release map").
 
 Contributor workflow
 --------------------
+
+A release PR freezes each contract that carries a development version, by
+the steps below with the plain target version, and names the version of each
+contract the release ships in its new ``registry.yaml`` entry
+(``forcing_contract_version`` and ``output_contract_version``), so that
+``test/unit/test_contract_release_map.py`` passes. A contract with no change
+in the cycle ships its last frozen version.
 
 For a forcing change between releases, use the development version
 ``<next>-dev.<N>`` (see "Development versions") as ``<version>`` in the steps

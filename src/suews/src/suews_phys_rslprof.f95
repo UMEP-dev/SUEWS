@@ -6,6 +6,7 @@ MODULE module_phys_rslprof
    USE module_ctrl_const_allocate, ONLY: &
       nsurf, BldgSurf, ConifSurf, DecidSurf, ncolumnsDataOutRSL
    USE module_ctrl_const_physconst, ONLY: eps_fp
+   USE module_ctrl_const_options, ONLY: RSL_METHOD_MOST, RSL_METHOD_RST, RSL_METHOD_VARIABLE
    USE module_ctrl_error_state, ONLY: set_supy_error, supy_error_flag
    USE module_ctrl_type, ONLY: error_state
    USE module_ctrl_error, ONLY: ErrorHint
@@ -320,13 +321,13 @@ CONTAINS
             ! Step 1: determine if RSL should be used
             ! sfr_surf = [pavedPrm%sfr, bldgPrm%sfr, evetrPrm%sfr, dectrPrm%sfr, grassPrm%sfr, bsoilPrm%sfr, waterPrm%sfr]
 
-            IF (RSLMethod == 0) THEN
+            IF (RSLMethod == RSL_METHOD_MOST) THEN
                ! force MOST to be used
                flag_RSL = .FALSE.
-            ELSEIF (RSLMethod == 1) THEN
+            ELSEIF (RSLMethod == RSL_METHOD_RST) THEN
                ! force RSL to be used
                flag_RSL = .TRUE.
-            ELSEIF (RSLMethod == 2) THEN
+            ELSEIF (RSLMethod == RSL_METHOD_VARIABLE) THEN
 
                flag_RSL = &
                   ! zd>0 subject to FAI > beta**2*(1-PAI); also beta<0.5;

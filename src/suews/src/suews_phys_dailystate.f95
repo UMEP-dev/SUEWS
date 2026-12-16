@@ -72,7 +72,8 @@ CONTAINS
 
       ! USE module_phys_snow, ONLY: SnowUpdate
       USE module_ctrl_const_options, ONLY: EMISSIONS_OBSERVED, LAI_OBSERVED, QF_HEAT_J11, &
-                                           QF_HEAT_L11, QF_HEAT_L11_UPDATED, emissions_qf_basis
+                                           QF_HEAT_L11, QF_HEAT_L11_UPDATED, RSL_LEVEL_BASIC, &
+                                           RSL_LEVEL_DETAILED, emissions_qf_basis
       USE module_ctrl_type, ONLY: SUEWS_SITE, SUEWS_CLOCK, SUEWS_FORCING, anthroEMIS_PRM, &
                                   PHENOLOGY_STATE, anthroEmis_STATE, SUEWS_CONFIG, &
                                   IRRIGATION_PRM, LC_PAVED_PRM, LC_BLDG_PRM, &
@@ -421,9 +422,9 @@ CONTAINS
                ! The local temperatures come from the previous step's RSL
                ! diagnosis; on a fresh run the driver seeds them from the
                ! forcing air temperature (gh#1932, gh#2809).
-               IF (config%RSLLevel == 1) THEN
+               IF (config%RSLLevel == RSL_LEVEL_BASIC) THEN
                   Tair = atmState%t2_C
-               ELSE IF (config%RSLLevel == 2) THEN
+               ELSE IF (config%RSLLevel == RSL_LEVEL_DETAILED) THEN
                   Tair = atmState%T_half_bldg_C
                ELSE
                   Tair = Temp_C

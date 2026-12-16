@@ -63,8 +63,9 @@ use crate::field_renames::{normalize_field_names, FIELD_RENAMES};
 use crate::option_codes::{
     emissions_biogenic, emissions_has_co2, emissions_is_packed, emissions_is_valid,
     emissions_qf_basis, emissions_qf_detailed, is_dyohm, BioCo2, EhcStabilityControl,
-    EhcSurfaceCoupling, EvapMethod, LaiMethod, QfHeat, SnowUse, StebbsMethod, StorageHeatMethod,
-    WaterUseMethod, EMISSIONS_OBSERVED, EMISSIONS_STEBBS,
+    EhcSurfaceCoupling, EvapMethod, FaiMethod, LaiMethod, MomentumRoughnessMethod, QfHeat,
+    RslMethod, SnowUse, StebbsMethod, StorageHeatMethod, WaterUseMethod, EMISSIONS_OBSERVED,
+    EMISSIONS_STEBBS,
 };
 use crate::run_period::{parse_run_period, RunPeriod};
 use crate::sim::SiteScalars;
@@ -2987,7 +2988,7 @@ fn apply_land_cover_overrides(
     let veg_frac_sum = evetr_sfr + dectr_sfr + grass_sfr;
     let emis_paved_bldg = emis_all || bldg_sfr > 0.0;
     let irrfrac_active = config.water_use_method == WaterUseMethod::Modelled.as_i32();
-    let fai_provided = config.fai_method == 0;
+    let fai_provided = config.fai_method == FaiMethod::Observed.as_i32();
     let snow_off = config.snow_use == SnowUse::Disabled.as_i32();
     let storage_heat_method = config.storage_heat_method;
     let emissions_method = config.emissions_method;
@@ -5324,7 +5325,9 @@ fn apply_site_scalar_overrides(
     // `z0m_in` and `zdm_in` are read by `SUEWS_cal_RoughnessParameters` when
     // `RoughLenMomMethod == 1` and by the `RSLProfile` MOST fallback whenever
     // `flag_RSL == .FALSE.` (reachable whenever `RSLMethod != 1`).
-    let roughness_in_active = config.rough_len_mom_method == 1 || config.rsl_method != 1;
+    let roughness_in_active = config.rough_len_mom_method
+        == MomentumRoughnessMethod::Fixed.as_i32()
+        || config.rsl_method != RslMethod::Rst.as_i32();
     if let Some(v) = require_if_active_numeric(
         site_root,
         &["properties", "z0m_in"],
@@ -5422,8 +5425,8 @@ fn apply_site_scalar_overrides(
     // upper bound exceeds `0.1` and the lower bound is below `0.68` using the
     // exact default-REAL (`f32`) literals in `suews_phys_rslprof.f95:457`
     // (`0.68_f32 as f64 > 0.68_f64`, so `bldgs.sfr == 0.68` still enters RSL).
-    let rsl_may_run = config.rsl_method == 1
-        || (config.rsl_method == 2
+    let rsl_may_run = config.rsl_method == RslMethod::Rst.as_i32()
+        || (config.rsl_method == RslMethod::Variable.as_i32()
             && (bldg_sfr + evetr_sfr + dectr_sfr) > f64::from(0.1_f32)
             && bldg_sfr < f64::from(0.68_f32));
     if let Some(v) =

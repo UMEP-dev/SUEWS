@@ -6,6 +6,12 @@ MODULE module_phys_atmmoiststab
    USE module_ctrl_error, ONLY: ErrorHint
    USE module_ctrl_error_state, ONLY: set_supy_error
    USE, INTRINSIC :: ieee_arithmetic, ONLY: ieee_is_finite, ieee_value, ieee_quiet_nan
+   ! scheme codes, under the citation names used in the SELECT CASE blocks below
+   USE module_ctrl_const_options, ONLY: &
+      W16 => STABILITY_HOEGSTROM, & ! Ward et al (2016) based on {unstable: Dyer (1974) modified Hogstrom (1988); and stable: Van Ulden & Holtslag (1985)}
+      K75 => STABILITY_CAMPBELL_NORMAN, & ! Kondo (1975) adopted by Campbell & Norman eqn 7.26 p 97
+      B71 => STABILITY_BUSINGER_HOEGSTROM, & ! Businger et al (1971) modifed  Hogstrom (1988)
+      J12 => STABILITY_CHENG_BRUTSAERT ! Cheng and Brutsaert (2005)
    IMPLICIT NONE
    PRIVATE :: invalid_stability_zl
    REAL(KIND(1D0)), PARAMETER :: neut_limit = 1.E-4 !Limit for neutral stability
@@ -25,11 +31,6 @@ MODULE module_phys_atmmoiststab
    INTEGER, PARAMETER :: MAX_ZL_SOLVE = 200 ! false-position iterations
    REAL(KIND(1D0)), PARAMETER :: ZL_NEUTRAL = 1.0D-12 ! |(z-d)/L| treated as neutral [-]
 
-   ! scheme code
-   INTEGER, PARAMETER :: W16 = 2 ! Ward et al (2016) based on {unstable: Dyer (1974) modified Hogstrom (1988); and stable: Van Ulden & Holtslag (1985)}
-   INTEGER, PARAMETER :: K75 = 3 ! Kondo (1975) adopted by Campbell & Norman eqn 7.26 p 97
-   INTEGER, PARAMETER :: B71 = 4 ! Businger et al (1971) modifed  Hogstrom (1988)
-   INTEGER, PARAMETER :: J12 = 5 ! Cheng and Brutsaert (2005)
 CONTAINS
    PURE FUNCTION relax_zl(zl_prev, zl_new, i_pass) RESULT(zl_relaxed)
       ! Under-relaxed (z-d)/L for the next outer surface-temperature pass.

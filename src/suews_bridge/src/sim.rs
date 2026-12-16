@@ -2121,7 +2121,7 @@ mod dailystate_timestep_change_tests {
         let mut run_cfg =
             load_run_config_from_str(&yaml_str).expect("sample_resolved.yml fixture must load");
         // Use direct forcing temperature in DailyState (RSLLevel = 0).
-        run_cfg.config.rsl_level = 0;
+        run_cfg.config.rsl_level = crate::option_codes::RslLevel::None.as_i32();
         run_cfg
     }
 

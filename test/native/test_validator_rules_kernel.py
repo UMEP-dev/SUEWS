@@ -1340,6 +1340,7 @@ def _land_cover_ctx(
     )
 
 
+@pytest.mark.medium
 def test_land_cover_sum_parity_phase_b_patches_and_phase_c(tmp_path: Path) -> None:
     """Phase B rule, patch planner, and public Phase C API/CLI share the sum kernel."""
     from click.testing import CliRunner

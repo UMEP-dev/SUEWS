@@ -736,7 +736,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "spartacus_geometry": RuleCaseSpec(
         reports=_run_in_memory(_high_building),
         severity="ERROR",
-        code="spartacus.geometry",
+        code="spartacus.height_exceeds_domain",
         yaml_path="sites[0].properties.land_cover.bldgs.bldgh",
         verdict="cannot_run",
         applies_quiet=_run_in_memory(_enable_spartacus, cacheable=True),

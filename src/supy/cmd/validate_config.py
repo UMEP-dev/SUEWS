@@ -85,7 +85,7 @@ def _status_text(message: str, ok: bool) -> Text:
     return _console_text(f"{marker} {message}", "green" if ok else "red")
 
 
-def _required_error_problem(error) -> str:
+def _required_error_problem(error, *, parent_path: tuple[str, ...] = ()) -> str:
     """Name the problem of a schema ``required`` error by the field's read condition.
 
     The missing key is the first required property the instance lacks; its
@@ -99,8 +99,113 @@ def _required_error_problem(error) -> str:
     absent = [key for key in required or () if key not in instance]
     if not absent:
         return FIELD_MISSING
-    path = ".".join([*(str(part) for part in error.path), str(absent[0])])
+    path = ".".join([*parent_path, *(str(part) for part in error.path), str(absent[0])])
     return absent_field_code(path, unresolved=FIELD_MISSING)
+
+
+def _enum_instance_is_compatible(
+    instance, allowed, *, is_physics: bool
+) -> bool:
+    """Whether *instance* has a type that could plausibly name one of *allowed*."""
+    if isinstance(instance, bool):
+        return any(isinstance(v, bool) for v in allowed)
+    if isinstance(instance, int):
+        return any(
+            (isinstance(v, int) and not isinstance(v, bool)) or isinstance(v, float)
+            for v in allowed
+        )
+    if isinstance(instance, float):
+        if any(isinstance(v, float) for v in allowed):
+            return True
+        return instance.is_integer() and any(
+            isinstance(v, int) and not isinstance(v, bool) for v in allowed
+        )
+    if isinstance(instance, str):
+        return is_physics or any(isinstance(v, str) for v in allowed)
+    return False
+
+
+def _older_schema_error_problem(error, *, parent_path: tuple[str, ...] = ()) -> str:
+    """Name the problem of a saved-schema ``jsonschema`` error by keyword (gh#2870)."""
+    parts = parent_path + tuple(str(part) for part in error.path)
+    validator = error.validator
+    if validator == "required":
+        return _required_error_problem(error, parent_path=parent_path)
+    if validator == "type":
+        if error.instance is None and parts:
+            from ..data_model.validation.problem_codes import FIELD_MISSING  # ruff: ignore[import-outside-top-level]
+            from ..data_model.validation.read_conditions import absent_field_code  # ruff: ignore[import-outside-top-level]
+
+            return absent_field_code(".".join(parts), unresolved=FIELD_MISSING)
+        return "value.wrong_type"
+    if validator == "additionalProperties":
+        return "field.unknown"
+    if validator in {
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "minItems",
+        "maxItems",
+        "minLength",
+        "maxLength",
+    }:
+        return "value.out_of_range"
+    if validator in {"enum", "const"}:
+        if error.instance is None and parts:
+            from ..data_model.validation.problem_codes import FIELD_MISSING  # ruff: ignore[import-outside-top-level]
+            from ..data_model.validation.read_conditions import absent_field_code  # ruff: ignore[import-outside-top-level]
+
+            return absent_field_code(".".join(parts), unresolved=FIELD_MISSING)
+        allowed = (
+            error.validator_value if validator == "enum" else (error.validator_value,)
+        )
+        is_physics = len(parts) >= 2 and parts[0] == "model" and parts[1] == "physics"
+        if not _enum_instance_is_compatible(
+            error.instance, allowed, is_physics=is_physics
+        ):
+            return "value.wrong_type"
+        if is_physics:
+            return "scheme.unknown_name"
+        return "value.not_allowed"
+    if validator in {"anyOf", "oneOf"}:
+        if error.instance is None and parts:
+            from ..data_model.validation.problem_codes import FIELD_MISSING  # ruff: ignore[import-outside-top-level]
+            from ..data_model.validation.read_conditions import absent_field_code  # ruff: ignore[import-outside-top-level]
+
+            return absent_field_code(".".join(parts), unresolved=FIELD_MISSING)
+        context = list(getattr(error, "context", ()) or ())
+        if isinstance(error.instance, dict):
+            for kw in ("additionalProperties", "required"):
+                for sub in context:
+                    if sub.validator == kw:
+                        return _older_schema_error_problem(sub, parent_path=parts)
+            # Descend into branches that matched the mapping shape and failed on
+            # a nested child (for example RefValue ``value``).
+            for sub in context:
+                if sub.path:
+                    return _older_schema_error_problem(sub, parent_path=parts)
+        for kw in (
+            "enum",
+            "const",
+            "minimum",
+            "maximum",
+            "exclusiveMinimum",
+            "exclusiveMaximum",
+            "minItems",
+            "maxItems",
+            "minLength",
+            "maxLength",
+            "anyOf",
+            "oneOf",
+        ):
+            for sub in context:
+                if sub.validator == kw:
+                    return _older_schema_error_problem(sub, parent_path=parts)
+        sub_validators = {sub.validator for sub in context}
+        if sub_validators and sub_validators <= {"type"}:
+            return "value.wrong_type"
+    return "value.invalid"
 
 
 def _older_schema_errors(file_path: Path, schema: dict) -> list:
@@ -144,12 +249,7 @@ def _older_schema_errors(file_path: Path, schema: dict) -> list:
             # The integer code keeps its message-based mapping; the problem
             # code is named from the failing keyword, not from the message,
             # which can quote the user's own value (gh#2870).
-            if error.validator == "required":
-                problem = _required_error_problem(error)
-            elif error.validator == "type":
-                problem = "value.wrong_type"
-            else:
-                problem = "value.invalid"
+            problem = _older_schema_error_problem(error)
             errors.append(
                 ValidationError(
                     code=code,

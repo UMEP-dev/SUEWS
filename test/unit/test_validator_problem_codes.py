@@ -788,3 +788,124 @@ def test_integer_too_large_for_a_float_is_not_finite_on_every_route() -> None:
     report = validate_config(doc, forcing="off", mode="dev")
 
     assert _codes_for(report, path) == {"value.not_finite"}
+
+
+def test_spartacus_geometry_gives_distinct_codes_per_problem_kind() -> None:
+    """SPARTACUS geometry violations on one path carry distinct problem codes."""
+    doc = _sample()
+    doc["model"]["physics"]["net_radiation"] = {"value": 1003}
+    props = doc["sites"][0]["properties"]
+    vl = props["vertical_layers"]
+    vl["building_frac"] = {"value": [0.9, 0.9, 0.0]}
+    vl["veg_frac"] = {"value": [0.0, 0.2, 0.0]}
+    props["land_cover"]["bldgs"]["bldgh"] = {"value": 500.0}
+
+    report = validate_config(doc, forcing="off", mode="dev")
+    veg_codes = {
+        issue.code
+        for issue in report.issues
+        if issue.rule_id == "spartacus_geometry"
+        and issue.yaml_path == "sites[0].properties.vertical_layers.veg_frac"
+    }
+    bldg_codes = {
+        issue.code
+        for issue in report.issues
+        if issue.rule_id == "spartacus_geometry"
+        and issue.yaml_path == "sites[0].properties.land_cover.bldgs.bldgh"
+    }
+
+    assert {"spartacus.fraction_sum", "spartacus.ground_veg_missing"} <= veg_codes, (
+        veg_codes
+    )
+    assert bldg_codes == {"spartacus.height_exceeds_domain"}, bldg_codes
+
+    # Also check vegetation above canopy top carries its own distinct code.
+    canopy_doc = _sample()
+    canopy_doc["model"]["physics"]["net_radiation"] = {"value": 1003}
+    cprops = canopy_doc["sites"][0]["properties"]
+    cprops["vertical_layers"]["height"] = {"value": [0.0, 10.0, 20.0, 30.0]}
+    cprops["vertical_layers"]["veg_frac"] = {"value": [0.1, 0.1, 0.1]}
+    cprops["land_cover"]["dectr"]["height_deciduous_tree"] = {"value": 5.0}
+    cprops["land_cover"]["evetr"]["height_evergreen_tree"] = {"value": 5.0}
+
+    canopy_report = validate_config(canopy_doc, forcing="off", mode="dev")
+    canopy_codes = {
+        issue.code
+        for issue in canopy_report.issues
+        if issue.rule_id == "spartacus_geometry"
+        and issue.yaml_path == "sites[0].properties.vertical_layers.veg_frac"
+    }
+    assert "spartacus.veg_above_canopy" in canopy_codes, canopy_codes
+
+
+def test_older_schema_errors_distinguish_schema_keywords(tmp_path) -> None:
+    """Older-schema checks distinguish unknown keys, bounds, schemes and wrong types."""
+    import json
+
+    from click.testing import CliRunner
+
+    from supy.cmd.validate_config import cli as validate_cli
+
+    path = tmp_path / "older_keywords.yml"
+    path.write_text(
+        "model:\n"
+        "  physics:\n"
+        "    net_radiation:\n"
+        "      value: 3\n"
+        "      bogus_key: 1\n"
+        "    storage_heat: 9999\n"
+        "    emissions:\n"
+        "      value: 999\n"
+        "    water_use: [1]\n"
+        "    snow_use:\n"
+        "      value: [1]\n"
+        "    stability: 1.5\n"
+        "    surface_conductance:\n"
+        "      value: 1.5\n"
+        "    roughness_length_heat:\n"
+        "      value: {}\n"
+        "    roughness_sublayer:\n"
+        "      value: 999.0\n"
+        "    soil_moisture: 999.0\n"
+        "    roughness_length_momentum: {}\n"
+        "sites: []\n",
+        encoding="utf-8",
+    )
+
+    result = CliRunner().invoke(
+        validate_cli,
+        ["--dry-run", "--schema-version", "2026.5", "--format", "json", str(path)],
+    )
+    assert result.exit_code == 1, result.output
+    envelope = json.loads(result.stdout)
+    findings = envelope["data"]["files"][0]["findings"]
+    by_path = {f["yaml_path"]: f["code"] for f in findings}
+
+    expected = {
+        "model -> physics -> net_radiation": "field.unknown",
+        "model -> physics -> storage_heat": "scheme.unknown_name",
+        "model -> physics -> emissions": "scheme.unknown_name",
+        "model -> physics -> water_use": "value.wrong_type",
+        "model -> physics -> snow_use": "value.wrong_type",
+        "model -> physics -> stability": "value.wrong_type",
+        "model -> physics -> surface_conductance": "value.wrong_type",
+        "model -> physics -> roughness_length_heat": "value.wrong_type",
+        "model -> physics -> roughness_sublayer": "scheme.unknown_name",
+        "model -> physics -> soil_moisture": "scheme.unknown_name",
+        "model -> physics -> roughness_length_momentum": "field.missing",
+        "sites": "value.out_of_range",
+    }
+    for yaml_path, code in expected.items():
+        assert by_path.get(yaml_path) == code, (yaml_path, by_path)
+
+    # Integer envelope code_name stays INVALID_VALUE for non-required/non-type errors.
+    by_error_path = {e.get("schema_path"): e for e in envelope["errors"]}
+    for yaml_path, code in expected.items():
+        assert by_error_path[yaml_path]["issue_code"] == code, (
+            yaml_path,
+            by_error_path[yaml_path],
+        )
+        assert by_error_path[yaml_path]["code_name"] == "INVALID_VALUE", (
+            yaml_path,
+            by_error_path[yaml_path],
+        )

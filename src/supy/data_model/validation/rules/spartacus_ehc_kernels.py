@@ -517,7 +517,7 @@ def building_height(site: LayerSite, *, stebbs: bool) -> list[Finding]:
         Finding(
             f"properties.{path}",
             f"Site '{site.name}' has {path.split('.')[-1]}={value} exceeding SPARTACUS domain top (height[{n}]={top}).",
-            "spartacus.geometry",
+            "spartacus.height_exceeds_domain",
         )
         for path, raw in inputs.items()
         if (value := site.number(raw)) is not None and value > top
@@ -540,7 +540,7 @@ def fractions(site: LayerSite) -> list[Finding]:
                     Finding(
                         path,
                         f"{site.name}: vertical_layers.building_frac[{i}] + vertical_layers.veg_frac[{i}] ({left + right}) exceeds 1.0",
-                        "spartacus.geometry",
+                        "spartacus.fraction_sum",
                     )
                 )
     if (
@@ -551,7 +551,7 @@ def fractions(site: LayerSite) -> list[Finding]:
             Finding(
                 path,
                 f"{site.name}: vertical_layers.veg_frac[0] must be greater than 0 when vegetation is present in upper layers",
-                "spartacus.geometry",
+                "spartacus.ground_veg_missing",
             )
         )
     return findings
@@ -577,7 +577,7 @@ def canopy(site: LayerSite) -> list[Finding]:
             Finding(
                 "properties.vertical_layers.height",
                 f"Site {site.name}: max_tree ({tallest}) exceeds all vertical_layers heights.",
-                "spartacus.geometry",
+                "spartacus.height_exceeds_domain",
             )
         ]
     findings = []
@@ -589,7 +589,7 @@ def canopy(site: LayerSite) -> list[Finding]:
                     Finding(
                         f"properties.vertical_layers.{field}",
                         f"Site {site.name}: {field}[{i}] should be zero (provided max tree height {tallest} does not reach height {heights[i + 1]} of layer {i + 1}).",
-                        "spartacus.geometry",
+                        "spartacus.veg_above_canopy",
                     )
                 )
     return findings

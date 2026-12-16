@@ -169,8 +169,8 @@ class Issue:
     """One discrete validator finding.
 
     ``code`` names the problem, chosen where the problem is detected, as a
-    lowercase ``domain.problem`` code; it is the same whichever route found
-    the problem. ``rule_id`` names the rule that found it (gh#2870).
+    lowercase ``domain.problem`` code (aiming for one code per problem across
+    routes; ``rule_id`` names the rule that found it, gh#2870).
     Serialised dictionaries (``to_dict`` and ``to_finding_dict``) are
     phase-free and omit phase-era compatibility aliases (gh#2624).
     """

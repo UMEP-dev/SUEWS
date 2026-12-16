@@ -3,8 +3,9 @@
 A finding says WHERE (``yaml_path``), WHAT problem (``code``) and WHICH rule
 found it (``rule_id``). ``code`` is a lowercase ``domain.problem`` name chosen
 by the producer that detects the problem. It names the kind of problem, never
-the field, the validation stage, the action taken or the rule, and the same
-problem carries the same code whichever rule or route reports it.
+the field, the validation stage, the action taken or the rule; the intended
+contract is that the same problem carries the same code across routes (tracked
+by cross-route tests).
 
 This module holds the form every code takes and the codes the validator
 itself branches on. It imports nothing from the validator, so any module can

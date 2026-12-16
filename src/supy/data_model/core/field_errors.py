@@ -11,8 +11,8 @@ class RuleFinding:
     """One discrete validator finding carried by :class:`StructuredRuleError`.
 
     ``rule_id`` names the rule that found the problem; ``code`` names the
-    problem itself (a lowercase ``domain.problem`` code, gh#2870), so the same
-    problem carries the same code whichever route reports it.
+    problem itself (a lowercase ``domain.problem`` code, gh#2870), matching the
+    catalogue route's problem vocabulary where shared.
     """
 
     rule_id: str

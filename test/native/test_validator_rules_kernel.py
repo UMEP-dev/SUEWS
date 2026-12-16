@@ -545,8 +545,9 @@ def test_rules_kernel_hardening_nan_gridid_shading_and_typed_view() -> None:
     assert any(v.code == "field.needed_by_scheme" for v in null_sh)
     bad_mode = check_stebbs_internal_shading([], {})
     assert any(v.code == "value.not_allowed" for v in bad_mode)
+    # An integer too large for a float is named as the model route names it.
     huge_sh = check_stebbs_internal_shading(1, {"reduction_factor_shading": 10**400})
-    assert any(v.code == "value.out_of_range" for v in huge_sh)
+    assert any(v.code == "value.not_finite" for v in huge_sh)
 
     # TypedView handles RefValue gridiv without MappingProxyType pickle errors, exact SPARTACUS, overflow.
     assert as_float(10**400) is None

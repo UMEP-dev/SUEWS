@@ -251,14 +251,11 @@ def check_site_scheme_scalars(
     return findings
 
 
-_WRAPPER_KEYS = frozenset({"value", "ref"})
-
-
 def _wrapped_value(value: Any) -> Any:
     """Return the value a ``{value, ref}`` wrapper carries, else *value*."""
-    if isinstance(value, Mapping) and "value" in value and set(value) <= _WRAPPER_KEYS:
-        return value["value"]
-    return value
+    from ..pipeline.document import unwrap_entry  # noqa: PLC0415
+
+    return unwrap_entry(value, value)
 
 
 def scalar_value_code(value: Any, path: str, *, integer: bool = False) -> str:

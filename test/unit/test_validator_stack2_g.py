@@ -992,11 +992,11 @@ def test_patch_plan_normalised_reconciles_adjustments_with_surviving_patches() -
     # Cancelling adjustments (1 -> 2 -> 1) yield empty patches AND empty adjustments.
     cancel_plan = PatchPlan()
     cancel_plan.record(
-        PlannedAdjustment(parameter="a", old_value=1, new_value=2, reason="first"),
+        PlannedAdjustment(parameter="a", old_value=1, new_value=2, reason="first", code="value.invalid"),
         ConfigPatch("a", "set", 2, default_wrapped=False),
     )
     cancel_plan.record(
-        PlannedAdjustment(parameter="a", old_value=2, new_value=1, reason="second"),
+        PlannedAdjustment(parameter="a", old_value=2, new_value=1, reason="second", code="value.invalid"),
         ConfigPatch("a", "set", 1, default_wrapped=False),
     )
     norm_cancel = cancel_plan.normalised({"a": 1})
@@ -1006,11 +1006,11 @@ def test_patch_plan_normalised_reconciles_adjustments_with_surviving_patches() -
     # Coalescing adjustments (1 -> 2 -> 3) reconcile adjustment records with the single surviving patch.
     merge_plan = PatchPlan()
     merge_plan.record(
-        PlannedAdjustment(parameter="a", old_value=1, new_value=2, reason="first"),
+        PlannedAdjustment(parameter="a", old_value=1, new_value=2, reason="first", code="value.invalid"),
         ConfigPatch("a", "set", 2, default_wrapped=False),
     )
     merge_plan.record(
-        PlannedAdjustment(parameter="a", old_value=2, new_value=3, reason="second"),
+        PlannedAdjustment(parameter="a", old_value=2, new_value=3, reason="second", code="value.invalid"),
         ConfigPatch("a", "set", 3, default_wrapped=False),
     )
     norm_merge = merge_plan.normalised({"a": 1})
@@ -1943,7 +1943,7 @@ def test_astra_r1_adjustment_reconcile_and_context_annotation() -> None:
     # Minor 9: Owned patch coalesced with trailing unowned patch updates adjustment new_value.
     plan = PatchPlan()
     plan.record(
-        PlannedAdjustment(parameter="a", old_value=1, new_value=2, reason="first"),
+        PlannedAdjustment(parameter="a", old_value=1, new_value=2, reason="first", code="value.invalid"),
         ConfigPatch("a", "set", 2, default_wrapped=False),
     )
     plan.patches.append(ConfigPatch("a", "set", 3, default_wrapped=False))
@@ -2039,7 +2039,8 @@ def test_astra_r2_null_ref_replay_numpy_plan_ownership_and_yaml_merge_keys() -> 
         patches=[p1, p2],
         adjustments=[
             PlannedAdjustment(
-                parameter="a", old_value=None, new_value="arr", patches=(p2,)
+                parameter="a", old_value=None, new_value="arr", patches=(p2,),
+                code="value.invalid",
             )
         ],
     )

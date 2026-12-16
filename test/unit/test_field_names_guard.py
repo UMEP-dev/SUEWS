@@ -1097,7 +1097,7 @@ def test_unified_pipelines_report_ledger_ranked_clashes(tmp_path: Path) -> None:
     mem_path.write_text(yaml.safe_dump(base, sort_keys=False), encoding="utf-8")
     rep = validate_config(mem_path)
     assert any(
-        i.code == "spelling_clash" and i._internal_code == "A.PIPELINE.SPELLING_CLASH"
+        i.rule_id == "spelling_clash" and i.code == "field.spelling_clash"
         for i in rep.errors
     )
 
@@ -1113,8 +1113,8 @@ def test_unified_pipelines_report_ledger_ranked_clashes(tmp_path: Path) -> None:
     report_json = json.loads(
         path_cli.with_name(f"report_{path_cli.stem}.json").read_text(encoding="utf-8")
     )
-    codes_cli = {issue.get("code") for issue in report_json.get("findings", [])}
-    assert "spelling_clash" in codes_cli, codes_cli
+    rules_cli = {issue.get("rule_id") for issue in report_json.get("findings", [])}
+    assert "spelling_clash" in rules_cli, rules_cli
     updated_cli = yaml.safe_load(
         path_cli.with_name(f"updated_{path_cli.name}").read_text(encoding="utf-8")
     )
@@ -1122,7 +1122,6 @@ def test_unified_pipelines_report_ledger_ranked_clashes(tmp_path: Path) -> None:
     assert "net_radiation" in updated_cli["model"]["physics"]
 
 
-@pytest.mark.medium
 def test_clash_suppresses_science_fixes(tmp_path: Path) -> None:
     """Science-fix publication retains raw values when a spelling clash exists."""
     base = _load_sample()
@@ -1150,8 +1149,8 @@ def test_clash_suppresses_science_fixes(tmp_path: Path) -> None:
     report_b_json = json.loads(
         path_b.with_name(f"report_{path_b.stem}.json").read_text(encoding="utf-8")
     )
-    codes_b = {issue.get("code") for issue in report_b_json.get("findings", [])}
-    assert "spelling_clash" in codes_b, codes_b
+    rules_b = {issue.get("rule_id") for issue in report_b_json.get("findings", [])}
+    assert "spelling_clash" in rules_b, rules_b
     applied_fixes_b = [
         issue
         for issue in report_b_json.get("findings", [])
@@ -1169,8 +1168,8 @@ def test_clash_suppresses_science_fixes(tmp_path: Path) -> None:
     mem_path.write_text(yaml.safe_dump(base), encoding="utf-8")
     report = validate_config(mem_path, write_outputs=True)
     assert any(
-        i.code == "spelling_clash"
-        and i._internal_code == "A.PIPELINE.SPELLING_CLASH"
+        i.rule_id == "spelling_clash"
+        and i.code == "field.spelling_clash"
         for i in report.errors
     )
     published = yaml.safe_load(
@@ -1266,9 +1265,12 @@ def test_policy_clashes_rank_raw_spellings_once(
             assert result.exit_code == 1, result.output
             payload = json.loads(result.stdout)
             findings = payload["data"]["validation_report"]["findings"]
-            all_codes = [e["code"] for e in payload["errors"]] + [f["code"] for f in findings]
-            assert [(e["code"], e["yaml_path"]) for e in payload["errors"]
-                    if e["code"] == "spelling_clash"] == [
+            # The start-up refusal names itself by ``code``; findings by ``rule_id``.
+            all_codes = [e["code"] for e in payload["errors"]] + [
+                f.get("rule_id") for f in [*payload["errors"], *findings]
+            ]
+            assert [(e["rule_id"], e["yaml_path"]) for e in payload["errors"]
+                    if e["rule_id"] == "spelling_clash"] == [
                 ("spelling_clash", loser)
             ]
             restricted = any(
@@ -1280,7 +1282,7 @@ def test_policy_clashes_rank_raw_spellings_once(
             else:
                 dev_exp = [
                     f for f in findings
-                    if f["code"] == "experimental_features" and f["severity"] in {"WARNING", "INFO"}
+                    if f["rule_id"] == "experimental_features" and f["severity"] in {"WARNING", "INFO"}
                 ]
                 assert bool(dev_exp) == bool(snow), payload
         else:
@@ -1292,17 +1294,22 @@ def test_policy_clashes_rank_raw_spellings_once(
                 write_outputs=route == "staged",
             )
             issues = [i for phase in report.phases for i in phase.issues]
-            assert [(i.code, i.yaml_path) for i in issues if i.code == "spelling_clash"] == [
+            assert [(i.rule_id, i.yaml_path) for i in issues if i.rule_id == "spelling_clash"] == [
                 ("spelling_clash", loser)
             ]
-            assert any(i._internal_code == "MODE.PUBLIC.RESTRICTED_FEATURE" for i in issues) == (
-                bool(snow) and mode == "public"
-            )
+            assert any(
+                i.code == "scheme.experimental" and i.severity == "ERROR" for i in issues
+            ) == (bool(snow) and mode == "public")
             if mode == "dev":
                 assert any(
-                    i._internal_code == "MODE.DEV.EXPERIMENTAL_FEATURE" for i in issues
+                    i.code == "scheme.experimental" and i.severity == "WARNING"
+                    for i in issues
                 ) == bool(snow)
-            assert not any("SCHEMA_VERSION" in i._internal_code for i in issues)
+            assert not any(
+                i.code == "document.schema_unsupported"
+                or (i.code == "field.omitted" and i.yaml_path == "schema_version")
+                for i in issues
+            )
             assert "".join(p.phase for p in report.phases) == (
                 "ABC" if keep_going else "A"
             )
@@ -1357,7 +1364,7 @@ def test_old_schema_clashes_survive_conversion(
     _assert_entry_order(calls, migrate=True)
     issues = [i for phase in report.phases for i in phase.issues]
     expected = "control.forcing_file" if kind == "forcing" else "physics.emissions_method"
-    assert [i.yaml_path for i in issues if i.code == "spelling_clash"] == [
+    assert [i.yaml_path for i in issues if i.rule_id == "spelling_clash"] == [
         f"model.{expected}"
     ]
     text = document.text if route == "publication" else updated[0].read_text(encoding="utf-8")
@@ -1370,7 +1377,10 @@ def test_old_schema_clashes_survive_conversion(
             assert model["physics"]["emissions"] == 0
             assert "emissions_method" not in model["physics"]
     assert not any(
-        i.code == "schema_version" or "SCHEMA_VERSION" in i._internal_code for i in issues
+        i.rule_id == "schema_version"
+        or i.code == "document.schema_unsupported"
+        or (i.code == "field.omitted" and i.yaml_path == "schema_version")
+        for i in issues
     )
 
 
@@ -1412,9 +1422,9 @@ def test_entry_clash_regressions(
     )
     assert result.exit_code == 1, result.output
     payload = json.loads(result.stdout)
-    codes = [e["code"] for e in payload["errors"]]
-    assert codes.count("spelling_clash") == 1
-    assert [e["yaml_path"] for e in payload["errors"] if e["code"] == "spelling_clash"] == [
+    rule_ids = [e["rule_id"] for e in payload["errors"]]
+    assert rule_ids.count("spelling_clash") == 1
+    assert [e["yaml_path"] for e in payload["errors"] if e["rule_id"] == "spelling_clash"] == [
         f"model.{loser}"
     ]
     [checked] = ranked_models
@@ -1429,9 +1439,9 @@ def test_entry_clash_regressions(
     assert lost_key not in parent
     if case != "stebbs_current":
         issues = payload["data"]["validation_report"]["findings"]
-        warnings = [i["code"] for i in issues if i["severity"] == "WARNING"]
+        warnings = [i["rule_id"] for i in issues if i["severity"] == "WARNING"]
         assert warnings.count("schema_converted") == 1
-    assert "schema_version" not in codes
+    assert "schema_version" not in rule_ids
 
 
 @pytest.mark.parametrize("route", ["yaml", "dict", "converter"])
@@ -1483,9 +1493,9 @@ def test_competing_spellings(tmp_path, case):
     block.update(written)
     path = _clash_path(tmp_path, cfg)
     report, _ = engine.validate_for_publication(path, forcing="off")
-    clashes = [i for i in report.errors if i.code == "spelling_clash"]
+    clashes = [i for i in report.errors if i.rule_id == "spelling_clash"]
     assert len(clashes) == 1
-    assert not any(i.code == "schema_version" for i in report.errors)
+    assert not any(i.rule_id == "schema_version" for i in report.errors)
     for name in written:
         assert name in clashes[0].message
 
@@ -1531,7 +1541,7 @@ def test_pr2a_r5_rejected_checkpoint(tmp_path, staged, label, monkeypatch, misma
     assert physics["snow"] == 0
     assert {"snow_use", "snowuse"}.isdisjoint(physics)
     assert any(
-        issue._internal_code == "C.RUNTIME.RESTART_GRID_MISMATCH"
+        issue.code == "runtime.restart_grid_mismatch"
         for phase in result.phases for issue in phase.issues
     ) is mismatch
     assert calls[readiness._resolve_config_model_from_raw] == 1
@@ -1542,7 +1552,7 @@ def test_pr2a_r5_rejected_checkpoint(tmp_path, staged, label, monkeypatch, misma
     if label != CURRENT_SCHEMA_VERSION:
         assert max(i for i, event in enumerate(calls.events) if event is yu.apply_migration_handler) < fallback
     issues = [i for phase in result.phases for i in phase.issues]
-    assert any(i.code == "spelling_clash" for i in issues)
+    assert any(i.rule_id == "spelling_clash" for i in issues)
 
 
 def test_malformed_cli(tmp_path):
@@ -1551,7 +1561,7 @@ def test_malformed_cli(tmp_path):
     assert result.exit_code == 1
     payload = json.loads(result.stdout)
     assert payload["status"] == "error"
-    assert payload["errors"][0]["code"] == "schema_version"
+    assert payload["errors"][0]["rule_id"] == "schema_version"
     assert "model must be a mapping" in payload["errors"][0]["message"]
 
 
@@ -1563,17 +1573,17 @@ def test_unreadable_label(tmp_path, route):
     path = _clash_path(tmp_path, cfg)
     if route == "engine":
         report, document = engine.validate_for_publication(path)
-        codes = [i.code for i in report.errors]
+        rule_ids = [i.rule_id for i in report.errors]
     elif route == "library":
         report = validate_config(path, write_outputs=True)
-        codes = [i.code for i in report.errors]
+        rule_ids = [i.rule_id for i in report.errors]
     else:
         result = CliRunner().invoke(
             validate_cli, ["--format", "json", str(path)]
         )
         assert result.exit_code == 1
-        codes = [e["code"] for e in json.loads(result.stdout)["errors"]]
-    assert sorted(codes) == ["schema_version", "spelling_clash"]
+        rule_ids = [e["rule_id"] for e in json.loads(result.stdout)["errors"]]
+    assert sorted(rule_ids) == ["schema_version", "spelling_clash"]
 
     if route == "engine":
         assert document is not None
@@ -1648,10 +1658,10 @@ def test_retired_stebbs_aliases(tmp_path):
     with _profile_calls(*_ENTRY_CALLS) as calls:
         report, _ = engine.validate_for_publication(path, forcing="off")
     _assert_entry_order(calls, migrate=True)
-    [issue] = [i for i in report.errors if i.code == "spelling_clash"]
+    [issue] = [i for i in report.errors if i.rule_id == "spelling_clash"]
     assert issue.yaml_path == "model.physics.stebbs.parameters"
     assert "parameter_source" in issue.message
-    assert not any(i.code == "schema_version" for i in report.errors)
+    assert not any(i.rule_id == "schema_version" for i in report.errors)
 
 
 @pytest.mark.parametrize("library", [True, False])
@@ -1719,7 +1729,7 @@ def test_pr2a_parse_failure_is_terminal(tmp_path):
         path.write_text(_SAMPLE_CONFIG.read_text(encoding="utf-8"), encoding="utf-8")
 
     report = orchestrator.run_pipeline(str(path), progress=replace_input)
-    assert [i.code for phase in report.phases for i in phase.issues] == [
+    assert [i.rule_id for phase in report.phases for i in phase.issues] == [
         "yaml_parse_error"
     ]
 
@@ -1729,7 +1739,7 @@ def test_pr2a_non_mapping_snapshot(tmp_path, text):
     path = _clash_path(tmp_path, _load_sample())
     report, _ = engine.validate_for_publication(path, source_text=text)
     assert any(
-        i.code == "yaml_not_mapping" and i._internal_code == "A.PIPELINE.YAML_NOT_MAPPING"
+        i.rule_id == "yaml_not_mapping" and i.code == "document.not_mapping"
         for i in report.errors
     )
     issues, _ = readiness.evaluate_runtime_readiness_for_config(
@@ -1747,7 +1757,7 @@ def test_pr2a_bad_migration_shape(tmp_path):
     path = _clash_path(tmp_path, cfg)
     report, document = engine.validate_for_publication(path, forcing="off")
     assert document.text == path.read_text(encoding="utf-8")
-    assert any(i.code == "spelling_clash" for i in report.errors)
+    assert any(i.rule_id == "spelling_clash" for i in report.errors)
     assert any("sites[0].properties" in i.message for i in report.errors)
 
 
@@ -1776,8 +1786,8 @@ def test_pr2a_r5_duplicates(tmp_path, text, path, marks):
         assert error.path == path
         assert tuple((m.line, m.column) for m in (error.first_mark, error.problem_mark)) == marks
         [issue] = validate_config(source).errors
-        assert issue.code == "yaml_parse_error"
-        assert issue._internal_code == "A.PIPELINE.YAML_PARSE_ERROR"
+        assert issue.rule_id == "yaml_parse_error"
+        assert issue.code == "document.yaml_syntax"
         assert issue.yaml_path == path
         assert f"line {marks[1][0] + 1}" in issue.message
         with pytest.raises(yu.YamlUpgradeError) as refused:
@@ -1909,7 +1919,7 @@ def test_pr2a_r5_output(tmp_path, capsys):
             yu.migrate_document(cfg, cfg["schema_version"])
     assert not target.exists() and not calls[yu.apply_migration_handler]
     report = validate_config(cfg)
-    assert any(i.code == "spelling_clash" and i.yaml_path == "model.control.output_file"
+    assert any(i.rule_id == "spelling_clash" and i.yaml_path == "model.control.output_file"
                for i in report.errors)
     entry = engine._prepare_validation_entry(cfg, cfg, None, first_phase="A")
     assert entry.ranked["model"]["control"] == {"output": {"dir": "new"}}
@@ -2012,8 +2022,8 @@ def test_pr2a_r6_typed_label(label):
         for source in (mutated, freeze_model(mutated)):
             for result in (validate_config(source), engine.ValidationEngine().validate(source)):
                 [issue] = result.errors
-                assert issue.code == "schema_version"
-                assert issue._internal_code == "A.PIPELINE.SCHEMA_VERSION"
+                assert issue.rule_id == "schema_version"
+                assert issue.code == "document.schema_unsupported"
                 assert issue.yaml_path == "schema_version" and str(label) in issue.message
         with pytest.raises(ValueError, match=str(label)):
             mutated.revalidate()
@@ -2047,8 +2057,8 @@ def test_pr2a_r5_malformed_collect():
            "model": {"control": "x", "physics": {"snow": 0, "snow_use": 1}},
            "sites": [{"properties": []}]}
     issues = validate_config(cfg).errors
-    assert {i.code for i in issues} == {"spelling_clash", "schema_version"}
-    [error] = [i for i in issues if i.code == "schema_version"]
+    assert {i.rule_id for i in issues} == {"spelling_clash", "schema_version"}
+    [error] = [i for i in issues if i.rule_id == "schema_version"]
     assert "model.control" in error.message and "sites[0].properties" in error.message
     with pytest.raises(yu.YamlUpgradeError, match=r"sites\[0\]\.properties\.land_cover"):
         yu.to_current_schema({"schema_version": "2026.6.dev10",
@@ -2235,7 +2245,7 @@ def test_pr2a_r7_ohm_parent(parent):
     expected = validate_config(control)
     assert not expected.errors
     assert validate_config(ranked).issues == expected.issues
-    assert [i for i in validate_config(cfg).issues if i.code != "spelling_clash"] == expected.issues
+    assert [i for i in validate_config(cfg).issues if i.rule_id != "spelling_clash"] == expected.issues
 
 
 @pytest.mark.parametrize("winner", [{"dir": "new"}, {}])
@@ -2246,7 +2256,7 @@ def test_pr2a_r7_output_parent(winner):
     ranked, issues = engine.read_without_spelling_clashes(cfg, first_phase="A")
     assert ranked["model"]["control"] == {"output": winner}
     assert {i.yaml_path for i in issues} == {"model.control.output_file", "model.control.output_file.path"}
-    assert all(i.code == "spelling_clash" for i in issues)
+    assert all(i.rule_id == "spelling_clash" for i in issues)
 
 
 @pytest.mark.parametrize("model", [None, {"control": None}, {"physics": None}])
@@ -2270,8 +2280,8 @@ def test_pr2a_r7_deleted_label():
     for source in (model, freeze_model(model)):
         for result in (validate_config(source), engine.ValidationEngine().validate(source)):
             [issue] = result.errors
-            assert issue.code == "schema_version"
-            assert issue._internal_code == "A.PIPELINE.SCHEMA_VERSION"
+            assert issue.rule_id == "schema_version"
+            assert issue.code == "document.schema_unsupported"
             assert issue.yaml_path == "schema_version" and "missing" in issue.message
     with pytest.raises(ValueError, match=r"schema_version.*missing"):
         model.revalidate()
@@ -2383,7 +2393,7 @@ def _check_ohm_control(cfg, ranked, control):
     expected = validate_config(control)
     assert not expected.errors
     assert validate_config(ranked).issues == expected.issues
-    assert [i for i in validate_config(cfg).issues if i.code != "spelling_clash"] == expected.issues
+    assert [i for i in validate_config(cfg).issues if i.rule_id != "spelling_clash"] == expected.issues
 
 
 @pytest.mark.parametrize("historical, flat", [(False, False), (True, False), (True, True)])
@@ -2418,16 +2428,16 @@ def test_pr2a_r8_displaced_ohm(historical, flat):
     )
     # Keeping the authored True exposes the same dependency error as the control.
     report = validate_config(control)
-    assert [i.code for i in report.errors] == ["option_dependencies"]
-    assert [i._internal_code for i in report.errors] == ["MODEL_OPTIONS.STORAGEHEATMETHOD-OHMINCQF"]
+    assert [i.rule_id for i in report.errors] == ["option_dependencies"]
+    assert [i.code for i in report.errors] == ["scheme.incompatible"]
     assert validate_config(ranked).issues == report.issues
     # Both flat and nested transfers must name the originally authored leaf.
     expected = [
         replace(issue, yaml_path=f"model.physics.{older}.ohm.include_qf")
-        if issue._internal_code == "MODEL_OPTIONS.STORAGEHEATMETHOD-OHMINCQF" else issue
+        if issue.code == "scheme.incompatible" else issue
         for issue in report.issues
     ]
-    assert [i for i in validate_config(cfg).issues if i.code != "spelling_clash"] == expected
+    assert [i for i in validate_config(cfg).issues if i.rule_id != "spelling_clash"] == expected
 
 
 @pytest.mark.parametrize("label", sorted(

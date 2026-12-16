@@ -211,7 +211,7 @@ def _success(result, science):
     assert "phases" not in report
     issues = report["findings"]
     assert any(
-        issue["code"] == "land_cover"
+        issue["rule_id"] == "land_cover"
         and "evetr" in (issue.get("yaml_path") or "")
         for issue in issues
     )
@@ -440,7 +440,7 @@ def test_public_abc_forcing_option_reaches_shared_phase_a(source, route, forcing
         assert result.returncode == 1
         assert "phases_run" not in envelope["data"]
         assert any(
-            issue["code"] == "forcing_data"
+            issue["rule_id"] == "forcing_data"
             and "legacy_code" not in issue
             and "missing-forcing.txt" in issue["message"]
             for issue in envelope["errors"]

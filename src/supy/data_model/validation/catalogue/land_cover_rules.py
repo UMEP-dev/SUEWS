@@ -92,7 +92,7 @@ def _from_violation(violation: InvariantViolation, site) -> ValidationResult:
 
 
 def _issue_result(
-    issue: Mapping[str, str], site, *, surface: str, code: str
+    issue: Mapping[str, str], site, *, surface: str
 ) -> ValidationResult:
     return ValidationResult(
         status="ERROR",
@@ -102,7 +102,7 @@ def _issue_result(
         site_gridid=site.model_gridiv,
         message=issue["error_text"],
         suggested_value=issue["fix"],
-        code=code,
+        code=issue["code"],
         verdict="needs_input",
     )
 
@@ -192,7 +192,7 @@ def validate_vegetation_albedo_range(context) -> list[ValidationResult]:
                     site_index=site.index,
                     site_gridid=site.model_gridiv,
                     message=f"Relaxed initial-state bound (legacy): {msg}",
-                    code="INITIAL_STATES.ALB_ID.RELAXED_BOUND",
+                    code="initial_state.albedo_relaxed_bound",
                 )
                 for msg in relaxed
             )
@@ -352,7 +352,7 @@ def validate_water_distribution_routing(context) -> list[ValidationResult]:
                         "Route water only to the destinations this surface owns, "
                         "with fractions in [0, 1] summing to 1.0 on an active surface"
                     ),
-                    code="LAND_COVER.WATER_DISTRIBUTION.INVALID",
+                    code="land_cover.water_routing",
                     verdict="needs_input",
                 )
             )
@@ -427,7 +427,6 @@ def validate_soil_depth_capacity(context) -> list[ValidationResult]:
                     issue,
                     site,
                     surface=surface,
-                    code="LAND_COVER.SOIL_DEPTH.ZERO_WITH_CAPACITY",
                 )
             )
     return results
@@ -485,7 +484,6 @@ def validate_vegetation_lai_max_positive(context) -> list[ValidationResult]:
                     issue,
                     site,
                     surface=f"{surface}.lai",
-                    code="LAND_COVER.LAI_MAX.NOT_POSITIVE",
                 )
             )
     return results
@@ -560,7 +558,6 @@ def validate_drainage_coefficients(context) -> list[ValidationResult]:
                     issue,
                     site,
                     surface=f"{surface}.storage_drain_params",
-                    code=f"LAND_COVER.DRAINAGE.{issue['param'].upper()}",
                 )
             )
     return results
@@ -647,7 +644,7 @@ def check_land_cover_lai_ranges(context) -> list[ValidationResult]:
                         suggested_value=(
                             "Set lai_min <= lai_max and base_temperature <= gdd_full"
                         ),
-                        code="LAND_COVER.LAI_RANGE",
+                        code="value.wrong_order",
                     )
                 )
     return results
@@ -766,7 +763,7 @@ def validate_soil_observation_consistency(context) -> list[ValidationResult]:
                     "Make soil_observation and the land-cover soil stores agree, "
                     "or use soil_moisture: modelled"
                 ),
-                code="SOIL_OBSERVATION.INCONSISTENT",
+                code="soil_observation.inconsistent",
                 verdict="needs_input",
             )
         )

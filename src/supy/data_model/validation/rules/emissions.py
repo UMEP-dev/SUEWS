@@ -5,6 +5,7 @@ from typing import Any
 
 import numpy as np
 
+from ...core.field_errors import ProfileKeyError
 from ...core.profile import (
     CANONICAL_HOUR_KEYS,
     DAY_NIGHT_HOURLY_PROFILE_NAMES,
@@ -12,6 +13,7 @@ from ...core.profile import (
     validate_day_night_values,
 )
 from ...core.type import is_finite_real_number, is_non_finite_value
+from ..read_conditions import absent_field_code
 from ..required_fields import (
     BIOGENIC_CO2_REQUIRED,
     BIOGENIC_CO2_REQUIRED_FAMILIES,
@@ -23,6 +25,7 @@ from ..required_fields import (
     HOURLY_PROFILE_NULL_SLOT_DIGITS,
     LAI_POWER_REQUIRED,
 )
+from .site_kernels import scalar_value_code
 
 DAYS = ("working_day", "holiday")
 PROFILES = {
@@ -80,6 +83,21 @@ def emission_errors(site, heat, co2, *, active):
     }
 
 
+def emission_error_code(key, heat, co2):
+    """Name the problem :func:`emission_errors` reported at *key* (gh#2870).
+
+    *heat* and *co2* are the mappings passed to :func:`emission_errors`, so
+    the catalogue rule and the model validator name each problem alike.
+    """
+    path = f"anthropogenic_emissions.{key}"
+    block, _, name = key.partition(".")
+    if not name:
+        return absent_field_code(path)
+    source = heat if block == "heat" else co2
+    default = 10.0 if name == "popdensnighttime" else None
+    return scalar_value_code((source or {}).get(name, default), path)
+
+
 def profile_finiteness(profile, label):
     """Report the first non-finite slot in each day, including inactive profiles."""
     errors = []
@@ -94,13 +112,19 @@ def profile_finiteness(profile, label):
 
 
 def check_hourly_profile(site_name, profile_name, profile, *, active, em_code):
-    """Return diagnostics and canonical day mappings without mutating the input."""
+    """Return diagnostics and canonical day mappings without mutating the input.
+
+    Each diagnostic is a ``(code, message)`` pair (gh#2870): a malformed or
+    colliding hour key is ``profile.bad_keys``; any other refusal, such as a
+    missing hour, is ``profile.incomplete``.
+    """
     errors = []
     days = {}
     label = f"{site_name}: {profile_name}"
     missing = "is missing while its owning scheme is active"
+    incomplete = "profile.incomplete"
     if profile is None:
-        return ([f"{label} {missing}"] if active else []), days
+        return ([(incomplete, f"{label} {missing}")] if active else []), days
 
     digits = HOURLY_PROFILE_NULL_SLOT_DIGITS.get(profile_name)
     slots_read = active and (
@@ -110,18 +134,22 @@ def check_hourly_profile(site_name, profile_name, profile, *, active, em_code):
         day = profile.get(day_type)
         if day is None:
             if active:
-                errors.append(f"{label}.{day_type} {missing}")
+                errors.append((incomplete, f"{label}.{day_type} {missing}"))
             continue
         if not isinstance(day, Mapping):
-            errors.append(
+            errors.append((
+                incomplete,
                 f"{label}.{day_type} must be a mapping "
-                f"keyed by hours '1'..'24', got {type(day).__name__}."
-            )
+                f"keyed by hours '1'..'24', got {type(day).__name__}.",
+            ))
             continue
         try:
             normalised = normalise_hourly_profile_mapping(dict(day))
         except ValueError as exc:
-            errors.append(f"{label}.{day_type}: {exc}")
+            errors.append((
+                exc.code if isinstance(exc, ProfileKeyError) else incomplete,
+                f"{label}.{day_type}: {exc}",
+            ))
             continue
         days[day_type] = normalised
         if not active and not normalised:
@@ -137,26 +165,29 @@ def check_hourly_profile(site_name, profile_name, profile, *, active, em_code):
             )
         ]
         if non_numeric:
-            errors.append(
-                f"{site_name}: hourly profile slot(s) {', '.join(non_numeric)} must be plain numbers or null"
-            )
+            errors.append((
+                incomplete,
+                f"{site_name}: hourly profile slot(s) {', '.join(non_numeric)} must be plain numbers or null",
+            ))
             continue
         absent = [int(h) for h in CANONICAL_HOUR_KEYS if h not in normalised]
         if absent:
-            errors.append(
-                f"{label}.{day_type} must have all hours from 1 to 24. Issues: missing hours: {absent}"
-            )
+            errors.append((
+                incomplete,
+                f"{label}.{day_type} must have all hours from 1 to 24. Issues: missing hours: {absent}",
+            ))
         nulls = [f"{prefix}.{h}" for h, v in normalised.items() if v is None]
         if slots_read and nulls:
-            errors.append(
+            errors.append((
+                incomplete,
                 f"{site_name}: hourly profile slot(s) {', '.join(nulls)} are null while the owning "
-                "scheme reads every hour; give a number for each hour"
-            )
+                "scheme reads every hour; give a number for each hour",
+            ))
     if active and profile_name in DAY_NIGHT_HOURLY_PROFILE_NAMES:
         try:
             validate_day_night_values(days, profile_name)
         except ValueError as exc:
-            errors.append(f"{site_name}: {exc}")
+            errors.append((incomplete, f"{site_name}: {exc}"))
     return errors, days
 
 
@@ -225,6 +256,9 @@ def vegetated_issues(
             "error_text": (
                 f"{prefix}{sub_path}.{field_name} is None but {user} uses it "
                 f"({surface_name}.sfr={sfr_value} > 0)"
+            ),
+            "code": absent_field_code(
+                f"{path}{sub_path.replace('.', '/')}/{field_name}"
             ),
             "path": path + sub_path.replace(".", "/"),
             "param": field_name,

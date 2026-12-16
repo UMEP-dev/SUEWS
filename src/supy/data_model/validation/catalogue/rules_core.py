@@ -39,7 +39,10 @@ from ..applicability import (
 )
 from ..rules.readonly_model import ReadOnlyModelProxy, freeze_model
 from ...core.field_errors import InvalidFieldValue
+from ..problem_codes import RULE_FAILED, RULE_SKIPPED
 from ..rules.typed_view import TypedConfigView, stebbs_switch as _switch
+from ..read_conditions import absent_field_code
+from ..rules.site_kernels import switch_value_code
 from ..pipeline.document import deep_freeze, thaw_copy
 
 
@@ -238,7 +241,11 @@ class RuleMetadata:
             first_path = decision.blocked_by[0]
             raise invalid.get(
                 first_path,
-                InvalidFieldValue(first_path, f"{first_path} has an invalid value."),
+                InvalidFieldValue(
+                    first_path,
+                    f"{first_path} has an invalid value.",
+                    code="value.invalid",
+                ),
             )
         return decision.value == "applies"
 
@@ -485,8 +492,7 @@ def compute_config_verdict(
 
     for issue in issues:
         verdict = getattr(issue, "verdict", None)
-        code = str(getattr(issue, "_internal_code", None) or getattr(issue, "code", "") or "")
-        if verdict == "incomplete" or code.startswith("VALIDATOR.RULE_FAILED."):
+        if verdict == "incomplete" or getattr(issue, "code", None) == RULE_FAILED:
             return "incomplete"
 
     for record in rule_evaluations:
@@ -893,6 +899,18 @@ def resolve_rule_execution_order(
     return tuple(result)
 
 
+def _site_structure_value(yaml_data: Any, site_idx: int | None, param: str) -> Any:
+    """Return the value a ``site_structure`` refusal names, ``None`` when null."""
+    sites = yaml_data.get("sites") if isinstance(yaml_data, Mapping) else None
+    if site_idx is None:
+        return sites
+    if isinstance(sites, Mapping):
+        return list(sites.values())[site_idx]
+    if isinstance(sites, (list, tuple)):
+        return sites[site_idx]
+    return sites
+
+
 def _when_stebbs_capacitance_default(view: TypedConfigView) -> bool:
     """Guard: STEBBS capacitance selects default mode (``capacitance == 0``)."""
     from ..core.yaml_helpers import read_stebbs_master  # ruff: ignore[import-outside-top-level]
@@ -905,6 +923,7 @@ def _when_stebbs_capacitance_default(view: TypedConfigView) -> bool:
         raise InvalidFieldValue(
             "model.physics.stebbs.capacitance",
             f"model.physics.stebbs.capacitance has invalid value {raw_cap!r}.",
+            code=switch_value_code(raw_cap, "model.physics.stebbs.capacitance"),
         )
     return code == 0
 
@@ -1314,7 +1333,12 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
 
 @dataclass
 class ValidationResult:
-    """Structured result from scientific validation checks."""
+    """Structured result from scientific validation checks.
+
+    ``code`` names the problem (a lowercase ``domain.problem`` code, gh#2870)
+    and is required: the producer that detects the problem chooses it.
+    ``rule_id`` names the rule.
+    """
 
     status: str  # 'ERROR', 'WARNING', 'SUGGESTION', 'APPLIED_FIX', 'INFO', 'PASS'
     category: str  # 'PHYSICS', 'GEOGRAPHY', 'SEASONAL', 'LAND_COVER', 'MODEL_OPTIONS'
@@ -1331,6 +1355,8 @@ class ValidationResult:
     verdict: Optional[str] = None
     rule_id: Optional[str] = None
     covered_switches: tuple[str, ...] = ()
+    #: Carried to ``Issue._layer_check`` (see there).
+    _layer_check: Optional[str] = field(default=None, repr=False, compare=False)
 
     def __setattr__(self, name, value):
         if name in {"status", "severity"} and isinstance(value, str):
@@ -1361,10 +1387,10 @@ class ValidationResult:
             )
         object.__setattr__(self, "status", status_norm)
         object.__setattr__(self, "severity", severity_norm)
-        if self.code is None:
-            normalised_parameter = self.parameter.replace(".", "_").replace(" ", "_")
-            object.__setattr__(
-                self, "code", f"{self.category}.{normalised_parameter}".upper()
+        if not self.code:
+            raise ValueError(
+                f"ValidationResult for {self.parameter!r} needs a problem code "
+                "chosen by its producer (gh#2870)."
             )
         if self.path is None:
             object.__setattr__(self, "path", self.parameter)
@@ -1380,6 +1406,7 @@ class ValidationResult:
         return {
             f.name: thaw_copy(getattr(self, f.name))
             for f in fields(self)
+            if not f.name.startswith("_")
         }
 
     @classmethod
@@ -1410,6 +1437,7 @@ class ValidationResult:
             site_gridid=finding.site_gridid,
             message=finding.message,
             suggested_value=finding.suggested_value,
+            code=finding.code,
             verdict="notice",
         )
 
@@ -1422,7 +1450,6 @@ class ValidationResult:
         from ..pipeline.report_schema import Issue, SEVERITY_INFO
 
         severity = (self.severity or self.status or SEVERITY_INFO).upper()
-        code = self.code or f"B.{self.category}.{self.parameter}".upper()
         # A passing check reports no fault in any one field, and its path
         # often defaults to a label such as ``geographic_coordinates``; it
         # carries no path (gh#2871).
@@ -1431,7 +1458,7 @@ class ValidationResult:
         return Issue(
             phase="B",
             severity=severity,
-            code=code,
+            code=self.code,
             message=self.message,
             yaml_path=yaml_path,
             site_gridid=self.site_gridid,
@@ -1442,6 +1469,7 @@ class ValidationResult:
             verdict=self.verdict,
             rule_id=self.rule_id,
             _source_path=source_path,
+            _layer_check=self._layer_check,
         )
 
 
@@ -1671,12 +1699,21 @@ class RulesRegistry:
             view = TypedConfigView.from_mapping(context.yaml_data)
 
         for site_idx, param, message in view.site_structure_errors:
+            refused = _site_structure_value(context.yaml_data, site_idx, param)
             validation_results.append(
                 ValidationResult(
                     status="ERROR",
                     category="STRUCTURE",
                     parameter=param,
                     site_index=site_idx,
+                    # Each refusal is a value of the wrong type (``sites`` not
+                    # a list or mapping, an entry not a mapping), or a null,
+                    # named as the model check names it (gh#2870).
+                    code=(
+                        absent_field_code(param)
+                        if refused is None
+                        else "value.wrong_type"
+                    ),
                     message=message,
                     suggested_value=(
                         "Provide a mapping of site properties for each entry in 'sites'."
@@ -1841,6 +1878,7 @@ class RulesRegistry:
                             if raw_result.rule_id is not None
                             else rule_id
                         ),
+                        _layer_check=raw_result._layer_check,
                     )
                     # Canonical blocking policy controls actual blocking across
                     # records, issues, and reports (Decision 37): an ERROR or
@@ -1875,7 +1913,7 @@ class RulesRegistry:
                 rewritten = (
                     exc
                     if written_path == exc.path
-                    else InvalidFieldValue(written_path, str(exc))
+                    else InvalidFieldValue(written_path, str(exc), code=exc.code)
                 )
                 canonical_key = canonical_switch_path(rewritten.path)
                 if not any(
@@ -2007,7 +2045,7 @@ def rule_blocked_result(
         # The notice points at the field that held the check back, so its
         # path is a real document path (gh#2871).
         path=paths[0] if paths else None,
-        code=f"VALIDATOR.RULE_SKIPPED.{rule_id}".upper(),
+        code=RULE_SKIPPED,
         message=(
             f"{subject} was skipped because it depends on "
             f"{path_text}, whose value is invalid (the error for that field "
@@ -2031,7 +2069,7 @@ def invalid_field_result(exc: InvalidFieldValue) -> ValidationResult:
         status="ERROR",
         category="VALIDATOR",
         parameter=exc.path,
-        code="VALIDATOR.INVALID_FIELD_VALUE",
+        code=exc.code,
         message=f"{exc.path}: {exc}",
         suggested_value=None,
         severity="ERROR",
@@ -2058,7 +2096,7 @@ def rule_crash_result(label: str, rule_id: str, exc: BaseException) -> Validatio
         status="ERROR",
         category="VALIDATOR",
         parameter=str(rule_id),
-        code=f"VALIDATOR.RULE_FAILED.{rule_id}".upper(),
+        code=RULE_FAILED,
         message=(
             f"The validator's {label} failed with {type(exc).__name__}: {exc}. "
             "The remaining checks still ran. This is a validator fault rather "

@@ -27,7 +27,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .report_writer import REPORT_WRITER, sync_text_report_stopping_phase
-from .report_schema import Issue, PhaseReport
+from .report_schema import Issue, PhaseReport, is_invalid_field_finding
+from ..problem_codes import INTERNAL_ERROR, RULE_SKIPPED
 from ...core._yaml_io import load_user_yaml, safe_load_yaml
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
 from ...core.profile import (
@@ -1239,7 +1240,7 @@ def _run_pipeline_staged(
         and not extra_issues
         and not combined_invalid
         and not any(
-            i._internal_code.startswith("VALIDATOR.RULE_SKIPPED.") for i in reports[0].issues
+            i.code == RULE_SKIPPED for i in reports[0].issues
         )
         and Path(report_a_file).is_file()
     ):
@@ -1414,7 +1415,8 @@ def _write_missing_phase_report(phase_report: "PhaseReport", mode: str) -> None:
     if not Path(phase_report.text_report_path).exists():
         content = f"# Validation Report\n# Mode: {mode}\n\n## ACTION NEEDED\n"
         content += "\n".join(
-            f"- [{issue.code}] {issue.message}" for issue in phase_report.issues
+            f"- [{issue.rule_id or issue.code}] {issue.message}"
+            for issue in phase_report.issues
         )
         REPORT_WRITER.write(phase_report.text_report_path, content + "\n")
 
@@ -1533,7 +1535,7 @@ def _run_phase_a(
             issues=[Issue(
                 phase="A",
                 severity=SEVERITY_ERROR,
-                code="A.PIPELINE.EXCEPTION",
+                code=INTERNAL_ERROR,
                 message=str(exc),
                 category="PIPELINE",
                 rule_id="pipeline_exception",
@@ -1549,7 +1551,7 @@ def _run_phase_a(
         phase_report.issues.append(Issue(
             phase="A",
             severity=SEVERITY_ERROR,
-            code="A.PIPELINE.MISSING_YAML",
+            code=INTERNAL_ERROR,
             message="The structure check did not produce an updated YAML",
             category="PIPELINE",
             rule_id="missing_yaml",
@@ -1560,7 +1562,7 @@ def _run_phase_a(
                 phase_report.issues.append(Issue(
                     phase="A",
                     severity=SEVERITY_ERROR,
-                    code="A.PIPELINE.MALFORMED_YAML_HEADER",
+                    code=INTERNAL_ERROR,
                     message="Updated YAML output missing expected header",
                     category="PIPELINE",
                     rule_id="malformed_yaml_header",
@@ -1569,7 +1571,7 @@ def _run_phase_a(
         phase_report.issues.append(Issue(
             phase="A",
             severity=SEVERITY_ERROR,
-            code="A.PIPELINE.MISSING_REPORT",
+            code=INTERNAL_ERROR,
             message="The structure check did not produce a text report",
             category="PIPELINE",
             rule_id="missing_report",
@@ -1579,11 +1581,11 @@ def _run_phase_a(
         if not Path(uptodate_file).is_file():
             phase_report.yaml_out = None
         if _invalid_fields_out is None and any(
-            issue._internal_code
-            in {
-                "VALIDATOR.INVALID_FIELD_VALUE",
-                "VALIDATOR.RULE_SKIPPED.VERTICAL_LAYER_DIMENSIONS",
-            }
+            is_invalid_field_finding(issue)
+            or (
+                issue.code == RULE_SKIPPED
+                and issue.rule_id == "vertical_layer_dimensions"
+            )
             for issue in phase_report.issues
         ):
             from .renderers import render_text_report
@@ -1658,7 +1660,7 @@ def _run_phase_b(
             issues=[Issue(
                 phase="B",
                 severity=SEVERITY_ERROR,
-                code="B.PIPELINE.EXCEPTION",
+                code=INTERNAL_ERROR,
                 message=str(exc),
                 rule_id="pipeline_exception",
             )],
@@ -1673,7 +1675,7 @@ def _run_phase_b(
         phase_report.issues.append(Issue(
             phase="B",
             severity=SEVERITY_ERROR,
-            code="B.PIPELINE.MISSING_REPORT",
+            code=INTERNAL_ERROR,
             message="The scientific checks did not produce the expected text report",
             rule_id="missing_report",
         ))
@@ -1681,7 +1683,7 @@ def _run_phase_b(
         phase_report.issues.append(Issue(
             phase="B",
             severity=SEVERITY_ERROR,
-            code="B.PIPELINE.MISSING_YAML",
+            code=INTERNAL_ERROR,
             message="The scientific checks did not produce the expected YAML output",
             rule_id="missing_yaml",
         ))
@@ -1964,7 +1966,7 @@ Modes:
             # If any restrictions are violated, halt execution
             if restrictions_violated:
                 for issue in conversion.entry_issues:
-                    print(f"{issue.code}: {issue.message}")
+                    print(f"{issue.rule_id or issue.code}: {issue.message}")
                 print(
                     "Warning: You selected mode 'public' but your configuration contains developer-only features:"
                 )

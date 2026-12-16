@@ -1793,7 +1793,7 @@ def test_dst_timezone_lookup_exception_preserves_valid_pair_and_reports_half_pai
             science_fixes=mode_fix,
         )
         assert rep.is_valid, (mode_fix, rep.to_text())
-        assert not any(i._internal_code.startswith("VALIDATOR.RULE_FAILED") for i in rep.issues)
+        assert not any(i.code == "validator.rule_failed" for i in rep.issues)
 
     # Half-configured pair returns actionable GEOGRAPHY error, never a rule crash.
     half_cfg = _configure_site_dls(
@@ -1803,7 +1803,7 @@ def test_dst_timezone_lookup_exception_preserves_valid_pair_and_reports_half_pai
         half_cfg, mode="public", forcing="off", science_fixes="apply"
     )
     assert not rep_half.is_valid
-    assert not any(i._internal_code.startswith("VALIDATOR.RULE_FAILED") for i in rep_half.issues)
+    assert not any(i.code == "validator.rule_failed" for i in rep_half.issues)
     assert any(
         (e.yaml_path or "").endswith(_DLS_PATH) and "unavailable" in e.message.lower()
         for e in rep_half.errors
@@ -1836,14 +1836,14 @@ def test_reordered_land_cover_keys_give_the_library_small_drift_warnings_in_dry_
         w
         for w in envelope["warnings"]
         if isinstance(w, dict)
-        and w.get("issue_code") == "land_cover"
+        and w.get("rule_id") == "land_cover"
         and "surface fractions sum to" in w.get("message", "").lower()
     ]
     library = supy.validate_config(cfg_path, forcing="off")
     expected = [
         (w.code, w.message)
         for w in library.warnings
-        if w._internal_code.endswith("LAND_COVER.SURFACE_FRACTIONS.SMALL_DRIFT")
+        if w.code == "land_cover.fraction_drift"
     ]
     assert expected
     assert [

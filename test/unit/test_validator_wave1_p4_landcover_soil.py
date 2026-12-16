@@ -224,7 +224,7 @@ def test_albedo_kernel_orders_and_relaxes_initial_bound() -> None:
         alb_id=0.5,
         strict_initial_state_bounds=True,
     )
-    assert [v.code for v in violations] == ["LAND_COVER.ALBEDO.MIN_ABOVE_MAX"]
+    assert [v.code for v in violations] == ["value.wrong_order"]
     assert violations[0].message == (
         "s deciduous trees: alb_min (0.3) must be less than or equal to alb_max (0.1)"
     )
@@ -250,8 +250,8 @@ def test_porosity_kernel_bounds_and_order() -> None:
         for v in check_deciduous_porosity_range(site_name="s", pormin=1.2, pormax=0.9)
     ]
     assert codes == [
-        "LAND_COVER.POROSITY.OUT_OF_RANGE",
-        "LAND_COVER.POROSITY.MIN_NOT_BELOW_MAX",
+        "value.out_of_range",
+        "value.wrong_order",
     ]
     assert check_deciduous_porosity_range(site_name="s", pormin=0.1, pormax=0.9) == []
 
@@ -701,7 +701,7 @@ def _model_sum_band(data: dict[str, Any]) -> str:
 def _sum_errors(data: dict[str, Any]) -> list[str]:
     report = _validate(copy.deepcopy(data))
     return [
-        i.code
+        i.rule_id
         for i in report.errors
         if i.rule_id == "land_cover" and "Surface fractions sum to" in i.message
     ]

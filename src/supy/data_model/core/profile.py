@@ -15,7 +15,11 @@ from pydantic import (
     model_validator,
 )
 
-from .field_errors import ProfileKeyError, ProfileSlotValueError
+from .field_errors import (
+    HourlyProfileKeyError,
+    ProfileKeyError,
+    ProfileSlotValueError,
+)
 from .field_names import unguarded_renames
 from .type import (
     _STEBBS_ACTIVE_CONTEXT,
@@ -126,7 +130,7 @@ def _normalise_profile_step_key(
     # Already canonical: the checks below would return the key unchanged.
     if type(key) is str and key in _canonical_step_keys(max_step):
         return key
-    err_cls = ProfileKeyError if max_step == 144 else ValueError
+    err_cls = ProfileKeyError if max_step == 144 else HourlyProfileKeyError
     if isinstance(key, bool):
         raise err_cls(
             f"Invalid {profile_label} key {key!r}: booleans are not allowed; "
@@ -169,7 +173,7 @@ def _normalise_profile_step_mapping(
     if all(type(raw_key) is str and raw_key in canonical_keys for raw_key, _ in items):
         # Distinct canonical keys cannot collide; only the order can change.
         return dict(sorted(items, key=lambda item: int(item[0])))
-    err_cls = ProfileKeyError if max_step == 144 else ValueError
+    err_cls = ProfileKeyError if max_step == 144 else HourlyProfileKeyError
     normalised: dict[str, object] = {}
     seen_raw: dict[str, object] = {}
     for raw_key, value in items:

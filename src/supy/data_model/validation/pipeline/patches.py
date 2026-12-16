@@ -169,6 +169,7 @@ class PlannedAdjustment:
     """Adjustment metadata emitted alongside declarative :class:`ConfigPatch` items."""
 
     parameter: str
+    code: str
     site_index: int | None = None
     site_gridid: Any = None
     old_value: Any = None
@@ -857,6 +858,7 @@ class PatchPlan:
                     physics=adj.physics,
                     destructive=adj.destructive,
                     rule_id=adj.rule_id,
+                    code=adj.code,
                     fix_kind=adj.fix_kind,
                 )
             )
@@ -1047,6 +1049,7 @@ def _plan_stebbs_temperature_patches(
                     ),
                     physics=True,
                     rule_id="initial_state_temperatures",
+                    code="initial_state.seasonal_value",
                 )
             )
 
@@ -1072,6 +1075,7 @@ def _plan_stebbs_temperature_patches(
                     reason=f"Set from CRU data for coordinates ({lat:.2f}, {lng:.2f})",
                     physics=True,
                     rule_id="initial_state_temperatures",
+                    code="initial_state.seasonal_value",
                 )
             )
 
@@ -1099,6 +1103,7 @@ def _plan_stebbs_temperature_patches(
                     ),
                     physics=True,
                     rule_id="initial_state_temperatures",
+                    code="initial_state.seasonal_value",
                 )
             )
 
@@ -1141,6 +1146,7 @@ def _plan_roof_wall_temperature_patches(
                         ),
                         physics=True,
                         rule_id="initial_state_temperatures",
+                        code="initial_state.seasonal_value",
                     )
                 )
 
@@ -1258,6 +1264,7 @@ def plan_surface_temperature_patches(
                         ),
                         physics=True,
                         rule_id="initial_state_temperatures",
+                        code="initial_state.seasonal_value",
                     )
                 )
 
@@ -1369,6 +1376,7 @@ def plan_land_cover_fraction_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                 physics=False,
                 destructive=False,
                 rule_id="land_cover_fraction_fix",
+                code="land_cover.fraction_drift",
             )
         )
 
@@ -1445,6 +1453,7 @@ def _plan_disabled_stebbs_patches(
                     physics=False,
                     destructive=True,
                     rule_id="disabled_scheme_nullification",
+                    code="field.unused_value",
                 )
             )
 
@@ -1520,6 +1529,7 @@ def _plan_site_disabled_biogenic_patches(
             physics=False,
             destructive=True,
             rule_id="disabled_scheme_nullification",
+            code="field.unused_value",
         )
     )
 
@@ -1597,6 +1607,7 @@ def _plan_disabled_co2_patches(
                         physics=False,
                         destructive=True,
                         rule_id="disabled_scheme_nullification",
+                        code="field.unused_value",
                     )
                 )
 
@@ -1724,6 +1735,7 @@ def _plan_site_seasonal_lai_patches(
                 ),
                 physics=True,
                 rule_id="seasonal_lai_albedo",
+                code="initial_state.seasonal_value",
             )
         )
 
@@ -1792,6 +1804,7 @@ def _plan_site_seasonal_albedo_patches(
                 ),
                 physics=True,
                 rule_id="seasonal_lai_albedo",
+                code="initial_state.seasonal_value",
             )
         )
 
@@ -1867,6 +1880,8 @@ def _plan_site_dls_and_tz_patches(
                         ),
                         physics=True,
                         rule_id="dls_timezone_fix",
+                        # One of startdls/enddls is absent; the other is set.
+                        code="field.omitted",
                     )
                 )
 
@@ -1894,6 +1909,13 @@ def _plan_site_dls_and_tz_patches(
                     ),
                     physics=True,
                     rule_id="dls_timezone_fix",
+                    # Absent or null: the validator supplies it; a supplied
+                    # offset that differs is a mismatch with the site.
+                    code=(
+                        "field.omitted"
+                        if current_timezone is None
+                        else "geography.timezone_mismatch"
+                    ),
                 )
             )
 
@@ -1952,6 +1974,7 @@ def plan_seasonal_patches(
                     physics=True,
                     destructive=True,
                     rule_id="seasonal_lai_albedo",
+                    code="initial_state.seasonal_value",
                 )
             )
 
@@ -2015,6 +2038,12 @@ def plan_rcmethod_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                             reason=f"capacitance == 0, set {key} to 0.5",
                             physics=True,
                             rule_id="rcmethod_capacity_fix",
+                            # capacitance 0 uses 0.5 whatever is given.
+                            code=(
+                                "field.omitted"
+                                if old_frac is None
+                                else "field.unused_value"
+                            ),
                         )
                     )
 
@@ -2073,6 +2102,7 @@ def plan_setpointmethod_patches(
                                 physics=False,
                                 destructive=True,
                                 rule_id="setpoint_cleanup",
+                                code="field.unused_value",
                             )
                         )
         elif setpointmethod in (0, 1):
@@ -2114,6 +2144,7 @@ def plan_setpointmethod_patches(
                                 physics=False,
                                 destructive=True,
                                 rule_id="setpoint_cleanup",
+                                code="field.unused_value",
                             )
                         )
 
@@ -2195,6 +2226,7 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
             if not had_original:
                 if DEFAULT_SOILSTORE_MM > cap:
                     target_val = cap
+                    problem = "value.out_of_range"
                     reason = (
                         f"Clamp omitted {state_key} (effective default "
                         f"{DEFAULT_SOILSTORE_MM:g} mm) on {surface_type} to "
@@ -2204,6 +2236,7 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
                     continue
             elif cur_raw is None:
                 target_val = init_val
+                problem = "field.omitted"
                 reason = (
                     f"Initialise null {state_key} on {surface_type} to "
                     f"{target_val:g} mm (within [{SOILSTORE_MIN_MM:g}, {cap:g}] mm)"
@@ -2214,6 +2247,7 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
                     continue
                 if cur_f > cap:
                     target_val = cap
+                    problem = "value.out_of_range"
                     reason = (
                         f"Clamp {state_key} ({cur_f:g}) on {surface_type} to "
                         f"soil_store_capacity ({cap:g} mm)"
@@ -2246,6 +2280,7 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
                     physics=True,
                     destructive=False,
                     rule_id="soilstore_initialisation",
+                    code=problem,
                 )
             )
     return plan
@@ -2387,6 +2422,7 @@ def plan_stebbsmethod_wwr_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                                 physics=False,
                                 destructive=True,
                                 rule_id="wwr_wall_window_cleanup",
+                                code="field.unused_value",
                             )
                         )
 
@@ -2414,6 +2450,7 @@ def plan_stebbsmethod_wwr_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                                 physics=False,
                                 destructive=True,
                                 rule_id="wwr_wall_window_cleanup",
+                                code="field.unused_value",
                             )
                         )
 

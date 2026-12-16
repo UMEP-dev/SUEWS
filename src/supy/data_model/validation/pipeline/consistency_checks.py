@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 import logging
 import os
@@ -23,6 +23,7 @@ from ...core.field_names import folded_leaves
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
 from ...core.physics_families import read_physics_key, read_renamed_key
 from ...core.type import (
+    is_non_finite_value,
     is_ohm_active_for_storage_heat,
 )
 from ..catalogue.rules_core import (
@@ -30,12 +31,15 @@ from ..catalogue.rules_core import (
     compute_rule_verdict,
 )
 from ..core.yaml_helpers import read_section, stebbs_requires_switches
+from ..problem_codes import FIELD_MISSING, INTERNAL_ERROR
+from ..read_conditions import absent_field_code
 from ..rules.hard_invariants import (
     CRITICAL_PHYSICS_MISSING,
     check_land_cover_fraction_sum,
     critical_physics_null_message,
     find_critical_physics_nulls,
 )
+from ..rules.site_kernels import switch_value_code
 from ..rules.typed_view import classify_entry, read_selector, selector_tree_valid
 from .document import (
     format_pydantic_loc,
@@ -147,6 +151,132 @@ def critical_physics_findings(
     return findings
 
 
+_PYDANTIC_RANGE_TYPES = frozenset({
+    "greater_than",
+    "greater_than_equal",
+    "less_than",
+    "less_than_equal",
+})
+
+
+_NO_INPUT = object()
+
+#: Error types pydantic raises for a value outside a selector's options.
+_SELECTOR_ERROR_TYPES = frozenset({"enum", "literal_error"})
+
+
+def selector_error_paths(errors: Sequence[tuple[Any, str]]) -> set[str]:
+    """Return the paths of option selectors refused by an enum or literal error.
+
+    *errors* pairs each pydantic error type with its formatted path. A
+    selector written bare is refused by every branch of its union type (the
+    options, and the ``{value: ...}`` wrapper); every error at such a path
+    reports the same written value, so it gets the code the selector's own
+    error gets (gh#2870).
+    """
+    return {
+        _selector_key(path)
+        for kind, path in errors
+        if str(kind) in _SELECTOR_ERROR_TYPES and path
+    }
+
+
+def _selector_key(path: str | None) -> str:
+    """Name the selector *path* belongs to, dropping a trailing ``value`` key."""
+    path = str(path or "")
+    return path[: -len(".value")] if path.endswith(".value") else path
+
+
+def pydantic_problem_code(
+    err_type: Any, yaml_path: str | None, value: Any = _NO_INPUT
+) -> str:
+    """Name the problem a raw pydantic error *err_type* reports at *yaml_path*.
+
+    An unknown key is ``field.unknown`` whatever it holds. Otherwise the
+    input *value* decides first (gh#2870): a null is named by the field's
+    read condition (:func:`~..read_conditions.absent_field_code`), as a
+    missing field is, and a non-finite float is ``value.not_finite``, whatever
+    the error type. Otherwise the error type decides; an enum or literal
+    error is named by :func:`~..rules.site_kernels.switch_value_code` (a
+    value that selects nothing, or one that cannot name an option at all).
+    """
+    kind = str(err_type)
+    if (
+        isinstance(value, Mapping)
+        and "value" in value
+        and set(value) <= {"value", "ref"}
+    ):
+        value = value["value"]
+    if kind == "missing":
+        return absent_field_code(yaml_path or "", unresolved=FIELD_MISSING)
+    if kind == "extra_forbidden":
+        # The key itself is the problem, whatever value it holds.
+        return "field.unknown"
+    if value is None:
+        return absent_field_code(yaml_path or "")
+    if is_non_finite_value(value):
+        # As the catalogue classifier names it: NaN, an infinity, or an
+        # integer too large for a float.
+        return "value.not_finite"
+    if kind == "finite_number":
+        return "value.not_finite"
+    if kind in _PYDANTIC_RANGE_TYPES:
+        return "value.out_of_range"
+    if kind in _SELECTOR_ERROR_TYPES:
+        return switch_value_code(value, yaml_path or "")
+    if kind.endswith(("_type", "_parsing")) or kind == "int_from_float":
+        return "value.wrong_type"
+    return "value.invalid"
+
+
+def validation_error_code(
+    exc: BaseException, path: str, *, value: Any = _NO_INPUT, nested: bool = False
+) -> str:
+    """Name the problem of a model check that refused one written value (gh#2870).
+
+    A ``ValidationError`` is named as the model check names its errors
+    (:func:`pydantic_problem_code`), from its first error, or from a selector's
+    enum or literal error when there is one, so a value refused by several
+    branches of its type gets one code. *path* names the field, or with
+    *nested* the block whose field the first error's location names; *value*
+    overrides the error's own input. A ``WrongTypeError`` keeps its code; any
+    other refusal is ``value.invalid``.
+    """
+    from ...core.field_errors import WrongTypeError  # ruff: ignore[import-outside-top-level]
+
+    if isinstance(exc, WrongTypeError):
+        return exc.code
+    errors = exc.errors() if isinstance(exc, ValidationError) else []
+    if not errors:
+        return "value.invalid"
+    selector = next(
+        (err for err in errors if err["type"] in _SELECTOR_ERROR_TYPES), None
+    )
+    first = selector or errors[0]
+    if nested and first.get("loc"):
+        path = f"{path}.{first['loc'][0]}"
+    return pydantic_problem_code(
+        first["type"],
+        path,
+        first.get("input", _NO_INPUT) if value is _NO_INPUT else value,
+    )
+
+
+def pydantic_envelope_error(err_type: Any) -> str:
+    """Return the CLI envelope's ``ErrorCode`` name for model-check error *err_type*.
+
+    A missing field is ``MISSING_REQUIRED_FIELD``, a type error (``*_type``)
+    ``TYPE_ERROR`` and any other refusal ``INVALID_VALUE``, as the dry run's
+    own model check reported them before gh#2680.
+    """
+    slug = str(err_type).upper().replace(".", "_")
+    if slug == "MISSING":
+        return "MISSING_REQUIRED_FIELD"
+    if slug.endswith("_TYPE"):
+        return "TYPE_ERROR"
+    return "INVALID_VALUE"
+
+
 def collect_critical_physics_issues(
     raw_data: Mapping[str, Any],
     *,
@@ -169,7 +299,8 @@ def collect_critical_physics_issues(
                 Issue(
                     phase="C",
                     severity=SEVERITY_ERROR,
-                    code=f"C.MISSING_PARAM.{param.upper()}",
+                    code=absent_field_code(field_path),
+                    _envelope_error="MISSING_REQUIRED_FIELD",
                     message=(
                         f"{field_path}: required physics parameter is missing "
                         "from the input YAML; runtime requires an explicit "
@@ -190,7 +321,11 @@ def collect_critical_physics_issues(
             Issue(
                 phase="C",
                 severity=SEVERITY_ERROR,
-                code=f"C.CRITICAL_PARAM.{param.upper()}",
+                code=(
+                    "value.wrong_type"
+                    if kind == "malformed"
+                    else absent_field_code(field_path)
+                ),
                 message=(
                     f"{field_path}: required physics parameter is malformed"
                     if kind == "malformed"
@@ -247,7 +382,7 @@ def _collect_model_defaults(
             Issue(
                 phase="C",
                 severity=SEVERITY_INFO,
-                code="C.DEFAULT_APPLIED.SCHEMA_VERSION",
+                code="field.omitted",
                 message=(
                     "schema_version found missing in user YAML at level schema_version. "
                     f"The validation system will interpret that as default value: "
@@ -293,7 +428,7 @@ def _collect_model_defaults(
                     Issue(
                         phase="C",
                         severity=SEVERITY_INFO,
-                        code=f"C.DEFAULT_APPLIED.{field_name.upper()}",
+                        code="field.omitted",
                         message=(
                             f"{field_name} found missing in user YAML at level "
                             f"{current_path}. The validation system will interpret "
@@ -341,7 +476,7 @@ def _collect_model_defaults(
                             Issue(
                                 phase="C",
                                 severity=SEVERITY_INFO,
-                                code=f"C.DEFAULT_APPLIED.{field_name.upper()}",
+                                code="field.omitted",
                                 message=(
                                     f"{field_name} found null in user YAML at level "
                                     f"{current_path}. The validation system will "
@@ -394,7 +529,7 @@ def _collect_land_cover_sum_issues(
             Issue(
                 phase="C",
                 severity=severity,
-                code=f"C.{sum_check.violation.code}",
+                code=sum_check.violation.code,
                 message=sum_check.violation.message,
                 yaml_path=yaml_path,
                 category=sum_check.violation.category,
@@ -468,7 +603,7 @@ def validate_phase_c(
             Issue(
                 phase="C",
                 severity=SEVERITY_ERROR,
-                code="C.PIPELINE.IMPORT_ERROR",
+                code=INTERNAL_ERROR,
                 message=f"Cannot import SUEWSConfig: {exc}",
                 category="PIPELINE",
                 verdict="incomplete",
@@ -495,17 +630,17 @@ def validate_phase_c(
         loaded = _phase_c_input(raw_data, input_yaml_file, _entry_prepared)
     except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
         category = "PIPELINE"
-        code = "INVALID_DOCUMENT" if is_graph_refusal(exc) else "YAML_PARSE_ERROR"
+        code = "document.invalid" if is_graph_refusal(exc) else "document.yaml_syntax"
         rule_id = "invalid_document" if is_graph_refusal(exc) else "yaml_parse_error"
         if isinstance(exc, TypeError):
             category = "CONFIG_CONSISTENCY"
-            code = "INVALID_MODEL_STATE"
+            code = "config.invalid_state"
             rule_id = "invalid_model_state"
         issues.append(
             Issue(
                 phase="C",
                 severity=SEVERITY_ERROR,
-                code=f"C.{category}.{code}",
+                code=code,
                 message=str(exc),
                 category=category,
                 verdict="needs_input",
@@ -523,7 +658,7 @@ def validate_phase_c(
             Issue(
                 phase="C",
                 severity=SEVERITY_ERROR,
-                code="C.PIPELINE.YAML_NOT_MAPPING",
+                code="document.not_mapping",
                 message="YAML root is not a mapping",
                 category="PIPELINE",
                 verdict="needs_input",
@@ -558,17 +693,24 @@ def validate_phase_c(
 
         has_extra_forbidden = False
         pydantic_err_count = 0
+        located = []
         for err in exc.errors():
-            loc_tuple = err.get("loc", ())
             gridid_path = format_pydantic_loc(
-                loc_tuple,
+                err.get("loc", ()),
                 prepared if prepared is not None else model_input,
                 error_type=err.get("type"),
             )
             if _written_switch_paths:
                 gridid_path = _written_switch_paths.get(gridid_path, gridid_path)
+            located.append((err, gridid_path))
+        selector_paths = selector_error_paths(
+            [(err.get("type", "value_error"), path) for err, path in located]
+        )
+        for err, formatted_path in located:
+            gridid_path = formatted_path
+            loc_tuple = err.get("loc", ())
             err_type = err.get("type", "value_error")
-            code_slug = str(err_type).upper().replace(".", "_")
+            envelope_error = pydantic_envelope_error(err_type)
             message = err.get("msg", str(err))
             cause = err.get("ctx", {}).get("error") if isinstance(err.get("ctx"), dict) else None
 
@@ -588,7 +730,8 @@ def validate_phase_c(
                         Issue(
                             phase="C",
                             severity=SEVERITY_ERROR,
-                            code=f"C.PYDANTIC.{code_slug}",
+                            code=finding.code,
+                            _envelope_error=envelope_error,
                             message=finding.message,
                             yaml_path=finding_path,
                             site_gridid=site_gid,
@@ -609,7 +752,8 @@ def validate_phase_c(
                     Issue(
                         phase="C",
                         severity=SEVERITY_ERROR,
-                        code=f"C.PYDANTIC.{code_slug}",
+                        code=cause.code,
+                        _envelope_error=envelope_error,
                         message=message,
                         yaml_path=finding_path,
                         category="CONFIG_CONSISTENCY",
@@ -635,11 +779,24 @@ def validate_phase_c(
             from ...core.field_errors import (  # ruff: ignore[import-outside-top-level]
                 ProfileKeyError,
                 ProfileSlotValueError,
+                WrongTypeError,
             )
 
             inferred_rule_id = "pydantic_model"
-            if isinstance(cause, (ProfileKeyError, ProfileSlotValueError)):
-                inferred_rule_id = cause.rule_id
+            problem_code = pydantic_problem_code(
+                "enum" if _selector_key(gridid_path) in selector_paths else err_type,
+                gridid_path,
+                err.get("input", _NO_INPUT),
+            )
+            if isinstance(cause, WrongTypeError):
+                problem_code = cause.code
+            elif isinstance(cause, (ProfileKeyError, ProfileSlotValueError)):
+                inferred_rule_id = cause.rule_id or inferred_rule_id
+                problem_code = (
+                    cause.code
+                    if isinstance(cause, ProfileKeyError)
+                    else "profile.incomplete"
+                )
                 if isinstance(cause, ProfileSlotValueError) and cause.slot and gridid_path:
                     gridid_path = f"{gridid_path}.{cause.slot}"
             elif (
@@ -656,7 +813,8 @@ def validate_phase_c(
                 Issue(
                     phase="C",
                     severity=SEVERITY_ERROR,
-                    code=f"C.PYDANTIC.{code_slug}",
+                    code=problem_code,
+                    _envelope_error=envelope_error,
                     message=message,
                     yaml_path=gridid_path,
                     # The displayed grid ID can be missing, coerced or repeated.
@@ -679,7 +837,7 @@ def validate_phase_c(
                 Issue(
                     phase="C",
                     severity=SEVERITY_INFO,
-                    code="C.SCHEMA_DRIFT_HINT",
+                    code="validator.schema_drift_hint",
                     message=drift_hint,
                     yaml_path="schema_version",
                     category="CONFIG_CONSISTENCY",
@@ -715,7 +873,8 @@ def validate_phase_c(
             Issue(
                 phase="C",
                 severity=SEVERITY_ERROR,
-                code="C.PYDANTIC.VALUE_ERROR",
+                code="value.invalid",
+                _envelope_error="INVALID_VALUE",
                 message=str(exc),
                 category="CONFIG_CONSISTENCY",
                 verdict="needs_input",
@@ -752,7 +911,7 @@ def validate_phase_c(
             Issue(
                 phase="C",
                 severity=SEVERITY_ERROR,
-                code="C.PIPELINE.EXCEPTION",
+                code=INTERNAL_ERROR,
                 message=str(drift_exc),
                 category="PIPELINE",
                 verdict="incomplete",
@@ -782,7 +941,7 @@ def validate_phase_c(
             Issue(
                 phase="C",
                 severity=SEVERITY_ERROR,
-                code="C.PIPELINE.EXCEPTION",
+                code=INTERNAL_ERROR,
                 message=str(exc),
                 category="PIPELINE",
                 verdict="incomplete",
@@ -859,7 +1018,7 @@ def validate_phase_c(
                     Issue(
                         phase="C",
                         severity=SEVERITY_INFO,
-                        code="C.VALIDATION_SUMMARY",
+                        code="validator.summary",
                         message=str(msg),
                         category="CONFIG_CONSISTENCY",
                         rule_id="validation_summary",

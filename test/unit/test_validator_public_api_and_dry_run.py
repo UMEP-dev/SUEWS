@@ -108,7 +108,7 @@ def test_validate_config_catches_phase_b_scientific_error_and_public_mode(
     pub_report = validate_config(stebbs_cfg, mode="public", forcing="off")
     assert not pub_report.is_valid
     assert any(
-        i.code == "experimental_features"
+        i.rule_id == "experimental_features"
         for i in pub_report.errors
     )
 
@@ -266,7 +266,7 @@ def test_public_api_and_cli_dry_run_handle_malformed_and_incomplete_inputs(
     rep_empty = supy.validate_config(empty_yml, forcing="off")
     assert rep_empty.has_errors
     assert any(
-        i.code == "yaml_not_mapping"
+        i.rule_id == "yaml_not_mapping"
         for i in rep_empty.errors
     )
 
@@ -284,7 +284,7 @@ def test_public_api_and_cli_dry_run_handle_malformed_and_incomplete_inputs(
     rep_utf8 = supy.validate_config(bad_utf8, forcing="off")
     assert rep_utf8.has_errors
     assert any(
-        i.code == "read_error"
+        i.rule_id == "read_error"
         for i in rep_utf8.errors
     )
 
@@ -347,7 +347,7 @@ def test_round2_parity_staged_policy_legacy_phase_b_frozen_tuples_and_norm_error
     )
     assert staged_rep.has_errors
     assert any(
-        i.code == "experimental_features"
+        i.rule_id == "experimental_features"
         for i in staged_rep.errors
     )
     pub_txt = (tmp_path / "report_stebbs_public.txt").read_text(encoding="utf-8")
@@ -359,7 +359,7 @@ def test_round2_parity_staged_policy_legacy_phase_b_frozen_tuples_and_norm_error
     assert pub_json["overall_status"] == "FAILED"
     assert "phases" not in pub_json
     assert any(
-        issue["code"] == "experimental_features"
+        issue["rule_id"] == "experimental_features"
         for issue in pub_json["findings"]
     )
 
@@ -423,7 +423,7 @@ def test_round3_parity_norm_errors_missing_physics_nlayer_and_cli_continue(
     )
     assert rep_no_phys.has_errors
     assert any(
-        i.code == "schema_completeness"
+        i.rule_id == "schema_completeness"
         for i in rep_no_phys.errors
     )
 
@@ -436,7 +436,7 @@ def test_round3_parity_norm_errors_missing_physics_nlayer_and_cli_continue(
     )
     assert rep_huge.has_errors
     assert any(
-        i.code == "vertical_layer_dimensions"
+        i.rule_id == "vertical_layer_dimensions"
         for i in rep_huge.issues
     )
 
@@ -463,12 +463,12 @@ def test_round3_parity_norm_errors_missing_physics_nlayer_and_cli_continue(
     cont_payload = json.loads(cli_cont.stdout)
     assert "phases" not in cont_payload["data"]["validation_report"]
     assert "phases_run" not in cont_payload["data"]
-    all_codes = [
-        i["code"]
+    all_rules = [
+        i["rule_id"]
         for i in cont_payload["data"]["validation_report"]["findings"]
     ]
-    assert "experimental_features" in all_codes
-    assert "land_cover" in all_codes
+    assert "experimental_features" in all_rules
+    assert "land_cover" in all_rules
 
 
 def test_validate_config_handles_null_bounds_with_and_without_forcing(
@@ -529,7 +529,7 @@ def test_in_memory_and_staged_parity_for_non_mapping_bc_continue_and_to_text(
     )
     assert rep_mem.has_errors
     assert any(
-        i.code == "yaml_not_mapping"
+        i.rule_id == "yaml_not_mapping"
         for i in rep_mem.errors
     )
     assert rep_stg.has_errors
@@ -860,7 +860,8 @@ def test_dry_run_surfaces_skipped_seasonal_checks_warning(tmp_path: Path) -> Non
         isinstance(w, dict)
         and "phase" not in w
         and "legacy_code" not in w
-        and w.get("issue_code") == "seasonal_bounds_unavailable"
+        and w.get("issue_code") == "run.season_unknown"
+        and w.get("rule_id") == "seasonal_bounds_unavailable"
         for w in env["warnings"]
     ), env["warnings"]
 
@@ -949,7 +950,7 @@ def test_omitted_model_root_rejected(
         report = supy.validate_config(omitted, forcing="off")
         assert not report.is_valid, report.to_text()
         assert any(
-            i.code == "schema_completeness"
+            i.rule_id == "schema_completeness"
             for i in report.errors
         ), report.errors
 
@@ -963,7 +964,7 @@ def test_omitted_model_root_rejected(
     )
     assert not staged_report.is_valid, staged_report.to_text()
     assert any(
-        i.code == "schema_completeness"
+        i.rule_id == "schema_completeness"
         for i in staged_report.errors
     ), staged_report.errors
 
@@ -1028,7 +1029,7 @@ def test_invalid_unquoted_yaml_date_returns_structured_error_across_api_and_cli(
             )
             assert not rep.is_valid, (mode, write_outputs)
             assert any(
-                i.code == "yaml_parse_error"
+                i.rule_id == "yaml_parse_error"
                 for i in rep.errors
             ), rep.errors
 
@@ -1110,9 +1111,9 @@ def test_dry_run_preserves_spartacus_land_cover_morphology_warnings(
     py_report = supy.validate_config(
         cfg_path, mode="public", forcing="off"
     )
-    py_codes = {w.code for w in py_report.warnings}
+    py_rules = {w.rule_id for w in py_report.warnings}
     py_paths = {w.yaml_path for w in py_report.warnings}
-    assert "land_cover" in py_codes, py_codes
+    assert "land_cover" in py_rules, py_rules
     assert any(p and "bldgs.sfr" in p for p in py_paths), py_paths
     assert any(p and "evetr" in p for p in py_paths) or any("tree" in w.message.lower() for w in py_report.warnings)
 
@@ -1122,10 +1123,10 @@ def test_dry_run_preserves_spartacus_land_cover_morphology_warnings(
     )
     assert cli_res.exit_code == 0, cli_res.output
     envelope = json.loads(cli_res.stdout)
-    warn_codes = {
-        w.get("issue_code") for w in envelope["warnings"] if isinstance(w, dict)
+    warn_rules = {
+        w.get("rule_id") for w in envelope["warnings"] if isinstance(w, dict)
     }
-    assert "land_cover" in warn_codes, envelope["warnings"]
+    assert "land_cover" in warn_rules, envelope["warnings"]
     assert all("legacy_code" not in w for w in envelope["warnings"] if isinstance(w, dict))
 
 
@@ -1365,11 +1366,11 @@ def test_validate_config_preserves_explicit_optional_nulls_and_loaded_yaml_base_
     assert path_rep.is_valid, path_rep.to_text()
     assert obj_rep.is_valid, obj_rep.to_text()
     assert not any(
-        w.code == "seasonal_bounds_unavailable"
+        w.rule_id == "seasonal_bounds_unavailable"
         for w in path_rep.warnings
     )
     assert not any(
-        w.code == "seasonal_bounds_unavailable"
+        w.rule_id == "seasonal_bounds_unavailable"
         for w in obj_rep.warnings
     )
 
@@ -1391,7 +1392,7 @@ def test_validate_config_handles_dict_backed_sites_and_physics_without_losing_co
     rep_collision = supy.validate_config(dict_site_cfg, forcing="off")
     assert not rep_collision.is_valid, rep_collision.to_text()
     assert any(
-        "PROFILE_KEY_ERROR" in err.code or "duplicate" in err.message.lower()
+        err.code == "profile.bad_keys" or "duplicate" in err.message.lower()
         for err in rep_collision.errors
     ), rep_collision.errors
     # Caller's dict-backed site remains unmutated (both int 1 and str "1" still present).

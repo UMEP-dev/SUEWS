@@ -34,6 +34,7 @@ except ImportError:
     ValidationError = None
 
 # Canonical SUEWS CLI JSON envelope (gh#1360 / gh#1368).
+from ..data_model.validation.problem_codes import INTERNAL_ERROR
 from .json_envelope import Envelope, _now_iso, silent_supy_logger
 
 # Orchestrated YAML processor helpers
@@ -84,6 +85,129 @@ def _status_text(message: str, ok: bool) -> Text:
     return _console_text(f"{marker} {message}", "green" if ok else "red")
 
 
+def _required_error_problem(error, *, parent_path: tuple[str, ...] = ()) -> str:
+    """Name the problem of a schema ``required`` error by the field's read condition.
+
+    The missing key is the first required property the instance lacks; its
+    path is the error's path with that key appended (gh#2870).
+    """
+    from ..data_model.validation.problem_codes import FIELD_MISSING  # ruff: ignore[import-outside-top-level]
+    from ..data_model.validation.read_conditions import absent_field_code  # ruff: ignore[import-outside-top-level]
+
+    instance = error.instance if isinstance(error.instance, dict) else {}
+    required = error.validator_value if error.validator == "required" else ()
+    absent = [key for key in required or () if key not in instance]
+    if not absent:
+        return FIELD_MISSING
+    path = ".".join([*parent_path, *(str(part) for part in error.path), str(absent[0])])
+    return absent_field_code(path, unresolved=FIELD_MISSING)
+
+
+def _enum_instance_is_compatible(
+    instance, allowed, *, is_physics: bool
+) -> bool:
+    """Whether *instance* has a type that could plausibly name one of *allowed*."""
+    if isinstance(instance, bool):
+        return any(isinstance(v, bool) for v in allowed)
+    if isinstance(instance, int):
+        return any(
+            (isinstance(v, int) and not isinstance(v, bool)) or isinstance(v, float)
+            for v in allowed
+        )
+    if isinstance(instance, float):
+        if any(isinstance(v, float) for v in allowed):
+            return True
+        return instance.is_integer() and any(
+            isinstance(v, int) and not isinstance(v, bool) for v in allowed
+        )
+    if isinstance(instance, str):
+        return is_physics or any(isinstance(v, str) for v in allowed)
+    return False
+
+
+def _older_schema_error_problem(error, *, parent_path: tuple[str, ...] = ()) -> str:
+    """Name the problem of a saved-schema ``jsonschema`` error by keyword (gh#2870)."""
+    parts = parent_path + tuple(str(part) for part in error.path)
+    validator = error.validator
+    if validator == "required":
+        return _required_error_problem(error, parent_path=parent_path)
+    if validator == "type":
+        if error.instance is None and parts:
+            from ..data_model.validation.problem_codes import FIELD_MISSING  # ruff: ignore[import-outside-top-level]
+            from ..data_model.validation.read_conditions import absent_field_code  # ruff: ignore[import-outside-top-level]
+
+            return absent_field_code(".".join(parts), unresolved=FIELD_MISSING)
+        return "value.wrong_type"
+    if validator == "additionalProperties":
+        return "field.unknown"
+    if validator in {
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "minItems",
+        "maxItems",
+        "minLength",
+        "maxLength",
+    }:
+        return "value.out_of_range"
+    if validator in {"enum", "const"}:
+        if error.instance is None and parts:
+            from ..data_model.validation.problem_codes import FIELD_MISSING  # ruff: ignore[import-outside-top-level]
+            from ..data_model.validation.read_conditions import absent_field_code  # ruff: ignore[import-outside-top-level]
+
+            return absent_field_code(".".join(parts), unresolved=FIELD_MISSING)
+        allowed = (
+            error.validator_value if validator == "enum" else (error.validator_value,)
+        )
+        is_physics = len(parts) >= 2 and parts[0] == "model" and parts[1] == "physics"
+        if not _enum_instance_is_compatible(
+            error.instance, allowed, is_physics=is_physics
+        ):
+            return "value.wrong_type"
+        if is_physics:
+            return "scheme.unknown_name"
+        return "value.not_allowed"
+    if validator in {"anyOf", "oneOf"}:
+        if error.instance is None and parts:
+            from ..data_model.validation.problem_codes import FIELD_MISSING  # ruff: ignore[import-outside-top-level]
+            from ..data_model.validation.read_conditions import absent_field_code  # ruff: ignore[import-outside-top-level]
+
+            return absent_field_code(".".join(parts), unresolved=FIELD_MISSING)
+        context = list(getattr(error, "context", ()) or ())
+        if isinstance(error.instance, dict):
+            for kw in ("additionalProperties", "required"):
+                for sub in context:
+                    if sub.validator == kw:
+                        return _older_schema_error_problem(sub, parent_path=parts)
+            # Descend into branches that matched the mapping shape and failed on
+            # a nested child (for example RefValue ``value``).
+            for sub in context:
+                if sub.path:
+                    return _older_schema_error_problem(sub, parent_path=parts)
+        for kw in (
+            "enum",
+            "const",
+            "minimum",
+            "maximum",
+            "exclusiveMinimum",
+            "exclusiveMaximum",
+            "minItems",
+            "maxItems",
+            "minLength",
+            "maxLength",
+            "anyOf",
+            "oneOf",
+        ):
+            for sub in context:
+                if sub.validator == kw:
+                    return _older_schema_error_problem(sub, parent_path=parts)
+        sub_validators = {sub.validator for sub in context}
+        if sub_validators and sub_validators <= {"type"}:
+            return "value.wrong_type"
+    return "value.invalid"
+
+
 def _older_schema_errors(file_path: Path, schema: dict) -> list:
     """Check *file_path* against an explicitly older saved JSON Schema.
 
@@ -105,7 +229,7 @@ def _older_schema_errors(file_path: Path, schema: dict) -> list:
                         field=None,
                         location=str(file_path),
                         details={
-                            "issue_code": "invalid_document",
+                            "issue_code": "document.invalid",
                             "rule_id": "invalid_document",
                         },
                     )
@@ -122,6 +246,10 @@ def _older_schema_errors(file_path: Path, schema: dict) -> list:
                 code = ErrorCode.TYPE_ERROR
             else:
                 code = ErrorCode.INVALID_VALUE
+            # The integer code keeps its message-based mapping; the problem
+            # code is named from the failing keyword, not from the message,
+            # which can quote the user's own value (gh#2870).
+            problem = _older_schema_error_problem(error)
             errors.append(
                 ValidationError(
                     code=code,
@@ -129,7 +257,7 @@ def _older_schema_errors(file_path: Path, schema: dict) -> list:
                     field=path,
                     location=str(file_path),
                     details={
-                        "issue_code": "older_schema_validation",
+                        "issue_code": problem,
                         "rule_id": "older_schema_validation",
                     },
                 )
@@ -141,7 +269,7 @@ def _older_schema_errors(file_path: Path, schema: dict) -> list:
                 message=str(e),
                 location=str(file_path),
                 details={
-                    "issue_code": "yaml_parse_error",
+                    "issue_code": "document.yaml_syntax",
                     "rule_id": "yaml_parse_error",
                 },
             )
@@ -153,7 +281,7 @@ def _older_schema_errors(file_path: Path, schema: dict) -> list:
                 message=f"File not found: {file_path}",
                 location=str(file_path),
                 details={
-                    "issue_code": "file_not_found",
+                    "issue_code": "document.not_found",
                     "rule_id": "file_not_found",
                 },
             )
@@ -165,7 +293,7 @@ def _older_schema_errors(file_path: Path, schema: dict) -> list:
                 message=str(e),
                 location=str(file_path),
                 details={
-                    "issue_code": "older_schema_validation",
+                    "issue_code": INTERNAL_ERROR,
                     "rule_id": "older_schema_validation",
                 },
             )
@@ -218,37 +346,37 @@ def _dry_run_issue_entry(file: str, issue) -> dict:
 
 
 # The envelope's ``code`` / ``code_name`` for an engine finding, which tools
-# dispatch on; ``issue_code`` keeps the engine's canonical code. Keys strip the
-# internal diagnostic prefix so engine findings map uniformly to ErrorCode.
+# dispatch on; ``issue_code`` keeps the finding's problem code. A document
+# finding maps by its code; the validator's own failures to read the input
+# are told apart by the rule that reported them.
 _DRY_RUN_ENVELOPE_CODES = {
-    "PIPELINE.YAML_PARSE_ERROR": "INVALID_YAML",
-    "PIPELINE.YAML_NOT_MAPPING": "INVALID_YAML",
-    "PIPELINE.MALFORMED_YAML_HEADER": "INVALID_YAML",
-    "PIPELINE.FILE_NOT_FOUND": "FILE_NOT_FOUND",
-    "PIPELINE.MISSING_YAML": "FILE_NOT_FOUND",
-    "PIPELINE.SCHEMA_VERSION": "SCHEMA_VERSION_MISMATCH",
+    "document.yaml_syntax": "INVALID_YAML",
+    "document.not_mapping": "INVALID_YAML",
+    "document.not_found": "FILE_NOT_FOUND",
+    "document.schema_unsupported": "SCHEMA_VERSION_MISMATCH",
+}
+_INTERNAL_ERROR_ENVELOPE_CODES = {
+    "malformed_yaml_header": "INVALID_YAML",
+    "missing_yaml": "FILE_NOT_FOUND",
 }
 
 
-def _envelope_code(issue_code: str) -> dict:
-    """The envelope code fields for an engine finding's *issue_code*.
+def _envelope_code(issue=None) -> dict:
+    """The envelope code fields for an engine finding *issue*.
 
-    A model-check type error (``*_TYPE``) is ``TYPE_ERROR`` and any other
-    model-check value error ``INVALID_VALUE``, as the dry run's own model
-    check reported them before gh#2680.
+    A model-check finding carries the class its check reported
+    (``TYPE_ERROR``, ``INVALID_VALUE`` or ``MISSING_REQUIRED_FIELD``), as the
+    dry run's own model check reported them before gh#2680. With no finding,
+    or any other finding, the class is ``VALIDATION_FAILED``.
     """
-    head, _, rest = issue_code.partition(".")
-    bare = rest if head in {"A", "B", "C"} and rest else issue_code
-    if bare in _DRY_RUN_ENVELOPE_CODES:
-        code = ErrorCode[_DRY_RUN_ENVELOPE_CODES[bare]]
-    elif bare.startswith("MISSING_PARAM.") or bare == "PYDANTIC.MISSING":
-        code = ErrorCode.MISSING_REQUIRED_FIELD
-    elif bare.startswith("PYDANTIC.") and bare.endswith("_TYPE"):
-        code = ErrorCode.TYPE_ERROR
-    elif bare.startswith("PYDANTIC."):
-        code = ErrorCode.INVALID_VALUE
-    else:
-        code = ErrorCode.VALIDATION_FAILED
+    name = None
+    if issue is not None:
+        name = _DRY_RUN_ENVELOPE_CODES.get(issue.code)
+        if name is None and issue.code == INTERNAL_ERROR:
+            name = _INTERNAL_ERROR_ENVELOPE_CODES.get(issue.rule_id)
+        if name is None:
+            name = issue._envelope_error
+    code = ErrorCode[name] if name else ErrorCode.VALIDATION_FAILED
     return {"code": code.value, "code_name": code.name}
 
 
@@ -276,19 +404,22 @@ def _dry_run_result(
         if isinstance(exc, FileNotFoundError):
             code = ErrorCode.FILE_NOT_FOUND
             finding_rule = "file_not_found"
+            problem = "document.not_found"
         elif isinstance(exc, UnicodeDecodeError):
             code = ErrorCode.INVALID_YAML
             finding_rule = "read_error"
+            problem = "document.unreadable"
         else:
             code = ErrorCode.FILE_READ_ERROR
             finding_rule = "read_error"
+            problem = "document.unreadable"
         return {
             "file": str(file),
             "valid": False,
             "verdict": "cannot_run",
             "findings": [
                 {
-                    "code": finding_rule,
+                    "code": problem,
                     "rule_id": finding_rule,
                     "severity": "ERROR",
                     "message": str(exc),
@@ -300,7 +431,7 @@ def _dry_run_result(
                     "message": str(exc),
                     "field": str(file),
                     "schema_path": None,
-                    "issue_code": "invalid_input_file",
+                    "issue_code": problem,
                     "rule_id": finding_rule,
                     "code": code.value,
                     "code_name": code.name,
@@ -331,9 +462,9 @@ def _dry_run_result(
                     "message": f"Validation could not finish: {exc}",
                     "field": None,
                     "schema_path": None,
-                    "issue_code": "validation_incomplete",
+                    "issue_code": INTERNAL_ERROR,
                     "severity": "ERROR",
-                    **_envelope_code(""),
+                    **_envelope_code(),
                 }
             ],
             "warnings": [],
@@ -348,7 +479,7 @@ def _dry_run_result(
             **_dry_run_issue_entry(str(file), issue),
             "field": issue.yaml_path,
             "severity": issue.severity,
-            **_envelope_code(issue._internal_code),
+            **_envelope_code(issue),
         }
         for issue in error_issues
     ]
@@ -359,7 +490,7 @@ def _dry_run_result(
                 "file": str(file),
                 "message": "Pipeline reported errors",
                 "severity": "ERROR",
-                **_envelope_code(""),
+                **_envelope_code(),
             }
         ]
     return {
@@ -550,7 +681,7 @@ def _emit_validation_envelope(
                         if details.get(key) is not None and key not in envelope_err:
                             envelope_err[key] = details[key]
                 if (
-                    envelope_err.get("issue_code") == "schema_version"
+                    envelope_err.get("rule_id") == "schema_version"
                     or envelope_err.get("code_name") == ErrorCode.SCHEMA_VERSION_MISMATCH.name
                 ):
                     envelope_err["field"] = schema_path
@@ -840,7 +971,7 @@ def _experimental_features_restriction_with_data(
         user_yaml_file, first_phase=first_phase, source_text=source_text
     )
     if error is not None:
-        graph_error = any(issue._internal_code.endswith(".INVALID_DOCUMENT") for issue in error.issues)
+        graph_error = any(issue.code == "document.invalid" for issue in error.issues)
         if (graph_error and prepared_entry_out is not None) or not blocking_for_profile(
             "experimental_feature", mode
         ):
@@ -1076,7 +1207,7 @@ def _render_pipeline_result(
             data["evidence_dir"] = str(evidence_dir)
         if cleanup_warning:
             warnings.append({
-                "code": "temporary_cleanup_failed",
+                "code": "validator.cleanup_warning",
                 "rule_id": "temporary_cleanup_failed",
                 "message": f"Outputs published; temporary cleanup failed: {cleanup_warning}",
                 "path": str(evidence_dir) if evidence_dir else None,
@@ -1094,12 +1225,12 @@ def _render_pipeline_result(
                     **issue.to_finding_dict(),
                     **(
                         {"field": issue.yaml_path, "schema_path": issue.yaml_path}
-                        if issue._internal_code.endswith(".PIPELINE.SCHEMA_VERSION")
+                        if issue.code == "document.schema_unsupported"
                         else {}
                     ),
                     **(
                         {"code_name": ErrorCode.INVALID_YAML.name, "issue_code": issue.code}
-                        if issue._internal_code.endswith(".PIPELINE.YAML_PARSE_ERROR")
+                        if issue.code == "document.yaml_syntax"
                         else {}
                     ),
                 }
@@ -1117,8 +1248,8 @@ def _render_pipeline_result(
     console.print(_console_text(f"Readiness: {verdict}"))
     for phase in phases:
         for issue in phase.issues:
-            if issue._internal_code.endswith((".INVALID_DOCUMENT", ".SPELLING_CLASH")):
-                console.print(_console_text(f"{issue.code}: {issue.message}"), soft_wrap=True)
+            if issue.code in {"document.invalid", "field.spelling_clash"}:
+                console.print(_console_text(f"{issue.rule_id}: {issue.message}"), soft_wrap=True)
     if cleanup_warning:
         console.print(_console_text(
             f"Warning: Outputs published; temporary cleanup failed: {cleanup_warning}"
@@ -1159,9 +1290,9 @@ def _emit_pipeline_startup_error(
         error = {"message": message, "code": code}
         if rule_id:
             error["rule_id"] = rule_id
-        if issue_code == "yaml_parse_error":
+        if issue_code == "document.yaml_syntax":
             error["code_name"] = ErrorCode.INVALID_YAML.name
-            error["issue_code"] = "yaml_parse_error"
+            error["issue_code"] = issue_code
         Envelope.error(
             errors=[error, *(extra_errors or [])],
             command=command,
@@ -1243,7 +1374,8 @@ def _execute_pipeline(
     try:
         user_yaml_file = _processor_validate_input_file(file, text_out=entry_text)
     except Exception as e:
-        finding_rule = "file_not_found" if isinstance(e, FileNotFoundError) else "read_error"
+        not_found = isinstance(e, FileNotFoundError)
+        finding_rule = "file_not_found" if not_found else "read_error"
         return _emit_pipeline_startup_error(
             str(e),
             out_format=out_format,
@@ -1253,7 +1385,7 @@ def _execute_pipeline(
             rule_id=finding_rule,
             findings=[
                 {
-                    "code": finding_rule,
+                    "code": "document.not_found" if not_found else "document.unreadable",
                     "rule_id": finding_rule,
                     "severity": "ERROR",
                     "message": str(e),

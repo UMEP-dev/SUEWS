@@ -564,7 +564,7 @@ def test_sole_invalid_weekday(mixed):
         if mixed
         else ["irrigation_weekday_flags"]
     )
-    assert sorted(i.code for i in errors) == expected
+    assert sorted(i.rule_id for i in errors) == expected
     assert any("sites[0]" in i.message and "monday=0.5" in i.message for i in errors)
 
 
@@ -638,7 +638,7 @@ def test_r3_bad_latitude_keeps_date_error(lat):
     _props(data)["irrigation"]["ie_end"] = 0
     report = validate_config(data, mode="dev")
     assert any(
-        i.code == "irrigation" and "ie_end" in (i.yaml_path or "")
+        i.rule_id == "irrigation" and "ie_end" in (i.yaml_path or "")
         for i in report.errors
     )
 
@@ -654,7 +654,7 @@ def test_r4_weekday_type_error(value):
     flags["monday"] = value
     _props(data)["irrigation"]["daywat"] = flags
     report = validate_config(data, mode="dev")
-    assert sorted(i.code for i in report.errors) == [
+    assert sorted(i.rule_id for i in report.errors) == [
         "invalid_field_value",
         "pydantic_model",
     ]

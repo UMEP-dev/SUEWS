@@ -28,9 +28,10 @@ from ...core.model import (
     REQUIRED_STEBBS_SWITCHES,
 )
 from ...core.type import NULL_REJECTED_FIELDS, RefValue
-from ..rules.spartacus_ehc_kernels import valid_count
+from ..rules.spartacus_ehc_kernels import layer_count_code, valid_count
 from ..rules.typed_view import model_integer
-from ..read_conditions import compile_activation_graph, pattern_of
+from ..problem_codes import FIELD_MISSING, LAYER_INPUT, LAYER_LENGTH, LAYER_LIMIT
+from ..read_conditions import absent_field_code, compile_activation_graph, pattern_of
 from ...core.surface import (
     normalise_vertical_layer_optical_keys_in_raw_config,
 )
@@ -1372,28 +1373,23 @@ def combine_vertical_checks(structure, science) -> None:
     first, second = record(structure), record(science)
     if first is None or second is None:
         return
+    # Matched on the private ``_layer_check`` marks, never on ``code``.
     repaired = {
         issue.yaml_path
         for issue in structure.issues
-        if issue._internal_code == "A.DIMENSION_MISMATCH"
+        if issue._layer_check == LAYER_LENGTH
     }
     limits = {
         issue.yaml_path
         for issue in structure.issues
-        if issue._internal_code == "A.NLAYER_LIMIT"
+        if issue._layer_check == LAYER_LIMIT
     }
     science.issues = [
         issue
         for issue in science.issues
         if not (
-            (
-                issue._internal_code == "STRUCTURE.VERTICAL_LAYER_DIMENSIONS"
-                and issue.yaml_path in repaired
-            )
-            or (
-                issue._internal_code == "STRUCTURE.VERTICAL_LAYER_INPUT"
-                and issue.yaml_path in limits
-            )
+            (issue._layer_check == LAYER_LENGTH and issue.yaml_path in repaired)
+            or (issue._layer_check == LAYER_INPUT and issue.yaml_path in limits)
             or (
                 issue.rule_id == rule
                 and first.get("blocked_by")
@@ -2928,8 +2924,9 @@ def annotate_missing_parameters(
             user_file=user_file,
             uptodate_file=uptodate_file,
             report_file=report_file,
-            code="A.PIPELINE.FILE_NOT_FOUND",
+            code="document.not_found",
             message=f"File not found: {e}",
+            rule_id="file_not_found",
         )
     except yaml.YAMLError as e:
         print(f"Error: Invalid YAML - {e}")
@@ -2937,8 +2934,9 @@ def annotate_missing_parameters(
             user_file=user_file,
             uptodate_file=uptodate_file,
             report_file=report_file,
-            code="A.PIPELINE.YAML_PARSE_ERROR",
+            code="document.yaml_syntax",
             message=f"Invalid YAML: {e}",
+            rule_id="yaml_parse_error",
         )
 
     # Decide vertical_layer_dimensions applicability before running nlayer checks.
@@ -3324,12 +3322,11 @@ def _phase_a_failure_report(
     report_file,
     code: str,
     message: str,
-    rule_id: str | None = None,
+    rule_id: str,
 ):
     """Build a single-error ``PhaseReport`` for Phase A I/O failures."""
     from .report_schema import Issue, PhaseReport, SEVERITY_ERROR
 
-    resolved_rule_id = rule_id or code.rsplit(".", 1)[-1].lower()
     return PhaseReport(
         phase="A",
         issues=[Issue(
@@ -3339,7 +3336,7 @@ def _phase_a_failure_report(
             message=message,
             category="PIPELINE",
             verdict="needs_input",
-            rule_id=resolved_rule_id,
+            rule_id=rule_id,
         )],
         yaml_in=user_file,
         yaml_out=uptodate_file,
@@ -3385,7 +3382,8 @@ def _issues_from_phase_a_state(
         issues.append(Issue(
             phase="A",
             severity=severity,
-            code="A.MISSING_PARAM.CRITICAL" if is_physics else "A.MISSING_PARAM",
+            code=absent_field_code(str(full_path), unresolved=FIELD_MISSING),
+            _envelope_error="MISSING_REQUIRED_FIELD" if is_physics else None,
             message=f"Missing parameter: {full_path}",
             yaml_path=str(full_path),
             category="STRUCTURE",
@@ -3397,7 +3395,7 @@ def _issues_from_phase_a_state(
         issues.append(Issue(
             phase="A",
             severity=SEVERITY_WARNING,
-            code="A.EXTRA_PARAM",
+            code="field.unknown",
             message=f"Parameter not in standard schema: {full_path}",
             yaml_path=str(full_path),
             category="STRUCTURE",
@@ -3417,32 +3415,34 @@ def _issues_from_phase_a_state(
         issues.append(Issue(
             phase="A",
             severity=SEVERITY_ERROR,
-            code="A.DIMENSION_MISMATCH",
+            code="vertical_layers.dimension_mismatch",
             message=message,
             yaml_path=str(path),
             category="STRUCTURE",
             verdict="needs_input",
             rule_id="vertical_layer_dimensions",
+            _layer_check=LAYER_LENGTH,
         ))
 
     for entry in nlayer_limit_errors or []:
-        path, _value, err_message = entry
+        path, value, err_message = entry
         issues.append(Issue(
             phase="A",
             severity=SEVERITY_ERROR,
-            code="A.NLAYER_LIMIT",
+            code=layer_count_code(value),
             message=err_message,
             yaml_path=str(path),
             category="STRUCTURE",
             verdict="needs_input",
             rule_id="vertical_layer_dimensions",
+            _layer_check=LAYER_LIMIT,
         ))
 
     for err_message in forcing_errors or []:
         issues.append(Issue(
             phase="A",
             severity=SEVERITY_ERROR,
-            code="A.FORCING",
+            code="forcing.invalid",
             message=str(err_message),
             category="FORCING",
             verdict="needs_input",
@@ -3453,7 +3453,7 @@ def _issues_from_phase_a_state(
         issues.append(Issue(
             phase="A",
             severity=SEVERITY_ERROR,
-            code="A.LEGACY_SOIL_MIGRATION",
+            code="field.legacy_name",
             message=str(err_message),
             yaml_path="model.physics",
             category="STRUCTURE",
@@ -3465,7 +3465,7 @@ def _issues_from_phase_a_state(
         issues.append(Issue(
             phase="A",
             severity=SEVERITY_WARNING,
-            code="A.FORCING.RUNTIME",
+            code="forcing.runtime_warning",
             message=str(warning_message),
             yaml_path="model.control.forcing.file",
             category="FORCING",

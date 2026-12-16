@@ -98,7 +98,7 @@ def test_present_element_with_zero_height_is_a_violation(surface: str) -> None:
     """An element covering part of the site must stand above the ground."""
     violations = _morphology(surface, height=0.0)
 
-    assert [v.code for v in violations] == ["LAND_COVER.MORPHOLOGY.HEIGHT_NOT_POSITIVE"]
+    assert [v.code for v in violations] == ["value.out_of_range"]
     assert violations[0].parameter.startswith(f"{surface}.")
 
 
@@ -109,7 +109,7 @@ def test_present_element_with_zero_fai_is_a_violation_when_fai_is_read(
     """Under ``frontal_area_index: observed`` a zero FAI contradicts sfr > 0."""
     violations = _morphology(surface, fai=0.0)
 
-    assert [v.code for v in violations] == ["LAND_COVER.MORPHOLOGY.FAI_NOT_POSITIVE"]
+    assert [v.code for v in violations] == ["value.out_of_range"]
 
 
 def test_zero_fai_is_not_a_violation_when_the_model_derives_fai() -> None:
@@ -127,7 +127,7 @@ def test_a_very_small_positive_fraction_counts_as_present() -> None:
     """The kernel keeps an element's FAI whenever sfr > 0, so no tolerance applies."""
     assert _morphology("evetr", sfr=1e-7) == []
     assert [v.code for v in _morphology("evetr", sfr=1e-7, height=0.0)] == [
-        "LAND_COVER.MORPHOLOGY.HEIGHT_NOT_POSITIVE"
+        "value.out_of_range"
     ]
 
 
@@ -257,12 +257,12 @@ def test_sample_building_fai_warns_against_its_geometry_and_is_unchanged() -> No
 @pytest.mark.parametrize(
     ("surface", "field", "code"),
     [
-        ("bldgs", "bldgh", "LAND_COVER.MORPHOLOGY.HEIGHT_NOT_POSITIVE"),
-        ("evetr", "height_evergreen_tree", "LAND_COVER.MORPHOLOGY.HEIGHT_NOT_POSITIVE"),
-        ("dectr", "height_deciduous_tree", "LAND_COVER.MORPHOLOGY.HEIGHT_NOT_POSITIVE"),
-        ("bldgs", "faibldg", "LAND_COVER.MORPHOLOGY.FAI_NOT_POSITIVE"),
-        ("evetr", "fai_evergreen_tree", "LAND_COVER.MORPHOLOGY.FAI_NOT_POSITIVE"),
-        ("dectr", "fai_deciduous_tree", "LAND_COVER.MORPHOLOGY.FAI_NOT_POSITIVE"),
+        ("bldgs", "bldgh", "value.out_of_range"),
+        ("evetr", "height_evergreen_tree", "value.out_of_range"),
+        ("dectr", "height_deciduous_tree", "value.out_of_range"),
+        ("bldgs", "faibldg", "value.out_of_range"),
+        ("evetr", "fai_evergreen_tree", "value.out_of_range"),
+        ("dectr", "fai_deciduous_tree", "value.out_of_range"),
     ],
 )
 def test_zero_height_or_fai_on_an_active_surface_blocks(
@@ -274,7 +274,7 @@ def test_zero_height_or_fai_on_an_active_surface_blocks(
     report, issues = _rule_issues(data)
 
     errors = [i for i in issues if i.severity == "ERROR"]
-    assert [(i.code, i.yaml_path) for i in errors] == [
+    assert [(i.rule_id, i.yaml_path) for i in errors] == [
         (RULE_ID, f"{_LC}{surface}.{field}")
     ]
     assert any(e.rule_id == RULE_ID for e in report.errors)
@@ -325,7 +325,7 @@ def test_negative_height_on_an_active_surface_blocks(surface: str, field: str) -
 
     _, issues = _rule_issues(data)
 
-    errors = [(i.code, i.yaml_path) for i in issues if i.severity == "ERROR"]
+    errors = [(i.rule_id, i.yaml_path) for i in issues if i.severity == "ERROR"]
     assert errors == [(RULE_ID, f"{_LC}{surface}.{field}")]
 
 
@@ -368,7 +368,7 @@ def test_config_object_input_is_checked_and_the_constructor_bypass_holds() -> No
     report = supy.validate_config(config, mode="dev")
 
     errors = [
-        (i.code, i.yaml_path)
+        (i.rule_id, i.yaml_path)
         for i in report.issues
         if i.rule_id == RULE_ID and i.severity == "ERROR"
     ]

@@ -2,6 +2,7 @@
 
 import re
 
+from ..problem_codes import LAYER_INPUT, LAYER_LENGTH
 from ..rules import spartacus_ehc_kernels as checks
 from ..rules.typed_view import TypedConfigView, model_bool
 from .rules_core import STATIC_RULE_CATALOGUE, RulesRegistry, ValidationResult
@@ -24,17 +25,18 @@ def _inputs(site):
     )
 
 
-def _result(site, finding, code):
+def _result(site, finding, category, *, layer_check=None):
     return ValidationResult(
         status="ERROR",
-        category=code.split(".", 1)[0],
+        category=category,
         parameter=finding.path,
         path=f"sites[{site.index}].{finding.path}",
         site_index=site.index,
         site_gridid=site.model_gridiv,
         message=finding.message,
-        code=code,
+        code=finding.code,
         verdict="needs_input",
+        _layer_check=layer_check,
     )
 
 
@@ -61,20 +63,17 @@ def validate_dimensions(context):
     for site in view.sites:
         inputs = _inputs(site)
         findings = checks.layer_inputs(inputs, active=sp or ehc, spartacus=sp)
-        results.extend(
-            _result(site, f, "STRUCTURE.VERTICAL_LAYER_INPUT") for f in findings
-        )
         if (sp or ehc) and checks.valid_count(inputs.count):
-            results.extend(
-                _result(
-                    site,
-                    f,
-                    "STRUCTURE.VERTICAL_LAYER_DIMENSIONS"
-                    if f.length_mismatch
-                    else "STRUCTURE.VERTICAL_LAYER_INPUT",
-                )
-                for f in checks.dimensions(inputs, spartacus=sp)
+            findings.extend(checks.dimensions(inputs, spartacus=sp))
+        results.extend(
+            _result(
+                site,
+                f,
+                "STRUCTURE",
+                layer_check=LAYER_LENGTH if f.length_mismatch else LAYER_INPUT,
             )
+            for f in findings
+        )
     return results
 
 
@@ -91,7 +90,7 @@ def validate_spartacus_inputs(context):
     """Require finite SPARTACUS inputs and valid stream and vegetation counts."""
     view = context.view
     return [
-        _result(site, finding, "PHYSICS.SPARTACUS_INPUTS")
+        _result(site, finding, "PHYSICS")
         for site in view.sites
         for finding in checks.spartacus_inputs(_inputs(site), active=_spartacus(view))
     ]
@@ -127,9 +126,7 @@ def validate_geometry(context):
             findings = checks.building_height(inputs, stebbs=enabled)
             findings.extend(checks.fractions(inputs))
             findings.extend(checks.canopy(inputs))
-            results.extend(
-                _result(site, f, "PHYSICS.SPARTACUS_GEOMETRY") for f in findings
-            )
+            results.extend(_result(site, f, "PHYSICS") for f in findings)
     return results
 
 
@@ -145,7 +142,9 @@ def _thermal_findings(view, site):
     for issue in issues:
         owner = issue["path"].split("/", 1)[1].replace("/", ".")
         owner = re.sub(r"\.(\d+)", r"[\1]", owner)
-        yield checks.Finding(f"{owner}.{issue['param']}", issue["error_text"])
+        yield checks.Finding(
+            f"{owner}.{issue['param']}", issue["error_text"], issue["code"]
+        )
 
 
 def _check_thermal(view):
@@ -168,7 +167,7 @@ def validate_thermal_inputs(context):
     """Check material layers, exposed facet soil stores and initial temperatures."""
     view = context.view
     return [
-        _result(site, f, "PHYSICS.EHC_FACET_INPUTS")
+        _result(site, f, "PHYSICS")
         for site in view.sites
         for f in _thermal_findings(view, site)
     ]

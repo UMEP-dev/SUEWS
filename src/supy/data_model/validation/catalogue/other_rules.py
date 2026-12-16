@@ -23,7 +23,7 @@ from ..core.yaml_helpers import (
     resolve_dst_schedule,
 )
 from ..pipeline.document import is_ref_only, is_ref_wrapper, read_scalar, unwrap_entry
-from ..read_conditions import compile_activation_graph
+from ..read_conditions import absent_field_code, compile_activation_graph
 from ..required_fields import (
     DRAINAGE_REQUIRED_EQUATIONS,
     DYOHM_BUILDING_METHODS,
@@ -49,7 +49,11 @@ from ..rules.hard_invariants import (
     is_modelled_irrigation_active,
     resolve_water_use_code,
 )
-from ..rules.site_kernels import daywat_flags_read, find_invalid_daywat_flags
+from ..rules.site_kernels import (
+    daywat_flags_read,
+    find_invalid_daywat_flags,
+    scalar_value_code,
+)
 from ..rules.typed_view import (
     TypedConfigView,
     as_float as _as_float,
@@ -65,6 +69,7 @@ from ..rules.typed_view import (
     validate_ref_tree,
 )
 from ..source_values import source_view
+from ..problem_codes import CHECK_PASSED
 from .land_cover_rules import drain_equation, routing_block
 from .rules_core import (
     RulesRegistry,
@@ -343,6 +348,22 @@ def scan_surface(surface_props, surface_type, *, physics=None, soil_included=Tru
     return reported, deferred, unreadable
 
 
+def _surface_parameter_code(surface_props, surface_type, param_name):
+    """Name the problem of a surface parameter :func:`scan_surface` reported.
+
+    An empty leaf (null, empty or a placeholder) is named by its read
+    condition. ``faibldg`` is also reported when its reader refuses the value
+    (NaN or text); that value is named by :func:`scalar_value_code`, as the
+    model route names it (gh#2870).
+    """
+    path = f"{surface_type}.{param_name}"
+    if param_name == "faibldg":
+        entry = read_field(surface_props, param_name)
+        if entry.state == "malformed":
+            return scalar_value_code(entry.raw, path)
+    return absent_field_code(path)
+
+
 def _check_surface_parameters(surface_props, surface_type, *, physics=None):
     """Return only missing parameters for which the aggregate owns the error."""
     return scan_surface(surface_props, surface_type, physics=physics)[0]
@@ -457,6 +478,11 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="ERROR",
                     category="LAND_COVER",
+                    code=(
+                        "value.wrong_type"
+                        if section.state == "malformed"
+                        else absent_field_code("land_cover")
+                    ),
                     parameter="land_cover",
                     site_index=site_idx,
                     site_gridid=site_gridid,
@@ -482,6 +508,7 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                     ValidationResult(
                         status="ERROR",
                         category="LAND_COVER",
+                        code="value.wrong_type",
                         parameter=surf_name,
                         site_index=site_idx,
                         site_gridid=site_gridid,
@@ -500,6 +527,13 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                     ValidationResult(
                         status="ERROR",
                         category="LAND_COVER",
+                        code=(
+                            absent_field_code(f"{surf_name}.sfr")
+                            if raw_sfr.state == "placeholder"
+                            else scalar_value_code(
+                                raw_sfr.raw, f"{surf_name}.sfr"
+                            )
+                        ),
                         parameter=f"{surf_name}.sfr",
                         site_index=site_idx,
                         site_gridid=site_gridid,
@@ -612,6 +646,9 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                         ValidationResult(
                             status="ERROR",
                             category="LAND_COVER",
+                            code=_surface_parameter_code(
+                                surface_props, surface_type, param_name
+                            ),
                             parameter=f"{surface_type}.{param_name}",
                             site_index=site_idx,
                             site_gridid=site_gridid,
@@ -664,6 +701,7 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                         ValidationResult(
                             status="WARNING",
                             category="LAND_COVER",
+                            code="land_cover.surface_inactive",
                             parameter=f"land_cover.{surf_type}",
                             site_index=site_idx,
                             site_gridid=site_gridid,
@@ -681,6 +719,7 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
             ValidationResult(
                 status="PASS",
                 category="LAND_COVER",
+                code=CHECK_PASSED,
                 parameter="land_cover_validation",
                 message="Land cover fractions and parameters validated successfully",
             )
@@ -728,6 +767,7 @@ def _half_configured_dls_result(
             return ValidationResult(
                 status="ERROR",
                 category="GEOGRAPHY",
+                code="geography.dls_incomplete",
                 parameter="anthropogenic_emissions.startdls,enddls",
                 path="anthropogenic_emissions",
                 site_index=site_idx,
@@ -749,6 +789,7 @@ def _half_configured_dls_result(
             return ValidationResult(
                 status="ERROR",
                 category="GEOGRAPHY",
+                code="geography.dls_incomplete",
                 parameter="anthropogenic_emissions.startdls,enddls",
                 path="anthropogenic_emissions",
                 site_index=site_idx,
@@ -772,6 +813,7 @@ def _half_configured_dls_result(
                 return ValidationResult(
                     status="INFO",
                     category="GEOGRAPHY",
+                    code="geography.dls_incomplete",
                     parameter="anthropogenic_emissions.startdls,enddls",
                     path="anthropogenic_emissions",
                     site_index=site_idx,
@@ -786,6 +828,7 @@ def _half_configured_dls_result(
             return ValidationResult(
                 status="ERROR",
                 category="GEOGRAPHY",
+                code="geography.dls_incomplete",
                 parameter="anthropogenic_emissions.startdls,enddls",
                 path="anthropogenic_emissions",
                 site_index=site_idx,
@@ -802,6 +845,7 @@ def _half_configured_dls_result(
             return ValidationResult(
                 status="ERROR",
                 category="GEOGRAPHY",
+                code="geography.dls_incomplete",
                 parameter="anthropogenic_emissions.startdls,enddls",
                 path="anthropogenic_emissions",
                 site_index=site_idx,
@@ -821,6 +865,7 @@ def _half_configured_dls_result(
     return ValidationResult(
         status="ERROR",
         category="GEOGRAPHY",
+        code="geography.dls_incomplete",
         parameter="anthropogenic_emissions.startdls,enddls",
         path="anthropogenic_emissions",
         site_index=site_idx,
@@ -916,6 +961,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="ERROR",
                     category="GEOGRAPHY",
+                    code=scalar_value_code(lat, "lat"),
                     parameter="lat",
                     site_index=site_idx,
                     site_gridid=site_gridid,
@@ -928,6 +974,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="ERROR",
                     category="GEOGRAPHY",
+                    code=scalar_value_code(lat, "lat"),
                     parameter="lat",
                     site_index=site_idx,
                     site_gridid=site_gridid,
@@ -940,6 +987,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="ERROR",
                     category="GEOGRAPHY",
+                    code=scalar_value_code(lat, "lat"),
                     parameter="lat",
                     site_index=site_idx,
                     site_gridid=site_gridid,
@@ -955,6 +1003,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="ERROR",
                     category="GEOGRAPHY",
+                    code=scalar_value_code(lng, "lng"),
                     parameter="lng",
                     site_index=site_idx,
                     site_gridid=site_gridid,
@@ -967,6 +1016,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="ERROR",
                     category="GEOGRAPHY",
+                    code=scalar_value_code(lng, "lng"),
                     parameter="lng",
                     site_index=site_idx,
                     site_gridid=site_gridid,
@@ -979,6 +1029,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="ERROR",
                     category="GEOGRAPHY",
+                    code=scalar_value_code(lng, "lng"),
                     parameter="lng",
                     site_index=site_idx,
                     site_gridid=site_gridid,
@@ -994,6 +1045,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="ERROR",
                     category="GEOGRAPHY",
+                    code=absent_field_code("timezone"),
                     parameter="timezone",
                     site_index=site_idx,
                     site_gridid=site_gridid,
@@ -1055,6 +1107,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                         ValidationResult(
                             status="WARNING",
                             category="GEOGRAPHY",
+                            code="geography.dls_unsupported_schedule",
                             parameter="anthropogenic_emissions.startdls,enddls",
                             path="anthropogenic_emissions",
                             site_index=site_idx,
@@ -1077,6 +1130,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                         ValidationResult(
                             status="WARNING",
                             category="GEOGRAPHY",
+                            code="geography.dls_unsupported_schedule",
                             parameter="anthropogenic_emissions.startdls,enddls",
                             path="anthropogenic_emissions",
                             site_index=site_idx,
@@ -1099,6 +1153,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                         ValidationResult(
                             status="INFO",
                             category="GEOGRAPHY",
+                            code="geography.dls_lookup_unavailable",
                             parameter="anthropogenic_emissions.startdls,enddls",
                             path="anthropogenic_emissions",
                             site_index=site_idx,
@@ -1116,6 +1171,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
             ValidationResult(
                 status="PASS",
                 category="GEOGRAPHY",
+                code=CHECK_PASSED,
                 parameter="geographic_coordinates",
                 message="Geographic coordinates validated successfully",
             )
@@ -1161,7 +1217,7 @@ def _daywat_flag_results(site) -> list[ValidationResult]:
                 "Set each weekday flag to 0 or 1, and give the fraction of "
                 "properties irrigating in irrigation.daywatper"
             ),
-            code="IRRIGATION.DAYWAT_FLAG",
+            code="value.not_allowed",
             covered_switches=tuple(
                 f"sites[{site.index}].properties.irrigation.daywat.{day}" for day in bad
             ),
@@ -1393,6 +1449,7 @@ def check_missing_vegetation_albedo(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="INFO",
                     category="SEASONAL",
+                    code="initial_state.computed_at_run",
                     parameter=f"{surf_key}.alb_id",
                     path=f"initial_states.{surf_key}.alb_id",
                     site_index=site.index,
@@ -1476,6 +1533,11 @@ def _check_initial_soilstore(
             ValidationResult(
                 status="ERROR",
                 category="INITIAL_STATES",
+                code=(
+                    absent_field_code(parameter)
+                    if current.state == "null"
+                    else "value.out_of_range"
+                ),
                 parameter=parameter,
                 site_index=site_idx,
                 site_gridid=site_gridid,
@@ -1500,6 +1562,7 @@ def _check_initial_soilstore(
             ValidationResult(
                 status="WARNING",
                 category="INITIAL_STATES",
+                code="initial_state.soil_dry_start",
                 parameter=parameter,
                 site_index=site_idx,
                 site_gridid=site_gridid,
@@ -1552,13 +1615,16 @@ def _forcing_clock(view: TypedConfigView):
     )
 
 
-def _control_result(status: str, path: str, message: str) -> ValidationResult:
+def _control_result(
+    status: str, path: str, message: str, *, code: str
+) -> ValidationResult:
     return ValidationResult(
         status,
         "MODEL_CONTROL",
         path.removeprefix("model.control."),
         path=path,
         message=message,
+        code=code,
     )
 
 
@@ -1590,7 +1656,12 @@ def validate_output_stream_chunk(context: ValidationContext) -> list[ValidationR
         if isinstance(reference, str) and isinstance(source, str):
             check_stream_chunk(freq, reference, source)
     except ValueError as exc:
-        return [_control_result("ERROR", "model.control.output.stream_chunk", str(exc))]
+        return [_control_result(
+                "ERROR",
+                "model.control.output.stream_chunk",
+                str(exc),
+                code="output.stream_chunk",
+            )]
     return []
 
 
@@ -1617,7 +1688,14 @@ def validate_output_provisional_groups(
         return []
     message = check_output_provisional_groups(groups, include)
     return (
-        [_control_result("WARNING", "model.control.output.groups", message)]
+        [
+            _control_result(
+                "WARNING",
+                "model.control.output.groups",
+                message,
+                code="output.provisional_groups",
+            )
+        ]
         if message
         else []
     )
@@ -1640,7 +1718,12 @@ def validate_output_frequency(context: ValidationContext) -> list[ValidationResu
     try:
         check_output_frequency_timestep(freq, tstep)
     except ValueError as exc:
-        return [_control_result("ERROR", "model.control.output.freq", str(exc))]
+        return [_control_result(
+                "ERROR",
+                "model.control.output.freq",
+                str(exc),
+                code="output.frequency_timestep",
+            )]
     return []
 
 
@@ -1682,9 +1765,12 @@ def validate_output_daylight(context: ValidationContext) -> list[ValidationResul
         _output_clock(_output(context.view)), clocks
     )
     path = "model.control.output.timestamp_reference"
-    results = [_control_result("WARNING", path, notice) for notice in notices]
+    code = "output.timestamp_reference"
+    results = [
+        _control_result("WARNING", path, notice, code=code) for notice in notices
+    ]
     if error:
-        results.append(_control_result("ERROR", path, error))
+        results.append(_control_result("ERROR", path, error, code=code))
     return results
 
 
@@ -1717,7 +1803,14 @@ def validate_observed_ldown(context: ValidationContext) -> list[ValidationResult
         context.view.physics.code("net_radiation"), filename
     )
     return (
-        [_control_result("WARNING", "model.control.forcing.file", message)]
+        [
+            _control_result(
+                "WARNING",
+                "model.control.forcing.file",
+                message,
+                code="forcing.sample_lacks_ldown",
+            )
+        ]
         if message
         else []
     )

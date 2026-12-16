@@ -111,7 +111,7 @@ from ..catalogue.rules_core import (
     rule_crash_result,
     start_failure_message,
 )
-from .report_schema import PhaseReport, public_yaml_path
+from .report_schema import PhaseReport, is_invalid_field_finding, public_yaml_path
 from .report_writer import REPORT_WRITER
 from ..rules.typed_view import TypedConfigView
 
@@ -195,6 +195,8 @@ class ScientificAdjustment:
     ----------
     parameter : str
         Name of the parameter that was adjusted.
+    code : str
+        Problem code naming what the adjustment corrects.
     site_index : Optional[int], default=None
         Array index of the site (for internal use).
     site_gridid : Optional[int], default=None
@@ -208,6 +210,7 @@ class ScientificAdjustment:
     """
 
     parameter: str
+    code: str
     site_index: Optional[int] = None  # Array index (for internal use)
     site_gridid: Optional[int] = None  # GRIDID value (for display)
     old_value: Any = None
@@ -236,13 +239,13 @@ class ScienceSuggestion:
     """
 
     parameter: str
+    code: str
     site_index: Optional[int] = None
     site_gridid: Optional[int] = None
     old_value: Any = None
     suggested_value: Any = None
     message: str = ""
     source: str = ""
-    code: Optional[str] = None
     severity: str = "SUGGESTION"
     path: Optional[str] = None
     patches: Tuple[ConfigPatch, ...] = field(default=(), repr=False, compare=False)
@@ -254,9 +257,8 @@ class ScienceSuggestion:
 
     def __post_init__(self):
         self.severity = self.severity.upper()
-        if self.code is None:
-            normalised_parameter = self.parameter.replace(".", "_").replace(" ", "_")
-            self.code = f"SCIENCE.{normalised_parameter}".upper()
+        if not self.code:
+            raise ValueError("ScienceSuggestion requires a problem code")
         if self.path is None:
             self.path = self.parameter
         if self.verdict is None:
@@ -298,7 +300,7 @@ class ScienceSuggestion:
         return Issue(
             phase="B",
             severity=self.severity,
-            code=self.code or f"B.SCIENCE.{self.parameter}".upper(),
+            code=self.code,
             message=msg,
             yaml_path=self.path or self.parameter,
             site_gridid=self.site_gridid,
@@ -337,7 +339,6 @@ def _adjustment_to_issue(adj: "ScientificAdjustment"):
     from .report_schema import Issue, SEVERITY_APPLIED_FIX
 
     parameter = adj.parameter
-    parameter_slug = parameter.replace(".", "_").replace(" ", "_").upper()
     change_summary = f"{adj.old_value} -> {adj.new_value}"
     if adj.reason:
         message = (
@@ -357,7 +358,7 @@ def _adjustment_to_issue(adj: "ScientificAdjustment"):
     return Issue(
         phase="B",
         severity=SEVERITY_APPLIED_FIX,
-        code=f"B.APPLIED_FIX.{parameter_slug}",
+        code=adj.code,
         message=message,
         yaml_path=_adjustment_path(parameter, adj.site_index, adj.patches),
         site_gridid=adj.site_gridid,
@@ -452,6 +453,7 @@ def _adjustment_to_suggestion(adjustment: ScientificAdjustment) -> ScienceSugges
     source = _science_source(adjustment.parameter, adjustment.reason)
     return ScienceSuggestion(
         parameter=adjustment.parameter,
+        code=adjustment.code,
         path=_adjustment_path(
             adjustment.parameter, adjustment.site_index, adjustment.patches
         ),
@@ -660,6 +662,7 @@ def resolve_simulation_parameters(
                 [
                     RuleFinding(
                         rule_id="simulation_bounds",
+                        code="run.bounds_invalid",
                         message=message,
                         path=path,
                     )
@@ -676,6 +679,7 @@ def resolve_simulation_parameters(
                 message=start_failure_message("simulation_bounds", message),
                 severity="ERROR",
                 category="INITIALIZATION",
+                code="run.bounds_invalid",
                 rule_id="simulation_bounds",
             )
             for path, message in zip(invalid_bounds, errors, strict=True)
@@ -696,6 +700,7 @@ def resolve_simulation_parameters(
             ValidationResult(
                 status="WARNING",
                 category="SEASONAL",
+                code="run.season_unknown",
                 parameter="model.control.start_time",
                 message=(
                     "model.control.start_time is not set and the forcing could "
@@ -937,6 +942,7 @@ def _to_scientific_adjustments(
     return [
         ScientificAdjustment(
             parameter=item.parameter,
+            code=item.code,
             site_index=item.site_index,
             site_gridid=item.site_gridid,
             old_value=item.old_value,
@@ -1212,6 +1218,7 @@ def _record_or_raise_patch_conflicts(
             ValidationResult(
                 status="ERROR",
                 category="PATCH_CONFLICT",
+                code="validator.patch_conflict",
                 parameter=conflict.path_a,
                 message=(
                     f"Conflicting patches target overlapping path '{path_desc}': "
@@ -1238,6 +1245,7 @@ def _record_or_raise_oscillation(
         ValidationResult(
             status="ERROR",
             category="OSCILLATION",
+            code="validator.fix_oscillation",
             parameter=parameter,
             site_index=site_index,
             site_gridid=site_gridid,
@@ -1882,6 +1890,7 @@ def apply_science_suggestions(
     applied_adjustments = [
         ScientificAdjustment(
             parameter=item.parameter,
+            code=item.code,
             site_index=item.site_index,
             site_gridid=item.site_gridid,
             old_value=item.old_value,
@@ -2428,6 +2437,7 @@ def run_science_check(
                 ValidationResult(
                     status="ERROR",
                     category="INITIALIZATION",
+                    code=finding.code,
                     parameter=finding.path or "model.control",
                     path=finding.path or "model.control",
                     site_index=finding.site_index,
@@ -2442,6 +2452,7 @@ def run_science_check(
                 ValidationResult(
                     status="ERROR",
                     category="INITIALIZATION",
+                    code="validator.init_failed",
                     parameter="model.control",
                     message=start_failure_message(None, e),
                     suggested_value=None,
@@ -2484,7 +2495,7 @@ def run_science_check(
     already_reported_paths = frozenset(
         r.path or r.parameter
         for r in validation_results
-        if r.code == "VALIDATOR.INVALID_FIELD_VALUE"
+        if is_invalid_field_finding(r)
     )
     suggestions = []
     adjustments = []

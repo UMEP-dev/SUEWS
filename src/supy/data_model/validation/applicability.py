@@ -60,7 +60,12 @@ from .core.yaml_helpers import (
     read_section,
     read_stebbs_master,
 )
-from .read_conditions import ALWAYS, _sources_of, compile_activation_graph
+from .read_conditions import (
+    ALWAYS,
+    _sources_of,
+    absent_field_code,
+    compile_activation_graph,
+)
 from .source_values import NLAYER, REFUSED, _holders, read_source, source_view
 
 
@@ -344,6 +349,37 @@ def _is_explicit_null(entry: Any) -> bool:
     return False
 
 
+def _switch_code(value: Any, path: str) -> str:
+    """Name a refused selector value (:func:`~.rules.site_kernels.switch_value_code`)."""
+    from .rules.site_kernels import switch_value_code  # ruff: ignore[import-outside-top-level]
+
+    return switch_value_code(_unwrap_enum_scalar(value), path)
+
+
+def _scheme_body_code(candidate: Any, path: str) -> str:
+    """Name what is wrong with a scheme body written under a scheme name (gh#2870).
+
+    A body such as ``{narp: null}`` or ``{ohm: {include_qf: null}}`` names a
+    known scheme and leaves one of its settings empty, which is an absent
+    field, not an unknown scheme; a body that is not a mapping (``{narp: [1]}``,
+    ``{ohm: "x"}``) is ``value.wrong_type``. Only a token the scheme does not
+    know (``{narp: {ldown: "bogus"}}``) keeps the selector's own code.
+    """
+    if not isinstance(candidate, Mapping):
+        return _switch_code(candidate, path)
+    for scheme, body in candidate.items():
+        body_path = f"{path}.{scheme}"
+        if body is None:
+            return absent_field_code(body_path)
+        if not isinstance(body, Mapping):
+            return "value.wrong_type"
+        for name, setting in body.items():
+            setting = _unwrap_enum_scalar(setting)
+            if setting is None:
+                return absent_field_code(f"{body_path}.{name}")
+    return _switch_code(candidate, path)
+
+
 def _describe_refused_source(
     pattern: str, raw: Any, written_path: str
 ) -> InvalidFieldValue:
@@ -357,11 +393,25 @@ def _describe_refused_source(
             parent.model_construct(), block, held
         )
     except ValidationError as exc:
+        from .pipeline.consistency_checks import (  # ruff: ignore[import-outside-top-level]
+            validation_error_code,
+        )
+
         first = exc.errors()[0] if exc.errors() else None
         detail = first["msg"] if first and "msg" in first else str(exc)
-        return InvalidFieldValue(written_path, detail)
+        # One written value, one code: named as the model check names it,
+        # whichever branch of the field's type refused it (gh#2870).
+        return InvalidFieldValue(
+            written_path,
+            detail,
+            code=validation_error_code(
+                exc, written_path, value=_unwrap_enum_scalar(raw)
+            ),
+        )
     return InvalidFieldValue(
-        written_path, f"invalid or unreadable value {_unwrap_enum_scalar(raw)!r}."
+        written_path,
+        f"invalid or unreadable value {_unwrap_enum_scalar(raw)!r}.",
+        code=_switch_code(raw, written_path),
     )
 
 
@@ -382,9 +432,13 @@ def _check_physics_enum_entry(
             candidate = coerce_orthogonal_to_flat(leaf, candidate)
             candidate = coerce_nested_to_flat(leaf, candidate)
         except InvalidFieldValue as exc:
-            return InvalidFieldValue(written_path, str(exc))
+            return InvalidFieldValue(written_path, str(exc), code=exc.code)
         except (TypeError, ValueError) as exc:
-            return InvalidFieldValue(written_path, str(exc))
+            return InvalidFieldValue(
+                written_path,
+                str(exc),
+                code=_scheme_body_code(candidate, written_path),
+            )
     if read_source(pattern, candidate) is REFUSED:
         return _describe_refused_source(pattern, candidate, written_path)
     return None
@@ -395,13 +449,17 @@ def _check_stebbs_enabled_entry(raw_entry: Any) -> InvalidFieldValue | None:
     written_path = "model.physics.stebbs.enabled"
     if _is_explicit_null(raw_entry):
         return InvalidFieldValue(
-            written_path, "model.physics.stebbs.enabled expects a boolean value."
+            written_path,
+            "model.physics.stebbs.enabled expects a boolean value.",
+            code=absent_field_code(written_path),
         )
     if isinstance(raw_entry, Mapping) and not (
         "value" in raw_entry and set(raw_entry) <= {"value", "ref"}
     ):
         return InvalidFieldValue(
-            written_path, "model.physics.stebbs.enabled expects a boolean value."
+            written_path,
+            "model.physics.stebbs.enabled expects a boolean value.",
+            code="value.wrong_type",
         )
     inner = _unwrap_entry(raw_entry)
     try:
@@ -409,10 +467,18 @@ def _check_stebbs_enabled_entry(raw_entry: Any) -> InvalidFieldValue | None:
     except InvalidFieldValue as exc:
         return exc
     except ValueError as exc:
-        return InvalidFieldValue(written_path, str(exc))
-    if read_source(written_path, raw_entry) is REFUSED:
+        from .rules.site_kernels import boolean_value_code  # ruff: ignore[import-outside-top-level]
+
         return InvalidFieldValue(
-            written_path, "model.physics.stebbs.enabled expects a boolean value."
+            written_path, str(exc), code=boolean_value_code(inner, written_path)
+        )
+    if read_source(written_path, raw_entry) is REFUSED:
+        from .rules.site_kernels import boolean_value_code  # ruff: ignore[import-outside-top-level]
+
+        return InvalidFieldValue(
+            written_path,
+            "model.physics.stebbs.enabled expects a boolean value.",
+            code=boolean_value_code(inner, written_path),
         )
     return None
 
@@ -458,7 +524,9 @@ def _inspect_physics_switches(
         raw_entry = physics[leaf]
         if _is_explicit_null(raw_entry):
             null_err = InvalidFieldValue(
-                written, f"{written} has null value and cannot be evaluated."
+                written,
+                f"{written} has null value and cannot be evaluated.",
+                code=absent_field_code(canonical),
             )
             if canonical in _REQUIRED_PHYSICS_SWITCH_PATHS:
                 null_switch_errors[canonical] = null_err
@@ -508,7 +576,9 @@ def _inspect_stebbs_switches(
             if leaf in DEPRECATED_STEBBS_SWITCHES:
                 continue
             null_switch_errors[canonical] = InvalidFieldValue(
-                written, f"{written} has null value and cannot be evaluated."
+                written,
+                f"{written} has null value and cannot be evaluated.",
+                code=absent_field_code(canonical),
             )
             continue
         err = _check_physics_enum_entry(canonical, leaf, raw_entry, written)
@@ -539,7 +609,9 @@ def _inspect_inactive_stebbs_switches(
         written = _display_switch_path(canonical, effective_written)
         reason = "cannot be a boolean" if state == "boolean" else "is invalid"
         switch_errors[canonical] = InvalidFieldValue(
-            written, f"{written} {reason}, got {_unwrap_enum_scalar(raw_entry)!r}."
+            written,
+            f"{written} {reason}, got {_unwrap_enum_scalar(raw_entry)!r}.",
+            code=_switch_code(raw_entry, written),
         )
         always_report.add(canonical)
 
@@ -963,7 +1035,9 @@ def decide_rule_applicability(
         except InvalidFieldValue as exc:
             written = _display_switch_path(exc.path, inspection.written_paths)
             rewritten = (
-                exc if written == exc.path else InvalidFieldValue(written, str(exc))
+                exc
+                if written == exc.path
+                else InvalidFieldValue(written, str(exc), code=exc.code)
             )
             extra_errors.setdefault(rewritten.path, rewritten)
             return RuleApplicability("unknown", blocked_by=(rewritten.path,))

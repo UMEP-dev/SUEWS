@@ -330,9 +330,12 @@ def _parse_stebbs_enabled_value(raw):
             return True
         if lowered in _STEBBS_BOOL_FALSE:
             return False
+    from ..rules.site_kernels import boolean_value_code  # ruff: ignore[import-outside-top-level]
+
     raise InvalidFieldValue(
         "model.physics.stebbs.enabled",
         "model.physics.stebbs.enabled expects a boolean value.",
+        code=boolean_value_code(raw, "model.physics.stebbs.enabled"),
     )
 
 
@@ -462,11 +465,15 @@ def get_stebbsmethod_value(physics):
     if master.shape == "unreadable_nested_enabled":
         from ..rules.typed_view import classify_entry  # ruff: ignore[import-outside-top-level]
 
-        if classify_entry(master.block["enabled"]).state != "value":
+        entry = classify_entry(master.block["enabled"])
+        if entry.state != "value":
             return None
+        from ..rules.site_kernels import boolean_value_code  # ruff: ignore[import-outside-top-level]
+
         raise InvalidFieldValue(
             "model.physics.stebbs.enabled",
             "model.physics.stebbs.enabled expects a boolean value.",
+            code=boolean_value_code(entry.value, "model.physics.stebbs.enabled"),
         )
     return master.code
 

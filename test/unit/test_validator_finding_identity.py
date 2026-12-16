@@ -13,6 +13,7 @@ import yaml
 
 from supy.data_model.validation import readiness
 from supy.data_model.validation.engine import validate_config
+from supy.data_model.validation.problem_codes import is_problem_code
 
 pytestmark = [
     pytest.mark.unit,
@@ -538,15 +539,16 @@ def test_written_path_preserves_public_alias_in_current_document(
     assert not cross_phase_dups, f"Cross-phase duplicate keys: {cross_phase_dups}"
 
 
-def test_issue_code_equals_rule_id_and_phase_free_findings() -> None:
-    """Every finding has ``code == rule_id`` and omits ``phase`` and ``legacy_code``."""
+def test_issue_code_names_the_problem_and_phase_free_findings() -> None:
+    """Every finding has a problem ``code`` beside its ``rule_id`` and omits ``phase`` and ``legacy_code``."""
     doc = _sample_dict()
     doc["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] = {"value": 0.9}
     report = validate_config(doc, mode="dev", forcing="off")
     assert report.errors
     for issue in report.issues:
         assert issue.rule_id
-        assert issue.code == issue.rule_id
+        assert is_problem_code(issue.code), issue.code
+        assert issue.code != issue.rule_id
 
     findings = report.findings
     assert findings == report.to_dict()["findings"]
@@ -554,7 +556,8 @@ def test_issue_code_equals_rule_id_and_phase_free_findings() -> None:
     for finding in findings:
         assert "phase" not in finding
         assert "legacy_code" not in finding
-        assert finding["code"] == finding["rule_id"]
+        assert is_problem_code(finding["code"]), finding["code"]
+        assert finding["code"] != finding["rule_id"]
 
 
 def test_library_and_cli_json_emit_identical_phase_free_findings(tmp_path: Path) -> None:
@@ -749,14 +752,14 @@ def test_r1_review_regressions_blocked_ec_and_startup_json(
     assert env_clash["errors"][0]["code"] == "experimental_features_restricted"
     assert env_clash["errors"][0]["rule_id"] == "experimental_features"
     assert any(
-        e.get("code") == "spelling_clash"
+        e.get("rule_id") == "spelling_clash"
         and "legacy_code" not in e
         for e in env_clash["errors"]
     ), env_clash["errors"]
     assert env_clash["data"]["findings"]
     assert all("phase" not in f for f in env_clash["data"]["findings"])
-    clash_codes = [f["code"] for f in env_clash["data"]["findings"]]
-    assert clash_codes.index("spelling_clash") < clash_codes.index("experimental_features")
+    clash_rules = [f["rule_id"] for f in env_clash["data"]["findings"]]
+    assert clash_rules.index("spelling_clash") < clash_rules.index("experimental_features")
 
 
 def test_r1_review_regressions_invalid_utf8_cli_findings(tmp_path: Path) -> None:
@@ -777,7 +780,7 @@ def test_r1_review_regressions_invalid_utf8_cli_findings(tmp_path: Path) -> None
     )
     assert res_utf8_full.exit_code == 1, res_utf8_full.output
     env_utf8_full = json.loads(res_utf8_full.stdout)
-    assert env_utf8_full["data"]["findings"][0]["code"] == "read_error"
+    assert env_utf8_full["data"]["findings"][0]["rule_id"] == "read_error"
     assert "phase" not in env_utf8_full["data"]["findings"][0]
 
     res_utf8_dry = runner.invoke(
@@ -785,7 +788,7 @@ def test_r1_review_regressions_invalid_utf8_cli_findings(tmp_path: Path) -> None
     )
     assert res_utf8_dry.exit_code == 1, res_utf8_dry.output
     env_utf8_dry = json.loads(res_utf8_dry.stdout)
-    assert env_utf8_dry["data"]["files"][0]["findings"][0]["code"] == "read_error"
+    assert env_utf8_dry["data"]["files"][0]["findings"][0]["rule_id"] == "read_error"
     assert "phase" not in env_utf8_dry["data"]["files"][0]["findings"][0]
 
 
@@ -810,8 +813,8 @@ def test_r1_review_regressions_older_schema_dry_run_findings(tmp_path: Path) -> 
     env_older = json.loads(res_older.stdout)
     older_findings = env_older["data"]["files"][0]["findings"]
     assert older_findings
-    assert older_findings[0]["code"] == "invalid_document"
     assert older_findings[0]["rule_id"] == "invalid_document"
+    assert older_findings[0]["code"] == "document.invalid"
     assert older_findings[0]["yaml_path"] is None
     assert all("phase" not in f for f in older_findings)
 
@@ -832,8 +835,8 @@ def test_r1_review_regressions_older_schema_dry_run_findings(tmp_path: Path) -> 
     env_older_bad = json.loads(res_older_bad.stdout)
     malformed_findings = env_older_bad["data"]["files"][0]["findings"]
     assert malformed_findings
-    assert malformed_findings[0]["code"] == "yaml_parse_error"
     assert malformed_findings[0]["rule_id"] == "yaml_parse_error"
+    assert malformed_findings[0]["code"] == "document.yaml_syntax"
     assert "legacy_code" not in malformed_findings[0]
     assert malformed_findings[0]["yaml_path"] is None
     assert all("phase" not in f for f in malformed_findings)
@@ -856,14 +859,14 @@ def test_r1_review_regressions_older_schema_dry_run_findings(tmp_path: Path) -> 
     struct_findings = env_older_struct["data"]["files"][0]["findings"]
     assert struct_findings
     assert any(
-        f["code"] == "older_schema_validation"
+        f["code"] == "value.wrong_type"
         and f["rule_id"] == "older_schema_validation"
         and "legacy_code" not in f
         and "phase" not in f
         for f in struct_findings
     ), struct_findings
     assert any(
-        e.get("issue_code") == "older_schema_validation"
+        e.get("issue_code") == "value.wrong_type"
         and e.get("rule_id") == "older_schema_validation"
         and e.get("code_name") == "TYPE_ERROR"
         and "legacy_code" not in e

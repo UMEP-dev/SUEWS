@@ -104,9 +104,11 @@ from .pipeline.report_schema import (
     PhaseReport,
     ValidationReport,
     finding_identity_key,
+    is_invalid_field_finding,
     merge_phase_findings,
     rewrite_written_paths,
 )
+from .problem_codes import FIELD_MISSING, RULE_FAILED, RULE_SKIPPED
 from .rules.readonly_model import (
     ReadOnlyModelProxy,
     _dump_with_vetted_serializers,
@@ -162,7 +164,7 @@ def check_public_mode_restrictions(raw_data: Any) -> list[str]:
                             stebbs_enabled = bool(parsed_enabled)
                     except (ValueError, TypeError):
                         # Defer malformed stebbs.enabled to rule applicability /
-                        # VALIDATOR.INVALID_FIELD_VALUE rather than masking it as an
+                        # the invalid_field_value finding rather than masking it as an
                         # experimental-feature notice.
                         stebbs_enabled = False
         else:
@@ -183,7 +185,7 @@ def check_public_mode_restrictions(raw_data: Any) -> list[str]:
             )
         except (ValueError, TypeError):
             # Defer invalid snow_use/snow values to rule applicability /
-            # VALIDATOR.INVALID_FIELD_VALUE rather than emitting policy notices.
+            # the invalid_field_value finding rather than emitting policy notices.
             snow_candidate = None
     else:
         try:
@@ -626,7 +628,7 @@ def _validate_suews_config_before_dump(
                     Issue(
                         phase=first_phase,
                         severity=SEVERITY_ERROR,
-                        code=f"{first_phase}.CONFIG_CONSISTENCY.INVALID_MODEL_STATE",
+                        code="config.invalid_state",
                         message=msg,
                         yaml_path=msg.partition(":")[0],
                         category="CONFIG_CONSISTENCY",
@@ -684,6 +686,15 @@ def _validate_suews_config_before_dump(
         "SENESCENCE_STATE_ERROR": "senescence_state_error",
         "NON_NULL_VALUE_ERROR": "non_null_value_error",
     }
+    # The problem each live check reports when it raises a plain error. A
+    # null value names its field (``NullValueError``) and is named by the
+    # field's read condition instead; the entry below covers a null check
+    # that names no field.
+    suffix_codes = {
+        "PROFILE_KEY_ERROR": "profile.bad_keys",
+        "SENESCENCE_STATE_ERROR": "value.invalid",
+        "NON_NULL_VALUE_ERROR": FIELD_MISSING,
+    }
     for code_suffix, validator in validators:
         if code_suffix == "PROFILE_KEY_ERROR" and has_profile_error:
             continue
@@ -700,7 +711,7 @@ def _validate_suews_config_before_dump(
                         Issue(
                             phase=first_phase,
                             severity=SEVERITY_ERROR,
-                            code=f"{first_phase}.CONFIG_CONSISTENCY.{code_suffix}",
+                            code=finding.code,
                             message=finding.message,
                             yaml_path=finding.path,
                             site_index=finding.site_index,
@@ -709,12 +720,21 @@ def _validate_suews_config_before_dump(
                         )
                     )
             else:
+                from ..core.field_errors import NullValueError, WrongTypeError  # ruff: ignore[import-outside-top-level]
+                from .read_conditions import absent_field_code  # ruff: ignore[import-outside-top-level]
+
                 msg = str(exc).strip() or f"{type(exc).__name__}: invalid configuration state"
                 issues.append(
                     Issue(
                         phase=first_phase,
                         severity=SEVERITY_ERROR,
-                        code=f"{first_phase}.CONFIG_CONSISTENCY.{code_suffix}",
+                        code=(
+                            absent_field_code(exc.path, unresolved=FIELD_MISSING)
+                            if isinstance(exc, NullValueError)
+                            else exc.code
+                            if isinstance(exc, WrongTypeError)
+                            else suffix_codes[code_suffix]
+                        ),
                         message=msg,
                         category="CONFIG_CONSISTENCY",
                         rule_id=_suffix_rule_ids.get(
@@ -849,7 +869,7 @@ def _load_source_in_memory(
                         Issue(
                             phase=first_phase,
                             severity=SEVERITY_ERROR,
-                            code=f"{first_phase}.CONFIG_CONSISTENCY.INVALID_MODEL_STATE",
+                            code="config.invalid_state",
                             message=(
                                 f"Could not serialise read-only config proxy safely: {exc}"
                                 if from_readonly_proxy
@@ -879,7 +899,7 @@ def _load_source_in_memory(
         if pre_dump_err is not None and (
             not recover_live
             or any(
-                issue._internal_code.endswith(".CONFIG_CONSISTENCY.INVALID_MODEL_STATE")
+                issue.code == "config.invalid_state"
                 and ": expected " in issue.message
                 for issue in pre_dump_err.issues
             )
@@ -908,7 +928,7 @@ def _load_source_in_memory(
                         Issue(
                             phase=first_phase,
                             severity=SEVERITY_ERROR,
-                            code=f"{first_phase}.CONFIG_CONSISTENCY.INVALID_MODEL_STATE",
+                            code="config.invalid_state",
                             message=f"Could not serialise SUEWSConfig: {exc}",
                             category="CONFIG_CONSISTENCY",
                             rule_id="invalid_model_state",
@@ -940,7 +960,7 @@ def _load_source_in_memory(
                         Issue(
                             phase=first_phase,
                             severity=SEVERITY_ERROR,
-                            code=f"{first_phase}.PIPELINE.FILE_NOT_FOUND",
+                            code="document.not_found",
                             message=f"File not found: {exc}",
                             category="PIPELINE",
                             rule_id="file_not_found",
@@ -959,7 +979,7 @@ def _load_source_in_memory(
                         Issue(
                             phase=first_phase,
                             severity=SEVERITY_ERROR,
-                            code=f"{first_phase}.PIPELINE.READ_ERROR",
+                            code="document.unreadable",
                             message=str(exc),
                             category="PIPELINE",
                             rule_id="read_error",
@@ -984,7 +1004,7 @@ def _load_source_in_memory(
                         Issue(
                             phase=first_phase,
                             severity=SEVERITY_ERROR,
-                            code=f"{first_phase}.PIPELINE.YAML_PARSE_ERROR",
+                            code="document.yaml_syntax",
                             message=f"Invalid YAML: {exc}",
                             yaml_path=getattr(exc, "path", None),
                             category="PIPELINE",
@@ -1011,7 +1031,7 @@ def _schema_refusal(first_phase: str, exc: ValueError, yaml_in: str | None) -> P
             Issue(
                 phase=first_phase,
                 severity=SEVERITY_ERROR,
-                code=f"{first_phase}.PIPELINE.SCHEMA_VERSION",
+                code="document.schema_unsupported",
                 message=str(exc),
                 yaml_path=getattr(exc, "key", "schema_version"),
                 category="PIPELINE",
@@ -1066,7 +1086,7 @@ def _convert_source_to_current(
             Issue(
                 phase=first_phase,
                 severity=SEVERITY_WARNING,
-                code=f"{first_phase}.PIPELINE.SCHEMA_CONVERTED",
+                code="document.schema_older",
                 message=notice,
                 yaml_path="schema_version",
                 category="PIPELINE",
@@ -1111,7 +1131,7 @@ def _graph_refusal(first_phase, exc: GraphError, entry: PreparedEntry | None = N
     issues = [Issue(
         phase=first_phase,
         severity=SEVERITY_ERROR,
-        code=f"{first_phase}.PIPELINE.INVALID_DOCUMENT",
+        code="document.invalid",
         message=str(exc),
         category="PIPELINE",
         verdict="needs_input",
@@ -1236,7 +1256,9 @@ def _preserve_ohm_winner(working, displaced: _Displaced, written) -> InvalidFiel
         value = include_qf_token(value)
         if value is None:
             return InvalidFieldValue(
-                displaced.authored, "expects a boolean or one of 'include'/'exclude'."
+                displaced.authored,
+                "expects a boolean or one of 'include'/'exclude'.",
+                code="scheme.unknown_name",
             )
     else:
         invalid = _check_physics_enum_entry(
@@ -1316,7 +1338,7 @@ def _spelling_clash_issues(
         Issue(
             phase=first_phase,
             severity=SEVERITY_ERROR,
-            code=f"{first_phase}.PIPELINE.SPELLING_CLASH",
+            code="field.spelling_clash",
             message=str(clash.error),
             yaml_path=clash.path,
             category="PIPELINE",
@@ -1448,7 +1470,7 @@ def _run_phase_a_in_memory(
                     Issue(
                         phase="A",
                         severity=SEVERITY_ERROR,
-                        code="A.PIPELINE.YAML_NOT_MAPPING",
+                        code="document.not_mapping",
                         message=(
                             "YAML root must be a mapping (got "
                             f"{type(raw_data).__name__})"
@@ -1491,7 +1513,7 @@ def _run_phase_a_in_memory(
                     Issue(
                         phase="A",
                         severity=SEVERITY_ERROR,
-                        code="A.PIPELINE.NORMALISATION_ERROR",
+                        code="document.normalisation_failed",
                         message=str(exc),
                         yaml_path="model.physics",
                         category="STRUCTURE",
@@ -1547,7 +1569,7 @@ def _run_phase_a_in_memory(
                     Issue(
                         phase="A",
                         severity=SEVERITY_ERROR,
-                        code="VALIDATOR.RULE_FAILED.VERTICAL_LAYER_DIMENSIONS",
+                        code=RULE_FAILED,
                         message=f"Could not work out which inputs are active: {exc}",
                         yaml_path="model.physics",
                         category="INTERNAL_ERROR",
@@ -1593,7 +1615,7 @@ def _run_phase_a_in_memory(
                         Issue(
                             phase="A",
                             severity=SEVERITY_ERROR,
-                            code="A.PIPELINE.DIMENSION_VALIDATION_ERROR",
+                            code=RULE_FAILED,
                             message=f"Invalid vertical layer structure: {exc}",
                             yaml_path="sites",
                             category="STRUCTURE",
@@ -1854,7 +1876,7 @@ def _run_phase_b_in_memory(
                     Issue(
                         phase="B",
                         severity=SEVERITY_ERROR,
-                        code="B.PIPELINE.YAML_NOT_MAPPING",
+                        code="document.not_mapping",
                         message=(
                             "YAML root must be a mapping (got "
                             f"{type(working_data).__name__})"
@@ -1924,6 +1946,7 @@ def _run_phase_b_in_memory(
                     message=start_failure_message(finding.rule_id, finding.message),
                     severity="ERROR",
                     category="INITIALIZATION",
+                    code=finding.code,
                     rule_id=finding.rule_id,
                 )
                 for finding in exc.findings
@@ -1937,6 +1960,7 @@ def _run_phase_b_in_memory(
                     message=start_failure_message(None, exc),
                     severity="ERROR",
                     category="INITIALIZATION",
+                    code="validator.init_failed",
                     rule_id="validation_initialization",
                 )
             ]
@@ -1954,7 +1978,7 @@ def _run_phase_b_in_memory(
     already_reported_paths = frozenset(
         r.path or r.parameter
         for r in validation_results
-        if r.code == "VALIDATOR.INVALID_FIELD_VALUE"
+        if is_invalid_field_finding(r)
     )
     adjustments = []
     suggestions = []
@@ -2118,7 +2142,7 @@ def build_experimental_feature_issues(
             Issue(
                 phase=phase,
                 severity=SEVERITY_ERROR,
-                code="MODE.PUBLIC.RESTRICTED_FEATURE",
+                code="scheme.experimental",
                 message=msg,
                 yaml_path="model.physics",
                 category="POLICY",
@@ -2131,7 +2155,7 @@ def build_experimental_feature_issues(
         Issue(
             phase=phase,
             severity=SEVERITY_WARNING,
-            code="MODE.DEV.EXPERIMENTAL_FEATURE",
+            code="scheme.experimental",
             message=f"{msg} (experimental feature enabled in dev mode)",
             yaml_path="model.physics",
             category="POLICY",
@@ -2235,7 +2259,7 @@ def _append_unreported_invalid_switches(
         canonical_switch_path(issue.yaml_path)
         for phase_rep in phases
         for issue in phase_rep.issues
-        if issue._internal_code == "VALIDATOR.INVALID_FIELD_VALUE" and issue.yaml_path
+        if is_invalid_field_finding(issue) and issue.yaml_path
     }
     missing = [
         exc
@@ -2318,7 +2342,7 @@ def _is_run_ready_completed(
         for issue in phase_rep.issues:
             if (
                 phase_a.RUNTIME_FORCING_WARNING in issue.message
-                or "RUNTIME" in issue._internal_code.upper()
+                or issue.code == "forcing.runtime_warning"
             ):
                 return False
     if isinstance(working_data, Mapping) and phase_a.forcing_file_is_runtime(
@@ -2392,7 +2416,7 @@ class ValidationEngine:
             cleanup_issue = Issue(
                 phase="C",
                 severity=SEVERITY_WARNING,
-                code="PIPELINE.CLEANUP_WARNING",
+                code="validator.cleanup_warning",
                 message=f"{staged.cleanup_warning}{evidence_note}",
                 category="PIPELINE",
                 rule_id="cleanup_warning",
@@ -2898,14 +2922,14 @@ def _append_engine_contract(
                 issue.yaml_path
                 for issue in reported
                 if issue.yaml_path and (
-                    issue._internal_code == "VALIDATOR.INVALID_FIELD_VALUE"
-                    or issue._internal_code.endswith(".INVALID_MODEL_STATE")
+                    is_invalid_field_finding(issue)
+                    or issue.code == "config.invalid_state"
                 )
             ],
             skipped_rule_ids=[
                 issue.rule_id
                 for issue in reported
-                if issue._internal_code.startswith("VALIDATOR.RULE_SKIPPED.")
+                if issue.code == RULE_SKIPPED
                 and issue.rule_id
             ],
             profile=profile,
@@ -2934,7 +2958,7 @@ def _append_engine_contract(
         substantive = [
             i
             for i in hits
-            if not i._internal_code.startswith("VALIDATOR.RULE_SKIPPED.")
+            if i.code != RULE_SKIPPED
         ]
         if rec.status == "skipped" and not substantive:
             reconciled.append(

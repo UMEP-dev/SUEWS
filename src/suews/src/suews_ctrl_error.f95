@@ -293,7 +293,7 @@ SUBROUTINE ErrorHint(errh, ProblemFile, VALUE, value2, valueI, modState)
       v4 = .TRUE.
       flag_continue_on_error = .TRUE.
    ELSEIF (errh == 21) THEN
-      text1 = 'Bad input for OHM/AnOHM storage heat flux calculation. Check qn, qn_Sn, qf for issues.'
+      text1 = 'Bad input for OHM storage heat flux calculation. Check qn, qn_Sn, qf for issues.'
       v1 = .TRUE.
    ELSEIF (errh == 28) THEN
       text1 = 'Processing in subroutine indicated has a problem, variables'

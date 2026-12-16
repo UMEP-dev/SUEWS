@@ -268,34 +268,6 @@
       "rationale": "OHM_coef_surface skips the soil-moisture term for paved, buildings and water. Native-run witness at 2d98689f87b (all_surfaces_baseline, storage_heat=1, wet and dry coefficients made distinct): setting the threshold to 0 or 1 on paved, bldgs and water left all outputs unchanged, while 0 on evetr, dectr, grass and bsoil moved QS. On those four surfaces with a positive soil store capacity an explicit null is rejected (gh#2309)."
     },
     {
-      "id": "anohm-params-inactive-non-anohm",
-      "anchors": [
-        "all_surfaces_baseline",
-        "co2_methods",
-        "snow_cold",
-        "spartacus_ehc_stebbs",
-        "observed_and_dyohm",
-        "irrigation_and_dls"
-      ],
-      "path_patterns": [
-        "sites[0].properties.land_cover.*.ch_anohm",
-        "sites[0].properties.land_cover.*.k_anohm",
-        "sites[0].properties.land_cover.*.rho_cp_anohm"
-      ],
-      "mutations": {
-        "bare_null": "dropped",
-        "wrapped_null": "null_or_empty"
-      },
-      "category": "inactive_optional",
-      "active_condition": "AnOHM thermal parameters are read only under storage_heat=3; no anchor runs AnOHM.",
-      "owner_issue": "#2363",
-      "related_issues": [
-        "#2309",
-        "#2001"
-      ],
-      "rationale": "Native-run witness at 2d98689f87b: perturbing ch_anohm, k_anohm and rho_cp_anohm on all seven surfaces left all outputs unchanged under storage_heat=1, while the same change moved QS and fluxes under storage_heat=3 (four January days). Under storage_heat=3 an explicit null is rejected (gh#2309)."
-    },
-    {
       "id": "ohm-coef-inactive-ehc",
       "anchors": [
         "spartacus_ehc_stebbs"

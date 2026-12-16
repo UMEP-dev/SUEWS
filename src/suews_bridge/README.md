@@ -131,7 +131,7 @@ parameter, see [dev-ref/RUST_BRIDGE_ADD_PARAMETER.md](../../dev-ref/RUST_BRIDGE_
   `src/checkpoint.rs::suews_checkpoint_to_json` emits a schema-version-4 JSON
   envelope containing both `timer` (`dt_since_start`, `tstep`) and all 13
   `state` members (`src/suews_state.rs`).
-- On restart, `suews_checkpoint_from_json` requires schema version 4, a valid
+- On restart, `suews_checkpoint_from_json` requires schema version 5, a valid
   elapsed timer and the complete 13-member state set; it rejects legacy
   state-only envelopes, missing members and `+/-Inf` while preserving `NaN` as
   JSON `null` for inactive-state sentinels. On the Python side,

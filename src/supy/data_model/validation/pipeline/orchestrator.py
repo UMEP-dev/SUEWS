@@ -99,9 +99,6 @@ def detect_pydantic_defaults(
     # Internal parameters that are not used by SUEWS and should not be reported to users
     # These are typically legacy parameter names or unused model components
     INTERNAL_UNUSED_PARAMS = [
-        "ch_anohm",
-        "rho_cp_anohm",
-        "k_anohm",  # Unused ANOHM (Analytical OHM) parameters
         "_yaml_path",
         "_auto_generate_annotated",
         "_yaml_raw",  # Raw-YAML snapshot stored as a Pydantic extra (gh#1333 follow-up).

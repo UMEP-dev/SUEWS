@@ -3,10 +3,6 @@ module module_type_surface
       nsurf
    implicit none
 
-   ! AnOHM calendar-day buffer sizing (single definition; also USEd by the driver)
-   INTEGER, PARAMETER, PUBLIC :: ANOHM_MAX_SAMPLES = 48 ! max hourly samples held per day
-   INTEGER, PARAMETER, PUBLIC :: ANOHM_MIN_VALID_SAMPLES = 6 ! min valid samples to diagnose coefficients
-
    TYPE, PUBLIC :: LUMPS_PRM
       REAL(KIND(1D0)) :: rain_cover = 0.0D0 ! limit when surface totally covered with water for LUMPS [mm]
       REAL(KIND(1D0)) :: rain_max_res = 0.0D0 ! maximum water bucket reservoir. Used for LUMPS surface wetness control. [mm]
@@ -22,9 +18,6 @@ module module_type_surface
    END TYPE OHM_COEF_LC
 
    TYPE, PUBLIC :: OHM_PRM
-      REAL(KIND(1D0)) :: ch_anohm = 0.0D0 ! Bulk transfer coefficient for this surface to use in AnOHM [J m-3 K-1]
-      REAL(KIND(1D0)) :: cp_anohm = 0.0D0 ! Volumetric heat capacity for this surface to use in AnOHM  [J m-3 K-1]
-      REAL(KIND(1D0)) :: kk_anohm = 0.0D0 ! Thermal conductivity for this surface to use in AnOHM [W m-1 K-1]
       REAL(KIND(1D0)) :: ohm_threshsw = 0.0D0 ! Temperature threshold determining whether summer/winter OHM coefficients are applied [degC]
       REAL(KIND(1D0)) :: ohm_threshwd = 0.0D0 ! Soil moisture threshold determining whether wet/dry OHM coefficients are applied [degC]
       TYPE(OHM_COEF_LC), DIMENSION(3) :: ohm_coef_lc
@@ -37,9 +30,9 @@ module module_type_surface
       REAL(KIND(1D0)), DIMENSION(nsurf) :: dqndt_surf = 0.0D0 ! rate of change of net radiation [W m-2 h-1]
       REAL(KIND(1D0)) :: qn_s_av = 0.0D0 ! weighted average of qn over snow [W m-2]
       REAL(KIND(1D0)) :: dqnsdt = 0.0D0 ! Rate of change of net radiation [W m-2 h-1]
-      REAL(KIND(1D0)) :: a1 = 0.0D0 !AnOHM coefficients of grid [-]
-      REAL(KIND(1D0)) :: a2 = 0.0D0 ! AnOHM coefficients of grid [h]
-      REAL(KIND(1D0)) :: a3 = 0.0D0 !AnOHM coefficients of grid [W m-2]
+      REAL(KIND(1D0)) :: a1 = 0.0D0 ! OHM coefficients of grid [-]
+      REAL(KIND(1D0)) :: a2 = 0.0D0 ! OHM coefficients of grid [h]
+      REAL(KIND(1D0)) :: a3 = 0.0D0 ! OHM coefficients of grid [W m-2]
       REAL(KIND(1D0)) :: t2_prev = 0.0D0 ! previous day midnight air temperature [degC]
       REAL(KIND(1D0)) :: ws_rav = 0.0D0 ! running average of wind speed [m s-1]
       REAL(KIND(1D0)), DIMENSION(nsurf):: qn_rav = 0.0D0 ! running average of net radiation [W m-2]
@@ -68,34 +61,8 @@ module module_type_surface
       ! in this run; the dynamic coefficients above have been computed.
       LOGICAL :: t2_prev_ready = .FALSE.
       LOGICAL :: dyn_coef_ready = .FALSE.
-      ! AnOHM (StorageHeatMethod=3) two-calendar-day forcing buffers:
-      ! `working_*` accumulates the day in progress; `coeff_*` holds the most
-      ! recently completed day that AnOHM diagnoses coefficients from. This
-      ! removes the legacy future-data (MetForcingData_grid) dependency.
-      INTEGER :: anohm_working_day = -999
-      INTEGER :: anohm_working_count = 0
-      REAL(KIND(1D0)), DIMENSION(ANOHM_MAX_SAMPLES) :: anohm_working_tHr = -999.0D0
-      REAL(KIND(1D0)), DIMENSION(ANOHM_MAX_SAMPLES) :: anohm_working_sd = -999.0D0
-      REAL(KIND(1D0)), DIMENSION(ANOHM_MAX_SAMPLES) :: anohm_working_ta = -999.0D0
-      REAL(KIND(1D0)), DIMENSION(ANOHM_MAX_SAMPLES) :: anohm_working_rh = -999.0D0
-      REAL(KIND(1D0)), DIMENSION(ANOHM_MAX_SAMPLES) :: anohm_working_pres = -999.0D0
-      REAL(KIND(1D0)), DIMENSION(ANOHM_MAX_SAMPLES) :: anohm_working_ws = -999.0D0
-      REAL(KIND(1D0)), DIMENSION(ANOHM_MAX_SAMPLES) :: anohm_working_ah = -999.0D0
-      INTEGER :: anohm_coeff_day = -999
-      INTEGER :: anohm_coeff_count = 0
-      LOGICAL :: anohm_coeff_ready = .FALSE.
-      REAL(KIND(1D0)), DIMENSION(ANOHM_MAX_SAMPLES) :: anohm_coeff_tHr = -999.0D0
-      REAL(KIND(1D0)), DIMENSION(ANOHM_MAX_SAMPLES) :: anohm_coeff_sd = -999.0D0
-      REAL(KIND(1D0)), DIMENSION(ANOHM_MAX_SAMPLES) :: anohm_coeff_ta = -999.0D0
-      REAL(KIND(1D0)), DIMENSION(ANOHM_MAX_SAMPLES) :: anohm_coeff_rh = -999.0D0
-      REAL(KIND(1D0)), DIMENSION(ANOHM_MAX_SAMPLES) :: anohm_coeff_pres = -999.0D0
-      REAL(KIND(1D0)), DIMENSION(ANOHM_MAX_SAMPLES) :: anohm_coeff_ws = -999.0D0
-      REAL(KIND(1D0)), DIMENSION(ANOHM_MAX_SAMPLES) :: anohm_coeff_ah = -999.0D0
-      REAL(KIND(1D0)), DIMENSION(nsurf) :: anohm_a1_surf = -999.0D0
-      REAL(KIND(1D0)), DIMENSION(nsurf) :: anohm_a2_surf = -999.0D0
-      REAL(KIND(1D0)), DIMENSION(nsurf) :: anohm_a3_surf = -999.0D0
       ! flag for iteration safety - NO: OHM_dqndt_cal advances running-mean radiation
-      ! history and DyOHM/AnOHM update running averages once per timestep, not per inner pass.
+      ! history and DyOHM updates running averages once per timestep, not per inner pass.
       LOGICAL :: iter_safe = .FALSE.
    END TYPE OHM_STATE
 

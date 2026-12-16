@@ -28,7 +28,14 @@ use serde_json::{json, Map, Value};
 /// day boundary from the elapsed timer instead of carrying a latch. Legacy
 /// version-2 and version-3 envelopes are rejected rather than read with extra
 /// keys ignored, so that a version mismatch stays visible.
-pub const SUEWS_CHECKPOINT_SCHEMA_VERSION: u32 = 4;
+///
+/// Version 5 (gh#2907) dropped the AnOHM rolling-window buffers from
+/// `state.ohm_state` when AnOHM was retired; version-4 envelopes carry them
+/// and are rejected with [`BridgeError::LegacyAnohmCheckpoint`], which says why.
+pub const SUEWS_CHECKPOINT_SCHEMA_VERSION: u32 = 5;
+
+/// Last checkpoint schema version that carried the AnOHM buffers (gh#2907).
+const LEGACY_ANOHM_CHECKPOINT_SCHEMA_VERSION: u64 = 4;
 
 /// Elapsed timing metadata carried alongside model state across restart
 /// boundaries.
@@ -112,7 +119,7 @@ pub fn suews_checkpoint_to_json(
     })
 }
 
-/// Deserialise and validate a schema-version-4 JSON checkpoint envelope.
+/// Deserialise and validate a current-schema-version JSON checkpoint envelope.
 ///
 /// Rejects legacy version-1 state-only payloads with
 /// [`BridgeError::LegacyCheckpointMissingTimer`], unknown schema versions with
@@ -136,6 +143,9 @@ pub fn suews_checkpoint_from_json(json_text: &str) -> Result<SuewsCheckpointData
         .get("checkpoint_schema_version")
         .and_then(Value::as_u64)
         .ok_or_else(|| invalid_envelope("checkpoint_schema_version must be an integer"))?;
+    if version == LEGACY_ANOHM_CHECKPOINT_SCHEMA_VERSION {
+        return Err(BridgeError::LegacyAnohmCheckpoint);
+    }
     if version != u64::from(SUEWS_CHECKPOINT_SCHEMA_VERSION) {
         return Err(BridgeError::UnsupportedCheckpointVersion {
             found: version,
@@ -252,12 +262,19 @@ mod tests {
             }
         );
 
-        let future = suews_checkpoint_from_json(r#"{"checkpoint_schema_version":5}"#)
+        let legacy_v4 = suews_checkpoint_from_json(r#"{"checkpoint_schema_version":4}"#)
+            .expect_err(
+                "legacy v4 checkpoints carrying AnOHM buffers (gh#2907) should be rejected",
+            );
+        assert_eq!(legacy_v4, BridgeError::LegacyAnohmCheckpoint);
+        assert!(legacy_v4.to_string().contains("AnOHM"));
+
+        let future = suews_checkpoint_from_json(r#"{"checkpoint_schema_version":6}"#)
             .expect_err("future checkpoint versions should be rejected");
         assert_eq!(
             future,
             BridgeError::UnsupportedCheckpointVersion {
-                found: 5,
+                found: 6,
                 expected: SUEWS_CHECKPOINT_SCHEMA_VERSION,
             }
         );

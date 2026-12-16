@@ -514,13 +514,13 @@ def test_reverse_pack_audit_rejects_dropped_ohm_field_and_stale_exclusion(
     shutil.copy2(gen.CAPI_DIR / "stebbs_state.f95", tmp_path / "stebbs_state.f95")
     orig_ohm = (gen.CAPI_DIR / "ohm.f95").read_text(encoding="utf-8")
     mutated_ohm = orig_ohm.replace(
-        "flat(idx) = merge(1.0_c_double, 0.0_c_double, state%anohm_coeff_ready); idx = idx + 1",
-        "! dropped: anohm_coeff_ready",
+        "flat(idx) = merge(1.0_c_double, 0.0_c_double, state%iter_safe); idx = idx + 1",
+        "! dropped: iter_safe",
     )
     assert mutated_ohm != orig_ohm
     (tmp_path / "ohm.f95").write_text(mutated_ohm, encoding="utf-8")
     with pytest.raises(
-        gen.CoverageInventoryError, match=r"OHM_STATE%anohm_coeff_ready"
+        gen.CoverageInventoryError, match=r"OHM_STATE%iter_safe"
     ):
         gen.audit_reverse_packers(tmp_path, types_by_lower, leaves_by_type)
 

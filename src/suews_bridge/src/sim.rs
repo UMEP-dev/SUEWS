@@ -1124,8 +1124,8 @@ fn apply_and_validate_checkpoint(
     // A saved state owns its envelope profile, even if its elapsed timer was
     // reset externally. The configuration-start option must never replace it.
     run_cfg.config.control_ehc_initial_profile = false;
-    // `iter_safe` describes the OHM state type, not the model state: OHM, AnOHM
-    // and DyOHM histories must be reset on every inner surface-temperature
+    // `iter_safe` describes the OHM state type, not the model state: OHM and
+    // DyOHM histories must be reset on every inner surface-temperature
     // pass. Checkpoints written before that was fixed carry `iter_safe = true`,
     // which would silently switch the reset off on resume, so the stored flag
     // is ignored here.

@@ -7,8 +7,8 @@ use crate::ohm_prm::{ohm_prm_field_names, OhmPrm};
 use crate::soil::{soil_prm_field_names, SoilPrm};
 use crate::water_dist::{water_dist_prm_field_names, WaterDistPrm};
 
-pub const LC_GRASS_PRM_FLAT_LEN: usize = 57;
-pub const LC_GRASS_PRM_SCHEMA_VERSION: u32 = 2;
+pub const LC_GRASS_PRM_FLAT_LEN: usize = 54;
+pub const LC_GRASS_PRM_SCHEMA_VERSION: u32 = 3;
 
 pub type LcGrassPrmSchema = crate::codec::SimpleSchema;
 
@@ -60,15 +60,15 @@ impl LcGrassPrm {
             emis: flat[1],
             alb_min: flat[2],
             alb_max: flat[3],
-            ohm: OhmPrm::from_flat(&flat[4..21])?,
-            soil: SoilPrm::from_flat(&flat[21..24])?,
-            state_limit: flat[24],
-            irrfracgrass: flat[25],
-            wet_threshold: flat[26],
-            bioco2: BioCo2Prm::from_flat(&flat[27..35])?,
-            max_conductance: flat[35],
-            lai: LaiPrm::from_flat(&flat[36..49])?,
-            waterdist: WaterDistPrm::from_flat(&flat[49..57])?,
+            ohm: OhmPrm::from_flat(&flat[4..18])?,
+            soil: SoilPrm::from_flat(&flat[18..21])?,
+            state_limit: flat[21],
+            irrfracgrass: flat[22],
+            wet_threshold: flat[23],
+            bioco2: BioCo2Prm::from_flat(&flat[24..32])?,
+            max_conductance: flat[32],
+            lai: LaiPrm::from_flat(&flat[33..46])?,
+            waterdist: WaterDistPrm::from_flat(&flat[46..54])?,
         })
     }
 
@@ -217,10 +217,10 @@ mod tests {
 
         let flat = state.to_flat();
         assert_eq!(flat.len(), LC_GRASS_PRM_FLAT_LEN);
-        assert!((flat[47] - 144.75).abs() < 1.0e-12);
-        assert!((flat[48] - (-288.125)).abs() < 1.0e-12);
-        assert!((flat[49] - 0.375).abs() < 1.0e-12);
-        assert!((flat[56] - 0.625).abs() < 1.0e-12);
+        assert!((flat[44] - 144.75).abs() < 1.0e-12);
+        assert!((flat[45] - (-288.125)).abs() < 1.0e-12);
+        assert!((flat[46] - 0.375).abs() < 1.0e-12);
+        assert!((flat[53] - 0.625).abs() < 1.0e-12);
 
         let recovered = LcGrassPrm::from_flat(&flat).expect("flat decode should succeed");
         assert_eq!(recovered, state);

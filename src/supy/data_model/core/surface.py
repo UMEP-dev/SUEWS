@@ -1,4 +1,3 @@
-from .df_column_renames import ANOHM_COLUMNS
 from .field_names import bridge_columns, unguarded_renames
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
@@ -312,10 +311,9 @@ def normalise_vertical_layer_optical_keys_in_raw_config(
     return normalised, []
 
 
-# Storage heat methods that run OHM: OHM, AnOHM (its spin-up), DyOHM, STEBBS
-# and DyOHM-building. All of them read the static OHM coefficients: DyOHM and
+# Storage heat methods that run OHM: OHM, DyOHM, STEBBS and DyOHM-building. All of them read the static OHM coefficients: DyOHM and
 # STEBBS until their running means cover a full day (gh#2810).
-OHM_STORAGE_HEAT = ("ohm", "anohm", "dyohm", "stebbs", "dyohm_building")
+OHM_STORAGE_HEAT = ("ohm", "dyohm", "stebbs", "dyohm_building")
 
 
 def _water_distribution_fields(surface: str) -> dict:
@@ -701,33 +699,6 @@ class SurfaceProperties(DataModelBase):
         json_schema_extra={"unit": "1", "display_name": "Emissivity"},
         default=0.95,
     )
-    ch_anohm: Optional[FlexibleRefValue(float)] = Field(
-        default=0.0,
-        description="Bulk transfer coefficient for this surface. Option: AnOHM",
-        json_schema_extra={
-            "unit": "J m-3 K-1",
-            "display_name": "ANOHM Bulk Transfer Coefficient",
-            "internal_only": True,
-        },
-    )
-    rho_cp_anohm: Optional[FlexibleRefValue(float)] = Field(
-        default=1200.0,
-        description="Volumetric heat capacity for this surface to use in AnOHM",
-        json_schema_extra={
-            "unit": "J m-3 K-1",
-            "display_name": "ANOHM Volumetric Heat Capacity",
-            "internal_only": True,
-        },
-    )
-    k_anohm: Optional[FlexibleRefValue(float)] = Field(
-        default=0.4,
-        description="Thermal conductivity for this surface to use in AnOHM",
-        json_schema_extra={
-            "unit": "W m-1 K-1",
-            "display_name": "ANOHM Thermal Conductivity",
-            "internal_only": True,
-        },
-    )
     ohm_threshold_summer_winter: Optional[FlexibleRefValue(float)] = Field(
         default=0.0,
         description="Summer/winter threshold based on temperature for OHM calculation",
@@ -947,13 +918,10 @@ class SurfaceProperties(DataModelBase):
         surf_name = self.get_surface_name()
         cols = {("gridiv", "0"): grid_id}
 
-        col_by_field = {**ANOHM_COLUMNS, **bridge_columns("SurfaceProperties")}
+        col_by_field = dict(bridge_columns("SurfaceProperties"))
         surface_df_fields = (
             "sfr",
             "emis",
-            "ch_anohm",
-            "rho_cp_anohm",
-            "k_anohm",
             "ohm_coef",
             "ohm_threshold_summer_winter",
             "ohm_threshold_wet_dry",
@@ -1016,10 +984,6 @@ class SurfaceProperties(DataModelBase):
                     )
                     if fc_val is not None:
                         cols[(col_name, f"({surf_idx},)")] = fc_val
-            elif field_name in {"rho_cp_anohm", "ch_anohm", "k_anohm"}:
-                value = getattr(self, field_name)
-                value = value.value if isinstance(value, RefValue) else value
-                cols[(col_name, f"({surf_idx},)")] = value
             else:
                 value = getattr(self, field_name)
                 if value is not None:
@@ -1071,13 +1035,10 @@ class SurfaceProperties(DataModelBase):
         # (DataFrame column name, Python field name) pairs derived from the
         # ledger bridge column view.
 
-        col_by_field = {**ANOHM_COLUMNS, **bridge_columns("SurfaceProperties")}
+        col_by_field = dict(bridge_columns("SurfaceProperties"))
         surface_df_fields = (
             "sfr",
             "emis",
-            "ch_anohm",
-            "rho_cp_anohm",
-            "k_anohm",
             "ohm_coef",
             "ohm_threshold_summer_winter",
             "ohm_threshold_wet_dry",
@@ -1143,9 +1104,6 @@ class SurfaceProperties(DataModelBase):
                     property_values[field_name] = None
                 else:
                     property_values[field_name] = RefValue(value)
-            elif field_name in {"rho_cp_anohm", "ch_anohm", "k_anohm"}:
-                value = df.loc[grid_id, (col_name, f"({surf_idx},)")]
-                property_values[field_name] = RefValue(value)
             else:
                 # Check if column exists (for backwards compatibility with old tables)
                 col_key = (col_name, f"({surf_idx},)")

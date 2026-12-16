@@ -309,6 +309,12 @@ def test_loader_rename_tables_match_dev24_field_renames_pair_for_pair():
                 cur = merged[cur]
             if cur != key:
                 expected_resolved[key] = cur
+        # A field retired since (AnOHM's three, gh#2907) takes its old
+        # spellings with it: the loader no longer renames them to anything.
+        retired_now = fn.retired(cls_name)
+        expected_resolved = {
+            old: new for old, new in expected_resolved.items() if new not in retired_now
+        }
 
         actual_merged: dict[str, str] = {}
         for base in reversed(cls.__mro__):

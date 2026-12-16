@@ -23,7 +23,7 @@ import warnings
 # between releases bumps the dev counter instead of consuming a new
 # CalVer label. The 2026.5 cycle (dev1..dev14) was collapsed to the
 # plain `2026.5` label in the 2026.6.5 release PR.
-CURRENT_SCHEMA_VERSION = "2026.6.dev29"
+CURRENT_SCHEMA_VERSION = "2026.6.dev30"
 
 # Schema version history and descriptions.
 #
@@ -427,6 +427,16 @@ SCHEMA_VERSIONS: dict[str, str] = {
         "values; inactive z0m_in/zdm_in/pipecapacity/runofftowater remain "
         "omissible. The (2026.6.dev28 -> 2026.6.dev29) migration preserves "
         "authored fields unchanged without fabricating site coordinates."
+    ),
+    "2026.6.dev30": (
+        "Retire AnOHM, storage-heat method 3 (#2907). The kernel no longer "
+        "has an AnOHM branch; storage_heat 3 (or its anohm / s17 tokens) "
+        "stays a recognised value but is refused at validation with a "
+        "message naming OHM (1), EHC (5) and DyOHM (6). The land-cover "
+        "fields ch_anohm, rho_cp_anohm and k_anohm, read only by AnOHM, are "
+        "removed. The (2026.6.dev29 -> 2026.6.dev30) migration drops them "
+        "with an explicit log and warns when the configuration selects "
+        "method 3; output for every other method is unchanged."
     ),
 }
 

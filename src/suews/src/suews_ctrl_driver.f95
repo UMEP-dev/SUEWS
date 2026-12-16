@@ -18,7 +18,7 @@ MODULE module_ctrl_driver
       RSL_LEVEL_BASIC, RSL_LEVEL_DETAILED, RSL_LEVEL_NONE, &
       emissions_has_co2, emissions_qf_basis, &
       emissions_qf_detailed, emissions_uses_bioco2, &
-      OHM_QF_EXCLUDE, OHM_QF_INCLUDE, SHM_ANOHM, SHM_DYOHM, &
+      OHM_QF_EXCLUDE, OHM_QF_INCLUDE, SHM_DYOHM, &
       SHM_DYOHM_BUILDING, SHM_EHC, SHM_OBSERVED, SHM_OHM, &
       SHM_STEBBS, STEBBS_DEFAULT, STEBBS_PROVIDED
    ! only the following immutable objects are imported:
@@ -34,8 +34,6 @@ MODULE module_ctrl_driver
                             ROUGHNESS_STATE, solar_State, atm_state, flag_STATE, &
                             SUEWS_STATE, SUEWS_DEBUG, STEBBS_STATE, BUILDING_ARCHETYPE_PRM, STEBBS_PRM, STEBBS_BLDG, &
                             output_line
-   USE module_type_surface, ONLY: ANOHM_MAX_SAMPLES, ANOHM_MIN_VALID_SAMPLES
-   USE module_phys_anohm, ONLY: AnOHM
    USE module_util_meteo, ONLY: RH2qa, qa2RH
    USE module_phys_atmmoiststab, ONLY: cal_AtmMoist, cal_Stab, stab_psi_heat, stab_psi_mom, &
                                      SUEWS_update_atmState, relax_zl, stability_scales, &
@@ -2356,20 +2354,13 @@ CONTAINS
 
       REAL(KIND(1D0)) :: state_id(nsurf) ! wetness status [mm]
 
-      REAL(KIND(1D0)), DIMENSION(nsurf) :: emis ! emissivity [-]
-      REAL(KIND(1D0)), DIMENSION(nsurf) :: cpAnOHM ! heat capacity [J m-3 K-1]
-      REAL(KIND(1D0)), DIMENSION(nsurf) :: kkAnOHM ! thermal conductivity [W m-1 K-1]
-      REAL(KIND(1D0)), DIMENSION(nsurf) :: chAnOHM ! bulk transfer coef [J m-3 K-1]
-      REAL(KIND(1D0)), DIMENSION(nsurf) :: moist_surf ! normalised soil moisture state [-]
-      INTEGER :: is_anohm ! surface loop index for AnOHM moisture mapping
-
       REAL(KIND(1D0)), DIMENSION(27), INTENT(out) :: dataOutLineESTM !data output from ESTM
       REAL(KIND(1D0)), DIMENSION(ncolumnsDataOutSTEBBS - 5), INTENT(out) :: dataOutLineSTEBBS !data output from STEBBS
 
       ! internal use arrays
       REAL(KIND(1D0)) :: Tair_mav_5d ! Tair_mav_5d=HDD(id-1,4) HDD at the begining of today (id-1)
       REAL(KIND(1D0)) :: qn_use ! qn used in OHM calculations [W m-2]
-      ! Local copies avoid Fortran 2018 15.5.2.13 INTENT(IN)/INTENT(OUT) aliasing in OHM and AnOHM
+      ! Local copies avoid Fortran 2018 15.5.2.13 INTENT(IN)/INTENT(OUT) aliasing in OHM
       REAL(KIND(1D0)) :: qn_av_prev_ohm, dqndt_prev_ohm
       REAL(KIND(1D0)), DIMENSION(nsurf) :: qn_surfs_prev_ohm, dqndt_surf_prev_ohm
       REAL(KIND(1D0)) :: qn_s_av_prev_ohm, dqnsdt_prev_ohm
@@ -2459,8 +2450,6 @@ CONTAINS
             t2_prev => ohmState%t2_prev, &
             ws_rav => ohmState%ws_rav, &
             qn_rav => ohmState%qn_rav, &
-            alb => phenState%alb, &
-            StoreDrainPrm => phenState%storage_drain_params, &
             id => clock%timer%id, &
             tstep => clock%timer%tstep, &
             dt_since_start => clock%timer%dt_since_start &
@@ -2635,37 +2624,6 @@ CONTAINS
                SoilStoreCap(6) = bsoilPrm%soil%soil_store_capacity
                SoilStoreCap(7) = waterPrm%soil%soil_store_capacity
 
-               emis(1) = pavedPrm%emis
-               emis(2) = bldgPrm%emis
-               emis(3) = evetrPrm%emis
-               emis(4) = dectrPrm%emis
-               emis(5) = grassPrm%emis
-               emis(6) = bsoilPrm%emis
-               emis(7) = waterPrm%emis
-
-               cpAnOHM(1) = pavedPrm%ohm%cp_anohm
-               cpAnOHM(2) = bldgPrm%ohm%cp_anohm
-               cpAnOHM(3) = evetrPrm%ohm%cp_anohm
-               cpAnOHM(4) = dectrPrm%ohm%cp_anohm
-               cpAnOHM(5) = grassPrm%ohm%cp_anohm
-               cpAnOHM(6) = bsoilPrm%ohm%cp_anohm
-               cpAnOHM(7) = waterPrm%ohm%cp_anohm
-
-               kkAnOHM(1) = pavedPrm%ohm%kk_anohm
-               kkAnOHM(2) = bldgPrm%ohm%kk_anohm
-               kkAnOHM(3) = evetrPrm%ohm%kk_anohm
-               kkAnOHM(4) = dectrPrm%ohm%kk_anohm
-               kkAnOHM(5) = grassPrm%ohm%kk_anohm
-               kkAnOHM(6) = bsoilPrm%ohm%kk_anohm
-               kkAnOHM(7) = waterPrm%ohm%kk_anohm
-
-               chAnOHM(1) = pavedPrm%ohm%ch_anohm
-               chAnOHM(2) = bldgPrm%ohm%ch_anohm
-               chAnOHM(3) = evetrPrm%ohm%ch_anohm
-               chAnOHM(4) = dectrPrm%ohm%ch_anohm
-               chAnOHM(5) = grassPrm%ohm%ch_anohm
-               chAnOHM(6) = bsoilPrm%ohm%ch_anohm
-               chAnOHM(7) = waterPrm%ohm%ch_anohm
 
                ! WRITE (*, *) 'OHM_coef = ', OHM_coef
 
@@ -2748,19 +2706,11 @@ CONTAINS
                   qn_use = qn
                END IF
 
-               IF (StorageHeatMethod == SHM_ANOHM) THEN
-                  ! Promote any completed calendar-day buffer before AnOHM dispatch so
-                  ! day-rollover steps diagnose the new day's coefficients consistently
-                  ! on every pass and leave live coefficients in checkpoints.
-                  CALL anohm_rollover_if_needed(clock, ohmState)
-               END IF
-
                IF (StorageHeatMethod == SHM_OBSERVED) THEN !Use observed QS
                   qs = qs_obs
 
                ELSEIF (StorageHeatMethod == SHM_OHM .OR. StorageHeatMethod == SHM_DYOHM .OR. StorageHeatMethod == SHM_STEBBS .OR. &
-                       StorageHeatMethod == SHM_DYOHM_BUILDING .OR. &
-                       (StorageHeatMethod == SHM_ANOHM .AND. .NOT. ohmState%anohm_coeff_ready)) THEN !OHM, or AnOHM spin-up fallback
+                       StorageHeatMethod == SHM_DYOHM_BUILDING) THEN !OHM
                   Tair_mav_5d = HDD_id(10)
                   IF (Diagnose == 1) WRITE (*, *) 'Calling OHM...'
                   qn_av_prev_ohm = ohmState%qn_av
@@ -2814,43 +2764,6 @@ CONTAINS
                      QS_wall = QS_surf(2)
 
                   END IF
-
-                  ! AnOHM (StorageHeatMethod=3): coefficients diagnosed from the
-                  ! most recently completed day held in the calendar-day buffer, so no
-                  ! future forcing data is required. During spin-up (buffer not
-                  ! ready) the OHM branch above produces QS instead.
-               ELSEIF (StorageHeatMethod == SHM_ANOHM) THEN
-                  DO is_anohm = 1, nsurf
-                     IF (StoreDrainPrm(6, is_anohm) > 0.0D0) THEN
-                        moist_surf(is_anohm) = MAX(0.0D0, MIN(1.0D0, state_id(is_anohm)/StoreDrainPrm(6, is_anohm)))
-                     ELSE
-                        moist_surf(is_anohm) = 0.0D0
-                     END IF
-                  END DO
-
-                  IF (Diagnose == 1) WRITE (*, *) 'Calling AnOHM...'
-                  qn_av_prev_ohm = ohmState%qn_av
-                  dqndt_prev_ohm = ohmState%dqndt
-                  CALL AnOHM( &
-                     tstep, dt_since_start, &
-                     qn_use, qn_av_prev_ohm, dqndt_prev_ohm, &
-                     ohmState%anohm_coeff_sd(1:ohmState%anohm_coeff_count), &
-                     ohmState%anohm_coeff_ta(1:ohmState%anohm_coeff_count), &
-                     ohmState%anohm_coeff_rh(1:ohmState%anohm_coeff_count), &
-                     ohmState%anohm_coeff_pres(1:ohmState%anohm_coeff_count), &
-                     ohmState%anohm_coeff_ws(1:ohmState%anohm_coeff_count), &
-                     ohmState%anohm_coeff_ah(1:ohmState%anohm_coeff_count), &
-                     ohmState%anohm_coeff_tHr(1:ohmState%anohm_coeff_count), &
-                     moist_surf, &
-                     alb, emis, cpAnOHM, kkAnOHM, chAnOHM, &
-                     sfr_surf, nsurf, &
-                     ohmState%anohm_a1_surf, ohmState%anohm_a2_surf, ohmState%anohm_a3_surf, &
-                     ohmState%qn_av, ohmState%dqndt, &
-                     a1, a2, a3, qs, deltaQi, &
-                     modState)
-                  QS_surf = qs
-                  QS_roof = qs
-                  QS_wall = qs
 
                ELSEIF (StorageHeatMethod == SHM_EHC) THEN
                   IF (Diagnose == 1) WRITE (*, *) 'Calling extended ESTM...'
@@ -2919,7 +2832,8 @@ CONTAINS
                   ! PRINT *, ''
 
                ELSE
-                  ! No scheme behind this value: ESTM (4) is disabled (GH#1802, see
+                  ! No scheme behind this value: AnOHM (3) was retired (GH#2907),
+                  ! ESTM (4) is disabled (GH#1802, see
                   ! dev-ref/ESTM_REACTIVATION.md to bring it back) and
                   ! 14 never reached the data model. A caller that bypasses the data
                   ! model must be refused here rather than run on with QS = -999.
@@ -2927,7 +2841,7 @@ CONTAINS
                   CALL set_supy_error( &
                      106, &
                      'SUEWS_cal_Qs: StorageHeatMethod '//TRIM(str_storage_heat)// &
-                     ' is not available; use OHM (1), AnOHM (3), EHC (5), DyOHM (6), '// &
+                     ' is not available; use OHM (1), EHC (5), DyOHM (6), '// &
                      'STEBBS (7) or DyOHM_BUILDING (8)')
                   RETURN
                END IF
@@ -2936,109 +2850,6 @@ CONTAINS
       END ASSOCIATE
 
    END SUBROUTINE SUEWS_cal_Qs
-!=======================================================================
-
-   SUBROUTINE anohm_rollover_if_needed(clock, ohmState)
-      ! AnOHM (StorageHeatMethod=3): at a day change, promote the just-completed
-      ! working buffer into the coeff buffer and flag readiness once enough
-      ! samples are present. Replaces the legacy future-data forcing dependency.
-      TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
-      TYPE(OHM_STATE), INTENT(INOUT) :: ohmState
-
-      IF (ohmState%anohm_working_day == -999) THEN
-         ohmState%anohm_working_day = clock%timer%id
-      END IF
-
-      IF (clock%timer%id /= ohmState%anohm_working_day) THEN
-         ! Coefficients belong to the previous coeff buffer. Invalidate them
-         ! before promoting a different completed calendar day.
-         ohmState%anohm_a1_surf = -999.0D0
-         ohmState%anohm_a2_surf = -999.0D0
-         ohmState%anohm_a3_surf = -999.0D0
-
-         IF (ohmState%anohm_working_count > 0) THEN
-            ohmState%anohm_coeff_tHr = ohmState%anohm_working_tHr
-            ohmState%anohm_coeff_sd = ohmState%anohm_working_sd
-            ohmState%anohm_coeff_ta = ohmState%anohm_working_ta
-            ohmState%anohm_coeff_rh = ohmState%anohm_working_rh
-            ohmState%anohm_coeff_pres = ohmState%anohm_working_pres
-            ohmState%anohm_coeff_ws = ohmState%anohm_working_ws
-            ohmState%anohm_coeff_ah = ohmState%anohm_working_ah
-            ohmState%anohm_coeff_day = ohmState%anohm_working_day
-            ohmState%anohm_coeff_count = MIN(ohmState%anohm_working_count, ANOHM_MAX_SAMPLES)
-            ohmState%anohm_coeff_ready = &
-               COUNT(ohmState%anohm_coeff_sd(1:ohmState%anohm_coeff_count) > 5.0D0) >= ANOHM_MIN_VALID_SAMPLES
-         ELSE
-            ohmState%anohm_coeff_ready = .FALSE.
-            ohmState%anohm_coeff_count = 0
-            ohmState%anohm_coeff_day = ohmState%anohm_working_day
-            ohmState%anohm_coeff_tHr = -999.0D0
-            ohmState%anohm_coeff_sd = -999.0D0
-            ohmState%anohm_coeff_ta = -999.0D0
-            ohmState%anohm_coeff_rh = -999.0D0
-            ohmState%anohm_coeff_pres = -999.0D0
-            ohmState%anohm_coeff_ws = -999.0D0
-            ohmState%anohm_coeff_ah = -999.0D0
-         END IF
-
-         ohmState%anohm_working_day = clock%timer%id
-         ohmState%anohm_working_count = 0
-         ohmState%anohm_working_tHr = -999.0D0
-         ohmState%anohm_working_sd = -999.0D0
-         ohmState%anohm_working_ta = -999.0D0
-         ohmState%anohm_working_rh = -999.0D0
-         ohmState%anohm_working_pres = -999.0D0
-         ohmState%anohm_working_ws = -999.0D0
-         ohmState%anohm_working_ah = -999.0D0
-      END IF
-
-   END SUBROUTINE anohm_rollover_if_needed
-!=======================================================================
-
-   SUBROUTINE anohm_append_sample(clock, forcing, qf, ohmState)
-      ! AnOHM (StorageHeatMethod=3): append one on-the-hour forcing sample to the
-      ! working buffer for the day in progress.
-      TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
-      TYPE(SUEWS_FORCING), INTENT(IN) :: forcing
-      REAL(KIND(1D0)), INTENT(IN) :: qf
-      TYPE(OHM_STATE), INTENT(INOUT) :: ohmState
-
-      INTEGER :: idx
-
-      IF (ohmState%anohm_working_day == -999) THEN
-         ohmState%anohm_working_day = clock%timer%id
-      END IF
-
-      IF (clock%timer%id /= ohmState%anohm_working_day) THEN
-         CALL anohm_rollover_if_needed(clock, ohmState)
-      END IF
-
-      ! only retain one sample per hour, on the hour
-      IF (clock%timer%imin /= 0 .OR. clock%timer%isec /= 0) RETURN
-
-      ! SUEWS_cal_Water can run repeatedly during the surface-temperature
-      ! iteration. Overwrite the current hour in that case; otherwise append
-      ! contiguously so working_count remains the number of real samples rather
-      ! than the highest hour-of-day slot that happened to be populated.
-      idx = ohmState%anohm_working_count + 1
-      IF (ohmState%anohm_working_count > 0) THEN
-         IF (NINT(ohmState%anohm_working_tHr(ohmState%anohm_working_count)) == clock%timer%it) THEN
-            idx = ohmState%anohm_working_count
-         END IF
-      END IF
-      IF (idx > ANOHM_MAX_SAMPLES) RETURN
-
-      ohmState%anohm_working_tHr(idx) = REAL(clock%timer%it, KIND(1D0))
-      ohmState%anohm_working_sd(idx) = forcing%kdown
-      ohmState%anohm_working_ta(idx) = forcing%temp_c
-      ohmState%anohm_working_rh(idx) = forcing%RH
-      ohmState%anohm_working_pres(idx) = forcing%pres
-      ohmState%anohm_working_ws(idx) = forcing%U
-      ohmState%anohm_working_ah(idx) = qf
-
-      ohmState%anohm_working_count = MAX(ohmState%anohm_working_count, idx)
-
-   END SUBROUTINE anohm_append_sample
 !=======================================================================
 
 !==========================drainage and runoff================================
@@ -3106,11 +2917,6 @@ CONTAINS
 
             state_id = hydroState%state_surf
             StoreDrainPrm = phenState%storage_drain_params
-            IF (config%StorageHeatMethod == SHM_ANOHM) THEN
-               ! AnOHM: accumulate the current calendar-day forcing buffer
-               CALL anohm_rollover_if_needed(clock, modState%ohmState)
-               CALL anohm_append_sample(clock, forcing, modState%heatState%qf, modState%ohmState)
-            END IF
 
             ! sfr_surf = [pavedPrm%sfr, bldgPrm%sfr, evetrPrm%sfr, dectrPrm%sfr, grassPrm%sfr, bsoilPrm%sfr, waterPrm%sfr]
             WaterDist(1, 1) = pavedPrm%waterdist%to_paved

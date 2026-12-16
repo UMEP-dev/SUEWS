@@ -15,13 +15,11 @@ MODULE module_ctrl_const_physconst
 
    REAL(KIND(1D0)), PARAMETER :: sec_per_hour = 3600.0D0, sec_per_day = 86400.0D0, min_per_day = 1440.0D0 ! SI time conversions
    REAL(KIND(1D0)), PARAMETER :: arcsec_per_deg = 3600.0D0 ! arcseconds per degree
-   REAL(KIND(1D0)), PARAMETER :: cp_air_anohm = 1006.38D0 ! AnOHM air heat capacity [J kg-1 K-1]; differs from cp_air
-   REAL(KIND(1D0)), PARAMETER :: lv_anohm = 2264705.0D0 ! AnOHM Lv [J kg-1]; differs from lv_bolton and lv_wetbulb
    REAL(KIND(1D0)), PARAMETER :: C2K = 273.15D0 ! SI Celsius-to-Kelvin offset [K]
    REAL(KIND(1D0)), PARAMETER :: SBConst = 5.670374419D-8 ! CODATA Stefan-Boltzmann constant [W m-2 K-4]
    REAL(KIND(1D0)), PARAMETER :: JtoumolPAR = 4.6D0 ! Convert PAR from W m-2 to umol m-2 s-1
    REAL(KIND(1D0)), PARAMETER :: KdntoPAR = 0.46D0 ! Conversion from Kdn to PAR, originally from Tsubo and Walker (2005), used in Bellucco et al. (2017)
-   REAL(KIND(1D0)), PARAMETER :: lv_bolton = 2501000.0D0 ! Bolton (1980) Lv intercept [J kg-1]; empirical intercept, distinct from AnOHM and wet-bulb formulae
+   REAL(KIND(1D0)), PARAMETER :: lv_bolton = 2501000.0D0 ! Bolton (1980) Lv intercept [J kg-1]; empirical intercept, distinct from the wet-bulb formula
    REAL(KIND(1D0)), PARAMETER :: lv_wetbulb = 2500.25D0 ! Wet-bulb Lv intercept [kJ kg-1]; differs from lv_bolton after unit conversion
    REAL(KIND(1D0)), PARAMETER :: cp_air = 1005.0D0 ! specific heat capacity of dry air [J kg-1 K-1]; dry-air intercept in the meteorological formula
    REAL(KIND(1D0)), PARAMETER :: HPA_TO_PA = 100.0D0 ! SI hecto prefix: Pa per hPa
@@ -149,7 +147,7 @@ MODULE module_ctrl_const_options
 
    INTEGER, PARAMETER, PUBLIC :: SHM_OBSERVED = 0
    INTEGER, PARAMETER, PUBLIC :: SHM_OHM = 1
-   INTEGER, PARAMETER, PUBLIC :: SHM_ANOHM = 3
+   INTEGER, PARAMETER, PUBLIC :: SHM_ANOHM = 3 ! retired (GH#2907): code kept so callers that bypass the data model are refused
    INTEGER, PARAMETER, PUBLIC :: SHM_ESTM = 4
    INTEGER, PARAMETER, PUBLIC :: SHM_EHC = 5
    INTEGER, PARAMETER, PUBLIC :: SHM_DYOHM = 6

@@ -222,6 +222,23 @@ def load_SUEWS_nml(p_nml, *, missing_ok=False):
         raise
 
 
+# AnOHM's land-cover columns in the legacy NonVeg/Veg/Water/Snow tables. AnOHM
+# (storage-heat method 3) was retired in gh#2907, so nothing reads them.
+_RETIRED_ANOHM_TABLE_COLUMNS = ("AnOHM_Cp", "AnOHM_Kk", "AnOHM_Ch")
+
+
+def _drop_retired_anohm_columns(table: pd.DataFrame, source: str) -> pd.DataFrame:
+    """Drop the retired AnOHM columns from a legacy table, with a warning."""
+    retired = [col for col in _RETIRED_ANOHM_TABLE_COLUMNS if col in table.columns]
+    if not retired:
+        return table
+    logger_supy.warning(
+        f"{source}: ignoring {', '.join(retired)}; AnOHM (storage-heat method 3) "
+        "was retired (gh#2907) and nothing reads these columns."
+    )
+    return table.drop(columns=retired)
+
+
 # load all tables (xgrid.e., txt files)
 @functools.lru_cache(maxsize=128)
 def load_SUEWS_table(path_file, *, missing_ok=False):
@@ -247,6 +264,7 @@ def load_SUEWS_table(path_file, *, missing_ok=False):
                 skiprows=1,
                 index_col=0,
             )
+            rawdata = _drop_retired_anohm_columns(rawdata, path_file.name)
             rawdata = rawdata.dropna()
             rawdata.index = rawdata.index.astype(int)
             return rawdata

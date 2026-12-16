@@ -3,8 +3,8 @@
 gh#2309: biogenic CO2 scalars and modelled-LAI power coefficients defaulted to
 None, so an omitted or null value dropped out of the engine YAML; the
 configuration loaded and was refused only by the engine bridge at run time.
-Defaulted companions (OHM thresholds, AnOHM parameters, enhanced biogenic
-coefficients) accepted an explicit null that did the same. The gates follow
+Defaulted companions (OHM thresholds, enhanced biogenic coefficients)
+accepted an explicit null that did the same. The gates follow
 what the kernel reads and never exceed the bridge's own requirements. Each is now rejected where the
 selected scheme reads it, and still accepted where it does not (gh#2363), as
 recorded in ``known_mutation_gaps.json``.
@@ -138,32 +138,6 @@ REJECT_NULL_ONLY = [
         f"{LC}.grass.ohm_threshold_summer_winter",
         "land_cover.grass.ohm_threshold_summer_winter needs a number",
     ),
-    (
-        "anohm-ch",
-        {SH: {"value": 3}},
-        f"{LC}.paved.ch_anohm",
-        "land_cover.paved.ch_anohm needs a number",
-    ),
-    # The sample has no evergreen trees (evetr.sfr == 0), yet AnOHM loops over
-    # 1..nsurf and the Rust bridge requires all three fields regardless of sfr.
-    (
-        "anohm-ch-zero-sfr",
-        {SH: {"value": 3}},
-        f"{LC}.evetr.ch_anohm",
-        "land_cover.evetr.ch_anohm needs a number",
-    ),
-    (
-        "anohm-k-zero-sfr",
-        {SH: {"value": 3}},
-        f"{LC}.evetr.k_anohm",
-        "land_cover.evetr.k_anohm needs a number",
-    ),
-    (
-        "anohm-rho-cp-zero-sfr",
-        {SH: {"value": 3}},
-        f"{LC}.evetr.rho_cp_anohm",
-        "land_cover.evetr.rho_cp_anohm needs a number",
-    ),
 ]
 
 # (case id, physics, path) -- the selected scheme does not read the field.
@@ -185,7 +159,6 @@ ACCEPT_INACTIVE = [
         f"{LC}.grass.lai.lai_power.growth_gdd",
     ),
     ("ohm-threshold-wd-paved", {SH: {"value": 1}}, f"{LC}.paved.ohm_threshold_wet_dry"),
-    ("anohm-under-ohm", {SH: {"value": 1}}, f"{LC}.paved.ch_anohm"),
 ]
 
 
@@ -311,16 +284,12 @@ def _case_by_id(cases, case_id):
         REJECT_OMIT_OR_NULL[5][1:],
         _case_by_id(REJECT_NULL_ONLY, "bio-enh-general"),
         _case_by_id(REJECT_NULL_ONLY, "ohm-threshold-sw"),
-        _case_by_id(REJECT_NULL_ONLY, "anohm-ch"),
-        _case_by_id(REJECT_NULL_ONLY, "anohm-ch-zero-sfr"),
     ],
     ids=[
         "biogenic",
         "lai-power",
         "biogenic-enh",
         "ohm-threshold",
-        "anohm",
-        "anohm-zero-sfr",
     ],
 )
 def test_from_yaml_rejects_and_engine_handoff_catches_programmatic(

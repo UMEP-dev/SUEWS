@@ -29,9 +29,14 @@ from .field_names import bridge_renames, unguarded_renames
 
 
 # AnOHM columns predate the first YAML release and the 2026.4 bridge registry.
+# AnOHM and these fields were retired in schema 2026.6.dev30 (gh#2907); the
+# map keeps the DataFrame column names so a legacy ``df_state`` carrying them
+# can be recognised and warned about rather than silently ignored.
 ANOHM_COLUMNS = {
     current: old
-    for old, current in unguarded_renames("SurfaceProperties", own_only=True).items()
+    for old, current in unguarded_renames(
+        "SurfaceProperties", own_only=True, version="2026.6.dev29"
+    ).items()
     if current in {"rho_cp_anohm", "ch_anohm", "k_anohm"}
 }
 

@@ -52,6 +52,16 @@ FORMER_OUTPUT_NAMES: tuple[FormerOutputName, ...] = (
     FormerOutputName("DailyState", "HDD4_T5d", "Tmean_5d", "5.0.0", "renamed"),
     FormerOutputName("DailyState", "P_day", "Rain_daily", "5.0.0", "renamed"),
     FormerOutputName("DailyState", "DaysSR", "DaysSinceRain", "5.0.0", "renamed"),
+    # gh#2818: numbered daily water-use copies of WU_<veg>_total/_auto/_manual.
+    FormerOutputName("DailyState", "WU_EveTr1", "WU_EveTr_total", "6.0.0", "removed"),
+    FormerOutputName("DailyState", "WU_EveTr2", "WU_EveTr_auto", "6.0.0", "removed"),
+    FormerOutputName("DailyState", "WU_EveTr3", "WU_EveTr_manual", "6.0.0", "removed"),
+    FormerOutputName("DailyState", "WU_DecTr1", "WU_DecTr_total", "6.0.0", "removed"),
+    FormerOutputName("DailyState", "WU_DecTr2", "WU_DecTr_auto", "6.0.0", "removed"),
+    FormerOutputName("DailyState", "WU_DecTr3", "WU_DecTr_manual", "6.0.0", "removed"),
+    FormerOutputName("DailyState", "WU_Grass1", "WU_Grass_total", "6.0.0", "removed"),
+    FormerOutputName("DailyState", "WU_Grass2", "WU_Grass_auto", "6.0.0", "removed"),
+    FormerOutputName("DailyState", "WU_Grass3", "WU_Grass_manual", "6.0.0", "removed"),
 )
 
 

@@ -225,8 +225,8 @@ def test_closing_midnight_uses_accumulated_day_weekday_for_hdd_and_water_use():
     )
 
     # Irrigation on Friday (closing Saturday 00:00) is active; Saturday is zero.
-    assert df_ds.loc["2012-01-07 00:00", "WU_Grass1"] == pytest.approx(5.0, rel=1e-9)
-    assert df_ds.loc["2012-01-08 00:00", "WU_Grass1"] == pytest.approx(0.0, abs=1e-12)
+    assert df_ds.loc["2012-01-07 00:00", "WU_Grass_total"] == pytest.approx(5.0, rel=1e-9)
+    assert df_ds.loc["2012-01-08 00:00", "WU_Grass_total"] == pytest.approx(0.0, abs=1e-12)
 
 
 @pytest.mark.parametrize(
@@ -285,8 +285,8 @@ def test_year_end_and_leap_day_doy_and_weekday_at_closing_midnight(
     df_ds = output.df.xs(1, level="grid")["DailyState"].dropna(how="all")
 
     assert df_ds.index.equals(pd.DatetimeIndex([close_day1, close_day2]))
-    assert df_ds.loc[close_day1, "WU_Grass1"] == pytest.approx(4.0, rel=1e-9)
-    assert df_ds.loc[close_day2, "WU_Grass1"] == pytest.approx(0.0, abs=1e-12)
+    assert df_ds.loc[close_day1, "WU_Grass_total"] == pytest.approx(4.0, rel=1e-9)
+    assert df_ds.loc[close_day2, "WU_Grass_total"] == pytest.approx(0.0, abs=1e-12)
     assert np.isfinite(df_ds[["LAI_EveTr", "LAI_DecTr", "LAI_Grass"]].to_numpy()).all()
 
 

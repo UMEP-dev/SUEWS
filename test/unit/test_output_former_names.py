@@ -69,6 +69,21 @@ def test_hint_names_the_replacement(old, new):
     assert former_name_hint(old, "SUEWS") is None
 
 
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("WU_EveTr1", "WU_EveTr_total"),
+        ("WU_DecTr2", "WU_DecTr_auto"),
+        ("WU_Grass3", "WU_Grass_manual"),
+    ],
+)
+def test_hint_for_removed_column_names_the_column_with_the_same_values(old, new):
+    hint = former_name_hint(old, "DailyState")
+    assert hint is not None
+    assert "removed in output contract 6.0.0" in hint
+    assert f"request '{new}', which holds the same values" in hint
+
+
 def test_hint_is_none_for_current_and_unknown_names():
     assert former_name_hint("Tmean") is None
     assert former_name_hint("QH") is None

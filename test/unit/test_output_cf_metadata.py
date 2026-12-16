@@ -239,6 +239,33 @@ def test_only_dailystate_renames_change_from_4_0_1():
             assert after == before
 
 
+def test_only_numbered_water_use_is_removed_from_5_0_0():
+    """6.0.0 removes the nine numbered DailyState water-use copies and shifts later DailyState ordinals; nothing else changes (gh#2818)."""
+    artefacts = importlib.resources.files("supy.data_model.output").joinpath("artefacts")
+    v500 = json.loads(artefacts.joinpath("5.0.0/catalogue.json").read_text(encoding="utf-8"))
+    current = get_output_contract_catalogue().model_dump(mode="json")
+    numbered = {f"WU_{veg}{digit}" for veg in ("EveTr", "DecTr", "Grass") for digit in "123"}
+
+    removed_ordinals = sorted(
+        v["ordinal"] for v in v500["variables"]
+        if v["group"] == "DailyState" and v["name"] in numbered
+    )
+    assert len(removed_ordinals) == len(numbered)
+    expected_vars = []
+    for before in v500["variables"]:
+        if before["group"] == "DailyState" and before["name"] in numbered:
+            continue
+        entry = dict(before)
+        if entry["group"] == "DailyState":
+            entry["ordinal"] -= sum(o < entry["ordinal"] for o in removed_ordinals)
+        expected_vars.append(entry)
+
+    assert current["variables"] == expected_vars
+    assert {k: v for k, v in current.items() if k != "variables"} == {
+        k: v for k, v in v500.items() if k != "variables"
+    }
+
+
 @pytest.mark.parametrize("name", ["Tg", "Tw"])
 def test_beers_surface_temperature_excess_is_a_difference(name):
     """BEERS reports surface excess above air temperature, not surface temperature."""

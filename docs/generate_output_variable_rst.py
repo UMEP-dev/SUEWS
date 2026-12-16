@@ -132,7 +132,7 @@ For example, hourly Rain has ``units: kg m-2 s-1``, ``interval: 1 hour`` and
 ``5 minutes``. DailyState water totals describe the ``covered day``; other
 DailyState statistics retain ``1 day`` and point values retain ``time: point``.
 ``Rain_daily`` and the daily water use (``WU_<veg>_total``, ``WU_<veg>_auto`` and
-``WU_<veg>_manual``, and the deprecated ``WU_<veg>1-3``) keep the
+``WU_<veg>_manual``) keep the
 model's raw sums, including a partial first day, and sum when resampled; a run
 ending part-way through a day writes no row for that day.
 Their coverage is informational: ``daily_coverage_s`` in text sidecars and

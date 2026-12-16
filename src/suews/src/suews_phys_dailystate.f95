@@ -1055,10 +1055,6 @@ CONTAINS
                                 AlbEveTr_id, &
                                 AlbDecTr_id, &
                                 AlbGrass_id, &
-                                ! WU_<veg>1..3: total, automatic, manual (unchanged column order)
-                                wu_day_total(ConifSurf), wu_day_auto(ConifSurf), wu_day_manual(ConifSurf), &
-                                wu_day_total(DecidSurf), wu_day_auto(DecidSurf), wu_day_manual(DecidSurf), &
-                                wu_day_total(GrassSurf), wu_day_auto(GrassSurf), wu_day_manual(GrassSurf), &
                                 VegPhenLumps, &
                                 SnowAlb, &
                                 SnowDens, &
@@ -1068,8 +1064,9 @@ CONTAINS
                                 a1_bldg, &
                                 a2_bldg, &
                                 a3_bldg, &
-                                ! WU_<veg>_total/_auto/_manual: explicit names for the
-                                ! WU_<veg>1..3 columns above, same values (gh#2626)
+                                ! WU_<veg>_total/_auto/_manual: modelled daily irrigation
+                                ! water use (gh#2626; the numbered WU_<veg>1..3 copies
+                                ! were removed in output contract 6.0.0, gh#2818)
                                 wu_day_total(ConifSurf), wu_day_auto(ConifSurf), wu_day_manual(ConifSurf), &
                                 wu_day_total(DecidSurf), wu_day_auto(DecidSurf), wu_day_manual(DecidSurf), &
                                 wu_day_total(GrassSurf), wu_day_auto(GrassSurf), wu_day_manual(GrassSurf)]

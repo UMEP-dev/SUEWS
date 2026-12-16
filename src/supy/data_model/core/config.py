@@ -2247,11 +2247,11 @@ class SUEWSConfig(DataModelBase):
                     field: _unwrap_value(getattr(snow, field, None))
                     for field in SnowParams._SNOW_NON_OPTIONAL_SCALAR_FIELDS
                 }
-                for msg in snow_kernels.check_snow_parameters(name, values):
+                for code, msg in snow_kernels.check_snow_parameters(name, values):
                     findings.append(
                         RuleFinding(
                             rule_id="snow_parameter_order",
-                            code="value.wrong_order",
+                            code=code,
                             message=msg,
                             path="snow",
                             site_index=i,
@@ -2267,13 +2267,13 @@ class SUEWSConfig(DataModelBase):
                         field: _unwrap_value(getattr(state, field, None))
                         for field in snow_kernels.STATE_FIELDS
                     }
-            for msg in snow_kernels.check_snow_states(
+            for code, msg in snow_kernels.check_snow_states(
                 name, _unwrap_value(getattr(states, "snowalb", None)), surfaces
             ):
                 findings.append(
                     RuleFinding(
                         rule_id="snow_initial_states_range",
-                        code="value.out_of_range",
+                        code=code,
                         message=msg,
                         path="initial_states",
                         site_index=i,

@@ -251,16 +251,31 @@ def check_site_scheme_scalars(
     return findings
 
 
-def scalar_value_code(value: Any, path: str, *, integer: bool = False) -> str:
-    """Name the problem with a site scalar a check refused (gh#2870).
+_WRAPPER_KEYS = frozenset({"value", "ref"})
 
-    Shared by the catalogue rules and the model validators that call
-    :func:`check_site_scheme_scalars` and :func:`check_irrigation_faut`, so
-    the same value gives the same code on either route. *path* names the
+
+def _wrapped_value(value: Any) -> Any:
+    """Return the value a ``{value, ref}`` wrapper carries, else *value*."""
+    if isinstance(value, Mapping) and "value" in value and set(value) <= _WRAPPER_KEYS:
+        return value["value"]
+    return value
+
+
+def scalar_value_code(value: Any, path: str, *, integer: bool = False) -> str:
+    """Name the problem with a single scalar value a check refused (gh#2870).
+
+    The shared classifier for every check that refuses one scalar, on the
+    catalogue, model-validator and engine-contract routes alike, so the same
+    value gives the same code whichever route reports it. *path* names the
     field (public, dotted or relative to its site); a null value is named by
-    its read condition (:func:`~..read_conditions.absent_field_code`).
-    *integer* marks a field that takes a whole number.
+    its read condition (:func:`~..read_conditions.absent_field_code`), a
+    non-finite one is ``value.not_finite``, one that is not a real number
+    (or, with *integer*, not a whole one) is ``value.wrong_type``, and a
+    finite number the check refused is ``value.out_of_range``. A
+    ``{value, ref}`` wrapper is named by the value it carries; a problem with
+    its ``ref`` is reported at the ``ref`` itself.
     """
+    value = _wrapped_value(value)
     if value is None:
         return absent_field_code(path)
     if _is_non_finite_value(value):

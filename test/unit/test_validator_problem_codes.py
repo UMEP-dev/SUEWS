@@ -401,3 +401,174 @@ def test_vertical_layer_dedup_keeps_the_findings_it_kept_before_codes() -> None:
     assert _vertical_layer_findings(too_many) == [
         ("A", "vertical_layers.too_many", "sites[0].properties.vertical_layers.nlayer")
     ]
+
+
+# --- A refused value is named by its value, on every route -------------------
+
+
+def _codes_for(report, path: str, rule_ids: tuple[str, ...] = ()) -> set[str]:
+    """Codes of every finding at *path* (or inside it) or from *rule_ids*."""
+    return {
+        issue.code
+        for issue in report.issues
+        if issue.code != "validator.rule_skipped"
+        and (
+            issue.rule_id in rule_ids
+            or issue.yaml_path == path
+            or str(issue.yaml_path).startswith(f"{path}.")
+        )
+    }
+
+
+def _snow_on(doc: dict) -> dict:
+    doc["model"]["physics"]["snow"] = {"value": 1}
+    return doc
+
+
+_SNOW_RULES = ("snow_parameter_order", "snow_initial_states_range")
+
+
+def test_snow_checks_name_each_refused_value() -> None:
+    """The snow checks split null, non-finite, mistyped, out-of-range and order."""
+    snow = "sites[0].properties.snow"
+    states = "sites[0].initial_states"
+
+    def snow_param(field: str, value):
+        def edit(doc: dict) -> None:
+            doc["sites"][0]["properties"]["snow"][field]["value"] = value
+
+        return edit
+
+    def paved_state(field: str, value):
+        def edit(doc: dict) -> None:
+            doc["sites"][0]["initial_states"]["paved"][field]["value"] = value
+
+        return edit
+
+    def drop_paved(doc: dict) -> None:
+        doc["sites"][0]["initial_states"]["paved"] = None
+
+    cases = (
+        (
+            snow_param("tau_cold_snow", None),
+            f"{snow}.tau_cold_snow",
+            "field.needed_by_scheme",
+        ),
+        (
+            snow_param("tau_cold_snow", "abc"),
+            f"{snow}.tau_cold_snow",
+            "value.wrong_type",
+        ),
+        (
+            snow_param("narp_emissivity_snow", 1.5),
+            f"{snow}.narp_emissivity_snow",
+            "value.out_of_range",
+        ),
+        (
+            snow_param("precipitation_threshold_albedo_reset", -1.0),
+            f"{snow}.precipitation_threshold_albedo_reset",
+            "value.out_of_range",
+        ),
+        (
+            snow_param("snow_albedo_min", 0.95),
+            f"{snow}.snow_albedo_min",
+            "value.wrong_order",
+        ),
+        (
+            paved_state("snowpack", float("nan")),
+            f"{states}.paved.snowpack",
+            "value.not_finite",
+        ),
+        (paved_state("snowpack", None), f"{states}.paved.snowpack", "field.missing"),
+        (
+            paved_state("snowpack", -1.0),
+            f"{states}.paved.snowpack",
+            "value.out_of_range",
+        ),
+        (
+            paved_state("snowfrac", "abc"),
+            f"{states}.paved.snowfrac",
+            "value.wrong_type",
+        ),
+        (drop_paved, f"{states}.paved", "field.missing"),
+    )
+    for edit, path, expected in cases:
+        doc = _snow_on(_sample())
+        edit(doc)
+
+        report = validate_config(doc, forcing="off", mode="dev")
+        codes = _codes_for(report, path, _SNOW_RULES)
+
+        assert codes == {expected}, (path, expected, codes)
+
+
+def test_snow_kernels_name_each_refused_value() -> None:
+    """The shared snow kernels give each diagnostic its own code.
+
+    The catalogue rules and the model validator both report these pairs; their
+    agreement is pinned in ``test_validator_wave2_p6_snow``.
+    """
+    from supy.data_model.validation.rules import snow_kernels  # ruff: ignore[import-outside-top-level]
+
+    values = {
+        "water_holding_capacity_min": 0.2,
+        "water_holding_capacity_max": 0.1,
+        "snow_albedo_min": 0.2,
+        "snow_albedo_max": 0.9,
+        "narp_emissivity_snow": 1.5,
+        "precipitation_threshold_albedo_reset": float("nan"),
+        "tau_cold_snow": None,
+        "tau_melting_snow": "abc",
+    }
+    assert [code for code, _ in snow_kernels.check_snow_parameters("S", values)] == [
+        "value.not_finite",
+        "field.needed_by_scheme",
+        "value.wrong_type",
+        "value.wrong_order",
+        "value.out_of_range",
+    ]
+    states = {"paved": None, "bldgs": dict.fromkeys(snow_kernels.STATE_FIELDS, 0.0)}
+    states["bldgs"]["snowfrac"] = 1.5
+    assert [
+        code for code, _ in snow_kernels.check_snow_states("S", float("inf"), states)
+    ] == ["value.not_finite", "field.missing", "value.out_of_range"]
+
+
+def test_refused_site_scalars_have_one_code_on_every_route() -> None:
+    """NaN coordinates, a NaN or text ``faibldg`` and a text ``z`` agree across routes."""
+    props = "sites[0].properties"
+
+    def set_value(*keys: str, value) -> object:
+        def edit(doc: dict) -> None:
+            node = doc["sites"][0]["properties"]
+            for key in keys[:-1]:
+                node = node[key]
+            node[keys[-1]] = {"value": value}
+
+        return edit
+
+    cases = (
+        (set_value("lat", value=float("nan")), f"{props}.lat", "value.not_finite"),
+        (set_value("lng", value=float("nan")), f"{props}.lng", "value.not_finite"),
+        (set_value("lat", value="north"), f"{props}.lat", "value.wrong_type"),
+        (
+            set_value("land_cover", "bldgs", "faibldg", value=float("nan")),
+            f"{props}.land_cover.bldgs.faibldg",
+            "value.not_finite",
+        ),
+        (
+            set_value("land_cover", "bldgs", "faibldg", value="wide"),
+            f"{props}.land_cover.bldgs.faibldg",
+            "value.wrong_type",
+        ),
+        (set_value("z", value="x"), f"{props}.z", "value.wrong_type"),
+    )
+    for edit, path, expected in cases:
+        doc = _sample()
+        edit(doc)
+
+        report = validate_config(doc, forcing="off", mode="dev")
+        routes = {issue.phase for issue in report.issues if issue.yaml_path == path}
+
+        assert _codes_for(report, path) == {expected}, path
+        assert {"B", "C"} <= routes, (path, routes)

@@ -348,6 +348,22 @@ def scan_surface(surface_props, surface_type, *, physics=None, soil_included=Tru
     return reported, deferred, unreadable
 
 
+def _surface_parameter_code(surface_props, surface_type, param_name):
+    """Name the problem of a surface parameter :func:`scan_surface` reported.
+
+    An empty leaf (null, empty or a placeholder) is named by its read
+    condition. ``faibldg`` is also reported when its reader refuses the value
+    (NaN or text); that value is named by :func:`scalar_value_code`, as the
+    model route names it (gh#2870).
+    """
+    path = f"{surface_type}.{param_name}"
+    if param_name == "faibldg":
+        entry = read_field(surface_props, param_name)
+        if entry.state == "malformed":
+            return scalar_value_code(entry.raw, path)
+    return absent_field_code(path)
+
+
 def _check_surface_parameters(surface_props, surface_type, *, physics=None):
     """Return only missing parameters for which the aggregate owns the error."""
     return scan_surface(surface_props, surface_type, physics=physics)[0]
@@ -633,7 +649,9 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                         ValidationResult(
                             status="ERROR",
                             category="LAND_COVER",
-                            code=absent_field_code(f"{surface_type}.{param_name}"),
+                            code=_surface_parameter_code(
+                                surface_props, surface_type, param_name
+                            ),
                             parameter=f"{surface_type}.{param_name}",
                             site_index=site_idx,
                             site_gridid=site_gridid,
@@ -946,7 +964,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="ERROR",
                     category="GEOGRAPHY",
-                    code=absent_field_code("lat"),
+                    code=scalar_value_code(lat, "lat"),
                     parameter="lat",
                     site_index=site_idx,
                     site_gridid=site_gridid,
@@ -959,7 +977,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="ERROR",
                     category="GEOGRAPHY",
-                    code="value.wrong_type",
+                    code=scalar_value_code(lat, "lat"),
                     parameter="lat",
                     site_index=site_idx,
                     site_gridid=site_gridid,
@@ -972,7 +990,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="ERROR",
                     category="GEOGRAPHY",
-                    code="value.out_of_range",
+                    code=scalar_value_code(lat, "lat"),
                     parameter="lat",
                     site_index=site_idx,
                     site_gridid=site_gridid,
@@ -988,7 +1006,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="ERROR",
                     category="GEOGRAPHY",
-                    code=absent_field_code("lng"),
+                    code=scalar_value_code(lng, "lng"),
                     parameter="lng",
                     site_index=site_idx,
                     site_gridid=site_gridid,
@@ -1001,7 +1019,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="ERROR",
                     category="GEOGRAPHY",
-                    code="value.wrong_type",
+                    code=scalar_value_code(lng, "lng"),
                     parameter="lng",
                     site_index=site_idx,
                     site_gridid=site_gridid,
@@ -1014,7 +1032,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="ERROR",
                     category="GEOGRAPHY",
-                    code="value.out_of_range",
+                    code=scalar_value_code(lng, "lng"),
                     parameter="lng",
                     site_index=site_idx,
                     site_gridid=site_gridid,

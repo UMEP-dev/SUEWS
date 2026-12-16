@@ -29,7 +29,8 @@ def _number(block, field, default):
     return model_number(unwrap_entry(block.get(field, default)), allow_bool=True)
 
 
-def _findings(site, parameter, code, errors):
+def _findings(site, parameter, errors):
+    """Wrap each ``(code, message)`` diagnostic as an error on *site*."""
     return [
         ValidationResult(
             status="ERROR",
@@ -37,10 +38,10 @@ def _findings(site, parameter, code, errors):
             parameter=parameter,
             site_index=site.index,
             site_gridid=site.model_gridiv,
-            message=error,
+            message=message,
             code=code,
         )
-        for error in errors
+        for code, message in errors
     ]
 
 
@@ -72,7 +73,8 @@ def validate_snow_block(context):
             ),
             non_water=site_non_water_active(cover),
         )
-        results.extend(_findings(site, "snow", absent_field_code("snow"), errors))
+        code = absent_field_code("snow")
+        results.extend(_findings(site, "snow", [(code, e) for e in errors]))
     return results
 
 
@@ -99,7 +101,7 @@ def validate_snow_parameters(context):
             for field in SnowParams._SNOW_NON_OPTIONAL_SCALAR_FIELDS
         }
         errors = checks.check_snow_parameters(site.model_name, values)
-        results.extend(_findings(site, "snow", "value.wrong_order", errors))
+        results.extend(_findings(site, "snow", errors))
     return results
 
 
@@ -132,7 +134,7 @@ def validate_snow_states(context):
                     }
                 )
         errors = checks.check_snow_states(site.model_name, albedo, surfaces)
-        results.extend(_findings(site, "initial_states", "value.out_of_range", errors))
+        results.extend(_findings(site, "initial_states", errors))
     return results
 
 
@@ -186,5 +188,7 @@ def validate_snow_inputs(context):
             message = checks.missing_input_message(
                 site.index, site.model_name, field, reason
             )
-            results.extend(_findings(site, field, absent_field_code(field), [message]))
+            results.extend(
+                _findings(site, field, [(absent_field_code(field), message)])
+            )
     return results

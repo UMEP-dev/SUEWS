@@ -59,6 +59,7 @@ from ..rules.hard_invariants import (
     check_stebbs_qf_coupling,
     format_site_label,
 )
+from ..rules.site_kernels import scalar_value_code
 from ..rules.typed_view import (
     Kind,
     TypedConfigView,
@@ -1554,7 +1555,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="ERROR",
                     category="FORCING",
-                    code="value.not_finite",
+                    code=scalar_value_code(raw_z, "z"),
                     parameter="properties.z",
                     site_index=site_idx,
                     site_gridid=site_gridid,

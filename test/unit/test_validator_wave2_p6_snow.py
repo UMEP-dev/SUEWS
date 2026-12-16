@@ -192,11 +192,14 @@ def test_live_model_and_kernel_parity():
         }
     )
     results, _ = _run(data)
-    assert checks.check_snow_states(site.name, -0.1, {}) == [results[STATES][0].message]
+    assert checks.check_snow_states(site.name, -0.1, {}) == [
+        (results[STATES][0].code, results[STATES][0].message)
+    ]
     with pytest.raises(ValueError) as exc:
         cfg.validate_snow_parameters()
-    assert [(f.rule_id, f.message) for f in exc.value.findings] == [
-        (key, results[key][0].message) for key in (BLOCK, ORDER, STATES)
+    assert [(f.rule_id, f.code, f.message) for f in exc.value.findings] == [
+        (key, results[key][0].code, results[key][0].message)
+        for key in (BLOCK, ORDER, STATES)
     ]
     assert results[INPUTS][0].message in [
         issue["error_text"] for issue in cfg._iter_active_snow_irrigation_issues()

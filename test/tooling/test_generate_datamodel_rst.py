@@ -114,10 +114,43 @@ def test_modelphysics_selector_guide_lists_registered_edge_tokens() -> None:
     guide = "\n".join(module.RSTGenerator._format_modelphysics_selector_guide())
 
     assert "``not_used2``" in guide
-    assert "``rst`` / ``T19``" in guide
+    # gh#2921: option 1 is advertised as HF08; rst/t19 survive as aliases.
+    assert "``MOST``; ``HF08``; ``variable``" in guide
     assert "nested ``narp``; nested ``spartacus``" in guide
     assert resolve_scalar_name("stability", "not_used2") == 1
-    assert resolve_scalar_name("roughness_sublayer", "rst") == 1
+    with pytest.warns(FutureWarning, match="deprecated"):
+        assert resolve_scalar_name("roughness_sublayer", "rst") == 1
+
+
+@pytest.mark.parametrize("name", ["hf08", "HF08", " Hf08 "])
+def test_roughness_sublayer_hf08_resolves_without_warning(name: str) -> None:
+    """HF08 resolves to code 1 in any case and raises no warning (gh#2921)."""
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert resolve_scalar_name("roughness_sublayer", name) == 1
+
+
+@pytest.mark.parametrize("name", ["rst", "RST", "t19", "T19"])
+def test_roughness_sublayer_deprecated_aliases_warn(name: str) -> None:
+    """Old names still load code 1 but warn and point at HF08 (gh#2921)."""
+    with pytest.warns(FutureWarning, match="HF08"):
+        assert resolve_scalar_name("roughness_sublayer", name) == 1
+
+
+def test_roughness_sublayer_deprecated_aliases_not_advertised() -> None:
+    """Deprecated names are absent from the advertised valid names (gh#2921)."""
+    from supy.data_model.core.physics_families import (
+        accepted_physics_names,
+        preferred_physics_name,
+    )
+
+    names = accepted_physics_names("roughness_sublayer")
+    assert "hf08" in names
+    assert "rst" not in names and "t19" not in names
+    assert preferred_physics_name("roughness_sublayer", 1) == "HF08"
+    assert preferred_physics_name("roughness_sublayer", 0) == "MOST"
 
 
 def test_modelphysics_selector_guide_includes_dependency_graph() -> None:

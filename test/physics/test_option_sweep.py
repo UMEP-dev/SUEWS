@@ -234,7 +234,7 @@ REPRESENTATIVE_OPTION_COMBINATIONS: dict[str, dict[str, Enum]] = {
         "storage_heat": StorageHeatMethod.ANOHM,
         "roughness_length_momentum": MomentumRoughnessMethod.LAMBDAP_DEPENDENT,
         "frontal_area_index": FAIMethod.MODELLED,
-        "roughness_sublayer": RSLMethod.RST,
+        "roughness_sublayer": RSLMethod.HF08,
     },
     "narp_zenith_ohm_inc_qf": {
         "net_radiation": NetRadiationMethod.LDOWN_AIR_ZENITH,

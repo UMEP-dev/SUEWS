@@ -539,16 +539,16 @@ class LAIMethod(Enum):
 class RSLMethod(Enum):
     """
     Roughness Sublayer (RSL) method for calculating near-surface meteorological diagnostics (2m temperature, 2m humidity, 10m wind speed).
-    The two schemes report these diagnostics at different heights: RST at 2 m and 10 m above ground, MOST at 2 m and 10 m above the zero-plane displacement height plus the roughness length, which over a tall canopy is well above ground.
+    The two schemes report these diagnostics at different heights: HF08 at 2 m and 10 m above ground, MOST at 2 m and 10 m above the zero-plane displacement height plus the roughness length, which over a tall canopy is well above ground.
     See :ref:`reference heights of the near-surface diagnostics <rsl_diag_heights>`.
 
     0: MOST - Monin-Obukhov similarity theory, appropriate for relatively homogeneous, flat surfaces
-    1: RST - Roughness sublayer theory following Theeuwes et al. (2019), appropriate for heterogeneous urban surfaces with tall roughness elements
-    2: VARIABLE - Uses RST when the plan area index of buildings and trees is between 0.1 and 0.68 and the mean roughness-element height exceeds 2 m, otherwise MOST
+    1: HF08 - Harman and Finnigan (2007, 2008) roughness-sublayer parameterisation as implemented in SUEWS by Theeuwes et al. (2019), appropriate for heterogeneous urban surfaces with tall roughness elements. The YAML names rst and t19 are deprecated aliases of hf08.
+    2: VARIABLE - Uses HF08 when the plan area index of buildings and trees is between 0.1 and 0.68 and the mean roughness-element height exceeds 2 m, otherwise MOST
     """
 
     MOST = 0
-    RST = 1
+    HF08 = 1
     VARIABLE = 2
 
     def __int__(self):

@@ -5327,7 +5327,7 @@ fn apply_site_scalar_overrides(
     // `flag_RSL == .FALSE.` (reachable whenever `RSLMethod != 1`).
     let roughness_in_active = config.rough_len_mom_method
         == MomentumRoughnessMethod::Fixed.as_i32()
-        || config.rsl_method != RslMethod::Rst.as_i32();
+        || config.rsl_method != RslMethod::HF08.as_i32();
     if let Some(v) = require_if_active_numeric(
         site_root,
         &["properties", "z0m_in"],
@@ -5425,7 +5425,7 @@ fn apply_site_scalar_overrides(
     // upper bound exceeds `0.1` and the lower bound is below `0.68` using the
     // exact default-REAL (`f32`) literals in `suews_phys_rslprof.f95:457`
     // (`0.68_f32 as f64 > 0.68_f64`, so `bldgs.sfr == 0.68` still enters RSL).
-    let rsl_may_run = config.rsl_method == RslMethod::Rst.as_i32()
+    let rsl_may_run = config.rsl_method == RslMethod::HF08.as_i32()
         || (config.rsl_method == RslMethod::Variable.as_i32()
             && (bldg_sfr + evetr_sfr + dectr_sfr) > f64::from(0.1_f32)
             && bldg_sfr < f64::from(0.68_f32));

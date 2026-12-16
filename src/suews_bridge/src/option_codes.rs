@@ -337,7 +337,8 @@ impl StabilityMethod {
 #[repr(i32)]
 pub enum RslMethod {
     Most = 0,
-    Rst = 1,
+    /// Harman and Finnigan (2007, 2008) roughness sublayer (gh#2921).
+    HF08 = 1,
     Variable = 2,
 }
 

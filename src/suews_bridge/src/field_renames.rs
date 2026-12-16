@@ -942,8 +942,10 @@ pub const PHYSICS_NAME_ALIASES_RS: &[(&str, &[(&str, i64)])] = &[
         "roughness_sublayer",
         &[
             ("most", RslMethod::Most.as_i32() as i64),
-            ("rst", RslMethod::Rst.as_i32() as i64),
-            ("t19", RslMethod::Rst.as_i32() as i64),
+            ("hf08", RslMethod::HF08.as_i32() as i64),
+            // Deprecated aliases of hf08 (gh#2921); the Python loader warns.
+            ("rst", RslMethod::HF08.as_i32() as i64),
+            ("t19", RslMethod::HF08.as_i32() as i64),
             ("variable", RslMethod::Variable.as_i32() as i64),
         ],
     ),

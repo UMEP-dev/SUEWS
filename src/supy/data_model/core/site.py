@@ -4757,21 +4757,21 @@ class LUMPSParams(DataModelBase):
 
 
 def _roughness_in_read_when() -> dict:
-    """Read condition of the input roughness lengths: fixed z0, or not RST."""
+    """Read condition of the input roughness lengths: fixed z0, or not HF08."""
     return read_when(
         is_in(ROUGHNESS_LENGTH_MOMENTUM, "fixed"),
-        not_in(ROUGHNESS_SUBLAYER, "rst"),
+        not_in(ROUGHNESS_SUBLAYER, "hf08"),
     )
 
 
 def _rsl_may_run_read_when() -> dict:
-    """Read condition of the RSL building inputs: RST, or variable RSL in its range.
+    """Read condition of the RSL building inputs: HF08, or variable RSL in its range.
 
     Variable RSL runs only where buildings and trees cover more than 0.1 of
     the site and buildings less than 0.68 (thresholds in single precision).
     """
     return read_when(
-        is_in(ROUGHNESS_SUBLAYER, "rst"),
+        is_in(ROUGHNESS_SUBLAYER, "hf08"),
         [
             is_in(ROUGHNESS_SUBLAYER, "variable"),
             gt([land_cover_sfr(s) for s in ("bldgs", "evetr", "dectr")], f32(0.1)),

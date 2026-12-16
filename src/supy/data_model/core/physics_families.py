@@ -28,6 +28,7 @@ from enum import Enum
 from numbers import Integral, Real
 import re
 from typing import Any
+import warnings
 
 from .field_errors import InvalidFieldValue
 from .field_names import (
@@ -178,7 +179,7 @@ _PHYSICS_NAME_SPECS: dict[str, list[tuple[int, str, tuple[str, ...]]]] = {
     "laimethod": [(0, "observed", ()), (1, "modelled", ())],
     "roughness_sublayer": [
         (0, "most", ()),
-        (1, "rst", ("t19",)),
+        (1, "hf08", ("rst", "t19")),
         (2, "variable", ()),
     ],
     "frontal_area_index": [
@@ -289,6 +290,18 @@ _CITATION_PREFERRED_FIELDS = frozenset(
     }
 )
 _COMPATIBILITY_DISPLAY_NAMES = {
+    # Method acronyms are written in capitals wherever they are displayed;
+    # matching stays case-insensitive (gh#2921).
+    ("roughness_sublayer", 0): "MOST",
+    ("roughness_sublayer", 1): "HF08",
+}
+# Deprecated readable names: still resolved, but warned about and hidden from
+# the advertised lists of valid names. Maps (field, name) -> preferred name.
+_DEPRECATED_PHYSICS_NAMES: dict[tuple[str, str], str] = {
+    # "RST" (Roughness Sublayer Theory) was never a method in the literature;
+    # option 1 is Harman and Finnigan (2007, 2008), gh#2921.
+    ("roughness_sublayer", "rst"): "HF08",
+    ("roughness_sublayer", "t19"): "HF08",
 }
 _PHYSICS_CANONICAL_TO_PUBLIC = {
     canonical_name: public_name
@@ -301,8 +314,17 @@ _STEBBS_CANONICAL_TO_PUBLIC = {
 
 
 def accepted_physics_names(field_name: str) -> tuple[str, ...]:
-    """Return registered readable names accepted for one physics selector."""
-    return tuple(sorted(_ALIAS_TO_CODE.get(field_name, ())))
+    """Return registered readable names accepted for one physics selector.
+
+    Deprecated names still resolve but are not advertised.
+    """
+    return tuple(
+        sorted(
+            name
+            for name in _ALIAS_TO_CODE.get(field_name, ())
+            if (field_name, name) not in _DEPRECATED_PHYSICS_NAMES
+        )
+    )
 
 
 def canonical_physics_name(field_name: str, code: int) -> str | None:
@@ -493,8 +515,17 @@ def resolve_scalar_name(field_name: str, name: str) -> int:
     table = _ALIAS_TO_CODE.get(field_name, {})
     key = name.strip().lower()
     if key in table:
+        replacement = _DEPRECATED_PHYSICS_NAMES.get((field_name, key))
+        if replacement is not None:
+            warnings.warn(
+                f"{_physics_field_path(field_name)}: the name {name.strip()!r} is "
+                f"deprecated; use {replacement!r} instead (same option code "
+                f"{table[key]}).",
+                FutureWarning,
+                stacklevel=2,
+            )
         return table[key]
-    valid = sorted(table)
+    valid = list(accepted_physics_names(field_name))
     hint = ""
     families = PHYSICS_FAMILIES.get(field_name)
     if families and key in families:

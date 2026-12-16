@@ -127,6 +127,14 @@ class InvariantViolation:
     suggested_value: str | None = None
     site_index: int | None = None
     site_gridid: Any = None
+    #: The configuration field the violation is about, when ``parameter`` is
+    #: a label rather than that field's path.
+    path: str | None = None
+
+    @property
+    def finding_path(self) -> str:
+        """Return the path a finding built from this violation reports."""
+        return self.path or self.parameter
 
 
 def _default_coerce_doy(value: Any, name: str) -> int:
@@ -202,6 +210,7 @@ def check_spartacus_storage_heat(
                 code="SPARTACUS.OBSERVED_STORAGE_HEAT",
                 category="MODEL_OPTIONS",
                 parameter="netradiationmethod-storageheatmethod",
+                path="model.physics.storage_heat",
                 message=msg,
                 suggested_value=(
                     "Set model.physics.storage_heat=7 (STEBBS, with "
@@ -243,6 +252,7 @@ def check_spartacus_storage_heat(
                 code="SPARTACUS.NON_FACET_STORAGE_HEAT",
                 category="MODEL_OPTIONS",
                 parameter="netradiationmethod-storageheatmethod-bldgs",
+                path="model.physics.storage_heat",
                 message=msg,
                 suggested_value=(
                     "Set model.physics.storage_heat=7 (STEBBS, with "
@@ -261,6 +271,7 @@ def check_spartacus_storage_heat(
                 code="SPARTACUS.STEBBS_STORAGE_DISABLED",
                 category="MODEL_OPTIONS",
                 parameter="storageheatmethod-stebbsmethod",
+                path="model.physics.stebbs.enabled",
                 message=(
                     f"{prefix}SPARTACUS with buildings and storage_heat 7 "
                     "requires STEBBS to be enabled "
@@ -321,6 +332,7 @@ def check_stebbs_qf_coupling(
             storage_heat_code == 7,
             "STEBBS_QF.STORAGE_HEAT",
             "emissions-storageheatmethod",
+            "model.physics.storage_heat",
             "storage_heat=7 so STEBBS supplies building storage heat",
             "Set model.physics.storage_heat=stebbs.",
         ),
@@ -328,6 +340,7 @@ def check_stebbs_qf_coupling(
             stebbs_method in {1, 2},
             "STEBBS_QF.STEBBS_DISABLED",
             "emissions-stebbsmethod",
+            "model.physics.stebbs.enabled",
             "STEBBS to be enabled (model.physics.stebbs.enabled=true)",
             "Set model.physics.stebbs.enabled=true.",
         ),
@@ -335,6 +348,7 @@ def check_stebbs_qf_coupling(
             net_radiation_code in SPARTACUS_METHODS,
             "STEBBS_QF.NET_RADIATION",
             "emissions-netradiationmethod",
+            "model.physics.net_radiation",
             "SPARTACUS-Surface net radiation (1001, 1002 or 1003)",
             "Set model.physics.net_radiation to a SPARTACUS scheme.",
         ),
@@ -344,10 +358,11 @@ def check_stebbs_qf_coupling(
             code=code,
             category="MODEL_OPTIONS",
             parameter=parameter,
+            path=path,
             message=prefix + need,
             suggested_value=suggestion,
         )
-        for ok, code, parameter, need, suggestion in requirements
+        for ok, code, parameter, path, need, suggestion in requirements
         if not ok
     ]
 
@@ -799,6 +814,7 @@ def check_irrigation_doy_pair(
                     code=f"IRRIGATION.{param_name.upper()}.INVALID_TYPE",
                     category="IRRIGATION",
                     parameter=f"{param_name}{site_suffix}",
+                    path=f"irrigation.{param_name}",
                     message=str(exc),
                     suggested_value=(
                         f"Replace decimal or non-integer values with an integer "
@@ -831,6 +847,7 @@ def check_irrigation_doy_pair(
                     code=f"IRRIGATION.{param_name.upper()}.OUT_OF_RANGE",
                     category="IRRIGATION",
                     parameter=f"{param_name}{site_suffix}",
+                    path=f"irrigation.{param_name}",
                     message=(
                         f"{param_name}={param_value} is invalid. "
                         f"Must be an integer day of year between 1 and {max_doy}"
@@ -850,6 +867,7 @@ def check_irrigation_doy_pair(
                 code="IRRIGATION.WINDOW_UNPAIRED",
                 category="IRRIGATION",
                 parameter=f"irrigation{site_suffix}",
+                path="irrigation",
                 message=(
                     f"{prefix}Both ie_start and ie_end must be specified together "
                     "(both set to valid integer DOY), "
@@ -996,6 +1014,7 @@ def check_land_cover_fraction_sum(
                 code="LAND_COVER.SURFACE_FRACTIONS.ALL_ZERO",
                 category="LAND_COVER",
                 parameter="land_cover.surface_fractions",
+                path="land_cover",
                 message="All surface fractions are zero or missing",
                 suggested_value=(
                     "Set surface fractions (paved.sfr, bldgs.sfr, evetr.sfr, "
@@ -1070,6 +1089,7 @@ def check_land_cover_fraction_sum(
                 code="LAND_COVER.SURFACE_FRACTIONS.ALL_ZERO",
                 category="LAND_COVER",
                 parameter="land_cover.surface_fractions",
+                path="land_cover",
                 message="All surface fractions are zero or missing",
                 suggested_value=(
                     "Set surface fractions (paved.sfr, bldgs.sfr, evetr.sfr, "
@@ -2031,7 +2051,7 @@ def _covered_missing_entry(
 ) -> tuple[str, str, str] | None:
     """Return ``(rule_id, path, message)`` for inputs owned by other catalogue rules."""
     if "setpoint_temperature_" in key and key.endswith("_air"):
-        return ("setpoint", key, missing_setpoint_message(key))
+        return ("setpoint", f"building_archetype.{key}", missing_setpoint_message(key))
     if key in STEBBS_SHADING_REQUIRED_MODES and shading in {1, 2}:
         return (
             "internal_shading",

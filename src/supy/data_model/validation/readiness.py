@@ -168,9 +168,13 @@ def _extract_site_gridids(raw_data: Any) -> list[int]:
 
 
 def _make_restart_issue(
-    code: str, message: str, *, yaml_path: str = "checkpoint"
+    code: str, message: str, *, yaml_path: str | None = None
 ) -> Issue:
-    """Build a blocking restart/runtime-readiness issue."""
+    """Build a blocking restart/runtime-readiness issue.
+
+    The checkpoint is a command argument, not a configuration field, so a
+    finding about it names no path (gh#2871).
+    """
     return Issue(
         phase="C",
         severity=SEVERITY_ERROR,
@@ -184,7 +188,7 @@ def _make_restart_issue(
 
 
 def _restart_error_result(
-    code: str, message: str, *, yaml_path: str = "checkpoint"
+    code: str, message: str, *, yaml_path: str | None = None
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
     """Build a blocking restart-readiness issue and rule evaluation record."""
     issue = _make_restart_issue(code, message, yaml_path=yaml_path)
@@ -1138,7 +1142,6 @@ def _check_sim_restart(
             _make_restart_issue(
                 "C.RUNTIME.RESTART_INVALID",
                 "No initial state loaded. Use update_config() first.",
-                yaml_path="checkpoint",
             )
         )
 
@@ -1175,7 +1178,7 @@ def _check_sim_restart(
         except Exception as exc:
             restart_issues.append(
                 _make_restart_issue(
-                    "C.RUNTIME.RESTART_INVALID", str(exc), yaml_path="checkpoint"
+                    "C.RUNTIME.RESTART_INVALID", str(exc)
                 )
             )
 
@@ -1221,8 +1224,6 @@ def _merge_runtime_phase_records(
     phases: list[PhaseReport],
     runtime_issues: list[Issue],
     runtime_records: list[RuleEvaluationRecord],
-    *,
-    gridid_to_index: Mapping[int, int] | None = None,
 ) -> list[PhaseReport]:
     """Attach runtime evaluation records and issues to Phase C."""
     from .pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
@@ -1233,9 +1234,7 @@ def _merge_runtime_phase_records(
     if any(rec.rule_id == "forcing_data" for rec in runtime_records):
         _drop_phase_a_forcing_record(phases)
 
-    deduped_runtime = filter_duplicate_runtime_issues(
-        phases, runtime_issues, gridid_to_index=gridid_to_index
-    )
+    deduped_runtime = filter_duplicate_runtime_issues(phases, runtime_issues)
     target_phase = next((p for p in phases if p.phase == "C"), None)
     if target_phase is None:
         target_phase = PhaseReport(phase="C")
@@ -1246,7 +1245,7 @@ def _merge_runtime_phase_records(
         *(list(existing) if isinstance(existing, list) else []),
         *(rec.to_dict() for rec in runtime_records),
     ]
-    merge_phase_findings(phases, gridid_to_index=gridid_to_index)
+    merge_phase_findings(phases)
     return phases
 
 
@@ -1396,20 +1395,10 @@ def assess_simulation_readiness(
         runtime_issues.extend(issues)
         runtime_records.append(rec)
 
-    gridid_to_index: dict[int, int] = {}
-    for idx, site in enumerate(getattr(config_obj, "sites", ()) or ()):
-        raw_grid = getattr(site, "gridiv", None)
-        try:
-            if raw_grid is not None:
-                gridid_to_index[int(raw_grid)] = idx
-        except (TypeError, ValueError):
-            continue
-
     phases = _merge_runtime_phase_records(
         list(report.phases),
         runtime_issues,
         runtime_records,
-        gridid_to_index=gridid_to_index or None,
     )
     return ValidationReport(
         phases=phases,

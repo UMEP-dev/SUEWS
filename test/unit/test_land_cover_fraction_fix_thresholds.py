@@ -122,11 +122,11 @@ def test_land_cover_fix_preserves_verdict_across_rsl_0p68_threshold(
 
     if expected_verdict == "config_runnable":
         assert any(
-            i.yaml_path == "paved.sfr" and i.severity == "SUGGESTION"
+            i.yaml_path == "sites[0].properties.land_cover.paved.sfr" and i.severity == "SUGGESTION"
             for i in suggest_report.issues
         ), suggest_report.issues
         assert any(
-            i.yaml_path == "paved.sfr" and i.severity == "APPLIED_FIX"
+            i.yaml_path == "sites[0].properties.land_cover.paved.sfr" and i.severity == "APPLIED_FIX"
             for i in apply_report.issues
         ), apply_report.issues
         updated = yaml.safe_load(
@@ -188,11 +188,11 @@ def test_land_cover_fix_preserves_verdict_across_forcing_height_0p35_threshold(
     assert _has_forcing_warning(apply_report) is expect_forcing_warning
 
     assert any(
-        i.yaml_path == "paved.sfr" and i.severity == "SUGGESTION"
+        i.yaml_path == "sites[0].properties.land_cover.paved.sfr" and i.severity == "SUGGESTION"
         for i in suggest_report.issues
     ), suggest_report.issues
     assert any(
-        i.yaml_path == "paved.sfr" and i.severity == "APPLIED_FIX"
+        i.yaml_path == "sites[0].properties.land_cover.paved.sfr" and i.severity == "APPLIED_FIX"
         for i in apply_report.issues
     ), apply_report.issues
     updated = yaml.safe_load(
@@ -331,9 +331,9 @@ def test_validate_config_apply_converges_to_fixed_point_across_production_planne
     applied_paths = {
         i.yaml_path for i in apply_report.issues if i.severity == "APPLIED_FIX"
     }
-    assert "paved.sfr" in applied_paths
-    assert "initial_states.paved.soilstore" in applied_paths
-    assert "timezone" in applied_paths
+    assert "sites[0].properties.land_cover.paved.sfr" in applied_paths
+    assert "sites[0].initial_states.paved.soilstore" in applied_paths
+    assert "sites[0].properties.timezone" in applied_paths
 
     updated_path = _updated_yaml_path(cfg_path)
     updated = yaml.safe_load(updated_path.read_text(encoding="utf-8"))

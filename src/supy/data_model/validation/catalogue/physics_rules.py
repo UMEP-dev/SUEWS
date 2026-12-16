@@ -251,6 +251,7 @@ def validate_rslmethod_dependency(rslmethod, stabilitymethod):
             status="ERROR",
             category="MODEL_OPTIONS",
             parameter="rslmethod-stabilitymethod",
+            path="model.physics.stability",
             message="If rslmethod == 2, stabilitymethod must be 3",
             suggested_value="Set stabilitymethod to 3",
         )
@@ -260,6 +261,7 @@ def validate_rslmethod_dependency(rslmethod, stabilitymethod):
             status="ERROR",
             category="MODEL_OPTIONS",
             parameter="stabilitymethod-rslmethod",
+            path="model.physics.roughness_sublayer",
             message="If stabilitymethod == 1, rslmethod parameter is required for atmospheric stability calculations",
             suggested_value="Set rslmethod to appropriate value",
         )
@@ -338,6 +340,7 @@ def validate_storageheatmethod_dependencies(
                 status="ERROR",
                 category="MODEL_OPTIONS",
                 parameter="storageheatmethod-ohmincqf",
+                path="model.physics.ohm_inc_qf",
                 message=f"StorageHeatMethod is set to {storageheatmethod} and OhmIncQf is set to {ohmincqf}. You should switch to OhmIncQf=0.",
                 suggested_value="Set OhmIncQf to 0",
             )
@@ -348,6 +351,7 @@ def validate_storageheatmethod_dependencies(
                 status="ERROR",
                 category="MODEL_OPTIONS",
                 parameter="storageheatmethod-ohmincqf",
+                path="model.physics.ohm_inc_qf",
                 message=(
                     "StorageHeatMethod 8 (dyohm_building) uses DyOHM only for "
                     "the building storage heat flux; all other land-cover "
@@ -362,6 +366,7 @@ def validate_storageheatmethod_dependencies(
                 status="ERROR",
                 category="MODEL_OPTIONS",
                 parameter="storageheatmethod-ohmincqf",
+                path="model.physics.ohm_inc_qf",
                 message=(
                     "OhmIncQf=1 is only meaningful for OHM-like storage heat "
                     "branches that include QF. StorageHeatMethod=1 is documented "
@@ -413,6 +418,7 @@ def validate_storageheatmethod_dependencies(
                     status="ERROR",
                     category="MODEL_OPTIONS",
                     parameter="storageheatmethod-netradiationmethod",
+                    path="model.physics.net_radiation",
                     message=(
                         "StorageHeatMethod=7 uses separate STEBBS roof and wall "
                         "temperatures and therefore requires a SPARTACUS-Surface "
@@ -442,6 +448,7 @@ def validate_storageheatmethod_dependencies(
                     status="ERROR",
                     category="MODEL_OPTIONS",
                     parameter="storageheatmethod-stebbsmethod",
+                    path="model.physics.stebbs.enabled",
                     message=(
                         "StorageHeatMethod=7 uses STEBBS storage heat and "
                         "requires STEBBS to be enabled."
@@ -509,6 +516,7 @@ def validate_rcmethod_stebbs_dependency(rcmethod, stebbsmethod):
                 status="ERROR",
                 category="MODEL_OPTIONS",
                 parameter="rcmethod-stebbsmethod",
+                path="model.physics.stebbs.capacitance",
                 message=(
                     "Non-default stebbs.capacitance (rcmethod) is only "
                     "meaningful when STEBBS is enabled."
@@ -567,6 +575,7 @@ def validate_smdmethod_dependency(smdmethod, yaml_data):
                     status="ERROR",
                     category="MODEL_OPTIONS",
                     parameter="smdmethod-soil_observation",
+                    path="model.physics.soil_moisture",
                     message=(
                         f"SMDMethod is set to {smdmethod} (observed soil moisture), "
                         f"but site(s) {sites_missing_soil_obs} are missing the required "

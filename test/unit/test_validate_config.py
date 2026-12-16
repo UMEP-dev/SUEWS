@@ -428,7 +428,7 @@ def test_site_longitude_normal_pipeline(
             assert any(
                 issue["code"] == "geographic"
                 and issue["severity"] == "ERROR"
-                and issue["yaml_path"] == "lng"
+                and issue["yaml_path"] == "sites[0].properties.lng"
                 for issue in findings
             )
             if authored_key == "lon":
@@ -991,14 +991,14 @@ def test_public_validate_dry_run_reports_field_reason_without_writes(
     # The dry run reports the engine's model check (gh#2680).
     if case == "bad-tstep":
         payload["model"]["control"]["tstep"] = "not an integer"
-        expected_path = "model.control.tstep.int"
+        expected_path = "model.control.tstep"
         expected_reason = (
             "Input should be a valid integer, unable to parse string as an integer"
         )
         expected_code = "pydantic_model"
     elif case == "unknown-property":
         payload["sites"][0]["properties"]["unknown_extra"] = 42
-        expected_path = "sites.1.properties.unknown_extra"
+        expected_path = "sites[0].properties.unknown_extra"
         expected_reason = "Extra inputs are not permitted"
         expected_code = "pydantic_model"
     if case != "valid":

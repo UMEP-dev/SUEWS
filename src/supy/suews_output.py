@@ -17,6 +17,7 @@ import pandas as pd
 
 from ._filename import safe_filename_component
 from ._output_metadata import OutputUnits, prepare_output, with_daily_coverage
+from .data_model.output.former_names import former_name_hint
 from .constants import SEC_PER_HOUR
 from .suews_checkpoint import SUEWSCheckpoint
 
@@ -573,10 +574,14 @@ class SUEWSOutput:
             if var.lower() == name_lower:
                 return self.get_variable(var)
 
+        hint = former_name_hint(name)
         raise AttributeError(
             f"'{type(self).__name__}' has no attribute '{name}'. "
-            f"Available groups: {list(all_groups)}, "
-            f"Available variables (first 10): {list(all_vars)[:10]}..."
+            + (
+                hint
+                or f"Available groups: {list(all_groups)}, "
+                f"Available variables (first 10): {list(all_vars)[:10]}..."
+            )
         )
 
     def __getitem__(self, key: str) -> pd.DataFrame:
@@ -684,9 +689,10 @@ class SUEWSOutput:
                     matched_var = v
                     break
             if matched_var is None:
+                hint = former_name_hint(var_name, group)
                 raise ValueError(
                     f"Variable '{var_name}' not found. "
-                    f"Available variables (first 10): {list(all_vars)[:10]}..."
+                    + (hint or f"Available variables (first 10): {list(all_vars)[:10]}...")
                 )
             var_name = matched_var
 
@@ -718,9 +724,10 @@ class SUEWSOutput:
                         matched = True
                         break
                 if not matched:
+                    hint = former_name_hint(var_name, group)
                     raise ValueError(
                         f"Variable '{var_name}' not found in group '{group}'. "
-                        f"Available groups for this variable: {matching_groups}"
+                        + (hint or f"Available groups for this variable: {matching_groups}")
                     )
 
         result = self._df_output.xs(

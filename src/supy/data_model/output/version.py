@@ -1,6 +1,6 @@
 """Output data-contract version management."""
 
-CURRENT_OUTPUT_VERSION: str | None = "4.0.1"
+CURRENT_OUTPUT_VERSION: str | None = "5.0.0"
 
 # Published version -> contract digest.
 OUTPUT_VERSIONS: dict[str, str] = {
@@ -20,4 +20,5 @@ OUTPUT_VERSIONS: dict[str, str] = {
     "3.1.1": "sha256:d8eeb6820398ed5bdee9b2d64142fe182b114f9ae465d05a8259024574f85d96",
     "4.0.0": "sha256:24e18a3035d2fd86b75b77f87e2332612e9129c66f548046c05e9b6d72dd24a1",
     "4.0.1": "sha256:7540a73cf4b776188c11bdb5bec5a8968666f2421f2431dd4a8fa39bf6c26fde",
+    "5.0.0": "sha256:cf2d880d44d0666c39bc06213b6cf365087c4cbe9f621adfe37c49b812324b3a",
 }

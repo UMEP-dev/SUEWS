@@ -9,7 +9,7 @@ day inclusive, and tracks the day's minimum and maximum temperature.
 Two defects are pinned here:
 
 - gh#1878: the count, ``(it*60 + imin)*60/tstep``, used to be one short, so
-  ``HDD1_h``, ``HDD2_c`` and ``HDD3_Tmean`` came out a factor ``n/(n-1)`` too
+  ``HDD1_h``, ``HDD2_c`` and ``Tmean`` came out a factor ``n/(n-1)`` too
   high (288/287 with five-minute steps, 24/23 with hourly ones).
 - gh#1919: a run whose first step is after 00:00 (the sample forcing starts
   at 00:05) never reset its first day, so that day's ``Tmin``/``Tmax`` and
@@ -82,11 +82,11 @@ def test_daily_statistics_cover_the_steps_the_day_accumulated(first_step):
         assert len(ser_day) >= 1
         n_days += 1
         np.testing.assert_allclose(
-            row["HDD3_Tmean"],
+            row["Tmean"],
             ser_day.mean(),
             rtol=1e-9,
             err_msg=(
-                f"HDD3_Tmean closing {ts_end:%Y-%m-%d %H:%M} is not the mean of "
+                f"Tmean closing {ts_end:%Y-%m-%d %H:%M} is not the mean of "
                 f"the day's {len(ser_day)} forcing temperatures: a ratio of "
                 "n/(n-1) means the timestep count is one short (gh#1878); on a "
                 "run's first day it means the day was not started at the run's "

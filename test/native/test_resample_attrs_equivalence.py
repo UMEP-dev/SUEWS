@@ -227,9 +227,9 @@ def test_with_daily_coverage_and_prepare_output_match_master(sample_outputs):
     assert cov_new.attrs["custom_meta"] is not df_no_cov.attrs["custom_meta"]
 
     # Exercise prepare_output touching water-rate columns (mm -> coverage),
-    # daily water amount (P_day) and standard unit conversion (T2).
+    # daily water amount (Rain_daily) and standard unit conversion (T2).
     attrs_before = copy.deepcopy(df_native.attrs)
-    units_req = {"Rain": "mm h-1", "P_day": "m", "T2": "K"}
+    units_req = {"Rain": "mm h-1", "Rain_daily": "m", "T2": "K"}
     prep_new = prepare_output(
         df_native, units=units_req, interval_s=TSTEP_S, write=True
     )

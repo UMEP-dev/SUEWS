@@ -165,7 +165,7 @@ class TestResampleOutput:
 
             if not df_after_dropna.empty:
                 problem_cols = []
-                for col in ["HDD3_Tmean", "HDD4_T5d"]:
+                for col in ["Tmean", "Tmean_5d"]:
                     if col in df_after_dropna.columns:
                         if df_after_dropna[col].isna().all():
                             problem_cols.append(col)
@@ -190,7 +190,7 @@ class TestResampleOutput:
                         f"\nSimulation length: {len(df_output)} timesteps ({len(df_output) / TIMESTEPS_PER_DAY:.1f} days)"
                     )
                     print(
-                        "Note: HDD4_T5d requires 5-day rolling mean, might need longer simulation"
+                        "Note: Tmean_5d is a smoothed daily mean, might need longer simulation"
                     )
 
         # Original assertion

@@ -75,7 +75,10 @@ DailyState columns in place (breaking change): `HDD3_Tmean` to `Tmean`,
 `HDD4_T5d` to `Tmean_5d`, `P_day` to `Rain_daily` and `DaysSR` to
 `DaysSinceRain`, with descriptions that state what each holds; ordinals, units,
 levels and values are unchanged. `former_names.py` maps each retired name to its
-replacement so that a lookup of the old name names the new one. A group is covered when that group is
+replacement so that a lookup of the old name names the new one. Output contract `6.0.0`
+removes the nine numbered DailyState water-use columns `WU_<veg>1..3`
+(breaking change; use `WU_<veg>_total`, `WU_<veg>_auto` and `WU_<veg>_manual`,
+which hold the same values), shifting later DailyState ordinals by nine. A group is covered when that group is
 present; the contract does not promise that every optional group is emitted by
 every run.
 

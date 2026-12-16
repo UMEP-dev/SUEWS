@@ -69,6 +69,21 @@ def test_hint_names_the_replacement(old, new):
     assert former_name_hint(old, "SUEWS") is None
 
 
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("WU_EveTr1", "WU_EveTr_total"),
+        ("WU_DecTr2", "WU_DecTr_auto"),
+        ("WU_Grass3", "WU_Grass_manual"),
+    ],
+)
+def test_hint_for_removed_column_names_the_column_with_the_same_values(old, new):
+    hint = former_name_hint(old, "DailyState")
+    assert hint is not None
+    assert "removed in output contract 6.0.0" in hint
+    assert f"request '{new}', which holds the same values" in hint
+
+
 def test_hint_is_none_for_current_and_unknown_names():
     assert former_name_hint("Tmean") is None
     assert former_name_hint("QH") is None
@@ -97,6 +112,17 @@ def test_output_lookup_of_old_name_names_replacement():
         output.get_variable("P_day", group="DailyState")
     with pytest.raises(AttributeError, match="renamed to 'Rain_daily'"):
         _ = output.P_day
+
+
+def test_output_lookup_of_removed_name_names_column_with_same_values():
+    """New output has no WU_Grass1: every lookup route says to ask for WU_Grass_total."""
+    output = _dailystate_output(["WU_Grass_total", "WU_Grass_auto"])
+    with pytest.raises(ValueError, match="request 'WU_Grass_total'"):
+        output.get_variable("WU_Grass1")
+    with pytest.raises(ValueError, match="request 'WU_Grass_total'"):
+        output.get_variable("WU_Grass1", group="DailyState")
+    with pytest.raises(AttributeError, match="request 'WU_Grass_total'"):
+        _ = output.WU_Grass1
 
 
 def test_output_lookup_of_unknown_name_keeps_listing():

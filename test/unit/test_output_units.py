@@ -770,7 +770,7 @@ def test_daily_coverage_varies_across_one_run(frames, tmp_path, writer):
     assert values.to_numpy() == pytest.approx([8.64, 8.64, 8.64])
 
 
-DAILY_WATER_NAMES = ["Rain_daily"] + [f"WU_{surface}{part}" for surface in ("EveTr", "DecTr", "Grass") for part in (1, 2, 3)]
+DAILY_WATER_NAMES = ["Rain_daily"] + [f"WU_{surface}_{part}" for surface in ("EveTr", "DecTr", "Grass") for part in ("total", "auto", "manual")]
 
 
 @pytest.mark.parametrize("name", DAILY_WATER_NAMES)

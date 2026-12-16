@@ -63,7 +63,7 @@ fn native_output_groups_preserve_named_columns_and_strided_rows() {
         ("EHC", "Ts_Roof_1"),
         ("EHC", "SS_Wall_15"),
         ("DailyState", "HDD1_h"),
-        ("DailyState", "WU_EveTr1"),
+        ("DailyState", "WU_EveTr_total"),
         ("DailyState", "a3_bldg"),
         ("RSL", "z_1"),
         ("RSL", "T_8"),

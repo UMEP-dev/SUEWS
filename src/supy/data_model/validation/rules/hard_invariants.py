@@ -2051,7 +2051,7 @@ def _covered_missing_entry(
 ) -> tuple[str, str, str] | None:
     """Return ``(rule_id, path, message)`` for inputs owned by other catalogue rules."""
     if "setpoint_temperature_" in key and key.endswith("_air"):
-        return ("setpoint", key, missing_setpoint_message(key))
+        return ("setpoint", f"building_archetype.{key}", missing_setpoint_message(key))
     if key in STEBBS_SHADING_REQUIRED_MODES and shading in {1, 2}:
         return (
             "internal_shading",

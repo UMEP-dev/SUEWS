@@ -68,11 +68,15 @@ def check_archetype_radiation_properties(archetype_data, facet):
         return None
 
     parameter = ", ".join(keys)
+    # The three summands sit side by side in the archetype; the finding points
+    # at the first, which keeps the wall and roof findings apart.
+    path = f"building_archetype.{keys[0]}"
     if any(entry.state == "malformed" for entry in entries):
         return ValidationResult(
             status="ERROR",
             category="Archetype",
             parameter=parameter,
+            path=path,
             message=(
                 f"Facet {facet} reflectivity, absorptivity and transmissivity must "
                 f"be numbers. Current values = {values}"
@@ -83,6 +87,7 @@ def check_archetype_radiation_properties(archetype_data, facet):
         status="PASS",
         category="Archetype",
         parameter=parameter,
+        path=path,
     )
 
     radiation_properties_total = sum(values)

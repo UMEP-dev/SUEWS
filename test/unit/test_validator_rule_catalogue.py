@@ -44,6 +44,7 @@ from supy.data_model.validation.core.yaml_helpers import (
     get_monthly_air_temperature_diffmax,
 )
 from supy.data_model.validation.pipeline.document import apply_patches_in_place
+from supy.data_model.validation.read_conditions import schema_has_path
 from supy.data_model.validation.pipeline.patches import (
     plan_model_dependent_nullification_patches,
     plan_seasonal_patches,
@@ -1597,6 +1598,17 @@ def test_verify_catalogue_case_table_rejects_omissions() -> None:
     )
 
 
+# Findings that name no configuration position: the run summary, the forcing
+# file and checkpoint (command arguments, not configuration fields), and a
+# model check on the whole document.
+_PATHLESS_RULES = frozenset({
+    "validation_summary",
+    "forcing_data",
+    "restart_readiness",
+    "pydantic_model",
+})
+
+
 @pytest.mark.parametrize("rule_id", sorted(RulesRegistry.catalogue()))
 def test_every_catalogue_rule_reports_applies_quietly_and_respects_guards(
     rule_id: str,
@@ -1620,6 +1632,22 @@ def test_every_catalogue_rule_reports_applies_quietly_and_respects_guards(
     )
     if spec.yaml_path is not None:
         assert spec.yaml_path in {i.yaml_path for i in hits}
+    # Every finding of the case, from any rule, points at a position the
+    # schema declares, or at nothing (gh#2871).
+    unplaced = [
+        (i.rule_id, i.yaml_path)
+        for i in report.issues
+        if i.yaml_path is not None and not schema_has_path(i.yaml_path)
+    ]
+    assert unplaced == [], (rule_id, unplaced)
+    pathless = [
+        (i.rule_id, i.severity, i.message)
+        for i in report.issues
+        if i.yaml_path is None
+        and i.severity != "PASS"
+        and i.rule_id not in _PATHLESS_RULES
+    ]
+    assert pathless == [], (rule_id, pathless)
     assert report.verdict == spec.verdict, (rule_id, report.verdict, report.errors)
     if blocking:
         assert any(e.rule_id == rule_id for e in report.errors)

@@ -28,9 +28,10 @@
 //! `scripts/lint/check_rust_yaml_aliases.py`.
 
 use crate::option_codes::{
-    EhcStabilityControl, EhcSurfaceCoupling, FaiMethod, HeatRoughnessMethod, LaiMethod,
-    MomentumRoughnessMethod, OhmIncQf, RcMethod, RslLevel, RslMethod, SetpointMethod, SmdMethod,
-    SnowUse, StabilityMethod, StebbsMethod, StorageHeatMethod, WaterUseMethod,
+    BioCo2, EhcStabilityControl, EhcSurfaceCoupling, FaiMethod, HeatRoughnessMethod, LaiMethod,
+    MomentumRoughnessMethod, OhmIncQf, QfHeat, RcMethod, RslLevel, RslMethod, SetpointMethod,
+    SmdMethod, SnowUse, StabilityMethod, StebbsMethod, StorageHeatMethod, WaterUseMethod,
+    EMISSIONS_OBSERVED, EMISSIONS_PACK_BASE, EMISSIONS_STEBBS,
 };
 use serde_yaml::Value;
 
@@ -1082,32 +1083,37 @@ fn spartacus_orthogonal_code(ldown: &str) -> Option<i64> {
 }
 
 fn emissions_heat_code(heat: &str) -> Option<i64> {
-    match heat {
-        "l11" => Some(1),
-        "j11" => Some(2),
-        "l11_updated" => Some(3),
-        _ => None,
-    }
+    let basis = match heat {
+        "l11" => QfHeat::L11,
+        "j11" => QfHeat::J11,
+        "l11_updated" => QfHeat::L11Updated,
+        _ => return None,
+    };
+    Some(i64::from(basis.as_i32()))
 }
+
+/// Step from a heat basis to its detailed-CO2 code (`L11` 1 -> `L11Detailed` 4,
+/// and likewise for `J11` and `L11Updated`).
+const EMISSIONS_DETAILED_STEP: i32 = QfHeat::L11Detailed.as_i32() - QfHeat::L11.as_i32();
 
 fn emissions_anthropogenic_offset(anthropogenic: &str) -> Option<i64> {
     match anthropogenic {
-        "none" => Some(0),
-        "qf_linked" => Some(0),
-        "detailed" => Some(3),
+        "none" | "qf_linked" => Some(0),
+        "detailed" => Some(i64::from(EMISSIONS_DETAILED_STEP)),
         _ => None,
     }
 }
 
 fn emissions_biogenic_offset(biogenic: &str) -> Option<i64> {
-    match biogenic {
-        "none" => Some(0),
-        "rectangular" => Some(10),
-        "bellucco_local" => Some(20),
-        "bellucco_general" => Some(30),
-        "conductance" => Some(40),
-        _ => None,
-    }
+    let scheme = match biogenic {
+        "none" => BioCo2::None,
+        "rectangular" => BioCo2::Rectangular,
+        "bellucco_local" => BioCo2::BelluccoLocal,
+        "bellucco_general" => BioCo2::BelluccoGeneral,
+        "conductance" => BioCo2::Conductance,
+        _ => return None,
+    };
+    Some(i64::from(scheme.as_i32() * EMISSIONS_PACK_BASE))
 }
 
 fn collapse_orthogonal_net_radiation(map: &mut serde_yaml::Mapping) -> Result<bool, String> {
@@ -1258,10 +1264,10 @@ fn collapse_orthogonal_emissions(map: &mut serde_yaml::Mapping) -> Result<bool, 
                     .to_string(),
             );
         }
-        7
+        i64::from(EMISSIONS_STEBBS)
     } else if heat == "observed" {
         if anthropogenic == "none" && biogenic == "none" {
-            0
+            i64::from(EMISSIONS_OBSERVED)
         } else {
             return Err(
                 "'emissions.heat=observed' cannot be combined with CO2 axes; use modelled heat when CO2 is enabled."

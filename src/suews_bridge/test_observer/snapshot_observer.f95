@@ -310,7 +310,7 @@ CONTAINS
          st_iter1%snowState%snow_fraction = MERGE( &
             forcing_iter1%snow_fraction, st_iter1%snowState%snow_fraction, config%NetRadiationMethod == 0)
          st_iter1%heatState%tsfc_surf_stepstart = st_iter1%heatState%tsfc_surf
-         IF (config%StorageHeatMethod == 5 .OR. config%NetRadiationMethod > 1000) THEN
+         IF (config%StorageHeatMethod == SHM_EHC .OR. config%NetRadiationMethod > 1000) THEN
             st_iter1%heatState%tsfc_roof_stepstart = st_iter1%heatState%tsfc_roof
             st_iter1%heatState%tsfc_wall_stepstart = st_iter1%heatState%tsfc_wall
          END IF
@@ -988,7 +988,7 @@ CONTAINS
       ehcDiag%ehc_qf_air = -999.0D0
       ehcDiag%qf_build = -999.0D0
 
-      IF (config_in%StorageHeatMethod == 5 .AND. config_in%EHCSurfaceCoupling == EHC_COUPLING_IMPLICIT &
+      IF (config_in%StorageHeatMethod == SHM_EHC .AND. config_in%EHCSurfaceCoupling == EHC_COUPLING_IMPLICIT &
           .AND. config_in%control_ehc_initial_profile .AND. config_in%NetRadiationMethod > 1000 &
           .AND. tmr%timer%dt_since_start == tmr%timer%tstep) THEN
          CALL ehc_init_envelope(config_in, tmr, frc, siteInfo, oracle_state)
@@ -1035,7 +1035,7 @@ CONTAINS
 
       oracle_state%flagState%flag_converge = .FALSE.
       oracle_state%heatState%tsfc_surf_stepstart = oracle_state%heatState%tsfc_surf
-      IF (config_in%StorageHeatMethod == 5 .OR. config_in%NetRadiationMethod > 1000) THEN
+      IF (config_in%StorageHeatMethod == SHM_EHC .OR. config_in%NetRadiationMethod > 1000) THEN
          oracle_state%heatState%tsfc_roof_stepstart = oracle_state%heatState%tsfc_roof
          oracle_state%heatState%tsfc_wall_stepstart = oracle_state%heatState%tsfc_wall
       END IF
@@ -1064,7 +1064,7 @@ CONTAINS
          IF (((.NOT. oracle_state%flagState%flag_converge) .AND. oracle_state%flagState%i_iter > 1) .OR. &
              (oracle_state%flagState%flag_converge .AND. oracle_state%flagState%i_iter == 2)) THEN
             CALL oracle_state%check_and_reset_states(st_tstepstart)
-            IF (config_in%StorageHeatMethod == 5) THEN
+            IF (config_in%StorageHeatMethod == SHM_EHC) THEN
                CALL reset_ehc_heat_state_for_tsurf_iteration( &
                   oracle_state%heatState, st_tstepstart%heatState)
             END IF
@@ -1162,7 +1162,7 @@ CONTAINS
          END IF
          oracle_debug%state_11_qh = oracle_state
 
-         IF (config_in%StorageHeatMethod == 5) THEN
+         IF (config_in%StorageHeatMethod == SHM_EHC) THEN
             oracle_state%atmState%z_l = zl_pass_start
             w_f_pass_prev = w_f_pass_start
             CALL SUEWS_cal_Resistance(tmr, config_in, frc, siteInfo, oracle_state, w_f_pass_prev)
@@ -1228,7 +1228,7 @@ CONTAINS
          RETURN
       END IF
 
-      IF (config_in%StorageHeatMethod == 5) THEN
+      IF (config_in%StorageHeatMethod == SHM_EHC) THEN
          CALL EHC_update_outputLine(tmr, oracle_state, ehcDiag, datetimeLine, dataOutLineEHC)
       END IF
 

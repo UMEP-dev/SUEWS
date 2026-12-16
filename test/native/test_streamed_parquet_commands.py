@@ -726,7 +726,9 @@ def _assert_full_summary_matches_monolithic(dir_whole: Path, dir_stream: Path) -
     whole_by_key = {
         (v.get("group"), v["name"]): v for v in env_whole["data"]["variables"]
     }
-    assert len(env_stream["data"]["variables"]) == 159  # 168 before output contract 6.0.0 removed the nine numbered DailyState WU columns (gh#2818)
+    assert (
+        len(env_stream["data"]["variables"]) == 159
+    )  # 168 before output contract 6.0.0 removed the nine numbered DailyState WU columns (gh#2818)
     for entry_stream in env_stream["data"]["variables"]:
         key = (entry_stream.get("group"), entry_stream["name"])
         entry_whole = whole_by_key[key]
@@ -1297,7 +1299,8 @@ def test_development_contract_version_is_read_as_a_label(
 
     A development version (``X.Y.Z-dev.N``) is compared like any other version:
     parts written by one build agree, and parts written by builds of different
-    development versions are refused as a mixed dataset.
+    development versions, or by a development build and the release it
+    targets, are refused as a mixed dataset.
     """
     ts1 = pd.date_range("2012-01-01 00:05", periods=4, freq="5min")
     ts2 = pd.date_range("2012-01-01 00:25", periods=4, freq="5min")
@@ -1325,5 +1328,19 @@ def test_development_contract_version_is_read_as_a_label(
         _make_balanced_frame(ts2), ds_mixed / "part-2012-002.parquet", 300
     )
     rc, env = _invoke_cli(["summarise", str(ds_mixed), "--variables", "QH"])
+    assert rc == 1 and env["status"] == "error"
+    assert "output_contract_version" in env["errors"][0]["message"]
+
+    # A development part beside the release it targets is still a mixed dataset.
+    ds_dev_frozen = tmp_path / "dev_frozen" / "site_SUEWS_output.parquet"
+    ds_dev_frozen.mkdir(parents=True)
+    write_output_parquet(
+        _make_balanced_frame(ts1), ds_dev_frozen / "part-2012-001.parquet", 300
+    )
+    monkeypatch.setattr(metadata_module, "CURRENT_OUTPUT_VERSION", "4.1.0")
+    write_output_parquet(
+        _make_balanced_frame(ts2), ds_dev_frozen / "part-2012-002.parquet", 300
+    )
+    rc, env = _invoke_cli(["summarise", str(ds_dev_frozen), "--variables", "QH"])
     assert rc == 1 and env["status"] == "error"
     assert "output_contract_version" in env["errors"][0]["message"]

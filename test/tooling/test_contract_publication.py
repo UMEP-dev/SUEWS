@@ -1327,16 +1327,21 @@ _DEV_DIGEST = f"sha256:{'d' * 64}"
 def test_write_forcing_published_snapshot_development_version_is_mutable(
     tmp_path: Path,
 ) -> None:
-    """Rewrite a development snapshot in place and drop it when its release is frozen."""
+    """Rewrite a development snapshot in place and drop it when its release is frozen.
+
+    A frozen snapshot survives every development write, and freezing a
+    release drops only the development snapshots that target it.
+    """
     fake_repo = tmp_path / "repo"
     art_dir = fake_repo / "src/supy/data_model/forcing/artefacts"
     art_dir.mkdir(parents=True)
     src_cat = (
         PROJECT_ROOT / "src/supy/data_model/forcing/artefacts/2.1.0.json"
     ).read_bytes()
-    for version in ("2.2.0-dev.1", "2.2.0-dev.2", "2.2.0"):
+    for version in ("2.1.0", "2.2.0-dev.1", "2.2.0-dev.2", "2.2.0", "2.3.0-dev.1"):
         (art_dir / f"{version}.json").write_bytes(src_cat)
     snap_root = fake_repo / "src/supy/data_model/contract_artefacts/forcing"
+    write_forcing_published_snapshot("2.1.0", fake_repo)
 
     digest = write_forcing_published_snapshot("2.2.0-dev.1", fake_repo)
     dev_dir = snap_root / "2.2.0-dev.1"
@@ -1347,10 +1352,19 @@ def test_write_forcing_published_snapshot_development_version_is_mutable(
     assert {p.name: p.read_bytes() for p in dev_dir.iterdir()} == original
 
     write_forcing_published_snapshot("2.2.0-dev.2", fake_repo)
-    assert sorted(p.name for p in snap_root.iterdir()) == ["2.2.0-dev.2"]
+    assert sorted(p.name for p in snap_root.iterdir()) == ["2.1.0", "2.2.0-dev.2"]
 
+    # A development snapshot for another target is left in place while 2.2.0
+    # is frozen; only the one targeting 2.2.0 goes.
+    other_dev = snap_root / "2.3.0-dev.1"
+    other_dev.mkdir()
+    (other_dev / "manifest.json").write_bytes(b"{}\n")
     write_forcing_published_snapshot("2.2.0", fake_repo)
-    assert sorted(p.name for p in snap_root.iterdir()) == ["2.2.0"]
+    assert sorted(p.name for p in snap_root.iterdir()) == [
+        "2.1.0",
+        "2.2.0",
+        "2.3.0-dev.1",
+    ]
 
     with pytest.raises(ContractError, match="invalid SemVer"):
         write_forcing_published_snapshot("2.2.0-rc.1", fake_repo)

@@ -21,6 +21,24 @@ rows are the proposals apart from a named list of settled cases, and that
 every spelling the harvest found is recorded or excluded by name. The harvest
 is how the rows were found, not a claim that history holds nothing it missed.
 
+The inventory is a plain text file with one event per row and its columns
+separated by tabs. The change that created it (#2693) recorded no reason for
+the format; the reason kept here was recorded at Ting Sun's request
+(16 Dec 2026). The free-text cells (``reason``, ``source`` and ``note``)
+contain commas, and ``source`` and ``note`` also double quotes, which a
+comma-separated file would have to quote and escape; with tabs, :func:`_load`
+simply splits each line. One event per row also makes a new event one added
+line in a diff, and the file can be read without importing ``supy``
+(``scripts/lint/check_rust_yaml_aliases.py`` has done so since #2784).
+
+The format sets constraints on every row. No cell may contain a tab or a
+line break, and :func:`_load` rejects a row with the wrong number of cells.
+No cell may begin with a double quote, no row may begin with ``#``, and no
+line may be blank: the lint script reads the file with Python's ``csv``
+module, which takes a cell that begins with a double quote as quoted, and it
+skips blank lines and lines beginning with ``#``, so such rows would read
+differently there and in :func:`_load`.
+
 A document must spell each field one way (Ting Sun, 6 Dec 2026).
 :func:`find_spelling_clashes` is the one check: it groups each model node's
 keys by the field they name over the whole lineage, and a route refuses a

@@ -125,6 +125,14 @@ def test_development_artefact_is_the_one_mutable_artefact(tmp_path: Path) -> Non
         "1.1.0-dev.2.json",
     ]
 
+    # A frozen release removes only the development artefacts that target it.
+    audit.write_forcing_contract_artefact("1.0.1", tmp_path)
+    assert sorted(path.name for path in artefacts.iterdir()) == [
+        "1.0.0.json",
+        "1.0.1.json",
+        "1.1.0-dev.2.json",
+    ]
+    (artefacts / "1.0.1.json").unlink()
     audit.write_forcing_contract_artefact("1.1.0", tmp_path)
     assert sorted(path.name for path in artefacts.iterdir()) == [
         "1.0.0.json",

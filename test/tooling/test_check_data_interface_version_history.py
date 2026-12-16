@@ -786,6 +786,11 @@ def test_invalid_development_entries_are_rejected(
         ),
         # A revert removes the development version.
         ((*_FROZEN, ("1.2.0-dev.1", _DIGEST_C)), _FROZEN),
+        # A release may freeze the target and start the next cycle at once.
+        (
+            (*_FROZEN, ("1.2.0-dev.3", _DIGEST_C)),
+            (*_FROZEN, ("1.2.0", _DIGEST_A), ("1.3.0-dev.1", _DIGEST_B)),
+        ),
     ],
 )
 def test_development_transitions_are_accepted(
@@ -842,8 +847,12 @@ def test_invalid_development_transitions_are_rejected(
     base = _state(base_versions[-1][0], *base_versions)
     current = _state(current_versions[-1][0], *current_versions)
 
-    with pytest.raises(audit.AuditFailure, match=message):
+    try:
         audit._validate_state("output", current)
+    except audit.AuditFailure as exc:
+        assert message in str(exc)
+        return
+    with pytest.raises(audit.AuditFailure, match=message):
         audit._validate_transition("output", base, current)
 
 

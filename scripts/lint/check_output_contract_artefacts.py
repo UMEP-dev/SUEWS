@@ -193,7 +193,8 @@ def write_output_contract_bundle(
 
     A frozen release is never overwritten with different bytes. A development
     version (``MAJOR.MINOR.PATCH-dev.N``) is the one mutable bundle: writing
-    any version removes every other development bundle, so that the stored
+    one removes every other development bundle, and freezing a release
+    removes the development bundles that target it, so that the stored
     directories keep matching ``OUTPUT_VERSIONS`` once its entry is replaced.
     """
     is_development = _DEVELOPMENT.fullmatch(version) is not None
@@ -224,6 +225,7 @@ def write_output_contract_bundle(
             path.is_dir()
             and path.name != version
             and _DEVELOPMENT.fullmatch(path.name) is not None
+            and (is_development or path.name.split("-dev.")[0] == version)
         ):
             shutil.rmtree(path)
     return _digest(bundle["manifest.json"])

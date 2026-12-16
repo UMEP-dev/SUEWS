@@ -77,6 +77,14 @@ def test_development_bundle_is_the_one_mutable_bundle(tmp_path: Path) -> None:
     audit.write_output_contract_bundle("1.1.0-dev.2", tmp_path)
     assert sorted(path.name for path in artefacts.iterdir()) == ["1.0.0", "1.1.0-dev.2"]
 
+    # A frozen release removes only the development bundles that target it.
+    audit.write_output_contract_bundle("1.0.1", tmp_path)
+    assert sorted(path.name for path in artefacts.iterdir()) == [
+        "1.0.0",
+        "1.0.1",
+        "1.1.0-dev.2",
+    ]
+    shutil.rmtree(artefacts / "1.0.1")
     audit.write_output_contract_bundle("1.1.0", tmp_path)
     assert sorted(path.name for path in artefacts.iterdir()) == ["1.0.0", "1.1.0"]
 

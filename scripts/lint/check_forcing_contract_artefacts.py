@@ -119,7 +119,8 @@ def write_forcing_contract_artefact(
 
     A frozen release is never overwritten with different bytes. A development
     version (``MAJOR.MINOR.PATCH-dev.N``) is the one mutable artefact: writing
-    any version removes every other development artefact, so that the stored
+    one removes every other development artefact, and freezing a release
+    removes the development artefacts that target it, so that the stored
     files keep matching ``FORCING_VERSIONS`` once its entry is replaced.
     """
     is_development = _DEVELOPMENT.fullmatch(version) is not None
@@ -138,9 +139,11 @@ def write_forcing_contract_artefact(
         artefact_root.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
     for stale in sorted(artefact_root.glob("*.json")):
+        stale_version = stale.name.removesuffix(".json")
         if (
             stale.name != path.name
-            and _DEVELOPMENT.fullmatch(stale.name.removesuffix(".json")) is not None
+            and _DEVELOPMENT.fullmatch(stale_version) is not None
+            and (is_development or stale_version.split("-dev.")[0] == version)
         ):
             stale.unlink()
     return _digest(content)

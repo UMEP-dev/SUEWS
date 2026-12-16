@@ -79,7 +79,7 @@ def _document_root_keys() -> tuple[frozenset[str], frozenset[str]]:
 
 
 def public_yaml_path(
-    yaml_path: str | None, *, site_index: int | None = None
+    yaml_path: str | None, *, site_index: int | None = None, rooted: bool = False
 ) -> str | None:
     """Return *yaml_path* in the one public form, or ``None`` (gh#2871).
 
@@ -97,12 +97,18 @@ def public_yaml_path(
     - A finding that belongs to no site names a key at the top of the file as
       written (``config_version``, a duplicated key in a file that does not
       parse); that path is kept.
+    - A path its producer declares *rooted* is one it read off the document
+      as written, from the root, such as a key the schema does not know or a
+      duplicated key. Its keys are kept whatever they look like (``lat`` or
+      ``my-key`` at the top of the file); only the site is renamed, as above.
 
-    A value that is not a path (an empty string, a rule label such as
-    ``storageheatmethod-ohmincqf``), a relative path the schema places
-    nowhere or in more than one place, or a site field with no site gives
-    ``None``: the finding then names no field, and its message says what it
-    is about.
+    A bare string cannot tell a top-level key the user wrote from a name a
+    rule wrote relative to its site, or from a rule label, so without
+    *rooted* the last two readings win. A value that is not a path (an empty
+    string, a rule label such as ``storageheatmethod-ohmincqf``), a relative
+    path the schema places nowhere or in more than one place, or a site field
+    with no site gives ``None``: the finding then names no field, and its
+    message says what it is about.
     """
     raw = (yaml_path or "").strip()
     if not raw:
@@ -112,6 +118,8 @@ def public_yaml_path(
         written = int(head.group(1) or head.group(2))
         index = site_index if site_index is not None else written
         return f"sites[{index}]{raw[head.end():]}"
+    if rooted:
+        return raw
     first = re.split(r"[.\[]", raw, maxsplit=1)[0]
     root_keys, site_keys = _document_root_keys()
     if first in root_keys and (site_index is None or first not in site_keys):
@@ -165,6 +173,9 @@ class Issue:
     #: The path as the rule wrote it, before ``public_yaml_path``; it keeps
     #: findings that name no field apart in deduplication.
     _source_path: Optional[str] = field(default=None, repr=False, compare=False)
+    #: Set by a producer whose path is read off the document as written, from
+    #: its root (``public_yaml_path``, *rooted*).
+    _rooted: bool = field(default=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self.phase not in VALID_PHASES:
@@ -191,7 +202,9 @@ class Issue:
                 )
         if self._source_path is None:
             self._source_path = self.yaml_path
-        self.yaml_path = public_yaml_path(self.yaml_path, site_index=self.site_index)
+        self.yaml_path = public_yaml_path(
+            self.yaml_path, site_index=self.site_index, rooted=self._rooted
+        )
         if isinstance(self.rule_id, str) and self.rule_id.strip():
             rid = self.rule_id.strip()
             self.rule_id = rid
@@ -609,6 +622,7 @@ def _normalise_identity_path(
     *,
     site_index: int | None = None,
     source_path: str | None = None,
+    rooted: bool = False,
 ) -> str:
     """Return a canonical dotted path for ``(rule_id, path)`` deduplication.
 
@@ -616,7 +630,7 @@ def _normalise_identity_path(
     that names no field is keyed by the text its rule wrote (*source_path*)
     under its site, so two such findings of one rule stay apart.
     """
-    public = public_yaml_path(yaml_path, site_index=site_index)
+    public = public_yaml_path(yaml_path, site_index=site_index, rooted=rooted)
     if public is None:
         label = (source_path or "").strip()
         parts = [p for p in ("" if site_index is None else f"sites.{site_index}", label) if p]
@@ -641,6 +655,7 @@ def finding_identity_key(
         issue.yaml_path,
         site_index=issue.site_index,
         source_path=issue._source_path,
+        rooted=issue._rooted,
     )
     return (rule_id, path)
 
@@ -729,7 +744,7 @@ def rewrite_written_paths(
             )
             if rewritten != issue.yaml_path:
                 issue.yaml_path = public_yaml_path(
-                    rewritten, site_index=issue.site_index
+                    rewritten, site_index=issue.site_index, rooted=issue._rooted
                 )
 
 

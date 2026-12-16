@@ -989,6 +989,8 @@ def _load_source_in_memory(
                             yaml_path=getattr(exc, "path", None),
                             category="PIPELINE",
                             rule_id="yaml_parse_error",
+                            # A duplicated key, named from the document root.
+                            _rooted=True,
                         )
                     ],
                     yaml_in=str(path),

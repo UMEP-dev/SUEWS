@@ -3403,6 +3403,8 @@ def _issues_from_phase_a_state(
             category="STRUCTURE",
             verdict="notice",
             rule_id="schema_completeness",
+            # Walked from the document root; the key is as the user wrote it.
+            _rooted=True,
         ))
 
     for entry in dimension_errors or []:

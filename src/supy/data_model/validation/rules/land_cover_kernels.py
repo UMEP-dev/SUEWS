@@ -32,6 +32,7 @@ from .hard_invariants import (
     finite_float,
     initial_soilstore_condition,
 )
+from .site_kernels import scalar_value_code
 
 DECIDUOUS_POROSITY_MIN = 0.1
 DECIDUOUS_POROSITY_MAX = 0.9
@@ -150,13 +151,13 @@ def check_vegetation_albedo_range(
     if alb_min is not None and not (is_finite_number(alb_min) and 0 <= alb_min <= 1):
         _add(
             "alb_min",
-            "value.out_of_range",
+            scalar_value_code(alb_min, f"{surface}.alb_min"),
             f"{prefix}: alb_min ({alb_min}) must be in range [0, 1]",
         )
     if alb_max is not None and not (is_finite_number(alb_max) and 0 <= alb_max <= 1):
         _add(
             "alb_max",
-            "value.out_of_range",
+            scalar_value_code(alb_max, f"{surface}.alb_max"),
             f"{prefix}: alb_max ({alb_max}) must be in range [0, 1]",
         )
     if not is_finite_number(alb_min) or not is_finite_number(alb_max):
@@ -179,7 +180,7 @@ def check_vegetation_albedo_range(
         if strict_initial_state_bounds:
             violations.append(
                 InvariantViolation(
-                    code="value.out_of_range",
+                    code=scalar_value_code(alb_id, f"initial_states.{surface}.alb_id"),
                     category="INITIAL_STATES",
                     parameter=f"initial_states.{surface}.alb_id",
                     message=msg,
@@ -223,7 +224,7 @@ def check_deciduous_porosity_range(
     ):
         _add(
             "porosity_min_deciduous",
-            "value.out_of_range",
+            scalar_value_code(pormin, "dectr.porosity_min_deciduous"),
             f"{prefix}: pormin_dec ({pormin}) must be in range [0.1, 0.9]",
         )
     if pormax is not None and not (
@@ -232,7 +233,7 @@ def check_deciduous_porosity_range(
     ):
         _add(
             "porosity_max_deciduous",
-            "value.out_of_range",
+            scalar_value_code(pormax, "dectr.porosity_max_deciduous"),
             f"{prefix}: pormax_dec ({pormax}) must be in range [0.1, 0.9]",
         )
     if is_finite_number(pormin) and is_finite_number(pormax) and pormin >= pormax:
@@ -473,7 +474,11 @@ def check_active_veg_lai_max(
             f"(in m2 m-2) or set {surface}.sfr to 0 if this "
             "vegetation type is absent"
         ),
-        "code": "value.out_of_range",
+        "code": (
+            "value.out_of_range"
+            if value is not None
+            else scalar_value_code(lai_max, f"{surface}.lai.lai_max")
+        ),
         "path": f"sites[{site_index}]/properties/land_cover/{surface}/lai",
         "param": "lai_max",
         "message": (
@@ -499,15 +504,6 @@ def _drainage_issue(path: str, field: str, message: str, code: str) -> dict[str,
             "is inferred"
         ),
     }
-
-
-def _drainage_value_code(value: Any, path: str) -> str:
-    """Name the problem with a drainage coefficient that is not a finite number."""
-    if value is None:
-        return absent_field_code(path)
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return "value.not_finite"
-    return "value.wrong_type"
 
 
 def check_drainage_coefficients(
@@ -554,9 +550,7 @@ def check_drainage_coefficients(
                 path,
                 "drain_eq",
                 "Drainage selector must be an exact 32-bit integer",
-                absent_field_code(f"{path}.drain_eq")
-                if drain_eq is None
-                else "value.wrong_type",
+                scalar_value_code(drain_eq, f"{path}.drain_eq", integer=True),
             )
         ]
     if drain_eq not in {1, 2, 3}:
@@ -578,7 +572,7 @@ def check_drainage_coefficients(
                 field,
                 "A finite drainage coefficient is required for an active "
                 "non-water surface using drain_eq 1, 2 or 3; explicit zero is allowed",
-                _drainage_value_code(value, f"{path}.{field}"),
+                scalar_value_code(value, f"{path}.{field}"),
             )
         )
     return issues

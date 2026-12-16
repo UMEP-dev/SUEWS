@@ -1111,12 +1111,15 @@ def check_outercapfrac_facet(building_archetype, facet, site_idx, site_gridid):
     key = f"fraction_heat_capacity_{facet}_external"
     from ...core.site import ArchetypeProperties  # ruff: ignore[import-outside-top-level]
 
-    facet_frac = read_field(
+    entry = read_field(
         building_archetype, key, default=ArchetypeProperties.model_fields[key].default
-    ).or_none()
+    )
+    facet_frac = entry.or_none()
 
     if facet_frac is None:
-        code = absent_field_code(f"building_archetype.{key}")
+        # A value the reader refuses (NaN, text) is named as such, not as
+        # absent (gh#2870).
+        code = scalar_value_code(entry.raw, f"building_archetype.{key}")
         message = f"{key} must be non-null when rcmethod == 1."
         suggestion = f"Set {key} to a value between 0 and 1 (exclusive)."
     elif not (0 < facet_frac < 1):

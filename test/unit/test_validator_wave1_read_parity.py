@@ -436,10 +436,11 @@ def test_r6_oversized_input_keeps_second_site():
             "working_day"
         ]["1"] = bad if idx == 0 else "oops"
     results = _errors(data)
-    # Each site names its own problem: an oversized drain_coef_1 is not
-    # finite on the first site and missing on the second.
+    # Each site names its own problem: an oversized alb_min or drain_coef_1
+    # is not finite on the first site; on the second, alb_min is out of range
+    # and drain_coef_1 is missing.
     expected = [
-        ("vegetation_albedo_range", 0, "value.out_of_range"),
+        ("vegetation_albedo_range", 0, "value.not_finite"),
         ("vegetation_albedo_range", 1, "value.out_of_range"),
         ("drainage_coefficients", 0, "value.not_finite"),
         ("drainage_coefficients", 1, "field.missing"),

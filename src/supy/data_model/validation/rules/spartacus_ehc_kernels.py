@@ -21,7 +21,7 @@ from ..required_fields import (
     THERMAL_LAYER_DIAGNOSTIC_FIELDS,
     THERMAL_LAYER_FIELDS,
 )
-from .site_kernels import exact_int
+from .site_kernels import exact_int, scalar_value_code
 from .typed_view import as_float, model_integer, surface_fraction
 
 Block = Mapping[str, Any]
@@ -135,11 +135,6 @@ class Finding:
     length_mismatch: bool = False
 
 
-def _number_code(raw: Any) -> str:
-    """Code for a value that should have been a finite number."""
-    return "value.not_finite" if is_non_finite_value(raw) else "value.wrong_type"
-
-
 def _list_errors(
     site: LayerSite,
     raw: Any,
@@ -181,7 +176,7 @@ def _list_errors(
         if required and site.number(item) is None:
             return [
                 (
-                    _number_code(item),
+                    scalar_value_code(item, path),
                     f"{label}[{index}] ({item!r}) must be a finite number",
                 )
             ]
@@ -193,11 +188,17 @@ def _list_errors(
     return errors
 
 
-def _scalar_error(site: LayerSite, field: str, raw: Any) -> tuple[str, str] | None:
-    """Return ``(code, detail)`` for an invalid facet or SPARTACUS scalar."""
+def _scalar_error(
+    site: LayerSite, field: str, raw: Any, path: str
+) -> tuple[str, str] | None:
+    """Return ``(code, detail)`` for an invalid facet or SPARTACUS scalar.
+
+    *path* is the site-relative field path; a refused value is named by
+    :func:`scalar_value_code`.
+    """
     number = site.number(raw)
     if number is None:
-        return _number_code(_value(raw)), "must be a finite number"
+        return scalar_value_code(_value(raw), path), "must be a finite number"
     if field in _UNIT and not 0 <= number <= 1:
         return "value.out_of_range", "must be in [0,1]"
     if (
@@ -244,11 +245,14 @@ def spartacus_inputs(site: LayerSite, *, active: bool) -> list[Finding]:
             if is_non_finite_value(raw):
                 error = ("value.not_finite", "must be finite")
         elif field in _FLOATS:
-            error = _scalar_error(site, field, raw)
+            error = _scalar_error(site, field, raw, label)
         else:
             number = site.integer(raw)
             if number is None:
-                error = (_number_code(raw), "must be an integer")
+                error = (
+                    scalar_value_code(raw, label, integer=True),
+                    "must be an integer",
+                )
             elif field in _STREAMS and number < 1:
                 findings.append(
                     Finding(
@@ -281,7 +285,9 @@ def valid_count(count: int | None) -> bool:
 def _count_code(raw: Any, count: int | None) -> str:
     """Code for a layer count outside ``valid_count``."""
     if count is None:
-        return _number_code(_value(raw))
+        return scalar_value_code(
+            _value(raw), "properties.vertical_layers.nlayer", integer=True
+        )
     return "vertical_layers.too_many" if count > 15 else "value.out_of_range"
 
 
@@ -368,7 +374,9 @@ def _facet_inputs(site: LayerSite) -> list[Finding]:
                 continue
             for field in ("alb", "emis", "state_limit", "wet_threshold", optical):
                 if field in facet and (
-                    error := _scalar_error(site, field, facet[field])
+                    error := _scalar_error(
+                        site, field, facet[field], f"properties.{label}.{field}"
+                    )
                 ):
                     code, detail = error
                     findings.append(
@@ -734,7 +742,7 @@ def thermal_issues(
                         path,
                         f"({val!r}) must be a finite number when {user}",
                         layer_fix,
-                        _number_code(val),
+                        scalar_value_code(val, label),
                     )
 
     def _check_null(
@@ -879,11 +887,7 @@ def soil_issues(site: LayerSite) -> list[dict[str, str]]:
                         "roof and wall facets (storage heat method 5 with "
                         "SPARTACUS)"
                     ),
-                    "code": (
-                        absent_field_code(label)
-                        if value is None
-                        else _number_code(value)
-                    ),
+                    "code": scalar_value_code(value, label),
                     "path": (
                         f"sites[{i}]/properties/vertical_layers/{facet_attr}/{f_idx}"
                     ),

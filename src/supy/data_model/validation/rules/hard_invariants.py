@@ -439,7 +439,9 @@ def check_same_surface_property(
         if parsed_val is None:
             violations.append(
                 InvariantViolation(
-                    code="value.wrong_type",
+                    code=scalar_value_code(
+                        raw, f"vertical_layers.{layers_attr}[{idx}].{layer_field}"
+                    ),
                     category="MODEL_OPTIONS",
                     parameter=f"vertical_layers.{layers_attr}[{idx}].{layer_field}",
                     message=(
@@ -513,7 +515,9 @@ def check_same_surface_property(
     if arch_val is None:
         violations.append(
             InvariantViolation(
-                code="value.wrong_type",
+                code=scalar_value_code(
+                    archetype_value, f"building_archetype.{archetype_attr}"
+                ),
                 category="MODEL_OPTIONS",
                 parameter=f"building_archetype.{archetype_attr}",
                 message=(
@@ -613,7 +617,9 @@ def check_stebbs_internal_shading(
     ):
         violations.append(
             InvariantViolation(
-                code="value.out_of_range",
+                code=scalar_value_code(
+                    reduction_factor, "stebbs.reduction_factor_shading"
+                ),
                 category="MODEL_OPTIONS",
                 parameter="stebbs.reduction_factor_shading",
                 site_index=site_index,
@@ -642,7 +648,7 @@ def check_stebbs_internal_shading(
             comparison = "at least" if inclusive else "greater than"
             violations.append(
                 InvariantViolation(
-                    code="value.out_of_range",
+                    code=scalar_value_code(threshold, f"stebbs.{field_name}"),
                     category="MODEL_OPTIONS",
                     parameter=f"stebbs.{field_name}",
                     site_index=site_index,
@@ -815,7 +821,9 @@ def check_irrigation_doy_pair(
             has_type_error = True
             violations.append(
                 InvariantViolation(
-                    code="value.wrong_type",
+                    code=scalar_value_code(
+                        param_value, f"irrigation.{param_name}", integer=True
+                    ),
                     category="IRRIGATION",
                     parameter=f"{param_name}{site_suffix}",
                     path=f"irrigation.{param_name}",
@@ -923,7 +931,9 @@ def check_dls_doy_pair(
             parsed[dls_name] = None
             violations.append(
                 InvariantViolation(
-                    code="value.wrong_type",
+                    code=scalar_value_code(
+                        dls_val, f"anthropogenic_emissions.{dls_name}", integer=True
+                    ),
                     category="GEOGRAPHY",
                     parameter=f"anthropogenic_emissions.{dls_name}",
                     site_index=site_index,

@@ -74,7 +74,16 @@ def check_archetype_radiation_properties(archetype_data, facet):
     # The three summands sit side by side in the archetype; the finding points
     # at the first, which keeps the wall and roof findings apart.
     path = f"building_archetype.{keys[0]}"
-    if any(entry.state == "malformed" for entry in entries):
+    malformed = next(
+        (
+            (key, entry)
+            for key, entry in zip(keys, entries, strict=True)
+            if entry.state == "malformed"
+        ),
+        None,
+    )
+    if malformed is not None:
+        key, entry = malformed
         return ValidationResult(
             status="ERROR",
             category="Archetype",
@@ -84,7 +93,9 @@ def check_archetype_radiation_properties(archetype_data, facet):
                 f"Facet {facet} reflectivity, absorptivity and transmissivity must "
                 f"be numbers. Current values = {values}"
             ),
-            code="value.wrong_type",
+            # Named by the first refused value (NaN, text, a boolean), as
+            # the model check names it (gh#2870).
+            code=scalar_value_code(entry.raw, f"building_archetype.{key}"),
         )
 
     radiation_properties_total = sum(values)

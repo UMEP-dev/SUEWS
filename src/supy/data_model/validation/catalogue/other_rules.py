@@ -531,10 +531,7 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                             absent_field_code(f"{surf_name}.sfr")
                             if raw_sfr.state == "placeholder"
                             else scalar_value_code(
-                                unwrap_entry(raw_sfr.raw)
-                                if is_ref_wrapper(raw_sfr.raw)
-                                else raw_sfr.raw,
-                                f"{surf_name}.sfr",
+                                raw_sfr.raw, f"{surf_name}.sfr"
                             )
                         ),
                         parameter=f"{surf_name}.sfr",
@@ -1536,7 +1533,11 @@ def _check_initial_soilstore(
             ValidationResult(
                 status="ERROR",
                 category="INITIAL_STATES",
-                code="value.out_of_range",
+                code=(
+                    absent_field_code(parameter)
+                    if current.state == "null"
+                    else "value.out_of_range"
+                ),
                 parameter=parameter,
                 site_index=site_idx,
                 site_gridid=site_gridid,

@@ -91,9 +91,13 @@ ARCHETYPEPROPERTIES_RENAMES = bridge_renames(
 STEBBSPROPERTIES_RENAMES = bridge_renames("StebbsProperties", own_only=True)
 SNOWPARAMS_RENAMES = bridge_renames("SnowParams", own_only=True)
 CO2PARAMS_RENAMES = bridge_renames("CO2Params", own_only=True)
+# Read at the last schema that had the fields: they were retired with AnOHM
+# in 2026.6.dev30 (gh#2907), so the current view no longer maps them.
 SURFACEPROPERTIES_ANOHM_RENAMES = {
     old: new
-    for old, new in unguarded_renames("SurfaceProperties", own_only=True).items()
+    for old, new in unguarded_renames(
+        "SurfaceProperties", own_only=True, version="2026.5"
+    ).items()
     if old in {"chanohm", "cpanohm", "kkanohm"}
 }
 
@@ -656,8 +660,8 @@ def _sample_config_with_legacy_anohm():
         land_cover = site["properties"]["land_cover"]
         for surface in _SURFACE_KEYS:
             props = land_cover[surface]
-            for new_name, old_name in legacy_by_new.items():
-                props[old_name] = props.pop(new_name)
+            for old_name in legacy_by_new.values():
+                props[old_name] = {"value": 1.0}
     return config
 
 
@@ -665,17 +669,20 @@ class TestLegacyAnohmNames:
     """Fused AnOHM spellings (gh#1723).
 
     The loader reads only current names, so ``chanohm`` / ``cpanohm`` /
-    ``kkanohm`` are refused under their own names; the full ``suews validate``
-    pipeline still renames them in its first stage. No converter step renames
-    them.
+    ``kkanohm`` are refused under their own names. The fields they renamed to
+    were retired with AnOHM in schema 2026.6.dev30 (gh#2907), so the data
+    model no longer declares either spelling; the converter drops both when it
+    upgrades an older file (``test_anohm_retirement.py``).
     """
 
-    def test_registry_maps_to_pydantic_fields(self):
-        assert set(SURFACEPROPERTIES_ANOHM_RENAMES.values()) <= set(
+    def test_registry_maps_to_retired_fields(self):
+        assert set(SURFACEPROPERTIES_ANOHM_RENAMES.values()) == set(_ANOHM_FIELDS)
+        assert not set(SURFACEPROPERTIES_ANOHM_RENAMES.values()) & set(
             SurfaceProperties.model_fields
         )
-        for old, new in SURFACEPROPERTIES_ANOHM_RENAMES.items():
-            assert RAW_YAML_FIELD_RENAMES[old] == new
+        for old in SURFACEPROPERTIES_ANOHM_RENAMES:
+            # Retired with their target: the current loader no longer renames them.
+            assert old not in RAW_YAML_FIELD_RENAMES
             # Kept out of the bridge-facing one-to-one registry on purpose.
             assert old not in ALL_FIELD_RENAMES
 

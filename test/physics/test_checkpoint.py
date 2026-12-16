@@ -33,9 +33,9 @@ def _run_loaded(sim, **kwargs):
 
 
 def _checkpoint_payload(state_schema_version=1):
-    """Build the smallest version-4 envelope needed by API validation tests."""
+    """Build the smallest current-version envelope needed by API validation tests."""
     return {
-        "checkpoint_schema_version": 4,
+        "checkpoint_schema_version": 5,
         "timer": {
             "dt_since_start": 600,
             "tstep": 300,
@@ -61,7 +61,7 @@ def test_checkpoint_json_roundtrip(tmp_path):
 
     assert loaded.grid_states.keys() == {1}
     assert json.loads(loaded.grid_states[1]) == payload
-    assert loaded.checkpoint_schema_version == 4
+    assert loaded.checkpoint_schema_version == 5
     assert loaded.state_schema_version == 3
     assert loaded.last_timestamp == "2012-01-01T00:55:00"
 
@@ -77,7 +77,7 @@ def test_run_stores_non_empty_checkpoint(short_sample_sim):
     assert isinstance(sim.checkpoint, SUEWSCheckpoint)
     assert output.checkpoint == sim.checkpoint
     assert sim.checkpoint.grid_states
-    assert sim.checkpoint.checkpoint_schema_version == 4
+    assert sim.checkpoint.checkpoint_schema_version == 5
     assert sim.checkpoint.last_timestamp == forcing.index.max().isoformat()
     checkpoint_payload = json.loads(next(iter(sim.checkpoint.grid_states.values())))
     # DyOHM derives its day boundary from the elapsed timer (gh#2333).
@@ -186,13 +186,14 @@ def test_checkpoint_continuation_reports_invalid_value_path(short_sample_sim):
         ("ohm_state", 1, 53),
         ("ohm_state", 2, 751),
         ("ohm_state", 4, 752),
+        ("ohm_state", 5, 54),
         ("snow_state", 1, 79),
     ],
 )
 def test_checkpoint_continuation_rejects_legacy_member_schemas(
     short_sample_sim, member, legacy_version, legacy_len
 ):
-    """Legacy OHM_STATE v1/v2/v4 and SNOW_STATE v1 checkpoint members are rejected."""
+    """Legacy OHM_STATE v1/v2/v4/v5 and SNOW_STATE v1 checkpoint members are rejected."""
     sim_first = short_sample_sim()
     forcing = sim_first.forcing.df.iloc[:24]
     sim_first.update_forcing(forcing.iloc[:12])
@@ -358,7 +359,7 @@ def test_legacy_v2_checkpoint_rejected_for_dailystate_window_change(short_sample
     payload["checkpoint_schema_version"] = 2
     checkpoint = SUEWSCheckpoint.from_grid_states({1: payload})
 
-    with pytest.raises(ValueError, match=r"schema version 2.*DailyState.*version 4"):
+    with pytest.raises(ValueError, match=r"schema version 2.*DailyState.*version 5"):
         sim.continue_from(checkpoint)
 
 
@@ -369,7 +370,18 @@ def test_legacy_v3_checkpoint_rejected_for_timer_layout_change(short_sample_sim)
     payload["checkpoint_schema_version"] = 3
     checkpoint = SUEWSCheckpoint.from_grid_states({1: payload})
 
-    with pytest.raises(ValueError, match=r"schema version 3.*gh#2333.*version 4"):
+    with pytest.raises(ValueError, match=r"schema version 3.*gh#2333.*version 5"):
+        sim.continue_from(checkpoint)
+
+
+def test_legacy_v4_checkpoint_rejected_for_retired_anohm_buffers(short_sample_sim):
+    """Version-4 checkpoints carrying the retired AnOHM buffers are rejected cleanly (gh#2907)."""
+    sim = short_sample_sim()
+    payload = _checkpoint_payload()
+    payload["checkpoint_schema_version"] = 4
+    checkpoint = SUEWSCheckpoint.from_grid_states({1: payload})
+
+    with pytest.raises(ValueError, match=r"schema version 4.*AnOHM.*gh#2907.*version 5"):
         sim.continue_from(checkpoint)
 
 

@@ -27,7 +27,11 @@
 //! `src/supy/data_model/core/field_names.tsv`. Parity is checked by
 //! `scripts/lint/check_rust_yaml_aliases.py`.
 
-use crate::option_codes::{OhmIncQf, RcMethod, SetpointMethod, StebbsMethod, StorageHeatMethod};
+use crate::option_codes::{
+    EhcStabilityControl, EhcSurfaceCoupling, FaiMethod, HeatRoughnessMethod, LaiMethod,
+    MomentumRoughnessMethod, OhmIncQf, RcMethod, RslLevel, RslMethod, SetpointMethod, SmdMethod,
+    SnowUse, StabilityMethod, StebbsMethod, StorageHeatMethod, WaterUseMethod,
+};
 use serde_yaml::Value;
 
 /// Ordered list of `(new_name, old_name)` pairs.
@@ -763,11 +767,18 @@ pub const PHYSICS_NAME_ALIASES_RS: &[(&str, &[(&str, i64)])] = &[
     ),
     (
         "ehc_surface_coupling",
-        &[("explicit", 0), ("implicit", 1)],
+        &[
+            ("explicit", EhcSurfaceCoupling::Explicit.as_i32() as i64),
+            ("implicit", EhcSurfaceCoupling::Implicit.as_i32() as i64),
+        ],
     ),
     (
         "control_ehc_stability",
-        &[("off", 0), ("relax", 1), ("secant", 2)],
+        &[
+            ("off", EhcStabilityControl::Off.as_i32() as i64),
+            ("relax", EhcStabilityControl::Relax.as_i32() as i64),
+            ("secant", EhcStabilityControl::Secant.as_i32() as i64),
+        ],
     ),
     (
         "emissions",
@@ -848,61 +859,120 @@ pub const PHYSICS_NAME_ALIASES_RS: &[(&str, &[(&str, i64)])] = &[
     (
         "roughness_length_momentum",
         &[
-            ("fixed", 1),
-            ("variable", 2),
-            ("macdonald", 3),
-            ("m98", 3),
-            ("lambdap_dependent", 4),
-            ("go99", 4),
+            ("fixed", MomentumRoughnessMethod::Fixed.as_i32() as i64),
+            (
+                "variable",
+                MomentumRoughnessMethod::Variable.as_i32() as i64,
+            ),
+            (
+                "macdonald",
+                MomentumRoughnessMethod::Macdonald.as_i32() as i64,
+            ),
+            ("m98", MomentumRoughnessMethod::Macdonald.as_i32() as i64),
+            (
+                "lambdap_dependent",
+                MomentumRoughnessMethod::LambdapDependent.as_i32() as i64,
+            ),
+            (
+                "go99",
+                MomentumRoughnessMethod::LambdapDependent.as_i32() as i64,
+            ),
+            // Reserved code with no kernel scheme; validation rejects it.
             ("alternative", 5),
         ],
     ),
     (
         "roughness_length_heat",
         &[
-            ("brutsaert", 1),
-            ("b82", 1),
-            ("kawai", 2),
-            ("k09", 2),
-            ("voogt_grimmond", 3),
-            ("vg00", 3),
-            ("kanda", 4),
-            ("k07", 4),
-            ("adaptive", 5),
+            ("brutsaert", HeatRoughnessMethod::Brutsaert.as_i32() as i64),
+            ("b82", HeatRoughnessMethod::Brutsaert.as_i32() as i64),
+            ("kawai", HeatRoughnessMethod::Kawai.as_i32() as i64),
+            ("k09", HeatRoughnessMethod::Kawai.as_i32() as i64),
+            (
+                "voogt_grimmond",
+                HeatRoughnessMethod::VoogtGrimmond.as_i32() as i64,
+            ),
+            ("vg00", HeatRoughnessMethod::VoogtGrimmond.as_i32() as i64),
+            ("kanda", HeatRoughnessMethod::Kanda.as_i32() as i64),
+            ("k07", HeatRoughnessMethod::Kanda.as_i32() as i64),
+            ("adaptive", HeatRoughnessMethod::Adaptive.as_i32() as i64),
         ],
     ),
     (
         "stability",
         &[
+            // Reserved codes with no kernel scheme; validation rejects them.
             ("not_used", 0),
             ("not_used2", 1),
-            ("hoegstrom", 2),
-            ("campbell_norman", 3),
-            ("cn98", 3),
-            ("businger_hoegstrom", 4),
-            ("bh71", 4),
+            ("hoegstrom", StabilityMethod::Hoegstrom.as_i32() as i64),
+            (
+                "campbell_norman",
+                StabilityMethod::CampbellNorman.as_i32() as i64,
+            ),
+            ("cn98", StabilityMethod::CampbellNorman.as_i32() as i64),
+            (
+                "businger_hoegstrom",
+                StabilityMethod::BusingerHoegstrom.as_i32() as i64,
+            ),
+            ("bh71", StabilityMethod::BusingerHoegstrom.as_i32() as i64),
         ],
     ),
-    ("soil_moisture", &[("modelled", 0), ("observed", 1)]),
-    ("water_use", &[("modelled", 0), ("observed", 1)]),
-    ("laimethod", &[("observed", 0), ("modelled", 1)]),
+    (
+        "soil_moisture",
+        &[
+            ("modelled", SmdMethod::Modelled.as_i32() as i64),
+            ("observed", SmdMethod::Observed.as_i32() as i64),
+        ],
+    ),
+    (
+        "water_use",
+        &[
+            ("modelled", WaterUseMethod::Modelled.as_i32() as i64),
+            ("observed", WaterUseMethod::Observed.as_i32() as i64),
+        ],
+    ),
+    (
+        "laimethod",
+        &[
+            ("observed", LaiMethod::Observed.as_i32() as i64),
+            ("modelled", LaiMethod::Modelled.as_i32() as i64),
+        ],
+    ),
     (
         "roughness_sublayer",
-        &[("most", 0), ("rst", 1), ("t19", 1), ("variable", 2)],
+        &[
+            ("most", RslMethod::Most.as_i32() as i64),
+            ("rst", RslMethod::Rst.as_i32() as i64),
+            ("t19", RslMethod::Rst.as_i32() as i64),
+            ("variable", RslMethod::Variable.as_i32() as i64),
+        ],
     ),
     (
         "frontal_area_index",
-        &[("observed", 0), ("modelled", 1)],
+        &[
+            ("observed", FaiMethod::Observed.as_i32() as i64),
+            ("modelled", FaiMethod::Modelled.as_i32() as i64),
+        ],
     ),
     (
         "roughness_sublayer_level",
-        &[("none", 0), ("basic", 1), ("detailed", 2)],
+        &[
+            ("none", RslLevel::None.as_i32() as i64),
+            ("basic", RslLevel::Basic.as_i32() as i64),
+            ("detailed", RslLevel::Detailed.as_i32() as i64),
+        ],
     ),
     (
         "surface_conductance",
         &[("jarvi", 1), ("j11", 1), ("ward", 2), ("w16", 2)],
     ),
-    ("snow_use", &[("disabled", 0), ("enabled", 1)]),
+    (
+        "snow_use",
+        &[
+            ("disabled", SnowUse::Disabled.as_i32() as i64),
+            ("enabled", SnowUse::Enabled.as_i32() as i64),
+        ],
+    ),
     (
         "stebbs",
         &[

@@ -12,7 +12,13 @@
 !========================================================================================
 MODULE module_ctrl_driver
    USE module_ctrl_const_options, ONLY: &
-      OHM_QF_EXCLUDE, OHM_QF_INCLUDE, SHM_ANOHM, SHM_DYOHM, &
+      BIOCO2_BELLUCCO_GENERAL, EHC_COUPLING_IMPLICIT, EHC_STABILITY_OFF, &
+      EHC_STABILITY_SECANT, EMISSIONS_OBSERVED, EMISSIONS_STEBBS, SNOW_DISABLED, SNOW_ENABLED, &
+      QF_HEAT_J11, QF_HEAT_L11, QF_HEAT_L11_UPDATED, QF_HEAT_L11_UPDATED_DETAILED, &
+      RSL_LEVEL_BASIC, RSL_LEVEL_DETAILED, RSL_LEVEL_NONE, &
+      emissions_has_co2, emissions_qf_basis, &
+      emissions_qf_detailed, emissions_uses_bioco2, &
+      OHM_QF_EXCLUDE, OHM_QF_INCLUDE, SHM_DYOHM, &
       SHM_DYOHM_BUILDING, SHM_EHC, SHM_OBSERVED, SHM_OHM, &
       SHM_STEBBS, STEBBS_DEFAULT, STEBBS_PROVIDED
    ! only the following immutable objects are imported:
@@ -28,8 +34,6 @@ MODULE module_ctrl_driver
                             ROUGHNESS_STATE, solar_State, atm_state, flag_STATE, &
                             SUEWS_STATE, SUEWS_DEBUG, STEBBS_STATE, BUILDING_ARCHETYPE_PRM, STEBBS_PRM, STEBBS_BLDG, &
                             output_line
-   USE module_type_surface, ONLY: ANOHM_MAX_SAMPLES, ANOHM_MIN_VALID_SAMPLES
-   USE module_phys_anohm, ONLY: AnOHM
    USE module_util_meteo, ONLY: RH2qa, qa2RH
    USE module_phys_atmmoiststab, ONLY: cal_AtmMoist, cal_Stab, stab_psi_heat, stab_psi_mom, &
                                      SUEWS_update_atmState, relax_zl, stability_scales, &
@@ -220,12 +224,13 @@ CONTAINS
          RETURN
       END IF
 
-      use_ehc_stability = config%StorageHeatMethod == SHM_EHC .AND. config%EHCSurfaceCoupling == 1 &
-                          .AND. config%control_ehc_stability > 0
+      use_ehc_stability = config%StorageHeatMethod == SHM_EHC .AND. config%EHCSurfaceCoupling == EHC_COUPLING_IMPLICIT &
+                          .AND. config%control_ehc_stability > EHC_STABILITY_OFF
       verify_ehc_stability = .FALSE.
       relax_ehc_stability = .FALSE.
       IF (config%StorageHeatMethod == SHM_EHC .AND. &
-          (config%control_ehc_stability < 0 .OR. config%control_ehc_stability > 2)) THEN
+          (config%control_ehc_stability < EHC_STABILITY_OFF .OR. &
+           config%control_ehc_stability > EHC_STABILITY_SECANT)) THEN
          CALL set_supy_error(116, 'SUEWS_cal_Main: control_ehc_stability must be 0, 1 or 2')
          CALL sync_error_to_state(modState, clock%timer)
          RETURN
@@ -300,7 +305,7 @@ CONTAINS
             ! Clear inactive snow before either iteration snapshot is saved.
             ! Otherwise check_and_reset_states restores the supplied initial
             ! snow on later iterations, even when SnowUse is off (gh#2010).
-            IF (config%snowuse == 0) THEN
+            IF (config%snowuse == SNOW_DISABLED) THEN
                snowState%snow_density = 0.
                snowState%snow_fraction = 0.
                snowState%snow_water = 0.
@@ -313,7 +318,7 @@ CONTAINS
             ! timestep-start snapshot that every nonlinear pass restores.
             ! Checkpoint entry disables the option in prepare_checkpoint_input;
             ! elapsed time also prevents reinitialisation on later timesteps.
-            IF (config%StorageHeatMethod == SHM_EHC .AND. config%EHCSurfaceCoupling == 1 &
+            IF (config%StorageHeatMethod == SHM_EHC .AND. config%EHCSurfaceCoupling == EHC_COUPLING_IMPLICIT &
                 .AND. config%control_ehc_initial_profile .AND. config%NetRadiationMethod > 1000 &
                 .AND. clock%timer%dt_since_start == clock%timer%tstep) THEN
                CALL ehc_init_envelope(config, clock, forcing, siteInfo, modState)
@@ -334,6 +339,20 @@ CONTAINS
                modState%hydroState%state_roof, modState%hydroState%soil_store_roof, &
                modState%hydroState%state_wall, modState%hydroState%soil_store_wall, &
                modState%hydroState%state_surf, modState%hydroState%soil_store_surf)
+
+            ! The local air temperatures (T2_C, T_half_bldg_C) are diagnosed by
+            ! RSLProfile at the end of each step, but DailyState, anthropogenic
+            ! heat and surface conductance read them earlier in the step. On the
+            ! first step of a fresh run nothing has diagnosed them yet, so seed
+            ! both from the forcing air temperature, here and only here, before
+            ! the timestep-start snapshot (gh#2809). A run continued from a
+            ! checkpoint keeps its stored values, including a valid 0 degC. The
+            ! bridge seeds the DyOHM profile from the same forcing value
+            ! (prepare_fresh_input in src/suews_bridge/src/sim.rs).
+            IF (clock%first_step_of_run) THEN
+               modState%atmState%T2_C = forcing%Temp_C
+               modState%atmState%T_half_bldg_C = forcing%Temp_C
+            END IF
 
             ! save initial values of model states
             modState_tstepstart = modState
@@ -617,7 +636,7 @@ CONTAINS
 
                !===================Calculate surface hydrology and related soil water=======================
                ! MP: Until Snow has been fixed this should not be used (TODO)
-               IF (config%SnowUse == 1) THEN
+               IF (config%SnowUse == SNOW_ENABLED) THEN
                   ! Only show warning once per grid cell (state-based, thread-safe)
                   IF (.NOT. flagState%snow_warning_shown) THEN
 #ifdef wrf
@@ -1133,7 +1152,7 @@ CONTAINS
             )
 
             use_building_facets_for_ehc = StorageHeatMethod == SHM_EHC .AND. NetRadiationMethod > 1000
-            use_implicit = StorageHeatMethod == SHM_EHC .AND. config%EHCSurfaceCoupling == 1
+            use_implicit = StorageHeatMethod == SHM_EHC .AND. config%EHCSurfaceCoupling == EHC_COUPLING_IMPLICIT
             IF (use_implicit) THEN
                CALL ehc_implicit_qf_surface(sfr_surf, ehcDiag%ehc_q_indoor, qf_surf_ehc)
             END IF
@@ -1426,7 +1445,7 @@ CONTAINS
       REAL(KIND(1D0)) :: MaxFCMetab
       REAL(KIND(1D0)) :: MinFCMetab
       REAL(KIND(1D0)) :: CO2PointSource
-      INTEGER :: emissions_sub
+      INTEGER :: qf_basis ! anthropogenic heat basis of the emissions code [-]
       LOGICAL :: calc_co2
       LOGICAL :: use_detailed_qf
 
@@ -1434,7 +1453,7 @@ CONTAINS
       REAL(KIND(1D0)), PARAMETER :: notUsed = -999
       REAL(KIND(1D0)) :: Tair !ambient air temperature [degC]
 
-      IF (config%EmissionsMethod == 7) THEN
+      IF (config%EmissionsMethod == EMISSIONS_STEBBS) THEN
          ! Building-only QF is assigned from this pass's STEBBS QEC in
          ! SUEWS_cal_Qs. Do not read or add legacy SAHP, traffic or metabolism.
          modState%heatState%qf = 0.0D0
@@ -1483,7 +1502,7 @@ CONTAINS
                QF_obs => forcing%QF_obs &
                )
 
-               IF (EmissionsMethod == 0) THEN ! use observed qf
+               IF (EmissionsMethod == EMISSIONS_OBSERVED) THEN ! use observed qf
                   qf = QF_obs
                   ! Observed QF carries no split by source. Fallback: the
                   ! site's building energy-use fraction of the base QF,
@@ -1496,10 +1515,11 @@ CONTAINS
                      QF0_BEU(2) = ahemisPrm%anthro_heat%qf0_beu_holiday
                      ehcDiag%qf_build = QF0_BEU(cal_weekday_index(DayofWeek_id(1)))*qf
                   END IF
-               ELSEIF ((EmissionsMethod > 0 .AND. EmissionsMethod <= 6) .OR. EmissionsMethod >= 11) THEN
-                  emissions_sub = MOD(EmissionsMethod, 10)
-                  calc_co2 = (EmissionsMethod >= 11)
-                  use_detailed_qf = (emissions_sub >= 4 .AND. emissions_sub <= 6)
+               ELSEIF ((EmissionsMethod > EMISSIONS_OBSERVED .AND. EmissionsMethod <= QF_HEAT_L11_UPDATED_DETAILED) &
+                       .OR. emissions_has_co2(EmissionsMethod)) THEN
+                  qf_basis = emissions_qf_basis(EmissionsMethod)
+                  calc_co2 = emissions_has_co2(EmissionsMethod)
+                  use_detailed_qf = emissions_qf_detailed(EmissionsMethod)
 
                   ! Zero-initialise optional sub-method inputs so inactive
                   ! fields are never read before entering AnthropogenicEmissions (#2363).
@@ -1536,21 +1556,21 @@ CONTAINS
                   PopProf_24hr(:, 2) = ahemisPrm%anthro_heat%popprof_24hr_holiday
 
                   ! Sub-method-specific QF temperature-response parameters
-                  IF (emissions_sub == 1 .OR. emissions_sub == 4) THEN
+                  IF (qf_basis == QF_HEAT_L11) THEN
                      AH_MIN(1) = ahemisPrm%anthro_heat%ah_min_working
                      AH_MIN(2) = ahemisPrm%anthro_heat%ah_min_holiday
                      AH_SLOPE_Heating(1) = ahemisPrm%anthro_heat%ah_slope_heating_working
                      AH_SLOPE_Heating(2) = ahemisPrm%anthro_heat%ah_slope_heating_holiday
                      BaseT_Heating(1) = ahemisPrm%anthro_heat%baset_heating_working
                      BaseT_Heating(2) = ahemisPrm%anthro_heat%baset_heating_holiday
-                  ELSEIF (emissions_sub == 2 .OR. emissions_sub == 5) THEN
+                  ELSEIF (qf_basis == QF_HEAT_J11) THEN
                      Qf_A(1) = ahemisPrm%anthro_heat%qf_a_working
                      Qf_A(2) = ahemisPrm%anthro_heat%qf_a_holiday
                      Qf_B(1) = ahemisPrm%anthro_heat%qf_b_working
                      Qf_B(2) = ahemisPrm%anthro_heat%qf_b_holiday
                      Qf_C(1) = ahemisPrm%anthro_heat%qf_c_working
                      Qf_C(2) = ahemisPrm%anthro_heat%qf_c_holiday
-                  ELSEIF (emissions_sub == 3 .OR. emissions_sub == 6) THEN
+                  ELSEIF (qf_basis == QF_HEAT_L11_UPDATED) THEN
                      AH_MIN(1) = ahemisPrm%anthro_heat%ah_min_working
                      AH_MIN(2) = ahemisPrm%anthro_heat%ah_min_holiday
                      AH_SLOPE_Heating(1) = ahemisPrm%anthro_heat%ah_slope_heating_working
@@ -1577,7 +1597,7 @@ CONTAINS
                      EnEF_v_Jkm = ahemisPrm%en_ef_v_jkm
                   END IF
 
-                  ! CO2-specific parameters are only consumed when EmissionsMethod >= 11
+                  ! CO2-specific parameters are only consumed when emissions_has_co2
                   IF (calc_co2) THEN
                      EF_umolCO2perJ = ahemisPrm%ef_umol_co2_per_j
                      FcEF_v_kgkm = ahemisPrm%fc_ef_v_kgkm
@@ -1589,7 +1609,7 @@ CONTAINS
                   END IF
 
                   ! choose temperature for anthropogenic heat flux calculation
-                  Tair = MERGE(T_half_bldg_C, MERGE(T2_C, Temp_C, RSLLevel == 1), RSLLevel == 2)
+                  Tair = MERGE(T_half_bldg_C, MERGE(T2_C, Temp_C, RSLLevel == RSL_LEVEL_BASIC), RSLLevel == RSL_LEVEL_DETAILED)
 
                   CALL AnthropogenicEmissions( &
                      CO2PointSource, EmissionsMethod, &
@@ -1613,9 +1633,9 @@ CONTAINS
                   IF (supy_error_flag()) RETURN
                END IF
 
-               IF (EmissionsMethod >= 1) qf = QF_SAHP
+               IF (EmissionsMethod > EMISSIONS_OBSERVED) qf = QF_SAHP
 
-               IF (EmissionsMethod >= 0 .AND. EmissionsMethod <= 6) THEN
+               IF (EmissionsMethod >= EMISSIONS_OBSERVED .AND. EmissionsMethod <= QF_HEAT_L11_UPDATED_DETAILED) THEN
                   Fc_anthro = 0
                   Fc_metab = 0
                   Fc_traff = 0
@@ -1747,7 +1767,7 @@ CONTAINS
                TL => conductancePrm%TL &
                )
 
-               IF (EmissionsMethod >= 11) THEN
+               IF (emissions_has_co2(EmissionsMethod)) THEN
                   ! Copy biogenic CO2 and vegetation parameters only when CO2
                   ! calculations are active and only for present vegetation
                   ! surfaces (sfr_surf > 0) (#2363).
@@ -1775,7 +1795,7 @@ CONTAINS
                      resp_b(ivConif) = evetrPrm%bioco2%resp_b
                      theta_bioCO2(ivConif) = evetrPrm%bioco2%theta_bioCO2
                      MaxConductance(ivConif) = evetrPrm%max_conductance
-                  ELSE IF (EmissionsMethod >= 31 .AND. EmissionsMethod <= 36) THEN
+                  ELSE IF (emissions_uses_bioco2(EmissionsMethod, BIOCO2_BELLUCCO_GENERAL)) THEN
                      ! General Bellucco model (31..36): pass valid non-sentinel
                      ! coefficients on absent surfaces to preserve legacy
                      ! normalisation, or -999 sentinel when absent/poisoned.
@@ -1809,7 +1829,7 @@ CONTAINS
                      resp_b(ivDecid) = dectrPrm%bioco2%resp_b
                      theta_bioCO2(ivDecid) = dectrPrm%bioco2%theta_bioCO2
                      MaxConductance(ivDecid) = dectrPrm%max_conductance
-                  ELSE IF (EmissionsMethod >= 31 .AND. EmissionsMethod <= 36) THEN
+                  ELSE IF (emissions_uses_bioco2(EmissionsMethod, BIOCO2_BELLUCCO_GENERAL)) THEN
                      IF (is_valid_bioco2_val(dectrPrm%bioco2%alpha_bioco2) .AND. &
                          is_valid_bioco2_val(dectrPrm%bioco2%beta_bioCO2) .AND. &
                          is_valid_bioco2_val(dectrPrm%bioco2%theta_bioCO2)) THEN
@@ -1834,7 +1854,7 @@ CONTAINS
                      resp_b(ivGrass) = grassPrm%bioco2%resp_b
                      theta_bioCO2(ivGrass) = grassPrm%bioco2%theta_bioCO2
                      MaxConductance(ivGrass) = grassPrm%max_conductance
-                  ELSE IF (EmissionsMethod >= 31 .AND. EmissionsMethod <= 36) THEN
+                  ELSE IF (emissions_uses_bioco2(EmissionsMethod, BIOCO2_BELLUCCO_GENERAL)) THEN
                      IF (is_valid_bioco2_val(grassPrm%bioco2%alpha_bioco2) .AND. &
                          is_valid_bioco2_val(grassPrm%bioco2%beta_bioCO2) .AND. &
                          is_valid_bioco2_val(grassPrm%bioco2%theta_bioCO2)) THEN
@@ -1853,9 +1873,9 @@ CONTAINS
                   gfunc2 = gfunc_use
 
                   ! Select local air temperature for biogenic CO2 calculations
-                  Tair_local = MERGE(T_half_bldg_C, MERGE(t2_C, Temp_C, RSLLevel == 1), RSLLevel == 2)
+                  Tair_local = MERGE(T_half_bldg_C, MERGE(t2_C, Temp_C, RSLLevel == RSL_LEVEL_BASIC), RSLLevel == RSL_LEVEL_DETAILED)
 
-                  IF ((gsmodel == 1 .OR. gsmodel == 2) .AND. RSLLevel > 0) THEN
+                  IF ((gsmodel == 1 .OR. gsmodel == 2) .AND. RSLLevel > RSL_LEVEL_NONE) THEN
                      CALL cal_AtmMoist( &
                         Tair_local, Press_hPa, avRh, dectime, & ! input:
                         dummy1, dummy2, & ! output:
@@ -1896,7 +1916,7 @@ CONTAINS
                         gfunc2, unused_gs, unused_rs, & ! output:
                         modState)
                      IF (supy_error_flag()) RETURN
-                  ELSEIF ((gsmodel == 1 .OR. gsmodel == 2) .AND. RSLLevel > 0) THEN
+                  ELSEIF ((gsmodel == 1 .OR. gsmodel == 2) .AND. RSLLevel > RSL_LEVEL_NONE) THEN
                      ! Use local temperature for gsmodel 1/2 with RSL diagnostics
                      t2 = Tair_local
                   ELSE
@@ -2165,7 +2185,7 @@ CONTAINS
                IF (NetRadiationMethod_use > 0) THEN
 
                   ! IF (SnowUse==0) SnowFrac=snowFrac_obs
-                  IF (SnowUse == 0) SnowFrac = 0
+                  IF (SnowUse == SNOW_DISABLED) SnowFrac = 0
 
                   !write(*,*) DecidCap(id), id, it, imin, 'Calc - near start'
 
@@ -2334,20 +2354,13 @@ CONTAINS
 
       REAL(KIND(1D0)) :: state_id(nsurf) ! wetness status [mm]
 
-      REAL(KIND(1D0)), DIMENSION(nsurf) :: emis ! emissivity [-]
-      REAL(KIND(1D0)), DIMENSION(nsurf) :: cpAnOHM ! heat capacity [J m-3 K-1]
-      REAL(KIND(1D0)), DIMENSION(nsurf) :: kkAnOHM ! thermal conductivity [W m-1 K-1]
-      REAL(KIND(1D0)), DIMENSION(nsurf) :: chAnOHM ! bulk transfer coef [J m-3 K-1]
-      REAL(KIND(1D0)), DIMENSION(nsurf) :: moist_surf ! normalised soil moisture state [-]
-      INTEGER :: is_anohm ! surface loop index for AnOHM moisture mapping
-
       REAL(KIND(1D0)), DIMENSION(27), INTENT(out) :: dataOutLineESTM !data output from ESTM
       REAL(KIND(1D0)), DIMENSION(ncolumnsDataOutSTEBBS - 5), INTENT(out) :: dataOutLineSTEBBS !data output from STEBBS
 
       ! internal use arrays
       REAL(KIND(1D0)) :: Tair_mav_5d ! Tair_mav_5d=HDD(id-1,4) HDD at the begining of today (id-1)
       REAL(KIND(1D0)) :: qn_use ! qn used in OHM calculations [W m-2]
-      ! Local copies avoid Fortran 2018 15.5.2.13 INTENT(IN)/INTENT(OUT) aliasing in OHM and AnOHM
+      ! Local copies avoid Fortran 2018 15.5.2.13 INTENT(IN)/INTENT(OUT) aliasing in OHM
       REAL(KIND(1D0)) :: qn_av_prev_ohm, dqndt_prev_ohm
       REAL(KIND(1D0)), DIMENSION(nsurf) :: qn_surfs_prev_ohm, dqndt_surf_prev_ohm
       REAL(KIND(1D0)) :: qn_s_av_prev_ohm, dqnsdt_prev_ohm
@@ -2437,8 +2450,6 @@ CONTAINS
             t2_prev => ohmState%t2_prev, &
             ws_rav => ohmState%ws_rav, &
             qn_rav => ohmState%qn_rav, &
-            alb => phenState%alb, &
-            StoreDrainPrm => phenState%storage_drain_params, &
             id => clock%timer%id, &
             tstep => clock%timer%tstep, &
             dt_since_start => clock%timer%dt_since_start &
@@ -2613,37 +2624,6 @@ CONTAINS
                SoilStoreCap(6) = bsoilPrm%soil%soil_store_capacity
                SoilStoreCap(7) = waterPrm%soil%soil_store_capacity
 
-               emis(1) = pavedPrm%emis
-               emis(2) = bldgPrm%emis
-               emis(3) = evetrPrm%emis
-               emis(4) = dectrPrm%emis
-               emis(5) = grassPrm%emis
-               emis(6) = bsoilPrm%emis
-               emis(7) = waterPrm%emis
-
-               cpAnOHM(1) = pavedPrm%ohm%cp_anohm
-               cpAnOHM(2) = bldgPrm%ohm%cp_anohm
-               cpAnOHM(3) = evetrPrm%ohm%cp_anohm
-               cpAnOHM(4) = dectrPrm%ohm%cp_anohm
-               cpAnOHM(5) = grassPrm%ohm%cp_anohm
-               cpAnOHM(6) = bsoilPrm%ohm%cp_anohm
-               cpAnOHM(7) = waterPrm%ohm%cp_anohm
-
-               kkAnOHM(1) = pavedPrm%ohm%kk_anohm
-               kkAnOHM(2) = bldgPrm%ohm%kk_anohm
-               kkAnOHM(3) = evetrPrm%ohm%kk_anohm
-               kkAnOHM(4) = dectrPrm%ohm%kk_anohm
-               kkAnOHM(5) = grassPrm%ohm%kk_anohm
-               kkAnOHM(6) = bsoilPrm%ohm%kk_anohm
-               kkAnOHM(7) = waterPrm%ohm%kk_anohm
-
-               chAnOHM(1) = pavedPrm%ohm%ch_anohm
-               chAnOHM(2) = bldgPrm%ohm%ch_anohm
-               chAnOHM(3) = evetrPrm%ohm%ch_anohm
-               chAnOHM(4) = dectrPrm%ohm%ch_anohm
-               chAnOHM(5) = grassPrm%ohm%ch_anohm
-               chAnOHM(6) = bsoilPrm%ohm%ch_anohm
-               chAnOHM(7) = waterPrm%ohm%ch_anohm
 
                ! WRITE (*, *) 'OHM_coef = ', OHM_coef
 
@@ -2675,7 +2655,7 @@ CONTAINS
 
                ! EmissionsMethod 7 takes QF from STEBBS QEC, so it needs coupled
                ! STEBBS storage heat and SPARTACUS facet radiation (#2373).
-               IF (EmissionsMethod == 7) THEN
+               IF (EmissionsMethod == EMISSIONS_STEBBS) THEN
                   IF (StorageHeatMethod /= SHM_STEBBS .OR. &
                       (config%stebbsmethod /= STEBBS_DEFAULT .AND. config%stebbsmethod /= STEBBS_PROVIDED) .OR. &
                       config%NetRadiationMethod < 1001 .OR. config%NetRadiationMethod > 1003) THEN
@@ -2701,7 +2681,7 @@ CONTAINS
                   IF (supy_error_flag()) RETURN
                END IF
 
-               IF (EmissionsMethod == 7) THEN
+               IF (EmissionsMethod == EMISSIONS_STEBBS) THEN
                   ! QEC already includes STEBBS sensible metabolism. Convert
                   ! footprint to grid area once; replace, never accumulate QF.
                   qf = 0.0D0
@@ -2726,19 +2706,11 @@ CONTAINS
                   qn_use = qn
                END IF
 
-               IF (StorageHeatMethod == SHM_ANOHM) THEN
-                  ! Promote any completed calendar-day buffer before AnOHM dispatch so
-                  ! day-rollover steps diagnose the new day's coefficients consistently
-                  ! on every pass and leave live coefficients in checkpoints.
-                  CALL anohm_rollover_if_needed(clock, ohmState)
-               END IF
-
                IF (StorageHeatMethod == SHM_OBSERVED) THEN !Use observed QS
                   qs = qs_obs
 
                ELSEIF (StorageHeatMethod == SHM_OHM .OR. StorageHeatMethod == SHM_DYOHM .OR. StorageHeatMethod == SHM_STEBBS .OR. &
-                       StorageHeatMethod == SHM_DYOHM_BUILDING .OR. &
-                       (StorageHeatMethod == SHM_ANOHM .AND. .NOT. ohmState%anohm_coeff_ready)) THEN !OHM, or AnOHM spin-up fallback
+                       StorageHeatMethod == SHM_DYOHM_BUILDING) THEN !OHM
                   Tair_mav_5d = HDD_id(10)
                   IF (Diagnose == 1) WRITE (*, *) 'Calling OHM...'
                   qn_av_prev_ohm = ohmState%qn_av
@@ -2794,43 +2766,6 @@ CONTAINS
 
                   END IF
 
-                  ! AnOHM (StorageHeatMethod=3): coefficients diagnosed from the
-                  ! most recently completed day held in the calendar-day buffer, so no
-                  ! future forcing data is required. During spin-up (buffer not
-                  ! ready) the OHM branch above produces QS instead.
-               ELSEIF (StorageHeatMethod == SHM_ANOHM) THEN
-                  DO is_anohm = 1, nsurf
-                     IF (StoreDrainPrm(6, is_anohm) > 0.0D0) THEN
-                        moist_surf(is_anohm) = MAX(0.0D0, MIN(1.0D0, state_id(is_anohm)/StoreDrainPrm(6, is_anohm)))
-                     ELSE
-                        moist_surf(is_anohm) = 0.0D0
-                     END IF
-                  END DO
-
-                  IF (Diagnose == 1) WRITE (*, *) 'Calling AnOHM...'
-                  qn_av_prev_ohm = ohmState%qn_av
-                  dqndt_prev_ohm = ohmState%dqndt
-                  CALL AnOHM( &
-                     tstep, dt_since_start, &
-                     qn_use, qn_av_prev_ohm, dqndt_prev_ohm, &
-                     ohmState%anohm_coeff_sd(1:ohmState%anohm_coeff_count), &
-                     ohmState%anohm_coeff_ta(1:ohmState%anohm_coeff_count), &
-                     ohmState%anohm_coeff_rh(1:ohmState%anohm_coeff_count), &
-                     ohmState%anohm_coeff_pres(1:ohmState%anohm_coeff_count), &
-                     ohmState%anohm_coeff_ws(1:ohmState%anohm_coeff_count), &
-                     ohmState%anohm_coeff_ah(1:ohmState%anohm_coeff_count), &
-                     ohmState%anohm_coeff_tHr(1:ohmState%anohm_coeff_count), &
-                     moist_surf, &
-                     alb, emis, cpAnOHM, kkAnOHM, chAnOHM, &
-                     sfr_surf, nsurf, &
-                     ohmState%anohm_a1_surf, ohmState%anohm_a2_surf, ohmState%anohm_a3_surf, &
-                     ohmState%qn_av, ohmState%dqndt, &
-                     a1, a2, a3, qs, deltaQi, &
-                     modState)
-                  QS_surf = qs
-                  QS_roof = qs
-                  QS_wall = qs
-
                ELSEIF (StorageHeatMethod == SHM_EHC) THEN
                   IF (Diagnose == 1) WRITE (*, *) 'Calling extended ESTM...'
                   ! facets: seven suews standard facets + extra for buildings [roof, wall] (can be extended for heterogeneous buildings)
@@ -2841,7 +2776,7 @@ CONTAINS
                   ! ASSOCIATE (v => dz_wall(1, 1:ndepth))
                   !    PRINT *, 'dz_wall in cal_qs', v, SIZE(v)
                   ! END ASSOCIATE
-                  IF (config%EHCSurfaceCoupling == 1) THEN
+                  IF (config%EHCSurfaceCoupling == EHC_COUPLING_IMPLICIT) THEN
                      ALLOCATE (ehc_seb%a_roof(nlayer), ehc_seb%b_roof(nlayer), &
                                ehc_seb%a_wall(nlayer), ehc_seb%b_wall(nlayer), &
                                ehc_seb%tsfc_roof(nlayer), ehc_seb%tsfc_wall(nlayer))
@@ -2898,7 +2833,8 @@ CONTAINS
                   ! PRINT *, ''
 
                ELSE
-                  ! No scheme behind this value: ESTM (4) is disabled (GH#1802, see
+                  ! No scheme behind this value: AnOHM (3) was retired (GH#2907),
+                  ! ESTM (4) is disabled (GH#1802, see
                   ! dev-ref/ESTM_REACTIVATION.md to bring it back) and
                   ! 14 never reached the data model. A caller that bypasses the data
                   ! model must be refused here rather than run on with QS = -999.
@@ -2906,7 +2842,7 @@ CONTAINS
                   CALL set_supy_error( &
                      106, &
                      'SUEWS_cal_Qs: StorageHeatMethod '//TRIM(str_storage_heat)// &
-                     ' is not available; use OHM (1), AnOHM (3), EHC (5), DyOHM (6), '// &
+                     ' is not available; use OHM (1), EHC (5), DyOHM (6), '// &
                      'STEBBS (7) or DyOHM_BUILDING (8)')
                   RETURN
                END IF
@@ -2915,109 +2851,6 @@ CONTAINS
       END ASSOCIATE
 
    END SUBROUTINE SUEWS_cal_Qs
-!=======================================================================
-
-   SUBROUTINE anohm_rollover_if_needed(clock, ohmState)
-      ! AnOHM (StorageHeatMethod=3): at a day change, promote the just-completed
-      ! working buffer into the coeff buffer and flag readiness once enough
-      ! samples are present. Replaces the legacy future-data forcing dependency.
-      TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
-      TYPE(OHM_STATE), INTENT(INOUT) :: ohmState
-
-      IF (ohmState%anohm_working_day == -999) THEN
-         ohmState%anohm_working_day = clock%timer%id
-      END IF
-
-      IF (clock%timer%id /= ohmState%anohm_working_day) THEN
-         ! Coefficients belong to the previous coeff buffer. Invalidate them
-         ! before promoting a different completed calendar day.
-         ohmState%anohm_a1_surf = -999.0D0
-         ohmState%anohm_a2_surf = -999.0D0
-         ohmState%anohm_a3_surf = -999.0D0
-
-         IF (ohmState%anohm_working_count > 0) THEN
-            ohmState%anohm_coeff_tHr = ohmState%anohm_working_tHr
-            ohmState%anohm_coeff_sd = ohmState%anohm_working_sd
-            ohmState%anohm_coeff_ta = ohmState%anohm_working_ta
-            ohmState%anohm_coeff_rh = ohmState%anohm_working_rh
-            ohmState%anohm_coeff_pres = ohmState%anohm_working_pres
-            ohmState%anohm_coeff_ws = ohmState%anohm_working_ws
-            ohmState%anohm_coeff_ah = ohmState%anohm_working_ah
-            ohmState%anohm_coeff_day = ohmState%anohm_working_day
-            ohmState%anohm_coeff_count = MIN(ohmState%anohm_working_count, ANOHM_MAX_SAMPLES)
-            ohmState%anohm_coeff_ready = &
-               COUNT(ohmState%anohm_coeff_sd(1:ohmState%anohm_coeff_count) > 5.0D0) >= ANOHM_MIN_VALID_SAMPLES
-         ELSE
-            ohmState%anohm_coeff_ready = .FALSE.
-            ohmState%anohm_coeff_count = 0
-            ohmState%anohm_coeff_day = ohmState%anohm_working_day
-            ohmState%anohm_coeff_tHr = -999.0D0
-            ohmState%anohm_coeff_sd = -999.0D0
-            ohmState%anohm_coeff_ta = -999.0D0
-            ohmState%anohm_coeff_rh = -999.0D0
-            ohmState%anohm_coeff_pres = -999.0D0
-            ohmState%anohm_coeff_ws = -999.0D0
-            ohmState%anohm_coeff_ah = -999.0D0
-         END IF
-
-         ohmState%anohm_working_day = clock%timer%id
-         ohmState%anohm_working_count = 0
-         ohmState%anohm_working_tHr = -999.0D0
-         ohmState%anohm_working_sd = -999.0D0
-         ohmState%anohm_working_ta = -999.0D0
-         ohmState%anohm_working_rh = -999.0D0
-         ohmState%anohm_working_pres = -999.0D0
-         ohmState%anohm_working_ws = -999.0D0
-         ohmState%anohm_working_ah = -999.0D0
-      END IF
-
-   END SUBROUTINE anohm_rollover_if_needed
-!=======================================================================
-
-   SUBROUTINE anohm_append_sample(clock, forcing, qf, ohmState)
-      ! AnOHM (StorageHeatMethod=3): append one on-the-hour forcing sample to the
-      ! working buffer for the day in progress.
-      TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
-      TYPE(SUEWS_FORCING), INTENT(IN) :: forcing
-      REAL(KIND(1D0)), INTENT(IN) :: qf
-      TYPE(OHM_STATE), INTENT(INOUT) :: ohmState
-
-      INTEGER :: idx
-
-      IF (ohmState%anohm_working_day == -999) THEN
-         ohmState%anohm_working_day = clock%timer%id
-      END IF
-
-      IF (clock%timer%id /= ohmState%anohm_working_day) THEN
-         CALL anohm_rollover_if_needed(clock, ohmState)
-      END IF
-
-      ! only retain one sample per hour, on the hour
-      IF (clock%timer%imin /= 0 .OR. clock%timer%isec /= 0) RETURN
-
-      ! SUEWS_cal_Water can run repeatedly during the surface-temperature
-      ! iteration. Overwrite the current hour in that case; otherwise append
-      ! contiguously so working_count remains the number of real samples rather
-      ! than the highest hour-of-day slot that happened to be populated.
-      idx = ohmState%anohm_working_count + 1
-      IF (ohmState%anohm_working_count > 0) THEN
-         IF (NINT(ohmState%anohm_working_tHr(ohmState%anohm_working_count)) == clock%timer%it) THEN
-            idx = ohmState%anohm_working_count
-         END IF
-      END IF
-      IF (idx > ANOHM_MAX_SAMPLES) RETURN
-
-      ohmState%anohm_working_tHr(idx) = REAL(clock%timer%it, KIND(1D0))
-      ohmState%anohm_working_sd(idx) = forcing%kdown
-      ohmState%anohm_working_ta(idx) = forcing%temp_c
-      ohmState%anohm_working_rh(idx) = forcing%RH
-      ohmState%anohm_working_pres(idx) = forcing%pres
-      ohmState%anohm_working_ws(idx) = forcing%U
-      ohmState%anohm_working_ah(idx) = qf
-
-      ohmState%anohm_working_count = MAX(ohmState%anohm_working_count, idx)
-
-   END SUBROUTINE anohm_append_sample
 !=======================================================================
 
 !==========================drainage and runoff================================
@@ -3085,11 +2918,6 @@ CONTAINS
 
             state_id = hydroState%state_surf
             StoreDrainPrm = phenState%storage_drain_params
-            IF (config%StorageHeatMethod == SHM_ANOHM) THEN
-               ! AnOHM: accumulate the current calendar-day forcing buffer
-               CALL anohm_rollover_if_needed(clock, modState%ohmState)
-               CALL anohm_append_sample(clock, forcing, modState%heatState%qf, modState%ohmState)
-            END IF
 
             ! sfr_surf = [pavedPrm%sfr, bldgPrm%sfr, evetrPrm%sfr, dectrPrm%sfr, grassPrm%sfr, bsoilPrm%sfr, waterPrm%sfr]
             WaterDist(1, 1) = pavedPrm%waterdist%to_paved
@@ -4156,7 +3984,7 @@ CONTAINS
 
             ! sfr_surf = [pavedPrm%sfr, bldgPrm%sfr, evetrPrm%sfr, dectrPrm%sfr, grassPrm%sfr, bsoilPrm%sfr, waterPrm%sfr]
             use_building_facets_for_ehc = storageheatmethod == SHM_EHC .AND. NetRadiationMethod > 1000
-            IF (storageheatmethod == SHM_EHC .AND. config%EHCSurfaceCoupling == 1) THEN
+            IF (storageheatmethod == SHM_EHC .AND. config%EHCSurfaceCoupling == EHC_COUPLING_IMPLICIT) THEN
                CALL ehc_implicit_qf_surface(sfr_surf, ehcDiag%ehc_q_indoor, qf_surf_ehc)
             ELSE
                qf_surf_ehc = qf
@@ -4165,7 +3993,7 @@ CONTAINS
                ! QF that enters no surface energy balance: on the explicit
                ! facet route the building tile's share, in the implicit
                ! coupling everything but the indoor input to the envelope
-               IF (use_building_facets_for_ehc .AND. config%EHCSurfaceCoupling /= 1) THEN
+               IF (use_building_facets_for_ehc .AND. config%EHCSurfaceCoupling /= EHC_COUPLING_IMPLICIT) THEN
                   ehcDiag%ehc_qf_air = qf - DOT_PRODUCT(qf_surf_ehc, sfr_surf) + qf_surf_ehc(BldgSurf)*sfr_surf(BldgSurf)
                ELSE
                   ehcDiag%ehc_qf_air = qf - DOT_PRODUCT(qf_surf_ehc, sfr_surf)
@@ -4265,7 +4093,7 @@ CONTAINS
       residual = qh_residual - history%qh
       IF (residual == 0.0D0) RETURN
       proposal = history%qh + QH_RELAXATION*residual
-      IF (method == 2) THEN
+      IF (method == EHC_STABILITY_SECANT) THEN
          IF (residual < 0.0D0) THEN
             history%qh_negative = history%qh
             history%residual_negative = residual
@@ -4485,11 +4313,12 @@ CONTAINS
                ! iteration; the remaining Tsfc -> QH -> L -> r_a feedback
                ! can oscillate in stable conditions. Retain the 0.5 r_a
                ! damping on relaxed passes from outer pass 2 onwards.
-               IF (apply_relaxation .AND. config%StorageHeatMethod == SHM_EHC .AND. config%EHCSurfaceCoupling == 1 &
+               IF (apply_relaxation .AND. config%StorageHeatMethod == SHM_EHC .AND. &
+                   config%EHCSurfaceCoupling == EHC_COUPLING_IMPLICIT &
                    .AND. modState%flagState%i_iter > 1 .AND. ra_prev_iter > 0.0D0) THEN
                   RA = ra_prev_iter + ehc_implicit_ra_relax*(RA - ra_prev_iter)
                END IF
-               IF (SnowUse == 1) THEN
+               IF (SnowUse == SNOW_ENABLED) THEN
                   IF (Diagnose == 1) WRITE (*, *) 'Calling AerodynamicResistance for snow...'
                   CALL AerodynamicResistance( &
                      ZZD, & ! input:
@@ -4509,7 +4338,7 @@ CONTAINS
 
                IF (Diagnose == 1) WRITE (*, *) 'Calling SurfaceResistance...'
                ! CALL SurfaceResistance(id,it)   !qsc and surface resistance out
-               Tair = MERGE(T_half_bldg_C, MERGE(T2_C, Temp_C, RSLLevel == 1), RSLLevel == 2)
+               Tair = MERGE(T_half_bldg_C, MERGE(T2_C, Temp_C, RSLLevel == RSL_LEVEL_BASIC), RSLLevel == RSL_LEVEL_DETAILED)
                CALL SurfaceResistance( &
                   id, it, & ! input:
                   SMDMethod, SnowFrac, sfr_surf, avkdn, Tair, dq, xsmd, vsmd, MaxConductance, &
@@ -4715,7 +4544,6 @@ CONTAINS
             CALL push_scalar(qe)
             CALL push_scalar(QH_LUMPS)
             CALL push_scalar(QE_LUMPS)
-            CALL push_scalar(QH_init)
             CALL push_scalar(qh_resist)
             CALL push_scalar(rain)
             CALL push_scalar(wu_ext)

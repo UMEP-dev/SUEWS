@@ -10,7 +10,11 @@ from ...core.model import (
     REQUIRED_STEBBS_SWITCHES,
     ModelPhysics,
 )
+from ...core.state import InitialStateDectr
 from ...core.type import (
+    POROSITY_EVETR,
+    RSL_PAI_LOWER,
+    RSL_PAI_UPPER,
     is_non_finite_value,
     is_ohm_active_for_storage_heat,
 )
@@ -247,6 +251,7 @@ def validate_rslmethod_dependency(rslmethod, stabilitymethod):
             status="ERROR",
             category="MODEL_OPTIONS",
             parameter="rslmethod-stabilitymethod",
+            path="model.physics.stability",
             message="If rslmethod == 2, stabilitymethod must be 3",
             suggested_value="Set stabilitymethod to 3",
         )
@@ -256,6 +261,7 @@ def validate_rslmethod_dependency(rslmethod, stabilitymethod):
             status="ERROR",
             category="MODEL_OPTIONS",
             parameter="stabilitymethod-rslmethod",
+            path="model.physics.roughness_sublayer",
             message="If stabilitymethod == 1, rslmethod parameter is required for atmospheric stability calculations",
             suggested_value="Set rslmethod to appropriate value",
         )
@@ -334,6 +340,7 @@ def validate_storageheatmethod_dependencies(
                 status="ERROR",
                 category="MODEL_OPTIONS",
                 parameter="storageheatmethod-ohmincqf",
+                path="model.physics.ohm_inc_qf",
                 message=f"StorageHeatMethod is set to {storageheatmethod} and OhmIncQf is set to {ohmincqf}. You should switch to OhmIncQf=0.",
                 suggested_value="Set OhmIncQf to 0",
             )
@@ -344,6 +351,7 @@ def validate_storageheatmethod_dependencies(
                 status="ERROR",
                 category="MODEL_OPTIONS",
                 parameter="storageheatmethod-ohmincqf",
+                path="model.physics.ohm_inc_qf",
                 message=(
                     "StorageHeatMethod 8 (dyohm_building) uses DyOHM only for "
                     "the building storage heat flux; all other land-cover "
@@ -358,6 +366,7 @@ def validate_storageheatmethod_dependencies(
                 status="ERROR",
                 category="MODEL_OPTIONS",
                 parameter="storageheatmethod-ohmincqf",
+                path="model.physics.ohm_inc_qf",
                 message=(
                     "OhmIncQf=1 is only meaningful for OHM-like storage heat "
                     "branches that include QF. StorageHeatMethod=1 is documented "
@@ -409,6 +418,7 @@ def validate_storageheatmethod_dependencies(
                     status="ERROR",
                     category="MODEL_OPTIONS",
                     parameter="storageheatmethod-netradiationmethod",
+                    path="model.physics.net_radiation",
                     message=(
                         "StorageHeatMethod=7 uses separate STEBBS roof and wall "
                         "temperatures and therefore requires a SPARTACUS-Surface "
@@ -438,6 +448,7 @@ def validate_storageheatmethod_dependencies(
                     status="ERROR",
                     category="MODEL_OPTIONS",
                     parameter="storageheatmethod-stebbsmethod",
+                    path="model.physics.stebbs.enabled",
                     message=(
                         "StorageHeatMethod=7 uses STEBBS storage heat and "
                         "requires STEBBS to be enabled."
@@ -505,6 +516,7 @@ def validate_rcmethod_stebbs_dependency(rcmethod, stebbsmethod):
                 status="ERROR",
                 category="MODEL_OPTIONS",
                 parameter="rcmethod-stebbsmethod",
+                path="model.physics.stebbs.capacitance",
                 message=(
                     "Non-default stebbs.capacitance (rcmethod) is only "
                     "meaningful when STEBBS is enabled."
@@ -563,6 +575,7 @@ def validate_smdmethod_dependency(smdmethod, yaml_data):
                     status="ERROR",
                     category="MODEL_OPTIONS",
                     parameter="smdmethod-soil_observation",
+                    path="model.physics.soil_moisture",
                     message=(
                         f"SMDMethod is set to {smdmethod} (observed soil moisture), "
                         f"but site(s) {sites_missing_soil_obs} are missing the required "
@@ -1355,8 +1368,6 @@ def validate_model_option_same_emissivity(context) -> List[ValidationResult]:
 
 
 _RSL_ZH_MIN = 2.0  # Minimum effective RSL canopy height [m] (suews_phys_rslprof.f95)
-_POROSITY_EVETR = 0.32  # Evergreen crown porosity [-] (suews_phys_resist.f95)
-_DEFAULT_POROSITY_DECTR = 0.2
 
 
 def _effective_rsl_canopy_height(site, rslmethod_val: int | None) -> float | None:
@@ -1364,7 +1375,10 @@ def _effective_rsl_canopy_height(site, rslmethod_val: int | None) -> float | Non
 
     Mirrors ``suews_phys_resist.f95`` (PAI and porosity-weighted ``Zh``) and
     ``suews_phys_rslprof.f95`` (``flag_RSL`` and ``zH_RSL = max(Zh, ZH_MIN)``).
-    Returns ``None`` when MOST is selected or RSL activation conditions are not met.
+    Returns ``None`` when MOST is selected, RSL activation conditions are not
+    met, or a contributing surface has no height. Under forced RSL
+    (``rslmethod_val == 1``) the kernel applies the ``ZH_MIN`` floor even with
+    no buildings or trees (``PAI == 0``), so the floor is returned then too.
     """
     if rslmethod_val not in (1, 2):
         return None
@@ -1389,23 +1403,24 @@ def _effective_rsl_canopy_height(site, rslmethod_val: int | None) -> float | Non
         else None
     )
 
+    # The kernel reads the deciduous porosity from the initial state, so an
+    # omitted ``porosity_id`` takes the state schema default, as a constructed
+    # model does.
     init_dectr = unwrap_entry(site.initial_states.get("dectr"))
     por_dectr = (
         _as_float(get_value_safe(init_dectr, "porosity_id"))
         if isinstance(init_dectr, Mapping)
         else None
     )
-    if por_dectr is None and isinstance(dectr, Mapping):
-        por_dectr = _as_float(get_value_safe(dectr, "porosity_min_deciduous"))
     if por_dectr is None:
-        por_dectr = _DEFAULT_POROSITY_DECTR
+        por_dectr = InitialStateDectr.model_fields["porosity_id"].default
 
     w_bldg = max(sfr_bldg, 0.0)
-    w_evetr = max(sfr_evetr, 0.0) * (1.0 - _POROSITY_EVETR)
+    w_evetr = max(sfr_evetr, 0.0) * (1.0 - POROSITY_EVETR)
     w_dectr = max(sfr_dectr, 0.0) * (1.0 - por_dectr)
     pai = min(max(w_bldg + w_evetr + w_dectr, 0.0), 1.0)
     if pai <= 0.0:
-        return None
+        return _RSL_ZH_MIN if rslmethod_val == 1 else None
 
     # Require finite heights for every contributing roughness surface.
     if (
@@ -1420,7 +1435,9 @@ def _effective_rsl_canopy_height(site, rslmethod_val: int | None) -> float | Non
         + (evetrh or 0.0) * w_evetr
         + (dectrh or 0.0) * w_dectr
     ) / pai
-    if rslmethod_val == 2 and not (0.1 < pai < 0.68 and zh > _RSL_ZH_MIN):
+    if rslmethod_val == 2 and not (
+        RSL_PAI_LOWER < pai < RSL_PAI_UPPER and zh > _RSL_ZH_MIN
+    ):
         return None
     return max(zh, _RSL_ZH_MIN)
 
@@ -1443,7 +1460,7 @@ def _effective_rsl_canopy_height(site, rslmethod_val: int | None) -> float | Non
         "model.physics.net_radiation",
         "model.physics.stebbs.enabled",
     ),
-    when_description="sites with buildings (bldgs.sfr > 0) or active RSL canopy",
+    when_description="sites with buildings (bldgs.sfr > 0) or with the RSL branch active",
     level="config_runnable",
 )
 def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
@@ -1476,8 +1493,11 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
 
     Notes
     -----
-    - Sites without buildings (``bldgs.sfr <= 0``) are skipped, because there
-      is no building height to scale ``z`` against.
+    - Sites without buildings (``bldgs.sfr <= 0``) get no building-height
+      checks, because there is no building height to scale ``z`` against.
+      When the RSL branch is active they must still satisfy ``z > zH_RSL``;
+      under forced RSL (``roughness_sublayer`` is 1) ``zH_RSL`` is at least
+      2 m even with no buildings or trees.
     - Sites with no ``z`` are skipped; a missing ``bldgh`` or building
       ``sfr`` is reported as a warning.
     """
@@ -1522,7 +1542,8 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
         sfr = site.surface_sfr("bldgs")
 
         # A site without buildings (bldgs.sfr == 0) has no building height to
-        # scale z against, though an active RSL canopy (from trees) still requires z > zH_RSL.
+        # scale z against, though an active RSL branch still requires z > zH_RSL
+        # (from trees, or the 2 m floor under forced RSL).
         if sfr is not None and sfr <= 0.0:
             if zh_rsl is not None and z <= zh_rsl:
                 results.append(

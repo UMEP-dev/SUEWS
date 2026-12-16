@@ -41,7 +41,7 @@ fn native_output_groups_preserve_named_columns_and_strided_rows() {
 
     let catalogue = read_output_catalogue();
     let variables = catalogue["variables"].as_array().unwrap();
-    // Independently check every single one of the 1,310 data columns across all
+    // Independently check every single one of the data columns across all
     // 11 groups (including NHood/iter_count) against globally distinct sentinels.
     let mut expected = vec![f64::NAN; OUTPUT_DATA_COLS * 2];
     let mut offset = 0;
@@ -63,7 +63,7 @@ fn native_output_groups_preserve_named_columns_and_strided_rows() {
         ("EHC", "Ts_Roof_1"),
         ("EHC", "SS_Wall_15"),
         ("DailyState", "HDD1_h"),
-        ("DailyState", "WU_EveTr1"),
+        ("DailyState", "WU_EveTr_total"),
         ("DailyState", "a3_bldg"),
         ("RSL", "z_1"),
         ("RSL", "T_8"),

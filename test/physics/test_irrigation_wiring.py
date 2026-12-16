@@ -117,7 +117,7 @@ class TestIrrigationConfigPropagation:
     Fortran ``IRRIGATION_PRM`` struct.
 
     These outputs flow through a different code path from the DailyState
-    ``WU_Grass{1,2,3}`` daily coefficients (which the Fortran computes
+    ``WU_Grass_total/_auto/_manual`` daily coefficients (which the Fortran computes
     locally inside ``update_WaterUse``), so they are the right signal to
     guard end-to-end propagation of the user's YAML.
     """
@@ -243,10 +243,10 @@ class TestDailyStateWaterUseTotal:
     """The DailyState total water use is the sum of its two parts (gh#1864).
 
     ``update_WaterUse`` folds the ponding demand into the automatic part
-    (``WUDay_A = WUDay_A + WUDay_P``). The total written to ``WU_<veg>1``
+    (``WUDay_A = WUDay_A + WUDay_P``). The total written to ``WU_<veg>_total``
     used to add the ponding demand again, so whenever ``h_maintain``
     produced a positive demand the reported total exceeded automatic plus
-    manual (``WU_<veg>2 + WU_<veg>3``) by that demand. ``h_maintain = 10``
+    manual (``WU_<veg>_auto + WU_<veg>_manual``) by that demand. ``h_maintain = 10``
     in ``_enable_modelled_irrigation`` keeps the demand positive here.
     """
 
@@ -269,43 +269,22 @@ class TestDailyStateWaterUseTotal:
         df_daily = df_dailystate_raw.copy().dropna(how="all")
         assert len(df_daily) >= self.N_DAYS - 1
         for veg in ("EveTr", "DecTr", "Grass"):
-            ser_total = df_daily[f"WU_{veg}1"]
-            ser_auto = df_daily[f"WU_{veg}2"]
-            ser_manual = df_daily[f"WU_{veg}3"]
+            ser_total = df_daily[f"WU_{veg}_total"]
+            ser_auto = df_daily[f"WU_{veg}_auto"]
+            ser_manual = df_daily[f"WU_{veg}_manual"]
             # the automatic part carries the ponding demand, so it is positive
-            assert (ser_auto > 0).all(), f"WU_{veg}2 should be positive"
+            assert (ser_auto > 0).all(), f"WU_{veg}_auto should be positive"
             np.testing.assert_allclose(
                 ser_total.to_numpy(),
                 (ser_auto + ser_manual).to_numpy(),
                 rtol=1e-12,
                 atol=1e-12,
                 err_msg=(
-                    f"WU_{veg}1 differs from WU_{veg}2 + WU_{veg}3: the "
+                    f"WU_{veg}_total differs from WU_{veg}_auto + WU_{veg}_manual: the "
                     "ponding demand is counted twice in the daily total "
                     "(regression of gh#1864)"
                 ),
             )
-
-    @pytest.mark.core
-    def test_explicit_columns_carry_numbered_values(self, df_dailystate_raw):
-        """``WU_<veg>_total/_auto/_manual`` repeat ``WU_<veg>1..3`` exactly (gh#2626).
-
-        The automatic and manual parts differ on every surface in this run,
-        so a swapped kernel slot would show; comparing every timestep also
-        checks that the new columns are missing on the same non-closing steps.
-        """
-        df_raw = df_dailystate_raw.copy()
-        for veg in ("EveTr", "DecTr", "Grass"):
-            ser_auto = df_raw[f"WU_{veg}2"].dropna()
-            ser_manual = df_raw[f"WU_{veg}3"].dropna()
-            assert (ser_manual > 0).any(), f"WU_{veg}3 should be non-zero here"
-            assert not np.allclose(ser_auto.to_numpy(), ser_manual.to_numpy())
-            for digit, kind in (("1", "total"), ("2", "auto"), ("3", "manual")):
-                np.testing.assert_array_equal(
-                    df_raw[f"WU_{veg}_{kind}"].to_numpy(),
-                    df_raw[f"WU_{veg}{digit}"].to_numpy(),
-                    err_msg=f"WU_{veg}_{kind} differs from WU_{veg}{digit}",
-                )
 
 
 @pytest.mark.core

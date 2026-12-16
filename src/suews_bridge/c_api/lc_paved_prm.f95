@@ -15,8 +15,8 @@ public :: SUEWS_CAPI_OK
 public :: SUEWS_CAPI_BAD_BUFFER
 public :: SUEWS_CAPI_BAD_STATE
 
-integer(c_int), parameter, public :: SUEWS_CAPI_LC_PAVED_PRM_LEN = 34_c_int
-integer(c_int), parameter, public :: SUEWS_CAPI_LC_PAVED_PRM_SCHEMA_VERSION = 1_c_int
+integer(c_int), parameter, public :: SUEWS_CAPI_LC_PAVED_PRM_LEN = 31_c_int
+integer(c_int), parameter, public :: SUEWS_CAPI_LC_PAVED_PRM_SCHEMA_VERSION = 2_c_int
 
 type :: ohm_coef_lc_shadow
    real(c_double) :: summer_dry = 0.0_c_double
@@ -26,9 +26,6 @@ type :: ohm_coef_lc_shadow
 end type ohm_coef_lc_shadow
 
 type :: ohm_prm_shadow
-   real(c_double) :: ch_anohm = 0.0_c_double
-   real(c_double) :: cp_anohm = 0.0_c_double
-   real(c_double) :: kk_anohm = 0.0_c_double
    real(c_double) :: ohm_threshsw = 0.0_c_double
    real(c_double) :: ohm_threshwd = 0.0_c_double
    type(ohm_coef_lc_shadow), dimension(3) :: ohm_coef_lc
@@ -125,9 +122,6 @@ subroutine lc_paved_prm_pack(state, flat, n_flat, err)
    flat(idx) = state%sfr; idx = idx + 1
    flat(idx) = state%emis; idx = idx + 1
 
-   flat(idx) = state%ohm%ch_anohm; idx = idx + 1
-   flat(idx) = state%ohm%cp_anohm; idx = idx + 1
-   flat(idx) = state%ohm%kk_anohm; idx = idx + 1
    flat(idx) = state%ohm%ohm_threshsw; idx = idx + 1
    flat(idx) = state%ohm%ohm_threshwd; idx = idx + 1
    do i = 1, 3
@@ -179,9 +173,6 @@ subroutine lc_paved_prm_unpack(flat, n_flat, state, err)
    state%sfr = flat(idx); idx = idx + 1_c_int
    state%emis = flat(idx); idx = idx + 1_c_int
 
-   state%ohm%ch_anohm = flat(idx); idx = idx + 1_c_int
-   state%ohm%cp_anohm = flat(idx); idx = idx + 1_c_int
-   state%ohm%kk_anohm = flat(idx); idx = idx + 1_c_int
    state%ohm%ohm_threshsw = flat(idx); idx = idx + 1_c_int
    state%ohm%ohm_threshwd = flat(idx); idx = idx + 1_c_int
    do i = 1_c_int, 3_c_int

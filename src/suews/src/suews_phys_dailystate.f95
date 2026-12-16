@@ -71,6 +71,9 @@ CONTAINS
       ! hydroState) !inout
 
       ! USE module_phys_snow, ONLY: SnowUpdate
+      USE module_ctrl_const_options, ONLY: EMISSIONS_OBSERVED, LAI_OBSERVED, QF_HEAT_J11, &
+                                           QF_HEAT_L11, QF_HEAT_L11_UPDATED, RSL_LEVEL_BASIC, &
+                                           RSL_LEVEL_DETAILED, emissions_qf_basis
       USE module_ctrl_type, ONLY: SUEWS_SITE, SUEWS_CLOCK, SUEWS_FORCING, anthroEMIS_PRM, &
                                   PHENOLOGY_STATE, anthroEmis_STATE, SUEWS_CONFIG, &
                                   IRRIGATION_PRM, LC_PAVED_PRM, LC_BLDG_PRM, &
@@ -88,7 +91,7 @@ CONTAINS
       TYPE(SUEWS_STATE), INTENT(INOUT) :: modState
 
       INTEGER :: LAICalcYes ! 1 = calculate LAI internally (GDD), 0 = use forcing%LAI_obs [-]
-      INTEGER :: emissions_sub ! EmissionsMethod modulo 10 sub-method [-]
+      INTEGER :: qf_basis ! anthropogenic heat basis of EmissionsMethod [-]
       LOGICAL :: calc_hdd ! whether heating base temperatures / HDD are active [-]
       LOGICAL :: calc_cdd ! whether cooling base temperatures / CDD are active [-]
 
@@ -247,14 +250,13 @@ CONTAINS
 
                ! Gate heating/cooling base-temperature reads on the active
                ! anthropogenic emissions sub-method (#2363):
-               ! - EmissionsMethod == 0 (observed QF): neither HDD nor CDD base temps used
-               ! - sub-methods 1, 4 (L11 instantaneous): heating only (no cooling term)
-               ! - sub-methods 2, 3, 5, 6 (J11 and L11 daily): both heating and cooling
-               emissions_sub = MOD(config%EmissionsMethod, 10)
-               calc_hdd = (config%EmissionsMethod > 0) .AND. (emissions_sub >= 1 .AND. emissions_sub <= 6)
-               calc_cdd = (config%EmissionsMethod > 0) .AND. &
-                          (emissions_sub == 2 .OR. emissions_sub == 3 .OR. &
-                           emissions_sub == 5 .OR. emissions_sub == 6)
+               ! - EMISSIONS_OBSERVED: neither HDD nor CDD base temps used
+               ! - QF_HEAT_L11 basis (instantaneous): heating only (no cooling term)
+               ! - QF_HEAT_J11 and QF_HEAT_L11_UPDATED bases (daily): both heating and cooling
+               qf_basis = emissions_qf_basis(config%EmissionsMethod)
+               calc_hdd = (config%EmissionsMethod > EMISSIONS_OBSERVED) .AND. (qf_basis >= QF_HEAT_L11)
+               calc_cdd = (config%EmissionsMethod > EMISSIONS_OBSERVED) .AND. &
+                          (qf_basis == QF_HEAT_J11 .OR. qf_basis == QF_HEAT_L11_UPDATED)
                BaseT_Heating = 0.0D0
                BaseT_Cooling = 0.0D0
                IF (calc_hdd) THEN
@@ -320,7 +322,7 @@ CONTAINS
                   LAIMax(ivGrass) = -999.0D0
                END IF
 
-               IF (LAICalcYes /= 0) THEN
+               IF (LAICalcYes /= LAI_OBSERVED) THEN
                   run_veg_lai(ivConif) = (sfr_veg(ivConif) > 0.0D0)
                   IF (.NOT. run_veg_lai(ivConif)) THEN
                      run_veg_lai(ivConif) = has_valid_absent_lai_params( &
@@ -417,12 +419,12 @@ CONTAINS
                END IF
 
                ! --------------------------------------------------------------------------------
-               ! On a cold start there is no previous RSL diagnosis for DailyState.
-               IF (first_tstep_run_Q) THEN
-                  Tair = Temp_C
-               ELSE IF (config%RSLLevel == 1) THEN
+               ! The local temperatures come from the previous step's RSL
+               ! diagnosis; on a fresh run the driver seeds them from the
+               ! forcing air temperature (gh#1932, gh#2809).
+               IF (config%RSLLevel == RSL_LEVEL_BASIC) THEN
                   Tair = atmState%t2_C
-               ELSE IF (config%RSLLevel == 2) THEN
+               ELSE IF (config%RSLLevel == RSL_LEVEL_DETAILED) THEN
                   Tair = atmState%T_half_bldg_C
                ELSE
                   Tair = Temp_C
@@ -808,6 +810,8 @@ CONTAINS
       Ie_a, Ie_m, Ie_start, Ie_end, DayWatPer, DayWat, & !input
       wu_day_total, wu_day_auto, wu_day_manual) !output
 
+      USE module_ctrl_const_options, ONLY: WATER_USE_MODELLED
+
       IMPLICIT NONE
 
       INTEGER, INTENT(IN) :: id
@@ -860,7 +864,7 @@ CONTAINS
       WUDay_A = 0
       WUDay_M = 0
 
-      IF (WaterUseMethod == 0) THEN !If water use is to be modelled (rather than observed)
+      IF (WaterUseMethod == WATER_USE_MODELLED) THEN !If water use is to be modelled (rather than observed)
 
          wd = DayofWeek_id(1)
 
@@ -1052,10 +1056,6 @@ CONTAINS
                                 AlbEveTr_id, &
                                 AlbDecTr_id, &
                                 AlbGrass_id, &
-                                ! WU_<veg>1..3: total, automatic, manual (unchanged column order)
-                                wu_day_total(ConifSurf), wu_day_auto(ConifSurf), wu_day_manual(ConifSurf), &
-                                wu_day_total(DecidSurf), wu_day_auto(DecidSurf), wu_day_manual(DecidSurf), &
-                                wu_day_total(GrassSurf), wu_day_auto(GrassSurf), wu_day_manual(GrassSurf), &
                                 VegPhenLumps, &
                                 SnowAlb, &
                                 SnowDens, &
@@ -1065,8 +1065,9 @@ CONTAINS
                                 a1_bldg, &
                                 a2_bldg, &
                                 a3_bldg, &
-                                ! WU_<veg>_total/_auto/_manual: explicit names for the
-                                ! WU_<veg>1..3 columns above, same values (gh#2626)
+                                ! WU_<veg>_total/_auto/_manual: modelled daily irrigation
+                                ! water use (gh#2626; the numbered WU_<veg>1..3 copies
+                                ! were removed in output contract 6.0.0, gh#2818)
                                 wu_day_total(ConifSurf), wu_day_auto(ConifSurf), wu_day_manual(ConifSurf), &
                                 wu_day_total(DecidSurf), wu_day_auto(DecidSurf), wu_day_manual(DecidSurf), &
                                 wu_day_total(GrassSurf), wu_day_auto(GrassSurf), wu_day_manual(GrassSurf)]

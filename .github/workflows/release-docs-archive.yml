@@ -399,6 +399,16 @@ jobs:
           printf 'buf_size = 5000000\n' > docs/build/latex/texmf.cnf
           TEXMFCNF=".:${TEXMFCNF:-}" make -C docs/build/latex all-pdf LATEXMKOPTS="-interaction=nonstopmode"
 
+      - name: Check chapters and indexes in the release manual
+        shell: bash
+        env:
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        run: |
+          set -euo pipefail
+          # Historical tags may predate the checker. Use the workflow revision.
+          git show "${WORKFLOW_SHA}:scripts/suews/check_docs_pdf.py" > "${RUNNER_TEMP}/check_docs_pdf.py"
+          uv run --no-project "${RUNNER_TEMP}/check_docs_pdf.py" docs/build/latex/SUEWS.pdf
+
       - name: Verify banner-free output and package archive
         env:
           RELEASE_TAG: ${{ steps.tag.outputs.value }}

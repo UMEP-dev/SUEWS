@@ -43,11 +43,11 @@ def _assert_daily_coverage(daily, expected):
     assert daily.index.is_unique, "duplicate DailyState rows"
     assert daily.columns.is_unique, "duplicate DailyState columns"
     # Any populated field counts as a publication, including a stray row
-    # whose P_day is NaN. Empty subdaily rows are intentionally permitted.
+    # whose Rain_daily is NaN. Empty subdaily rows are intentionally permitted.
     actual = daily.index[daily.notna().any(axis=1)].sort_values()
     pd.testing.assert_index_equal(actual, expected)
-    precipitation = daily.loc[expected, "P_day"].to_numpy()
-    assert np.isfinite(precipitation).all(), "missing/nonfinite daily P_day"
+    precipitation = daily.loc[expected, "Rain_daily"].to_numpy()
+    assert np.isfinite(precipitation).all(), "missing/nonfinite daily Rain_daily"
     # Other DailyState slots may legitimately be unpopulated. All values
     # that ARE published must be finite and must not leak the kernel sentinel.
     values = daily.loc[expected].to_numpy()
@@ -187,7 +187,7 @@ def test_coverage_rejects_damaged_publications(output, expected_publications, da
         if damage == "wrong-time":
             daily.loc[middle, :] = np.nan
         elif damage == "extra-without-p-day":
-            daily.loc[(grid, stamp), "P_day"] = np.nan
+            daily.loc[(grid, stamp), "Rain_daily"] = np.nan
             daily.loc[(grid, stamp), "Tmin"] = 0.0
     with pytest.raises(AssertionError):
         _assert_daily_coverage(daily, expected_publications)
@@ -196,7 +196,7 @@ def test_coverage_rejects_damaged_publications(output, expected_publications, da
 @pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf, -999.0])
 def test_coverage_rejects_invalid_p_day(output, expected_publications, value):
     daily = output.df["DailyState"].copy()
-    daily.loc[(expected_publications[0][0], MIDDLE), "P_day"] = value
+    daily.loc[(expected_publications[0][0], MIDDLE), "Rain_daily"] = value
     with pytest.raises(AssertionError):
         _assert_daily_coverage(daily, expected_publications)
 
@@ -212,9 +212,9 @@ def test_coverage_rejects_invalid_other_field(output, expected_publications, val
 def test_coverage_accepts_zero_and_sparse_slots(output, expected_publications):
     daily = output.df["DailyState"].copy()
     # Retain all native time slots but deliberately empty optional fields.
-    # A zero P_day must still count as a publication, not as missing data.
+    # A zero Rain_daily must still count as a publication, not as missing data.
     daily.loc[:, :] = np.nan
-    daily.loc[expected_publications, "P_day"] = 0.0
+    daily.loc[expected_publications, "Rain_daily"] = 0.0
     _assert_daily_coverage(daily, expected_publications)
 
 

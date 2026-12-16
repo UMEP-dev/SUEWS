@@ -265,7 +265,8 @@ past a missing bump.
 Forcing and output version histories follow the independent semantic-version
 policy in :ref:`data_interface_versioning`. The
 ``data-interface-version-audit`` workflow checks that those histories remain
-valid and append-only; contract-specific checks own content drift.
+valid, that frozen releases stay append-only and that at most one development
+version follows them; contract-specific checks own content drift.
 
 Configuration Schema Management Commands
 ----------------------------------------

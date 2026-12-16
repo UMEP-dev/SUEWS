@@ -1124,8 +1124,8 @@ fn apply_and_validate_checkpoint(
     // A saved state owns its envelope profile, even if its elapsed timer was
     // reset externally. The configuration-start option must never replace it.
     run_cfg.config.control_ehc_initial_profile = false;
-    // `iter_safe` describes the OHM state type, not the model state: OHM, AnOHM
-    // and DyOHM histories must be reset on every inner surface-temperature
+    // `iter_safe` describes the OHM state type, not the model state: OHM and
+    // DyOHM histories must be reset on every inner surface-temperature
     // pass. Checkpoints written before that was fixed carry `iter_safe = true`,
     // which would silently switch the reset off on resume, so the stored flag
     // is ignored here.
@@ -2121,7 +2121,7 @@ mod dailystate_timestep_change_tests {
         let mut run_cfg =
             load_run_config_from_str(&yaml_str).expect("sample_resolved.yml fixture must load");
         // Use direct forcing temperature in DailyState (RSLLevel = 0).
-        run_cfg.config.rsl_level = 0;
+        run_cfg.config.rsl_level = crate::option_codes::RslLevel::None.as_i32();
         run_cfg
     }
 
@@ -2158,12 +2158,12 @@ mod dailystate_timestep_change_tests {
 
         assert!(
             (out1.state.anthroemis_state.hdd_id[8] - 20.0).abs() < 1e-12,
-            "Day 1 HDD3_Tmean must close cleanly at 20.0, got {}",
+            "Day 1 Tmean must close cleanly at 20.0, got {}",
             out1.state.anthroemis_state.hdd_id[8]
         );
         assert!(
             (out1.state.anthroemis_state.hdd_id[10] - 5.5).abs() < 1e-12,
-            "Day 1 P_day must close cleanly at 5.5 mm, got {}",
+            "Day 1 Rain_daily must close cleanly at 5.5 mm, got {}",
             out1.state.anthroemis_state.hdd_id[10]
         );
 
@@ -2194,7 +2194,7 @@ mod dailystate_timestep_change_tests {
         assert_eq!(out2.timer.tstep_prev, 1200);
         assert!(
             (out2.state.anthroemis_state.hdd_id[4] - 1.25).abs() < 1e-12,
-            "Day 2 P_day must reset at 00:20 and accumulate through 00:40 (0.75 + 0.50 = 1.25 mm), got {}",
+            "Day 2 Rain_daily must reset at 00:20 and accumulate through 00:40 (0.75 + 0.50 = 1.25 mm), got {}",
             out2.state.anthroemis_state.hdd_id[4]
         );
         assert!(

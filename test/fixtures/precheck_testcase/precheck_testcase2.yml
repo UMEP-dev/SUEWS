@@ -1416,12 +1416,6 @@ sites:
           value: 0.332
         emis:
           value: 0.95
-        ch_anohm:
-          value: 4.0
-        rho_cp_anohm:
-          value: 20000000.0
-        k_anohm:
-          value: 1.2
         ohm_threshold_summer_winter:
           value: 10.0
         ohm_threshold_wet_dry:
@@ -1526,12 +1520,6 @@ sites:
           value: 0.18
         emis:
           value: 0.91
-        ch_anohm:
-          value: 4.0
-        rho_cp_anohm:
-          value: 20000000.0
-        k_anohm:
-          value: 1.2
         ohm_threshold_summer_winter:
           value: 10.0
         ohm_threshold_wet_dry:
@@ -1640,12 +1628,6 @@ sites:
           value: 0.027
         emis:
           value: 0.98
-        ch_anohm:
-          value: 4.0
-        rho_cp_anohm:
-          value: 100000.0
-        k_anohm:
-          value: 1.2
         ohm_threshold_summer_winter:
           value: 10.0
         ohm_threshold_wet_dry:
@@ -1810,12 +1792,6 @@ sites:
           value: 0.007
         emis:
           value: 0.98
-        ch_anohm:
-          value: 4.0
-        rho_cp_anohm:
-          value: 100000.0
-        k_anohm:
-          value: 1.2
         ohm_threshold_summer_winter:
           value: 10.0
         ohm_threshold_wet_dry:
@@ -1972,12 +1948,6 @@ sites:
           value: 0.451
         emis:
           value: 0.93
-        ch_anohm:
-          value: 4.0
-        rho_cp_anohm:
-          value: 100000.0
-        k_anohm:
-          value: 1.2
         ohm_threshold_summer_winter:
           value: 10.0
         ohm_threshold_wet_dry:
@@ -2130,12 +2100,6 @@ sites:
           value: 0.003
         emis:
           value: 0.94
-        ch_anohm:
-          value: 4.0
-        rho_cp_anohm:
-          value: 20000000.0
-        k_anohm:
-          value: 1.2
         ohm_threshold_summer_winter:
           value: 10.0
         ohm_threshold_wet_dry:
@@ -2240,12 +2204,6 @@ sites:
           value: 0.000
         emis:
           value: 0.95
-        ch_anohm:
-          value: 4.0
-        rho_cp_anohm:
-          value: 100000.0
-        k_anohm:
-          value: 1.2
         ohm_threshold_summer_winter:
           value: 10.0
         ohm_threshold_wet_dry:

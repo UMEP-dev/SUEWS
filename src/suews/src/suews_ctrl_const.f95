@@ -15,13 +15,11 @@ MODULE module_ctrl_const_physconst
 
    REAL(KIND(1D0)), PARAMETER :: sec_per_hour = 3600.0D0, sec_per_day = 86400.0D0, min_per_day = 1440.0D0 ! SI time conversions
    REAL(KIND(1D0)), PARAMETER :: arcsec_per_deg = 3600.0D0 ! arcseconds per degree
-   REAL(KIND(1D0)), PARAMETER :: cp_air_anohm = 1006.38D0 ! AnOHM air heat capacity [J kg-1 K-1]; differs from cp_air
-   REAL(KIND(1D0)), PARAMETER :: lv_anohm = 2264705.0D0 ! AnOHM Lv [J kg-1]; differs from lv_bolton and lv_wetbulb
    REAL(KIND(1D0)), PARAMETER :: C2K = 273.15D0 ! SI Celsius-to-Kelvin offset [K]
    REAL(KIND(1D0)), PARAMETER :: SBConst = 5.670374419D-8 ! CODATA Stefan-Boltzmann constant [W m-2 K-4]
    REAL(KIND(1D0)), PARAMETER :: JtoumolPAR = 4.6D0 ! Convert PAR from W m-2 to umol m-2 s-1
    REAL(KIND(1D0)), PARAMETER :: KdntoPAR = 0.46D0 ! Conversion from Kdn to PAR, originally from Tsubo and Walker (2005), used in Bellucco et al. (2017)
-   REAL(KIND(1D0)), PARAMETER :: lv_bolton = 2501000.0D0 ! Bolton (1980) Lv intercept [J kg-1]; empirical intercept, distinct from AnOHM and wet-bulb formulae
+   REAL(KIND(1D0)), PARAMETER :: lv_bolton = 2501000.0D0 ! Bolton (1980) Lv intercept [J kg-1]; empirical intercept, distinct from the wet-bulb formula
    REAL(KIND(1D0)), PARAMETER :: lv_wetbulb = 2500.25D0 ! Wet-bulb Lv intercept [kJ kg-1]; differs from lv_bolton after unit conversion
    REAL(KIND(1D0)), PARAMETER :: cp_air = 1005.0D0 ! specific heat capacity of dry air [J kg-1 K-1]; dry-air intercept in the meteorological formula
    REAL(KIND(1D0)), PARAMETER :: HPA_TO_PA = 100.0D0 ! SI hecto prefix: Pa per hPa
@@ -86,13 +84,13 @@ MODULE module_ctrl_const_allocate
    INTEGER, PARAMETER :: nbtypes = 1 ! Number of building archetypes. TODO: Make dynamic
 
    ! ---- Set number of columns in output files ---------------------------------------------------
-   INTEGER, PARAMETER :: ncolumnsDataOutSUEWS = 89 + 7 + 7 + 7 + 7, & !Main output file (_5.txt): base + Ts_surf + Ts_surf_dyohm + qn_surf + qs_surf
+   INTEGER, PARAMETER :: ncolumnsDataOutSUEWS = 88 + 7 + 7 + 7 + 7, & !Main output file (_5.txt): base + Ts_surf + Ts_surf_dyohm + qn_surf + qs_surf
                          ncolumnsDataOutSnow = 103, &
                          ncolumnsDataOutBEERS = 34, &
                          ncolumnsdataOutBL = 22, &
                          ncolumnsDataOutESTM = 5 + 27, &
                          ncolumnsDataOutEHC = 5 + 7*2 + 15*(1 + 4 + 2)*2 + 7, &
-                         ncolumnsDataOutDailyState = 61, &
+                         ncolumnsDataOutDailyState = 52, &
                          ncolumnsDataOutRSL = 30*4 + 5 + 13 + 2, &
                          ncolumnsDataOutDebug = 1 + 5 + 103 + 14 + 5 + 4 + 3 + 1, &
                          ncolumnsDataOutSPARTACUS = 5 + 8 + 8*15 + 3 + 6*15 + 2*15 + 4 + 1 + 2*15 + 2 + 8*15, &
@@ -149,7 +147,7 @@ MODULE module_ctrl_const_options
 
    INTEGER, PARAMETER, PUBLIC :: SHM_OBSERVED = 0
    INTEGER, PARAMETER, PUBLIC :: SHM_OHM = 1
-   INTEGER, PARAMETER, PUBLIC :: SHM_ANOHM = 3
+   INTEGER, PARAMETER, PUBLIC :: SHM_ANOHM = 3 ! retired (GH#2907): code kept so callers that bypass the data model are refused
    INTEGER, PARAMETER, PUBLIC :: SHM_ESTM = 4
    INTEGER, PARAMETER, PUBLIC :: SHM_EHC = 5
    INTEGER, PARAMETER, PUBLIC :: SHM_DYOHM = 6
@@ -173,4 +171,140 @@ MODULE module_ctrl_const_options
    INTEGER, PARAMETER, PUBLIC :: SETPOINT_CONSTANT = 0
    INTEGER, PARAMETER, PUBLIC :: SETPOINT_DEPENDENT = 1
    INTEGER, PARAMETER, PUBLIC :: SETPOINT_SCHEDULED = 2
+
+   INTEGER, PARAMETER, PUBLIC :: SNOW_DISABLED = 0
+   INTEGER, PARAMETER, PUBLIC :: SNOW_ENABLED = 1
+
+   ! SMDMethod: the kernel models the soil moisture deficit for SMD_MODELLED
+   ! and reads it from forcing for any code above it.
+   INTEGER, PARAMETER, PUBLIC :: SMD_MODELLED = 0
+   INTEGER, PARAMETER, PUBLIC :: SMD_OBSERVED = 1
+
+   INTEGER, PARAMETER, PUBLIC :: WATER_USE_MODELLED = 0
+   INTEGER, PARAMETER, PUBLIC :: WATER_USE_OBSERVED = 1
+
+   INTEGER, PARAMETER, PUBLIC :: EVAP_RUTTER = 1
+   INTEGER, PARAMETER, PUBLIC :: EVAP_SHUTTLEWORTH = 2
+
+   INTEGER, PARAMETER, PUBLIC :: LAI_OBSERVED = 0
+   INTEGER, PARAMETER, PUBLIC :: LAI_MODELLED = 1
+
+   INTEGER, PARAMETER, PUBLIC :: EHC_COUPLING_EXPLICIT = 0
+   INTEGER, PARAMETER, PUBLIC :: EHC_COUPLING_IMPLICIT = 1
+
+   INTEGER, PARAMETER, PUBLIC :: EHC_STABILITY_OFF = 0
+   INTEGER, PARAMETER, PUBLIC :: EHC_STABILITY_RELAX = 1
+   INTEGER, PARAMETER, PUBLIC :: EHC_STABILITY_SECANT = 2
+
+   ! RoughLenMomMethod. The data model also lists 5 (ALTERNATIVE), a reserved
+   ! code that validation rejects; the kernel has no scheme for it.
+   INTEGER, PARAMETER, PUBLIC :: Z0M_FIXED = 1
+   INTEGER, PARAMETER, PUBLIC :: Z0M_VARIABLE = 2
+   INTEGER, PARAMETER, PUBLIC :: Z0M_MACDONALD = 3
+   INTEGER, PARAMETER, PUBLIC :: Z0M_LAMBDAP_DEPENDENT = 4
+
+   INTEGER, PARAMETER, PUBLIC :: Z0H_BRUTSAERT = 1
+   INTEGER, PARAMETER, PUBLIC :: Z0H_KAWAI = 2
+   INTEGER, PARAMETER, PUBLIC :: Z0H_VOOGT_GRIMMOND = 3
+   INTEGER, PARAMETER, PUBLIC :: Z0H_KANDA = 4
+   INTEGER, PARAMETER, PUBLIC :: Z0H_ADAPTIVE = 5
+
+   ! StabilityMethod. The data model reserves 0 and 1 (rejected at
+   ! validation) and does not list 5, which only the kernel names.
+   INTEGER, PARAMETER, PUBLIC :: STABILITY_HOEGSTROM = 2
+   INTEGER, PARAMETER, PUBLIC :: STABILITY_CAMPBELL_NORMAN = 3
+   INTEGER, PARAMETER, PUBLIC :: STABILITY_BUSINGER_HOEGSTROM = 4
+   INTEGER, PARAMETER, PUBLIC :: STABILITY_CHENG_BRUTSAERT = 5
+
+   INTEGER, PARAMETER, PUBLIC :: RSL_METHOD_MOST = 0
+   INTEGER, PARAMETER, PUBLIC :: RSL_METHOD_RST = 1
+   INTEGER, PARAMETER, PUBLIC :: RSL_METHOD_VARIABLE = 2
+
+   INTEGER, PARAMETER, PUBLIC :: RSL_LEVEL_NONE = 0
+   INTEGER, PARAMETER, PUBLIC :: RSL_LEVEL_BASIC = 1
+   INTEGER, PARAMETER, PUBLIC :: RSL_LEVEL_DETAILED = 2
+
+   INTEGER, PARAMETER, PUBLIC :: FAI_OBSERVED = 0
+   INTEGER, PARAMETER, PUBLIC :: FAI_MODELLED = 1
+
+   ! EmissionsMethod. Two codes stand alone; every other valid code is packed
+   ! as EMISSIONS_PACK_BASE * biogenic + heat, where the units digit (heat,
+   ! QF_HEAT_*) picks the anthropogenic heat basis and whether anthropogenic
+   ! CO2 is detailed (4 to 6) or QF-linked (1 to 3), and the tens digit
+   ! (biogenic, BIOCO2_*) picks the biogenic CO2 scheme. Read packed codes
+   ! through the functions below, never by digit arithmetic at the call site.
+   INTEGER, PARAMETER, PUBLIC :: EMISSIONS_OBSERVED = 0
+   INTEGER, PARAMETER, PUBLIC :: EMISSIONS_STEBBS = 7
+   INTEGER, PARAMETER, PUBLIC :: EMISSIONS_PACK_BASE = 10
+
+   INTEGER, PARAMETER, PUBLIC :: QF_HEAT_L11 = 1
+   INTEGER, PARAMETER, PUBLIC :: QF_HEAT_J11 = 2
+   INTEGER, PARAMETER, PUBLIC :: QF_HEAT_L11_UPDATED = 3
+   INTEGER, PARAMETER, PUBLIC :: QF_HEAT_L11_DETAILED = 4
+   INTEGER, PARAMETER, PUBLIC :: QF_HEAT_J11_DETAILED = 5
+   INTEGER, PARAMETER, PUBLIC :: QF_HEAT_L11_UPDATED_DETAILED = 6
+
+   INTEGER, PARAMETER, PUBLIC :: BIOCO2_NONE = 0
+   INTEGER, PARAMETER, PUBLIC :: BIOCO2_RECTANGULAR = 1
+   INTEGER, PARAMETER, PUBLIC :: BIOCO2_BELLUCCO_LOCAL = 2
+   INTEGER, PARAMETER, PUBLIC :: BIOCO2_BELLUCCO_GENERAL = 3
+   INTEGER, PARAMETER, PUBLIC :: BIOCO2_CONDUCTANCE = 4
+
+   ! Returned by emissions_qf_basis when the units digit names no heat basis.
+   INTEGER, PARAMETER :: NO_QF_BASIS = -1
+
+   PUBLIC :: emissions_heat, emissions_is_packed, emissions_qf_basis, &
+             emissions_qf_detailed, emissions_has_co2, emissions_uses_bioco2
+
+CONTAINS
+
+   ! Units digit of an EmissionsMethod code (heat basis and CO2 detail).
+   PURE ELEMENTAL INTEGER FUNCTION emissions_heat(code)
+      INTEGER, INTENT(IN) :: code
+      emissions_heat = MOD(code, EMISSIONS_PACK_BASE)
+   END FUNCTION emissions_heat
+
+   ! True for the thirty modelled codes 1 to 6, 11 to 16, ..., 41 to 46.
+   PURE ELEMENTAL LOGICAL FUNCTION emissions_is_packed(code)
+      INTEGER, INTENT(IN) :: code
+      INTEGER :: biogenic ! biogenic CO2 digit of the code [-]
+      biogenic = code/EMISSIONS_PACK_BASE
+      emissions_is_packed = emissions_heat(code)>=QF_HEAT_L11 &
+                            .AND. emissions_heat(code)<=QF_HEAT_L11_UPDATED_DETAILED &
+                            .AND. biogenic>=BIOCO2_NONE .AND. biogenic<=BIOCO2_CONDUCTANCE
+   END FUNCTION emissions_is_packed
+
+   ! Heat basis named by the units digit, as QF_HEAT_L11, QF_HEAT_J11 or
+   ! QF_HEAT_L11_UPDATED (the detailed digits share their basis), or
+   ! NO_QF_BASIS when the digit is outside 1 to 6.
+   PURE ELEMENTAL INTEGER FUNCTION emissions_qf_basis(code)
+      INTEGER, INTENT(IN) :: code
+      IF (emissions_heat(code)>=QF_HEAT_L11 &
+          .AND. emissions_heat(code)<=QF_HEAT_L11_UPDATED_DETAILED) THEN
+         emissions_qf_basis = MOD(emissions_heat(code) - QF_HEAT_L11, QF_HEAT_L11_UPDATED) + QF_HEAT_L11
+      ELSE
+         emissions_qf_basis = NO_QF_BASIS
+      END IF
+   END FUNCTION emissions_qf_basis
+
+   ! True when the units digit asks for detailed anthropogenic CO2 (4 to 6).
+   PURE ELEMENTAL LOGICAL FUNCTION emissions_qf_detailed(code)
+      INTEGER, INTENT(IN) :: code
+      emissions_qf_detailed = emissions_heat(code)>=QF_HEAT_L11_DETAILED &
+                              .AND. emissions_heat(code)<=QF_HEAT_L11_UPDATED_DETAILED
+   END FUNCTION emissions_qf_detailed
+
+   ! True for every code above the plain QF range, i.e. 11 and over.
+   PURE ELEMENTAL LOGICAL FUNCTION emissions_has_co2(code)
+      INTEGER, INTENT(IN) :: code
+      emissions_has_co2 = code>EMISSIONS_PACK_BASE
+   END FUNCTION emissions_has_co2
+
+   ! True when a packed code selects the biogenic CO2 scheme `scheme`.
+   PURE ELEMENTAL LOGICAL FUNCTION emissions_uses_bioco2(code, scheme)
+      INTEGER, INTENT(IN) :: code
+      INTEGER, INTENT(IN) :: scheme
+      emissions_uses_bioco2 = emissions_is_packed(code) .AND. code/EMISSIONS_PACK_BASE==scheme
+   END FUNCTION emissions_uses_bioco2
+
 END MODULE module_ctrl_const_options

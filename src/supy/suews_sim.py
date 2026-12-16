@@ -55,7 +55,9 @@ from ._supy_module import _save_supy
 from .constants import SEC_PER_HOUR
 from .data_model import RefValue
 from .data_model.core import SUEWSConfig
+from .data_model.core.df_column_renames import ANOHM_COLUMNS
 from .data_model.core.model import OutputControl, check_stream_chunk
+from .data_model.output.former_names import former_name_hint
 
 # Import new OOP classes
 from .suews_checkpoint import SUEWSCheckpoint, validate_checkpoint_continuity
@@ -1072,35 +1074,21 @@ class SUEWSSimulation:
         self._config.validate_for_engine()
 
         from .data_model.validation.readiness import (
+            effective_run_bounds,
             validate_simulation_config_catalogue,
         )
 
-        # Resolve effective calendar bounds for catalogue validation so omitted
-        # start_time/end_time use the loaded forcing DataFrame (and explicit
-        # run() date overrides take precedence) rather than a stale on-disk file.
-        def _bound_iso_date(value: Any) -> str | None:
-            if value is None:
-                return None
-            if hasattr(value, "strftime"):
-                return value.strftime("%Y-%m-%d")
-            try:
-                ts = pd.Timestamp(value)
-                return None if pd.isna(ts) else ts.strftime("%Y-%m-%d")
-            except (TypeError, ValueError):
-                return None
-
-        control_cfg = getattr(getattr(self._config, "model", None), "control", None)
-        cfg_start = getattr(control_cfg, "start_time", None)
-        cfg_end = getattr(control_cfg, "end_time", None)
-        eff_start = _bound_iso_date(start_date) if start_date is not None else None
-        eff_end = _bound_iso_date(end_date) if end_date is not None else None
-        forcing_index = getattr(self._df_forcing, "index", None)
-        if forcing_index is not None and len(forcing_index) > 0:
-            if eff_start is None and cfg_start is None:
-                eff_start = _bound_iso_date(forcing_index[0])
-            if eff_end is None and cfg_end is None:
-                eff_end = _bound_iso_date(forcing_index[-1])
-
+        # Judge the catalogue on the period the run covers: explicit run()
+        # dates and the loaded forcing take precedence over a stale on-disk
+        # file, and a run clipped to the forcing is judged on the forcing's own
+        # dates (shared with check_readiness()).
+        eff_start, eff_end = effective_run_bounds(
+            self._config,
+            self._df_forcing,
+            start_date=start_date,
+            end_date=end_date,
+            clip_to_forcing=clip_to_forcing,
+        )
         validate_simulation_config_catalogue(
             self._config,
             effective_start_time=eff_start,
@@ -1600,6 +1588,15 @@ class SUEWSSimulation:
             else:
                 grid_vals = df_state_for_cfg.index.get_level_values(0)
             df_state_for_cfg.index = pd.Index(grid_vals, name="grid")
+            # The first attempt already warned about any retired AnOHM
+            # columns (gh#2907); drop them so the retry does not warn again.
+            retired = [
+                col
+                for col in ANOHM_COLUMNS.values()
+                if col in df_state_for_cfg.columns.get_level_values(0)
+            ]
+            if retired:
+                df_state_for_cfg = df_state_for_cfg.drop(columns=retired, level=0)
             return SUEWSConfig.from_df_state(df_state_for_cfg)
 
     def _stream_chunk(self) -> int | None:
@@ -2527,10 +2524,14 @@ class SUEWSSimulation:
         # Check if variable exists in results
         all_vars = self._df_output.columns.get_level_values("var").unique()
         if var_name not in all_vars:
+            hint = former_name_hint(var_name, group)
             raise ValueError(
                 f"Variable '{var_name}' not found. "
-                f"Available variables: {', '.join(all_vars[:10])}"
-                + ("..." if len(all_vars) > 10 else "")
+                + (
+                    hint
+                    or f"Available variables: {', '.join(all_vars[:10])}"
+                    + ("..." if len(all_vars) > 10 else "")
+                )
             )
 
         # Check if variable appears in multiple groups
@@ -2549,9 +2550,10 @@ class SUEWSSimulation:
                     f"Specify group parameter (e.g., group='{matching_groups[0]}')"
                 )
             elif group not in matching_groups:
+                hint = former_name_hint(var_name, group)
                 raise ValueError(
                     f"Variable '{var_name}' not found in group '{group}'. "
-                    f"Available groups for this variable: {', '.join(matching_groups)}"
+                    + (hint or f"Available groups for this variable: {', '.join(matching_groups)}")
                 )
             # Extract from specified group
             result = self._df_output.xs(

@@ -1,0 +1,24 @@
+{
+  "description": "Per-file counts of SUEWS_CONFIG option selectors compared with bare integer literals; see scripts/lint/check_fortran_option_literals.py. Counts may only go down.",
+  "totals": {
+    "diagnose": 45,
+    "kdownsplitmethod": 4,
+    "netradiationmethod": 24
+  },
+  "files": {
+    "src/suews/src/suews_ctrl_driver.f95": {
+      "diagnose": 45,
+      "kdownsplitmethod": 4,
+      "netradiationmethod": 13
+    },
+    "src/suews/src/suews_ctrl_type.f95": {
+      "netradiationmethod": 1
+    },
+    "src/suews/src/suews_phys_narp.f95": {
+      "netradiationmethod": 9
+    },
+    "src/suews/src/suews_phys_stebbs.f95": {
+      "netradiationmethod": 1
+    }
+  }
+}

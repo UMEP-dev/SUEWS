@@ -2,6 +2,7 @@
 
 import importlib.resources
 import json
+import re
 
 from pydantic import ValidationError
 import pytest
@@ -157,7 +158,7 @@ def test_only_tsurf_is_removed_from_3_1_1():
     """4.0.0 removes SUEWS/Tsurf and shifts subsequent SUEWS ordinals by one; nothing else changes (gh#2448)."""
     artefacts = importlib.resources.files("supy.data_model.output").joinpath("artefacts")
     v311 = json.loads(artefacts.joinpath("3.1.1/catalogue.json").read_text(encoding="utf-8"))
-    current = get_output_contract_catalogue().model_dump(mode="json")
+    current = json.loads(artefacts.joinpath("4.0.0/catalogue.json").read_text(encoding="utf-8"))
 
     v311_tsurf = next(
         v for v in v311["variables"] if (v["group"], v["name"]) == ("SUEWS", "Tsurf")
@@ -176,6 +177,116 @@ def test_only_tsurf_is_removed_from_3_1_1():
     assert current["variables"] == expected_vars
     assert {k: v for k, v in current.items() if k != "variables"} == {
         k: v for k, v in v311.items() if k != "variables"
+    }
+
+
+def test_only_stebbs_footprint_basis_descriptions_change_from_4_0_0():
+    """4.0.1 states the footprint basis on every STEBBS _FA description; nothing else changes (gh#2817)."""
+    artefacts = importlib.resources.files("supy.data_model.output").joinpath("artefacts")
+    v400 = json.loads(artefacts.joinpath("4.0.0/catalogue.json").read_text(encoding="utf-8"))
+    current = json.loads(artefacts.joinpath("4.0.1/catalogue.json").read_text(encoding="utf-8"))
+    assert [(v["group"], v["name"]) for v in current["variables"]] == [
+        (v["group"], v["name"]) for v in v400["variables"]
+    ]
+    restored = json.loads(json.dumps(current))
+    changed = 0
+    for before, after, variable in zip(v400["variables"], current["variables"], restored["variables"]):
+        is_stebbs_fa = before["group"] == "STEBBS" and before["name"].endswith("_FA")
+        if is_stebbs_fa:
+            assert "per building footprint area" in after["description"]
+        if before == after:
+            continue
+        assert is_stebbs_fa
+        assert "footprint" not in before["description"]
+        assert {k for k in before if before[k] != after[k]} == {"description"}
+        # Only the basis is added: dropping its words gives back the 4.0.0 words.
+        words = re.findall(r"[\w()-]+", after["description"])
+        basis = ["per", "building", "footprint", "area"]
+        start = next(i for i in range(len(words)) if words[i:i + len(basis)] == basis)
+        del words[start:start + len(basis)]
+        assert words == re.findall(r"[\w()-]+", before["description"])
+        variable["description"] = before["description"]
+        changed += 1
+    assert changed
+    # Nothing outside the variables (group scopes, representation) changes either.
+    assert restored == v400
+
+
+DAILYSTATE_RENAMES_5_0_0 = {
+    "HDD3_Tmean": "Tmean",
+    "HDD4_T5d": "Tmean_5d",
+    "P_day": "Rain_daily",
+    "DaysSR": "DaysSinceRain",
+}
+
+
+def test_only_dailystate_renames_change_from_4_0_1():
+    """5.0.0 renames four DailyState columns in place and rewrites their descriptions; nothing else changes (gh#2816)."""
+    artefacts = importlib.resources.files("supy.data_model.output").joinpath("artefacts")
+    v401 = json.loads(artefacts.joinpath("4.0.1/catalogue.json").read_text(encoding="utf-8"))
+    current = json.loads(artefacts.joinpath("5.0.0/catalogue.json").read_text(encoding="utf-8"))
+
+    assert {k: v for k, v in current.items() if k != "variables"} == {
+        k: v for k, v in v401.items() if k != "variables"
+    }
+    assert len(current["variables"]) == len(v401["variables"])
+    for before, after in zip(v401["variables"], current["variables"]):
+        if before["group"] == "DailyState" and before["name"] in DAILYSTATE_RENAMES_5_0_0:
+            assert after["name"] == DAILYSTATE_RENAMES_5_0_0[before["name"]]
+            assert {k for k in before if before[k] != after[k]} == {"name", "description"}
+            assert f"formerly {before['name']}" in after["description"]
+        else:
+            assert after == before
+
+
+def test_only_numbered_water_use_is_removed_from_5_0_0():
+    """6.0.0 removes the nine numbered DailyState water-use copies and shifts later DailyState ordinals; nothing else changes (gh#2818)."""
+    artefacts = importlib.resources.files("supy.data_model.output").joinpath("artefacts")
+    v500 = json.loads(artefacts.joinpath("5.0.0/catalogue.json").read_text(encoding="utf-8"))
+    current = json.loads(artefacts.joinpath("6.0.0/catalogue.json").read_text(encoding="utf-8"))
+    numbered = {f"WU_{veg}{digit}" for veg in ("EveTr", "DecTr", "Grass") for digit in "123"}
+
+    removed_ordinals = sorted(
+        v["ordinal"] for v in v500["variables"]
+        if v["group"] == "DailyState" and v["name"] in numbered
+    )
+    assert len(removed_ordinals) == len(numbered)
+    expected_vars = []
+    for before in v500["variables"]:
+        if before["group"] == "DailyState" and before["name"] in numbered:
+            continue
+        entry = dict(before)
+        if entry["group"] == "DailyState":
+            entry["ordinal"] -= sum(o < entry["ordinal"] for o in removed_ordinals)
+        expected_vars.append(entry)
+
+    assert current["variables"] == expected_vars
+    assert {k: v for k, v in current.items() if k != "variables"} == {
+        k: v for k, v in v500.items() if k != "variables"
+    }
+
+
+def test_only_qhinit_is_removed_from_6_0_0():
+    """7.0.0 removes SUEWS/QHinit and shifts later SUEWS ordinals by one; nothing else changes (gh#2819)."""
+    artefacts = importlib.resources.files("supy.data_model.output").joinpath("artefacts")
+    v600 = json.loads(artefacts.joinpath("6.0.0/catalogue.json").read_text(encoding="utf-8"))
+    current = get_output_contract_catalogue().model_dump(mode="json")
+
+    qhinit_ordinal = next(
+        v["ordinal"] for v in v600["variables"] if (v["group"], v["name"]) == ("SUEWS", "QHinit")
+    )
+    expected_vars = []
+    for before in v600["variables"]:
+        if (before["group"], before["name"]) == ("SUEWS", "QHinit"):
+            continue
+        entry = dict(before)
+        if entry["group"] == "SUEWS" and entry["ordinal"] > qhinit_ordinal:
+            entry["ordinal"] -= 1
+        expected_vars.append(entry)
+
+    assert current["variables"] == expected_vars
+    assert {k: v for k, v in current.items() if k != "variables"} == {
+        k: v for k, v in v600.items() if k != "variables"
     }
 
 
@@ -237,8 +348,8 @@ def test_unknown_cf_metadata_is_rejected(invalid):
     [
         ("HDD1_h", "time: mean", "temperature: difference"),
         ("HDD2_c", "time: mean", "temperature: difference"),
-        ("HDD3_Tmean", "time: mean", "temperature: on_scale"),
-        ("P_day", "time: sum", None),
+        ("Tmean", "time: mean", "temperature: on_scale"),
+        ("Rain_daily", "time: sum", None),
         ("DLHrs", "time: sum", None),
         ("Tmin", "time: minimum", "temperature: on_scale"),
         ("Tmax", "time: maximum", "temperature: on_scale"),
@@ -251,7 +362,7 @@ def test_daily_statistics_describe_the_producer(name, method, temperature):
         for v in OUTPUT_REGISTRY.variables
         if v.group == "DailyState" and v.name == name
     )
-    assert variable.aggregation == ("S" if name == "P_day" else "L")
+    assert variable.aggregation == ("S" if name == "Rain_daily" else "L")
     assert variable.cell_methods == method
     assert variable.units_metadata == temperature
 

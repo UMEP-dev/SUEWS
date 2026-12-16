@@ -2,7 +2,7 @@
 MODULE module_phys_ohm
    USE module_phys_dyohm, ONLY: OHM_yl_cal, calculate_a1, calculate_a2, calculate_a3
    USE module_ctrl_const_options, ONLY: &
-      DIAG_ON, SHM_DYOHM, SHM_DYOHM_BUILDING, SHM_STEBBS
+      DIAG_ON, SHM_DYOHM, SHM_DYOHM_BUILDING, SHM_STEBBS, SNOW_ENABLED
    USE module_ctrl_error_state, ONLY: set_supy_error, supy_error_flag
    USE module_ctrl_error, ONLY: ErrorHint
    USE module_ctrl_type, ONLY: SUEWS_STATE, SUEWS_CLOCK
@@ -553,7 +553,7 @@ CONTAINS
 
       ! Do snow calculations separately -----
       ! Added by LJ in August 2013
-      IF (SnowUse == 1) THEN
+      IF (SnowUse == SNOW_ENABLED) THEN
          deltaQi = -999
          IF (qn1_S > -999) THEN
             ! Old OHM calculations (commented out HCW Dec 2016)
@@ -695,7 +695,7 @@ CONTAINS
                                a1_surf, a2_surf, a3_surf)
 
          ! If snow, adjust surface fractions accordingly
-         IF (SnowUse == 1 .AND. is /= BldgSurf .AND. is /= WaterSurf) THEN ! QUESTION: Why is BldgSurf excluded here?
+         IF (SnowUse == SNOW_ENABLED .AND. is /= BldgSurf .AND. is /= WaterSurf) THEN ! QUESTION: Why is BldgSurf excluded here?
             surfrac = surfrac*(1 - SnowFrac(is))
          END IF
 

@@ -315,14 +315,9 @@ def test_pull_request_test_layout_shards_linux_and_windows_and_drops_macos_api()
     assert "matrix.buildplat[1] == 'manylinux'" in chain_with["native_shards"]
     unit_with = caller["jobs"]["unit"]["with"]
     pr_dispatch = "(github.event_name == 'workflow_dispatch' && inputs.pr_api_lane == true)"
-    assert pr_dispatch in unit_with["shard_count"]
-    # Four unit shards on pull requests, the merge queue and the pr_api_lane
-    # dispatch; every other event runs one unsharded job (#2845).
-    assert unit_with["shard_count"] == (
-        "${{ (github.event_name == 'pull_request' || "
-        "github.event_name == 'merge_group' || "
-        f"{pr_dispatch}) && 4 || 1 }}}}"
-    )
+    # Four unit shards on every event; the layout keeps the smoke, core and
+    # cfg tiers as one job (#2845, #2837).
+    assert unit_with["shard_count"] == 4
     assert unit_with["shard_python"] == "all"
     assert pr_dispatch in chain_with["native_shards"]
     assert pr_dispatch in chain_with["split_tests"]
@@ -330,7 +325,9 @@ def test_pull_request_test_layout_shards_linux_and_windows_and_drops_macos_api()
     assert dispatch_inputs["pr_api_lane"]["default"] is False
     pr_api_desc = dispatch_inputs["pr_api_lane"]["description"]
     assert "Schema 2" in pr_api_desc
-    assert "source unit" in pr_api_desc
+    # The unit lane is sharded on every event, so the dispatch no longer
+    # claims it (#2837).
+    assert "source unit" not in pr_api_desc
     assert "no macOS" not in pr_api_desc
     assert "physics-core" in dispatch_inputs["test_tier"]["options"]
     assert "physics-full" in dispatch_inputs["test_tier"]["options"]

@@ -4,6 +4,7 @@ from .field_names import (
     spellings_of,
 )
 from .field_names import unguarded_renames
+from .df_column_renames import ANOHM_COLUMNS
 from contextlib import contextmanager
 from contextvars import ContextVar
 import math
@@ -86,7 +87,7 @@ from .surface import (
     BuildingLayer,
     VerticalLayers,
 )
-from . import exit_gate
+from . import exit_gate, shared_build
 from .type import (
     DataModelBase,
     RefValue,
@@ -1079,6 +1080,22 @@ def _strip_internal_fields(data, model_cls):
 
 
 _LOADER_SNAPSHOT: ContextVar[dict | None] = ContextVar("_LOADER_SNAPSHOT", default=None)
+
+
+def _warn_retired_anohm_columns(df: pd.DataFrame) -> None:
+    """Warn that a legacy ``df_state`` carries the retired AnOHM columns (gh#2907).
+
+    ``chanohm`` / ``cpanohm`` / ``kkanohm`` were read only by AnOHM
+    (storage-heat method 3). Nothing reads them any more, so they are ignored.
+    """
+    if not isinstance(df.columns, pd.MultiIndex):
+        return
+    present = [col for col in ANOHM_COLUMNS.values() if col in df.columns.get_level_values(0)]
+    if present:
+        logger_supy.warning(
+            f"df_state: ignoring {', '.join(present)}; AnOHM (storage-heat method 3) "
+            "was retired (gh#2907) and nothing reads these columns."
+        )
 
 
 class SUEWSConfig(DataModelBase):
@@ -3604,7 +3621,7 @@ class SUEWSConfig(DataModelBase):
             # Match native thermal-layer consumers (suews_ctrl_driver.f95 / yaml_config.rs):
             # - EHC=5, DyOHM=6, STEBBS=7 non-bldgs, DyOHM-bldg=8 bldgs: dz, k, rho_cp required.
             # - STEBBS=7 bldgs, DyOHM-bldg=8 non-bldgs: thermal_layers unused.
-            # - Other methods (e.g. OHM=1, Observed=0, AnOHM=3, LUMPS=4): dz unused and
+            # - Other methods (e.g. OHM=1, Observed=0): dz unused and
             #   k/rho_cp optional when absent, but explicitly supplied k/rho_cp arrays are
             #   still read by diagnostic suews_update_tsurf_dyohm and must be non-empty.
             sh_code = resolve_storage_heat_code(physics)
@@ -3674,7 +3691,7 @@ class SUEWSConfig(DataModelBase):
             Position in the captured configuration.
         require_all : bool, default True
             When True, require non-empty ``dz``, ``k``, and ``rho_cp``. When False
-            (diagnostic layer-1 consumer only, e.g. OHM/AnOHM/LUMPS), skip ``dz``
+            (diagnostic layer-1 consumer only, e.g. OHM), skip ``dz``
             and accept absent ``k``/``rho_cp``, while still flagging explicitly
             supplied empty/malformed ``k`` or ``rho_cp`` arrays.
 
@@ -4237,7 +4254,7 @@ class SUEWSConfig(DataModelBase):
                 RuleFinding(
                     rule_id="option_dependencies",
                     message=v.message,
-                    path="storageheatmethod-netradiationmethod",
+                    path=v.finding_path,
                     site_index=None,
                 )
                 for v in netrad_violations
@@ -4550,7 +4567,7 @@ class SUEWSConfig(DataModelBase):
             RuleFinding(
                 rule_id="option_dependencies",
                 message=v.message,
-                path=v.parameter,
+                path=v.finding_path,
                 site_index=None,
             )
             for v in violations
@@ -4578,7 +4595,7 @@ class SUEWSConfig(DataModelBase):
             RuleFinding(
                 rule_id="option_dependencies",
                 message=v.message,
-                path=v.parameter,
+                path=v.finding_path,
                 site_index=None,
             )
             for v in violations
@@ -5454,7 +5471,7 @@ class SUEWSConfig(DataModelBase):
                     RuleFinding(
                         rule_id="land_cover",
                         message=f"{site_label}: {sum_check.violation.message}",
-                        path=sum_check.violation.parameter,
+                        path=sum_check.violation.finding_path,
                         site_index=idx,
                     )
                 )
@@ -5812,7 +5829,7 @@ class SUEWSConfig(DataModelBase):
           ``snow_density_min`` and ``snow_density_max`` (no default), and
           ``snowpack_limit`` on each non-water surface with ``sfr > 0``;
         - with ``snow_use == 1`` and a storage-heat method whose QS calls OHM
-          (1, 3, 6, 7, 8), the snow ``winter_wet`` coefficients ``a1``-``a3``;
+          (1, 6, 7, 8), the snow ``winter_wet`` coefficients ``a1``-``a3``;
         - ``h_maintain`` (no default) under modelled irrigation
           (``water_use`` modelled with at least one ``daywat == 1``);
         - ``internalwateruse_h`` (no default) under modelled irrigation or
@@ -8018,7 +8035,22 @@ class SUEWSConfig(DataModelBase):
 
     @classmethod
     def _validate_raw_mapping(cls, config_data: dict) -> "SUEWSConfig":
-        """Validate user-controlled config subtrees with strict extra keys."""
+        """Validate user-controlled config subtrees with strict extra keys.
+
+        Inside ``shared_build.one_build_per_document`` (one validation
+        check), a second request with the same input returns the model
+        already built for it (gh#2867).
+        """
+        memo_key, built = shared_build.recall(config_data)
+        if built is not None:
+            return built
+        config = cls._build_from_raw_mapping(config_data)
+        shared_build.remember(memo_key, config_data, config)
+        return config
+
+    @classmethod
+    def _build_from_raw_mapping(cls, config_data: dict) -> "SUEWSConfig":
+        """Build the model from *config_data*; see ``_validate_raw_mapping``."""
         config_data = cls._prepare_radiation_memory_input(config_data)
         config_data = cls._prepare_continuation_state_input(config_data)
         prepared = config_data
@@ -8755,6 +8787,7 @@ class SUEWSConfig(DataModelBase):
         Returns:
             SUEWSConfig: Instance of SUEWSConfig reconstructed from DataFrame.
         """
+        _warn_retired_anohm_columns(df)
         # Initialize with default values
         config = cls()
         # The legacy assembly below accepts raw values that cross-field

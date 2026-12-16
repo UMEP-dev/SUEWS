@@ -69,16 +69,16 @@
   },
   {
    "release": "source",
-   "lineage_point": "2026.6.dev29",
-   "commit": "40ff20541",
-   "label": "2026.6.dev29",
-   "supy": "2026.12.15.dev3",
+   "lineage_point": "2026.6.dev30",
+   "commit": "a12d4feda",
+   "label": "2026.6.dev30",
+   "supy": "2026.12.16.dev9",
    "pydantic": "2.14.4",
    "pypi_cutoff": null,
    "schema_from": "export",
-   "schema_sha256": "c1501498a4832eec5803c26d1b5a31767a3b14dba6685bdd02d3fd30010fbd6c",
+   "schema_sha256": "f9f3c11300dafd6be3e5ae85be6d23b1081b894704024ac920bcb7f90f01c75d",
    "models": 56,
-   "fields": 763
+   "fields": 742
   }
  ],
  "verdict_counts": {
@@ -91,7 +91,7 @@
  "same_with_a_unit_unrecorded": 12,
  "accepted": {
   "file": "scripts/data_model/quantity_accepted.json",
-  "sha256": "7ea93b90f307cedac0671247623ddf0bb1be3fe8c9fd93d213f50b2995331ba9",
+  "sha256": "5cbb23d9fe8d644867de0c7bd2c403cd2aec0ede1b834cc13ed94771e736467a",
   "stale": []
  },
  "field_table": [
@@ -4667,10 +4667,10 @@
     "added": 64,
     "default": 16,
     "enum": 2,
-    "removed": 39,
+    "removed": 60,
     "type": 5,
     "unit": 132,
-    "unit notation": 296
+    "unit notation": 275
    },
    "input_forms": "not available",
    "changes": [
@@ -5079,8 +5079,8 @@
     [
      "BldgsProperties",
      "ch_anohm",
-     "unit notation",
-     "J m^-3 K^-1 -> J m-3 K-1"
+     "removed",
+     "number"
     ],
     [
      "BldgsProperties",
@@ -5103,8 +5103,8 @@
     [
      "BldgsProperties",
      "k_anohm",
-     "unit notation",
-     "W m^-1 K^-1 -> W m-1 K-1"
+     "removed",
+     "number"
     ],
     [
      "BldgsProperties",
@@ -5115,8 +5115,8 @@
     [
      "BldgsProperties",
      "rho_cp_anohm",
-     "unit notation",
-     "J m^-3 K^-1 -> J m-3 K-1"
+     "removed",
+     "number"
     ],
     [
      "BldgsProperties",
@@ -5175,8 +5175,8 @@
     [
      "BsoilProperties",
      "ch_anohm",
-     "unit notation",
-     "J m^-3 K^-1 -> J m-3 K-1"
+     "removed",
+     "number"
     ],
     [
      "BsoilProperties",
@@ -5193,8 +5193,8 @@
     [
      "BsoilProperties",
      "k_anohm",
-     "unit notation",
-     "W m^-1 K^-1 -> W m-1 K-1"
+     "removed",
+     "number"
     ],
     [
      "BsoilProperties",
@@ -5205,8 +5205,8 @@
     [
      "BsoilProperties",
      "rho_cp_anohm",
-     "unit notation",
-     "J m^-3 K^-1 -> J m-3 K-1"
+     "removed",
+     "number"
     ],
     [
      "BsoilProperties",
@@ -5547,8 +5547,8 @@
     [
      "DectrProperties",
      "ch_anohm",
-     "unit notation",
-     "J m^-3 K^-1 -> J m-3 K-1"
+     "removed",
+     "number"
     ],
     [
      "DectrProperties",
@@ -5583,8 +5583,8 @@
     [
      "DectrProperties",
      "k_anohm",
-     "unit notation",
-     "W m^-1 K^-1 -> W m-1 K-1"
+     "removed",
+     "number"
     ],
     [
      "DectrProperties",
@@ -5631,8 +5631,8 @@
     [
      "DectrProperties",
      "rho_cp_anohm",
-     "unit notation",
-     "J m^-3 K^-1 -> J m-3 K-1"
+     "removed",
+     "number"
     ],
     [
      "DectrProperties",
@@ -5727,8 +5727,8 @@
     [
      "EvetrProperties",
      "ch_anohm",
-     "unit notation",
-     "J m^-3 K^-1 -> J m-3 K-1"
+     "removed",
+     "number"
     ],
     [
      "EvetrProperties",
@@ -5763,8 +5763,8 @@
     [
      "EvetrProperties",
      "k_anohm",
-     "unit notation",
-     "W m^-1 K^-1 -> W m-1 K-1"
+     "removed",
+     "number"
     ],
     [
      "EvetrProperties",
@@ -5799,8 +5799,8 @@
     [
      "EvetrProperties",
      "rho_cp_anohm",
-     "unit notation",
-     "J m^-3 K^-1 -> J m-3 K-1"
+     "removed",
+     "number"
     ],
     [
      "EvetrProperties",
@@ -5901,8 +5901,8 @@
     [
      "GrassProperties",
      "ch_anohm",
-     "unit notation",
-     "J m^-3 K^-1 -> J m-3 K-1"
+     "removed",
+     "number"
     ],
     [
      "GrassProperties",
@@ -5931,8 +5931,8 @@
     [
      "GrassProperties",
      "k_anohm",
-     "unit notation",
-     "W m^-1 K^-1 -> W m-1 K-1"
+     "removed",
+     "number"
     ],
     [
      "GrassProperties",
@@ -5967,8 +5967,8 @@
     [
      "GrassProperties",
      "rho_cp_anohm",
-     "unit notation",
-     "J m^-3 K^-1 -> J m-3 K-1"
+     "removed",
+     "number"
     ],
     [
      "GrassProperties",
@@ -6849,8 +6849,8 @@
     [
      "PavedProperties",
      "ch_anohm",
-     "unit notation",
-     "J m^-3 K^-1 -> J m-3 K-1"
+     "removed",
+     "number"
     ],
     [
      "PavedProperties",
@@ -6867,8 +6867,8 @@
     [
      "PavedProperties",
      "k_anohm",
-     "unit notation",
-     "W m^-1 K^-1 -> W m-1 K-1"
+     "removed",
+     "number"
     ],
     [
      "PavedProperties",
@@ -6879,8 +6879,8 @@
     [
      "PavedProperties",
      "rho_cp_anohm",
-     "unit notation",
-     "J m^-3 K^-1 -> J m-3 K-1"
+     "removed",
+     "number"
     ],
     [
      "PavedProperties",
@@ -7887,8 +7887,8 @@
     [
      "WaterProperties",
      "ch_anohm",
-     "unit notation",
-     "J m^-3 K^-1 -> J m-3 K-1"
+     "removed",
+     "number"
     ],
     [
      "WaterProperties",
@@ -7911,8 +7911,8 @@
     [
      "WaterProperties",
      "k_anohm",
-     "unit notation",
-     "W m^-1 K^-1 -> W m-1 K-1"
+     "removed",
+     "number"
     ],
     [
      "WaterProperties",
@@ -7923,8 +7923,8 @@
     [
      "WaterProperties",
      "rho_cp_anohm",
-     "unit notation",
-     "J m^-3 K^-1 -> J m-3 K-1"
+     "removed",
+     "number"
     ],
     [
      "WaterProperties",
@@ -12630,7 +12630,7 @@
      "codes 0, 1, 5 and 6 run the same Fortran branches at 2025.10.15 and master: IF (StorageHeatMethod == 0) observed QS; ELSEIF (StorageHeatMethod == 1 .OR. StorageHeatMethod == 6) OHM at 2025.10.15, ELSEIF (StorageHeatMethod == SHM_OHM .OR. StorageHeatMethod == SHM_DYOHM .OR. ...) on master; code 5 \"Calling extended ESTM...\" in both; 5 and 6 are renamed in Python only (ESTM_EXTENDED to EHC, OHM_ENHANCED to DyOHM)"
     ],
     "notes": [
-     "code 3 (AnOHM) is commented out in the 2025.10.15 dispatch (! ELSEIF (StorageHeatMethod == 3)) and runs AnOHM on master (ELSEIF (StorageHeatMethod == SHM_ANOHM) ... CALL AnOHM): a value-level change for that code",
+     "code 3 (AnOHM) is commented out in the 2025.10.15 dispatch (! ELSEIF (StorageHeatMethod == 3)) and is refused at validation on master (model.py _reject_anohm, gh#2907: \"storage_heat=3 (AnOHM) has been retired\"); the kernel has no AnOHM branch",
      "code 4 (ESTM) ran ESTM at 2025.10.15 (ELSEIF (StorageHeatMethod == 4 .OR. StorageHeatMethod == 14) ... CALL ESTM) and is refused at validation on master (model.py _reject_estm, gh#1785: \"storage_heat=4 (ESTM) is not available\"): a value-level change for that code"
     ]
    }
@@ -14129,7 +14129,7 @@
      "codes 0, 1, 5 and 6 run the same Fortran branches at 2025.10.15 and master: IF (StorageHeatMethod == 0) observed QS; ELSEIF (StorageHeatMethod == 1 .OR. StorageHeatMethod == 6) OHM at 2025.10.15, ELSEIF (StorageHeatMethod == SHM_OHM .OR. StorageHeatMethod == SHM_DYOHM .OR. ...) on master; code 5 \"Calling extended ESTM...\" in both; 5 and 6 are renamed in Python only (ESTM_EXTENDED to EHC, OHM_ENHANCED to DyOHM)"
     ],
     "notes": [
-     "code 3 (AnOHM) is commented out in the 2025.10.15 dispatch (! ELSEIF (StorageHeatMethod == 3)) and runs AnOHM on master (ELSEIF (StorageHeatMethod == SHM_ANOHM) ... CALL AnOHM): a value-level change for that code",
+     "code 3 (AnOHM) is commented out in the 2025.10.15 dispatch (! ELSEIF (StorageHeatMethod == 3)) and is refused at validation on master (model.py _reject_anohm, gh#2907: \"storage_heat=3 (AnOHM) has been retired\"); the kernel has no AnOHM branch",
      "code 4 (ESTM) ran ESTM at 2025.10.15 (ELSEIF (StorageHeatMethod == 4 .OR. StorageHeatMethod == 14) ... CALL ESTM) and is refused at validation on master (model.py _reject_estm, gh#1785: \"storage_heat=4 (ESTM) is not available\"): a value-level change for that code"
     ]
    }

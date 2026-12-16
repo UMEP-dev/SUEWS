@@ -29,6 +29,7 @@ import threading
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+import pandas as pd
 from pydantic import BaseModel
 
 from .catalogue.rules_core import (
@@ -167,9 +168,13 @@ def _extract_site_gridids(raw_data: Any) -> list[int]:
 
 
 def _make_restart_issue(
-    code: str, message: str, *, yaml_path: str = "checkpoint"
+    code: str, message: str, *, yaml_path: str | None = None
 ) -> Issue:
-    """Build a blocking restart/runtime-readiness issue."""
+    """Build a blocking restart/runtime-readiness issue.
+
+    The checkpoint is a command argument, not a configuration field, so a
+    finding about it names no path (gh#2871).
+    """
     return Issue(
         phase="C",
         severity=SEVERITY_ERROR,
@@ -183,7 +188,7 @@ def _make_restart_issue(
 
 
 def _restart_error_result(
-    code: str, message: str, *, yaml_path: str = "checkpoint"
+    code: str, message: str, *, yaml_path: str | None = None
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
     """Build a blocking restart-readiness issue and rule evaluation record."""
     issue = _make_restart_issue(code, message, yaml_path=yaml_path)
@@ -670,7 +675,12 @@ def _check_config_engine_contract(
     *,
     rule_id_on_missing: str = "pydantic_model",
 ) -> list[Issue]:
-    """Validate configuration-only execution invariants via ``validate_for_engine()``."""
+    """Validate configuration-only execution invariants via ``validate_for_engine()``.
+
+    *config_obj* is a model the loader has just built from the document
+    under check, unchanged since (or ``None`` when the build failed), so the
+    exit gate does not rebuild it again (gh#2867).
+    """
     if config_obj is None:
         return [
             Issue(
@@ -689,8 +699,11 @@ def _check_config_engine_contract(
     recorded: list[Any] = []
     if hasattr(config_obj, "__dict__"):
         config_obj.__dict__["_engine_contract_findings"] = recorded
+    from ..core import exit_gate  # ruff: ignore[import-outside-top-level]
+
     try:
-        config_obj.validate_for_engine()
+        with exit_gate.just_built(config_obj):
+            config_obj.validate_for_engine()
     except Exception as exc:
         from ..core.field_errors import StructuredRuleError
 
@@ -1129,7 +1142,6 @@ def _check_sim_restart(
             _make_restart_issue(
                 "C.RUNTIME.RESTART_INVALID",
                 "No initial state loaded. Use update_config() first.",
-                yaml_path="checkpoint",
             )
         )
 
@@ -1166,7 +1178,7 @@ def _check_sim_restart(
         except Exception as exc:
             restart_issues.append(
                 _make_restart_issue(
-                    "C.RUNTIME.RESTART_INVALID", str(exc), yaml_path="checkpoint"
+                    "C.RUNTIME.RESTART_INVALID", str(exc)
                 )
             )
 
@@ -1212,8 +1224,6 @@ def _merge_runtime_phase_records(
     phases: list[PhaseReport],
     runtime_issues: list[Issue],
     runtime_records: list[RuleEvaluationRecord],
-    *,
-    gridid_to_index: Mapping[int, int] | None = None,
 ) -> list[PhaseReport]:
     """Attach runtime evaluation records and issues to Phase C."""
     from .pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
@@ -1224,9 +1234,7 @@ def _merge_runtime_phase_records(
     if any(rec.rule_id == "forcing_data" for rec in runtime_records):
         _drop_phase_a_forcing_record(phases)
 
-    deduped_runtime = filter_duplicate_runtime_issues(
-        phases, runtime_issues, gridid_to_index=gridid_to_index
-    )
+    deduped_runtime = filter_duplicate_runtime_issues(phases, runtime_issues)
     target_phase = next((p for p in phases if p.phase == "C"), None)
     if target_phase is None:
         target_phase = PhaseReport(phase="C")
@@ -1237,7 +1245,7 @@ def _merge_runtime_phase_records(
         *(list(existing) if isinstance(existing, list) else []),
         *(rec.to_dict() for rec in runtime_records),
     ]
-    merge_phase_findings(phases, gridid_to_index=gridid_to_index)
+    merge_phase_findings(phases)
     return phases
 
 
@@ -1263,9 +1271,21 @@ def assess_simulation_readiness(
     if cfg_error is not None:
         return cfg_error
 
+    # Judge the configuration on the period run() would, so both paths reach
+    # the same verdict for calendar rules.
+    bounded = _with_effective_bounds(
+        config_obj,
+        *effective_run_bounds(
+            config_obj,
+            getattr(sim, "_df_forcing", None),
+            start_date=start_date,
+            end_date=end_date,
+            clip_to_forcing=clip_to_forcing,
+        ),
+    )
     admitted = []
     report = ValidationEngine().validate(
-        config_obj,
+        bounded,
         _admitted_models=admitted,
         mode=mode,
         forcing="off",
@@ -1275,7 +1295,14 @@ def assess_simulation_readiness(
     )
     if not admitted:
         return report
-    [config_obj] = admitted
+    [admitted_obj] = admitted
+    # The runtime checks below resolve the run period themselves, so they
+    # keep the configuration's own start_time / end_time.
+    config_obj = (
+        admitted_obj
+        if bounded is config_obj
+        else _with_control_bounds_of(admitted_obj, config_obj)
+    )
 
     runtime_issues: list[Issue] = []
     runtime_records: list[RuleEvaluationRecord] = []
@@ -1368,20 +1395,10 @@ def assess_simulation_readiness(
         runtime_issues.extend(issues)
         runtime_records.append(rec)
 
-    gridid_to_index: dict[int, int] = {}
-    for idx, site in enumerate(getattr(config_obj, "sites", ()) or ()):
-        raw_grid = getattr(site, "gridiv", None)
-        try:
-            if raw_grid is not None:
-                gridid_to_index[int(raw_grid)] = idx
-        except (TypeError, ValueError):
-            continue
-
     phases = _merge_runtime_phase_records(
         list(report.phases),
         runtime_issues,
         runtime_records,
-        gridid_to_index=gridid_to_index or None,
     )
     return ValidationReport(
         phases=phases,
@@ -1636,6 +1653,104 @@ def _depends_on_external_forcing_dates(config: SUEWSConfig) -> bool:
         else None
     )
     return forcing_source not in (None, "", [])
+
+
+def _bound_iso_date(value: Any) -> str | None:
+    """Return *value* as a ``YYYY-MM-DD`` string, or ``None`` when it is not a date."""
+    if value is None:
+        return None
+    if hasattr(value, "strftime"):
+        return value.strftime("%Y-%m-%d")
+    try:
+        ts = pd.Timestamp(value)
+        return None if pd.isna(ts) else ts.strftime("%Y-%m-%d")
+    except (TypeError, ValueError):
+        return None
+
+
+def effective_run_bounds(
+    config: Any,
+    df_forcing: Any,
+    *,
+    start_date: Any = None,
+    end_date: Any = None,
+    clip_to_forcing: bool = False,
+) -> tuple[str | None, str | None]:
+    """Return the calendar bounds the rule catalogue judges a run on.
+
+    Shared by ``SUEWSSimulation.run()`` and ``check_readiness()`` so both
+    judge the same period, since calendar rules (daylight saving, day-of-year
+    bounds in a leap or non-leap year) depend on its year.
+
+    Parameters
+    ----------
+    config : SUEWSConfig
+        Configuration whose ``model.control.start_time`` / ``end_time`` apply
+        where no explicit date is given.
+    df_forcing : pandas.DataFrame or None
+        Forcing loaded for the run, if any.
+    start_date, end_date : optional
+        Explicit run bounds, as passed to ``run()``; they override the
+        configuration.
+    clip_to_forcing : bool, default False
+        Whether the run is clipped to the forcing; a clipped run is judged on
+        the forcing rows it simulates.
+
+    Returns
+    -------
+    tuple of (str or None, str or None)
+        Start and end as ``YYYY-MM-DD``. ``None`` leaves that bound to the
+        configuration. An omitted configuration bound falls back to the first
+        or last forcing row. A request the forcing cannot serve is left to the
+        run-period check to report.
+    """
+    from ..._run_period import clipped_period  # ruff: ignore[import-outside-top-level]
+
+    control = getattr(getattr(config, "model", None), "control", None)
+    cfg_start = _unwrap_ref_or_value(getattr(control, "start_time", None))
+    cfg_end = _unwrap_ref_or_value(getattr(control, "end_time", None))
+    eff_start = _bound_iso_date(start_date)
+    eff_end = _bound_iso_date(end_date)
+    index = getattr(df_forcing, "index", None)
+    if index is None or len(index) == 0:
+        return eff_start, eff_end
+    if eff_start is None and cfg_start is None:
+        eff_start = _bound_iso_date(index[0])
+    if eff_end is None and cfg_end is None:
+        eff_end = _bound_iso_date(index[-1])
+    if clip_to_forcing:
+        try:
+            tstep = int(_unwrap_ref_or_value(control.tstep))
+            clipped = clipped_period(
+                df_forcing,
+                cfg_start if start_date is None else start_date,
+                cfg_end if end_date is None else end_date,
+                tstep,
+            )
+        except (AttributeError, TypeError, ValueError):
+            clipped = None
+        if clipped is not None:
+            eff_start = _bound_iso_date(clipped[0]) or eff_start
+            eff_end = _bound_iso_date(clipped[1]) or eff_end
+    return eff_start, eff_end
+
+
+def _with_control_bounds_of(config: SUEWSConfig, source: SUEWSConfig) -> SUEWSConfig:
+    """Return a copy of *config* carrying *source*'s ``start_time`` / ``end_time``."""
+    control = config.model.control
+    source_control = source.model.control
+    new_control = control.model_copy(
+        update={
+            "start_time": source_control.start_time,
+            "end_time": source_control.end_time,
+        }
+    )
+    new_model = config.model.model_copy(update={"control": new_control})
+    new_config = config.model_copy(update={"model": new_model})
+    yaml_path = getattr(config, "_yaml_path", None)
+    if yaml_path is not None:
+        object.__setattr__(new_config, "_yaml_path", yaml_path)
+    return new_config
 
 
 def _with_effective_bounds(

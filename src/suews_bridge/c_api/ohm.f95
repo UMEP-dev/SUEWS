@@ -10,7 +10,7 @@ use, intrinsic :: iso_c_binding, only: c_int, c_double
 use module_c_api_common, only: &
    SUEWS_CAPI_OK, SUEWS_CAPI_BAD_BUFFER, SUEWS_CAPI_BAD_STATE
 use module_ctrl_const_allocate, only: nsurf
-use module_type_surface, only: OHM_STATE, ANOHM_MAX_SAMPLES
+use module_type_surface, only: OHM_STATE
 
 implicit none
 
@@ -34,16 +34,10 @@ integer(c_int), parameter, public :: SUEWS_CAPI_NSURF = nsurf
 ! + 7 (dyn_a3, same order)
 ! + 1 (iter_safe as 0/1)
 ! + 2 (DyOHM t2_prev_ready, dyn_coef_ready as 0/1)
-! + 2 (AnOHM working day/count)
-! + 7*48 (AnOHM working forcing arrays)
-! + 3 (AnOHM coefficient day/count/ready)
-! + 7*48 (AnOHM coefficient forcing arrays)
-! + 3*7 (AnOHM surface coefficients)
-integer(c_int), parameter :: SUEWS_CAPI_OHM_STATE_BASE_LEN = 55_c_int
-integer(c_int), parameter, public :: SUEWS_CAPI_OHM_STATE_LEN = &
-   SUEWS_CAPI_OHM_STATE_BASE_LEN + 5_c_int + &
-   14_c_int * int(ANOHM_MAX_SAMPLES, c_int) + 3_c_int * int(nsurf, c_int)
-integer(c_int), parameter, public :: SUEWS_CAPI_OHM_STATE_SCHEMA_VERSION = 5_c_int
+! Schema v5 dropped the AnOHM rolling-window buffers (gh#2907); v6 added
+! t_hbh_prev (gh#2847).
+integer(c_int), parameter, public :: SUEWS_CAPI_OHM_STATE_LEN = 55_c_int
+integer(c_int), parameter, public :: SUEWS_CAPI_OHM_STATE_SCHEMA_VERSION = 6_c_int
 
 public :: suews_ohm_state_len
 public :: suews_ohm_state_schema_version
@@ -160,64 +154,6 @@ subroutine ohm_state_pack(state, flat, n_flat, err)
    flat(idx) = merge(1.0_c_double, 0.0_c_double, state%t2_prev_ready); idx = idx + 1
    flat(idx) = merge(1.0_c_double, 0.0_c_double, state%dyn_coef_ready); idx = idx + 1
 
-   flat(idx) = real(state%anohm_working_day, c_double); idx = idx + 1
-   flat(idx) = real(state%anohm_working_count, c_double); idx = idx + 1
-   do i = 1, ANOHM_MAX_SAMPLES
-      flat(idx) = state%anohm_working_tHr(i); idx = idx + 1
-   end do
-   do i = 1, ANOHM_MAX_SAMPLES
-      flat(idx) = state%anohm_working_sd(i); idx = idx + 1
-   end do
-   do i = 1, ANOHM_MAX_SAMPLES
-      flat(idx) = state%anohm_working_ta(i); idx = idx + 1
-   end do
-   do i = 1, ANOHM_MAX_SAMPLES
-      flat(idx) = state%anohm_working_rh(i); idx = idx + 1
-   end do
-   do i = 1, ANOHM_MAX_SAMPLES
-      flat(idx) = state%anohm_working_pres(i); idx = idx + 1
-   end do
-   do i = 1, ANOHM_MAX_SAMPLES
-      flat(idx) = state%anohm_working_ws(i); idx = idx + 1
-   end do
-   do i = 1, ANOHM_MAX_SAMPLES
-      flat(idx) = state%anohm_working_ah(i); idx = idx + 1
-   end do
-
-   flat(idx) = real(state%anohm_coeff_day, c_double); idx = idx + 1
-   flat(idx) = real(state%anohm_coeff_count, c_double); idx = idx + 1
-   flat(idx) = merge(1.0_c_double, 0.0_c_double, state%anohm_coeff_ready); idx = idx + 1
-   do i = 1, ANOHM_MAX_SAMPLES
-      flat(idx) = state%anohm_coeff_tHr(i); idx = idx + 1
-   end do
-   do i = 1, ANOHM_MAX_SAMPLES
-      flat(idx) = state%anohm_coeff_sd(i); idx = idx + 1
-   end do
-   do i = 1, ANOHM_MAX_SAMPLES
-      flat(idx) = state%anohm_coeff_ta(i); idx = idx + 1
-   end do
-   do i = 1, ANOHM_MAX_SAMPLES
-      flat(idx) = state%anohm_coeff_rh(i); idx = idx + 1
-   end do
-   do i = 1, ANOHM_MAX_SAMPLES
-      flat(idx) = state%anohm_coeff_pres(i); idx = idx + 1
-   end do
-   do i = 1, ANOHM_MAX_SAMPLES
-      flat(idx) = state%anohm_coeff_ws(i); idx = idx + 1
-   end do
-   do i = 1, ANOHM_MAX_SAMPLES
-      flat(idx) = state%anohm_coeff_ah(i); idx = idx + 1
-   end do
-   do i = 1, nsurf
-      flat(idx) = state%anohm_a1_surf(i); idx = idx + 1
-   end do
-   do i = 1, nsurf
-      flat(idx) = state%anohm_a2_surf(i); idx = idx + 1
-   end do
-   do i = 1, nsurf
-      flat(idx) = state%anohm_a3_surf(i); idx = idx + 1
-   end do
-
    err = SUEWS_CAPI_OK
 
 end subroutine ohm_state_pack
@@ -291,64 +227,6 @@ subroutine ohm_state_unpack(flat, n_flat, state, err)
    state%iter_safe = flat(idx)>=0.5_c_double; idx = idx + 1
    state%t2_prev_ready = flat(idx)>=0.5_c_double; idx = idx + 1
    state%dyn_coef_ready = flat(idx)>=0.5_c_double; idx = idx + 1
-
-   state%anohm_working_day = int(nint(flat(idx))); idx = idx + 1
-   state%anohm_working_count = int(nint(flat(idx))); idx = idx + 1
-   do i = 1, ANOHM_MAX_SAMPLES
-      state%anohm_working_tHr(i) = flat(idx); idx = idx + 1
-   end do
-   do i = 1, ANOHM_MAX_SAMPLES
-      state%anohm_working_sd(i) = flat(idx); idx = idx + 1
-   end do
-   do i = 1, ANOHM_MAX_SAMPLES
-      state%anohm_working_ta(i) = flat(idx); idx = idx + 1
-   end do
-   do i = 1, ANOHM_MAX_SAMPLES
-      state%anohm_working_rh(i) = flat(idx); idx = idx + 1
-   end do
-   do i = 1, ANOHM_MAX_SAMPLES
-      state%anohm_working_pres(i) = flat(idx); idx = idx + 1
-   end do
-   do i = 1, ANOHM_MAX_SAMPLES
-      state%anohm_working_ws(i) = flat(idx); idx = idx + 1
-   end do
-   do i = 1, ANOHM_MAX_SAMPLES
-      state%anohm_working_ah(i) = flat(idx); idx = idx + 1
-   end do
-
-   state%anohm_coeff_day = int(nint(flat(idx))); idx = idx + 1
-   state%anohm_coeff_count = int(nint(flat(idx))); idx = idx + 1
-   state%anohm_coeff_ready = flat(idx)>=0.5_c_double; idx = idx + 1
-   do i = 1, ANOHM_MAX_SAMPLES
-      state%anohm_coeff_tHr(i) = flat(idx); idx = idx + 1
-   end do
-   do i = 1, ANOHM_MAX_SAMPLES
-      state%anohm_coeff_sd(i) = flat(idx); idx = idx + 1
-   end do
-   do i = 1, ANOHM_MAX_SAMPLES
-      state%anohm_coeff_ta(i) = flat(idx); idx = idx + 1
-   end do
-   do i = 1, ANOHM_MAX_SAMPLES
-      state%anohm_coeff_rh(i) = flat(idx); idx = idx + 1
-   end do
-   do i = 1, ANOHM_MAX_SAMPLES
-      state%anohm_coeff_pres(i) = flat(idx); idx = idx + 1
-   end do
-   do i = 1, ANOHM_MAX_SAMPLES
-      state%anohm_coeff_ws(i) = flat(idx); idx = idx + 1
-   end do
-   do i = 1, ANOHM_MAX_SAMPLES
-      state%anohm_coeff_ah(i) = flat(idx); idx = idx + 1
-   end do
-   do i = 1, nsurf
-      state%anohm_a1_surf(i) = flat(idx); idx = idx + 1
-   end do
-   do i = 1, nsurf
-      state%anohm_a2_surf(i) = flat(idx); idx = idx + 1
-   end do
-   do i = 1, nsurf
-      state%anohm_a3_surf(i) = flat(idx); idx = idx + 1
-   end do
 
    err = SUEWS_CAPI_OK
 

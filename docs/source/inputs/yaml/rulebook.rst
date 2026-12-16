@@ -1063,8 +1063,11 @@ maximum building height (the largest of ``bldgh``, the STEBBS
 ``archetype_height`` and the SPARTACUS top-layer height, where those
 schemes are active), give warnings.
 
-- Sites without buildings (``bldgs.sfr <= 0``) are skipped, because there
-  is no building height to scale ``z`` against.
+- Sites without buildings (``bldgs.sfr <= 0``) get no building-height
+  checks, because there is no building height to scale ``z`` against.
+  When the RSL branch is active they must still satisfy ``z > zH_RSL``;
+  under forced RSL (``roughness_sublayer`` is 1) ``zH_RSL`` is at least
+  2 m even with no buildings or trees.
 - Sites with no ``z`` are skipped; a missing ``bldgh`` or building
   ``sfr`` is reported as a warning.
 
@@ -1073,7 +1076,7 @@ schemes are active), give warnings.
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
-:Applies when: sites with buildings (bldgs.sfr > 0) or active RSL canopy
+:Applies when: sites with buildings (bldgs.sfr > 0) or with the RSL branch active
 :Readiness level: ``config_runnable``
 :Reads: ``model.physics``, ``sites.*.properties.z``, ``sites.*.properties.land_cover``, ``sites.*.properties.building_archetype``, ``sites.*.properties.vertical_layers``, ``sites.*.initial_states``
 :Runs after: :ref:`land_cover <validation-rule-land-cover>`
@@ -1617,7 +1620,7 @@ gh#2309). The kernels are shared with ``SUEWSConfig.validate_for_engine``.
 :Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: always
 :Readiness level: ``run_ready``
-:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``model.physics.emissions``, ``model.physics.storage_heat``, ``model.physics.water_use``, ``sites.*.properties.land_cover.*.sfr``, ``sites.*.properties.land_cover.*.soil_store_capacity``, ``sites.*.properties.land_cover.*.min_res_bioco2``, ``sites.*.properties.land_cover.*.alpha_enh_bioco2``, ``sites.*.properties.land_cover.*.beta_enh_bioco2``, ``sites.*.properties.land_cover.*.ohm_threshold_summer_winter``, ``sites.*.properties.land_cover.*.ohm_threshold_wet_dry``, ``sites.*.properties.land_cover.*.ch_anohm``, ``sites.*.properties.land_cover.*.k_anohm``, ``sites.*.properties.land_cover.*.rho_cp_anohm``, ``sites.*.properties.anthropogenic_emissions.heat.baset_cooling``, ``sites.*.properties.anthropogenic_emissions.heat.baset_heating``, ``sites.*.properties.anthropogenic_emissions.heat.qf0_beu``, ``sites.*.properties.anthropogenic_emissions.heat.popdensdaytime``, ``sites.*.properties.anthropogenic_emissions.heat.qf_a``, ``sites.*.properties.anthropogenic_emissions.heat.qf_b``, ``sites.*.properties.anthropogenic_emissions.heat.qf_c``, ``sites.*.properties.anthropogenic_emissions.heat.ah_min``, ``sites.*.properties.anthropogenic_emissions.heat.ah_slope_heating``, ``sites.*.properties.anthropogenic_emissions.heat.ah_slope_cooling``, ``sites.*.properties.anthropogenic_emissions.co2.emission_factor_co2_vehicle``, ``sites.*.properties.anthropogenic_emissions.co2.traffic_rate``, ``sites.*.properties.irrigation.daywat``, ``sites.*.properties.irrigation.daywatper``
+:Reads: ``sites.*.name``, ``sites.*.gridiv``, ``model.physics.emissions``, ``model.physics.storage_heat``, ``model.physics.water_use``, ``sites.*.properties.land_cover.*.sfr``, ``sites.*.properties.land_cover.*.soil_store_capacity``, ``sites.*.properties.land_cover.*.min_res_bioco2``, ``sites.*.properties.land_cover.*.alpha_enh_bioco2``, ``sites.*.properties.land_cover.*.beta_enh_bioco2``, ``sites.*.properties.land_cover.*.ohm_threshold_summer_winter``, ``sites.*.properties.land_cover.*.ohm_threshold_wet_dry``, ``sites.*.properties.anthropogenic_emissions.heat.baset_cooling``, ``sites.*.properties.anthropogenic_emissions.heat.baset_heating``, ``sites.*.properties.anthropogenic_emissions.heat.qf0_beu``, ``sites.*.properties.anthropogenic_emissions.heat.popdensdaytime``, ``sites.*.properties.anthropogenic_emissions.heat.qf_a``, ``sites.*.properties.anthropogenic_emissions.heat.qf_b``, ``sites.*.properties.anthropogenic_emissions.heat.qf_c``, ``sites.*.properties.anthropogenic_emissions.heat.ah_min``, ``sites.*.properties.anthropogenic_emissions.heat.ah_slope_heating``, ``sites.*.properties.anthropogenic_emissions.heat.ah_slope_cooling``, ``sites.*.properties.anthropogenic_emissions.co2.emission_factor_co2_vehicle``, ``sites.*.properties.anthropogenic_emissions.co2.traffic_rate``, ``sites.*.properties.irrigation.daywat``, ``sites.*.properties.irrigation.daywatper``
 :Runs after: none
 :Implementation: ``supy.data_model.validation.catalogue.engine_contract_rules.validate_active_scheme_nulls``
 

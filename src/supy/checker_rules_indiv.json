@@ -290,12 +290,6 @@
         "param": {},
         "unit": "1"
     },
-    "chanohm": {
-        "cat": "grid",
-        "logic": "NA",
-        "param": {},
-        "unit": "1"
-    },
     "co2pointsource": {
         "cat": "grid",
         "logic": "range",
@@ -331,12 +325,6 @@
             "min": 0
         },
         "unit": "J m-3 K-1"
-    },
-    "cpanohm": {
-        "cat": "grid",
-        "logic": "NA",
-        "param": {},
-        "unit": "1"
     },
     "crwmax": {
         "cat": "grid",
@@ -918,12 +906,6 @@
             "min": 0
         },
         "unit": "W m-2"
-    },
-    "kkanohm": {
-        "cat": "grid",
-        "logic": "NA",
-        "param": {},
-        "unit": "1"
     },
     "kmax": {
         "cat": "grid",

@@ -293,13 +293,18 @@ CONTAINS
          CALL SUEWS_cal_clock( &
             timer, site, site%anthroemis, config%ForcingTimestampReference, timer_internal)
 
-         IF (config%snowuse == 0) THEN
+         IF (config%snowuse == SNOW_DISABLED) THEN
             st_iter1%snowState%snow_density = 0.0D0
             st_iter1%snowState%snow_fraction = 0.0D0
             st_iter1%snowState%snow_water = 0.0D0
             st_iter1%snowState%snow_albedo = 0.0D0
             st_iter1%snowState%ice_frac = 0.0D0
             st_iter1%snowState%snow_pack = 0.0D0
+         END IF
+         ! Mirrors the driver's fresh-run seed of the local air temperatures (gh#2809).
+         IF (timer_internal%first_step_of_run) THEN
+            st_iter1%atmState%T2_C = forcing_iter1%Temp_C
+            st_iter1%atmState%T_half_bldg_C = forcing_iter1%Temp_C
          END IF
          st_iter1%snowState%qm = 0.0D0
          st_iter1%snowState%snow_fraction = MERGE( &
@@ -432,7 +437,7 @@ CONTAINS
          lumps_aux(11, row) = REAL(snapshots%state_07_qhqe_lumps%flagState%i_iter, c_double)
          lumps_aux(12, row) = control_output%dataOutLineSUEWS(15)
          lumps_aux(13, row) = control_output%dataOutLineSUEWS(16)
-         lumps_aux(14, row) = control_output%dataOutLineSUEWS(17)
+         lumps_aux(14, row) = control_state%heatState%QH_Init
 
          timer%dt_since_start = timer%dt_since_start + timer%tstep
       END DO
@@ -648,8 +653,8 @@ CONTAINS
          batch_output_out(4, r) = batch_data(r, off_suews + 12 - 5)
          batch_output_out(5, r) = batch_data(r, off_suews + 13 - 5)
          batch_output_out(6, r) = batch_data(r, off_suews + 14 - 5)
-         batch_output_out(7, r) = batch_data(r, off_suews + 86 - 5)
-         batch_output_out(8, r) = batch_data(r, off_suews + 66 - 5)
+         batch_output_out(7, r) = batch_data(r, off_suews + 85 - 5)
+         batch_output_out(8, r) = batch_data(r, off_suews + 65 - 5)
          batch_output_out(9, r) = batch_data(r, off_snow + 6 - 5)
          batch_output_out(10, r) = batch_data(r, off_estm + 6 - 5)
          batch_output_out(11, r) = batch_data(r, off_ehc + 6 - 5)
@@ -904,7 +909,7 @@ CONTAINS
       ! SUEWS_cal_snow instead of SUEWS_cal_QE and does not assign state_10_qe,
       ! so state_10_qe retains debugState%init's heat/hydro allocation without
       ! stebbsState%buildings.
-      CALL check_stage_alloc(dbg%state_10_qe, 10, step_idx, nl, nd, snow_use /= 1, dims_out, status)
+      CALL check_stage_alloc(dbg%state_10_qe, 10, step_idx, nl, nd, snow_use /= SNOW_ENABLED, dims_out, status)
       IF (status /= 0_c_int) RETURN
       CALL check_stage_alloc(dbg%state_11_qh, 11, step_idx, nl, nd, .TRUE., dims_out, status)
       IF (status /= 0_c_int) RETURN
@@ -966,7 +971,7 @@ CONTAINS
       CALL st_tstepstart%ALLOCATE(nl, ndepth)
       CALL oracle_debug%init(nl, ndepth)
 
-      IF (config_in%snowuse == 0) THEN
+      IF (config_in%snowuse == SNOW_DISABLED) THEN
          oracle_state%snowState%snow_density = 0.0D0
          oracle_state%snowState%snow_fraction = 0.0D0
          oracle_state%snowState%snow_water = 0.0D0
@@ -983,7 +988,7 @@ CONTAINS
       ehcDiag%ehc_qf_air = -999.0D0
       ehcDiag%qf_build = -999.0D0
 
-      IF (config_in%StorageHeatMethod == 5 .AND. config_in%EHCSurfaceCoupling == 1 &
+      IF (config_in%StorageHeatMethod == 5 .AND. config_in%EHCSurfaceCoupling == EHC_COUPLING_IMPLICIT &
           .AND. config_in%control_ehc_initial_profile .AND. config_in%NetRadiationMethod > 1000 &
           .AND. tmr%timer%dt_since_start == tmr%timer%tstep) THEN
          CALL ehc_init_envelope(config_in, tmr, frc, siteInfo, oracle_state)
@@ -991,6 +996,12 @@ CONTAINS
             status = 400_c_int
             RETURN
          END IF
+      END IF
+
+      ! Mirrors the driver's fresh-run seed of the local air temperatures (gh#2809).
+      IF (tmr%first_step_of_run) THEN
+         oracle_state%atmState%T2_C = frc%Temp_C
+         oracle_state%atmState%T_half_bldg_C = frc%Temp_C
       END IF
 
       st_tstepstart = oracle_state
@@ -1126,7 +1137,7 @@ CONTAINS
          END IF
          oracle_debug%state_09_resist = oracle_state
 
-         IF (config_in%SnowUse == 1) THEN
+         IF (config_in%SnowUse == SNOW_ENABLED) THEN
             IF (.NOT. oracle_state%flagState%snow_warning_shown) THEN
                oracle_state%flagState%snow_warning_shown = .TRUE.
             END IF
@@ -1278,7 +1289,7 @@ CONTAINS
       IF (status /= 0_c_int) RETURN
       CALL check_one_stage_nested(dbg%state_09_resist, control_state, step_start, 9, status)
       IF (status /= 0_c_int) RETURN
-      IF (snow_use /= 1) THEN
+      IF (snow_use /= SNOW_ENABLED) THEN
          CALL check_one_stage_nested(dbg%state_10_qe, control_state, control_state, 10, status)
          IF (status /= 0_c_int) RETURN
       END IF
@@ -1470,29 +1481,7 @@ CONTAINS
           .NOT. reals_eq(a%a1_water, b%a1_water) .OR. &
           .NOT. reals_eq(a%a2_water, b%a2_water) .OR. &
           .NOT. reals_eq(a%a3_water, b%a3_water)) RETURN
-      IF (a%anohm_working_day /= b%anohm_working_day .OR. &
-          a%anohm_working_count /= b%anohm_working_count .OR. &
-          a%anohm_coeff_day /= b%anohm_coeff_day .OR. &
-          a%anohm_coeff_count /= b%anohm_coeff_count .OR. &
-          (a%anohm_coeff_ready .NEQV. b%anohm_coeff_ready) .OR. &
-          (a%iter_safe .NEQV. b%iter_safe)) RETURN
-      IF (.NOT. vec_equal(a%anohm_working_tHr, b%anohm_working_tHr) .OR. &
-          .NOT. vec_equal(a%anohm_working_sd, b%anohm_working_sd) .OR. &
-          .NOT. vec_equal(a%anohm_working_ta, b%anohm_working_ta) .OR. &
-          .NOT. vec_equal(a%anohm_working_rh, b%anohm_working_rh) .OR. &
-          .NOT. vec_equal(a%anohm_working_pres, b%anohm_working_pres) .OR. &
-          .NOT. vec_equal(a%anohm_working_ws, b%anohm_working_ws) .OR. &
-          .NOT. vec_equal(a%anohm_working_ah, b%anohm_working_ah) .OR. &
-          .NOT. vec_equal(a%anohm_coeff_tHr, b%anohm_coeff_tHr) .OR. &
-          .NOT. vec_equal(a%anohm_coeff_sd, b%anohm_coeff_sd) .OR. &
-          .NOT. vec_equal(a%anohm_coeff_ta, b%anohm_coeff_ta) .OR. &
-          .NOT. vec_equal(a%anohm_coeff_rh, b%anohm_coeff_rh) .OR. &
-          .NOT. vec_equal(a%anohm_coeff_pres, b%anohm_coeff_pres) .OR. &
-          .NOT. vec_equal(a%anohm_coeff_ws, b%anohm_coeff_ws) .OR. &
-          .NOT. vec_equal(a%anohm_coeff_ah, b%anohm_coeff_ah) .OR. &
-          .NOT. vec_equal(a%anohm_a1_surf, b%anohm_a1_surf) .OR. &
-          .NOT. vec_equal(a%anohm_a2_surf, b%anohm_a2_surf) .OR. &
-          .NOT. vec_equal(a%anohm_a3_surf, b%anohm_a3_surf)) RETURN
+      IF (a%iter_safe .NEQV. b%iter_safe) RETURN
       ohm_states_equal = .TRUE.
    END FUNCTION ohm_states_equal
 
@@ -2066,7 +2055,7 @@ CONTAINS
       IF (.NOT. states_equal(a%state_07_qhqe_lumps, b%state_07_qhqe_lumps)) RETURN
       IF (.NOT. states_equal(a%state_08_water, b%state_08_water)) RETURN
       IF (.NOT. states_equal(a%state_09_resist, b%state_09_resist)) RETURN
-      IF (snow_use /= 1) THEN
+      IF (snow_use /= SNOW_ENABLED) THEN
          IF (.NOT. states_equal(a%state_10_qe, b%state_10_qe)) RETURN
       END IF
       IF (.NOT. states_equal(a%state_11_qh, b%state_11_qh)) RETURN

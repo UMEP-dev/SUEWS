@@ -1504,6 +1504,15 @@ def site_any_veg_active(land_cover: Any) -> bool:
     return any(sfr_map[s] > 0.0 for s in ("evetr", "dectr", "grass"))
 
 
+# Single-precision literals of the RSL kernel, promoted to double as the kernel
+# compares them: the ``flag_RSL`` PAI window under ``RSLMethod == 2``
+# (``suews_phys_rslprof.f95``) and the evergreen crown porosity
+# (``porosity_evetr`` in ``suews_phys_resist.f95``).
+RSL_PAI_LOWER: float = float(np.float32(0.1))
+RSL_PAI_UPPER: float = float(np.float32(0.68))
+POROSITY_EVETR: float = float(np.float32(0.32))
+
+
 def site_rsl_may_run(rsl_code: int | None, land_cover: Any) -> bool:
     """Return True when ``RSL_cal_prms`` can execute (exact Fortran/Rust f32 thresholds)."""
     if rsl_code is None:
@@ -1517,7 +1526,7 @@ def site_rsl_may_run(rsl_code: int | None, land_cover: Any) -> bool:
         return True
     bldg = sfr_map["bldgs"]
     pai_upper = bldg + sfr_map["evetr"] + sfr_map["dectr"]
-    return pai_upper > float(np.float32(0.1)) and bldg < float(np.float32(0.68))
+    return pai_upper > RSL_PAI_LOWER and bldg < RSL_PAI_UPPER
 
 
 _NON_FINITE_STRINGS: frozenset[str] = frozenset(

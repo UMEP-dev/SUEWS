@@ -32,15 +32,15 @@ PERIOD = {"W": "W", "MS": "M", "ME": "M", "YE": "Y"}
 
 @pytest.mark.parametrize("freq", ["W", "MS", "ME", "YE"])
 def test_calendar_dailystate_shares_the_period_row(output, freq):
-    """Each period's P_day sits in the row of that period's Rain.
+    """Each period's Rain_daily sits in the row of that period's Rain.
 
-    Before the fix, ME put January's P_day in the 2011-12-31 row and January's
+    Before the fix, ME put January's Rain_daily in the 2011-12-31 row and January's
     Rain in the 2012-01-31 row. DailyState now accumulates over each
     right-closed day (D 00:00, D+1 00:00], matching native Rain summed by
     interval start time period by period.
     """
     result = output.resample(freq).df.droplevel("grid")
-    p_day = result["DailyState", "P_day"]
+    p_day = result["DailyState", "Rain_daily"]
     rain = result["SUEWS", "Rain"]
     # No row holds only one of the two: no leading DailyState-only row.
     assert (p_day.notna() == rain.notna()).all()
@@ -61,12 +61,12 @@ def test_monthly_values_match_independent_sums(output):
     )
     # January's right-closed DailyState records are stamped 2012-01-02 00:00 .. 2012-02-01 00:00.
     jan = (
-        output.df["DailyState", "P_day"]
+        output.df["DailyState", "Rain_daily"]
         .droplevel("grid")
         .loc["2012-01-02 00:00":"2012-02-01 00:00"]
         .sum()
     )
-    assert result.loc["2012-01-31", ("DailyState", "P_day")] == pytest.approx(jan)
+    assert result.loc["2012-01-31", ("DailyState", "Rain_daily")] == pytest.approx(jan)
 
 
 def test_period_closing_step_counts_towards_its_period():
@@ -86,7 +86,7 @@ def test_period_closing_step_counts_towards_its_period():
 def test_daily_labels_align_with_suews(output):
     """At daily frequency DailyState and SUEWS both label day D as D+1 00:00."""
     result = output.resample("D").df.droplevel("grid")
-    p_day = result["DailyState", "P_day"].dropna()
+    p_day = result["DailyState", "Rain_daily"].dropna()
     rain = result["SUEWS", "Rain"].dropna()
     assert p_day.index[0] == pd.Timestamp("2012-01-02")
     assert rain.index[0] == pd.Timestamp("2012-01-02")
@@ -102,24 +102,24 @@ def test_hourly_daily_and_monthly_align_dailystate_with_suews(output):
     # Hourly: day D's D+1 00:00 record sits on D+1 00:00 alongside SUEWS (23:00, 00:00],
     # never on 23:00 alongside SUEWS (22:00, 23:00].
     hourly = output.resample("h").df.droplevel("grid")
-    ds_hourly = hourly["DailyState", "P_day"].dropna()
+    ds_hourly = hourly["DailyState", "Rain_daily"].dropna()
     suews_hourly = hourly["SUEWS", "Rain"].dropna()
     assert ds_hourly.index.isin(suews_hourly.index).all()
     assert (ds_hourly.index.hour == 0).all()
     assert (ds_hourly.index.minute == 0).all()
     assert ds_hourly.index[0] == pd.Timestamp("2012-01-02 00:00")
-    assert pd.isna(hourly.loc["2012-01-01 23:00", ("DailyState", "P_day")])
+    assert pd.isna(hourly.loc["2012-01-01 23:00", ("DailyState", "Rain_daily")])
 
     # Daily: 61 completed days (1 Jan..1 Mar) sit on 2 Jan..2 Mar alongside SUEWS.
     daily = output.resample("D").df.droplevel("grid")
-    ds_daily = daily["DailyState", "P_day"].dropna()
+    ds_daily = daily["DailyState", "Rain_daily"].dropna()
     suews_daily = daily["SUEWS", "Rain"].dropna()
     assert ds_daily.index.equals(pd.date_range("2012-01-02", "2012-03-02", freq="D"))
     assert ds_daily.index.isin(suews_daily.index).all()
 
     # Monthly: identical index for DailyState and SUEWS.
     monthly = output.resample("ME").df.droplevel("grid")
-    assert monthly["DailyState", "P_day"].dropna().index.equals(
+    assert monthly["DailyState", "Rain_daily"].dropna().index.equals(
         monthly["SUEWS", "Rain"].dropna().index
     )
 
@@ -129,7 +129,7 @@ def test_daily_then_coarser_matches_direct(output, freq):
     """Resampling daily output again assigns each day as the native rows do."""
     direct = output.resample(freq)
     chained = output.resample("D").resample(freq)
-    for column in [("DailyState", "P_day"), ("SUEWS", "Rain")]:
+    for column in [("DailyState", "Rain_daily"), ("SUEWS", "Rain")]:
         pd.testing.assert_series_equal(
             chained.df[column].dropna(), direct.df[column].dropna(), rtol=1e-9
         )
@@ -143,13 +143,13 @@ def test_raw_daily_frame_then_coarser_matches_direct(output, freq):
 
     ``_resample_output(output.resample("D").df, freq)`` has no wrapper to say
     the rows are daily; reading the frame's own ``supy_output_interval_s``
-    keeps 1 January's P_day and coverage out of December.
+    keeps 1 January's Rain_daily and coverage out of December.
     """
     daily = output.resample("D").df
     assert daily.attrs["supy_output_interval_s"] == 86400
     direct = output.resample(freq).df
     chained = _resample_output(daily, freq)
-    for column in [("DailyState", "P_day"), ("SUEWS", "Rain")]:
+    for column in [("DailyState", "Rain_daily"), ("SUEWS", "Rain")]:
         pd.testing.assert_series_equal(
             chained[column].dropna(), direct[column].dropna(), rtol=1e-9
         )
@@ -172,8 +172,8 @@ def test_raw_native_frame_without_attributes_uses_index_cadence(output):
     direct = output.resample("ME").df
     result = _resample_output(raw, "ME")
     pd.testing.assert_series_equal(
-        result["DailyState", "P_day"].dropna(),
-        direct["DailyState", "P_day"].dropna(),
+        result["DailyState", "Rain_daily"].dropna(),
+        direct["DailyState", "Rain_daily"].dropna(),
         rtol=1e-9,
     )
 

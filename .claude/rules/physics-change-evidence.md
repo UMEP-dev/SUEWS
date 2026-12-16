@@ -162,6 +162,9 @@ Current owned subsystems:
 
 - **STEBBS** (`suews_phys_stebbs.f95`, STEBBS data model, STEBBS fixtures) ->
   the STEBBS owner.
+- **DyOHM** (`suews_phys_dyohm.f95`, and the shared flux assembly in
+  `suews_phys_ohm.f95` where it changes DyOHM behaviour) -> the DyOHM owner.
+  [decision: software maintainer, 2026-12-15]
 
 Who holds each role is recorded in `MAINTAINERS.md` and nowhere else.
 

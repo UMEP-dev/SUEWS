@@ -1,6 +1,9 @@
 ! Main module following naming standard: matches filename
 MODULE module_phys_anthro
    USE module_ctrl_input_profile, ONLY: get_Prof_SpecTime_inst, get_Prof_SpecTime_mean
+   USE module_ctrl_const_options, ONLY: QF_HEAT_J11, QF_HEAT_L11, QF_HEAT_L11_UPDATED, &
+                                        emissions_has_co2, emissions_is_packed, &
+                                        emissions_qf_basis, emissions_qf_detailed
    USE module_ctrl_error_state, ONLY: supy_error_flag
    USE module_ctrl_error, ONLY: ErrorHint
    USE module_ctrl_type, ONLY: SUEWS_STATE
@@ -109,7 +112,7 @@ CONTAINS
       INTEGER :: &
          iu, & !1=weekday OR 2=weekend
          ih
-      LOGICAL :: calc_co2 ! whether anthropogenic CO2 calculations are active (EmissionsMethod >= 11)
+      LOGICAL :: calc_co2 ! whether anthropogenic CO2 calculations are active (emissions_has_co2)
       LOGICAL :: use_detailed_qf ! whether detailed traffic/building QF split is active (sub-method 4..6)
       CHARACTER(LEN=80) :: err_msg
 
@@ -136,8 +139,8 @@ CONTAINS
       QF_SAHP_heating = 0
       QF_SAHP_cooling = 0
       NumCapita = 0.0D0
-      calc_co2 = (EmissionsMethod >= 11)
-      use_detailed_qf = (MOD(EmissionsMethod, 10) >= 4 .AND. MOD(EmissionsMethod, 10) <= 6)
+      calc_co2 = emissions_has_co2(EmissionsMethod)
+      use_detailed_qf = emissions_qf_detailed(EmissionsMethod)
 
       ! Transfer HDD/CDD values to local explict variables
       HDD_daily = HDD_id(7)
@@ -195,11 +198,8 @@ CONTAINS
       !1-3: CO2 emission is calculated from QF which can be calculated with three methods
       !41-43: CO2 emission is calculated with local information. QF methods are used for housing and human metabolism
 
-      IF (EmissionsMethod == 1 .OR. EmissionsMethod == 4 .OR. &
-          EmissionsMethod == 11 .OR. EmissionsMethod == 14 .OR. &
-          EmissionsMethod == 21 .OR. EmissionsMethod == 24 .OR. &
-          EmissionsMethod == 31 .OR. EmissionsMethod == 34 .OR. &
-          EmissionsMethod == 41 .OR. EmissionsMethod == 44) THEN ! (formerly SAHP_1 subroutine)
+      IF (emissions_is_packed(EmissionsMethod) .AND. &
+          emissions_qf_basis(EmissionsMethod) == QF_HEAT_L11) THEN ! (formerly SAHP_1 subroutine)
          ! Loridan et al. (2011) JAMC Eq 13: linear relation with air temperature
          ! Weekday/weekend differences due to profile only
          ! Now scales with population density
@@ -216,11 +216,8 @@ CONTAINS
          QF_SAHP_base = AH_MIN(iu)*AHDorNorT ! Temperature-independent contribution
          QF_SAHP_cooling = 0 ! No AC contribution with this method
 
-      ELSEIF (EmissionsMethod == 2 .OR. EmissionsMethod == 5 .OR. &
-              EmissionsMethod == 12 .OR. EmissionsMethod == 15 .OR. &
-              EmissionsMethod == 22 .OR. EmissionsMethod == 25 .OR. &
-              EmissionsMethod == 32 .OR. EmissionsMethod == 35 .OR. &
-              EmissionsMethod == 42 .OR. EmissionsMethod == 45) THEN ! (formerly SAHP_2 subroutine)
+      ELSEIF (emissions_is_packed(EmissionsMethod) .AND. &
+              emissions_qf_basis(EmissionsMethod) == QF_HEAT_J11) THEN ! (formerly SAHP_2 subroutine)
          ! Jarvi et al. (2011) JH Eq 3 using HDD and CDD
          ! Weekday/weekend differences due to profile and coefficients QF_a,b,c
          ! Scales with population density
@@ -229,11 +226,8 @@ CONTAINS
          QF_SAHP_heating = (Qf_c(iu)*HDD_daily)*DP_x_RhoPop ! Heating contribution
          QF_SAHP_cooling = (Qf_b(iu)*CDD_daily)*DP_x_RhoPop ! Cooling (AC) contribution
 
-      ELSEIF (EmissionsMethod == 3 .OR. EmissionsMethod == 6 .OR. &
-              EmissionsMethod == 13 .OR. EmissionsMethod == 16 .OR. &
-              EmissionsMethod == 23 .OR. EmissionsMethod == 26 .OR. &
-              EmissionsMethod == 33 .OR. EmissionsMethod == 36 .OR. &
-              EmissionsMethod == 43 .OR. EmissionsMethod == 46) THEN
+      ELSEIF (emissions_is_packed(EmissionsMethod) .AND. &
+              emissions_qf_basis(EmissionsMethod) == QF_HEAT_L11_UPDATED) THEN
          ! Updated Loridan et al. (2011) method using daily (not instantaneous) air temperature (HDD_id_use(3))
          ! Linear relation with air temperature
          ! Weekday/weekend differences due to profile only
@@ -270,11 +264,8 @@ CONTAINS
       ! total QF as the sum of components
       QF_SAHP = QF_SAHP_base + QF_SAHP_heating + QF_SAHP_cooling
 
-      IF (EmissionsMethod >= 1 .AND. EmissionsMethod <= 3 .OR. &
-          EmissionsMethod >= 11 .AND. EmissionsMethod <= 13 .OR. &
-          EmissionsMethod >= 21 .AND. EmissionsMethod <= 23 .OR. &
-          EmissionsMethod >= 31 .AND. EmissionsMethod <= 33 .OR. &
-          EmissionsMethod >= 41 .AND. EmissionsMethod <= 43) THEN
+      IF (emissions_is_packed(EmissionsMethod) .AND. &
+          .NOT. emissions_qf_detailed(EmissionsMethod)) THEN
 
          ! Calculate QF from buildings.
          ! First remove (if possibe) human metabolism from the total value given by SAHP.
@@ -322,11 +313,8 @@ CONTAINS
             Fc_anthro = 0.0D0
          END IF
 
-      ELSEIF (EmissionsMethod >= 4 .AND. EmissionsMethod <= 6 .OR. &
-              EmissionsMethod >= 14 .AND. EmissionsMethod <= 16 .OR. &
-              EmissionsMethod >= 24 .AND. EmissionsMethod <= 26 .OR. &
-              EmissionsMethod >= 34 .AND. EmissionsMethod <= 36 .OR. &
-              EmissionsMethod >= 44 .AND. EmissionsMethod <= 46) THEN
+      ELSEIF (emissions_is_packed(EmissionsMethod) .AND. &
+              emissions_qf_detailed(EmissionsMethod)) THEN
          ! Calculate QF and Fc using building energy use and transport statistics
 
          ! Calculate energy released from traffic

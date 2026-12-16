@@ -27,13 +27,13 @@ SCRIPT_SPEC.loader.exec_module(audit)
 
 def test_committed_output_contract_is_current() -> None:
     """Require committed bytes, schema, manifest, and version digest to agree."""
-    assert audit.audit_output_contract(PROJECT_ROOT) == ["1.0.0", "1.1.0", "1.1.1", "1.1.2", "1.1.3", "1.1.6", "1.1.7", "1.1.8", "1.1.9", "2.0.0", "2.1.0", "3.0.0", "3.1.0", "3.1.1", "4.0.0"]
+    assert audit.audit_output_contract(PROJECT_ROOT) == ["1.0.0", "1.1.0", "1.1.1", "1.1.2", "1.1.3", "1.1.6", "1.1.7", "1.1.8", "1.1.9", "2.0.0", "2.1.0", "3.0.0", "3.1.0", "3.1.1", "4.0.0", "4.0.1", "5.0.0", "6.0.0", "7.0.0"]
 
 
 def test_current_bundle_generation_is_deterministic() -> None:
     """Generate identical canonical bytes from the output registry."""
-    assert audit.build_output_contract_bundle("4.0.0") == (
-        audit.build_output_contract_bundle("4.0.0")
+    assert audit.build_output_contract_bundle("7.0.0") == (
+        audit.build_output_contract_bundle("7.0.0")
     )
 
 
@@ -55,10 +55,41 @@ def test_audit_rejects_tampered_and_extra_files(tmp_path: Path) -> None:
         audit.audit_output_contract(tmp_path)
 
 
-@pytest.mark.parametrize("version", ["1.0.0", "1.1.0", "1.1.1", "1.1.2", "1.1.3", "1.1.6", "1.1.7", "1.1.8", "1.1.9", "2.0.0", "2.1.0", "3.0.0", "3.1.0", "3.1.1", "4.0.0"])
+@pytest.mark.parametrize("version", ["1.0.0", "1.1.0", "1.1.1", "1.1.2", "1.1.3", "1.1.6", "1.1.7", "1.1.8", "1.1.9", "2.0.0", "2.1.0", "3.0.0", "3.1.0", "3.1.1", "4.0.0", "4.0.1", "5.0.0", "6.0.0", "7.0.0"])
 def test_published_catalogue_is_packaged(version: str) -> None:
     """Expose each versioned catalogue through installed package resources."""
     catalogue = importlib.resources.files("supy.data_model.output").joinpath(
         f"artefacts/{version}/catalogue.json"
     )
     assert catalogue.is_file()
+
+
+def test_development_bundle_is_the_one_mutable_bundle(tmp_path: Path) -> None:
+    """Rewrite development bundles freely, remove stale ones, never overwrite a release (gh#2908)."""
+    artefacts = tmp_path / "src/supy/data_model/output/artefacts"
+    released = artefacts / "1.0.0"
+    released.mkdir(parents=True)
+    (released / "manifest.json").write_text("{}\n", encoding="ascii")
+
+    first = audit.write_output_contract_bundle("1.1.0-dev.1", tmp_path)
+    (artefacts / "1.1.0-dev.1/catalogue.json").write_text("{}\n", encoding="ascii")
+    assert audit.write_output_contract_bundle("1.1.0-dev.1", tmp_path) == first
+    audit.write_output_contract_bundle("1.1.0-dev.2", tmp_path)
+    assert sorted(path.name for path in artefacts.iterdir()) == ["1.0.0", "1.1.0-dev.2"]
+
+    # A frozen release removes only the development bundles that target it.
+    audit.write_output_contract_bundle("1.0.1", tmp_path)
+    assert sorted(path.name for path in artefacts.iterdir()) == [
+        "1.0.0",
+        "1.0.1",
+        "1.1.0-dev.2",
+    ]
+    shutil.rmtree(artefacts / "1.0.1")
+    audit.write_output_contract_bundle("1.1.0", tmp_path)
+    assert sorted(path.name for path in artefacts.iterdir()) == ["1.0.0", "1.1.0"]
+
+    with pytest.raises(audit.OutputContractAuditError, match="refusing to overwrite"):
+        audit.write_output_contract_bundle("1.0.0", tmp_path)
+    for version in ("1.1", "1.1.0-rc.1", "1.1.0-dev.0", "../1.1.0"):
+        with pytest.raises(audit.OutputContractAuditError, match="neither"):
+            audit.write_output_contract_bundle(version, tmp_path)

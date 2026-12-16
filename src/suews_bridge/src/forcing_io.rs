@@ -24,6 +24,7 @@ use crate::forcing_time::{
     to_seconds,
     from_seconds,
 };
+use crate::option_codes::EMISSIONS_OBSERVED;
 
 const FORCING_OPTIONAL_FILL: f64 = -999.0;
 /// Defensive missing-value threshold matching Python (`SUEWS_MISSING_THRESHOLD`)
@@ -59,7 +60,7 @@ pub fn validate_forcing_block_for_emissions(
     stride: usize,
     emissions_method: i32,
 ) -> Result<(), String> {
-    if emissions_method != 0 {
+    if emissions_method != EMISSIONS_OBSERVED {
         return Ok(());
     }
     let qf_col = SuewsField::qf_obs.index();

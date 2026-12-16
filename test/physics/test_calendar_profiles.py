@@ -476,7 +476,7 @@ def test_weekly_daywat_dailystate_matches_named_weekday_gh2049(calendar_base):
     Regression for UMEP-dev/SUEWS#2049 (Monday/Sunday array packing) and
     UMEP-dev/SUEWS#2381 (one-day delivery lag from end-of-day ``update_WaterUse``):
     every named weekday ``sunday``..``saturday`` must produce positive
-    ``DailyState.WU_Grass1`` and positive ``SUEWS.Irr`` / ``SUEWS.WUGrass`` on
+    ``DailyState.WU_Grass_total`` and positive ``SUEWS.Irr`` / ``SUEWS.WUGrass`` on
     its own calendar day and exact zero on the other six days of the cycle.
     """
     # ARRANGE
@@ -511,10 +511,10 @@ def test_weekly_daywat_dailystate_matches_named_weekday_gh2049(calendar_base):
         df_daily = ds_all.loc[expected_dailystate_mask(ds_all.index, tstep=300)]
         assert len(df_daily) == 10
         wu_by_day = strict_groupby_reduce(
-            df_daily["WU_Grass1"],
+            df_daily["WU_Grass_total"],
             _interval_day(df_daily.index),
             agg="sum",
-            label=f"DailyState.WU_Grass1[{label}]",
+            label=f"DailyState.WU_Grass_total[{label}]",
         )
         irr_by_day = _daily_totals_in_window(df_out, "Irr", "2012-01-07", "2012-01-13")
         wug_by_day = _daily_totals_in_window(
@@ -522,7 +522,7 @@ def test_weekly_daywat_dailystate_matches_named_weekday_gh2049(calendar_base):
         )
 
         assert float(wu_by_day.loc[active_day]) == pytest.approx(4.0, rel=1e-9), (
-            f"Expected DailyState WU_Grass1=4.0 on {label} ({active_day.date()}), "
+            f"Expected DailyState WU_Grass_total=4.0 on {label} ({active_day.date()}), "
             f"got {wu_by_day.loc[cycle_days].to_dict()}"
         )
         assert float(irr_by_day.loc[active_day]) > 0.0, (
@@ -537,7 +537,7 @@ def test_weekly_daywat_dailystate_matches_named_weekday_gh2049(calendar_base):
             if other_day == active_day:
                 continue
             assert np.array_equal(float(wu_by_day.loc[other_day]), 0.0), (
-                f"Expected exact zero DailyState WU_Grass1 on {other_day.date()} when only "
+                f"Expected exact zero DailyState WU_Grass_total on {other_day.date()} when only "
                 f"{label} is enabled, got {wu_by_day.loc[cycle_days].to_dict()}"
             )
             assert np.array_equal(float(irr_by_day.loc[other_day]), 0.0), (
@@ -677,10 +677,10 @@ def test_irrigation_season_bounds_inclusive_nh_and_sh_gh2381(calendar_base):
         ds_all = df_out.loc[1, "DailyState"]
         df_daily = ds_all.loc[expected_dailystate_mask(ds_all.index, tstep=300)]
         ds_by_day = strict_groupby_reduce(
-            df_daily["WU_Grass1"],
+            df_daily["WU_Grass_total"],
             _interval_day(df_daily.index),
             agg="sum",
-            label=f"DailyState.WU_Grass1[{label}]",
+            label=f"DailyState.WU_Grass_total[{label}]",
         )
         for dt in wug_by_day.index:
             doy = int(dt.dayofyear)
@@ -793,7 +793,7 @@ def _assert_checkpoint_split_bit_identical(
     for grp, col in (
         ("SUEWS", "Irr"),
         ("SUEWS", "WUGrass"),
-        ("DailyState", "WU_Grass1"),
+        ("DailyState", "WU_Grass_total"),
     ):
         a = combined.loc[1, (grp, col)].to_numpy()
         b = df_ref.loc[1, (grp, col)].to_numpy()
@@ -849,7 +849,7 @@ def _assert_irrigation_cols_bit_identical(
     for grp, col in (
         ("SUEWS", "Irr"),
         ("SUEWS", "WUGrass"),
-        ("DailyState", "WU_Grass1"),
+        ("DailyState", "WU_Grass_total"),
     ):
         a = actual.loc[1, (grp, col)].to_numpy()
         b = expected.loc[1, (grp, col)].to_numpy()

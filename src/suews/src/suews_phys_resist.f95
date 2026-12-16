@@ -4,6 +4,10 @@ MODULE module_phys_resist
    USE module_ctrl_error_state, ONLY: set_supy_error, supy_error_flag
    USE module_ctrl_const_physconst, ONLY: eps_fp
    USE module_ctrl_const_mathconst, ONLY: pi
+   USE module_ctrl_const_options, ONLY: FAI_MODELLED, FAI_OBSERVED, SMD_MODELLED, &
+                                        Z0H_ADAPTIVE, Z0H_BRUTSAERT, Z0H_KANDA, Z0H_KAWAI, &
+                                        Z0H_VOOGT_GRIMMOND, Z0M_FIXED, Z0M_LAMBDAP_DEPENDENT, &
+                                        Z0M_MACDONALD, Z0M_VARIABLE
    IMPLICIT NONE
 
    ! Tree crown morphology for the roughness scheme (gh#192, gh#754). Values from
@@ -358,7 +362,7 @@ CONTAINS
          ! - G_sm holds the meaning of the sensitivity of the response to soil moisture - larger values --> stronger sensitivity
          ! - use MIN(xsmd - sdp, 0.0) to ensure g_smd is non-negative
          ! =======================================================================================
-         IF (SMDMethod > 0) THEN !Modified from ==1 to > 0 by HCW 31/07/2014
+         IF (SMDMethod > SMD_MODELLED) THEN !Modified from ==1 to > 0 by HCW 31/07/2014
             ! Measured soil moisture deficit is used
             ! g_smd = 1 - EXP(G_sm*(xsmd - sdp))
             g_smd = 1 - EXP(G_sm*(MIN(xsmd - sdp, 0.0)))
@@ -442,7 +446,7 @@ CONTAINS
          END IF
          ! ---- g(smd) ----
          sdp = S1/G_sm + S2
-         IF (SMDMethod > 0) THEN !Modified from ==1 to > 0 by HCW 31/07/2014
+         IF (SMDMethod > SMD_MODELLED) THEN !Modified from ==1 to > 0 by HCW 31/07/2014
             g_smd = (1 - EXP(G_sm*(xsmd - sdp)))/(1 - EXP(G_sm*(-sdp))) !Use measured smd
          ELSE
             !gs=1-EXP(g6*(vsmd-sdp))   !Use modelled smd
@@ -676,7 +680,7 @@ CONTAINS
             ! Validate momentum roughness method before any branch so
             ! unsupported codes (e.g. 5 / ALTERNATIVE) fail even when Zh == 0.
             SELECT CASE (RoughLenMomMethod)
-            CASE (1, 2, 3, 4)
+            CASE (Z0M_FIXED, Z0M_VARIABLE, Z0M_MACDONALD, Z0M_LAMBDAP_DEPENDENT)
                ! Supported momentum roughness-length methods
             CASE DEFAULT
                WRITE (str_rough_method, '(I0)') RoughLenMomMethod
@@ -720,13 +724,13 @@ CONTAINS
                Zh = DOT_PRODUCT( &
                     [bldgH, EveTreeH*(1 - porosity_evetr), DecTreeH*(1 - porosity_dectr)], &
                     sfr_surf([BldgSurf, ConifSurf, DecidSurf]))/PAI
-               IF (FAImethod == 0) THEN
+               IF (FAImethod == FAI_OBSERVED) THEN
                   ! use FAI provided
                   FAIBldg_use = FAIBldg
                   FAIEveTree_use = FAIEveTree*(1 - porosity_evetr)
                   FAIDecTree_use = FAIDecTree*(1 - porosity_dectr)
 
-               ELSEIF (FAImethod == 1) THEN
+               ELSEIF (FAImethod == FAI_MODELLED) THEN
                   ! use the simple scheme, details in #192
 
                   ! buildings
@@ -752,18 +756,18 @@ CONTAINS
                FAI = 1E-5
             END IF
 
-            IF (Zh /= 0 .AND. RoughLenMomMethod /= 1) THEN
+            IF (Zh /= 0 .AND. RoughLenMomMethod /= Z0M_FIXED) THEN
                !Calculate z0m and zdm depending on the Z0 method
                SELECT CASE (RoughLenMomMethod)
-               CASE (2) !Rule of thumb (G&O 1999)
+               CASE (Z0M_VARIABLE) !Rule of thumb (G&O 1999)
                   z0m_zh = 0.1*Zh
                   zdm_zh = 0.7*Zh
-               CASE (3) !MacDonald 1998
+               CASE (Z0M_MACDONALD) !MacDonald 1998
                   zdm_zh = (1 + 4.43**(-sfr_surf(BldgSurf))*(sfr_surf(BldgSurf) - 1))*Zh
                   ! #1615: z0m must use the zdm_zh computed above, not the persistent `zdm`
                   ! state (which still holds the previous timestep's PAI-blended value here)
                   z0m_zh = ((1 - zdm_zh/Zh)*EXP(-(0.5*1.0*1.2/0.4**2*(1 - zdm_zh/Zh)*FAI)**(-0.5)))*Zh
-               CASE (4) ! lambdaP dependent as in Fig.1a of G&O (1999)
+               CASE (Z0M_LAMBDAP_DEPENDENT) ! lambdaP dependent as in Fig.1a of G&O (1999)
                   ! these are derived using digitalised points
                   zdm_zh = (-0.182 + 0.722*sigmoid(-1.16 + 3.89*PAI) + 0.493*sigmoid(-5.17 + 32.7*PAI))*Zh
                   z0m_zh = (0.00208 + &
@@ -810,7 +814,7 @@ CONTAINS
                END IF
             END IF
 
-            IF (RoughLenMomMethod == 1) THEN !use values set in SiteSelect
+            IF (RoughLenMomMethod == Z0M_FIXED) THEN !use values set in SiteSelect
                z0m = z0m_in
                zdm = zdm_in
             END IF
@@ -851,17 +855,17 @@ CONTAINS
       z0V = 0.01 ! initialise as 0.01
 
       !Z0V roughness length for vapour
-      IF (RoughLenHeatMethod == 1) THEN !Brutsaert (1982) Z0v=z0/10(see Grimmond & Oke, 1986)
+      IF (RoughLenHeatMethod == Z0H_BRUTSAERT) THEN !Brutsaert (1982) Z0v=z0/10(see Grimmond & Oke, 1986)
          z0V = z0m/10
-      ELSEIF (RoughLenHeatMethod == 2) THEN ! Kawai et al. (2007)
+      ELSEIF (RoughLenHeatMethod == Z0H_KAWAI) THEN ! Kawai et al. (2007)
          !z0V=z0m*exp(2-(1.2-0.9*veg_fr**0.29)*(UStar*z0m/muu)**0.25)
          ! Changed by HCW 05 Nov 2015 (veg_fr includes water; VegFraction = veg + bare soil)
          z0V = z0m*EXP(2 - (1.2 - 0.9*VegFraction**0.29)*(UStar*z0m/muu)**0.25)
-      ELSEIF (RoughLenHeatMethod == 3) THEN
+      ELSEIF (RoughLenHeatMethod == Z0H_VOOGT_GRIMMOND) THEN
          z0V = z0m*EXP(-20.) ! Voogt and Grimmond, JAM, 2000
-      ELSEIF (RoughLenHeatMethod == 4) THEN
+      ELSEIF (RoughLenHeatMethod == Z0H_KANDA) THEN
          z0V = z0m*EXP(2 - 1.29*(UStar*z0m/muu)**0.25) !See !Kanda and Moriwaki (2007),Loridan et al. (2010)
-      ELSEIF (RoughLenHeatMethod == 5) THEN
+      ELSEIF (RoughLenHeatMethod == Z0H_ADAPTIVE) THEN
          ! an adaptive way to determine z0v; TS 06 Feb 2020
          IF (VegFraction > .999) THEN
             ! fully pervious surface

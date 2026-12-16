@@ -68,11 +68,15 @@ def check_archetype_radiation_properties(archetype_data, facet):
         return None
 
     parameter = ", ".join(keys)
+    # The three summands sit side by side in the archetype; the finding points
+    # at the first, which keeps the wall and roof findings apart.
+    path = f"building_archetype.{keys[0]}"
     if any(entry.state == "malformed" for entry in entries):
         return ValidationResult(
             status="ERROR",
             category="Archetype",
             parameter=parameter,
+            path=path,
             message=(
                 f"Facet {facet} reflectivity, absorptivity and transmissivity must "
                 f"be numbers. Current values = {values}"
@@ -83,6 +87,7 @@ def check_archetype_radiation_properties(archetype_data, facet):
         status="PASS",
         category="Archetype",
         parameter=parameter,
+        path=path,
     )
 
     radiation_properties_total = sum(values)
@@ -516,6 +521,7 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                         status="ERROR",
                         category="MODEL_OPTIONS",
                         parameter="setpoint_temperature_heating_air",
+                        path="building_archetype.setpoint_temperature_heating_air",
                         site_gridid=site_name,
                         site_index=site.index,
                         message=checks.missing_setpoint_message("setpoint_temperature_heating_air"),
@@ -528,6 +534,7 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                         status="ERROR",
                         category="MODEL_OPTIONS",
                         parameter="setpoint_temperature_cooling_air",
+                        path="building_archetype.setpoint_temperature_cooling_air",
                         site_gridid=site_name,
                         site_index=site.index,
                         message=checks.missing_setpoint_message("setpoint_temperature_cooling_air"),
@@ -558,6 +565,7 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                         status="ERROR",
                         category="MODEL_OPTIONS",
                         parameter="profile_setpoint_temperature_heating_air",
+                        path="building_archetype.profile_setpoint_temperature_heating_air",
                         site_gridid=site_name,
                         site_index=site_idx,
                         message=checks.missing_setpoint_message("profile_setpoint_temperature_heating_air"),
@@ -572,6 +580,7 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                             status="WARNING",
                             category="MODEL_OPTIONS",
                             parameter="profile_setpoint_temperature_heating_air",
+                            path="building_archetype.profile_setpoint_temperature_heating_air",
                             site_gridid=site_name,
                             site_index=site_idx,
                             message=f"profile_setpoint_temperature_heating_air has unusually high values >= 30.0 degC at: {', '.join(heating_out_of_range)}. Verify these scheduled heating setpoints are intentional.",
@@ -586,6 +595,7 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                         status="ERROR",
                         category="MODEL_OPTIONS",
                         parameter="profile_setpoint_temperature_cooling_air",
+                        path="building_archetype.profile_setpoint_temperature_cooling_air",
                         site_gridid=site_name,
                         site_index=site_idx,
                         message=checks.missing_setpoint_message("profile_setpoint_temperature_cooling_air"),
@@ -600,6 +610,7 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                             status="WARNING",
                             category="MODEL_OPTIONS",
                             parameter="profile_setpoint_temperature_cooling_air",
+                            path="building_archetype.profile_setpoint_temperature_cooling_air",
                             site_gridid=site_name,
                             site_index=site_idx,
                             message=f"profile_setpoint_temperature_cooling_air has unusually low values <= 15.0 degC at: {', '.join(cooling_out_of_range)}. Verify these scheduled cooling setpoints are intentional.",

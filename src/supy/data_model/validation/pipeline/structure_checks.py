@@ -2458,7 +2458,7 @@ def create_analysis_report(
                 # Add mode-specific messaging
                 if mode.lower() == "public":
                     report_lines.append(
-                        f"   Suggested fix: This param name is not allowed in Phase C and will raise a validation error."
+                        f"   Suggested fix: This parameter name is not accepted by the configuration model and will raise a validation error."
                     )
                     report_lines.append(
                         f"   You selected --mode public. Consider to either remove these names or switch to --mode dev"
@@ -3403,6 +3403,8 @@ def _issues_from_phase_a_state(
             category="STRUCTURE",
             verdict="notice",
             rule_id="schema_completeness",
+            # Walked from the document root; the key is as the user wrote it.
+            _rooted=True,
         ))
 
     for entry in dimension_errors or []:

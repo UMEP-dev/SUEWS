@@ -5,8 +5,8 @@ use crate::ohm_prm::{ohm_prm_field_names, OhmPrm};
 use crate::soil::{soil_prm_field_names, SoilPrm};
 use crate::water_dist::{water_dist_prm_field_names, WaterDistPrm};
 
-pub const LC_PAVED_PRM_FLAT_LEN: usize = 34;
-pub const LC_PAVED_PRM_SCHEMA_VERSION: u32 = 1;
+pub const LC_PAVED_PRM_FLAT_LEN: usize = 31;
+pub const LC_PAVED_PRM_SCHEMA_VERSION: u32 = 2;
 
 pub type LcPavedPrmSchema = crate::codec::SimpleSchema;
 
@@ -48,13 +48,13 @@ impl LcPavedPrm {
         Ok(Self {
             sfr: flat[0],
             emis: flat[1],
-            ohm: OhmPrm::from_flat(&flat[2..19])?,
-            soil: SoilPrm::from_flat(&flat[19..22])?,
-            state: flat[22],
-            state_limit: flat[23],
-            irrfracpaved: flat[24],
-            wet_threshold: flat[25],
-            waterdist: WaterDistPrm::from_flat(&flat[26..34])?,
+            ohm: OhmPrm::from_flat(&flat[2..16])?,
+            soil: SoilPrm::from_flat(&flat[16..19])?,
+            state: flat[19],
+            state_limit: flat[20],
+            irrfracpaved: flat[21],
+            wet_threshold: flat[22],
+            waterdist: WaterDistPrm::from_flat(&flat[23..31])?,
         })
     }
 

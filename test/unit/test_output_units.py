@@ -6,6 +6,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 import pytest
 
+import supy
 from supy._save import StreamedParquetParts, save_df_output, save_df_output_parquet
 from supy.data_model.output.registry import get_output_contract_catalogue
 from supy.data_model.output.version import CURRENT_OUTPUT_VERSION
@@ -81,6 +82,7 @@ def test_parquet_metadata_roundtrip(frames, tmp_path, frequency, interval, strea
             schema.metadata[b"output_contract_version"].decode()
             == CURRENT_OUTPUT_VERSION
         )
+        assert schema.metadata[b"supy_version"].decode() == supy.__version__
         for field, (_, name) in zip(schema, df_output.columns):
             metadata = {k.decode(): v.decode() for k, v in field.metadata.items()}
             check_metadata(metadata, name, interval)
@@ -103,6 +105,7 @@ def test_text_metadata_roundtrip(frames, tmp_path, frequency, interval):
             path.with_name(path.name + ".units.json").read_text(encoding="utf-8")
         )
         assert payload["output_contract_version"] == CURRENT_OUTPUT_VERSION
+        assert payload["supy_version"] == supy.__version__
         assert (
             list(payload["columns"])
             == path.read_text(encoding="utf-8").splitlines()[0].split()
@@ -420,7 +423,7 @@ def test_daily_totals_use_daily_interval(tmp_path):
     saved = pd.read_csv(path, sep=r"\s+")
     assert (saved[daily.columns] == 8.64).all().all()
     metadata = json.loads(path.with_name(path.name + ".units.json").read_text(encoding="utf-8"))
-    assert metadata["columns"]["P_day"]["cell_methods"] == "time: sum"
+    assert metadata["columns"]["Rain_daily"]["cell_methods"] == "time: sum"
 
 
 
@@ -437,21 +440,21 @@ def test_streamed_requested_water_rates_keep_daily_metadata(frames, tmp_path):
     import numpy as np
 
     frame, state = frames
-    frame[("DailyState", "P_day")] = np.nan
-    frame.loc[frame.index[-1], ("DailyState", "P_day")] = 24.0
+    frame[("DailyState", "Rain_daily")] = np.nan
+    frame.loc[frame.index[-1], ("DailyState", "Rain_daily")] = 24.0
     stream = StreamedParquetParts(tmp_path / "SUEWS_output.parquet", tstep_s=300)
     stream.prepare()
     stream.start_chunk(2012, 0)
     paths = save_df_output_parquet(
         frame, state, freq_s=3600, path_dir_save=tmp_path, save_state=False,
-        streamed_parquet=stream, units={"Rain": "mm h-1", "P_day": "m"},
+        streamed_parquet=stream, units={"Rain": "mm h-1", "Rain_daily": "m"},
     )
     saved = pd.read_parquet(paths[0])
     np.testing.assert_allclose(saved[("SUEWS", "Rain")].dropna(), 6)
-    np.testing.assert_allclose(saved[("DailyState", "P_day")].dropna(), 0.024)
+    np.testing.assert_allclose(saved[("DailyState", "Rain_daily")].dropna(), 0.024)
     schema = pq.read_schema(next(paths[0].glob("*.parquet")))
     assert schema.field(str(("SUEWS", "Rain"))).metadata[b"units"] == b"mm h-1"
-    assert schema.field(str(("DailyState", "P_day"))).metadata[b"units"] == b"m"
+    assert schema.field(str(("DailyState", "Rain_daily"))).metadata[b"units"] == b"m"
 
 
 @pytest.mark.parametrize("frequency", ["ME", "MS", "W", "YE"])
@@ -636,7 +639,7 @@ def test_daily_water_preserves_totals_and_records_coverage(frames, tmp_path, sta
         assert saved[list(columns.get_level_values(1))].to_numpy().ravel() == pytest.approx([expected] * len(columns))
         metadata = json.loads(paths[0].with_name(paths[0].name + ".units.json").read_text(encoding="utf-8"))
         assert list(metadata["daily_coverage_s"].values()) == [steps * 300]
-        assert metadata["columns"]["P_day"]["interval"] == "covered day"
+        assert metadata["columns"]["Rain_daily"]["interval"] == "covered day"
     else:
         stream = None
         if writer == "streamed":
@@ -709,22 +712,22 @@ def test_daily_water_without_model_step_keeps_amounts(tmp_path, regular):
         float("nan"),
         index=pd.MultiIndex.from_product([[1], dates], names=["grid", "datetime"]),
         columns=pd.MultiIndex.from_tuples(
-            [("DailyState", "P_day")], names=["group", "var"],
+            [("DailyState", "Rain_daily")], names=["group", "var"],
         ),
     )
     frame.iloc[-1, 0] = 9.0
     output = SUEWSOutput(frame, None)
     pd.testing.assert_frame_equal(output.df, frame)
     assert output.df.attrs.get("supy_output_daily_coverage_s") is None
-    converted = output.to_units({"P_day": "m"})
+    converted = output.to_units({"Rain_daily": "m"})
     assert converted.df.dropna().iloc[0, 0] == pytest.approx(0.009)
     for writer in (save_df_output, save_df_output_parquet):
         options = {"save_state": False} if writer is save_df_output_parquet else {}
         paths = writer(output.df, df_state_final=None, path_dir_save=tmp_path, **options)
         if writer is save_df_output_parquet:
-            values = pd.read_parquet(paths[0])["DailyState", "P_day"].dropna()
+            values = pd.read_parquet(paths[0])["DailyState", "Rain_daily"].dropna()
         else:
-            values = pd.read_csv(paths[0], sep=r"\s+")["P_day"]
+            values = pd.read_csv(paths[0], sep=r"\s+")["Rain_daily"]
         assert values.to_numpy() == pytest.approx([9.0])
 
 
@@ -733,20 +736,20 @@ def test_daily_coverage_counts_rows_with_configured_step(frames):
     frame, state = frames
     frame = frame.iloc[[0, 3, 8]].copy()
     frame.index = frame.index.remove_unused_levels()
-    frame[("DailyState", "P_day")] = [float("nan"), float("nan"), 9.0]
-    output = SUEWSOutput(frame, state).to_units({"P_day": "kg m-2"})
-    assert output.df[("DailyState", "P_day")].dropna().iloc[0] == pytest.approx(9)
+    frame[("DailyState", "Rain_daily")] = [float("nan"), float("nan"), 9.0]
+    output = SUEWSOutput(frame, state).to_units({"Rain_daily": "kg m-2"})
+    assert output.df[("DailyState", "Rain_daily")].dropna().iloc[0] == pytest.approx(9)
     assert list(output.df.attrs["supy_output_daily_coverage_s"].values()) == [900]
 
 
 
 def test_daily_coverage_survives_selecting_sparse_output_rows(frames):
     frame, state = frames
-    frame[("DailyState", "P_day")] = float("nan")
-    frame.loc[frame.index[-1], ("DailyState", "P_day")] = 12.0
+    frame[("DailyState", "Rain_daily")] = float("nan")
+    frame.loc[frame.index[-1], ("DailyState", "Rain_daily")] = 12.0
     output = SUEWSOutput(frame, state)
-    daily = output.df.loc[:, [("DailyState", "P_day")]].dropna()
-    converted = SUEWSOutput(daily, state).to_units({"P_day": "m"})
+    daily = output.df.loc[:, [("DailyState", "Rain_daily")]].dropna()
+    converted = SUEWSOutput(daily, state).to_units({"Rain_daily": "m"})
     assert converted.df.iloc[0, 0] == pytest.approx(0.012)
     assert converted.df.attrs["supy_output_daily_coverage_s"] == daily.attrs["supy_output_daily_coverage_s"]
 
@@ -757,20 +760,20 @@ def test_daily_coverage_varies_across_one_run(frames, tmp_path, writer):
     """Partial first and last days surround a full day in the same output."""
     _, state = frames
     dates = pd.date_range("2012-01-01 12:00", "2012-01-03 11:55", freq="5min")
-    columns = pd.MultiIndex.from_tuples([("DailyState", "P_day")], names=["group", "var"])
+    columns = pd.MultiIndex.from_tuples([("DailyState", "Rain_daily")], names=["group", "var"])
     frame = pd.DataFrame(float("nan"), index=pd.MultiIndex.from_product([[1], dates], names=["grid", "datetime"]), columns=columns)
     for date in ["2012-01-01 23:55", "2012-01-02 23:55", "2012-01-03 11:55"]:
-        frame.loc[(1, pd.Timestamp(date)), ("DailyState", "P_day")] = 8.64
+        frame.loc[(1, pd.Timestamp(date)), ("DailyState", "Rain_daily")] = 8.64
     if writer == "text":
         paths = save_df_output(frame, df_state_final=state, path_dir_save=tmp_path, output_groups=["DailyState"])
-        values = pd.read_csv(paths[0], sep=r"\s+")["P_day"]
+        values = pd.read_csv(paths[0], sep=r"\s+")["Rain_daily"]
     else:
         paths = save_df_output_parquet(frame, state, path_dir_save=tmp_path, save_state=False)
-        values = pd.read_parquet(paths[0])["DailyState", "P_day"].dropna()
+        values = pd.read_parquet(paths[0])["DailyState", "Rain_daily"].dropna()
     assert values.to_numpy() == pytest.approx([8.64, 8.64, 8.64])
 
 
-DAILY_WATER_NAMES = ["P_day"] + [f"WU_{surface}{part}" for surface in ("EveTr", "DecTr", "Grass") for part in (1, 2, 3)]
+DAILY_WATER_NAMES = ["Rain_daily"] + [f"WU_{surface}_{part}" for surface in ("EveTr", "DecTr", "Grass") for part in ("total", "auto", "manual")]
 
 
 @pytest.mark.parametrize("name", DAILY_WATER_NAMES)

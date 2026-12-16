@@ -726,7 +726,9 @@ def _assert_full_summary_matches_monolithic(dir_whole: Path, dir_stream: Path) -
     whole_by_key = {
         (v.get("group"), v["name"]): v for v in env_whole["data"]["variables"]
     }
-    assert len(env_stream["data"]["variables"]) == 168  # 169 before output contract 4.0.0 removed Tsurf (gh#2448)
+    assert (
+        len(env_stream["data"]["variables"]) == 158
+    )  # 159 before output contract 7.0.0 removed QHinit (gh#2819)
     for entry_stream in env_stream["data"]["variables"]:
         key = (entry_stream.get("group"), entry_stream["name"])
         entry_whole = whole_by_key[key]
@@ -1287,3 +1289,86 @@ def test_direct_provenance_resolution_and_sidecar_collision_safety(
         assert rc_u == 0 and env_u["status"] == "warning"
         assert not (target.parent / "diagnostics.json").exists()
     assert not (path_ds_unprov / "diagnostics.json").exists()
+
+
+def test_development_contract_version_is_read_as_a_label(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Accept parts sharing a development contract version, refuse mixed ones (gh#2908).
+
+    A development version (``X.Y.Z-dev.N``) is compared like any other version:
+    parts written by one build agree, and parts written by builds of different
+    development versions, or by a development build and the release it
+    targets, are refused as a mixed dataset.
+    """
+    ts1 = pd.date_range("2012-01-01 00:05", periods=4, freq="5min")
+    ts2 = pd.date_range("2012-01-01 00:25", periods=4, freq="5min")
+    metadata_module = importlib.import_module("supy._output_metadata")
+
+    ds_same = tmp_path / "same" / "site_SUEWS_output.parquet"
+    ds_same.mkdir(parents=True)
+    monkeypatch.setattr(metadata_module, "CURRENT_OUTPUT_VERSION", "4.1.0-dev.1")
+    write_output_parquet(
+        _make_balanced_frame(ts1), ds_same / "part-2012-001.parquet", 300
+    )
+    write_output_parquet(
+        _make_balanced_frame(ts2), ds_same / "part-2012-002.parquet", 300
+    )
+    rc, env = _invoke_cli(["summarise", str(ds_same), "--variables", "QH"])
+    assert rc == 0, env
+
+    ds_mixed = tmp_path / "mixed" / "site_SUEWS_output.parquet"
+    ds_mixed.mkdir(parents=True)
+    write_output_parquet(
+        _make_balanced_frame(ts1), ds_mixed / "part-2012-001.parquet", 300
+    )
+    monkeypatch.setattr(metadata_module, "CURRENT_OUTPUT_VERSION", "4.1.0-dev.2")
+    write_output_parquet(
+        _make_balanced_frame(ts2), ds_mixed / "part-2012-002.parquet", 300
+    )
+    rc, env = _invoke_cli(["summarise", str(ds_mixed), "--variables", "QH"])
+    assert rc == 1 and env["status"] == "error"
+    assert "output_contract_version" in env["errors"][0]["message"]
+
+    # A development part beside the release it targets is still a mixed dataset.
+    ds_dev_frozen = tmp_path / "dev_frozen" / "site_SUEWS_output.parquet"
+    ds_dev_frozen.mkdir(parents=True)
+    write_output_parquet(
+        _make_balanced_frame(ts1), ds_dev_frozen / "part-2012-001.parquet", 300
+    )
+    monkeypatch.setattr(metadata_module, "CURRENT_OUTPUT_VERSION", "4.1.0")
+    write_output_parquet(
+        _make_balanced_frame(ts2), ds_dev_frozen / "part-2012-002.parquet", 300
+    )
+    rc, env = _invoke_cli(["summarise", str(ds_dev_frozen), "--variables", "QH"])
+    assert rc == 1 and env["status"] == "error"
+    assert "output_contract_version" in env["errors"][0]["message"]
+
+
+def test_parts_written_by_different_releases_are_read_together(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Read parts that differ only in ``supy_version`` as one dataset (gh#2908).
+
+    The output contract version is the compatibility promise; the SuPy release
+    that wrote a part is recorded for provenance and is not compared.
+    """
+    ts1 = pd.date_range("2012-01-01 00:05", periods=4, freq="5min")
+    ts2 = pd.date_range("2012-01-01 00:25", periods=4, freq="5min")
+    metadata_module = importlib.import_module("supy._output_metadata")
+
+    ds = tmp_path / "releases" / "site_SUEWS_output.parquet"
+    ds.mkdir(parents=True)
+    monkeypatch.setattr(metadata_module, "_supy_version", lambda: "2027.1.10")
+    write_output_parquet(_make_balanced_frame(ts1), ds / "part-2012-001.parquet", 300)
+    monkeypatch.setattr(metadata_module, "_supy_version", lambda: "2027.3.1")
+    write_output_parquet(_make_balanced_frame(ts2), ds / "part-2012-002.parquet", 300)
+    versions = {
+        pq.read_schema(part).metadata[b"supy_version"]
+        for part in sorted(ds.glob("part-*.parquet"))
+    }
+    assert versions == {b"2027.1.10", b"2027.3.1"}
+    rc, env = _invoke_cli(["summarise", str(ds), "--variables", "QH"])
+    assert rc == 0, env

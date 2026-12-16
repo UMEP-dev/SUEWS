@@ -38,6 +38,8 @@ pytestmark = [
 ]
 
 RULE_ID = "morphology"
+# Findings name a field by its full path from the document root (gh#2871).
+_LC = "sites[0].properties.land_cover."
 
 
 @lru_cache(maxsize=1)
@@ -243,7 +245,9 @@ def test_sample_building_fai_warns_against_its_geometry_and_is_unchanged() -> No
 
     report, issues = _rule_issues(data)
 
-    assert [(i.severity, i.yaml_path) for i in issues] == [("WARNING", "bldgs.faibldg")]
+    assert [(i.severity, i.yaml_path) for i in issues] == [
+        ("WARNING", _LC + "bldgs.faibldg")
+    ]
     assert "0.187" in issues[0].message
     assert report.verdict == "config_runnable"
     assert not issues[0].applied_fix
@@ -270,12 +274,14 @@ def test_zero_height_or_fai_on_an_active_surface_blocks(
     report, issues = _rule_issues(data)
 
     errors = [i for i in issues if i.severity == "ERROR"]
-    assert [(i.code, i.yaml_path) for i in errors] == [(RULE_ID, f"{surface}.{field}")]
+    assert [(i.code, i.yaml_path) for i in errors] == [
+        (RULE_ID, f"{_LC}{surface}.{field}")
+    ]
     assert any(e.rule_id == RULE_ID for e in report.errors)
     # A zero bldgh or faibldg suppresses the building geometry warning; a
     # contradiction on the trees leaves it in place.
     warnings = [i.yaml_path for i in issues if i.severity == "WARNING"]
-    assert warnings == ([] if surface == "bldgs" else ["bldgs.faibldg"])
+    assert warnings == ([] if surface == "bldgs" else [_LC + "bldgs.faibldg"])
 
 
 def test_sample_absent_evergreen_trees_are_quiet() -> None:
@@ -288,7 +294,7 @@ def test_sample_absent_evergreen_trees_are_quiet() -> None:
 
     _, issues = _rule_issues(data)
 
-    assert not [i for i in issues if i.yaml_path.startswith("evetr.")]
+    assert not [i for i in issues if (i.yaml_path or "").startswith(_LC + "evetr.")]
 
 
 def test_modelled_fai_skips_the_fai_checks_but_not_the_height_check() -> None:
@@ -300,7 +306,9 @@ def test_modelled_fai_skips_the_fai_checks_but_not_the_height_check() -> None:
 
     _, issues = _rule_issues(data)
 
-    assert [(i.severity, i.yaml_path) for i in issues] == [("ERROR", "bldgs.bldgh")]
+    assert [(i.severity, i.yaml_path) for i in issues] == [
+        ("ERROR", _LC + "bldgs.bldgh")
+    ]
 
 
 @pytest.mark.parametrize(
@@ -318,9 +326,7 @@ def test_negative_height_on_an_active_surface_blocks(surface: str, field: str) -
     _, issues = _rule_issues(data)
 
     errors = [(i.code, i.yaml_path) for i in issues if i.severity == "ERROR"]
-    assert errors == [
-        (RULE_ID, f"{surface}.{field}")
-    ]
+    assert errors == [(RULE_ID, f"{_LC}{surface}.{field}")]
 
 
 def test_contradiction_blocks_through_the_cli_and_apply_changes_nothing(
@@ -343,7 +349,7 @@ def test_contradiction_blocks_through_the_cli_and_apply_changes_nothing(
     assert RULE_ID in result.output
     morphology = [i for i in report.issues if i.rule_id == RULE_ID]
     assert [(i.severity, i.yaml_path) for i in morphology if i.severity == "ERROR"] == [
-        ("ERROR", "dectr.height_deciduous_tree")
+        ("ERROR", _LC + "dectr.height_deciduous_tree")
     ]
     assert not any(i.applied_fix for i in morphology)
     assert path.read_bytes() == before
@@ -366,4 +372,4 @@ def test_config_object_input_is_checked_and_the_constructor_bypass_holds() -> No
         for i in report.issues
         if i.rule_id == RULE_ID and i.severity == "ERROR"
     ]
-    assert errors == [(RULE_ID, "bldgs.bldgh")]
+    assert errors == [(RULE_ID, _LC + "bldgs.bldgh")]

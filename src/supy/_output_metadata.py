@@ -16,6 +16,18 @@ from .data_model.output.registry import get_output_contract_catalogue
 from .data_model.output.version import CURRENT_OUTPUT_VERSION
 
 
+def _supy_version() -> str:
+    """Return the SuPy version that writes the output (gh#2908).
+
+    Recorded beside ``output_contract_version`` so a file names both the
+    contract it follows and the release that wrote it; readers do not
+    compare it, because the contract version is the compatibility promise.
+    """
+    from . import __version__
+
+    return __version__
+
+
 @cache
 def water_flux_variables() -> dict:
     """Read the catalogue's explicit kernel-amount to written-rate declarations."""
@@ -486,6 +498,7 @@ def write_text_metadata(path, columns, group: str, interval_s: int, units=None, 
     """Write a JSON sidecar next to a text output file."""
     payload = {
         "output_contract_version": CURRENT_OUTPUT_VERSION,
+        "supy_version": _supy_version(),
         "columns": project_output_metadata(columns, interval_s, group, units),
     }
     if coverage is not None:
@@ -521,6 +534,7 @@ def write_output_parquet(df_output, path, interval_s: Optional[int]) -> None:
         })
     dict_schema = dict(table.schema.metadata or {})
     dict_schema[b"output_contract_version"] = CURRENT_OUTPUT_VERSION.encode("utf-8")
+    dict_schema[b"supy_version"] = _supy_version().encode("utf-8")
     # Table.from_pandas preserves axes, but does not write the PANDAS_ATTRS
     # key that pandas.read_parquet uses to restore DataFrame attributes.
     # Persist units, the held interval and timestamp-keyed partial coverage

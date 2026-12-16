@@ -24,8 +24,10 @@ on:
       - 'docs/**'
       - 'src/supy/data_model/**'
       - 'src/supy/_model_registry/registry.yaml'
+      - 'src/supy/_model_registry/__init__.py'
       - 'scripts/suews/publish_contracts.py'
       - 'scripts/suews/assemble_docs_site.py'
+      - 'scripts/suews/check_docs_pdf.py'
       - 'scripts/suews/build_releases_page.py'
       - '.github/workflows/pages-deploy.yml'
 
@@ -173,6 +175,14 @@ jobs:
                   downloaded += 1
           print(f"[docs] Downloaded {downloaded} archived docs assets into {out_dir}")
           PY
+
+      - name: Check chapters and indexes in the latest and archived manuals
+        if: github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          uv run --no-project scripts/suews/check_docs_pdf.py docs/build/latex/SUEWS.pdf _docs_archives/suews-docs-*.pdf
 
       - name: Build site
         env:
@@ -506,7 +516,7 @@ jobs:
           elif [ -x .venv/bin/python ]; then
             RUN_PY=(.venv/bin/python)
           else
-            RUN_PY=(uv run --no-project --with 'jsonschema>=4.18' --with 'pydantic>=2.12' python)
+            RUN_PY=(uv run --no-project --with 'jsonschema>=4.18' --with 'pydantic>=2.12' --with 'pyyaml>=6.0.1' python)
           fi
           PUBLISH_ARGS=(
             scripts/suews/publish_contracts.py

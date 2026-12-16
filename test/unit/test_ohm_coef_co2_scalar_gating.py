@@ -119,7 +119,8 @@ def _co2_label(field):
 # --- OHM coefficients -------------------------------------------------------
 
 
-@pytest.mark.parametrize("storage_heat", [1, 3, 8])
+# 3 (AnOHM) is refused outright since its retirement (gh#2907).
+@pytest.mark.parametrize("storage_heat", [1, 8])
 @pytest.mark.parametrize(("surface", "season", "term"), OHM_CASES)
 @pytest.mark.parametrize("null", [None, BARE_NULL], ids=["wrapped", "bare"])
 def test_read_ohm_coef_rejects_null_at_load(
@@ -136,7 +137,7 @@ def test_read_ohm_coef_rejects_null_at_load(
         SUEWSConfig.from_dict(data)
 
 
-@pytest.mark.parametrize("storage_heat", [1, 3])
+@pytest.mark.parametrize("storage_heat", [1])
 @pytest.mark.parametrize(("surface", "season", "term"), OHM_CASES)
 def test_read_ohm_coef_omission_loads_but_engine_handoff_rejects(
     anchors, storage_heat, surface, season, term
@@ -564,7 +565,7 @@ def test_stebbs_annual_mean_air_temp_null_gating_by_storage_heat(
     """stebbs.temperature_air_annual_mean is guarded under every method except OHM (1) and 8."""
     for sh_code, extra_phys in [
         (0, {}),
-        (3, {}),
+        # 3 (AnOHM) is refused outright since its retirement (gh#2907).
         (5, {"ehc_surface_coupling": {"value": 0}}),
         (6, {}),
     ]:

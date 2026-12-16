@@ -1733,7 +1733,7 @@ def test_parquet_reload_resamples_dailystate_like_the_run(
 
     Streamed Parquet resamples DailyState onto the same ``D+1 00:00`` rows as
     ``SUEWS``, so reloading and resampling to calendar frequencies puts
-    31 December's ``P_day`` and coverage in its own year (and each month's last
+    31 December's ``Rain_daily`` and coverage in its own year (and each month's last
     day in its own month), matching the direct resample of the run.
     """
     from supy._post import _resample_output
@@ -1753,9 +1753,9 @@ def test_parquet_reload_resamples_dailystate_like_the_run(
         SUEWSOutput(saved, output.state_final).resample(freq).df,
         _resample_output(saved, freq),
     ):
-        p_day = reloaded["DailyState", "P_day"].dropna()
+        p_day = reloaded["DailyState", "Rain_daily"].dropna()
         pd.testing.assert_series_equal(
-            p_day, expected["DailyState", "P_day"].dropna(), rtol=1e-9
+            p_day, expected["DailyState", "Rain_daily"].dropna(), rtol=1e-9
         )
         assert reloaded.attrs[coverage] == pytest.approx(expected.attrs[coverage])
 

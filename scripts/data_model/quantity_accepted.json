@@ -79,7 +79,7 @@
     "codes 0, 1, 5 and 6 run the same Fortran branches at 2025.10.15 and master: IF (StorageHeatMethod == 0) observed QS; ELSEIF (StorageHeatMethod == 1 .OR. StorageHeatMethod == 6) OHM at 2025.10.15, ELSEIF (StorageHeatMethod == SHM_OHM .OR. StorageHeatMethod == SHM_DYOHM .OR. ...) on master; code 5 \"Calling extended ESTM...\" in both; 5 and 6 are renamed in Python only (ESTM_EXTENDED to EHC, OHM_ENHANCED to DyOHM)"
    ],
    "notes": [
-    "code 3 (AnOHM) is commented out in the 2025.10.15 dispatch (! ELSEIF (StorageHeatMethod == 3)) and runs AnOHM on master (ELSEIF (StorageHeatMethod == SHM_ANOHM) ... CALL AnOHM): a value-level change for that code",
+    "code 3 (AnOHM) is commented out in the 2025.10.15 dispatch (! ELSEIF (StorageHeatMethod == 3)) and is refused at validation on master (model.py _reject_anohm, gh#2907: \"storage_heat=3 (AnOHM) has been retired\"); the kernel has no AnOHM branch",
     "code 4 (ESTM) ran ESTM at 2025.10.15 (ELSEIF (StorageHeatMethod == 4 .OR. StorageHeatMethod == 14) ... CALL ESTM) and is refused at validation on master (model.py _reject_estm, gh#1785: \"storage_heat=4 (ESTM) is not available\"): a value-level change for that code"
    ]
   },
@@ -97,7 +97,7 @@
     "codes 0, 1, 5 and 6 run the same Fortran branches at 2025.10.15 and master: IF (StorageHeatMethod == 0) observed QS; ELSEIF (StorageHeatMethod == 1 .OR. StorageHeatMethod == 6) OHM at 2025.10.15, ELSEIF (StorageHeatMethod == SHM_OHM .OR. StorageHeatMethod == SHM_DYOHM .OR. ...) on master; code 5 \"Calling extended ESTM...\" in both; 5 and 6 are renamed in Python only (ESTM_EXTENDED to EHC, OHM_ENHANCED to DyOHM)"
    ],
    "notes": [
-    "code 3 (AnOHM) is commented out in the 2025.10.15 dispatch (! ELSEIF (StorageHeatMethod == 3)) and runs AnOHM on master (ELSEIF (StorageHeatMethod == SHM_ANOHM) ... CALL AnOHM): a value-level change for that code",
+    "code 3 (AnOHM) is commented out in the 2025.10.15 dispatch (! ELSEIF (StorageHeatMethod == 3)) and is refused at validation on master (model.py _reject_anohm, gh#2907: \"storage_heat=3 (AnOHM) has been retired\"); the kernel has no AnOHM branch",
     "code 4 (ESTM) ran ESTM at 2025.10.15 (ELSEIF (StorageHeatMethod == 4 .OR. StorageHeatMethod == 14) ... CALL ESTM) and is refused at validation on master (model.py _reject_estm, gh#1785: \"storage_heat=4 (ESTM) is not available\"): a value-level change for that code"
    ]
   },

@@ -1,8 +1,9 @@
 """Output data-contract version management."""
 
-CURRENT_OUTPUT_VERSION: str | None = "4.0.0"
+CURRENT_OUTPUT_VERSION: str | None = "7.0.0"
 
-# Published version -> contract digest.
+# Version -> contract digest: frozen releases, then at most one development
+# version (MAJOR.MINOR.PATCH-dev.N), which is packaged but never published.
 OUTPUT_VERSIONS: dict[str, str] = {
     "1.0.0": "sha256:742bf9f81da50dcfbeefada59fc32cc2ef62b88ae46b0ae7517e148a9d414ca0",
     "1.1.0": "sha256:cb083b648318a831784a15165cbcda53a509acc881d508d7dacc4aeb1e89c066",
@@ -19,4 +20,8 @@ OUTPUT_VERSIONS: dict[str, str] = {
     "3.1.0": "sha256:5bb7efe9fbb7491dd5abbbd01cd1489058bfeda23c102e5b1a1eb846cbc44535",
     "3.1.1": "sha256:d8eeb6820398ed5bdee9b2d64142fe182b114f9ae465d05a8259024574f85d96",
     "4.0.0": "sha256:24e18a3035d2fd86b75b77f87e2332612e9129c66f548046c05e9b6d72dd24a1",
+    "4.0.1": "sha256:7540a73cf4b776188c11bdb5bec5a8968666f2421f2431dd4a8fa39bf6c26fde",
+    "5.0.0": "sha256:cf2d880d44d0666c39bc06213b6cf365087c4cbe9f621adfe37c49b812324b3a",
+    "6.0.0": "sha256:8f38f63b773734331a3eb19be235818cdf47147b66db93c9091ee5dbd9d0b2bc",
+    "7.0.0": "sha256:aba9c46a0d6d46858451a3cd4efd2112de9008e617e4e9669d75fd127f9d4338",
 }

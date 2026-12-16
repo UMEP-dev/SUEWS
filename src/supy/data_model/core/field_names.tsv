@@ -554,3 +554,6 @@ ModelPhysics	2026.6.dev24	reader	roughness_length_mom	roughness_length_momentum	
 SPARTACUSParams	2026.6.dev25	retire	sw_dn_direct_frac			moved to model.physics at 2026.6.dev1 (#1570); legacy site copy removed by strict loader (#2743)	#2743	schema 2026.6.dev25	
 SiteProperties	2026.6.dev26	retire	narp_trans_site			never read by the model: only used by unreachable NARP longwave options 4/5 (#2651)	#2651	schema 2026.6.dev26	
 StebbsPhysics	2026.6.dev28	retire	parameters			never read by the model: the kernel runs YAML building parameters identically for default and provided (#2694)	#2694	schema 2026.6.dev28	
+SurfaceProperties	2026.6.dev30	retire	ch_anohm			read only by AnOHM (storage-heat method 3), retired with it (#2907)	#2907	schema 2026.6.dev30	
+SurfaceProperties	2026.6.dev30	retire	rho_cp_anohm			read only by AnOHM (storage-heat method 3), retired with it (#2907)	#2907	schema 2026.6.dev30	
+SurfaceProperties	2026.6.dev30	retire	k_anohm			read only by AnOHM (storage-heat method 3), retired with it (#2907)	#2907	schema 2026.6.dev30	

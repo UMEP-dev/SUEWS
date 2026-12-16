@@ -67,7 +67,20 @@ metabolism not included, as the kernel computes it; every name, unit, group,
 ordinal, level and value is unchanged. Output contract `4.0.0` removes the
 `Tsurf` column from the `SUEWS` group (breaking change; use `Ts`), shifting
 subsequent `SUEWS` column ordinals by one while leaving all remaining column
-names, units, levels and values unchanged. A group is covered when that group is
+names, units, levels and values unchanged. Output contract `4.0.1` states in
+the description of every STEBBS `_FA` column that it is a flux per building
+footprint area, as the kernel computes it; every name, unit, group, ordinal,
+level and value is unchanged. Output contract `5.0.0` renames four
+DailyState columns in place (breaking change): `HDD3_Tmean` to `Tmean`,
+`HDD4_T5d` to `Tmean_5d`, `P_day` to `Rain_daily` and `DaysSR` to
+`DaysSinceRain`, with descriptions that state what each holds; ordinals, units,
+levels and values are unchanged. `former_names.py` maps each retired name to its
+replacement so that a lookup of the old name names the new one. Output contract `6.0.0`
+removes the nine numbered DailyState water-use columns `WU_<veg>1..3`
+(breaking change; use `WU_<veg>_total`, `WU_<veg>_auto` and `WU_<veg>_manual`,
+which hold the same values), shifting later DailyState ordinals by nine. Output contract `7.0.0`
+removes the `QHinit` column from the `SUEWS` group (breaking change; use `QH`,
+which it always equalled at output), shifting later `SUEWS` ordinals by one. A group is covered when that group is
 present; the contract does not promise that every optional group is emitted by
 every run.
 
@@ -102,8 +115,10 @@ reference and lists the supported `follow`, `utc`, `local_standard_time`, and
 `daylight` policies.
 
 `output_contract_json_schema()` returns the JSON Schema for this in-memory
-catalogue. Each published version stores `catalogue.json`,
-`catalogue.schema.json`, and `manifest.json` under `artefacts/<version>/`.
+catalogue. Each registered version, frozen release or development version
+(`X.Y.Z-dev.N`, see `dev-ref/schema/data_interface_versioning.rst`), stores
+`catalogue.json`, `catalogue.schema.json`, and `manifest.json` under
+`artefacts/<version>/`.
 `OUTPUT_VERSIONS` records the SHA-256 digest of the exact canonical manifest
 bytes, which in turn contain the catalogue and schema digests.
 

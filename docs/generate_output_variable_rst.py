@@ -111,7 +111,8 @@ convert per-step water fluxes to interval-mean rates in ``kg m-2 s-1``.
 DailyState water columns remain daily totals in ``mm`` with ``time: sum``.
 These serialisation annotations sit outside the output contract catalogue and
 need no independent contract release. The catalogue version is recorded as
-``output_contract_version`` (currently ``2.0.0``).
+``output_contract_version`` and the SuPy release that wrote the file as
+``supy_version``.
 
 Every text output table has a neighbouring ``<filename>.units.json`` file.
 Sidecars are auxiliary files; save methods retain their primary-file return lists.
@@ -121,7 +122,7 @@ registry description), ``interval`` and, where set, ``units_metadata``.
 Unregistered columns contain ``{"status": "unknown"}``; units are never guessed.
 
 Parquet output carries the same strings in each data field's Arrow metadata,
-and ``output_contract_version`` in the file schema metadata. This applies to
+and ``output_contract_version`` and ``supy_version`` in the file schema metadata. This applies to
 whole files and every part of a streamed output folder. Pandas index metadata
 is retained. Final-state and run-summary Parquet files have different schemas
 and are not output-registry tables.
@@ -131,8 +132,8 @@ For example, hourly Rain has ``units: kg m-2 s-1``, ``interval: 1 hour`` and
 ``cell_methods: time: mean (interval: 1 hour)``. Native five-minute output uses
 ``5 minutes``. DailyState water totals describe the ``covered day``; other
 DailyState statistics retain ``1 day`` and point values retain ``time: point``.
-``P_day`` and the daily water use (``WU_<veg>_total``, ``WU_<veg>_auto`` and
-``WU_<veg>_manual``, and the deprecated ``WU_<veg>1-3``) keep the
+``Rain_daily`` and the daily water use (``WU_<veg>_total``, ``WU_<veg>_auto`` and
+``WU_<veg>_manual``) keep the
 model's raw sums, including a partial first day, and sum when resampled; a run
 ending part-way through a day writes no row for that day.
 Their coverage is informational: ``daily_coverage_s`` in text sidecars and

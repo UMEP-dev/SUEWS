@@ -722,26 +722,31 @@ def test_r3_roughness_keeps_other_site():
 
 
 @pytest.mark.parametrize("route", ROUTES)
-def test_r4_anohm(tmp_path, route):
+def test_r4_ohm_nulls(tmp_path, route):
     def mutate(cfg):
-        cfg["model"]["physics"].update(storage_heat=3, ohm_inc_qf=0)
+        cfg["model"]["physics"].update(storage_heat=1, ohm_inc_qf=0)
         _props(cfg)["land_cover"]["grass"].update(
-            k_anohm="bad", ch_anohm=None, ohm_threshold_summer_winter=None
+            ohm_threshold_wet_dry="bad", ohm_threshold_summer_winter=None
         )
-        # Zero-fraction surface (evetr.sfr == 0) is still read by AnOHM, and a
-        # malformed sfr on it must not suppress its AnOHM null check.
-        _props(cfg)["land_cover"]["evetr"].update(sfr="bad", ch_anohm=None)
+        # Zero-fraction surface (evetr.sfr == 0) is still read by OHM, and a
+        # malformed sfr on it must not suppress its OHM null check.
+        _props(cfg)["land_cover"]["evetr"].update(
+            sfr="bad", ohm_threshold_summer_winter=None
+        )
 
     passed, entries = _run(route, _write(tmp_path, (mutate,)))
     assert not passed
-    assert "grass.k_anohm" in "".join(_skip_notices(entries, "active_scheme_nulls"))
-    assert _reported(
-        entries, "grass.ch_anohm needs a number when storage heat method 3 (AnOHM)"
+    assert "grass.ohm_threshold_wet_dry" in "".join(
+        _skip_notices(entries, "active_scheme_nulls")
     )
     assert _reported(
-        entries, "evetr.ch_anohm needs a number when storage heat method 3 (AnOHM)"
+        entries,
+        "grass.ohm_threshold_summer_winter needs a number when storage heat method 1 (OHM)",
     )
-    assert _reported(entries, "grass.ohm_threshold_summer_winter needs a number")
+    assert _reported(
+        entries,
+        "evetr.ohm_threshold_summer_winter needs a number when storage heat method 1 (OHM)",
+    )
 
 
 @pytest.mark.parametrize("route", ROUTES)

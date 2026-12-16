@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from ...data_model.core.config import _warn_retired_anohm_columns
 from ...data_model.core.field_names import bridge_columns
 
 logger = logging.getLogger(__name__)
@@ -181,6 +182,7 @@ def convert_df_state_format(df_old: pd.DataFrame) -> pd.DataFrame:
     common_cols = set(df_old.columns) & set(df_template.columns)
     missing_cols = set(df_template.columns) - set(df_old.columns)
     extra_cols = set(df_old.columns) - set(df_template.columns)
+    _warn_retired_anohm_columns(df_old)
 
     # Build all column data in a dictionary first to avoid DataFrame fragmentation
     # (pandas PerformanceWarning from repeated column insertions)

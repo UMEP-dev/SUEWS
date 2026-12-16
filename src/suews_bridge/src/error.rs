@@ -20,11 +20,15 @@ pub enum BridgeError {
     #[error("failed to serialise checkpoint state: {message}")]
     CheckpointSerialization { message: String },
     #[error(
-        "legacy checkpoint schema version 1 has no elapsed timer metadata; rerun the preceding segment with checkpoint schema version 4"
+        "legacy checkpoint schema version 1 has no elapsed timer metadata; rerun the preceding segment with checkpoint schema version 5"
     )]
     LegacyCheckpointMissingTimer,
     #[error("unsupported checkpoint schema version {found}; expected version {expected}")]
     UnsupportedCheckpointVersion { found: u64, expected: u32 },
+    #[error(
+        "checkpoint schema version 4 carries the AnOHM state buffers, which were removed when AnOHM (storage-heat method 3) was retired (gh#2907); rerun the preceding segment with checkpoint schema version 5 before continuing"
+    )]
+    LegacyAnohmCheckpoint,
     #[error(
         "unsupported stebbs_state schema version {found} (expected {expected}); \
          older checkpoints omit STEBBS buildings(:) state and cannot resume cleanly; \

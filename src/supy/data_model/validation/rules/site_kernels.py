@@ -55,7 +55,7 @@ def site_required_field_names(
     ----------
     roughness_in_active : bool
         ``z0m_in`` and ``zdm_in`` are read (fixed momentum roughness, or a
-        roughness sublayer method other than RST).
+        roughness sublayer method other than HF08).
     spartacus_active : bool
         ``net_radiation`` selects SPARTACUS.
     vertical_layers_active : bool

@@ -23,7 +23,7 @@ import warnings
 # between releases bumps the dev counter instead of consuming a new
 # CalVer label. The 2026.5 cycle (dev1..dev14) was collapsed to the
 # plain `2026.5` label in the 2026.6.5 release PR.
-CURRENT_SCHEMA_VERSION = "2026.6.dev30"
+CURRENT_SCHEMA_VERSION = "2026.6.dev31"
 
 # Schema version history and descriptions.
 #
@@ -437,6 +437,11 @@ SCHEMA_VERSIONS: dict[str, str] = {
         "removed. The (2026.6.dev29 -> 2026.6.dev30) migration drops them "
         "with an explicit log and warns when the configuration selects "
         "method 3; output for every other method is unchanged."
+    ),
+    "2026.6.dev31": (
+        "Retire rst and t19 as names for model.physics.roughness_sublayer "
+        "(#2921). The 2026.6.dev30 -> 2026.6.dev31 migration rewrites both "
+        "names to HF08, preserving references and numeric method codes."
     ),
 }
 

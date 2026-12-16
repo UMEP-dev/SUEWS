@@ -28,7 +28,6 @@ from enum import Enum
 from numbers import Integral, Real
 import re
 from typing import Any
-import warnings
 
 from .field_errors import InvalidFieldValue
 from .field_names import (
@@ -255,16 +254,6 @@ STEBBS_PHYSICS_ENUM_FIELDS: tuple[str, ...] = (
 PHYSICS_ENUM_FIELDS: tuple[str, ...] = tuple(_PHYSICS_NAME_SPECS)
 
 
-# Deprecated readable names: still resolved (to the code given), but warned
-# about and hidden from the advertised lists of valid names. Kept out of
-# _PHYSICS_NAME_SPECS so they are not read as current aliases.
-_DEPRECATED_PHYSICS_NAMES: dict[str, dict[str, int]] = {
-    # "RST" (Roughness Sublayer Theory) was never a method in the literature;
-    # option 1 is Harman and Finnigan (2007, 2008), gh#2921.
-    "roughness_sublayer": {"rst": 1, "t19": 1},
-}
-
-
 def _build_lookup_tables() -> tuple[
     dict[str, dict[int, str]], dict[str, dict[str, int]]
 ]:
@@ -283,13 +272,6 @@ def _build_lookup_tables() -> tuple[
                         f"maps to both {aliases[key]} and {code}."
                     )
                 aliases[key] = code
-        for name, code in _DEPRECATED_PHYSICS_NAMES.get(field_name, {}).items():
-            if code not in canon or name in aliases:
-                raise ValueError(
-                    f"physics_families: deprecated name {name!r} for "
-                    f"'{field_name}' clashes or targets an unknown code {code}."
-                )
-            aliases[name] = code
         code_to_canonical[field_name] = canon
         alias_to_code[field_name] = aliases
     return code_to_canonical, alias_to_code
@@ -307,8 +289,6 @@ _CITATION_PREFERRED_FIELDS = frozenset(
     }
 )
 _COMPATIBILITY_DISPLAY_NAMES = {
-    # Method acronyms are written in capitals wherever they are displayed;
-    # matching stays case-insensitive (gh#2921).
     ("roughness_sublayer", 0): "MOST",
     ("roughness_sublayer", 1): "HF08",
 }
@@ -324,17 +304,8 @@ _STEBBS_CANONICAL_TO_PUBLIC = {
 
 
 def accepted_physics_names(field_name: str) -> tuple[str, ...]:
-    """Return registered readable names accepted for one physics selector.
-
-    Deprecated names still resolve but are not advertised.
-    """
-    return tuple(
-        sorted(
-            name
-            for name in _ALIAS_TO_CODE.get(field_name, ())
-            if name not in _DEPRECATED_PHYSICS_NAMES.get(field_name, {})
-        )
-    )
+    """Return registered readable names accepted for one physics selector."""
+    return tuple(sorted(_ALIAS_TO_CODE.get(field_name, ())))
 
 
 def canonical_physics_name(field_name: str, code: int) -> str | None:
@@ -525,17 +496,8 @@ def resolve_scalar_name(field_name: str, name: str) -> int:
     table = _ALIAS_TO_CODE.get(field_name, {})
     key = name.strip().lower()
     if key in table:
-        if key in _DEPRECATED_PHYSICS_NAMES.get(field_name, {}):
-            replacement = preferred_physics_name(field_name, table[key])
-            warnings.warn(
-                f"{_physics_field_path(field_name)}: the name {name.strip()!r} is "
-                f"deprecated; use {replacement!r} instead (same option code "
-                f"{table[key]}).",
-                FutureWarning,
-                stacklevel=2,
-            )
         return table[key]
-    valid = list(accepted_physics_names(field_name))
+    valid = sorted(table)
     hint = ""
     families = PHYSICS_FAMILIES.get(field_name)
     if families and key in families:

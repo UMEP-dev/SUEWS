@@ -6808,6 +6808,24 @@ mod tests {
     }
 
     #[test]
+    fn load_run_config_requires_current_roughness_sublayer_names() {
+        for name in ["HF08", "hf08", "1", "rst", "T19"] {
+            for yaml in [name.to_string(), format!("{{value: {name}}}")] {
+                let mut root: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
+                root["model"]["physics"]["roughness_sublayer"] =
+                    serde_yaml::from_str(&yaml).unwrap();
+                let result = load_run_config_from_value(&mut root);
+                if matches!(name, "rst" | "T19") {
+                    let err = result.expect_err("legacy names require schema migration");
+                    assert!(err.contains("roughness_sublayer"), "{yaml}: {err}");
+                } else {
+                    assert_eq!(result.unwrap().config.rsl_method, 1, "{yaml}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn load_run_config_accepts_2026_5_intermediate_names() {
         let mut root: Value =
             serde_yaml::from_str(stebbs_fixture_yaml()).expect("fixture YAML should parse");

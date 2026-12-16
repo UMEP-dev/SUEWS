@@ -291,7 +291,7 @@ def validate_site_required_scheme_fields(
     Every site needs ``alt``, ``surfacearea``, ``z``, ``lumps``,
     ``conductance``, ``irrigation``, ``anthropogenic_emissions`` and
     ``land_cover``. ``z0m_in`` and ``zdm_in`` are needed where they are read
-    (fixed momentum roughness, or a roughness sublayer method other than RST),
+    (fixed momentum roughness, or a roughness sublayer method other than HF08),
     ``pipecapacity`` when a non-water surface
     is present and ``runofftowater`` when such surfaces drain to open water.
 
@@ -374,7 +374,7 @@ def _roughness_inputs_read(view: TypedConfigView) -> bool:
         "model.physics.roughness_length_momentum",
         "model.physics.roughness_sublayer",
     ),
-    when_description="z0m_in and zdm_in are read (fixed momentum roughness or RSL other than RST)",
+    when_description="z0m_in and zdm_in are read (fixed momentum roughness or RSL other than HF08)",
     level="config_runnable",
 )
 def validate_roughness_length_order(
@@ -457,7 +457,7 @@ def validate_site_scheme_scalars_present(
     """Refuse scheme-gated site scalars the engine cannot use.
 
     ``z0m_in`` and ``zdm_in`` (read with fixed momentum roughness or a
-    roughness sublayer method other than RST), ``lambda_c`` (DyOHM storage
+    roughness sublayer method other than HF08), ``lambda_c`` (DyOHM storage
     heat), ``pipecapacity`` and ``runofftowater`` (non-water surfaces and their
     drainage to open water) and ``n_buildings`` and ``h_std`` (where the
     roughness sublayer can run) must be finite numbers within range where they

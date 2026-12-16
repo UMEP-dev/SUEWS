@@ -459,7 +459,7 @@ class StabilityMethod(Enum):
 
     0: NOT_USED - Reserved; not available (rejected at validation)
     1: NOT_USED2 - Reserved; not available (rejected at validation)
-    2: HOEGSTROM - Dyer (1974)/Högström (1988) for momentum, Van Ulden & Holtslag (1985) for stable conditions (not recommended). W16 in the kernel remains available with MOST (roughness_sublayer=0), but stops with error 108 when RSL requires its unimplemented phi functions, including roughness_sublayer=1 (RST) and roughness_sublayer=2 (variable) when site geometry selects RST. Use option 3 (recommended) or 4 for RSL.
+    2: HOEGSTROM - Dyer (1974)/Högström (1988) for momentum, Van Ulden & Holtslag (1985) for stable conditions (not recommended). W16 in the kernel remains available with MOST (roughness_sublayer=0), but stops with error 108 when RSL requires its unimplemented phi functions, including roughness_sublayer=1 (HF08) and roughness_sublayer=2 (variable) when site geometry selects HF08. Use option 3 (recommended) or 4 for RSL.
     3: CAMPBELL_NORMAN - Campbell & Norman (1998) formulations for both momentum and heat
     4: BUSINGER_HOEGSTROM - Businger et al. (1971)/Högström (1988) formulations (not recommended)
     """
@@ -543,7 +543,7 @@ class RSLMethod(Enum):
     See :ref:`reference heights of the near-surface diagnostics <rsl_diag_heights>`.
 
     0: MOST - Monin-Obukhov similarity theory, appropriate for relatively homogeneous, flat surfaces
-    1: HF08 - Harman and Finnigan (2007, 2008) roughness-sublayer parameterisation as implemented in SUEWS by Theeuwes et al. (2019), appropriate for heterogeneous urban surfaces with tall roughness elements. The YAML names rst and t19 are deprecated aliases of hf08.
+    1: HF08 - Harman and Finnigan (2007, 2008) roughness-sublayer parameterisation as implemented in SUEWS by Theeuwes et al. (2019), appropriate for heterogeneous urban surfaces with tall roughness elements.
     2: VARIABLE - Uses HF08 when the plan area index of buildings and trees is between 0.1 and 0.68 and the mean roughness-element height exceeds 2 m, otherwise MOST
     """
 
@@ -593,7 +593,7 @@ class RSLLevel(Enum):
 
     0: NONE - Forcing air temperature
     1: BASIC - Near-surface air temperature T2 diagnosed by the roughness_sublayer scheme, at that scheme's reference height
-    2: DETAILED - Air temperature at level 10 of the near-surface profile, which is half the effective canopy height (the mean roughness-element height, at least 2 m) when RST is used but an intermediate level of the MOST profile, above zd + z0, when MOST is used
+    2: DETAILED - Air temperature at level 10 of the near-surface profile, which is half the effective canopy height (the mean roughness-element height, at least 2 m) when HF08 is used but an intermediate level of the MOST profile, above zd + z0, when MOST is used
     """
 
     NONE = 0

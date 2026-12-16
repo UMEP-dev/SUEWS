@@ -447,8 +447,7 @@ class RSTGenerator:
             "   * - :input:option:`roughness_sublayer`",
             "     - ``MOST``; ``HF08``; ``variable``",
             "     - Roughness sublayer treatment. ``HF08`` is the Harman and "
-            "Finnigan (2007, 2008) scheme; names match case-insensitively. "
-            "``rst`` and ``t19`` are deprecated aliases of ``HF08``.",
+            "Finnigan (2007, 2008) scheme. Names match case-insensitively.",
             "   * - :input:option:`roughness_sublayer_level`",
             "     - ``none``; ``basic``; ``detailed``",
             "     - Roughness sublayer detail level.",

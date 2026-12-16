@@ -1847,14 +1847,11 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
         )
         candidate = _clear_pre_dev24_day_night_profiles_for_dev9_candidate(candidate)
         # The later deltas have not run yet, so bring the throwaway copy the
-        # rest of the way as the 2026.6.dev24 -> dev25 step does (older
-        # spellings, STEBBS and control-file shapes); its messages belong to
-        # that step and are discarded here.
-        token = _LOG_SINK.set(([], False))
-        try:
+        # rest of the way. Rename the field before its dev31 value change.
+        # Only the real migration should log either change.
+        with capture_upgrade_log():
             candidate = _migrate_2026_6_dev24_to_2026_6_dev25(candidate)
-        finally:
-            _LOG_SINK.reset(token)
+            _rename_roughness_sublayer_alias(candidate)
         # Removed in dev26 / dev28 / dev30; those steps drop (and log) them on the real
         # result, so only this throwaway candidate is cleaned silently here.
         _clear_narp_trans_site_for_candidate(candidate)
@@ -4669,6 +4666,50 @@ _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = _with_anohm_drop_del
 )
 
 
+def _rename_roughness_sublayer_alias(cfg: dict) -> None:
+    """Rewrite the two pre-dev31 names for method 1 on a detached document."""
+    model = cfg.get("model")
+    physics = model.get("physics") if isinstance(model, dict) else None
+    if not isinstance(physics, dict):
+        return
+    entry = physics.get("roughness_sublayer")
+    raw = _unwrap_scalar(entry)
+    if not isinstance(raw, str) or raw.strip().lower() not in {"rst", "t19"}:
+        return
+    canonical = "HF08"
+    if isinstance(entry, dict):
+        entry["value"] = canonical
+    else:
+        physics["roughness_sublayer"] = canonical
+    _log(
+        f"[yaml-upgrade]   renamed model.physics.roughness_sublayer "
+        f"{raw!r} -> {canonical!r}"
+    )
+
+
+def _with_hf08_delta(handler):
+    @wraps(handler)
+    def migrate(cfg, *, migration_context=None):
+        cfg = apply_migration_handler(
+            handler, _detached(cfg), migration_context=migration_context
+        )
+        _rename_roughness_sublayer_alias(cfg)
+        return cfg
+
+    return migrate
+
+
+# Preserve historical targets. Current-labelled files must pass the current
+# parser without rewriting retired selector names.
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+        _HANDLERS[_source, "2026.6.dev30"] = _handler
+        _HANDLERS[_source, _target] = _with_hf08_delta(_handler)
+_prev_same_version = _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
+_HANDLERS["2026.6.dev30", "2026.6.dev30"] = _prev_same_version
+_HANDLERS["2026.6.dev30", CURRENT_SCHEMA_VERSION] = _with_hf08_delta(_prev_same_version)
+
+
 def _propagate_2025_10_wallx1_to_roof(cfg: dict) -> dict:
     """Copy 2025.10 ``building_archetype.Wallx1`` to ``Roofx1`` when absent (gh#2742).
 
@@ -5217,7 +5258,9 @@ def _resolve_handler_chain(
     if from_schema == to_schema and to_schema in _PACKAGE_TO_SCHEMA.values():
         return
     if from_schema == "0.0" and to_schema == CURRENT_SCHEMA_VERSION:
-        yield (from_schema, to_schema), _HANDLERS[to_schema, to_schema]
+        # Legacy version/config_version files used the same raw checks as
+        # dev30. They too can carry the old names for roughness_sublayer.
+        yield (from_schema, to_schema), _HANDLERS["2026.6.dev30", to_schema]
         return
     if (from_schema, to_schema) in _HANDLERS:
         yield (from_schema, to_schema), _HANDLERS[from_schema, to_schema]

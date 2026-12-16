@@ -130,7 +130,7 @@ fn aerodynamic_selectors_asymmetric_valid_alternatives_reach_proper_receivers() 
             [
                 "{value: go99}",
                 "{value: vg00}",
-                "{value: t19}",
+                "{value: HF08}",
                 "{value: none}",
             ],
             [4, 3, 1, 0],

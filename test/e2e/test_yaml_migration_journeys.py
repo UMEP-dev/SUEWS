@@ -270,6 +270,7 @@ class TestYamlMigrationJourneys:
         _validate(journey, migration_workspace, output)
 
     @staticmethod
+    @pytest.mark.medium
     def test_unsigned_unknown_origin_is_inspected_and_validated_in_place(
         journey, migration_workspace, installed_sample
     ):

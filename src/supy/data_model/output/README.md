@@ -113,8 +113,10 @@ reference and lists the supported `follow`, `utc`, `local_standard_time`, and
 `daylight` policies.
 
 `output_contract_json_schema()` returns the JSON Schema for this in-memory
-catalogue. Each published version stores `catalogue.json`,
-`catalogue.schema.json`, and `manifest.json` under `artefacts/<version>/`.
+catalogue. Each registered version, frozen release or development version
+(`X.Y.Z-dev.N`, see `dev-ref/schema/data_interface_versioning.rst`), stores
+`catalogue.json`, `catalogue.schema.json`, and `manifest.json` under
+`artefacts/<version>/`.
 `OUTPUT_VERSIONS` records the SHA-256 digest of the exact canonical manifest
 bytes, which in turn contain the catalogue and schema digests.
 

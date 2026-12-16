@@ -1306,16 +1306,24 @@ def test_development_contract_version_is_read_as_a_label(
     ds_same = tmp_path / "same" / "site_SUEWS_output.parquet"
     ds_same.mkdir(parents=True)
     monkeypatch.setattr(metadata_module, "CURRENT_OUTPUT_VERSION", "4.1.0-dev.1")
-    write_output_parquet(_make_balanced_frame(ts1), ds_same / "part-2012-001.parquet", 300)
-    write_output_parquet(_make_balanced_frame(ts2), ds_same / "part-2012-002.parquet", 300)
+    write_output_parquet(
+        _make_balanced_frame(ts1), ds_same / "part-2012-001.parquet", 300
+    )
+    write_output_parquet(
+        _make_balanced_frame(ts2), ds_same / "part-2012-002.parquet", 300
+    )
     rc, env = _invoke_cli(["summarise", str(ds_same), "--variables", "QH"])
     assert rc == 0, env
 
     ds_mixed = tmp_path / "mixed" / "site_SUEWS_output.parquet"
     ds_mixed.mkdir(parents=True)
-    write_output_parquet(_make_balanced_frame(ts1), ds_mixed / "part-2012-001.parquet", 300)
+    write_output_parquet(
+        _make_balanced_frame(ts1), ds_mixed / "part-2012-001.parquet", 300
+    )
     monkeypatch.setattr(metadata_module, "CURRENT_OUTPUT_VERSION", "4.1.0-dev.2")
-    write_output_parquet(_make_balanced_frame(ts2), ds_mixed / "part-2012-002.parquet", 300)
+    write_output_parquet(
+        _make_balanced_frame(ts2), ds_mixed / "part-2012-002.parquet", 300
+    )
     rc, env = _invoke_cli(["summarise", str(ds_mixed), "--variables", "QH"])
     assert rc == 1 and env["status"] == "error"
     assert "output_contract_version" in env["errors"][0]["message"]

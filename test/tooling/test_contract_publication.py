@@ -1339,8 +1339,12 @@ def test_write_forcing_published_snapshot_development_version_is_mutable(
     snap_root = fake_repo / "src/supy/data_model/contract_artefacts/forcing"
 
     digest = write_forcing_published_snapshot("2.2.0-dev.1", fake_repo)
-    (snap_root / "2.2.0-dev.1/catalogue.schema.json").write_bytes(b"{}\n")
+    dev_dir = snap_root / "2.2.0-dev.1"
+    original = {p.name: p.read_bytes() for p in dev_dir.iterdir()}
+    (dev_dir / "catalogue.schema.json").write_bytes(b"{}\n")
+    (dev_dir / "stray.json").write_bytes(b"{}\n")
     assert write_forcing_published_snapshot("2.2.0-dev.1", fake_repo) == digest
+    assert {p.name: p.read_bytes() for p in dev_dir.iterdir()} == original
 
     write_forcing_published_snapshot("2.2.0-dev.2", fake_repo)
     assert sorted(p.name for p in snap_root.iterdir()) == ["2.2.0-dev.2"]
@@ -1355,12 +1359,24 @@ def test_write_forcing_published_snapshot_development_version_is_mutable(
 def test_development_version_is_reported_but_never_published(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Show a development output version in info; publish only frozen releases."""
+    """Show a development version in info; publish only frozen releases."""
     dev_version = "9.0.0-dev.1"
     monkeypatch.setattr(
         contracts_mod, "OUTPUT_VERSIONS", {**OUTPUT_VERSIONS, dev_version: _DEV_DIGEST}
     )
     monkeypatch.setattr(contracts_mod, "CURRENT_OUTPUT_VERSION", dev_version)
+    forcing_dev = "9.0.0-dev.4"
+    monkeypatch.setattr(
+        contracts_mod,
+        "FORCING_VERSIONS",
+        {**FORCING_VERSIONS, forcing_dev: _DEV_DIGEST},
+    )
+    monkeypatch.setattr(
+        contracts_mod,
+        "FORCING_PUBLISHED_MANIFEST_DIGESTS",
+        {**FORCING_PUBLISHED_MANIFEST_DIGESTS, forcing_dev: _DEV_DIGEST},
+    )
+    monkeypatch.setattr(contracts_mod, "CURRENT_FORCING_VERSION", forcing_dev)
 
     assert contracts_mod.is_development_contract_version(dev_version)
     assert not contracts_mod.is_development_contract_version(CURRENT_OUTPUT_VERSION)
@@ -1388,6 +1404,14 @@ def test_development_version_is_reported_but_never_published(
         OUTPUT_VERSIONS
     )
     assert not (root / "output" / dev_version).exists()
+    assert not (root / "forcing" / forcing_dev).exists()
+    root_index = json.loads((root / "index.json").read_text(encoding="ascii"))
+    assert root_index["interfaces"]["forcing"]["current_version"] == (
+        CURRENT_FORCING_VERSION
+    )
+    assert root_index["interfaces"]["output"]["current_version"] == (
+        CURRENT_OUTPUT_VERSION
+    )
     assert (root / "output/latest/manifest.json").read_bytes() == (
         root / "output" / CURRENT_OUTPUT_VERSION / "manifest.json"
     ).read_bytes()

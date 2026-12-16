@@ -216,7 +216,7 @@ For a new forcing release:
 
 3. Append the version and digest to ``FORCING_VERSIONS``, then move
    ``CURRENT_FORCING_VERSION`` to the new last entry.
-4. Generate the immutable schema and manifest snapshot for static publication
+4. Generate the schema and manifest snapshot for static publication
    and append the printed manifest digest to
    ``FORCING_PUBLISHED_MANIFEST_DIGESTS`` in ``src/supy/data_model/contracts.py``:
 

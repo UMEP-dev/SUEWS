@@ -82,7 +82,7 @@ def info_cmd(
     base_url: str,
     output_format: str,
 ) -> None:
-    """List published forcing and output contract versions and URLs."""
+    """List forcing and output contract versions, with URLs for published releases."""
     started_at = _now_iso()
     command = "suews contracts info"
     try:

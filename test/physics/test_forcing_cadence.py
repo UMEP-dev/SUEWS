@@ -57,6 +57,7 @@ def _assert_readiness_conflict(report, initial, target):
         assert "update_forcing" in message and "original" in message
 
 
+@pytest.mark.medium
 def test_partial_update_reset_rejects_stale_forcing_before_short_run(
     sample_config_loaded, original_hourly
 ):

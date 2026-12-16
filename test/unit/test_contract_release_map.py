@@ -98,7 +98,9 @@ def test_a_release_must_name_a_frozen_version():
     records = _registry(_record("2027.1.10", "2027-01-10", "2.1.0", "4.1.0"))
     assert _audit(records) == [
         "release 2027.1.10: output contract version 4.1.0 is not a frozen "
-        "version in the version history"
+        "version in the version history",
+        "latest release 2027.1.10 ships output contract version 4.1.0, but the "
+        "last frozen version is 4.0.1",
     ]
 
 
@@ -116,7 +118,24 @@ def test_the_map_never_goes_backwards():
         _record("2027.3.1", "2027-03-01", "2.1.0", "4.0.0"),
     )
     assert _audit(records) == [
-        "output contract goes backwards: 2027.1.10 ships 4.0.1, 2027.3.1 ships 4.0.0"
+        "output contract goes backwards: 2027.1.10 ships 4.0.1, 2027.3.1 ships 4.0.0",
+        "latest release 2027.3.1 ships output contract version 4.0.0, but the "
+        "last frozen version is 4.0.1",
+    ]
+
+
+def test_the_latest_release_ships_the_last_frozen_version():
+    records = _registry(_record("2027.1.10", "2027-01-10", "2.1.0", "4.0.0"))
+    assert _audit(records) == [
+        "latest release 2027.1.10 ships output contract version 4.0.0, but the "
+        "last frozen version is 4.0.1"
+    ]
+
+
+def test_the_map_needs_the_last_release_without_contracts():
+    records = [_record("2027.1.10", "2027-01-10", "2.1.0", "4.0.1")]
+    assert _audit(records) == [
+        "registry has no release '2026.6.5' to date the start of the release map"
     ]
 
 

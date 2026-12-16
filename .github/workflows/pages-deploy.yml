@@ -24,6 +24,7 @@ on:
       - 'docs/**'
       - 'src/supy/data_model/**'
       - 'src/supy/_model_registry/registry.yaml'
+      - 'src/supy/_model_registry/__init__.py'
       - 'scripts/suews/publish_contracts.py'
       - 'scripts/suews/assemble_docs_site.py'
       - 'scripts/suews/check_docs_pdf.py'

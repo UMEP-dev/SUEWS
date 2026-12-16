@@ -1540,3 +1540,64 @@ def test_release_map_is_published_and_validated(
             validate_published_contracts(root, base_url="https://suews.io")
         path.write_bytes(original)
     validate_published_contracts(root, base_url="https://suews.io")
+
+
+def test_standalone_script_reads_the_checkout_registry(tmp_path: Path) -> None:
+    """The standalone publisher's release map comes from the checkout, not installed SuPy."""
+    checkout = tmp_path / "checkout"
+    shutil.copytree(
+        PROJECT_ROOT / "src/supy/data_model",
+        checkout / "src/supy/data_model",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    shutil.copytree(
+        PROJECT_ROOT / "src/supy/_model_registry",
+        checkout / "src/supy/_model_registry",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    (checkout / "scripts/suews").mkdir(parents=True)
+    shutil.copy2(SCRIPT_PATH, checkout / "scripts/suews/publish_contracts.py")
+    forcing = contracts_mod.get_published_contract_version("forcing")
+    output = contracts_mod.get_published_contract_version("output")
+    registry = checkout / "src/supy/_model_registry/registry.yaml"
+    registry.write_text(
+        registry.read_text(encoding="utf-8").replace(
+            "versions:\n",
+            "versions:\n"
+            '  - tag: "2099.1.1"\n'
+            '    released: "2099-01-01"\n'
+            "    schema_version: null\n"
+            '    physics_era: "rust-bridge"\n'
+            '    install_method: "pip"\n'
+            '    reproducibility: "pip-installable"\n'
+            "    reference_source: null\n"
+            "    version_history_anchor: null\n"
+            f'    forcing_contract_version: "{forcing}"\n'
+            f'    output_contract_version: "{output}"\n',
+            1,
+        ),
+        encoding="utf-8",
+    )
+
+    out_dir = tmp_path / "site"
+    build = subprocess.run(
+        [
+            sys.executable,
+            str(checkout / "scripts/suews/publish_contracts.py"),
+            "--output-dir",
+            str(out_dir),
+            "--base-url",
+            "https://suews.io",
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert build.returncode == 0, build.stdout + build.stderr
+    root_index = json.loads((out_dir / "index.json").read_text(encoding="ascii"))
+    assert [rel["supy_release"] for rel in root_index["releases"]] == ["2099.1.1"]
+    # The installed SuPy's registry, read in this process, has no such release.
+    assert "2099.1.1" not in {
+        rel["supy_release"] for rel in contracts_mod.get_contract_releases()
+    }

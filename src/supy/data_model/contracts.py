@@ -319,7 +319,8 @@ def audit_contract_release_map(
     (gh#2908): no release up to ``last_release_without_contracts`` names a
     contract version, since none shipped one; every SuPy release after it
     names one frozen version of each contract; versions never go backwards
-    from one release to the next; and every version frozen after
+    from one release to the next; the latest release ships the last frozen
+    version of each contract; and every version frozen after
     :data:`CONTRACTS_FROZEN_BEFORE_RELEASE_MAP` is shipped by a release, so a
     version is frozen only in a release PR. An empty list means the map is
     consistent.
@@ -382,6 +383,12 @@ def audit_contract_release_map(
                     f"{iface} contract goes backwards: {tag_a} ships {ver_a}, "
                     f"{tag_b} ships {ver_b}"
                 )
+        if shipped and frozen[iface] and shipped[-1][1] != frozen[iface][-1]:
+            problems.append(
+                f"latest release {shipped[-1][0]} ships {iface} contract version "
+                f"{shipped[-1][1]}, but the last frozen version is "
+                f"{frozen[iface][-1]}"
+            )
         first_releases = _first_releases_from(releases, iface)
         baseline = _semver_key(CONTRACTS_FROZEN_BEFORE_RELEASE_MAP[iface])
         for version in frozen[iface]:
@@ -2596,7 +2603,6 @@ def validate_published_contracts(
 __all__ = [
     "ARTEFACT_FILENAMES",
     "BUNDLE_FILENAMES",
-    "CONTRACTS_FROZEN_BEFORE_RELEASE_MAP",
     "CONTRACTS_URL_PATH",
     "CONTRACT_INTERFACES",
     "DEFAULT_BASE_URL",
@@ -2606,7 +2612,6 @@ __all__ = [
     "ContractExportArtefact",
     "ContractInterface",
     "ContractPublicationError",
-    "audit_contract_release_map",
     "canonical_json_bytes",
     "export_contract",
     "forcing_contract_json_schema",

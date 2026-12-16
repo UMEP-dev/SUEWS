@@ -1,4 +1,4 @@
-"""End-to-end engine and data-model guards for BioCO2, OHM/AnOHM, and LAI (#2002)."""
+"""End-to-end engine and data-model guards for BioCO2, OHM, and LAI (#2002)."""
 
 from importlib import import_module
 from importlib.resources import as_file, files
@@ -37,9 +37,6 @@ _SURFACE_MODELS = {
     "water": WaterProperties,
 }
 _OHM_DEFAULT_KEYS = (
-    "ch_anohm",
-    "rho_cp_anohm",
-    "k_anohm",
     "ohm_threshold_summer_winter",
     "ohm_threshold_wet_dry",
 )
@@ -139,10 +136,10 @@ def test_data_model_emits_required_bioco2_ohm_lai_defaults(tmp_path: Path):
     sample_raw["model"]["control"]["output"]["dir"] = str(tmp_path)
     sample_raw["model"]["control"]["start_time"] = None
     sample_raw["model"]["control"]["end_time"] = None
-    sample_raw["model"]["physics"]["storage_heat"] = {"value": 3}
+    sample_raw["model"]["physics"]["storage_heat"] = {"value": 1}
     sample_raw["model"]["physics"]["emissions"] = {"value": 32}
 
-    # Strip all defaulted OHM, AnOHM, BioCO2, and LAI keys from the source YAML
+    # Strip all defaulted OHM, BioCO2, and LAI keys from the source YAML
     # before constructing SUEWSConfig so this exercises actual default emission.
     src_lc = sample_raw["sites"][0]["properties"]["land_cover"]
     for surface in _SURFACE_MODELS:
@@ -179,7 +176,7 @@ def test_data_model_emits_required_bioco2_ohm_lai_defaults(tmp_path: Path):
         assert _unwrap(lai["lai_type"]) == _unwrap(lai_defaults.lai_type)
 
     # Confirm the default-emitted resolved YAML loads and runs cleanly in
-    # suews-engine under active AnOHM (storage_heat=3) and general BioCO2 (32).
+    # suews-engine under active OHM (storage_heat=1) and general BioCO2 (32).
     forcing_name = _unwrap(sample_raw["model"]["control"]["forcing"]["file"])
     forcing_lines = [
         line
@@ -236,13 +233,6 @@ def test_data_model_emits_required_bioco2_ohm_lai_defaults(tmp_path: Path):
             None,
             ("evetr", "ohm_threshold_summer_winter"),
             "properties.land_cover.evetr.ohm_threshold_summer_winter",
-        ),
-        (
-            2,
-            3,
-            None,
-            ("evetr", "ch_anohm"),
-            "properties.land_cover.evetr.ch_anohm",
         ),
         (
             2,
@@ -398,11 +388,8 @@ def test_engine_accepts_omitted_inactive_fields_across_daily_update(tmp_path: Pa
                 "min_res_bioco2",
             ):
                 lc[surface].pop(key, None)
-        # StorageHeatMethod=1: AnOHM fields are unused, and paved/bldgs/water
-        # skip ohm_threshold_wet_dry in OHM_coef_surface.
-        for surface in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"):
-            for key in ("ch_anohm", "rho_cp_anohm", "k_anohm"):
-                lc[surface].pop(key, None)
+        # StorageHeatMethod=1: paved/bldgs/water skip ohm_threshold_wet_dry
+        # in OHM_coef_surface.
         for surface in ("paved", "bldgs", "water"):
             lc[surface].pop("ohm_threshold_wet_dry", None)
         # laimethod=0: calculate_lai is skipped, so lai_power and lai_type are unused.
@@ -496,16 +483,13 @@ def _run_engine_output(engine_bin: Path, config_path: Path) -> pd.DataFrame:
 
 
 def test_engine_accepts_omitted_ohm_under_observed_qs(tmp_path: Path):
-    """Standalone ``suews-engine`` accepts omitted OHM and AnOHM fields under ``storage_heat=0``."""
+    """Standalone ``suews-engine`` accepts omitted OHM fields under ``storage_heat=0``."""
     engine_bin = _locate_suews_engine()
 
     def mutate(doc: dict):
         lc = doc["sites"][0]["properties"]["land_cover"]
         for surface in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"):
             for key in (
-                "ch_anohm",
-                "rho_cp_anohm",
-                "k_anohm",
                 "ohm_threshold_summer_winter",
                 "ohm_threshold_wet_dry",
                 "ohm_coef",

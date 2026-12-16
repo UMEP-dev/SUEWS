@@ -3,8 +3,8 @@ use crate::error::BridgeError;
 use crate::ffi;
 use crate::ohm_coef_lc::OhmCoefLc;
 
-pub const OHM_PRM_FLAT_LEN: usize = 17;
-pub const OHM_PRM_SCHEMA_VERSION: u32 = 1;
+pub const OHM_PRM_FLAT_LEN: usize = 14;
+pub const OHM_PRM_SCHEMA_VERSION: u32 = 2;
 
 pub type OhmPrmSchema = crate::codec::SimpleSchema;
 
@@ -12,9 +12,6 @@ pub type OhmPrmValuesPayload = ValuesPayload;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct OhmPrm {
-    pub chanohm: f64,
-    pub cpanohm: f64,
-    pub kkanohm: f64,
     pub ohm_threshold_summer_winter: f64,
     pub ohm_threshold_wet_dry: f64,
     pub ohm_coef_lc: [OhmCoefLc; 3],
@@ -23,9 +20,6 @@ pub struct OhmPrm {
 impl Default for OhmPrm {
     fn default() -> Self {
         Self {
-            chanohm: 0.0,
-            cpanohm: 0.0,
-            kkanohm: 0.0,
             ohm_threshold_summer_winter: 0.0,
             ohm_threshold_wet_dry: 0.0,
             ohm_coef_lc: [
@@ -42,27 +36,18 @@ impl OhmPrm {
         validate_flat_len(flat, OHM_PRM_FLAT_LEN)?;
 
         Ok(Self {
-            chanohm: flat[0],
-            cpanohm: flat[1],
-            kkanohm: flat[2],
-            ohm_threshold_summer_winter: flat[3],
-            ohm_threshold_wet_dry: flat[4],
+            ohm_threshold_summer_winter: flat[0],
+            ohm_threshold_wet_dry: flat[1],
             ohm_coef_lc: [
-                OhmCoefLc::from_flat(&flat[5..9])?,
-                OhmCoefLc::from_flat(&flat[9..13])?,
-                OhmCoefLc::from_flat(&flat[13..17])?,
+                OhmCoefLc::from_flat(&flat[2..6])?,
+                OhmCoefLc::from_flat(&flat[6..10])?,
+                OhmCoefLc::from_flat(&flat[10..14])?,
             ],
         })
     }
 
     pub fn to_flat(&self) -> Vec<f64> {
-        let mut out = vec![
-            self.chanohm,
-            self.cpanohm,
-            self.kkanohm,
-            self.ohm_threshold_summer_winter,
-            self.ohm_threshold_wet_dry,
-        ];
+        let mut out = vec![self.ohm_threshold_summer_winter, self.ohm_threshold_wet_dry];
         out.extend(self.ohm_coef_lc[0].to_flat());
         out.extend(self.ohm_coef_lc[1].to_flat());
         out.extend(self.ohm_coef_lc[2].to_flat());
@@ -91,9 +76,6 @@ impl StateCodec for OhmPrm {
 
 pub fn ohm_prm_field_names() -> Vec<String> {
     vec![
-        "chanohm".to_string(),
-        "cpanohm".to_string(),
-        "kkanohm".to_string(),
         "ohm_threshsw".to_string(),
         "ohm_threshwd".to_string(),
         "ohm_coef_lc_1.summer_dry".to_string(),

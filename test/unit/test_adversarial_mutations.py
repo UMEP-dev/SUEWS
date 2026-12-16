@@ -1656,7 +1656,8 @@ def test_wrapped_array_collector_covers_required_arrays() -> None:
     )
     missing = [p for p in required_array_leaves if p not in leaf_paths]
     assert not missing, f"Leaf collector missed wrapped/plain array elements: {missing}"
-    assert len(leaf_paths) >= 1100
+    # 1100 before the 21 AnOHM land-cover leaves were retired (gh#2907).
+    assert len(leaf_paths) >= 1079
 
 
 def test_expected_emitted_defaults_match_pydantic_schema() -> None:
@@ -2846,12 +2847,13 @@ def test_exhaustive_cells_cover_every_anchor_and_ledger_entry() -> None:
     covered_slices: set[tuple[str, str, str]] = set()
     total_evals = 0
 
-    # ACT / ASSERT 1: every anchor exposes >= 1,100 scalar leaves across all 3 mutations.
+    # ACT / ASSERT 1: every anchor exposes >= 1,079 scalar leaves across all 3 mutations
+    # (1,100 before the 21 AnOHM land-cover leaves were retired, gh#2907).
     for anchor_name in ANCHOR_NAMES:
         leaves = _collect_scalar_leaves(
             build_anchor_dict(anchor_name), thin_profiles=True
         )
-        assert len(leaves) >= 1100
+        assert len(leaves) >= 1079
         total_evals += len(leaves) * len(MUTATIONS)
 
         leaf_paths = [_format_path(steps) for steps in leaves]
@@ -2866,8 +2868,9 @@ def test_exhaustive_cells_cover_every_anchor_and_ledger_entry() -> None:
                     covered_slices.add((entry["id"], anchor_name, mutation))
 
     # Total across 6 anchors x 3 mutations (20,079 before retiring 6 cross-facet
-    # BuildingLayer optical leaves under #2085 => -108 cells).
-    assert total_evals >= 19892
+    # BuildingLayer optical leaves under #2085 => -108 cells; 19,892 before
+    # retiring the 21 AnOHM land-cover leaves under #2907 => -378 cells).
+    assert total_evals >= 19514
 
     # ASSERT 2: every (entry, anchor, mutation) slice in known_mutation_gaps.json is hit.
     expected_slices = {
@@ -2983,7 +2986,7 @@ def test_exhaustive_all_leaf_mutation_matrix(
     )
 
     # ASSERT
-    assert len(all_leaves) >= 1100
+    assert len(all_leaves) >= 1079
     assert report.ok, (
         f"[{anchor_name}/{mutation}] ({len(results)} evals)\n{report.format_failure()}"
     )

@@ -6,9 +6,9 @@
 //! - **Canonical surface order**: [`NSURF`] (`7`) and [`SURFACE_NAMES`]
 //!   (`paved`, `bldg`, `evetr`, `dectr`, `grass`, `bsoil`, `water`), shared
 //!   across parameter and state codecs.
-//! - **`OhmState` codec (schema v4)**: marshals Fortran `OHM_STATE`, including
-//!   per-surface dynamic OHM coefficients, the DyOHM start-up flags and
-//!   ANOHM rolling-window buffers (`ANOHM_MAX_SAMPLES = 48`).
+//! - **`OhmState` codec (schema v5)**: marshals Fortran `OHM_STATE`, including
+//!   per-surface dynamic OHM coefficients and the DyOHM start-up flags. v5
+//!   dropped the AnOHM rolling-window buffers when AnOHM was retired (gh#2907).
 //! - **Solar geometry (`sunposition_calc`, `physics`-gated)**: thin FFI wrapper
 //!   around `module_phys_narp::NARP_cal_SunPosition`.
 
@@ -22,14 +22,10 @@ use std::collections::BTreeMap;
 
 /// Number of SUEWS surface land-cover types (`paved` through `water`).
 pub const NSURF: usize = 7;
-/// Maximum number of samples held in each ANOHM rolling-window buffer.
-pub const ANOHM_MAX_SAMPLES: usize = 48;
-/// Flat buffer length of the pre-AnOHM `OHM_STATE` base section.
-pub const OHM_STATE_BASE_LEN: usize = 54;
-/// Current flat buffer length of schema-version-4 `OHM_STATE` payloads.
-pub const OHM_STATE_FLAT_LEN: usize = OHM_STATE_BASE_LEN + 5 + 14 * ANOHM_MAX_SAMPLES + 3 * NSURF;
+/// Current flat buffer length of schema-version-5 `OHM_STATE` payloads.
+pub const OHM_STATE_FLAT_LEN: usize = 54;
 /// Current schema version for [`OhmState`], matching `c_api/ohm.f95`.
-pub const OHM_STATE_SCHEMA_VERSION: u32 = 4;
+pub const OHM_STATE_SCHEMA_VERSION: u32 = 5;
 /// Canonical ordered names of the 7 SUEWS land-cover surfaces.
 pub const SURFACE_NAMES: [&str; NSURF] =
     ["paved", "bldg", "evetr", "dectr", "grass", "bsoil", "water"];
@@ -68,28 +64,6 @@ pub struct OhmState {
     // in this run; `dyn_a1`..`dyn_a3` have been computed.
     pub t2_prev_ready: bool,
     pub dyn_coef_ready: bool,
-    pub anohm_working_day: i32,
-    pub anohm_working_count: i32,
-    pub anohm_working_t_hr: [f64; ANOHM_MAX_SAMPLES],
-    pub anohm_working_sd: [f64; ANOHM_MAX_SAMPLES],
-    pub anohm_working_ta: [f64; ANOHM_MAX_SAMPLES],
-    pub anohm_working_rh: [f64; ANOHM_MAX_SAMPLES],
-    pub anohm_working_pres: [f64; ANOHM_MAX_SAMPLES],
-    pub anohm_working_ws: [f64; ANOHM_MAX_SAMPLES],
-    pub anohm_working_ah: [f64; ANOHM_MAX_SAMPLES],
-    pub anohm_coeff_day: i32,
-    pub anohm_coeff_count: i32,
-    pub anohm_coeff_ready: bool,
-    pub anohm_coeff_t_hr: [f64; ANOHM_MAX_SAMPLES],
-    pub anohm_coeff_sd: [f64; ANOHM_MAX_SAMPLES],
-    pub anohm_coeff_ta: [f64; ANOHM_MAX_SAMPLES],
-    pub anohm_coeff_rh: [f64; ANOHM_MAX_SAMPLES],
-    pub anohm_coeff_pres: [f64; ANOHM_MAX_SAMPLES],
-    pub anohm_coeff_ws: [f64; ANOHM_MAX_SAMPLES],
-    pub anohm_coeff_ah: [f64; ANOHM_MAX_SAMPLES],
-    pub anohm_a1_surf: [f64; NSURF],
-    pub anohm_a2_surf: [f64; NSURF],
-    pub anohm_a3_surf: [f64; NSURF],
 }
 
 impl Default for OhmState {
@@ -113,58 +87,8 @@ impl Default for OhmState {
             iter_safe: false,
             t2_prev_ready: false,
             dyn_coef_ready: false,
-            anohm_working_day: -999,
-            anohm_working_count: 0,
-            anohm_working_t_hr: [-999.0; ANOHM_MAX_SAMPLES],
-            anohm_working_sd: [-999.0; ANOHM_MAX_SAMPLES],
-            anohm_working_ta: [-999.0; ANOHM_MAX_SAMPLES],
-            anohm_working_rh: [-999.0; ANOHM_MAX_SAMPLES],
-            anohm_working_pres: [-999.0; ANOHM_MAX_SAMPLES],
-            anohm_working_ws: [-999.0; ANOHM_MAX_SAMPLES],
-            anohm_working_ah: [-999.0; ANOHM_MAX_SAMPLES],
-            anohm_coeff_day: -999,
-            anohm_coeff_count: 0,
-            anohm_coeff_ready: false,
-            anohm_coeff_t_hr: [-999.0; ANOHM_MAX_SAMPLES],
-            anohm_coeff_sd: [-999.0; ANOHM_MAX_SAMPLES],
-            anohm_coeff_ta: [-999.0; ANOHM_MAX_SAMPLES],
-            anohm_coeff_rh: [-999.0; ANOHM_MAX_SAMPLES],
-            anohm_coeff_pres: [-999.0; ANOHM_MAX_SAMPLES],
-            anohm_coeff_ws: [-999.0; ANOHM_MAX_SAMPLES],
-            anohm_coeff_ah: [-999.0; ANOHM_MAX_SAMPLES],
-            anohm_a1_surf: [-999.0; NSURF],
-            anohm_a2_surf: [-999.0; NSURF],
-            anohm_a3_surf: [-999.0; NSURF],
         }
     }
-}
-
-fn decode_int(value: f64) -> Result<i32, BridgeError> {
-    if !value.is_finite() {
-        return Err(BridgeError::BadState);
-    }
-
-    let rounded = value.round();
-    if (value - rounded).abs() > 1.0e-9 || rounded < i32::MIN as f64 || rounded > i32::MAX as f64 {
-        return Err(BridgeError::BadState);
-    }
-
-    Ok(rounded as i32)
-}
-
-fn decode_sample_count(value: f64) -> Result<i32, BridgeError> {
-    let count = decode_int(value)?;
-    if !(0..=ANOHM_MAX_SAMPLES as i32).contains(&count) {
-        return Err(BridgeError::BadState);
-    }
-    Ok(count)
-}
-
-fn take_array<const N: usize>(flat: &[f64], idx: &mut usize) -> [f64; N] {
-    let mut values = [0.0; N];
-    values.copy_from_slice(&flat[*idx..*idx + N]);
-    *idx += N;
-    values
 }
 
 impl OhmState {
@@ -215,37 +139,6 @@ impl OhmState {
         state.iter_safe = next() >= 0.5;
         state.t2_prev_ready = next() >= 0.5;
         state.dyn_coef_ready = next() >= 0.5;
-        debug_assert_eq!(idx, OHM_STATE_BASE_LEN);
-
-        state.anohm_working_day = decode_int(flat[idx])?;
-        idx += 1;
-        state.anohm_working_count = decode_sample_count(flat[idx])?;
-        idx += 1;
-        state.anohm_working_t_hr = take_array(flat, &mut idx);
-        state.anohm_working_sd = take_array(flat, &mut idx);
-        state.anohm_working_ta = take_array(flat, &mut idx);
-        state.anohm_working_rh = take_array(flat, &mut idx);
-        state.anohm_working_pres = take_array(flat, &mut idx);
-        state.anohm_working_ws = take_array(flat, &mut idx);
-        state.anohm_working_ah = take_array(flat, &mut idx);
-
-        state.anohm_coeff_day = decode_int(flat[idx])?;
-        idx += 1;
-        state.anohm_coeff_count = decode_sample_count(flat[idx])?;
-        idx += 1;
-        state.anohm_coeff_ready = flat[idx] >= 0.5;
-        idx += 1;
-        state.anohm_coeff_t_hr = take_array(flat, &mut idx);
-        state.anohm_coeff_sd = take_array(flat, &mut idx);
-        state.anohm_coeff_ta = take_array(flat, &mut idx);
-        state.anohm_coeff_rh = take_array(flat, &mut idx);
-        state.anohm_coeff_pres = take_array(flat, &mut idx);
-        state.anohm_coeff_ws = take_array(flat, &mut idx);
-        state.anohm_coeff_ah = take_array(flat, &mut idx);
-        state.anohm_a1_surf = take_array(flat, &mut idx);
-        state.anohm_a2_surf = take_array(flat, &mut idx);
-        state.anohm_a3_surf = take_array(flat, &mut idx);
-
         debug_assert_eq!(idx, OHM_STATE_FLAT_LEN);
         Ok(state)
     }
@@ -273,30 +166,6 @@ impl OhmState {
         flat.push(if self.iter_safe { 1.0 } else { 0.0 });
         flat.push(if self.t2_prev_ready { 1.0 } else { 0.0 });
         flat.push(if self.dyn_coef_ready { 1.0 } else { 0.0 });
-
-        flat.push(self.anohm_working_day as f64);
-        flat.push(self.anohm_working_count as f64);
-        flat.extend_from_slice(&self.anohm_working_t_hr);
-        flat.extend_from_slice(&self.anohm_working_sd);
-        flat.extend_from_slice(&self.anohm_working_ta);
-        flat.extend_from_slice(&self.anohm_working_rh);
-        flat.extend_from_slice(&self.anohm_working_pres);
-        flat.extend_from_slice(&self.anohm_working_ws);
-        flat.extend_from_slice(&self.anohm_working_ah);
-
-        flat.push(self.anohm_coeff_day as f64);
-        flat.push(self.anohm_coeff_count as f64);
-        flat.push(if self.anohm_coeff_ready { 1.0 } else { 0.0 });
-        flat.extend_from_slice(&self.anohm_coeff_t_hr);
-        flat.extend_from_slice(&self.anohm_coeff_sd);
-        flat.extend_from_slice(&self.anohm_coeff_ta);
-        flat.extend_from_slice(&self.anohm_coeff_rh);
-        flat.extend_from_slice(&self.anohm_coeff_pres);
-        flat.extend_from_slice(&self.anohm_coeff_ws);
-        flat.extend_from_slice(&self.anohm_coeff_ah);
-        flat.extend_from_slice(&self.anohm_a1_surf);
-        flat.extend_from_slice(&self.anohm_a2_surf);
-        flat.extend_from_slice(&self.anohm_a3_surf);
 
         flat
     }
@@ -370,12 +239,6 @@ pub fn ohm_state_field_names() -> Vec<String> {
         }
     }
 
-    fn push_indexed_fields(names: &mut Vec<String>, prefix: &str, len: usize) {
-        for idx in 1..=len {
-            names.push(format!("{prefix}.{idx}"));
-        }
-    }
-
     let mut names = Vec::with_capacity(OHM_STATE_FLAT_LEN);
 
     names.push("qn_av".to_string());
@@ -399,29 +262,6 @@ pub fn ohm_state_field_names() -> Vec<String> {
     names.push("iter_safe".to_string());
     names.push("t2_prev_ready".to_string());
     names.push("dyn_coef_ready".to_string());
-    names.push("anohm_working_day".to_string());
-    names.push("anohm_working_count".to_string());
-    push_indexed_fields(&mut names, "anohm_working_t_hr", ANOHM_MAX_SAMPLES);
-    push_indexed_fields(&mut names, "anohm_working_sd", ANOHM_MAX_SAMPLES);
-    push_indexed_fields(&mut names, "anohm_working_ta", ANOHM_MAX_SAMPLES);
-    push_indexed_fields(&mut names, "anohm_working_rh", ANOHM_MAX_SAMPLES);
-    push_indexed_fields(&mut names, "anohm_working_pres", ANOHM_MAX_SAMPLES);
-    push_indexed_fields(&mut names, "anohm_working_ws", ANOHM_MAX_SAMPLES);
-    push_indexed_fields(&mut names, "anohm_working_ah", ANOHM_MAX_SAMPLES);
-
-    names.push("anohm_coeff_day".to_string());
-    names.push("anohm_coeff_count".to_string());
-    names.push("anohm_coeff_ready".to_string());
-    push_indexed_fields(&mut names, "anohm_coeff_t_hr", ANOHM_MAX_SAMPLES);
-    push_indexed_fields(&mut names, "anohm_coeff_sd", ANOHM_MAX_SAMPLES);
-    push_indexed_fields(&mut names, "anohm_coeff_ta", ANOHM_MAX_SAMPLES);
-    push_indexed_fields(&mut names, "anohm_coeff_rh", ANOHM_MAX_SAMPLES);
-    push_indexed_fields(&mut names, "anohm_coeff_pres", ANOHM_MAX_SAMPLES);
-    push_indexed_fields(&mut names, "anohm_coeff_ws", ANOHM_MAX_SAMPLES);
-    push_indexed_fields(&mut names, "anohm_coeff_ah", ANOHM_MAX_SAMPLES);
-    push_surface_fields(&mut names, "anohm_a1_surf");
-    push_surface_fields(&mut names, "anohm_a2_surf");
-    push_surface_fields(&mut names, "anohm_a3_surf");
 
     debug_assert_eq!(names.len(), OHM_STATE_FLAT_LEN);
     names
@@ -565,7 +405,7 @@ mod tests {
         );
         assert_eq!(
             names.last().expect("field list should not be empty"),
-            "anohm_a3_surf.water"
+            "dyn_coef_ready"
         );
     }
 
@@ -574,9 +414,9 @@ mod tests {
         let mut state =
             ohm_state_default_from_fortran().expect("default state should be available");
         assert!(!state.iter_safe);
-        state.anohm_a1_surf = [0.11, 0.12, 0.13, 0.14, 0.15, 0.16, 0.17];
-        state.anohm_a2_surf = [0.21, 0.22, 0.23, 0.24, 0.25, 0.26, 0.27];
-        state.anohm_a3_surf = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
+        state.dyn_a1 = [0.11, 0.12, 0.13, 0.14, 0.15, 0.16, 0.17];
+        state.dyn_a2 = [0.21, 0.22, 0.23, 0.24, 0.25, 0.26, 0.27];
+        state.dyn_a3 = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
 
         let flat = state.to_flat();
         let state2 = OhmState::from_flat(&flat).expect("flat roundtrip should succeed");
@@ -624,16 +464,16 @@ mod tests {
     fn values_payload_roundtrip_and_version_guard() {
         let mut state =
             ohm_state_default_from_fortran().expect("default state should be available");
-        state.anohm_a1_surf = [0.31, 0.32, 0.33, 0.34, 0.35, 0.36, 0.37];
-        state.anohm_a2_surf = [0.41, 0.42, 0.43, 0.44, 0.45, 0.46, 0.47];
-        state.anohm_a3_surf = [11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0];
+        state.dyn_a1 = [0.31, 0.32, 0.33, 0.34, 0.35, 0.36, 0.37];
+        state.dyn_a2 = [0.41, 0.42, 0.43, 0.44, 0.45, 0.46, 0.47];
+        state.dyn_a3 = [11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0];
         let payload = ohm_state_to_values_payload(&state);
         let recovered =
             ohm_state_from_values_payload(&payload).expect("payload decode should work");
         assert_eq!(state, recovered);
-        assert_eq!(recovered.anohm_a1_surf, state.anohm_a1_surf);
-        assert_eq!(recovered.anohm_a2_surf, state.anohm_a2_surf);
-        assert_eq!(recovered.anohm_a3_surf, state.anohm_a3_surf);
+        assert_eq!(recovered.dyn_a1, state.dyn_a1);
+        assert_eq!(recovered.dyn_a2, state.dyn_a2);
+        assert_eq!(recovered.dyn_a3, state.dyn_a3);
 
         let bad_payload = OhmStateValuesPayload {
             schema_version: OHM_STATE_SCHEMA_VERSION + 1,
@@ -646,7 +486,12 @@ mod tests {
 
     #[test]
     fn values_payload_rejects_legacy_versions() {
-        for (schema_version, len) in [(1_u32, 53_usize), (2_u32, OHM_STATE_FLAT_LEN + 1)] {
+        // v4 carried the AnOHM rolling-window buffers (gh#2907): 54 + 5 + 14 * 48 + 3 * 7.
+        for (schema_version, len) in [
+            (1_u32, 53_usize),
+            (2_u32, OHM_STATE_FLAT_LEN + 1),
+            (4_u32, 752_usize),
+        ] {
             let payload = OhmStateValuesPayload {
                 schema_version,
                 values: vec![0.0_f64; len],
@@ -669,15 +514,5 @@ mod tests {
         let long = vec![0.0_f64; OHM_STATE_FLAT_LEN + 1];
         let err = OhmState::from_flat(&long).expect_err("long payload should fail");
         assert_eq!(err, BridgeError::BadBuffer);
-    }
-
-    #[test]
-    fn from_flat_rejects_anohm_count_outside_buffer() {
-        let state = ohm_state_default_from_fortran().expect("default state should be available");
-        let mut flat = state.to_flat();
-        flat[OHM_STATE_BASE_LEN + 1] = (ANOHM_MAX_SAMPLES + 1) as f64;
-
-        let err = OhmState::from_flat(&flat).expect_err("oversized sample count should fail");
-        assert_eq!(err, BridgeError::BadState);
     }
 }

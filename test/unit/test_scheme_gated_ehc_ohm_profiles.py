@@ -643,7 +643,7 @@ def test_inactive_ohm_relaxes_ohm_inc_qf(
         cfg.validate_for_engine()
 
 
-@pytest.mark.parametrize("active_sh", [1, 3, 6, 8])
+@pytest.mark.parametrize("active_sh", [1, 6, 8])
 def test_active_ohm_and_standalone_enforce_ohm_inc_qf(
     sample_dict: dict, active_sh: int
 ) -> None:

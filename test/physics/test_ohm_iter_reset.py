@@ -1,11 +1,10 @@
-"""Regression tests for OHM_STATE iteration reset, unaliasing, AnOHM, and DyOHM.
+"""Regression tests for OHM_STATE iteration reset, unaliasing, and DyOHM.
 
 Setting ``OHM_STATE%iter_safe = .FALSE.`` ensures running-mean net radiation
 histories (``OHM_dqndt_cal``) and daily running averages/coefficients in
-AnOHM and DyOHM advance once per converged timestep rather than once per inner
-surface-temperature pass. Companion fixes remove illegal Fortran 2018
-``INTENT(IN)``/``INTENT(OUT)`` aliasing at ``CALL OHM`` and ``CALL AnOHM``,
-and pass ``dqndt_next`` into ``OHM_QS_cal`` inside ``AnOHM``. DyOHM derives
+DyOHM advance once per converged timestep rather than once per inner
+surface-temperature pass. A companion fix removes illegal Fortran 2018
+``INTENT(IN)``/``INTENT(OUT)`` aliasing at ``CALL OHM``. DyOHM derives
 its midnight update from the timer and keeps no step-to-step flag of its own
 (gh#2333).
 """
@@ -207,30 +206,6 @@ def _set_uniform_ohm_coefficients(
             regime_coef.a3.value = a3
 
 
-def _areal_anohm_coefficients(
-    config: SUEWSConfig, ohm_state: dict
-) -> tuple[float, float, float]:
-    """Return areal-weighted AnOHM ``(a1, a2, a3)`` from checkpoint surface coefficients."""
-    lc = config.sites[0].properties.land_cover
-    sfr = np.array(
-        [
-            float(getattr(lc, name).sfr.value)
-            for name in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
-        ],
-        dtype=float,
-    )
-    surf_names = ("paved", "bldg", "evetr", "dectr", "grass", "bsoil", "water")
-    return tuple(
-        float(
-            np.dot(
-                sfr,
-                [ohm_state[f"anohm_{coeff}_surf.{name}"] for name in surf_names],
-            )
-        )
-        for coeff in ("a1", "a2", "a3")
-    )
-
-
 @pytest.mark.core
 def test_ohm_dqndt_single_pass_consistency(short_sample_yaml_path):
     """Multi-iteration OHM ``dqndt`` and ``QS`` must match single-pass recurrence on converged ``QN``."""
@@ -274,72 +249,8 @@ def test_ohm_dqndt_single_pass_consistency(short_sample_yaml_path):
 
 
 @pytest.mark.core
-def test_anohm_uses_updated_dqndt_next_and_commits_cleanly():
-    """AnOHM must feed freshly computed ``dqndt_next`` into ``OHM_QS_cal`` and commit daily samples once."""
-    sim_template = sp.SUEWSSimulation.from_sample_data()
-    cfg = copy.deepcopy(sim_template.config)
-    cfg.model.physics.net_radiation = 3
-    cfg.model.physics.storage_heat = StorageHeatMethod.ANOHM
-    cfg.model.physics.ohm_inc_qf = 0
-
-    # End at 2012-01-03 23:55 (id=3) so the final checkpoint holds day 3's live
-    # AnOHM coefficients and all 24 on-the-hour samples accumulated on day 3.
-    sim, df_out = _run_config(
-        cfg, sim_template.forcing.df.iloc[: TIMESTEPS_PER_DAY * 3 - 1].copy()
-    )
-    qn = df_out.loc[1, ("SUEWS", "QN")].to_numpy(dtype=float)
-    qs = df_out.loc[1, ("SUEWS", "QS")].to_numpy(dtype=float)
-    _, dqndt_single, qn_av_final, dqndt_final = _ohm_dqndt_single_pass_series(
-        qn, tstep=300
-    )
-
-    np.testing.assert_allclose(
-        df_out.loc[1, ("debug", "dqndt")].to_numpy(dtype=float),
-        dqndt_single,
-        rtol=1.0e-10,
-        atol=1.0e-9,
-        err_msg="AnOHM dqndt diverges from single-pass OHM_dqndt_cal recurrence",
-    )
-
-    ohm_state = _decode_ohm_checkpoint(sim)
-    assert ohm_state["iter_safe"] == pytest.approx(0.0)
-    assert ohm_state["anohm_coeff_ready"] == pytest.approx(1.0)
-    assert ohm_state["anohm_working_count"] == pytest.approx(24.0)
-    assert ohm_state["anohm_coeff_count"] == pytest.approx(24.0)
-    assert ohm_state["qn_av"] == pytest.approx(qn_av_final, rel=1.0e-10, abs=1.0e-9)
-    assert ohm_state["dqndt"] == pytest.approx(dqndt_final, rel=1.0e-10, abs=1.0e-9)
-
-    coeffs = _areal_anohm_coefficients(cfg, ohm_state)
-    day3_start = 2 * TIMESTEPS_PER_DAY - 1
-    qs_day3 = qs[day3_start:]
-    np.testing.assert_allclose(
-        qs_day3,
-        coeffs[0] * qn[day3_start:] + coeffs[1] * dqndt_single[day3_start:] + coeffs[2],
-        rtol=1.0e-9,
-        atol=1.0e-8,
-        err_msg="AnOHM QS must use updated dqndt_next rather than stale dqndt_prev",
-    )
-    # Guard against a vacuous check: dqndt_prev and dqndt_next must meaningfully differ.
-    assert (
-        float(
-            np.max(
-                np.abs(
-                    qs_day3
-                    - (
-                        coeffs[0] * qn[day3_start:]
-                        + coeffs[1] * dqndt_single[day3_start - 1 : -1]
-                        + coeffs[2]
-                    )
-                )
-            )
-        )
-        > 0.2
-    )
-
-
-@pytest.mark.core
 @pytest.mark.parametrize(
-    "storage_method", [6, pytest.param(7, marks=pytest.mark.medium), 8]
+    "storage_method", [6, pytest.param(7, marks=pytest.mark.slow), 8]
 )
 def test_dyohm_updates_daily_coefficients_under_iter_reset(storage_method):
     """DyOHM (methods 6, 7, 8) must keep updating daily running averages and coefficients."""

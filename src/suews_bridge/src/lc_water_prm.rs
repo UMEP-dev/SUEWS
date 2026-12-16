@@ -4,8 +4,8 @@ use crate::ffi;
 use crate::ohm_prm::{ohm_prm_field_names, OhmPrm};
 use crate::soil::{soil_prm_field_names, SoilPrm};
 
-pub const LC_WATER_PRM_FLAT_LEN: usize = 26;
-pub const LC_WATER_PRM_SCHEMA_VERSION: u32 = 1;
+pub const LC_WATER_PRM_FLAT_LEN: usize = 23;
+pub const LC_WATER_PRM_SCHEMA_VERSION: u32 = 2;
 
 pub type LcWaterPrmSchema = crate::codec::SimpleSchema;
 
@@ -45,12 +45,12 @@ impl LcWaterPrm {
         Ok(Self {
             sfr: flat[0],
             emis: flat[1],
-            ohm: OhmPrm::from_flat(&flat[2..19])?,
-            soil: SoilPrm::from_flat(&flat[19..22])?,
-            state_limit: flat[22],
-            irrfracwater: flat[23],
-            wet_threshold: flat[24],
-            flowchange: flat[25],
+            ohm: OhmPrm::from_flat(&flat[2..16])?,
+            soil: SoilPrm::from_flat(&flat[16..19])?,
+            state_limit: flat[19],
+            irrfracwater: flat[20],
+            wet_threshold: flat[21],
+            flowchange: flat[22],
         })
     }
 

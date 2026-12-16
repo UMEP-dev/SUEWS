@@ -205,7 +205,6 @@ PHYS =	\
 	suews_ctrl_ver.o \
 	suews_phys_dyohm.o \
 	suews_phys_ohm.o \
-	suews_phys_anohm.o \
 	suews_phys_lumps.o \
 	suews_phys_anthro.o \
     suews_phys_rslprof.o \

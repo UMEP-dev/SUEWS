@@ -154,14 +154,14 @@ def test_limit_default(document, surface, missing):
         assert results[INPUTS][0].parameter == "land_cover.grass.snowpack_limit"
 
 
-@pytest.mark.parametrize("method", [0, 1, 3, 5, 6, 7, 8])
+@pytest.mark.parametrize("method", [0, 1, 5, 6, 7, 8])
 @pytest.mark.parametrize("ohm", [{}, None, {"winter_wet": {}}])
 def test_winter_wet(document, method, ohm):
     document["model"]["physics"]["storage_heat"] = method
     document["sites"][0]["properties"]["snow"]["ohm_coef"] = ohm
     results, records = _run(document)
     assert records[INPUTS].status == "completed"
-    assert len(results[INPUTS]) == (3 if method in {1, 3, 6, 7, 8} else 0)
+    assert len(results[INPUTS]) == (3 if method in {1, 6, 7, 8} else 0)
 
 
 def test_live_model_and_kernel_parity():

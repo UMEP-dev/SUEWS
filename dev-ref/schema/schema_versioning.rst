@@ -32,7 +32,7 @@ the structure and format of the configuration file:
   compatibility matrix.
 
 Schema version is distinct from the SUEWS model version. A line such as
-``schema_version: "2026.6.dev29"`` describes the shape of the configuration
+``schema_version: "2026.6.dev30"`` describes the shape of the configuration
 file, while the SUEWS version you installed (for example
 ``2026.4.3``) describes the model code. One schema may validate many
 model releases.
@@ -45,7 +45,7 @@ Add the ``schema_version`` field to the top level of your configuration:
 .. code-block:: yaml
 
    name: my_urban_config
-   schema_version: "2026.6.dev29"
+   schema_version: "2026.6.dev30"
    description: Urban climate simulation for central London
    model:
      # ... model configuration ...
@@ -169,7 +169,19 @@ the schema that shipped with it in the model-version registry,
 ``src/supy/_model_registry/registry.yaml`` (queryable with
 ``supy.schema_for``; see :ref:`benchmark_drift`).
 
-**Schema 2026.6.dev29** (current development version)
+**Schema 2026.6.dev30** (current development version)
+
+   Retires AnOHM, storage-heat method 3 (#2907). The kernel no longer has an
+   AnOHM branch, so ``model.physics.storage_heat`` set to ``3`` (or its
+   ``anohm`` / ``s17`` tokens) is refused at validation with a message naming
+   OHM (1), EHC (5) and DyOHM (6) as replacements. The land-cover fields
+   ``ch_anohm``, ``rho_cp_anohm`` and ``k_anohm``, read only by AnOHM, are
+   removed. The ``2026.6.dev29 -> 2026.6.dev30`` migration drops them (and
+   their fused legacy spellings ``chanohm`` / ``cpanohm`` / ``kkanohm``) from
+   every land-cover surface with an explicit log, and warns when the file
+   selects method 3; output for every other storage-heat method is unchanged.
+
+**Schema 2026.6.dev29**
 
    Removes hardcoded London/site defaults from ``SiteProperties`` scalars
    (``lat``, ``lng``, ``alt``, ``timezone``, ``surfacearea``, ``z``,

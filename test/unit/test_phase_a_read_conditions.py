@@ -359,7 +359,8 @@ def test_nlayer_in_another_spelling_bounds_layers_at_the_value_the_model_holds(
 
 
 @pytest.mark.parametrize("surface", ["paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"])
-@pytest.mark.parametrize("storage_heat", [0, 1, 3, "ehc", "dyohm", "stebbs", "dyohm_building"])
+# 3 (AnOHM) is no longer a storage-heat method (gh#2907).
+@pytest.mark.parametrize("storage_heat", [0, 1, "ehc", "dyohm", "stebbs", "dyohm_building"])
 @pytest.mark.parametrize("absent", ["omitted", "null", "wrapped_null"])
 def test_presence_thermal_materials(sample, surface, storage_heat, absent):
     """Diagnostic reads stay honest while presence requires material schemes only."""
@@ -711,10 +712,12 @@ def test_presence_traffic_profile_uses_model_default(sample):
 @pytest.mark.parametrize("case, count, status, verdict", [
     ("dls_half", 1, "WARNING", "notice"),
     ("missing_bldgs", 21, "WARNING", "notice"),
-    ("release_2025.10.15", 400, "FAILED", "needs_input"),
-    ("release_2025.11.20", 401, "FAILED", "needs_input"),
-    ("release_2026.1.28", 404, "FAILED", "needs_input"),
-    ("release_2026.4.3", 409, "FAILED", "needs_input"),
+    # Each release file also carries the 21 AnOHM land-cover keys retired in
+    # gh#2907, now reported as not in the current schema (+21 each).
+    ("release_2025.10.15", 421, "FAILED", "needs_input"),
+    ("release_2025.11.20", 422, "FAILED", "needs_input"),
+    ("release_2026.1.28", 425, "FAILED", "needs_input"),
+    ("release_2026.4.3", 430, "FAILED", "needs_input"),
 ])
 @pytest.mark.parametrize("mode, science_fixes", [
     ("public", "suggest"), ("dev", "suggest"), ("public", "apply"),

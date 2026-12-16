@@ -112,26 +112,8 @@
   "capmin_dec": {
     "Code_DecTr": "StorageMin"
   },
-  "chanohm": {
-    "Code_Paved": "AnOHM_Ch",
-    "Code_Bldgs": "AnOHM_Ch",
-    "Code_EveTr": "AnOHM_Ch",
-    "Code_DecTr": "AnOHM_Ch",
-    "Code_Grass": "AnOHM_Ch",
-    "Code_Bsoil": "AnOHM_Ch",
-    "Code_Water": "AnOHM_Ch"
-  },
   "co2pointsource":{
     "AnthropogenicCode": "CO2PointSource"
-  },
-  "cpanohm": {
-    "Code_Paved": "AnOHM_Cp",
-    "Code_Bldgs": "AnOHM_Cp",
-    "Code_EveTr": "AnOHM_Cp",
-    "Code_DecTr": "AnOHM_Cp",
-    "Code_Grass": "AnOHM_Cp",
-    "Code_Bsoil": "AnOHM_Cp",
-    "Code_Water": "AnOHM_Cp"
   },
   "crwmax": {
     "SnowCode": "CRWMax"
@@ -267,15 +249,6 @@
   "irrfracgrass": "IrrFr_Grass",
   "irrfracbsoil": "IrrFr_BSoil",
   "irrfracwater": "IrrFr_Water",
-  "kkanohm": {
-    "Code_Paved": "AnOHM_Kk",
-    "Code_Bldgs": "AnOHM_Kk",
-    "Code_EveTr": "AnOHM_Kk",
-    "Code_DecTr": "AnOHM_Kk",
-    "Code_Grass": "AnOHM_Kk",
-    "Code_Bsoil": "AnOHM_Kk",
-    "Code_Water": "AnOHM_Kk"
-  },
   "kmax": {
     "CondCode": "Kmax"
   },

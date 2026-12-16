@@ -1345,7 +1345,7 @@ class InitialStates(DataModelBase):
     rejected on fresh runs and restored solely through complete checkpoints.
     Other unconfigured Fortran state members follow documented cold-start
     conventions: step-1 running diagnostics are overwritten before use,
-    AnOHM buffers start at -999/0/false, ``tmin_id``/``tmax_id`` assume a
+    ``tmin_id``/``tmax_id`` assume a
     midnight start at 0, DyOHM (methods 6-8) uses the ordinary OHM
     coefficients until the first midnight after a full day of running means,
     that first update assumes no midnight temperature change, the DyOHM

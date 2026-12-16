@@ -1111,21 +1111,24 @@ def test_submodel_to_df_state_and_multisite_column_contracts():
         assert list(df_veg.columns.names) == [None, None]
 
     df_lc = site.properties.land_cover.to_df_state(1)
-    # 562 + gdd_base and sdd_base for each of the three vegetated surfaces.
-    assert df_lc.shape == (1, 568)
+    # 562 + gdd_base and sdd_base for each of the three vegetated surfaces,
+    # less the 21 AnOHM columns (3 x 7 surfaces) retired in gh#2907.
+    assert df_lc.shape == (1, 547)
     assert df_lc.index.name is None
     assert list(df_lc.columns.names) == [None, None]
 
     df_props = site.properties.to_df_state(1)
-    # sw_dn_direct_frac is written by model.physics only (#2690), not by the site.
-    assert df_props.shape == (1, 2752)
+    # sw_dn_direct_frac is written by model.physics only (#2690), not by the site;
+    # 2752 before the 21 AnOHM columns were retired (gh#2907).
+    assert df_props.shape == (1, 2731)
     assert df_props.index.name is None
     assert list(df_props.columns.names) == [None, None]
 
     df_site = site.to_df_state(1)
     # gh#243: nine wuday_id placeholders became three seven-slot wu_day_*
-    # arrays (2858 - 9 + 21); sw_dn_direct_frac comes from model.physics (#2690).
-    assert df_site.shape == (1, 2868)
+    # arrays (2858 - 9 + 21); sw_dn_direct_frac comes from model.physics (#2690);
+    # less the 21 AnOHM columns retired in gh#2907.
+    assert df_site.shape == (1, 2847)
     assert df_site.index.name is None
     assert list(df_site.columns.names) == [None, None]
 

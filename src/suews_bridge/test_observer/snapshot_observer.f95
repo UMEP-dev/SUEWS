@@ -1481,29 +1481,7 @@ CONTAINS
           .NOT. reals_eq(a%a1_water, b%a1_water) .OR. &
           .NOT. reals_eq(a%a2_water, b%a2_water) .OR. &
           .NOT. reals_eq(a%a3_water, b%a3_water)) RETURN
-      IF (a%anohm_working_day /= b%anohm_working_day .OR. &
-          a%anohm_working_count /= b%anohm_working_count .OR. &
-          a%anohm_coeff_day /= b%anohm_coeff_day .OR. &
-          a%anohm_coeff_count /= b%anohm_coeff_count .OR. &
-          (a%anohm_coeff_ready .NEQV. b%anohm_coeff_ready) .OR. &
-          (a%iter_safe .NEQV. b%iter_safe)) RETURN
-      IF (.NOT. vec_equal(a%anohm_working_tHr, b%anohm_working_tHr) .OR. &
-          .NOT. vec_equal(a%anohm_working_sd, b%anohm_working_sd) .OR. &
-          .NOT. vec_equal(a%anohm_working_ta, b%anohm_working_ta) .OR. &
-          .NOT. vec_equal(a%anohm_working_rh, b%anohm_working_rh) .OR. &
-          .NOT. vec_equal(a%anohm_working_pres, b%anohm_working_pres) .OR. &
-          .NOT. vec_equal(a%anohm_working_ws, b%anohm_working_ws) .OR. &
-          .NOT. vec_equal(a%anohm_working_ah, b%anohm_working_ah) .OR. &
-          .NOT. vec_equal(a%anohm_coeff_tHr, b%anohm_coeff_tHr) .OR. &
-          .NOT. vec_equal(a%anohm_coeff_sd, b%anohm_coeff_sd) .OR. &
-          .NOT. vec_equal(a%anohm_coeff_ta, b%anohm_coeff_ta) .OR. &
-          .NOT. vec_equal(a%anohm_coeff_rh, b%anohm_coeff_rh) .OR. &
-          .NOT. vec_equal(a%anohm_coeff_pres, b%anohm_coeff_pres) .OR. &
-          .NOT. vec_equal(a%anohm_coeff_ws, b%anohm_coeff_ws) .OR. &
-          .NOT. vec_equal(a%anohm_coeff_ah, b%anohm_coeff_ah) .OR. &
-          .NOT. vec_equal(a%anohm_a1_surf, b%anohm_a1_surf) .OR. &
-          .NOT. vec_equal(a%anohm_a2_surf, b%anohm_a2_surf) .OR. &
-          .NOT. vec_equal(a%anohm_a3_surf, b%anohm_a3_surf)) RETURN
+      IF (a%iter_safe .NEQV. b%iter_safe) RETURN
       ohm_states_equal = .TRUE.
    END FUNCTION ohm_states_equal
 

@@ -579,7 +579,7 @@ def test_legacy_v2_checkpoint_rejected_at_python_and_rust_boundaries(tmp_path):
     sim.update_forcing(df_forcing.iloc[:-1])
     out = sim.run(start_date=df_forcing.index[0], end_date=df_forcing.index[-2])
 
-    assert out.checkpoint.checkpoint_schema_version == 4
+    assert out.checkpoint.checkpoint_schema_version == 5
 
     downgraded_states = {}
     for grid_id, state_json in out.checkpoint.grid_states.items():
@@ -591,7 +591,7 @@ def test_legacy_v2_checkpoint_rejected_at_python_and_rust_boundaries(tmp_path):
         downgraded_states,
         last_timestamp=out.checkpoint.last_timestamp,
     )
-    with pytest.raises(ValueError, match=r"schema version 2.*DailyState.*version 4"):
+    with pytest.raises(ValueError, match=r"schema version 2.*DailyState.*version 5"):
         SUEWSSimulation.from_checkpoint(sim.config, legacy_ckpt)
 
     rust_module = importlib.import_module("supy._run_rust")
@@ -601,7 +601,7 @@ def test_legacy_v2_checkpoint_rejected_at_python_and_rust_boundaries(tmp_path):
     yaml_str = cfg_path.read_text(encoding="utf-8")
     # Direct Rust boundary call with v2 JSON must also fail with version mismatch
     with pytest.raises(
-        RuntimeError, match=r"unsupported checkpoint schema version 2; expected version 4"
+        RuntimeError, match=r"unsupported checkpoint schema version 2; expected version 5"
     ):
         bridge.run_suews_with_state(
             yaml_str,
@@ -620,10 +620,10 @@ def test_legacy_v2_checkpoint_rejected_at_python_and_rust_boundaries(tmp_path):
         v3_states,
         last_timestamp=out.checkpoint.last_timestamp,
     )
-    with pytest.raises(ValueError, match=r"schema version 3.*gh#2333.*version 4"):
+    with pytest.raises(ValueError, match=r"schema version 3.*gh#2333.*version 5"):
         SUEWSSimulation.from_checkpoint(sim.config, v3_ckpt)
     with pytest.raises(
-        RuntimeError, match=r"unsupported checkpoint schema version 3; expected version 4"
+        RuntimeError, match=r"unsupported checkpoint schema version 3; expected version 5"
     ):
         bridge.run_suews_with_state(
             yaml_str,

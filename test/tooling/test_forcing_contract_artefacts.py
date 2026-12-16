@@ -109,3 +109,38 @@ def test_forcing_reference_is_registry_derived_and_current() -> None:
     assert r":math:`\geq 0`" in rendered
     assert ">=" not in rendered
     assert "(``lai_evetr`` + ``lai_dectr`` + ``lai_grass``)" in rendered
+
+
+def test_development_artefact_is_the_one_mutable_artefact(tmp_path: Path) -> None:
+    """Rewrite development artefacts freely, remove stale ones, never overwrite a release (gh#2908)."""
+    artefacts = tmp_path / "src/supy/data_model/forcing/artefacts"
+    artefacts.mkdir(parents=True)
+    (artefacts / "1.0.0.json").write_text("{}\n", encoding="ascii")
+
+    (artefacts / "1.1.0-dev.1.json").write_text("{}\n", encoding="ascii")
+    digest = audit.write_forcing_contract_artefact("1.1.0-dev.1", tmp_path)
+    assert audit.write_forcing_contract_artefact("1.1.0-dev.2", tmp_path) == digest
+    assert sorted(path.name for path in artefacts.iterdir()) == [
+        "1.0.0.json",
+        "1.1.0-dev.2.json",
+    ]
+
+    # A frozen release removes only the development artefacts that target it.
+    audit.write_forcing_contract_artefact("1.0.1", tmp_path)
+    assert sorted(path.name for path in artefacts.iterdir()) == [
+        "1.0.0.json",
+        "1.0.1.json",
+        "1.1.0-dev.2.json",
+    ]
+    (artefacts / "1.0.1.json").unlink()
+    audit.write_forcing_contract_artefact("1.1.0", tmp_path)
+    assert sorted(path.name for path in artefacts.iterdir()) == [
+        "1.0.0.json",
+        "1.1.0.json",
+    ]
+
+    with pytest.raises(audit.ForcingContractAuditError, match="refusing to overwrite"):
+        audit.write_forcing_contract_artefact("1.0.0", tmp_path)
+    for version in ("1.1", "1.1.0-rc.1", "1.1.0-dev.0", "../1.1.0"):
+        with pytest.raises(audit.ForcingContractAuditError, match="neither"):
+            audit.write_forcing_contract_artefact(version, tmp_path)

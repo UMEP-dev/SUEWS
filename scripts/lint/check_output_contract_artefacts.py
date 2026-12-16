@@ -8,6 +8,8 @@ from hashlib import sha256
 import importlib
 import json
 from pathlib import Path
+import re
+import shutil
 import sys
 from types import ModuleType
 from typing import Any
@@ -39,6 +41,10 @@ _BUNDLE_FILES = frozenset({
     "manifest.json",
 })
 _CONTENT_FILES = ("catalogue.json", "catalogue.schema.json")
+_RELEASE = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z", re.ASCII)
+_DEVELOPMENT = re.compile(
+    r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-dev\.[1-9][0-9]*\Z", re.ASCII
+)
 
 
 class OutputContractAuditError(RuntimeError):
@@ -183,10 +189,23 @@ def write_output_contract_bundle(
     version: str,
     project_root: Path = PROJECT_ROOT,
 ) -> str:
-    """Write a new release bundle without overwriting different bytes."""
+    """Write a release or development bundle and return its manifest digest.
+
+    A frozen release is never overwritten with different bytes. A development
+    version (``MAJOR.MINOR.PATCH-dev.N``) is the one mutable bundle: writing
+    one removes every other development bundle, and freezing a release
+    removes the development bundles that target it, so that the stored
+    directories keep matching ``OUTPUT_VERSIONS`` once its entry is replaced.
+    """
+    is_development = _DEVELOPMENT.fullmatch(version) is not None
+    if not is_development and _RELEASE.fullmatch(version) is None:
+        raise OutputContractAuditError(
+            f"{version!r} is neither MAJOR.MINOR.PATCH nor MAJOR.MINOR.PATCH-dev.N"
+        )
     bundle = build_output_contract_bundle(version)
-    path_release = project_root / f"src/supy/data_model/output/artefacts/{version}"
-    if path_release.exists():
+    artefact_root = project_root / "src/supy/data_model/output/artefacts"
+    path_release = artefact_root / version
+    if path_release.exists() and not is_development:
         existing_names = {path.name for path in path_release.iterdir()}
         if existing_names != _BUNDLE_FILES or any(
             (path_release / name).read_bytes() != content
@@ -196,9 +215,19 @@ def write_output_contract_bundle(
                 f"refusing to overwrite different bytes in {path_release}"
             )
     else:
+        if path_release.exists():
+            shutil.rmtree(path_release)
         path_release.mkdir(parents=True)
         for name, content in bundle.items():
             (path_release / name).write_bytes(content)
+    for path in sorted(artefact_root.iterdir()):
+        if (
+            path.is_dir()
+            and path.name != version
+            and _DEVELOPMENT.fullmatch(path.name) is not None
+            and (is_development or path.name.split("-dev.")[0] == version)
+        ):
+            shutil.rmtree(path)
     return _digest(bundle["manifest.json"])
 
 
@@ -217,7 +246,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--write",
         metavar="VERSION",
-        help="write a new immutable release bundle and print its manifest digest",
+        help=(
+            "write a release bundle, or the one development bundle "
+            "(MAJOR.MINOR.PATCH-dev.N), and print its manifest digest"
+        ),
     )
     args = parser.parse_args(argv)
     try:

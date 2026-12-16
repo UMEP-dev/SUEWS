@@ -54,8 +54,13 @@ def _validate(journey, workspace, path, *, schema=None):
     assert Path(result["files"][0]["file"]).name == path.name, envelope
     assert result["files"][0]["valid"] is True, envelope
     assert result["files"][0]["error_count"] == 0, envelope
-    if schema is None:
-        assert result["verdict"] == "config_runnable", envelope
+    # An archived schema checks only the saved structure. The default
+    # validator can migrate the same file in memory and declare it runnable.
+    assert result["schema_version"] == schema, envelope
+    historical = schema is not None and schema != journey.schema_version
+    expected = "partial" if historical else "config_runnable"
+    assert result["verdict"] == expected, envelope
+    assert result["files"][0]["verdict"] == expected, envelope
     assert journey.snapshot(workspace) == before, "Dry-run validation wrote a file"
 
 

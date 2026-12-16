@@ -4959,6 +4959,67 @@ def _scan_view(cfg: object, label: str | None) -> object:
 _LEGACY_VERSION_FIELDS = frozenset({"version", "config_version"})
 
 
+def _format_legacy_value(value: object) -> str:
+    """Render a rejected legacy version value as ASCII without expanding containers."""
+    if value is None or type(value) in {str, int, float, bool, bytes}:
+        return ascii(value)
+    return f"<{type(value).__name__}>"
+
+
+def _conflicting_legacy_version_errors(cfg: Mapping) -> list[tuple[str, str]]:
+    """Return ``(key, message)`` pairs when legacy keys sit beside ``schema_version``."""
+    if "schema_version" not in cfg:
+        return []
+    return [
+        (
+            key,
+            f"Conflicting version metadata: legacy '{key}' alongside "
+            f"'schema_version'; remove '{key}' or 'schema_version'.",
+        )
+        for key in SIGNATURE_KEYS
+        if key in _LEGACY_VERSION_FIELDS and key in cfg
+    ]
+
+
+def _legacy_version_metadata_errors(cfg: Mapping) -> list[tuple[str, str]]:
+    """Return ``(key, message)`` pairs for invalid legacy version metadata.
+
+    An empty list means either no legacy version keys are present or they form
+    a recognised pre-0.1 dual-version signature without ``schema_version``.
+    """
+    conflicts = _conflicting_legacy_version_errors(cfg)
+    if conflicts:
+        return conflicts
+    if _LEGACY_VERSION_FIELDS.isdisjoint(cfg):
+        return []
+    problems: list[tuple[str, str]] = []
+    if "version" in cfg:
+        version = cfg["version"]
+        try:
+            legacy = isinstance(version, str) and _PkgVersion(version) < _PkgVersion("2025.10.15")
+        except _InvalidVersion:
+            legacy = False
+        if not legacy:
+            problems.append(
+                (
+                    "version",
+                    f"Unrecognised legacy version: {_format_legacy_value(version)}; "
+                    "remove 'version' or replace it with 'schema_version'.",
+                )
+            )
+    if "config_version" in cfg:
+        config_version = cfg["config_version"]
+        if not isinstance(config_version, str) or config_version != "v1.0":
+            problems.append(
+                (
+                    "config_version",
+                    "Unrecognised legacy config_version; remove 'config_version' or "
+                    "replace it with 'schema_version'.",
+                )
+            )
+    return problems
+
+
 def _detect_signature(cfg: dict) -> str | None:
     """Return the raw schema signature from the YAML dict, or None if missing.
 
@@ -4975,19 +5036,9 @@ def _detect_signature(cfg: dict) -> str | None:
             except ValueError as exc:
                 raise YamlUpgradeError(str(exc)) from exc
     if not _LEGACY_VERSION_FIELDS.isdisjoint(cfg):
-        if "schema_version" in cfg:
-            raise YamlUpgradeError("Conflicting version metadata alongside schema_version")
-        # Dual-version files predate the first formal YAML release.
-        if "version" in cfg:
-            version = cfg["version"]
-            try:
-                legacy = isinstance(version, str) and _PkgVersion(version) < _PkgVersion("2025.10.15")
-            except _InvalidVersion:
-                legacy = False
-            if not legacy:
-                raise YamlUpgradeError(f"Unrecognised legacy version: {version!r}")
-        if "config_version" in cfg and cfg["config_version"] != "v1.0":
-            raise YamlUpgradeError("Unrecognised legacy config_version")
+        problems = _legacy_version_metadata_errors(cfg)
+        if problems:
+            raise YamlUpgradeError(" ".join(message for _, message in problems))
         return "0.0"
     label = _schema_label_value(cfg.get("schema_version"))
     if label is not None and not isinstance(label, str):

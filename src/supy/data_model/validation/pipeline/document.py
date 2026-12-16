@@ -1549,7 +1549,9 @@ def site_gridid_map(data: Any) -> dict[int, Any]:
 _NOT_GIVEN = object()
 
 
-def format_pydantic_loc(loc_tuple: Sequence[Any], data: Any = _NOT_GIVEN) -> str:
+def format_pydantic_loc(
+    loc_tuple: Sequence[Any], data: Any = _NOT_GIVEN, *, error_type: str | None = None
+) -> str:
     """Convert a Pydantic error location tuple to a public finding path.
 
     A site is named by its position in ``sites``, never by its gridid
@@ -1560,8 +1562,8 @@ def format_pydantic_loc(loc_tuple: Sequence[Any], data: Any = _NOT_GIVEN) -> str
     walked through it and the union arm names Pydantic adds after a field
     (``lat.RefValue[float]``, ``lat.float``) are dropped, so the path ends at
     the key the user wrote, or below it (``lat.value``). A key the input does
-    not hold is kept: it is a missing field or one the user wrote that the
-    schema does not know.
+    not hold is kept only where *error_type* says it is missing; a key the
+    user wrote that the schema does not know is in the input, so it stays.
     """
     if not loc_tuple:
         return ""
@@ -1578,7 +1580,9 @@ def format_pydantic_loc(loc_tuple: Sequence[Any], data: Any = _NOT_GIVEN) -> str
         if tracking:
             if isinstance(node, Mapping) and part in node:
                 node = node[part]
-            elif _is_union_arm(part, node, loc_tuple[idx + 1 :]):
+            elif _is_union_arm(
+                part, node, last=idx == len(loc_tuple) - 1, error_type=error_type
+            ):
                 continue
             elif _holds_index(node, part):
                 node = node[part]
@@ -1593,18 +1597,22 @@ def _holds_index(node: Any, part: Any) -> bool:
     return isinstance(part, int) and isinstance(node, list) and 0 <= part < len(node)
 
 
-def _is_union_arm(part: Any, node: Any, rest: Sequence[Any]) -> bool:
-    """Return whether *part* names a union arm rather than a key of *node*."""
+def _is_union_arm(
+    part: Any, node: Any, *, last: bool, error_type: str | None
+) -> bool:
+    """Return whether *part* names a union arm rather than a key of *node*.
+
+    *part* is known not to be a key of *node*. Below a scalar there are no
+    keys, only arm names. Below a mapping, the one key Pydantic names that
+    the input lacks is a missing field, reported at the end of the location.
+    """
     if not isinstance(part, str):
         return False
-    if not isinstance(node, (Mapping, list)):
-        # Below a scalar the user wrote there are no keys, only arm names.
-        return True
-    if not isinstance(node, Mapping):
+    if isinstance(node, list):
         return False
-    # A mapping that lacks *part* but holds the next key, or a name no field
-    # has (``RefValue[float]``): *part* is the arm.
-    return "[" in part or (bool(rest) and rest[0] in node)
+    if not isinstance(node, Mapping):
+        return True
+    return not (last and str(error_type or "").startswith("missing"))
 
 
 def parse_path_tokens(path: str) -> list[str | int]:

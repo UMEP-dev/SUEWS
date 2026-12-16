@@ -1958,13 +1958,13 @@ def test_r19_output_competitor(route, label, reverse, tmp_path):
     assert {
         ("model.control.output_file", "spelling_clash"),
         ("model.control.output", "pydantic_model"),
-        ("model.control.tstep.int", "pydantic_model"),
+        ("model.control.tstep", "pydantic_model"),
     } <= issues
     if raw_issues is not None:
         assert {
             ("model.control.output_file", "A.PIPELINE.SPELLING_CLASH"),
             ("model.control.output", "C.PYDANTIC.MODEL_TYPE"),
-            ("model.control.tstep.int", "C.PYDANTIC.INT_PARSING"),
+            ("model.control.tstep", "C.PYDANTIC.INT_PARSING"),
         } <= raw_issues
 
 

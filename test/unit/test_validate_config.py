@@ -991,7 +991,7 @@ def test_public_validate_dry_run_reports_field_reason_without_writes(
     # The dry run reports the engine's model check (gh#2680).
     if case == "bad-tstep":
         payload["model"]["control"]["tstep"] = "not an integer"
-        expected_path = "model.control.tstep.int"
+        expected_path = "model.control.tstep"
         expected_reason = (
             "Input should be a valid integer, unable to parse string as an integer"
         )

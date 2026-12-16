@@ -562,7 +562,9 @@ def validate_phase_c(
         for err in exc.errors():
             loc_tuple = err.get("loc", ())
             gridid_path = format_pydantic_loc(
-                loc_tuple, prepared if prepared is not None else model_input
+                loc_tuple,
+                prepared if prepared is not None else model_input,
+                error_type=err.get("type"),
             )
             if _written_switch_paths:
                 gridid_path = _written_switch_paths.get(gridid_path, gridid_path)

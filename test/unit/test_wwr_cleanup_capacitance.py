@@ -135,6 +135,7 @@ def test_cleanup_keeps_the_wall_fields_for_a_yaml_file(tmp_path):
     })
 
 
+@pytest.mark.medium
 @pytest.mark.parametrize("form", ["name", "ref_value_enum"])
 def test_applying_every_collected_suggestion_keeps_the_wall_fields(form):
     """Selective application cannot clear a field the planner never proposed."""
@@ -158,6 +159,7 @@ def test_applying_every_collected_suggestion_keeps_the_wall_fields(form):
         assert after[name] == before[name], name
 
 
+@pytest.mark.medium
 def test_cleanup_still_clears_the_wall_fields_under_default_capacitance():
     """The exemption is tied to ``parameterise``; ``default`` is unchanged."""
     reports = _reports(lambda: _all_glass_config("default"))

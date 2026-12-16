@@ -225,8 +225,18 @@ def _site_props(**props: Any) -> dict[str, Any]:
             _site_props(lat={"value": "abc"}),
             "sites[0].properties.lat.value",
         ),
+        # A primitive arm tried on a mapping the user wrote.
+        (
+            ("model", "control", "tstep", "int"),
+            {"model": {"control": {"tstep": {"value": "x"}}}},
+            "model.control.tstep",
+        ),
         # A missing field and a key the schema does not know are kept.
-        (("sites", 0, "properties", "lat"), _site_props(), "sites[0].properties.lat"),
+        (
+            ("sites", 0, "properties", "lat"),
+            _site_props(),
+            "sites[0].properties.lat",
+        ),
         (
             ("sites", 0, "properties", "bad[red]x"),
             _site_props(**{"bad[red]x": 42}),
@@ -238,4 +248,5 @@ def test_pydantic_location_ends_at_the_written_key(
     loc: tuple[Any, ...], document: dict[str, Any], expected: str
 ) -> None:
     """A Pydantic location reads as the path of the key the user wrote."""
-    assert format_pydantic_loc(loc, document) == expected
+    error_type = "missing" if loc[-1] == "lat" and len(loc) == 4 else "value_error"
+    assert format_pydantic_loc(loc, document, error_type=error_type) == expected

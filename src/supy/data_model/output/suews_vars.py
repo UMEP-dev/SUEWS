@@ -104,19 +104,6 @@ SUEWS_VARIABLES = [
         level=OutputLevel.EXTENDED,
     ),
     OutputVariable(
-        name="QHinit",
-        unit="W m-2",
-        description=(
-            "Sensible heat flux used to seed the stability calculation "
-            "(the LUMPS estimate on the first iteration, then QH from the previous "
-            "iteration). Deprecated: it always equals QH at output and will be "
-            "removed in a future release; use QH."
-        ),
-        aggregation=AggregationMethod.AVERAGE,
-        group=OutputGroup.SUEWS,
-        level=OutputLevel.EXTENDED,
-    ),
-    OutputVariable(
         name="QHresis",
         unit="W m-2",
         description="Sensible heat flux (resistance method)",

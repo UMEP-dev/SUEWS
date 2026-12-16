@@ -62,6 +62,8 @@ FORMER_OUTPUT_NAMES: tuple[FormerOutputName, ...] = (
     FormerOutputName("DailyState", "WU_Grass1", "WU_Grass_total", "6.0.0", "removed"),
     FormerOutputName("DailyState", "WU_Grass2", "WU_Grass_auto", "6.0.0", "removed"),
     FormerOutputName("DailyState", "WU_Grass3", "WU_Grass_manual", "6.0.0", "removed"),
+    # gh#2819: the stability seed always equals QH at output.
+    FormerOutputName("SUEWS", "QHinit", "QH", "7.0.0", "removed"),
 )
 
 

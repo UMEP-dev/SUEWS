@@ -84,7 +84,7 @@ def test_save_df_output_filters_extended_vars_by_output_level(
     meta = json.loads(
         (tmp_path / "Kc1_2012_SUEWS_60.txt.units.json").read_text(encoding="utf-8")
     )
-    assert meta["output_contract_version"] == "6.0.0"
+    assert meta["output_contract_version"] == "7.0.0"
     assert ("QHlumps" in meta["columns"]) is (output_level in {0, 1})
     assert "Ts" in meta["columns"]
 

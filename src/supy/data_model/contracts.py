@@ -316,7 +316,8 @@ def audit_contract_release_map(
     ``records`` are model-registry records sorted by release (default: the
     shipped registry) and ``histories`` maps each interface to its
     ``version -> digest`` history (default: the packaged histories). The rule
-    (gh#2908): every SuPy release after ``last_release_without_contracts``
+    (gh#2908): no release up to ``last_release_without_contracts`` names a
+    contract version, since none shipped one; every SuPy release after it
     names one frozen version of each contract; versions never go backwards
     from one release to the next; and every version frozen after
     :data:`CONTRACTS_FROZEN_BEFORE_RELEASE_MAP` is shipped by a release, so a
@@ -352,7 +353,13 @@ def audit_contract_release_map(
         )
         for iface in CONTRACT_INTERFACES:
             version = getattr(rec, f"{iface}_contract_version")
-            if version is None:
+            if version is not None and cutoff is not None and not must_name:
+                problems.append(
+                    f"release {rec.tag}: records {iface} contract version "
+                    f"{version}, but releases up to "
+                    f"{last_release_without_contracts} predate the contracts"
+                )
+            elif version is None:
                 if must_name:
                     problems.append(
                         f"release {rec.tag}: records no {iface} contract version"

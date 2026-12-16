@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -1440,8 +1441,11 @@ def test_development_version_is_reported_but_never_published(
     )
 
 
-def test_unreleased_versions_carry_no_first_release(tmp_path: Path) -> None:
-    """No formal release ships a contract yet, so every published version says so."""
+def test_unreleased_versions_carry_no_first_release(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no release naming a contract version, every published version says so."""
+    monkeypatch.setattr(contracts_mod, "list_model_versions", lambda: [])
     root = tmp_path / "contracts"
     publish_contracts_site(root, base_url="https://suews.io", validate=True)
     root_index = json.loads((root / "index.json").read_text(encoding="ascii"))
@@ -1463,24 +1467,22 @@ def test_release_map_is_published_and_validated(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A registry release naming its contract versions reaches the index, HTML and info."""
+    forcing = contracts_mod.get_published_contract_version("forcing")
+    output = contracts_mod.get_published_contract_version("output")
     release = dataclasses.replace(
-        list_model_versions()[-1],
+        list_model_versions()[0],
         tag="2099.1.1",
         released="2099-01-01",
-        forcing_contract_version=CURRENT_FORCING_VERSION,
-        output_contract_version=CURRENT_OUTPUT_VERSION,
+        forcing_contract_version=forcing,
+        output_contract_version=output,
     )
-    monkeypatch.setattr(
-        contracts_mod,
-        "list_model_versions",
-        lambda: [*list_model_versions(), release],
-    )
+    monkeypatch.setattr(contracts_mod, "list_model_versions", lambda: [release])
     expected = [
         {
             "supy_release": "2099.1.1",
             "released": "2099-01-01",
-            "forcing": CURRENT_FORCING_VERSION,
-            "output": CURRENT_OUTPUT_VERSION,
+            "forcing": forcing,
+            "output": output,
         }
     ]
 
@@ -1492,9 +1494,8 @@ def test_release_map_is_published_and_validated(
     first = {
         entry["version"]: entry["first_release"] for entry in output_index["versions"]
     }
-    assert first[CURRENT_OUTPUT_VERSION] == "2099.1.1"
     assert {ver: rel for ver, rel in first.items() if rel is not None} == {
-        CURRENT_OUTPUT_VERSION: "2099.1.1"
+        output: "2099.1.1"
     }
     assert "<code>2099.1.1</code>" in (root / "output/index.html").read_text(
         encoding="ascii"
@@ -1505,28 +1506,37 @@ def test_release_map_is_published_and_validated(
 
     info = contracts_mod.get_contract_info()
     assert info["releases"] == expected
-    assert info["interfaces"]["forcing"]["versions"][-1]["first_release"] == "2099.1.1"
+    forcing_entries = info["interfaces"]["forcing"]["versions"]
+    assert {e["version"]: e["first_release"] for e in forcing_entries}[forcing] == (
+        "2099.1.1"
+    )
     result = CliRunner().invoke(cli, ["contracts", "info", "output"])
     assert result.exit_code == 0, result.output
-    assert (
-        f"2099.1.1 (2099-01-01): forcing {CURRENT_FORCING_VERSION}, "
-        f"output {CURRENT_OUTPUT_VERSION}"
-    ) in result.output
+    assert f"2099.1.1 (2099-01-01): forcing {forcing}, output {output}" in (
+        result.output
+    )
     assert "(first released in 2099.1.1)" in result.output
 
     # A published index whose release map disagrees with the registry fails.
-    for path, mutate in (
-        (root / "index.json", lambda data: data.update(releases=[])),
+    for path, mutate, message in (
+        (
+            root / "index.json",
+            lambda data: data.update(releases=[]),
+            "index.json: releases expected",
+        ),
         (
             root / "output/index.json",
-            lambda data: data["versions"][-1].update(first_release=None),
+            lambda data: next(
+                entry for entry in data["versions"] if entry["version"] == output
+            ).update(first_release=None),
+            f"output/index.json[{output}]: first_release expected",
         ),
     ):
         original = path.read_bytes()
         data = json.loads(original)
         mutate(data)
         path.write_bytes(canonical_json_bytes(data))
-        with pytest.raises(ContractPublicationError, match="release"):
+        with pytest.raises(ContractPublicationError, match=re.escape(message)):
             validate_published_contracts(root, base_url="https://suews.io")
         path.write_bytes(original)
     validate_published_contracts(root, base_url="https://suews.io")

@@ -1,4 +1,9 @@
-"""The release map ties each frozen data-contract version to a SuPy release (gh#2908)."""
+"""The release map ties each frozen data-contract version to a SuPy release (gh#2908).
+
+Apart from the first two tests, which hold the shipped registry and histories
+to the rule, every case runs on a fixed synthetic registry and history, so the
+tests do not change when a real release is added.
+"""
 
 import dataclasses
 
@@ -10,13 +15,22 @@ from supy.data_model import contracts
 
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-SCHEMA")]
 
-
 _DIGEST = "sha256:" + "a" * 64
+# The synthetic histories end at the versions frozen before the map existed,
+# so a version passed to ``_histories`` is one frozen after it.
+_BASE_HISTORY = {
+    "forcing": ["1.0.0", contracts.CONTRACTS_FROZEN_BEFORE_RELEASE_MAP["forcing"]],
+    "output": [
+        "1.0.0",
+        "4.0.0",
+        contracts.CONTRACTS_FROZEN_BEFORE_RELEASE_MAP["output"],
+    ],
+}
 
 
 def _record(tag, released, forcing=None, output=None):
     return dataclasses.replace(
-        list_model_versions()[-1],
+        list_model_versions()[0],
         tag=tag,
         released=released,
         forcing_contract_version=forcing,
@@ -24,21 +38,28 @@ def _record(tag, released, forcing=None, output=None):
     )
 
 
-def _with(*extra):
-    """The shipped registry records plus ``extra``, in registry order."""
-    return sorted(
-        [*list_model_versions(), *extra], key=lambda rec: (rec.released, rec.tag)
-    )
+def _registry(*releases):
+    """A synthetic registry: two releases without contracts, then ``releases``."""
+    return [
+        _record("2026.4.3", "2026-04-03"),
+        _record("2026.6.5", "2026-06-05"),
+        *releases,
+    ]
 
 
-def _histories(**extra_versions):
-    histories = {
-        iface: contracts.get_contract_versions(iface)
-        for iface in contracts.CONTRACT_INTERFACES
+def _histories(**extra):
+    return {
+        iface: dict.fromkeys([*versions, *extra.get(iface, [])], _DIGEST)
+        for iface, versions in _BASE_HISTORY.items()
     }
-    for iface, versions in extra_versions.items():
-        histories[iface] = {**histories[iface], **dict.fromkeys(versions, _DIGEST)}
-    return histories
+
+
+def _audit(records, histories=None):
+    return contracts.audit_contract_release_map(
+        records,
+        histories or _histories(),
+        last_release_without_contracts="2026.6.5",
+    )
 
 
 def test_shipped_release_map_is_consistent():
@@ -50,56 +71,57 @@ def test_versions_frozen_before_the_map_are_frozen_history():
         assert version in contracts.get_released_contract_versions(iface)
 
 
-def test_no_formal_release_ships_a_contract_yet():
-    # 2026.6.5 predates the contracts, so every published version is
-    # development history until a release records its versions.
-    assert contracts.get_contract_releases() == []
-    for iface in contracts.CONTRACT_INTERFACES:
-        assert contracts.get_contract_first_releases(iface) == {}
+def test_a_registry_without_contract_releases_is_consistent():
+    assert _audit(_registry()) == []
 
 
 def test_a_release_naming_frozen_versions_is_consistent():
-    records = _with(_record("2026.12.20", "2026-12-20", "2.1.0", "4.0.1"))
-    assert contracts.audit_contract_release_map(records) == []
+    records = _registry(_record("2027.1.10", "2027-01-10", "2.1.0", "4.0.1"))
+    assert _audit(records) == []
 
 
 def test_a_release_after_the_contracts_must_record_both_versions():
-    records = _with(_record("2026.12.20", "2026-12-20", forcing="2.1.0"))
-    assert contracts.audit_contract_release_map(records) == [
-        "release 2026.12.20: records no output contract version"
+    records = _registry(_record("2027.1.10", "2027-01-10", forcing="2.1.0"))
+    assert _audit(records) == ["release 2027.1.10: records no output contract version"]
+
+
+def test_a_release_before_the_contracts_must_record_none():
+    records = _registry()
+    records[0] = dataclasses.replace(records[0], output_contract_version="4.0.1")
+    assert _audit(records) == [
+        "release 2026.4.3: records output contract version 4.0.1, but releases "
+        "up to 2026.6.5 predate the contracts"
     ]
 
 
 def test_a_release_must_name_a_frozen_version():
-    records = _with(_record("2026.12.20", "2026-12-20", "2.1.0", "4.1.0"))
-    assert contracts.audit_contract_release_map(records) == [
-        "release 2026.12.20: output contract version 4.1.0 is not a frozen "
+    records = _registry(_record("2027.1.10", "2027-01-10", "2.1.0", "4.1.0"))
+    assert _audit(records) == [
+        "release 2027.1.10: output contract version 4.1.0 is not a frozen "
         "version in the version history"
     ]
 
 
 def test_a_release_cannot_ship_a_development_version():
-    records = _with(_record("2026.12.20", "2026-12-20", "2.1.0", "4.1.0-dev.1"))
-    histories = _histories(output=["4.1.0-dev.1"])
-    assert contracts.audit_contract_release_map(records, histories) == [
-        "release 2026.12.20: output contract version 4.1.0-dev.1 is not a "
+    records = _registry(_record("2027.1.10", "2027-01-10", "2.1.0", "4.1.0-dev.1"))
+    assert _audit(records, _histories(output=["4.1.0-dev.1"])) == [
+        "release 2027.1.10: output contract version 4.1.0-dev.1 is not a "
         "frozen version in the version history"
     ]
 
 
 def test_the_map_never_goes_backwards():
-    records = _with(
-        _record("2026.12.20", "2026-12-20", "2.1.0", "4.0.1"),
-        _record("2027.1.10", "2027-01-10", "2.1.0", "4.0.0"),
+    records = _registry(
+        _record("2027.1.10", "2027-01-10", "2.1.0", "4.0.1"),
+        _record("2027.3.1", "2027-03-01", "2.1.0", "4.0.0"),
     )
-    assert contracts.audit_contract_release_map(records) == [
-        "output contract goes backwards: 2026.12.20 ships 4.0.1, 2027.1.10 ships 4.0.0"
+    assert _audit(records) == [
+        "output contract goes backwards: 2027.1.10 ships 4.0.1, 2027.3.1 ships 4.0.0"
     ]
 
 
 def test_a_version_frozen_after_the_map_must_ship_in_a_release():
-    histories = _histories(output=["4.1.0"])
-    assert contracts.audit_contract_release_map(histories=histories) == [
+    assert _audit(_registry(), _histories(output=["4.1.0"])) == [
         "output contract version 4.1.0 is frozen but no release ships it: freeze "
         "a version only in the release PR, with the registry entry naming it; "
         "between releases use MAJOR.MINOR.PATCH-dev.N"
@@ -107,18 +129,40 @@ def test_a_version_frozen_after_the_map_must_ship_in_a_release():
 
 
 def test_the_release_pr_freezes_and_names_the_version_together():
-    histories = _histories(output=["4.1.0"])
-    records = _with(_record("2026.12.20", "2026-12-20", "2.1.0", "4.1.0"))
-    assert contracts.audit_contract_release_map(records, histories) == []
+    records = _registry(_record("2027.1.10", "2027-01-10", "2.1.0", "4.1.0"))
+    assert _audit(records, _histories(output=["4.1.0"])) == []
 
 
 def test_a_development_version_needs_no_release():
-    histories = _histories(output=["4.1.0-dev.1"])
-    assert contracts.audit_contract_release_map(histories=histories) == []
+    assert _audit(_registry(), _histories(output=["4.1.0-dev.1"])) == []
+
+
+def test_releases_and_first_releases_follow_the_registry(monkeypatch):
+    records = _registry(
+        _record("2027.1.10", "2027-01-10", "2.1.0", "4.0.1"),
+        _record("2027.3.1", "2027-03-01", "2.1.0", "4.1.0"),
+    )
+    monkeypatch.setattr(contracts, "list_model_versions", lambda: records)
+    assert [rel["supy_release"] for rel in contracts.get_contract_releases()] == [
+        "2027.1.10",
+        "2027.3.1",
+    ]
+    assert contracts.get_contract_first_releases("forcing") == {"2.1.0": "2027.1.10"}
+    assert contracts.get_contract_first_releases("output") == {
+        "4.0.1": "2027.1.10",
+        "4.1.0": "2027.3.1",
+    }
+
+
+def _raw_record():
+    raw = dict(_model_registry._load_raw()["versions"][0])
+    raw.pop("forcing_contract_version", None)
+    raw.pop("output_contract_version", None)
+    return raw
 
 
 def test_registry_reads_contract_versions_and_leaves_them_optional():
-    raw = dict(_model_registry._load_raw()["versions"][0])
+    raw = _raw_record()
     assert _validate(raw).output_contract_version is None
     record = _validate({
         **raw,
@@ -133,6 +177,5 @@ def test_registry_reads_contract_versions_and_leaves_them_optional():
 
 @pytest.mark.parametrize("bad", ["4.1.0-dev.1", "4.1", "v4.1.0", 410])
 def test_registry_refuses_a_contract_version_a_release_cannot_ship(bad):
-    raw = dict(_model_registry._load_raw()["versions"][0])
     with pytest.raises(ValueError, match="output_contract_version"):
-        _validate({**raw, "output_contract_version": bad})
+        _validate({**_raw_record(), "output_contract_version": bad})

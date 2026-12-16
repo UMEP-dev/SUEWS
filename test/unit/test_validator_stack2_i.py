@@ -407,7 +407,13 @@ def test_file_based_readiness_rejects_duplicate_gridiv(
     rep_dup = validate_config(dup_cfg, forcing="on", science_fixes="off")
     assert not rep_dup.is_valid
     assert rep_dup.verdict == "cannot_run"
-    assert any(
+    dup_hits = [
+        i
+        for i in rep_dup.errors
+        if i.rule_id == "site_gridiv_unique" and "Duplicate gridiv" in i.message
+    ]
+    assert len(dup_hits) == 1, rep_dup.errors
+    assert not any(
         i.rule_id == "restart_readiness" and "Duplicate gridiv" in i.message
         for i in rep_dup.errors
     )
@@ -420,7 +426,13 @@ def test_file_based_readiness_rejects_duplicate_gridiv(
     rep_omitted = validate_config(omitted_cfg, forcing="on", science_fixes="off")
     assert not rep_omitted.is_valid
     assert rep_omitted.verdict == "cannot_run"
-    assert any(
+    omitted_hits = [
+        i
+        for i in rep_omitted.errors
+        if i.rule_id == "site_gridiv_unique" and "Duplicate gridiv" in i.message
+    ]
+    assert len(omitted_hits) == 1, rep_omitted.errors
+    assert not any(
         i.rule_id == "restart_readiness" and "Duplicate gridiv" in i.message
         for i in rep_omitted.errors
     )

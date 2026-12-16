@@ -14,7 +14,92 @@ import math
 from numbers import Integral, Real
 from typing import Any
 
+from pydantic import TypeAdapter, ValidationError
+
 from ..read_conditions import absent_field_code
+
+_GRIDIV_INT = TypeAdapter(int)
+
+
+def effective_site_gridiv(site_raw: Any) -> int | None:
+    """Resolve one site mapping's effective integer ``gridiv`` as ``Site`` does.
+
+    An omitted ``gridiv`` key takes ``Site.gridiv``'s default (``1``). Explicit
+    ``null``, mappings (such as ``{"value": 1}``), fractional floats, and
+    uncoercible strings return ``None`` so field validation reports them
+    without fabricating a duplicate collision.
+    """
+    if not isinstance(site_raw, Mapping):
+        return None
+    from ...core.site import Site  # ruff: ignore[import-outside-top-level]
+
+    if "gridiv" not in site_raw:
+        return int(Site.model_fields["gridiv"].default)
+    raw = site_raw["gridiv"]
+    if raw is None or isinstance(raw, Mapping):
+        return None
+    try:
+        return _GRIDIV_INT.validate_python(raw)
+    except ValidationError:
+        return None
+
+
+def _indexed_site_mappings(raw_data: Any) -> list[tuple[int, Mapping[str, Any]]]:
+    """Return ``(original_index, site_mapping)`` pairs from *raw_data*'s ``sites``."""
+    if not isinstance(raw_data, Mapping):
+        return []
+    sites = raw_data.get("sites")
+    if isinstance(sites, Mapping):
+        return [
+            (idx, site)
+            for idx, site in enumerate(sites.values())
+            if isinstance(site, Mapping)
+        ]
+    if isinstance(sites, Sequence) and not isinstance(sites, (str, bytes)):
+        return [
+            (idx, site)
+            for idx, site in enumerate(sites)
+            if isinstance(site, Mapping)
+        ]
+    return []
+
+
+def extract_site_gridids(raw_data: Any) -> list[int]:
+    """Return resolved integer ``gridiv`` values for every valid site in *raw_data*."""
+    gridids: list[int] = []
+    for _idx, site in _indexed_site_mappings(raw_data):
+        gridiv = effective_site_gridiv(site)
+        if gridiv is not None:
+            gridids.append(gridiv)
+    return gridids
+
+
+def find_duplicate_site_gridids(
+    raw_data: Any,
+) -> tuple[bool, list[tuple[int, tuple[int, ...]]]]:
+    """Return ``(applies, duplicates)`` for site ``gridiv`` uniqueness.
+
+    ``applies`` is True when two or more site mappings are present.
+    ``duplicates`` lists ``(gridiv, site_indices)`` for every effective
+    ``gridiv`` shared by two or more sites, preserving first-seen order and
+    original ``sites`` list indices.
+    """
+    indexed_sites = _indexed_site_mappings(raw_data)
+    if len(indexed_sites) < 2:
+        return False, []
+    indices_by_gridiv: dict[int, list[int]] = {}
+    for idx, site in indexed_sites:
+        gridiv = effective_site_gridiv(site)
+        if gridiv is None:
+            continue
+        indices_by_gridiv.setdefault(gridiv, []).append(idx)
+    duplicates = [
+        (gridiv, tuple(indices))
+        for gridiv, indices in indices_by_gridiv.items()
+        if len(indices) >= 2
+    ]
+    return True, duplicates
+
 
 # ---------------------------------------------------------------------------
 # Site required fields (``SUEWSConfig.validate_site_required_fields``)

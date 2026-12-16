@@ -2279,6 +2279,7 @@ def create_analysis_report(
     nlayer_limit_errors=None,
     forcing_warnings=None,
     migration_errors=None,
+    gridiv_issues=None,
 ):
     """Create analysis report with summary of changes."""
     report_lines = []
@@ -2312,6 +2313,7 @@ def create_analysis_report(
         forbidden_extras = categorised["ACTION_NEEDED"]
 
     migration_errors = migration_errors or []
+    gridiv_issues = list(gridiv_issues or ())
     total_action_needed = (
         urgent_count
         + len(forbidden_extras)
@@ -2319,11 +2321,20 @@ def create_analysis_report(
         + nlayer_limit_errors_count
         + forcing_errors_count
         + len(migration_errors)
+        + len(gridiv_issues)
     )
     has_action_items = total_action_needed > 0
 
     if has_action_items:
         report_lines.append("## ACTION NEEDED")
+
+        if gridiv_issues:
+            report_lines.append(
+                f"- Found ({len(gridiv_issues)}) duplicate site gridiv error(s):"
+            )
+            for issue in gridiv_issues:
+                report_lines.append(f"-- {issue.message}")
+            report_lines.append("")
 
         for error_msg in migration_errors:
             report_lines.append(f"- {error_msg}")
@@ -2885,6 +2896,8 @@ def annotate_missing_parameters(
             if forcing == "on"
             else _MISSING
         )
+        # Check duplicate site gridiv values before normalisation and forcing checks (gh#2885).
+        gridiv_applies, gridiv_issues = _evaluate_site_gridiv_unique(raw_user_data)
         legacy_soil = _uses_legacy_observed_soil(raw_user_data)
         soil_conflicts = _soil_contract_conflicts(raw_user_data)
         from ..applicability import capture_written_switch_paths
@@ -3008,6 +3021,7 @@ def annotate_missing_parameters(
         or nlayer_limit_errors
         or forcing_warnings
         or migration_errors
+        or gridiv_issues
     )
     uptodate_content = render_structure_document(
         publication_text,
@@ -3033,6 +3047,7 @@ def annotate_missing_parameters(
             nlayer_limit_errors,
             forcing_warnings,
             migration_errors,
+            gridiv_issues=gridiv_issues,
         )
     else:
         print("No missing in standard parameters found!")
@@ -3052,8 +3067,13 @@ def annotate_missing_parameters(
         or nlayer_limit_errors
         or forcing_errors
         or migration_errors
+        or gridiv_issues
     )
     if has_action_needed:
+        if gridiv_issues:
+            print("Action needed: DUPLICATE SITE GRIDIV errors:")
+            for issue in gridiv_issues:
+                print(f"  - {issue.message}")
         if migration_errors:
             print("Action needed: LEGACY SOIL-MOISTURE migration:")
             for error_msg in migration_errors:
@@ -3132,6 +3152,7 @@ def annotate_missing_parameters(
         nlayer_limit_errors=nlayer_limit_errors,
         forcing_warnings=forcing_warnings,
         migration_errors=migration_errors,
+        gridiv_issues=gridiv_issues,
     )
     if vl_blocked_by:
         from ..catalogue.rules_core import invalid_field_result, rule_blocked_result
@@ -3163,6 +3184,8 @@ def annotate_missing_parameters(
         missing_params=missing_params,
         extra_params=extra_params,
         migration_errors=migration_errors,
+        gridiv_applies=gridiv_applies,
+        gridiv_issues=gridiv_issues,
     )
     return PhaseReport(
         phase="A",
@@ -3172,6 +3195,38 @@ def annotate_missing_parameters(
         text_report_path=report_file,
         extra={"rule_evaluations": rule_evals},
     )
+
+
+def _evaluate_site_gridiv_unique(raw_data) -> tuple[bool, list]:
+    """Evaluate ``site_gridiv_unique`` before forcing checks (gh#2885)."""
+    from ..rules.site_kernels import (  # ruff: ignore[import-outside-top-level]
+        find_duplicate_site_gridids,
+    )
+    from .report_schema import (  # ruff: ignore[import-outside-top-level]
+        SEVERITY_ERROR,
+        Issue,
+    )
+
+    applies, duplicates = find_duplicate_site_gridids(raw_data)
+    issues = []
+    for gridiv, indices in duplicates:
+        site_refs = ", ".join(f"sites[{idx}]" for idx in indices)
+        issues.append(
+            Issue(
+                phase="A",
+                severity=SEVERITY_ERROR,
+                code="site.duplicate_gridiv",
+                message=(
+                    f"Duplicate gridiv {gridiv} is shared by {site_refs}. "
+                    "Assign a distinct integer gridiv to each site."
+                ),
+                yaml_path="sites",
+                category="SITE",
+                verdict="needs_input",
+                rule_id="site_gridiv_unique",
+            )
+        )
+    return applies, issues
 
 
 def _build_phase_a_rule_evaluations(
@@ -3189,6 +3244,8 @@ def _build_phase_a_rule_evaluations(
     missing_params=None,
     extra_params=None,
     migration_errors=None,
+    gridiv_applies: bool = False,
+    gridiv_issues=None,
 ) -> list[dict]:
     """Build ``RuleEvaluationRecord`` dicts for Phase A's static catalogue rules."""
     from ..catalogue.rules_core import (  # ruff: ignore[import-outside-top-level]
@@ -3281,7 +3338,36 @@ def _build_phase_a_rule_evaluations(
             )
         )
 
-    # 3. forcing_data
+    # 3. site_gridiv_unique (evaluated before forcing checks; gh#2885)
+    dup_list = list(gridiv_issues or ())
+    if not gridiv_applies:
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="site_gridiv_unique",
+                status="skipped",
+                verdict=None,
+                blocks=False,
+                issue_count=0,
+            )
+        )
+    else:
+        dup_blocks = bool(dup_list)
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="site_gridiv_unique",
+                status="completed",
+                verdict=compute_rule_verdict(
+                    status="completed",
+                    has_issue=dup_blocks,
+                    fix="none",
+                    blocks=dup_blocks,
+                ),
+                blocks=dup_blocks,
+                issue_count=len(dup_list),
+            )
+        )
+
+    # 4. forcing_data
     f_errs = list(forcing_errors or ())
     f_warns = list(forcing_warnings or ())
     if not forcing_ran or (forcing_deferred and not f_errs):
@@ -3354,6 +3440,7 @@ def _issues_from_phase_a_state(
     nlayer_limit_errors,
     forcing_warnings=None,
     migration_errors=None,
+    gridiv_issues=None,
 ):
     """Translate Phase A's accumulated lists into ``Issue`` objects.
 
@@ -3374,7 +3461,7 @@ def _issues_from_phase_a_state(
         SEVERITY_WARNING,
     )
 
-    issues = []
+    issues = list(gridiv_issues or ())
 
     for entry in missing_params or []:
         full_path, _standard_value, is_physics = entry

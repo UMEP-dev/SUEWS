@@ -148,24 +148,9 @@ def summarise_readiness(report: ValidationReport) -> ReadinessSummary:
 
 def _extract_site_gridids(raw_data: Any) -> list[int]:
     """Return site ``gridiv`` integers from a raw YAML mapping when present."""
-    if not isinstance(raw_data, Mapping):
-        return []
-    sites = raw_data.get("sites")
-    if not isinstance(sites, Sequence) or isinstance(sites, (str, bytes)):
-        return []
-    gridids: list[int] = []
-    for site in sites:
-        if not isinstance(site, Mapping):
-            continue
-        raw_grid = site.get("gridiv")
-        if isinstance(raw_grid, Mapping) and "value" in raw_grid:
-            raw_grid = raw_grid.get("value")
-        try:
-            # Matches Site.gridiv default (= 1) when omitted.
-            gridids.append(int(raw_grid) if raw_grid is not None else 1)
-        except (TypeError, ValueError):
-            continue
-    return gridids
+    from .rules.site_kernels import extract_site_gridids  # ruff: ignore[import-outside-top-level]
+
+    return extract_site_gridids(raw_data)
 
 
 def _make_restart_issue(
@@ -346,6 +331,7 @@ def _check_checkpoint_compatibility(
     source_path: Path | None = None,
     config_obj: Any | None = None,
     _entry_prepared: bool = False,
+    duplicate_gridiv_reported: bool = False,
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
     """Validate an explicit checkpoint file or ``SUEWSCheckpoint`` against *raw_data*.
 
@@ -385,28 +371,32 @@ def _check_checkpoint_compatibility(
         if config_obj is not None
         else _resolve_config_model_from_raw(cfg_data, _entry_prepared=_entry_prepared)
     )
+    duplicate_gridids_failed = False
     try:
         _validate_unique_site_gridids(resolved_config, cfg_data)
     except Exception as exc:
-        return _restart_error_result(
-            "runtime.restart_invalid", str(exc), yaml_path="sites"
-        )
+        if not duplicate_gridiv_reported:
+            return _restart_error_result(
+                "runtime.restart_invalid", str(exc), yaml_path="sites"
+            )
+        duplicate_gridids_failed = True
 
-    expected_grids = (
-        [
-            int(getattr(site.gridiv, "value", site.gridiv))
-            for site in resolved_config.sites
-        ]
-        if resolved_config is not None
-        else _extract_site_gridids(cfg_data)
-    )
-    ckpt_grids = sorted(ckpt.grid_states.keys())
-    if expected_grids and sorted(expected_grids) != ckpt_grids:
-        return _restart_error_result(
-            "runtime.restart_grid_mismatch",
-            f"Checkpoint grids {ckpt_grids} do not match configuration "
-            f"site grids {sorted(expected_grids)}.",
+    if not duplicate_gridids_failed:
+        expected_grids = (
+            [
+                int(getattr(site.gridiv, "value", site.gridiv))
+                for site in resolved_config.sites
+            ]
+            if resolved_config is not None
+            else _extract_site_gridids(cfg_data)
         )
+        ckpt_grids = sorted(ckpt.grid_states.keys())
+        if expected_grids and sorted(expected_grids) != ckpt_grids:
+            return _restart_error_result(
+                "runtime.restart_grid_mismatch",
+                f"Checkpoint grids {ckpt_grids} do not match configuration "
+                f"site grids {sorted(expected_grids)}.",
+            )
 
     expected_tstep = tstep
     if expected_tstep is None and isinstance(cfg_data, Mapping):
@@ -425,9 +415,13 @@ def _check_checkpoint_compatibility(
             and expected_tstep is not None
         ):
             validate_checkpoint_continuity(ckpt, forcing_index[0], expected_tstep)
-        _run_native_checkpoint_preflight(resolved_config, ckpt)
+        if not duplicate_gridids_failed:
+            _run_native_checkpoint_preflight(resolved_config, ckpt)
     except Exception as exc:
         return _restart_error_result("runtime.restart_invalid", str(exc))
+
+    if duplicate_gridids_failed:
+        return [], RuleEvaluationRecord(rule_id="restart_readiness", status="skipped")
 
     return (
         [],
@@ -772,6 +766,7 @@ def _evaluate_config_restart_readiness(
     tstep: int | None,
     source_path: Path | None,
     _entry_prepared: bool = False,
+    duplicate_gridiv_reported: bool = False,
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
     """Evaluate grid-ID uniqueness, checkpoint compatibility, and streaming preflight."""
     restart_issues: list[Issue] = []
@@ -781,8 +776,9 @@ def _evaluate_config_restart_readiness(
                 None, config_err, rule_id_on_missing="restart_readiness"
             )
         )
+    ckpt_rec: RuleEvaluationRecord | None = None
     if checkpoint is not None:
-        ckpt_issues, _ = _check_checkpoint_compatibility(
+        ckpt_issues, ckpt_rec = _check_checkpoint_compatibility(
             checkpoint,
             cfg_data,
             forcing_index=forcing_index,
@@ -790,17 +786,19 @@ def _evaluate_config_restart_readiness(
             source_path=source_path,
             config_obj=config_obj,
             _entry_prepared=_entry_prepared,
+            duplicate_gridiv_reported=duplicate_gridiv_reported,
         )
         restart_issues.extend(ckpt_issues)
     else:
         try:
             _validate_unique_site_gridids(config_obj, cfg_data)
         except Exception as exc:
-            restart_issues.append(
-                _make_restart_issue(
-                    "runtime.restart_invalid", str(exc), yaml_path="sites"
+            if not duplicate_gridiv_reported:
+                restart_issues.append(
+                    _make_restart_issue(
+                        "runtime.restart_invalid", str(exc), yaml_path="sites"
+                    )
                 )
-            )
     if config_obj is not None:
         try:
             _validate_streaming_output_preflight(config_obj)
@@ -812,6 +810,8 @@ def _evaluate_config_restart_readiness(
                     yaml_path="model.control.output",
                 )
             )
+    if ckpt_rec is not None and ckpt_rec.status == "skipped" and not restart_issues:
+        return restart_issues, ckpt_rec
     rec = RuleEvaluationRecord(
         rule_id="restart_readiness",
         status="completed",
@@ -955,6 +955,11 @@ def evaluate_runtime_readiness_for_config(
     if not any(phase.has_errors for phase in phases):
         issues.extend(_check_config_engine_contract(config_obj, config_err))
 
+    duplicate_gridiv_reported = any(
+        issue.rule_id == "site_gridiv_unique"
+        for phase in phases
+        for issue in phase.issues
+    )
     if not (
         forcing == "on"
         and source_path is not None
@@ -970,6 +975,7 @@ def evaluate_runtime_readiness_for_config(
                 source_path=source_path,
                 config_obj=config_obj,
                 _entry_prepared=_entry_prepared,
+                duplicate_gridiv_reported=duplicate_gridiv_reported,
             )
             issues.extend(ckpt_issues)
         return issues, [
@@ -994,6 +1000,7 @@ def evaluate_runtime_readiness_for_config(
         tstep=tstep,
         source_path=source_path,
         _entry_prepared=_entry_prepared,
+        duplicate_gridiv_reported=duplicate_gridiv_reported,
     )
     issues.extend(restart_issues)
 
@@ -1153,7 +1160,11 @@ def _check_sim_forcing(
 
 
 def _check_sim_restart(
-    sim: SUEWSSimulation, config_obj: Any, df_forcing_slice: Any | None
+    sim: SUEWSSimulation,
+    config_obj: Any,
+    df_forcing_slice: Any | None,
+    *,
+    duplicate_gridiv_reported: bool = False,
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
     """Validate initial state, unique site IDs, checkpoint preflight/continuity, and streaming output."""
     restart_issues: list[Issue] = []
@@ -1170,11 +1181,12 @@ def _check_sim_restart(
         _validate_unique_site_gridids(config_obj)
     except Exception as exc:
         gridids_valid = False
-        restart_issues.append(
-            _make_restart_issue(
-                "runtime.restart_invalid", str(exc), yaml_path="sites"
+        if not duplicate_gridiv_reported:
+            restart_issues.append(
+                _make_restart_issue(
+                    "runtime.restart_invalid", str(exc), yaml_path="sites"
+                )
             )
-        )
 
     checkpoint = getattr(sim, "_checkpoint", None)
     if checkpoint is not None:
@@ -1211,6 +1223,15 @@ def _check_sim_restart(
                 str(exc),
                 yaml_path="model.control.output",
             )
+        )
+
+    if not gridids_valid and checkpoint is not None and not restart_issues:
+        return (
+            restart_issues,
+            RuleEvaluationRecord(
+                rule_id="restart_readiness",
+                status="skipped",
+            ),
         )
 
     rec = RuleEvaluationRecord(
@@ -1371,13 +1392,21 @@ def assess_simulation_readiness(
         if hasattr(config_obj, "__dict__"):
             config_obj.__dict__.pop("_engine_contract_findings", None)
 
+    duplicate_gridiv_reported = any(
+        issue.rule_id == "site_gridiv_unique" for issue in report.issues
+    )
     df_forcing = getattr(sim, "_df_forcing", None)
     if df_forcing is None:
         runtime_records.append(
             RuleEvaluationRecord(rule_id="run_period", status="skipped")
         )
         if getattr(sim, "_checkpoint", None) is not None:
-            issues, rec = _check_sim_restart(sim, config_obj, None)
+            issues, rec = _check_sim_restart(
+                sim,
+                config_obj,
+                None,
+                duplicate_gridiv_reported=duplicate_gridiv_reported,
+            )
             runtime_issues.extend(issues)
             runtime_records.append(rec)
         else:
@@ -1407,7 +1436,12 @@ def assess_simulation_readiness(
             runtime_issues.extend(issues)
             runtime_records.append(rec)
 
-        issues, rec = _check_sim_restart(sim, config_obj, df_slice)
+        issues, rec = _check_sim_restart(
+            sim,
+            config_obj,
+            df_slice,
+            duplicate_gridiv_reported=duplicate_gridiv_reported,
+        )
         runtime_issues.extend(issues)
         runtime_records.append(rec)
 

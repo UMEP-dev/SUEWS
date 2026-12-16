@@ -378,6 +378,25 @@ def _geometry_consistent_faibldg(data: dict[str, Any]) -> None:
     _props(data)["land_cover"]["bldgs"]["faibldg"] = {"value": 0.19}
 
 
+def _two_sites_with_gridids(first: int | None, second: int | None) -> Mutation:
+    """Duplicate the sample site and assign *first* and *second* gridiv values."""
+
+    def _mutate(data: dict[str, Any]) -> None:
+        second_site = copy.deepcopy(data["sites"][0])
+        second_site["name"] = "SecondSite"
+        if first is None:
+            data["sites"][0].pop("gridiv", None)
+        else:
+            data["sites"][0]["gridiv"] = first
+        if second is None:
+            second_site.pop("gridiv", None)
+        else:
+            second_site["gridiv"] = second
+        data["sites"].append(second_site)
+
+    return _mutate
+
+
 def _alb_min_above_alb_max(data: dict[str, Any]) -> None:
     dectr = _props(data)["land_cover"]["dectr"]
     dectr["alb_min"] = {"value": 0.3}
@@ -838,6 +857,25 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         not_applicable=_QUIET_DEFAULT,
     ),
     # --- Site scalars, DLS, irrigation inputs and conductance ----------------
+    "site_gridiv_unique": RuleCaseSpec(
+        reports=_run_in_memory(
+            _two_sites_with_gridids(87, 87),
+            kwargs={"mode": "public", "forcing": "off", "science_fixes": "suggest"},
+        ),
+        severity="ERROR",
+        code="site.duplicate_gridiv",
+        verdict="cannot_run",
+        yaml_path="sites",
+        applies_quiet=_run_in_memory(
+            _two_sites_with_gridids(87, 42),
+            kwargs={"mode": "public", "forcing": "off", "science_fixes": "suggest"},
+            cacheable=True,
+        ),
+        not_applicable=_run_in_memory(
+            kwargs={"mode": "public", "forcing": "off", "science_fixes": "suggest"},
+            cacheable=True,
+        ),
+    ),
     "site_required_scheme_fields": RuleCaseSpec(
         reports=_run_in_memory(_set(("irrigation",), None, _props)),
         severity="ERROR",

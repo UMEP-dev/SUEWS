@@ -6,7 +6,7 @@
 Validation rulebook
 ===================
 
-This page lists all 77 rules in the validator's rule catalogue,
+This page lists all 78 rules in the validator's rule catalogue,
 generated from the rule metadata and rule docstrings in SuPy. For how to run
 the validator and read its report, see :ref:`validation`. A few guards built
 into the validation engine itself, such as the checks on the shape of the
@@ -92,6 +92,11 @@ Rule summary
    * - :ref:`schema_completeness <validation-rule-schema-completeness>`
      - Whole configuration
      - ``STRUCTURE``
+     - ``invariant``
+     - ``none``
+   * - :ref:`site_gridiv_unique <validation-rule-site-gridiv-unique>`
+     - Whole configuration
+     - ``SITE``
      - ``invariant``
      - ``none``
    * - :ref:`pydantic_model <validation-rule-pydantic-model>`
@@ -499,6 +504,28 @@ legacy way is a blocking error until the configuration is converted.
 :Readiness level: ``config_runnable``
 :Reads: ``model``, ``sites``
 :Writes: ``model``, ``sites``
+:Runs after: none
+
+.. _validation-rule-site-gridiv-unique:
+
+``site_gridiv_unique``
+~~~~~~~~~~~~~~~~~~~~~~
+
+In a configuration with two or more sites, every site must have a distinct
+effective ``gridiv`` (where an omitted ``gridiv`` takes the model default of
+``1``). Duplicate effective ``gridiv`` values are rejected at configuration
+level before forcing checks run, naming each conflicting ID and all site
+indices that share it once. Explicit ``null`` or non-integer ``gridiv`` values
+are left to schema/model field validation.
+
+:Category: ``SITE``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: when two or more sites are configured
+:Readiness level: ``config_runnable``
+:Reads: ``sites.*.gridiv``
 :Runs after: none
 
 .. _validation-rule-pydantic-model:

@@ -286,6 +286,10 @@ PROBLEM_CODES: Mapping[str, str] = MappingProxyType({
     "scheme.unknown_name": (
         "Physics option specifies an unrecognised scheme name or code."
     ),
+    "site.duplicate_gridiv": (
+        "Two or more configured sites share the same effective gridiv "
+        "identifier."
+    ),
     "soil_observation.inconsistent": (
         "Observed soil moisture configuration is internally inconsistent."
     ),

@@ -988,6 +988,25 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         when_description="vertical_layers active (EHC or SPARTACUS)",
         level="config_runnable",
     ),
+    "site_gridiv_unique": RuleMetadata(
+        rule_id="site_gridiv_unique",
+        description=(
+            "In a configuration with two or more sites, every site must have "
+            "a distinct effective ``gridiv`` (where an omitted ``gridiv`` "
+            "takes the model default of ``1``). Duplicate effective ``gridiv`` "
+            "values are rejected at configuration level before forcing checks "
+            "run, naming each conflicting ID and all site indices that share "
+            "it once. Explicit ``null`` or non-integer ``gridiv`` values are "
+            "left to schema/model field validation."
+        ),
+        category="SITE",
+        blocking_class="invariant",
+        fix="none",
+        reads=("sites.*.gridiv",),
+        when=lambda view: len(view.sites) > 1,
+        when_description="when two or more sites are configured",
+        level="config_runnable",
+    ),
     "forcing_data": RuleMetadata(
         rule_id="forcing_data",
         description=(

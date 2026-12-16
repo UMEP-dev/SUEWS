@@ -468,6 +468,22 @@ mod tests {
     }
 
     #[test]
+    fn ehc_stability_control_round_trip_and_reject_unknown() {
+        let variants = [
+            (EhcStabilityControl::Off, 0),
+            (EhcStabilityControl::Relax, 1),
+            (EhcStabilityControl::Secant, 2),
+        ];
+        for (variant, code) in variants {
+            assert_eq!(variant.as_i32(), code);
+            assert_eq!(EhcStabilityControl::try_from(code), Ok(variant));
+        }
+        for code in [i32::MIN, -999, -1, 3, 4, i32::MAX] {
+            assert_eq!(EhcStabilityControl::try_from(code), Err(code));
+        }
+    }
+
+    #[test]
     fn rc_method_round_trip_and_reject_unknown() {
         let variants = [
             (RcMethod::Default, 0),

@@ -293,7 +293,7 @@ CONTAINS
          CALL SUEWS_cal_clock( &
             timer, site, site%anthroemis, config%ForcingTimestampReference, timer_internal)
 
-         IF (config%snowuse == 0) THEN
+         IF (config%snowuse == SNOW_DISABLED) THEN
             st_iter1%snowState%snow_density = 0.0D0
             st_iter1%snowState%snow_fraction = 0.0D0
             st_iter1%snowState%snow_water = 0.0D0
@@ -909,7 +909,7 @@ CONTAINS
       ! SUEWS_cal_snow instead of SUEWS_cal_QE and does not assign state_10_qe,
       ! so state_10_qe retains debugState%init's heat/hydro allocation without
       ! stebbsState%buildings.
-      CALL check_stage_alloc(dbg%state_10_qe, 10, step_idx, nl, nd, snow_use /= 1, dims_out, status)
+      CALL check_stage_alloc(dbg%state_10_qe, 10, step_idx, nl, nd, snow_use /= SNOW_ENABLED, dims_out, status)
       IF (status /= 0_c_int) RETURN
       CALL check_stage_alloc(dbg%state_11_qh, 11, step_idx, nl, nd, .TRUE., dims_out, status)
       IF (status /= 0_c_int) RETURN
@@ -971,7 +971,7 @@ CONTAINS
       CALL st_tstepstart%ALLOCATE(nl, ndepth)
       CALL oracle_debug%init(nl, ndepth)
 
-      IF (config_in%snowuse == 0) THEN
+      IF (config_in%snowuse == SNOW_DISABLED) THEN
          oracle_state%snowState%snow_density = 0.0D0
          oracle_state%snowState%snow_fraction = 0.0D0
          oracle_state%snowState%snow_water = 0.0D0
@@ -988,7 +988,7 @@ CONTAINS
       ehcDiag%ehc_qf_air = -999.0D0
       ehcDiag%qf_build = -999.0D0
 
-      IF (config_in%StorageHeatMethod == 5 .AND. config_in%EHCSurfaceCoupling == 1 &
+      IF (config_in%StorageHeatMethod == 5 .AND. config_in%EHCSurfaceCoupling == EHC_COUPLING_IMPLICIT &
           .AND. config_in%control_ehc_initial_profile .AND. config_in%NetRadiationMethod > 1000 &
           .AND. tmr%timer%dt_since_start == tmr%timer%tstep) THEN
          CALL ehc_init_envelope(config_in, tmr, frc, siteInfo, oracle_state)
@@ -1137,7 +1137,7 @@ CONTAINS
          END IF
          oracle_debug%state_09_resist = oracle_state
 
-         IF (config_in%SnowUse == 1) THEN
+         IF (config_in%SnowUse == SNOW_ENABLED) THEN
             IF (.NOT. oracle_state%flagState%snow_warning_shown) THEN
                oracle_state%flagState%snow_warning_shown = .TRUE.
             END IF
@@ -1289,7 +1289,7 @@ CONTAINS
       IF (status /= 0_c_int) RETURN
       CALL check_one_stage_nested(dbg%state_09_resist, control_state, step_start, 9, status)
       IF (status /= 0_c_int) RETURN
-      IF (snow_use /= 1) THEN
+      IF (snow_use /= SNOW_ENABLED) THEN
          CALL check_one_stage_nested(dbg%state_10_qe, control_state, control_state, 10, status)
          IF (status /= 0_c_int) RETURN
       END IF
@@ -2077,7 +2077,7 @@ CONTAINS
       IF (.NOT. states_equal(a%state_07_qhqe_lumps, b%state_07_qhqe_lumps)) RETURN
       IF (.NOT. states_equal(a%state_08_water, b%state_08_water)) RETURN
       IF (.NOT. states_equal(a%state_09_resist, b%state_09_resist)) RETURN
-      IF (snow_use /= 1) THEN
+      IF (snow_use /= SNOW_ENABLED) THEN
          IF (.NOT. states_equal(a%state_10_qe, b%state_10_qe)) RETURN
       END IF
       IF (.NOT. states_equal(a%state_11_qh, b%state_11_qh)) RETURN

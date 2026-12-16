@@ -62,9 +62,9 @@ use crate::core::NSURF;
 use crate::field_renames::{normalize_field_names, FIELD_RENAMES};
 use crate::option_codes::{
     emissions_biogenic, emissions_has_co2, emissions_is_packed, emissions_is_valid,
-    emissions_qf_basis, emissions_qf_detailed, is_dyohm, BioCo2, EhcSurfaceCoupling, EvapMethod,
-    LaiMethod, QfHeat, SnowUse, StebbsMethod, StorageHeatMethod, WaterUseMethod,
-    EMISSIONS_OBSERVED, EMISSIONS_STEBBS,
+    emissions_qf_basis, emissions_qf_detailed, is_dyohm, BioCo2, EhcStabilityControl,
+    EhcSurfaceCoupling, EvapMethod, LaiMethod, QfHeat, SnowUse, StebbsMethod, StorageHeatMethod,
+    WaterUseMethod, EMISSIONS_OBSERVED, EMISSIONS_STEBBS,
 };
 use crate::run_period::{parse_run_period, RunPeriod};
 use crate::sim::SiteScalars;
@@ -3798,7 +3798,8 @@ fn apply_config_overrides(
         let v = require_i32(root, coupling_path, "").map_err(|e| {
             format!("{e} (model.physics.ehc_surface_coupling must be explicit (0) or implicit (1))")
         })?;
-        if v != 0 && v != 1 {
+        if v != EhcSurfaceCoupling::Explicit.as_i32() && v != EhcSurfaceCoupling::Implicit.as_i32()
+        {
             return Err(
                 "`model.physics.ehc_surface_coupling` must be explicit (0) or implicit (1)"
                     .to_string(),
@@ -3817,7 +3818,7 @@ fn apply_config_overrides(
         let v = require_i32(root, stability_path, "").map_err(|e| {
             format!("{e} (model.physics.control_ehc_stability must be off, relax or secant)")
         })?;
-        if !(0..=2).contains(&v) {
+        if EhcStabilityControl::try_from(v).is_err() {
             return Err(
                 "`model.physics.control_ehc_stability` must be off, relax or secant".to_string(),
             );

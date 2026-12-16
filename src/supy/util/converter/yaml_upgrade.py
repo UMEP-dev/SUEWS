@@ -1259,7 +1259,6 @@ def _migrate_2026_5_to_current(cfg: dict) -> dict:
     _apply_fai_alias_canonicalisation(cfg)
     _apply_co2params_renames(cfg)
     _apply_legacy_nested_storage_heat_qf(cfg)
-    _warn_if_legacy_anohm_selected(cfg)
     cfg = _migrate_2026_5_to_2026_6_dev1(cfg)
     return _migrate_2026_6_dev3_to_current(cfg)
 
@@ -1422,12 +1421,15 @@ def _migrate_2026_6_dev1_to_2026_6_dev2(cfg: dict) -> dict:
 
 
 def _warn_if_legacy_anohm_selected(cfg: dict) -> None:
-    """Warn when an older config selects storage heat method 3 (AnOHM).
+    """Warn when a config being upgraded selects storage heat method 3 (AnOHM).
 
     In releases up to 2026.6.5 (schema ``<= 2026.6.dev2``), Fortran dispatch
     commented out ``StorageHeatMethod == 3`` so code 3 computed zero storage
     heat. Commit 4fd706348d (gh#1573, schema ``2026.6.dev3``) revived AnOHM,
-    so upgrading an older configuration with code 3 changes its physics.
+    and schema ``2026.6.dev30`` retired it (gh#2907): validation now refuses
+    code 3, so the upgrade says so before the user meets that error. The
+    method is not swapped for another, because every alternative changes the
+    physics and the choice is the user's.
     """
     from ...data_model.core.physics_orthogonal import coerce_orthogonal_to_flat
 
@@ -1473,15 +1475,14 @@ def _warn_if_legacy_anohm_selected(cfg: dict) -> None:
         if is_anohm:
             _advise(
                 "[yaml-upgrade] WARNING: model.physics selects storage heat method 3 "
-                "(AnOHM), which was inactive in releases up to 2026.6.5 (computed zero "
-                "storage heat) and now runs AnOHM (#1573); verify this choice."
+                "(AnOHM), which has been retired (gh#2907) and is refused at "
+                "validation; choose OHM (1), EHC (5) or DyOHM (6) instead."
             )
             return
 
 
 def _migrate_2026_6_dev2_to_2026_6_dev3(cfg: dict) -> dict:
     """Rename the fourteen CO2Params fields omitted from the #1256 sweep."""
-    _warn_if_legacy_anohm_selected(cfg)
     _apply_co2params_renames(cfg)
     return cfg
 
@@ -1854,10 +1855,11 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
             candidate = _migrate_2026_6_dev24_to_2026_6_dev25(candidate)
         finally:
             _LOG_SINK.reset(token)
-        # Removed in dev26 / dev28; those steps drop (and log) them on the real
+        # Removed in dev26 / dev28 / dev30; those steps drop (and log) them on the real
         # result, so only this throwaway candidate is cleaned silently here.
         _clear_narp_trans_site_for_candidate(candidate)
         _clear_stebbs_parameters_for_candidate(candidate)
+        _clear_anohm_parameters_for_candidate(candidate)
         candidate["schema_version"] = CURRENT_SCHEMA_VERSION
         from pydantic import ValidationError
 
@@ -4596,6 +4598,75 @@ _dev28_same = _with_stebbs_parameters_drop_delta(_prev_same_version)
 _HANDLERS["2026.6.dev28", "2026.6.dev28"] = _dev28_same
 _HANDLERS["2026.6.dev28", CURRENT_SCHEMA_VERSION] = _dev28_same
 _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = _dev28_same
+
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+        _HANDLERS[_source, "2026.6.dev29"] = _handler
+_prev_same_version = _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
+_HANDLERS["2026.6.dev29", "2026.6.dev29"] = _prev_same_version
+_HANDLERS["2026.6.dev29", CURRENT_SCHEMA_VERSION] = _prev_same_version
+
+
+# The seven land-cover surfaces, which carried the AnOHM parameters.
+_LAND_COVER = frozenset({
+    "PavedProperties",
+    "BldgsProperties",
+    "EvetrProperties",
+    "DectrProperties",
+    "GrassProperties",
+    "BsoilProperties",
+    "WaterProperties",
+})
+
+
+def _drop_anohm_parameters(cfg: dict) -> dict:
+    """Drop the AnOHM land-cover parameters retired with AnOHM (gh#2907).
+
+    ``ch_anohm``, ``rho_cp_anohm`` and ``k_anohm`` (and their fused legacy
+    spellings) were read only by storage-heat method 3, which the kernel no
+    longer has, so dropping them changes no output for a configuration that
+    selects another method; each drop is logged with the ledger's reason. A
+    configuration that still selects method 3 is warned here and refused at
+    validation. The input is not modified: a copy is returned.
+    """
+    if not isinstance(cfg, dict):
+        return cfg
+    cfg = _detached(cfg)
+    _warn_if_legacy_anohm_selected(cfg)
+    # As _apply_ledger_drops, but each log line names the surface it came from.
+    for cls, where, node in _ledger_containers(cfg, _LAND_COVER):
+        for name, reason in ledger.retired_between(cls, "2026.6.dev29", "2026.6.dev30"):
+            _drop_obsolete_field(node, name, f"{where}: {reason}", cls, where)
+    return cfg
+
+
+def _clear_anohm_parameters_for_candidate(candidate: dict) -> None:
+    """Silently drop the retired AnOHM parameters from a throwaway candidate."""
+    token = _LOG_SINK.set(([], False))
+    try:
+        _apply_ledger_drops(candidate, "2026.6.dev29", "2026.6.dev30", _LAND_COVER)
+    finally:
+        _LOG_SINK.reset(token)
+
+
+def _with_anohm_drop_delta(handler):
+    @wraps(handler)
+    def migrate(cfg, *, migration_context=None):
+        cfg = apply_migration_handler(
+            handler, _detached(cfg), migration_context=migration_context
+        )
+        return _drop_anohm_parameters(cfg)
+
+    return migrate
+
+
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+        _HANDLERS[_source, _target] = _with_anohm_drop_delta(_handler)
+_prev_same_version = _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
+_HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = _with_anohm_drop_delta(
+    _prev_same_version
+)
 
 
 def _propagate_2025_10_wallx1_to_roof(cfg: dict) -> dict:

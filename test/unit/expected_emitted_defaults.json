@@ -559,10 +559,6 @@
       "type": "float",
       "value": 0.7
     },
-    "sites[0].properties.land_cover.*.ch_anohm": {
-      "type": "float",
-      "value": 0.0
-    },
     "sites[0].properties.land_cover.*.emis": {
       "type": "float",
       "value": 0.95
@@ -578,10 +574,6 @@
     "sites[0].properties.land_cover.*.irrigation_fraction": {
       "type": "float",
       "value": 0.0
-    },
-    "sites[0].properties.land_cover.*.k_anohm": {
-      "type": "float",
-      "value": 0.4
     },
     "sites[0].properties.land_cover.*.lai.gdd_base": {
       "type": "float",
@@ -614,10 +606,6 @@
     "sites[0].properties.land_cover.*.ohm_threshold_wet_dry": {
       "type": "float",
       "value": 0.0
-    },
-    "sites[0].properties.land_cover.*.rho_cp_anohm": {
-      "type": "float",
-      "value": 1200.0
     },
     "sites[0].properties.land_cover.*.sfr": {
       "type": "float",

@@ -1161,6 +1161,44 @@ class TestEstmRejected:
             SUEWSConfig.from_yaml(str(yaml_path))
 
 
+class TestAnohmRejected:
+    """`storage_heat = 3` (AnOHM) is refused by the data model (gh#2907).
+
+    AnOHM was retired: the kernel has no AnOHM branch any more, so the code
+    stays recognised only to give an old configuration a message that names
+    the methods to use instead. The refusal must hold on every public path.
+    """
+
+    MESSAGE = "storage_heat=3 (AnOHM) has been retired"
+
+    @pytest.mark.parametrize(
+        "value",
+        [3, {"value": 3}, "anohm", "s17", {"anohm": {"value": 3}}],
+        ids=["flat", "refvalue", "token", "alias", "nested"],
+    )
+    def test_every_spelling_rejected(self, value):
+        with pytest.raises(ValidationError, match=re.escape(self.MESSAGE)):
+            ModelPhysics(storage_heat=value)
+
+    def test_assignment_rejected(self):
+        phys = ModelPhysics(storage_heat=1)
+        with pytest.raises(ValidationError, match=re.escape(self.MESSAGE)):
+            phys.storage_heat = 3
+        assert int(_unwrap(phys.storage_heat)) == 1
+
+    def test_message_names_the_supported_successors(self):
+        with pytest.raises(ValidationError, match=re.escape(self.MESSAGE)) as exc:
+            ModelPhysics(storage_heat=3)
+        for successor in ("OHM (1)", "EHC (5)", "DyOHM (6)"):
+            assert successor in str(exc.value)
+
+    def test_from_dict_rejected(self, sample_yaml_path):
+        config = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+        config["model"]["physics"]["storage_heat"] = {"value": 3}
+        with pytest.raises(ValueError, match=re.escape(self.MESSAGE)):
+            SUEWSConfig.from_dict(config)
+
+
 class TestReservedStabilityRejected:
     """Reserved `stability` codes 0 and 1 are refused by the data model (gh#1783).
 

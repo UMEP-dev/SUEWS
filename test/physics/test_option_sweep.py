@@ -185,6 +185,8 @@ OPTION_VALUES_REJECTED = {
     # ESTM's surface-temperature input has no YAML or forcing path; before
     # gh#1785 the kernel read past a zero-length array and segfaulted.
     ("storage_heat", 4): "storage_heat=4 (ESTM) is not available",
+    # AnOHM was retired with its kernel branch (gh#2907).
+    ("storage_heat", 3): "storage_heat=3 (AnOHM) has been retired",
     # Reserved stability codes have no stability function behind them; before
     # gh#1783 the RSL profile returned NaN T2/RH2/Q2/U10 without a warning.
     ("stability", 0): "stability=0 is a reserved code",
@@ -230,8 +232,8 @@ REPRESENTATIVE_OPTION_COMBINATIONS: dict[str, dict[str, Enum]] = {
         "roughness_sublayer": RSLMethod.MOST,
         "roughness_length_heat": HeatRoughnessMethod.ADAPTIVE,
     },
-    "anohm_lambdap_fai_modelled": {
-        "storage_heat": StorageHeatMethod.ANOHM,
+    "ohm_lambdap_fai_modelled": {
+        "storage_heat": StorageHeatMethod.OHM_WITHOUT_QF,
         "roughness_length_momentum": MomentumRoughnessMethod.LAMBDAP_DEPENDENT,
         "frontal_area_index": FAIMethod.MODELLED,
         "roughness_sublayer": RSLMethod.HF08,

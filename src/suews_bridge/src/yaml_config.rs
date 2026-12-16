@@ -482,30 +482,6 @@ fn require_surface_sfr(site_root: &Value, surface_name: &str, at: &str) -> Resul
     Ok(v)
 }
 
-/// Read a surface AnOHM parameter that accepts either its canonical data-model
-/// key (`ch_anohm`, `rho_cp_anohm`, `k_anohm`) or legacy fused spelling
-/// (`chanohm`, `cpanohm`, `kkanohm`), rejecting simultaneous duplicates and
-/// reporting missing required values under the canonical key.
-fn require_anohm_field(
-    lc_root: &Value,
-    canonical: &str,
-    legacy: &str,
-    at: &str,
-    required: bool,
-) -> Result<Option<f64>, String> {
-    let has_canonical = get_path(lc_root, &[canonical]).is_some();
-    let has_legacy = get_path(lc_root, &[legacy]).is_some();
-    if has_canonical && has_legacy {
-        let canonical_path = yaml_path_display(at, &[canonical]);
-        let legacy_path = yaml_path_display(at, &[legacy]);
-        return Err(format!(
-            "both `{canonical_path}` and legacy `{legacy_path}` are set; keep only `{canonical_path}`"
-        ));
-    }
-    let key = if has_legacy { legacy } else { canonical };
-    require_if_active_numeric(lc_root, &[key], at, required)
-}
-
 /// Read an optional integer day-of-year (1..=366) at `path` below `root`.
 ///
 /// Missing keys, bare `null`, wrapped `{value: null}`, and ref-only mappings
@@ -1318,24 +1294,20 @@ fn set_ohm_coef_for_season(target: &mut crate::ohm_coef_lc::OhmCoefLc, season: &
     }
 }
 
-/// Read OHM and AnOHM parameters for one land cover.
+/// Read OHM parameters for one land cover.
 ///
-/// Option-gated per BR-03 against `suews_ctrl_driver.f95::SUEWS_cal_Qs`,
-/// `suews_phys_ohm.f95::OHM` / `OHM_coef_cal` / `OHM_coef_surface`, and
-/// `suews_phys_anohm.f95::AnOHM`:
-/// - `ch_anohm`, `rho_cp_anohm`, `k_anohm` (and legacy `chanohm`, `cpanohm`,
-///   `kkanohm`) are required on every surface when `StorageHeatMethod == 3`
-///   (`AnOHM` loops over `1..nsurf`).
-/// - `OHM` is called for `StorageHeatMethod` in `{1, 3, 6, 7, 8}` and
+/// Option-gated per BR-03 against `suews_ctrl_driver.f95::SUEWS_cal_Qs` and
+/// `suews_phys_ohm.f95::OHM` / `OHM_coef_cal` / `OHM_coef_surface`:
+/// - `OHM` is called for `StorageHeatMethod` in `{1, 6, 7, 8}` and
 ///   unconditionally calls `OHM_coef_cal` across all `1..nsurf` surfaces
 ///   regardless of `sfr`. Consequently, `ohm_threshold_summer_winter` is
 ///   required on all 7 surfaces, and `ohm_threshold_wet_dry` is required on
 ///   soil-wetness surfaces (`evetr`, `dectr`, `grass`, `bsoil`; skipped for
 ///   `paved`, `bldgs`, `water`) only when `soil_store_capacity > 0.0`
 ///   (matching `SoilStoreCap(is) > 0.0D0` in `OHM_coef_surface`) under
-///   `StorageHeatMethod` in `{1, 3, 6, 7, 8}`.
+///   `StorageHeatMethod` in `{1, 6, 7, 8}`.
 /// - Static `ohm_coef` (all 12 season/coefficient entries) is required on all
-///   7 surfaces under `StorageHeatMethod` in `{1, 3, 6, 7, 8}` (`6` and `7` use
+///   7 surfaces under `StorageHeatMethod` in `{1, 6, 7, 8}` (`6` and `7` use
 ///   them until their running means cover a full day and only then overwrite
 ///   `OHM_coef(1..7, :, :)` with DyOHM/zero values, gh#2810; `0` / `5` never
 ///   call `OHM`).
@@ -1355,11 +1327,9 @@ fn apply_ohm_overrides(
     storage_heat_method: i32,
     soil_store_capacity: f64,
 ) -> Result<(), String> {
-    let anohm_required = storage_heat_method == StorageHeatMethod::Anohm.as_i32();
     let ohm_thresh_required = matches!(
         StorageHeatMethod::try_from(storage_heat_method),
         Ok(StorageHeatMethod::Ohm
-            | StorageHeatMethod::Anohm
             | StorageHeatMethod::Dyohm
             | StorageHeatMethod::Stebbs
             | StorageHeatMethod::DyohmBuilding)
@@ -1375,15 +1345,6 @@ fn apply_ohm_overrides(
     let ohm_thresh_required = ohm_thresh_required && !stebbs_building;
     let static_coef_required = static_coef_required && !stebbs_building;
 
-    if let Some(v) = require_anohm_field(lc_root, "ch_anohm", "chanohm", at, anohm_required)? {
-        ohm.chanohm = v;
-    }
-    if let Some(v) = require_anohm_field(lc_root, "rho_cp_anohm", "cpanohm", at, anohm_required)? {
-        ohm.cpanohm = v;
-    }
-    if let Some(v) = require_anohm_field(lc_root, "k_anohm", "kkanohm", at, anohm_required)? {
-        ohm.kkanohm = v;
-    }
     if let Some(v) = require_if_active_numeric(lc_root, &["ohm_threshsw"], at, ohm_thresh_required)?
     {
         ohm.ohm_threshold_summer_winter = v;
@@ -1417,8 +1378,7 @@ fn apply_ohm_overrides(
 /// `properties.snow.ohm_coef.*.*`) into `site.snow.ohm` (#2109).
 ///
 /// `SUEWS_cal_Qs` (`suews_ctrl_driver.f95`) invokes `OHM` when
-/// `StorageHeatMethod` is in `{1, 6, 7, 8}` or during `StorageHeatMethod == 3`
-/// (AnOHM) spin-up, and `OHM` (`suews_phys_ohm.f95`) reads
+/// `StorageHeatMethod` is in `{1, 6, 7, 8}`, and `OHM` (`suews_phys_ohm.f95`) reads
 /// `OHM_coef(nsurf + 1, 3, 1:3)` (`winter_wet` `a1`/`a2`/`a3`) when
 /// `SnowUse == 1`. Those three active coefficients must therefore be finite
 /// numbers whenever `snow_ohm_is_read(snow_use, storage_heat_method)` holds
@@ -2177,15 +2137,13 @@ fn facet_layers_are_read(storage_heat_method: i32, spartacus_on: bool) -> bool {
 
 /// Whether the kernel reads `properties.snow.ohm_coef.winter_wet.{a1,a2,a3}`:
 /// `SUEWS_cal_Qs` (`suews_ctrl_driver.f95`) calls `OHM` when
-/// `StorageHeatMethod` is in `{1, 6, 7, 8}` or during `StorageHeatMethod == 3`
-/// (AnOHM) spin-up, and `OHM` (`suews_phys_ohm.f95`) evaluates snow storage
+/// `StorageHeatMethod` is in `{1, 6, 7, 8}`, and `OHM` (`suews_phys_ohm.f95`) evaluates snow storage
 /// heat `deltaQi` from `OHM_coef(nsurf + 1, 3, 1:3)` when `SnowUse == 1`.
 fn snow_ohm_is_read(snow_use: i32, storage_heat_method: i32) -> bool {
     snow_use == SnowUse::Enabled.as_i32()
         && matches!(
             StorageHeatMethod::try_from(storage_heat_method),
             Ok(StorageHeatMethod::Ohm
-                | StorageHeatMethod::Anohm
                 | StorageHeatMethod::Dyohm
                 | StorageHeatMethod::Stebbs
                 | StorageHeatMethod::DyohmBuilding)
@@ -2942,8 +2900,8 @@ fn apply_irrigation_overrides(
 /// inputs (`NaN`/`Inf`) and malformed parent mappings with the canonical YAML
 /// path:
 /// - `emis`: active across all 7 surfaces when `net_radiation_method > 0`
-///   (`NARP`), `snow_use != 0` (`NARP` snow branch), or `storage_heat_method == 3`
-///   (`AnOHM`); `paved.emis` and `bldgs.emis` are also read by `BEERS_cal_main`
+///   (`NARP`) or `snow_use != 0` (`NARP` snow branch); `paved.emis` and
+///   `bldgs.emis` are also read by `BEERS_cal_main`
 ///   whenever `bldgs.sfr > 0`.
 /// - `state_limit`: active only for `water` when `water.sfr > 0`
 ///   (`suews_phys_waterdist.f95`, `suews_phys_snow.f95`); non-water
@@ -2975,9 +2933,8 @@ fn apply_land_cover_overrides(
     sfr_surf: &[f64; NSURF],
 ) -> Result<(), String> {
     let site_at = site_yaml_at(site_root);
-    let emis_all = config.net_radiation_method > 0
-        || config.snow_use != SnowUse::Disabled.as_i32()
-        || config.storage_heat_method == StorageHeatMethod::Anohm.as_i32();
+    let emis_all =
+        config.net_radiation_method > 0 || config.snow_use != SnowUse::Disabled.as_i32();
     let bldg_sfr = sfr_surf[1];
     let evetr_sfr = sfr_surf[2];
     let dectr_sfr = sfr_surf[3];
@@ -3748,7 +3705,7 @@ fn apply_config_overrides(
     config.storage_heat_method = require_i32(root, &["model", "physics", "storageheatmethod"], "")?;
     config.diagnose = require_i32(root, &["model", "control", "diagnose"], "")?;
     config.snow_use = require_i32(root, &["model", "physics", "snowuse"], "")?;
-    // `OHMIncQF` is consumed by OHM/AnOHM/DyOHM (`StorageHeatMethod` 1, 3, 6, 7, 8),
+    // `OHMIncQF` is consumed by OHM/DyOHM (`StorageHeatMethod` 1, 6, 7, 8),
     // and never read when `StorageHeatMethod` is Observed (0) or EHC (5) (#2363).
     let ohm_inc_qf_active = !matches!(
         StorageHeatMethod::try_from(config.storage_heat_method),
@@ -3969,7 +3926,7 @@ fn apply_ehc_overrides(
                 _ => 1,
             };
             // The diagnostic DyOHM temperature update reads k and cp outside
-            // methods 5-8 when thermal_layers are supplied, but OHM/AnOHM/LUMPS
+            // methods 5-8 when thermal_layers are supplied, but OHM/LUMPS
             // configurations do not require thermal_layers to be present; dz is
             // only used by the thermal storage schemes (methods 5-8).
             let require_surface_thermal = (ehc_is_on(storage_heat_method)
@@ -4575,8 +4532,7 @@ fn apply_site_overrides(
 //   - `[5]` (`store_cap`): required whenever Fortran reads
 //     `StoreDrainPrm(6, is)` on a contributing surface — `drainage`
 //     (`active && drain_eq == 1`), Rutter evaporation
-//     (`sfr > 0 && evap_method == 1`), AnOHM
-//     (`sfr > 0 && storage_heat_method == 3`), or EHC building soil-store
+//     (`sfr > 0 && evap_method == 1`), or EHC building soil-store
 //     scaling (`bldgs` with `sfr > 0 && storage_heat_method == 5 &&
 //     net_radiation_method > 1000`).
 fn apply_drainage_overrides(
@@ -4634,7 +4590,7 @@ fn apply_drainage_overrides(
         //   [3] drain_coef_2, [4] store_max, [5] store_cap
         // The kernel reads row 6 (store_cap) as the current storage
         // capacity: the drainage threshold for drain_eq 1, the Rutter
-        // evaporation capacity, the AnOHM moisture term and the building
+        // evaporation capacity and the building
         // soil-store scaling. Row 6 is reassigned daily only for deciduous
         // trees.
         if let Some(sdp_root @ Value::Mapping(_)) = drainage {
@@ -4691,9 +4647,7 @@ fn apply_drainage_overrides(
             && config.net_radiation_method > 1000;
         let store_cap_required = (active
             && state.phenology_state.store_drain_prm[surface_idx][1] == 1.0)
-            || (fractions[surface_idx] > 0.0
-                && (config.evap_method == EvapMethod::Rutter.as_i32()
-                    || config.storage_heat_method == StorageHeatMethod::Anohm.as_i32()))
+            || (fractions[surface_idx] > 0.0 && config.evap_method == EvapMethod::Rutter.as_i32())
             || ehc_bldg_scaling;
         let store_cap_path = [
             "properties",
@@ -4864,7 +4818,6 @@ fn apply_state_overrides(
     // on fresh runs (complete checkpoints bypass this path and restore every member):
     // - Running step-1 diagnostics (fluxes, resistances, roughness, solar, snow/hydro
     //   per-step diagnostics, and atmospheric properties) are overwritten before use.
-    // - AnOHM buffers start at -999 / 0 / false ("no completed day").
     // - `Tmin_id` / `Tmax_id` default to 0 assuming a midnight cold start.
     // - DyOHM (storage_heat 6-8) uses the ordinary OHM coefficients until the first
     //   midnight after a full day of running means; that first update assumes no
@@ -6470,39 +6423,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_ohm_legacy_surface_field_names() {
-        // The data model writes `ch_anohm`, `rho_cp_anohm` and `k_anohm`; the
-        // legacy fused `chanohm`, `cpanohm` and `kkanohm` are read as well.
-        for (names, values) in [
-            (["ch_anohm", "rho_cp_anohm", "k_anohm"], [3.5, 1.5e6, 1.25]),
-            (["chanohm", "cpanohm", "kkanohm"], [4.5, 2.5e6, 2.25]),
-        ] {
-            let mut root: Value =
-                serde_yaml::from_str(stebbs_fixture_yaml()).expect("fixture YAML should parse");
-            let site = first_site_mut(&mut root).expect("fixture should contain one site");
-            let Some(Value::Mapping(paved)) =
-                get_path_mut(site, &["properties", "land_cover", "paved"])
-            else {
-                panic!("fixture should define land_cover.paved");
-            };
-            for key in ["ch_anohm", "rho_cp_anohm", "k_anohm"] {
-                paved
-                    .remove(key)
-                    .expect("fixture should set the anohm parameters");
-            }
-            for (key, value) in names.iter().zip(values) {
-                paved.insert(
-                    Value::String((*key).into()),
-                    serde_yaml::from_str(&format!("{{value: {value:?}}}")).unwrap(),
-                );
-            }
-            let run_cfg = load_run_config_from_value(&mut root).expect("run config should parse");
-            let ohm = &run_cfg.site.lc_paved.ohm;
-            assert_eq!([ohm.chanohm, ohm.cpanohm, ohm.kkanohm], values, "{names:?}");
-        }
-    }
-
-    #[test]
     fn maps_vertical_layer_thermal_parameters_into_ehc() {
         let yaml_str = stebbs_fixture_yaml();
         let mut root: Value = serde_yaml::from_str(yaml_str).expect("fixture YAML should parse");
@@ -7470,7 +7390,7 @@ mod tests {
     }
 
     #[test]
-    fn store_cap_is_required_when_consumed_by_drain_eq1_rutter_or_anohm() {
+    fn store_cap_is_required_when_consumed_by_drain_eq1_or_rutter() {
         // 1. drain_eq == 1 on an active non-water surface consumes StoreDrainPrm(6, is).
         for mutation in [None, Some("null"), Some("{value: null}")] {
             let mut root = stebbs_fixture_root();
@@ -7528,38 +7448,7 @@ mod tests {
             );
         }
 
-        // 3. AnOHM (storage_heat == 3) consumes StoreDrainPrm(6, is) on active water too.
-        {
-            let mut root = stebbs_fixture_root();
-            let physics = get_path_mut(&mut root, &["model", "physics"])
-                .unwrap()
-                .as_mapping_mut()
-                .unwrap();
-            physics.insert(
-                Value::String("storage_heat".into()),
-                Value::Number(3.into()),
-            );
-            let site = first_site_mut(&mut root).unwrap();
-            let water = get_path_mut(site, &["properties", "land_cover", "water"])
-                .unwrap()
-                .as_mapping_mut()
-                .unwrap();
-            water.insert(
-                Value::String("sfr".into()),
-                serde_yaml::from_str("0.05").unwrap(),
-            );
-            water.remove(Value::String("storage_drain_params".into()));
-            rebalance_sfr(site, "paved");
-            let err = load_run_config_from_value(&mut root).unwrap_err();
-            assert!(
-                err.contains(
-                    "`sites[gridiv=1].properties.land_cover.water.storage_drain_params.store_cap`"
-                ),
-                "{err}"
-            );
-        }
-
-        // 4. EHC building soil-store scaling (storage_heat == 5 and
+        // 3. EHC building soil-store scaling (storage_heat == 5 and
         //    net_radiation > 1000 with bldgs.sfr > 0) consumes
         //    StoreDrainPrm(6, BldgSurf) even when evapmethod == 2 and drain_eq == 2 or 3.
         for equation in [2, 3] {
@@ -7696,7 +7585,7 @@ mod tests {
             assert_eq!(cfg.state.phenology_state.store_drain_prm[1][5], 0.0);
         }
 
-        // 5. When none of those consumers is active (evapmethod == 2, storageheatmethod == 7,
+        // 4. When none of those consumers is active (evapmethod == 2, storageheatmethod == 7,
         //    drain_eq == 2), omitting store_cap leaves row 6 at 0.0 and still succeeds.
         {
             let mut root = stebbs_fixture_root();
@@ -12120,8 +12009,7 @@ mod tests {
             );
         }
 
-        // Under StorageHeatMethod = 6 (full DyOHM), AnOHM fields may be omitted.
-        // The static ohm_coef is read until the running means cover a full day
+        // Under StorageHeatMethod = 6 (full DyOHM), the static ohm_coef is read until the running means cover a full day
         // (gh#2810), and ohm_threshold_summer_winter (all 7 surfaces) and
         // ohm_threshold_wet_dry (evetr/dectr/grass/bsoil) are read, so all are required.
         {
@@ -12129,17 +12017,8 @@ mod tests {
                 serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
             *get_path_mut(&mut root, &["model", "physics", "storage_heat"]).unwrap() =
                 serde_yaml::from_str("{value: 6}").unwrap();
-            let site = first_site_mut(&mut root).expect("fixture has site");
-            for surface in [
-                "paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water",
-            ] {
-                let lc = get_path_mut(site, &["properties", "land_cover", surface]).unwrap();
-                for key in ["ch_anohm", "rho_cp_anohm", "k_anohm"] {
-                    remove_key(lc, key);
-                }
-            }
             load_run_config_from_value(&mut root.clone())
-                .expect("StorageHeatMethod=6 may omit AnOHM fields");
+                .expect("StorageHeatMethod=6 should load from the sample fixture");
 
             let mut without_coef = root.clone();
             remove_key(
@@ -12175,8 +12054,8 @@ mod tests {
             );
         }
 
-        // Under StorageHeatMethod = 0 (observed QS) or 5 (EHC), OHM and AnOHM
-        // are never called, so all OHM and AnOHM fields may be omitted.
+        // Under StorageHeatMethod = 0 (observed QS) or 5 (EHC), OHM is never
+        // called, so all static OHM fields may be omitted.
         for method in [0, 5] {
             let mut root_off: Value =
                 serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
@@ -12185,9 +12064,6 @@ mod tests {
             let site = first_site_mut(&mut root_off).expect("fixture has site");
             let paved = get_path_mut(site, &["properties", "land_cover", "paved"]).unwrap();
             for key in [
-                "ch_anohm",
-                "rho_cp_anohm",
-                "k_anohm",
                 "ohm_threshold_summer_winter",
                 "ohm_threshold_wet_dry",
                 "ohm_coef",
@@ -12195,51 +12071,7 @@ mod tests {
                 remove_key(paved, key);
             }
             load_run_config_from_value(&mut root_off)
-                .expect("StorageHeatMethod=0/5 may omit static OHM and AnOHM fields");
-        }
-
-        // StorageHeatMethod = 3 (AnOHM) requires ch_anohm, rho_cp_anohm, k_anohm
-        // on every surface (even sfr == 0), naming canonical keys on absence, and
-        // rejects simultaneous canonical + legacy spellings.
-        for (canonical, legacy) in [
-            ("ch_anohm", "chanohm"),
-            ("rho_cp_anohm", "cpanohm"),
-            ("k_anohm", "kkanohm"),
-        ] {
-            let mut root: Value =
-                serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
-            *get_path_mut(&mut root, &["model", "physics", "storage_heat"]).unwrap() =
-                serde_yaml::from_str("{value: 3}").unwrap();
-            let site = first_site_mut(&mut root).expect("fixture has site");
-            let evetr = get_path_mut(site, &["properties", "land_cover", "evetr"]).unwrap();
-            *get_path_mut(evetr, &["sfr"]).unwrap() = serde_yaml::from_str("{value: 0.0}").unwrap();
-            remove_key(evetr, canonical);
-            let err = load_run_config_from_value(&mut root)
-                .expect_err("StorageHeatMethod=3 must require AnOHM fields even when sfr=0");
-            assert!(
-                err.contains(&format!(
-                    "`sites[gridiv=1].properties.land_cover.evetr.{canonical}`"
-                )),
-                "{canonical}: {err}"
-            );
-
-            // Simultaneous canonical + legacy spelling is rejected cleanly.
-            let mut dup: Value =
-                serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
-            let site = first_site_mut(&mut dup).expect("fixture has site");
-            let paved = get_path_mut(site, &["properties", "land_cover", "paved"]).unwrap();
-            if let Value::Mapping(map) = paved {
-                map.insert(
-                    Value::String(legacy.to_string()),
-                    serde_yaml::from_str("{value: 1.0}").unwrap(),
-                );
-            }
-            let err = load_run_config_from_value(&mut dup)
-                .expect_err("duplicate canonical + legacy AnOHM key must be rejected");
-            assert!(
-                err.contains(canonical) && err.contains(legacy),
-                "{canonical}/{legacy}: {err}"
-            );
+                .expect("StorageHeatMethod=0/5 may omit static OHM fields");
         }
     }
 
@@ -14269,9 +14101,9 @@ mod tests {
             assert!((coef_lc.winter_wet - distinct[3].1[i]).abs() < 1.0e-12);
         }
 
-        // Active snow OHM (snow_use = 1, storage_heat in {1, 3, 6, 7, 8}) rejects
+        // Active snow OHM (snow_use = 1, storage_heat in {1, 6, 7, 8}) rejects
         // missing, null, non-numeric, and non-finite winter_wet coefficients.
-        for method in [1, 3, 6, 7, 8] {
+        for method in [1, 6, 7, 8] {
             for coef in ["a1", "a2", "a3"] {
                 // Omitted key
                 let mut missing: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();

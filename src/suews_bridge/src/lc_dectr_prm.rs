@@ -7,8 +7,8 @@ use crate::ohm_prm::{ohm_prm_field_names, OhmPrm};
 use crate::soil::{soil_prm_field_names, SoilPrm};
 use crate::water_dist::{water_dist_prm_field_names, WaterDistPrm};
 
-pub const LC_DECTR_PRM_FLAT_LEN: usize = 63;
-pub const LC_DECTR_PRM_SCHEMA_VERSION: u32 = 2;
+pub const LC_DECTR_PRM_FLAT_LEN: usize = 60;
+pub const LC_DECTR_PRM_SCHEMA_VERSION: u32 = 3;
 
 pub type LcDectrPrmSchema = crate::codec::SimpleSchema;
 
@@ -76,17 +76,17 @@ impl LcDectrPrm {
             porosity_max_deciduous: flat[5],
             alb_min: flat[6],
             alb_max: flat[7],
-            ohm: OhmPrm::from_flat(&flat[8..25])?,
-            soil: SoilPrm::from_flat(&flat[25..28])?,
-            state_limit: flat[28],
-            capacity_max_deciduous: flat[29],
-            capacity_min_deciduous: flat[30],
-            irrfracdectr: flat[31],
-            wet_threshold: flat[32],
-            bioco2: BioCo2Prm::from_flat(&flat[33..41])?,
-            max_conductance: flat[41],
-            lai: LaiPrm::from_flat(&flat[42..55])?,
-            waterdist: WaterDistPrm::from_flat(&flat[55..63])?,
+            ohm: OhmPrm::from_flat(&flat[8..22])?,
+            soil: SoilPrm::from_flat(&flat[22..25])?,
+            state_limit: flat[25],
+            capacity_max_deciduous: flat[26],
+            capacity_min_deciduous: flat[27],
+            irrfracdectr: flat[28],
+            wet_threshold: flat[29],
+            bioco2: BioCo2Prm::from_flat(&flat[30..38])?,
+            max_conductance: flat[38],
+            lai: LaiPrm::from_flat(&flat[39..52])?,
+            waterdist: WaterDistPrm::from_flat(&flat[52..60])?,
         })
     }
 
@@ -252,10 +252,10 @@ mod tests {
 
         let flat = state.to_flat();
         assert_eq!(flat.len(), LC_DECTR_PRM_FLAT_LEN);
-        assert!((flat[53] - 133.5).abs() < 1.0e-12);
-        assert!((flat[54] - (-266.75)).abs() < 1.0e-12);
-        assert!((flat[55] - 0.25).abs() < 1.0e-12);
-        assert!((flat[62] - 0.75).abs() < 1.0e-12);
+        assert!((flat[50] - 133.5).abs() < 1.0e-12);
+        assert!((flat[51] - (-266.75)).abs() < 1.0e-12);
+        assert!((flat[52] - 0.25).abs() < 1.0e-12);
+        assert!((flat[59] - 0.75).abs() < 1.0e-12);
 
         let recovered = LcDectrPrm::from_flat(&flat).expect("flat decode should succeed");
         assert_eq!(recovered, state);

@@ -40,7 +40,7 @@ use suews_bridge::{
     LcWaterPrm, LumpsPrm, NhoodState, OhmCoefLc, OhmPrm, OhmState, OutputLine, PhenologyState,
     RoughnessState, SiteScalars, SnowPrm, SnowState, SoilPrm, SolarState, SpartacusLayerPrm,
     SpartacusPrm, StebbsBldg, StebbsPrm, StebbsState, SuewsConfig, SuewsSite, SuewsState,
-    SuewsTimer, SurfStorePrm, WaterDistPrm, ANOHM_MAX_SAMPLES, ANTHROEMIS_STATE_FLAT_LEN,
+    SuewsTimer, SurfStorePrm, WaterDistPrm, ANTHROEMIS_STATE_FLAT_LEN,
     ANTHROEMIS_STATE_HDD_LEN, ATM_STATE_FLAT_LEN, BUILDING_ARCHETYPE_PRM_PROFILE_GROUPS,
     BUILDING_ARCHETYPE_PRM_PROFILE_STEPS, FLAG_STATE_FLAT_LEN, HYDRO_STATE_BASE_FLAT_LEN,
     NHOOD_STATE_FLAT_LEN, NSURF, OHM_STATE_FLAT_LEN, PHENOLOGY_STATE_FLAT_LEN,
@@ -234,12 +234,6 @@ impl ExpectedStruct {
     fn int(&mut self, path: &str) -> i32 {
         self.record_bounds(path, ExpectedBounds::scalar());
         let val = self.next_int();
-        self.record_int_elem(path, 0, 0, i64::from(val));
-        val
-    }
-
-    fn int_explicit(&mut self, path: &str, val: i32) -> i32 {
-        self.record_bounds(path, ExpectedBounds::scalar());
         self.record_int_elem(path, 0, 0, i64::from(val));
         val
     }
@@ -895,9 +889,6 @@ fn build_ohm_coef_lc(exp: &mut ExpectedStruct, prefix: &str) -> OhmCoefLc {
 fn build_ohm_prm(exp: &mut ExpectedStruct, prefix: &str) -> OhmPrm {
     let p = |f: &str| join_path(prefix, f);
     OhmPrm {
-        chanohm: exp.real(&p("ch_anohm")),
-        cpanohm: exp.real(&p("cp_anohm")),
-        kkanohm: exp.real(&p("kk_anohm")),
         ohm_threshold_summer_winter: exp.real(&p("ohm_threshsw")),
         ohm_threshold_wet_dry: exp.real(&p("ohm_threshwd")),
         ohm_coef_lc: [
@@ -1486,7 +1477,7 @@ fn build_ohm_state(
     exp: &mut ExpectedStruct,
     prefix: &str,
     iter_safe: bool,
-    anohm_coeff_ready: bool,
+    t2_toggle: bool,
 ) -> OhmState {
     let p = |f: &str| join_path(prefix, f);
     let dyn_a1 = [
@@ -1534,33 +1525,10 @@ fn build_ohm_state(
         dyn_a3,
         iter_safe: exp.logical(&p("iter_safe"), iter_safe),
         // Give each logical its own pattern across the four cases so that a
-        // swapped slot cannot pass (iter_safe FFTT, anohm_coeff_ready FTFT).
-        t2_prev_ready: exp.logical(&p("t2_prev_ready"), iter_safe ^ anohm_coeff_ready),
+        // swapped slot cannot pass (iter_safe FFTT, t2_prev_ready FTTF,
+        // dyn_coef_ready TTFF).
+        t2_prev_ready: exp.logical(&p("t2_prev_ready"), iter_safe ^ t2_toggle),
         dyn_coef_ready: exp.logical(&p("dyn_coef_ready"), !iter_safe),
-        anohm_working_day: exp.int(&p("anohm_working_day")),
-        // OhmState::from_flat enforces 0 <= sample count <= ANOHM_MAX_SAMPLES (48);
-        // keep distinct non-zero in-domain sentinels disjoint from exp.int() (>= 101).
-        anohm_working_count: exp.int_explicit(&p("anohm_working_count"), 17),
-        anohm_working_t_hr: exp.real_arr_1d::<ANOHM_MAX_SAMPLES>(&p("anohm_working_tHr"), 1),
-        anohm_working_sd: exp.real_arr_1d::<ANOHM_MAX_SAMPLES>(&p("anohm_working_sd"), 1),
-        anohm_working_ta: exp.real_arr_1d::<ANOHM_MAX_SAMPLES>(&p("anohm_working_ta"), 1),
-        anohm_working_rh: exp.real_arr_1d::<ANOHM_MAX_SAMPLES>(&p("anohm_working_rh"), 1),
-        anohm_working_pres: exp.real_arr_1d::<ANOHM_MAX_SAMPLES>(&p("anohm_working_pres"), 1),
-        anohm_working_ws: exp.real_arr_1d::<ANOHM_MAX_SAMPLES>(&p("anohm_working_ws"), 1),
-        anohm_working_ah: exp.real_arr_1d::<ANOHM_MAX_SAMPLES>(&p("anohm_working_ah"), 1),
-        anohm_coeff_day: exp.int(&p("anohm_coeff_day")),
-        anohm_coeff_count: exp.int_explicit(&p("anohm_coeff_count"), 31),
-        anohm_coeff_ready: exp.logical(&p("anohm_coeff_ready"), anohm_coeff_ready),
-        anohm_coeff_t_hr: exp.real_arr_1d::<ANOHM_MAX_SAMPLES>(&p("anohm_coeff_tHr"), 1),
-        anohm_coeff_sd: exp.real_arr_1d::<ANOHM_MAX_SAMPLES>(&p("anohm_coeff_sd"), 1),
-        anohm_coeff_ta: exp.real_arr_1d::<ANOHM_MAX_SAMPLES>(&p("anohm_coeff_ta"), 1),
-        anohm_coeff_rh: exp.real_arr_1d::<ANOHM_MAX_SAMPLES>(&p("anohm_coeff_rh"), 1),
-        anohm_coeff_pres: exp.real_arr_1d::<ANOHM_MAX_SAMPLES>(&p("anohm_coeff_pres"), 1),
-        anohm_coeff_ws: exp.real_arr_1d::<ANOHM_MAX_SAMPLES>(&p("anohm_coeff_ws"), 1),
-        anohm_coeff_ah: exp.real_arr_1d::<ANOHM_MAX_SAMPLES>(&p("anohm_coeff_ah"), 1),
-        anohm_a1_surf: exp.real_arr_1d::<NSURF>(&p("anohm_a1_surf"), 1),
-        anohm_a2_surf: exp.real_arr_1d::<NSURF>(&p("anohm_a2_surf"), 1),
-        anohm_a3_surf: exp.real_arr_1d::<NSURF>(&p("anohm_a3_surf"), 1),
     }
 }
 
@@ -2443,11 +2411,9 @@ fn observe_nhood_state() {
 
 #[test]
 fn observe_ohm_state() {
-    for (iter_safe, anohm_coeff_ready) in
-        [(false, false), (false, true), (true, false), (true, true)]
-    {
+    for (iter_safe, t2_toggle) in [(false, false), (false, true), (true, false), (true, true)] {
         let mut exp = ExpectedStruct::new();
-        let val = build_ohm_state(&mut exp, "", iter_safe, anohm_coeff_ready);
+        let val = build_ohm_state(&mut exp, "", iter_safe, t2_toggle);
         let flat = val.to_flat();
         let observed = call_observer_0d(
             observer_manifest::suews_obs_unpack_ohm_state,
@@ -3320,11 +3286,9 @@ fn observe_reverse_anthroemis_state() {
 
 #[test]
 fn observe_reverse_ohm_state() {
-    for (iter_safe, anohm_coeff_ready) in
-        [(false, false), (false, true), (true, false), (true, true)]
-    {
+    for (iter_safe, t2_toggle) in [(false, false), (false, true), (true, false), (true, true)] {
         let mut exp = ExpectedStruct::new();
-        let expected = build_ohm_state(&mut exp, "", iter_safe, anohm_coeff_ready);
+        let expected = build_ohm_state(&mut exp, "", iter_safe, t2_toggle);
         let seed = build_reverse_seed_payload("OHM_STATE", OBS_FIELDS_OHM_STATE, &exp);
         let (flat, err) = call_rev_pack_0d(
             observer_manifest::suews_obs_rev_pack_ohm_state,
@@ -3334,7 +3298,7 @@ fn observe_reverse_ohm_state() {
         );
         assert_eq!(err, SUEWS_CAPI_OK, "ohm_state_pack");
         assert_eq!(OhmState::from_flat(&flat).unwrap(), expected);
-        if !iter_safe && !anohm_coeff_ready {
+        if !iter_safe && !t2_toggle {
             let (_, short_err) = call_rev_pack_0d(
                 observer_manifest::suews_obs_rev_pack_ohm_state,
                 &seed,
@@ -3342,25 +3306,6 @@ fn observe_reverse_ohm_state() {
                 OHM_STATE_FLAT_LEN,
             );
             assert_eq!(BridgeError::from_code(short_err), BridgeError::BadBuffer);
-
-            // Domain invariant check: out-of-range sample count (> ANOHM_MAX_SAMPLES)
-            // packed by Fortran must be rejected cleanly by OhmState::from_flat.
-            exp.values.insert(
-                ("anohm_working_count".to_string(), 0, 0),
-                ExpectedVal::Int(i64::try_from(ANOHM_MAX_SAMPLES + 1).unwrap()),
-            );
-            let bad_seed = build_reverse_seed_payload("OHM_STATE", OBS_FIELDS_OHM_STATE, &exp);
-            let (bad_flat, bad_err) = call_rev_pack_0d(
-                observer_manifest::suews_obs_rev_pack_ohm_state,
-                &bad_seed,
-                OHM_STATE_FLAT_LEN,
-                OHM_STATE_FLAT_LEN,
-            );
-            assert_eq!(bad_err, SUEWS_CAPI_OK);
-            assert_eq!(
-                OhmState::from_flat(&bad_flat).unwrap_err(),
-                BridgeError::BadState
-            );
         }
     }
 }

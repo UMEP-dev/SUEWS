@@ -5,8 +5,8 @@ use crate::ohm_prm::{ohm_prm_field_names, OhmPrm};
 use crate::soil::{soil_prm_field_names, SoilPrm};
 use crate::water_dist::{water_dist_prm_field_names, WaterDistPrm};
 
-pub const LC_BLDG_PRM_FLAT_LEN: usize = 36;
-pub const LC_BLDG_PRM_SCHEMA_VERSION: u32 = 1;
+pub const LC_BLDG_PRM_FLAT_LEN: usize = 33;
+pub const LC_BLDG_PRM_SCHEMA_VERSION: u32 = 2;
 
 pub type LcBldgPrmSchema = crate::codec::SimpleSchema;
 
@@ -54,13 +54,13 @@ impl LcBldgPrm {
             faibldg: flat[1],
             bldgh: flat[2],
             emis: flat[3],
-            ohm: OhmPrm::from_flat(&flat[4..21])?,
-            soil: SoilPrm::from_flat(&flat[21..24])?,
-            state: flat[24],
-            state_limit: flat[25],
-            irrfracbldgs: flat[26],
-            wet_threshold: flat[27],
-            waterdist: WaterDistPrm::from_flat(&flat[28..36])?,
+            ohm: OhmPrm::from_flat(&flat[4..18])?,
+            soil: SoilPrm::from_flat(&flat[18..21])?,
+            state: flat[21],
+            state_limit: flat[22],
+            irrfracbldgs: flat[23],
+            wet_threshold: flat[24],
+            waterdist: WaterDistPrm::from_flat(&flat[25..33])?,
         })
     }
 
@@ -159,12 +159,12 @@ mod tests {
         let state = lc_bldg_prm_default_from_fortran().expect("default state should be available");
         let mut mapped = lc_bldg_prm_to_map(&state);
         mapped.insert("faibldg".to_string(), 1.8);
-        mapped.insert("ohm.chanohm".to_string(), 0.5);
+        mapped.insert("ohm.ohm_threshsw".to_string(), 0.5);
         mapped.insert("waterdist.to_paved".to_string(), 0.2);
 
         let updated = lc_bldg_prm_from_map(&mapped).expect("map to state should succeed");
         assert!((updated.faibldg - 1.8).abs() < 1.0e-12);
-        assert!((updated.ohm.chanohm - 0.5).abs() < 1.0e-12);
+        assert!((updated.ohm.ohm_threshold_summer_winter - 0.5).abs() < 1.0e-12);
         assert!((updated.waterdist.to_paved - 0.2).abs() < 1.0e-12);
     }
 

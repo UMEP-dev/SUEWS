@@ -231,7 +231,7 @@ def _unread_at_position(key: str) -> list[Case]:
                 path,
                 False,
             )
-            for sh in (1, 3, 6)
+            for sh in (1, 6)
         ]
     return [
         Case(
@@ -445,14 +445,6 @@ def _stebbs_cases(key: str, section: str) -> list[Case]:
                 "STEBBS off, observed (0, reads deep_soil_temperature)",
                 BASE,
                 _chain(_stebbs(enabled=False), _physics(storage_heat={"value": 0})),
-                path,
-                True,
-            ),
-            Case(
-                key,
-                "STEBBS off, AnOHM (3, reads deep_soil_temperature)",
-                BASE,
-                _chain(_stebbs(enabled=False), _physics(storage_heat={"value": 3})),
                 path,
                 True,
             ),

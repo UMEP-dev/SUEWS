@@ -3,7 +3,7 @@
 Verifies the GH#2194 ``c2_exp_cascaded_1h_2h`` formulation:
 
 - Cold-start step-1 ``dqndt`` equals zero across ``300 s`` and ``3600 s``
-  timesteps and across ``OHM``, ``AnOHM``, ``DyOHM`` (methods 6, 7, 8), and
+  timesteps and across ``OHM``, ``DyOHM`` (methods 6, 7, 8), and
   ``Snow`` schemes.
 - Hourly-aggregated ``5 min`` (``300 s``) and native ``60 min`` (``3600 s``)
   ``dqndt`` and ``QS`` remain consistent under smooth diurnal forcing (unlike
@@ -226,8 +226,6 @@ def _hourly_5m_vs_60m_metrics(
     [
         ("ohm_300s", 1, TSTEP_5MIN, 0, False),
         ("ohm_3600s", 1, TSTEP_60MIN, 0, False),
-        ("anohm_300s", 3, TSTEP_5MIN, 0, False),
-        ("anohm_3600s", 3, TSTEP_60MIN, 0, False),
         ("dyohm_all_300s", 6, TSTEP_5MIN, 0, False),
         ("dyohm_stebbs_300s", 7, TSTEP_5MIN, 0, True),
         ("dyohm_bldg_300s", 8, TSTEP_5MIN, 0, False),

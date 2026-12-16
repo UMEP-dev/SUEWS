@@ -34,8 +34,8 @@ use crate::ohm_prm::{ohm_prm_field_names, OhmPrm};
 use crate::soil::{soil_prm_field_names, SoilPrm};
 use crate::water_dist::{water_dist_prm_field_names, WaterDistPrm};
 
-pub const LC_EVETR_PRM_FLAT_LEN: usize = 59;
-pub const LC_EVETR_PRM_SCHEMA_VERSION: u32 = 2;
+pub const LC_EVETR_PRM_FLAT_LEN: usize = 56;
+pub const LC_EVETR_PRM_SCHEMA_VERSION: u32 = 3;
 
 pub type LcEvetrPrmSchema = crate::codec::SimpleSchema;
 
@@ -93,15 +93,15 @@ impl LcEvetrPrm {
             height_evergreen_tree: flat[3],
             alb_min: flat[4],
             alb_max: flat[5],
-            ohm: OhmPrm::from_flat(&flat[6..23])?,
-            soil: SoilPrm::from_flat(&flat[23..26])?,
-            state_limit: flat[26],
-            irrfracevetr: flat[27],
-            wet_threshold: flat[28],
-            bioco2: BioCo2Prm::from_flat(&flat[29..37])?,
-            max_conductance: flat[37],
-            lai: LaiPrm::from_flat(&flat[38..51])?,
-            waterdist: WaterDistPrm::from_flat(&flat[51..59])?,
+            ohm: OhmPrm::from_flat(&flat[6..20])?,
+            soil: SoilPrm::from_flat(&flat[20..23])?,
+            state_limit: flat[23],
+            irrfracevetr: flat[24],
+            wet_threshold: flat[25],
+            bioco2: BioCo2Prm::from_flat(&flat[26..34])?,
+            max_conductance: flat[34],
+            lai: LaiPrm::from_flat(&flat[35..48])?,
+            waterdist: WaterDistPrm::from_flat(&flat[48..56])?,
         })
     }
 
@@ -259,10 +259,10 @@ mod tests {
 
         let flat = state.to_flat();
         assert_eq!(flat.len(), LC_EVETR_PRM_FLAT_LEN);
-        assert!((flat[49] - 111.25).abs() < 1.0e-12);
-        assert!((flat[50] - (-222.5)).abs() < 1.0e-12);
-        assert!((flat[51] - 0.125).abs() < 1.0e-12);
-        assert!((flat[58] - 0.875).abs() < 1.0e-12);
+        assert!((flat[46] - 111.25).abs() < 1.0e-12);
+        assert!((flat[47] - (-222.5)).abs() < 1.0e-12);
+        assert!((flat[48] - 0.125).abs() < 1.0e-12);
+        assert!((flat[55] - 0.875).abs() < 1.0e-12);
 
         let recovered = LcEvetrPrm::from_flat(&flat).expect("flat decode should succeed");
         assert_eq!(recovered, state);

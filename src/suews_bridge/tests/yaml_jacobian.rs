@@ -2264,9 +2264,6 @@ fn build_expected_receivers(
         );
         for (yaml_field, target_slot) in [
             ("emis", format!("{site_lc}.emis")),
-            ("ch_anohm", format!("{site_lc}.ohm.chanohm")),
-            ("rho_cp_anohm", format!("{site_lc}.ohm.cpanohm")),
-            ("k_anohm", format!("{site_lc}.ohm.kkanohm")),
             (
                 "ohm_threshold_summer_winter",
                 format!("{site_lc}.ohm.ohm_threshsw"),
@@ -2760,15 +2757,16 @@ fn validate_sweep_report(
 ) -> Result<ValidationSummary, Vec<String>> {
     let mut violations = Vec::new();
 
-    // The six resolved anchors retain at least 2817 leaves after removing the
+    // The six resolved anchors retain at least 2796 leaves after removing the
     // 14 forbidden radiation-memory inputs (formerly 2854), the remaining 17
-    // forbidden continuation-state leaves (formerly 2840), and the 6 cross-facet
-    // optical keys split off BuildingLayer under #2085 (formerly 2823). Keep
-    // every remaining leaf in the sweep; no dead-key or profile allowance is
-    // relaxed.
-    if report.leaves_tested < 2817 {
+    // forbidden continuation-state leaves (formerly 2840), the 6 cross-facet
+    // optical keys split off BuildingLayer under #2085 (formerly 2823), and the
+    // 21 AnOHM land-cover keys (3 x 7 surfaces) retired with AnOHM under #2907
+    // (formerly 2817). Keep every remaining leaf in the sweep; no dead-key or
+    // profile allowance is relaxed.
+    if report.leaves_tested < 2796 {
         violations.push(format!(
-            "{fixture_label}: expected >= 2817 perturbed leaves (unthinned profiles + wrapped arrays), got {}",
+            "{fixture_label}: expected >= 2796 perturbed leaves (unthinned profiles + wrapped arrays), got {}",
             report.leaves_tested
         ));
     }

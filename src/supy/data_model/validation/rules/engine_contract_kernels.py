@@ -26,8 +26,6 @@ from ...core.type import (
     resolve_storage_heat_code,
 )
 from ..required_fields import (
-    ANOHM_FIELDS,
-    ANOHM_STORAGE_HEAT_METHODS,
     BIOGENIC_CO2_ENH_FAMILIES,
     BIOGENIC_CO2_ENH_FIELDS,
     BIOGENIC_CO2_ENH_SURFACE,
@@ -64,7 +62,6 @@ BIOGENIC_NULL_FIELDS: tuple[str, ...] = (
 STORAGE_NULL_FIELDS: tuple[str, ...] = (
     "ohm_threshold_summer_winter",
     "ohm_threshold_wet_dry",
-    *ANOHM_FIELDS,
 )
 
 DEFAULTED_NULL_FIELDS = BIOGENIC_NULL_FIELDS + STORAGE_NULL_FIELDS
@@ -236,8 +233,6 @@ def storage_fields(method, surface):
         yield "ohm_threshold_summer_winter"
         if surface in OHM_WET_DRY_SURFACES:
             yield "ohm_threshold_wet_dry"
-    if method is None or method in ANOHM_STORAGE_HEAT_METHODS:
-        yield from ANOHM_FIELDS
 
 
 def _storage_heat_issues(
@@ -254,14 +249,13 @@ def _storage_heat_issues(
                 capacity = surface.soil_store_capacity
                 if not is_finite_real_number(capacity) or float(capacity) <= 0:
                     continue
-            scheme = "AnOHM" if field_name in ANOHM_FIELDS else "OHM"
             if field_name not in surface.null_fields:
                 continue
             issues.append({
                 "error_text": (
                     f"sites[{i}] ({site_name}): "
                     f"land_cover.{surf_name}.{field_name} needs a number "
-                    f"when storage heat method {sh_code} ({scheme}) is "
+                    f"when storage heat method {sh_code} (OHM) is "
                     "active; null is not accepted (omit the field to "
                     "use its default)"
                 ),
@@ -303,10 +297,7 @@ def defaulted_null_issues(
       under method 7), and ``ohm_threshold_wet_dry`` on vegetated and
       bare-soil surfaces with a positive soil store capacity, regardless of
       ``sfr``, under the storage-heat methods that read the land-cover OHM
-      coefficients (1, 3, 6, 7, 8);
-    - ``ch_anohm``, ``k_anohm`` and ``rho_cp_anohm`` under AnOHM (3) on
-      every surface regardless of ``sfr`` (``AnOHM`` loops over ``1..nsurf``
-      and the Rust bridge requires them on all seven surfaces).
+      coefficients (1, 6, 7, 8).
 
     *method* is the emissions method code and *sh_code* the storage-heat
     method code (``None`` when unresolved, which counts as reading).

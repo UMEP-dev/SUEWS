@@ -460,9 +460,6 @@ def _single_surface_mappings(surf_idx: int, surf_name: str) -> list[dict[str, An
     entries: list[dict[str, Any]] = [
         _scalar_entry(("sfr_surf", f"({surf_idx},)"), f"{base}.sfr"),
         _scalar_entry(("emis", f"({surf_idx},)"), f"{base}.emis"),
-        _scalar_entry(("chanohm", f"({surf_idx},)"), f"{base}.ch_anohm"),
-        _scalar_entry(("cpanohm", f"({surf_idx},)"), f"{base}.rho_cp_anohm"),
-        _scalar_entry(("kkanohm", f"({surf_idx},)"), f"{base}.k_anohm"),
         _scalar_entry(
             ("ohm_threshsw", f"({surf_idx},)"), f"{base}.ohm_threshold_summer_winter"
         ),

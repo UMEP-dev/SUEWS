@@ -31,11 +31,11 @@ This module contains:
   in ``DOC_REQUIRED_WHEN``.
 - The scheme-gated tables for the biogenic CO2 parameters
   (``BIOGENIC_CO2_*``), the modelled-LAI power coefficients
-  (``LAI_POWER_REQUIRED``) and the land-cover OHM thresholds and AnOHM
-  parameters (``OHM_*``, ``ANOHM_*``), each recording which method codes read
-  the field in the kernel (gh#2309). The no-default biogenic CO2 and LAI-power
-  parameters are described in ``DOC_REQUIRED_WHEN``; defaulted OHM thresholds
-  and AnOHM parameters carry defaults and are not listed there.
+  (``LAI_POWER_REQUIRED``) and the land-cover OHM thresholds (``OHM_*``),
+  each recording which method codes read the field in the kernel (gh#2309).
+  The no-default biogenic CO2 and LAI-power parameters are described in
+  ``DOC_REQUIRED_WHEN``; defaulted OHM thresholds carry defaults and are not
+  listed there.
 - The snow and modelled-irrigation tables (``SNOW_*``, ``IRRIGATION_*``),
   mirroring the engine bridge's own requirements (gh#2309), consumed by
   ``SUEWSConfig.validate_snow_parameters`` and
@@ -409,15 +409,15 @@ LAI_POWER_REQUIRED: RequirementTable = {
 }
 
 # Storage-heat methods whose QS reads the land-cover OHM coefficients and the
-# thresholds that weight their regimes (suews_phys_ohm.f95): grid OHM (1), the
-# AnOHM spin-up fallback (3), building-only DyOHM (8), which keeps grid OHM
+# thresholds that weight their regimes (suews_phys_ohm.f95): grid OHM (1),
+# building-only DyOHM (8), which keeps grid OHM
 # for every surface before replacing the building term, and full DyOHM (6) and
 # DyOHM with STEBBS (7), which use them until their running means cover a full
 # day (gh#2810). An unresolved method counts as reading them. The engine bridge
 # (``apply_ohm_overrides``) requires every season and term on all seven
 # surfaces under these methods, whatever their ``sfr``, because
 # ``OHM_coef_cal`` loops over every surface (gh#2309).
-OHM_COEF_STORAGE_HEAT_METHODS: tuple[int, ...] = (1, 3, 6, 7, 8)
+OHM_COEF_STORAGE_HEAT_METHODS: tuple[int, ...] = (1, 6, 7, 8)
 # Surfaces whose OHM coefficients and summer/winter threshold a method in
 # OHM_COEF_STORAGE_HEAT_METHODS still never reads: under DyOHM with STEBBS (7)
 # STEBBS supplies the building storage heat and OHM zeroes the building row.
@@ -456,9 +456,6 @@ LAND_COVER_SURFACES: tuple[str, ...] = (
 # OHM_coef_surface reads it only for vegetated and bare-soil surfaces with a
 # positive soil store capacity (never paved, buildings or water).
 OHM_WET_DRY_SURFACES: tuple[str, ...] = ("evetr", "dectr", "grass", "bsoil")
-# AnOHM reads its thermal parameters only under storage-heat method 3.
-ANOHM_STORAGE_HEAT_METHODS: tuple[int, ...] = (3,)
-ANOHM_FIELDS: tuple[str, ...] = ("ch_anohm", "k_anohm", "rho_cp_anohm")
 
 # Snow scalars with no default that the snow scheme reads whenever snow is
 # enabled (``snow_use != 0``): the rain/snow threshold and the density bounds
@@ -472,8 +469,8 @@ SNOW_ACTIVE_REQUIRED_FIELDS: tuple[str, ...] = (
 )
 # Snow storage heat reads the ``winter_wet`` OHM coefficients of the snow
 # surface when ``snow_use == 1`` and QS calls OHM: storage-heat methods 1, 6,
-# 7 and 8, and the AnOHM (3) spin-up (``snow_ohm_is_read`` in the bridge).
-SNOW_OHM_STORAGE_HEAT_METHODS: tuple[int, ...] = (1, 3, 6, 7, 8)
+# 7 and 8 (``snow_ohm_is_read`` in the bridge).
+SNOW_OHM_STORAGE_HEAT_METHODS: tuple[int, ...] = (1, 6, 7, 8)
 SNOW_OHM_SEASON: str = "winter_wet"
 SNOW_OHM_COEFFICIENTS: tuple[str, ...] = ("a1", "a2", "a3")
 
@@ -675,12 +672,12 @@ _FACETS_RESOLVED = (
 _OHM_LAND_COVER_STORAGE_HEAT = _option(
     "model.physics.storage_heat",
     OHM_COEF_STORAGE_HEAT_METHODS,
-    ("OHM_WITHOUT_QF", "ANOHM", "DyOHM", "STEBBS", "DyOHM_BUILDING"),
+    ("OHM_WITHOUT_QF", "DyOHM", "STEBBS", "DyOHM_BUILDING"),
 )
 _OHM_SNOW_STORAGE_HEAT = _option(
     "model.physics.storage_heat",
     SNOW_OHM_STORAGE_HEAT_METHODS,
-    ("OHM_WITHOUT_QF", "ANOHM", "DyOHM", "STEBBS", "DyOHM_BUILDING"),
+    ("OHM_WITHOUT_QF", "DyOHM", "STEBBS", "DyOHM_BUILDING"),
 )
 _MODELLED_IRRIGATION = (
     "modelled irrigation is active (``model.physics.water_use`` is ``0`` / "

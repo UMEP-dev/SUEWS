@@ -1,9 +1,9 @@
 {
   "source_commit": "fdf182f39a017a9e8293584d24bf3aefbf41b6ae",
-  "schema": "2026.6.dev29",
+  "schema": "2026.6.dev30",
   "package_files": {
     "sample_data/Kc_2012_data_60.txt": "19e2d62d979574e5321ab086e54d3eecfff8001422f61b07ba8d6775760306f8",
-    "sample_data/sample_config.yml": "ed81e53b4d6c66de833b641728b7c5e5d7c9ab4b63b690124bc3c9974441d21f"
+    "sample_data/sample_config.yml": "e968a65f5f65cd5cb8eac920321a2c2ef5ac479471f685d067d8886426fceb2c"
   },
   "documents": [
     {

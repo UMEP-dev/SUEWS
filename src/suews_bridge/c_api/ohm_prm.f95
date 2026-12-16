@@ -14,8 +14,8 @@ MODULE module_c_api_ohm_prm
    PUBLIC :: SUEWS_CAPI_BAD_BUFFER
    PUBLIC :: SUEWS_CAPI_BAD_STATE
 
-   INTEGER(c_int), PARAMETER, PUBLIC :: SUEWS_CAPI_OHM_PRM_LEN = 17_c_int
-   INTEGER(c_int), PARAMETER, PUBLIC :: SUEWS_CAPI_OHM_PRM_SCHEMA_VERSION = 1_c_int
+   INTEGER(c_int), PARAMETER, PUBLIC :: SUEWS_CAPI_OHM_PRM_LEN = 14_c_int
+   INTEGER(c_int), PARAMETER, PUBLIC :: SUEWS_CAPI_OHM_PRM_SCHEMA_VERSION = 2_c_int
 
    TYPE :: ohm_coef_lc_shadow
       REAL(c_double) :: summer_dry = 0.0_c_double
@@ -25,9 +25,6 @@ MODULE module_c_api_ohm_prm
    END TYPE ohm_coef_lc_shadow
 
    TYPE :: ohm_prm_shadow
-      REAL(c_double) :: ch_anohm = 0.0_c_double
-      REAL(c_double) :: cp_anohm = 0.0_c_double
-      REAL(c_double) :: kk_anohm = 0.0_c_double
       REAL(c_double) :: ohm_threshsw = 0.0_c_double
       REAL(c_double) :: ohm_threshwd = 0.0_c_double
       TYPE(ohm_coef_lc_shadow), DIMENSION(3) :: ohm_coef_lc
@@ -90,23 +87,20 @@ CONTAINS
          RETURN
       END IF
 
-      flat(1) = state%ch_anohm
-      flat(2) = state%cp_anohm
-      flat(3) = state%kk_anohm
-      flat(4) = state%ohm_threshsw
-      flat(5) = state%ohm_threshwd
-      flat(6) = state%ohm_coef_lc(1)%summer_dry
-      flat(7) = state%ohm_coef_lc(1)%summer_wet
-      flat(8) = state%ohm_coef_lc(1)%winter_dry
-      flat(9) = state%ohm_coef_lc(1)%winter_wet
-      flat(10) = state%ohm_coef_lc(2)%summer_dry
-      flat(11) = state%ohm_coef_lc(2)%summer_wet
-      flat(12) = state%ohm_coef_lc(2)%winter_dry
-      flat(13) = state%ohm_coef_lc(2)%winter_wet
-      flat(14) = state%ohm_coef_lc(3)%summer_dry
-      flat(15) = state%ohm_coef_lc(3)%summer_wet
-      flat(16) = state%ohm_coef_lc(3)%winter_dry
-      flat(17) = state%ohm_coef_lc(3)%winter_wet
+      flat(1) = state%ohm_threshsw
+      flat(2) = state%ohm_threshwd
+      flat(3) = state%ohm_coef_lc(1)%summer_dry
+      flat(4) = state%ohm_coef_lc(1)%summer_wet
+      flat(5) = state%ohm_coef_lc(1)%winter_dry
+      flat(6) = state%ohm_coef_lc(1)%winter_wet
+      flat(7) = state%ohm_coef_lc(2)%summer_dry
+      flat(8) = state%ohm_coef_lc(2)%summer_wet
+      flat(9) = state%ohm_coef_lc(2)%winter_dry
+      flat(10) = state%ohm_coef_lc(2)%winter_wet
+      flat(11) = state%ohm_coef_lc(3)%summer_dry
+      flat(12) = state%ohm_coef_lc(3)%summer_wet
+      flat(13) = state%ohm_coef_lc(3)%winter_dry
+      flat(14) = state%ohm_coef_lc(3)%winter_wet
 
       err = SUEWS_CAPI_OK
 

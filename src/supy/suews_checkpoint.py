@@ -16,7 +16,8 @@ try:
 except ModuleNotFoundError:
     __version__ = "0+unknown"
 
-CURRENT_CHECKPOINT_SCHEMA_VERSION = 4
+CURRENT_CHECKPOINT_SCHEMA_VERSION = 5
+LEGACY_ANOHM_CHECKPOINT_SCHEMA_VERSION = 4
 LEGACY_PRE_CLOCK_CHECKPOINT_SCHEMA_VERSION = 3
 LEGACY_DAILYSTATE_CHECKPOINT_SCHEMA_VERSION = 2
 LEGACY_CHECKPOINT_SCHEMA_VERSION = 1
@@ -300,6 +301,14 @@ class SUEWSCheckpoint:
                 "the elapsed timer (gh#2333). Rerun the preceding segment with "
                 f"checkpoint schema version {CURRENT_CHECKPOINT_SCHEMA_VERSION} "
                 "before continuing."
+            )
+        if self.checkpoint_schema_version == LEGACY_ANOHM_CHECKPOINT_SCHEMA_VERSION:
+            raise ValueError(
+                "Checkpoint schema version 4 carries the AnOHM state buffers, "
+                "which were removed when AnOHM (storage-heat method 3) was "
+                "retired (gh#2907). Rerun the preceding segment with checkpoint "
+                f"schema version {CURRENT_CHECKPOINT_SCHEMA_VERSION} before "
+                "continuing."
             )
         if self.checkpoint_schema_version != CURRENT_CHECKPOINT_SCHEMA_VERSION:
             raise ValueError(

@@ -359,9 +359,9 @@ def test_checkpoint_schema_and_stebbs_incompatibility_rejected_as_object_and_fil
         assert rep.verdict == "cannot_run"
         assert any(i.code == "restart_readiness" for i in rep.errors)
 
-    # 2. Current schema version 4 but incompatible STEBBS state schema version.
+    # 2. Current schema version 5 but incompatible STEBBS state schema version.
     bad_stebbs_state = {
-        "checkpoint_schema_version": 4,
+        "checkpoint_schema_version": 5,
         "state": {
             "members": {
                 "stebbs_state": {"schema_version": 1},
@@ -369,7 +369,7 @@ def test_checkpoint_schema_and_stebbs_incompatibility_rejected_as_object_and_fil
         },
     }
     stebbs_ckpt = SUEWSCheckpoint(
-        checkpoint_schema_version=4,
+        checkpoint_schema_version=5,
         last_timestamp="2012-01-01T00:30:00",
         grid_states={1: json.dumps(bad_stebbs_state)},
     )

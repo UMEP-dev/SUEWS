@@ -298,7 +298,6 @@ src_f95_all = [
   'suews_ctrl_driver.f95',
   'suews_ctrl_error.f95',
   'suews_ctrl_type.f95',
-  'suews_phys_anohm.f95',
   'suews_phys_anthro.f95',
   'suews_phys_atmmoiststab.f95',
   'suews_phys_beers.f95',

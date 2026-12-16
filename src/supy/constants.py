@@ -15,13 +15,11 @@ __all__ = [
     "ARCSEC_PER_DEG",
     "C2K",
     "CP_AIR",
-    "CP_AIR_ANOHM",
     "DEG2RAD",
     "EPS_FP",
     "HPA_TO_PA",
     "J_TO_UMOL_PAR",
     "KDN_TO_PAR",
-    "LV_ANOHM",
     "LV_BOLTON",
     "LV_WETBULB",
     "MIN_PER_DAY",
@@ -84,21 +82,13 @@ KDN_TO_PAR: Final[float] = 0.46
 #: meteorological formula; Fortran: ``cp_air``).
 CP_AIR: Final[float] = 1005.0
 
-#: AnOHM air heat capacity [J kg-1 K-1]; differs from ``CP_AIR``
-#: (Fortran: ``cp_air_anohm``).
-CP_AIR_ANOHM: Final[float] = 1006.38
-
 #: Bolton (1980) latent heat of vaporisation intercept [J kg-1]; distinct from
-#: AnOHM and wet-bulb formulae (Fortran: ``lv_bolton``).
+#: the wet-bulb formula (Fortran: ``lv_bolton``).
 LV_BOLTON: Final[float] = 2501000.0
 
 #: Wet-bulb latent heat of vaporisation intercept [kJ kg-1]; differs from
 #: ``LV_BOLTON`` after unit conversion (Fortran: ``lv_wetbulb``).
 LV_WETBULB: Final[float] = 2500.25
-
-#: AnOHM latent heat of vaporisation [J kg-1]; differs from ``LV_BOLTON`` and
-#: ``LV_WETBULB`` (Fortran: ``lv_anohm``).
-LV_ANOHM: Final[float] = 2264705.0
 
 #: SI hecto prefix: Pa per hPa [Pa hPa-1] (Fortran: ``HPA_TO_PA``).
 HPA_TO_PA: Final[float] = 100.0

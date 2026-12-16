@@ -5,8 +5,8 @@ use crate::ohm_prm::{ohm_prm_field_names, OhmPrm};
 use crate::soil::{soil_prm_field_names, SoilPrm};
 use crate::water_dist::{water_dist_prm_field_names, WaterDistPrm};
 
-pub const LC_BSOIL_PRM_FLAT_LEN: usize = 33;
-pub const LC_BSOIL_PRM_SCHEMA_VERSION: u32 = 1;
+pub const LC_BSOIL_PRM_FLAT_LEN: usize = 30;
+pub const LC_BSOIL_PRM_SCHEMA_VERSION: u32 = 2;
 
 pub type LcBsoilPrmSchema = crate::codec::SimpleSchema;
 
@@ -46,12 +46,12 @@ impl LcBsoilPrm {
         Ok(Self {
             sfr: flat[0],
             emis: flat[1],
-            ohm: OhmPrm::from_flat(&flat[2..19])?,
-            soil: SoilPrm::from_flat(&flat[19..22])?,
-            state_limit: flat[22],
-            irrfracbsoil: flat[23],
-            wet_threshold: flat[24],
-            waterdist: WaterDistPrm::from_flat(&flat[25..33])?,
+            ohm: OhmPrm::from_flat(&flat[2..16])?,
+            soil: SoilPrm::from_flat(&flat[16..19])?,
+            state_limit: flat[19],
+            irrfracbsoil: flat[20],
+            wet_threshold: flat[21],
+            waterdist: WaterDistPrm::from_flat(&flat[22..30])?,
         })
     }
 

@@ -470,6 +470,10 @@ def test_detaching_keeps_order_values_and_unshared_nodes():
         ("2026.5", "storage_heat", {"scheme": "anohm"}),
         ("2026.5", "storage_heat", {"scheme": "S17"}),
         ("2026.6.dev2", "storage_heat", {"scheme": {"value": 3}}),
+        # AnOHM was retired in 2026.6.dev30 (gh#2907), so configurations
+        # written after its revival are warned as well.
+        ("2026.6.dev3", "storage_heat", 3),
+        ("2026.6.dev29", "storage_heat", {"value": 3}),
     ],
 )
 def test_legacy_anohm_code_3_emits_converter_warning_and_advisory(
@@ -485,7 +489,11 @@ def test_legacy_anohm_code_3_emits_converter_warning_and_advisory(
     if schema_version == "2026.5":
         doc["schema_version"] = "2026.6.5"
     res = yaml_upgrade.to_current_schema(doc)
-    assert any("storage heat method 3 (AnOHM)" in msg for msg in res.advisories)
+    advisories = [m for m in res.advisories if "storage heat method 3 (AnOHM)" in m]
+    assert len(advisories) == 1
+    assert "retired" in advisories[0]
+    for successor in ("OHM (1)", "EHC (5)", "DyOHM (6)"):
+        assert successor in advisories[0]
 
     src = tmp_path / "anohm.yml"
     dst = tmp_path / "out.yml"
@@ -498,7 +506,6 @@ def test_legacy_anohm_code_3_emits_converter_warning_and_advisory(
 @pytest.mark.parametrize(
     ("schema_version", "key", "value"),
     [
-        ("2026.6.dev3", "storage_heat", 3),
         ("2026.5", "storage_heat", 1),
         ("2026.5", "storage_heat", 5),
         ("2026.5", "storage_heat", True),
@@ -507,7 +514,7 @@ def test_legacy_anohm_code_3_emits_converter_warning_and_advisory(
         ("2026.5", "storage_heat", 3.5),
     ],
 )
-def test_anohm_warning_does_not_fire_for_dev3_plus_or_other_codes(
+def test_anohm_warning_does_not_fire_for_other_codes(
     schema_version, key, value
 ):
     doc = {

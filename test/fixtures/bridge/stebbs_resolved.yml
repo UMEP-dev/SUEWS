@@ -1,5 +1,5 @@
 name: test
-schema_version: 2026.6.dev29
+schema_version: 2026.6.dev30
 description: grid 21_25_00_00
 strict_initial_state_bounds: true
 model:
@@ -2353,12 +2353,6 @@ sites:
           value: 0.467
         emis:
           value: 0.95
-        ch_anohm:
-          value: 4.0
-        rho_cp_anohm:
-          value: 20000000.0
-        k_anohm:
-          value: 1.2
         ohm_threshold_summer_winter:
           value: 10.0
         ohm_threshold_wet_dry:
@@ -2463,12 +2457,6 @@ sites:
           value: 0.351
         emis:
           value: 0.91
-        ch_anohm:
-          value: 4.0
-        rho_cp_anohm:
-          value: 20000000.0
-        k_anohm:
-          value: 1.2
         ohm_threshold_summer_winter:
           value: 10.0
         ohm_threshold_wet_dry:
@@ -2577,12 +2565,6 @@ sites:
           value: 0.007
         emis:
           value: 0.98
-        ch_anohm:
-          value: 4.0
-        rho_cp_anohm:
-          value: 100000.0
-        k_anohm:
-          value: 1.2
         ohm_threshold_summer_winter:
           value: 10.0
         ohm_threshold_wet_dry:
@@ -2741,12 +2723,6 @@ sites:
           value: 0.03
         emis:
           value: 0.98
-        ch_anohm:
-          value: 4.0
-        rho_cp_anohm:
-          value: 100000.0
-        k_anohm:
-          value: 1.2
         ohm_threshold_summer_winter:
           value: 10.0
         ohm_threshold_wet_dry:
@@ -2913,12 +2889,6 @@ sites:
           value: 0.141
         emis:
           value: 0.93
-        ch_anohm:
-          value: 4.0
-        rho_cp_anohm:
-          value: 100000.0
-        k_anohm:
-          value: 1.2
         ohm_threshold_summer_winter:
           value: 10.0
         ohm_threshold_wet_dry:
@@ -3073,12 +3043,6 @@ sites:
           value: 0.004
         emis:
           value: 0.94
-        ch_anohm:
-          value: 4.0
-        rho_cp_anohm:
-          value: 20000000.0
-        k_anohm:
-          value: 1.2
         ohm_threshold_summer_winter:
           value: 10.0
         ohm_threshold_wet_dry:
@@ -3183,12 +3147,6 @@ sites:
           value: 0.0
         emis:
           value: 0.95
-        ch_anohm:
-          value: 4.0
-        rho_cp_anohm:
-          value: 100000.0
-        k_anohm:
-          value: 1.2
         ohm_threshold_summer_winter:
           value: 10.0
         ohm_threshold_wet_dry:
@@ -6159,12 +6117,6 @@ _yaml_raw:
             value: 0.467
           emis:
             value: 0.95
-          ch_anohm:
-            value: 4.0
-          rho_cp_anohm:
-            value: 20000000.0
-          k_anohm:
-            value: 1.2
           ohm_threshold_summer_winter:
             value: 10.0
           ohm_threshold_wet_dry:
@@ -6269,12 +6221,6 @@ _yaml_raw:
             value: 0.351
           emis:
             value: 0.91
-          ch_anohm:
-            value: 4.0
-          rho_cp_anohm:
-            value: 20000000.0
-          k_anohm:
-            value: 1.2
           ohm_threshold_summer_winter:
             value: 10.0
           ohm_threshold_wet_dry:
@@ -6383,12 +6329,6 @@ _yaml_raw:
             value: 0.03
           emis:
             value: 0.98
-          ch_anohm:
-            value: 4.0
-          rho_cp_anohm:
-            value: 100000.0
-          k_anohm:
-            value: 1.2
           ohm_threshold_summer_winter:
             value: 10.0
           ohm_threshold_wet_dry:
@@ -6553,12 +6493,6 @@ _yaml_raw:
             value: 0.007
           emis:
             value: 0.98
-          ch_anohm:
-            value: 4.0
-          rho_cp_anohm:
-            value: 100000.0
-          k_anohm:
-            value: 1.2
           ohm_threshold_summer_winter:
             value: 10.0
           ohm_threshold_wet_dry:
@@ -6715,12 +6649,6 @@ _yaml_raw:
             value: 0.141
           emis:
             value: 0.93
-          ch_anohm:
-            value: 4.0
-          rho_cp_anohm:
-            value: 100000.0
-          k_anohm:
-            value: 1.2
           ohm_threshold_summer_winter:
             value: 10.0
           ohm_threshold_wet_dry:
@@ -6873,12 +6801,6 @@ _yaml_raw:
             value: 0.004
           emis:
             value: 0.94
-          ch_anohm:
-            value: 4.0
-          rho_cp_anohm:
-            value: 20000000.0
-          k_anohm:
-            value: 1.2
           ohm_threshold_summer_winter:
             value: 10.0
           ohm_threshold_wet_dry:
@@ -6983,12 +6905,6 @@ _yaml_raw:
             value: 0
           emis:
             value: 0.95
-          ch_anohm:
-            value: 4.0
-          rho_cp_anohm:
-            value: 100000.0
-          k_anohm:
-            value: 1.2
           ohm_threshold_summer_winter:
             value: 10.0
           ohm_threshold_wet_dry:

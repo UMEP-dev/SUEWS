@@ -4,8 +4,8 @@ use crate::ffi;
 use crate::ohm_prm::{ohm_prm_field_names, OhmPrm};
 use crate::NSURF;
 
-pub const SNOW_PRM_FLAT_LEN: usize = 88;
-pub const SNOW_PRM_SCHEMA_VERSION: u32 = 2;
+pub const SNOW_PRM_FLAT_LEN: usize = 85;
+pub const SNOW_PRM_SCHEMA_VERSION: u32 = 3;
 
 const HOURS_PER_DAY: usize = 24;
 
@@ -98,7 +98,7 @@ impl SnowPrm {
             tau_refreezing_snow: flat[68],
             temp_melt_factor: flat[69],
             rad_melt_factor: flat[70],
-            ohm: OhmPrm::from_flat(&flat[71..88])?,
+            ohm: OhmPrm::from_flat(&flat[71..85])?,
         })
     }
 

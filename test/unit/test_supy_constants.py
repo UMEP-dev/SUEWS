@@ -26,8 +26,6 @@ FORTRAN_TO_PYTHON: dict[str, str] = {
     "sec_per_day": "SEC_PER_DAY",
     "min_per_day": "MIN_PER_DAY",
     "arcsec_per_deg": "ARCSEC_PER_DEG",
-    "cp_air_anohm": "CP_AIR_ANOHM",
-    "lv_anohm": "LV_ANOHM",
     "C2K": "C2K",
     "SBConst": "STEFAN_BOLTZMANN",
     "JtoumolPAR": "J_TO_UMOL_PAR",

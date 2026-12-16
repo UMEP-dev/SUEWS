@@ -179,7 +179,7 @@ _PHYSICS_NAME_SPECS: dict[str, list[tuple[int, str, tuple[str, ...]]]] = {
     "laimethod": [(0, "observed", ()), (1, "modelled", ())],
     "roughness_sublayer": [
         (0, "most", ()),
-        (1, "hf08", ("rst", "t19")),
+        (1, "hf08", ()),
         (2, "variable", ()),
     ],
     "frontal_area_index": [
@@ -255,6 +255,16 @@ STEBBS_PHYSICS_ENUM_FIELDS: tuple[str, ...] = (
 PHYSICS_ENUM_FIELDS: tuple[str, ...] = tuple(_PHYSICS_NAME_SPECS)
 
 
+# Deprecated readable names: still resolved (to the code given), but warned
+# about and hidden from the advertised lists of valid names. Kept out of
+# _PHYSICS_NAME_SPECS so they are not read as current aliases.
+_DEPRECATED_PHYSICS_NAMES: dict[str, dict[str, int]] = {
+    # "RST" (Roughness Sublayer Theory) was never a method in the literature;
+    # option 1 is Harman and Finnigan (2007, 2008), gh#2921.
+    "roughness_sublayer": {"rst": 1, "t19": 1},
+}
+
+
 def _build_lookup_tables() -> tuple[
     dict[str, dict[int, str]], dict[str, dict[str, int]]
 ]:
@@ -273,6 +283,13 @@ def _build_lookup_tables() -> tuple[
                         f"maps to both {aliases[key]} and {code}."
                     )
                 aliases[key] = code
+        for name, code in _DEPRECATED_PHYSICS_NAMES.get(field_name, {}).items():
+            if code not in canon or name in aliases:
+                raise ValueError(
+                    f"physics_families: deprecated name {name!r} for "
+                    f"'{field_name}' clashes or targets an unknown code {code}."
+                )
+            aliases[name] = code
         code_to_canonical[field_name] = canon
         alias_to_code[field_name] = aliases
     return code_to_canonical, alias_to_code
@@ -295,14 +312,7 @@ _COMPATIBILITY_DISPLAY_NAMES = {
     ("roughness_sublayer", 0): "MOST",
     ("roughness_sublayer", 1): "HF08",
 }
-# Deprecated readable names: still resolved, but warned about and hidden from
-# the advertised lists of valid names. Maps (field, name) -> preferred name.
-_DEPRECATED_PHYSICS_NAMES: dict[tuple[str, str], str] = {
-    # "RST" (Roughness Sublayer Theory) was never a method in the literature;
-    # option 1 is Harman and Finnigan (2007, 2008), gh#2921.
-    ("roughness_sublayer", "rst"): "HF08",
-    ("roughness_sublayer", "t19"): "HF08",
-}
+
 _PHYSICS_CANONICAL_TO_PUBLIC = {
     canonical_name: public_name
     for public_name, canonical_name in PHYSICS_PUBLIC_KEY_ALIASES.items()
@@ -322,7 +332,7 @@ def accepted_physics_names(field_name: str) -> tuple[str, ...]:
         sorted(
             name
             for name in _ALIAS_TO_CODE.get(field_name, ())
-            if (field_name, name) not in _DEPRECATED_PHYSICS_NAMES
+            if name not in _DEPRECATED_PHYSICS_NAMES.get(field_name, {})
         )
     )
 
@@ -515,8 +525,8 @@ def resolve_scalar_name(field_name: str, name: str) -> int:
     table = _ALIAS_TO_CODE.get(field_name, {})
     key = name.strip().lower()
     if key in table:
-        replacement = _DEPRECATED_PHYSICS_NAMES.get((field_name, key))
-        if replacement is not None:
+        if key in _DEPRECATED_PHYSICS_NAMES.get(field_name, {}):
+            replacement = preferred_physics_name(field_name, table[key])
             warnings.warn(
                 f"{_physics_field_path(field_name)}: the name {name.strip()!r} is "
                 f"deprecated; use {replacement!r} instead (same option code "

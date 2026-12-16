@@ -22,9 +22,9 @@ every spelling the harvest found is recorded or excluded by name. The harvest
 is how the rows were found, not a claim that history holds nothing it missed.
 
 The inventory is a plain text file with one event per row and its columns
-separated by tabs. The change that created it (#2693) recorded no reason for
-the format; the reason kept here was recorded at Ting Sun's request
-(16 Dec 2026). The free-text cells (``reason``, ``source`` and ``note``)
+separated by tabs. It was first written in #2693 and reached ``master``
+through #2718; neither recorded a reason for the format, and the reason kept
+here was recorded at Ting Sun's request (16 Dec 2026). The free-text cells (``reason``, ``source`` and ``note``)
 contain commas, and ``source`` and ``note`` also double quotes, which a
 comma-separated file would have to quote and escape; with tabs, :func:`_load`
 simply splits each line. One event per row also makes a new event one added

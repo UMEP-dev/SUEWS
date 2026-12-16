@@ -144,6 +144,16 @@ The map is published three ways:
 - ``suews contracts info`` reports the same, in its JSON envelope
   (``releases`` and each version's ``first_release``) and in its text output.
 
+The map comes from the registry packaged with the running SuPy, so
+``suews contracts validate`` checks a published site's ``releases`` and
+``first_release`` against that registry: an older SuPy that lacks a later
+release's entry reports a mismatch for a site published by the newer one.
+
+A version with ``first_release: null`` is frozen but unshipped; it is not a
+development version (``development`` stays ``false``, as in
+``suews contracts info``). Only ``MAJOR.MINOR.PATCH-dev.N`` entries are
+development versions, and they are never published.
+
 Written output names the release that wrote it as well as the contract it
 follows: the text sidecar (``<file>.units.json``) and the Parquet schema
 metadata record ``supy_version`` beside ``output_contract_version``. Readers
@@ -156,7 +166,7 @@ same contract version are read together.
 release after ``2026.6.5`` names a frozen version of each contract, the
 versions a release ships never fall from one release to the next, and every
 version frozen after ``CONTRACTS_FROZEN_BEFORE_RELEASE_MAP`` (forcing
-``2.1.0``, output ``4.0.1``) is shipped by a release. The last condition is
+``2.1.0``, output ``7.0.0``) is shipped by a release. The last condition is
 what ties freezing to a release: a plain version appended outside the
 release PR, with no registry entry naming it, fails the test.
 

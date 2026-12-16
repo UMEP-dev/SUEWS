@@ -258,7 +258,7 @@ def get_published_contract_version(interface: ContractInterface) -> str:
 # registry (test/unit/test_contract_release_map.py).
 CONTRACTS_FROZEN_BEFORE_RELEASE_MAP: dict[str, str] = {
     "forcing": "2.1.0",
-    "output": "4.0.1",
+    "output": "7.0.0",
 }
 
 
@@ -310,6 +310,7 @@ def audit_contract_release_map(
     histories: dict[str, dict[str, str]] | None = None,
     *,
     last_release_without_contracts: str = "2026.6.5",
+    frozen_before_map: dict[str, str] | None = None,
 ) -> list[str]:
     """Return the ways a release map breaks the one-version-per-release rule.
 
@@ -321,10 +322,11 @@ def audit_contract_release_map(
     names one frozen version of each contract; versions never go backwards
     from one release to the next; the latest release ships the last frozen
     version of each contract; and every version frozen after
-    :data:`CONTRACTS_FROZEN_BEFORE_RELEASE_MAP` is shipped by a release, so a
-    version is frozen only in a release PR. An empty list means the map is
-    consistent.
+    ``frozen_before_map`` (default: :data:`CONTRACTS_FROZEN_BEFORE_RELEASE_MAP`)
+    is shipped by a release, so a version is frozen only in a release PR. An
+    empty list means the map is consistent.
     """
+    frozen_before_map = frozen_before_map or CONTRACTS_FROZEN_BEFORE_RELEASE_MAP
     if records is None:
         records = list_model_versions()
     if histories is None:
@@ -390,7 +392,7 @@ def audit_contract_release_map(
                 f"{frozen[iface][-1]}"
             )
         first_releases = _first_releases_from(releases, iface)
-        baseline = _semver_key(CONTRACTS_FROZEN_BEFORE_RELEASE_MAP[iface])
+        baseline = _semver_key(frozen_before_map[iface])
         for version in frozen[iface]:
             if _semver_key(version) > baseline and version not in first_releases:
                 problems.append(

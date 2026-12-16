@@ -16,15 +16,13 @@ from supy.data_model import contracts
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-SCHEMA")]
 
 _DIGEST = "sha256:" + "a" * 64
-# The synthetic histories end at the versions frozen before the map existed,
-# so a version passed to ``_histories`` is one frozen after it.
+# A fixed synthetic baseline, so these tests do not move when the real
+# ``CONTRACTS_FROZEN_BEFORE_RELEASE_MAP`` does. The synthetic histories end at
+# it, so a version passed to ``_histories`` is one frozen after it.
+_FROZEN_BEFORE_MAP = {"forcing": "2.1.0", "output": "4.0.1"}
 _BASE_HISTORY = {
-    "forcing": ["1.0.0", contracts.CONTRACTS_FROZEN_BEFORE_RELEASE_MAP["forcing"]],
-    "output": [
-        "1.0.0",
-        "4.0.0",
-        contracts.CONTRACTS_FROZEN_BEFORE_RELEASE_MAP["output"],
-    ],
+    "forcing": ["1.0.0", _FROZEN_BEFORE_MAP["forcing"]],
+    "output": ["1.0.0", "4.0.0", _FROZEN_BEFORE_MAP["output"]],
 }
 
 
@@ -59,6 +57,7 @@ def _audit(records, histories=None):
         records,
         histories or _histories(),
         last_release_without_contracts="2026.6.5",
+        frozen_before_map=_FROZEN_BEFORE_MAP,
     )
 
 

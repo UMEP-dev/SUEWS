@@ -18,6 +18,7 @@ import stat
 import subprocess
 import sys
 import sysconfig
+import tempfile
 from typing import NoReturn
 import urllib.parse
 import urllib.request
@@ -243,6 +244,15 @@ class _IncludeNodesPlugin:
 
 def pytest_addoption(parser: pytest.Parser) -> None:
     """Register SUEWS test-suite CLI options."""
+    parser.addoption(
+        "--journey-python", help="Run the user journeys against this wheel interpreter"
+    )
+    parser.addoption(
+        "--journey-expected-commit", help="Reviewed wheel commit (default: checkout HEAD)"
+    )
+    parser.addoption(
+        "--journey-artifacts", help="Directory for user-journey command evidence"
+    )
     parser.addoption(
         "--suews-include-node",
         action="append",
@@ -2051,3 +2061,46 @@ def _stebbs_probe_forcing_original():
 def load_stebbs_probe_forcing():
     """Return a defensive copy of original forcing, before timestep resampling."""
     return _stebbs_probe_forcing_original().copy(deep=True)
+
+
+@pytest.fixture(scope="session")
+def journey_runtime(request, tmp_path_factory):
+    """Use the local dev install or require a matching wheel for release evidence."""
+    require_compiled_runtime("fixture journey_runtime")
+    support = importlib.import_module("user_journey_support")
+    python = request.config.getoption("--journey-python")
+    expected = request.config.getoption("--journey-expected-commit")
+    # Only the implicit local interpreter may use 'make dev'. An explicit
+    # wheel, CI run or requested revision must retain the strict wheel checks.
+    editable = (
+        not python
+        and not expected
+        and not os.environ.get("CI")
+        and not os.environ.get("SUEWS_REQUIRE_INSTALLED_CLI")
+        and _is_editable_source_install()
+    )
+    destination = request.config.getoption("--journey-artifacts")
+    if destination:
+        root = Path(destination).resolve()
+        root.mkdir(parents=True, exist_ok=True)
+        evidence = Path(tempfile.mkdtemp(prefix="run-", dir=root))
+    else:
+        evidence = tmp_path_factory.mktemp("journey-evidence")
+    runtime = support.verify_runtime(
+        python or sys.executable, _REPO_ROOT, evidence, expected, editable=editable
+    )
+    return runtime, evidence
+
+
+@pytest.fixture
+def journey(request, journey_runtime):
+    """Each journey receives its own command log; its user directory comes from tmp_path."""
+    support = importlib.import_module("user_journey_support")
+
+    runtime, evidence = journey_runtime
+    name = re.sub(r"[^A-Za-z0-9_.-]+", "_", request.node.nodeid)
+    destination = evidence / name
+    request.node.user_properties.append(("journey_evidence", str(destination)))
+    return support.Journey(
+        runtime["python"], runtime["console"], _REPO_ROOT, destination, runtime["schema"]
+    )

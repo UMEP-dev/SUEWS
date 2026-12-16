@@ -1,0 +1,129 @@
+{
+  "source_commit": "fdf182f39a017a9e8293584d24bf3aefbf41b6ae",
+  "schema": "2026.6.dev29",
+  "package_files": {
+    "sample_data/Kc_2012_data_60.txt": "19e2d62d979574e5321ab086e54d3eecfff8001422f61b07ba8d6775760306f8",
+    "sample_data/sample_config.yml": "ed81e53b4d6c66de833b641728b7c5e5d7c9ab4b63b690124bc3c9974441d21f"
+  },
+  "documents": [
+    {
+      "path": "docs/source/workflow.rst",
+      "start": "Quick Start: Run the Sample Site",
+      "end": "Guided Tutorials",
+      "sha256": "b3f5306a3b96a4dffae4b2ed8956c8395280c7f274d32ca6af0fa5a0812d2bd2"
+    },
+    {
+      "path": "docs/source/inputs/transition_guide.rst",
+      "start": ".. _yaml_schema_migrations:",
+      "end": ".. _schema_dev28_stebbs_parameters_retired:",
+      "sha256": "e03ac66ead8c1514cb60886b59b8823868afdbc11648c19a31f3264c6c8dc93a"
+    },
+    {
+      "path": "docs/source/inputs/transition_guide.rst",
+      "start": ".. _schema_dev12_water_routing:",
+      "end": ".. _schema_dev11_soil_parameters:",
+      "sha256": "e059d72508f0e7ff66d286890c2acdb654ca4aa323b43a3af3604c893743293d"
+    }
+  ],
+  "historical_guides": {
+    "earlier": "bd584e0d2c8d709a09453960a3bb85522af28da0",
+    "corrected": "fc8441062c87ef8c4e91f07904a5752ee9c95edc",
+    "status": "Evidence only: their matching historical runtime was not executed. Current archive-target tests do not reproduce an old binary."
+  },
+  "choices": [
+    {
+      "id": "tagged-dev11",
+      "status": "implemented",
+      "expect": "Fresh current-schema output, source unchanged, routing preserved, saved copy validates."
+    },
+    {
+      "id": "untagged-known-dev11",
+      "status": "implemented",
+      "expect": "Explicit --from 2026.6.dev11 writes fresh current-schema copy."
+    },
+    {
+      "id": "untagged-unknown",
+      "status": "implemented-current-policy",
+      "expect": "Current-shaped unsigned input validates in place; unrecognised origin migration refuses with --from guidance and no write."
+    },
+    {
+      "id": "already-current",
+      "status": "implemented",
+      "expect": "Public normalisation first, then in-place validation and repeated migration no-op on the normalised result."
+    },
+    {
+      "id": "archived-dev12",
+      "status": "implemented-compatibility",
+      "expect": "Explicit dev12 target retains historical shape; omitted target upgrades dev12 to current."
+    },
+    {
+      "id": "dry-run",
+      "status": "implemented",
+      "expect": "Preview and validation dry-run leave all directory contents unchanged."
+    },
+    {
+      "id": "missing-result",
+      "status": "implemented",
+      "expect": "Guard rejects non-created copy before downstream acceptance."
+    },
+    {
+      "id": "stale-valid-result",
+      "status": "implemented",
+      "expect": "Even a valid stale copy cannot prove a fresh migration."
+    },
+    {
+      "id": "python-getting-started",
+      "status": "implemented",
+      "expect": "Literal code block, full packaged year, typed output, public variables and water-store accounting."
+    },
+    {
+      "id": "cli-getting-started",
+      "status": "implemented",
+      "expect": "init -> validate -> run including real output files."
+    },
+    {
+      "id": "old-unsigned-success-prose",
+      "status": "stale",
+      "reason": "The dev12 subsection still says some unknown untagged files can successfully skip; current inference refuses unrecognised origins."
+    },
+    {
+      "id": "historical-phase-C-option",
+      "status": "excluded",
+      "reason": "-p C is absent from current validate; exact historical replay needs a matching old wheel."
+    },
+    {
+      "id": "installation-network",
+      "status": "excluded",
+      "reason": "Tests consume a matching installed wheel; pip/network availability is an environment gate, not each journey."
+    },
+    {
+      "id": "other-transition-options",
+      "status": "excluded",
+      "reason": "Legacy table, df_state, soil-forcing conversion and all model-option combinations are beyond these two pilots."
+    },
+    {
+      "id": "old-dev12-validation-mismatch-prose",
+      "status": "stale",
+      "reason": "The dev12 subsection says current validation rejects dev12 labels; the current validator converts in memory and accepts the valid archived fixture."
+    }
+  ],
+  "implementation_files": [
+    "_output_metadata.py",
+    "cmd/SUEWS.py",
+    "cmd/init_case.py",
+    "cmd/inspect_config.py",
+    "cmd/schema_cli.py",
+    "cmd/suews_cli.py",
+    "cmd/table_converter.py",
+    "cmd/validate_config.py",
+    "data_model/configuration/frozen_schema.py",
+    "data_model/configuration/migration.py",
+    "data_model/configuration/version.py",
+    "data_model/output/debug_vars.py",
+    "data_model/output/suews_vars.py",
+    "suews_forcing.py",
+    "suews_output.py",
+    "suews_sim.py",
+    "util/converter/yaml_upgrade.py"
+  ]
+}

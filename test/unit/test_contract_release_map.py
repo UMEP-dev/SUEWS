@@ -9,8 +9,7 @@ import dataclasses
 
 import pytest
 
-from supy import _model_registry
-from supy._model_registry import _validate, list_model_versions
+from supy._model_registry import _load_raw, _validate, list_model_versions
 from supy.data_model import contracts
 
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-SCHEMA")]
@@ -173,7 +172,7 @@ def test_releases_and_first_releases_follow_the_registry(monkeypatch):
 
 
 def _raw_record():
-    raw = dict(_model_registry._load_raw()["versions"][0])
+    raw = dict(_load_raw()["versions"][0])
     raw.pop("forcing_contract_version", None)
     raw.pop("output_contract_version", None)
     return raw

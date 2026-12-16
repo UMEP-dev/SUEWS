@@ -250,7 +250,7 @@ def test_ohm_dqndt_single_pass_consistency(short_sample_yaml_path):
 
 @pytest.mark.core
 @pytest.mark.parametrize(
-    "storage_method", [6, pytest.param(7, marks=pytest.mark.medium), 8]
+    "storage_method", [6, pytest.param(7, marks=pytest.mark.slow), 8]
 )
 def test_dyohm_updates_daily_coefficients_under_iter_reset(storage_method):
     """DyOHM (methods 6, 7, 8) must keep updating daily running averages and coefficients."""

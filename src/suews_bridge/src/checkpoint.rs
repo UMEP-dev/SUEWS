@@ -91,7 +91,7 @@ fn validate_timer(timer: CheckpointTimer) -> Result<CheckpointTimer, BridgeError
     Ok(timer)
 }
 
-/// Serialise a post-run model `state` and `timer` into a schema-version-4 JSON
+/// Serialise a post-run model `state` and `timer` into a schema-version-5 JSON
 /// checkpoint envelope.
 ///
 /// Inactive `NaN` state entries are encoded as JSON `null`; `+/-Inf` values

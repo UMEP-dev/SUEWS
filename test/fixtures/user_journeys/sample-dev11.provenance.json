@@ -1,0 +1,20 @@
+{
+  "source_repository": "UMEP-dev/SUEWS",
+  "source_revision": "177361cde9770811b230f7ad41d56f00bd2cde19",
+  "source_path": "src/supy/sample_data/sample_config.yml",
+  "source_url": "https://github.com/UMEP-dev/SUEWS/blob/177361cde9770811b230f7ad41d56f00bd2cde19/src/supy/sample_data/sample_config.yml",
+  "git_blob_sha1": "ef9604e390d8fb71e7ede7cf67dae02153cf9d11",
+  "filename": "sample-dev11.yml",
+  "sha256": "7868a2c36cb6d99c45c574fac69f2f0098c3f64156dcfff97856580d91c90ec0",
+  "size_bytes": 82419,
+  "schema_version": "2026.6.dev11",
+  "changes_from_source": [],
+  "test_transformations": [
+    "Add a wrapped explicit zero at paved.waterdist.to_soilstore and bldgs.waterdist.to_soilstore, as in the published routing example.",
+    "Add a reference description to the existing to_runoff fraction, which must survive migration.",
+    "For the known-origin unsigned branch only, remove schema_version while keeping the known source version in the command.",
+    "Other fixtures are read from the installed, revision-matched wheel; no current configuration is relabelled as a historical one."
+  ],
+  "licence": "MPL-2.0 (inherited repository fixture)",
+  "notes": "Exact UTF-8 source bytes, including an inherited superscript in a comment. No forcing or observation data is copied."
+}

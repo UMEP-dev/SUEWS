@@ -8,3 +8,4 @@ src/suews_bridge/test_observer/** text eol=lf
 test/fixtures/data_test/sample_output_2012-*.csv text eol=lf
 test/fixtures/data_test/provenance.json text eol=lf
 test/fixtures/bridge/*_resolved.yml text eol=lf
+test/fixtures/user_journeys/sample-dev11.yml text eol=lf

@@ -155,7 +155,7 @@ def test_native_dailystate_accumulates_right_closed_window_and_emits_at_midnight
         np.testing.assert_allclose(row["DLHrs"], expected_dlhrs[i], rtol=0, atol=1e-12)
         expected_tmeans.append(float(window["Tair"].mean()))
 
-    # Day 1's 5-day running mean must equal Day 1's mean (not blended with initial 99.0).
+    # Day 1's Tmean_5d (mean of the days so far) must equal Day 1's mean (not blended with initial 99.0).
     np.testing.assert_allclose(
         df_ds.loc["2012-01-02 00:00", "Tmean_5d"], expected_tmeans[0], rtol=1e-12
     )

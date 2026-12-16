@@ -190,7 +190,7 @@ class TestResampleOutput:
                         f"\nSimulation length: {len(df_output)} timesteps ({len(df_output) / TIMESTEPS_PER_DAY:.1f} days)"
                     )
                     print(
-                        "Note: Tmean_5d requires 5-day rolling mean, might need longer simulation"
+                        "Note: Tmean_5d is a smoothed daily mean, might need longer simulation"
                     )
 
         # Original assertion

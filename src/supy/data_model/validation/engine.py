@@ -38,6 +38,7 @@ from ..core.resolution import (
     UserProvenance,
     capture_provenance_from_document,
     capture_provenance_from_model,
+    enrich_provenance_with_model_defaults,
     resolve_config_parameters,
 )
 from ..core.field_errors import InvalidFieldValue
@@ -2474,6 +2475,7 @@ class ValidationEngine:
         _preserve_resolved_defaults: bool = False,
         _admitted_models: list[BaseModel] | None = None,
         _relations: Any = None,
+        _authored_provenance: UserProvenance | None = None,
     ) -> ValidationReport:
         """Validate *source* and return a structured :class:`ValidationReport`."""
         mode_norm = _normalise_mode_arg(mode)
@@ -2501,6 +2503,7 @@ class ValidationEngine:
             preserve_resolved_defaults=_preserve_resolved_defaults,
             _admitted_models=_admitted_models,
             _relations=_relations,
+            _authored_provenance=_authored_provenance,
         )
         return report
 
@@ -2523,6 +2526,7 @@ class ValidationEngine:
         _early_stop_out: list[bool] | None = None,
         _admitted_models: list[BaseModel] | None = None,
         _relations: Any = None,
+        _authored_provenance: UserProvenance | None = None,
     ) -> tuple[ValidationReport, PublishedDocument | None]:
         """Run every requested check in memory, writing nothing.
 
@@ -2600,7 +2604,9 @@ class ValidationEngine:
         if _admitted_models is not None:
             _admitted_models.extend(models)
         unwrapped_source: Any = models[0] if models else source
-        if models:
+        if _authored_provenance is not None:
+            authored_provenance = _authored_provenance
+        elif models:
             authored_provenance = capture_provenance_from_model(models[0])
         elif isinstance(source, (BaseModel, ReadOnlyModelProxy)):
             authored_provenance = capture_provenance_from_model(source)
@@ -2810,6 +2816,7 @@ class ValidationEngine:
 
         resolution_report = _evaluate_parameter_resolution(
             effective_doc=checked_data if clashes else working_data,
+            pre_fix_doc=checked_data,
             authored_provenance=authored_provenance,
             applied_fix_paths=applied_fix_paths,
             phases=phases,
@@ -3111,6 +3118,7 @@ def _resolution_conflicts_to_phase_records(
 def _evaluate_parameter_resolution(
     *,
     effective_doc: Any,
+    pre_fix_doc: Any = None,
     authored_provenance: UserProvenance,
     applied_fix_paths: set[str],
     phases: list[PhaseReport],
@@ -3121,10 +3129,27 @@ def _evaluate_parameter_resolution(
     """Run parameter resolution against the effective post-fix configuration.
 
     Preserves original authored provenance separately from Phase B applied
-    fixes, never mutates models shared through ``shared_build``, reports
-    build failures explicitly as ``unavailable``, and appends any conflict
-    findings and evaluation records before path rewriting and finding merge.
+    fixes, enriches authored-default classification against the pre-fix input
+    before Phase B edits are attached, never mutates models shared through
+    ``shared_build``, reports build failures explicitly as ``unavailable``,
+    and appends any conflict findings and evaluation records before path
+    rewriting and finding merge.
     """
+    if (
+        applied_fix_paths
+        and pre_fix_doc is not None
+        and not authored_provenance.authored_default_paths
+    ):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            pre_fix_model, _ = _resolve_config_model_with_error(
+                pre_fix_doc, _entry_prepared=True
+            )
+        if pre_fix_model is not None:
+            authored_provenance = enrich_provenance_with_model_defaults(
+                authored_provenance, pre_fix_model
+            )
+
     eff_prov = authored_provenance.with_applied_fix_paths(applied_fix_paths)
     if eff_prov.admission == exit_gate.ADMISSION_LEGACY_DF_STATE:
         return ResolutionReport(

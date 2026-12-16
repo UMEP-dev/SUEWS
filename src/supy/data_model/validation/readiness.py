@@ -1271,6 +1271,12 @@ def assess_simulation_readiness(
     if cfg_error is not None:
         return cfg_error
 
+    # Capture original provenance before applying runtime-derived run bounds
+    # so omitted or explicit-null start_time/end_time are never misclassified
+    # as user-authored dates (gh#2930).
+    from ..core.resolution import capture_provenance_from_model  # ruff: ignore[import-outside-top-level]
+
+    orig_provenance = capture_provenance_from_model(config_obj)
     # Judge the configuration on the period run() would, so both paths reach
     # the same verdict for calendar rules.
     bounded = _with_effective_bounds(
@@ -1292,6 +1298,7 @@ def assess_simulation_readiness(
         science_fixes="off",
         continue_on_error=True,
         _preserve_resolved_defaults=True,
+        _authored_provenance=orig_provenance,
     )
     if not admitted:
         return report
@@ -1408,7 +1415,7 @@ def assess_simulation_readiness(
     )
 
 
-_RunCatalogueCacheKey = tuple[str, str, str, tuple[str, ...]]
+_RunCatalogueCacheKey = tuple[str, str, str, str, tuple[str, ...]]
 _RUN_CATALOGUE_CACHE_MAXSIZE = 256
 _RUN_CATALOGUE_CACHE_LOCK = threading.Lock()
 _RUN_CATALOGUE_CACHE: OrderedDict[
@@ -1812,6 +1819,7 @@ def validate_simulation_config_catalogue(
     """
     from ..core import exit_gate  # ruff: ignore[import-outside-top-level]
     from ..core.resolution import (  # ruff: ignore[import-outside-top-level]
+        capture_provenance_from_model,
         resolution_registry_signature,
     )
     from .engine import ValidationEngine  # ruff: ignore[import-outside-top-level]
@@ -1820,21 +1828,28 @@ def validate_simulation_config_catalogue(
         return
 
     mode_norm = str(mode).lower()
+    orig_provenance = capture_provenance_from_model(config)
     effective_config = _with_effective_bounds(
         config, effective_start_time, effective_end_time
     )
     if _depends_on_external_forcing_dates(effective_config):
         cache_key = None
     else:
-        cfg_hash = config_validation_hash(effective_config)
+        orig_hash = config_validation_hash(config)
+        eff_hash = (
+            orig_hash
+            if effective_config is config
+            else config_validation_hash(effective_config)
+        )
         cache_key = (
             (
-                cfg_hash,
+                orig_hash,
+                eff_hash,
                 mode_norm,
                 exit_gate.admission(effective_config),
                 resolution_registry_signature(),
             )
-            if cfg_hash is not None
+            if orig_hash is not None and eff_hash is not None
             else None
         )
 
@@ -1856,6 +1871,7 @@ def validate_simulation_config_catalogue(
         science_fixes="off",
         continue_on_error=True,
         _preserve_resolved_defaults=True,
+        _authored_provenance=orig_provenance,
     )
     verdict = report.verdict
     is_runnable = report.is_config_runnable

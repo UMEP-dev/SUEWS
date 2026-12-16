@@ -365,6 +365,16 @@ def _walk_document_node(
     return False
 
 
+def _normalise_doc_for_provenance(raw_doc: Mapping[Any, Any]) -> Any:
+    """Normalise readable physics selectors and profile keys without adding defaults."""
+    from ..validation.normalise import normalise_config  # ruff: ignore[import-outside-top-level]
+
+    try:
+        return normalise_config(raw_doc).data
+    except Exception:
+        return raw_doc
+
+
 def capture_provenance_from_document(
     raw_doc: Any,
     *,
@@ -375,10 +385,12 @@ def capture_provenance_from_document(
 
     Call this after schema migration and spelling-clash stripping, before
     Pydantic default expansion, so every recorded path reflects what the user
-    actually authored. When *model* is supplied, authored leaves whose
-    physical value matches the schema default are also classified in
-    ``authored_default_paths`` so document and live-model inputs classify
-    identically.
+    actually authored. Readable physics selectors and profile keys are
+    canonicalised through :func:`supy.data_model.validation.normalise.normalise_config`
+    without materialising defaults so YAML, dict, and live-model inputs yield
+    equivalent canonical paths. When *model* is supplied, authored leaves
+    whose physical value matches the schema default are also classified in
+    ``authored_default_paths``.
 
     Parameters
     ----------
@@ -398,8 +410,9 @@ def capture_provenance_from_document(
     """
     if not isinstance(raw_doc, Mapping):
         return UserProvenance(admission=admission)
+    normalised = _normalise_doc_for_provenance(raw_doc)
     acc = _ProvenanceAccumulator()
-    _walk_document_node(raw_doc, "", acc)
+    _walk_document_node(normalised, "", acc)
     provenance = acc.freeze(admission=admission)
     if model is not None:
         return enrich_provenance_with_model_defaults(provenance, model)
@@ -473,6 +486,7 @@ def enrich_provenance_with_model_defaults(
         provenance.user_set_paths
         - provenance.explicit_null_paths
         - provenance.authored_default_paths
+        - provenance.applied_fix_paths
     )
     if not candidates:
         return provenance
@@ -759,6 +773,77 @@ def _unwrap_readonly_proxy(config: Any) -> Any:
     if isinstance(config, ReadOnlyModelProxy):
         return _unwrap_model_for_validation(config)
     return config
+
+
+def _path_is_patched(field_path: str, patched_paths: AbstractSet[str]) -> bool:
+    """Return True when *field_path* or any descendant was patched by an update."""
+    dot_prefix = f"{field_path}."
+    bracket_prefix = f"{field_path}["
+    return any(
+        p == field_path
+        or p.startswith(dot_prefix)
+        or p.startswith(bracket_prefix)
+        for p in patched_paths
+    )
+
+
+def restore_unset_containers_after_merge(
+    original: BaseModel,
+    candidate: BaseModel,
+    patched_paths: AbstractSet[str],
+    *,
+    prefix: str = "",
+) -> None:
+    """Preserve unset field-set markers on untouched default-built blocks after merge.
+
+    When :meth:`SUEWSSimulation.update_config` rebuilds a configuration from a
+    provenance-preserving dump, any default-built sub-model that carried a
+    nested mutation or metadata-only ``ref`` edit (such as an omitted
+    ``WaterDistribution`` or ``HourlyProfile``) is serialised for validation
+    and re-entered into its parent's ``model_fields_set``. Clearing those
+    untouched parent markers restores the distinction between factory defaults
+    and user-authored values without altering validated field contents.
+    """
+    if type(original) is not type(candidate):
+        return
+    orig_set = original.__pydantic_fields_set__
+    cand_set = candidate.__pydantic_fields_set__
+    for name in type(candidate).model_fields:
+        if name.startswith("_"):
+            continue
+        field_path = _join_path(prefix, name)
+        patched = _path_is_patched(field_path, patched_paths)
+        if name not in orig_set and not patched:
+            cand_set.discard(name)
+        orig_child = original.__dict__.get(name)
+        cand_child = candidate.__dict__.get(name)
+        if (
+            isinstance(orig_child, BaseModel)
+            and not isinstance(orig_child, RefValue)
+            and type(orig_child) is type(cand_child)
+        ):
+            restore_unset_containers_after_merge(
+                orig_child, cand_child, patched_paths, prefix=field_path
+            )
+        elif (
+            _is_model_sequence(orig_child)
+            and _is_model_sequence(cand_child)
+            and len(orig_child) == len(cand_child)
+        ):
+            for idx, (orig_item, cand_item) in enumerate(
+                zip(orig_child, cand_child)
+            ):
+                if (
+                    isinstance(orig_item, BaseModel)
+                    and not isinstance(orig_item, RefValue)
+                    and type(orig_item) is type(cand_item)
+                ):
+                    restore_unset_containers_after_merge(
+                        orig_item,
+                        cand_item,
+                        patched_paths,
+                        prefix=f"{field_path}[{idx}]",
+                    )
 
 
 def capture_provenance_from_model(
@@ -1434,4 +1519,5 @@ __all__ = [
     "resolution_registry_signature",
     "resolve_config_parameters",
     "resolve_for_export",
+    "restore_unset_containers_after_merge",
 ]

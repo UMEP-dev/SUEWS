@@ -291,10 +291,20 @@ class SUEWSSimulation:
                 # explicitly-set fields plus this update), so from_dict's
                 # default raw snapshot of it is the correct record for
                 # raw-gated completeness checks.
-                merged = self._merge_config_updates(self._config, config)
+                patched_paths: set[str] = set()
+                merged = self._merge_config_updates(
+                    self._config, config, patched_paths_out=patched_paths
+                )
                 candidate = SUEWSConfig.from_dict(
                     merged,
                     yaml_path=str(self._config_path) if self._config_path else None,
+                )
+                from .data_model.core.resolution import (  # ruff: ignore[import-outside-top-level]
+                    restore_unset_containers_after_merge,
+                )
+
+                restore_unset_containers_after_merge(
+                    self._config, candidate, patched_paths
                 )
                 candidate_state = candidate.to_df_state()
                 self._config = candidate
@@ -316,7 +326,12 @@ class SUEWSSimulation:
         return self
 
     @staticmethod
-    def _merge_config_updates(config: SUEWSConfig, updates: dict) -> dict:
+    def _merge_config_updates(
+        config: SUEWSConfig,
+        updates: dict,
+        *,
+        patched_paths_out: set[str] | None = None,
+    ) -> dict:
         """Merge a partial update dict onto a validated config's dump.
 
         Returns a plain dict ready for re-validation through
@@ -403,9 +418,14 @@ class SUEWSSimulation:
                     ):
                         # Alternate readable input form; replace wholesale
                         base_dict[key] = copy.deepcopy(value)
+                        if patched_paths_out is not None:
+                            patched_paths_out.add(key_path)
                         continue
                     # Scalars become {"value": ...} so the field keeps its
                     # RefValue shape (and any ref metadata) across updates
+                    is_metadata_only = isinstance(value, dict) and "value" not in value
+                    if patched_paths_out is not None and not is_metadata_only:
+                        patched_paths_out.add(key_path)
                     patch = (
                         copy.deepcopy(value)
                         if isinstance(value, dict)
@@ -446,6 +466,8 @@ class SUEWSSimulation:
                     # Scalars, enums, lists, and dict input for non-model
                     # nodes replace wholesale; validation coerces the result
                     base_dict[key] = copy.deepcopy(value)
+                    if patched_paths_out is not None:
+                        patched_paths_out.add(key_path)
 
         def apply_site_patch(index, patch):
             if not isinstance(patch, dict):
@@ -468,6 +490,8 @@ class SUEWSSimulation:
         def merge_sites(base_dict, sites_value):
             if isinstance(sites_value, list):
                 # Plain list replaces the sites list wholesale
+                if patched_paths_out is not None:
+                    patched_paths_out.add("sites")
                 base_dict["sites"] = copy.deepcopy(sites_value)
                 return
             if not isinstance(sites_value, dict) or not sites_value:

@@ -19,6 +19,7 @@ from supy._run_rust import (  # ruff: ignore[import-private-name]
     _engine_config_dict,
     _grid_config_jsons,
     _resolved_engine_config,
+    _yaml_Dumper,
     config_to_engine_yaml,
 )
 from supy.data_model.core import (
@@ -37,10 +38,20 @@ from supy.data_model.core import (
     exit_gate,
     get_default_registry,
 )
+from supy.data_model.core.config import (
+    df_from_cols,
+    merge_df_state_cols,
+    storage_heat_code_context,
+)
 from supy.data_model.core.field_errors import StructuredRuleError
+from supy.data_model.core.model import SetpointMethod
 from supy.data_model.core.resolution import (
     resolution_registry_signature,
     resolve_for_export,
+)
+from supy.data_model.core.type import (
+    resolve_stebbs_method_code,
+    resolve_storage_heat_code,
 )
 from supy.data_model.validation.engine import (
     ValidationEngine,
@@ -200,8 +211,64 @@ def _load_two_site_sample_config() -> SUEWSConfig:
     return SUEWSConfig.from_dict(raw)
 
 
+def _independent_df_state_baseline(cfg: SUEWSConfig) -> pd.DataFrame:
+    """Assemble df_state directly from site and model columns without to_df_state."""
+    phys = cfg.model.physics
+    stebbs_code = resolve_stebbs_method_code(phys)
+    stebbs_phys = getattr(phys, "stebbs", None)
+    setpoint_raw = getattr(stebbs_phys, "setpoint", None) if stebbs_phys else None
+    if isinstance(setpoint_raw, RefValue):
+        setpoint_raw = setpoint_raw.value
+    setpoint_active = (
+        stebbs_code is None or stebbs_code != 0
+    ) and setpoint_raw in {SetpointMethod.SCHEDULED, SetpointMethod.SCHEDULED.value}
+    with (
+        storage_heat_code_context(resolve_storage_heat_code(phys)),
+        type(cfg)._scheme_validation_context(
+            **type(cfg)._resolve_scheme_context_kwargs(
+                cfg, stebbs_setpoint_profile_active=setpoint_active
+            )
+        ),
+    ):
+        grid_ids: list[int] = []
+        site_col_dicts: list[dict] = []
+        for site in cfg.sites:
+            grid_id = site.gridiv
+            grid_ids.append(grid_id)
+            site_cols = site._to_df_state_cols(grid_id)
+            model_cols = cfg.model._to_df_state_cols(grid_id)
+            merge_df_state_cols(site_cols, model_cols)
+            site_cols["config", "0"] = cfg.name
+            site_cols["description", "0"] = cfg.description
+            site_col_dicts.append(site_cols)
+
+    ordered_cols: list = []
+    seen_cols: set = set()
+    for sc in site_col_dicts:
+        for k in sc:
+            if k not in seen_cols:
+                seen_cols.add(k)
+                ordered_cols.append(k)
+    combined = {
+        k: [sc.get(k, float("nan")) for sc in site_col_dicts] for k in ordered_cols
+    }
+    df = df_from_cols(combined, index=pd.Index(grid_ids, name="grid"))
+    # Replicate SUEWSConfig.to_df_state's canonical column ordering independently.
+    import ast  # ruff: ignore[import-outside-top-level]
+
+    def _sort_key(col: tuple[str, str]) -> tuple[str, tuple]:
+        val = ast.literal_eval(col[1])
+        return (col[0], val if isinstance(val, tuple) else (val,))
+
+    sorted_cols = sorted(df.columns, key=_sort_key)
+    df = df.reindex(columns=pd.MultiIndex.from_tuples(sorted_cols))
+    df.columns.set_names(["var", "ind_dim"], inplace=True)
+    df.index.name = "grid"
+    return df
+
+
 def test_export_routes_unchanged_with_empty_registry() -> None:
-    """Engine dict, engine YAML, and multi-site JSON are unchanged with empty registry."""
+    """Engine dict, engine YAML bytes, and multi-site JSON bytes are unchanged."""
     cfg = _load_two_site_sample_config()
     expected_dump = cfg.model_dump(exclude_none=True, mode="json")
 
@@ -216,31 +283,33 @@ def test_export_routes_unchanged_with_empty_registry() -> None:
             expected_yaml_dict["model"]["control"][key],
             f"model.control.{key}",
         )
-    assert (
-        yaml.safe_load(config_to_engine_yaml(cfg, for_file_output=False))
-        == expected_yaml_dict
+    expected_yaml_text = yaml.dump(
+        expected_yaml_dict,
+        default_flow_style=False,
+        sort_keys=False,
+        Dumper=_yaml_Dumper,
     )
+    assert config_to_engine_yaml(cfg, for_file_output=False) == expected_yaml_text
 
     grid_ids, grid_jsons = _grid_config_jsons(cfg)
     assert grid_ids == [1, 2]
     for idx, payload_str in enumerate(grid_jsons):
         expected_site_payload = deepcopy(expected_dump)
         expected_site_payload["sites"] = [deepcopy(expected_dump["sites"][idx])]
-        assert json.loads(payload_str) == expected_site_payload
+        assert payload_str == json.dumps(expected_site_payload)
 
 
 def test_df_state_and_simulation_digest_unchanged_with_empty_registry() -> None:
-    """DataFrame export, effective SHA-256, and unrelated update_config stay unchanged."""
+    """DataFrame export matches independent baseline; digest and update stay intact."""
     cfg = _load_two_site_sample_config()
-    resolved, _ = cfg.resolve_parameters()
 
-    df_resolved = cfg.to_df_state()
-    df_rebuilt = resolved.to_df_state()
+    df_actual = cfg.to_df_state()
+    df_baseline = _independent_df_state_baseline(cfg)
     pd.testing.assert_frame_equal(
-        df_resolved, df_rebuilt, check_exact=True, check_dtype=True
+        df_actual, df_baseline, check_exact=True, check_dtype=True
     )
-    assert list(df_resolved.index) == [1, 2]
-    assert df_resolved.shape[1] > 100
+    assert list(df_actual.index) == [1, 2]
+    assert df_actual.shape[1] > 100
 
     sim = SUEWSSimulation(cfg)
     df_empty_forcing = pd.DataFrame(index=pd.DatetimeIndex([]))
@@ -799,6 +868,47 @@ def test_update_config_preserves_nested_and_facet_list_mutations() -> None:
     )
 
 
+def test_update_config_does_not_promote_factory_defaults_or_metadata_edits() -> None:
+    """Unrelated update_config preserves omitted WaterDistribution and HourlyProfile."""
+    raw = _load_sample_dict()
+    raw["sites"][0]["properties"]["land_cover"]["bldgs"].pop("waterdist", None)
+    raw["sites"][0]["properties"]["anthropogenic_emissions"]["co2"].pop(
+        "profile_traffic_24hr", None
+    )
+    cfg = SUEWSConfig.from_dict(raw)
+    cfg.sites[0].properties.land_cover.bldgs.waterdist.to_runoff.ref = Reference(
+        desc="metadata only"
+    )
+    cfg.sites[0].properties.anthropogenic_emissions.co2.profile_traffic_24hr.working_day[
+        "12"
+    ] = 0.25
+
+    sim = SUEWSSimulation(cfg)
+    sim.update_config({"sites": {0: {"properties": {"lat": 52.0}}}})
+
+    updated = sim.config
+    assert updated.sites[0].properties.lat.value == pytest.approx(52.0)
+    assert (
+        updated.sites[0].properties.land_cover.bldgs.waterdist.to_runoff.ref.desc
+        == "metadata only"
+    )
+    assert (
+        updated.sites[0]
+        .properties.anthropogenic_emissions.co2.profile_traffic_24hr.working_day["12"]
+        == pytest.approx(0.25)
+    )
+
+    prov = capture_provenance_from_model(updated)
+    waterdist_prefix = "sites[0].properties.land_cover.bldgs.waterdist."
+    profile_prefix = (
+        "sites[0].properties.anthropogenic_emissions.co2.profile_traffic_24hr."
+    )
+    assert not any(p.startswith(waterdist_prefix) for p in prov.user_set_paths)
+    assert prov.is_metadata_only(f"{waterdist_prefix}to_runoff")
+    profile_user_paths = {p for p in prov.user_set_paths if p.startswith(profile_prefix)}
+    assert profile_user_paths == {f"{profile_prefix}working_day.12"}
+
+
 # ---------------------------------------------------------------------------
 # Validator integration across all routes (Astra findings 1.1, 1.5, 1.6, 1.7)
 # ---------------------------------------------------------------------------
@@ -828,6 +938,18 @@ def test_all_validator_input_routes_attach_resolution_report() -> None:
             _prepared_entry=prepared,
         )
 
+    expected_physics = {
+        p
+        for p in rep_model.resolution_report.user_set_paths
+        if p.startswith("model.physics.")
+    }
+    expected_props = {
+        p
+        for p in rep_model.resolution_report.user_set_paths
+        if p.startswith("sites[0].properties.")
+    }
+    expected_defaults = rep_model.resolution_report.provenance.authored_default_paths
+
     for rep in (rep_file, rep_dict, rep_model, rep_proxy, rep_prepared):
         assert rep.resolution_report is not None
         assert rep.resolution_report.status == "resolved"
@@ -836,8 +958,20 @@ def test_all_validator_input_routes_attach_resolution_report() -> None:
         assert "sites[0].properties.land_cover.bldgs.alb" in (
             rep.resolution_report.user_set_paths
         )
+        assert {
+            p
+            for p in rep.resolution_report.user_set_paths
+            if p.startswith("model.physics.")
+        } == expected_physics
+        assert {
+            p
+            for p in rep.resolution_report.user_set_paths
+            if p.startswith("sites[0].properties.")
+        } == expected_props
         assert rep.resolution_report.provenance is not None
-        # Authored default (tstep=300) classifies identically across all 5 routes.
+        assert (
+            rep.resolution_report.provenance.authored_default_paths == expected_defaults
+        )
         assert rep.resolution_report.provenance.leaf_state("model.control.tstep") == (
             "authored_default"
         )
@@ -985,6 +1119,131 @@ def test_phase_b_applied_fixes_tracked_separately_from_user_set_paths() -> None:
     assert not report.resolution_report.provenance.is_user_set(
         "sites[0].properties.land_cover.bldgs.alb"
     )
+
+
+def test_phase_b_fix_towards_and_away_from_default_preserves_authored_default() -> None:
+    """Phase B fixes towards a schema default do not forge authored_default."""
+    from supy.data_model.core.state import SurfaceInitialState  # ruff: ignore[import-outside-top-level]
+
+    raw_def = SurfaceInitialState().soilstore
+    default_soilstore = float(
+        raw_def.value if isinstance(raw_def, RefValue) else raw_def
+    )
+    target_path = "sites[0].initial_states.paved.soilstore"
+
+    # Case 1: User authored above capacity; Phase B clamps towards schema default.
+    raw_towards = _load_sample_dict()
+    raw_towards["sites"][0]["properties"]["land_cover"]["paved"][
+        "soil_store_capacity"
+    ] = {"value": default_soilstore}
+    raw_towards["sites"][0]["initial_states"]["paved"]["soilstore"] = {
+        "value": default_soilstore + 50.0
+    }
+    rep_towards = ValidationEngine().validate(
+        raw_towards, forcing="off", science_fixes="apply"
+    )
+    assert rep_towards.resolution_report is not None
+    prov_towards = rep_towards.resolution_report.provenance
+    assert prov_towards is not None
+    assert prov_towards.is_applied_fix(target_path)
+    assert prov_towards.is_user_set(target_path)
+    assert not prov_towards.is_authored_default(target_path)
+
+    # Case 2: User authored the exact schema default; Phase B clamps it away.
+    raw_away = _load_sample_dict()
+    raw_away["sites"][0]["properties"]["land_cover"]["paved"][
+        "soil_store_capacity"
+    ] = {"value": max(default_soilstore - 50.0, 10.0)}
+    raw_away["sites"][0]["initial_states"]["paved"]["soilstore"] = {
+        "value": default_soilstore
+    }
+    rep_away = ValidationEngine().validate(
+        raw_away, forcing="off", science_fixes="apply"
+    )
+    assert rep_away.resolution_report is not None
+    prov_away = rep_away.resolution_report.provenance
+    assert prov_away is not None
+    assert prov_away.is_applied_fix(target_path)
+    assert prov_away.is_user_set(target_path)
+    assert prov_away.is_authored_default(target_path)
+
+
+def test_runtime_effective_bounds_do_not_forge_authorship_or_cache_collisions() -> None:
+    """Effective runtime dates stay distinct from omitted and null authored bounds."""
+    clear_simulation_validation_cache()
+    raw_explicit = _load_sample_dict()
+    raw_explicit["model"]["control"]["start_time"] = "2012-01-01"
+    raw_explicit["model"]["control"]["end_time"] = "2012-01-02"
+
+    raw_omitted = deepcopy(raw_explicit)
+    raw_omitted["model"]["control"].pop("start_time", None)
+    raw_omitted["model"]["control"].pop("end_time", None)
+
+    raw_null = deepcopy(raw_explicit)
+    raw_null["model"]["control"]["start_time"] = None
+    raw_null["model"]["control"]["end_time"] = None
+
+    cfg_explicit = SUEWSConfig.from_dict(raw_explicit)
+    cfg_omitted = SUEWSConfig.from_dict(raw_omitted)
+    cfg_null = SUEWSConfig.from_dict(raw_null)
+
+    rep_omitted = SUEWSSimulation(cfg_omitted).check_readiness(
+        start_date="2012-01-01", end_date="2012-01-02", mode="dev"
+    )
+    rep_null = SUEWSSimulation(cfg_null).check_readiness(
+        start_date="2012-01-01", end_date="2012-01-02", mode="dev"
+    )
+    rep_explicit = SUEWSSimulation(cfg_explicit).check_readiness(
+        start_date="2012-01-01", end_date="2012-01-02", mode="dev"
+    )
+
+    assert rep_omitted.resolution_report is not None
+    assert rep_omitted.resolution_report.provenance is not None
+    assert (
+        rep_omitted.resolution_report.provenance.leaf_state("model.control.start_time")
+        == "omitted"
+    )
+    assert rep_null.resolution_report is not None
+    assert rep_null.resolution_report.provenance is not None
+    assert (
+        rep_null.resolution_report.provenance.leaf_state("model.control.start_time")
+        == "explicit_null"
+    )
+    assert rep_explicit.resolution_report is not None
+    assert rep_explicit.resolution_report.provenance is not None
+    assert (
+        rep_explicit.resolution_report.provenance.leaf_state("model.control.start_time")
+        == "user_set"
+    )
+
+    # Catalogue cache must keep omitted, null, and explicit bounds separate even
+    # when all three share the same effective runtime window.
+    call_count = 0
+    orig_validate = ValidationEngine.validate
+
+    def counting_validate(self, *args, **kwargs):
+        nonlocal call_count
+        call_count += 1
+        return orig_validate(self, *args, **kwargs)
+
+    with patch.object(ValidationEngine, "validate", counting_validate):
+        for cfg in (cfg_omitted, cfg_null, cfg_explicit):
+            validate_simulation_config_catalogue(
+                cfg,
+                mode="dev",
+                effective_start_time="2012-01-01",
+                effective_end_time="2012-01-02",
+            )
+        assert call_count == 3
+        # Re-checking each config hits its own cache entry.
+        for cfg in (cfg_omitted, cfg_null, cfg_explicit):
+            validate_simulation_config_catalogue(
+                cfg,
+                mode="dev",
+                effective_start_time="2012-01-01",
+                effective_end_time="2012-01-02",
+            )
+        assert call_count == 3
 
 
 def test_catalogue_cache_key_distinguishes_admission_defaults_and_registry() -> None:

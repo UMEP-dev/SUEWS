@@ -1050,7 +1050,6 @@ def test_concurrent_thread_publishers_preserve_historical_releases(
     validate_published_contracts(dest, base_url="https://suews.io")
 
 
-@pytest.mark.medium
 def test_concurrent_process_publishers_preserve_historical_releases(
     tmp_path: Path,
     published_site: Callable[[Path], Path],

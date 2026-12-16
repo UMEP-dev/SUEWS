@@ -674,7 +674,12 @@ def _check_config_engine_contract(
     *,
     rule_id_on_missing: str = "pydantic_model",
 ) -> list[Issue]:
-    """Validate configuration-only execution invariants via ``validate_for_engine()``."""
+    """Validate configuration-only execution invariants via ``validate_for_engine()``.
+
+    *config_obj* is a model the loader has just built from the document
+    under check, unchanged since (or ``None`` when the build failed), so the
+    exit gate does not rebuild it again (gh#2867).
+    """
     if config_obj is None:
         return [
             Issue(
@@ -693,8 +698,11 @@ def _check_config_engine_contract(
     recorded: list[Any] = []
     if hasattr(config_obj, "__dict__"):
         config_obj.__dict__["_engine_contract_findings"] = recorded
+    from ..core import exit_gate  # ruff: ignore[import-outside-top-level]
+
     try:
-        config_obj.validate_for_engine()
+        with exit_gate.just_built(config_obj):
+            config_obj.validate_for_engine()
     except Exception as exc:
         from ..core.field_errors import StructuredRuleError
 

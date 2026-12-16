@@ -86,7 +86,7 @@ from .surface import (
     BuildingLayer,
     VerticalLayers,
 )
-from . import exit_gate
+from . import exit_gate, shared_build
 from .type import (
     DataModelBase,
     RefValue,
@@ -8018,7 +8018,22 @@ class SUEWSConfig(DataModelBase):
 
     @classmethod
     def _validate_raw_mapping(cls, config_data: dict) -> "SUEWSConfig":
-        """Validate user-controlled config subtrees with strict extra keys."""
+        """Validate user-controlled config subtrees with strict extra keys.
+
+        Inside ``shared_build.one_build_per_document`` (one validation
+        check), a second request with the same input returns the model
+        already built for it (gh#2867).
+        """
+        memo_key, built = shared_build.recall(config_data)
+        if built is not None:
+            return built
+        config = cls._build_from_raw_mapping(config_data)
+        shared_build.remember(memo_key, config_data, config)
+        return config
+
+    @classmethod
+    def _build_from_raw_mapping(cls, config_data: dict) -> "SUEWSConfig":
+        """Build the model from *config_data*; see ``_validate_raw_mapping``."""
         config_data = cls._prepare_radiation_memory_input(config_data)
         config_data = cls._prepare_continuation_state_input(config_data)
         prepared = config_data

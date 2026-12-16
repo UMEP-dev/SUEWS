@@ -28,7 +28,8 @@ not one atomic step, so code that changes a configuration from another thread
 while it is exported must hold its own lock.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 import enum
 import math
@@ -54,6 +55,9 @@ ADMISSION_LEGACY_DF_STATE = "legacy_df_state"
 #: True while a snapshot is being re-validated, so load-time side effects
 #: (validation summaries, annotated-YAML generation) stay quiet.
 REVALIDATING: ContextVar[bool] = ContextVar("supy_revalidating", default=False)
+
+#: The one object :func:`just_built` exempts, while its block runs.
+_JUST_BUILT: ContextVar[BaseModel | None] = ContextVar("supy_just_built", default=None)
 
 _NO_DEFAULT = object()
 _FIELD_DEFAULTS: dict[tuple[type, str], Any] = {}
@@ -364,7 +368,27 @@ def _snapshot(model: BaseModel) -> dict[str, Any]:
 
 def should_revalidate(model: BaseModel) -> bool:
     """Apply the same bypasses to live checks and snapshot validation."""
-    return not REVALIDATING.get() and admission(model) == ADMISSION_VALIDATED
+    return (
+        not REVALIDATING.get()
+        and _JUST_BUILT.get() is not model
+        and admission(model) == ADMISSION_VALIDATED
+    )
+
+
+@contextmanager
+def just_built(model: BaseModel) -> Iterator[None]:
+    """Exempt *model* from re-validation while the block runs.
+
+    For a caller that has just had the loader build *model* from a document
+    and has not changed it: re-validating its snapshot would rebuild what
+    the loader built a moment ago (gh#2867). Only that one object is exempt,
+    and only inside the block; the hand-written boundary checks still run.
+    """
+    token = _JUST_BUILT.set(model)
+    try:
+        yield
+    finally:
+        _JUST_BUILT.reset(token)
 
 
 def revalidate(model: BaseModel, validate: Callable[[dict[str, Any]], Any]) -> None:

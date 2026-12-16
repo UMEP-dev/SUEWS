@@ -67,9 +67,10 @@ def main(argv: list[str] | None = None) -> int:
         metavar="VERSION",
         default=None,
         help=(
-            "Write overwrite-protected schema and manifest snapshots for forcing "
-            "VERSION under src/supy/data_model/contract_artefacts/forcing/<VERSION>/ "
-            "and print the pinned manifest digest."
+            "Write schema and manifest snapshots for forcing VERSION under "
+            "src/supy/data_model/contract_artefacts/forcing/<VERSION>/ and print the "
+            "pinned manifest digest. Frozen releases are overwrite-protected; a "
+            "development version (X.Y.Z-dev.N) is rewritten in place."
         ),
     )
     parser.add_argument(

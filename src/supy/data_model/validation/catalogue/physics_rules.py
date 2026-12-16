@@ -31,7 +31,7 @@ from ..core.yaml_helpers import (
 )
 from ..pipeline.document import unwrap_entry
 from ..problem_codes import CHECK_PASSED
-from ..read_conditions import compile_activation_graph
+from ..read_conditions import absent_field_code, compile_activation_graph
 from ..required_fields import (
     BUILDING_PRESENT_SFR_TOL,
     DYOHM_BUILDING_LAYERS_REQUIRED,
@@ -196,7 +196,7 @@ def validate_physics_parameters(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="ERROR",
                     category="PHYSICS",
-                    code="field.needed_by_scheme",
+                    code=absent_field_code(path),
                     parameter=path,
                     message=f"Physics parameter '{key}' is required but missing or null. This parameter controls critical model behaviour and must be specified for the simulation to run properly.",
                     suggested_value=f"Set '{key}' to an appropriate value. Consult the SUEWS documentation for parameter descriptions and typical values: https://docs.suews.io/latest/",
@@ -210,7 +210,7 @@ def validate_physics_parameters(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="ERROR",
                     category="PHYSICS",
-                    code="value.wrong_type" if kind == "malformed" else "field.needed_by_scheme",
+                    code="value.wrong_type" if kind == "malformed" else absent_field_code(path),
                     parameter=path,
                     message=f"Physics parameter '{key}' {problem}. This parameter controls critical model behaviour and must be set for proper simulation.",
                     suggested_value=f"Set '{key}' to an appropriate non-null value. Check documentation for parameter details: https://docs.suews.io/stable",
@@ -267,7 +267,7 @@ def validate_rslmethod_dependency(rslmethod, stabilitymethod):
         return ValidationResult(
             status="ERROR",
             category="MODEL_OPTIONS",
-            code="field.needed_by_scheme",
+            code=absent_field_code("model.physics.roughness_sublayer"),
             parameter="stabilitymethod-rslmethod",
             path="model.physics.roughness_sublayer",
             message="If stabilitymethod == 1, rslmethod parameter is required for atmospheric stability calculations",
@@ -596,7 +596,7 @@ def validate_smdmethod_dependency(smdmethod, yaml_data):
                 ValidationResult(
                     status="ERROR",
                     category="MODEL_OPTIONS",
-                    code="field.needed_by_scheme",
+                    code=absent_field_code("soil_observation"),
                     parameter="smdmethod-soil_observation",
                     path="model.physics.soil_moisture",
                     message=(
@@ -1078,7 +1078,7 @@ def check_rcmethod2_facet(
                 ValidationResult(
                     status="ERROR",
                     category="MODEL_OPTIONS",
-                    code="field.needed_by_scheme",
+                    code=absent_field_code(f"building_archetype.{param}"),
                     parameter=f"building_archetype.{param}",
                     site_index=site_idx,
                     site_gridid=site_gridid,
@@ -1115,7 +1115,7 @@ def check_outercapfrac_facet(building_archetype, facet, site_idx, site_gridid):
     ).or_none()
 
     if facet_frac is None:
-        code = "field.needed_by_scheme"
+        code = absent_field_code(f"building_archetype.{key}")
         message = f"{key} must be non-null when rcmethod == 1."
         suggestion = f"Set {key} to a value between 0 and 1 (exclusive)."
     elif not (0 < facet_frac < 1):

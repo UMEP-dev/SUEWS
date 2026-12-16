@@ -2,6 +2,7 @@
 
 from ...core.type import resolve_snow_use_code, site_non_water_active
 from ..pipeline.document import unwrap_entry
+from ..read_conditions import absent_field_code
 from ..required_fields import (
     LAND_COVER_SURFACES,
     NON_WATER_SURFACES,
@@ -71,7 +72,7 @@ def validate_snow_block(context):
             ),
             non_water=site_non_water_active(cover),
         )
-        results.extend(_findings(site, "snow", "field.needed_by_scheme", errors))
+        results.extend(_findings(site, "snow", absent_field_code("snow"), errors))
     return results
 
 
@@ -185,5 +186,5 @@ def validate_snow_inputs(context):
             message = checks.missing_input_message(
                 site.index, site.model_name, field, reason
             )
-            results.extend(_findings(site, field, "field.needed_by_scheme", [message]))
+            results.extend(_findings(site, field, absent_field_code(field), [message]))
     return results

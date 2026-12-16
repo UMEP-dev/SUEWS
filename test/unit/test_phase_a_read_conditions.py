@@ -56,8 +56,10 @@ from supy.data_model.validation.pipeline.report_schema import ValidationReport
 from supy.data_model.validation.pipeline.structure_checks import (
     find_missing_parameters_from_schema,
 )
+from supy.data_model.validation.problem_codes import FIELD_MISSING
 from supy.data_model.validation.read_conditions import (
     ReadConditionError,
+    absent_field_code,
     compile_activation_graph,
 )
 from supy.data_model.validation.source_values import source_view
@@ -73,7 +75,6 @@ _STEBBS_SAMPLE = (
     Path(__file__).parents[1] / "fixtures/data_test/stebbs_test/sample_config.yml"
 )
 _DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
-_MISSING_CODE = "field.missing"
 
 
 def _load(path: Path) -> dict:
@@ -108,11 +109,19 @@ def _report(mapping: dict):
     return validate_config(mapping, mode="dev", science_fixes="off")
 
 
+def _absent_code(issue) -> bool:
+    """Whether *issue* carries the absent-field code its read condition gives."""
+    return issue.code == absent_field_code(
+        str(issue.yaml_path), unresolved=FIELD_MISSING
+    )
+
+
 def _missing(report) -> set[str]:
+    """Paths reported absent, each coded by its own read condition (gh#2870)."""
     return {
         issue.yaml_path
         for issue in [*report.errors, *report.warnings]
-        if issue.rule_id == "schema_completeness" and issue.code == _MISSING_CODE
+        if issue.rule_id == "schema_completeness" and _absent_code(issue)
     }
 
 
@@ -557,7 +566,7 @@ def test_presence_omitted_physics_containers_report_authored_switches(sample, co
         i.yaml_path
         for i in _report(mapping).errors
         if i.rule_id == "schema_completeness"
-        and i.code == "field.missing"
+        and _absent_code(i)
         and i.severity == "ERROR"
     }
     assert {f"model.physics.{name}" for name in REQUIRED_PHYSICS_OPTIONS} <= critical
@@ -574,7 +583,7 @@ def test_presence_authored_stebbs_switches(stebbs_sample, enabled):
         i.yaml_path
         for i in _report(mapping).errors
         if i.rule_id == "schema_completeness"
-        and i.code == "field.missing"
+        and _absent_code(i)
         and i.severity == "ERROR"
     }
     for name in REQUIRED_STEBBS_SWITCHES:
@@ -672,7 +681,7 @@ def test_presence_historical_reports_and_scientific_fix_boundary(case, tmp_path)
         i.yaml_path
         for i in report.errors
         if i.rule_id == "schema_completeness"
-        and i.code == "field.missing"
+        and _absent_code(i)
         and i.severity == "ERROR"
     }
     assert critical == {f"model.physics.{name}" for name in REQUIRED_PHYSICS_OPTIONS}
@@ -686,7 +695,7 @@ def test_presence_legacy_spellings_keep_critical_errors_and_block_fixes(tmp_path
         i.yaml_path
         for i in report.errors
         if i.rule_id == "schema_completeness"
-        and i.code == "field.missing"
+        and _absent_code(i)
         and i.severity == "ERROR"
     }
     assert critical == {"model.physics.net_radiation", "model.physics.roughness_sublayer"}

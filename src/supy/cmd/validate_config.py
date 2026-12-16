@@ -85,6 +85,24 @@ def _status_text(message: str, ok: bool) -> Text:
     return _console_text(f"{marker} {message}", "green" if ok else "red")
 
 
+def _required_error_problem(error) -> str:
+    """Name the problem of a schema ``required`` error by the field's read condition.
+
+    The missing key is the first required property the instance lacks; its
+    path is the error's path with that key appended (gh#2870).
+    """
+    from ..data_model.validation.problem_codes import FIELD_MISSING  # ruff: ignore[import-outside-top-level]
+    from ..data_model.validation.read_conditions import absent_field_code  # ruff: ignore[import-outside-top-level]
+
+    instance = error.instance if isinstance(error.instance, dict) else {}
+    required = error.validator_value if error.validator == "required" else ()
+    absent = [key for key in required or () if key not in instance]
+    if not absent:
+        return FIELD_MISSING
+    path = ".".join([*(str(part) for part in error.path), str(absent[0])])
+    return absent_field_code(path, unresolved=FIELD_MISSING)
+
+
 def _older_schema_errors(file_path: Path, schema: dict) -> list:
     """Check *file_path* against an explicitly older saved JSON Schema.
 
@@ -119,7 +137,7 @@ def _older_schema_errors(file_path: Path, schema: dict) -> list:
             path = " -> ".join(str(p) for p in error.path) if error.path else "root"
             if "required" in error.message.lower():
                 code = ErrorCode.MISSING_REQUIRED_FIELD
-                problem = "field.missing"
+                problem = _required_error_problem(error)
             elif "type" in error.message.lower():
                 code = ErrorCode.TYPE_ERROR
                 problem = "value.wrong_type"

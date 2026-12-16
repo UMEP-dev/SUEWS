@@ -23,7 +23,7 @@ from ..core.yaml_helpers import (
     resolve_dst_schedule,
 )
 from ..pipeline.document import is_ref_only, is_ref_wrapper, read_scalar, unwrap_entry
-from ..read_conditions import compile_activation_graph
+from ..read_conditions import absent_field_code, compile_activation_graph
 from ..required_fields import (
     DRAINAGE_REQUIRED_EQUATIONS,
     DYOHM_BUILDING_METHODS,
@@ -49,7 +49,11 @@ from ..rules.hard_invariants import (
     is_modelled_irrigation_active,
     resolve_water_use_code,
 )
-from ..rules.site_kernels import daywat_flags_read, find_invalid_daywat_flags
+from ..rules.site_kernels import (
+    daywat_flags_read,
+    find_invalid_daywat_flags,
+    scalar_value_code,
+)
 from ..rules.typed_view import (
     TypedConfigView,
     as_float as _as_float,
@@ -458,7 +462,11 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="ERROR",
                     category="LAND_COVER",
-                    code="value.wrong_type" if section.state == "malformed" else "field.missing",
+                    code=(
+                        "value.wrong_type"
+                        if section.state == "malformed"
+                        else absent_field_code("land_cover")
+                    ),
                     parameter="land_cover",
                     site_index=site_idx,
                     site_gridid=site_gridid,
@@ -503,7 +511,16 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                     ValidationResult(
                         status="ERROR",
                         category="LAND_COVER",
-                        code="field.missing" if raw_sfr.state == "placeholder" else "value.not_finite",
+                        code=(
+                            absent_field_code(f"{surf_name}.sfr")
+                            if raw_sfr.state == "placeholder"
+                            else scalar_value_code(
+                                unwrap_entry(raw_sfr.raw)
+                                if is_ref_wrapper(raw_sfr.raw)
+                                else raw_sfr.raw,
+                                f"{surf_name}.sfr",
+                            )
+                        ),
                         parameter=f"{surf_name}.sfr",
                         site_index=site_idx,
                         site_gridid=site_gridid,
@@ -616,7 +633,7 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                         ValidationResult(
                             status="ERROR",
                             category="LAND_COVER",
-                            code="field.needed_by_scheme",
+                            code=absent_field_code(f"{surface_type}.{param_name}"),
                             parameter=f"{surface_type}.{param_name}",
                             site_index=site_idx,
                             site_gridid=site_gridid,
@@ -929,7 +946,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="ERROR",
                     category="GEOGRAPHY",
-                    code="field.missing",
+                    code=absent_field_code("lat"),
                     parameter="lat",
                     site_index=site_idx,
                     site_gridid=site_gridid,
@@ -971,7 +988,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="ERROR",
                     category="GEOGRAPHY",
-                    code="field.missing",
+                    code=absent_field_code("lng"),
                     parameter="lng",
                     site_index=site_idx,
                     site_gridid=site_gridid,
@@ -1013,7 +1030,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="ERROR",
                     category="GEOGRAPHY",
-                    code="field.missing",
+                    code=absent_field_code("timezone"),
                     parameter="timezone",
                     site_index=site_idx,
                     site_gridid=site_gridid,

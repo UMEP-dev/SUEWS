@@ -43,6 +43,7 @@ from .pipeline.report_schema import (
     PhaseReport,
     ValidationReport,
 )
+from .problem_codes import FIELD_MISSING
 
 if TYPE_CHECKING:
     from ...suews_sim import SUEWSSimulation
@@ -669,6 +670,20 @@ def _phase_a_forcing_completed_clean(phases: Sequence[PhaseReport]) -> bool:
     return False
 
 
+def _plain_error_code(exc: BaseException) -> str:
+    """Name the problem of an engine-contract refusal that carries no finding.
+
+    A null on a field that takes none names its field and is named by the
+    field's read condition (gh#2870); any other refusal is ``value.invalid``.
+    """
+    from ..core.field_errors import NullValueError  # ruff: ignore[import-outside-top-level]
+    from .read_conditions import absent_field_code  # ruff: ignore[import-outside-top-level]
+
+    if isinstance(exc, NullValueError):
+        return absent_field_code(exc.path, unresolved=FIELD_MISSING)
+    return "value.invalid"
+
+
 def _check_config_engine_contract(
     config_obj: Any | None,
     config_err: str | None,
@@ -731,7 +746,7 @@ def _check_config_engine_contract(
             Issue(
                 phase="C",
                 severity=SEVERITY_ERROR,
-                code="value.invalid",
+                code=_plain_error_code(exc),
                 message=str(exc),
                 category="CONFIG_CONSISTENCY",
                 verdict="needs_input",
@@ -1340,7 +1355,7 @@ def assess_simulation_readiness(
                 Issue(
                     phase="C",
                     severity=SEVERITY_ERROR,
-                    code="value.invalid",
+                    code=_plain_error_code(exc),
                     message=str(exc),
                     category="CONFIG_CONSISTENCY",
                     verdict="needs_input",

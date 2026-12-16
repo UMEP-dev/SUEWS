@@ -34,6 +34,7 @@ from ...core.type import (
 from ..applicability import thaw_for_source_view
 from ..core.yaml_helpers import DLSCheck, DSTSchedule, resolve_dst_schedule
 from ..pipeline.document import is_ref_only, is_ref_wrapper, unwrap_entry
+from ..read_conditions import absent_field_code, absent_fields_code
 from ..required_fields import (
     DYOHM_BUILDING_METHODS,
     IRRIGATION_MODELLED_REQUIRED_FIELDS,
@@ -328,7 +329,7 @@ def validate_site_required_scheme_fields(
                 _error(
                     site,
                     "properties",
-                    "field.missing",
+                    absent_field_code("properties"),
                     site_missing_properties_message(site.index, site.model_name),
                 )
             )
@@ -351,7 +352,7 @@ def validate_site_required_scheme_fields(
             (message,) = check_site_required_fields(
                 {name: state}, (name,), site.model_name
             )
-            results.append(_error(site, name, "field.needed_by_scheme", message))
+            results.append(_error(site, name, absent_field_code(name), message))
     return results
 
 
@@ -787,7 +788,7 @@ def validate_irrigation_engine_inputs_present(
                     site_index=site.index,
                     site_gridid=site.model_gridiv,
                     message=issue.error_text(site.index, site.model_name),
-                    code="field.needed_by_scheme",
+                    code=absent_field_code(issue.field),
                     verdict="needs_input",
                 )
             )
@@ -810,7 +811,7 @@ def validate_irrigation_engine_inputs_present(
                         site_index=site.index,
                         site_gridid=site.model_gridiv,
                         message=finding,
-                        code=scalar_value_code(faut),
+                        code=scalar_value_code(faut, "irrigation.faut"),
                         verdict="needs_input",
                     )
                 )
@@ -873,7 +874,7 @@ def validate_conductance_parameters_present(
                     site,
                     "CONDUCTANCE",
                     "conductance",
-                    "field.needed_by_scheme",
+                    absent_fields_code(f"conductance.{name}" for name in missing),
                     conductance_missing_message(missing),
                 )
             )

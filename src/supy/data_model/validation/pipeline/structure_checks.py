@@ -30,7 +30,8 @@ from ...core.model import (
 from ...core.type import NULL_REJECTED_FIELDS, RefValue
 from ..rules.spartacus_ehc_kernels import valid_count
 from ..rules.typed_view import model_integer
-from ..read_conditions import compile_activation_graph, pattern_of
+from ..problem_codes import FIELD_MISSING
+from ..read_conditions import absent_field_code, compile_activation_graph, pattern_of
 from ...core.surface import (
     normalise_vertical_layer_optical_keys_in_raw_config,
 )
@@ -3398,7 +3399,7 @@ def _issues_from_phase_a_state(
         issues.append(Issue(
             phase="A",
             severity=severity,
-            code="field.missing",
+            code=absent_field_code(str(full_path), unresolved=FIELD_MISSING),
             _envelope_error="MISSING_REQUIRED_FIELD" if is_physics else None,
             message=f"Missing parameter: {full_path}",
             yaml_path=str(full_path),

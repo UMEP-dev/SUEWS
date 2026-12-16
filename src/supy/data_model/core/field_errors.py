@@ -76,10 +76,37 @@ class InvalidFieldValue(ValueError):
         self.code = code
 
 
-class ProfileKeyError(ValueError):
-    """Invalid or colliding step key in a temporal profile mapping."""
+class NullValueError(ValueError):
+    """A null on a field that does not accept one.
 
-    rule_id: str = "ten_minute_profile_keys"
+    ``path`` names the field as the check wrote it, so a route that reports
+    the error can name the problem by the field's read condition (gh#2870).
+    """
+
+    def __init__(self, path: str, message: str) -> None:
+        super().__init__(message)
+        self.path = path
+
+
+class ProfileKeyError(ValueError):
+    """Invalid or colliding step key in a temporal profile mapping.
+
+    ``code`` names the problem (gh#2870); ``rule_id`` names the rule that
+    owns the keys of a 10-minute profile.
+    """
+
+    rule_id: str | None = "ten_minute_profile_keys"
+    code: str = "profile.bad_keys"
+
+
+class HourlyProfileKeyError(ProfileKeyError):
+    """Invalid or colliding hour key in a 24-hour profile mapping.
+
+    It names the same problem as :class:`ProfileKeyError` but no rule: the
+    route that finds it reports it under its own rule.
+    """
+
+    rule_id: str | None = None
 
 
 class ProfileSlotValueError(ValueError):

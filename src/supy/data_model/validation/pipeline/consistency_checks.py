@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 import logging
+import math
 import os
 import re
 from typing import Any
@@ -30,7 +31,8 @@ from ..catalogue.rules_core import (
     compute_rule_verdict,
 )
 from ..core.yaml_helpers import read_section, stebbs_requires_switches
-from ..problem_codes import INTERNAL_ERROR
+from ..problem_codes import FIELD_MISSING, INTERNAL_ERROR
+from ..read_conditions import absent_field_code
 from ..rules.hard_invariants import (
     CRITICAL_PHYSICS_MISSING,
     check_land_cover_fraction_sum,
@@ -156,15 +158,34 @@ _PYDANTIC_RANGE_TYPES = frozenset({
 })
 
 
-def pydantic_problem_code(err_type: Any, yaml_path: str | None) -> str:
+_NO_INPUT = object()
+
+
+def pydantic_problem_code(
+    err_type: Any, yaml_path: str | None, value: Any = _NO_INPUT
+) -> str:
     """Name the problem a raw pydantic error *err_type* reports at *yaml_path*.
 
-    An enum or literal value under ``model.physics`` names no scheme; anywhere
-    else it is a value outside the allowed set (gh#2870).
+    The input *value* decides first (gh#2870): a null is named by the field's
+    read condition (:func:`~..read_conditions.absent_field_code`), as a
+    missing field is, and a non-finite float is ``value.not_finite``, whatever
+    the error type. Otherwise the error type decides: an enum or literal value
+    under ``model.physics`` names no scheme, and anywhere else it is a value
+    outside the allowed set.
     """
     kind = str(err_type)
+    if (
+        isinstance(value, Mapping)
+        and "value" in value
+        and set(value) <= {"value", "ref"}
+    ):
+        value = value["value"]
     if kind == "missing":
-        return "field.missing"
+        return absent_field_code(yaml_path or "", unresolved=FIELD_MISSING)
+    if value is None and kind != "extra_forbidden":
+        return absent_field_code(yaml_path or "")
+    if isinstance(value, float) and not math.isfinite(value):
+        return "value.not_finite"
     if kind == "extra_forbidden":
         return "field.unknown"
     if kind == "finite_number":
@@ -216,7 +237,7 @@ def collect_critical_physics_issues(
                 Issue(
                     phase="C",
                     severity=SEVERITY_ERROR,
-                    code="field.needed_by_scheme",
+                    code=absent_field_code(field_path),
                     _envelope_error="MISSING_REQUIRED_FIELD",
                     message=(
                         f"{field_path}: required physics parameter is missing "
@@ -241,7 +262,7 @@ def collect_critical_physics_issues(
                 code=(
                     "value.wrong_type"
                     if kind == "malformed"
-                    else "field.needed_by_scheme"
+                    else absent_field_code(field_path)
                 ),
                 message=(
                     f"{field_path}: required physics parameter is malformed"
@@ -692,11 +713,13 @@ def validate_phase_c(
             )
 
             inferred_rule_id = "pydantic_model"
-            problem_code = pydantic_problem_code(err_type, gridid_path)
+            problem_code = pydantic_problem_code(
+                err_type, gridid_path, err.get("input", _NO_INPUT)
+            )
             if isinstance(cause, (ProfileKeyError, ProfileSlotValueError)):
-                inferred_rule_id = cause.rule_id
+                inferred_rule_id = cause.rule_id or inferred_rule_id
                 problem_code = (
-                    "profile.bad_keys"
+                    cause.code
                     if isinstance(cause, ProfileKeyError)
                     else "profile.incomplete"
                 )

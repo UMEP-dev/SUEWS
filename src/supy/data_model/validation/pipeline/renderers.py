@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from ..problem_codes import ABSENT_FIELD_CODES
 from .report_schema import (
     SEVERITY_APPLIED_FIX,
     SEVERITY_ERROR,
@@ -108,20 +109,17 @@ def _render_review_advised(issues: list[Issue]) -> list[str]:
     """Render all non-blocking ``WARNING`` issues grouped by phase."""
     lines: list[str] = []
 
-    def schema(issue: Issue, code: str) -> bool:
-        return issue.rule_id == "schema_completeness" and issue.code == code
+    def schema(issue: Issue, codes: frozenset[str]) -> bool:
+        return issue.rule_id == "schema_completeness" and issue.code in codes
 
-    a_missing = [
-        i for i in issues if i.phase == "A" and schema(i, "field.missing")
-    ]
-    a_extra = [
-        i for i in issues if i.phase == "A" and schema(i, "field.unknown")
-    ]
+    missing = ABSENT_FIELD_CODES
+    unknown = frozenset({"field.unknown"})
+    a_missing = [i for i in issues if i.phase == "A" and schema(i, missing)]
+    a_extra = [i for i in issues if i.phase == "A" and schema(i, unknown)]
     a_other = [
         i
         for i in issues
-        if i.phase == "A"
-        and not (schema(i, "field.missing") or schema(i, "field.unknown"))
+        if i.phase == "A" and not (schema(i, missing) or schema(i, unknown))
     ]
     b_warnings = [i for i in issues if i.phase == "B"]
     c_warnings = [i for i in issues if i.phase == "C"]

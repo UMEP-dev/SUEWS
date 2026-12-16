@@ -442,7 +442,7 @@ def test_r6_oversized_input_keeps_second_site():
         ("vegetation_albedo_range", 0, "value.out_of_range"),
         ("vegetation_albedo_range", 1, "value.out_of_range"),
         ("drainage_coefficients", 0, "value.not_finite"),
-        ("drainage_coefficients", 1, "field.needed_by_scheme"),
+        ("drainage_coefficients", 1, "field.missing"),
         ("stebbs_ten_minute_profiles_complete", 0, "profile.incomplete"),
         ("stebbs_ten_minute_profiles_complete", 1, "profile.incomplete"),
     ]
@@ -885,7 +885,7 @@ def test_r11_site_sections(section, mixed, frozen):
 
     data["model"]["control"]["output"]["timestamp_reference"] = "daylight"
     expected = {
-        "land_cover": ("value.not_finite", "not a finite number"),
+        "land_cover": ("value.wrong_type", "not a finite number"),
         "dyohm_storage_inputs": (
             "field.needed_by_scheme",
             "thermal_layers.dz must be",
@@ -3774,10 +3774,12 @@ def test_r22_stebbs_blocks_with_bad_storage(enabled, bad):
     assert [i.yaml_path for i in issues if i.rule_id == "invalid_field_value"] == [
         "model.physics." + bad
     ]
+    # The structure pass codes an absent switch by its own read condition
+    # (gh#2870), so its ``ohm_inc_qf`` notice is not a STEBBS block finding.
     blocks = [
         i.message
         for i in issues
-        if i.code == "field.needed_by_scheme"
+        if i.code == "field.needed_by_scheme" and i.rule_id != "schema_completeness"
     ]
     if enabled:
         assert decision.value == "applies"

@@ -25,6 +25,7 @@ from ...core.type import (
     is_finite_real_number,
     resolve_storage_heat_code,
 )
+from ..read_conditions import absent_field_code
 from ..required_fields import (
     BIOGENIC_CO2_ENH_FAMILIES,
     BIOGENIC_CO2_ENH_FIELDS,
@@ -155,7 +156,9 @@ def _biogenic_issues(
                     f"{method} is active; null is not accepted "
                     "(omit the field to use its default)"
                 ),
-                "code": "field.needed_by_scheme",
+                "code": absent_field_code(
+                    f"sites[{i}]/properties/land_cover/{surf_name}/{field_name}"
+                ),
                 "path": f"sites[{i}]/properties/land_cover/{surf_name}",
                 "param": field_name,
                 "message": (
@@ -214,7 +217,9 @@ def _biogenic_issues(
                         "and vegetation is present; null is not accepted "
                         "(omit the field to use its default)"
                     ),
-                    "code": "field.needed_by_scheme",
+                    "code": absent_field_code(
+                        f"sites[{i}]/properties/land_cover/{surf_name}/{field_name}"
+                    ),
                     "path": f"sites[{i}]/properties/land_cover/{surf_name}",
                     "param": field_name,
                     "message": (
@@ -261,7 +266,9 @@ def _storage_heat_issues(
                     "active; null is not accepted (omit the field to "
                     "use its default)"
                 ),
-                "code": "field.needed_by_scheme",
+                "code": absent_field_code(
+                    f"sites[{i}]/properties/land_cover/{surf_name}/{field_name}"
+                ),
                 "path": f"sites[{i}]/properties/land_cover/{surf_name}",
                 "param": field_name,
                 "message": (
@@ -356,7 +363,7 @@ def _day_null_issue(
             f"sites[{i}] ({site_name}): {label} is null but {user} "
             "reads it; give a number or omit it to use its default"
         ),
-        "code": "field.needed_by_scheme",
+        "code": absent_field_code(f"sites[{i}].properties.{label}"),
         "path": f"sites[{i}]/properties/{path}",
         "param": label.rsplit(".", 1)[-1],
         "message": f"{label} is null but {user} reads it",

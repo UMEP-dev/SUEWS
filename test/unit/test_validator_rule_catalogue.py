@@ -745,7 +745,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "ehc_facet_inputs_present": RuleCaseSpec(
         reports=_run_in_memory(_short_temperature),
         severity="ERROR",
-        code="value.invalid",
+        code="vertical_layers.dimension_mismatch",
         yaml_path="sites[0].initial_states.paved.temperature",
         verdict="cannot_run",
         applies_quiet=_run_in_memory(_enable_ehc, cacheable=True),
@@ -757,7 +757,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             _set(("roughness_sublayer",), {"value": None}, _physics)
         ),
         severity="ERROR",
-        code="field.needed_by_scheme",
+        code="field.missing",
         verdict="cannot_run",
         yaml_path="model.physics.roughness_sublayer",
         applies_quiet=_QUIET_DEFAULT,
@@ -772,7 +772,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "rsl_building_frontal_area": RuleCaseSpec(
         reports=_run_in_memory(_pop("faibldg", _bldgs)),
         severity="ERROR",
-        code="field.needed_by_scheme",
+        code="field.missing",
         verdict="cannot_run",
         yaml_path="sites[0].properties.land_cover.bldgs.faibldg",
         applies_quiet=_QUIET_DEFAULT,
@@ -839,7 +839,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "site_required_scheme_fields": RuleCaseSpec(
         reports=_run_in_memory(_set(("irrigation",), None, _props)),
         severity="ERROR",
-        code="field.needed_by_scheme",
+        code="field.missing",
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
     ),
@@ -870,7 +870,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "irrigation_engine_inputs_present": RuleCaseSpec(
         reports=_run_in_memory(_observed_water_use_without_internal_use),
         severity="ERROR",
-        code="field.needed_by_scheme",
+        code="field.missing",
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
     ),
@@ -1209,7 +1209,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             _set(("anthropogenic_emissions", "heat", "popdensnighttime"), -1, _props)
         ),
         severity="ERROR",
-        code="field.needed_by_scheme",
+        code="value.out_of_range",
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
         not_applicable=_run_in_memory(_set(("emissions",), {"heat": "observed"}, _physics)),
@@ -1229,7 +1229,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             _set(("land_cover", "grass", "lai", "lai_power", "growth_lai"), None, _props)
         ),
         severity="ERROR",
-        code="field.needed_by_scheme",
+        code="field.missing",
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
         not_applicable=_run_in_memory(
@@ -1302,7 +1302,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             )
         ),
         severity="ERROR",
-        code="field.needed_by_scheme",
+        code="field.missing",
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
         not_applicable=_run_in_memory(
@@ -1316,7 +1316,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             )
         ),
         severity="ERROR",
-        code="field.needed_by_scheme",
+        code="field.missing",
         verdict="cannot_run",
         applies_quiet=_ENGINE_CONTRACT_QUIET,
         yaml_path="sites[0].properties.land_cover.paved.storage_drain_params",
@@ -1334,7 +1334,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             )
         ),
         severity="ERROR",
-        code="field.needed_by_scheme",
+        code="field.missing",
         verdict="cannot_run",
         applies_quiet=_ENGINE_CONTRACT_QUIET,
         yaml_path="sites[0].properties.irrigation.daywat.monday",
@@ -1387,7 +1387,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "critical_physics_nulls": RuleCaseSpec(
         reports=_critical_physics_missing_reports,
         severity="ERROR",
-        code="field.needed_by_scheme",
+        code="field.missing",
         verdict="cannot_run",
         yaml_path="model.physics.net_radiation",
         applies_quiet=_QUIET_DEFAULT,
@@ -1706,7 +1706,7 @@ def test_critical_physics_nulls_and_sum_kernel_fire_in_consistency_kernel() -> N
 
     null_hits = _rule_issues(rep_null, "critical_physics_nulls")
     assert [(i.severity, i.rule_id, i.code, i.yaml_path) for i in null_hits] == [
-        ("ERROR", "critical_physics_nulls", "field.needed_by_scheme", "model.physics.net_radiation")
+        ("ERROR", "critical_physics_nulls", "field.missing", "model.physics.net_radiation")
     ]
     assert _evaluation(rep_null, "critical_physics_nulls")["blocks"] is True
     assert rep_null.verdict == "cannot_run"

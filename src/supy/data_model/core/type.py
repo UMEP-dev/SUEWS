@@ -347,14 +347,17 @@ def reject_null_value(value, field_name: str, *, expected_kind: str = "number"):
 
     Raises
     ------
-    ValueError
-        If the wrapped value is ``None``.
+    NullValueError
+        If the wrapped value is ``None`` (a ``ValueError`` naming the field).
     """
     inner = value.value if isinstance(value, RefValue) else value
     if inner is None:
-        raise ValueError(
+        from .field_errors import NullValueError  # ruff: ignore[import-outside-top-level]
+
+        raise NullValueError(
+            field_name,
             f"{field_name} needs a {expected_kind}; null is not accepted "
-            "(omit the field to use its default)"
+            "(omit the field to use its default)",
         )
     return value
 

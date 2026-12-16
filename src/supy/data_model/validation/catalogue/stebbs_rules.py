@@ -8,8 +8,10 @@ from ...core.profile import TEN_MINUTE_PROFILE_PATHS
 from ...core.type import resolve_stebbs_shared_temp_fields
 from ..core.yaml_helpers import read_section
 from ..problem_codes import CHECK_PASSED
+from ..read_conditions import absent_field_code
 from ..rules import hard_invariants as checks
 from ..rules.hard_invariants import check_stebbs_internal_shading
+from ..rules.site_kernels import scalar_value_code
 from ..rules.typed_view import (
     WAVE1_FIELD_KINDS,
     Kind,
@@ -295,7 +297,7 @@ def check_daylight_control(context):
                         ValidationResult(
                             status="ERROR",
                             category="MODEL_OPTIONS",
-                            code="field.needed_by_scheme",
+                            code=absent_field_code("stebbs.threshold_lighting_illuminance"),
                             parameter="stebbs.threshold_lighting_illuminance",
                             site_index=site.index,
                             site_gridid=site_gridid,
@@ -530,7 +532,7 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                     ValidationResult(
                         status="ERROR",
                         category="MODEL_OPTIONS",
-                        code="field.needed_by_scheme",
+                        code=absent_field_code("building_archetype.setpoint_temperature_heating_air"),
                         parameter="setpoint_temperature_heating_air",
                         path="building_archetype.setpoint_temperature_heating_air",
                         site_gridid=site_name,
@@ -544,7 +546,7 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                     ValidationResult(
                         status="ERROR",
                         category="MODEL_OPTIONS",
-                        code="field.needed_by_scheme",
+                        code=absent_field_code("building_archetype.setpoint_temperature_cooling_air"),
                         parameter="setpoint_temperature_cooling_air",
                         path="building_archetype.setpoint_temperature_cooling_air",
                         site_gridid=site_name,
@@ -576,7 +578,7 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                     ValidationResult(
                         status="ERROR",
                         category="MODEL_OPTIONS",
-                        code="field.needed_by_scheme",
+                        code=absent_field_code("building_archetype.profile_setpoint_temperature_heating_air"),
                         parameter="profile_setpoint_temperature_heating_air",
                         path="building_archetype.profile_setpoint_temperature_heating_air",
                         site_gridid=site_name,
@@ -608,7 +610,7 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                     ValidationResult(
                         status="ERROR",
                         category="MODEL_OPTIONS",
-                        code="field.needed_by_scheme",
+                        code=absent_field_code("building_archetype.profile_setpoint_temperature_cooling_air"),
                         parameter="profile_setpoint_temperature_cooling_air",
                         path="building_archetype.profile_setpoint_temperature_cooling_air",
                         site_gridid=site_name,
@@ -747,14 +749,19 @@ def check_blocks(context):
     for site in view.sites:
         if read_section(site.raw, "properties").rejected:
             continue
-        errors = checks.check_stebbs_blocks(
+        values = {key: _parameter(site, "stebbs", key) for key in shared}
+        for field, error in checks.check_stebbs_blocks(
             site.model_name,
             enabled=active,
-            shared={key: _parameter(site, "stebbs", key) for key in shared},
+            shared=values,
             stebbs_present=_section(site, "stebbs") is not None,
             archetype_present=_section(site, "building_archetype") is not None,
-        )
-        results.extend(_findings(site, "properties", "field.needed_by_scheme", errors))
+        ):
+            key = field.partition(".")[2]
+            code = (
+                scalar_value_code(values[key], field) if key else absent_field_code(field)
+            )
+            results.extend(_findings(site, "properties", code, [error]))
     return results
 
 
@@ -920,16 +927,14 @@ def check_required_parameters(context):
                 k: _parameter(site, "building_archetype", k)
                 for k in checks.ARCHETYPE_INPUTS
             }
-        errors = checks.check_stebbs_required(
+        for _, _, error, code in checks.check_stebbs_required_findings(
             stebbs,
             arch,
             setpoint=None,
             capacitance=capacitance,
             include_covered=False,
-        )
-        results.extend(
-            _findings(site, "properties", "field.needed_by_scheme", errors)
-        )
+        ):
+            results.extend(_findings(site, "properties", code, [error]))
     return results
 
 

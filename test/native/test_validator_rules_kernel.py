@@ -1270,7 +1270,7 @@ def test_phase_b_cli_reports_malformed_sites_instead_of_silently_skipping(
             {"paved": True, "bldgs": 0.0},
             "error",
             "ERROR",
-            "value.not_finite",
+            "value.wrong_type",
         ),
     ],
 )
@@ -1621,7 +1621,7 @@ def test_boolean_sfr_rejected_across_model_assignment_phase_b_phase_c_and_dry_ru
     np_sum = check_land_cover_fraction_sum({"paved": 1.0, "water": np.bool_(False)})
     assert np_sum.band == "error"
     assert np_sum.violation is not None
-    assert np_sum.violation.code == "value.not_finite"
+    assert np_sum.violation.code == "value.wrong_type"
 
     np_ctx = _land_cover_ctx(1.0, np.bool_(False), "apply")
     assert plan_land_cover_fraction_patches(np_ctx.yaml_data).patches == []

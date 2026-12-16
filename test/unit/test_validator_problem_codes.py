@@ -128,3 +128,170 @@ def test_code_is_a_lowercase_problem_name_distinct_from_rule_id() -> None:
     assert fraction_sum.code != fraction_sum.rule_id
     assert fraction_sum.to_finding_dict()["code"] == "land_cover.fraction_sum"
     assert fraction_sum.to_finding_dict()["rule_id"] == "land_cover"
+
+
+# --- Absent or null fields: the read condition decides the code -----------
+
+
+def _codes_at(report, path: str, phase: str) -> set[str]:
+    """Problem codes one pass reported at *path*, without skipped-check notes."""
+    return {
+        issue.code
+        for issue in report.issues
+        if issue.phase == phase
+        and issue.yaml_path == path
+        and issue.code != "validator.rule_skipped"
+    }
+
+
+def test_null_always_read_field_is_field_missing_on_every_route() -> None:
+    """A null latitude is ``field.missing`` from the catalogue and model check alike."""
+    doc = _sample()
+    doc["sites"][0]["properties"]["lat"] = None
+    path = "sites[0].properties.lat"
+
+    report = validate_config(doc, forcing="off")
+
+    assert _codes_at(report, path, "A") == {"field.missing"}
+    assert _codes_at(report, path, "B") == {"field.missing"}
+    assert _codes_at(report, path, "C") == {"field.missing"}
+
+
+def test_null_physics_switch_is_field_missing_on_every_route() -> None:
+    """A physics switch is always read, so a null one is ``field.missing``."""
+    doc = _sample()
+    doc["model"]["physics"]["stability"] = None
+    path = "model.physics.stability"
+
+    report = validate_config(doc, forcing="off")
+
+    assert _codes_at(report, path, "A") == {"field.missing"}
+    physics_params = {
+        issue.code
+        for issue in report.issues
+        if issue.rule_id == "physics_params" and issue.yaml_path == path
+    }
+    assert physics_params == {"field.missing"}
+    assert _codes_at(report, path, "C") == {"field.missing"}
+
+
+def test_null_scheme_dependent_field_is_needed_by_scheme_on_every_route() -> None:
+    """A field read only under the selected roughness option keeps one code."""
+    from supy.data_model.validation.pipeline.consistency_checks import (  # ruff: ignore[import-outside-top-level]
+        pydantic_problem_code,
+    )
+
+    doc = _sample()
+    doc["sites"][0]["properties"]["z0m_in"] = {"value": None}
+    path = "sites[0].properties.z0m_in"
+
+    report = validate_config(doc, forcing="off")
+
+    assert _codes_at(report, path, "A") == {"field.needed_by_scheme"}
+    assert _codes_at(report, path, "B") == {"field.needed_by_scheme"}
+    # The raw pydantic route names a null input by the same read condition,
+    # whatever error type pydantic raised for it.
+    assert pydantic_problem_code("float_type", path, None) == "field.needed_by_scheme"
+    assert (
+        pydantic_problem_code("float_type", path, {"value": None})
+        == "field.needed_by_scheme"
+    )
+    assert (
+        pydantic_problem_code("float_type", "sites[0].properties.lat", None)
+        == "field.missing"
+    )
+    assert (
+        pydantic_problem_code("greater_than_equal", path, float("nan"))
+        == "value.not_finite"
+    )
+
+
+# --- Land-cover fractions ---------------------------------------------------
+
+
+def test_land_cover_fraction_kernel_names_null_non_finite_and_wrong_type() -> None:
+    """The fraction-sum kernel splits a null, a non-finite and a non-number."""
+    from supy.data_model.validation.rules.hard_invariants import (  # ruff: ignore[import-outside-top-level]
+        check_land_cover_fraction_sum,
+    )
+
+    def code(raw) -> str:
+        result = check_land_cover_fraction_sum({"paved": raw, "bldgs": 0.5})
+        return result.violation.code
+
+    assert code(None) == "field.missing"
+    assert code({"value": None}) == "field.missing"
+    assert code(float("nan")) == "value.not_finite"
+    assert code({"value": float("inf")}) == "value.not_finite"
+    assert code("abc") == "value.wrong_type"
+    assert code({"value": "abc"}) == "value.wrong_type"
+
+
+def test_land_cover_fraction_codes_agree_on_catalogue_and_model_routes() -> None:
+    """A non-finite or non-numeric fraction has one code on both routes."""
+    path = "sites[0].properties.land_cover.paved.sfr"
+    for raw, expected in (
+        (float("nan"), "value.not_finite"),
+        ("abc", "value.wrong_type"),
+    ):
+        doc = _sample()
+        _land_cover(doc)["paved"]["sfr"] = {"value": raw}
+
+        report = validate_config(doc, forcing="off")
+
+        assert _codes_at(report, path, "B") == {expected}, raw
+        assert _codes_at(report, path, "C") == {expected}, raw
+
+
+# --- Hourly profiles ----------------------------------------------------------
+
+
+def test_hourly_profile_bad_key_is_profile_bad_keys_on_every_route() -> None:
+    """An hour key outside 1..24 is ``profile.bad_keys``; a missing hour is not."""
+    profile = "sites[0].properties.anthropogenic_emissions.heat.ahprof_24hr"
+    doc = _sample()
+    heat = doc["sites"][0]["properties"]["anthropogenic_emissions"]["heat"]
+    heat["ahprof_24hr"]["working_day"]["25"] = 1.0
+
+    report = validate_config(copy.deepcopy(doc), forcing="off")
+    catalogue = {
+        issue.code
+        for issue in report.issues
+        if issue.rule_id == "hourly_profile_complete" and issue.yaml_path == profile
+    }
+    model_check = {
+        issue.code
+        for issue in report.issues
+        if issue.phase == "C" and str(issue.yaml_path).startswith(profile)
+    }
+
+    assert catalogue == {"profile.bad_keys"}
+    assert model_check == {"profile.bad_keys"}
+
+    missing = _sample()
+    day = missing["sites"][0]["properties"]["anthropogenic_emissions"]["heat"][
+        "ahprof_24hr"
+    ]["working_day"]
+    day.pop(next(iter(day)))
+    report = validate_config(missing, forcing="off")
+    assert {
+        issue.code
+        for issue in report.issues
+        if issue.rule_id == "hourly_profile_complete" and issue.yaml_path == profile
+    } == {"profile.incomplete"}
+
+
+# --- Codes name the problem in the input, not the action taken --------------
+
+
+def test_thermal_layer_list_of_wrong_length_is_dimension_mismatch() -> None:
+    """A material-layer list shorter than the layer count is a dimension mismatch."""
+    doc = _sample()
+    doc["model"]["physics"]["storage_heat"] = {"value": 5}
+    dz = _land_cover(doc)["paved"]["thermal_layers"]["dz"]
+    dz["value"] = dz["value"][:-1]
+    path = "sites[0].properties.land_cover.paved.thermal_layers.dz"
+
+    report = validate_config(doc, forcing="off", science_fixes="off")
+
+    assert _codes_at(report, path, "B") == {"vertical_layers.dimension_mismatch"}

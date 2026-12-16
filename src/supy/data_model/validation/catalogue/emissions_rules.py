@@ -15,6 +15,7 @@ from ...core.type import (
     resolve_snow_use_code,
 )
 from ..pipeline.document import unwrap_entry
+from ..read_conditions import absent_field_code
 from ..required_fields import BIOGENIC_CO2_REQUIRED, LAI_POWER_REQUIRED
 from ..rules.emissions import (
     CO2_FIELDS,
@@ -23,6 +24,7 @@ from ..rules.emissions import (
     PROFILES,
     biogenic_family,
     check_hourly_profile,
+    emission_error_code,
     emission_errors,
     missing_co2_parameters,
     profile_finiteness,
@@ -131,6 +133,7 @@ def _profiles(view, site, *, emissions_only=False, blocked=()):
 
 
 def _hourly_errors(view, site, path, days, active):
+    """Return ``(code, message)`` pairs for one hourly profile."""
     errors, _ = check_hourly_profile(
         site.model_name,
         path,
@@ -139,7 +142,10 @@ def _hourly_errors(view, site, path, days, active):
         em_code=resolve_emissions_code(view.physics.raw),
     )
     if not path.startswith("anthropogenic_emissions."):
-        errors.extend(profile_finiteness(days, f"{site.model_name}: {path}"))
+        errors.extend(
+            ("value.not_finite", message)
+            for message in profile_finiteness(days, f"{site.model_name}: {path}")
+        )
     return errors
 
 
@@ -172,12 +178,12 @@ def _when_hourly(view):
 def validate_hourly_profile_complete(context):
     """Check hourly coverage, slot values and day/night bounds for all four owners."""
     return [
-        _result(site, path, error, "profile.incomplete")
+        _result(site, path, error, code)
         for site in context.view.sites
         for path, days, active in _profiles(
             context.view, site, blocked=context.blocked_instances
         )
-        for error in _hourly_errors(context.view, site, path, days, active)
+        for code, error in _hourly_errors(context.view, site, path, days, active)
     ]
 
 
@@ -205,10 +211,14 @@ def _emission_errors(view, site):
     for key, message in emission_errors(
         site.model_name, heat, co2, active=_emissions_active(view)
     ).items():
-        yield f"anthropogenic_emissions.{key}", message
+        yield (
+            f"anthropogenic_emissions.{key}",
+            message,
+            emission_error_code(key, heat, co2),
+        )
     for path, days, _ in _profiles(view, site, emissions_only=True):
         for message in profile_finiteness(days, f"{site.model_name}: {path}"):
-            yield path, message
+            yield path, message, "value.not_finite"
 
 
 def _when_emissions(view):
@@ -229,9 +239,9 @@ def _when_emissions(view):
 def validate_anthropogenic_emission_inputs(context):
     """Check population, fossil fuel fractions and emissions profile finiteness."""
     return [
-        _result(site, path, error, "field.needed_by_scheme")
+        _result(site, path, error, code)
         for site in context.view.sites
-        for path, error in _emission_errors(context.view, site)
+        for path, error, code in _emission_errors(context.view, site)
     ]
 
 
@@ -258,7 +268,7 @@ def validate_co2_parameters(context):
                     site,
                     f"anthropogenic_emissions.co2.{key}",
                     message,
-                    "field.needed_by_scheme",
+                    absent_field_code(f"anthropogenic_emissions.co2.{key}"),
                     warning=True,
                 )
             )

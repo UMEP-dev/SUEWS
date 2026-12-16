@@ -14,6 +14,8 @@ import math
 from numbers import Integral, Real
 from typing import Any
 
+from ..read_conditions import absent_field_code
+
 # ---------------------------------------------------------------------------
 # Site required fields (``SUEWSConfig.validate_site_required_fields``)
 # ---------------------------------------------------------------------------
@@ -249,16 +251,18 @@ def check_site_scheme_scalars(
     return findings
 
 
-def scalar_value_code(value: Any, *, integer: bool = False) -> str:
+def scalar_value_code(value: Any, path: str, *, integer: bool = False) -> str:
     """Name the problem with a site scalar a check refused (gh#2870).
 
     Shared by the catalogue rules and the model validators that call
     :func:`check_site_scheme_scalars` and :func:`check_irrigation_faut`, so
-    the same value gives the same code on either route. *integer* marks a
-    field that takes a whole number.
+    the same value gives the same code on either route. *path* names the
+    field (public, dotted or relative to its site); a null value is named by
+    its read condition (:func:`~..read_conditions.absent_field_code`).
+    *integer* marks a field that takes a whole number.
     """
     if value is None:
-        return "field.needed_by_scheme"
+        return absent_field_code(path)
     if _is_non_finite_value(value):
         return "value.not_finite"
     if not _is_finite_real_number(value):
@@ -271,7 +275,7 @@ def scalar_value_code(value: Any, *, integer: bool = False) -> str:
 def site_scheme_scalar_code(name: str, value: Any) -> str:
     """Name the problem :func:`check_site_scheme_scalars` found with *name*."""
     rules = dict(SITE_SCHEME_SCALAR_RULES)
-    return scalar_value_code(value, integer=rules.get(name) == "int_ge0")
+    return scalar_value_code(value, name, integer=rules.get(name) == "int_ge0")
 
 
 # ---------------------------------------------------------------------------

@@ -913,7 +913,7 @@ def test_r5_irrigation_split_instances():
     report = validate_config(cfg, forcing="off")
     assert not report.is_config_runnable
     assert any(
-        i.code == "field.needed_by_scheme"
+        i.code == "field.missing"
         and i.rule_id == "irrigation_engine_inputs_present"
         and "internalwateruse_h" in i.message
         for i in report.errors
@@ -933,13 +933,13 @@ def test_r5_irrigation_split_instances():
     report2 = validate_config(cfg2, forcing="off")
     assert not report2.is_config_runnable
     assert any(
-        i.code == "field.needed_by_scheme"
+        i.code == "field.missing"
         and i.rule_id == "irrigation_engine_inputs_present"
         and "h_maintain" in i.message
         for i in report2.errors
     ), report2.to_text()
     assert any(
-        i.code == "field.needed_by_scheme"
+        i.code == "field.missing"
         and i.rule_id == "irrigation_engine_inputs_present"
         and "internalwateruse_h" in i.message
         for i in report2.errors

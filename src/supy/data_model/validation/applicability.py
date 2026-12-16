@@ -60,7 +60,12 @@ from .core.yaml_helpers import (
     read_section,
     read_stebbs_master,
 )
-from .read_conditions import ALWAYS, _sources_of, compile_activation_graph
+from .read_conditions import (
+    ALWAYS,
+    _sources_of,
+    absent_field_code,
+    compile_activation_graph,
+)
 from .source_values import NLAYER, REFUSED, _holders, read_source, source_view
 
 
@@ -401,7 +406,7 @@ def _check_stebbs_enabled_entry(raw_entry: Any) -> InvalidFieldValue | None:
         return InvalidFieldValue(
             written_path,
             "model.physics.stebbs.enabled expects a boolean value.",
-            code="value.wrong_type",
+            code=absent_field_code(written_path),
         )
     if isinstance(raw_entry, Mapping) and not (
         "value" in raw_entry and set(raw_entry) <= {"value", "ref"}
@@ -470,7 +475,7 @@ def _inspect_physics_switches(
             null_err = InvalidFieldValue(
                 written,
                 f"{written} has null value and cannot be evaluated.",
-                code="field.needed_by_scheme",
+                code=absent_field_code(canonical),
             )
             if canonical in _REQUIRED_PHYSICS_SWITCH_PATHS:
                 null_switch_errors[canonical] = null_err
@@ -522,7 +527,7 @@ def _inspect_stebbs_switches(
             null_switch_errors[canonical] = InvalidFieldValue(
                 written,
                 f"{written} has null value and cannot be evaluated.",
-                code="field.needed_by_scheme",
+                code=absent_field_code(canonical),
             )
             continue
         err = _check_physics_enum_entry(canonical, leaf, raw_entry, written)

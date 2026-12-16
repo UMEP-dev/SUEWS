@@ -11,6 +11,7 @@ from ...core.type import (
     surface_thermal_layer_contract,
 )
 from ..pipeline.document import unwrap_entry
+from ..read_conditions import absent_field_code
 from ..required_fields import (
     DYOHM_BUILDING_METHODS,
     EHC_STORAGE_HEAT_METHOD,
@@ -135,15 +136,26 @@ def _number_code(raw: Any) -> str:
 
 
 def _list_errors(
-    site: LayerSite, raw: Any, label: str, *, required: bool, length: int | None = None
+    site: LayerSite,
+    raw: Any,
+    label: str,
+    *,
+    path: str,
+    required: bool,
+    length: int | None = None,
 ) -> list[tuple[str, str]]:
-    """Return ``(code, message)`` pairs for a list of finite numbers."""
+    """Return ``(code, message)`` pairs for a list of finite numbers.
+
+    *path* is the site-relative field path; a required list that is null is
+    named by its read condition (:func:`absent_field_code`), and one of the
+    wrong length is ``vertical_layers.dimension_mismatch``.
+    """
     inner = _value(raw)
     if not isinstance(inner, (tuple, list)):
         if required:
             return [
                 (
-                    "value.wrong_type",
+                    absent_field_code(path) if inner is None else "value.wrong_type",
                     f"{label} must be a list of finite numbers, got {inner!r}",
                 )
             ]
@@ -155,7 +167,7 @@ def _list_errors(
     if required and length is not None and len(inner) != length:
         return [
             (
-                "value.invalid",
+                "vertical_layers.dimension_mismatch",
                 f"{label} must have exactly {length} items (got {len(inner)})",
             )
         ]
@@ -201,7 +213,7 @@ def spartacus_inputs(site: LayerSite, *, active: bool) -> list[Finding]:
                 Finding(
                     path,
                     f"{site.name}: {path} is required when SPARTACUS is active",
-                    "field.needed_by_scheme",
+                    absent_field_code(path) if block is None else "value.wrong_type",
                 )
             ]
             if active
@@ -277,7 +289,9 @@ def layer_inputs(site: LayerSite, *, active: bool, spartacus: bool) -> list[Find
                 Finding(
                     path,
                     f"{site.name}: {path} is required when EHC or SPARTACUS is active",
-                    "field.needed_by_scheme",
+                    absent_field_code(path)
+                    if site.props.get("vertical_layers") is None
+                    else "value.wrong_type",
                 )
             ]
             if active
@@ -310,6 +324,7 @@ def layer_inputs(site: LayerSite, *, active: bool, spartacus: bool) -> list[Find
             site,
             site.array(field),
             f"{site.name}: vertical_layers.{field}",
+            path=f"{path}.{field}",
             required=required,
         ):
             findings.append(Finding(f"{path}.{field}", msg, code))
@@ -565,7 +580,7 @@ def facet_materials(site: LayerSite) -> list[Finding]:
                     Finding(
                         f"properties.{label}",
                         f"{site.name}: {label} is required when both EHC and SPARTACUS are active",
-                        "field.needed_by_scheme",
+                        absent_field_code(f"properties.{label}"),
                     )
                 )
     return findings
@@ -579,7 +594,7 @@ def temperatures(site: LayerSite, *, ehc: bool, spartacus: bool) -> list[Finding
                 Finding(
                     "initial_states",
                     f"{site.name}: initial_states is required when EHC is active",
-                    "field.needed_by_scheme",
+                    absent_field_code("initial_states"),
                 )
             ]
             if ehc
@@ -598,6 +613,7 @@ def temperatures(site: LayerSite, *, ehc: bool, spartacus: bool) -> list[Finding
             site,
             raw,
             f"{site.name}: {path}.temperature",
+            path=f"{path}.temperature",
             required=required,
             length=THERMAL_LAYER_COUNT,
         ):
@@ -631,11 +647,17 @@ def thermal_issues(
     issues: list[dict[str, str]] = []
 
     def _add(
-        i: int, site_name: str, label: str, path: str, detail: str, fix: str
+        i: int,
+        site_name: str,
+        label: str,
+        path: str,
+        detail: str,
+        fix: str,
+        code: str,
     ) -> None:
         issues.append({
             "error_text": f"sites[{i}] ({site_name}): {label} {detail}",
-            "code": "field.needed_by_scheme",
+            "code": code,
             "path": f"sites[{i}]/{path}",
             "param": label.rsplit(".", 1)[-1],
             "message": f"{label} {detail}",
@@ -670,6 +692,7 @@ def thermal_issues(
                         f"is missing; it must be a list of {n_layers} numbers "
                         f"when {user}",
                         layer_fix,
+                        absent_field_code(label),
                     )
                 continue
             if dyohm and (
@@ -687,6 +710,9 @@ def thermal_issues(
                     f"must be a list of {n_layers} numbers, one per material "
                     f"layer, when {user} (got {got!r})",
                     layer_fix,
+                    "vertical_layers.dimension_mismatch"
+                    if isinstance(vals, (list, tuple))
+                    else "value.wrong_type",
                 )
                 continue
             if dyohm:
@@ -701,6 +727,7 @@ def thermal_issues(
                         path,
                         f"({val!r}) must be a finite number when {user}",
                         layer_fix,
+                        _number_code(val),
                     )
 
     def _check_null(
@@ -721,6 +748,7 @@ def thermal_issues(
             f"needs a number when {user}; null is not accepted (omit the "
             "field to use its default)",
             f"Supply a finite value or omit {field_name} to use its default",
+            absent_field_code(label),
         )
 
     for surf_name in LAND_COVER_SURFACES:
@@ -844,7 +872,11 @@ def soil_issues(site: LayerSite) -> list[dict[str, str]]:
                         "roof and wall facets (storage heat method 5 with "
                         "SPARTACUS)"
                     ),
-                    "code": "field.needed_by_scheme",
+                    "code": (
+                        absent_field_code(label)
+                        if value is None
+                        else _number_code(value)
+                    ),
                     "path": (
                         f"sites[{i}]/properties/vertical_layers/{facet_attr}/{f_idx}"
                     ),

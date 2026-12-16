@@ -108,7 +108,7 @@ from .pipeline.report_schema import (
     merge_phase_findings,
     rewrite_written_paths,
 )
-from .problem_codes import RULE_FAILED, RULE_SKIPPED
+from .problem_codes import FIELD_MISSING, RULE_FAILED, RULE_SKIPPED
 from .rules.readonly_model import (
     ReadOnlyModelProxy,
     _dump_with_vetted_serializers,
@@ -686,11 +686,14 @@ def _validate_suews_config_before_dump(
         "SENESCENCE_STATE_ERROR": "senescence_state_error",
         "NON_NULL_VALUE_ERROR": "non_null_value_error",
     }
-    # The problem each live check reports when it raises a plain error.
+    # The problem each live check reports when it raises a plain error. A
+    # null value names its field (``NullValueError``) and is named by the
+    # field's read condition instead; the entry below covers a null check
+    # that names no field.
     suffix_codes = {
         "PROFILE_KEY_ERROR": "profile.bad_keys",
         "SENESCENCE_STATE_ERROR": "value.invalid",
-        "NON_NULL_VALUE_ERROR": "field.missing",
+        "NON_NULL_VALUE_ERROR": FIELD_MISSING,
     }
     for code_suffix, validator in validators:
         if code_suffix == "PROFILE_KEY_ERROR" and has_profile_error:
@@ -717,12 +720,19 @@ def _validate_suews_config_before_dump(
                         )
                     )
             else:
+                from ..core.field_errors import NullValueError  # ruff: ignore[import-outside-top-level]
+                from .read_conditions import absent_field_code  # ruff: ignore[import-outside-top-level]
+
                 msg = str(exc).strip() or f"{type(exc).__name__}: invalid configuration state"
                 issues.append(
                     Issue(
                         phase=first_phase,
                         severity=SEVERITY_ERROR,
-                        code=suffix_codes[code_suffix],
+                        code=(
+                            absent_field_code(exc.path, unresolved=FIELD_MISSING)
+                            if isinstance(exc, NullValueError)
+                            else suffix_codes[code_suffix]
+                        ),
                         message=msg,
                         category="CONFIG_CONSISTENCY",
                         rule_id=_suffix_rule_ids.get(

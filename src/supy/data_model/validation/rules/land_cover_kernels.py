@@ -25,6 +25,7 @@ from typing import Any
 
 import numpy as np
 
+from ..read_conditions import absent_field_code
 from ..required_fields import WATER_DISTRIBUTION_REQUIRED
 from .hard_invariants import (
     InvariantViolation,
@@ -500,10 +501,10 @@ def _drainage_issue(path: str, field: str, message: str, code: str) -> dict[str,
     }
 
 
-def _drainage_value_code(value: Any) -> str:
+def _drainage_value_code(value: Any, path: str) -> str:
     """Name the problem with a drainage coefficient that is not a finite number."""
     if value is None:
-        return "field.needed_by_scheme"
+        return absent_field_code(path)
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return "value.not_finite"
     return "value.wrong_type"
@@ -537,7 +538,7 @@ def check_drainage_coefficients(
                     path,
                     "storage_drain_params",
                     "Missing drainage block for an active non-water surface",
-                    "field.needed_by_scheme",
+                    absent_field_code(f"{path}.storage_drain_params"),
                 )
             ]
         return []
@@ -553,7 +554,9 @@ def check_drainage_coefficients(
                 path,
                 "drain_eq",
                 "Drainage selector must be an exact 32-bit integer",
-                "value.wrong_type",
+                absent_field_code(f"{path}.drain_eq")
+                if drain_eq is None
+                else "value.wrong_type",
             )
         ]
     if drain_eq not in {1, 2, 3}:
@@ -575,7 +578,7 @@ def check_drainage_coefficients(
                 field,
                 "A finite drainage coefficient is required for an active "
                 "non-water surface using drain_eq 1, 2 or 3; explicit zero is allowed",
-                _drainage_value_code(value),
+                _drainage_value_code(value, f"{path}.{field}"),
             )
         )
     return issues

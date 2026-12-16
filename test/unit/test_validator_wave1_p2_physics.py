@@ -133,7 +133,7 @@ def test_rsl_kernel_reports_missing_faibldg() -> None:
         "KCL: for rsl_method=2 and bldgs.sfr=0.38, bldgs.faibldg must be set"
     ]
     assert violations[0].parameter == "sites[0].properties.land_cover.bldgs.faibldg"
-    assert violations[0].code == "field.needed_by_scheme"
+    assert violations[0].code == "field.missing"
 
 
 @pytest.mark.parametrize(
@@ -374,14 +374,14 @@ def test_critical_null_pipeline_and_model_share_kernel() -> None:
     _null_stability(data)
     issues = collect_critical_physics_issues(data)
     assert [(i.rule_id, i.code, i.yaml_path) for i in issues] == [
-        ("critical_physics_nulls", "field.needed_by_scheme", "model.physics.stability")
+        ("critical_physics_nulls", "field.missing", "model.physics.stability")
     ]
 
     missing = _sample()
     _physics(missing).pop("stability")
     missing_issues = collect_critical_physics_issues(missing)
     assert [i.rule_id for i in missing_issues] == ["critical_physics_nulls"]
-    assert [i.code for i in missing_issues] == ["field.needed_by_scheme"]
+    assert [i.code for i in missing_issues] == ["field.missing"]
     assert collect_critical_physics_issues(missing, check_missing=False) == []
 
     assert collect_critical_physics_issues(_sample()) == []
@@ -395,7 +395,7 @@ def test_critical_null_pipeline_and_model_share_kernel() -> None:
 _CASES: dict[str, dict[str, Any]] = {
     "rsl_building_frontal_area": {
         "reports": _drop_faibldg,
-        "code": "field.needed_by_scheme",
+        "code": "field.missing",
         "not_applicable": lambda d: _physics(d).__setitem__(
             "roughness_sublayer", "most"
         ),
@@ -467,7 +467,7 @@ def test_critical_physics_nulls_reports_and_stays_quiet() -> None:
         (i.code, i.yaml_path)
         for i in report.issues
         if i.rule_id == "critical_physics_nulls"
-    ] == [("field.needed_by_scheme", "model.physics.stability")]
+    ] == [("field.missing", "model.physics.stability")]
     assert _record(report, "critical_physics_nulls")["blocks"] is True
 
     quiet = _validate()
@@ -507,7 +507,8 @@ def test_document_rsl_default_fraction():
         del _props(data)["land_cover"]["bldgs"]["sfr"]
 
     assert any(
-        i.code == "field.needed_by_scheme" for i in _validate(mutate).issues
+        i.rule_id == "rsl_building_frontal_area" and i.code == "field.missing"
+        for i in _validate(mutate).issues
     )
 
 
@@ -529,7 +530,7 @@ def test_document_critical_null_text():
     assert issue.message == critical_physics_null_message("stability")
     assert issue.yaml_path == "model.physics.stability"
     assert issue.rule_id == "critical_physics_nulls"
-    assert issue.code == "field.needed_by_scheme"
+    assert issue.code == "field.missing"
 
 
 def _r4_default_bldgs(state: str) -> Callable[[dict[str, Any]], None]:

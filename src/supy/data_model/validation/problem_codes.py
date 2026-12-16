@@ -18,6 +18,19 @@ import re
 #: The form of a problem code: two lowercase ASCII segments.
 PROBLEM_CODE_RE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
 
+#: A field read in every configuration (its schema entry declares no
+#: ``read_when`` condition) is absent or null.
+FIELD_MISSING = "field.missing"
+#: A field read only under a selected option (its ``read_when`` condition
+#: holds) is absent or null.
+FIELD_NEEDED_BY_SCHEME = "field.needed_by_scheme"
+
+#: Either code for an absent or null field. Which one a field gets is decided
+#: by its read condition alone (``read_conditions.absent_field_code``), never
+#: by the rule or route that finds it, so the same field gets the same code
+#: from every producer.
+ABSENT_FIELD_CODES = frozenset({FIELD_MISSING, FIELD_NEEDED_BY_SCHEME})
+
 #: A rule that could not run to completion.
 RULE_FAILED = "validator.rule_failed"
 #: A rule skipped because a field it reads is invalid.

@@ -26,7 +26,7 @@ Tick one.
 - [ ] Proposed fix: the validator proposes a corrected value (and applies it with `--science-fixes apply`). Say which value below.
 
 **Configurations that must pass**
-At least one example the rule reports nothing for. Write each example as a change to the packaged sample configuration (`src/supy/sample_data/sample_config.yml`): the YAML paths you set and their values, and under `remove:` any paths to delete (deleting a key is not the same as setting it to `null`). Address a site by its index, such as `sites[0]`. Say if it needs `--mode dev`.
+At least one example the rule applies to and reports nothing for. Write each example as a change to the packaged sample configuration (`src/supy/sample_data/sample_config.yml`): the YAML paths you set and their values, and under `remove:` any paths to delete (deleting a key is not the same as setting it to `null`). Address a site by its index, such as `sites[0]`. Say if it needs `--mode dev`.
 
 ```yaml
 
@@ -39,10 +39,17 @@ At least one example, written the same way, for which the rule reports its findi
 
 ```
 
+**Configurations where the rule does not apply**
+Unless the rule applies always, at least one example, written the same way, where the switch in "When it applies" is off, so the rule is skipped and reports nothing.
+
+```yaml
+
+```
+
 **Edge cases**
 How the rule treats a missing value, `null`, a sentinel such as `-999`, several sites, and an inactive scheme, where these matter.
 
 **How this issue becomes a check** (do not edit)
 - The examples above become the rule's tests as written.
-- A reviewer from a different model family writes further passing and failing configurations from the text of this issue alone, without seeing the code, and the check must classify them as this issue says.
-- The rule's catalogue entry (or, for a check that cannot be catalogued yet, its docstring) carries the "What the rule says" text, and the pull request shows that text beside the condition the code checks. The issue author (or, if the author cannot be reached, the domain owner named in `MAINTAINERS.md`, or a maintainer where there is none, recording on this issue that they act in the author's place) reads it back and confirms they match before the pull request merges. If the author and the domain owner disagree about what the check should do, the domain owner (or a maintainer) decides and records the decision here.
+- A fresh reviewer, working from the text of this issue alone and without seeing the code, writes further configurations that must pass, must fail or do not apply, and the check must classify them as this issue says.
+- The rule's entry in the generated validation rulebook carries the "What the rule says" and "When it applies" text, and the pull request shows that text beside the condition the code checks. The issue author (or, if the author cannot be reached, the person who signs off the module under `MAINTAINERS.md`, recording on this issue that they act in the author's place) reads it back and confirms they match before the pull request merges. If the author and that person disagree about what the check should do, the person who signs off the module decides and records the decision here; a disputed scientific question goes to the science maintainer.

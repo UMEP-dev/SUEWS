@@ -23,7 +23,7 @@ Child sub-issues created under a maintainer-approved decomposition table follow 
 
 NEVER apply pull-request description conventions (`.claude/rules/pr-description.md`: `## Why`, `## What to change`, `## What changed`, `## How to review`, `## Verification`, or a bare `Refs #N` lead line) when drafting or editing newly authored issue prose. [decision: software maintainer, 2026-12-03] (origin: `#2161`, `#2165`, `#2187`, `#2188`, `#2448`, `#2491`, `#2507`; recognised from drafted or edited issue bodies before `gh issue create` or a body-modifying `gh issue edit` and during `/triage-issue`).
 
-An issue frames what needs to be solved, decided, or built using the chosen template's structure (`**Heading**` sections for `bug_report.md`, `docs-issue-report.md`, `feature_request.md`, and `general.md`; the `##` checklist sections for `release-checklist.md`; or the original-report format in `.agents/skills/triage-issue/references/rewrite-template.md`), whereas a PR explains what changed and how it was verified (`.claude/rules/pr-description.md`). [decision: software maintainer, 2026-12-03; amended 2026-12-13]
+An issue frames what needs to be solved, decided, or built using the chosen template's structure (`**Heading**` sections for `bug_report.md`, `docs-issue-report.md`, `feature_request.md`, `general.md`, and `validation-rule.md`; the `##` checklist sections for `release-checklist.md`; or the original-report format in `.agents/skills/triage-issue/references/rewrite-template.md`), whereas a PR explains what changed and how it was verified (`.claude/rules/pr-description.md`). [decision: software maintainer, 2026-12-03; amended 2026-12-13]
 
 ---
 

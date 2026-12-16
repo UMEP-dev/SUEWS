@@ -23,12 +23,14 @@ Tick one.
 - [ ] Error: the run must not go ahead.
 - [ ] Warning: the run can go ahead, but the result is suspect.
 - [ ] Note: information only.
-- [ ] Proposed fix: the validator proposes a corrected value. Say which value below, and whether it may be applied without asking the user.
+
+**Proposed fix**
+Should the validator propose a corrected value? If so, say which value, and whether it may be applied without asking the user. Otherwise write "none".
 
 If any of this should differ between validator settings (for example `--mode dev`), say how.
 
 **Configurations that must pass**
-At least one example the rule applies to and reports nothing for. Write each example as a change to the packaged sample configuration (`src/supy/sample_data/sample_config.yml`): the YAML paths you set and their values, and under `remove:` any paths to delete (deleting a key is not the same as setting it to `null`). Address a site by its index, such as `sites[0]`; a list is replaced only if you give the whole list. An example runs with the validator's default settings; if it needs others, such as `--mode dev` or `--science-fixes apply`, say so beside it.
+At least one example the rule applies to and reports nothing for. Write each example as a change to the packaged sample configuration (`src/supy/sample_data/sample_config.yml`): the YAML paths you set and their values, and under `remove:` any paths to delete (deleting a key is not the same as setting it to `null`). Address a site by its index, such as `sites[0]`; a list is replaced only if you give the whole list. An example runs in `public` mode with forcing checks off and fixes only suggested; if it needs other settings, such as `--mode dev` or `--science-fixes apply`, say so beside it.
 
 ```yaml
 # Format only (replace with your own):
@@ -40,7 +42,7 @@ At least one example the rule applies to and reports nothing for. Write each exa
 ```
 
 **Configurations that must fail**
-At least one example, written the same way, for which the rule reports its finding. For each, give the message a user should see, whether this finding stops the run, and for a proposed fix the value. For a warning or a note, "fail" means the finding appears; the run may still go ahead. Describe only what this rule reports, not other findings the same configuration may cause.
+At least one example, written the same way, for which the rule reports its finding. For each, give what the message must tell the user (the wording can be refined), whether this finding stops the run, and for a proposed fix the value. For a warning or a note, "fail" means the finding appears; the run may still go ahead. Describe only what this rule reports, not other findings the same configuration may cause.
 
 ```yaml
 

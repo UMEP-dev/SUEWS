@@ -2,7 +2,7 @@
 name: Validation rule
 about: Propose a new configuration check, or a change to an existing one, in plain language
 title: 'Validation rule: '
-labels: '1-feature, 2-infra:input'
+labels: '1-feature,2-infra:input'
 assignees: ''
 
 ---
@@ -25,10 +25,10 @@ Tick one.
 - [ ] Note: information only.
 - [ ] Proposed fix: the validator proposes a corrected value. Say which value below, and whether it may be applied without asking the user.
 
-If the severity should differ between `public` and `dev` mode, say how.
+Tick the severity a user sees in the default `public` mode. For STEBBS and snow, errors become non-blocking warnings in `--mode dev`; say if the severity should differ between modes in any other way.
 
 **Configurations that must pass**
-At least one example the rule applies to and reports nothing for. Write each example as a change to the packaged sample configuration (`src/supy/sample_data/sample_config.yml`): the YAML paths you set and their values, and under `remove:` any paths to delete (deleting a key is not the same as setting it to `null`). Address a site by its index, such as `sites[0]`; a list is replaced only if you give the whole list. Examples run in `--mode dev` with forcing checks off and fixes only suggested; say if one needs `--mode public`, forcing on or `--science-fixes apply`.
+At least one example the rule applies to and reports nothing for. Write each example as a change to the packaged sample configuration (`src/supy/sample_data/sample_config.yml`): the YAML paths you set and their values, and under `remove:` any paths to delete (deleting a key is not the same as setting it to `null`). Address a site by its index, such as `sites[0]`; a list is replaced only if you give the whole list. Examples run in the default `public` mode with forcing checks off and fixes only suggested; say if one needs `--mode dev`, forcing on or `--science-fixes apply`.
 
 ```yaml
 # Format only (replace with your own):

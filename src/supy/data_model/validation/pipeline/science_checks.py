@@ -111,7 +111,7 @@ from ..catalogue.rules_core import (
     rule_crash_result,
     start_failure_message,
 )
-from .report_schema import PhaseReport
+from .report_schema import PhaseReport, public_yaml_path
 from .report_writer import REPORT_WRITER
 from ..rules.typed_view import TypedConfigView
 
@@ -311,6 +311,27 @@ class ScienceSuggestion:
         )
 
 
+def _adjustment_path(
+    parameter: str, site_index: int | None, patches: Tuple[ConfigPatch, ...]
+) -> str:
+    """Return the path an adjustment's finding points at.
+
+    The adjustment's ``parameter`` is used when it names a configuration
+    position. When it is a label instead (one adjustment that writes several
+    fields), the finding points at the deepest position that holds every
+    field the adjustment's patches write.
+    """
+    if public_yaml_path(parameter, site_index=site_index) is not None or not patches:
+        return parameter
+    split = [str(patch.path).split(".") for patch in patches]
+    common = []
+    for parts in zip(*split):
+        if any(part != parts[0] for part in parts):
+            break
+        common.append(parts[0])
+    return ".".join(common) or parameter
+
+
 def _adjustment_to_issue(adj: "ScientificAdjustment"):
     """Adapt a ``ScientificAdjustment`` to the canonical ``Issue`` schema."""
     from .report_schema import Issue, SEVERITY_APPLIED_FIX
@@ -338,7 +359,7 @@ def _adjustment_to_issue(adj: "ScientificAdjustment"):
         severity=SEVERITY_APPLIED_FIX,
         code=f"B.APPLIED_FIX.{parameter_slug}",
         message=message,
-        yaml_path=parameter,
+        yaml_path=_adjustment_path(parameter, adj.site_index, adj.patches),
         site_gridid=adj.site_gridid,
         site_index=adj.site_index,
         category="APPLIED_FIX",
@@ -431,6 +452,9 @@ def _adjustment_to_suggestion(adjustment: ScientificAdjustment) -> ScienceSugges
     source = _science_source(adjustment.parameter, adjustment.reason)
     return ScienceSuggestion(
         parameter=adjustment.parameter,
+        path=_adjustment_path(
+            adjustment.parameter, adjustment.site_index, adjustment.patches
+        ),
         site_index=adjustment.site_index,
         site_gridid=adjustment.site_gridid,
         old_value=adjustment.old_value,

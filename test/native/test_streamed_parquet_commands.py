@@ -726,9 +726,7 @@ def _assert_full_summary_matches_monolithic(dir_whole: Path, dir_stream: Path) -
     whole_by_key = {
         (v.get("group"), v["name"]): v for v in env_whole["data"]["variables"]
     }
-    assert (
-        len(env_stream["data"]["variables"]) == 159
-    )  # 168 before output contract 6.0.0 removed the nine numbered DailyState WU columns (gh#2818)
+    assert len(env_stream["data"]["variables"]) == 158  # 159 before output contract 7.0.0 removed QHinit (gh#2819)
     for entry_stream in env_stream["data"]["variables"]:
         key = (entry_stream.get("group"), entry_stream["name"])
         entry_whole = whole_by_key[key]

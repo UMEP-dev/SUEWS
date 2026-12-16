@@ -4377,7 +4377,7 @@ def test_r24_invalid_timestep_and_negative_frequency():
     report = validate_config(data)
     issues = [i for phase in report.phases for i in phase.issues]
     assert any(
-        i.yaml_path == "model.control.tstep.int" and i.code == "pydantic_model"
+        i.yaml_path == "model.control.tstep" and i.code == "pydantic_model"
         for i in issues
     )
     assert any(

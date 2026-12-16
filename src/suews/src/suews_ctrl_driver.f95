@@ -4737,7 +4737,6 @@ CONTAINS
             CALL push_scalar(qe)
             CALL push_scalar(QH_LUMPS)
             CALL push_scalar(QE_LUMPS)
-            CALL push_scalar(QH_init)
             CALL push_scalar(qh_resist)
             CALL push_scalar(rain)
             CALL push_scalar(wu_ext)

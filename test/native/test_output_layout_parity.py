@@ -246,9 +246,9 @@ def test_engine_arrow_output_matches_suews_registry(tmp_path: Path):
     assert all(not nullable for nullable in field_nullables)
 
     expected_suews = list(gen_index("dataoutlinesuews").get_level_values(1))
-    assert len(expected_suews) == 112
+    assert len(expected_suews) == 111  # 112 before output contract 7.0.0 removed QHinit (gh#2819)
     assert column_names[:5] == ["iy", "id", "it", "imin", "dectime"]
-    assert column_names[5:117] == expected_suews
+    assert column_names[5:116] == expected_suews
 
     assert group_layout_raw is not None
     parsed_groups = [

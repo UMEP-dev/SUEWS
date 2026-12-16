@@ -547,6 +547,46 @@ def pattern_of(path: str) -> str:
     return _parse_path(path)[1]
 
 
+@lru_cache(maxsize=4096)
+def schema_has_path(path: str) -> bool:
+    """Return whether *path* names a position in the configuration schema.
+
+    *path* is rooted at the document (``sites[0].properties.lat`` or
+    ``sites.*.properties.lat``) and uses field names. A key below a field that
+    holds a free-form mapping, and ``value`` or ``ref`` below a
+    :class:`RefValue` field, are accepted; any other key the schema does not
+    declare is not.
+    """
+    from ..core.config import SUEWSConfig  # ruff: ignore[import-outside-top-level]
+
+    segments = _parse_path(path)[1].split(".")
+    cls: type[BaseModel] | None = SUEWSConfig
+    annotation: Any = None
+    i = 0
+    while i < len(segments):
+        seg = segments[i]
+        if cls is None:
+            arms = _arms(annotation)
+            if any(get_origin(arm) is dict or arm is Any for arm in arms):
+                return True
+            if any(
+                isinstance(arm, type) and issubclass(arm, RefValue) for arm in arms
+            ):
+                return i == len(segments) - 1 and seg in {"value", "ref"}
+            return False
+        if seg not in cls.model_fields:
+            return False
+        annotation = cls.model_fields[seg].annotation
+        held, is_list = _held_model(annotation)
+        if is_list:
+            if i + 1 < len(segments) and segments[i + 1] != "*":
+                return False
+            i += 1
+        cls = held
+        i += 1
+    return True
+
+
 @lru_cache(maxsize=1 << 16)
 def _parse_path(path: str) -> tuple[tuple[str, ...], str]:
     """Return the dotted segments of *path* and its pattern (cached, bounded LRU)."""

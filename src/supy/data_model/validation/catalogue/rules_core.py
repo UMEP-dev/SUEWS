@@ -1389,6 +1389,7 @@ class ValidationResult:
             status="ERROR",
             category=violation.category,
             parameter=violation.parameter,
+            path=violation.path,
             site_index=violation.site_index,
             site_gridid=violation.site_gridid,
             message=violation.message,
@@ -1404,6 +1405,7 @@ class ValidationResult:
             status=finding.status,
             category=finding.category,
             parameter=finding.parameter,
+            path=finding.path,
             site_index=finding.site_index,
             site_gridid=finding.site_gridid,
             message=finding.message,
@@ -1421,12 +1423,17 @@ class ValidationResult:
 
         severity = (self.severity or self.status or SEVERITY_INFO).upper()
         code = self.code or f"B.{self.category}.{self.parameter}".upper()
+        # A passing check reports no fault in any one field, and its path
+        # often defaults to a label such as ``geographic_coordinates``; it
+        # carries no path (gh#2871).
+        source_path = self.path or self.parameter
+        yaml_path = None if severity == "PASS" else source_path
         return Issue(
             phase="B",
             severity=severity,
             code=code,
             message=self.message,
-            yaml_path=self.path or self.parameter,
+            yaml_path=yaml_path,
             site_gridid=self.site_gridid,
             site_index=self.site_index,
             category=self.category,
@@ -1434,6 +1441,7 @@ class ValidationResult:
             applied_fix=bool(self.applied_fix),
             verdict=self.verdict,
             rule_id=self.rule_id,
+            _source_path=source_path,
         )
 
 
@@ -1996,6 +2004,9 @@ def rule_blocked_result(
         status="WARNING",
         category="VALIDATOR",
         parameter=str(rule_id),
+        # The notice points at the field that held the check back, so its
+        # path is a real document path (gh#2871).
+        path=paths[0] if paths else None,
         code=f"VALIDATOR.RULE_SKIPPED.{rule_id}".upper(),
         message=(
             f"{subject} was skipped because it depends on "

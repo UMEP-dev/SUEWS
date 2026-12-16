@@ -133,7 +133,7 @@ def _strip_comment_and_strings(line: str, quote: str | None) -> tuple[str, str |
     return "".join(out), quote
 
 
-def _code_lines(source: str) -> list[str]:
+def code_lines(source: str) -> list[str]:
     """Return logical lines of code, joining free-form continuations."""
     lines = []
     pending, quote = "", None
@@ -174,7 +174,7 @@ def count_kinds(
 ) -> dict[str, int]:
     """Count literals of each kind in one Fortran source."""
     counts = dict.fromkeys(kinds, 0)
-    for line in _code_lines(source):
+    for line in code_lines(source):
         # Dotted operators delimit adjacent numbers just like symbolic ones.
         code = re.sub(r"\.[a-zA-Z]+\.", " ", line)
         for kind, pattern in EXPRESSION_KINDS.items():

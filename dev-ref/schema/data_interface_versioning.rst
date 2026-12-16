@@ -27,7 +27,7 @@ Current status
 The current versions are ``CURRENT_FORCING_VERSION`` in
 ``src/supy/data_model/forcing/version.py`` and ``CURRENT_OUTPUT_VERSION`` in
 ``src/supy/data_model/output/version.py``; ``suews contracts info`` prints both
-with their digests. At the time of writing forcing is ``2.1.0`` and output is ``6.0.0``. The paragraph
+with their digests. At the time of writing forcing is ``2.1.0`` and output is ``7.0.0``. The paragraph
 below summarises each release; the version histories themselves
 (``FORCING_VERSIONS`` and ``OUTPUT_VERSIONS`` in the same files) are the
 authoritative list. The output history has no ``1.1.4`` or ``1.1.5`` entry.
@@ -69,6 +69,7 @@ Output ``4.0.0`` removes the ``Tsurf`` column from the ``SUEWS`` output group (b
 Output ``4.0.1`` states in the description of each of the 57 STEBBS ``_FA`` columns that it is a flux per building footprint area (the archetype ``footprint_area``), as the kernel computes it; every name, unit, group, ordinal, level and value is unchanged.
 Output ``5.0.0`` renames four DailyState columns in place (breaking change): ``HDD3_Tmean`` becomes ``Tmean``, ``HDD4_T5d`` becomes ``Tmean_5d``, ``P_day`` becomes ``Rain_daily`` and ``DaysSR`` becomes ``DaysSinceRain``; their descriptions now state what each column holds, and every ordinal, unit, level, aggregation and value is unchanged. Output written under an earlier contract keeps its column names; requesting a retired name from newer output raises an error that names the replacement (``supy.data_model.output.former_names``).
 Output ``6.0.0`` removes the nine numbered DailyState water-use columns ``WU_EveTr1-3``, ``WU_DecTr1-3`` and ``WU_Grass1-3`` (breaking change; use ``WU_<veg>_total``, ``WU_<veg>_auto`` and ``WU_<veg>_manual``, added in ``3.1.0`` with the same values), shifting later DailyState ordinals by nine while leaving every remaining column name, unit, level and value unchanged; requesting a removed name names the column to use.
+Output ``7.0.0`` removes the ``QHinit`` column from the ``SUEWS`` output group (breaking change; use ``QH``): the stability seed it reported is set to ``QH`` at the end of each sensible-heat calculation, so the two columns were identical at output. Later ``SUEWS`` ordinals shift by one; every remaining column name, unit, level and value is unchanged.
 Native in-memory amounts remain available, with their actual units exposed by the output accessor.
 :ref:`units_migration_guide` describes what these forcing and output versions change for users.
 Each forcing release is stored as an immutable canonical

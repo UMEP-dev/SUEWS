@@ -29,6 +29,9 @@ class AdvisoryFinding:
     suggested_value: str | None = None
     site_index: int | None = None
     site_gridid: Any = None
+    #: The configuration field the finding is about, when ``parameter`` is
+    #: a short name rather than that field's path.
+    path: str | None = None
 
 
 def _is_in_warm_season(doy: int, latitude: float) -> bool:
@@ -69,6 +72,7 @@ def check_irrigation_season_advisory(
                 status="WARNING",
                 category="IRRIGATION",
                 parameter=f"irrigation in site {site_name}",
+                path="irrigation",
                 message=(
                     f"Irrigation period (DOY {int(ie_start)} to {int(ie_end)}) falls outside "
                     f"the typical warm season for {hemisphere} Hemisphere sites (lat={lat:.2f}). "
@@ -88,6 +92,7 @@ def check_irrigation_season_advisory(
                 status="WARNING",
                 category="IRRIGATION",
                 parameter=f"irrigation in site {site_name}",
+                path="irrigation",
                 message=(
                     f"Irrigation period wraps year boundary (DOY {int(ie_start)} to {int(ie_end)}). "
                     f"This means irrigation spans {days_in_year - int(ie_start) + int(ie_end)} days "
@@ -103,6 +108,7 @@ def check_irrigation_season_advisory(
                 status="WARNING",
                 category="IRRIGATION",
                 parameter=f"irrigation in site {site_name}",
+                path="irrigation",
                 message=(
                     f"Irrigation period does not wrap year boundary (DOY {int(ie_start)} to {int(ie_end)}). "
                     "In Southern Hemisphere, warm season typically spans November-March (year-wrapping)."
@@ -131,6 +137,7 @@ def check_same_surface_unchecked_advisory(
         status="WARNING",
         category="MODEL_OPTIONS",
         parameter=param_name,
+        path=f"model.physics.stebbs.{param_name}",
         site_gridid=site_gridid,
         site_index=site_index,
         message=(

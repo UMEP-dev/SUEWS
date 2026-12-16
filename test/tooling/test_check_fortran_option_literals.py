@@ -113,6 +113,23 @@ def test_selectors_are_the_integer_fields_of_suews_config():
     assert check_option_literals.selectors_from_type(TYPE_SOURCE) == SELECTORS
 
 
+def test_selectors_cover_kind_and_multi_name_declarations():
+    """A kind selector or several names on one line still declare selectors."""
+    source = """\
+   TYPE, PUBLIC :: SUEWS_CONFIG
+      INTEGER(KIND=4) :: KindMethod = 0
+      INTEGER :: FirstMethod = 0, SecondMethod ! a, b
+      INTEGER, PARAMETER :: Unused = 1
+   END TYPE SUEWS_CONFIG
+"""
+    assert check_option_literals.selectors_from_type(source) == {
+        "kindmethod",
+        "firstmethod",
+        "secondmethod",
+        "unused",
+    }
+
+
 def test_live_selectors_include_the_named_families():
     """The live type yields the selectors that wave 1 of gh#2325 named."""
     selectors = check_option_literals.selectors_from_type(

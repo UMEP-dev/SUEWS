@@ -97,10 +97,17 @@ def selectors_from_type(type_source: str) -> frozenset[str]:
     )
     if block is None:
         raise ValueError("TYPE SUEWS_CONFIG not found")
-    return frozenset(
-        name.lower()
-        for name in re.findall(r"^\s*INTEGER\s*::\s*(\w+)", block[1], re.I | re.M)
-    )
+    names = set()
+    # Any INTEGER declaration: with or without a kind, one or several names,
+    # each optionally initialised.
+    for entities in re.findall(
+        r"^\s*INTEGER\b[^:!\n]*::\s*([^!\n]*)", block[1], re.I | re.M
+    ):
+        for entity in entities.split(","):
+            name = re.match(r"\s*([A-Za-z]\w*)\s*(?:=|$)", entity)
+            if name:
+                names.add(name[1].lower())
+    return frozenset(names)
 
 
 def _normalise_operators(line: str) -> str:

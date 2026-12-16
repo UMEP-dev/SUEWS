@@ -1,5 +1,6 @@
 ! Main module following naming standard: matches filename
 MODULE module_phys_lumps
+   USE module_ctrl_const_options, ONLY: SNOW_ENABLED
    IMPLICIT NONE
 
 CONTAINS
@@ -181,7 +182,7 @@ CONTAINS
 
                !Calculate also sublimation ones if snow calculations are made.
                !Used also for LUMPS
-               IF (SnowUse == 1) THEN
+               IF (SnowUse == SNOW_ENABLED) THEN
                   IF (Temp_C <= 0) THEN
                      sIce_hpa = slopeIce_svp(Temp_C)
                   ELSE

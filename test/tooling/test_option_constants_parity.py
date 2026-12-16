@@ -1,4 +1,4 @@
-"""Keep storage-heat and STEBBS selector codes identical across the bridge."""
+"""Keep physics option selector codes identical across the bridge."""
 
 import ast
 from pathlib import Path
@@ -9,13 +9,26 @@ import pytest
 pytestmark = [pytest.mark.tooling, pytest.mark.contract("C-BIND", "C-SCHEMA")]
 
 ROOT = Path(__file__).resolve().parents[2]
+# Python side: an Enum class name, or (class, field, {member: bound}) for an
+# option the data model keeps as a bounded integer field rather than an Enum.
 FAMILIES = (
     ("SHM", "StorageHeatMethod", "StorageHeatMethod"),
     ("OHM_QF", "OhmIncQf", "OhmIncQf"),
-    ("DIAG", "DiagFlag", None),
+    ("DIAG", "DiagFlag", ("ModelControl", "diag_qs", {"off": "ge", "on": "le"})),
     ("STEBBS", "StebbsMethod", "StebbsMethod"),
     ("RC", "RcMethod", "RCMethod"),
     ("SETPOINT", "SetpointMethod", "SetpointMethod"),
+    ("SNOW", "SnowUse", "SnowUse"),
+    ("SMD", "SmdMethod", "SMDMethod"),
+    ("WATER_USE", "WaterUseMethod", "WaterUseMethod"),
+    (
+        "EVAP",
+        "EvapMethod",
+        ("ModelPhysics", "evapmethod", {"rutter": "ge", "shuttleworth": "le"}),
+    ),
+    ("LAI", "LaiMethod", "LAIMethod"),
+    ("EHC_COUPLING", "EhcSurfaceCoupling", "EHCSurfaceCoupling"),
+    ("EHC_STABILITY", "EhcStabilityControl", "EHCStabilityControl"),
 )
 
 
@@ -50,19 +63,20 @@ def test_option_codes_match_across_layers(prefix, rust_name, python_name):
         (ROOT / "src/supy/data_model/core/model.py").read_text(encoding="utf-8")
     )
     classes = {node.name: node for node in model.body if isinstance(node, ast.ClassDef)}
-    if python_name is None:
-        # Diagnostics are a bounded integer field, not a Python Enum.
+    if isinstance(python_name, tuple):
+        # A bounded integer field, not a Python Enum: its bounds are the codes.
+        class_name, field_name, members = python_name
         field = next(
             node
-            for node in classes["ModelControl"].body
-            if isinstance(node, ast.AnnAssign) and node.target.id == "diag_qs"
+            for node in classes[class_name].body
+            if isinstance(node, ast.AnnAssign) and node.target.id == field_name
         )
         bounds = {
             kw.arg: ast.literal_eval(kw.value)
             for kw in field.value.keywords
             if kw.arg in {"ge", "le"}
         }
-        p_codes = {"off": bounds["ge"], "on": bounds["le"]}
+        p_codes = {member: bounds[bound] for member, bound in members.items()}
     else:
         p_codes = {
             _normalise(node.targets[0].id): ast.literal_eval(node.value)
@@ -71,3 +85,69 @@ def test_option_codes_match_across_layers(prefix, rust_name, python_name):
         }
     assert f_codes
     assert f_codes == r_codes == p_codes
+
+
+def _fortran_option_constants(prefix):
+    fortran = (ROOT / "src/suews/src/suews_ctrl_const.f95").read_text(encoding="utf-8")
+    module = re.search(
+        r"^MODULE module_ctrl_const_options\s*$(.*?)^END MODULE module_ctrl_const_options",
+        fortran,
+        re.M | re.S,
+    )
+    assert module is not None
+    return {
+        _normalise(name): int(code)
+        for name, code in re.findall(
+            rf"INTEGER, PARAMETER, PUBLIC :: {prefix}_(\w+) = (\d+)", module[1]
+        )
+    }
+
+
+def test_emissions_codes_match_across_layers():
+    """Check the emissions digits by name, then every code they compose.
+
+    ``EmissionsMethod`` is packed as ``base * biogenic + heat``. Fortran and
+    Rust name the two whole codes, the base and both digits; the Python enum
+    lists the composed codes, whose legacy member names (``J19`` for 4) do not
+    follow the digits, so it is compared by value.
+    """
+    rust = (ROOT / "src/suews_bridge/src/option_codes.rs").read_text(encoding="utf-8")
+    r_whole = {
+        _normalise(name): int(code)
+        for name, code in re.findall(r"pub const EMISSIONS_(\w+): i32 = (\d+);", rust)
+    }
+    f_whole = _fortran_option_constants("EMISSIONS")
+    assert f_whole == r_whole == {"observed": 0, "stebbs": 7, "packbase": 10}
+
+    digits = {}
+    for prefix, rust_name in (("QF_HEAT", "QfHeat"), ("BIOCO2", "BioCo2")):
+        enum = re.search(rf"pub enum {rust_name} \{{(.*?)\}}", rust, re.S)
+        assert enum is not None
+        r_codes = {
+            _normalise(name): int(code)
+            for name, code in re.findall(r"(\w+)\s*=\s*(\d+),", enum[1])
+        }
+        f_codes = _fortran_option_constants(prefix)
+        assert f_codes
+        assert f_codes == r_codes
+        digits[prefix] = set(f_codes.values())
+
+    model = ast.parse(
+        (ROOT / "src/supy/data_model/core/model.py").read_text(encoding="utf-8")
+    )
+    emissions = next(
+        node
+        for node in model.body
+        if isinstance(node, ast.ClassDef) and node.name == "EmissionsMethod"
+    )
+    p_codes = {
+        ast.literal_eval(node.value)
+        for node in emissions.body
+        if isinstance(node, ast.Assign)
+    }
+    composed = {
+        f_whole["packbase"] * biogenic + heat
+        for biogenic in digits["BIOCO2"]
+        for heat in digits["QF_HEAT"]
+    }
+    assert p_codes == {f_whole["observed"], f_whole["stebbs"]} | composed

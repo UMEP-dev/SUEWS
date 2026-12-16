@@ -16,7 +16,7 @@ def test_forcing_and_output_have_initial_releases() -> None:
     assert list(FORCING_VERSIONS) == ["1.0.0", "1.1.0", "1.2.0", "2.0.0", "2.1.0"]
     assert all(digest.startswith("sha256:") for digest in FORCING_VERSIONS.values())
     assert CURRENT_OUTPUT_VERSION == "5.0.0"
-    assert list(OUTPUT_VERSIONS) == ["1.0.0", "1.1.0", "1.1.1", "1.1.2", "1.1.3", "1.1.6", "1.1.7", "1.1.8", "1.1.9", "2.0.0", "2.1.0", "3.0.0", "3.1.0", "3.1.1", "4.0.0", "5.0.0"]
+    assert list(OUTPUT_VERSIONS) == ["1.0.0", "1.1.0", "1.1.1", "1.1.2", "1.1.3", "1.1.6", "1.1.7", "1.1.8", "1.1.9", "2.0.0", "2.1.0", "3.0.0", "3.1.0", "3.1.1", "4.0.0", "4.0.1", "5.0.0"]
     assert OUTPUT_VERSIONS["1.0.0"].startswith("sha256:")
     assert OUTPUT_VERSIONS["1.1.0"].startswith("sha256:")
     assert OUTPUT_VERSIONS["1.1.1"].startswith("sha256:")
@@ -32,6 +32,7 @@ def test_forcing_and_output_have_initial_releases() -> None:
     assert OUTPUT_VERSIONS["3.1.0"].startswith("sha256:")
     assert OUTPUT_VERSIONS["3.1.1"].startswith("sha256:")
     assert OUTPUT_VERSIONS["4.0.0"].startswith("sha256:")
+    assert OUTPUT_VERSIONS["4.0.1"].startswith("sha256:")
     assert OUTPUT_VERSIONS["5.0.0"].startswith("sha256:")
 
 

@@ -15,7 +15,7 @@ Elsewhere, "a maintainer" means the software maintainer unless a scientific ques
 
 ## Module contacts and scientific decisions
 
-The software maintainer signs off by default, including for unlisted modules. The only exception covers changes to **STEBBS physics or behaviour**. Follow the [physics evidence rules](.claude/rules/physics-change-evidence.md) and [review process](dev-ref/REVIEW_PROCESS.md).
+The software maintainer signs off by default, including for unlisted modules. The exceptions cover changes to **STEBBS physics or behaviour** and to **DyOHM physics or behaviour**. [decision: Ting Sun, 2026-12-15] Follow the [physics evidence rules](.claude/rules/physics-change-evidence.md) and [review process](dev-ref/REVIEW_PROCESS.md).
 
 For a specific scientific question, ask the relevant contact directly with the equation or assumption, paper, code and evidence. Consultation is advisory and cannot replace required sign-off. Continue independent work while a question is open. Agree tasks separately with contributors. Taking on a task does not transfer module ownership.
 
@@ -36,7 +36,7 @@ Tables group schemes by process. Labels start with `2-module:` and paths are rel
 | Module / scheme | Label suffix | Implementation | Who to ask and when |
 |---|---|---|---|
 | OHM | `ohm` | `suews_phys_ohm.f95` | Empirical storage-heat coefficients, their transitions and hysteresis. Sue for established formulations, Ting for newer ones. |
-| DyOHM | `dyohm` | `suews_phys_dyohm.f95` (coefficients and temperature) and `suews_phys_ohm.f95` (shared flux assembly) | Yiqing Liu ([@yiqing1021](https://github.com/yiqing1021)) advises on dynamic coefficients, material layers and the building/non-building split in methods 6/7/8. |
+| DyOHM | `dyohm` | `suews_phys_dyohm.f95` (coefficients and temperature) and `suews_phys_ohm.f95` (shared flux assembly) | **Sign-off required from** Yiqing Liu ([@yiqing1021](https://github.com/yiqing1021)) before merging changes to DyOHM physics or behaviour, including dynamic coefficients, material layers, the conductive temperature profile and the building/non-building split in methods 6/7/8. |
 | AnOHM | `anohm` | `suews_phys_anohm.f95` | Ting for analytical coefficients, forcing assumptions and applicability. |
 | EHC | `ehc` | `suews_phys_ehc.f95` | Ting for heat-conduction boundary conditions and lumped versus facet-resolved surface coupling. |
 | STEBBS | `stebbs` | `suews_phys_stebbs.f95` | **Sign-off required from** Yiqing Liu ([@yiqing1021](https://github.com/yiqing1021)) before merging changes to STEBBS physics or behaviour, including building heat balances, controls and energy exchange. Denise Hertwig ([@denisehertwig](https://github.com/denisehertwig)) can advise. |

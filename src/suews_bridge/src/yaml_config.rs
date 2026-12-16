@@ -60,7 +60,12 @@ use crate::building_archetype_prm::{
 use crate::config::{suews_config_default_from_fortran, SuewsConfig};
 use crate::core::NSURF;
 use crate::field_renames::{normalize_field_names, FIELD_RENAMES};
-use crate::option_codes::{is_dyohm, StebbsMethod, StorageHeatMethod};
+use crate::option_codes::{
+    emissions_biogenic, emissions_has_co2, emissions_is_packed, emissions_is_valid,
+    emissions_qf_basis, emissions_qf_detailed, is_dyohm, BioCo2, EhcStabilityControl,
+    EhcSurfaceCoupling, EvapMethod, LaiMethod, QfHeat, SnowUse, StebbsMethod, StorageHeatMethod,
+    WaterUseMethod, EMISSIONS_OBSERVED, EMISSIONS_STEBBS,
+};
 use crate::run_period::{parse_run_period, RunPeriod};
 use crate::sim::SiteScalars;
 use crate::stebbs_prm::{stebbs_prm_from_map, stebbs_prm_to_map};
@@ -1827,7 +1832,7 @@ fn apply_lai_overrides(
     lai_method: i32,
 ) -> Result<(), String> {
     let active = sfr.is_finite() && sfr > 0.0;
-    let phenology_required = lai_method != 0;
+    let phenology_required = lai_method != LaiMethod::Observed.as_i32();
 
     validate_optional_mapping(lc_root, &["lai"], at)?;
     validate_optional_mapping(lc_root, &["lai", "laipower"], at)?;
@@ -1963,20 +1968,22 @@ fn apply_bioco2_overrides(
     const BIO_CO2_VEG_SUM_THRESHOLD: f64 = 0.01_f32 as f64;
     const BIO_CO2_SURF_THRESHOLD: f64 = 0.005_f32 as f64;
 
-    let bioco2_on = emissions_method >= 11;
-    let family = emissions_method / 10;
+    let bioco2_on = emissions_has_co2(emissions_method);
+    let family = emissions_biogenic(emissions_method);
+    let rectangular_or_local =
+        family == BioCo2::Rectangular.as_i32() || family == BioCo2::BelluccoLocal.as_i32();
+    let local = family == BioCo2::BelluccoLocal.as_i32();
+    let general = family == BioCo2::BelluccoGeneral.as_i32();
+    let conductance = family == BioCo2::Conductance.as_i32();
     let surface_active = sfr != 0.0;
     let any_veg_active = veg_frac_sum != 0.0;
 
     let beta_required = bioco2_on
-        && ((matches!(family, 1 | 2) && surface_active)
-            || (family == 3 && any_veg_active)
-            || family == 4);
-    let alpha_required = bioco2_on
-        && ((matches!(family, 1 | 2) && surface_active) || (family == 3 && any_veg_active));
-    let theta_required =
-        bioco2_on && ((family == 2 && surface_active) || (family == 3 && any_veg_active));
-    let enh_required = bioco2_on && family == 3 && any_veg_active && surface_name == "evetr";
+        && ((rectangular_or_local && surface_active) || (general && any_veg_active) || conductance);
+    let alpha_required =
+        bioco2_on && ((rectangular_or_local && surface_active) || (general && any_veg_active));
+    let theta_required = bioco2_on && ((local && surface_active) || (general && any_veg_active));
+    let enh_required = bioco2_on && general && any_veg_active && surface_name == "evetr";
     let resp_required = bioco2_on
         && veg_frac_sum.is_finite()
         && veg_frac_sum > BIO_CO2_VEG_SUM_THRESHOLD
@@ -2173,7 +2180,7 @@ fn facet_layers_are_read(storage_heat_method: i32, spartacus_on: bool) -> bool {
 /// (AnOHM) spin-up, and `OHM` (`suews_phys_ohm.f95`) evaluates snow storage
 /// heat `deltaQi` from `OHM_coef(nsurf + 1, 3, 1:3)` when `SnowUse == 1`.
 fn snow_ohm_is_read(snow_use: i32, storage_heat_method: i32) -> bool {
-    snow_use == 1
+    snow_use == SnowUse::Enabled.as_i32()
         && matches!(
             StorageHeatMethod::try_from(storage_heat_method),
             Ok(StorageHeatMethod::Ohm
@@ -2530,7 +2537,7 @@ fn apply_snow_overrides(
     let site_at = site_yaml_at(site_root);
     validate_optional_mapping(site_root, &["properties", "snow"], &site_at)?;
 
-    let snow_active = snow_use != 0;
+    let snow_active = snow_use != SnowUse::Disabled.as_i32();
 
     // When snow is active, validate every non-water surface fraction before
     // evaluating sfr-gated snow limits so unresolved sfr cannot spoof absence.
@@ -2735,8 +2742,8 @@ fn apply_irrigation_overrides(
     //   observed water use (`WaterUseMethod == 1`, where forcing supplies `wu`).
     //   When `WaterUseMethod == 0` and every `daywat != 1.0`, the `wu_day_*` budgets are 0
     //   and `wu == 0` unconditionally, so `internalwateruse_h` is inactive.
-    let modelled_water_use = config.water_use_method == 0;
-    let observed_water_use = config.water_use_method == 1;
+    let modelled_water_use = config.water_use_method == WaterUseMethod::Modelled.as_i32();
+    let observed_water_use = config.water_use_method == WaterUseMethod::Observed.as_i32();
 
     // Per-day daywat (flag) / daywatper (percent of plots irrigated on that day).
     // Read these first so `any_daywat_on` gates the remaining modelled scalars.
@@ -2968,7 +2975,7 @@ fn apply_land_cover_overrides(
 ) -> Result<(), String> {
     let site_at = site_yaml_at(site_root);
     let emis_all = config.net_radiation_method > 0
-        || config.snow_use != 0
+        || config.snow_use != SnowUse::Disabled.as_i32()
         || config.storage_heat_method == StorageHeatMethod::Anohm.as_i32();
     let bldg_sfr = sfr_surf[1];
     let evetr_sfr = sfr_surf[2];
@@ -2979,9 +2986,9 @@ fn apply_land_cover_overrides(
     let paved_sfr = sfr_surf[0];
     let veg_frac_sum = evetr_sfr + dectr_sfr + grass_sfr;
     let emis_paved_bldg = emis_all || bldg_sfr > 0.0;
-    let irrfrac_active = config.water_use_method == 0;
+    let irrfrac_active = config.water_use_method == WaterUseMethod::Modelled.as_i32();
     let fai_provided = config.fai_method == 0;
-    let snow_off = config.snow_use == 0;
+    let snow_off = config.snow_use == SnowUse::Disabled.as_i32();
     let storage_heat_method = config.storage_heat_method;
     let emissions_method = config.emissions_method;
     let lai_method = config.lai_method;
@@ -3380,7 +3387,9 @@ fn apply_conductance_overrides(
 ///   so all other `heat.*` and `co2.*` fields are inactive. Method 7 supplies
 ///   anthropogenic heat flux calculated by STEBBS (`SUEWS_cal_Qs`), and
 ///   `SUEWS_cal_AnthropogenicEmission` returns before reading any of them.
-/// - For legacy modelled emissions (`sub = EmissionsMethod % 10` in `1..=6`):
+/// - For legacy modelled emissions (heat digit `sub = emissions_heat(EmissionsMethod)`
+///   in `1..=6`, read in code through `emissions_qf_basis` and
+///   `emissions_qf_detailed`):
 ///   - `popdensdaytime`, `popdensnighttime`, and `qf0_beu` are required across
 ///     all modelled methods (`1..=6`, `11..=46`).
 ///   - Heat basis: `qf_a`/`qf_b`/`qf_c` are required for J11 (`sub` in
@@ -3425,15 +3434,15 @@ fn apply_anthro_emis_overrides(
     validate_optional_mapping(site_root, &[base[0], base[1], "heat"], &site_at)?;
     validate_optional_mapping(site_root, &[base[0], base[1], "co2"], &site_at)?;
 
-    // Method 7 takes QF from STEBBS and never enters `AnthropogenicEmissions`.
-    let anthro_on = emissions_method != 0 && emissions_method != 7;
-    let sub = emissions_method % 10;
-    let j11_method = anthro_on && matches!(sub, 2 | 5);
-    let l11_or_updated = anthro_on && matches!(sub, 1 | 3 | 4 | 6);
-    let l11_updated = anthro_on && matches!(sub, 3 | 6);
-    let detailed_method = anthro_on && matches!(sub, 4..=6);
+    // STEBBS takes QF from its own model and never enters `AnthropogenicEmissions`.
+    let anthro_on = emissions_method != EMISSIONS_OBSERVED && emissions_method != EMISSIONS_STEBBS;
+    let basis = emissions_qf_basis(emissions_method);
+    let j11_method = anthro_on && basis == Some(QfHeat::J11);
+    let l11_or_updated = anthro_on && matches!(basis, Some(QfHeat::L11 | QfHeat::L11Updated));
+    let l11_updated = anthro_on && basis == Some(QfHeat::L11Updated);
+    let detailed_method = anthro_on && emissions_qf_detailed(emissions_method);
     // Mirrors `calc_co2` and `use_detailed_qf` in `AnthropogenicEmissions`.
-    let co2_on = emissions_method >= 11;
+    let co2_on = emissions_has_co2(emissions_method);
     let enef_on = detailed_method || co2_on;
 
     // --- top-level DLS pair ---
@@ -3756,7 +3765,7 @@ fn apply_config_overrides(
     config.lai_method = require_i32(root, &["model", "physics", "laimethod"], "")?;
     config.rsl_level = require_i32(root, &["model", "physics", "rsllevel"], "")?;
     config.stebbs_method = require_i32(root, &["model", "physics", "stebbsmethod"], "")?;
-    if emissions_method == 7 {
+    if emissions_method == EMISSIONS_STEBBS {
         validate_stebbs_qf_coupling(config)?;
     }
     let stebbs_active = config.stebbs_method != StebbsMethod::None.as_i32();
@@ -3789,7 +3798,8 @@ fn apply_config_overrides(
         let v = require_i32(root, coupling_path, "").map_err(|e| {
             format!("{e} (model.physics.ehc_surface_coupling must be explicit (0) or implicit (1))")
         })?;
-        if v != 0 && v != 1 {
+        if v != EhcSurfaceCoupling::Explicit.as_i32() && v != EhcSurfaceCoupling::Implicit.as_i32()
+        {
             return Err(
                 "`model.physics.ehc_surface_coupling` must be explicit (0) or implicit (1)"
                     .to_string(),
@@ -3797,7 +3807,8 @@ fn apply_config_overrides(
         }
         config.ehc_surface_coupling = v;
     }
-    let ehc_implicit = ehc_on && config.ehc_surface_coupling == 1;
+    let ehc_implicit =
+        ehc_on && config.ehc_surface_coupling == EhcSurfaceCoupling::Implicit.as_i32();
     let stability_path = &["model", "physics", "control_ehc_stability"];
     if ehc_implicit
         || get_path(root, stability_path)
@@ -3807,7 +3818,7 @@ fn apply_config_overrides(
         let v = require_i32(root, stability_path, "").map_err(|e| {
             format!("{e} (model.physics.control_ehc_stability must be off, relax or secant)")
         })?;
-        if !(0..=2).contains(&v) {
+        if EhcStabilityControl::try_from(v).is_err() {
             return Err(
                 "`model.physics.control_ehc_stability` must be off, relax or secant".to_string(),
             );
@@ -4680,7 +4691,7 @@ fn apply_drainage_overrides(
         let store_cap_required = (active
             && state.phenology_state.store_drain_prm[surface_idx][1] == 1.0)
             || (fractions[surface_idx] > 0.0
-                && (config.evap_method == 1
+                && (config.evap_method == EvapMethod::Rutter.as_i32()
                     || config.storage_heat_method == StorageHeatMethod::Anohm.as_i32()))
             || ehc_bldg_scaling;
         let store_cap_path = [
@@ -4720,7 +4731,7 @@ fn apply_drainage_overrides(
 /// `tsfc_surf` (`NetRadiationMethod_use >= 10`).
 fn effective_net_radiation_method(net_radiation_method: i32, snow_use: i32) -> i32 {
     if net_radiation_method == 0 {
-        if snow_use == 1 { 3000 } else { 0 }
+        if snow_use == SnowUse::Enabled.as_i32() { 3000 } else { 0 }
     } else if net_radiation_method > 0 {
         if net_radiation_method < 100 {
             net_radiation_method
@@ -4743,7 +4754,7 @@ fn apply_state_overrides(
     net_radiation_method: i32,
     snow_use: i32,
 ) -> Result<(), String> {
-    let snow_on = snow_use != 0;
+    let snow_on = snow_use != SnowUse::Disabled.as_i32();
     let spartacus_on = net_radiation_method > 1000;
     let effective_nrad = effective_net_radiation_method(net_radiation_method, snow_use);
     let surface_tsfc_required =
@@ -5208,7 +5219,7 @@ fn apply_state_overrides(
 /// - `11..=16`, `21..=26`, `31..=36`, `41..=46`: biogenic CO2 families 1..=4
 ///   paired with anthropogenic heat/CO2 branches 1..=6.
 pub(crate) fn is_valid_emissions_method(emissions_method: i32) -> bool {
-    (0..=7).contains(&emissions_method) || emissions_method_uses_co2_point_source(emissions_method)
+    emissions_is_valid(emissions_method)
 }
 
 /// Reject `EmissionsMethod == 7` unless STEBBS supplies both storage heat and
@@ -5241,7 +5252,7 @@ fn validate_stebbs_qf_coupling(config: &SuewsConfig) -> Result<(), String> {
 /// every CO2 flux for methods 0-6, so the value has no effect there. The data
 /// model's CO2 point-source rule (#2007) requires the key for the same set.
 fn emissions_method_uses_co2_point_source(emissions_method: i32) -> bool {
-    (11..=46).contains(&emissions_method) && (1..=6).contains(&(emissions_method % 10))
+    emissions_is_packed(emissions_method) && emissions_has_co2(emissions_method)
 }
 
 fn apply_site_scalar_overrides(
@@ -12482,7 +12493,7 @@ mod tests {
             for lai_method in [1, 0] {
                 let mut root: Value =
                     serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
-                if lai_method == 0 {
+                if lai_method == LaiMethod::Observed.as_i32() {
                     let physics = get_path_mut(&mut root, &["model", "physics"]).unwrap();
                     if let Value::Mapping(map) = physics {
                         map.insert(

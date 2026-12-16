@@ -27,7 +27,10 @@
 //! `src/supy/data_model/core/field_names.tsv`. Parity is checked by
 //! `scripts/lint/check_rust_yaml_aliases.py`.
 
-use crate::option_codes::{OhmIncQf, RcMethod, SetpointMethod, StebbsMethod, StorageHeatMethod};
+use crate::option_codes::{
+    EhcStabilityControl, EhcSurfaceCoupling, LaiMethod, OhmIncQf, RcMethod, SetpointMethod,
+    SmdMethod, SnowUse, StebbsMethod, StorageHeatMethod, WaterUseMethod,
+};
 use serde_yaml::Value;
 
 /// Ordered list of `(new_name, old_name)` pairs.
@@ -763,11 +766,18 @@ pub const PHYSICS_NAME_ALIASES_RS: &[(&str, &[(&str, i64)])] = &[
     ),
     (
         "ehc_surface_coupling",
-        &[("explicit", 0), ("implicit", 1)],
+        &[
+            ("explicit", EhcSurfaceCoupling::Explicit.as_i32() as i64),
+            ("implicit", EhcSurfaceCoupling::Implicit.as_i32() as i64),
+        ],
     ),
     (
         "control_ehc_stability",
-        &[("off", 0), ("relax", 1), ("secant", 2)],
+        &[
+            ("off", EhcStabilityControl::Off.as_i32() as i64),
+            ("relax", EhcStabilityControl::Relax.as_i32() as i64),
+            ("secant", EhcStabilityControl::Secant.as_i32() as i64),
+        ],
     ),
     (
         "emissions",
@@ -883,9 +893,27 @@ pub const PHYSICS_NAME_ALIASES_RS: &[(&str, &[(&str, i64)])] = &[
             ("bh71", 4),
         ],
     ),
-    ("soil_moisture", &[("modelled", 0), ("observed", 1)]),
-    ("water_use", &[("modelled", 0), ("observed", 1)]),
-    ("laimethod", &[("observed", 0), ("modelled", 1)]),
+    (
+        "soil_moisture",
+        &[
+            ("modelled", SmdMethod::Modelled.as_i32() as i64),
+            ("observed", SmdMethod::Observed.as_i32() as i64),
+        ],
+    ),
+    (
+        "water_use",
+        &[
+            ("modelled", WaterUseMethod::Modelled.as_i32() as i64),
+            ("observed", WaterUseMethod::Observed.as_i32() as i64),
+        ],
+    ),
+    (
+        "laimethod",
+        &[
+            ("observed", LaiMethod::Observed.as_i32() as i64),
+            ("modelled", LaiMethod::Modelled.as_i32() as i64),
+        ],
+    ),
     (
         "roughness_sublayer",
         &[("most", 0), ("rst", 1), ("t19", 1), ("variable", 2)],
@@ -902,7 +930,13 @@ pub const PHYSICS_NAME_ALIASES_RS: &[(&str, &[(&str, i64)])] = &[
         "surface_conductance",
         &[("jarvi", 1), ("j11", 1), ("ward", 2), ("w16", 2)],
     ),
-    ("snow_use", &[("disabled", 0), ("enabled", 1)]),
+    (
+        "snow_use",
+        &[
+            ("disabled", SnowUse::Disabled.as_i32() as i64),
+            ("enabled", SnowUse::Enabled.as_i32() as i64),
+        ],
+    ),
     (
         "stebbs",
         &[

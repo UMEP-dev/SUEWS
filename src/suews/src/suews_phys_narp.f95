@@ -39,6 +39,7 @@ MODULE module_phys_narp
    USE module_ctrl_error, ONLY: ErrorHint
    USE module_ctrl_type, ONLY: SUEWS_STATE
    USE module_ctrl_const_physconst, ONLY: C2K, sec_per_day, SBConst, arcsec_per_deg
+   USE module_ctrl_const_options, ONLY: SNOW_ENABLED
    IMPLICIT NONE
 
 CONTAINS
@@ -59,7 +60,7 @@ CONTAINS
          NetRadiationMethod_use = 0
          !  ldown_option is not required if NetRadiationMethodX=0 as LDOWN calculations are skipped
 
-         IF (SnowUse == 1) THEN !If snow is modelled, NARP is needed for surface temperature
+         IF (SnowUse == SNOW_ENABLED) THEN !If snow is modelled, NARP is needed for surface temperature
             ! NetRadiationMethod=3000
             NetRadiationMethod_use = 3000
             ldown_option = 3 !LDOWN will be modelled

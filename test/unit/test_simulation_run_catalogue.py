@@ -386,3 +386,228 @@ def test_run_refuses_mixed_canopy_rsl_height_above_bldgh(
     sim_most = _make_stubbed_sim(cfg_most)
     sim_most.run(_validate_forcing=False)
     assert len(rust_calls) == 1
+
+
+def _error_rule_ids(report: Any) -> set[str]:
+    """Return the rule ids of the ERROR findings in a readiness report.
+
+    Tests read rule ids rather than the overall verdict, which also depends
+    on whether the lane's build has the Rust backend.
+    """
+    return {f["rule_id"] for f in report.findings if f["severity"] == "ERROR"}
+
+
+def _clipped_calendar_sim(
+    monkeypatch: pytest.MonkeyPatch, request_year: int, forcing_year: int
+) -> tuple[SUEWSSimulation, list[int]]:
+    """Return a stubbed simulation whose request is clipped to one year of forcing.
+
+    The request starts on 31 December of *request_year*, before the forcing's
+    first row in *forcing_year*, so clipping keeps only the forcing's year.
+    Irrigation is active with ``ie_end=366``, valid only in a leap year.
+    """
+    clear_simulation_validation_cache()
+    forcing = SUEWSSimulation.from_sample_data().forcing.df.iloc[:2].copy()
+    forcing.index += pd.DateOffset(years=forcing_year - 2012)
+    data = _load_sample_dict()
+    data["model"]["control"]["forcing"]["file"] = None
+    data["model"]["control"]["start_time"] = f"{request_year}-12-31"
+    data["model"]["control"]["end_time"] = str(forcing.index[-1])
+    data["sites"][0]["properties"]["irrigation"]["daywat"]["monday"] = 1.0
+    rust_calls: list[int] = []
+    _stub_run_backend(monkeypatch, rust_calls)
+    sim = SUEWSSimulation(data)
+    sim.update_forcing(forcing)
+    return sim, rust_calls
+
+
+def test_run_judges_clipped_run_on_non_leap_forcing_year(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A request from leap-year 2012 clipped to 2013 forcing is judged on 2013 (#2836)."""
+    sim, rust_calls = _clipped_calendar_sim(monkeypatch, 2012, 2013)
+    # check_readiness() with the same clipping reaches the same verdict.
+    assert "irrigation" in _error_rule_ids(sim.check_readiness(clip_to_forcing=True))
+    with pytest.raises(ValueError, match=r"366|ie_end|irrigation"):
+        sim.run(clip_to_forcing=True, _validate_forcing=False)
+    assert rust_calls == []
+
+
+def test_run_judges_clipped_run_on_leap_forcing_year(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A request from non-leap 2011 clipped to 2012 forcing is judged on 2012 (#2836)."""
+    sim, rust_calls = _clipped_calendar_sim(monkeypatch, 2011, 2012)
+    assert "irrigation" not in _error_rule_ids(
+        sim.check_readiness(clip_to_forcing=True)
+    )
+    sim.run(clip_to_forcing=True, _validate_forcing=False)
+    assert rust_calls == [1]
+
+
+def test_check_readiness_judges_explicit_run_dates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``check_readiness(start_date=..., end_date=...)`` judges those dates, as ``run()`` does (#2836)."""
+    sim, _ = _clipped_calendar_sim(monkeypatch, 2010, 2012)
+    sim.update_config(
+        {"model": {"control": {"start_time": "2011-01-01", "end_time": "2011-12-31"}}}
+    )
+    forcing = sim.forcing.df
+    assert "irrigation" in _error_rule_ids(sim.check_readiness())
+    report = sim.check_readiness(
+        start_date=str(forcing.index[0]), end_date=str(forcing.index[-1])
+    )
+    assert "irrigation" not in _error_rule_ids(report)
+
+
+def test_check_readiness_keeps_omitted_dates_for_run_period_check() -> None:
+    """Forcing-derived bounds reach the catalogue only, not the run-period check (#2836).
+
+    With ``start_time`` / ``end_time`` omitted, the catalogue is judged on the
+    loaded forcing's dates; the run-period check must still see the omitted
+    bounds, or the date-only end (the last row's day) would ask for a day of
+    forcing that is not loaded.
+    """
+    clear_simulation_validation_cache()
+    forcing = SUEWSSimulation.from_sample_data().forcing.df.iloc[: 3 * 288].copy()
+    data = _load_sample_dict()
+    data["model"]["control"]["forcing"]["file"] = None
+    data["model"]["control"]["start_time"] = None
+    data["model"]["control"]["end_time"] = None
+    sim = SUEWSSimulation(data)
+    sim.update_forcing(forcing)
+    report = sim.check_readiness()
+    # The runtime run-period check ran (the configuration pass skips it).
+    assert any(
+        r["rule_id"] == "run_period" and r["status"] == "completed"
+        for r in report.rule_evaluations
+    )
+    assert "run_period" not in _error_rule_ids(report)
+
+def _forcing_height_errors(cfg: dict[str, Any]) -> list[str]:
+    """Return the forcing_height error messages ``validate_config`` reports."""
+    report = supy.validate_config(
+        copy.deepcopy(cfg), mode="dev", forcing="off", science_fixes="off"
+    )
+    return [
+        f["message"]
+        for f in report.findings
+        if f["rule_id"] == "forcing_height" and f["severity"] == "ERROR"
+    ]
+
+
+def _rsl_land_cover(cfg: dict[str, Any], **sfr: float) -> dict[str, Any]:
+    """Set every surface fraction of site 0, zero for those not named."""
+    lc = cfg["sites"][0]["properties"]["land_cover"]
+    for surf in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"):
+        lc[surf]["sfr"] = {"value": sfr.get(surf, 0.0)}
+    cfg["model"]["physics"]["stability"] = {"value": 3}
+    return lc
+
+
+def test_rsl_activation_uses_single_precision_kernel_thresholds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PAI just under float32(0.68) activates RSL, as in the kernel (#2836).
+
+    With ``bldgs.sfr=0.544`` and ``evetr.sfr=0.2`` the kernel's PAI is
+    0.6800000014 (evergreen porosity float32(0.32)), below float32(0.68), so
+    RSL runs with ``zH_RSL = 16 m`` and ``z = 15 m`` breaks the kernel's
+    ``z > zH_RSL`` guard (error 119).
+    """
+    clear_simulation_validation_cache()
+    cfg = _load_sample_dict()
+    lc = _rsl_land_cover(cfg, paved=0.256, bldgs=0.544, evetr=0.2)
+    lc["bldgs"]["bldgh"] = {"value": 10.0}
+    lc["evetr"]["height_evergreen_tree"] = {"value": 40.0}
+    cfg["sites"][0]["properties"]["z"] = {"value": 15.0}
+    cfg["model"]["physics"]["roughness_sublayer"] = {"value": 2}
+
+    errors = _forcing_height_errors(cfg)
+    assert any("zH_RSL=16.00" in msg for msg in errors), errors
+
+    # Evergreen trees alone at the lower bound: PAI is 0.1000000025 with the
+    # kernel's float32(0.32) porosity, above float32(0.1), so RSL runs; with
+    # porosity 0.32 in double it would be 0.1000000015, at the bound, and off.
+    cfg_low = _load_sample_dict()
+    lc_low = _rsl_land_cover(cfg_low, paved=0.8529411743, evetr=0.1470588257)
+    lc_low["evetr"]["height_evergreen_tree"] = {"value": 30.0}
+    cfg_low["sites"][0]["properties"]["z"] = {"value": 25.0}
+    cfg_low["model"]["physics"]["roughness_sublayer"] = {"value": 2}
+    errors_low = _forcing_height_errors(cfg_low)
+    assert any("zH_RSL=30.00" in msg for msg in errors_low), errors_low
+
+    # PAI 0.100000001 lies between 0.1 and float32(0.1): the kernel keeps MOST,
+    # so the 25 m canopy of buildings (10 m) and bare deciduous trees (40 m,
+    # porosity 0) does not bind z = 21 m.
+    cfg_off = _load_sample_dict()
+    lc_off = _rsl_land_cover(
+        cfg_off, paved=0.899999999, bldgs=0.05, dectr=0.050000001
+    )
+    lc_off["bldgs"]["bldgh"] = {"value": 10.0}
+    lc_off["dectr"]["height_deciduous_tree"] = {"value": 40.0}
+    cfg_off["sites"][0]["initial_states"]["dectr"]["porosity_id"] = {"value": 0.0}
+    cfg_off["sites"][0]["properties"]["z"] = {"value": 21.0}
+    cfg_off["model"]["physics"]["roughness_sublayer"] = {"value": 2}
+    assert _forcing_height_errors(cfg_off) == []
+
+    rust_calls: list[int] = []
+    _stub_run_backend(monkeypatch, rust_calls)
+    with pytest.raises(ValueError, match=r"zH_RSL|forcing_height"):
+        _make_stubbed_sim(cfg).run(_validate_forcing=False)
+    assert rust_calls == []
+
+
+def test_rsl_omitted_porosity_id_uses_state_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Omitted ``porosity_id`` takes the state default in raw YAML and ``run()`` alike (#2836).
+
+    With the default 0.2: PAI 0.6, ``zH_RSL = 23.33 m``, so ``z = 21 m`` fails.
+    The old fallback to ``porosity_min_deciduous`` (0.6 here) gave 20 m and passed.
+    """
+    clear_simulation_validation_cache()
+    cfg = _load_sample_dict()
+    lc = _rsl_land_cover(cfg, paved=0.3, bldgs=0.2, dectr=0.5)
+    lc["bldgs"]["bldgh"] = {"value": 10.0}
+    lc["dectr"]["height_deciduous_tree"] = {"value": 30.0}
+    lc["dectr"]["porosity_min_deciduous"] = {"value": 0.6}
+    lc["dectr"]["porosity_max_deciduous"] = {"value": 0.9}
+    cfg["sites"][0]["initial_states"]["dectr"].pop("porosity_id")
+    cfg["sites"][0]["properties"]["z"] = {"value": 21.0}
+    cfg["model"]["physics"]["roughness_sublayer"] = {"value": 2}
+
+    errors = _forcing_height_errors(cfg)
+    assert any("zH_RSL=23.33" in msg for msg in errors), errors
+
+    rust_calls: list[int] = []
+    _stub_run_backend(monkeypatch, rust_calls)
+    with pytest.raises(ValueError, match=r"zH_RSL=23.33"):
+        _make_stubbed_sim(cfg).run(_validate_forcing=False)
+    assert rust_calls == []
+
+
+def test_forced_rsl_without_canopy_keeps_two_metre_floor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Forced RSL with no buildings or trees still needs ``z > 2 m`` (#2836)."""
+    clear_simulation_validation_cache()
+    cfg = _load_sample_dict()
+    _rsl_land_cover(cfg, paved=0.5, grass=0.5)
+    cfg["sites"][0]["properties"]["z"] = {"value": 1.5}
+    cfg["model"]["physics"]["roughness_sublayer"] = {"value": 1}
+
+    errors = _forcing_height_errors(cfg)
+    assert any("zH_RSL=2.00" in msg for msg in errors), errors
+
+    rust_calls: list[int] = []
+    _stub_run_backend(monkeypatch, rust_calls)
+    with pytest.raises(ValueError, match=r"zH_RSL|forcing_height"):
+        _make_stubbed_sim(cfg).run(_validate_forcing=False)
+    assert rust_calls == []
+
+    # Under the automatic choice (roughness_sublayer=2) PAI == 0 keeps MOST.
+    cfg_auto = copy.deepcopy(cfg)
+    cfg_auto["model"]["physics"]["roughness_sublayer"] = {"value": 2}
+    assert _forcing_height_errors(cfg_auto) == []

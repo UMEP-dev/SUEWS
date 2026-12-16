@@ -288,8 +288,8 @@ def test_phase_c_runs_single_pydantic_pass_and_emits_schema_version_default(
     assert calls == 1
     assert not phase_report.has_errors
     assert any(
-        issue.code == "default_applied"
-        and issue._internal_code == "C.DEFAULT_APPLIED.SCHEMA_VERSION"
+        issue.rule_id == "default_applied"
+        and issue.code == "field.default_applied"
         and "schema_version" in issue.message
         and issue.severity == SEVERITY_INFO
         for issue in phase_report.issues
@@ -428,7 +428,7 @@ def test_phase_c_extra_forbidden_emits_drift_hint_in_single_pass(
     hint_issues = [
         i
         for i in result.issues
-        if i.code == "pydantic_model" and i._internal_code == "C.SCHEMA_DRIFT_HINT"
+        if i.rule_id == "pydantic_model" and i.code == "validator.schema_drift_hint"
     ]
     assert len(hint_issues) == 1
     assert hint_issues[0].severity == SEVERITY_INFO
@@ -514,7 +514,7 @@ def test_installed_cli_phase_c_drift_hint_outer_boundary(
     drift_issues = [
         i
         for i in report_json["findings"]
-        if i["code"] == "pydantic_model"
+        if i["rule_id"] == "pydantic_model"
         and i["severity"] == SEVERITY_INFO
         and i.get("yaml_path") == "schema_version"
     ]
@@ -539,6 +539,7 @@ def test_applied_updates_renderer_preserves_old_and_new_values() -> None:
 
     adj = ScientificAdjustment(
         parameter="initial_states.paved.temperature",
+        code="initial_state.temperature_from_forcing",
         old_value=10.0,
         new_value=14.5,
         reason="Initialised from CRU TS4.06 mean air temperature",

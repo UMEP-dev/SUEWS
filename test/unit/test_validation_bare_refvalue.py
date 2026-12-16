@@ -758,7 +758,9 @@ def test_rules_registry_isolates_a_crashing_rule(monkeypatch):
 
     results = registry.run_validation()
 
-    crashed = [r for r in results if r.code == "VALIDATOR.RULE_FAILED.BOOM"]
+    crashed = [
+        r for r in results if r.code == "validator.rule_failed" and r.rule_id == "boom"
+    ]
     assert len(crashed) == 1
     assert crashed[0].status == "ERROR"
     assert "rule 'boom'" in crashed[0].message
@@ -798,8 +800,8 @@ def test_adjustment_pipeline_isolates_a_crashing_step(monkeypatch):
         data, "2020-01-01", 2020, errors=errors
     )
 
-    assert [e.code for e in errors] == [
-        "VALIDATOR.RULE_FAILED.LAND_COVER_FRACTION_FIX"
+    assert [(e.code, e.rule_id) for e in errors] == [
+        ("validator.rule_failed", "land_cover_fraction_fix")
     ]
     assert updated["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] == pytest.approx(1.0)
     assert {a.parameter for a in adjustments} >= {

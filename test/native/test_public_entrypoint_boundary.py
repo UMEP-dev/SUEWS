@@ -238,7 +238,7 @@ def test_public_phase_c_and_dry_run_reject_land_cover_sum_drift(
     c_report = supy.validate_config(bad_path, forcing="off")
     assert not c_report.is_valid
     assert any(
-        i.code in {"land_cover", "land_cover_sum_kernel"}
+        i.rule_id in {"land_cover", "land_cover_sum_kernel"}
         and "Surface fractions sum to" in i.message
         for i in c_report.errors
     ), c_report.errors
@@ -276,7 +276,7 @@ def test_public_phase_c_and_dry_run_reject_land_cover_sum_drift(
     assert "phases" not in staged_env["data"]["validation_report"]
     staged_issues = staged_env["data"]["validation_report"]["findings"]
     assert any(
-        issue["code"] in {"land_cover", "land_cover_sum_kernel"}
+        issue["rule_id"] in {"land_cover", "land_cover_sum_kernel"}
         and "Surface fractions sum to" in issue["message"]
         for issue in staged_issues
     ), staged_issues

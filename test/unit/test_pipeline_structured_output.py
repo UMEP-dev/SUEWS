@@ -76,7 +76,7 @@ def test_unified_validator_emits_structured_pydantic_errors_for_bad_config(tmp_p
     assert payload["overall_status"] == "FAILED"
     assert "phases" not in payload
     pydantic_findings = [
-        f for f in payload["findings"] if f["code"] == "pydantic_model"
+        f for f in payload["findings"] if f["rule_id"] == "pydantic_model"
     ]
     assert pydantic_findings, "Expected at least one pydantic_model finding"
     assert all("legacy_code" not in f and "phase" not in f for f in pydantic_findings)

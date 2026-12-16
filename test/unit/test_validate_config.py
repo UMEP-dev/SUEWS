@@ -414,6 +414,7 @@ def test_site_longitude_normal_pipeline(
     assert "sites[0].properties.lon changed to sites[0].properties.lng" not in report
     assert "A.INPUT.AMBIGUOUS_LONGITUDE" not in report
     assert "A.PIPELINE.EXCEPTION" not in report
+    assert "validator.internal_error" not in {f["code"] for f in findings}
     if entry != "orchestrator":
         assert envelope["data"]["validation_report"] == sidecar
 
@@ -426,14 +427,14 @@ def test_site_longitude_normal_pipeline(
         authored_key = "lng" if spelling == "canonical-invalid" else "lon"
         if stops_at_b:
             assert any(
-                issue["code"] == "geographic"
+                issue["rule_id"] == "geographic"
                 and issue["severity"] == "ERROR"
                 and issue["yaml_path"] == "sites[0].properties.lng"
                 for issue in findings
             )
             if authored_key == "lon":
                 assert any(
-                    issue["code"] == "schema_completeness"
+                    issue["rule_id"] == "schema_completeness"
                     and issue["yaml_path"] == "sites[0].properties.lon"
                     for issue in findings
                 )
@@ -448,7 +449,7 @@ def test_site_longitude_normal_pipeline(
             assert authored_issues, findings
             if authored_key == "lon":
                 assert any(
-                    issue["code"] == "pydantic_model"
+                    issue["rule_id"] == "pydantic_model"
                     for issue in authored_issues
                 )
             assert f"properties.{authored_key}" in report
@@ -891,7 +892,7 @@ def _expected_forcing_on_verdict() -> str:
 # Phase B is valid with exactly this one warning.
 # The dry run reports the full run's warnings with no filter of its own
 # (gh#2680): the two surfaces the sample leaves at zero fraction, and the FAI.
-_SAMPLE_GEOMETRY_WARNING_CODES = [
+_SAMPLE_GEOMETRY_WARNING_RULES = [
     "land_cover",
     "land_cover",
     "morphology",
@@ -906,8 +907,8 @@ _SAMPLE_GEOMETRY_LEGACY_CODES = [
 def _assert_sample_geometry_warning_only(envelope: dict) -> None:
     """Assert a dry-run envelope of the bundled sample carries only its advisories."""
     assert envelope["status"] == "warning"
-    assert [w["issue_code"] for w in envelope["warnings"]] == (
-        _SAMPLE_GEOMETRY_WARNING_CODES
+    assert [w["rule_id"] for w in envelope["warnings"]] == (
+        _SAMPLE_GEOMETRY_WARNING_RULES
     )
 
 
@@ -987,7 +988,7 @@ def test_public_validate_dry_run_reports_field_reason_without_writes(
     """Exercise the public command in-process, including its ordinary renderer."""
     path = public_validator_sample
     payload = _load_sample_dict()
-    expected_path = expected_reason = expected_code = None
+    expected_path = expected_reason = expected_rule = None
     # The dry run reports the engine's model check (gh#2680).
     if case == "bad-tstep":
         payload["model"]["control"]["tstep"] = "not an integer"
@@ -995,12 +996,12 @@ def test_public_validate_dry_run_reports_field_reason_without_writes(
         expected_reason = (
             "Input should be a valid integer, unable to parse string as an integer"
         )
-        expected_code = "pydantic_model"
+        expected_rule = "pydantic_model"
     elif case == "unknown-property":
         payload["sites"][0]["properties"]["unknown_extra"] = 42
         expected_path = "sites[0].properties.unknown_extra"
         expected_reason = "Extra inputs are not permitted"
-        expected_code = "pydantic_model"
+        expected_rule = "pydantic_model"
     if case != "valid":
         _write_yaml(path, payload)
     # Existing generated files must also remain unchanged in read-only mode.
@@ -1038,7 +1039,7 @@ def test_public_validate_dry_run_reports_field_reason_without_writes(
             assert any(
                 issue["schema_path"] == expected_path
                 and issue["message"] == expected_reason
-                and issue["issue_code"] == expected_code
+                and issue["rule_id"] == expected_rule
                 and issue["severity"] == "ERROR"
                 for issue in envelope["errors"]
             ), envelope["errors"]
@@ -1093,7 +1094,7 @@ def test_public_validate_normal_sample_preserves_sources(
         assert envelope["status"] == "warning"
         assert all("phase" not in warning for warning in envelope["warnings"])
         assert any(
-            warning["code"] == "land_cover"
+            warning["rule_id"] == "land_cover"
             and "evetr" in warning.get("message", "").lower()
             for warning in envelope["warnings"]
         )
@@ -1428,7 +1429,7 @@ def test_validate_flat_stebbs_form_refused_as_loader_refuses(tmp_path: Path) -> 
     assert not is_valid
     # The model check names the key by its path (gh#2680).
     assert any(
-        e.get("issue_code") == "pydantic_model"
+        e.get("rule_id") == "pydantic_model"
         and "capacitance" in (e.get("schema_path") or "")
         for e in errors
     ), errors
@@ -1587,7 +1588,7 @@ def test_validate_abc_malformed_input_envelope(tmp_path, content, mode):
         for rec in report.get("rule_evaluations", ())
     )
     assert report["overall_status"] == "FAILED"
-    assert any(issue["code"] == "pydantic_model" for issue in findings)
+    assert any(issue["rule_id"] == "pydantic_model" for issue in findings)
     text = Path(data["report_file"]).read_text(encoding="utf-8")
     assert all(
         issue["message"] in text
@@ -1975,7 +1976,7 @@ def test_validate_sidecar_includes_non_error_info_messages(tmp_path: Path) -> No
 
     all_issues = payload["findings"]
     assert any(
-        i["code"] == "schema_completeness"
+        i["rule_id"] == "schema_completeness"
         and "emission_factor_co2_fuel" in (i.get("yaml_path") or "")
         and i["severity"] != "ERROR"
         for i in all_issues
@@ -2024,9 +2025,9 @@ def test_validate_sidecar_keeps_info_alongside_errors(tmp_path: Path) -> None:
     payload = json.loads((tmp_path / "report_bad.json").read_text(encoding="utf-8"))
     assert payload["overall_status"] == "FAILED"
     all_issues = payload["findings"]
-    assert any(i["code"] == "pydantic_model" for i in all_issues), all_issues
+    assert any(i["rule_id"] == "pydantic_model" for i in all_issues), all_issues
     assert any(
-        i["code"] == "schema_completeness"
+        i["rule_id"] == "schema_completeness"
         and "emission_factor_co2_fuel" in (i.get("yaml_path") or "")
         for i in all_issues
     ), all_issues
@@ -2176,7 +2177,7 @@ def test_validate_forcing_file_null_is_a_warning(
     result = CliRunner().invoke(validate_cli, [str(config_path)])
 
     assert result.exit_code == exit_code, result.output
-    found = [(i["code"], i["severity"]) for i in _forcing_issues(tmp_path)]
+    found = [(i["rule_id"], i["severity"]) for i in _forcing_issues(tmp_path)]
     assert found == expected, found
 
 
@@ -2511,7 +2512,9 @@ def test_abc_reports_a_crashing_phase_b_rule(tmp_path: Path, monkeypatch) -> Non
     findings = report["findings"]
     crashed = [
         issue for issue in findings
-        if issue["code"] == "boom" and issue["severity"] == "ERROR"
+        if issue["rule_id"] == "boom"
+        and issue["code"] == "validator.rule_failed"
+        and issue["severity"] == "ERROR"
     ]
     assert len(crashed) == 1
     assert crashed[0]["verdict"] == "incomplete"
@@ -2521,7 +2524,7 @@ def test_abc_reports_a_crashing_phase_b_rule(tmp_path: Path, monkeypatch) -> Non
         for rec in report.get("rule_evaluations", ())
     )
     # The registered rules still ran alongside the faulty one.
-    assert any(issue["code"] == "land_cover" for issue in findings)
+    assert any(issue["rule_id"] == "land_cover" for issue in findings)
 
 
 def test_dry_run_forcing_on_format_json_emits_pure_json_stdout(
@@ -2865,7 +2868,7 @@ def test_validate_single_file_reports_engine_findings(tmp_path: Path) -> None:
         ErrorCode.TYPE_ERROR,
         ErrorCode.INVALID_VALUE,
     }
-    assert {err.details["issue_code"] for err in tstep} == {"pydantic_model"}
+    assert {err.details["rule_id"] for err in tstep} == {"pydantic_model"}
     assert all("legacy_code" not in err.details for err in tstep)
     assert all("phase" not in err.details for err in tstep)
 
@@ -2882,8 +2885,8 @@ def test_validate_single_file_fills_the_callers_warnings(tmp_path: Path) -> None
 
     assert is_valid, [err.to_dict() for err in errors]
     assert all(isinstance(warn, dict) for warn in warnings)
-    assert sorted(warn["issue_code"] for warn in warnings) == sorted(
-        _SAMPLE_GEOMETRY_WARNING_CODES
+    assert sorted(warn["rule_id"] for warn in warnings) == sorted(
+        _SAMPLE_GEOMETRY_WARNING_RULES
     )
 
 
@@ -2963,7 +2966,7 @@ def test_dry_run_reports_an_engine_that_could_not_finish(
 
     bad = tmp_path / "recursive.yml"
     bad.write_text(_RECURSIVE_ALIAS, encoding="utf-8")
-    expected = "invalid_document"
+    expected = "document.invalid"
     if engine_failure:
         validate = engine.validate_for_publication
 
@@ -2973,7 +2976,7 @@ def test_dry_run_reports_an_engine_that_could_not_finish(
             return validate(path, **kwargs)
 
         monkeypatch.setattr(engine, "validate_for_publication", fail_one)
-        expected = "validation_incomplete"
+        expected = "validator.internal_error"
 
     good = tmp_path / "sample.yml"
     _write_yaml(good, _load_sample_dict())

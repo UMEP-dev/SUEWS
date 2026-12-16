@@ -133,7 +133,7 @@ def test_rsl_kernel_reports_missing_faibldg() -> None:
         "KCL: for rsl_method=2 and bldgs.sfr=0.38, bldgs.faibldg must be set"
     ]
     assert violations[0].parameter == "sites[0].properties.land_cover.bldgs.faibldg"
-    assert violations[0].code == "PHYSICS.RSL_BUILDING_FRONTAL_AREA"
+    assert violations[0].code == "field.needed_by_scheme"
 
 
 @pytest.mark.parametrize(
@@ -268,7 +268,7 @@ def test_scheme_fields_kernel_refuses_null_active_field() -> None:
     (violation,) = check_physics_scheme_fields(
         {"control_ehc_stability": None}, {"control_ehc_stability": True}
     )
-    assert violation.code == "PHYSICS.SCHEME_FIELD_NULL"
+    assert violation.code == "field.needed_by_scheme"
     assert violation.message == (
         "model.physics.control_ehc_stability cannot be null when its owning "
         "scheme is active"
@@ -281,7 +281,7 @@ def test_scheme_fields_kernel_refuses_non_finite_inactive_field(value) -> None:
         {"resistance_ehc_indoor_roof": value},
         {"resistance_ehc_indoor_roof": False},
     )
-    assert violation.code == "PHYSICS.SCHEME_FIELD_NON_FINITE"
+    assert violation.code == "value.not_finite"
     assert violation.message.endswith("must be finite")
 
 
@@ -373,15 +373,15 @@ def test_critical_null_pipeline_and_model_share_kernel() -> None:
     data = _sample()
     _null_stability(data)
     issues = collect_critical_physics_issues(data)
-    assert [(i._internal_code, i.yaml_path) for i in issues] == [
-        ("C.CRITICAL_PARAM.STABILITY", "model.physics.stability")
+    assert [(i.rule_id, i.code, i.yaml_path) for i in issues] == [
+        ("critical_physics_nulls", "field.needed_by_scheme", "model.physics.stability")
     ]
 
     missing = _sample()
     _physics(missing).pop("stability")
     missing_issues = collect_critical_physics_issues(missing)
-    assert [i.code for i in missing_issues] == ["critical_physics_nulls"]
-    assert [i._internal_code for i in missing_issues] == ["C.MISSING_PARAM.STABILITY"]
+    assert [i.rule_id for i in missing_issues] == ["critical_physics_nulls"]
+    assert [i.code for i in missing_issues] == ["field.needed_by_scheme"]
     assert collect_critical_physics_issues(missing, check_missing=False) == []
 
     assert collect_critical_physics_issues(_sample()) == []
@@ -395,7 +395,7 @@ def test_critical_null_pipeline_and_model_share_kernel() -> None:
 _CASES: dict[str, dict[str, Any]] = {
     "rsl_building_frontal_area": {
         "reports": _drop_faibldg,
-        "code": "PHYSICS.RSL_BUILDING_FRONTAL_AREA",
+        "code": "field.needed_by_scheme",
         "not_applicable": lambda d: _physics(d).__setitem__(
             "roughness_sublayer", "most"
         ),
@@ -403,12 +403,12 @@ _CASES: dict[str, dict[str, Any]] = {
     "dyohm_storage_inputs": {
         "reports": _building_dyohm_zero_lambda_c,
         "quiet": _building_dyohm,
-        "code": "PHYSICS.DYOHM_LAMBDA_C_POSITIVE",
+        "code": "value.out_of_range",
         "not_applicable": None,
     },
     "physics_scheme_fields_present": {
         "reports": _ehc_null_stability_control,
-        "code": "PHYSICS.SCHEME_FIELD_NULL",
+        "code": "field.needed_by_scheme",
         "not_applicable": lambda d: _physics(d).__setitem__("storage_heat", "observed"),
     },
 }
@@ -422,7 +422,7 @@ def test_rule_applies_reports(rule_id: str) -> None:
     assert record["status"] == "completed", record
     assert record["blocks"] is True, record
     assert any(
-        i.rule_id == rule_id and i._internal_code == case["code"] for i in report.errors
+        i.rule_id == rule_id and i.code == case["code"] for i in report.errors
     ), report.issues
 
 
@@ -464,10 +464,10 @@ def test_critical_physics_nulls_reports_and_stays_quiet() -> None:
         ]
     )
     assert [
-        (i._internal_code, i.yaml_path)
+        (i.code, i.yaml_path)
         for i in report.issues
         if i.rule_id == "critical_physics_nulls"
-    ] == [("C.MISSING_PARAM.STABILITY", "model.physics.stability")]
+    ] == [("field.needed_by_scheme", "model.physics.stability")]
     assert _record(report, "critical_physics_nulls")["blocks"] is True
 
     quiet = _validate()
@@ -498,7 +498,7 @@ def test_document_nonfinite_resistance(method):
         )
 
     report = _validate(mutate)
-    assert any(i._internal_code == "PHYSICS.SCHEME_FIELD_NON_FINITE" for i in report.issues)
+    assert any(i.code == "value.not_finite" for i in report.issues)
 
 
 def test_document_rsl_default_fraction():
@@ -507,7 +507,7 @@ def test_document_rsl_default_fraction():
         del _props(data)["land_cover"]["bldgs"]["sfr"]
 
     assert any(
-        i._internal_code == "PHYSICS.RSL_BUILDING_FRONTAL_AREA" for i in _validate(mutate).issues
+        i.code == "field.needed_by_scheme" for i in _validate(mutate).issues
     )
 
 
@@ -528,8 +528,8 @@ def test_document_critical_null_text():
     (issue,) = collect_critical_physics_issues(data)
     assert issue.message == critical_physics_null_message("stability")
     assert issue.yaml_path == "model.physics.stability"
-    assert issue.code == "critical_physics_nulls"
-    assert issue._internal_code == "C.CRITICAL_PARAM.STABILITY"
+    assert issue.rule_id == "critical_physics_nulls"
+    assert issue.code == "field.needed_by_scheme"
 
 
 def _r4_default_bldgs(state: str) -> Callable[[dict[str, Any]], None]:

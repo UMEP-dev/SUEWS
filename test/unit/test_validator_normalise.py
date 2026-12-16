@@ -143,7 +143,7 @@ def test_validate_refuses_flat_switch_beside_nested_stebbs() -> None:
     report = validate_config(_sample_with_nested_and_flat_setpoint(), mode="dev")
     assert report.verdict == "cannot_run"
     assert any(
-        i.code == "spelling_clash"
+        i.rule_id == "spelling_clash"
         and "setpoint" in str(i.yaml_path)
         and "stebbs.setpoint" in i.message
         for i in report.errors
@@ -192,7 +192,7 @@ def test_model_check_after_the_scientific_check_sees_the_block_as_given() -> Non
         continue_on_error=True,
     )
     assert any(
-        i.code == "pydantic_model" and "Extra inputs are not permitted" in i.message
+        i.rule_id == "pydantic_model" and "Extra inputs are not permitted" in i.message
         for i in report.errors
     ), report.errors
     assert report.verdict not in {"config_runnable", "run_ready"}

@@ -80,8 +80,8 @@ def _config(*, bad_scheme: bool = False, sfr_off: bool = False) -> dict[str, Any
     return cfg
 
 
-def _codes(report) -> list[str]:
-    return [issue.code for phase in report.phases for issue in phase.issues]
+def _rule_ids(report) -> list[str]:
+    return [issue.rule_id for phase in report.phases for issue in phase.issues]
 
 
 def _records(report) -> list[dict[str, Any]]:
@@ -94,16 +94,19 @@ def test_rule_reading_an_invalid_scheme_is_skipped_not_failed() -> None:
     report = validate_config(_config(bad_scheme=True))
 
     # ASSERT
-    codes = _codes(report)
-    raw_codes = [issue._internal_code for phase in report.phases for issue in phase.issues]
-    assert not [c for c in raw_codes if c.startswith("VALIDATOR.RULE_FAILED.")]
+    rule_ids = _rule_ids(report)
+    issues = [issue for phase in report.phases for issue in phase.issues]
+    assert not [i for i in issues if i.code == "validator.rule_failed"]
     blocked = [r for r in _records(report) if r.get("blocked_by")]
     assert blocked, "no rule recorded as skipped over the invalid field"
     for record in blocked:
         assert record["status"] == "skipped"
         assert record["blocked_by"] == [INVALID_FIELD]
-        assert record["rule_id"] in codes
-        assert f"VALIDATOR.RULE_SKIPPED.{record['rule_id']}".upper() in raw_codes
+        assert record["rule_id"] in rule_ids
+        assert any(
+            i.rule_id == record["rule_id"] and i.code == "validator.rule_skipped"
+            for i in issues
+        )
     field_errors = [
         issue
         for phase in report.phases
@@ -122,7 +125,7 @@ def test_skip_notice_names_the_field_and_does_not_block() -> None:
         issue
         for phase in report.phases
         for issue in phase.issues
-        if issue._internal_code.startswith("VALIDATOR.RULE_SKIPPED.")
+        if issue.code == "validator.rule_skipped"
     ]
     assert notices
     for notice in notices:
@@ -137,16 +140,16 @@ def test_default_collects_issues_from_every_check(continue_on_error) -> None:
     report = validate_config(_config(bad_scheme=True, sfr_off=True), **kwargs)
 
     assert [p.phase for p in report.phases] == ["A", "B", "C"]
-    codes = _codes(report)
-    assert "land_cover" in codes
+    rule_ids = _rule_ids(report)
+    assert "land_cover" in rule_ids
     assert any(
-        issue.code == "land_cover"
-        and issue._internal_code == "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"
+        issue.rule_id == "land_cover"
+        and issue.code == "land_cover.fraction_sum"
         for issue in report.errors
     )
     by_phase = {
         phase.phase: {
-            issue.code
+            issue.rule_id
             for issue in phase.issues
             if issue.severity == "ERROR" and issue.yaml_path == INVALID_FIELD
         }
@@ -168,7 +171,7 @@ def test_an_invalid_nested_stebbs_selector_is_named_at_its_own_path() -> None:
         issue.yaml_path
         for phase in report.phases
         for issue in phase.issues
-        if issue.code == "invalid_field_value"
+        if issue.rule_id == "invalid_field_value"
     }
     assert paths == {"model.physics.stebbs.setpoint"}
     blocked = {
@@ -194,7 +197,7 @@ def test_an_invalid_stebbs_capacitance_is_named_as_written() -> None:
         issue.yaml_path
         for phase in report.phases
         for issue in phase.issues
-        if issue.code == "invalid_field_value"
+        if issue.rule_id == "invalid_field_value"
     }
     assert paths == {path}
     blocked = {
@@ -224,14 +227,14 @@ def test_an_invalid_selector_does_not_hide_the_land_cover_findings() -> None:
 
     report = validate_config(cfg)
 
-    codes = _codes(report)
-    assert "land_cover" in codes
+    rule_ids = _rule_ids(report)
+    assert "land_cover" in rule_ids
     assert any(
-        issue.code == "land_cover"
-        and issue._internal_code == "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"
+        issue.rule_id == "land_cover"
+        and issue.code == "land_cover.fraction_sum"
         for issue in report.errors
     )
-    assert "invalid_field_value" in codes
+    assert "invalid_field_value" in rule_ids
 
 
 def _missing_drainage(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -254,13 +257,13 @@ def test_an_unrelated_error_does_not_hide_the_engine_contract(tmp_path) -> None:
     )
 
     report = validate_config(path, forcing="on")
-    codes = [issue.code for issue in report.errors]
-    assert "forcing_data" in codes
-    contract = [i for i in report.errors if i.code == "drainage_blocks_present"]
+    rule_ids = [issue.rule_id for issue in report.errors]
+    assert "forcing_data" in rule_ids
+    contract = [i for i in report.errors if i.rule_id == "drainage_blocks_present"]
     assert contract and "storage_drain_params" in contract[0].message
 
     stopped = validate_config(path, forcing="on", continue_on_error=False)
-    assert [i.code for i in stopped.errors] == ["forcing_data"]
+    assert [i.rule_id for i in stopped.errors] == ["forcing_data"]
 
 
 # Every place a value can be written twice, as (place to keep, place to
@@ -381,16 +384,17 @@ def test_no_fold_refuses_two_places_with_a_plain_value_error() -> None:
     assert plain == []
 
 
-# The codes each check used to repeat a clash under.
-_REPEATS = {
-    "A.PIPELINE.NORMALISATION_ERROR",
-    "INITIALIZATION.MODEL_CONTROL",
-    "C.PYDANTIC.VALUE_ERROR",
-}
+def _is_repeat(issue) -> bool:
+    """True for the findings each check used to repeat a clash as."""
+    return (
+        issue.code == "document.normalisation_failed"
+        or (issue.category == "INITIALIZATION" and issue.yaml_path == "model.control")
+        or (issue.rule_id == "pydantic_model" and issue.code == "value.invalid")
+    )
 
 
 def _clash_issues(report) -> list:
-    return [i for i in report.errors if i.code == "spelling_clash"]
+    return [i for i in report.errors if i.rule_id == "spelling_clash"]
 
 
 def _other_errors(report) -> list[tuple[str, str | None, str]]:
@@ -429,10 +433,10 @@ def _assert_each_clash_once_beside_the_other_faults(report, cases, without) -> N
             assert sorted(listed) == sorted(
                 path.removeprefix("model.physics.") for path in [_OHM, *ohm]
             )
-    assert {i.code for i in clashes} == {"spelling_clash"}
+    assert {i.rule_id for i in clashes} == {"spelling_clash"}
     for clash in clashes:
         assert [i for i in report.errors if clash.message in i.message] == [clash]
-    assert not _REPEATS & {issue._internal_code for issue in report.errors}
+    assert not [issue for issue in report.errors if _is_repeat(issue)]
     # Every other check ran and found exactly what it finds without the clash.
     assert _other_errors(report) == _other_errors(without)
     assert [p.phase for p in report.phases] == [p.phase for p in without.phases]
@@ -483,7 +487,7 @@ def test_other_faults_beside_a_clash_are_all_reported(
     )
 
     _assert_each_clash_once_beside_the_other_faults(report, [case], without)
-    assert "forcing_data" in {i.code for i in report.errors}
+    assert "forcing_data" in {i.rule_id for i in report.errors}
     [clash] = _clash_issues(report)
     assert clash.message == str(_loader_refusal(_clash_config(case)))
     paths = {i.yaml_path for i in report.errors}
@@ -547,10 +551,11 @@ def test_a_spelling_clash_is_reported_once_beside_a_missing_forcing_file_by_the_
     _assert_each_message_once(errors, [message])
     [clash] = [e for e in errors if message in e.get("message", "")]
     assert (clash.get(code_key), clash.get(path_key)) == (
-        "spelling_clash",
+        "field.spelling_clash",
         remove,
     )
-    assert not any(e.get(code_key) == "pydantic_model" for e in errors)
+    assert clash.get("rule_id") == "spelling_clash"
+    assert not any(e.get("rule_id") == "pydantic_model" for e in errors)
 
 
 @_COMMAND_ROUTES
@@ -569,7 +574,7 @@ def test_every_clash_in_one_file_is_named_once_by_the_command(
         assert sorted(
             e.get("yaml_path")
             for e in errors
-            if e.get("code") == "spelling_clash"
+            if e.get("rule_id") == "spelling_clash"
         ) == _expected_clash_paths(_CLASH_CASES)
 
 
@@ -609,10 +614,10 @@ def test_stopping_at_the_first_failure_stops_after_the_clash(tmp_path) -> None:
     collected = validate_config(path, forcing="off", continue_on_error=True)
 
     assert [p.phase for p in stopped.phases] == ["A"]
-    assert [(i.code, i.yaml_path) for i in stopped.errors] == [
+    assert [(i.rule_id, i.yaml_path) for i in stopped.errors] == [
         ("spelling_clash", case[1])
     ]
-    assert "geographic" in [i.code for i in collected.errors]
+    assert "geographic" in [i.rule_id for i in collected.errors]
 
 
 def _restricted_clash_file(tmp_path):
@@ -633,9 +638,9 @@ def test_a_policy_stop_lists_the_clash_beside_the_policy_error(
 
     report = validate_config(path, continue_on_error=False, write_outputs=write_outputs)
 
-    codes = [issue.code for issue in report.errors]
-    assert "experimental_features" in codes
-    assert [(i.code, i.yaml_path) for i in _clash_issues(report)] == [
+    rule_ids = [issue.rule_id for issue in report.errors]
+    assert "experimental_features" in rule_ids
+    assert [(i.rule_id, i.yaml_path) for i in _clash_issues(report)] == [
         ("spelling_clash", _CLASH_CASES[0][1])
     ]
 
@@ -650,10 +655,10 @@ def test_written_run_stopped_by_policy_reports_entry_clash(
         path, continue_on_error=False, write_outputs=True
     )
 
-    codes = [issue.code for issue in report.errors]
-    assert "experimental_features" in codes
+    rule_ids = [issue.rule_id for issue in report.errors]
+    assert "experimental_features" in rule_ids
     assert len(_clash_issues(report)) == 1
-    assert _clash_issues(report)[0].code == "spelling_clash"
+    assert _clash_issues(report)[0].rule_id == "spelling_clash"
 
 
 def _two_snow_values(tmp_path, kept: Any, removed: Any | None):
@@ -684,7 +689,7 @@ def _command_errors_json(path, *extra: str) -> list[tuple[Any, Any]]:
     return errors
 
 
-_SNOW_CLASH = ("spelling_clash", "model.physics.snow_use")
+_SNOW_CLASH = ("field.spelling_clash", "model.physics.snow_use")
 
 
 @pytest.mark.parametrize(
@@ -797,7 +802,7 @@ def test_a_clash_the_entry_does_not_list_is_still_reported(
     assert not _clash_issues(report)
     structure = [p for p in report.phases if p.phase == "A"][0]
     assert [
-        i.code
+        i.rule_id
         for i in structure.issues
         if i.severity == "ERROR" and message in i.message
     ] == ["normalisation_error"]
@@ -822,10 +827,10 @@ def test_a_checkpoint_does_not_hide_the_engine_contract(tmp_path) -> None:
 
     report = validate_config(path, forcing="on", checkpoint=checkpoint)
 
-    codes = [issue.code for issue in report.errors]
-    assert "forcing_data" in codes
-    assert "restart_readiness" in codes
-    contract = [i for i in report.errors if i.code == "drainage_blocks_present"]
+    rule_ids = [issue.rule_id for issue in report.errors]
+    assert "forcing_data" in rule_ids
+    assert "restart_readiness" in rule_ids
+    contract = [i for i in report.errors if i.rule_id == "drainage_blocks_present"]
     assert len(contract) == 1
     assert "storage_drain_params" in contract[0].message
 
@@ -881,15 +886,19 @@ def test_the_engine_contract_does_not_repeat_a_reported_error() -> None:
     """When the engine contract fails on an error already reported, it adds nothing."""
     report = validate_config(_missing_drainage(_config(sfr_off=True)))
 
-    codes = [issue.code for issue in report.errors]
-    assert "land_cover" in codes
+    rule_ids = [issue.rule_id for issue in report.errors]
+    assert "land_cover" in rule_ids
     assert any(
-        issue.code == "land_cover"
-        and issue._internal_code == "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"
+        issue.rule_id == "land_cover"
+        and issue.code == "land_cover.fraction_sum"
         for issue in report.errors
     )
-    assert "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT" not in [
-        issue._internal_code for issue in report.errors
+    # The exit gate reports engine-contract failures as phase C
+    # CONFIG_CONSISTENCY errors; it must add none here.
+    assert not [
+        issue
+        for issue in report.errors
+        if issue.phase == "C" and issue.category == "CONFIG_CONSISTENCY"
     ]
 
 
@@ -971,19 +980,19 @@ def test_command_default_collects_issues_from_every_check(tmp_path) -> None:
 
     assert result.exit_code == 1, result.output
     assert "phases_run" not in envelope["data"]
-    codes = [issue["code"] for issue in envelope["errors"]]
-    assert "land_cover" in codes
+    rule_ids = [issue["rule_id"] for issue in envelope["errors"]]
+    assert "land_cover" in rule_ids
     assert any(
-        issue["code"] == "land_cover"
+        issue["rule_id"] == "land_cover"
         and "sum" in issue.get("message", "").lower()
         for issue in envelope["errors"]
     )
-    field_codes = {
-        issue["code"]
+    field_rules = {
+        issue["rule_id"]
         for issue in envelope["errors"]
         if issue["yaml_path"] == INVALID_FIELD
     }
-    assert field_codes == {"invalid_field_value"}
+    assert field_rules == {"invalid_field_value"}
     assert not any(
         issue.get("verdict") == "incomplete" for issue in envelope["errors"]
     )
@@ -1009,11 +1018,11 @@ def test_command_public_restriction_is_reported_with_the_other_issues(tmp_path) 
     result, envelope = _run_command(tmp_path, cfg)
     assert result.exit_code == 1, result.output
     assert "phases_run" not in envelope["data"]
-    codes = [issue["code"] for issue in envelope["errors"]]
-    assert "experimental_features" in codes
-    assert "land_cover" in codes
+    rule_ids = [issue["rule_id"] for issue in envelope["errors"]]
+    assert "experimental_features" in rule_ids
+    assert "land_cover" in rule_ids
     assert any(
-        issue["code"] == "land_cover"
+        issue["rule_id"] == "land_cover"
         and "sum" in issue.get("message", "").lower()
         for issue in envelope["errors"]
     )
@@ -1049,16 +1058,15 @@ def test_command_reports_the_engine_contract_beside_a_missing_forcing_file(
     assert collect.exit_code == 1, collect.output
     assert stop.exit_code == 1, stop.output
 
-    def _issue_codes(result) -> set[str]:
-        # The dry run carries the validator's code as ``issue_code``.
+    def _issue_rules(result) -> set[str]:
         return {
-            err.get("issue_code") if dry_run else err.get("code")
+            err.get("rule_id")
             for err in json.loads(result.stdout)["errors"]
         }
 
-    assert {"forcing_data", "drainage_blocks_present"} <= _issue_codes(collect)
+    assert {"forcing_data", "drainage_blocks_present"} <= _issue_rules(collect)
     assert "storage_drain_params" in json.dumps(json.loads(collect.stdout)["errors"])
-    assert _issue_codes(stop) == {"forcing_data"}
+    assert _issue_rules(stop) == {"forcing_data"}
 
 
 def _missing_switch(cfg: dict[str, Any]) -> None:
@@ -1161,7 +1169,7 @@ def test_dry_run_refuses_an_unreadable_label_at_the_entry(tmp_path) -> None:
 
     assert result.exit_code == 1, result.output
     errors = json.loads(result.stdout)["errors"]
-    assert [err.get("issue_code") for err in errors] == ["schema_version"]
+    assert [err.get("rule_id") for err in errors] == ["schema_version"]
 
 
 def test_dry_run_reports_a_missing_drainage_block_once(tmp_path) -> None:
@@ -1200,7 +1208,7 @@ def test_r20_ranking_is_total(keep, remove, value):
             cfg["model"]["physics"]["ohmincqf"] = False
         report = validate_config(cfg, continue_on_error=True)
         assert _clash_issues(report)
-        assert not any(i.code == "invalid_document" for i in report.errors)
+        assert not any(i.rule_id == "invalid_document" for i in report.errors)
 
 
 @pytest.mark.parametrize("shape", [1, {"value": 1}, {"scheme": 1, "ref": {}}, {"ohm": {}}])
@@ -1210,7 +1218,7 @@ def test_r20_valid_displaced_value_unchanged(shape):
     physics["storage_heat"] = shape
     physics["storage_heat_method"] = {"ohm": {"include_qf": True}}
     ranked, issues = engine.read_without_spelling_clashes(cfg, first_phase="A")
-    assert len(issues) == 1 and issues[0].code == "spelling_clash"
+    assert len(issues) == 1 and issues[0].rule_id == "spelling_clash"
     expected = copy.deepcopy(physics)
     del expected["storage_heat_method"]
     if shape == {"ohm": {}}:

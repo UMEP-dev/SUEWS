@@ -245,7 +245,7 @@ def test_module_abc_c_rejection_keeps_diagnosis_and_last_b_yaml(
     assert sidecar["overall_status"] == "FAILED"
     assert "phases" not in sidecar
     assert any(
-        i["code"] == "pydantic_model"
+        i["rule_id"] == "pydantic_model"
         and "bogus_extra_param" in (i.get("yaml_path") or "")
         for i in sidecar["findings"]
     )

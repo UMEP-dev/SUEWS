@@ -73,7 +73,7 @@ _STEBBS_SAMPLE = (
     Path(__file__).parents[1] / "fixtures/data_test/stebbs_test/sample_config.yml"
 )
 _DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
-_MISSING_CODES = ("A.MISSING_PARAM", "A.MISSING_PARAM.CRITICAL")
+_MISSING_CODE = "field.missing"
 
 
 def _load(path: Path) -> dict:
@@ -112,7 +112,7 @@ def _missing(report) -> set[str]:
     return {
         issue.yaml_path
         for issue in [*report.errors, *report.warnings]
-        if issue.code == "schema_completeness" and issue._internal_code in _MISSING_CODES
+        if issue.rule_id == "schema_completeness" and issue.code == _MISSING_CODE
     }
 
 
@@ -304,8 +304,8 @@ def test_layer_field_reported_only_below_its_site_nlayer(sample, facet, site, re
         dimension = {
             issue.yaml_path
             for issue in report.errors
-            if issue.code == "vertical_layer_dimensions"
-            and issue._internal_code == "A.DIMENSION_MISMATCH"
+            if issue.rule_id == "vertical_layer_dimensions"
+            and issue.code == "vertical_layers.dimension_mismatch"
         }
         assert dimension == {facet_path}
 
@@ -353,8 +353,8 @@ def test_nlayer_in_another_spelling_bounds_layers_at_the_value_the_model_holds(
     assert roofs in {
         issue.yaml_path
         for issue in report.errors
-        if issue.code == "vertical_layer_dimensions"
-        and issue._internal_code == "A.DIMENSION_MISMATCH"
+        if issue.rule_id == "vertical_layer_dimensions"
+        and issue.code == "vertical_layers.dimension_mismatch"
     }
 
 
@@ -556,7 +556,9 @@ def test_presence_omitted_physics_containers_report_authored_switches(sample, co
     critical = {
         i.yaml_path
         for i in _report(mapping).errors
-        if i.code == "schema_completeness" and i._internal_code == "A.MISSING_PARAM.CRITICAL"
+        if i.rule_id == "schema_completeness"
+        and i.code == "field.missing"
+        and i.severity == "ERROR"
     }
     assert {f"model.physics.{name}" for name in REQUIRED_PHYSICS_OPTIONS} <= critical
 
@@ -571,7 +573,9 @@ def test_presence_authored_stebbs_switches(stebbs_sample, enabled):
     critical = {
         i.yaml_path
         for i in _report(mapping).errors
-        if i.code == "schema_completeness" and i._internal_code == "A.MISSING_PARAM.CRITICAL"
+        if i.rule_id == "schema_completeness"
+        and i.code == "field.missing"
+        and i.severity == "ERROR"
     }
     for name in REQUIRED_STEBBS_SWITCHES:
         assert (f"model.physics.stebbs.{name}" in critical) is enabled
@@ -667,7 +671,9 @@ def test_presence_historical_reports_and_scientific_fix_boundary(case, tmp_path)
     critical = {
         i.yaml_path
         for i in report.errors
-        if i.code == "schema_completeness" and i._internal_code == "A.MISSING_PARAM.CRITICAL"
+        if i.rule_id == "schema_completeness"
+        and i.code == "field.missing"
+        and i.severity == "ERROR"
     }
     assert critical == {f"model.physics.{name}" for name in REQUIRED_PHYSICS_OPTIONS}
     assert report.applied_fixes == []
@@ -679,7 +685,9 @@ def test_presence_legacy_spellings_keep_critical_errors_and_block_fixes(tmp_path
     critical = {
         i.yaml_path
         for i in report.errors
-        if i.code == "schema_completeness" and i._internal_code == "A.MISSING_PARAM.CRITICAL"
+        if i.rule_id == "schema_completeness"
+        and i.code == "field.missing"
+        and i.severity == "ERROR"
     }
     assert critical == {"model.physics.net_radiation", "model.physics.roughness_sublayer"}
     assert report.applied_fixes == []

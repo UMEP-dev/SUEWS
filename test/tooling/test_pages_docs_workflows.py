@@ -110,3 +110,27 @@ def test_docs_workflows_shell_and_inline_python_parse_cleanly() -> None:
                 assert res.returncode == 0, f"bash -n failed for {step_label}:\n{res.stderr}"
                 for block in heredoc_re.findall(run_script):
                     ast.parse(block, filename=step_label)
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job", "build", "publish"),
+    [
+        (PAGES_DEPLOY, "deploy", "make docs-pdf", "assemble_docs_site.py"),
+        (RELEASE_ARCHIVE, "archive", "all-pdf", "gh release upload"),
+    ],
+)
+def test_pdf_checks_run_before_publication(workflow, job, build, publish):
+    steps = _load_yaml(workflow)["jobs"][job]["steps"]
+    runs = [step.get("run", "") for step in steps]
+    (index,) = [i for i, run in enumerate(runs) if "check_docs_pdf.py" in run]
+    assert any(build in run for run in runs[:index])
+    assert index < next(i for i, run in enumerate(runs) if publish in run)
+    assert not steps[index].get("continue-on-error")
+    assert "uv run" in runs[index] and "docs/build/latex/SUEWS.pdf" in runs[index]
+    if workflow == PAGES_DEPLOY:
+        assert any("download" in run and "gh" in run for run in runs[:index])
+        assert steps[index]["if"] == "github.event_name != 'pull_request'"
+        assert "_docs_archives/suews-docs-*.pdf" in runs[index]
+    else:
+        assert "if" not in steps[index]  # Includes PDF-only backfills.
+        assert steps[index]["env"]["WORKFLOW_SHA"] == "${{ github.workflow_sha }}"

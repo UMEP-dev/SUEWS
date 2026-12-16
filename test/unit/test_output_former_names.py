@@ -84,6 +84,13 @@ def test_hint_for_removed_column_names_the_column_with_the_same_values(old, new)
     assert f"request '{new}', which holds the same values" in hint
 
 
+def test_hint_for_qhinit_names_qh():
+    hint = former_name_hint("QHinit")
+    assert hint is not None
+    assert "removed in output contract 7.0.0" in hint
+    assert "request 'QH', which holds the same values" in hint
+
+
 def test_hint_is_none_for_current_and_unknown_names():
     assert former_name_hint("Tmean") is None
     assert former_name_hint("QH") is None

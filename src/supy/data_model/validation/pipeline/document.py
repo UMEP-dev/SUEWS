@@ -1546,34 +1546,75 @@ def site_gridid_map(data: Any) -> dict[int, Any]:
     return mapping
 
 
-def format_pydantic_loc(
-    loc_tuple: Sequence[Any],
-    gridid_map: Mapping[int, Any] | None = None,
-) -> str:
-    """Convert a Pydantic error location tuple to a GRIDID-labelled dotted path.
+_NOT_GIVEN = object()
 
-    Example: ``("sites", 0, "properties", "lat")`` with ``{0: 123}`` becomes
-    ``"sites.123.properties.lat"``.
+
+def format_pydantic_loc(
+    loc_tuple: Sequence[Any], data: Any = _NOT_GIVEN, *, error_type: str | None = None
+) -> str:
+    """Convert a Pydantic error location tuple to a public finding path.
+
+    A site is named by its position in ``sites``, never by its gridid
+    (gh#2871). Example: ``("sites", 0, "properties", "lat")`` becomes
+    ``"sites[0].properties.lat"``.
+
+    Given *data*, the input the model was validated from, the location is
+    walked through it: a list index is written in brackets, and the union arm
+    names Pydantic adds after a field
+    (``lat.RefValue[float]``, ``lat.float``) are dropped, so the path ends at
+    the key the user wrote, or below it (``lat.value``). A key the input does
+    not hold is kept only where *error_type* says it is missing; a key the
+    user wrote that the schema does not know is in the input, so it stays.
     """
     if not loc_tuple:
         return ""
-    gridids = gridid_map or {}
     parts: list[str] = []
-    idx = 0
-    while idx < len(loc_tuple):
-        part = loc_tuple[idx]
-        if (
-            part == "sites"
-            and idx + 1 < len(loc_tuple)
-            and isinstance(loc_tuple[idx + 1], int)
-        ):
-            site_idx = loc_tuple[idx + 1]
-            parts.append(f"sites.{gridids.get(site_idx, site_idx)}")
-            idx += 2
+    node = data
+    tracking = data is not _NOT_GIVEN
+    for idx, part in enumerate(loc_tuple):
+        if isinstance(part, int) and parts == ["sites"]:
+            parts[-1] = f"sites[{part}]"
+            if tracking:
+                node = node[part] if _holds_index(node, part) else _NOT_GIVEN
+                tracking = node is not _NOT_GIVEN
             continue
+        if tracking:
+            if isinstance(node, Mapping) and part in node:
+                node = node[part]
+            elif _is_union_arm(
+                part, node, last=idx == len(loc_tuple) - 1, error_type=error_type
+            ):
+                continue
+            elif _holds_index(node, part) and parts:
+                # A list index: written in brackets on the key that holds the
+                # list (``roofs[0]``, ``value[1]``).
+                node = node[part]
+                parts[-1] = f"{parts[-1]}[{part}]"
+                continue
+            else:
+                node = _NOT_GIVEN
+            tracking = node is not _NOT_GIVEN
         parts.append(str(part))
-        idx += 1
     return ".".join(parts)
+
+
+def _holds_index(node: Any, part: Any) -> bool:
+    return isinstance(part, int) and isinstance(node, list) and 0 <= part < len(node)
+
+
+def _is_union_arm(part: Any, node: Any, *, last: bool, error_type: str | None) -> bool:
+    """Return whether *part* names a union arm rather than a key of *node*.
+
+    *part* is known not to be a key of *node*. Below a scalar or a list
+    there are no named keys, only arm names (a list given where a single
+    value belongs). Below a mapping, the one key Pydantic names that the
+    input lacks is a missing field, reported at the end of the location.
+    """
+    if not isinstance(part, str):
+        return False
+    if not isinstance(node, Mapping):
+        return True
+    return not (last and str(error_type or "").startswith("missing"))
 
 
 def parse_path_tokens(path: str) -> list[str | int]:

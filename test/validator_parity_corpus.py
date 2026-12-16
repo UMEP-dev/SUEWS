@@ -123,6 +123,50 @@ def _stebbs_on(cfg: dict) -> None:
     cfg["model"]["physics"]["stebbs"]["enabled"] = True
 
 
+def _ohm_include_qf(cfg: dict) -> None:
+    cfg["model"]["physics"]["storage_heat"] = {"ohm": {"include_qf": True}}
+
+
+def _stebbs_anthropogenic_heat(cfg: dict) -> None:
+    cfg["model"]["physics"]["emissions"]["heat"] = "stebbs"
+
+
+def _storage_heat_stebbs(cfg: dict) -> None:
+    cfg["model"]["physics"]["storage_heat"] = "stebbs"
+
+
+def _lat_wrong_type(cfg: dict) -> None:
+    _props(cfg)["lat"] = "abc"
+
+
+def _roof_wrong_type(cfg: dict) -> None:
+    _props(cfg)["vertical_layers"]["roofs"][0]["alb"] = "abc"
+
+
+def _roofs_not_list(cfg: dict) -> None:
+    _props(cfg)["vertical_layers"]["roofs"] = "not a list"
+
+
+def _roof_temperature_item(cfg: dict) -> None:
+    _site(cfg)["initial_states"]["roofs"][1]["temperature"] = {
+        "value": [10.0, "warm", 10.0, 10.0, 10.0]
+    }
+
+
+def _second_site_wrong_lat(cfg: dict) -> None:
+    second = copy.deepcopy(_site(cfg))
+    second["name"] = "second_site"
+    _set_value(second, "gridiv", 2)
+    second["properties"]["lat"] = {"value": "north"}
+    cfg["sites"].append(second)
+
+
+def _all_sfr_zero(cfg: dict) -> None:
+    for surface in _props(cfg)["land_cover"].values():
+        if isinstance(surface, dict) and "sfr" in surface:
+            surface["sfr"] = {"value": 0.0}
+
+
 def _dls_half(cfg: dict) -> None:
     _props(cfg)["anthropogenic_emissions"]["enddls"] = None
 
@@ -196,6 +240,15 @@ SAMPLE_CASES: dict[str, Mutation | None] = {
     "multi_site_duplicate_gridiv": _multi_site_duplicate_gridiv,
     "stebbs_on": _stebbs_on,
     "dls_half": _dls_half,
+    "ohm_include_qf": _ohm_include_qf,
+    "stebbs_anthropogenic_heat": _stebbs_anthropogenic_heat,
+    "storage_heat_stebbs": _storage_heat_stebbs,
+    "lat_wrong_type": _lat_wrong_type,
+    "roof_wrong_type": _roof_wrong_type,
+    "all_sfr_zero": _all_sfr_zero,
+    "roofs_not_list": _roofs_not_list,
+    "roof_temperature_item": _roof_temperature_item,
+    "second_site_wrong_lat": _second_site_wrong_lat,
     "rsl_rst_hoegstrom": _rsl_rst_hoegstrom,
     "rsl_variable_bh71": _rsl_variable_bh71,
     "bad_rsl_name": _bad_rsl_name,

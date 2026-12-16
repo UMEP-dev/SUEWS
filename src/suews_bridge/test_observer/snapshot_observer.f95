@@ -437,7 +437,7 @@ CONTAINS
          lumps_aux(11, row) = REAL(snapshots%state_07_qhqe_lumps%flagState%i_iter, c_double)
          lumps_aux(12, row) = control_output%dataOutLineSUEWS(15)
          lumps_aux(13, row) = control_output%dataOutLineSUEWS(16)
-         lumps_aux(14, row) = control_output%dataOutLineSUEWS(17)
+         lumps_aux(14, row) = control_state%heatState%QH_Init
 
          timer%dt_since_start = timer%dt_since_start + timer%tstep
       END DO
@@ -653,8 +653,8 @@ CONTAINS
          batch_output_out(4, r) = batch_data(r, off_suews + 12 - 5)
          batch_output_out(5, r) = batch_data(r, off_suews + 13 - 5)
          batch_output_out(6, r) = batch_data(r, off_suews + 14 - 5)
-         batch_output_out(7, r) = batch_data(r, off_suews + 86 - 5)
-         batch_output_out(8, r) = batch_data(r, off_suews + 66 - 5)
+         batch_output_out(7, r) = batch_data(r, off_suews + 85 - 5)
+         batch_output_out(8, r) = batch_data(r, off_suews + 65 - 5)
          batch_output_out(9, r) = batch_data(r, off_snow + 6 - 5)
          batch_output_out(10, r) = batch_data(r, off_estm + 6 - 5)
          batch_output_out(11, r) = batch_data(r, off_ehc + 6 - 5)

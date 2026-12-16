@@ -4237,7 +4237,7 @@ class SUEWSConfig(DataModelBase):
                 RuleFinding(
                     rule_id="option_dependencies",
                     message=v.message,
-                    path="storageheatmethod-netradiationmethod",
+                    path=v.finding_path,
                     site_index=None,
                 )
                 for v in netrad_violations
@@ -4550,7 +4550,7 @@ class SUEWSConfig(DataModelBase):
             RuleFinding(
                 rule_id="option_dependencies",
                 message=v.message,
-                path=v.parameter,
+                path=v.finding_path,
                 site_index=None,
             )
             for v in violations
@@ -4578,7 +4578,7 @@ class SUEWSConfig(DataModelBase):
             RuleFinding(
                 rule_id="option_dependencies",
                 message=v.message,
-                path=v.parameter,
+                path=v.finding_path,
                 site_index=None,
             )
             for v in violations
@@ -5454,7 +5454,7 @@ class SUEWSConfig(DataModelBase):
                     RuleFinding(
                         rule_id="land_cover",
                         message=f"{site_label}: {sum_check.violation.message}",
-                        path=sum_check.violation.parameter,
+                        path=sum_check.violation.finding_path,
                         site_index=idx,
                     )
                 )

@@ -62,8 +62,9 @@ use crate::core::NSURF;
 use crate::field_renames::{normalize_field_names, FIELD_RENAMES};
 use crate::option_codes::{
     emissions_biogenic, emissions_has_co2, emissions_is_packed, emissions_is_valid,
-    emissions_qf_basis, emissions_qf_detailed, is_dyohm, BioCo2, QfHeat, StebbsMethod,
-    StorageHeatMethod, EMISSIONS_OBSERVED, EMISSIONS_STEBBS,
+    emissions_qf_basis, emissions_qf_detailed, is_dyohm, BioCo2, EhcSurfaceCoupling, EvapMethod,
+    LaiMethod, QfHeat, SnowUse, StebbsMethod, StorageHeatMethod, WaterUseMethod,
+    EMISSIONS_OBSERVED, EMISSIONS_STEBBS,
 };
 use crate::run_period::{parse_run_period, RunPeriod};
 use crate::sim::SiteScalars;
@@ -1831,7 +1832,7 @@ fn apply_lai_overrides(
     lai_method: i32,
 ) -> Result<(), String> {
     let active = sfr.is_finite() && sfr > 0.0;
-    let phenology_required = lai_method != 0;
+    let phenology_required = lai_method != LaiMethod::Observed.as_i32();
 
     validate_optional_mapping(lc_root, &["lai"], at)?;
     validate_optional_mapping(lc_root, &["lai", "laipower"], at)?;
@@ -2179,7 +2180,7 @@ fn facet_layers_are_read(storage_heat_method: i32, spartacus_on: bool) -> bool {
 /// (AnOHM) spin-up, and `OHM` (`suews_phys_ohm.f95`) evaluates snow storage
 /// heat `deltaQi` from `OHM_coef(nsurf + 1, 3, 1:3)` when `SnowUse == 1`.
 fn snow_ohm_is_read(snow_use: i32, storage_heat_method: i32) -> bool {
-    snow_use == 1
+    snow_use == SnowUse::Enabled.as_i32()
         && matches!(
             StorageHeatMethod::try_from(storage_heat_method),
             Ok(StorageHeatMethod::Ohm
@@ -2536,7 +2537,7 @@ fn apply_snow_overrides(
     let site_at = site_yaml_at(site_root);
     validate_optional_mapping(site_root, &["properties", "snow"], &site_at)?;
 
-    let snow_active = snow_use != 0;
+    let snow_active = snow_use != SnowUse::Disabled.as_i32();
 
     // When snow is active, validate every non-water surface fraction before
     // evaluating sfr-gated snow limits so unresolved sfr cannot spoof absence.
@@ -2741,8 +2742,8 @@ fn apply_irrigation_overrides(
     //   observed water use (`WaterUseMethod == 1`, where forcing supplies `wu`).
     //   When `WaterUseMethod == 0` and every `daywat != 1.0`, the `wu_day_*` budgets are 0
     //   and `wu == 0` unconditionally, so `internalwateruse_h` is inactive.
-    let modelled_water_use = config.water_use_method == 0;
-    let observed_water_use = config.water_use_method == 1;
+    let modelled_water_use = config.water_use_method == WaterUseMethod::Modelled.as_i32();
+    let observed_water_use = config.water_use_method == WaterUseMethod::Observed.as_i32();
 
     // Per-day daywat (flag) / daywatper (percent of plots irrigated on that day).
     // Read these first so `any_daywat_on` gates the remaining modelled scalars.
@@ -2974,7 +2975,7 @@ fn apply_land_cover_overrides(
 ) -> Result<(), String> {
     let site_at = site_yaml_at(site_root);
     let emis_all = config.net_radiation_method > 0
-        || config.snow_use != 0
+        || config.snow_use != SnowUse::Disabled.as_i32()
         || config.storage_heat_method == StorageHeatMethod::Anohm.as_i32();
     let bldg_sfr = sfr_surf[1];
     let evetr_sfr = sfr_surf[2];
@@ -2985,9 +2986,9 @@ fn apply_land_cover_overrides(
     let paved_sfr = sfr_surf[0];
     let veg_frac_sum = evetr_sfr + dectr_sfr + grass_sfr;
     let emis_paved_bldg = emis_all || bldg_sfr > 0.0;
-    let irrfrac_active = config.water_use_method == 0;
+    let irrfrac_active = config.water_use_method == WaterUseMethod::Modelled.as_i32();
     let fai_provided = config.fai_method == 0;
-    let snow_off = config.snow_use == 0;
+    let snow_off = config.snow_use == SnowUse::Disabled.as_i32();
     let storage_heat_method = config.storage_heat_method;
     let emissions_method = config.emissions_method;
     let lai_method = config.lai_method;
@@ -3805,7 +3806,8 @@ fn apply_config_overrides(
         }
         config.ehc_surface_coupling = v;
     }
-    let ehc_implicit = ehc_on && config.ehc_surface_coupling == 1;
+    let ehc_implicit =
+        ehc_on && config.ehc_surface_coupling == EhcSurfaceCoupling::Implicit.as_i32();
     let stability_path = &["model", "physics", "control_ehc_stability"];
     if ehc_implicit
         || get_path(root, stability_path)
@@ -4688,7 +4690,7 @@ fn apply_drainage_overrides(
         let store_cap_required = (active
             && state.phenology_state.store_drain_prm[surface_idx][1] == 1.0)
             || (fractions[surface_idx] > 0.0
-                && (config.evap_method == 1
+                && (config.evap_method == EvapMethod::Rutter.as_i32()
                     || config.storage_heat_method == StorageHeatMethod::Anohm.as_i32()))
             || ehc_bldg_scaling;
         let store_cap_path = [
@@ -4728,7 +4730,7 @@ fn apply_drainage_overrides(
 /// `tsfc_surf` (`NetRadiationMethod_use >= 10`).
 fn effective_net_radiation_method(net_radiation_method: i32, snow_use: i32) -> i32 {
     if net_radiation_method == 0 {
-        if snow_use == 1 { 3000 } else { 0 }
+        if snow_use == SnowUse::Enabled.as_i32() { 3000 } else { 0 }
     } else if net_radiation_method > 0 {
         if net_radiation_method < 100 {
             net_radiation_method
@@ -4751,7 +4753,7 @@ fn apply_state_overrides(
     net_radiation_method: i32,
     snow_use: i32,
 ) -> Result<(), String> {
-    let snow_on = snow_use != 0;
+    let snow_on = snow_use != SnowUse::Disabled.as_i32();
     let spartacus_on = net_radiation_method > 1000;
     let effective_nrad = effective_net_radiation_method(net_radiation_method, snow_use);
     let surface_tsfc_required =
@@ -12490,7 +12492,7 @@ mod tests {
             for lai_method in [1, 0] {
                 let mut root: Value =
                     serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
-                if lai_method == 0 {
+                if lai_method == LaiMethod::Observed.as_i32() {
                     let physics = get_path_mut(&mut root, &["model", "physics"]).unwrap();
                     if let Value::Mapping(map) = physics {
                         map.insert(

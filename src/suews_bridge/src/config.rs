@@ -1,6 +1,7 @@
 use crate::codec::{to_map, validate_flat_len, StateCodec, TypeSchema};
 use crate::error::BridgeError;
 use crate::ffi;
+use crate::option_codes::{EhcStabilityControl, EhcSurfaceCoupling};
 use std::collections::BTreeMap;
 
 pub const SUEWS_CONFIG_FLAT_LEN: usize = 29;
@@ -98,11 +99,14 @@ impl SuewsConfig {
         if flat[26..28].iter().any(|v| !v.is_finite() || *v < 0.0) {
             return Err(BridgeError::BadState);
         }
-        if flat[24] != 0.0 && flat[24] != 1.0 {
+        let ehc_surface_coupling = flat[24];
+        if ehc_surface_coupling != f64::from(EhcSurfaceCoupling::Explicit.as_i32())
+            && ehc_surface_coupling != f64::from(EhcSurfaceCoupling::Implicit.as_i32())
+        {
             return Err(BridgeError::BadState);
         }
         let control_ehc_stability = decode_int(flat[28])?;
-        if !(0..=2).contains(&control_ehc_stability) {
+        if EhcStabilityControl::try_from(control_ehc_stability).is_err() {
             return Err(BridgeError::BadState);
         }
 

@@ -14,6 +14,7 @@ use module_c_api_common, only: &
    SUEWS_CAPI_OK, SUEWS_CAPI_BAD_BUFFER, SUEWS_CAPI_BAD_STATE, &
    copy_to_c_buffer
 use module_c_api_config, only: SUEWS_CAPI_CONFIG_LEN
+use module_ctrl_const_options, only: STEBBS_DEFAULT, STEBBS_PROVIDED
 use module_ctrl_const_allocate, only: ncolumnsDataOutSUEWS, nspec, nsurf, nvegsurf, &
    ncolumnsDataOutSnow, ncolumnsDataOutBEERS, ncolumnsDataOutESTM, ncolumnsDataOutEHC, &
    ncolumnsDataOutDailyState, ncolumnsDataOutRSL, ncolumnsDataOutDebug, &
@@ -401,7 +402,7 @@ subroutine suews_cal_multitsteps_c( &
 
    ! Reject incomplete STEBBS restart state: stebbs_bldg_init /= 0 requires
    ! unpacked buildings(:) state rather than silent zero-initialisation (BR-06).
-   if ((config_local%stebbsmethod==1 .or. config_local%stebbsmethod==2) .and. &
+   if ((config_local%stebbsmethod==STEBBS_DEFAULT .or. config_local%stebbsmethod==STEBBS_PROVIDED) .and. &
        state_local%flagState%stebbs_bldg_init/=0 .and. &
        .not. allocated(state_local%stebbsState%buildings)) then
       err = SUEWS_CAPI_BAD_STATE
@@ -411,7 +412,7 @@ subroutine suews_cal_multitsteps_c( &
    ! Cold-start STEBBS pre-allocation: allocate buildings(1) with nlayer before
    ! stepping so step-1 SUEWS_cal_Qn sees the exact same pre-gen_building layout
    ! while non-STEBBS runs leave buildings(:) unallocated.
-   if ((config_local%stebbsmethod==1 .or. config_local%stebbsmethod==2) .and. &
+   if ((config_local%stebbsmethod==STEBBS_DEFAULT .or. config_local%stebbsmethod==STEBBS_PROVIDED) .and. &
        .not. allocated(state_local%stebbsState%buildings)) then
       call state_local%stebbsState%allocate(1, nlayer_i)
    end if

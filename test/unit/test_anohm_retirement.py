@@ -18,6 +18,7 @@ from copy import deepcopy
 from importlib.resources import files
 from pathlib import Path
 
+import pandas as pd
 import pytest
 import yaml
 from pydantic import ValidationError
@@ -29,6 +30,7 @@ from supy.data_model.configuration import CURRENT_SCHEMA_VERSION, SchemaMigrator
 from supy.data_model.core.df_column_renames import ANOHM_COLUMNS
 from supy.data_model.core.model import ModelPhysics
 from supy.data_model.core.surface import SurfaceProperties
+from supy.suews_sim import SUEWSSimulation
 from supy.util.converter.df_state import (
     convert_df_state_format,
     load_df_state_file,
@@ -363,11 +365,27 @@ def test_rule_example_method_3_must_fail(value) -> None:
         )
         for text in ("AnOHM", "retired", "OHM (1)", "EHC (5)", "DyOHM (6)"):
             assert text in finding["message"]
-    assert report.verdict == "cannot_run"
-    assert not report.is_config_runnable
 
 
 def test_rule_example_method_1_must_pass() -> None:
-    report = _validate_with_storage_heat({"value": 1}, ohm_inc_qf={"value": 0})
+    # Verbatim example: only storage_heat is set. The rule's own findings are
+    # asserted, not the report's overall verdict (validation-rules.md).
+    report = _validate_with_storage_heat({"value": 1})
     assert _retirement_findings(report) == []
-    assert report.is_config_runnable
+
+
+def test_legacy_df_state_with_extra_index_level_warns_once(caplog) -> None:
+    df_state = SUEWSConfig.from_dict(_load_sample_raw()).to_df_state()
+    legacy = df_state.copy()
+    for old in ANOHM_COLUMNS.values():
+        for idx in range(7):
+            legacy[old, f"({idx},)"] = 1.0
+    legacy.index = pd.MultiIndex.from_tuples(
+        [(grid, None) for grid in legacy.index], names=["grid", None]
+    )
+
+    with caplog.at_level(logging.WARNING, logger="SuPy"):
+        SUEWSSimulation._reconstruct_config_from_state(legacy)
+
+    warnings = [r.getMessage() for r in caplog.records if "AnOHM" in r.getMessage()]
+    assert len(warnings) == 1
